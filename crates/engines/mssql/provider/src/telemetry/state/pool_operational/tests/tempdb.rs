@@ -47,7 +47,7 @@ async fn pool_allocation_reuses_the_exact_native_sql_and_decoder_without_selecte
 async fn native_null_allocations_remain_unknown_and_known_zero_remains_a_distinct_collected_point() {
     for value in [Val::Null, Val::Int(0)] {
         let mut data = replies();
-        data[14] = Ok(vec![replace(
+        data[8] = Ok(vec![replace(
             &tempdb_row(),
             &[
                 ("total", value.clone()),
@@ -75,7 +75,7 @@ async fn native_null_allocations_remain_unknown_and_known_zero_remains_a_distinc
 #[tokio::test]
 async fn unavailable_tempdb_does_not_become_zero_and_malformed_or_mislabelled_rows_do_not_publish() {
     let mut data = replies();
-    data[14] = Err(refusal(ErrorCode::PermissionDenied, 300));
+    data[8] = Err(refusal(ErrorCode::PermissionDenied, 300));
     let mut source = scripted_source(data, 22);
     let frame = source.observe().await.unwrap();
     let coverage = frame.sources.iter().find(|source| source.source == crate::sources::TEMP_CAPACITY.name).unwrap();
@@ -87,7 +87,7 @@ async fn unavailable_tempdb_does_not_become_zero_and_malformed_or_mislabelled_ro
     let _ = source.close().await;
     for rows in [vec![], vec![replace(&tempdb_row(), &[("used", Val::Float(1.0))])]] {
         let mut data = replies();
-        data[14] = Ok(rows);
+        data[8] = Ok(rows);
         let mut source = scripted_source(data, 22);
         let frame = source.observe().await.unwrap();
         let coverage = frame.sources.iter().find(|source| source.source == crate::sources::TEMP_CAPACITY.name).unwrap();
@@ -104,7 +104,7 @@ async fn unavailable_tempdb_does_not_become_zero_and_malformed_or_mislabelled_ro
         (false, replace(&tempdb_row(), &[("observed_at", Val::Text("2020-01-01T05:59:59Z".into()))])),
     ] {
         let mut data = replies();
-        data[14] = Ok(vec![row]);
+        data[8] = Ok(vec![row]);
         let mut source = scripted_source(data, 22);
         let frame = source.observe().await.unwrap();
         let spaces = frame
@@ -134,10 +134,10 @@ async fn unavailable_tempdb_does_not_become_zero_and_malformed_or_mislabelled_ro
 #[tokio::test]
 async fn tempdb_pressure_cancellation_and_reader_retirement_stop_before_final_owner_dispatch() {
     let mut data = replies();
-    data[13] = Ok(vec![replace(&pool_pressure(), &[("avg_cpu_percent", Val::Float(95.0))])]);
+    data[7] = Ok(vec![replace(&pool_pressure(), &[("avg_cpu_percent", Val::Float(95.0))])]);
     let mut source = scripted_source(data, 22);
     assert!(source.observe().await.is_err());
-    assert_eq!(source.query_count(), 14);
+    assert_eq!(source.query_count(), 8);
     assert!(!source.trace.calls().iter().any(|call| call.sql.contains("tempdb.sys.dm_db_file_space_usage")));
     let _ = source.close().await;
     for stop in [
@@ -147,21 +147,21 @@ async fn tempdb_pressure_cancellation_and_reader_retirement_stop_before_final_ow
         CollectionStop::ByteLimit,
     ] {
         let mut data = replies();
-        data[14] = Err(crate::read::ReadError::Stopped(stop));
+        data[8] = Err(crate::read::ReadError::Stopped(stop));
         let mut source = scripted_source(data, 22);
         let error = source.observe().await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), stop);
-        assert_eq!(source.query_count(), 15);
+        assert_eq!(source.query_count(), 9);
         assert!(source.verify().await.is_err());
         let _ = source.close().await;
     }
     let mut data = replies();
-    data[14] = Err(refusal(ErrorCode::PermissionDenied, 300));
+    data[8] = Err(refusal(ErrorCode::PermissionDenied, 300));
     let mut source = scripted_source(data, 22);
-    source.trace.change_generation_at(15);
+    source.trace.change_generation_at(9);
     let error = source.observe().await.err().unwrap();
     assert_eq!(error.code, ErrorCode::PermissionDenied);
-    assert_eq!(source.query_count(), 15);
+    assert_eq!(source.query_count(), 9);
     assert!(source.verify().await.is_err());
     let _ = source.close().await;
 }

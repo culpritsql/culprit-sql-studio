@@ -194,7 +194,7 @@ fn pool_operational_safety_is_restricted_to_explicit_pool_subjects() {
     assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
     assert_eq!(recipe.subjects, [RecipeSubject::Shared(SharedResourceKind::Pool)]);
     assert_eq!(recipe.purpose, RecipePurpose::Baseline);
-    assert_eq!(recipe.budget.max_queries, 22);
+    assert_eq!(recipe.budget.max_queries, 23);
 }
 
 #[test]

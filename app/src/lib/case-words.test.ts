@@ -773,6 +773,7 @@ test("gapWords and waitWords cover every DerivedUnproven, SourceRefusal, Collect
     cancelled: "cancelled",
     "cancellation-unconfirmed": "cancellation-unconfirmed",
     "timed-out": "timed-out",
+    "after-slow-part": "after-slow-part",
     "admission-expired": "admission-expired",
     "page-limit": "page-limit",
     "query-limit": "query-limit",

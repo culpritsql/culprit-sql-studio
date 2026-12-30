@@ -114,10 +114,27 @@ async fn twenty_and_twenty_one_cannot_pay_for_set_and_every_final_scope_check_an
         (1024, 2048, 250, 750)
     );
     let maximum = bounded("mssql.pool-operational", &CollectionBudget::upper_limits());
-    assert_eq!(maximum.max_queries, 22);
+    assert_eq!(maximum.max_queries, 23);
     assert_eq!(maximum.max_snapshot_rows, 10_000);
     assert_eq!((maximum.page_bytes, maximum.total_bytes), (512 * 1024, 8 * 1024 * 1024));
     assert_eq!((maximum.statement_timeout_ms, maximum.total_timeout_ms), (1000, 15000));
+}
+/// The memory clerks come last. After a statement that ran out of time, the driver asks for the state of its session, and that
+/// must not take one of the questions at the end.
+#[tokio::test]
+async fn a_late_last_list_leaves_enough_statements_to_prove_whose_pool_it_was() {
+    let mut data = replies();
+    data[14] = Err(crate::read::ReadError::Stopped(CollectionStop::TimedOut));
+    let reader = FakeRead::new(data).with_binding(culprit_mssql_knowledge::session::scripted::Pinned);
+    let most = bounded("mssql.pool-operational", &CollectionBudget::upper_limits());
+    let mut source = operational(reader, &pool_subject(), &most).unwrap();
+    let frame = source.observe().await.unwrap();
+    let (clerks, others) = frame.sources.split_last().unwrap();
+    assert_eq!((&*clerks.source, clerks.stopped), (crate::sources::MEMORY_CLERKS.name, Some(CollectionStop::TimedOut)));
+    assert!(others.iter().all(|source| source.stopped.is_none()), "{others:?}");
+    assert!(source.verify().await.unwrap());
+    assert_eq!(source.query_count(), 22);
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 #[tokio::test]
 async fn changed_anchor_role_process_epoch_roster_and_reused_database_ids_refuse_before_publication() {
@@ -236,7 +253,7 @@ async fn foreign_file_or_counter_epoch_is_not_relabelled_as_pool_and_empty_famil
     assert_eq!(CollectionStop::from_error(&source.observe().await.err().unwrap()), CollectionStop::SourceChanged);
     let _ = source.close().await;
     let mut data = replies();
-    data[5] = Ok(vec![]);
+    data[14] = Ok(vec![]);
     let mut source = scripted_source(data, 22);
     let frame = source.observe().await.unwrap();
     assert_eq!(
@@ -293,8 +310,8 @@ async fn pool_pressure_not_an_idle_anchor_controls_every_new_family_and_missing_
 /// Whoever asks about the workers then learns that nobody looked, and why. It never reads like an empty queue.
 #[tokio::test]
 async fn a_pool_that_uses_half_of_its_workers_refuses_the_whole_read_and_says_so() {
-    // The first check stands before the memory, the second one before the schedulers.
-    for (check, asked) in [(4, 5), (6, 7)] {
+    // The first check stands before the schedulers, the second one before tempdb.
+    for (check, asked, knows_the_workers) in [(4, 5, false), (7, 8, true)] {
         let mut data = replies();
         data[check] = Ok(vec![replace(&pool_pressure(), &[("max_worker_percent", Val::Float(50.0))])]);
         let mut source = scripted_source(data, 22);
@@ -304,7 +321,8 @@ async fn a_pool_that_uses_half_of_its_workers_refuses_the_whole_read_and_says_so
         assert_eq!((reading.scope, reading.metric.as_deref()), (MeasurementScope::Pool, Some("max_worker_percent")));
         assert_eq!((reading.value, reading.limit), (Some(50.0), Some(50.0)));
         assert_eq!(source.query_count(), asked);
-        assert!(source.trace.calls().iter().all(|call| !call.sql.contains("sys.dm_os_schedulers")));
+        let schedulers = source.trace.calls().iter().any(|call| call.sql.contains("sys.dm_os_schedulers"));
+        assert_eq!(schedulers, knows_the_workers);
         assert!(source.verify().await.is_err());
         let _ = source.close().await;
     }
@@ -347,13 +365,13 @@ async fn a_known_readonly_operational_anchor_keeps_its_role_and_unknown_or_chang
 #[tokio::test]
 async fn a_native_error_that_retires_the_reader_stops_before_replacement_setup_or_another_family() {
     let mut data = replies();
-    data[5] = Err(refusal(ErrorCode::PermissionDenied, 300));
+    data[10] = Err(refusal(ErrorCode::PermissionDenied, 300));
     let mut source = scripted_source(data, 22);
-    source.trace.change_generation_at(6);
+    source.trace.change_generation_at(11);
     let error = source.observe().await.err().unwrap();
     assert_eq!(error.code, ErrorCode::PermissionDenied);
-    assert_eq!(source.query_count(), 6);
-    assert!(!source.trace.calls().iter().any(|call| call.sql.contains("sys.dm_os_schedulers")));
+    assert_eq!(source.query_count(), 11);
+    assert!(!source.trace.calls().iter().any(|call| call.sql.contains("sys.dm_io_virtual_file_stats")));
     assert!(source.verify().await.is_err());
     let _ = source.close().await;
 }

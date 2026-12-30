@@ -83,7 +83,7 @@ mod tests {
             (declared("mssql.statistics"), 231),
             (declared("mssql.tuning"), 20),
             (declared("mssql.hyperscale-log-components"), 10),
-            (declared("mssql.pool-operational"), 21),
+            (declared("mssql.pool-operational"), 22),
         ] {
             let advertised = declared_budget(recipe);
             assert_eq!(

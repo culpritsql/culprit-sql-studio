@@ -99,6 +99,7 @@ fn is_a_stop(stop: CollectionStop) -> bool {
         | CollectionStop::Cancelled
         | CollectionStop::CancellationUnconfirmed
         | CollectionStop::TimedOut
+        | CollectionStop::AfterSlowPart
         | CollectionStop::AdmissionExpired
         | CollectionStop::PageLimit
         | CollectionStop::QueryLimit

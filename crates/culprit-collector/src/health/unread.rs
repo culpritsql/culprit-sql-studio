@@ -228,7 +228,7 @@ fn word(missing: &MissingRead, cause: Option<&UnreadCause>) -> &'static str {
             (CollectionStop::PressureUnavailable, _) => "load-unknown",
             (CollectionStop::DatabaseUnavailable, _) => "unavailable",
             (CollectionStop::RowLimit | CollectionStop::ByteLimit, _) => "too-much",
-            (CollectionStop::TimedOut, _) if only_sources => "too-slow",
+            (CollectionStop::TimedOut | CollectionStop::AfterSlowPart, _) if only_sources => "too-slow",
             (CollectionStop::TimedOut, _) | (_, Some(DatabaseFailure::Timeout)) => "late",
             (_, Some(DatabaseFailure::Permission)) => "denied",
             (_, Some(DatabaseFailure::Unavailable)) => "unreachable",

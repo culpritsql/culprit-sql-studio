@@ -136,6 +136,8 @@ pub enum CollectionStop {
     Cancelled,
     CancellationUnconfirmed,
     TimedOut,
+    /// An earlier part of the same read took the server so long that nobody asked for this one.
+    AfterSlowPart,
     /// The collector itself wasn't ready in time to start the read that it had just admitted. Nothing was sent.
     AdmissionExpired,
     PageLimit,
@@ -174,6 +176,7 @@ impl CollectionStop {
     pub fn message(self) -> crate::i18n::Message {
         match self {
             Self::TimedOut => crate::message!("model.limits.timeout"),
+            Self::AfterSlowPart => crate::message!("collection.after_slow_part"),
             Self::CancellationUnconfirmed => crate::message!("collection.cancellation_unconfirmed"),
             Self::SourceNotReady => crate::message!("collection.source_not_ready"),
             Self::ClockMovedBack => crate::message!("collection.clock_moved_back"),

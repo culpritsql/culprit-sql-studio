@@ -25,23 +25,23 @@ fn replies(final_identity: Rec) -> Vec<crate::read::ReadResult<Vec<Rec>>> {
         Ok(vec![metadata()]),
         Ok(vec![epoch(100)]),
         Ok(vec![super::tests::clock(false, "2020-01-01T06:02:00Z")]),
+        Ok(culprit_mssql_knowledge::resources::reads::schedulers::fixture::fixture_columns()),
+        Ok(vec![culprit_mssql_knowledge::resources::reads::schedulers::fixture::schedulers_row()]),
         Ok(vec![super::tests::temp_space_row()]),
         Ok(vec![culprit_mssql_knowledge::operations::reads::fixture::temp_log_layout_row()]),
         Ok(vec![culprit_mssql_knowledge::operations::reads::fixture::temp_log_row()]),
-        Ok(vec![culprit_mssql_knowledge::resources::reads::memory_clerks::fixture::row()]),
         Ok(vec![culprit_mssql_knowledge::resources::reads::tempdb_metadata_memory::fixture::layout_row()]),
         Ok(vec![culprit_mssql_knowledge::resources::reads::tempdb_metadata_memory::fixture::row()]),
         Ok(vec![replace(&instance_pressure_row(), &[("observed_at", Val::Text("2020-01-01T06:02:00.5Z".into()))])]),
-        Ok(culprit_mssql_knowledge::resources::reads::schedulers::fixture::fixture_columns()),
-        Ok(vec![culprit_mssql_knowledge::resources::reads::schedulers::fixture::schedulers_row()]),
-        Ok(vec![culprit_mssql_knowledge::resources::reads::performance::fixture::instance_row(
-            "2020-01-01T06:02:00.5Z",
-        )]),
         Ok(vec![replace(
             &culprit_mssql_knowledge::resources::reads::processors::fixture::row(),
             &[("observed_at", Val::Text("2020-01-01T06:02:00.5Z".into()))],
         )]),
         Ok(vec![culprit_mssql_knowledge::request_work::compiler::reads::fixture::row()]),
+        Ok(vec![culprit_mssql_knowledge::resources::reads::performance::fixture::instance_row(
+            "2020-01-01T06:02:00.5Z",
+        )]),
+        Ok(vec![culprit_mssql_knowledge::resources::reads::memory_clerks::fixture::row()]),
         Ok(vec![super::tests::clock(false, "2020-01-01T06:02:01Z")]),
         Ok(vec![final_identity]),
         Ok(vec![epoch(100)]),
@@ -162,7 +162,7 @@ async fn the_emitted_shared_partition_is_the_existing_native_process_generation_
 
 #[tokio::test]
 async fn unavailable_tempdb_log_keeps_the_independent_data_population_and_does_not_requery() {
-    const LOG_LAYOUT_REPLY: usize = 4;
+    const LOG_LAYOUT_REPLY: usize = 6;
     for (field, value, expected) in [
         ("log_permission", Val::Int(0), SourceFailure::missing(rights::INSTANCE_STATE.named)),
         ("metadata_visible", Val::Int(0), SourceFailure::missing(rights::TEMPDB_DEFINITION.named)),
@@ -205,7 +205,7 @@ async fn unavailable_tempdb_log_keeps_the_independent_data_population_and_does_n
 
 #[tokio::test]
 async fn metadata_memory_feature_and_data_visibility_remain_separate_without_withdrawing_existing_shared_sources() {
-    const METADATA_LAYOUT_REPLY: usize = 7;
+    const METADATA_LAYOUT_REPLY: usize = 8;
     for (field, value, state, error) in [
         ("metadata_enabled", Val::Int(0), SourceState::Collected, None),
         ("metadata_enabled", Val::Null, SourceState::Partial, None),
@@ -242,4 +242,45 @@ async fn metadata_memory_feature_and_data_visibility_remain_separate_without_wit
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
         assert_eq!(source.trace.close_count(), 1);
     }
+}
+
+const CONFIRMED_AT: usize = 15;
+
+/// The driver keeps its session after one statement that ran out of time, and none after two. So the server isn't asked
+/// for another source, only at the end whether it is still the same one.
+#[tokio::test]
+async fn a_statement_out_of_time_costs_its_source_and_what_comes_after_it_but_nothing_that_was_read() {
+    use culprit_mssql_knowledge::session::scripted::Pinned;
+    // The first reply of each source, in the order in which they are read.
+    let first_replies = [3, 5, 6, 8, 10, 11, 12, 13, 14];
+    for (position, first) in first_replies.into_iter().enumerate() {
+        let mut replies = replies(metadata());
+        replies.truncate(first);
+        replies.push(Err(crate::read::ReadError::Stopped(CollectionStop::TimedOut)));
+        replies.extend(self::replies(metadata()).split_off(CONFIRMED_AT));
+        let reader = FakeRead::new(replies).with_binding(Pinned);
+        let mut source = operational(reader, &subject(), &budget()).unwrap();
+        let frame = source.observe().await.unwrap();
+        assert_eq!(frame.sources.len(), first_replies.len());
+        for (at, read) in frame.sources.iter().enumerate() {
+            assert!(read.is_valid(), "{read:?}");
+            match at.cmp(&position) {
+                std::cmp::Ordering::Less => assert_eq!(read.state, supplied_state(&read.source), "{}", read.source),
+                std::cmp::Ordering::Equal => {
+                    assert_eq!((read.stopped, read.time_limit_ms.is_some()), (Some(CollectionStop::TimedOut), true));
+                }
+                std::cmp::Ordering::Greater => {
+                    assert_eq!(read.stopped, Some(CollectionStop::AfterSlowPart), "{}", read.source);
+                }
+            }
+        }
+        assert!(source.verify().await.unwrap(), "after {}", frame.sources[position].source);
+        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    }
+    // Without an answer to that question nobody knows whose rows these are.
+    let mut twice = replies(metadata());
+    twice.truncate(5);
+    twice.extend([0, 1].map(|_| Err(crate::read::ReadError::Stopped(CollectionStop::TimedOut))));
+    let mut source = operational(FakeRead::new(twice).with_binding(Pinned), &subject(), &budget()).unwrap();
+    assert_eq!(CollectionStop::from_error(&source.observe().await.err().unwrap()), CollectionStop::TimedOut);
 }

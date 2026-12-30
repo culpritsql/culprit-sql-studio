@@ -106,7 +106,7 @@ pub struct InstanceOperational;
 impl DeclaredRecipe for InstanceOperational {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.shared-operational"),
-        version: 13,
+        version: 14,
         purpose: RecipePurpose::Baseline,
         subjects: &[RecipeSubject::Shared(SharedResourceKind::Instance)],
         editions: &[],
@@ -187,7 +187,7 @@ pub struct PoolOperational;
 impl DeclaredRecipe for PoolOperational {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.pool-operational"),
-        version: 3,
+        version: 4,
         purpose: RecipePurpose::Baseline,
         subjects: &[RecipeSubject::Shared(SharedResourceKind::Pool)],
         editions: &[crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE],

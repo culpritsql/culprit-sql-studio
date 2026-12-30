@@ -9,6 +9,7 @@ mod tests;
 
 use super::point;
 use crate::activity::profile::ActivityBinding;
+use crate::capture_room::leaves_time;
 use crate::catalog::database_properties::DATABASE_PROPERTIES_SOURCE;
 use crate::database_identity::GovernanceProjection;
 use crate::operations::current::{OperationalBatch, OperationalFrame, OperationalPopulation};
@@ -17,12 +18,14 @@ use crate::resources::log_rates::CONFIGURED_LOG_RATES_SOURCE;
 use crate::rights;
 use crate::row::invalid_data;
 use crate::session::{
-    FrozenDeclaration, FrozenRequest, MAX_BUFFERED_FAMILY_ROWS, Opening, SqlServerSession, source_failure,
+    FrozenDeclaration, FrozenRequest, MAX_BUFFERED_FAMILY_ROWS, Opening, SqlServerSession, missing_reason,
+    source_failure,
 };
 use crate::subject::{self, observation::HeldSubject};
 use culprit_model::time::canonical_time;
 use culprit_model::{ErrorCode, Result, SourceFailure, StateSourceCoverage, UtcInstant, error::DeclaredRight};
-use culprit_protocol::{CollectionBudget, CollectionStop, CollectionSubject, NativeReadContext};
+use culprit_protocol::{CollectionBudget, CollectionStop, CollectionSubject, NativeReadContext, slow_source};
+use std::time::{Duration, Instant};
 struct Observed {
     owner: subject::Identity,
     until: String,
@@ -63,7 +66,7 @@ impl Capture {
     }
     fn populations(&self) -> Result<Populations> {
         let of_server = subject::is_shared(&self.subject)?.then_some(reads::InstanceOperational::RECIPE.rights.named);
-        Ok(Populations::new(self.budget.max_snapshot_rows, of_server))
+        Ok(Populations::new(&self.budget, of_server))
     }
     fn admit_profile(&self, owner: &subject::Identity) -> Result<()> {
         let Some(profile @ ActivityBinding::Builtin(_)) = &self.profile else {
@@ -115,18 +118,21 @@ impl Capture {
             }
             point::Availability::Available => {}
         }
-        let remaining = match rows.remaining(&source) {
-            Ok(remaining) => remaining,
+        let room = match rows.room(family) {
+            Ok(room) => room,
             Err(unread) => return Ok(*unread),
         };
         let held = HeldSubject::new(owner, self.profile.as_ref());
-        held.admit(io).await?;
-        let result = family.read(io, remaining.min(MAX_BUFFERED_FAMILY_ROWS), Some(owner)).await;
+        let connection = io.connection_generation();
+        let result = match held.admit(io).await {
+            Ok(()) => family.read(io, room, Some(owner)).await,
+            Err(error) => Err(error),
+        };
         held.confirm_after(io, &result)?;
         if local {
             local::validate(owner, family, &result)?;
         }
-        rows.record(family, result)
+        rows.record(family, result, io.still_holds(connection))
     }
     async fn opening(
         &self,
@@ -190,25 +196,45 @@ fn name_process(
 struct Populations {
     batches: Vec<OperationalBatch>,
     remaining: usize,
+    began: Instant,
+    budget: CollectionBudget,
+    /// The server stopped the statement of a source at its time limit.
+    too_slow: bool,
     /// What a login needs for everything about a whole server. In one database each source has its own.
     rights: Option<&'static [DeclaredRight]>,
 }
 impl Populations {
-    fn new(limit: u32, rights: Option<&'static [DeclaredRight]>) -> Self {
-        Self { batches: vec![], remaining: limit as usize, rights }
+    fn new(budget: &CollectionBudget, rights: Option<&'static [DeclaredRight]>) -> Self {
+        let remaining = budget.max_snapshot_rows as usize;
+        Self { batches: vec![], remaining, began: Instant::now(), budget: budget.clone(), too_slow: false, rights }
     }
-    /// Without room for another row the group that comes next stays unread. The groups before it keep their rows.
-    fn remaining(&self, source: &str) -> std::result::Result<usize, Box<StateSourceCoverage>> {
-        if self.remaining == 0 {
-            let stop = CollectionStop::RowLimit;
-            return Err(StateSourceCoverage::unavailable(source.into(), stop.error().code, Some(stop)).into());
-        }
-        Ok(self.remaining)
+    /// How many rows the source that comes next may bring. Without room for another row, or without time for another
+    /// statement, it stays unread, and the sources before it keep their rows.
+    ///
+    /// The session goes on after one statement that ran out of time, but it ends with a second one. The question whether all
+    /// of this comes from one server is still to come, and without its answer no row would count. So a server that was too
+    /// slow once is only asked that.
+    fn room(&self, family: point::Family) -> std::result::Result<usize, Box<StateSourceCoverage>> {
+        self.has_room(family.source().name)?;
+        Ok(self.remaining.min(MAX_BUFFERED_FAMILY_ROWS))
     }
+    fn has_room(&self, source: &str) -> std::result::Result<(), Box<StateSourceCoverage>> {
+        let left = Duration::from_millis(self.budget.total_timeout_ms.into()).saturating_sub(self.began.elapsed());
+        let stop = if self.too_slow || !leaves_time(&self.budget, left) {
+            CollectionStop::AfterSlowPart
+        } else if self.remaining == 0 {
+            CollectionStop::RowLimit
+        } else {
+            return Ok(());
+        };
+        Err(StateSourceCoverage::unavailable(source.into(), stop.error().code, Some(stop)).into())
+    }
+    /// `goes_on` says whether the session is still the one that the statements of this source were sent to.
     fn record(
         &mut self,
         family: point::Family,
         result: Result<Option<OperationalBatch>>,
+        goes_on: bool,
     ) -> Result<StateSourceCoverage> {
         let source = family.source().name.to_owned();
         let rights = self.rights.unwrap_or(family.source().needs);
@@ -218,7 +244,16 @@ impl Populations {
                 Ok(()) => self.push(batch),
                 Err(error) => source_failure(source, error, rights),
             },
-            Err(error) => source_failure(source, error, rights),
+            Err(error) => {
+                let limit = Duration::from_millis(self.budget.statement_timeout_ms.into());
+                match slow_source::gap(&source, &missing_reason(error.clone()), limit, goes_on) {
+                    Some(gap) => {
+                        self.too_slow = true;
+                        Ok(gap)
+                    }
+                    None => source_failure(source, error, rights),
+                }
+            }
         }
     }
     fn push(&mut self, batch: OperationalBatch) -> Result<StateSourceCoverage> {
@@ -267,7 +302,7 @@ impl FrozenDeclaration for Capture {
             sources.push(self.family(io, &owner, *family, visible, &mut rows).await?);
         }
         if detail == GovernanceProjection::ConfiguredLogRates {
-            let room = rows.remaining(CONFIGURED_LOG_RATES_SOURCE);
+            let room = rows.has_room(CONFIGURED_LOG_RATES_SOURCE);
             sources.push(match (read.configured_log_rates, room) {
                 (Ok(Some(_)), Err(unread)) => *unread,
                 (Ok(Some(point)), Ok(_)) => {

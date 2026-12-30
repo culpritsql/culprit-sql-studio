@@ -100,7 +100,7 @@ async fn constructing_shared_oom_and_pool_operational_profiles_is_read_free_with
     let caller = budget();
     assert!(culprit_mssql_knowledge::operations::reads::current::pool::is_pool(&subject));
     let limits = native_budget(&subject, &caller);
-    assert_eq!(limits.max_queries, 22, "shared tempdb retains its own admission and native point");
+    assert_eq!(limits.max_queries, 23, "shared tempdb retains its own admission and native point");
     assert_eq!(limits.max_snapshot_rows, caller.max_snapshot_rows);
     assert_eq!(limits.page_bytes, 512 * 1024);
     assert_eq!(limits.total_bytes, 8 * 1024 * 1024);
@@ -194,6 +194,6 @@ fn memory_failure_subject_refusals_and_the_independent_pool_operational_route_st
     let subject = subject();
     assert!(culprit_mssql_knowledge::operations::reads::current::pool::is_pool(&subject));
     let source = operational(FakeRead::new(vec![]), &subject, &budget()).unwrap();
-    assert_eq!(native_budget(&subject, &budget()).max_queries, 22);
+    assert_eq!(native_budget(&subject, &budget()).max_queries, 23);
     assert!(source.trace.calls().is_empty());
 }

@@ -259,6 +259,11 @@ pub trait SqlServerSession: Send {
     fn connection_generation(&self) -> Option<u64> {
         None
     }
+    /// Only then may a read go on after a statement that ran into its time limit. The driver keeps a session for that when
+    /// SQL Server has confirmed the stop.
+    fn still_holds(&self, connection: Option<u64>) -> bool {
+        culprit_protocol::slow_source::is_same_session(connection, self.connection_generation())
+    }
     async fn close(&mut self) -> culprit_protocol::SourceShutdown;
 }
 

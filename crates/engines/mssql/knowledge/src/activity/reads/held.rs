@@ -327,12 +327,8 @@ impl<R: SqlServerSession> ActivityReader<R> {
     pub fn connection_generation(&self) -> Option<u64> {
         self.io.connection_generation()
     }
-    /// Whether this is provably still the session that it was. One that doesn't say which it is proves nothing.
-    ///
-    /// Only then may a read go on after a statement that ran into its time limit. The driver keeps a session for that when
-    /// SQL Server has confirmed the stop.
     fn still_holds(&self, connection: Option<u64>) -> bool {
-        connection.is_some() && self.connection_generation() == connection
+        self.io.still_holds(connection)
     }
     /// What SQL Server refused to show costs only that part of an answer. The read goes on if the refusal left it its
     /// connection, and every other error still stops it.

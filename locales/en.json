@@ -3553,6 +3553,7 @@
   "collection.admission.unsupported_layout": "This workspace contains an unsupported collection safety journal. Keep its files and verify that the earlier database work has stopped before using a different workspace.",
   "collection.admission.wrong_observation": "That observation does not match the workspace's pending database work.",
   "collection.admission_expired": "The collector wasn't ready to start this read within five seconds, so nothing was sent to the database.",
+  "collection.after_slow_part": "An earlier part of this read took the server too long, so it wasn't asked for this one.",
   "collection.azure_sql_only": "Telemetry collection currently supports Azure SQL Database.",
   "collection.azure_sql_primary_only": "Background collection requires a confirmed Azure SQL primary replica",
   "collection.calls_without_entry": "The list of statements in {source} is full. The server has counted {calls} calls across all its databases without saying of which statement.",

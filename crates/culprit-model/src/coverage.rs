@@ -2628,6 +2628,7 @@ mod tests {
             CollectionStop::ClockMovedBack,
             CollectionStop::DatabaseUnavailable,
             CollectionStop::AdmissionExpired,
+            CollectionStop::AfterSlowPart,
             CollectionStop::NoConnection,
             CollectionStop::RowLimit,
         ] {

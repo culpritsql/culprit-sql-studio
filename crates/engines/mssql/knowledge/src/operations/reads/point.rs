@@ -39,17 +39,19 @@ pub fn families() -> Vec<Family> {
         .collect()
 }
 
+/// The schedulers come first, because they open an incident and are quick to read. Then come the short sources, and at last
+/// the lists that grow with the server. So a server that gets too slow on the way has already said what matters most.
 pub fn shared_families() -> Vec<Family> {
     vec![
+        Family::Schedulers,
         Family::Operation(native::Kind::Temp),
         Family::Operation(native::Kind::TempLog),
-        Family::MemoryClerks,
         Family::TempdbMetadataMemory,
         Family::InstanceResources,
-        Family::Schedulers,
-        Family::PerformanceCounters,
         Family::ProcessorTopology,
         Family::CompilationGateways,
+        Family::PerformanceCounters,
+        Family::MemoryClerks,
     ]
 }
 impl Family {

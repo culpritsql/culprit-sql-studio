@@ -1,0 +1,59 @@
+//! What a statement that ran out of time costs an answer of several sources: only the source that it was for.
+//!
+//! This holds only if the session goes on. Without it nobody can ask any more whether all of the answer comes from one
+//! server, and then nothing of it counts. This rule is the same on every engine. Only the engine knows how its server ends
+//! a statement.
+use crate::{CollectionStop, activity::MissingReason};
+use culprit_model::{Result, SourceFailure, StateSourceCoverage};
+use std::time::Duration;
+
+/// Whether this is provably still the session that it was. One that doesn't say which it is proves nothing.
+pub fn is_same_session(before: Option<u64>, now: Option<u64>) -> bool {
+    before.is_some() && before == now
+}
+
+/// The gap in place of this source. `None` if something else went wrong, or if the session ended with the statement.
+pub fn gap(
+    source: &str,
+    reason: &Result<MissingReason>,
+    time_limit: Duration,
+    session_goes_on: bool,
+) -> Option<StateSourceCoverage> {
+    let is_late = session_goes_on && matches!(reason, Ok(MissingReason::NotInTime));
+    is_late.then(|| {
+        let failure = SourceFailure::not_in_time(time_limit);
+        StateSourceCoverage::unavailable(source.into(), failure, Some(CollectionStop::TimedOut))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_model::ErrorCode;
+
+    #[test]
+    fn only_a_statement_that_ran_out_of_time_on_a_session_that_goes_on_leaves_a_gap() {
+        let limit = Duration::from_secs(1);
+        let late = Ok(MissingReason::NotInTime);
+        let left = gap("runs", &late, limit, true).unwrap();
+        assert!(left.is_valid(), "{left:?}");
+        assert_eq!((left.source.as_str(), left.records), ("runs", 0));
+        assert_eq!((left.stopped, left.time_limit_ms), (Some(CollectionStop::TimedOut), Some(1_000)));
+        assert_eq!(gap("runs", &late, limit, false), None, "nobody knows whose rows the others are");
+        for other in [
+            Ok(MissingReason::Refused { code: ErrorCode::PermissionDenied }),
+            Ok(MissingReason::LimitReached),
+            Err(CollectionStop::Cancelled.error()),
+        ] {
+            assert_eq!(gap("runs", &other, limit, true), None, "{other:?}");
+        }
+    }
+
+    #[test]
+    fn a_session_without_a_number_proves_nothing() {
+        assert!(is_same_session(Some(1), Some(1)));
+        for (before, now) in [(Some(1), Some(2)), (Some(1), None), (None, Some(1)), (None, None)] {
+            assert!(!is_same_session(before, now), "{before:?} {now:?}");
+        }
+    }
+}

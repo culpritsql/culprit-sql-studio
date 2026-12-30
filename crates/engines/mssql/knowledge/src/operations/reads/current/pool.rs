@@ -9,18 +9,20 @@ use culprit_protocol::CollectionTarget;
 /// What a login needs for the state of the pool.
 const RIGHTS: &[DeclaredRight] = reads::PoolOperational::RECIPE.rights.named;
 
+/// In this order for the same reasons as those of a server.
 pub(super) const FAMILIES: [point::Family; 5] = [
-    point::Family::MemoryClerks,
     point::Family::Schedulers,
+    point::Family::Operation(crate::operations::reads::Kind::Temp),
     point::Family::PerformanceCounters,
     point::Family::FileIo,
-    point::Family::Operation(crate::operations::reads::Kind::Temp),
+    point::Family::MemoryClerks,
 ];
 
 pub(super) fn bounded_budget(caller: &CollectionBudget) -> CollectionBudget {
     // Azure profile1 + three native anchor/process/roster observations3x3 + five pressure admissions5
-    // + clerks1/scheduler-layout+rows2/counters1/files1/tempdb1 = 21.
-    const MAX_READER_QUERIES: u32 = 21;
+    // + clerks1/scheduler-layout+rows2/counters1/files1/tempdb1 = 21. After a statement that ran out of time, the driver asks
+    // for the state of its session = 22.
+    const MAX_READER_QUERIES: u32 = 22;
     const MAX_CURRENT_ROWS: u32 = 10_000;
     const MAX_PAGE_BYTES: u32 = 512 * 1024;
     const MAX_TOTAL_BYTES: u32 = 8 * 1024 * 1024;
@@ -58,7 +60,7 @@ pub(super) async fn read(
     before: &Context,
     budget: &CollectionBudget,
 ) -> Result<OperationalFrame> {
-    let mut rows = Populations::new(budget.max_snapshot_rows, Some(RIGHTS));
+    let mut rows = Populations::new(budget, Some(RIGHTS));
     let mut sources = Vec::new();
     for family in FAMILIES {
         let Some(_) = before.scope.observed() else {
@@ -72,23 +74,25 @@ pub(super) async fn read(
             sources.push(StateSourceCoverage::unavailable(family.source().name.into(), failure, None));
             continue;
         };
-        let remaining = match rows.remaining(family.source().name) {
-            Ok(remaining) => remaining,
+        let room = match rows.room(family) {
+            Ok(room) => room,
             Err(unread) => {
                 sources.push(*unread);
                 continue;
             }
         };
         before.current.check_transport(reader)?;
-        crate::resources::reads::admission::admit_pool_resources(reader)
-            .await
-            .map_err(crate::session::ReadError::into_error)?;
+        let connection = reader.connection_generation();
+        let admitted = crate::resources::reads::admission::admit_pool_resources(reader).await;
         before.current.check_transport(reader)?;
-        let result = read_family(reader, family, before, remaining.min(MAX_BUFFERED_FAMILY_ROWS)).await;
+        let result = match admitted.map_err(crate::session::ReadError::into_error) {
+            Ok(_) => read_family(reader, family, before, room).await,
+            Err(error) => Err(error),
+        };
         if let Err(changed) = before.current.check_transport(reader) {
             return Err(result.err().unwrap_or(changed));
         }
-        sources.push(rows.record(family, result)?);
+        sources.push(rows.record(family, result, reader.still_holds(connection))?);
     }
     let after = before.recheck(reader).await?;
     let authority = before.authority(&after)?;

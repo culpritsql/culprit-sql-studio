@@ -283,18 +283,18 @@ fn shared_operational_replies(final_meta: NativeRow) -> Replies {
         Ok(vec![instance_metadata()]),
         Ok(vec![instance_epoch(100)]),
         Ok(vec![clock(false, "2020-01-01T06:02:00Z")]),
+        Ok(scheduler_columns()),
+        Ok(vec![schedulers_row()]),
         Ok(vec![replace(&space_row(), &[("database_name", Val::Null)])]),
         Ok(vec![temp_log_layout_row()]),
         Ok(vec![temp_log_row()]),
-        Ok(vec![memory_clerks_row()]),
         Ok(vec![tempdb_metadata_layout_row()]),
         Ok(vec![tempdb_metadata_row()]),
         Ok(vec![replace(&instance_pressure(), &[("observed_at", Val::Text("2020-01-01T06:02:00.5Z".into()))])]),
-        Ok(scheduler_columns()),
-        Ok(vec![schedulers_row()]),
-        Ok(vec![instance_performance_row("2020-01-01T06:02:00.5Z")]),
         Ok(vec![replace(&processor_row(), &[("observed_at", Val::Text("2020-01-01T06:02:00.5Z".into()))])]),
         Ok(vec![compiler_gateway_row()]),
+        Ok(vec![instance_performance_row("2020-01-01T06:02:00.5Z")]),
+        Ok(vec![memory_clerks_row()]),
         Ok(vec![clock(false, "2020-01-01T06:02:01Z")]),
         Ok(vec![final_meta]),
         Ok(vec![instance_epoch(100)]),
@@ -554,16 +554,16 @@ fn pool_operational_replies() -> Replies {
         Ok(vec![process()]),
         Ok(roster()),
         Ok(vec![pressure()]),
-        Ok(vec![memory_clerks_row()]),
-        Ok(vec![pressure()]),
         Ok(scheduler_columns()),
         Ok(vec![schedulers_row()]),
+        Ok(vec![pressure()]),
+        Ok(vec![tempdb]),
         Ok(vec![pressure()]),
         Ok(counters),
         Ok(vec![pressure()]),
         Ok(vec![file]),
         Ok(vec![pressure()]),
-        Ok(vec![tempdb]),
+        Ok(vec![memory_clerks_row()]),
         Ok(vec![pool_current_member(UNTIL)]),
         Ok(vec![process()]),
         Ok(roster()),
@@ -602,7 +602,7 @@ async fn pool_operational_rejects_foreign_rows_and_preserves_readonly_anchor_rol
         [("database_name", Val::Text("fixture-db".into())), ("observed_at", Val::Text("2020-01-01T05:59:59Z".into()))]
     {
         let mut bad_tempdb = pool_operational_replies();
-        bad_tempdb[14] = Ok(vec![replace(&bad_tempdb[14].as_ref().unwrap()[0], &[change])]);
+        bad_tempdb[8] = Ok(vec![replace(&bad_tempdb[8].as_ref().unwrap()[0], &[change])]);
         let (mut src, _) = source(bad_tempdb, &request, Some(1));
         assert!(src.describe().await.is_err());
         assert!(src.read_page(TelemetryStream::OperationalSamples, None).await.is_err());

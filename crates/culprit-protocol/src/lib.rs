@@ -143,6 +143,7 @@ pub mod secondary_recovery;
 mod session;
 pub mod settings;
 mod shared_resource_scope;
+pub mod slow_source;
 mod snapshot;
 pub mod source_observation;
 pub mod source_overhead;

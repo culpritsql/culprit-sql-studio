@@ -263,6 +263,7 @@ impl Outcome {
             | CollectionStop::QueryLimit
             | CollectionStop::ByteLimit
             | CollectionStop::RowLimit
+            | CollectionStop::AfterSlowPart
             | CollectionStop::MissingDefinitions
             | CollectionStop::RetentionGap => Self::ReadFailed,
             // The saved connection is wrong, or it is known without its server that the read can't be answered there.

@@ -8,6 +8,14 @@ pub(crate) const EXPORT_BYTES: usize = 1_024;
 /// The source is read once more after the last statement.
 const RECHECK_RESERVE: Duration = Duration::from_secs(1);
 
+/// Whether a capture that has only `left` of its time may ask for another part, and still learn at its end whether all of
+/// them come from one server. One that has little time keeps half of it for that.
+pub(crate) fn leaves_time(budget: &CollectionBudget, left: Duration) -> bool {
+    let [statement, total] =
+        [budget.statement_timeout_ms, budget.total_timeout_ms].map(|ms| Duration::from_millis(ms.into()));
+    left >= (statement + RECHECK_RESERVE).min(total / 2)
+}
+
 pub struct CaptureRoom {
     rows_left: usize,
     bytes_left: usize,

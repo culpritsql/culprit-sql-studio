@@ -65,6 +65,7 @@ impl Ending {
                 CollectionStop::Pending
                 | CollectionStop::Cancelled
                 | CollectionStop::TimedOut
+                | CollectionStop::AfterSlowPart
                 | CollectionStop::AdmissionExpired
                 | CollectionStop::PageLimit
                 | CollectionStop::QueryLimit
