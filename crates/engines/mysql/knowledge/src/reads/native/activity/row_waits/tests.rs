@@ -62,6 +62,8 @@ pub(in crate::reads::native::activity) fn behind(waiter: u64, session: u64, wait
 pub(in crate::reads::native::activity) struct Polled {
     pub rows: Vec<MysqlActivityPoint>,
     pub unread: Vec<UnreadAnswer>,
+    /// Whether the poll claims to have everybody who waits. Else its number is a lower bound.
+    pub has_everybody: bool,
     /// The queries after the poll's own two.
     pub asked: Vec<(String, Vec<Value>, usize)>,
 }
@@ -93,9 +95,10 @@ pub(in crate::reads::native::activity) fn poll(
         reader.names_queues = true;
         let mut frame = observe(&mut reader, meta, &CollectionBudget::default(), earlier).await.unwrap();
         let sessions = frame.native_rows;
+        let has_everybody = frame.coverage.complete_scope || !frame.counted.is_empty();
         let unread = frame.open_questions.ask(&mut reader, meta, earlier, &mut frame.observations, sessions).await;
         assert!(frame.observations.iter().all(MysqlActivityPoint::is_valid));
-        Polled { rows: frame.observations, unread, asked: reader.queries.split_off(2) }
+        Polled { rows: frame.observations, unread, has_everybody, asked: reader.queries.split_off(2) }
     })
 }
 
@@ -222,6 +225,25 @@ fn a_queue_without_the_list_is_named_by_the_status_text() {
     // Somebody of another database has it.
     let polled = poll(&server(MARIADB, true), earlier, rows(), vec![text(&[8], "MariaDB")]);
     assert_eq!(polled.owners(3), [ActivityWaitOwner::Session { id: "8".into(), generation: None }]);
+}
+
+/// The server cuts a text of more than a megabyte, with about 1,300 who wait. It leaves out the headline of the list and the
+/// newest transactions, so whoever has the row is still there.
+#[test]
+fn a_cut_text_names_who_has_the_row_and_the_number_of_those_who_wait_is_a_lower_bound() {
+    let rows = vec![runs(3, 9, 1_400), runs(4, 8, 1_400), has_a_transaction(1)];
+    let list = [waits_in_the_text(4, 2), waits_in_the_text(3, 2), has_rows_in_the_text(1)].concat();
+    let (_, kept) = list.split_once("query id 28").unwrap();
+    let before = "History list length 6\n... truncated...\n";
+    let text = format!("{before}query id 28{kept}--------\nEND OF INNODB MONITOR OUTPUT\n");
+    let answer = vec![Rec::from_values(vec![("status", text.as_str().into())])];
+    let polled = poll(&server(MARIADB, true), &mut EarlierPolls::default(), rows, vec![Ok(answer)]);
+    assert_eq!((polled.owners(3), polled.status(3)), ([session(1)].as_slice(), ActivityBlockingStatus::OnlyCandidate));
+    assert!(polled.rows[polled.at(4)].wait.is_none(), "the text doesn't have it any more");
+    assert!(!polled.has_everybody);
+    let counted = CountedWaiters { at_least: 1, longest_ms: Some(Counter::new(7_000)) };
+    assert_eq!(polled.rows[polled.at(1)].counted_waiters(), Some(counted));
+    assert!(polled.rows.iter().all(|row| row.session_context.unnamed_waiters.is_none()));
 }
 
 /// The second way. The one that ran longest stands for all of them, and nobody says that it waits.

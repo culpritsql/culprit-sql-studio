@@ -362,6 +362,55 @@ async fn everybody_who_waits_for_a_row_is_one_incident_that_names_who_has_it_and
     control.disconnect().await.unwrap();
 }
 
+/// The server ends its status text at 1 MiB. With narrow rows that takes about 1,300 sessions that wait. It prints the row
+/// that each of them waits for, so a wide row fills the text with far fewer. Only a copy of the table has the new columns in
+/// its old rows.
+#[tokio::test]
+#[ignore = "requires the owned MySQL or MariaDB fixture"]
+async fn a_status_text_that_the_server_cut_still_names_who_has_the_row() {
+    const COLUMNS: usize = 60;
+    /// The headline of the list goes together with its beginning.
+    const LEFT_OUT: &str = "\n... truncated...\n";
+    let fixture = OwnedServer::open();
+    let mut control = fixture.control().await;
+    let version: String = control.query_first("SELECT VERSION()").await.unwrap().unwrap();
+    let limit = let_connect(&mut control, 400).await;
+    make_the_table(&mut control).await;
+    let wide: Vec<_> = (0..COLUMNS).map(|at| format!("ADD c{at} CHAR(30) NOT NULL DEFAULT '{:x<30}'", "")).collect();
+    control.query_drop(format!("ALTER TABLE culprit_queues {}, ALGORITHM=COPY", wide.join(","))).await.unwrap();
+    let line = Queue::behind_row(&fixture, 1, TOO_MANY_FOR_THE_LIST).await;
+    line.until_everybody(WORKS, &fixture).await;
+    tokio::time::sleep(WORTH_AN_INCIDENT).await;
+
+    let (_, _, text): (String, String, String) =
+        control.query_first("SHOW ENGINE INNODB STATUS").await.unwrap().unwrap();
+    let around = text.find("truncated").map(|at| text.get(at.saturating_sub(200)..at + 400));
+    assert!(text.contains(LEFT_OUT), "{version}: {} characters, {around:?}", text.len());
+
+    let mut captures = OwnedCaptures::new().unwrap();
+    let polled = fixture.capture_request(&mut captures, "cut-text", poll()).await;
+    let holder = line.holder.id().to_string();
+    let update = incidents(&polled, None);
+    assert_eq!(blamed(&update.checkpoint), BTreeSet::from([holder.clone()]), "{version}");
+    let counted = polled.records.iter().find_map(|record| match &record.record {
+        TelemetryRecord::Activity(row) if row.key.session.id == holder => row.counted_waiters(),
+        _ => None,
+    });
+    // MySQL 8 is asked for its lists instead, and they have everybody.
+    let reads_the_text = Flavor::of_version(&version) == Flavor::Mariadb || version.starts_with("5.7.");
+    assert_eq!(counted.is_some(), reads_the_text, "{version}: {counted:?}");
+    if let Some(counted) = counted {
+        let listed = text.matches("\nLOCK WAIT ").count();
+        assert!((1..TOO_MANY_FOR_THE_LIST).contains(&listed), "{version}: {listed} are in the text");
+        // Whoever stands where the server cut has only a part of its lines there.
+        assert!(listed.abs_diff(counted.at_least as usize) <= 1, "{version}: {listed} and not {counted:?}");
+    }
+    line.end().await;
+    control.query_drop("DROP TABLE culprit_queues").await.unwrap();
+    put_the_limit_back(&mut control, limit).await;
+    control.disconnect().await.unwrap();
+}
+
 /// The server makes its list of the sessions and that of their statements one after the other. A statement that ends in
 /// between is no gap, so a server with much short work doesn't keep its incidents open.
 #[tokio::test]

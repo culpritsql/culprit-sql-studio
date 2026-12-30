@@ -287,6 +287,7 @@ fn actor(id: u32, idle: bool) -> ActivityObservation {
             last_statement_ms: None,
             unseen_owners: Default::default(),
             unnamed_waiters: None,
+            waiters: None,
         }))),
     }));
     actor.client = Some(ActivityClient {

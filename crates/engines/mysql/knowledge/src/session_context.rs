@@ -7,8 +7,8 @@ use culprit_model::{
 use culprit_protocol::{
     MAX_BLOCKING_PARTICIPANTS,
     activity::{
-        ActivitySessionContext, BareSession, NativeSessionDetails, RunKey, RunningRequest, TransactionLog,
-        UnnamedWaiters,
+        ActivitySessionContext, BareSession, CountedWaiters, NativeSessionDetails, RunKey, RunningRequest,
+        TransactionLog, UnnamedWaiters,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -47,6 +47,10 @@ pub struct MysqlSessionContext {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub unnamed_waiters: Option<UnnamedWaiters>,
+    /// How many wait for the session, in all databases of the server, if its own list of them was cut.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub waiters: Option<CountedWaiters>,
 }
 impl MysqlSessionContext {
     /// What a session does, and how long ago its last statement ended if it does nothing.
@@ -78,6 +82,7 @@ impl MysqlSessionContext {
             last_statement_ms: None,
             unseen_owners: BTreeMap::new(),
             unnamed_waiters: None,
+            waiters: None,
         })
     }
 
@@ -121,6 +126,7 @@ impl NativeSessionDetails for MysqlSessionContext {
             && self.thread_name.as_deref().is_none_or(valid_activity_label)
             && (idle || self.last_statement_ms.is_none())
             && (self.unnamed_waiters.is_none() || key.request.is_some())
+            && self.waiters.is_none_or(|counted| counted.at_least > 0)
             && self.unseen_owners.len() <= MAX_BLOCKING_PARTICIPANTS as usize
             && self.unseen_owners.iter().all(|(owner, why)| is_name(owner) && is_said_well(why))
             && positive(&key.session.id)
@@ -142,6 +148,10 @@ impl NativeSessionDetails for MysqlSessionContext {
 
     fn unseen_owner(&self, owner: &str) -> Option<&DerivedUnseen> {
         self.unseen_owners.get(owner)
+    }
+
+    fn counted_waiters(&self) -> Option<CountedWaiters> {
+        self.waiters
     }
 
     fn unnamed_waiters(&self) -> Option<UnnamedWaiters> {
@@ -219,6 +229,7 @@ mod tests {
             last_statement_ms: None,
             unseen_owners: BTreeMap::new(),
             unnamed_waiters: None,
+            waiters: None,
         };
         let key = |generation: &str| ActivityKey {
             session: NativeActivityIdentity { id: "42".into(), generation: generation.into() },
@@ -257,6 +268,7 @@ mod tests {
             last_statement_ms: None,
             unseen_owners: BTreeMap::new(),
             unnamed_waiters: None,
+            waiters: None,
         }
     }
 

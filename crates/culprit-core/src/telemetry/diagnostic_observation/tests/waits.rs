@@ -354,6 +354,7 @@ fn only_counted(row: ActivityObservation, at_least: u32) -> ActivityObservation 
             last_statement_ms: None,
             unseen_owners: Default::default(),
             unnamed_waiters: Some(unnamed),
+            waiters: None,
         }))),
     }));
     row

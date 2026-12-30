@@ -424,6 +424,7 @@ async fn compatible_window_refuses_a_foreign_blocker_before_reporting_activity_c
                     last_statement_ms: None,
                     unseen_owners: Default::default(),
                     unnamed_waiters: None,
+                    waiters: None,
                 }))),
             }));
         }

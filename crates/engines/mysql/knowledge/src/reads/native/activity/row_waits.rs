@@ -204,14 +204,14 @@ pub(crate) fn show_status(status: &StatusTransactions, rows: &mut [MysqlActivity
         rows.iter().map(|row| (row.key.session.id.clone(), row.key.session.generation.clone())).collect();
     let waiting: HashMap<String, &WaitingTransaction> =
         status.waiting.iter().filter_map(|one| Some((one.session?.to_string(), one))).collect();
-    // On MySQL 5.7, somebody can be missing who only reads.
+    // Somebody can be missing: on MySQL 5.7 whoever only reads, and in a cut text whoever began last.
     let basis = if status.only_one_ahead().is_some() {
         ActivityBlockingStatus::Known
     } else {
         ActivityBlockingStatus::OnlyCandidate
     };
     let ahead = status.only_candidate().and_then(|one| in_front(one, &threads));
-    let mut found = false;
+    let mut found = ahead.as_ref().is_some_and(|ahead| count_the_waiting(status, ahead, rows));
     for row in rows {
         let Some(waits) = waiting.get(&row.key.session.id).filter(|_| row.key.request.is_some()) else { continue };
         found = true;
@@ -238,7 +238,22 @@ pub(crate) fn show_status(status: &StatusTransactions, rows: &mut [MysqlActivity
             wait.owners = vec![owner];
         }
     }
-    found || !status.incomplete
+    found || status.has_everybody_who_waits()
+}
+
+/// More wait than a cut text has, so the number of those in it is a lower bound. Whoever is ahead of them gets it. Whether
+/// that session is in the poll.
+fn count_the_waiting(status: &StatusTransactions, ahead: &ActivityWaitOwner, rows: &mut [MysqlActivityPoint]) -> bool {
+    let is_ahead = |row: &&mut MysqlActivityPoint| ahead.session().is_some_and(|session| session == row.key.session);
+    if !status.cut || status.waiting.is_empty() {
+        return false;
+    }
+    let Some(row) = rows.iter_mut().find(is_ahead) else { return false };
+    row.session_context.waiters = Some(CountedWaiters {
+        at_least: u32::try_from(status.waiting.len()).unwrap_or(u32::MAX),
+        longest_ms: status.waiting.iter().filter_map(|one| one.waited_ms).max().map(Counter::new),
+    });
+    true
 }
 
 /// `None` if the text doesn't say who it is. `threads` are those of the sessions in the poll.

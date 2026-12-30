@@ -6,8 +6,9 @@ use super::Blocker;
 use culprit_protocol::TransactionWaitOwner;
 
 const LIST: &str = "LIST OF TRANSACTIONS FOR EACH SESSION:";
-/// The server gives 1 MiB at most. For more it leaves out the beginning of the list, with its headline, and puts this line
-/// there. The list begins with the newest transactions, so the oldest are still in it.
+/// The server gives 1 MiB at most. For more it leaves out the beginning of the list with its headline, puts this line there,
+/// and goes on in the middle of a transaction. The list begins with the newest transactions, so the oldest are still in it.
+/// The sources of MySQL 5.7, 8.0 and 8.4 and of MariaDB 10.6, 10.11 and 11.8 all do it in this way.
 const CUT: &str = "... truncated...";
 const END: &str = "END OF INNODB MONITOR OUTPUT";
 const TRANSACTION: &str = "---TRANSACTION ";
@@ -23,8 +24,11 @@ pub struct StatusTransactions {
     /// Nobody knows from here on which table one of them has its locks. The text lists them only with a setting that is
     /// off by default, and then ten at most.
     pub ahead: Vec<LockingTransaction>,
-    /// The server cut the text, or one of the transactions couldn't be read. So another one can be ahead as well. How many
-    /// are missing isn't in the text.
+    /// The server left out the newest transactions, because there is a limit to its text. So more can wait than are listed.
+    /// Whoever holds up the others is usually older than all of them, so that one is still here. A newer one that isn't can
+    /// still be ahead as well.
+    pub cut: bool,
+    /// One of the transactions couldn't be read, or the text has no end. So nothing is known about who else is ahead.
     pub incomplete: bool,
     /// MySQL's text has no transaction that only reads, not even one that locked its rows with `LOCK IN SHARE MODE`. So
     /// the one that everybody waits for can be missing from it. MariaDB's text has them. Tried on 5.7.44 and 10.6.28.
@@ -99,7 +103,7 @@ impl StatusTransactions {
         // statement can add a transaction that doesn't exist, but it can't hide one.
         let start = lines.iter().position(|line| [LIST, CUT].contains(line))?;
         let ended = lines.iter().rev().take(3).any(|line| *line == END);
-        let mut incomplete = !ended || lines.contains(&CUT);
+        let (cut, mut incomplete) = (lines.contains(&CUT), !ended);
         let (mut waiting, mut with_locks, mut lacks_readers) = (Vec::new(), Vec::new(), false);
         // What stands before the first headline is the rest of a transaction that was cut.
         let blocks = lines[start + 1..].chunk_by(|_, next| !next.starts_with(TRANSACTION));
@@ -115,12 +119,17 @@ impl StatusTransactions {
         // Only a lock on a row can hold up somebody who waits for a row.
         let only_for_rows = waiting.iter().all(|one| one.lock.as_ref().is_some_and(|lock| lock.index.is_some()));
         with_locks.retain(|one| one.row_locks > 0 || !only_for_rows);
-        Some(Self { waiting, ahead: with_locks, incomplete, lacks_readers })
+        Some(Self { waiting, ahead: with_locks, cut, incomplete, lacks_readers })
+    }
+
+    /// Whether the text has everybody who waits.
+    pub fn has_everybody_who_waits(&self) -> bool {
+        !self.cut && !self.incomplete
     }
 
     /// The one transaction that everybody who waits is behind. `None` if the text leaves open who it is.
     pub fn only_one_ahead(&self) -> Option<&LockingTransaction> {
-        self.only_candidate().filter(|_| !self.lacks_readers)
+        self.only_candidate().filter(|_| !self.lacks_readers && !self.cut)
     }
 
     /// The only one in the text that everybody who waits can be behind.
@@ -374,10 +383,12 @@ MariaDB thread id 7, OS thread handle 281472360562688, query id 24 10.0.0.1 app
         let read = StatusTransactions::read(&cut).unwrap();
         assert_eq!(read.waiting.iter().map(|one| one.session).collect::<Vec<_>>(), [Some(1_005)]);
         assert_eq!(read.ahead.iter().map(|one| one.session).collect::<Vec<_>>(), [Some(8)]);
-        assert!(read.incomplete && read.only_one_ahead().is_none());
+        assert!(read.cut && !read.has_everybody_who_waits() && read.only_one_ahead().is_none());
+        assert_eq!(read.only_candidate().unwrap().session, Some(8), "the oldest one is still there");
 
         let without_an_end = whole.split_once(END).unwrap().0;
-        assert!(StatusTransactions::read(without_an_end).unwrap().incomplete);
+        let read = StatusTransactions::read(without_an_end).unwrap();
+        assert!(read.incomplete && !read.has_everybody_who_waits() && read.only_candidate().is_none());
     }
 
     #[test]
