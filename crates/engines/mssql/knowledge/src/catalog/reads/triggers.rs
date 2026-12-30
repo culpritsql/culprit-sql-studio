@@ -77,7 +77,7 @@ impl ReadRow for MssqlDmlTrigger {
         self.identity.key()
     }
     fn is_valid(&self) -> bool {
-        self.identity.is_valid() && MssqlDmlTrigger::is_valid(self)
+        MssqlDmlTrigger::is_valid(self)
     }
 }
 

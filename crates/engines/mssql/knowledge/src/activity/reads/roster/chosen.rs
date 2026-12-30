@@ -96,8 +96,9 @@ impl Roster {
         let mut next = VecDeque::from([asked]);
         while let Some(session) = next.pop_front() {
             for request in self.requests.get(&session).into_iter().flatten() {
+                // Who waits for nobody waits for 0, and no session has that number.
                 let Ok(blocker) = SessionNumber::try_from(request.waits_for) else { continue };
-                if blocker != 0 && !chain.contains_key(&blocker) {
+                if !chain.contains_key(&blocker) {
                     chain.insert(blocker, chain.len());
                     next.push_back(blocker);
                 }

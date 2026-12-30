@@ -72,7 +72,6 @@ impl<Source: StatementSource> StatementGrantSnapshot<Source> {
         let header = self.description.statement_snapshot().ok_or_else(invalid)?;
         let [coverage] = header.snapshot.sources.as_slice() else { return Err(invalid()) };
         if !valid_cache_capture(&self.capture)
-            || !header.plain
             || !DeclaredRead::StatementGrants.took(&self.description)
             || coverage.source != DeclaredRead::StatementGrants.source()
             || !header.is_valid()

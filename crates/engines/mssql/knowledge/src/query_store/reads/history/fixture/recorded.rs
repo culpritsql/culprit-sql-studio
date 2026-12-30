@@ -30,9 +30,14 @@ pub fn stores() -> Vec<Answers> {
     let counts = [1, 2, 17, 65].into_iter().flat_map(|plans| {
         [false, true].map(|families| Store { families, ..Default::default() }.with_plans((1..=plans).collect()))
     });
-    let layouts = (0..32).map(|layout| {
-        let [partitioned, tempdb, log_bytes] = [1, 2, 4].map(|bit| layout & bit != 0);
-        let store = Store { partitioned, tempdb, log_bytes, page_servers: layout / 8, families: false };
+    let optional = [false, true].into_iter().flat_map(|log_bytes| {
+        [false, true]
+            .into_iter()
+            .flat_map(move |tempdb| [false, true].map(|partitioned| (partitioned, tempdb, log_bytes)))
+    });
+    let layouts = (0..4).flat_map(|page_servers| optional.clone().map(move |columns| (page_servers, columns)));
+    let layouts = layouts.map(|(page_servers, (partitioned, tempdb, log_bytes))| {
+        let store = Store { partitioned, tempdb, log_bytes, page_servers, families: false };
         let mut answers = store.with_plans(vec![4, 5]);
         answers.push((&[ONE_ROW_A_PAGE], vec![]));
         answers
