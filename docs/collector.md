@@ -1805,6 +1805,9 @@ share it wait.
   The collector uses those measurements before starting a read. It defers all three under storage pressure.
   Once a query starts, it can read more pages than the test recorded. These tests do not cover elastic pools.
 - A read that goes out in spite of a shortage doesn't end the wait of the others.
+- The full lock investigation reserves no query memory. On a standalone server it runs while requests wait for memory
+  grants, and also while SQL Server reports that its own physical memory is low. It still waits if the whole server or the
+  address space of SQL Server is short of memory.
 - One investigation goes out during the wait for a busy CPU: what the running requests have done so far. It reads
   counters that the server keeps in memory, and somebody has to say what keeps the CPU busy. On a test server that was 54
   to 99 percent busy it took up to 23 ms of CPU, and up to 192 ms the first time.

@@ -50,7 +50,9 @@ impl DeclaredRecipe for BlockingChain {
             // the log of the database. The runs after it wrote nothing.
             data_reads: AtMost(766),
             log_writes: AtMost(242),
-            // Who waits for whom has to be known during a shortage of query memory too, so no statement here sorts or hashes.
+            // Who waits for whom has to be known during a shortage of query memory too, so no statement here sorts or hashes. A large
+            // grant can also make SQL Server say that its memory is low (process_physical_low). Then this read still runs, because
+            // that is when it's needed.
             memory_grants: AtMost(0),
             at_high_cpu: None,
         }),
