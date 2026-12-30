@@ -55,12 +55,12 @@ async fn approved_definition_rows_must_have_been_seen_during_this_read() {
     assert_eq!(page.decode(&[stale], true).unwrap().len(), 1);
 }
 
-async fn memory_coverage(can_still_read: bool, rows: usize) -> SnapshotScope {
-    let meta = metadata(180_000);
+async fn memory_coverage(version: u32, can_read: [bool; 2], rows: usize) -> SnapshotScope {
+    let meta = metadata(version);
     let member = member_at("192.0.2.8", &meta.at);
     let resource = crate::instance::decode_instance(&member).unwrap().identity;
     let access = |allowed| fields(&[("can_read", Some(if allowed { "t" } else { "f" }))]);
-    let replies = [member.clone(), access(true), member, access(can_still_read)].map(|row| Ok(vec![row]));
+    let replies = [member.clone(), access(can_read[0]), member, access(can_read[1])].map(|row| Ok(vec![row]));
     let mut reader = Reader { replies: replies.into(), ..Default::default() };
     let request = PageRequest {
         subject: CollectionSubject::Shared { resource },
@@ -77,10 +77,40 @@ async fn memory_coverage(can_still_read: bool, rows: usize) -> SnapshotScope {
 #[tokio::test]
 async fn memory_coverage_distinguishes_a_cut_page_from_losing_permission_after_the_read() {
     for (permission, rows, expected_complete) in [(true, 1, true), (true, 2, false), (false, 1, false)] {
-        let SnapshotScope::Available { complete, failure, .. } = memory_coverage(permission, rows).await else {
+        let SnapshotScope::Available { complete, failure, .. } =
+            memory_coverage(180_000, [true, permission], rows).await
+        else {
             panic!("the page was readable when collection began")
         };
         assert_eq!(complete, expected_complete);
         assert_eq!(failure.map(|reason| reason.code()), (!permission).then_some(ErrorCode::PermissionDenied));
+    }
+}
+
+/// `pg_read_all_stats` has these since 15. On an older server an administrator would grant what the login has already, and
+/// see no change.
+#[tokio::test]
+async fn a_login_that_may_not_see_the_shared_memory_reads_what_its_version_needs() {
+    let two = "SELECT ON pg_catalog.pg_shmem_allocations + EXECUTE ON FUNCTION pg_catalog.pg_get_shmem_allocations()";
+    for (version, right) in
+        [(130_000, two), (140_025, two), (150_000, "pg_read_all_stats"), (180_000, "pg_read_all_stats")]
+    {
+        let named = SourceFailure::missing(&[right]);
+        let SnapshotScope::Unavailable { failure, .. } = memory_coverage(version, [false, false], 1).await else {
+            panic!("{version}: nothing was read")
+        };
+        assert_eq!(failure, named, "{version}");
+        let SnapshotScope::Available { failure, .. } = memory_coverage(version, [true, false], 1).await else {
+            panic!("{version}: the page was readable when collection began")
+        };
+        assert_eq!(failure, Some(named), "{version}");
+        // A scan says the same.
+        let refused = crate::memory::permission_error(version);
+        let refusal = refused.diagnostic().and_then(|said| said.refusal.as_ref()).unwrap();
+        assert_eq!(refusal.labels(), ("missing-right", right.to_owned()), "{version}");
+    }
+    let guide = include_str!("../../../../../../../../docs/providers/postgres.md");
+    for grant in two.split(" + ") {
+        assert!(guide.contains(&format!("GRANT {grant} TO culprit_reader;")), "{grant}");
     }
 }

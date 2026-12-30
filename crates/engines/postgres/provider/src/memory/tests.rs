@@ -81,8 +81,9 @@ async fn native_allocation_access_uses_effective_role_and_object_privileges_with
         assert_eq!(reader.calls.len(), 1);
         assert_eq!(reader.calls[0].1, 2);
         let query = &reader.calls[0].0;
-        assert!(query.contains("'USAGE'") && !query.contains("'MEMBER'"));
+        // The server's own answer about the login, whichever role gave it the right.
         assert!(query.contains("has_table_privilege") && query.contains("has_function_privilege"));
+        assert!(!query.contains("pg_has_role"), "{query}");
         assert!(!query.contains("GRANT") && !query.contains("SET ROLE"));
     }
     let mut reader = Reader::new(Ok(vec![]));

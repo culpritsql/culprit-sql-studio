@@ -2,7 +2,7 @@
 use super::*;
 #[cfg(any(test, feature = "native-test-support"))]
 pub use crate::memory::MAX_ALLOCATIONS;
-pub use crate::memory::{Access, SOURCE_NAME, permission_error, supported};
+pub use crate::memory::{Access, SOURCE_NAME, permission_error, rights, supported};
 use culprit_model::native_counters::NativeCounterSet;
 
 pub async fn access<R: QueryRead>(reader: &mut R, version: u32) -> Result<Access> {
@@ -39,7 +39,7 @@ pub async fn read_snapshot<R: QueryRead>(reader: &mut R, host: &str, port: u16) 
     let before = metadata::read(reader, host, port).await?;
     match access(reader, before.version).await? {
         Access::Available => {}
-        Access::Restricted => return Err(permission_error()),
+        Access::Restricted => return Err(permission_error(before.version)),
         Access::Unsupported => return Err(CollectionStop::SourceChanged.error()),
     }
     let values = read(reader, before.version, &before.started_at, crate::memory::MAX_ALLOCATIONS).await?;

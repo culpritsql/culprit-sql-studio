@@ -13,7 +13,6 @@ use super::{
     recipes::{Releases, Route, TELEMETRY, check_release},
 };
 use crate::family::{
-    rights::ALL_STATS,
     statement_history::{StatementMemory, StatementRead},
     statement_selection::Selection,
     statement_texts,
@@ -562,7 +561,7 @@ impl PageObservation {
                                 source,
                                 complete: memory_after == native::memory::Access::Available && !cut,
                                 failure: (memory_after != native::memory::Access::Available)
-                                    .then(|| SourceFailure::missing(ALL_STATS)),
+                                    .then(|| SourceFailure::missing(native::memory::rights(after.version))),
                                 unread_counts: Vec::new(),
                                 part: part.clone(),
                                 unread_texts: None,
@@ -571,9 +570,10 @@ impl PageObservation {
                                 unproven_right: None,
                                 unplaced: None,
                             },
-                            native::memory::Access::Restricted => {
-                                SnapshotScope::Unavailable { source, failure: SourceFailure::missing(ALL_STATS) }
-                            }
+                            native::memory::Access::Restricted => SnapshotScope::Unavailable {
+                                source,
+                                failure: SourceFailure::missing(native::memory::rights(after.version)),
+                            },
                             native::memory::Access::Unsupported => SnapshotScope::NotApplicable { source },
                         };
                     }

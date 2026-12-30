@@ -48,12 +48,17 @@ GRANT pg_read_all_stats TO culprit_reader;
 GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO culprit_reader;
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO culprit_reader;
 
+-- Optional, for PostgreSQL 13 and 14: what the server uses its shared memory for
+GRANT SELECT ON pg_catalog.pg_shmem_allocations TO culprit_reader;
+GRANT EXECUTE ON FUNCTION pg_catalog.pg_get_shmem_allocations() TO culprit_reader;
+
 -- Run inside the target database for workload history and zero-cost virtual index testing:
 CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
 CREATE EXTENSION IF NOT EXISTS hypopg;
 ```
 
 - **What a login without these rights doesn't see**: PostgreSQL shows the value of a sequence only to a login that may read the sequence, and the column statistics of a table only to one that may read the table and all its rows. It raises no error for the others. Culprit asks once for each connection whether the login sees everything. If it doesn't, the report says so and names the right. With `SELECT` on a table the login can also read its rows, so leave out that grant if it mustn't. `BYPASSRLS` is needed only for tables with row policies. Both grants cover the objects that exist now, and `ALTER DEFAULT PRIVILEGES` covers later ones.
+- **Shared memory before PostgreSQL 15**: `pg_read_all_stats` includes the list of shared-memory allocations only since version 15. Before that, only a superuser sees it, so the login needs these two grants in the database that Culprit connects to. Without them only this list is missing, and the report names both.
 - **Recommended server settings**: Enable `track_io_timing = on` (data-file and temp I/O timings) and `pg_stat_statements.track_planning = on` (planner overhead) when permitted. On managed services such as RDS where `ALTER SYSTEM` is unavailable, Culprit emits safe database-scoped tuning advice (`ALTER DATABASE shop SET ...`) where applicable.
 - **Privilege-safe `EXPLAIN`**: Planning a query in PostgreSQL can invoke immutable/inlined SQL or PL/pgSQL functions. Culprit refuses elevated generic planning when untrusted roles' reachable functions could execute with the monitoring role's privileges, and always wraps plan checks in read-only transactions that roll back.
 
