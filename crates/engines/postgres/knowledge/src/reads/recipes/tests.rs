@@ -488,7 +488,7 @@ async fn run(read: &Registration, session: &mut Session, host: Host) -> Result<(
         }
         Route::Snapshot(recipe) => {
             let subject = match read.subject {
-                Database => CollectionSubject::Database,
+                Database | RecipeSubject::DatabaseWhenAsked => CollectionSubject::Database,
                 Shared(_) => CollectionSubject::Shared { resource: decode_instance(&member("127.0.0.1"))?.identity },
             };
             let owner = fixture_owner();
