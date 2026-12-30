@@ -7,7 +7,7 @@ use crate::{
 use culprit_check_kit::{
     declared_incident::{CaseKind, CaseWords, DeclaredCase, IncidentCase},
     incident_limit::{Extent, IncidentLimit},
-    named_parts::NamesPart,
+    named_parts::Names,
 };
 use culprit_model::{
     Counter, MeasurementScope, NativeIdentity, ObservationBounds, ResetMarker, Result,
@@ -92,7 +92,7 @@ impl DeclaredCase for MysqlConnectionRefusalInterval {
         responsible: crate::who::REFUSED_CONNECTIONS,
         // The server counts only those here that it refused because of this setting.
         // https://dev.mysql.com/doc/refman/8.4/en/server-status-variables.html
-        names: &[NamesPart {
+        names: &[Names::Part {
             kind: DerivedPartKind::Setting,
             shown_by: PartEvidence::EngineReported,
             name: |_| Some(PartName::new("max_connections")),

@@ -7,22 +7,18 @@ use culprit_model::{
 use culprit_protocol::derived_diagnosis::responsibility::{PartEvidence, Responsibility, StatementEvidence, Suspect};
 
 /// A node is short of something.
-pub const NODE_LOAD: Responsibility = Responsibility::OneOf {
-    who: &[Suspect::Statement(StatementEvidence::MeasuredWork), Suspect::Session(Role::Contributor)],
-    unknown: || message!("who.clickhouse.node"),
-};
+pub const NODE_LOAD: Responsibility = Responsibility::Unnamed { missing: || message!("who.clickhouse.node") };
 
 /// A node uses all that its control group gives it.
 pub const NODE_LIMIT: Responsibility = Responsibility::OneOf {
-    who: &[
-        Suspect::Part(DerivedPartKind::ServiceLimit, PartEvidence::ReachedLimit),
-        Suspect::Statement(StatementEvidence::MeasuredWork),
-        Suspect::Session(Role::Contributor),
-    ],
+    who: &[Suspect::Part(DerivedPartKind::ServiceLimit, PartEvidence::ReachedLimit)],
     unknown: || message!("who.clickhouse.node"),
 };
 
-/// A table has too many parts, or its merges don't keep up.
+/// The merges of a table don't keep up.
+pub const LATE_MERGES: Responsibility = Responsibility::Unnamed { missing: || message!("who.clickhouse.parts") };
+
+/// A table has too many parts.
 pub const PARTS: Responsibility = Responsibility::OneOf {
     who: &[Suspect::Statement(StatementEvidence::MeasuredWork), Suspect::Session(Role::Contributor)],
     unknown: || message!("who.clickhouse.parts"),
@@ -37,6 +33,9 @@ pub const FAILED_QUERY: Responsibility = Responsibility::OneOf {
     unknown: || message!("who.clickhouse.failed"),
 };
 
+/// The server failed at work that a query had left to it, and the row of that doesn't name the query's client.
+pub const FAILED_LATER: Responsibility = Responsibility::Unnamed { missing: || message!("who.clickhouse.failed") };
+
 /// A query waited for something that others had.
 pub const WAITING_QUERY: Responsibility = Responsibility::OneOf {
     who: &[
@@ -48,17 +47,11 @@ pub const WAITING_QUERY: Responsibility = Responsibility::OneOf {
 };
 
 /// A replica or a distributed table doesn't keep up.
-pub const REPLICATION: Responsibility = Responsibility::OneOf {
-    who: &[Suspect::Statement(StatementEvidence::MeasuredWork), Suspect::Session(Role::Contributor)],
-    unknown: || message!("who.clickhouse.replication"),
-};
+pub const REPLICATION: Responsibility = Responsibility::Unnamed { missing: || message!("who.clickhouse.replication") };
 
 /// The server can't change the rows of a table as somebody asked it to.
 pub const MUTATION: Responsibility = Responsibility::OneOf {
-    who: &[
-        Suspect::Part(DerivedPartKind::Maintenance, PartEvidence::EngineReported),
-        Suspect::Session(Role::Contributor),
-    ],
+    who: &[Suspect::Part(DerivedPartKind::Maintenance, PartEvidence::EngineReported)],
     unknown: || message!("who.clickhouse.replication"),
 };
 

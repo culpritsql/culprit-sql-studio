@@ -3,7 +3,7 @@ use crate::{diagnostic_incident::MysqlDiagnosticIncident, incidents::MysqlIncide
 use culprit_check_kit::{
     declared_incident::{CaseKind, CaseWords, DeclaredCase, IncidentCase},
     incident_limit::{Extent, IncidentLimit},
-    named_parts::NamesPart,
+    named_parts::Names,
 };
 use culprit_model::{Counter, NativeIdentity, parse_utc_instant, valid_digest};
 use culprit_model::{
@@ -120,7 +120,7 @@ impl DeclaredCase for InnodbWaitInterval {
         responsible: crate::who::STORAGE_ENGINE_WAITS,
         // The server counts a wait for the log buffer because that was too small. A free page or a lock can be missing for
         // other reasons. https://dev.mysql.com/doc/refman/8.4/en/server-status-variables.html
-        names: &[NamesPart {
+        names: &[Names::Part {
             kind: DerivedPartKind::Setting,
             shown_by: PartEvidence::EngineReported,
             name: |interval| {

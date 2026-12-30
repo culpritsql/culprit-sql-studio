@@ -4,7 +4,7 @@ use crate::diagnostic_incident::{YugabyteDiagnosticIncident, YugabyteIncidentFam
 use culprit_check_kit::{
     declared_incident::{CaseKind, CaseWords, DeclaredCase, HappenedAt, IncidentCase},
     incident_limit::{Extent, IncidentLimit},
-    named_parts::NamesPart,
+    named_parts::Names,
 };
 use culprit_model::{
     UtcInstant,
@@ -39,7 +39,7 @@ impl DeclaredCase for TooLargeFiles {
         limit: IncidentLimit::SAME_EVENT,
         responsible: crate::who::TEMPORARY_FILES,
         // The server writes the reason in words, and only this setting makes it end a query for it.
-        names: &[NamesPart {
+        names: &[Names::Part {
             kind: DerivedPartKind::Setting,
             shown_by: PartEvidence::EngineReported,
             name: |_| Some(PartName::new("temp_file_limit")),

@@ -1,21 +1,33 @@
-//! How a trouble names what is responsible for it without being a statement or a session: a job, a limit, a setting or the
-//! server's own maintenance.
+//! How a trouble names who or what is responsible for it: a session, a job, a limit, a setting or the server's own
+//! maintenance.
 //!
 //! Each kind of incident says it once, beside its rule. What a kind declares as responsible and nothing can name is a
 //! promise that no report keeps, so the tests of an engine look for it.
-use culprit_model::derived_diagnosis::DerivedPartKind;
-use culprit_protocol::derived_diagnosis::responsibility::{NamedPart, PartEvidence, PartName};
+use culprit_model::derived_diagnosis::{DerivedPartKind, DerivedParticipantRole};
+use culprit_protocol::derived_diagnosis::responsibility::{
+    Named, NamedPart, NamedSession, PartEvidence, PartName, SeenSession,
+};
 
-/// One suspect of a kind of incident, and how its row or its case names it.
-pub struct NamesPart<Seen: ?Sized> {
-    pub kind: DerivedPartKind,
-    pub shown_by: PartEvidence,
-    /// Only what the server says. `None` if it doesn't say it this time, and then nobody is named.
-    pub name: fn(&Seen) -> Option<PartName>,
+/// One suspect of a kind of incident, and how its row or its case names it. Each answers only with what the server says,
+/// and `None` if it doesn't say it this time. Then nobody is named.
+pub enum Names<Seen: ?Sized> {
+    Part { kind: DerivedPartKind, shown_by: PartEvidence, name: fn(&Seen) -> Option<PartName> },
+    Session { role: DerivedParticipantRole, session: fn(&Seen) -> Option<SeenSession> },
 }
 
-pub fn named_by<Seen: ?Sized>(names: &[NamesPart<Seen>], seen: &Seen) -> Vec<NamedPart> {
-    let named =
-        |part: &NamesPart<Seen>| Some(NamedPart { kind: part.kind, shown_by: part.shown_by, name: (part.name)(seen)? });
-    names.iter().filter_map(named).collect()
+impl<Seen: ?Sized> Names<Seen> {
+    fn named(&self, seen: &Seen) -> Option<Named> {
+        Some(match self {
+            Self::Part { kind, shown_by, name } => {
+                Named::Part(NamedPart { kind: *kind, shown_by: *shown_by, name: name(seen)? })
+            }
+            Self::Session { role, session } => {
+                Named::Session(Box::new(NamedSession { role: *role, session: session(seen)? }))
+            }
+        })
+    }
+}
+
+pub fn named_by<Seen: ?Sized>(names: &[Names<Seen>], seen: &Seen) -> Vec<Named> {
+    names.iter().filter_map(|suspect| suspect.named(seen)).collect()
 }

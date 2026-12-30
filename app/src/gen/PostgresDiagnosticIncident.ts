@@ -2,6 +2,8 @@
 import type { PostgresCleanupPin } from "./PostgresCleanupPin";
 import type { PostgresErrorInterval } from "./PostgresErrorInterval";
 import type { Sha256Digest } from "./Sha256Digest";
+import type { TimescaleJobProcedure } from "./TimescaleJobProcedure";
+import type { TimescaleRefreshJob } from "./TimescaleRefreshJob";
 import type { TimescaleRelationLabel } from "./TimescaleRelationLabel";
 import type { UtcInstant } from "./UtcInstant";
 
@@ -9,4 +11,12 @@ export type PostgresDiagnosticIncident = { "kind": "slot-lost" } & { slot: strin
 /**
  * Older boundary records carry zero remaining steps in their discriminator alone.
  */
-remaining_steps?: number, } | { "kind": "checksum-failure" } & { at: UtcInstant, } | { "kind": "archive-failure" } & { at: UtcInstant, wal: string, } | { "kind": "timescale-materialization-late" } & { view: TimescaleRelationLabel, max_lag_minutes: number, } | { "kind": "timescale-job-failed" } & { job: string, started_at: UtcInstant, finished_at: UtcInstant, sql_state: string | null, extension: Sha256Digest, native_run_id: string | null, };
+remaining_steps?: number, } | { "kind": "checksum-failure" } & { at: UtcInstant, } | { "kind": "archive-failure" } & { at: UtcInstant, wal: string, } | { "kind": "timescale-materialization-late" } & { view: TimescaleRelationLabel, max_lag_minutes: number, 
+/**
+ * The job that refreshes it. `None` if it has none, or if the read of the jobs isn't complete.
+ */
+job?: TimescaleRefreshJob, } | { "kind": "timescale-job-failed" } & { job: string, 
+/**
+ * What it runs, as its history says it. The history of an older version doesn't.
+ */
+procedure?: TimescaleJobProcedure, started_at: UtcInstant, finished_at: UtcInstant, sql_state: string | null, extension: Sha256Digest, native_run_id: string | null, };

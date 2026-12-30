@@ -25,7 +25,7 @@ use culprit_protocol::diagnostic_revision::{
 };
 use culprit_protocol::{
     DiagnosticAnalysisStatus, DiagnosticEvidenceRef, collector_fleet::DiagnosticAnalysisIssue,
-    derived_diagnosis::responsibility::NamedPart,
+    derived_diagnosis::responsibility::Named,
 };
 
 use crate::telemetry::{CounterIncidentInterval, ReplicationPressureTrigger, SnapshotDataset, TelemetryCollection};
@@ -324,7 +324,7 @@ impl DiagnosticOriginalCondition {
     }
 
     /// The jobs, limits, settings and maintenance that the incident or the row that opened it names as responsible.
-    pub(crate) fn names(&self, source: &CollectionDescription, record: &TelemetryRecord) -> Vec<NamedPart> {
+    pub(crate) fn names(&self, source: &CollectionDescription, record: &TelemetryRecord) -> Vec<Named> {
         match self {
             Self::Provider { incident } => incident.native().names(),
             Self::Engine(condition) => {

@@ -355,7 +355,7 @@ fn headline(judged: &Case, status: Status, waits: &Waits) -> Option<Message> {
     let place = |role: Role| match role {
         Role::HeadBlocker => 3,
         Role::LastKnownBlocker => 2,
-        Role::Holder => 1,
+        Role::Holder | Role::Retainer => 1,
         Role::IntermediateBlocker | Role::Contributor | Role::Affected | Role::Ended | Role::Context => 0,
     };
     let waited = |end: &End| waits.at(end.when).map_or(0, |moment| moment.requests);
@@ -396,7 +396,11 @@ fn headline(judged: &Case, status: Status, waits: &Waits) -> Option<Message> {
     } else {
         ends.iter().filter(is_named).filter_map(|end| waits.at(end.when)?.longest_ms).max()
     };
-    let mut said = vec![waited_for(who, is_part, waiting, longest)];
+    let mut said = vec![if first.role == Role::Retainer {
+        message!("view.case.headline.retains", who = who)
+    } else {
+        waited_for(who, is_part, waiting, longest)
+    }];
     let in_front = most_at.and_then(|when| in_between(judged, &when));
     said.extend(in_front.or_else(|| in_between(judged, first.when)));
     let held = match counted {

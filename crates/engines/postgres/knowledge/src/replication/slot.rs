@@ -3,7 +3,7 @@ use crate::{diagnostic_incident::PostgresDiagnosticIncident, incident_history::P
 use culprit_check_kit::{
     declared_incident::{CaseKind, CaseWords, DeclaredCase, IncidentCase},
     incident_limit::{Extent, IncidentLimit},
-    named_parts::NamesPart,
+    named_parts::Names,
 };
 use culprit_model::{
     MeasurementScope, NativeIdentity, ObservationBounds,
@@ -67,7 +67,7 @@ impl DeclaredCase for PostgresSlotLoss {
         asks: Asks::OwnReport,
         limit: IncidentLimit::Once("the replica has to be built again"),
         responsible: crate::who::LOST_SLOT,
-        names: &[NamesPart {
+        names: &[Names::Part {
             kind: DerivedPartKind::Setting,
             shown_by: PartEvidence::EngineReported,
             name: |loss| loss.gave_it_up().map(|setting| PartName::new(setting).on(&loss.slot)),

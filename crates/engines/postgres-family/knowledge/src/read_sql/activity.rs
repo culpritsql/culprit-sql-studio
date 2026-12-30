@@ -74,8 +74,16 @@ pub struct ActivityRow {
 ///
 /// A call of a function without a query has the text of the query before it, so nothing is said about one.
 fn began_with_query(row: &impl NativeRow) -> bool {
-    let time = |field| parse_utc_instant(row.value(field).flatten()?).ok();
-    time("transaction_start").zip(time("query_start")).is_some_and(|(transaction, query)| transaction >= query)
+    let time = |field| row.value(field).flatten();
+    time("transaction_start")
+        .zip(time("query_start"))
+        .is_some_and(|(transaction, query)| began_with(transaction, query))
+}
+
+/// Whether a transaction began with the query, by their times. See `began_with_query`.
+pub fn began_with(transaction_start: &str, query_start: &str) -> bool {
+    let time = |at| parse_utc_instant(at).ok();
+    time(transaction_start).zip(time(query_start)).is_some_and(|(transaction, query)| transaction >= query)
 }
 
 impl ActivityRow {

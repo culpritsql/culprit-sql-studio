@@ -3,14 +3,18 @@ use crate::{
     diagnostic_incident::PostgresDiagnosticIncident,
     retention::{RetentionCoverage, RetentionObservation, RetentionSnapshot},
 };
-use culprit_model::Counter;
 use culprit_model::{
-    StateSourceCoverage,
+    Counter, StateSourceCoverage,
     coverage::SourcePart,
+    derived_diagnosis::DerivedSessionState,
     resources::{CLEANUP_SLOT_ATTENTION_XIDS, CleanupHolder},
 };
 use culprit_protocol::{
     CollectionStop, StateSnapshotDescription,
+    derived_diagnosis::{
+        participants::DerivedActor,
+        responsibility::{SeenSession, WhenItRan},
+    },
     diagnostic_revision::{AfterRestart, IncidentRecovery, NativeIncident},
     text_query::Row,
 };
@@ -18,15 +22,78 @@ use culprit_protocol::{
 const AT: &str = "2026-11-13T08:00:00Z";
 
 fn slot(name: &str, distance: Option<u64>) -> RetentionObservation {
-    let values = serde_json::json!({
-        "native_id": name, "name": name, "native_scope": "server", "observed_at": AT,
-        "active": false, "data_xmin": "1234", "data_xmin_age": distance.map(|age| age.to_string()),
-    });
+    holder(
+        read::Kind::Slot,
+        serde_json::json!({
+            "native_id": name, "name": name, "native_scope": "server", "observed_at": AT,
+            "active": false, "data_xmin": "1234", "data_xmin_age": distance.map(|age| age.to_string()),
+        }),
+    )
+}
+
+/// What the read makes of a row as the server sends it.
+fn holder(kind: read::Kind, values: serde_json::Value) -> RetentionObservation {
     read::decode(&Row::from_fields([
-        ("native_source".into(), Some(read::Kind::Slot.source().into())),
+        ("native_source".into(), Some(kind.source().into())),
         ("native_values".into(), Some(values.to_string())),
     ]))
     .unwrap()
+}
+
+/// A session whose transaction began at half past seven.
+fn session(state: &str, query_start: &str) -> RetentionObservation {
+    holder(
+        read::Kind::Session,
+        serde_json::json!({
+            "native_id": "4711", "name": "4711", "native_scope": "database", "observed_at": AT,
+            "backend_start": "2026-11-13T07:00:00.000000Z", "transaction_start": "2026-11-13T07:30:00.000000Z",
+            "query_start": query_start, "database_oid": "16384", "database": "shop",
+            "data_xmin": "88112", "data_xmin_age": "2000", "seconds": "1800.5",
+            "program": "nightly-report", "username": "report", "user_oid": "10", "host": "192.0.2.10", "state": state,
+        }),
+    )
+}
+
+#[test]
+fn whoever_keeps_old_rows_is_named_with_the_program_and_the_statement_that_the_server_shows() {
+    let began = "2026-11-13T07:30:00.000000Z";
+    let later = "2026-11-13T07:45:00.000000Z";
+    let of = |state, query_start| session(state, query_start).seen_session().unwrap();
+    let running = of("active", began);
+    assert_eq!(running.client.as_ref().unwrap().application.as_deref(), Some("nightly-report"));
+    assert_eq!((running.state, running.database.as_deref()), (Some(DerivedSessionState::Running), Some("shop")));
+    assert_eq!(running.transaction_age_ms, Some(Counter::new(1_800_500)));
+    let ran = |seen: &SeenSession| seen.statement.as_ref().unwrap().ran;
+    assert_eq!(ran(&running), WhenItRan::WholeTransaction);
+    // Another statement can have run in the transaction before this one.
+    assert_eq!(ran(&of("active", later)), WhenItRan::Then);
+    let idle = of("idle in transaction", later);
+    assert_eq!((idle.state, ran(&idle)), (Some(DerivedSessionState::IdleInTransaction), WhenItRan::Before));
+
+    let prepared = holder(
+        read::Kind::Prepared,
+        serde_json::json!({
+            "native_id": "88112", "name": "88112", "native_scope": "database", "observed_at": AT, "database": "shop",
+            "database_oid": "16384", "transaction_id": "88112", "transaction_id_age": "2000",
+            "prepared_at": began, "seconds": "1800", "username": "billing",
+        }),
+    );
+    let owner = prepared.seen_session().unwrap();
+    assert!(matches!(owner.actor, DerivedActor::WaitOwner(ref transaction) if transaction.has_no_session()));
+    assert_eq!(owner.client.unwrap().user.as_deref(), Some("billing"));
+    assert_eq!(owner.statement, None);
+
+    assert_eq!(slot("left_behind", Some(CLEANUP_SLOT_ATTENTION_XIDS)).seen_session(), None);
+    let consumer = holder(
+        read::Kind::Slot,
+        serde_json::json!({
+            "native_id": "search", "name": "search", "native_scope": "server", "observed_at": AT, "active": true,
+            "active_pid": "5120", "backend_start": began, "data_xmin": "1234", "data_xmin_age": "1000000",
+            "program": "search-indexer", "username": "replicator", "host": "192.0.2.11",
+        }),
+    );
+    let reader = consumer.seen_session().unwrap();
+    assert_eq!(reader.client.unwrap().application.as_deref(), Some("search-indexer"));
 }
 
 fn snapshot() -> StateSnapshotDescription<()> {
@@ -66,6 +133,7 @@ fn authenticated_native_rows_preserve_ties_and_unknown_distances_veto_the_horizo
             continue;
         }
         let pin = roster.pin(first_row()).unwrap();
+        assert_eq!(pin.session, None, "nobody reads from this slot");
         assert_eq!(pin.horizon, CleanupHorizon::Data);
         assert_eq!(pin.native_xid, "1234");
         assert_eq!(roster.pin(second_row()).unwrap().name, "second");
@@ -231,6 +299,7 @@ fn a_pin_needs_a_transaction_and_only_that_of_a_session_ends_with_the_server() {
             name: "orders".into(),
             horizon: CleanupHorizon::Data,
             native_xid: native_xid.into(),
+            session: None,
         };
         PostgresDiagnosticIncident::PostgresCleanupHorizon { pin: Box::new(pin) }
     };

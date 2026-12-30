@@ -2,6 +2,7 @@
 //! found. An engine declares the same for its own.
 use culprit_model::{
     derived_diagnosis::{DerivedPartKind, DerivedParticipantRole as Role},
+    i18n::Message,
     message,
 };
 use culprit_protocol::derived_diagnosis::responsibility::{PartEvidence, Responsibility, StatementEvidence, Suspect};
@@ -91,6 +92,11 @@ pub const MEASURED_STATEMENT: Responsibility = Responsibility::OneOf {
     unknown: || message!("view.case.who.measured_statement"),
 };
 
+/// A statement got slower. Its counters say how much, and nothing in them says whether its own work or somebody else is the
+/// reason.
+pub const SLOW_STATEMENT: Responsibility =
+    Responsibility::Unnamed { missing: || message!("view.case.who.measured_statement") };
+
 /// The history of a statement says that its runs were stopped or failed. It has no error, so it can name a session that held
 /// the statement up in that time, and nothing confirms that this is why the runs failed. The work of the statement itself
 /// doesn't explain it either.
@@ -139,8 +145,13 @@ pub const CLEANUP: Responsibility = Responsibility::OneOf {
 /// A replica is behind.
 pub const REPLICA: Responsibility = Responsibility::OneOf {
     who: &[Suspect::Statement(StatementEvidence::MeasuredWork), Suspect::Session(Role::Contributor)],
-    unknown: || message!("view.case.who.replica"),
+    unknown: unnamed_writer,
 };
+
+/// A replica is behind, and the reading that shows it names nobody.
+pub fn unnamed_writer() -> Message {
+    message!("view.case.who.replica")
+}
 
 /// The storage answers slowly.
 pub const STORAGE: Responsibility = Responsibility::Unnamed { missing: || message!("view.case.who.storage") };

@@ -272,10 +272,12 @@ fn whoever_waited_is_only_responsible_for_something_that_it_had() {
         DerivedStatementProof::MeasuredWork => false,
         DerivedStatementProof::RunningTask
         | DerivedStatementProof::StatementReservation
-        | DerivedStatementProof::StatementTransaction { .. } => true,
+        | DerivedStatementProof::StatementTransaction { .. }
+        | DerivedStatementProof::WholeTransaction => true,
     };
     for proof in [
         DerivedStatementProof::MeasuredWork,
+        DerivedStatementProof::WholeTransaction,
         DerivedStatementProof::RunningTask,
         DerivedStatementProof::StatementReservation,
         OWN_TRANSACTION,

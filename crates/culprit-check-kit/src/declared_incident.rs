@@ -9,12 +9,12 @@
 
 use crate::{
     incident_limit::{Extent, IncidentLimit},
-    named_parts::{NamesPart, named_by},
+    named_parts::{Names, named_by},
 };
 use culprit_model::{NativeQueryIdentity, i18n::Message};
 use culprit_protocol::{
     NativeRecordIdentity,
-    derived_diagnosis::responsibility::{NamedPart, Responsibility},
+    derived_diagnosis::responsibility::{Named, Responsibility},
     diagnostic_revision::{IncidentRecovery, Moment},
     own_incidents::{IncidentDetail, OwnIncident},
     recipes::{Asks, CaseReads, Opener},
@@ -32,8 +32,8 @@ pub struct DeclaredIncident<Seen: ?Sized + 'static, Words, When> {
     pub limit: IncidentLimit,
     /// Who or what can be responsible for it and what shows that, or why nobody can say it.
     pub responsible: Responsibility,
-    /// How it names each part that `responsible` has. Empty if that has none.
-    pub names: &'static [NamesPart<Seen>],
+    /// How its row or its case names each suspect that `responsible` has. Empty if only a further question or the polls can.
+    pub names: &'static [Names<Seen>],
     /// How a later read shows that it's over, and what a restart of the server does to it.
     pub over: IncidentRecovery<When>,
     /// The rule: whether this shows the trouble, and how far it goes. A trouble that nothing here measures has an empty
@@ -181,7 +181,7 @@ pub trait KnownCase: IncidentCase {
     fn asks(&self) -> Asks;
     fn limit(&self) -> IncidentLimit;
     fn responsible(&self) -> Responsibility;
-    fn names(&self) -> Vec<NamedPart>;
+    fn names(&self) -> Vec<Named>;
     fn over(&self) -> IncidentRecovery;
     fn moment(&self, row: Option<&DatedRowOf<Self>>) -> Option<Moment>;
     fn title(&self) -> Message;
@@ -210,7 +210,7 @@ impl<Case: DeclaredCase> KnownCase for Case {
         self.other().map_or(Self::KIND.responsible, |other| other.responsible)
     }
 
-    fn names(&self) -> Vec<NamedPart> {
+    fn names(&self) -> Vec<Named> {
         named_by(Self::KIND.names, self)
     }
 
@@ -353,7 +353,7 @@ macro_rules! own_incidents {
                 self.known().1.responsible()
             }
 
-            fn names(&self) -> Vec<::culprit_protocol::derived_diagnosis::responsibility::NamedPart> {
+            fn names(&self) -> Vec<::culprit_protocol::derived_diagnosis::responsibility::Named> {
                 self.known().1.names()
             }
 

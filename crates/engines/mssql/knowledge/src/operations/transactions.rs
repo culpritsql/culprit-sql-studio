@@ -9,15 +9,19 @@ use crate::{
 };
 use culprit_check_kit::{
     incident_limit::{Extent, IncidentLimit},
+    named_parts::Names,
     own_cleanup::OwnCleanup as _,
 };
 use culprit_model::{
-    ClientName, Counter, EngineId, NativeActivityIdentity, SourceState, StateSourceCoverage,
+    ActivityKey, ClientName, Counter, EngineId, NativeActivityIdentity, SourceState, StateSourceCoverage,
+    derived_diagnosis::{DerivedParticipantRole as Role, DerivedSessionState},
     ids::valid_evidence_key as valid_key,
     message,
+    plan::ActivityClient,
     resources::{CLEANUP_ATTENTION_AGE_SECONDS, OpenTransaction, TransactionActivity},
 };
 use culprit_protocol::{
+    derived_diagnosis::{participants::DerivedActor, responsibility::SeenSession},
     diagnostic_revision::{AfterRestart, IncidentRecovery},
     recipes::{Asks, First, Opener},
 };
@@ -52,6 +56,28 @@ impl MssqlCleanupTransaction {
     }
     pub fn has_database_evidence(&self) -> bool {
         self.snapshot_isolation == Some(true) || self.has_logged_work()
+    }
+    fn seen_session(&self) -> SeenSession {
+        let is_idle = self.native_status.as_deref() == Some("sleeping");
+        let state = match self.native_status.as_deref() {
+            Some("sleeping") => Some(DerivedSessionState::IdleInTransaction),
+            Some("running") => Some(DerivedSessionState::Running),
+            _ => None,
+        };
+        let transaction = is_idle.then(|| self.transaction.id.clone());
+        SeenSession {
+            actor: DerivedActor::Activity(ActivityKey { session: self.session.clone(), request: None, transaction }),
+            client: self.program.clone().map(|program| ActivityClient {
+                application: Some(program),
+                user: None,
+                host: None,
+            }),
+            state,
+            native_state: self.native_status.clone(),
+            database: None,
+            transaction_age_ms: self.age_seconds.map(|age| Counter::new(age.get().saturating_mul(1_000))),
+            statement: None,
+        }
     }
     pub fn has_logged_work(&self) -> bool {
         self.log_record_count.is_some_and(|count| count.get() > 0)
@@ -116,7 +142,10 @@ impl RecordedCase for CleanupBoundary {
         asks: Asks::Reads(&["mssql.task-space"]),
         limit: IncidentLimit::HOLDS_CLEANUP_BACK,
         responsible: crate::who::VERSIONS,
-        names: &[],
+        names: &[Names::Session {
+            role: Role::Retainer,
+            session: |horizon| Some(horizon.oldest_confirmed.as_deref()?.seen_session()),
+        }],
         // The transaction ends with the process.
         over: IncidentRecovery::CompleteScope(AfterRestart::Over),
         shown_by: |horizon| {
@@ -202,13 +231,11 @@ pub fn oldest_open_transaction(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use culprit_check_kit::named_parts::named_by;
+    use culprit_protocol::derived_diagnosis::responsibility::{Named, NamedSession};
 
-    #[test]
-    fn clearing_a_boundary_requires_one_complete_observed_empty_point() {
-        let empty = MssqlCleanupHorizon { oldest_confirmed: None, oldest_unattributed_versioning: None };
-        assert!(empty.is_empty());
-
-        let holder = Box::new(MssqlCleanupTransaction {
+    fn holder() -> MssqlCleanupTransaction {
+        MssqlCleanupTransaction {
             session: NativeActivityIdentity { id: "42".into(), generation: "2026-01-01T00:00:00Z".into() },
             transaction: NativeActivityIdentity { id: "100".into(), generation: "2026-01-01T00:00:01".into() },
             observed_time_without_offset: "2026-01-01T00:10:00".into(),
@@ -222,7 +249,45 @@ mod tests {
             snapshot_isolation: Some(true),
             transaction_sequence_number: None,
             versioning_age_seconds: None,
-        });
+        }
+    }
+
+    /// The title names it, so the report has to name the same one.
+    #[test]
+    fn whoever_has_the_oldest_transaction_is_named_with_its_program_and_what_it_does() {
+        let named = |horizon: &MssqlCleanupHorizon| named_by(CleanupBoundary::KIND.names, horizon).pop();
+        let of = |status: &str| {
+            let program = Some("nightly-report".into());
+            let transaction = MssqlCleanupTransaction { program, native_status: Some(status.to_owned()), ..holder() };
+            let horizon = MssqlCleanupHorizon {
+                oldest_confirmed: Some(Box::new(transaction)),
+                oldest_unattributed_versioning: None,
+            };
+            let Some(Named::Session(of_the_row)) = named(&horizon) else { panic!("nobody") };
+            let NamedSession { role, session } = *of_the_row;
+            assert_eq!(role, Role::Retainer);
+            assert_eq!(session.client.unwrap().application.as_deref(), Some("nightly-report"));
+            assert_eq!(session.transaction_age_ms, Some(Counter::new(599_000)));
+            let DerivedActor::Activity(key) = session.actor else { panic!("the row has its session") };
+            assert_eq!(key.session, holder().session);
+            session.state
+        };
+        assert_eq!(of("sleeping"), Some(DerivedSessionState::IdleInTransaction));
+        assert_eq!(of("running"), Some(DerivedSessionState::Running));
+        assert_eq!(of("dormant"), None);
+
+        // Nobody confirmed that this one keeps anything.
+        let unconfirmed =
+            MssqlCleanupHorizon { oldest_confirmed: None, oldest_unattributed_versioning: Some(Box::new(holder())) };
+        assert!(named(&unconfirmed).is_none());
+    }
+
+    #[test]
+    fn clearing_a_boundary_requires_one_complete_observed_empty_point() {
+        let empty = MssqlCleanupHorizon { oldest_confirmed: None, oldest_unattributed_versioning: None };
+        assert!(empty.is_empty());
+
+        let holder = Box::new(holder());
         assert!(
             !MssqlCleanupHorizon { oldest_confirmed: Some(holder.clone()), oldest_unattributed_versioning: None }
                 .is_empty()

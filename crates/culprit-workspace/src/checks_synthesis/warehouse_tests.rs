@@ -38,7 +38,7 @@ mod replication_growth;
 mod tempdb_resources;
 mod times;
 mod timescale_policies;
-use super::case_reading::{Claimed, Ran, TakingPart};
+use super::case_reading::{Claimed, Ran, TakingPart, only_the_retainer};
 use super::test_support::{CAPTURE_CHECK, CaptureFinding};
 use super::*;
 use culprit_core::evidence::CommittedRange;

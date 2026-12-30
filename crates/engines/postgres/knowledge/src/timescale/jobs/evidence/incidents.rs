@@ -4,7 +4,7 @@ use crate::{diagnostic_incident::PostgresDiagnosticIncident, incident_history::P
 use culprit_check_kit::{
     declared_incident::{CaseKind, CaseWords, DeclaredCase, HappenedAt, IncidentCase},
     incident_limit::{Extent, IncidentLimit},
-    named_parts::NamesPart,
+    named_parts::Names,
 };
 use culprit_model::{
     Digest, NativeIdentity, UtcInstant,
@@ -34,14 +34,14 @@ pub struct LateMaterialization {
     /// The job that refreshes it. `None` if it has none, or if the read of the jobs isn't complete.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub job: Option<RefreshJob>,
+    pub job: Option<TimescaleRefreshJob>,
 }
 
 /// A policy that brings a view up to date.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[serde(deny_unknown_fields)]
 #[engine_owners(api = culprit_model, fixed = crate::ID)]
-pub struct RefreshJob {
+pub struct TimescaleRefreshJob {
     pub number: String,
     pub procedure: TimescaleJobProcedure,
 }
@@ -55,7 +55,7 @@ impl DeclaredCase for LateMaterialization {
         asks: Asks::OwnReport,
         limit: IncidentLimit::Decided("the objective of the view itself"),
         responsible: crate::who::LATE_REFRESH,
-        names: &[NamesPart {
+        names: &[Names::Part {
             kind: DerivedPartKind::Job,
             shown_by: PartEvidence::EngineReported,
             name: |case| {
@@ -132,7 +132,7 @@ impl DeclaredCase for FailedJob {
         asks: Asks::OwnReport,
         limit: IncidentLimit::Once("a job that failed did none of its work"),
         responsible: crate::who::BACKGROUND_JOB,
-        names: &[NamesPart {
+        names: &[Names::Part {
             kind: DerivedPartKind::Job,
             shown_by: PartEvidence::EngineReported,
             name: |case| {
@@ -209,7 +209,7 @@ impl TimescaleOriginal<'_> {
                 _ => None,
             });
             let only = jobs.next().filter(|_| self.collected(TIMESCALE_JOBS_SOURCE))?;
-            let job = RefreshJob { number: only.job_id.clone(), procedure: only.procedure.clone() };
+            let job = TimescaleRefreshJob { number: only.job_id.clone(), procedure: only.procedure.clone() };
             jobs.next().is_none().then_some(job)
         };
         let shown = |(place, row): (usize, &'row Row)| {

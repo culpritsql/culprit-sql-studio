@@ -314,6 +314,7 @@ async fn internal_sort_hash_user_temp_later_waitfor_and_unchecked_task_generatio
     assert!(mx_inc.developer_action.contains(&t!("view.task_space.investigate.mixed")));
 
     // Request reuse, missing task generation, ended request and unavailable TaskSpace withhold candidates while preserving mechanisms/limits.
+    // The session that keeps the old rows is known without them.
     for (idx, (case, expected_claim, expected_limits)) in [
         (
             TaskFollowupCase::RequestReused,
@@ -342,8 +343,7 @@ async fn internal_sort_hash_user_temp_later_waitfor_and_unchecked_task_generatio
         let out = synthesize_tempdb_followup(case, 8_910_100 + idx as u64 * 10).await;
         out.validate().unwrap();
         let [incident] = out.incidents.as_slice() else { panic!() };
-        assert!(incident.others().is_empty(), "{case:?}");
-        assert_eq!(incident.case.status, DerivedAttributionStatus::Unestablished, "{case:?}");
+        only_the_retainer(incident);
         assert!(expected_claim.is_none_or(|text| incident.claimed().contains(&text)), "{case:?}");
         let said = |limit: &String| incident.entry.reasons.iter().any(|text| text.as_str() == limit);
         assert!(expected_limits.iter().all(said), "{case:?}");

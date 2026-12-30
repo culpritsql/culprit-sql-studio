@@ -522,6 +522,8 @@ pub enum DerivedParticipantRole {
     LastKnownBlocker,
     /// It held what the affected needed, such as a lock or a latch, without a chain of waits.
     Holder,
+    /// The server keeps old data for it, such as the rows that its open transaction can still see. Nobody has to wait for it.
+    Retainer,
     /// It used part of what ran short, such as memory, workers or the database's time.
     Contributor,
     /// It was there. Nothing says that it had a part in the cause.
@@ -537,6 +539,7 @@ impl DerivedParticipantRole {
             | Self::HeadBlocker
             | Self::LastKnownBlocker
             | Self::Holder
+            | Self::Retainer
             | Self::Contributor
             | Self::Context => false,
         }
@@ -767,7 +770,7 @@ mod tests {
         for role in [Affected, Ended, Context] {
             assert!(!role.had_part(), "{role:?}");
         }
-        for role in [IntermediateBlocker, HeadBlocker, LastKnownBlocker, Holder, Contributor] {
+        for role in [IntermediateBlocker, HeadBlocker, LastKnownBlocker, Holder, Retainer, Contributor] {
             assert!(role.had_part(), "{role:?}");
         }
     }

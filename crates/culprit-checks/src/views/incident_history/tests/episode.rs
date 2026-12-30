@@ -54,7 +54,7 @@ impl ReplicationMeasurement for Never {
     fn verification(self) -> Message {
         match self {}
     }
-    fn responsible(self) -> culprit_protocol::derived_diagnosis::responsibility::Responsibility {
+    fn missing(self) -> fn() -> Message {
         match self {}
     }
 }

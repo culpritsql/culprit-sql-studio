@@ -12,16 +12,19 @@ use crate::{
 use culprit_check_kit::{
     declared_incident::{CaseKind, CaseWords, DeclaredCase, IncidentCase, OtherTrouble},
     incident_limit::{Extent, IncidentLimit},
+    named_parts::Names,
 };
 use culprit_model::{
     ObservationBounds, Result, StateSourceCoverage,
     coverage::read_outcome,
+    derived_diagnosis::DerivedParticipantRole as Role,
     i18n::Message,
     locate_error, message,
     resources::{CLEANUP_ATTENTION_AGE_SECONDS, CLEANUP_SLOT_ATTENTION_XIDS, CleanupHolder},
 };
 use culprit_protocol::{
     CollectionStop, CollectionTarget, DatasetFields, NativeRecordIdentity, SourcePartition, StateSnapshotDescription,
+    derived_diagnosis::responsibility::SeenSession,
     diagnostic_revision::{AfterRestart, IncidentRecovery},
     recipes::{Asks, First, Opener},
 };
@@ -38,6 +41,10 @@ pub struct PostgresCleanupPin {
     pub name: String,
     pub horizon: CleanupHorizon,
     pub native_xid: String,
+    /// Whose transaction it is. `None` for a slot without a connected consumer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub session: Option<Box<SeenSession>>,
 }
 
 const TOO_LONG: IncidentLimit = IncidentLimit::Decided("how long and how far it holds cleanup back");
@@ -53,23 +60,31 @@ impl DeclaredCase for PostgresCleanupPin {
         asks: Asks::OwnReport,
         limit: TOO_LONG,
         responsible: crate::who::OLD_ROWS,
-        names: &[],
+        names: &[Names::Session { role: Role::Retainer, session: |pin| pin.session.as_deref().cloned() }],
         // A session and its transaction end with the server.
         over: IncidentRecovery::Listed(AfterRestart::Over),
-        shown_by: |pin| (pin.is_valid() && pin.holder == CleanupHolder::Session).then(Extent::default),
+        shown_by: |pin| pin.is_held_by(CleanupHolder::Session),
         words: CaseWords {
             title: Self::title,
             next_step: Self::guidance,
             verify: |_| message!("incident.pg_cleanup.verify"),
         },
     };
-    const OTHERS: &'static [OtherTrouble<Self>] = &[OtherTrouble {
-        limit: TOO_LONG,
-        responsible: crate::who::OLD_ROWS,
-        // A slot and a prepared transaction are saved.
-        over: IncidentRecovery::Listed(AfterRestart::GoesOn),
-        shown_by: |pin| (pin.is_valid() && pin.holder != CleanupHolder::Session).then(Extent::default),
-    }];
+    // A slot and a prepared transaction are saved.
+    const OTHERS: &'static [OtherTrouble<Self>] = &[
+        OtherTrouble {
+            limit: TOO_LONG,
+            responsible: crate::who::PREPARED_TRANSACTION,
+            over: IncidentRecovery::Listed(AfterRestart::GoesOn),
+            shown_by: |pin| pin.is_held_by(CleanupHolder::PreparedTransaction),
+        },
+        OtherTrouble {
+            limit: TOO_LONG,
+            responsible: crate::who::SLOT_KEEPS_ROWS,
+            over: IncidentRecovery::Listed(AfterRestart::GoesOn),
+            shown_by: |pin| pin.is_held_by(CleanupHolder::ReplicationSlot),
+        },
+    ];
 }
 
 impl IncidentCase for PostgresCleanupPin {
@@ -105,6 +120,10 @@ impl PostgresCleanupPin {
             && !self.name.chars().any(char::is_control)
             && self.horizon != CleanupHorizon::SharedCatalog
             && self.native_xid.parse::<u32>().is_ok_and(|x| x >= 3 && x.to_string() == self.native_xid)
+    }
+
+    fn is_held_by(&self, holder: CleanupHolder) -> Option<Extent> {
+        (self.is_valid() && self.holder == holder).then(Extent::default)
     }
 
     fn title(&self) -> Message {
@@ -246,8 +265,13 @@ impl<'a> CleanupCapture<'a> {
                 .then_some((age, kind, &h.native_value))
             })
             .max_by_key(|(age, kind, _)| (*age, *kind == CleanupHorizon::Data))?;
-        let pin =
-            PostgresCleanupPin { holder: holder.holder, name: holder.name.clone(), horizon, native_xid: value.clone() };
+        let pin = PostgresCleanupPin {
+            holder: holder.holder,
+            name: holder.name.clone(),
+            horizon,
+            native_xid: value.clone(),
+            session: holder.seen_session().map(Box::new),
+        };
         (holder.source == pin.native_source() && pin.is_valid()).then_some(pin)
     }
 

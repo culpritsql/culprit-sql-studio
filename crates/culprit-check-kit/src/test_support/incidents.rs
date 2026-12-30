@@ -5,14 +5,15 @@ use crate::{
     own_conditions::{ConditionTitle, KnownCondition},
     own_incidents::KnownIncident,
     own_signals::OwnSignal,
+    who::LOCK_HOLDER,
 };
-use culprit_model::i18n::Message;
+use culprit_model::{derived_diagnosis::DerivedParticipantRole, i18n::Message};
 use culprit_protocol::{
     NativeRecordIdentity,
-    derived_diagnosis::responsibility::{NamedPart, PartEvidence, Responsibility, Suspect},
+    derived_diagnosis::responsibility::{Named, PartEvidence, Responsibility, Suspect},
     diagnostic_revision::{IncidentRecovery, Moment, OldMoment},
     own_histories::OwnHistories,
-    recipes::{OwnCase, Trigger},
+    recipes::{Asks, OwnCase, Trigger},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -29,11 +30,11 @@ where
     Incident: KnownIncident + Serialize + DeserializeOwned,
 {
     let all = saved(kinds, lines, |one: &Incident| (one.is_valid(), one.trigger()));
-    let (mut titles, mut parts) = (Titles::default(), Parts::default());
+    let (mut titles, mut culprits) = (Titles::default(), Culprits::default());
     for one in &all {
         let kind = one.trigger().name();
         says_what_it_must(kind, one.incident_limit(), &one.responsible());
-        parts.named(kind, &one.responsible(), one.names());
+        culprits.add(one.trigger(), &one.responsible(), &one.names());
         titles.add(kind, &one.title());
         says_something(kind, &one.guidance());
         says_something(kind, &one.verification());
@@ -41,7 +42,7 @@ where
         assert_eq!(between_reads(one).is_some(), has_no_time, "{kind} was between two reads, or says when it was");
         opens_only_from_a_row_that_it_keeps(kind, one);
     }
-    parts.are_all_named();
+    culprits.are_all_named();
     all
 }
 
@@ -92,15 +93,15 @@ where
     Signal: OwnSignal + Serialize + DeserializeOwned,
 {
     let all = saved(kinds, lines, |one: &Signal| (one.is_valid(), one.declared().trigger));
-    let mut parts = Parts::default();
+    let mut culprits = Culprits::default();
     for one in &all {
         let declared = one.declared();
         let kind = declared.trigger.name();
         says_what_it_must(kind, declared.limit, &declared.responsible);
-        parts.named(kind, &declared.responsible, Vec::new());
+        culprits.add(declared.trigger, &declared.responsible, &[]);
         assert!(!is_only_in_an_incident(declared.over), "one poll shows a {kind}");
     }
-    parts.are_all_named();
+    culprits.are_all_named();
     all
 }
 
@@ -118,7 +119,7 @@ struct ShownCase<Case, Dataset, Row> {
 }
 
 /// What a row shows: the case, how far it goes, and the parts that the row names as responsible for it.
-pub type Shown<Condition> = (Condition, Extent, Vec<NamedPart>);
+pub type Shown<Condition> = (Condition, Extent, Vec<Named>);
 
 /// The lines of [`saved_incidents`] for what a server's own records show, each with rows. `shown_by` finds the case in a
 /// row, as a capture of that dataset does. `others` are the kinds that no row shows by itself. Every kind opens from its
@@ -136,7 +137,7 @@ pub fn saved_conditions<Condition, Dataset, Row>(
     let all = saved(kinds, lines, |one: &ShownCase<Condition, Dataset, Row>| {
         (one.saved.is_valid(), one.saved.declared().trigger)
     });
-    let (mut titles, mut parts, mut shown) = (Titles::default(), Parts::default(), Vec::new());
+    let (mut titles, mut culprits, mut shown) = (Titles::default(), Culprits::default(), Vec::new());
     for ShownCase { saved, dataset, rows } in &all {
         let declared = saved.declared();
         let kind = declared.trigger.name();
@@ -149,14 +150,14 @@ pub fn saved_conditions<Condition, Dataset, Row>(
             let (case, extent, named) =
                 shown_by(*dataset, row).unwrap_or_else(|| panic!("a row of {kind} shows nothing"));
             assert_eq!(&case, saved, "what a row of {kind} shows");
-            parts.named(kind, &declared.responsible, named);
+            culprits.add(declared.trigger, &declared.responsible, &named);
             shown.push((kind, declared.limit, extent));
         }
-        parts.named(kind, &declared.responsible, Vec::new());
+        culprits.add(declared.trigger, &declared.responsible, &[]);
         let others = others.iter().filter(|(other, _)| *other == kind);
         shown.extend(others.map(|(_, extent)| (kind, declared.limit, extent.clone())));
     }
-    parts.are_all_named();
+    culprits.are_all_named();
     opens_from_its_limit_on(kinds, shown);
 }
 
@@ -176,27 +177,51 @@ impl<'a> Titles<'a> {
     }
 }
 
-/// The jobs, limits, settings and maintenance that each kind declares, and those that its examples name. A part that no
-/// example names is a promise that no report keeps, and one that nobody declared would be dropped without a word.
+/// Whom and what each kind declares as responsible, and whom its examples name. A suspect that no example names is a
+/// promise that no report keeps, and one that nobody declared would be dropped without a word.
 #[derive(Default)]
-struct Parts<'a>(BTreeMap<&'a str, [Vec<Suspect>; 2]>);
+struct Culprits<'a>(BTreeMap<(&'a str, String), Suspects>);
 
-impl<'a> Parts<'a> {
-    fn named(&mut self, kind: &'a str, responsible: &Responsibility, names: Vec<NamedPart>) {
-        let [declared, named] = self.0.entry(kind).or_default();
-        declared.extend(responsible.parts());
-        for part in names {
-            assert!(responsible.expects(part.suspect()), "{kind} names a part that it doesn't declare: {part:?}");
-            named.push(part.suspect());
+/// Each member of a ring waited for the next one.
+const IN_A_RING: Suspect = Suspect::Session(DerivedParticipantRole::IntermediateBlocker);
+
+#[derive(Default)]
+struct Suspects {
+    asks: Option<Asks>,
+    declared: &'static [Suspect],
+    named: Vec<Suspect>,
+}
+
+impl<'a> Culprits<'a> {
+    fn add(&mut self, trigger: Trigger, responsible: &Responsibility, names: &[Named]) {
+        let (kind, asks) = match trigger {
+            Trigger::Own((kind, asks)) => (kind, Some(asks)),
+            Trigger::Shared(shared) => (shared.name(), None),
+        };
+        // A kind can hold its cases responsible in several ways, and each has to keep its promise.
+        let one = self.0.entry((kind, format!("{:?}", responsible.suspects()))).or_default();
+        (one.asks, one.declared) = (asks, responsible.suspects());
+        for suspect in names.iter().flat_map(Named::suspects) {
+            assert!(responsible.expects(suspect), "{kind} names somebody whom it doesn't declare: {suspect:?}");
+            one.named.push(suspect);
         }
     }
 
     fn are_all_named(self) {
-        for (kind, [declared, named]) in self.0 {
-            // Whoever works for a job or for maintenance is a session, and the polls find it.
-            let by_a_row = |part: &&Suspect| !matches!(part, Suspect::Part(_, PartEvidence::RanAsParticipant));
-            for part in declared.iter().filter(by_a_row) {
-                assert!(named.contains(part), "{kind} declares {part:?}, and no example of it can name it");
+        for ((kind, _), Suspects { asks, declared, named }) in self.0 {
+            let had_the_lock = |suspect: &Suspect| LOCK_HOLDER.expects(*suspect) || *suspect == IN_A_RING;
+            let is_about_a_lock = LOCK_HOLDER.suspects().iter().all(|suspect| declared.contains(suspect));
+            let can_only_be_in_the_row = |suspect: &&Suspect| match suspect {
+                // Whoever works for a job or for maintenance is a session, and the polls find it.
+                Suspect::Part(_, PartEvidence::RanAsParticipant) => false,
+                Suspect::Part(..) => true,
+                // The polls show who had a lock, also for a record that says only who didn't get it.
+                _ if is_about_a_lock && had_the_lock(suspect) => false,
+                // A further question can name them.
+                Suspect::Statement(_) | Suspect::Session(_) => asks == Some(Asks::OwnReport),
+            };
+            for suspect in declared.iter().filter(can_only_be_in_the_row) {
+                assert!(named.contains(suspect), "{kind} declares {suspect:?}, and no example of it can name it");
             }
         }
     }
@@ -310,4 +335,32 @@ where
         assert!(all.iter().any(|one| says(one).1.name() == *kind), "no line shows what a saved {kind} looks like");
     }
     all
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_model::message;
+
+    const HOLDER: Suspect = Suspect::Session(DerivedParticipantRole::Retainer);
+
+    /// What the guard says about a kind that declares `who`.
+    fn is_kept(who: &'static [Suspect], asks: Asks, names: Vec<Suspect>) -> bool {
+        let responsible = Responsibility::OneOf { who, unknown: || message!("view.case.who.cleanup") };
+        let mut culprits = Culprits::default();
+        culprits.add(Trigger::Own(("MadeUp", asks)), &responsible, &[]);
+        culprits.0.values_mut().for_each(|one| one.named.extend(&names));
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| culprits.are_all_named())).is_ok()
+    }
+
+    #[test]
+    fn a_session_that_nothing_names_is_a_broken_promise_unless_a_further_question_can_name_it() {
+        assert!(!is_kept(&[HOLDER], Asks::OwnReport, vec![]));
+        assert!(is_kept(&[HOLDER], Asks::OwnReport, vec![HOLDER]));
+        assert!(is_kept(&[HOLDER], Asks::Reads(&["made-up.sessions"]), vec![]));
+        // The polls find whoever had a lock, and nobody else.
+        assert!(is_kept(LOCK_HOLDER.suspects(), Asks::OwnReport, vec![]));
+        const OR_HAD_THE_LOCK: &[Suspect] = &crate::who::or_had_the_lock::<1, 7>([HOLDER]);
+        assert!(!is_kept(OR_HAD_THE_LOCK, Asks::OwnReport, vec![]));
+    }
 }

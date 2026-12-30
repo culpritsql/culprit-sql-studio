@@ -3426,8 +3426,8 @@ macro_rules! engine_gauges {
             fn verification(self) -> ::culprit_model::i18n::Message {
                 match self { #[cfg(feature = "postgres")] Self::Postgres(own) => ::culprit_protocol::replication_pressure::ReplicationMeasurement::verification(own), #[cfg(feature = "mysql")] Self::Mysql(own) => ::culprit_protocol::replication_pressure::ReplicationMeasurement::verification(own), }
             }
-            fn responsible(self) -> ::culprit_protocol::derived_diagnosis::responsibility::Responsibility {
-                match self { #[cfg(feature = "postgres")] Self::Postgres(own) => ::culprit_protocol::replication_pressure::ReplicationMeasurement::responsible(own), #[cfg(feature = "mysql")] Self::Mysql(own) => ::culprit_protocol::replication_pressure::ReplicationMeasurement::responsible(own), }
+            fn missing(self) -> fn() -> ::culprit_model::i18n::Message {
+                match self { #[cfg(feature = "postgres")] Self::Postgres(own) => ::culprit_protocol::replication_pressure::ReplicationMeasurement::missing(own), #[cfg(feature = "mysql")] Self::Mysql(own) => ::culprit_protocol::replication_pressure::ReplicationMeasurement::missing(own), }
             }
         }
 

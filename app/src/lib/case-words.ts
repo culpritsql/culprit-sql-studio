@@ -57,6 +57,7 @@ const ROLE: Record<DerivedParticipantRole, string> = {
   "head-blocker": key("view.case.role.head_blocker"),
   "last-known-blocker": key("view.case.role.last_known_blocker"),
   holder: key("view.case.role.holder"),
+  retainer: key("view.case.role.retainer"),
   contributor: key("view.case.role.contributor"),
   context: key("view.case.role.context"),
 };
@@ -134,6 +135,7 @@ const PROOF: Record<Exclude<DerivedStatementProof["kind"], "statement-transactio
   "measured-work": key("view.case.proof.measured_work"),
   "running-task": key("view.case.proof.running_task"),
   "statement-reservation": key("view.case.proof.statement_reservation"),
+  "whole-transaction": key("view.case.proof.whole_transaction"),
 };
 const LOCK: Record<DerivedLockBasis, string> = {
   "server-listed": key("view.case.proof.listed_lock"),

@@ -1,15 +1,23 @@
 //! Observed cleanup retainers keep native horizons and lifecycle context separate from causal claims.
 use culprit_check_kit::maintenance::RetentionSlotProof;
-use culprit_model::{ClientName, Counter};
 use culprit_model::{
-    MeasurementScope, NativeActivityIdentity, NativeIdentity, NativeQueryIdentity, Result, SourceState,
+    ActivityKey, MeasurementScope, NativeActivityIdentity, NativeIdentity, NativeQueryIdentity, Result, SourceState,
+    derived_diagnosis::DerivedSessionState,
     ids::valid_evidence_key as valid_key,
     locate_error,
     plan::{ActivityClient, PayloadUnavailable, digest},
     resources::{CleanupHolder, OpenTransaction, TransactionActivity},
     time::canonical_time,
 };
-use culprit_protocol::CollectionStop;
+use culprit_model::{ClientName, Counter};
+use culprit_protocol::{
+    ActivityWaitOwner, CollectionStop, TransactionWaitOwner,
+    derived_diagnosis::{
+        participants::DerivedActor,
+        responsibility::{SeenSession, SeenStatement, WhenItRan},
+    },
+};
+use family_knowledge::activity::{began_with, statement_identity};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use ts_rs::TS;
@@ -125,6 +133,63 @@ impl RetentionObservation {
         self.fits_database_capture(database)
             && bounds.contains(&self.observed_at)
             && (read::Kind::declared(&self.source).is_none() || self.source == read::native_source(self.holder))
+    }
+
+    /// Whoever has the transaction that this holder keeps open, or reads from the slot. `None` if the row names nobody.
+    pub fn seen_session(&self) -> Option<SeenSession> {
+        let actor = match (self.holder, &self.session) {
+            (CleanupHolder::PreparedTransaction, _) => DerivedActor::WaitOwner(ActivityWaitOwner::Transaction {
+                native_id: self.name.clone(),
+                owner: TransactionWaitOwner::Prepared,
+            }),
+            (_, Some(session)) => DerivedActor::Activity(self.activity_key(session)),
+            (_, None) => return None,
+        };
+        let running = self.running_query();
+        Some(SeenSession {
+            actor,
+            client: self.client.clone(),
+            state: match self.activity {
+                TransactionActivity::IdleInTransaction => Some(DerivedSessionState::IdleInTransaction),
+                _ => running.map(|_| DerivedSessionState::Running),
+            },
+            native_state: self.native_state.clone(),
+            database: self.database.clone(),
+            transaction_age_ms: self.age_seconds.map(|age| Counter::new((age.max(0.0) * 1_000.0) as u64)),
+            statement: self.session.as_ref().and_then(|session| self.seen_statement(session)),
+        })
+    }
+
+    /// When the query began that was still running.
+    fn running_query(&self) -> Option<&str> {
+        let query = self.query.as_ref()?;
+        (query.relationship == RetentionQueryRelationship::ExecutingAtObservation)
+            .then_some(query.started_at.as_deref()?)
+    }
+
+    fn transaction_start(&self) -> Option<&str> {
+        self.transaction.as_ref()?.started_at.as_deref()
+    }
+
+    /// The same key that the polls give the session.
+    fn activity_key(&self, session: &NativeActivityIdentity) -> ActivityKey {
+        let running = self.running_query();
+        ActivityKey {
+            session: session.clone(),
+            request: running
+                .map(|began| NativeActivityIdentity { id: "statement".into(), generation: began.to_owned() }),
+            transaction: self.transaction_start().filter(|_| running.is_none()).map(str::to_owned),
+        }
+    }
+
+    fn seen_statement(&self, session: &NativeActivityIdentity) -> Option<SeenStatement> {
+        let began = self.query.as_ref()?.started_at.as_deref()?;
+        let ran = match (self.running_query(), self.transaction_start()) {
+            (None, _) => WhenItRan::Before,
+            (Some(query), Some(transaction)) if began_with(transaction, query) => WhenItRan::WholeTransaction,
+            (Some(_), _) => WhenItRan::Then,
+        };
+        Some(SeenStatement { identity: statement_identity(&session.id, &session.generation, began), ran })
     }
 
     pub fn key(&self) -> Result<String> {

@@ -18,7 +18,7 @@ use culprit_check_kit::{
 use culprit_model::{MeasurementScope, Result, error_detail::DeliveryProblem, locate_error};
 use culprit_protocol::{
     CollectionDescriptionFields, CollectionTarget, DatasetFields, DiagnosticInputIneligibility, SourcePartition,
-    derived_diagnosis::responsibility::NamedPart,
+    derived_diagnosis::responsibility::Named,
     diagnostic_revision::Moment,
     own_rows::{OwnRows, RowSource, RowView, StoredRow},
 };
@@ -176,7 +176,7 @@ impl<Source: RowSource<Row>, Row: StoredRow> OwnConditions<Source, Row> for Clic
         None
     }
 
-    fn names(condition: &ClickhouseCondition, row: &RowView<'_, Self, Row>) -> Vec<NamedPart> {
+    fn names(condition: &ClickhouseCondition, row: &RowView<'_, Self, Row>) -> Vec<Named> {
         let ClickhouseCondition::Recorded(condition) = condition;
         observation(row).map(|point| named_by(condition.incident.declared().names, point)).unwrap_or_default()
     }

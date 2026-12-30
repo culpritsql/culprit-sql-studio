@@ -23,10 +23,11 @@ use culprit_protocol::activity::{CountedWaiters, UnknownWaitOwner};
 use culprit_protocol::blocking::{ClientWait, Contended, KnownClient};
 use culprit_protocol::derived_diagnosis::{
     participants::{
-        DerivedPartProof, DerivedParticipant, DerivedParticipantStatement as Statement, DerivedSharedWait,
-        DerivedSightingWait, DerivedStatement, DerivedStatementProof, DerivedUnproven, DerivedWaitCount,
+        DerivedActor, DerivedPartProof, DerivedParticipant, DerivedParticipantStatement as Statement,
+        DerivedSharedWait, DerivedSightingWait, DerivedStatement, DerivedStatementProof, DerivedUnproven,
+        DerivedWaitCount,
     },
-    responsibility::Responsibility,
+    responsibility::{NamedSession, Responsibility, SeenSession, SeenStatement, StatementEvidence, Suspect, WhenItRan},
 };
 
 fn waited(session: &str, at: &str, elapsed_ms: Option<u64>) -> DerivedParticipant {
@@ -521,6 +522,39 @@ fn what_nobody_declared_confirms_nothing() {
     assert_eq!(limit.clone().judge(ANYBODY).verdict.status, Status::PartConfirmed);
     let judged = limit.judge(ONLY_WORK);
     assert_eq!((judged.verdict.status, judged.participants.parts.len()), (Status::Unestablished, 0));
+}
+
+/// Nobody waits for a session that only keeps old data, so it can't be told as the end of a wait.
+#[test]
+fn whoever_the_row_of_an_incident_names_is_responsible_with_the_program_and_the_whole_transaction() {
+    const KEEPS_ROWS: Responsibility = Responsibility::OneOf {
+        who: &[Suspect::Statement(StatementEvidence::StatementTransaction), Suspect::Session(Role::Retainer)],
+        unknown: || message!("view.case.who.cleanup"),
+    };
+    let row = made_up_engine::receipt(&made_up_engine::request("61"));
+    let judged = |ran: WhenItRan, rule| {
+        let session = SeenSession {
+            actor: DerivedActor::Activity(made_up_engine::idle_session::<()>("61").key),
+            client: Some(ActivityClient { application: Some("nightly-report".into()), user: None, host: None }),
+            state: None,
+            native_state: None,
+            database: None,
+            transaction_age_ms: Some(Counter::new(1_800_000)),
+            statement: Some(SeenStatement { identity: NativeIdentity::new("last"), ran }),
+        };
+        let named = NamedSession { role: Role::Retainer, session };
+        case([DerivedParticipant::of_a_row(named, FIRST, row.clone()).unwrap()]).judge(rule)
+    };
+    let whole = judged(WhenItRan::WholeTransaction, KEEPS_ROWS);
+    assert_eq!(whole.verdict.status, Status::StatementConfirmed);
+    assert_eq!(headline(&whole).unwrap(), "Session 61 keeps the server from cleaning up.");
+    let program = whole.participants.entries[0].client.as_ref().and_then(|client| client.application.as_deref());
+    assert_eq!(program, Some("nightly-report"));
+    let why = whole.verdict.confidence.reasons.iter().map(ToString::to_string).collect::<Vec<_>>();
+    assert!(why.contains(&message!("view.case.proof.whole_transaction").render()), "{why:?}");
+    for ran in [WhenItRan::Then, WhenItRan::Before] {
+        assert_eq!(judged(ran, KEEPS_ROWS).verdict.status, Status::ActorOnly, "{ran:?} proves no statement");
+    }
 }
 
 #[test]

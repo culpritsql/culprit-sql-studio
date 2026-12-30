@@ -9,7 +9,7 @@ use culprit_check_kit::{
 use culprit_model::{MeasurementScope, Result, ids::valid_evidence_key};
 use culprit_protocol::{
     CollectionTarget,
-    derived_diagnosis::responsibility::NamedPart,
+    derived_diagnosis::responsibility::Named,
     diagnostic_revision::Moment,
     own_rows::{OwnRows, RowView},
 };
@@ -131,7 +131,7 @@ where
     }
 
     /// An entry of the log says it as a failure.
-    fn names(_: &PostgresOriginalCondition, _: &RowView<'_, Self, Row>) -> Vec<NamedPart> {
+    fn names(_: &PostgresOriginalCondition, _: &RowView<'_, Self, Row>) -> Vec<Named> {
         Vec::new()
     }
 

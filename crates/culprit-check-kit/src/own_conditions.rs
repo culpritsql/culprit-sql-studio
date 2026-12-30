@@ -13,7 +13,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     CollectionTarget, DiagnosticInputIneligibility, SourcePartition,
-    derived_diagnosis::responsibility::NamedPart,
+    derived_diagnosis::responsibility::Named,
     diagnostic_revision::Moment,
     own_rows::{OwnRows, RowView},
 };
@@ -143,8 +143,8 @@ pub trait OwnConditions<Source, Row>: OwnRows<Source, Row> {
     /// When the row says that it happened. `None` for everything that lasts.
     fn moment(condition: &Self::Condition, row: &RowView<'_, Self, Row>) -> Option<Moment>;
 
-    /// The jobs, limits, settings and maintenance that the row names as responsible for this condition.
-    fn names(condition: &Self::Condition, row: &RowView<'_, Self, Row>) -> Vec<NamedPart>;
+    /// Whom and what the row names as responsible for this condition.
+    fn names(condition: &Self::Condition, row: &RowView<'_, Self, Row>) -> Vec<Named>;
 
     /// When the server wrote this entry of its log. `None` for every other row.
     fn logged_at(row: &RowView<'_, Self, Row>) -> Option<Moment>;

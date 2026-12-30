@@ -1,14 +1,17 @@
 //! What an investigation has to declare: who or what can be responsible for its trouble, which evidence shows it, and what
 //! a reader is told as long as nobody is found. Every signal and every check answers this, and no answer is assumed.
-use super::participants::{DerivedPartProof, DerivedStatementProof, ResponsiblePart};
+use super::participants::{DerivedActor, DerivedPartProof, DerivedStatementProof, ResponsiblePart};
 use crate::DiagnosticEvidenceRef;
 use culprit_model::{
-    NativeIdentity, Result,
-    derived_diagnosis::{DerivedPartKind, DerivedParticipantRole as Role},
+    Counter, NativeIdentity, Result,
+    derived_diagnosis::{DerivedPartKind, DerivedParticipantRole as Role, DerivedSessionState},
     error_detail::DeliveryProblem,
     i18n::Message,
     locate_error,
+    plan::ActivityClient,
 };
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 #[derive(Clone, Copy, Debug)]
 pub enum Responsibility {
@@ -108,6 +111,72 @@ impl PartName {
     }
 }
 
+/// Whom or what a row names as responsible.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Named {
+    Part(NamedPart),
+    Session(Box<NamedSession>),
+}
+
+impl Named {
+    /// Everybody whom it names. A statement stands with its session.
+    pub fn suspects(&self) -> Vec<Suspect> {
+        match self {
+            Self::Part(part) => vec![Suspect::Part(part.kind, part.shown_by)],
+            Self::Session(named) => {
+                let ran = named.session.statement.as_ref().map(|statement| statement.ran);
+                let is_whole = ran == Some(WhenItRan::WholeTransaction);
+                let statement = is_whole.then_some(Suspect::Statement(StatementEvidence::StatementTransaction));
+                std::iter::once(Suspect::Session(named.role)).chain(statement).collect()
+            }
+        }
+    }
+}
+
+/// A session, and the part that it had.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NamedSession {
+    pub role: Role,
+    pub session: SeenSession,
+}
+
+/// What the row of an incident says about a session, or about a transaction that has none any more.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = culprit_model)]
+pub struct SeenSession {
+    pub actor: DerivedActor,
+    pub client: Option<ActivityClient>,
+    pub state: Option<DerivedSessionState>,
+    /// The state in the server's own word.
+    pub native_state: Option<String>,
+    pub database: Option<String>,
+    pub transaction_age_ms: Option<Counter>,
+    pub statement: Option<SeenStatement>,
+}
+
+/// A statement of a session that the row of an incident shows.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = culprit_model)]
+pub struct SeenStatement {
+    /// The name that the polls give this one execution.
+    pub identity: NativeIdentity,
+    pub ran: WhenItRan,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[serde(rename_all = "kebab-case")]
+#[engine_owners(api = culprit_model)]
+pub enum WhenItRan {
+    /// The session ran nothing, and this was its last one.
+    Before,
+    /// It ran, and others can have run in the same transaction before it.
+    Then,
+    /// It ran, and the transaction began with it.
+    WholeTransaction,
+}
+
 /// What a row names as responsible besides statements and sessions.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NamedPart {
@@ -117,10 +186,6 @@ pub struct NamedPart {
 }
 
 impl NamedPart {
-    pub fn suspect(&self) -> Suspect {
-        Suspect::Part(self.kind, self.shown_by)
-    }
-
     /// `row` is the one that names it. Whoever worked for a job or for maintenance is a session, so a row alone can't say
     /// that.
     pub fn shown_in(self, row: DiagnosticEvidenceRef) -> Result<ResponsiblePart> {
@@ -140,7 +205,7 @@ impl DerivedStatementProof {
             Self::MeasuredWork => StatementEvidence::MeasuredWork,
             Self::RunningTask => StatementEvidence::RunningTask,
             Self::StatementReservation => StatementEvidence::StatementReservation,
-            Self::StatementTransaction { .. } => StatementEvidence::StatementTransaction,
+            Self::StatementTransaction { .. } | Self::WholeTransaction => StatementEvidence::StatementTransaction,
         }
     }
 }
@@ -168,12 +233,11 @@ impl Responsibility {
         }
     }
 
-    /// The jobs, limits, settings and maintenance that were declared. Each needs somebody who can name it.
-    pub fn parts(&self) -> impl Iterator<Item = Suspect> + use<> {
-        let who: &'static [Suspect] = match *self {
+    /// Everybody and everything that was declared. Each needs somebody who can name it.
+    pub fn suspects(&self) -> &'static [Suspect] {
+        match *self {
             Self::OneOf { who, .. } => who,
             Self::ItsSubject | Self::Unnamed { .. } | Self::Nobody { .. } => &[],
-        };
-        who.iter().copied().filter(|suspect| matches!(suspect, Suspect::Part(..)))
+        }
     }
 }

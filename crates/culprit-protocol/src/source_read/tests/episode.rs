@@ -4,7 +4,6 @@ use crate::{
     CollectionTarget, DatasetFields, DiagnosticEvidenceRef, NativeRecordIdentity, REPRESENTATION_VERSION,
     TelemetryStream, batch_id,
     custody::EvidenceOrigin,
-    derived_diagnosis::responsibility::Responsibility,
     diagnostic_revision::{
         AfterRestart, DiagnosticInvestigationOutcome, DiagnosticReferences, FocusIntent, HistoryOf, OldMoment,
         OriginalSpan, RecoveryBasis, ReportOrigin, RevisionEvidence, RevisionReport, RevisionSignal,
@@ -76,7 +75,7 @@ impl ReplicationMeasurement for Never {
     fn verification(self) -> Message {
         match self {}
     }
-    fn responsible(self) -> Responsibility {
+    fn missing(self) -> fn() -> Message {
         match self {}
     }
 }

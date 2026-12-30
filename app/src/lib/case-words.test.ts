@@ -437,6 +437,7 @@ test("participantName, partInCase and sightingWords cover every actor, role, tim
     "head-blocker": "head-blocker",
     "last-known-blocker": "last-known-blocker",
     holder: "holder",
+    retainer: "retainer",
     contributor: "contributor",
     context: "context",
   } satisfies Record<DerivedParticipantRole, DerivedParticipantRole>;
@@ -585,6 +586,7 @@ test("statementWords, answeredStatement, memberOfRing and historyWords cover eve
     "running-task": { kind: "running-task" },
     "statement-reservation": { kind: "statement-reservation" },
     "statement-transaction": { kind: "statement-transaction", basis: lockBases["server-listed"] },
+    "whole-transaction": { kind: "whole-transaction" },
   } satisfies Record<DerivedStatementProof["kind"], DerivedStatementProof>;
 
   const innerLocks = {

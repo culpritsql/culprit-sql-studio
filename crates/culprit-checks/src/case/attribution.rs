@@ -60,7 +60,7 @@ impl Case {
             Role::HeadBlocker | Role::LastKnownBlocker => true,
             // A ring has no end, so each of its members counts as one.
             Role::IntermediateBlocker => self.participants.waits_in_ring(entry.id(), when),
-            Role::Holder | Role::Contributor => is_free,
+            Role::Holder | Role::Retainer | Role::Contributor => is_free,
             Role::Affected | Role::Ended | Role::Context => false,
         })
     }

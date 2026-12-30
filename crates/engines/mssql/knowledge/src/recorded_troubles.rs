@@ -238,7 +238,7 @@ macro_rules! recorded_troubles {
             pub fn names_in<Request, Source, Row>(
                 &self,
                 fact: &$crate::facts::MssqlFact<Request, Source, Row>,
-            ) -> Vec<::culprit_protocol::derived_diagnosis::responsibility::NamedPart> {
+            ) -> Vec<::culprit_protocol::derived_diagnosis::responsibility::Named> {
                 use $crate::recorded_troubles::{RecordedCase, ShownByRow};
                 match self {
                     $(Self::$variant { .. } => Vec::new(),)+

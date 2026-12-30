@@ -6,7 +6,11 @@
 //!
 //! Every engine uses these types. Its owner decides when its evidence is one of the proofs, and `culprit-checks` decides
 //! who has which role, what two readings amount to and what is confirmed. Nothing here does.
-use super::{valid_derived_utc as utc, validation::valid_receipts};
+use super::{
+    responsibility::{NamedSession, SeenSession, SeenStatement, WhenItRan},
+    valid_derived_utc as utc,
+    validation::valid_receipts,
+};
 use crate::{
     ActivityWaitOwner, DiagnosticCaptureRef, DiagnosticEvidenceRef, EvidenceOrigin, NativeRecordIdentity,
     UnknownWaitOwner,
@@ -22,7 +26,7 @@ use culprit_model::{
     error_detail::DeliveryProblem,
     identity::{NativeActivityIdentity, SharedResourceKind},
     locate_error,
-    plan::{ActivityClient, DefinitionPayload},
+    plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
     valid_digest,
     wait_resources::ObservedWaitResource,
 };
@@ -433,6 +437,38 @@ impl DerivedParticipant {
         self
     }
 
+    /// A session that the row of an incident names.
+    pub fn of_a_row(named: NamedSession, observed_at: &str, row: DiagnosticEvidenceRef) -> Result<Self> {
+        let NamedSession { role, session } = named;
+        let SeenSession { actor, client, state, native_state, database, transaction_age_ms, statement } = session;
+        let when = DerivedWhen::look(observed_at);
+        let mut participant = Self::new(Some(actor), when, [role]).reported_by(client, row.clone());
+        participant.sightings.push(DerivedSighting {
+            state,
+            native_state,
+            database,
+            transaction: transaction_age_ms
+                .map(|age| DerivedTransaction { age_ms: Some(age), ..DerivedTransaction::default() }),
+            ..DerivedSighting::new(observed_at, None, row.clone())
+        });
+        let Some(SeenStatement { identity, ran }) = statement else { return Ok(participant) };
+        let unread = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
+        let statement = DerivedStatement {
+            identity: Some(DerivedStatementIdentity::Native(identity)),
+            observed_at: Some(observed_at.into()),
+            ..DerivedStatement::new(unread)
+        };
+        participant.statements.push(match ran {
+            WhenItRan::Before => DerivedParticipantStatement::Previous { statement },
+            WhenItRan::Then | WhenItRan::WholeTransaction => DerivedParticipantStatement::Current { statement },
+        });
+        if ran != WhenItRan::WholeTransaction {
+            return Ok(participant);
+        }
+        let own = participant.own_look();
+        participant.responsible(&own, &DerivedStatementProof::WholeTransaction, &[row])
+    }
+
     /// Gives a reason why the statement that it ran at that moment may be responsible, seen with the same look. What waited,
     /// or ran before, keeps the meaning it has.
     pub fn supported(self, support: &DerivedStatementSupport) -> Self {
@@ -799,7 +835,9 @@ impl DerivedParticipants {
             }),
             Status::StatementConfirmed => self.entries.iter().any(|entry| {
                 let ends = |at: &DerivedRolesAt| {
-                    [Role::HeadBlocker, Role::Holder, Role::Contributor].iter().any(|role| at.roles.contains(role))
+                    [Role::HeadBlocker, Role::Holder, Role::Retainer, Role::Contributor]
+                        .iter()
+                        .any(|role| at.roles.contains(role))
                 };
                 entry.statements.iter().any(|known| {
                     matches!(known, Known::Responsible { statement }

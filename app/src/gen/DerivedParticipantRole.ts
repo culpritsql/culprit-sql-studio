@@ -3,4 +3,4 @@
 /**
  * What a participant was in a case. One session can be several of these.
  */
-export type DerivedParticipantRole = "affected" | "ended" | "intermediate-blocker" | "head-blocker" | "last-known-blocker" | "holder" | "contributor" | "context";
+export type DerivedParticipantRole = "affected" | "ended" | "intermediate-blocker" | "head-blocker" | "last-known-blocker" | "holder" | "retainer" | "contributor" | "context";

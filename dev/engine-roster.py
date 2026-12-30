@@ -2110,7 +2110,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
             *answer("minimum_growth(self) -> u64", f"{shared}::minimum_growth(own)"),
             *answer(f"change(self, subject: &str, before: u64, after: u64) -> {words}::Message", f"{shared}::change(own, subject, before, after)"),
             *answer(f"verification(self) -> {words}::Message", f"{shared}::verification(own)"),
-            *answer("responsible(self) -> ::culprit_protocol::derived_diagnosis::responsibility::Responsibility", f"{shared}::responsible(own)"),
+            *answer("missing(self) -> fn() -> ::culprit_model::i18n::Message", f"{shared}::missing(own)"),
             "        }",
             "",
             f"        impl {own} for $union {{",

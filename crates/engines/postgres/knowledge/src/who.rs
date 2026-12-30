@@ -16,25 +16,27 @@ pub const METADATA: Responsibility = Responsibility::OneOf {
 
 /// The server gave up a replication slot.
 pub const LOST_SLOT: Responsibility = Responsibility::OneOf {
-    who: &[Suspect::Part(DerivedPartKind::Setting, PartEvidence::EngineReported), Suspect::Session(Role::Contributor)],
+    who: &[Suspect::Part(DerivedPartKind::Setting, PartEvidence::EngineReported)],
     unknown: || message!("who.postgres.slot"),
 };
 
-/// The consumer of a replication slot is far behind, and the server still keeps everything for it.
-pub const SLOT_BEHIND: Responsibility =
-    Responsibility::OneOf { who: &[Suspect::Session(Role::Contributor)], unknown: || message!("who.postgres.slot") };
-
-/// Something keeps old rows.
+/// The open transaction of a session keeps old rows.
 pub const OLD_ROWS: Responsibility = Responsibility::OneOf {
-    who: &[Suspect::Statement(StatementEvidence::StatementTransaction), Suspect::Session(Role::Holder)],
+    who: &[Suspect::Statement(StatementEvidence::StatementTransaction), Suspect::Session(Role::Retainer)],
     unknown: || message!("who.postgres.old_rows"),
 };
 
+/// A prepared transaction keeps old rows. It has no session any more, and nothing runs in it.
+pub const PREPARED_TRANSACTION: Responsibility =
+    Responsibility::OneOf { who: &[Suspect::Session(Role::Retainer)], unknown: || message!("who.postgres.old_rows") };
+
+/// The server keeps old rows for a replication slot. Its consumer is known only while it's connected.
+pub const SLOT_KEEPS_ROWS: Responsibility =
+    Responsibility::OneOf { who: &[Suspect::Session(Role::Retainer)], unknown: || message!("who.postgres.slot") };
+
 /// A subscription counts errors.
-pub const REPLICATION_ERRORS: Responsibility = Responsibility::OneOf {
-    who: &[Suspect::Session(Role::Contributor)],
-    unknown: || message!("who.postgres.replication"),
-};
+pub const REPLICATION_ERRORS: Responsibility =
+    Responsibility::Unnamed { missing: || message!("who.postgres.replication") };
 
 /// A checksum was wrong.
 pub const DAMAGED_DATA: Responsibility = Responsibility::Nobody { reason: || message!("who.postgres.checksum") };

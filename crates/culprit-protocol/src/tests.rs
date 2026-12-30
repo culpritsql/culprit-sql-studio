@@ -858,6 +858,9 @@ fn export_protocol_declarations() {
     derived_diagnosis::participants::ResponsibleStatement::export(&config).unwrap();
     derived_diagnosis::participants::ResponsiblePart::export(&config).unwrap();
     derived_diagnosis::participants::DerivedPartProof::export(&config).unwrap();
+    derived_diagnosis::responsibility::SeenSession::export(&config).unwrap();
+    derived_diagnosis::responsibility::SeenStatement::export(&config).unwrap();
+    derived_diagnosis::responsibility::WhenItRan::export(&config).unwrap();
     derived_diagnosis::messages::DerivedIncidentMessages::export(&config).unwrap();
     derived_diagnosis::messages::IncidentEvidenceMessages::export(&config).unwrap();
     blocking::HeadKind::export(&config).unwrap();

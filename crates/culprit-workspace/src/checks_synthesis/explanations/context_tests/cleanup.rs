@@ -143,8 +143,7 @@ async fn cleanup_originals_project_shared_cleanup_report_to_gold_without_inventi
         assert_eq!(incident.developer_action, expected_entry.investigation.as_str());
         assert!(incident.developer_action.contains(&expected_action), "{case:?}");
         assert_eq!(incident.verification, expected_entry.verify.as_str());
-        assert!(incident.case.participants.is_empty());
-        assert_eq!(incident.case.status, DerivedAttributionStatus::Unestablished);
+        only_the_retainer(incident);
         for limitation in &expected_report.limitations {
             assert!(incident.entry.reasons.contains(limitation), "{case:?}: missing limitation {limitation}");
         }
@@ -277,7 +276,7 @@ async fn cleanup_original_retains_sibling_pvs_skip_mechanisms_and_resolved_histo
     assert!(incident.verification.contains(&t!("view.cleanup.transaction.verify")));
     assert!(incident.verification.contains(&t!("view.cleanup.pvs.verify")));
     assert!(incident.entry.evidence.iter().any(|evidence| evidence.reference.as_ref() == Some(&pvs_reference)));
-    assert!(incident.case.participants.is_empty());
+    only_the_retainer(incident);
 
     let missing = project(&[&revisions], vec![DerivedContextIssue::MissingOriginal]).unwrap();
     assert_eq!(missing.incidents[0].entry.lifecycle, DiagnosticLifecycle::Resolved);
@@ -295,8 +294,9 @@ async fn cleanup_original_combined_with_task_space_followup_retains_cleanup_mech
     assert!(incident.claimed().contains(&t!("view.cleanup.transaction.context.snapshot_zero_log")));
     assert!(incident.developer_action.contains(&t!("view.cleanup.transaction.investigate_snapshot")));
     assert_eq!(incident.verification, t!("view.cleanup.transaction.verify"));
-    assert_eq!(incident.case.participants.entries.len(), 1, "both tasks are of one request");
-    assert!(incident.case.participants.entries.iter().any(Ran::is_supported));
+    assert_eq!(incident.others().len(), 2, "the session that keeps the old rows, and one request for both tasks");
+    assert!(incident.only(Role::Contributor).is_supported());
+    assert!(incident.only(Role::Retainer).session_id().is_some());
     assert!(!incident.case.participants.entries.iter().any(Ran::is_responsible));
     assert!(incident.with(Role::Affected).is_empty());
     assert_eq!(incident.case.status, DerivedAttributionStatus::CandidatesOnly);

@@ -5,10 +5,7 @@ use culprit_check_kit::{
     replication::{ChannelMeasurement, OwnGauge},
 };
 use culprit_model::i18n::{Message, MessageValue};
-use culprit_protocol::{
-    NativeRecordIdentity, derived_diagnosis::responsibility::Responsibility,
-    replication_pressure::ReplicationMeasurement,
-};
+use culprit_protocol::{NativeRecordIdentity, replication_pressure::ReplicationMeasurement};
 
 #[derive(
     serde::Serialize,
@@ -68,11 +65,10 @@ impl ReplicationMeasurement for PostgresReplicationGauge {
         }
     }
 
-    /// Who or what can hold up the replica, and what shows that.
-    fn responsible(self) -> Responsibility {
+    fn missing(self) -> fn() -> Message {
         match self {
-            Self::RetainedWal => crate::who::SLOT_BEHIND,
-            Self::SenderReplayBytes => culprit_check_kit::who::REPLICA,
+            Self::RetainedWal => || culprit_model::message!("who.postgres.slot"),
+            Self::SenderReplayBytes => culprit_check_kit::who::unnamed_writer,
         }
     }
 }

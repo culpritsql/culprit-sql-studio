@@ -2,7 +2,7 @@
 //! distributed query that got slower.
 use super::*;
 use crate::{evidence::async_failures::AsyncInsertStatus, questions::RECORDED_EXECUTION, who};
-use culprit_check_kit::{incident_limit::IncidentLimit, named_parts::NamesPart};
+use culprit_check_kit::{incident_limit::IncidentLimit, named_parts::Names};
 use culprit_model::derived_diagnosis::DerivedPartKind;
 use culprit_protocol::{
     derived_diagnosis::responsibility::{PartEvidence, PartName},
@@ -23,7 +23,7 @@ pub const MUTATION_FAILURE: ClickHouseKind = ClickHouseKind {
     // The server tries it again by itself.
     limit: IncidentLimit::STILL_FAILS,
     responsible: who::MUTATION,
-    names: &[NamesPart {
+    names: &[Names::Part {
         kind: DerivedPartKind::Maintenance,
         shown_by: PartEvidence::EngineReported,
         name: |row| {
@@ -159,7 +159,7 @@ pub const ASYNC_INSERT_FAILURE: ClickHouseKind = ClickHouseKind {
     opened_by: crate::questions::OPERATIONAL,
     asks: Asks::OwnReport,
     limit: IncidentLimit::SAME_EVENT,
-    responsible: who::FAILED_QUERY,
+    responsible: who::FAILED_LATER,
     names: &[],
     over: IncidentRecovery::Listed(AfterRestart::GoesOn),
     shown_by: |row| {
@@ -180,7 +180,7 @@ pub const MATERIALIZED_VIEW_FAILURE: ClickHouseKind = ClickHouseKind {
     opened_by: crate::questions::OPERATIONAL,
     asks: Asks::OwnReport,
     limit: IncidentLimit::SAME_EVENT,
-    responsible: who::FAILED_QUERY,
+    responsible: who::FAILED_LATER,
     names: &[],
     over: IncidentRecovery::Listed(AfterRestart::GoesOn),
     shown_by: |row| {
@@ -200,7 +200,7 @@ pub const SLOW_MATERIALIZED_VIEW: ClickHouseKind = ClickHouseKind {
     opened_by: crate::questions::OPERATIONAL,
     asks: Asks::OwnReport,
     limit: IncidentLimit::SAME_EVENT,
-    responsible: culprit_check_kit::who::MEASURED_STATEMENT,
+    responsible: culprit_check_kit::who::SLOW_STATEMENT,
     names: &[],
     over: IncidentRecovery::Listed(AfterRestart::GoesOn),
     shown_by: |row| {

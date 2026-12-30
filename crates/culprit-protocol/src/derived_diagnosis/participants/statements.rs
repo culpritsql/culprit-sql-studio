@@ -591,12 +591,14 @@ pub enum DerivedStatementProof {
     StatementReservation,
     /// The server opened the transaction for this one statement, nothing else ran in it, and it has what the others wait for.
     StatementTransaction { basis: DerivedLockBasis },
+    /// The transaction began with this statement, which still ran. So whatever the transaction keeps, it keeps for it.
+    WholeTransaction,
 }
 
 impl DerivedStatementProof {
     fn redact(&mut self) {
         match self {
-            Self::MeasuredWork | Self::RunningTask | Self::StatementReservation => {}
+            Self::MeasuredWork | Self::RunningTask | Self::StatementReservation | Self::WholeTransaction => {}
             Self::StatementTransaction { basis } => public(basis),
         }
     }

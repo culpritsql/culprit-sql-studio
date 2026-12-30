@@ -3,7 +3,7 @@ use super::*;
 use crate::who;
 use culprit_check_kit::{
     incident_limit::{Extent, IncidentLimit},
-    named_parts::NamesPart,
+    named_parts::Names,
 };
 use culprit_model::{Severity, derived_diagnosis::DerivedPartKind, message};
 use culprit_protocol::{
@@ -63,7 +63,7 @@ impl ClickHousePressureMetric {
 
 pub(super) const SUSTAINED: IncidentLimit = IncidentLimit::Decided("the node is under pressure for minutes in a row");
 
-const LIMIT: &[NamesPart<ClickHouseObservation>] = &[NamesPart {
+const LIMIT: &[Names<ClickHouseObservation>] = &[Names::Part {
     kind: DerivedPartKind::ServiceLimit,
     shown_by: PartEvidence::ReachedLimit,
     name: |row| {
@@ -110,7 +110,7 @@ pub const GROWING_MERGE_QUEUE: ClickHouseKind = ClickHouseKind {
     opened_by: crate::questions::NODE_HEALTH,
     asks: Asks::OwnReport,
     limit: SUSTAINED,
-    responsible: who::PARTS,
+    responsible: who::LATE_MERGES,
     names: &[],
     over: IncidentRecovery::Listed(AfterRestart::GoesOn),
     shown_by: |row| shows(row, ClickHousePressureMetric::ReplicatedMergeQueue),

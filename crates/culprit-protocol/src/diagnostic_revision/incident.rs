@@ -2,7 +2,7 @@
 //! Only the protocol joins that declaration to a qualified population and its later receipt.
 use crate::{
     DiagnosticLifecycle, NativeRecordIdentity,
-    derived_diagnosis::responsibility::{NamedPart, Responsibility},
+    derived_diagnosis::responsibility::{Named, Responsibility},
     recipes::Trigger,
 };
 use culprit_model::{NativeQueryIdentity, i18n::Message};
@@ -143,7 +143,7 @@ pub trait NativeIncident {
     /// Who or what can be responsible for it, and what shows that.
     fn responsible(&self) -> Responsibility;
     /// The jobs, limits, settings and maintenance that the incident itself names as responsible. Empty if it names none.
-    fn names(&self) -> Vec<NamedPart>;
+    fn names(&self) -> Vec<Named>;
     /// What opened a case with it, which decides what the collector asks the server.
     fn trigger(&self) -> Trigger;
     fn guidance(&self) -> Message;

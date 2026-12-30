@@ -15,7 +15,7 @@ use culprit_model::{EngineId, MeasurementScope, Result};
 #[cfg(engine_owns = "conditions")]
 use culprit_protocol::own_rows::{Lends, RowView};
 use culprit_protocol::{
-    CollectionTarget, DiagnosticInputIneligibility, derived_diagnosis::responsibility::NamedPart,
+    CollectionTarget, DiagnosticInputIneligibility, derived_diagnosis::responsibility::Named,
     diagnostic_revision::Moment,
 };
 use serde::{Deserialize, Serialize};
@@ -69,7 +69,7 @@ trait ConditionRules: Send + Sync {
     ) -> Option<&'a str>;
     fn is_over(&self, family: EngineConditionSource, source: &CollectionDescription, row: &Observation) -> bool;
     fn failure(&self, failed: LoggedFailure) -> Option<EngineCondition>;
-    fn names(&self, condition: &EngineCondition, row: &Observation) -> Vec<NamedPart>;
+    fn names(&self, condition: &EngineCondition, row: &Observation) -> Vec<Named>;
     fn moment(&self, condition: &EngineCondition, row: &Observation) -> Option<Moment>;
     fn logged_at(&self, row: &Observation) -> Option<Moment>;
     fn execution_lookup(
@@ -180,7 +180,7 @@ where
         Own::failure(failed).map(EngineCondition::from)
     }
 
-    fn names(&self, condition: &EngineCondition, row: &Observation) -> Vec<NamedPart> {
+    fn names(&self, condition: &EngineCondition, row: &Observation) -> Vec<Named> {
         let condition = Option::<&Own::Condition>::from(condition);
         condition.map(|condition| Own::names(condition, &view_of(row))).unwrap_or_default()
     }
@@ -241,7 +241,7 @@ pub(crate) fn logged_failure(engine: &EngineId, failed: LoggedFailure) -> Option
 }
 
 /// The jobs, limits, settings and maintenance that the row names as responsible for the condition.
-pub(super) fn names(condition: &EngineCondition, source: &CollectionDescription, row: &Observation) -> Vec<NamedPart> {
+pub(super) fn names(condition: &EngineCondition, source: &CollectionDescription, row: &Observation) -> Vec<Named> {
     rules_of(&source.target.engine()).map(|rules| rules.names(condition, row)).unwrap_or_default()
 }
 

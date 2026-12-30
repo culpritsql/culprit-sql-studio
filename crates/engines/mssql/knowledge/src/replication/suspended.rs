@@ -4,7 +4,7 @@ use crate::diagnostic_incident::{MssqlDiagnosticIncident, MssqlIncidentFamily};
 use culprit_check_kit::{
     declared_incident::{CaseKind, CaseWords, DeclaredCase, IncidentCase},
     incident_limit::{Extent, IncidentLimit},
-    named_parts::NamesPart,
+    named_parts::Names,
 };
 use culprit_model::{
     derived_diagnosis::DerivedPartKind,
@@ -39,7 +39,7 @@ impl DeclaredCase for SuspendedCopy {
         asks: Asks::OwnReport,
         limit: IncidentLimit::Once("the copy no longer protects the database"),
         responsible: crate::who::SUSPENDED_MOVEMENT,
-        names: &[NamesPart {
+        names: &[Names::Part {
             kind: DerivedPartKind::Maintenance,
             shown_by: PartEvidence::EngineReported,
             name: |case| {

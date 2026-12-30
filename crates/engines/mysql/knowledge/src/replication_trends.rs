@@ -8,7 +8,6 @@ use culprit_model::Counter;
 use culprit_model::native_counters::{CounterNature, CounterUnit, NativeCounterSet};
 use culprit_model::{EngineId, MeasurementScope, NativeIdentity, SourceContinuity, StateSourceCoverage, i18n::Message};
 use culprit_protocol::DatasetFields;
-use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
 use culprit_protocol::replication_pressure::{ReplicationGaugeSample, ReplicationMeasurement};
 use culprit_protocol::{
     CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity, SourcePartition,
@@ -117,14 +116,13 @@ impl ReplicationMeasurement for MysqlReplicationGauge {
         }
     }
 
-    /// Who or what can hold up the replica, and what shows that.
-    fn responsible(self) -> Responsibility {
+    fn missing(self) -> fn() -> Message {
         match self {
             Self::ChannelLag
             | Self::CertificationQueue
             | Self::ApplierQueue
             | Self::GaleraReceiveQueue
-            | Self::GaleraSendQueue => culprit_check_kit::who::REPLICA,
+            | Self::GaleraSendQueue => culprit_check_kit::who::unnamed_writer,
         }
     }
 }

@@ -4,4 +4,4 @@ import type { DerivedLockBasis } from "./DerivedLockBasis";
 /**
  * How it is known that this statement, and not only its session, is responsible.
  */
-export type DerivedStatementProof = { "kind": "measured-work" } | { "kind": "running-task" } | { "kind": "statement-reservation" } | { "kind": "statement-transaction", basis: DerivedLockBasis, };
+export type DerivedStatementProof = { "kind": "measured-work" } | { "kind": "running-task" } | { "kind": "statement-reservation" } | { "kind": "statement-transaction", basis: DerivedLockBasis, } | { "kind": "whole-transaction" };

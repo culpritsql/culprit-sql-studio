@@ -2,7 +2,7 @@ use crate::diagnostic_incident::{YugabyteDiagnosticIncident, YugabyteIncidentFam
 use culprit_check_kit::{
     declared_incident::{CaseKind, CaseWords, DeclaredCase, IncidentCase},
     incident_limit::{Extent, IncidentLimit},
-    named_parts::NamesPart,
+    named_parts::Names,
 };
 use culprit_model::{
     Counter, MeasurementScope, NativeIdentity, ObservationBounds,
@@ -53,7 +53,7 @@ impl DeclaredCase for FullNode {
         limit: IncidentLimit::Once("the node refuses requests to keep its memory"),
         responsible: crate::who::MEMORY_LIMIT,
         // The metric is the hard limit of the root of all memory of the tablet server.
-        names: &[NamesPart {
+        names: &[Names::Part {
             kind: DerivedPartKind::ServiceLimit,
             shown_by: PartEvidence::ReachedLimit,
             name: |case| {

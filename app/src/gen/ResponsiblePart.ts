@@ -24,4 +24,8 @@ object: string | null,
 /**
  * What a setting or a limit was at that time.
  */
-value: string | null, proof: DerivedPartProof, evidence: Array<DiagnosticEvidenceRef>, };
+value: string | null, 
+/**
+ * How much of it was in use then.
+ */
+reached: string | null, proof: DerivedPartProof, evidence: Array<DiagnosticEvidenceRef>, };

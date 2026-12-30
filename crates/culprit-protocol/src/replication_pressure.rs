@@ -1,5 +1,5 @@
 //! A replication-pressure episode retains its three source measurements unchanged.
-use crate::derived_diagnosis::responsibility::{NamedPart, Responsibility};
+use crate::derived_diagnosis::responsibility::{Named, Responsibility};
 use crate::diagnostic_revision::{AfterRestart, IncidentRecovery, NativeIncident};
 use crate::recipes::{Asks, Trigger};
 use crate::{DiagnosticEvidenceRef, NativeRecordIdentity, valid_key};
@@ -66,9 +66,8 @@ pub trait ReplicationMeasurement: Copy + Serialize {
     fn minimum_growth(self) -> u64;
     fn change(self, subject: &str, before: u64, after: u64) -> culprit_model::i18n::Message;
     fn verification(self) -> culprit_model::i18n::Message;
-    /// Who or what can hold up the replica. A reading measures how far behind it is, and no more, so it names no job, no
-    /// limit and no maintenance.
-    fn responsible(self) -> Responsibility;
+    /// What a reader is told about who holds up the replica. A reading measures how far behind it is, so it names nobody.
+    fn missing(self) -> fn() -> culprit_model::i18n::Message;
 
     fn observed_growth(self, earlier: u64, later: u64) -> bool {
         later.checked_sub(earlier).is_some_and(|increase| increase >= self.minimum_growth())
@@ -123,10 +122,10 @@ impl<Gauge: ReplicationMeasurement> NativeIncident for ReplicationPressureTrigge
     }
 
     fn responsible(&self) -> Responsibility {
-        self.gauge.responsible()
+        Responsibility::Unnamed { missing: self.gauge.missing() }
     }
 
-    fn names(&self) -> Vec<NamedPart> {
+    fn names(&self) -> Vec<Named> {
         Vec::new()
     }
 

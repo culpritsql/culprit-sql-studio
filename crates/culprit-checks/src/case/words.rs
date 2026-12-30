@@ -299,6 +299,7 @@ fn role_message(role: Role) -> Message {
         Role::HeadBlocker => message!("view.case.role.head_blocker"),
         Role::LastKnownBlocker => message!("view.case.role.last_known_blocker"),
         Role::Holder => message!("view.case.role.holder"),
+        Role::Retainer => message!("view.case.role.retainer"),
         Role::Contributor => message!("view.case.role.contributor"),
         Role::Context => message!("view.case.role.context"),
     }
@@ -538,6 +539,7 @@ fn proof_message(proof: &DerivedStatementProof) -> Message {
         DerivedStatementProof::MeasuredWork => message!("view.case.proof.measured_work"),
         DerivedStatementProof::RunningTask => message!("view.case.proof.running_task"),
         DerivedStatementProof::StatementReservation => message!("view.case.proof.statement_reservation"),
+        DerivedStatementProof::WholeTransaction => message!("view.case.proof.whole_transaction"),
         DerivedStatementProof::StatementTransaction { basis: DerivedLockBasis::ServerListed } => {
             message!("view.case.proof.listed_lock")
         }

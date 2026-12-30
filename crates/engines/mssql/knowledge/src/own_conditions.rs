@@ -22,7 +22,7 @@ use culprit_model::{MeasurementScope, Result};
 use culprit_protocol::{
     CollectionTarget, DiagnosticInputIneligibility, SourcePartition,
     activity::{ActivityFocusSource, ActivityIndex, ActivityLock, RequestPoint, RequestSession},
-    derived_diagnosis::responsibility::NamedPart,
+    derived_diagnosis::responsibility::Named,
     diagnostic_revision::Moment,
     own_rows::{RowSource, RowView, StoredRow},
 };
@@ -168,7 +168,7 @@ where
         condition.moment_in(row.own?)
     }
 
-    fn names(condition: &MssqlOriginalCondition, row: &RowView<'_, Self, Row>) -> Vec<NamedPart> {
+    fn names(condition: &MssqlOriginalCondition, row: &RowView<'_, Self, Row>) -> Vec<Named> {
         row.own.map(|fact| condition.names_in(fact)).unwrap_or_default()
     }
 

@@ -269,7 +269,9 @@ fn proves(proof: &DerivedStatementProof, role: Role) -> bool {
     match proof {
         DerivedStatementProof::MeasuredWork => role == Role::Contributor,
         DerivedStatementProof::StatementReservation => matches!(role, Role::Contributor | Role::Holder),
-        DerivedStatementProof::RunningTask | DerivedStatementProof::StatementTransaction { .. } => holds(role),
+        DerivedStatementProof::RunningTask => holds(role),
+        DerivedStatementProof::StatementTransaction { .. } => holds(role),
+        DerivedStatementProof::WholeTransaction => role == Role::Retainer,
     }
 }
 

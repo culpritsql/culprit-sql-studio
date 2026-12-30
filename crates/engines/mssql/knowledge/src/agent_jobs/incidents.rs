@@ -7,7 +7,7 @@ use chrono::{NaiveDateTime, TimeDelta};
 use culprit_check_kit::{
     declared_incident::{CaseKind, CaseWords, DeclaredCase, HappenedAt, IncidentCase},
     incident_limit::{Extent, IncidentLimit},
-    named_parts::NamesPart,
+    named_parts::Names,
 };
 use culprit_model::{
     JobExecutionStatus, MeasurementScope, NativeIdentity, ObservationBounds, SharedResourceKind,
@@ -51,7 +51,7 @@ impl DeclaredCase for FailedRun {
         asks: Asks::OwnReport,
         limit: IncidentLimit::Once("the job's own retries are over"),
         responsible: crate::who::AGENT_JOB,
-        names: &[NamesPart {
+        names: &[Names::Part {
             kind: DerivedPartKind::Job,
             shown_by: PartEvidence::EngineReported,
             name: |case| Some(PartName::new(case.shown_name()).identified(NativeIdentity::new(&case.job))),

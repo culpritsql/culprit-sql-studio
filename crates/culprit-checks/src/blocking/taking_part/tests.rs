@@ -129,8 +129,8 @@ fn what_the_server_started_a_blocker_for_is_responsible() {
         judged(case.judge(LOCK_HOLDER));
     };
     let mut kinds = Vec::new();
-    for part in LOCK_HOLDER.parts() {
-        let Suspect::Part(kind, _) = part else { unreachable!() };
+    let parts = |suspect: &Suspect| if let Suspect::Part(kind, _) = suspect { Some(*kind) } else { None };
+    for kind in LOCK_HOLDER.suspects().iter().filter_map(parts) {
         let mut rows = chain();
         rows[3] = working_for(rows[3].clone(), kind, "nightly");
         works(&rows, &|judged| {

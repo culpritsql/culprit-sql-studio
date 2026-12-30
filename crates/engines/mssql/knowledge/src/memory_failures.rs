@@ -10,7 +10,7 @@ use crate::{
 };
 use culprit_check_kit::{
     incident_limit::{Extent, IncidentLimit},
-    named_parts::NamesPart,
+    named_parts::Names,
 };
 use culprit_model::{
     EngineId, ObservationBounds, OwnerVisitor, OwnerWalkResult, Result, SharedResourceIdentity, SharedResourceKind,
@@ -172,7 +172,7 @@ impl RecordedCase for OutOfMemory {
         asks: Asks::OwnReport,
         limit: IncidentLimit::Once("the server ran out of memory"),
         responsible: crate::who::OUT_OF_MEMORY,
-        names: &[NamesPart {
+        names: &[Names::Part {
             kind: DerivedPartKind::ServiceLimit,
             shown_by: PartEvidence::EngineReported,
             name: MssqlOutOfMemoryObservation::limit,

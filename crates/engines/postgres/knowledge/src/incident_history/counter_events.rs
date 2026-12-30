@@ -6,7 +6,7 @@ use crate::operational::{ARCHIVER_SOURCE, SESSIONS_SOURCE};
 use culprit_check_kit::{
     declared_incident::{CaseKind, CaseWords, DeclaredCase, HappenedAt, IncidentCase},
     incident_limit::{Extent, IncidentLimit},
-    named_parts::NamesPart,
+    named_parts::Names,
 };
 use culprit_model::catalog::NativeCatalogCounters;
 use culprit_model::{
@@ -98,7 +98,7 @@ impl DeclaredCase for ArchiveFailure {
         limit: IncidentLimit::Once("without its archive the server fills its disk"),
         responsible: crate::who::ARCHIVING,
         // The name of the process in `pg_stat_activity`. `pg_stat_archiver` says that it failed, and on which file.
-        names: &[NamesPart {
+        names: &[Names::Part {
             kind: DerivedPartKind::Maintenance,
             shown_by: PartEvidence::EngineReported,
             name: |case| Some(PartName::new("archiver").on(&case.wal)),
