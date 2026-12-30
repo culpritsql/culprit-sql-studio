@@ -1,7 +1,6 @@
-use super::{DatabaseFailure, FailureClass};
+use super::{DatabaseFailure, FailureClass, UnplacedAnswer};
 use crate::{
     Error, ErrorCode,
-    coverage::UnplacedAnswer,
     i18n::{CatalogKey, Message, MessageValue, StoredCatalogKey, borrow_catalog_key, store_catalog_key},
 };
 use serde::{Deserialize, Serialize};

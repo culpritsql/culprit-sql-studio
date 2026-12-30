@@ -163,7 +163,7 @@ pub use connection_security::{ConnectionSecurityMode, ConnectionSecuritySpec};
 #[cfg(not(culprit_browser_catalog))]
 pub use coverage::{
     Bounded, ClosedSource, ClosedSources, CollectorNote, Coverage, MissingRight, Source, SourceFailure, SourceOutcome,
-    SourceState, StateSourceCoverage, UnplacedAnswer,
+    SourceState, StateSourceCoverage,
 };
 pub use dialect::*;
 pub use engine::{Engine, EngineId};
@@ -171,7 +171,7 @@ pub use engine::{Engine, EngineId};
 pub use engine_access::{CheckEngines, CheckPlans, EngineAccess};
 pub use engine_facts::EngineFacts;
 pub use engine_owners::{EngineOwners, OwnerVisitor, OwnerWalkError, OwnerWalkResult};
-pub use error::{Error, ErrorCode, ErrorDetail, Result};
+pub use error::{Error, ErrorCode, ErrorDetail, Result, UnplacedAnswer};
 pub use file_kind::FileKind;
 #[cfg(not(culprit_browser_catalog))]
 pub use finding::FindingFacts;

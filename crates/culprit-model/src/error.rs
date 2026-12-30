@@ -5,6 +5,7 @@ mod pressure;
 mod refusal;
 mod refused_answer;
 mod stopped_read;
+mod unplaced_answer;
 
 use crate::i18n::Message;
 pub use classification::{DatabaseCode, DatabaseFailure, FailureClass, HttpFailure, IoFailure, StorageCode};
@@ -18,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 pub use stopped_read::{ReadInterval, ReadStep, StepTime, StoppedRead, StoppedStatement, TimeLimit};
 use ts_rs::TS;
+pub use unplaced_answer::UnplacedAnswer;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]

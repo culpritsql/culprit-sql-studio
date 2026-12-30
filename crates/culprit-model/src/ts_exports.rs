@@ -117,7 +117,7 @@ fn write_typescript(directory: &std::path::Path) -> Result<(), ts_rs::ExportErro
     crate::coverage::UnlistedQueryMemory::export(&config)?;
     crate::coverage::UnlistedReservations::export(&config)?;
     crate::coverage::UnreadLockWaits::export(&config)?;
-    crate::coverage::UnplacedAnswer::export(&config)?;
+    crate::error::UnplacedAnswer::export(&config)?;
     crate::coverage::MissingRight::export(&config)?;
     crate::coverage::ClosedSource::export(&config)?;
     crate::coverage::ClosedSources::export(&config)?;

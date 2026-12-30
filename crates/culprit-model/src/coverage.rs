@@ -11,6 +11,8 @@ use crate::{
     ids::SourceId,
 };
 
+pub use crate::error::UnplacedAnswer;
+
 mod closed;
 pub(crate) use closed::forget as forget_closed;
 pub use closed::{ClosedSource, ClosedSources, HiddenRows};
@@ -746,62 +748,6 @@ impl UnreadCount {
         } else {
             crate::message!("collection.unread_count", rows = self.rows, source = source, column = &self.column)
         }
-    }
-}
-
-/// An answer whose rows can't be tied to one server process, because the server gave no usable value that
-/// names it. Names only.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
-#[engine_owners(api = crate, generic_id)]
-pub struct UnplacedAnswer {
-    /// The missing value, by the server's own name for it.
-    pub missing: String,
-    /// The product or service tier that the server named. Absent if it named none, or none that can be shown.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub product: Option<String>,
-    /// The right that shows the value, if that is what the login lacks.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub right: Option<String>,
-}
-
-impl UnplacedAnswer {
-    pub fn new(missing: &str, product: Option<&str>) -> Self {
-        let product = product.filter(|name| crate::redact::is_state_word(name));
-        Self { missing: missing.into(), product: product.map(str::to_owned), right: None }
-    }
-
-    pub fn needs(mut self, right: &str) -> Self {
-        self.right = Some(right.into());
-        self
-    }
-
-    pub fn message(&self) -> crate::i18n::Message {
-        let missing = &self.missing;
-        match (&self.product, &self.right) {
-            (Some(product), Some(right)) => {
-                crate::message!(
-                    "collection.unplaced.product_permission",
-                    product = product,
-                    missing = missing,
-                    permission = right
-                )
-            }
-            (Some(product), None) => {
-                crate::message!("collection.unplaced.product", product = product, missing = missing)
-            }
-            (None, Some(right)) => {
-                crate::message!("collection.unplaced.permission", missing = missing, permission = right)
-            }
-            (None, None) => crate::message!("collection.unplaced.value", missing = missing),
-        }
-    }
-
-    fn is_valid(&self) -> bool {
-        !self.missing.is_empty()
-            && self.product.as_deref().is_none_or(crate::redact::is_state_word)
-            && self.right.as_deref().is_none_or(|right| !right.is_empty())
     }
 }
 
