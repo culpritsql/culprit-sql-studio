@@ -245,6 +245,18 @@ pub enum Texts<Row: 'static> {
     Nested(NestedTexts<Row>),
 }
 
+#[cfg(any(test, feature = "native-test-support"))]
+impl<Row> Texts<Row> {
+    /// Every place that a saved row can have one at, also those that only repeat the question.
+    pub(super) fn places(&self) -> Vec<&'static str> {
+        match self {
+            Self::None => Vec::new(),
+            Self::Masked(texts) => texts.iter().map(|text| text.at).collect(),
+            Self::Nested(texts) => [texts.at, texts.asked].concat(),
+        }
+    }
+}
+
 /// The archive keeps the text by itself, and the row keeps its place. Both are declared with how it's masked.
 pub struct MaskedText<Row> {
     pub kind: DefinitionContentKind,
@@ -367,11 +379,7 @@ impl<Row: ReadRow> AnyRow for Row {
 
     #[cfg(any(test, feature = "native-test-support"))]
     fn places(&self) -> Vec<&'static str> {
-        match Row::TEXTS {
-            Texts::None => Vec::new(),
-            Texts::Masked(texts) => texts.iter().map(|text| text.at).collect(),
-            Texts::Nested(texts) => [texts.at, texts.asked].concat(),
-        }
+        Row::TEXTS.places()
     }
 
     #[cfg(any(test, feature = "native-test-support"))]

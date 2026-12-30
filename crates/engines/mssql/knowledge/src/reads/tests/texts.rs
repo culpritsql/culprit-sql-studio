@@ -2,6 +2,8 @@
 //! a place that is mostly empty counts too. `dev/generated_bindings.py` runs this, because only there the types say what they
 //! look like.
 use super::*;
+// The table names the request of a host like this. A host can have another one, but the texts are in the same places of each.
+use crate::activity::MssqlActivityPoint as Request;
 use culprit_model::{AdviceSql, SuggestedSql, i18n::Message, plan::DefinitionPayload};
 use serde::Serialize;
 use std::{
@@ -107,7 +109,11 @@ fn can_hold<Row: TS + 'static>() -> BTreeSet<String> {
 fn declared<Row: ReadRow>() -> BTreeSet<String> {
     let any_entry = |part: &str| if part.parse::<usize>().is_ok() { "*".into() } else { part.to_owned() };
     let place = |at: &str| at.split('/').map(any_entry).collect::<Vec<_>>().join("/");
-    Row::TEXTS.masked().iter().map(|text| place(text.at)).collect()
+    let places = |at: &'static str| match at.strip_suffix("**") {
+        Some(request) => can_hold::<Request>().iter().map(|text| format!("{}{text}", place(request))).collect(),
+        None => vec![place(at)],
+    };
+    Row::TEXTS.places().into_iter().flat_map(places).collect()
 }
 
 fn says_what_it_masks<Row: ReadRow + TS>() {

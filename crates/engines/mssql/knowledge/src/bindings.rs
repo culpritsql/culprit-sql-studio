@@ -360,6 +360,8 @@ fn export_engine_declarations() {
 /// `dev/generated_bindings.py` reads their names from this file, so they stand in no list there.
 #[ts_rs::writer]
 fn export_rows_of_reads(config: &ts_rs::Config, directory: &std::path::Path) {
+    // The table names the request of a host like this. A binding is the same for each of them.
+    use crate::activity::MssqlActivityPoint as Request;
     use std::{any::type_name, collections::BTreeSet};
     use ts_rs::{TS, TypeVisitor};
 
