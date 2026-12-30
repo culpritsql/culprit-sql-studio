@@ -8,6 +8,7 @@ use super::{
     native::{
         self,
         metadata::{self, Metadata},
+        sequences::SequenceRead,
     },
     recipes::{Releases, Route, TELEMETRY, check_release},
 };
@@ -21,7 +22,7 @@ use crate::paged_capture::{PageHeader, PageRead as Recipe, PageRow};
 use crate::settings::cohort::PostgresSettingsContext;
 use culprit_check_kit::statement_changes::{MAX_LISTED, listed_within};
 use culprit_model::{
-    Engine, Error, ErrorCode, MeasurementScope, Result, SharedResourceIdentity, SourceFailure,
+    Engine, Error, ErrorCode, MeasurementScope, Result, SourceFailure,
     coverage::{HiddenRows, SourcePart, UnreadAnswer},
     error::{DeclaredRight, Held},
 };
@@ -75,12 +76,15 @@ fn needs_of(recipe: Recipe) -> &'static [DeclaredRight] {
 pub struct PageObservation {
     request: PageRequest,
     metadata: Metadata,
-    instance: Option<SharedResourceIdentity>,
+    /// The server that a read of the whole server is about, as it was at the start.
+    instance: Option<NativeReadContext>,
     memory_access: native::memory::Access,
     acquisition: Option<native::local_context::Context>,
     rows_read: usize,
     /// Only for the tables or the indexes, which can need more than one statement.
     list: Option<RelationList>,
+    /// Only for the sequences, whose values come in steps.
+    sequences: Option<SequenceRead>,
     /// Only for the statement counters.
     statements: Option<StatementRead>,
     unread_texts: Option<UnreadAnswer>,
@@ -132,6 +136,10 @@ pub(super) const CATALOG_LIMIT: CollectionBudget = CollectionBudget {
     ..CollectionBudget::upper_limits()
 };
 
+/// The sequences of a database, and their values in steps. The list comes in one statement, which looks up the column of
+/// each sequence.
+pub(super) const SEQUENCES_LIMIT: CollectionBudget = CollectionBudget { statement_timeout_ms: 5_000, ..CATALOG_LIMIT };
+
 /// A statement that runs into its time limit loses all that it has read. So it looks nothing more up after three fifths of
 /// that time, and has the rest to sort its rows and to send them.
 fn list_limits(budget: &CollectionBudget) -> ListLimits {
@@ -142,6 +150,12 @@ fn list_limits(budget: &CollectionBudget) -> ListLimits {
         rows: budget.max_snapshot_rows as usize,
         slow_statement: SlowStatement::EndsTheList,
     }
+}
+
+/// At its end the read also asks whether the server hid any sequence.
+fn sequence_limits(budget: &CollectionBudget) -> ListLimits {
+    let limits = list_limits(budget);
+    ListLimits { statements: limits.statements.saturating_sub(1), ..limits }
 }
 
 /// What a page lists in several statements if there is much of it.
@@ -156,16 +170,59 @@ fn listed(page: Recipe) -> Option<Kind> {
 /// The read whose releases a profile for this page may use. The definitions come from the view of the counters.
 fn measured_with(page: Recipe) -> Option<Recipe> {
     match page {
-        Recipe::Settings | Recipe::Tables | Recipe::Indexes => Some(page),
         Recipe::Statements | Recipe::Definitions => Some(Recipe::Statements),
-        _ => None,
+        Recipe::Settings
+        | Recipe::Tables
+        | Recipe::Indexes
+        | Recipe::Operational
+        | Recipe::InstanceOperational
+        | Recipe::Replication
+        | Recipe::Sequences
+        | Recipe::Cleanup => Some(page),
+        Recipe::Catalog(_) => None,
     }
+}
+
+/// These reads name the server that answered, with an approval and without one. So both send the same statements, and what
+/// was measured before the approval holds after it.
+fn always_names_its_server(page: Recipe) -> bool {
+    matches!(page, Recipe::Operational | Recipe::Replication | Recipe::Sequences | Recipe::Cleanup)
 }
 
 /// How many rows of the server a read takes. Only statements share a record with others.
 fn row_limit(page: Recipe, budget: &CollectionBudget) -> usize {
     let rows = if page == Recipe::Statements { listed_within(budget) } else { budget.max_snapshot_rows };
     rows as usize
+}
+
+/// Which server answers, from the start of a read.
+#[derive(Default)]
+struct Acquired {
+    /// For a read of the whole server. It names the server itself.
+    instance: Option<NativeReadContext>,
+    /// For a read of one database, with the server that holds it.
+    database: Option<native::local_context::Context>,
+}
+
+impl Acquired {
+    fn context(&self) -> Result<Option<NativeReadContext>> {
+        match &self.instance {
+            Some(server) => Ok(Some(server.clone())),
+            None => self.database.as_ref().map(native::local_context::Context::read_context).transpose(),
+        }
+    }
+}
+
+async fn whole_server(io: &mut impl QueryRead, meta: &Metadata) -> Result<NativeReadContext> {
+    let server = native::instance::read(io, meta.version).await?.identity;
+    let partition = SourcePartition::InstanceLocal { member: Some(server.clone()), epoch: Some(meta.activity_epoch()) };
+    Ok(NativeReadContext {
+        target: CollectionTarget::Shared(server),
+        partition,
+        database_writable: None,
+        observed_from: meta.at.clone(),
+        observed_until: meta.at.clone(),
+    })
 }
 
 // Opening and closing identity checks around the ordinary four-statement snapshot.
@@ -198,7 +255,7 @@ impl PageRequest {
 
     fn brackets_owner(&self, meta: &Metadata) -> bool {
         self.budget.max_queries >= OWNER_BRACKETED_SNAPSHOT_QUERIES
-            && (matches!(self.recipe, Recipe::Replication)
+            && (always_names_its_server(self.recipe)
                 || matches!(self.recipe, Recipe::Statements | Recipe::Definitions)
                     && native::statements::validate_guarded_counters(meta, MAX_NATIVE_ENTRIES).is_ok())
     }
@@ -208,26 +265,31 @@ impl PageRequest {
         io: &mut impl QueryRead,
         meta: &Metadata,
         profile: Option<&dyn ReadBinding>,
-    ) -> Result<Option<native::local_context::Context>> {
+    ) -> Result<Acquired> {
         if let Some(binding) = profile {
             binding.ensure_active()?;
             self.verify_profile_native(meta)?;
-        } else if !self.brackets_owner(meta) {
-            return Ok(None);
+        } else if !self.brackets_owner(meta) && self.recipe != Recipe::InstanceOperational {
+            return Ok(Acquired::default());
         }
         let opening = io.connection_generation();
         if profile.is_some() && opening.is_none_or(|generation| generation == 0) {
             return Err(CollectionStop::SourceChanged.error());
         }
-        let observed = native::local_context::Context::observe(io, meta).await?;
+        let acquired = if self.recipe == Recipe::InstanceOperational {
+            Acquired { instance: Some(whole_server(io, meta).await?), database: None }
+        } else {
+            let database = native::local_context::Context::observe(io, meta).await?;
+            Acquired { instance: None, database }
+        };
         if io.connection_generation() != opening {
             return Err(CollectionStop::SourceChanged.error());
         }
         if let Some(binding) = profile {
-            let owner = observed.as_ref().ok_or_else(|| CollectionStop::SourceChanged.error())?;
-            binding.bind_native(&owner.read_context()?, opening)?;
+            let bound = acquired.context()?.ok_or_else(|| CollectionStop::SourceChanged.error())?;
+            binding.bind_native(&bound, opening)?;
         }
-        Ok(observed)
+        Ok(acquired)
     }
 
     /// What the server may have left out of this list for want of a right.
@@ -292,13 +354,8 @@ impl PageRequest {
         profile: Option<&dyn ReadBinding>,
     ) -> Result<(PageHeader, PageStatement, PageObservation)> {
         self.require_owner()?;
-        let acquisition = self.acquire(io, &meta, profile).await?;
-        let instance = if matches!(self.recipe, Recipe::InstanceOperational) {
-            Some(native::instance::read(io, meta.version).await?.identity)
-        } else {
-            None
-        };
-        let target = instance.clone().map(CollectionTarget::Shared).unwrap_or_else(|| meta.database.clone().into());
+        let Acquired { instance, database: acquisition } = self.acquire(io, &meta, profile).await?;
+        let target = instance.as_ref().map_or_else(|| meta.database.clone().into(), |server| server.target.clone());
         if !self.subject.accepts(&target) {
             return Err(CollectionStop::SourceChanged.error());
         }
@@ -307,13 +364,17 @@ impl PageRequest {
         let limit = row_limit(self.recipe, &self.budget) + 1;
         let selection = self.selection(io, &meta).await?;
         let list = listed(self.recipe).map(|kind| RelationList::new(kind, meta.version, list_limits(&self.budget)));
+        let sequences = matches!(self.recipe, Recipe::Sequences)
+            .then(|| SequenceRead::new(meta.version, sequence_limits(&self.budget)));
         let one = |sql| PageStatement {
             sql,
             limit,
             parameter: matches!(self.recipe, Recipe::Settings).then(native::settings::capture_parameter),
             pause: Duration::ZERO,
         };
-        let statement = match (&selection, &list) {
+        let first = list.as_ref().map(RelationList::statement);
+        let first = first.or_else(|| sequences.as_ref().map(SequenceRead::statement));
+        let statement = match (&selection, first) {
             // Between the two reads another statement can exceed the survey. It mustn't end a read that is full.
             (Some(chosen), _) => one(native::statements::query(
                 &meta,
@@ -323,7 +384,7 @@ impl PageRequest {
                 self.budget.max_sql_bytes as usize,
                 self.owner.spec(),
             )?),
-            (None, Some(list)) => list.statement().ok_or_else(native::invalid)?,
+            (None, Some(first)) => first.ok_or_else(native::invalid)?,
             (None, None) => {
                 one(rows::query(self.recipe, &meta, &self.budget, memory_access, self.owner.spec(), limit)?)
             }
@@ -356,6 +417,7 @@ impl PageRequest {
             acquisition,
             rows_read: 0,
             list,
+            sequences,
             statements,
             unread_texts: None,
         };
@@ -377,7 +439,8 @@ impl PageObservation {
 
     /// The one statement of this read ended at its limit of rows.
     fn is_cut(&self) -> bool {
-        self.list.is_none() && left_out_rows(self.rows_read, row_limit(self.request.recipe, &self.request.budget))
+        let is_one = self.list.is_none() && self.sequences.is_none();
+        is_one && left_out_rows(self.rows_read, row_limit(self.request.recipe, &self.request.budget))
     }
 
     pub async fn metadata(&self, io: &mut impl QueryRead) -> Result<Metadata> {
@@ -393,9 +456,25 @@ impl PageObservation {
 
     /// The server has sent all rows of the last statement. None if there is nothing more to ask for.
     pub fn next_statement(&mut self, took: Took) -> Option<PageStatement> {
+        if let Some(sequences) = &mut self.sequences {
+            sequences.complete(took);
+            return sequences.statement();
+        }
         let list = self.list.as_mut()?;
         list.complete(took);
         list.statement()
+    }
+
+    /// What the read asks for instead of the statement that ended with this error. None if it can't go on without it.
+    pub fn after_refusal(&mut self, error: &Error, took: Took) -> Option<Option<PageStatement>> {
+        let sequences = self.sequences.as_mut()?;
+        sequences.refused(error, took).then(|| sequences.statement())
+    }
+
+    /// The records that come after the last statement.
+    pub fn rest(&mut self) -> Result<Vec<PageRow>> {
+        let sequences = self.sequences.as_mut().map_or_else(|| Ok(Vec::new()), SequenceRead::sequences)?;
+        Ok(sequences.into_iter().map(|sequence| PageRow::Sequence(Box::new(sequence))).collect())
     }
 
     /// The records of these rows. `last` says that no more rows of this statement follow.
@@ -405,12 +484,26 @@ impl PageObservation {
         if let Some(read) = &mut self.statements {
             return rows::statements(read, rows, last, &self.metadata, self.acquisition.is_some());
         }
+        if let Some(read) = &mut self.sequences {
+            read.rows(rows, last)?;
+            return Ok(Vec::new());
+        }
         let rows = self.list.as_mut().map_or(Ok(rows), |list| list.rows(rows))?;
         rows.iter()
             .map(|row| {
                 rows::decode(request.recipe, row, &self.metadata, request.owner.grammar(), self.acquisition.is_some())
             })
             .collect()
+    }
+
+    /// Which server answered, for the approval of the read. Only a server that has stayed the same completes it.
+    pub fn completed_by(&self, end: &SnapshotRecheck<PostgresSettingsContext>) -> Option<NativeReadContext> {
+        match &self.instance {
+            Some(server) => end
+                .unchanged
+                .then(|| NativeReadContext { observed_until: end.observed_until.clone(), ..server.clone() }),
+            None => end.execution.as_deref().cloned(),
+        }
     }
 
     pub async fn recheck(
@@ -429,7 +522,7 @@ impl PageObservation {
             return Err(CollectionStop::SourceChanged.error());
         }
         let same_instance = match &self.instance {
-            Some(before) => native::instance::read(io, after.version).await?.identity == *before,
+            Some(before) => whole_server(io, &after).await?.target == before.target,
             None => true,
         };
 
@@ -450,6 +543,7 @@ impl PageObservation {
         let complete_scope = !cut;
         let part = match &self.list {
             Some(list) => list.part(),
+            None if self.sequences.is_some() => self.sequences.as_ref().and_then(SequenceRead::part),
             None if cut && sources.len() == 1 => Some(SourcePart::FirstRows { of: None }),
             // One statement reads all sources of a recipe, so a row that it left out can belong to any of them.
             None => cut.then_some(SourcePart::UnknownRest),

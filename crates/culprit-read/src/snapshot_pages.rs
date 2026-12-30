@@ -55,7 +55,9 @@ impl SourceCount {
                     // More tables came and went than one list can have, also of those rows that fit.
                     Some(SourcePart::Tables(ListedTables::Changed { .. })) => part,
                     // A row of this very source didn't fit, so it lacks more than the reader knows.
-                    Some(SourcePart::UnknownRest | SourcePart::Tables(_)) | None => self.cut.clone().or(part),
+                    Some(SourcePart::UnknownRest | SourcePart::Tables(_) | SourcePart::WithoutValue(_)) | None => {
+                        self.cut.clone().or(part)
+                    }
                     known => known,
                 };
                 Ok(StateSourceCoverage::observed(source, self.rows, complete && !self.incomplete_scope)

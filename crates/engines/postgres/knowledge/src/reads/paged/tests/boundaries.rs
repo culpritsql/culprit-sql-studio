@@ -32,6 +32,7 @@ async fn approved_definition_rows_must_have_been_seen_during_this_read() {
         acquisition,
         rows_read: 0,
         list: None,
+        sequences: None,
         statements: None,
         unread_texts: None,
     };

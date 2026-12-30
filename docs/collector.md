@@ -1248,6 +1248,14 @@ high-water mark, which can include cached values. MySQL and MariaDB measure from
 `AUTO_INCREMENT` value using the captured global increment. The incident retains the original row and step count.
 An allocation failure requires a separate native error.
 
+PostgreSQL 14 to 17 lock a sequence for whoever reads its value and keep the lock until the transaction ends, and all
+sessions of a server share one table of locks. Culprit therefore lists the sequences without locking them and then
+reads their values in small transactions, each with at most a twentieth of the places that are free in that table when
+it begins and at most 500 sequences. It reads those first that can have used the most of their numbers since the server
+last reset its statistics, and looks at 9,999 at most. A sequence that another session has locked, or for
+which the server or the read has no room, keeps its row without a value, and the answer says how many there are and
+why. PostgreSQL 18 lets go of each sequence at once.
+
 SQL Server `operational` captures retain independent oldest-transaction and ADR/PVS observations. Native skipped-page
 counters distinguish readable-secondary retention, the oldest active transaction, long snapshot scans, online
 index rebuilds and the oldest aborted transaction where those columns are available. The separate

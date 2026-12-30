@@ -33,7 +33,7 @@ const OF_ALL_STATS: &[&str] = &[
     "pg_stat_wal_receiver",
 ];
 const OF_TABLES: &[&str] = &["pg_stats"];
-const OF_SEQUENCES: &[&str] = &["pg_sequences"];
+const OF_SEQUENCES: &[&str] = &["pg_get_sequence_data", "pg_sequence_last_value", "pg_sequences"];
 const OF_ALL: &[&str] = &[
     "pg_stat_archiver",
     "pg_stat_bgwriter",
@@ -44,6 +44,7 @@ const OF_ALL: &[&str] = &[
     "pg_stat_get_backend_idset",
     "pg_stat_get_backend_pid",
     "pg_stat_get_backend_subxact",
+    "pg_stat_get_blocks_fetched",
     "pg_stat_get_db_stat_reset_time",
     "pg_stat_get_last_",
     "pg_stat_get_lastscan",

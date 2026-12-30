@@ -188,6 +188,7 @@ async fn only_an_approved_read_of_the_counters_vouches_for_the_start_of_an_entry
             acquisition,
             rows_read: 0,
             list: None,
+            sequences: None,
             statements: Some(StatementRead::new(work, MeasurementScope::Database, None, None)),
             unread_texts: None,
         };
@@ -322,6 +323,11 @@ async fn a_reset_a_restart_or_a_broken_full_list_brings_every_statement_again_ri
     assert_eq!((listed, compared), (1, true));
 }
 
+/// What a page asks the server about itself: once before its rows and once after them.
+fn names_itself(recipe: Recipe, server: &Metadata) -> Option<Result<Vec<Row>>> {
+    always_names_its_server(recipe).then(|| Ok(vec![member_at("192.0.2.8", &server.at)]))
+}
+
 /// A capture that reaches its row limit keeps the rows that it has. One statement reads all sources of a union, so a row
 /// that it left out can belong to any of them.
 #[tokio::test]
@@ -330,10 +336,12 @@ async fn a_statement_that_left_out_rows_leaves_no_source_complete() {
     let scopes = async |recipe, rows: usize| {
         let budget = CollectionBudget { max_snapshot_rows: 2, ..CollectionBudget::upper_limits() };
         let request = PageRequest { budget, ..request(recipe) };
-        let (_, statement, mut page) = request.describe(&mut Reader::default(), server.clone(), None).await.unwrap();
+        let mut reader = Reader { replies: names_itself(recipe, &server).into_iter().collect(), ..Reader::default() };
+        let (_, statement, mut page) = request.describe(&mut reader, server.clone(), None).await.unwrap();
         assert_eq!(statement.limit, 3, "one row more says whether there are more");
         page.rows_read = rows;
-        let mut reader = Reader { replies: [Ok(vec![nothing_withheld()])].into(), ..Reader::default() };
+        let at_the_end = names_itself(recipe, &server).unwrap_or_else(|| Ok(vec![nothing_withheld()]));
+        let mut reader = Reader { replies: [at_the_end].into(), ..Reader::default() };
         let told = page.recheck(&mut reader, server.clone()).await.unwrap().scopes.into_iter();
         let told = told.map(|scope| match scope {
             SnapshotScope::Available { complete, part, .. } => (complete, part),
@@ -341,8 +349,8 @@ async fn a_statement_that_left_out_rows_leaves_no_source_complete() {
         });
         told.collect::<Vec<_>>()
     };
-    assert_eq!(scopes(Recipe::Sequences, 2).await, [(true, None)]);
-    assert_eq!(scopes(Recipe::Sequences, 3).await, [(false, Some(SourcePart::FirstRows { of: None }))]);
+    assert_eq!(scopes(Recipe::Settings, 2).await, [(true, None)]);
+    assert_eq!(scopes(Recipe::Settings, 3).await, [(false, Some(SourcePart::FirstRows { of: None }))]);
     for (rows, all) in [(2, (true, None)), (3, (false, Some(SourcePart::UnknownRest)))] {
         let told = scopes(Recipe::Operational, rows).await;
         assert!(told.len() > 1 && told.iter().all(|scope| *scope == all), "{told:?}");
@@ -382,21 +390,24 @@ async fn a_list_that_the_server_shortens_keeps_its_rows_and_names_the_right_that
         // Nobody knows whether a right is missing.
         (Recipe::Sequences, Err(CollectionStop::TimedOut.error()), (false, None, Some("SELECT ON ALL SEQUENCES"))),
     ] {
-        let (_, _, page) = request(recipe).describe(&mut Reader::default(), server.clone(), None).await.unwrap();
-        let mut reader = Reader { replies: [told].into(), ..Reader::default() };
+        let itself = || names_itself(recipe, &server);
+        let mut reader = Reader { replies: itself().into_iter().collect(), ..Reader::default() };
+        let (_, _, page) = request(recipe).describe(&mut reader, server.clone(), None).await.unwrap();
+        let mut reader = Reader { replies: [told].into_iter().chain(itself()).collect(), ..Reader::default() };
         let scopes = page.recheck(&mut reader, server.clone()).await.unwrap().scopes;
         let [SnapshotScope::Available { complete, failure, unproven_right, .. }] = scopes.as_slice() else {
             panic!("it has one list")
         };
         assert_eq!((*complete, failure.clone(), *unproven_right), expected);
-        assert_eq!(reader.calls, [crate::family::catalog::withheld_sql()], "one question at the end");
+        let asked = reader.calls.iter().filter(|sql| **sql == crate::family::catalog::withheld_sql()).count();
+        assert_eq!((asked, reader.calls.len()), (1, 1 + usize::from(itself().is_some())), "one question at the end");
     }
 }
 
 /// Without an order the server picks which rows a limit keeps, and the next capture can have other ones.
 #[test]
 fn a_part_of_a_list_has_the_order_of_its_tables_and_ends_before_its_statement_has_to() {
-    use crate::catalog_scan::{ListPart, OfTables, SizeRead, index_query, sequence_query, table_query};
+    use crate::catalog_scan::{ListPart, OfTables, SizeRead, index_query, table_query};
     let part = |of| Some(ListPart { of, rows: 7, within: Duration::from_millis(600) });
     let tables = |part| table_query(180_000, SizeRead::CatalogEstimate, part);
     let indexes = |part| index_query(180_000, false, part);
@@ -415,7 +426,6 @@ fn a_part_of_a_list_has_the_order_of_its_tables_and_ends_before_its_statement_ha
         let whole = list(None);
         assert!(whole.ends_with("ORDER BY listed.oid") && !whole.contains("LIMIT 7"), "a scan has no limit: {whole}");
     }
-    assert!(sequence_query(Some(7)).ends_with(".oid LIMIT 7"));
 }
 
 const TOOK: Took = Took { statement: Duration::from_millis(10), read: Duration::from_millis(100) };

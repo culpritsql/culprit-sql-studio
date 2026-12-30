@@ -68,7 +68,6 @@ pub(super) fn query(
             Ok(native::catalog::DefinitionRead::new(kind, meta.version, native::catalog::DefinitionText::Withheld)
                 .sql(limit))
         }
-        Recipe::Sequences => Ok(crate::catalog_scan::sequence_query(Some(limit))),
         Recipe::Cleanup => crate::retention::read::capture_query(meta.version, meta.standby, limit),
         Recipe::Replication => native::replication::query(
             meta.version,
@@ -77,8 +76,8 @@ pub(super) fn query(
             meta.replay_pause_access,
             limit,
         ),
-        // They can need more than one statement, see `relation_list`.
-        Recipe::Tables | Recipe::Indexes => Err(native::invalid()),
+        // They can need more than one statement, see `relation_list` and `native::sequences`.
+        Recipe::Tables | Recipe::Indexes | Recipe::Sequences => Err(native::invalid()),
     }
 }
 
@@ -146,7 +145,7 @@ pub(super) fn decode(
         Recipe::Indexes => PageRow::Index(Box::new(
             native::indexes::decode(row.clone(), Some(&meta.database_oid_string()), grammar)?.native,
         )),
-        Recipe::Sequences => PageRow::Sequence(Box::new(native::sequences::decode(row)?)),
+        Recipe::Sequences => return Err(native::invalid()),
         Recipe::Cleanup => {
             if native::text(row, "native_source")? == RetentionCoverage::SOURCE {
                 PageRow::RetentionCoverage(retention::read::decode_coverage(row, meta.standby)?)

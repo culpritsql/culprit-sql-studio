@@ -67,5 +67,7 @@ fn says_what_each_read_sends() {
     let release: u32 = std::env::var("CULPRIT_READ_COST_RELEASE").unwrap().parse().unwrap();
     for read in REGISTRATIONS.iter().filter(|read| read.statements(release * 10_000).is_ok()) {
         println!("STATEMENTS {} {}", read.id, sends(read, release));
+        let LockLimit { own, one_of } = read.most_locks();
+        println!("LOCKS {} {own}{}", read.id, one_of.map(|share| format!(" and 1 of {share}")).unwrap_or_default());
     }
 }

@@ -55,7 +55,10 @@ fn open_profile(
             let guard = Some(ReadProfile::bind(request, profile)?);
             match route {
                 Route::Snapshot(recipe) => {
-                    request.subject.require_database()?;
+                    // Only this one is about the whole server.
+                    if recipe != Recipe::InstanceOperational {
+                        request.subject.require_database()?;
+                    }
                     snapshot_source_with_profile(driver, request, recipe, guard)
                 }
                 _ => job_source(driver, request, guard),

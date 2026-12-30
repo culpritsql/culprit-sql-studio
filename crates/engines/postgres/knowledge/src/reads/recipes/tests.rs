@@ -17,7 +17,7 @@ use crate::{
             jobs,
             local_context::Context,
             readable_secondary_recovery::acquire as recovery,
-            transaction_metadata as transaction,
+            sequences, transaction_metadata as transaction,
         },
         paged::PageRequest,
         progress::reader::{self as progress, Mode},
@@ -205,12 +205,43 @@ impl Session {
         Ok(())
     }
 
+    /// In the first state another session has a lock on what the first statement of this kind wants to lock.
+    fn refusal(&self, sql: &str) -> Option<culprit_model::Error> {
+        use culprit_model::{
+            Error, ErrorCode,
+            error::{DatabaseCode, DatabaseFailure},
+        };
+        let is_first = self.sent.iter().filter(|before| *before == sql).count() == 1;
+        let is_locked = self.host.first && is_first && sql.contains("lock_timeout");
+        is_locked.then(|| Error::database(ErrorCode::Timeout, DatabaseFailure::Other, DatabaseCode::sql_state("55P03")))
+    }
+
     fn answer(&self, sql: &str) -> Vec<Row> {
         let version = self.host.version;
         let is = |known: String| shape(&known) == shape(sql);
         let catalogs = [MetadataCatalogs::Activity, MetadataCatalogs::Statements, MetadataCatalogs::Operational];
         let coverage = |standby| serde_json::to_string(&retention::read::coverage(standby)).unwrap();
+        let [sequences, values, holders] = sequences::statements(version, 1);
         match sql {
+            _ if is(sequences) => vec![row(&[
+                ("sequence_oid", Some("17301")),
+                ("database_oid", Some("16384")),
+                ("name", Some("public.orders_id_seq")),
+                ("step", Some("1")),
+                ("min_value", Some("1")),
+                ("max_value", Some("2147483647")),
+                ("cycle", Some("f")),
+                ("all_rows", Some("1")),
+                ("free_places", (version < 180_000).then_some("6400")),
+                ("shows_locks", Some("true")),
+            ])],
+            _ if is(values) => vec![row(&[
+                ("sequence_oid", Some("17301")),
+                ("current_value", Some("7")),
+                ("free_places", (version < 180_000).then_some("6400")),
+            ])],
+            // By now it isn't locked any more.
+            _ if is(holders) => vec![],
             _ if sql.starts_with("SELECT k.oid::text AS table_oid") => {
                 self.host.tables(self.sent.iter().filter(|before| *before == sql).count() > 1)
             }
@@ -473,15 +504,20 @@ async fn run(read: &Registration, session: &mut Session, host: Host) -> Result<(
             };
             let metadata = request.metadata(session).await?;
             let (_, statement, mut observation) = request.describe(session, metadata, profile).await?;
-            let is_list = matches!(recipe, Tables | Indexes);
+            let is_list = matches!(recipe, Tables | Indexes | Sequences);
             let mut statement = Some(statement);
             while let Some(sent) = statement {
                 session.send(&sent.sql)?;
+                let time = std::time::Duration::from_millis(1);
+                let took = Took { statement: time, read: time };
+                if let Some(refusal) = session.refusal(&sent.sql) {
+                    statement = observation.after_refusal(&refusal, took).ok_or(refusal)?;
+                    continue;
+                }
                 if is_list {
                     observation.decode(&session.answer(&sent.sql), true)?;
                 }
-                let time = std::time::Duration::from_millis(1);
-                statement = observation.next_statement(Took { statement: time, read: time });
+                statement = observation.next_statement(took);
             }
             let after = observation.metadata(session).await?;
             observation.recheck(session, after).await.map(drop)
@@ -550,12 +586,22 @@ fn each_capture_keeps_its_queries_and_its_deadline() {
                 assert_eq!((read.limit.statement_timeout_ms, read.limit.max_snapshot_rows), (1_000, 100_000));
                 continue;
             }
+            Route::Snapshot(Sequences) => {
+                assert_eq!((read.limit.max_queries, read.limit.total_timeout_ms), (115, 15_000));
+                assert_eq!((read.limit.statement_timeout_ms, read.limit.max_snapshot_rows), (5_000, 100_000));
+                continue;
+            }
             Route::Snapshot(Statements) => 7,
             Route::Activity | Route::CurrentRequestWork => 8,
             Route::ReadableSecondaryRecovery => 9,
             Route::MaintenanceProgress | Route::Jobs => 11,
             Route::TransactionMetadata => 12,
             Route::Blocking => 27,
+            Route::Snapshot(Cleanup) => {
+                // One row says what the read covers.
+                assert_eq!(read.limit.max_snapshot_rows as usize, crate::retention::MAX_RETENTION_HOLDERS + 1);
+                continue;
+            }
             Route::Snapshot(_) => {
                 assert_eq!(read.limit, CollectionBudget::upper_limits());
                 continue;

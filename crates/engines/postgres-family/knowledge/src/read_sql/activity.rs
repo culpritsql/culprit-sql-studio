@@ -432,10 +432,10 @@ const LOCK_WAIT_STARTS: &str = "lock_waits AS MATERIALIZED (SELECT pg_catalog.js
 /// Median of 25 polls with five waiting sessions, PostgreSQL 15 and 18: 40,000 locks take 15 to 17 ms, 320,000 about
 /// 100 ms, 500,000 about 200 ms and 1,000,000 360 to 420 ms. A server with 5,000 connections and the default of 64
 /// locks for each can hold 320,000.
-const MAX_POSSIBLE_LOCKS: u64 = 350_000;
+pub const MAX_POSSIBLE_LOCKS: u64 = 350_000;
 
 /// https://www.postgresql.org/docs/current/runtime-config-locks.html
-const LOCK_TABLE_SIZE: &str = "(pg_catalog.current_setting('max_locks_per_transaction')::bigint*(pg_catalog.current_setting('max_connections')::bigint+pg_catalog.current_setting('max_prepared_transactions')::bigint))";
+pub const LOCK_TABLE_SIZE: &str = "(pg_catalog.current_setting('max_locks_per_transaction')::bigint*(pg_catalog.current_setting('max_connections')::bigint+pg_catalog.current_setting('max_prepared_transactions')::bigint))";
 
 fn lock_wait_columns() -> String {
     const WAITS: &str = "a.wait_event_type='Lock'";

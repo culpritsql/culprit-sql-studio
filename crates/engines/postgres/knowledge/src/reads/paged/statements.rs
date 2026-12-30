@@ -30,6 +30,11 @@ pub(in crate::reads) fn statements(read: &Registration, version: u32) -> Result<
         statements.extend(relation_list::declared(kind, version, super::list_limits(&read.limit)));
         return Ok(statements);
     }
+    if page == Recipe::Sequences {
+        statements.extend(native::sequences::statements(version, super::list_limits(&read.limit).rows));
+        statements.push(withheld_sql());
+        return Ok(statements);
+    }
     let limit = super::row_limit(page, &read.limit) + 1;
     for (server, access) in servers(page, version) {
         let sql = rows::query(page, &server, &read.limit, access, &culprit_postgres_portable::PROFILE, limit)?;
@@ -57,9 +62,10 @@ pub(in crate::reads) fn statements(read: &Registration, version: u32) -> Result<
     Ok(statements)
 }
 
-/// A release that the safety policy covers also names its instance around the reads that a profile can admit.
+/// Whether the read asks which server it is on. Some do it only on a release that the safety policy covers.
 fn names_instance(page: Recipe, version: u32) -> bool {
-    matches!(page, Recipe::Replication | Recipe::InstanceOperational)
+    page == Recipe::InstanceOperational
+        || super::always_names_its_server(page)
         || super::measured_with(page)
             .is_some_and(|page| Route::Snapshot(page).declared().approved.contains(&(version / 10_000)))
 }

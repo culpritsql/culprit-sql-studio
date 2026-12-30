@@ -6,6 +6,7 @@ use crate::paged_capture::PageRead::{
     self, Catalog, Cleanup, Definitions, Indexes, InstanceOperational, Operational, Replication, Sequences, Settings,
     Statements, Tables,
 };
+use crate::retention::MAX_RETENTION_HOLDERS;
 use culprit_model::{Result, SharedResourceKind::Instance, error::DeclaredRight};
 use culprit_protocol::{
     CatalogDefinitionKind as Kind, CollectionBudget, RecipePurpose,
@@ -86,11 +87,29 @@ pub struct Registration {
     statements: fn(&Self, u32) -> Result<Vec<String>>,
 }
 
+/// So many places a server has for each connection, unless somebody changed it.
+/// https://www.postgresql.org/docs/current/runtime-config-locks.html
+const LOCKS_OF_ONE_CONNECTION: u64 = 64;
+
+/// The locks on the catalogs that a read looks into, and one of so many of the server's places for what it reads there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LockLimit {
+    pub own: u64,
+    pub one_of: Option<u64>,
+}
+
 impl Registration {
     /// Every statement that the read can send to a server of this version, in the order of their first use.
     /// Object names and extension columns are examples, and another budget changes only the numbers.
     pub fn statements(&self, version: u32) -> Result<Vec<String>> {
         (self.statements)(self, version)
+    }
+
+    /// The most locks that one transaction of this read has at once. All sessions of a server share one table of locks, and
+    /// once it's full, their statements fail. `dev/postgres_read_cost.py` counts them.
+    pub fn most_locks(&self) -> LockLimit {
+        let one_of = matches!(self.route, Route::Snapshot(Sequences)).then_some(native::sequences::PLACES_FOR_ONE);
+        LockLimit { own: LOCKS_OF_ONE_CONNECTION, one_of }
     }
 
     /// Whether the built-in safety policy covers this read on some release.
@@ -143,11 +162,14 @@ macro_rules! recipes {
 }
 
 const PAGES: CollectionBudget = CollectionBudget::upper_limits();
+/// The row that says what the read covers, and as many holders as one answer can have.
+const CLEANUP: CollectionBudget =
+    CollectionBudget { max_snapshot_rows: MAX_RETENTION_HOLDERS as u32 + 1, ..CollectionBudget::upper_limits() };
 
 // Recipe ID and version, purpose, subject, read, the releases that the built-in safety policy covers, budget, rights, statements.
 recipes! {
     "postgres.readable-secondary-recovery", 2, Investigation, Database, [Route::ReadableSecondaryRecovery], measured::ONLY_18, native::readable_secondary_recovery::acquire::LIMIT, ALL_STATS, statements::recovery;
-    "postgres.transaction-metadata", 4, Investigation, Database, [Route::TransactionMetadata], measured::SINCE_16, native::transaction_metadata::LIMIT, ALL_STATS, statements::transactions;
+    "postgres.transaction-metadata", 5, Investigation, Database, [Route::TransactionMetadata], measured::SINCE_16, native::transaction_metadata::LIMIT, ALL_STATS, statements::transactions;
     "postgres.timescale-jobs", 6, Baseline, Database, [Route::Jobs], measured::NONE, native::jobs::LIMIT, native::jobs::RIGHTS, native::jobs::statements;
     "postgres.activity", 10, Baseline, Database, [Route::Activity], measured::EVERY, activity::LIMIT, ALL_STATS, statements::activity;
     "postgres.maintenance-progress", 2, Investigation, Database, [Route::MaintenanceProgress], measured::EVERY, progress::LIMIT, ALL_STATS, statements::maintenance;
@@ -155,14 +177,14 @@ recipes! {
     "postgres.blocking", 9, Investigation, Database, [Route::Blocking], measured::EVERY, native::activity::blocking::capture::LIMIT, ALL_STATS, statements::blocking;
     "postgres.statement-counters", 5, Baseline, Database, [Route::Snapshot(Statements)], measured::EVERY, paged::STATEMENTS_LIMIT, ALL_STATS, paged::statements;
     "postgres.statement-definitions", 3, Investigation, Database, [Route::Snapshot(Definitions)], measured::NONE, paged::DEFINITIONS_LIMIT, ALL_STATS, paged::statements;
-    "postgres.operational", 2, Baseline, Database, [Route::Snapshot(Operational)], measured::NONE, PAGES, OPEN, paged::statements;
+    "postgres.operational", 3, Baseline, Database, [Route::Snapshot(Operational)], measured::NONE, PAGES, OPEN, paged::statements;
     "postgres.instance-operational", 1, Baseline, Shared(Instance), [Route::Snapshot(InstanceOperational)], measured::NONE, PAGES, ALL_STATS, paged::statements;
     "postgres.settings", 3, Baseline, Database, [Route::Snapshot(Settings)], measured::EVERY, paged::SETTINGS_LIMIT, OPEN, paged::statements;
     "postgres.tables", 4, Baseline, Database, [Route::Snapshot(Tables)], measured::EVERY, paged::CATALOG_LIMIT, OPEN, paged::statements;
     "postgres.indexes", 4, Baseline, Database, [Route::Snapshot(Indexes)], measured::EVERY, paged::CATALOG_LIMIT, ALL_STATS, paged::statements;
-    "postgres.replication", 1, Baseline, Database, [Route::Snapshot(Replication)], measured::NONE, PAGES, ALL_STATS, paged::statements;
-    "postgres.sequences", 1, Baseline, Database, [Route::Snapshot(Sequences)], measured::NONE, PAGES, SEQUENCES, paged::statements;
-    "postgres.cleanup", 1, Baseline, Database, [Route::Snapshot(Cleanup)], measured::NONE, PAGES, ALL_STATS, paged::statements;
+    "postgres.replication", 2, Baseline, Database, [Route::Snapshot(Replication)], measured::NONE, PAGES, ALL_STATS, paged::statements;
+    "postgres.sequences", 2, Baseline, Database, [Route::Snapshot(Sequences)], measured::NONE, paged::SEQUENCES_LIMIT, SEQUENCES, paged::statements;
+    "postgres.cleanup", 2, Baseline, Database, [Route::Snapshot(Cleanup)], measured::NONE, CLEANUP, ALL_STATS, paged::statements;
     "postgres.columns", 1, Investigation, Database, [Route::Snapshot(Catalog(Kind::Columns))], measured::NONE, PAGES, OPEN, paged::statements;
     "postgres.foreign-keys", 1, Investigation, Database, [Route::Snapshot(Catalog(Kind::ForeignKeys))], measured::NONE, PAGES, OPEN, paged::statements;
     // Only a scan asks for the unvalidated constraints alone.
