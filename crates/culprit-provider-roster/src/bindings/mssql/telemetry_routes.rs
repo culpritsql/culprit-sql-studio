@@ -20,7 +20,7 @@ mod readable_secondary_recovery;
 pub(super) mod recorded;
 mod request_memory;
 mod resources;
-mod scheduled;
+pub(super) mod scheduled;
 mod state;
 mod task_space;
 mod worker_starvation;

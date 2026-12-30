@@ -26,18 +26,36 @@ pub enum LoginChange {
     HideDatabaseNames,
     /// The login is as the fixture made it.
     TakeBack,
+    /// What the same page asks of a login on Azure SQL Database: rights on its own database, and none on the server.
+    LetReadItsDatabase,
+    /// The same as [`Self::TakeBack`] after that one. A server before SQL Server 2022 doesn't know the rights there.
+    TakeBackItsDatabase,
 }
 
+/// After [`LoginChange::LetReadItsDatabase`].
+pub const ON_ITS_DATABASE: [&str; 2] = ["VIEW DATABASE STATE", "SHOWPLAN"];
+
 impl LoginChange {
-    const fn sql(self) -> &'static str {
+    /// Only a session in master can change what a login may do on the server.
+    fn database(self, fixture: &OwnedSourceFixture) -> &str {
         match self {
-            Self::LetMonitor => "/* culprit fixture */ GRANT VIEW SERVER PERFORMANCE STATE TO smoke_reader;",
-            Self::HideDatabaseNames => "/* culprit fixture */ DENY VIEW ANY DATABASE TO smoke_reader;",
-            Self::TakeBack => {
-                "/* culprit fixture */ REVOKE VIEW SERVER PERFORMANCE STATE FROM smoke_reader; \
-                 REVOKE VIEW ANY DATABASE FROM smoke_reader;"
-            }
+            Self::LetMonitor | Self::HideDatabaseNames | Self::TakeBack => "master",
+            Self::LetReadItsDatabase | Self::TakeBackItsDatabase => &fixture.database,
         }
+    }
+
+    fn sql(self) -> String {
+        let on_its_database = ON_ITS_DATABASE.join(",");
+        let change = match self {
+            Self::LetMonitor => "GRANT VIEW SERVER PERFORMANCE STATE TO smoke_reader".into(),
+            Self::HideDatabaseNames => "DENY VIEW ANY DATABASE TO smoke_reader".into(),
+            Self::TakeBack => "REVOKE VIEW SERVER PERFORMANCE STATE FROM smoke_reader; \
+                               REVOKE VIEW ANY DATABASE FROM smoke_reader"
+                .into(),
+            Self::LetReadItsDatabase => format!("GRANT {on_its_database} TO smoke_reader"),
+            Self::TakeBackItsDatabase => format!("REVOKE {on_its_database} FROM smoke_reader"),
+        };
+        format!("/* culprit fixture */ {change};")
     }
 }
 
@@ -61,6 +79,8 @@ impl HeldRights {
         changes_databases: false,
         administrator: false,
     };
+    /// After [`LoginChange::LetReadItsDatabase`].
+    pub const READS_ITS_DATABASE: Self = Self { server_state: false, ..Self::MONITORS };
 }
 
 pub struct LimitedLogin<'a> {
@@ -79,11 +99,11 @@ impl OwnedSourceFixture {
 
 impl LimitedLogin<'_> {
     pub async fn change(&self, change: LoginChange) -> Result<()> {
-        // Only a session in master can change what a login may do on the server.
-        let administrator = self.fixture.connection_config("master", "limited-login-fixture-control");
+        let administrator =
+            self.fixture.connection_config(change.database(self.fixture), "limited-login-fixture-control");
         let mut client = connect(&administrator, SessionKind::User).await?;
         verify_owned_source(&mut client).await?;
-        client.simple_query(change.sql()).await.map_err(map_error)?.into_results().await.map_err(map_error)?;
+        client.simple_query(&change.sql()).await.map_err(map_error)?.into_results().await.map_err(map_error)?;
         Ok(())
     }
 

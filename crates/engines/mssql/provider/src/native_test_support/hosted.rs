@@ -49,8 +49,10 @@ fn patient_reader(provider: &crate::MssqlProvider) -> crate::read::ReadSession {
     crate::read::ReadSession::new(provider.pool.clone(), budget)
 }
 
+mod held_row;
 mod held_statement;
 pub mod replica_script;
+pub use held_row::HeldRow;
 pub use held_statement::HeldStatement;
 
 /// Script rows at the native reader boundary of an isolated installed provider.
@@ -213,7 +215,7 @@ pub use crate::test_support::query_store_probes::{RECORDED_PROCEDURE, seed_close
 #[cfg(debug_assertions)]
 pub use crate::test_support::suspect_pages_scan;
 pub use crate::test_support::{FileOracle, ReplicaWorkload, TableMemoryControl, with_replica_workload};
-pub use crate::test_support::{HeldRights, LimitedLogin, LoginChange};
+pub use crate::test_support::{HeldRights, LimitedLogin, LoginChange, ON_ITS_DATABASE};
 pub use crate::test_support::{SUSPECT_HISTORY_CONTROL_QUERIES, SuspectHistoryControl, SuspectHistorySettlement};
 pub use crate::test_support::{receipt_directory, save_cost_receipt, shutdown_state};
 

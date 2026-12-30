@@ -59,7 +59,7 @@ pub(super) fn request(recipe: &RecipeDescriptor, subject: CollectionSubject) -> 
 }
 
 /// Describe, drain and complete one capture, as the collector does.
-pub(super) async fn capture(
+pub(in crate::bindings::mssql) async fn capture(
     source: &mut TelemetrySource,
     request: &CollectionRequest,
 ) -> Result<(CollectionDescription, Vec<TelemetryRecord>)> {

@@ -18,7 +18,7 @@ mod owned_source;
 #[cfg(feature = "native-test-support")]
 pub use owned_source::agent::AgentJob;
 #[cfg(feature = "native-test-support")]
-pub use owned_source::limited_login::{HeldRights, LimitedLogin, LoginChange};
+pub use owned_source::limited_login::{HeldRights, LimitedLogin, LoginChange, ON_ITS_DATABASE};
 #[cfg(feature = "native-test-support")]
 pub use owned_source::replica_workload::{ReplicaWorkload, with_replica_workload};
 #[cfg(feature = "native-test-support")]
