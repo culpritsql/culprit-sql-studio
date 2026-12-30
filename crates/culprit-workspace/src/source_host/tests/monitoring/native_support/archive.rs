@@ -6,6 +6,7 @@ use culprit_evidence::analytical::catalog::LogicalCatalog;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::mutations::Fence;
 use culprit_model::limits::{OperationGuard, OperationHandle};
+use culprit_model::locate_error;
 use culprit_model::{error::Result, error_detail::DeliveryProblem};
 use culprit_native_collector::collector::delivery::{
     object_store::{NativeRecovery, ObjectRecoveryStore, files::FileObjects},
@@ -14,7 +15,9 @@ use culprit_native_collector::collector::delivery::{
 use culprit_protocol::settings::SettingObservation;
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, OutboxCaptureState, SourceWorkState};
 
-const MAX_ARCHIVE_CAPTURES: usize = 32;
+/// So many entries of the outbox come in one answer. How many it holds is up to its own limits: each read of a case, what
+/// the controller made of it, and an analysis of both.
+const ENTRIES_AT_ONCE: u32 = 32;
 const MAX_ARCHIVE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_ARCHIVE_ROWS: usize = 10_000;
 const ARCHIVE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -29,7 +32,6 @@ pub(in crate::source_host::tests::monitoring) struct NativeArchive {
     operation: OperationHandle,
     /// Refusals that the fixture observed on this connection before reading the archive.
     refused: Vec<(String, TelemetryCollection)>,
-    captures: usize,
     bytes: u64,
     rows: usize,
 }
@@ -73,7 +75,6 @@ impl NativeArchive {
             _guard: guard,
             operation,
             refused: Vec::new(),
-            captures: 0,
             bytes: 0,
             rows: 0,
         }))
@@ -83,7 +84,7 @@ impl NativeArchive {
     }
 
     pub async fn ready(&self, outbox: &Outbox, cancellation: &CancellationToken) -> Result<Vec<OutboxEntry>> {
-        ready_after_refusals(outbox, cancellation, self.refused.clone()).await
+        ready_after_refusals(outbox, cancellation, self.refused.clone(), ENTRIES_AT_ONCE).await
     }
 
     /// Every page about the last hour of this connection, in order, as the product reads them.
@@ -113,12 +114,7 @@ impl NativeArchive {
             .bytes
             .checked_add(entry.charged_bytes)
             .filter(|bytes| *bytes <= MAX_ARCHIVE_BYTES)
-            .ok_or_else(|| DeliveryProblem::Capacity.error())?;
-        self.captures = self
-            .captures
-            .checked_add(1)
-            .filter(|n| *n <= MAX_ARCHIVE_CAPTURES)
-            .ok_or_else(|| DeliveryProblem::Capacity.error())?;
+            .ok_or_else(|| locate_error!(DeliveryProblem::Capacity.error(), "fixture.archive.bytes"))?;
         let prepared = case::admitted(
             cancellation,
             outbox.delivery().prepare(&capture.observation_id, self.contract.clone(), vec![]),
@@ -132,7 +128,7 @@ impl NativeArchive {
             .rows
             .checked_add(selected_rows)
             .filter(|rows| *rows <= MAX_ARCHIVE_ROWS)
-            .ok_or_else(|| DeliveryProblem::Capacity.error())?;
+            .ok_or_else(|| locate_error!(DeliveryProblem::Capacity.error(), "fixture.archive.rows"))?;
         let committed =
             case::admitted(cancellation, stage_and_commit(&self.store, &self.owner, self.head.as_deref(), &prepared))
                 .await?;
@@ -196,7 +192,7 @@ pub(in crate::source_host::tests::monitoring) async fn retained(
     outbox: &Outbox,
     cancellation: &CancellationToken,
 ) -> Result<Vec<OutboxEntry>> {
-    ready_after_refusals(outbox, cancellation, Vec::new()).await
+    ready_after_refusals(outbox, cancellation, Vec::new(), ENTRIES_AT_ONCE).await
 }
 
 /// A denied read leaves an unpublished entry. It must have settled, and there must be exactly one for each
@@ -205,14 +201,20 @@ async fn ready_after_refusals(
     outbox: &Outbox,
     cancellation: &CancellationToken,
     mut refused: Vec<(String, TelemetryCollection)>,
+    at_once: u32,
 ) -> Result<Vec<OutboxEntry>> {
-    case::require_active(cancellation)?;
-    let status = case::admitted(cancellation, outbox.status(MAX_ARCHIVE_CAPTURES as u32, None)).await?;
-    if status.next_cursor.is_some() {
-        return Err(DeliveryProblem::Capacity.error());
+    let (mut listed, mut after) = (Vec::new(), None::<String>);
+    loop {
+        case::require_active(cancellation)?;
+        let status = case::admitted(cancellation, outbox.status(at_once, after.as_deref())).await?;
+        listed.extend(status.entries);
+        after = status.next_cursor;
+        if after.is_none() {
+            break;
+        }
     }
     let mut entries = Vec::new();
-    for entry in status.entries {
+    for entry in listed {
         if entry.source_work != SourceWorkState::Quiescent {
             return Err(DeliveryProblem::Integrity.error());
         }
@@ -261,6 +263,13 @@ mod tests {
         let outbox = fixture.outbox.as_ref().unwrap();
         let mut archive = NativeArchive::create(directory.path(), &cancellation).await.unwrap();
         let entries = retained(outbox, &cancellation).await.unwrap();
+        // An outbox with more entries than one answer has room for loses none of them.
+        let one_by_one = ready_after_refusals(outbox, &cancellation, Vec::new(), 1).await.unwrap();
+        assert!(entries.len() > 1);
+        assert_eq!(
+            one_by_one.iter().map(|entry| &entry.capture).collect::<Vec<_>>(),
+            entries.iter().map(|entry| &entry.capture).collect::<Vec<_>>()
+        );
         let mut captured = Vec::with_capacity(entries.len());
         for entry in &entries {
             captured.push(archive.capture(outbox, entry, &cancellation).await.unwrap());

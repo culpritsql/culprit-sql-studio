@@ -142,7 +142,8 @@ impl NativeSynthesis {
         cancellation: &CancellationToken,
     ) -> Result<NativeDerivedOutput> {
         let mut output_rows = NativeDerivedOutput { incidents: vec![], findings: vec![] };
-        // The source is stopped. Allow one turn per queued job and one final check for idle.
+        // The source is stopped, and each capture has stood in line since it was saved, because the analyzer was installed
+        // before the first one. So this takes one turn for each and one more to find nothing left.
         let initial =
             case::admitted(cancellation, outbox.delivery().synthesis_backlog(archive.operation(), ())).await?;
         for _ in 0..=initial.pending {
@@ -198,7 +199,7 @@ impl NativeSynthesis {
             output_rows.incidents.extend(stored.incidents);
             output_rows.findings.extend(stored.findings);
         }
-        Err(DeliveryProblem::Capacity.error())
+        Err(culprit_model::locate_error!(DeliveryProblem::Capacity.error(), "fixture.synthesis.turns"))
     }
 }
 fn verify_stored(stored: &ArchivedCapture, expected: &DerivedDigests) -> Result<()> {

@@ -1,6 +1,7 @@
 use super::*;
 use crate::collector::synthesis::{
-    AutomaticSynthesis, SynthesisCapture, SynthesisContextIssue, SynthesisDeferral, SynthesisTurn,
+    AutomaticSynthesis, SYNTHESIS_BACKFILL_PAGE, SynthesisCapture, SynthesisContextIssue, SynthesisDeferral,
+    SynthesisTurn,
 };
 use culprit_checks::case::Case;
 use culprit_model::{
@@ -1246,6 +1247,31 @@ async fn backfill_cursor_jobs_and_pins_commit_together_in_capture_order_across_e
         assert_eq!(backlog(&outbox).await.pending, remaining);
     }
     assert_eq!(counts(&outbox).await, (0, 3, 3, 0));
+}
+
+/// Captures from before the analyzer get in line one page a turn, while each turn saves an analysis as well. None of those
+/// gets in line itself, so there are as many turns as captures.
+#[tokio::test]
+async fn a_queue_of_more_than_one_page_of_old_captures_comes_to_its_end() {
+    let temp = tempfile::tempdir().unwrap();
+    let (root, mut outbox) = box_at(&temp);
+    let originals = SYNTHESIS_BACKFILL_PAGE + 1;
+    for _ in 0..originals {
+        complete(&mut outbox).await;
+    }
+    drop(outbox);
+
+    let observer = automatic(Arc::default(), None);
+    let mut outbox = Outbox::open(crate::collector::capture::test_capture_admission(), &root).unwrap();
+    install(&mut outbox, &observer).await;
+    assert_eq!(backlog(&outbox).await.pending, 0, "the first turn puts the first page in line");
+    for analysed in 1..=originals {
+        let turn = turn(&outbox, &observer).await;
+        assert!(matches!(turn, SynthesisTurn::Committed { queue_retired: true, .. }), "turn {analysed}: {turn:?}");
+    }
+    assert!(matches!(turn(&outbox, &observer).await, SynthesisTurn::Idle));
+    assert_eq!(backlog(&outbox).await.pending, 0);
+    assert_eq!(counts(&outbox).await, (0, originals, originals, 0));
 }
 
 #[tokio::test]
