@@ -21,11 +21,11 @@ pub fn listed_within(budget: &CollectionBudget) -> u32 {
     records.saturating_mul(budget.page_rows / records_of_a_batch).min(MAX_LISTED)
 }
 
-/// How many statements each kind of work brings into a read of this many.
-pub fn places(listed: u32) -> [u32; KINDS_OF_WORK] {
+/// How many statements each kind of work brings into a read of this many. An engine can count more kinds than the others.
+pub fn places<const KINDS: usize>(listed: u32) -> [u32; KINDS] {
     let other = listed / 10;
-    let mut places = [other; KINDS_OF_WORK];
-    places[0] = listed - other * OTHER_WORK as u32;
+    let mut places = [other; KINDS];
+    places[0] = listed - other * (KINDS as u32 - 1);
     places
 }
 
@@ -54,7 +54,8 @@ mod tests {
         assert_eq!(places(500), [300, 50, 50, 50, 50]);
         assert_eq!(places(9), [9, 0, 0, 0, 0], "a tiny read lists the longest ones");
         for listed in [1, 9, 10, 11, 499, 500, MAX_LISTED] {
-            assert_eq!(places(listed).iter().sum::<u32>(), listed);
+            assert_eq!(places::<KINDS_OF_WORK>(listed).iter().sum::<u32>(), listed);
+            assert_eq!(places::<{ KINDS_OF_WORK + 1 }>(listed).iter().sum::<u32>(), listed);
         }
     }
 }

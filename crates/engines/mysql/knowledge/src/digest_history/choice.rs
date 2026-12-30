@@ -25,7 +25,7 @@ use crate::{
 };
 use chrono::DateTime;
 use culprit_check_kit::statement_changes::{
-    CountedStatements, CounterEpoch, KINDS_OF_WORK, ListLimits, OTHER_WORK, SurveyedStatements, places,
+    CountedStatements, CounterEpoch, KINDS_OF_WORK, ListLimits, SurveyedStatements, places,
 };
 use culprit_model::{
     Counter, NativeQueryIdentity, ResetMarker, Result, UtcInstant,
@@ -34,13 +34,18 @@ use culprit_model::{
 };
 use std::{collections::BTreeSet, time::Duration};
 
+/// The same kinds as on every engine, and the runs that failed, which only these servers count. A cheap statement that
+/// always fails has no other way into a list that is full.
+pub(crate) const KINDS: usize = KINDS_OF_WORK + 1;
+
 /// The columns whose sum is one kind of work. Time comes first.
-const WORK: [&[(&str, DigestCounter)]; KINDS_OF_WORK] = [
+const WORK: [&[(&str, DigestCounter)]; KINDS] = [
     &[("SUM_TIMER_WAIT", DigestCounter::ElapsedPicoseconds)],
     &[("COUNT_STAR", DigestCounter::Executions)],
     &[("SUM_ROWS_EXAMINED", DigestCounter::RowsExamined)],
     &[("SUM_ROWS_AFFECTED", DigestCounter::RowsAffected)],
     &[(DISK_TABLES, DigestCounter::DiskTables), (SORT_MERGE_PASSES, DigestCounter::SortMergePasses)],
+    &[("SUM_ERRORS", DigestCounter::Errors)],
 ];
 
 /// A statement of the server began at NOW(6), and SYSDATE(6) is the time of the row.
@@ -82,7 +87,7 @@ pub struct DigestOverview {
 impl DigestOverview {
     /// Bind the schema.
     pub fn sql(columns: &BTreeSet<String>) -> String {
-        let work: Vec<_> = (0..KINDS_OF_WORK).flat_map(|kind| known(kind, columns)).map(|(column, _)| column).collect();
+        let work: Vec<_> = (0..KINDS).flat_map(|kind| known(kind, columns)).map(|(column, _)| column).collect();
         let sums: String = work
             .iter()
             .map(|column| format!("CAST(COALESCE(SUM(IF(own,{column},0)),0) AS CHAR) AS {column},"))
@@ -118,7 +123,7 @@ impl DigestOverview {
             statements: u32::try_from(row_integer(row, "statements")?).map_err(|_| invalid())?,
             calls_without_entry: row_integer(row, "calls")?,
             counted_since: row.unsigned("counted_since_us")?.map_or(Ok(ResetMarker::Unknown), began)?,
-            totals: (0..KINDS_OF_WORK).flat_map(|kind| known(kind, columns)).map(total).collect::<Result<_>>()?,
+            totals: (0..KINDS).flat_map(|kind| known(kind, columns)).map(total).collect::<Result<_>>()?,
             took: took(row)?,
         })
     }
@@ -152,13 +157,13 @@ pub(crate) fn counting_since(start: ResetMarker, observed_at: &UtcInstant) -> Re
 
 /// For each kind of work, the first amount that gets no place any more. None if the schema has fewer digests than places.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LeastWork([Option<u64>; KINDS_OF_WORK]);
+pub struct LeastWork([Option<u64>; KINDS]);
 
 impl LeastWork {
     /// Bind the schema. The server must know window functions.
     pub fn sql(columns: &BTreeSet<String>, listed: u32) -> String {
         let (mut least, mut amounts, mut ranks) = (vec![], vec![], vec![]);
-        for (kind, places) in places(listed).into_iter().enumerate() {
+        for (kind, places) in places::<KINDS>(listed).into_iter().enumerate() {
             let amount = amount(kind, columns);
             least.push(format!("MAX(IF(p{kind}={},w{kind},NULL)) AS w{kind}", u64::from(places) + 1));
             ranks.push(format!("ROW_NUMBER() OVER (ORDER BY {amount} DESC) AS p{kind}"));
@@ -174,7 +179,7 @@ impl LeastWork {
     }
 
     pub fn decode(row: &impl NativeEvidenceRow) -> Result<(Self, Duration)> {
-        let mut least = [None; KINDS_OF_WORK];
+        let mut least = [None; KINDS];
         for (kind, least) in least.iter_mut().enumerate() {
             *least = row.unsigned(&format!("w{kind}"))?;
         }
@@ -182,7 +187,7 @@ impl LeastWork {
     }
 
     /// The condition as a read declares it before it has asked. Only the amounts differ from the one that it sends.
-    pub const DECLARED: Self = Self([Some(0); KINDS_OF_WORK]);
+    pub const DECLARED: Self = Self([Some(0); KINDS]);
 
     fn condition(&self, columns: &BTreeSet<String>) -> String {
         let above = |(kind, least): (usize, &Option<u64>)| match least {
@@ -230,7 +235,7 @@ pub struct CountedDigests;
 pub struct DigestEntry([u8; 32]);
 
 const PLACES_OF_OTHER_WORK: usize = 20;
-const PLACES_BY_TIME: usize = 600 - OTHER_WORK * PLACES_OF_OTHER_WORK;
+const PLACES_BY_TIME: usize = 600 - (KINDS - 1) * PLACES_OF_OTHER_WORK;
 
 impl CountedStatements for CountedDigests {
     type Entry = DigestEntry;
@@ -269,7 +274,11 @@ impl CountedStatements for CountedDigests {
 }
 
 pub const LIMITS: ListLimits = ListLimits {
-    places: &[PLACES_BY_TIME, PLACES_OF_OTHER_WORK, PLACES_OF_OTHER_WORK, PLACES_OF_OTHER_WORK, PLACES_OF_OTHER_WORK],
+    places: &{
+        let mut places = [PLACES_OF_OTHER_WORK; KINDS];
+        places[0] = PLACES_BY_TIME;
+        places
+    },
     every_statement_after: Duration::from_secs(2 * 60 * 60),
     remembered_bytes: 8 * 1024 * 1024,
 };

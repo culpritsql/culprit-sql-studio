@@ -93,6 +93,7 @@ pub(super) enum DigestCounter {
     RowsExamined,
     RowsAffected,
     SortMergePasses,
+    Errors,
 }
 
 impl DigestCounter {
@@ -106,6 +107,7 @@ impl DigestCounter {
             Self::RowsExamined => (Key::Native(super::ROWS_EXAMINED_KEY.into()), Count),
             Self::RowsAffected => (Key::Native(ROWS_AFFECTED_KEY.into()), Count),
             Self::SortMergePasses => (Key::SortMergePasses, Count),
+            Self::Errors => (Key::Errors, Count),
         }
     }
 
@@ -139,7 +141,7 @@ fn project_totals(measured: &DigestRow) -> Vec<StatementCounter> {
         (Key::Native("mysql.sorted-rows".into()), Count, measured.sorted_rows),
         (Key::Native("mysql.no-index-used".into()), Count, measured.no_index_used),
         (Key::Native("mysql.no-good-index-used".into()), Count, measured.no_good_index_used),
-        (Key::Errors, Count, measured.errors),
+        DigestCounter::Errors.measured(measured.errors),
         (Key::Warnings, Count, measured.warnings),
         (Key::TemporaryTables, Count, measured.temp_tables),
         DigestCounter::DiskTables.measured(measured.disk_temp_tables),

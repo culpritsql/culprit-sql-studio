@@ -7,13 +7,14 @@ use culprit_model::{
 };
 use culprit_protocol::{EarlierTotals, StatementCounterSample, StatementPopulation};
 
-const COLUMNS: [&str; 6] = [
+const COLUMNS: [&str; 7] = [
     "COUNT_STAR",
     "SUM_TIMER_WAIT",
     "SUM_ROWS_EXAMINED",
     "SUM_ROWS_AFFECTED",
     "SUM_CREATED_TMP_DISK_TABLES",
     "SUM_SORT_MERGE_PASSES",
+    "SUM_ERRORS",
 ];
 /// 2020-01-01T00:00:00Z, long before the reads.
 const BEGAN: u64 = 1_577_836_800_000_000;
@@ -80,7 +81,7 @@ impl Server {
 
     /// The amount of the first digest of each kind that has no place, as the ranks of the query say it.
     fn ranks(&self, sql: &str) -> Rec {
-        let kinds = (0..5).map(|kind| {
+        let kinds = (0..6).map(|kind| {
             let place = |text: &str| text.split_once(',').unwrap().0.parse::<usize>().unwrap();
             let place = place(sql.split_once(&format!("IF(p{kind}=")).unwrap().1);
             let amount = sql.split_once(&format!(" DESC) AS p{kind}")).unwrap().0.rsplit_once("ORDER BY ").unwrap().1;
@@ -217,15 +218,15 @@ fn a_schema_with_more_digests_than_places_brings_the_first_ones_of_every_kind_of
     assert_eq!((all.digests().len(), all.all.statements, all.ranked), (10, 10, false));
     assert_eq!((all.list, all.part, all.unchanged), (DigestList::Every, None, true));
 
-    assert_eq!(places(PLACES), [6, 1, 1, 1, 1]);
+    assert_eq!(places(PLACES), [5, 1, 1, 1, 1, 1]);
     let mut server = Server::with(30);
-    // The four shortest ones do the most of another kind.
-    for (at, column) in [(0, 0), (1, 2), (2, 3), (3, 5)] {
+    // The five shortest ones do the most of another kind, and the last of them only fails.
+    for (at, column) in [(0, 0), (1, 2), (2, 3), (3, 5), (4, 6)] {
         server.digests[at][column] = 1_000;
     }
     let chosen = read(&mut server, None);
     assert!(chosen.ranked && matches!(chosen.list, DigestList::Above(_)));
-    assert_eq!(chosen.digests(), [0, 1, 2, 3, 24, 25, 26, 27, 28, 29]);
+    assert_eq!(chosen.digests(), [0, 1, 2, 3, 4, 25, 26, 27, 28, 29]);
     assert_eq!(chosen.all.statements, 30, "the answer says how many there are");
     assert_eq!(chosen.part, None);
     let sums: Vec<u64> = (0..COLUMNS.len()).map(|at| server.digests.iter().map(|digest| digest[at]).sum()).collect();

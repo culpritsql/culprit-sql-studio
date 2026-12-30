@@ -68,7 +68,7 @@ impl Work {
 
     /// Every kind of work, and how many statements it brings into a read of this many.
     fn places(&self, listed: u32) -> impl Iterator<Item = (usize, String, u32)> {
-        let kinds = self.kinds().into_iter().zip(places(listed)).enumerate();
+        let kinds = self.kinds().into_iter().zip(places::<KINDS_OF_WORK>(listed)).enumerate();
         kinds.map(|(at, (amount, places))| (at, expression(amount), places))
     }
 
