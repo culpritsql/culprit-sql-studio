@@ -146,7 +146,7 @@ fn native_query_uses_one_bounded_catalog_witness_and_exact_binary_counter_instan
     let sql = query(4).unwrap();
     for required in [
         "SELECT TOP (2) d.database_id",
-        "SUBSTRING(CONVERT(varbinary(256),d.name),1,DATALENGTH(@selected_name))",
+        "CONVERT(varbinary(256),RTRIM(CONVERT(nvarchar(127),d.name)))=CONVERT(varbinary(256),@selected_name)",
         "HAS_PERMS_BY_NAME(NULL,NULL,N'VIEW ANY DATABASE')",
         "SELECT TOP (4)",
         "@selected_id=@P1",
@@ -157,6 +157,8 @@ fn native_query_uses_one_bounded_catalog_witness_and_exact_binary_counter_instan
         assert!(sql.contains(required), "{required}");
     }
     for forbidden in [
+        // `Shop_Archive` is another database than `Shop`, and its counters have another name.
+        "DATALENGTH(@selected_name)",
         "GRANT ",
         "ALTER ",
         "CREATE ",

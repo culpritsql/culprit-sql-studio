@@ -36,7 +36,7 @@ fn registered_source_versions_include_native_acquisition_policy_revisions() {
             ("mssql.change-feed", 2),
             ("mssql.full-text-populations", 2),
             ("mssql.table-memory", 2),
-            ("mssql.database-performance-counters", 4),
+            ("mssql.database-performance-counters", 5),
             ("mssql.suspect-pages", 5),
             ("mssql.agent-jobs", 2),
             ("mssql.hyperscale-log-components", 5),
@@ -570,7 +570,7 @@ fn settings_local_profile_advertises_only_the_existing_native_budget_without_cos
 #[test]
 fn selected_database_performance_counters_are_manual_unqualified_and_bounded_independently_of_shared_total() {
     let recipe = declarations().into_iter().find(|recipe| recipe.id == "mssql.database-performance-counters").unwrap();
-    assert_eq!(recipe.version, 4);
+    assert_eq!(recipe.version, 5);
     assert_eq!(recipe.purpose, RecipePurpose::Investigation);
     assert_eq!(recipe.admission, RecipeAdmission::Unqualified);
     assert_eq!(recipe.subjects, [RecipeSubject::Database]);

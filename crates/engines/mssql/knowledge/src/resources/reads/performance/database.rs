@@ -11,8 +11,9 @@ use crate::reads::{
 };
 use crate::resources::COUNTER_COLUMNS;
 use crate::resources::performance::{
-    DATABASE_PERFORMANCE_COUNTER_PROFILE, DATABASE_PERFORMANCE_NAME_PROPERTY, PERFORMANCE_COUNTER_CLOCK_PROPERTY,
-    PERFORMANCE_COUNTER_PROFILE_PROPERTY, PERFORMANCE_COUNTER_ROWS_PROPERTY, database_performance_name_is_admissible,
+    DATABASE_PERFORMANCE_COUNTER_PROFILE, DATABASE_PERFORMANCE_NAME_PROPERTY, DATABASE_PERFORMANCE_NAME_UNITS,
+    PERFORMANCE_COUNTER_CLOCK_PROPERTY, PERFORMANCE_COUNTER_PROFILE_PROPERTY, PERFORMANCE_COUNTER_ROWS_PROPERTY,
+    database_performance_name_is_admissible,
 };
 use crate::row::NativeRow;
 use crate::row::{integer, optional_integer, optional_text, text};
@@ -35,7 +36,7 @@ pub struct DatabasePerformanceCounters;
 impl DeclaredRecipe for DatabasePerformanceCounters {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.database-performance-counters"),
-        version: 4,
+        version: 5,
         purpose: RecipePurpose::Investigation,
         subjects: &[RecipeSubject::Database],
         editions: crate::platform::BOXED_EDITIONS,
@@ -76,8 +77,11 @@ impl FillsDataset for DatabasePerformanceCounters {
     };
 }
 
+/// The counters of two databases can be mixed up only if both names look the same as a counter writes them: without blanks
+/// at the end, and cut to what surely fits. `Shop_Archive` isn't one of the names that `Shop` can be mixed up with.
 pub fn query(limit: usize) -> Result<String> {
     let profile = &PROFILE;
+    let whole = DATABASE_PERFORMANCE_NAME_UNITS - 1;
     let counters =
         profile.database_fields().map(|field| format!("N'{}'", field.native_name)).collect::<Vec<_>>().join(",");
     Ok(format!(
@@ -87,7 +91,7 @@ pub fn query(limit: usize) -> Result<String> {
  @catalog_visible int=HAS_PERMS_BY_NAME(NULL,NULL,N'VIEW ANY DATABASE'),@catalog_matches int;
 SELECT /* culprit */ @catalog_matches=COUNT(*) FROM (
  SELECT TOP (2) d.database_id FROM sys.databases d
- WHERE SUBSTRING(CONVERT(varbinary(256),d.name),1,DATALENGTH(@selected_name))=CONVERT(varbinary(256),@selected_name)
+ WHERE CONVERT(varbinary(256),RTRIM(CONVERT(nvarchar({whole}),d.name)))=CONVERT(varbinary(256),@selected_name)
 ) AS possible_names;
 SELECT /* culprit */ @selected_id AS selected_database_id,@selected_name AS selected_database,
  @updateability AS updateability,@catalog_visible AS catalog_visible,@catalog_matches AS catalog_matches,
