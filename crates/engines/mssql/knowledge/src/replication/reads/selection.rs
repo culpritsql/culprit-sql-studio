@@ -165,7 +165,7 @@ impl SelectedRead {
                     };
                     let source = StateSourceCoverage::unavailable(
                         selection.source().into(),
-                        SourceFailure::of(&error, crate::rights::STATE),
+                        SourceFailure::of(&error, crate::rights::STATE.named),
                         stopped,
                     );
                     sources.push(source.with_refused_answer(&error));

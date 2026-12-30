@@ -44,7 +44,7 @@ impl LockList {
             Self::Read => Ok(()),
             Self::Refused => {
                 let error = Error::database(ErrorCode::PermissionDenied, DatabaseFailure::Permission, None);
-                Err(refused(error).with_refusal(SourceRefusal::missing_right(crate::rights::SERVER_STATE)))
+                Err(refused(error).with_refusal(SourceRefusal::missing_right(crate::rights::SERVER_STATE.named)))
             }
         }
     }

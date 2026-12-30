@@ -5,11 +5,10 @@ use super::DeclaredRead;
 use crate::capture_recipes::{CaptureLimit, Selects, Uses};
 use crate::dataset::{DatabaseAnalysis, MssqlDataset};
 use crate::facts::MssqlFact;
-use crate::rights;
+use crate::rights::Rights;
 use crate::row::NativeRow;
 use crate::safety::DeclaredSql;
 use crate::subject::Identity;
-use culprit_model::error::DeclaredRight;
 use culprit_protocol::{
     DatasetFields, RecipePurpose,
     declared_reads::{ReadId, ReadRow, Repeats},
@@ -53,7 +52,7 @@ pub struct Recipe<Read> {
     /// An empty list means every edition.
     pub editions: &'static [i64],
     /// What the login needs. A refusal names it.
-    pub rights: &'static [DeclaredRight],
+    pub rights: Rights,
     pub without_rights: WithoutRights,
     /// What only a part of the answer needs. Without it that part is missing, and everything else in the answer stays.
     pub parts: &'static [PartWithRights],
@@ -72,7 +71,7 @@ impl<Read> Recipe<Read> {
     pub(super) const fn is_sound(&self, selects: Selects) {
         self.repeats.assert_fits(self.purpose, matches!(selects, Selects::Dataset(DatasetFields::Native(_))));
         assert!(
-            matches!(self.without_rights, WithoutRights::ObjectsHidden) == name(self.rights, rights::EVERY_OBJECT),
+            matches!(self.without_rights, WithoutRights::ObjectsHidden) == self.rights.show_every_object(),
             "a read of objects declares the right to see them, and only such a read says that they can be hidden"
         );
         let mut at = 0;
@@ -80,33 +79,12 @@ impl<Read> Recipe<Read> {
             let PartWithRights { rights, lacks, .. } = &self.parts[at];
             assert!(!rights.is_empty() && !lacks.is_empty(), "a part says which right shows it, and what it is");
             assert!(
-                !(name(rights, rights::EVERY_OBJECT) && name(self.rights, rights::EVERY_OBJECT)),
+                !(rights.show_every_object() && self.rights.show_every_object()),
                 "without a right that the whole read needs, more than a part is missing"
             );
             at += 1;
         }
     }
-}
-
-/// Whether `wanted` is one of the rights, or a part of one.
-const fn name(rights: &[DeclaredRight], wanted: &str) -> bool {
-    let mut at = 0;
-    while at < rights.len() {
-        let (right, part) = (rights[at].right.as_bytes(), wanted.as_bytes());
-        let mut start = 0;
-        while start + part.len() <= right.len() {
-            let mut same = 0;
-            while same < part.len() && right[start + same] == part[same] {
-                same += 1;
-            }
-            if same == part.len() {
-                return true;
-            }
-            start += 1;
-        }
-        at += 1;
-    }
-    false
 }
 
 /// What a saved capture says about the read that took it.
@@ -145,7 +123,7 @@ pub enum WithoutRights {
 #[derive(Clone, Copy, Debug)]
 pub struct PartWithRights {
     /// They aren't among the rights of the read, because a refusal would name them for nothing.
-    pub rights: &'static [DeclaredRight],
+    pub rights: Rights,
     /// What the server leaves out and doesn't say. Empty if the statement asks for the right, and the server says no.
     pub hides: &'static [Hidden],
     /// What the answer then lacks. Each of them has to be in a recording.

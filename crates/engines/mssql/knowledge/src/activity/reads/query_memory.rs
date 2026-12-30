@@ -228,7 +228,7 @@ fn why_unread(error: Error, of_azure_database: bool) -> Result<UnreadAnswer> {
     }
     let lacks_a_right = missing_reason(error)?.lacks_a_right();
     Ok(if lacks_a_right && !of_azure_database {
-        UnreadAnswer::Refused(Box::new(SourceRefusal::missing_right(rights::INSTANCE_STATE)))
+        UnreadAnswer::Refused(Box::new(SourceRefusal::missing_right(rights::INSTANCE_STATE.named)))
     } else {
         UnreadAnswer::Stopped(stopped)
     })

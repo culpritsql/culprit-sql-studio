@@ -42,7 +42,7 @@ pub async fn require_tempdb_layout<R: SqlServerSession>(io: &mut R) -> Result<()
         return Err(refused());
     }
     if !boolean(&row, "metadata_visible")? {
-        return Err(refused().with_refusal(SourceRefusal::missing_right(crate::rights::TEMPDB_DEFINITION)));
+        return Err(refused().with_refusal(SourceRefusal::missing_right(crate::rights::TEMPDB_DEFINITION.named)));
     }
     if integer(&row, "database_id")? != 2 {
         return Err(CollectionStop::SourceChanged.error());

@@ -12,7 +12,6 @@ use crate::safety::DeclaredSql;
 use crate::source_read::MssqlQuestion;
 use crate::source_read::logical::LogicalRead;
 use crate::sources::{ARCHIVE, SCAN_SOURCES};
-use culprit_model::error::DeclaredRight;
 use culprit_protocol::recipes::{DeclaredReads, RecipeSubject, rights_among};
 use culprit_protocol::scan_sources::{contains_id, same_id};
 use culprit_protocol::{DatasetFields, RecipePurpose};
@@ -32,7 +31,7 @@ pub struct CaptureRead {
     /// The sources whose coverage the capture reports.
     pub sources: &'static [&'static str],
     /// What the login needs. A refusal names it, in the incident, in the log and in the metric.
-    pub rights: &'static [DeclaredRight],
+    pub rights: crate::rights::Rights,
     pub limit: CaptureLimit,
     /// What the read uses of the server at most. The session carries it from here to the check of the load.
     pub uses: Uses,
@@ -194,7 +193,7 @@ impl CaptureRead {
 /// What a host registers for SQL Server.
 pub const DECLARED_READS: DeclaredReads = DeclaredReads {
     sources: crate::sources::ALL,
-    rights: |recipe| rights_among(DECLARED.iter().map(|read| (read.id, read.rights)), recipe),
+    rights: |recipe| rights_among(DECLARED.iter().map(|read| (read.id, read.rights.named)), recipe),
     questions: crate::questions::QUESTIONS,
 };
 

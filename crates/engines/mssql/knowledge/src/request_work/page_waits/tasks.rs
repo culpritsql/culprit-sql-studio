@@ -22,7 +22,7 @@ impl UnreadTasks {
 
     pub fn failure(self) -> Option<culprit_model::SourceFailure> {
         match self {
-            Self::RightMissing => Some(culprit_model::SourceFailure::missing(crate::rights::SERVER_STATE)),
+            Self::RightMissing => Some(culprit_model::SourceFailure::missing(crate::rights::SERVER_STATE.named)),
             Self::ManyLockWaits => None,
         }
     }

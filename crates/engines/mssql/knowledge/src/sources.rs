@@ -18,7 +18,7 @@ pub const CHANGE_FEED_AVAILABILITY: Source = Source {
     name: crate::operations::change_feed::MSSQL_CHANGE_FEED_STATUS_SOURCE,
     reads: culprit_model::key!("view.change_feed.source.availability"),
     delivers: &[],
-    needs: rights::OPEN,
+    needs: rights::OPEN.named,
 };
 pub const CHANGE_FEED_SCANS: Source = read_sources::resources::CHANGE_FEED_SCANS.delivering(&[]);
 pub const CHANGE_FEED_ERRORS: Source = read_sources::resources::CHANGE_FEED_ERRORS.delivering(&[]);
@@ -55,7 +55,7 @@ pub const RETAINED_PLANS: Source = Source {
     name: crate::plan_capture::cache::RETAINED_PLANS_SOURCE,
     reads: culprit_model::key!("provider.mssql.source.retained_plans"),
     delivers: &[],
-    needs: rights::SERVER_STATE,
+    needs: rights::SERVER_STATE.named,
 };
 /// Row counts, sizes and heap or clustered storage per table.
 pub const TABLES: Source = read_sources::catalog::TABLES.delivering(&[Capability::TableStats]);
@@ -70,14 +70,14 @@ pub const DATABASE_PROPERTIES: Source = Source {
     name: crate::catalog::database_properties::DATABASE_PROPERTIES_SOURCE,
     reads: culprit_model::key!("view.database_properties.source"),
     delivers: &[],
-    needs: rights::OPEN,
+    needs: rights::OPEN.named,
 };
 /// sys.dm_exec_connections: the sessions of this database that nothing encrypts.
 pub const UNENCRYPTED_SESSIONS: Source = Source {
     name: "unencrypted-sessions",
     reads: culprit_model::key!("provider.mssql.source.unencrypted_sessions"),
     delivers: &[],
-    needs: rights::STATE,
+    needs: rights::STATE.named,
 };
 pub const FOREIGN_KEYS: Source = read_sources::catalog::FOREIGN_KEYS.delivering(&[]);
 /// sys.server_audits and the audit specifications of the server and the database: whether they record who changes rights
@@ -86,7 +86,7 @@ pub const AUDIT_TRAIL: Source = Source {
     name: culprit_model::posture::AUDIT_TRAIL_SOURCE,
     reads: culprit_model::key!("provider.mssql.source.audit_trail"),
     delivers: &[],
-    needs: rights::AUDITS,
+    needs: rights::AUDITS.named,
 };
 /// Statistics objects: when each was updated and how many rows changed since.
 pub const STATISTICS: Source = read_sources::catalog::STATISTICS.delivering(&[Capability::Statistics]);
@@ -107,13 +107,13 @@ pub const CPU_NODES: Source = Source {
     name: crate::resources::numa_nodes::MSSQL_CPU_NODES_SOURCE,
     reads: culprit_model::key!("view.numa_nodes.source.cpu"),
     delivers: &[],
-    needs: rights::INSTANCE_STATE,
+    needs: rights::INSTANCE_STATE.named,
 };
 pub const MEMORY_NODES: Source = Source {
     name: crate::resources::numa_nodes::MSSQL_MEMORY_NODES_SOURCE,
     reads: culprit_model::key!("view.numa_nodes.source.memory"),
     delivers: &[],
-    needs: rights::INSTANCE_STATE,
+    needs: rights::INSTANCE_STATE.named,
 };
 
 pub const SCHEDULERS: Source = read_sources::resources::SCHEDULERS.delivering(&[]);
@@ -134,14 +134,14 @@ pub const POOL_GOVERNANCE_SETTINGS: Source = Source {
     name: crate::resources::pool::settings::MSSQL_POOL_SETTINGS_SOURCE,
     reads: culprit_model::key!("provider.mssql.source.pool_governance_settings"),
     delivers: &[],
-    needs: rights::AZURE_STATE,
+    needs: rights::AZURE_STATE.named,
 };
 pub const QUERY_STORE_SETTINGS: Source = read_sources::query_store::QUERY_STORE_SETTINGS.delivering(&[]);
 pub const PROCESSOR_TOPOLOGY: Source = Source {
     name: crate::resources::processor::PROCESSOR_TOPOLOGY_SOURCE,
     reads: culprit_model::key!("provider.mssql.source.processor_topology"),
     delivers: &[],
-    needs: rights::BOXED_STATE,
+    needs: rights::BOXED_STATE.named,
 };
 pub const COMPILATION_GATEWAYS: Source = read_sources::query_store::COMPILATION_GATEWAYS.delivering(&[]);
 pub const COMPILATION_QUEUE: Source = read_sources::query_store::COMPILATION_QUEUE.delivering(&[]);
@@ -160,7 +160,7 @@ pub const CURRENT_REQUEST_MEMORY: Source = Source {
     name: culprit_model::Source::CURRENT_REQUEST_MEMORY.name,
     reads: culprit_model::key!("provider.mssql.source.current_request_memory"),
     delivers: &[],
-    needs: rights::STATE,
+    needs: rights::STATE.named,
 };
 pub const CACHE_ENTRY_MEMORY: Source = read_sources::query_store::CACHE_ENTRY_MEMORY.delivering(&[]);
 pub const PAGE_WAIT_TARGETS: Source = read_sources::activity::PAGE_WAIT_TARGETS.delivering(&[]);
@@ -189,7 +189,7 @@ pub const INDEX_OPERATIONS: Source = Source {
     name: crate::catalog::capture::INDEX_OPERATIONS_SOURCE,
     reads: culprit_model::key!("provider.mssql.source.index_operations"),
     delivers: &[],
-    needs: rights::DATABASE_STATE,
+    needs: rights::DATABASE_STATE.named,
 };
 
 pub const INDEX_CONTENTION: Source = read_sources::catalog::INDEX_CONTENTION.delivering(&[]);
@@ -336,13 +336,13 @@ pub const CPU_POOLS: Source = Source {
     name: crate::resources::processor::MSSQL_CPU_POOLS_SOURCE,
     reads: culprit_model::key!("provider.mssql.source.cpu_pools"),
     delivers: &[],
-    needs: rights::BOXED_STATE,
+    needs: rights::BOXED_STATE.named,
 };
 pub const CPU_HISTORY: Source = Source {
     name: crate::resources::processor::MSSQL_CPU_HISTORY_SOURCE,
     reads: culprit_model::key!("provider.mssql.source.cpu_history"),
     delivers: &[],
-    needs: rights::BOXED_STATE,
+    needs: rights::BOXED_STATE.named,
 };
 
 /// The availability and geo-replication reports carry independent coverage.

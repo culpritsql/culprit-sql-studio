@@ -71,7 +71,7 @@ fn storage_outcome<Row>(source: &str, rows: &Result<Vec<Row>>, unread: &[UnreadC
             StateSourceCoverage::collected(source.into(), rows.len() as u32).with_unread_counts(unread.to_vec())
         }
         Err(error) => {
-            let failure = SourceFailure::of(error, crate::rights::STATE);
+            let failure = SourceFailure::of(error, crate::rights::STATE.named);
             StateSourceCoverage::unavailable(source.into(), failure, Some(CollectionStop::from_error(error)))
         }
     }

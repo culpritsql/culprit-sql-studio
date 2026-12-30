@@ -195,7 +195,7 @@ pub const READ: DeclaredRead<SuspectPages, SuspectPagesSection> = DeclaredRead {
         name: SOURCE,
         reads: culprit_model::catalog_key!("provider.mssql.source.suspect_pages"),
         delivers: &[],
-        needs: SuspectPages::RECIPE.rights,
+        needs: SuspectPages::RECIPE.rights.named,
     },
     query: QUERY,
     scan: ScanPolicy::Always,

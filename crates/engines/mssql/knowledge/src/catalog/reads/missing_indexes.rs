@@ -215,7 +215,7 @@ impl PointRead for MissingIndexes {
         asked: &Asked<'_>,
     ) -> Result<Option<Found<MssqlMissingIndexSnapshot>>> {
         let found = read_for_database(io, asked.limit(), asked.database_id()).await?;
-        let gap = found.query_link_failure.map(|error| SourceFailure::of(&error, rights::SERVER_STATE));
+        let gap = found.query_link_failure.map(|error| SourceFailure::of(&error, rights::SERVER_STATE.named));
         Ok(Some(Found { rows: found.indexes, unread_counts: found.unread_counts, gap }))
     }
 }

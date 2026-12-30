@@ -899,7 +899,7 @@ pub(crate) fn server_error(code: u32, text: String) -> Error {
     }
     if code == DATABASE_ACCESS_DENIED {
         // The login may have every right that a read declares, and still no user in this database.
-        error = error.with_refusal(culprit_model::error::SourceRefusal::missing_right(rights::DATABASE_ACCESS));
+        error = error.with_refusal(culprit_model::error::SourceRefusal::missing_right(rights::DATABASE_ACCESS.named));
     }
     match hint {
         Some(hint) => error.with_hint(hint),

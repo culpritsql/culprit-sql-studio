@@ -280,7 +280,7 @@ async fn denied_task_visibility_is_unavailable_not_disappearance_and_performs_no
     let description = source.describe().await.unwrap();
     let snapshot = description.observation.snapshot().unwrap();
     assert_eq!(snapshot.sources[0].stopped, Some(CollectionStop::SourceUnavailable));
-    let hidden = SourceFailure::missing(culprit_mssql::rights::SERVER_STATE);
+    let hidden = SourceFailure::missing(culprit_mssql::rights::SERVER_STATE.named);
     assert_eq!(snapshot.sources[0].failure(), Some(hidden), "it names the right that would show the task");
     assert_eq!(snapshot.records, 1);
     assert_eq!(source.query_count(), 6);

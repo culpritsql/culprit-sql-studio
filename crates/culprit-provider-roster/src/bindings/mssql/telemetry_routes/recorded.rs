@@ -17,6 +17,7 @@ use culprit_mssql::{
         CUSTOMER_VALUE, Hidden, PagedRead, PartWithRights, PointRead, RECORDED_DATABASE, ReadVisitor, SelectedRead,
         Tried,
     },
+    rights::{self, Permission, View},
     session::stops_remaining_reads,
     sources,
 };
@@ -79,7 +80,7 @@ async fn play(
         _ => Ok(()),
     };
     // As the host does. So a refusal names the right that the declaration has for it.
-    let mut source = culprit_read::with_declared_rights(source, read.rights);
+    let mut source = culprit_read::with_declared_rights(source, read.rights.named);
     let answer = AssertUnwindSafe(async {
         intervals?;
         capture(source.as_mut(), request).await
@@ -379,7 +380,8 @@ async fn a_missing_right_leaves_a_gap_that_names_it() {
             let request = request(read, server).await;
             let whole = play(read, &request, (server, opened_by), None).await.answer.unwrap();
             for lacks in server.rights(read) {
-                let on = format!("{} on {:?} for {opened_by:?} without {}", read.id, server.product, lacks.right);
+                let on =
+                    format!("{} on {:?} for {opened_by:?} without {}", read.id, server.product, lacks.right.name());
                 let played = play(read, &request, (server, opened_by), Some(&lacks)).await;
                 // A statement can ask for something that the read doesn't keep. Without it the answer is still the whole one.
                 let is_whole =
@@ -388,7 +390,7 @@ async fn a_missing_right_leaves_a_gap_that_names_it() {
                     idle.insert((server.product.with_the_same_rights(), lacks.right));
                     continue;
                 }
-                needed.insert((server.product.with_the_same_rights(), lacks.right.clone()));
+                needed.insert((server.product.with_the_same_rights(), lacks.right));
                 withheld += 1;
                 if let Needed::ByParts(parts) = &lacks.needed {
                     never_played.retain(|other| !parts.iter().any(|part| std::ptr::eq(*other, *part)));
@@ -397,8 +399,8 @@ async fn a_missing_right_leaves_a_gap_that_names_it() {
                     let missing = match &played.answer {
                         Ok(answer) => {
                             let (missing, wrong) =
-                                parts::check(&whole, &Seen::in_answer(answer), &declared, &lacks.right);
-                            let at = (server.product.with_the_same_rights(), lacks.right.clone());
+                                parts::check(&whole, &Seen::in_answer(answer), &declared, lacks.right.name());
+                            let at = (server.product.with_the_same_rights(), lacks.right);
                             let (_, seen) = found.entry(at).or_insert_with(|| (declared, BTreeSet::new()));
                             seen.extend(missing);
                             wrong
@@ -436,11 +438,11 @@ async fn a_missing_right_leaves_a_gap_that_names_it() {
         }
         for ((product, right), (declared, seen)) in &found {
             for lacking in parts::still_there(declared, seen) {
-                wrong.push(format!("{} on {product:?} without {right} still has {lacking:?}", read.id));
+                wrong.push(format!("{} on {product:?} without {} still has {lacking:?}", read.id, right.name()));
             }
         }
         for (product, right) in idle.difference(&needed) {
-            wrong.push(format!("{} on {product:?} declares {right}, and no statement needs it", read.id));
+            wrong.push(format!("{} on {product:?} declares {}, and no statement needs it", read.id, right.name()));
         }
         for part in never_played {
             wrong.push(format!("{} declares a part, and no recorded server keeps it from a login: {part:?}", read.id));
@@ -453,7 +455,7 @@ async fn a_missing_right_leaves_a_gap_that_names_it() {
 /// What a database in an elastic pool shows only to a role on the server, as Microsoft's page of each view says. It's the
 /// same on Basic, S0 and S1.
 static CLOSED_IN_A_POOL: PartWithRights = PartWithRights {
-    rights: &[],
+    rights: rights::OPEN,
     hides: &[
         Hidden::View("sys.dm_db_log_space_usage"),
         Hidden::View("sys.dm_os_tasks"),
@@ -465,9 +467,9 @@ static CLOSED_IN_A_POOL: PartWithRights = PartWithRights {
 
 #[tokio::test]
 async fn in_a_pool_a_login_with_rights_on_the_database_alone_misses_four_sources_and_learns_the_role() {
-    const READER: &str = "##MS_ServerStateReader##";
-    const PERFORMANCE_READER: &str = "##MS_ServerPerformanceStateReader##";
-    let lacks = Lacks { right: READER.into(), needed: Needed::ByParts(vec![&CLOSED_IN_A_POOL]), has: vec![] };
+    const READER: Permission = Permission::Role(View::State);
+    const PERFORMANCE_READER: Permission = Permission::Role(View::PerformanceState);
+    let lacks = Lacks { right: READER, needed: Needed::ByParts(vec![&CLOSED_IN_A_POOL]), has: vec![] };
     let closed = [
         ("mssql.cleanup", vec![&sources::OPEN_TRANSACTIONS, &sources::PERSISTENT_VERSION_STORE]),
         (
@@ -497,9 +499,9 @@ async fn in_a_pool_a_login_with_rights_on_the_database_alone_misses_four_sources
                 }
                 assert_eq!((source.state, source.complete_scope), (SourceState::Unavailable, false), "{id}: {name}");
                 let told = source.missing_rows_message().unwrap().render();
-                assert!(told.contains(READER), "{id}: {told}");
+                assert!(told.contains(READER.name()), "{id}: {told}");
                 let either_does = *name == sources::PERSISTENT_VERSION_STORE.name;
-                assert_eq!(told.contains(PERFORMANCE_READER), either_does, "{id}: {told}");
+                assert_eq!(told.contains(PERFORMANCE_READER.name()), either_does, "{id}: {told}");
             }
             let has_a_row = |source: &Source, records: &[TelemetryRecord]| {
                 records.iter().any(
@@ -529,7 +531,7 @@ async fn a_read_declares_the_rights_that_the_server_does_not_refuse() {
         });
         let of_objects = |server: &Recorded| server.rights(read).iter().any(|lacks| lacks.right == Lacks::DEFINITION);
         if reads_objects && !servers.iter().any(of_objects) {
-            wrong.push(format!("{} reads objects and doesn't declare {}", read.id, Lacks::DEFINITION));
+            wrong.push(format!("{} reads objects and doesn't declare {}", read.id, Lacks::DEFINITION.name()));
         }
         for server in servers {
             let request = request(read, &server).await;
@@ -539,7 +541,7 @@ async fn a_read_declares_the_rights_that_the_server_does_not_refuse() {
             let whole = seen(whole);
             for lacks in undeclared {
                 if seen(play(read, &request, (&server, OpenedBy::Somebody), Some(&lacks)).await) != whole {
-                    wrong.push(format!("{} on {:?} needs {}", read.id, server.product, lacks.right));
+                    wrong.push(format!("{} on {:?} needs {}", read.id, server.product, lacks.right.name()));
                 }
             }
         }
@@ -559,5 +561,5 @@ fn names(error: &Error, lacks: &Lacks) -> bool {
 }
 
 fn has(rights: &[String], lacks: &Lacks) -> bool {
-    rights.iter().any(|right| right.contains(&lacks.right))
+    rights.iter().any(|right| right.contains(lacks.right.name()))
 }

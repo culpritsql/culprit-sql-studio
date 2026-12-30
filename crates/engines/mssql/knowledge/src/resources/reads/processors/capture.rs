@@ -52,8 +52,8 @@ impl Family {
     /// What a login needs for this one source.
     fn rights(self) -> &'static [culprit_model::error::DeclaredRight] {
         match self {
-            Self::Topology | Self::Pools | Self::History => super::ProcessCpu::RECIPE.rights,
-            Self::Nodes(_) => crate::resources::reads::numa_nodes::NumaNodes::RECIPE.rights,
+            Self::Topology | Self::Pools | Self::History => super::ProcessCpu::RECIPE.rights.named,
+            Self::Nodes(_) => crate::resources::reads::numa_nodes::NumaNodes::RECIPE.rights.named,
         }
     }
     fn source(self) -> &'static str {

@@ -192,7 +192,11 @@ impl crate::session::FrozenDeclaration for Capture {
                 Some(status)
             }
             Err(error) => {
-                sources.push(crate::session::source_failure(self.family.sources()[0].into(), error, rights::STATE)?);
+                sources.push(crate::session::source_failure(
+                    self.family.sources()[0].into(),
+                    error,
+                    rights::STATE.named,
+                )?);
                 None
             }
         };
@@ -227,7 +231,7 @@ impl crate::session::FrozenDeclaration for Capture {
                     sources.push(coverage);
                     points.extend(rows.into_iter().enumerate().map(|(index, row)| (row, index as u32 + 1)));
                 }
-                Err(error) => sources.push(crate::session::source_failure(name.into(), error, rights::STATE)?),
+                Err(error) => sources.push(crate::session::source_failure(name.into(), error, rights::STATE.named)?),
             }
         }
         let (until, _) = native_clock(io).await?;
@@ -297,7 +301,9 @@ fn cdc_unavailable(
     } else {
         None
     };
-    code.map(|code| StateSourceCoverage::unavailable(name.into(), SourceFailure::coded(code, rights::STATE), None))
+    code.map(|code| {
+        StateSourceCoverage::unavailable(name.into(), SourceFailure::coded(code, rights::STATE.named), None)
+    })
 }
 fn change_feed_unavailable(
     population: Population,
@@ -325,7 +331,9 @@ fn change_feed_unavailable(
     } else {
         None
     };
-    code.map(|code| StateSourceCoverage::unavailable(name.into(), SourceFailure::coded(code, rights::STATE), None))
+    code.map(|code| {
+        StateSourceCoverage::unavailable(name.into(), SourceFailure::coded(code, rights::STATE.named), None)
+    })
 }
 
 #[cfg(test)]

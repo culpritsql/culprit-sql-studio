@@ -9,7 +9,7 @@ fn only_retained_indexes_with_withheld_usage_report_the_pool_right() {
     let row = indexes::fixture::row();
     let objects = known_objects([&row]);
     let timing = StreamTime { statement: Duration::from_millis(1), capture: Duration::from_millis(10) };
-    let missing = Box::new(SourceRefusal::missing_right(crate::rights::POOL_STATE));
+    let missing = Box::new(SourceRefusal::missing_right(crate::rights::POOL_STATE.named));
     for (state, expected) in [(IndexState::Use, None), (IndexState::Size, Some(missing))] {
         let opening = Opening {
             subject: culprit_protocol::CollectionSubject::Database,

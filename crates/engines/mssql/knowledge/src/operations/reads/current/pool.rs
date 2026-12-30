@@ -7,7 +7,7 @@ use culprit_model::{SharedResourceIdentity, SharedResourceKind};
 use culprit_protocol::CollectionTarget;
 
 /// What a login needs for the state of the pool.
-const RIGHTS: &[DeclaredRight] = reads::PoolOperational::RECIPE.rights;
+const RIGHTS: &[DeclaredRight] = reads::PoolOperational::RECIPE.rights.named;
 
 pub(super) const FAMILIES: [point::Family; 5] = [
     point::Family::MemoryClerks,

@@ -81,7 +81,7 @@ fn a_task_without_an_answer_says_what_it_waited_for_and_which_permission_is_miss
     assert_eq!(open, "The cause of this wait is not known yet.");
     let (_, gone) = answered(Some(DiagnosticAnalysisIssue::NativeContextGone));
     assert_eq!(gone, "The wait had ended before a follow-up could look at it, so its cause is unknown.");
-    let refusal = SourceRefusal::missing_right(rights::PAGE_OWNER);
+    let refusal = SourceRefusal::missing_right(rights::PAGE_OWNER.named);
     let named = refusal.message().render();
     assert_eq!(answered(Some(DiagnosticAnalysisIssue::Refused { refusal })).1, format!("{open} {named} {right}"));
     for (right, platform) in

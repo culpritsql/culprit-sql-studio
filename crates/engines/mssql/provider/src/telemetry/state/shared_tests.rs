@@ -164,8 +164,8 @@ async fn the_emitted_shared_partition_is_the_existing_native_process_generation_
 async fn unavailable_tempdb_log_keeps_the_independent_data_population_and_does_not_requery() {
     const LOG_LAYOUT_REPLY: usize = 4;
     for (field, value, expected) in [
-        ("log_permission", Val::Int(0), SourceFailure::missing(rights::INSTANCE_STATE)),
-        ("metadata_visible", Val::Int(0), SourceFailure::missing(rights::TEMPDB_DEFINITION)),
+        ("log_permission", Val::Int(0), SourceFailure::missing(rights::INSTANCE_STATE.named)),
+        ("metadata_visible", Val::Int(0), SourceFailure::missing(rights::TEMPDB_DEFINITION.named)),
         ("usage_columns", Val::Int(2), ErrorCode::Unsupported.into()),
     ] {
         let mut replies = replies(metadata());

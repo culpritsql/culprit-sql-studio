@@ -15,7 +15,7 @@ use crate::resources::reads::{
 use crate::rights;
 use crate::safety::{Admission, DeclaredSql, Owner};
 use crate::sources;
-use culprit_model::{SharedResourceKind, error::DeclaredRight};
+use culprit_model::SharedResourceKind;
 use culprit_protocol::{CollectionBudget, DatasetFields, RecipePurpose, recipes::RecipeSubject};
 
 /// The files, the queues and the row versions of one database, and what limits it.
@@ -33,7 +33,7 @@ impl DeclaredRecipe for DatabaseOperational {
         // Only Azure SQL Database is asked for its sequences here.
         parts: &[
             PartWithRights {
-                rights: &[DeclaredRight::on_platforms(rights::EVERY_OBJECT, &[rights::AZURE])],
+                rights: rights::DEFINITION_ON_AZURE,
                 hides: &[],
                 lacks: &[Lacking::RowsOf(sources::SEQUENCE_CAPACITY.name)],
             },
@@ -110,10 +110,7 @@ impl DeclaredRecipe for InstanceOperational {
         without_rights: WithoutRights::Refused,
         parts: &[
             PartWithRights {
-                rights: &[DeclaredRight {
-                    on: &[rights::SINCE_2022, rights::BEFORE_2022],
-                    ..rights::TEMPDB_DEFINITION[0]
-                }],
+                rights: rights::TEMPDB_DEFINITION_ON_SQL_SERVER,
                 hides: &[],
                 lacks: &[
                     Lacking::RowsOf(sources::LOG_CAPACITY.name),
@@ -122,7 +119,7 @@ impl DeclaredRecipe for InstanceOperational {
             },
             // It never keeps the metadata of tempdb in memory.
             PartWithRights {
-                rights: &[DeclaredRight { on: &[rights::MANAGED_INSTANCE], ..rights::TEMPDB_DEFINITION[0] }],
+                rights: rights::TEMPDB_DEFINITION_ON_A_MANAGED_INSTANCE,
                 hides: &[],
                 lacks: &[Lacking::RowsOf(sources::LOG_CAPACITY.name)],
             },

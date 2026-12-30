@@ -131,7 +131,7 @@ async fn optional_epoch_unavailability_on_the_unchanged_held_connection_preserve
     let context = Context::read(&mut reader, "fixture.invalid", 1433).await.unwrap();
     assert_eq!(reader.connection_generation(), Some(1));
     assert!(!context.is_qualified());
-    let state = culprit_model::SourceFailure::missing(crate::rights::SERVER_STATE);
+    let state = culprit_model::SourceFailure::missing(crate::rights::SERVER_STATE.named);
     assert_eq!(context.qualification_error, Some(state), "what the views about the server need");
     assert_eq!(context.capture_context().unwrap().epoch, None);
     assert_eq!(reader.queries(), 3);

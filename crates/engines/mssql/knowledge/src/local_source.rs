@@ -329,7 +329,7 @@ async fn read_initial_context<R: SqlServerSession>(
     let (instance, error) = match observed {
         Ok(context) => (context, None),
         Err(error) if stops_remaining_reads(&error) => return Err(error),
-        Err(error) => (None, Some(SourceFailure::of(&error, crate::rights::SERVER_STATE))),
+        Err(error) => (None, Some(SourceFailure::of(&error, crate::rights::SERVER_STATE.named))),
     };
     let identity = IdentityDetail::for_native_edition(platform.edition);
     let mut result = read_projection(reader, Address { host, port }, identity, instance, error, detail).await?;

@@ -56,6 +56,6 @@ async fn a_list_of_locks_that_was_not_read_is_not_an_empty_one() {
     assert_eq!(waiting.waits.iter().map(|wait| wait.session.as_str()).collect::<Vec<_>>(), ["61"]);
     let refused = read(vec![row("refused", Val::Null)]).await.unwrap_err();
     let named = refused.diagnostic().unwrap().refusal.clone();
-    assert_eq!(named, Some(SourceRefusal::missing_right(crate::rights::SERVER_STATE)));
+    assert_eq!(named, Some(SourceRefusal::missing_right(crate::rights::SERVER_STATE.named)));
     assert!(refused.hint.unwrap().contains("##MS_ServerStateReader##"), "the right in an elastic pool");
 }

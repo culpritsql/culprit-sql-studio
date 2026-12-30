@@ -65,8 +65,8 @@ impl LocalPoint {
     /// What a login needs for this one source.
     fn rights(self) -> &'static [culprit_model::error::DeclaredRight] {
         match self {
-            Self::SuspectPages => SuspectPages::RECIPE.rights,
-            Self::DatabasePerformanceCounters => DatabasePerformanceCounters::RECIPE.rights,
+            Self::SuspectPages => SuspectPages::RECIPE.rights.named,
+            Self::DatabasePerformanceCounters => DatabasePerformanceCounters::RECIPE.rights.named,
         }
     }
 }

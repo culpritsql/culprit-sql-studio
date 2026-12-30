@@ -6,6 +6,7 @@ use crate::resources::managed_instance::{
     MssqlManagedInstanceResourceHistory, bounded_budget, owns_target, row_limit, supported_edition,
 };
 use crate::resources::reads::history::{Window, managed_instance as native};
+use crate::rights;
 use crate::row::{NativeRow, invalid_data};
 use crate::session::{SqlServerSession, StreamQuery};
 use culprit_model::time::ObservationBounds;
@@ -110,7 +111,7 @@ impl Capture {
                 }
                 (Some(context), read.observed_at, coverage, read.native_rows, read.records)
             } else {
-                let failure = SourceFailure::coded(layout.unavailable_code(), crate::rights::MANAGED_INSTANCE_STATE);
+                let failure = SourceFailure::coded(layout.unavailable_code(), rights::MANAGED_INSTANCE_STATE.named);
                 let coverage = StateSourceCoverage::unavailable(MANAGED_INSTANCE_RESOURCES.id.into(), failure, None);
                 (None, before.observed_at.clone(), coverage, 0, Vec::new())
             };

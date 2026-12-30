@@ -274,7 +274,10 @@ async fn baseline_retains_prefix_and_permission_limited_positives_without_absenc
     let frame = crate::activity::reads::held::census::capture(&mut restricted, None).await.unwrap();
     assert_eq!(frame.rows.len(), 1);
     assert_eq!(frame.snapshot.coverage.state, SourceState::Partial);
-    assert_eq!(frame.snapshot.coverage.failure(), Some(culprit_model::SourceFailure::missing(crate::rights::STATE)));
+    assert_eq!(
+        frame.snapshot.coverage.failure(),
+        Some(culprit_model::SourceFailure::missing(crate::rights::STATE.named))
+    );
     assert!(!frame.snapshot.coverage.complete_scope);
 }
 
@@ -363,7 +366,7 @@ async fn denied_optional_authority_retains_native_actors_but_cannot_authorize_fo
         assert_eq!(frame.rows.len(), 1);
         assert!(frame.snapshot.epoch.is_none());
         assert_eq!(frame.snapshot.coverage.state, SourceState::Partial);
-        let owner = culprit_model::SourceFailure::missing(crate::rights::SERVER_STATE);
+        let owner = culprit_model::SourceFailure::missing(crate::rights::SERVER_STATE.named);
         assert_eq!(frame.snapshot.coverage.failure(), Some(owner));
         assert!(!frame.snapshot.coverage.complete_scope);
         assert_eq!(reader.query_count(), 4);

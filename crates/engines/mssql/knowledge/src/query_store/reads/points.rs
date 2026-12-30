@@ -71,7 +71,7 @@ impl QueryPlanRead {
         let source = kind.source().name.to_owned();
         let layout = match layout {
             Ok(layout) => layout,
-            Err(error) => return source_failure(source, error.clone(), rights::OPEN),
+            Err(error) => return source_failure(source, error.clone(), rights::OPEN.named),
         };
         if !layout.available(kind) {
             return Ok(StateSourceCoverage::not_applicable(source));
@@ -89,7 +89,7 @@ impl QueryPlanRead {
                 Ok(coverage)
             }
             Ok(None) => Ok(StateSourceCoverage::not_applicable(source)),
-            Err(error) => source_failure(source, error, rights::STATE),
+            Err(error) => source_failure(source, error, rights::STATE.named),
         }
     }
 
@@ -104,7 +104,7 @@ impl QueryPlanRead {
         let source = PLAN_CACHE_USE.id.to_owned();
         let (coverage, summary) = match result {
             Ok(summary) => (StateSourceCoverage::collected(source, COUNTERS as u32), Some(summary)),
-            Err(error) => (source_failure(source, error, rights::AZURE_SERVER_STATE)?, None),
+            Err(error) => (source_failure(source, error, rights::AZURE_SERVER_STATE.named)?, None),
         };
         Ok((vec![coverage], QueryPlanRows::CacheSummary(summary)))
     }

@@ -93,7 +93,7 @@ async fn a_chain_without_its_transactions_names_the_blocker_and_the_right_that_s
     let chain = [waiter(), owner()];
     let list = roster::fixture::of(&chain);
     let hidden = roster::fixture::without_transactions(&list);
-    let refused = UnreadAnswer::Refused(Box::new(SourceRefusal::missing_right(rights::SERVER_STATE)));
+    let refused = UnreadAnswer::Refused(Box::new(SourceRefusal::missing_right(rights::SERVER_STATE.named)));
     for (list, unread) in [(list, None), (hidden, Some(refused))] {
         let read = follow_up_from(list, &chain, &chain, MOST).await.unwrap().read;
         assert_eq!(read.closure.status, BlockingClosureStatus::Observed);

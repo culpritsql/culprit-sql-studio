@@ -166,7 +166,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
             return Err(CollectionStop::SourceChanged.error());
         }
         let detail_failure = match details {
-            ActivityDetailStatus::Unavailable { code } => Some(SourceFailure::coded(code, rights::STATE)),
+            ActivityDetailStatus::Unavailable { code } => Some(SourceFailure::coded(code, rights::STATE.named)),
             _ => None,
         };
         let context_failure = before.failure.or(after.failure).or(detail_failure);
@@ -188,7 +188,8 @@ impl<R: SqlServerSession> ActivityReader<R> {
             limited,
             partly_visible: !documented,
             context_complete,
-            failure: context_failure.or_else(|| (!documented).then(|| SourceFailure::missing(rights::SERVER_STATE))),
+            failure: context_failure
+                .or_else(|| (!documented).then(|| SourceFailure::missing(rights::SERVER_STATE.named))),
         })
     }
 
@@ -203,7 +204,10 @@ impl<R: SqlServerSession> ActivityReader<R> {
                         culprit_model::ErrorCode::PermissionDenied | culprit_model::ErrorCode::Unsupported
                     ) =>
             {
-                Ok(RequestChecks { rows: BTreeMap::new(), failure: Some(SourceFailure::of(&error, rights::STATE)) })
+                Ok(RequestChecks {
+                    rows: BTreeMap::new(),
+                    failure: Some(SourceFailure::of(&error, rights::STATE.named)),
+                })
             }
             Err(error) => Err(error),
         }

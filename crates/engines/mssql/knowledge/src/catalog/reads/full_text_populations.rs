@@ -313,7 +313,7 @@ async fn read(
     let mut coverage = match (permission, layout) {
         (Some(false), _) => StateSourceCoverage::unavailable(
             MSSQL_FULL_TEXT_POPULATIONS_SOURCE.into(),
-            SourceFailure::missing(rights::STATE),
+            SourceFailure::missing(rights::STATE.named),
             None,
         ),
         (_, Some(false)) => {

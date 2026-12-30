@@ -35,9 +35,9 @@ impl TableMemoryCoverage for MssqlTableMemoryMetadata {
             return StateSourceCoverage::not_applicable(MSSQL_TABLE_MEMORY_SOURCE.into());
         }
         let failure = if self.dmv_permission == Some(false) {
-            SourceFailure::missing(crate::rights::STATE)
+            SourceFailure::missing(crate::rights::STATE.named)
         } else if self.metadata_visible == Some(false) {
-            SourceFailure::missing(crate::rights::DEFINITION)
+            SourceFailure::missing(crate::rights::DEFINITION.named)
         } else if self.xtp_supported == Some(false) || !self.layout_available {
             ErrorCode::Unsupported.into()
         } else {

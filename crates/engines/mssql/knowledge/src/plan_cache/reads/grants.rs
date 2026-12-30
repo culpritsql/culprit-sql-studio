@@ -78,7 +78,7 @@ impl Layout {
                     culprit_model::t!("provider.mssql.grants.metadata_unavailable"),
                 )
                 .with_hint("GRANT VIEW DEFINITION TO [<user>];")
-                .with_refusal(SourceRefusal::missing_right(rights::DEFINITION)));
+                .with_refusal(SourceRefusal::missing_right(rights::DEFINITION.named)));
             }
             return Ok(None);
         }

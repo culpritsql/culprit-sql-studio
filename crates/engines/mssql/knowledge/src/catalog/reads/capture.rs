@@ -107,8 +107,8 @@ impl Authority {
 
     fn index_usage_right(&self) -> &'static [DeclaredRight] {
         match self {
-            Self::Azure { .. } => crate::rights::POOL_STATE,
-            Self::Local(_) => crate::rights::SERVER_STATE,
+            Self::Azure { .. } => crate::rights::POOL_STATE.named,
+            Self::Local(_) => crate::rights::SERVER_STATE.named,
         }
     }
 
@@ -301,7 +301,7 @@ impl<D: CatalogRecipe> crate::session::StreamDeclaration for CatalogCapture<D> {
             scopes: vec![SnapshotScope::Available {
                 source: self.source.into(),
                 complete: complete && !is_cut_short,
-                failure: (!visible).then(|| SourceFailure::missing(crate::rights::DEFINITION)),
+                failure: (!visible).then(|| SourceFailure::missing(crate::rights::DEFINITION.named)),
                 unread_counts: unread_counts.clone(),
                 part,
                 unread_texts: None,

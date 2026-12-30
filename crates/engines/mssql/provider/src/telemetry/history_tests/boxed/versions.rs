@@ -341,7 +341,7 @@ async fn a_background_read_of_query_store_names_the_right_that_the_server_refuse
     let index = HistoryDefinitions::new(Arc::new(Index::default()));
     let (header, _) = counters(&index, query(), plan(1)).await;
     let bodies = request(&header, index.take_missing().unwrap().remove(0).version);
-    let named = Some(culprit_model::error::SourceRefusal::missing_right(QUERY_STORE));
+    let named = Some(culprit_model::error::SourceRefusal::missing_right(QUERY_STORE.named));
     for error in [
         refused().telemetry_intervals(&fixture::request(), None).await.unwrap_err(),
         refused().telemetry_definitions(&bodies, None).await.map(drop).unwrap_err(),

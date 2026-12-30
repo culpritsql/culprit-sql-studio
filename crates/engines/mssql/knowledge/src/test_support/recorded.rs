@@ -27,13 +27,13 @@ use crate::{
             native::MEMBERS,
         },
     },
-    rights,
+    rights::{Permission, Platform, Right, Rights, View},
     row::{NativeRow, Val, integer, replace},
     safety::{Admission, Owner},
     session::{CLOCK, ReadError, scripted::refusal},
     sql_parameter::SqlParameter,
 };
-use culprit_model::{ErrorCode, NativeIdentity, SharedResourceIdentity, SharedResourceKind, error::DeclaredRight};
+use culprit_model::{ErrorCode, NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_protocol::{CollectionSubject, QueryIdGeneration, recipes::RecipeSubject};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -110,23 +110,22 @@ impl Product {
     }
 
     /// What the declared rights call it, the most exact name first.
-    const fn names(self) -> &'static [&'static str] {
+    const fn platforms(self) -> &'static [Platform] {
         match self {
-            Self::SqlServer | Self::SqlServer2025 => &[rights::SINCE_2022],
-            Self::SqlServer2012 => &[rights::BEFORE_2022],
-            Self::ManagedInstance => &[rights::MANAGED_INSTANCE],
+            Self::SqlServer | Self::SqlServer2025 => &[Platform::Since2022],
+            Self::SqlServer2012 => &[Platform::Before2022],
+            Self::ManagedInstance => &[Platform::ManagedInstance],
             Self::AzureDatabase | Self::Hyperscale | Self::HyperscaleWithoutPageReads | Self::HiddenTier => {
-                &[rights::AZURE]
+                &[Platform::Azure]
             }
-            Self::ElasticPool => &[rights::ELASTIC_POOL, rights::AZURE],
+            Self::ElasticPool => &[Platform::ElasticPool, Platform::Azure],
         }
     }
 
     /// The declared one of this product.
-    fn right(self, rights: &'static [DeclaredRight]) -> Option<&'static str> {
-        let named = |name| rights.iter().find(|right| right.on.contains(name));
-        let right = self.names().iter().find_map(named).or_else(|| rights.iter().find(|right| right.on.is_empty()));
-        right.map(|right| right.right)
+    fn right(self, rights: Rights) -> Option<Right> {
+        let on = |platform| rights.each().find(|right| right.on.contains(platform));
+        self.platforms().iter().find_map(on).or_else(|| rights.each().find(|right| right.on.is_empty()))
     }
 }
 
@@ -136,10 +135,10 @@ type Answer = (&'static [&'static str], Vec<NativeRow>);
 /// A right that the login of a server doesn't have.
 #[derive(Clone, Debug)]
 pub struct Lacks {
-    pub right: String,
+    pub right: Permission,
     pub needed: Needed,
     /// The rights that this login surely has. Some statements accept one of them instead.
-    pub has: Vec<String>,
+    pub has: Vec<Permission>,
 }
 
 /// What a login can't have without a right.
@@ -153,7 +152,7 @@ pub enum Needed {
 }
 
 impl Lacks {
-    pub const DEFINITION: &'static str = rights::EVERY_OBJECT;
+    pub const DEFINITION: Permission = Permission::Database(View::Definition);
 
     /// What the server says instead. `None` if the login needs no such right for this statement.
     fn answer(
@@ -185,13 +184,18 @@ impl Lacks {
             if proof && matches!(self.needed, Needed::ByTheRead) {
                 return None;
             }
-            // The right to read a table ends with its name. A statement that the server builds can ask for it before.
-            let (kept_from, number) =
-                if self.is_state() { ("sys.dm_", 300) } else { (self.right.rsplit(' ').next().unwrap(), 229) };
             let asks = || asked_rights(sql).any(|(right, _)| self.is(right));
-            // Without the right to every name the server leaves rows out and refuses nothing.
-            let refuses = !self.right.starts_with("VIEW ANY ");
-            if refuses && (in_the_code(kept_from) || in_a_text(kept_from) && !asks()) {
+            // A statement that the server builds can ask for the right before.
+            let refuses = |kept_from: &str| in_the_code(kept_from) || in_a_text(kept_from) && !asks();
+            let number = match self.right {
+                // The right to read a table ends with its name.
+                Permission::Rows(_) => refuses(self.right.name().rsplit(' ').next().unwrap()).then_some(229),
+                // Without the right to every name the server leaves rows out and refuses nothing.
+                Permission::Server(View::Definition) | Permission::DatabaseNames => None,
+                _ if self.is_state() => refuses("sys.dm_").then_some(300),
+                other => panic!("no recording says what a login without {} gets", other.name()),
+            };
+            if let Some(number) = number {
                 return Some(Err(refusal(ErrorCode::PermissionDenied, number)));
             }
         }
@@ -204,7 +208,7 @@ impl Lacks {
 
     /// The same rows without the parts. `None` if this statement has nothing of them.
     fn without(&self, hides: &[&Hidden], sql: &str, rows: &[NativeRow]) -> Option<Vec<NativeRow>> {
-        let no = |(right, column): &(&str, &str)| *right == self.right && !self.has_another(sql, column);
+        let no = |(right, column): &(&str, &str)| *right == self.right.name() && !self.has_another(sql, column);
         let said = asked_rights(sql).filter(no).map(|(_, column)| column);
         let has_the_role = asked_role(sql).filter(|_| self.right == ROLE);
         let mut columns: Vec<_> = said.chain(has_the_role).map(|column| (column, Val::Int(0))).collect();
@@ -228,17 +232,18 @@ impl Lacks {
 
     /// Whether the login has another right that answers the same question of the statement.
     fn has_another(&self, sql: &str, column: &str) -> bool {
-        let is_it = |(right, answers): (&str, &str)| answers == column && self.has.iter().any(|has| has == right);
+        let is_it =
+            |(right, answers): (&str, &str)| answers == column && self.has.iter().any(|has| has.name() == right);
         sql.contains(" OR HAS_PERMS_BY_NAME(") && asked_rights(sql).any(is_it)
     }
 
     /// Whether a statement that asks for this right asks for the missing one.
     fn is(&self, right: &str) -> bool {
-        right == self.right || self.is_state() && STATE.contains(&right)
+        right == self.right.name() || self.is_state() && STATE.iter().any(|state| state.name() == right)
     }
 
     fn is_state(&self) -> bool {
-        self.right.contains("STATE") || self.right.starts_with("##MS_")
+        self.right.shows_a_state()
     }
 
     /// Whether the statement goes on without the right, because it looks for it first or catches the refusal.
@@ -249,8 +254,20 @@ impl Lacks {
 }
 
 /// The rights to see a state have several names for the same thing, and the server refuses a read without them.
-const STATE: [&str; 4] =
-    ["VIEW SERVER STATE", "VIEW SERVER PERFORMANCE STATE", "VIEW DATABASE STATE", "VIEW DATABASE PERFORMANCE STATE"];
+const STATE: [Permission; 4] = [
+    Permission::Server(View::State),
+    Permission::Server(View::PerformanceState),
+    Permission::Database(View::State),
+    Permission::Database(View::PerformanceState),
+];
+
+/// The one that a statement asks for by this name.
+fn asked_for(name: &str) -> Permission {
+    let of = |shows| [Permission::Server(shows), Permission::Database(shows)];
+    let views = [View::State, View::PerformanceState, View::SecurityState, View::Definition].into_iter().flat_map(of);
+    let mut known = views.chain([Permission::DatabaseNames]);
+    known.find(|right| right.name() == name).unwrap_or_else(|| panic!("{name} isn't a declared right"))
+}
 
 /// Whether the text has this name, or a longer one if it ends with `_`. So `sysjobs` isn't in `sysjobsteps`.
 fn mentions(text: &str, name: &str) -> bool {
@@ -290,7 +307,7 @@ fn inside(text: &str) -> &str {
 }
 
 /// The role that a pool asks for.
-const ROLE: &str = "##MS_ServerStateReader##";
+const ROLE: Permission = Permission::Role(View::State);
 
 /// The columns that say whether the login may see the state of the server. A statement can keep the answer in a variable first.
 fn asked_role(sql: &str) -> impl Iterator<Item = &str> {
@@ -351,16 +368,16 @@ impl Recorded {
         let right = self.product.right(read.rights);
         assert!(right.is_some() || read.rights.is_empty(), "{} declares no right for {:?}", read.id, self.product);
         let mut lacks = Vec::new();
-        for right in right.into_iter().flat_map(each) {
+        for right in right.into_iter().flat_map(Right::all) {
             // The catalog refuses nothing, so the proof doesn't notice it.
             if right != Lacks::DEFINITION {
-                lacks.push(Lacks { right: right.clone(), needed: Needed::ByTheProof, has: vec![] });
+                lacks.push(Lacks { right, needed: Needed::ByTheProof, has: vec![] });
             }
             lacks.push(Lacks { right, needed: Needed::ByTheRead, has: vec![] });
         }
         let mut parts = BTreeMap::<_, Vec<_>>::new();
         for part in self.parts {
-            for right in self.product.right(part.rights).into_iter().flat_map(each) {
+            for right in self.product.right(part.rights).into_iter().flat_map(Right::all) {
                 parts.entry(right).or_default().push(part);
             }
         }
@@ -375,9 +392,9 @@ impl Recorded {
     /// Each right that a statement asks for, although the read declares it neither for all of its answer nor for a part.
     pub fn undeclared(&self, read: &CaptureRead, sent: &[String]) -> Vec<Lacks> {
         let has: Vec<_> = self.rights(read).into_iter().map(|lacks| lacks.right).collect();
-        let mut asked: BTreeSet<_> = sent.iter().flat_map(|sql| asked_rights(sql)).map(|(right, _)| right).collect();
-        asked.retain(|right| !STATE.contains(right) && !has.iter().any(|has| has == right));
-        let lacks = |right: &str| Lacks { right: right.into(), needed: Needed::ByParts(vec![]), has: has.clone() };
+        let asked = sent.iter().flat_map(|sql| asked_rights(sql)).map(|(right, _)| asked_for(right));
+        let asked: BTreeSet<_> = asked.filter(|right| !STATE.contains(right) && !has.contains(right)).collect();
+        let lacks = |right| Lacks { right, needed: Needed::ByParts(vec![]), has: has.clone() };
         asked.into_iter().map(lacks).collect()
     }
 
@@ -411,9 +428,9 @@ impl Recorded {
         asked.sent.push(sql.to_owned());
         let refused = results.iter().any(|rows| is_refusal(rows));
         let withheld = lacks.filter(|_| !refused).and_then(|lacks| {
-            let recorded = self.without_right(&question, &lacks.right).filter(|_| !proof);
+            let recorded = self.without_right(&question, lacks.right.name()).filter(|_| !proof);
             // An answer that names the right says itself where the server withholds something.
-            if let Some((_, rows)) = recorded.filter(|(parts, _)| parts.contains(&lacks.right.as_str())) {
+            if let Some((_, rows)) = recorded.filter(|(parts, _)| parts.contains(&lacks.right.name())) {
                 return Some(Ok(vec![rows.clone()]));
             }
             let answer = lacks.answer(sql, proof, &results)?;
@@ -483,19 +500,6 @@ fn is_listed(row: &NativeRow, parameters: &[SqlParameter]) -> bool {
     parameters.iter().any(|parameter| matches!(parameter, SqlParameter::Integer(listed) if *listed == id))
 }
 
-/// The rights of a declared list. A table without a schema is in the one of the table before it.
-fn each(rights: &'static str) -> impl Iterator<Item = String> {
-    let mut schema = "";
-    rights.split(" + ").map(move |right| match right.rsplit_once('.') {
-        Some((before, _)) => {
-            schema = before;
-            right.to_owned()
-        }
-        None if right.contains(' ') || right.starts_with("##") => right.to_owned(),
-        None => format!("{schema}.{right}"),
-    })
-}
-
 fn admitted(read: &CaptureRead, parts: &[PartWithRights]) -> Vec<(Product, CollectionSubject)> {
     // Only a server without a database of its own is asked as an instance. The statements are the same for both.
     let of_database = read.subjects.contains(&RecipeSubject::Database);
@@ -515,10 +519,10 @@ fn admitted(read: &CaptureRead, parts: &[PartWithRights]) -> Vec<(Product, Colle
         Admission::State(owners) => owners.iter().flat_map(|owner| of_owner(*owner, read.subjects)).collect(),
     };
     // A pool can want another right for the same read than a database of its own.
-    let mut declared = parts.iter().flat_map(|part| part.rights).chain(read.rights);
+    let mut declared = parts.iter().flat_map(|part| part.rights.each()).chain(read.rights.each());
     let pooled = (Product::ElasticPool, CollectionSubject::Database);
     if servers.contains(&(Product::AzureDatabase, CollectionSubject::Database))
-        && declared.any(|right| right.on.contains(&rights::ELASTIC_POOL))
+        && declared.any(|right| right.on.contains(&Platform::ElasticPool))
         && !servers.contains(&pooled)
     {
         servers.push(pooled);

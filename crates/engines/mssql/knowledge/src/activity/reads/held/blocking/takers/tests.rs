@@ -184,7 +184,7 @@ async fn a_right_that_is_missing_has_the_name_that_each_platform_gives_it() {
     });
     let sessions = vec![waiting(42, 55, "LCK_M_X", Some(ROW)), running(55)];
     let (read, _) = follow_up(sessions, vec![Ok(vec![]), Ok(vec![hidden])]).await;
-    let refusal = SourceRefusal::missing_right(rights::SERVER_STATE);
+    let refusal = SourceRefusal::missing_right(rights::SERVER_STATE.named);
     let reason = DerivedUnproven::Refused { refusal };
     assert_eq!(lock_of(&read.answers, "55"), Some(&LockTaker::Unknown { reason }));
 }
@@ -251,7 +251,7 @@ async fn a_server_that_refuses_the_cursors_still_says_what_is_known_without_them
         });
         refusing("sys.dm_exec_cursors", answer)
     };
-    let refusal = SourceRefusal::missing_right(rights::SERVER_STATE);
+    let refusal = SourceRefusal::missing_right(rights::SERVER_STATE.named);
     let reason = DerivedUnproven::Refused { refusal };
     for (blocker, case, taker) in
         [(running(55), "1a", LockTaker::ProbablyStatement), (owner(), "8v", LockTaker::Unknown { reason })]

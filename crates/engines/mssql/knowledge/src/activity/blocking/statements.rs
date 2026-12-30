@@ -44,7 +44,7 @@ pub(crate) fn accepts<N: RequestSession, L: ActivityLock>(
 
 /// A refused lookup names its right. Without it, the gap would look like texts that the server no longer has.
 fn coverage(said: &ChainAnswers) -> StateSourceCoverage {
-    let refused = said.refused_statements().map(|code| SourceFailure::coded(code, rights::STATE));
+    let refused = said.refused_statements().map(|code| SourceFailure::coded(code, rights::STATE.named));
     StateSourceCoverage::observed(SOURCE.into(), 0, !said.has_gaps()).with_failure(refused)
 }
 
@@ -191,7 +191,7 @@ mod tests {
         assert!(refused.is_valid());
         assert_eq!(
             (refused.state, refused.failure()),
-            (SourceState::Partial, Some(SourceFailure::missing(rights::STATE)))
+            (SourceState::Partial, Some(SourceFailure::missing(rights::STATE.named)))
         );
         let late = without_texts(MissingReason::NotInTime);
         assert_eq!((late.state, late.failure()), (SourceState::Partial, None));

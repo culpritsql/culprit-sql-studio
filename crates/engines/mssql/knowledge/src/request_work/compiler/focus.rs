@@ -87,7 +87,7 @@ impl CompilerRead {
         let mut coverage =
             StateSourceCoverage::observed(COMPILATION_GATEWAYS.id.into(), count, self.is_complete_scope());
         if let Some(error) = &self.gateway_failure {
-            coverage = coverage.with_failure(Some(SourceFailure::of(error, crate::rights::STATE)));
+            coverage = coverage.with_failure(Some(SourceFailure::of(error, crate::rights::STATE.named)));
             coverage.stopped = Some(CollectionStop::from_error(error));
         }
         Ok(coverage)

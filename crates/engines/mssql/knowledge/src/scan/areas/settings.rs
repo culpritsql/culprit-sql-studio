@@ -131,7 +131,7 @@ pub fn retain_properties(
             (
                 StateSourceCoverage::unavailable(
                     DATABASE_PROPERTIES_SOURCE.into(),
-                    culprit_model::SourceFailure::of(&error, crate::rights::OPEN),
+                    culprit_model::SourceFailure::of(&error, crate::rights::OPEN.named),
                     Some(CollectionStop::from_error(&error)),
                 ),
                 None,

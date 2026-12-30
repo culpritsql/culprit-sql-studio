@@ -183,7 +183,7 @@ async fn effective_permission_unknown_or_denied_does_not_open_any_pool_family_or
         ];
         let mut source = scripted_source(data, 22);
         let frame = source.observe().await.unwrap();
-        let missing = culprit_model::SourceFailure::missing(culprit_mssql_knowledge::rights::POOL_STATE);
+        let missing = culprit_model::SourceFailure::missing(culprit_mssql_knowledge::rights::POOL_STATE.named);
         for coverage in &frame.sources {
             let named = StateSourceCoverage::unavailable(coverage.source.clone(), missing.clone(), None);
             assert_eq!(coverage, &named, "it says which right is missing");

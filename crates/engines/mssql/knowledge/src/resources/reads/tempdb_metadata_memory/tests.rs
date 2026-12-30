@@ -97,8 +97,8 @@ async fn native_disabled_unknown_unsupported_and_permission_states_never_turn_in
             assert!(!observed.complete_scope);
             assert_eq!(observed.counters.len(), 1);
             let expected = match field {
-                "permission" => Some(SourceFailure::missing(crate::rights::INSTANCE_STATE)),
-                "metadata_visible" => Some(SourceFailure::missing(crate::rights::TEMPDB_DEFINITION)),
+                "permission" => Some(SourceFailure::missing(crate::rights::INSTANCE_STATE.named)),
+                "metadata_visible" => Some(SourceFailure::missing(crate::rights::TEMPDB_DEFINITION.named)),
                 "columns_present" => Some(ErrorCode::Unsupported.into()),
                 _ => None,
             };

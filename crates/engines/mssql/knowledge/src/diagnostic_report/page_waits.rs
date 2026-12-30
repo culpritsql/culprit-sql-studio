@@ -116,7 +116,7 @@ impl<Row> PageWaitWriterFocus<Row> {
             PageWriterTargetState::CurrentMapped
                 if point.candidates.iter().any(|candidate| candidate.relation == PageWriterRelation::UnnamedTarget) =>
             {
-                let refusal = SourceRefusal::missing_right(rights::DEFINITION);
+                let refusal = SourceRefusal::missing_right(rights::DEFINITION.named);
                 FocusResult::partial(Some(report), Issue::Refused { refusal })
             }
             PageWriterTargetState::CurrentMapped

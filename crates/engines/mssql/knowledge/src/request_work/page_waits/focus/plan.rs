@@ -27,7 +27,7 @@ where
         let Some(task) = &page.task_wait else { return Ok(FocusPlan::NotRequired) };
         if !page.supports_task_holders(source.target_partition().0) {
             return Ok(FocusPlan::Unavailable(if page.hides_task_page() {
-                Issue::Refused { refusal: SourceRefusal::missing_right(rights::PAGE_OWNER) }
+                Issue::Refused { refusal: SourceRefusal::missing_right(rights::PAGE_OWNER.named) }
             } else {
                 Issue::Unsupported
             }));

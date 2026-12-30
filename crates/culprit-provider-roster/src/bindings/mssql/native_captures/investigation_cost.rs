@@ -79,7 +79,7 @@ async fn every_declared_read_is_sent_through_its_installed_source() {
     let rounds = settings.0["rounds"].as_u64().unwrap();
     let server = Box::pin(this_server(|| settings.provider("sa"))).await.unwrap();
     for recipe in declared().into_iter().filter(|recipe| settings.0["reads"][&recipe.id] == true) {
-        let rights = declared_read(&recipe).rights;
+        let rights = declared_read(&recipe).rights.named;
         for round in 0..rounds {
             // A question about a request is asked about one that still runs, so each try looks for its own. The captures of
             // a try that ran out of time can't be used again.

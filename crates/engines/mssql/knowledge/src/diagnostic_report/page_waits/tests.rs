@@ -96,7 +96,7 @@ fn writers_to_a_page_without_a_name_name_the_right_that_shows_it() {
     hide_object(row.page.as_mut().unwrap().target.as_mut().unwrap());
     (row.candidates[0].relation, row.candidates[0].binding) = (PageWriterRelation::UnnamedTarget, None);
     let (unnamed, report) = issue(&focus, &row);
-    let refusal = SourceRefusal::missing_right(rights::DEFINITION);
+    let refusal = SourceRefusal::missing_right(rights::DEFINITION.named);
     assert_eq!(unnamed, FocusResult::partial(Some(report), Issue::Refused { refusal }));
 }
 

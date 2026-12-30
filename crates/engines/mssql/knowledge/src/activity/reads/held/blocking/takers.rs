@@ -108,7 +108,7 @@ impl ChainEnd {
         let situation = |name: &str| DerivedUnproven::UntestedSituation { native_kind: name.into() };
         match reason {
             UnknownTaker::RightMissing => {
-                DerivedUnproven::Refused { refusal: SourceRefusal::missing_right(rights::SERVER_STATE) }
+                DerivedUnproven::Refused { refusal: SourceRefusal::missing_right(rights::SERVER_STATE.named) }
             }
             UnknownTaker::NotAsked => DerivedUnproven::NotAsked,
             UnknownTaker::ReadFailed(stop) => DerivedUnproven::ReadStopped { stop },

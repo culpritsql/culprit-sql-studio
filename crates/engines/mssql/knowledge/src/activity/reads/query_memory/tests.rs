@@ -177,7 +177,7 @@ async fn a_request_with_two_queues_keeps_what_each_query_had() {
 async fn without_an_answer_only_the_queues_are_unknown() {
     let entries = grant(42, LARGE, 0, ASKED);
     let stopped = |stop| QueryMemoryGap::Unread(UnreadAnswer::Stopped(stop));
-    let refused = SourceRefusal::missing_right(rights::INSTANCE_STATE);
+    let refused = SourceRefusal::missing_right(rights::INSTANCE_STATE.named);
     let refused = QueryMemoryGap::Unread(UnreadAnswer::Refused(Box::new(refused)));
     let error = |code| Err(refusal(code, 300));
     let too_many = entries.repeat(MOST_ENTRIES + 1);
@@ -208,7 +208,7 @@ async fn without_an_answer_only_the_queues_are_unknown() {
 /// The server refuses its list or takes too long. The workload groups still show who likely has the memory.
 #[tokio::test]
 async fn without_an_answer_the_workload_groups_name_whoever_likely_competes() {
-    let refused = SourceRefusal::missing_right(rights::INSTANCE_STATE);
+    let refused = SourceRefusal::missing_right(rights::INSTANCE_STATE.named);
     let replies = [
         (Err(refusal(ErrorCode::PermissionDenied, 300)), UnreadAnswer::Refused(Box::new(refused))),
         (Err(ReadError::Stopped(CollectionStop::TimedOut)), UnreadAnswer::Stopped(CollectionStop::TimedOut)),

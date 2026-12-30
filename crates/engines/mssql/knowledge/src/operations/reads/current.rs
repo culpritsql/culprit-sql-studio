@@ -62,7 +62,7 @@ impl Capture {
         Ok((coverage, rows.batches))
     }
     fn populations(&self) -> Result<Populations> {
-        let of_server = subject::is_shared(&self.subject)?.then_some(reads::InstanceOperational::RECIPE.rights);
+        let of_server = subject::is_shared(&self.subject)?.then_some(reads::InstanceOperational::RECIPE.rights.named);
         Ok(Populations::new(self.budget.max_snapshot_rows, of_server))
     }
     fn admit_profile(&self, owner: &subject::Identity) -> Result<()> {
@@ -107,7 +107,11 @@ impl Capture {
         match family.availability(visible) {
             point::Availability::NotApplicable => return Ok(StateSourceCoverage::not_applicable(source)),
             point::Availability::MissingMetadata => {
-                return Ok(StateSourceCoverage::unavailable(source, SourceFailure::missing(rights::DEFINITION), None));
+                return Ok(StateSourceCoverage::unavailable(
+                    source,
+                    SourceFailure::missing(rights::DEFINITION.named),
+                    None,
+                ));
             }
             point::Availability::Available => {}
         }
@@ -144,7 +148,7 @@ impl Capture {
                         true,
                     ))?
                 }
-                Err(error) => source_failure(DATABASE_PROPERTIES_SOURCE.into(), error, rights::OPEN)?,
+                Err(error) => source_failure(DATABASE_PROPERTIES_SOURCE.into(), error, rights::OPEN.named)?,
             };
             return Ok((canonical_time(&read.observed_at)?, read.metadata_visible, Some(coverage)));
         }
@@ -283,7 +287,7 @@ impl FrozenDeclaration for Capture {
                 (Ok(None), _) => {
                     StateSourceCoverage::unavailable(CONFIGURED_LOG_RATES_SOURCE.into(), ErrorCode::Unsupported, None)
                 }
-                (Err(error), _) => source_failure(CONFIGURED_LOG_RATES_SOURCE.into(), error, rights::STATE)?,
+                (Err(error), _) => source_failure(CONFIGURED_LOG_RATES_SOURCE.into(), error, rights::STATE.named)?,
             });
         }
         let (until, final_visible) = HeldSubject::new(&owner, self.profile.as_ref()).clock(io).await?;
@@ -295,7 +299,7 @@ impl FrozenDeclaration for Capture {
                         culprit_model::SourceState::Collected | culprit_model::SourceState::Empty
                     )
                 {
-                    let hidden = Some(SourceFailure::missing(rights::DEFINITION));
+                    let hidden = Some(SourceFailure::missing(rights::DEFINITION.named));
                     *outcome = outcome.clone().with_failure(hidden);
                     outcome.state = culprit_model::SourceState::Partial;
                     outcome.complete_scope = false;

@@ -215,7 +215,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         let status = self.enrich(&mut frame, &BTreeSet::from([key]), false, cap).await?;
         point.owner = frame.records.into_iter().next();
         Ok(match status {
-            ActivityDetailStatus::Unavailable { code } => Some(SourceFailure::coded(code, rights::STATE)),
+            ActivityDetailStatus::Unavailable { code } => Some(SourceFailure::coded(code, rights::STATE.named)),
             _ => None,
         })
     }

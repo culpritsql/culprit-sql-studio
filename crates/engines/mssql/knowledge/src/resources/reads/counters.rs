@@ -17,7 +17,6 @@ use crate::session::{FrozenRequest, MAX_BUFFERED_FAMILY_ROWS, Opening, SqlServer
 use crate::subject;
 use crate::subject::observation::HeldSubject;
 use crate::subject::{DatabaseAuthority, Identity};
-use culprit_model::error::DeclaredRight;
 use culprit_model::{Error, ErrorCode, ObservationBounds, Result, SharedResourceKind, StateSourceCoverage};
 use culprit_protocol::{
     CollectionBudget, CollectionStop, CollectionSubject, CollectionTarget, DatasetFields, NativeReadContext,
@@ -35,7 +34,7 @@ pub struct PoolWaitCounters;
 struct Waits {
     subject: &'static [RecipeSubject],
     editions: &'static [i64],
-    rights: &'static [DeclaredRight],
+    rights: rights::Rights,
     unmeasured: &'static str,
     sql: DeclaredSql,
 }
@@ -262,7 +261,7 @@ impl Capture {
             };
             if let Some(code) = code {
                 let error = Error::new(code, culprit_model::t!("collection.unsupported"));
-                return Ok((source_failure(source, error, PoolWaitCounters::RECIPE.rights)?, Vec::new()));
+                return Ok((source_failure(source, error, PoolWaitCounters::RECIPE.rights.named)?, Vec::new()));
             }
         }
         if self.max_rows == 0 {
@@ -271,9 +270,9 @@ impl Capture {
         held.admit(io).await?;
         let limit = self.max_rows.min(MAX_BUFFERED_FAMILY_ROWS);
         let (scope, rights) = match owner {
-            Identity::PoolCurrent(_) => (Scope::ElasticPool, PoolWaitCounters::RECIPE.rights),
-            Identity::Instance(_) => (Scope::Server, InstanceWaitCounters::RECIPE.rights),
-            _ => (Scope::Database, WaitCounters::RECIPE.rights),
+            Identity::PoolCurrent(_) => (Scope::ElasticPool, PoolWaitCounters::RECIPE.rights.named),
+            Identity::Instance(_) => (Scope::Server, InstanceWaitCounters::RECIPE.rights.named),
+            _ => (Scope::Database, WaitCounters::RECIPE.rights.named),
         };
         let result = waits::read(io, scope, limit).await.map_err(crate::session::ReadError::into_error);
         held.confirm_after(io, &result)?;

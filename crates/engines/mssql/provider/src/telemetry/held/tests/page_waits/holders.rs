@@ -97,7 +97,7 @@ async fn optional_sql_permission_and_size_failures_preserve_native_actor_and_dis
         };
         let mut source = Reader::new(reader(replies), HolderRequest { lookup, wire_size });
         let captured = source.observe().await.unwrap();
-        let denied = culprit_model::SourceFailure::missing(culprit_mssql_knowledge::rights::STATE);
+        let denied = culprit_model::SourceFailure::missing(culprit_mssql_knowledge::rights::STATE.named);
         assert_eq!(captured.optional_sql_failure, (!oversized).then_some(denied));
         let point = &captured.observation;
         assert_eq!(point.before.wait, PageWaitRelation::OriginalObserved);

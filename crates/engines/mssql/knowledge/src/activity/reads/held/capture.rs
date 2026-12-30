@@ -233,7 +233,7 @@ impl PendingActivityFrame {
             let failure = if database_wide {
                 before.failure.or(after.failure).or_else(|| baseline.coverage.failure())
             } else {
-                Some(SourceFailure::missing(rights::STATE))
+                Some(SourceFailure::missing(rights::STATE.named))
             };
             baseline.coverage = baseline.coverage.with_failure(failure);
             baseline.coverage.stopped.get_or_insert(CollectionStop::SourceUnavailable);
@@ -332,7 +332,7 @@ impl AuthorityRead {
         let is_refused = self.failure.as_ref().map(SourceFailure::code) == Some(ErrorCode::PermissionDenied);
         self.context.as_ref().ok_or_else(|| {
             if is_refused {
-                SourceRefusal::missing_right(rights::SERVER_STATE).into_error()
+                SourceRefusal::missing_right(rights::SERVER_STATE.named).into_error()
             } else {
                 CollectionStop::SourceUnavailable.error()
             }
@@ -352,7 +352,9 @@ impl AuthorityRead {
             {
                 Err(error)
             }
-            Err(error) => Ok(Self { context: None, failure: Some(SourceFailure::of(&error, rights::SERVER_STATE)) }),
+            Err(error) => {
+                Ok(Self { context: None, failure: Some(SourceFailure::of(&error, rights::SERVER_STATE.named)) })
+            }
         }
     }
 }
@@ -368,7 +370,7 @@ mod tests {
         {
             let retained = AuthorityRead::admit(Err(denied.clone()), policy).unwrap();
             assert!(retained.context.is_none());
-            assert_eq!(retained.failure, Some(SourceFailure::missing(rights::SERVER_STATE)));
+            assert_eq!(retained.failure, Some(SourceFailure::missing(rights::SERVER_STATE.named)));
         }
         let malformed = CollectionStop::InvalidPage.error();
         assert!(AuthorityRead::admit(Err(malformed.clone()), ActivityAuthorityPolicy::RetainPartialBaseline).is_ok());
@@ -384,7 +386,7 @@ mod tests {
             let error = AuthorityRead { context: None, failure: Some(code.into()) }.required().err().unwrap();
             (error.code, error.message, error.detail)
         };
-        let refused = SourceRefusal::missing_right(rights::SERVER_STATE).into_error();
+        let refused = SourceRefusal::missing_right(rights::SERVER_STATE.named).into_error();
         assert!(refused.message.contains("VIEW DATABASE STATE"), "{}", refused.message);
         assert_eq!(answer(ErrorCode::PermissionDenied), (refused.code, refused.message, refused.detail));
         let unavailable = CollectionStop::SourceUnavailable.error();

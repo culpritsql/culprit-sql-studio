@@ -217,9 +217,8 @@ async fn an_answer_without_the_services_keeps_the_jobs_and_names_the_right_that_
     let said = coverage.outcomes().into_iter().find(|source| *source.source == *context.source).unwrap();
     assert!(said.reason_text().unwrap().ends_with(&why), "a scan says it too: {:?}", said.reason_text());
     // The statement asks for the same rights as the gap names.
-    for (major, right) in [(16, &SERVER_SERVICES[0]), (15, &SERVER_SERVICES[1])] {
-        let name = right.to_string();
-        let name = name.split(" (").next().unwrap();
+    for (major, right) in [(16, &SERVER_SERVICES.named[0]), (15, &SERVER_SERVICES.named[1])] {
+        let name = right.right;
         assert!(layout::query(major).contains(&format!("HAS_PERMS_BY_NAME(NULL,NULL,N'{name}')")), "{major}");
     }
 }

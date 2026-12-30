@@ -32,7 +32,7 @@ impl SourceDeclaration {
 
 macro_rules! source {
     ($id:expr, $message:expr, $needs:ident) => {
-        super::SourceDeclaration { id: $id, reads: $message, needs: crate::rights::$needs }
+        super::SourceDeclaration { id: $id, reads: $message, needs: crate::rights::$needs.named }
     };
 }
 

@@ -334,7 +334,7 @@ async fn read_context<R: SqlServerSession>(
     let point = match native.and_then(|rows| decode::context(&rows, bound)) {
         Ok(point) => point,
         Err(error) if terminal(&error) => return Err(error),
-        Err(error) => return Ok(ContextRead::Failed(SourceFailure::of(&error, rights::AGENT_JOBS))),
+        Err(error) => return Ok(ContextRead::Failed(SourceFailure::of(&error, rights::AGENT_JOBS.named))),
     };
     rows.push(AgentRow::Context(point.clone()).into_sample()?);
     Ok(ContextRead::Observed(Box::new(point)))
@@ -373,7 +373,7 @@ fn denied(metadata: &MssqlAgentJobsMetadata, objects: [MssqlAgentObject; 2]) -> 
 /// What a login needs for this one object.
 fn needed(object: MssqlAgentObject) -> Vec<String> {
     match object {
-        MssqlAgentObject::Services => rights::SERVER_SERVICES.iter().map(ToString::to_string).collect(),
+        MssqlAgentObject::Services => rights::SERVER_SERVICES.named.iter().map(ToString::to_string).collect(),
         table => vec![format!("SELECT ON {}", table.native_name())],
     }
 }

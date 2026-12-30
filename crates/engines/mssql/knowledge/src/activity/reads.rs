@@ -78,7 +78,7 @@ impl ActivityContext {
             ErrorCode::PermissionDenied,
             culprit_model::t!("provider.mssql.activity.visibility", grant = grant),
         )
-        .with_refusal(SourceRefusal::missing_right(crate::rights::STATE))
+        .with_refusal(SourceRefusal::missing_right(crate::rights::STATE.named))
         .with_detail(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::SourceUnavailable)))
     }
     pub fn observed(row: &NativeRow, host: &str, port: u16, identity: IdentityDetail) -> Result<(Self, bool)> {

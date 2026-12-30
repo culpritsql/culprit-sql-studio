@@ -10,7 +10,7 @@ pub fn unavailable() -> culprit_model::Error {
         culprit_model::ErrorCode::PermissionDenied,
         culprit_model::t!("provider.mssql.catalog.metadata_unavailable"),
     )
-    .with_refusal(SourceRefusal::missing_right(DEFINITION))
+    .with_refusal(SourceRefusal::missing_right(DEFINITION.named))
     .with_hint("GRANT VIEW DEFINITION TO [<user>];")
 }
 

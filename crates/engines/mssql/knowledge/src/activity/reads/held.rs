@@ -211,7 +211,7 @@ impl ActivityBaseline {
         )
         .with_unread_counts(unread_counts);
         if restriction.is_some() {
-            coverage = coverage.with_failure(Some(SourceFailure::missing(rights::STATE)));
+            coverage = coverage.with_failure(Some(SourceFailure::missing(rights::STATE.named)));
             coverage.stopped = Some(CollectionStop::SourceUnavailable);
         }
         if limited {

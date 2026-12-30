@@ -166,7 +166,7 @@ impl<R: PointRead> DatabasePoint for Rows<R> {
     async fn read<S: SqlServerSession>(&self, io: &mut S, asked: &DatabaseObservation) -> Result<Self::Rows> {
         let source = R::SAVED.source.to_owned();
         if hides_objects::<R>(asked.metadata_visible) {
-            let failure = SourceFailure::missing(rights::DEFINITION);
+            let failure = SourceFailure::missing(rights::DEFINITION.named);
             return Ok((StateSourceCoverage::unavailable(source, failure, None), Vec::new()));
         }
         let limit = (self.budget.max_snapshot_rows as usize).min(MAX_BUFFERED_FAMILY_ROWS);
@@ -186,7 +186,7 @@ impl<R: PointRead> DatabasePoint for Rows<R> {
                 Ok((coverage, rows))
             }
             Ok(None) => Ok((StateSourceCoverage::not_applicable(source), Vec::new())),
-            Err(error) => Ok((source_failure(source, error, R::RECIPE.rights)?, Vec::new())),
+            Err(error) => Ok((source_failure(source, error, R::RECIPE.rights.named)?, Vec::new())),
         }
     }
 
@@ -195,7 +195,7 @@ impl<R: PointRead> DatabasePoint for Rows<R> {
         if hides_objects::<R>(observed.metadata_visible)
             && matches!(coverage.state, SourceState::Empty | SourceState::Collected)
         {
-            coverage = coverage.with_failure(Some(SourceFailure::missing(rights::DEFINITION)));
+            coverage = coverage.with_failure(Some(SourceFailure::missing(rights::DEFINITION.named)));
             coverage.state = SourceState::Partial;
             coverage.complete_scope = false;
         }

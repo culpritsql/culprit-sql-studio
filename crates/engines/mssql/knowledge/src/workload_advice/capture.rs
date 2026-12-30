@@ -139,7 +139,7 @@ pub const TUNING: Source = Source {
     name: crate::workload_advice::tuning::SOURCE,
     reads: culprit_model::key!("provider.mssql.source.tuning"),
     delivers: &[],
-    needs: crate::rights::DATABASE_STATE,
+    needs: crate::rights::DATABASE_STATE.named,
 };
 
 pub const TUNING_OPTIONS: Source = crate::read_sources::query_store::TUNING_OPTIONS.delivering(&[]);
