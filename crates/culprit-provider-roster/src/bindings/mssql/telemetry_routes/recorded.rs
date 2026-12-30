@@ -140,6 +140,28 @@ pub(in crate::bindings::mssql) async fn statements_for(major: i64) -> Vec<(Sent,
     statements
 }
 
+/// The reads that a SQL Server of this release answers, as the recordings have it. The others are for another product, or this
+/// release lacks what they or the reads before them ask for.
+pub(in crate::bindings::mssql) async fn answered_on(major: i64) -> BTreeSet<&'static str> {
+    let mut answered = BTreeSet::new();
+    for read in DECLARED {
+        for server in Recorded::of_release(read, major) {
+            let answer = match request_if_any(read, &server).await {
+                Ok(request) => play(read, &request, (&server, OpenedBy::Somebody), None).await.answer.map(drop),
+                Err(error) => Err(error),
+            };
+            match answer {
+                Err(error) if error.code == ErrorCode::Unsupported => {}
+                answer => {
+                    answer.unwrap_or_else(|error| panic!("{} on {:?}: {error:?}", read.id, server.product));
+                    answered.insert(read.id);
+                }
+            }
+        }
+    }
+    answered
+}
+
 /// The sources of an answer. A read of sessions has one. A history that says nothing about its source has all that it was
 /// asked for.
 pub(in crate::bindings::mssql) fn sources(

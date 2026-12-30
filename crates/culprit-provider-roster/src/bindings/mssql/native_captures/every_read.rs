@@ -2,20 +2,24 @@
 //! neither a new read nor a changed one needs a live test of its own to show that its SQL works.
 use super::{
     super::telemetry_routes::{
-        recorded::{sources, statements_for},
+        recorded::{answered_on, sources, statements_for},
         scheduled::capture,
     },
     questions::{question, this_server},
     *,
 };
 use chrono::{TimeDelta, Utc};
-use culprit_model::{Error, ErrorCode, SourceState, StateSourceCoverage, coverage::MissingRight, error::SourceRefusal};
+use culprit_model::{
+    Error, ErrorCode, SourceState, StateSourceCoverage,
+    coverage::MissingRight,
+    error::{DatabaseCode, DatabaseFailure, FailureClass, SourceRefusal},
+};
 use culprit_mssql::rights::Platform;
 use culprit_mssql_provider::{
     capture_recipes::DECLARED,
     native_test_support::{
-        HeldRights, HeldRow, LoginChange, ON_ITS_DATABASE, OwnedSourceFixture, ask, finish_case, release_and_database,
-        scripted::recorded::Sent,
+        HeldRights, HeldRow, LoginChange, ON_ITS_DATABASE, OwnedSourceFixture, ask, finish_case, leave_a_failure,
+        release_and_database, scripted::recorded::Sent,
     },
 };
 use culprit_protocol::SourceShutdown;
@@ -30,12 +34,37 @@ use std::{
 const FOR_THE_STATEMENTS: Duration = Duration::from_secs(40);
 const FOR_THE_READS: Duration = Duration::from_secs(60);
 
-/// What this server can't answer, with a part of the statement and the reason. The server says so, and any other failure
-/// is one of the statement. What only Azure answers needs no line here, because the declaration of its read says so.
-const NEEDS_MORE: [(&str, &str); 0] = [];
+/// What this server can't answer: a part of the statement, the number of the error that it has for it, and the reason. What
+/// only Azure answers needs no line here, because the declaration of its read says so.
+const NEEDS_MORE: [Excused; 0] = [];
+type Excused = (&'static str, u32, &'static str);
 
 /// A source of a read that has nothing on this server, and why.
 const NOT_HERE: [(&str, &str); 0] = [];
+
+/// The reads whose question starts from something that this case doesn't have, and who asks the whole question instead: a
+/// live test, or only the trial of what a read costs. The server still gets the text of each one, in the test of the
+/// statements.
+const NOT_ASKED: [(&str, &str); 12] = [
+    ("mssql.columnstore-rowgroups", "no table has a columnstore index. The test in rowgroups.rs makes one"),
+    ("mssql.focused-compiler-admission", "no request waits to compile. Only the trial of the costs has one"),
+    ("mssql.focused-page-task-holders", "no request waits for a page. The test in holders.rs has one"),
+    ("mssql.focused-page-wait", "no request waits for a page. The test in page_wait.rs has one"),
+    ("mssql.focused-page-wait-writers", "no request waits for a page. The test in writers.rs has one"),
+    ("mssql.focused-request-memory", "no request has memory for its query. The test in request_memory.rs has one"),
+    ("mssql.focused-shared-compiler-admission", "no request waits to compile. Only the trial of the costs has one"),
+    (
+        "mssql.focused-shared-tempdb-page-wait",
+        "no request waits for a page of tempdb. Only the trial of the costs has one",
+    ),
+    ("mssql.full-text-populations", "no table has a full-text index. The tests in full_text.rs make one"),
+    ("mssql.page-wait-tasks", "no request waits for a page. The test in holders.rs has one"),
+    ("mssql.readable-secondary-recovery", "no secondary. Workspace's test readable_secondary.rs has one"),
+    ("mssql.table-memory", "nobody chose a table. The test in table_memory.rs does"),
+];
+
+/// This case leaves something for them to find.
+const FINDS_ROWS: [&str; 3] = ["mssql.activity", "mssql.blocking", "mssql.native-failures"];
 
 /// A few statements refuse to run in another database than the one that their read was asked about.
 fn in_this_database(sent: &Sent, database: i64) -> Sent {
@@ -56,17 +85,43 @@ async fn a_real_server_answers_every_statement_of_every_read() {
     let (mut wrong, mut needed) = (Vec::new(), BTreeSet::new());
     for (sent, reads) in &statements {
         let Err(error) = ask(&provider, &in_this_database(sent, database)).await else { continue };
-        match NEEDS_MORE.iter().find(|(part, _)| sent.sql.contains(part)) {
-            Some((part, _)) => _ = needed.insert(*part),
+        match excused(&NEEDS_MORE, &sent.sql, &error) {
+            Some(part) => _ = needed.insert(part),
             None => wrong.push(format!("{reads:?} can't ask this: {error:?}\n{}", sent.sql)),
         }
     }
     println!("release {release} answered {} statements in {:.1} s", statements.len(), started.elapsed().as_secs_f32());
     assert!(!statements.is_empty() && wrong.is_empty(), "{} failed:\n\n{}", wrong.len(), wrong.join("\n\n"));
-    for (part, why) in NEEDS_MORE {
+    for (part, _, why) in NEEDS_MORE {
         assert!(needed.contains(part), "this server answers it now, so the reason is wrong: {part}: {why}");
     }
     assert!(started.elapsed() < FOR_THE_STATEMENTS, "the live jobs have no more time for it");
+}
+
+/// Nothing excuses a text that the server can't read, or a name in it that the server doesn't know.
+fn excused(known: &[Excused], sql: &str, error: &Error) -> Option<&'static str> {
+    let native_code = error.diagnostic().and_then(|diagnostic| diagnostic.native_code());
+    let has_number = |number| native_code == Some(DatabaseCode::Number(number));
+    let (part, ..) = known.iter().find(|(part, number, _)| sql.contains(part) && has_number(*number))?;
+    (!refuses_the_text(error)).then_some(part)
+}
+
+fn refuses_the_text(error: &Error) -> bool {
+    use DatabaseFailure::{MissingObject, Syntax};
+    let class = error.diagnostic().and_then(|diagnostic| diagnostic.class);
+    matches!(class, Some(FailureClass::Database { kind: Syntax | MissingObject, .. }))
+}
+
+#[test]
+fn no_reason_excuses_a_text_that_the_server_refuses() {
+    let known: [Excused; 3] = [("a file", 25_718, "it's gone"), ("a file", 156, "a word"), ("a file", 207, "a column")];
+    let error = |number, kind| Error::database(ErrorCode::QueryFailed, kind, Some(DatabaseCode::Number(number)));
+    let excuses = |sql, error| excused(&known, sql, &error).is_some();
+    assert!(excuses("SELECT a file", error(25_718, DatabaseFailure::Other)));
+    assert!(!excuses("SELECT a file", error(25_719, DatabaseFailure::Other)), "another error than the known one");
+    assert!(!excuses("SELECT a table", error(25_718, DatabaseFailure::Other)), "another statement");
+    assert!(!excuses("SELECT a file", error(156, DatabaseFailure::Syntax)));
+    assert!(!excuses("SELECT a file", error(207, DatabaseFailure::MissingObject)));
 }
 
 /// Each read as the host opens it, with the subject, the period and the rows of this server, and while somebody waits for a
@@ -78,55 +133,65 @@ async fn every_read_answers_an_administrator_and_tells_a_smaller_login_which_rig
     let cancellation = CancellationToken::new();
     let fixture = OwnedSourceFixture::open("culprit-every-read").await.expect("the owned SQL Server");
     let login = fixture.limited_login().expect("the restricted login of the fixture");
+    let [release, _] = release_and_database(&fixture.provider()).await.unwrap();
+    let answered = answered_on(release).await;
     let started = tokio::time::Instant::now();
     let (expired, (held, asked)) = finish_case(started + FOR_THE_READS, &cancellation, async {
+        leave_a_failure(&fixture).await.unwrap();
         let row = HeldRow::prepare(&fixture).await.unwrap();
         login.change(LoginChange::LetReadItsDatabase).await.unwrap();
         let held = login.held().await;
-        let asked = Box::pin(ask_both(&fixture, MssqlBinding::bind(login.provider()), &cancellation)).await;
+        let platform = if release >= 16 { Platform::Since2022 } else { Platform::Before2022 }.name();
+        let smaller = (MssqlBinding::bind(login.provider()), platform);
+        let asked = Box::pin(ask_both(&fixture, &answered, smaller, &cancellation)).await;
         login.change(LoginChange::TakeBackItsDatabase).await.unwrap();
         row.end().await;
         (held, asked)
     })
     .await;
-    let Asked { answered, needed, wrong } = asked;
-    println!("{} reads answered in {:.1} s", answered.len(), started.elapsed().as_secs_f32());
+    let Asked { reads, needed, mut wrong } = asked;
+    println!("release {release} answered {reads} reads in {:.1} s", started.elapsed().as_secs_f32());
+    let unneeded = NOT_HERE.iter().filter(|(source, _)| !needed.contains(source));
+    wrong.extend(unneeded.map(|(source, why)| format!("this server has {source} now, so the reason is wrong: {why}")));
     assert_eq!(held.unwrap(), HeldRights::READS_ITS_DATABASE);
     assert!(wrong.is_empty(), "{} failed:\n\n{}", wrong.len(), wrong.join("\n\n"));
-    assert!(answered.contains("mssql.blocking"), "somebody waits for a row, so there is a chain to ask about");
-    for (source, why) in NOT_HERE {
-        assert!(needed.contains(source), "this server has it now, so the reason is wrong: {source}: {why}");
-    }
     assert!(!expired, "the live jobs have no more time for it");
 }
 
 #[derive(Default)]
 struct Asked {
-    answered: BTreeSet<String>,
+    reads: usize,
     /// The lines of [`NOT_HERE`] that are true.
     needed: BTreeSet<&'static str>,
     wrong: Vec<String>,
 }
 
-async fn ask_both(fixture: &OwnedSourceFixture, login: MssqlBinding, cancellation: &CancellationToken) -> Asked {
+async fn ask_both(
+    fixture: &OwnedSourceFixture,
+    answered: &BTreeSet<&'static str>,
+    (login, platform): (MssqlBinding, &str),
+    cancellation: &CancellationToken,
+) -> Asked {
     let mut asked = Asked::default();
-    let [release, _] = release_and_database(&fixture.provider()).await.unwrap();
-    let platform = if release >= 16 { Platform::Since2022 } else { Platform::Before2022 }.name();
     let server = Box::pin(this_server(|| fixture.provider())).await.unwrap();
     let captures = || OwnedCaptures::new(fixture.provider()).unwrap();
     let mut administrator = captures();
     for recipe in crate::mssql::recipes::declarations() {
-        let id = &recipe.id;
+        let id = recipe.id.as_str();
+        if !answered.contains(id) {
+            continue;
+        }
         // Only an administrator sees everything that a question starts from.
-        let request = match Box::pin(question(&mut administrator, &recipe, Some(&server), &last_hour())).await {
-            Ok((subject, selection)) => CollectionRequest { subject, selection, budget: recipe.budget.clone() },
-            // It needs another incident than a wait for a row. Live tests of their own make it, and the test of the
-            // statements has what such a read sends.
-            Err(error) if error.code == ErrorCode::InvalidInput => {
-                println!("{id} needs another incident: {}", error.message);
+        let question = Box::pin(question(&mut administrator, &recipe, Some(&server), &last_hour())).await;
+        let not_asked = NOT_ASKED.iter().find(|(read, _)| *read == id);
+        let request = match (question, not_asked) {
+            (Ok((subject, selection)), None) => CollectionRequest { subject, selection, budget: recipe.budget.clone() },
+            (Err(error), Some(_)) if error.code == ErrorCode::InvalidInput => continue,
+            (Ok(_), Some((_, why))) => {
+                asked.wrong.push(format!("{id} can be asked now, so the reason is wrong: {why}"));
                 continue;
             }
-            Err(error) => {
+            (Err(error), _) => {
                 asked.wrong.push(format!("{id} can't be asked: {error:?}"));
                 continue;
             }
@@ -141,17 +206,23 @@ async fn ask_both(fixture: &OwnedSourceFixture, login: MssqlBinding, cancellatio
             }
         };
         let whole = whole.source().unwrap();
+        asked.reads += 1;
         for (source, coverage) in sources(whole) {
-            if coverage.is_none_or(|coverage| coverage.state != SourceState::Unavailable) {
+            let Some(coverage) = coverage else { continue };
+            let is_refused = coverage.error_code == Some(ErrorCode::QueryFailed);
+            if !is_refused && coverage.state != SourceState::Unavailable {
                 continue;
             }
-            match NOT_HERE.iter().find(|(known, _)| *known == source) {
+            match NOT_HERE.iter().find(|(known, _)| !is_refused && *known == source) {
                 Some((known, _)) => _ = asked.needed.insert(*known),
                 None => asked.wrong.push(format!("{id} has nothing from {source}: {coverage:?}")),
             }
         }
+        let rows = sources(whole).into_iter().filter_map(|(_, coverage)| coverage).map(|coverage| coverage.records);
+        if FINDS_ROWS.contains(&id) && rows.sum::<u32>() == 0 {
+            asked.wrong.push(format!("{id} finds nothing, although this case has something for it"));
+        }
         let partial = Box::pin(answer(&login, &recipe, &request)).await;
-        println!("{id}: the smaller login {}", if partial.is_ok() { "has an answer" } else { "is refused" });
         let untold = untold(whole, &partial, platform);
         asked.wrong.extend(untold.into_iter().map(|gap| format!("{id} doesn't say which right is missing: {gap}")));
         let silent = partial.as_ref().map(|partial| without_a_word(whole, partial)).unwrap_or_default();
@@ -162,17 +233,20 @@ async fn ask_both(fixture: &OwnedSourceFixture, login: MssqlBinding, cancellatio
             let silent = silent.into_iter().filter(|source| still.contains(source));
             asked.wrong.extend(silent.map(|source| format!("{id} has no rows of {source} and calls that complete")));
         }
-        asked.answered.insert(recipe.id);
     }
-    match crate::ProviderReads::lock_waits(&login).await {
-        Ok(locks) if locks.waits.is_empty() => {
-            asked.wrong.push("Live's list has no lock, although somebody waits".into());
+    let all = crate::ProviderReads::lock_waits(&MssqlBinding::bind(fixture.provider())).await;
+    let seen = crate::ProviderReads::lock_waits(&login).await;
+    let locks = match (all, seen) {
+        (Err(error), _) if error.code == ErrorCode::Unsupported => return asked,
+        (Err(error), _) => format!("has no answer: {error:?}"),
+        (Ok(all), _) if all.waits.is_empty() => "has no lock, although somebody waits".into(),
+        (_, Ok(seen)) if seen.waits.is_empty() => "hides from the smaller login that somebody waits".into(),
+        (_, Err(error)) if !names_what_to_grant(&error, platform) => {
+            format!("doesn't say which right is missing: {error:?}")
         }
-        Err(error) if !names_what_to_grant(&error, platform) => {
-            asked.wrong.push(format!("Live's list of the locks doesn't say which right is missing: {error:?}"));
-        }
-        _ => {}
-    }
+        _ => return asked,
+    };
+    asked.wrong.push(format!("Live's list of the locks {locks}"));
     asked
 }
 

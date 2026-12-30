@@ -52,7 +52,7 @@ fn patient_reader(provider: &crate::MssqlProvider) -> crate::read::ReadSession {
 mod held_row;
 mod held_statement;
 pub mod replica_script;
-pub use held_row::HeldRow;
+pub use held_row::{HeldRow, leave_a_failure};
 pub use held_statement::HeldStatement;
 
 /// Script rows at the native reader boundary of an isolated installed provider.
