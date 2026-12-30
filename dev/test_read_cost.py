@@ -278,6 +278,25 @@ class Sending(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "what it put on the server for b, c"):
             self.send(0, planted={"a": self.PLANTED["a"], "b": []})
 
+    def test_a_mistake_in_a_stage_shows_before_the_program_is_compiled(self):
+        done = []
+        with patch.object(read_cost, "harness", lambda: done.append("compiled") or "program"), redirect_stdout(io.StringIO()):
+            self.assertEqual(read_cost.rehearsed(None, lambda: done.append("rehearsed")), "program")
+            self.assertEqual(done, ["rehearsed", "compiled"])
+            with self.assertRaises(ZeroDivisionError):
+                read_cost.rehearsed(None, lambda: 1 / 0)
+            self.assertEqual(read_cost.rehearsed("ready", lambda: 1 / 0), "ready")
+        self.assertEqual(done, ["rehearsed", "compiled"])
+
+    def test_a_rehearsal_sends_nothing_and_still_wants_to_know_what_is_there(self):
+        class Server:
+            start_counting = lambda self: done.append("start")
+        done = []
+        rehearse = lambda planted: read_cost.send(Server(), None, {}, ["a"], 1, ("from", "until"), planted)
+        self.assertEqual((rehearse(self.PLANTED), done), ({}, ["start"]))
+        with self.assertRaisesRegex(RuntimeError, "doesn't say what it put"):
+            rehearse({})
+
     def test_the_server_counts_from_just_before_a_run_until_just_after_it(self):
         runs, steps, said = self.send(0)
         self.assertEqual(steps, ["start", "end"] * 4)
@@ -397,6 +416,17 @@ class PostgresLogin(unittest.TestCase):
                     server.reader_may_read(postgres.RUNS, expected)
             else:
                 server.reader_may_read(postgres.RUNS, expected)
+
+    def test_the_jobs_belong_to_an_ordinary_role_that_may_run_them(self):
+        """A job of a superuser fails in the database of such a role, and one of a role without LOGIN never starts."""
+        server = self.server("timescale/timescaledb")
+        server.sql, server.wait_for = (lambda text: server.said.append(text) or "history"), lambda *_: None
+        server.grow_jobs()
+        self.assertRegex(server.said[0], f"CREATE ROLE owner LOGIN; ALTER DATABASE {postgres.DATABASE} OWNER TO owner;")
+        makes = [text for text in server.said if re.search(r"\b(?:add_job|create_hypertable)\(|timescaledb\.continuous", text)]
+        self.assertEqual(len(makes), 2 + postgres.SIZES["small"]["aggregates"] + len(postgres.LATE_VIEWS))
+        for text in makes:
+            self.assertTrue(text.startswith("SET ROLE owner;\n"), text)
 
     def test_a_guide_without_sql_is_a_mistake(self):
         with tempfile.TemporaryDirectory() as folder:

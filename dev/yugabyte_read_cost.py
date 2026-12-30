@@ -226,6 +226,14 @@ def measure(server, harness, reads, rounds, keep):
             "steady_statement_ms": workload_took, "reads": found}
 
 
+def rehearse(image, size, reads):
+    """All stages without a read. Every read has the same ones, so one of them is enough."""
+    with Server(image, SIZES[size]) as server:
+        server.grow()
+        server.nobody_costs_nothing()
+        measure(server, None, reads[:1], 1, lambda *_: None)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("output", type=Path)
@@ -243,7 +251,9 @@ def main():
         result = json.loads(chosen.output.read_text())
     else:
         read_cost.expect_something(chosen.reads, planted(SIZES["small"], "quiet"))
-        harness = chosen.harness or read_cost.harness()
+        # Only one size has other nodes.
+        size = "cluster" if chosen.sizes == ["cluster"] else "small"
+        harness = read_cost.rehearsed(chosen.harness, lambda: rehearse(chosen.image, size, chosen.reads))
         result = {"image": chosen.image, "measured_on": time.strftime("%Y-%m-%d"), "emulated_cpu": False, "asked": sorted(chosen.reads),
                   "budget": read_cost.BUDGET, "sizes": {}}
         for name in chosen.sizes:

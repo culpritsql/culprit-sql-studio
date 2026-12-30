@@ -131,6 +131,17 @@ def fingerprints(package, release, reads):
     return found
 
 
+def rehearsed(chosen, rehearse):
+    """The program that sends the reads, once a server has gone through all stages without it. Compiling it takes half an hour, and a
+    mistake in a stage shows before that. `chosen` is a program that is there already."""
+    if chosen:
+        return chosen
+    started = time.monotonic()
+    rehearse()
+    print(f"all stages work without a read: {time.monotonic() - started:.0f} s", flush=True)
+    return harness()
+
+
 def harness():
     """The test program that sends the reads. It sends them with the collector's approvals, so it needs the collector. It's optimized as
     the collector is, because a read waits between its statements as long as it took to read an answer."""
@@ -228,8 +239,11 @@ def each_alone(server, reads, ask):
 
 def send(server, harness, connection, reads, rounds, window, planted, each=None):
     """Send each read `rounds` times and return its runs: what it answered, and what the server counted for it. `planted` has for each
-    read what its answer has to show now. `each` gets the time when a run began and ended."""
+    read what its answer has to show now. `each` gets the time when a run began and ended. Without a program, nothing is sent."""
     expect_something(reads, planted)
+    if not harness:
+        server.start_counting()
+        return {}
     settings = {**connection, "rounds": rounds, "budget": BUDGET, "from": window[0], "until": window[1]}
     with tempfile.TemporaryDirectory() as folder:
         settings["records"] = str(Path(folder) / "records")

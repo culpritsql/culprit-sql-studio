@@ -312,6 +312,9 @@ class Server(read_cost.Container):
         if may != expected:
             raise RuntimeError(f"The login may {'' if may else 'not '}read {view}, so this stage would measure something else.")
 
+    def major(self):
+        return int(self.sql("SHOW server_version_num")) // 10000
+
     def let_the_reader_in(self):
         """The login gets what the guide gives it, on the objects that are there. In the schema `public` it wouldn't need the right to use it."""
         self.as_the_guide_says(0)
@@ -355,19 +358,24 @@ SELECT count(nextval('app.{LAST_SEQUENCE}')) FROM generate_series(1, 100);""")
             self.sql(f"""SET pg_stat_statements.track = 'all'; DO $$ BEGIN FOR i IN 1..{size['tables']} LOOP
  EXECUTE format('{shape} /* {'x' * 700} */', i); IF i % 100 = 0 THEN COMMIT; END IF; END LOOP; END $$;""")
 
+    def as_owner(self, text):
+        self.sql(f"SET ROLE owner;\n{text}")
+
     def grow_jobs(self):
         """Jobs, continuous aggregates and a long history of runs. The history is written directly, because so many runs take days."""
         size = self.size
+        # The jobs belong to an ordinary role, like the database. TimescaleDB 2.32.2 and later run no job of a superuser in such a database.
+        # https://github.com/timescale/timescaledb/pull/11213
         self.sql(f"""CREATE EXTENSION IF NOT EXISTS timescaledb;
-CREATE PROCEDURE app.job(job_id int, config jsonb) LANGUAGE sql AS 'SELECT 1';
+CREATE ROLE owner LOGIN; ALTER DATABASE {DATABASE} OWNER TO owner; GRANT USAGE, CREATE ON SCHEMA app TO owner;""")
+        self.as_owner(f"""CREATE PROCEDURE app.job(job_id int, config jsonb) LANGUAGE sql AS 'SELECT 1';
 SELECT count(add_job('app.job', '1 day', initial_start => now() + interval '1 day')) FROM generate_series(1, {size['jobs']});
 CREATE TABLE app.metrics(at timestamptz NOT NULL, device int, value float8);
 SELECT create_hypertable('app.metrics', by_range('at', interval '1 day'));
 INSERT INTO app.metrics SELECT now() - make_interval(days => d), n, d FROM generate_series(1, 200) d, generate_series(1, 20) n;""")
         for i, name in enumerate([*(f"daily_{i}" for i in range(size["aggregates"])), *LATE_VIEWS]):
-            self.sql(f"CREATE MATERIALIZED VIEW app.{name} WITH (timescaledb.continuous) AS SELECT time_bucket('1 day', at) AS day, device, "
+            self.as_owner(f"CREATE MATERIALIZED VIEW app.{name} WITH (timescaledb.continuous) AS SELECT time_bucket('1 day', at) AS day, device, "
                      f"max(value) + {i} AS value FROM app.metrics GROUP BY 1, 2 WITH NO DATA;")
-        self.sql(f"CREATE ROLE owner; ALTER DATABASE {DATABASE} OWNER TO owner;")
         history = self.sql("SELECT oid::regclass FROM pg_class WHERE relname = 'bgw_job_stat_history' AND relkind = 'r'")
         self.sql(f"""WITH jobs AS (SELECT array_agg(job_id) AS ids FROM timescaledb_information.jobs WHERE job_id >= 1000)
 INSERT INTO {history} (job_id, pid, execution_start, execution_finish, succeeded, data)
@@ -375,7 +383,7 @@ SELECT ids[1 + n % cardinality(ids)], 1, now() - make_interval(secs => n), now()
        CASE WHEN n % 10 = 0 THEN jsonb_build_object('error_data', jsonb_build_object('sqlerrcode', '22012', 'message', 'measured')) ELSE '{{}}' END
 FROM jobs, generate_series(1, {size['runs']}) n;""")
         # The last job fails for real. An answer that stops at its limit has to show it all the same.
-        self.sql("""CREATE PROCEDURE app.fails(job_id int, config jsonb) LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'measured'; END $$;
+        self.as_owner("""CREATE PROCEDURE app.fails(job_id int, config jsonb) LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'measured'; END $$;
 SELECT add_job('app.fails', '1 day', initial_start => now());""")
         self.wait_for(lambda: self.sql("""SELECT count(*) FROM timescaledb_information.jobs JOIN timescaledb_information.job_stats USING (job_id)
 WHERE proc_name = 'fails' AND last_run_status = 'Failed'""") == "1", "the failed job")
@@ -801,6 +809,16 @@ def measure(server, harness, reads, rounds, release, limits, keep, locks_only=Fa
     return more | {"reads": found}
 
 
+def rehearse(image, reads, locks_only=False):
+    """All stages of a small server without a read. Every read has the same ones, so one of them is enough. Each question has its own."""
+    with Server(image, SIZES["small"] | {"standby": True}) as server:
+        server.grow()
+        server.nobody_costs_nothing()
+        release = server.major()
+        played = [read for read in reads if read not in QUESTIONS][:1] + [read for read in reads if QUESTIONS.get(read, 99) <= release]
+        measure(server, None, played, 1, release, {}, lambda *_: None, locks_only)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("output", type=Path)
@@ -825,7 +843,7 @@ def main():
     else:
         reads = chosen.reads or [TIMESCALE] if "timescale" in chosen.image else chosen.reads or [*READS, *QUESTIONS]
         read_cost.expect_something(reads, planted(SIZES["small"], 18, "quiet"))
-        harness = chosen.harness or read_cost.harness()
+        harness = read_cost.rehearsed(chosen.harness, lambda: rehearse(chosen.image, reads, chosen.locks_only))
         result = {"image": chosen.image, "measured_on": time.strftime("%Y-%m-%d"), "emulated_cpu": False,
                   "budget": read_cost.BUDGET, "sizes": {}}
         for name in chosen.sizes:
@@ -833,7 +851,7 @@ def main():
             started = time.monotonic()
             with Server(chosen.image, size) as server:
                 result["server"] = server.sql("SHOW server_version")
-                result["release"] = int(server.sql("SHOW server_version_num")) // 10000
+                result["release"] = server.major()
                 reads = [read for read in reads if QUESTIONS.get(read, 0) <= result["release"]]
                 result.setdefault("statements", read_cost.fingerprints(PACKAGE, result["release"], reads))
                 server.grow()
