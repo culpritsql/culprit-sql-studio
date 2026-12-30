@@ -92,6 +92,27 @@ fn an_incident_goes_on_while_its_server_hides_the_start_and_says_when_that_is_op
     }
 }
 
+/// The time since which the server certainly ran is no start. It moves with the sessions that happen to be there, and with
+/// each new connection, so a move is no sign of a restart.
+#[test]
+fn the_proven_time_can_move_and_only_one_after_the_last_read_leaves_a_restart_open() {
+    let first = opened_in(hidden(Some(3)));
+    let moves = [("stays", 3, false), ("later", 4, false), ("earlier", 1, false), ("past the last read", 6, true)];
+    for (name, ran_since, is_open) in moves {
+        let mut before = first.clone();
+        for minute in [8, 11, 14] {
+            // The last read was three minutes ago, and the first one at minute 5.
+            let since = if ran_since > 5 { minute - 1 } else { ran_since };
+            let next = after(&before, &hidden(Some(since)), minute, true).unwrap_or_else(|| panic!("{name}: a step"));
+            assert_eq!((&next.0.id, gap(&next)), (&first.0.id, is_open.then(|| (at(5), at(8)))), "{name}");
+            assert_eq!(next.0.last_seen_at, at(minute), "{name}: the read counts");
+            before = next;
+        }
+        let ended = after(&before, &hidden(Some(ran_since)), 16, false).unwrap();
+        assert!(ended.0.lifecycle.has_ended() && ended.0.recovery_is_consistent(), "{name}");
+    }
+}
+
 #[test]
 fn a_right_that_is_granted_or_taken_away_ends_no_incident_and_opens_no_second_one() {
     let (shows, hides) = (scope("one", Some("run")), hidden(Some(1)));

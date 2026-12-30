@@ -218,6 +218,9 @@ impl RevisionSignal for Signal {
             Self::OneCapture | Self::Moment | Self::LostMoment => None,
         }
     }
+    fn follows_a_session(&self) -> bool {
+        false
+    }
     fn old_moment(&self) -> Option<OldMoment> {
         match self {
             Self::Moment => Some(OldMoment::ShownElsewhere(())),

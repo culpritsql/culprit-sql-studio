@@ -147,6 +147,9 @@ impl RevisionSignal for Waits {
     fn after_restart(&self) -> Option<AfterRestart> {
         Some(AfterRestart::Over)
     }
+    fn follows_a_session(&self) -> bool {
+        true
+    }
     fn old_moment(&self) -> Option<OldMoment> {
         None
     }

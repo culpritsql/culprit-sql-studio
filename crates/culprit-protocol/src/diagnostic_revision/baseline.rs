@@ -275,7 +275,7 @@ where
     ) -> Result<Episode> {
         if let Some(before) = before {
             let mut next = self.found(before);
-            next.history_mut().goes_on_at(self.scope, self.at);
+            next.history_mut().goes_on_at(self.scope, self.at, reference);
             next.history_mut().observe(self.at, reference)?;
             return Ok(next);
         }

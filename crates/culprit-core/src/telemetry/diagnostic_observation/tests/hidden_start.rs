@@ -137,6 +137,35 @@ fn each_kind_of_incident_opens_goes_on_and_ends_as_it_does_with_the_start() {
     }
 }
 
+/// Each poll has a connection of its own, and no older session proves that the server ran through.
+#[test]
+fn a_poll_that_proves_nothing_counts_as_much_as_any_other() {
+    type Rows = fn(u64) -> Vec<ActivityObservation>;
+    let page: Rows = |at| {
+        let mut other = actor();
+        other.key.session.id = (80 + at).to_string();
+        vec![other]
+    };
+    let named: Rows = |at| blocked(session("70"), at);
+    let slow: Rows = |at| long(40 + at);
+    for (name, rows, gap_of_it) in
+        [("page", page, Some((minute(1), minute(2)))), ("blocker", named, None), ("long request", slow, None)]
+    {
+        let [shown, hidden] = [play(|_| Started("start", 0), rows), play(HiddenSince, rows)];
+        let told = |updates: &[DiagnosticObservationUpdate]| -> Vec<Vec<(DiagnosticSignal, DiagnosticLifecycle)>> {
+            let of = |update: &DiagnosticObservationUpdate| {
+                let revisions = update.revisions.iter().map(|revision| &revision.episode);
+                revisions.map(|one| (one.signal.clone(), one.lifecycle)).collect()
+            };
+            updates.iter().map(of).collect()
+        };
+        assert_eq!(told(&shown), told(&hidden), "{name}");
+        let last = hidden.iter().flat_map(|update| &update.revisions).last().unwrap();
+        assert_eq!(last.episode.lifecycle, DiagnosticLifecycle::Resolved, "{name}");
+        assert_eq!(gap(&last.episode), gap_of_it, "{name}: a session that is still there is of the same run");
+    }
+}
+
 #[test]
 fn whoever_stores_the_end_comes_to_the_same_result() {
     let first = observe(&poll(1, HiddenSince(0), blocked(session("70"), 1)), None);

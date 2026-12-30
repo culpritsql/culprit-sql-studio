@@ -182,6 +182,8 @@ async fn an_incident_says_what_is_open_if_nothing_proves_that_the_server_ran_thr
 async fn after_a_restart_only_the_page_goes_on_and_it_says_that_nobody_knows() {
     let collector = collector(true).await;
     collector.polls(2).await;
+    // The last poll was 20 seconds before the restart.
+    tokio::time::sleep(Duration::from_secs(40)).await;
     let now = clock::now();
     for server in collector.servers.lock().unwrap().values_mut() {
         let runs_on = server.runs_on.as_mut().unwrap();
@@ -204,7 +206,14 @@ async fn after_a_restart_only_the_page_goes_on_and_it_says_that_nobody_knows() {
             ends.sort_unstable();
             ends
         };
-        assert_eq!(ends(&shown), ends(&hidden), "{name}: a session has a key of its own");
+        let [shown, hidden] = [ends(&shown), ends(&hidden)];
+        assert!(shown.iter().all(|(_, lifecycle, _)| lifecycle == "resolved"), "{name}: {shown:#?}");
+        // Only the start proves that the long request can't come back. Without it, that takes an hour as anywhere else.
+        assert!(have_ended(&hidden), "{name}: {hidden:#?}");
+        let named = |ends: Vec<(String, String, Vec<String>)>| -> Vec<_> {
+            ends.into_iter().map(|(title, _, sessions)| (title, sessions)).collect()
+        };
+        assert_eq!(named(shown), named(hidden), "{name}: a session has a key of its own");
         assert_eq!((of_shown.len(), of_hidden.len()), (2, 1), "{name}");
         let told = told(&of_hidden[0]);
         assert!(told.contains(SAYS_THAT_IT_IS_OPEN) && told.contains(ROLE), "{name}: {told}");

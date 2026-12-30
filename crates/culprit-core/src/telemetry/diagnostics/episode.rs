@@ -90,6 +90,11 @@ impl RevisionSignal for DiagnosticSignal {
         }
     }
 
+    /// Behind a session that has only a number, it goes on with those who have waited before.
+    fn follows_a_session(&self) -> bool {
+        matches!(self, Self::LockWait { .. })
+    }
+
     fn key(&self) -> Result<String> {
         Self::key(self)
     }

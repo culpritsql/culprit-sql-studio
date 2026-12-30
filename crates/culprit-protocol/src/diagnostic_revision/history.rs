@@ -170,6 +170,9 @@ pub trait RevisionSignal: PartialEq + Serialize + super::DiagnosticReferences {
     /// What becomes of it when its server is started again. `None` for a moment, which was over before, and for what is
     /// counted in hours: its history says whether they go on.
     fn after_restart(&self) -> Option<AfterRestart>;
+    /// Whether a later row can only show it again if one of its sessions is still there. That row can be of somebody else,
+    /// for example of the next one who waits for the same session.
+    fn follows_a_session(&self) -> bool;
     fn original_span(&self) -> Option<super::OriginalSpan<'_>>;
     fn key(&self) -> culprit_model::Result<String>;
     /// The statement whose work this is about, if the incident isn't about sessions or a resource.

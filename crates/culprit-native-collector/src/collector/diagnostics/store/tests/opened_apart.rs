@@ -156,3 +156,27 @@ async fn incidents_from_before_and_after_a_failover_in_one_process_go_on_togethe
     let later = collector.sees(2, &[1, 2], Some("startup"), is_only_writer(true)).await;
     assert_eq!(open(&later), both);
 }
+
+/// Each poll can prove for another time that its server ran, because it comes with other sessions.
+#[tokio::test]
+async fn incidents_of_a_server_that_hides_its_start_go_on_together_whatever_each_poll_proves() {
+    let mut collector = Collector::new().await;
+    let ran_since = |minute: u32| {
+        move |coverage: StateSourceCoverage| {
+            let answer = culprit_model::UnplacedAnswer::new("sqlserver_start_time", None).needs("a role");
+            let ran_since = Some(culprit_model::UtcInstant::parse(&polled_at(minute * 60)).unwrap());
+            coverage.with_hidden_start(Some(culprit_model::coverage::HiddenStart { answer, ran_since }))
+        }
+    };
+    let first = collector.sees(2, &[1], None, ran_since(0)).await;
+    assert_eq!(open(&first).len(), 1);
+    let both = opened_apart(&collector.sees(3, &[1, 2], None, ran_since(1)).await);
+    // Now the oldest session has gone, and the next one started after the last poll. So nobody knows whether the server
+    // was restarted in between.
+    let doubtful = collector.sees(6, &[1, 2], None, ran_since(5)).await;
+    assert_eq!(open(&doubtful), both);
+    let gaps = pages(&doubtful).into_iter().map(|incident| incident.hidden_run.as_ref().unwrap().gap.is_some());
+    assert_eq!(gaps.collect::<Vec<_>>(), [false, false], "each of the two sessions is still there");
+    let others = collector.sees(7, &[3], None, ran_since(6)).await;
+    assert_eq!(open(&others).len(), 3, "a page that nobody waits for any more needs a quiet time to end");
+}
