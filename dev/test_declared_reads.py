@@ -92,6 +92,15 @@ class DeclaredReadTests(unittest.TestCase):
         self.put(other / "reads/declaration.rs", DECLARATION)
         self.assertEqual(guard.without_tests(self.root), [f"Sequences: neither {other}/sequences.rs nor its folder has a test"])
 
+    def test_a_read_that_the_table_does_not_name_fails(self):
+        self.write("plans.rs", "impl DatasetRead for Plans {}\n#[cfg(test)]\nmod tests;\n")
+        self.assertEqual(guard.outside_the_table(self.root), [])
+        self.write("catalog/keys.rs", "impl DatasetRead for Keys {}\nimpl Other for Doors {}\n// impl DatasetRead for Old\n")
+        self.assertEqual(guard.outside_the_table(self.root), [f"Keys: {KNOWLEDGE}/reads.rs has no row for it"])
+        self.write("reads/declaration.rs", DECLARATION.replace("const RECIPE", "const ANOTHER"))
+        with self.assertRaisesRegex(ValueError, "found no trait with a RECIPE"):
+            guard.outside_the_table(self.root)
+
     def test_a_table_that_the_guard_cannot_read_fails(self):
         self.write("reads.rs", "every_read! { a new form }\n")
         with self.assertRaisesRegex(ValueError, "found no read in the table"):

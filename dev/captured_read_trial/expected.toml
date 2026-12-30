@@ -8,7 +8,7 @@ hand_edits = 3
 # The first guard that fails when a step is left out, in the order of captured_read_trial.py.
 [noticed_by]
 "own tests" = "table of reads"
-"abandoned halfway" = "compiler"
+"abandoned halfway" = "rows of the table"
 read = "compiler"
 module = "compiler"
-table = "compiler"
+table = "rows of the table"

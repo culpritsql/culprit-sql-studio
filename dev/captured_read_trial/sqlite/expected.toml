@@ -7,7 +7,7 @@ hand_edits = 3
 
 [noticed_by]
 "own tests" = "table of reads"
-"abandoned halfway" = "compiler"
+"abandoned halfway" = "rows of the table"
 read = "compiler"
 module = "compiler"
-table = "compiler"
+table = "rows of the table"
