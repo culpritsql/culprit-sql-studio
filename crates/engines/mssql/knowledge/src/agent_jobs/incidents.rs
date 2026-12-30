@@ -156,7 +156,7 @@ pub(crate) fn failed_agent_run_steps<'a>(
 ) -> BTreeMap<usize, FailedAgentStep<'a>> {
     let mut records = BTreeMap::new();
     for (position, row) in history {
-        if !row.is_valid() || records.insert(row.instance_id.as_str(), (position, row)).is_some() {
+        if records.insert(row.instance_id.as_str(), (position, row)).is_some() {
             return BTreeMap::new();
         }
     }
