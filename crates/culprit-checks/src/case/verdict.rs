@@ -239,6 +239,7 @@ pub(super) fn moments(case: &DerivedParticipants) -> BTreeMap<String, Moment> {
         moment.longest_ms = moment.longest_ms.max(waiters.longest_ms);
     }
     moments.retain(|_, moment| moment.requests > 0);
+    moments.values_mut().for_each(|moment| moment.is_counted |= case.misses_waiters);
     moments
 }
 

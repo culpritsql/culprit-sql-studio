@@ -243,6 +243,10 @@ fn a_read_that_left_somebody_out_knows_no_head() {
     assert_eq!(roles(&taken, Role::LastKnownBlocker), ["51"]);
     assert_eq!(taken.get("51").unwrap().sightings[0].waited, None);
     assert!(roles(&taken, Role::HeadBlocker).is_empty());
+    assert!(taken.misses_waiters && !read(&rows, true, &rows[0].key, None).misses_waiters);
+    // Nobody waits for the only one that it lists, so there's no number of those who do.
+    let alone = [request("51")];
+    assert!(!read(&alone, false, &alone[0].key, None).misses_waiters);
 }
 
 /// Everybody who had some took it away from the others. Nothing in a poll says that one of them is responsible.

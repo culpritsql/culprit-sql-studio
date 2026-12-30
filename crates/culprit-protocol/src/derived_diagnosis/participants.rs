@@ -85,6 +85,10 @@ pub struct DerivedParticipants {
     pub small_holders: Option<DerivedSmallHolders>,
     /// How many were the end of a wait at one look, where not all of them are listed.
     pub counted_ends: Vec<DerivedEndCount>,
+    /// At one look the server could show only a part of those who waited, so there were more than anybody counted.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub misses_waiters: bool,
     /// Those who are listed were seen more often than it says here. The first and the last look at whatever was seen of them
     /// stay.
     pub omits_looks: bool,

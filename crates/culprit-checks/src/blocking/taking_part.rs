@@ -579,6 +579,8 @@ impl<N: NativeSessionDetails + Clone, L: ActivityLock + Clone, C: BlockingClassi
             }
         }
         taken.omitted_entries = count(self.candidates.len() - taken.entries.len());
+        let is_waited_for = self.candidates.iter().any(|one| one.waiters > 0);
+        taken.misses_waiters = is_waited_for && !self.seen.sees_every_waiter;
         self.count_who_had_memory(&listed, &mut taken);
         self.connect(&listed, &mut taken)?;
         self.share(&mut taken)?;

@@ -578,6 +578,27 @@ fn those_whom_the_server_only_counted_are_part_of_the_cost_and_of_the_headline()
     assert_eq!(untimed, "Session 61 kept at least 1 request waiting.");
 }
 
+/// The later look has everybody, and it can't say who else waited at the first one.
+#[test]
+fn a_look_that_missed_some_of_those_who_waited_never_states_an_exact_number() {
+    let look = |misses_waiters| {
+        let mut look = case([head("61"), waited("75", FIRST, Some(3_000))]);
+        look.participants.misses_waiters = misses_waiters;
+        look
+    };
+    let said = |judged: &JudgedCase| {
+        (
+            headline(judged).unwrap().contains("at least 1 request"),
+            judged.verdict.impact.waiting.clone().unwrap().at_least,
+        )
+    };
+    assert_eq!(said(&look(false).judge(ANYBODY)), (false, false));
+    assert_eq!(said(&look(true).judge(ANYBODY)), (true, true));
+    let mut both = look(true);
+    both.merge(case([waited("75", LATER, Some(63_000))]).participants).unwrap();
+    assert_eq!(said(&both.judge(ANYBODY)), (true, true));
+}
+
 #[test]
 fn a_named_waiter_is_one_of_the_counted_ones_and_is_never_added_to_them() {
     let with_names = |count: u32, longest: u64| {

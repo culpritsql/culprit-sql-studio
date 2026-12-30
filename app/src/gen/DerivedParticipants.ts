@@ -24,6 +24,10 @@ small_holders: DerivedSmallHolders | null,
  */
 counted_ends: Array<DerivedEndCount>, 
 /**
+ * At one look the server could show only a part of those who waited, so there were more than anybody counted.
+ */
+misses_waiters?: boolean, 
+/**
  * Those who are listed were seen more often than it says here. The first and the last look at whatever was seen of them
  * stay.
  */
