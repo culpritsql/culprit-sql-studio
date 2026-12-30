@@ -67,6 +67,9 @@ unproven-incidents = 72
 # Kinds of incidents that no read of the standard schedule opens. `not_scheduled.rs` lists them, each with the read and the
 # reason. A new kind comes with a read that runs by itself.
 unscheduled-incidents = 39
+# Approved reads whose cost nobody can look up. Each engine's `without_numbers.rs` lists its own with the reason. SQL Server
+# has none, because its rows say it themselves.
+approvals-without-numbers = 10
 
 # Texts that belong to an engine's package but that shared code says, counted once for each package that says them. Such
 # code decides what an engine's sentence means, so it belongs to the engine too. A text that only another engine says lies

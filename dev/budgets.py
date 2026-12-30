@@ -60,6 +60,7 @@ ONE_ENGINE_PARTS = {"Query Store", "DocDB", "InnoDB"}
 SECRET = "crates/culprit-model/src/secret.rs"
 UNPROVEN = "crates/culprit-workspace/src/source_host/tests/startup/acceptance/every_trouble/without_a_proof.rs"
 UNSCHEDULED = "crates/culprit-workspace/src/source_host/tests/monitoring/opens_by_itself/not_scheduled.rs"
+UNNUMBERED = "crates/engines/*/knowledge/src/**/without_numbers.rs"
 # The methods of `Secret`, also ones added later. All but `is_empty` hand out or copy what it holds.
 OPENS = re.compile(r"\bfn\s+(?!is_empty\b)(\w+)[^;{(]*\(\s*(?:&\s*)?(?:mut\s+)?self\b")
 # Field names that only a credential has. "token" is also a cursor or a lease, so there the type has to say it.
@@ -377,7 +378,7 @@ def listed(pattern):
     return count
 
 
-COUNTS = {"borrowed-texts": borrowed_texts, "check-names-as-text": check_names_as_text, "clock-files": clock_files,
+COUNTS = {"approvals-without-numbers": listed(UNNUMBERED), "borrowed-texts": borrowed_texts, "check-names-as-text": check_names_as_text, "clock-files": clock_files,
           "credentials-outside-secret": credentials_outside_secret, "cut-lists": cut_lists,
           "engine-lines": engine_lines, "engine-packages": engine_packages, "engine-texts": engine_texts,
           "guard-lines": guard_lines, "name-lookups": name_lookups, "neutral-names": neutral_names,

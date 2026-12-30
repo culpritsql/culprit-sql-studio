@@ -37,6 +37,7 @@ use culprit_protocol::{
 use std::collections::BTreeSet;
 
 mod blocking;
+mod measured_cost;
 
 const HOST: &str = "fixture.invalid";
 const PORT: u16 = 9;

@@ -788,7 +788,11 @@ work takes precedence; a focused attempt must fit its start window, native deadl
 the next periodic deadline. A fresh baseline binds the selected saved route to its native source, epoch and population.
 Authentication uses the same frozen saved metadata and cannot start native work after admission expires. The capture
 owner returns native settlement independently of success or failure; interrupted ownership remains unconfirmed after
-restart. A built-in recipe runs automatically only under a built-in safety policy or a measured source-cost approval. An
+restart. A built-in recipe runs automatically only under a built-in safety policy or a measured source-cost approval.
+The policy rests on what the read cost a real server. A script in `dev/` measures that on a server of its own at several
+sizes, and writes the worst run into a file beside the engine's reads, with the fingerprint of the statements and with
+where and when it was measured. The engine's own test compares the file with what the read sends today through
+[`measured_cost`](../crates/culprit-protocol/src/measured_cost.rs), so a changed statement needs new numbers. An
 incident's next question starts once the last one has its result, was refused or used up its one chance. It doesn't wait
 until the archive has confirmed that result. Per-template read accounting retains the original owner's typed stop
 request separately from final native settlement. For example, a byte limit remains visible when cancellation is
