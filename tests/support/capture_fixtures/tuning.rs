@@ -92,7 +92,7 @@ pub fn tuning_scope_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) 
             None,
         )
         .into(),
-        source: "native-tuning-scope-fixture".into(),
+        source: culprit_mssql::query_store::snapshot::QueryPlanPoint::Tuning.name().into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
             dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::Tuning)),

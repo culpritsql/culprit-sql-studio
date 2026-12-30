@@ -1,8 +1,8 @@
 //! Source-owned retained XML shared by both warehouse readers and the offline plan interpreter.
 //! Counts model native runtime attributes, not an executed workload or measured Hyperscale qualification.
 use super::{
-    CollectionDescription, ObjectDefinitionFact, ObjectDefinitionRecord, SnapshotDataset, SourceState, TelemetryRecord,
-    cached_definition, cached_payload_plan, cached_payload_sql, missing_payload, qualified_source,
+    CollectionDescription, ObjectDefinitionFact, SnapshotDataset, SourceState, TelemetryRecord, cached_definition,
+    cached_payload_plan, cached_payload_sql, missing_payload, qualified_source,
 };
 use culprit_model::Counter;
 use culprit_model::plan::PayloadUnavailable;
@@ -90,14 +90,13 @@ pub fn page_server_io_evidence(case: PageServerIoCase) -> (CollectionDescription
         },
     };
     assert!(native.is_valid());
-    let record = ObjectDefinitionRecord::new(
-        "native-object-definitions".into(),
+    let record = super::row_of(
+        &source,
         ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
             crate::capture_fixtures::MssqlFact::MssqlRetainedPlan(Box::new(native)),
         )),
-    )
-    .unwrap();
-    (source, vec![TelemetryRecord::ObjectDefinition(record)])
+    );
+    (source, vec![record])
 }
 
 fn document(case: PageServerIoCase, sql: &str) -> String {

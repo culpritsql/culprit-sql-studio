@@ -20,7 +20,7 @@
     "partition": {
       "kind": "target"
     },
-    "source": "session-allocation-capture",
+    "source": "mysql-session-memory",
     "observation": {
       "kind": "snapshot",
       "data": {

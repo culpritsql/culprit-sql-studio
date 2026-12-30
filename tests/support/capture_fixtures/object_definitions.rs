@@ -22,6 +22,7 @@ use culprit_mssql::plan_cache::{
     runtime::CachedStatementContext,
 };
 use culprit_mssql_portable::reports::statements::{CachedStatementIdentity, Twins};
+use culprit_mysql_knowledge::digest_history::{MYSQL_DIGEST_CAPTURE, MYSQL_DIGEST_SOURCE};
 use culprit_protocol::query_definitions::{
     NativeDefinitionIdentity, NativeRetainedPlan, PlanDefinition, QueryDefinition,
 };
@@ -359,15 +360,37 @@ fn missing_payload(reason: PayloadUnavailable) -> MssqlCachedPayload {
     }
 }
 
+/// How the product names such a capture and its only source.
+fn names(engine: &EngineId, dataset: &SnapshotDataset) -> (&'static str, &'static str) {
+    use culprit_mssql::plan_capture::cache::CacheRead::{Definitions, RetainedPlans};
+    match (engine.as_str(), dataset) {
+        ("mssql", SnapshotDataset::RetainedPlans) => (RetainedPlans.name(), RetainedPlans.source()),
+        ("mssql", _) => (Definitions.name(), Definitions.source()),
+        ("postgres", SnapshotDataset::StatementDefinitions) => {
+            (culprit_postgres_knowledge::paged_capture::POSTGRES_STATEMENT_DEFINITIONS_SOURCE, "pg_stat_statements")
+        }
+        ("mysql", SnapshotDataset::StatementDefinitions) => (MYSQL_DIGEST_CAPTURE, MYSQL_DIGEST_SOURCE),
+        // No read of these engines keeps plans, so there is no name to take.
+        _ => ("object-definition-capture", "native-object-definitions"),
+    }
+}
+
+/// A row of the only source of this capture.
+pub(super) fn row_of(source: &CollectionDescription, fact: ObjectDefinitionFact) -> TelemetryRecord {
+    let [coverage] = source.observation.snapshot().unwrap().sources.as_slice() else { panic!("one source") };
+    TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord::new(coverage.source.clone(), fact).unwrap())
+}
+
 fn source(engine: EngineId, dataset: SnapshotDataset, count: usize, state: SourceState) -> CollectionDescription {
     let mut target = fixture().0.source.target;
     let CollectionTarget::Database(database) = &mut target else { unreachable!() };
     database.engine = engine.clone();
-    let name = "native-object-definitions".to_owned();
+    let (capture, name) = names(&engine, &dataset);
+    let name = name.to_owned();
     CollectionDescription {
         partition: culprit_protocol::SourcePartition::Target,
         target,
-        source: "object-definition-capture".into(),
+        source: capture.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
             dataset,
@@ -404,14 +427,7 @@ fn case(
     state: SourceState,
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let source = source(engine, dataset, facts.len(), state);
-    let records = facts
-        .into_iter()
-        .map(|fact| {
-            TelemetryRecord::ObjectDefinition(
-                ObjectDefinitionRecord::new("native-object-definitions".into(), fact).unwrap(),
-            )
-        })
-        .collect();
+    let records = facts.into_iter().map(|fact| row_of(&source, fact)).collect();
     (source, records)
 }
 
@@ -443,13 +459,7 @@ fn statement_definition_case(
             |reason| DefinitionPayload::Unavailable { reason },
         ),
     };
-    let record = TelemetryRecord::ObjectDefinition(
-        ObjectDefinitionRecord::new(
-            "native-object-definitions".into(),
-            ObjectDefinitionFact::Statement(Box::new(definition)),
-        )
-        .unwrap(),
-    );
+    let record = row_of(&source, ObjectDefinitionFact::Statement(Box::new(definition)));
     (source, vec![record])
 }
 
@@ -581,7 +591,7 @@ mod tests {
         assert!(native.statement.native_sha256.as_ref().unwrap().contains("9264"));
         let record = TelemetryRecord::ObjectDefinition(
             ObjectDefinitionRecord::new(
-                "native-object-definitions".into(),
+                culprit_mssql::plan_capture::cache::CacheRead::Definitions.source().into(),
                 ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
                     crate::capture_fixtures::MssqlFact::MssqlCachedDefinition(Box::new(native)),
                 )),
@@ -606,7 +616,7 @@ mod tests {
         };
         let record = TelemetryRecord::ObjectDefinition(
             ObjectDefinitionRecord::new(
-                "native-object-definitions".into(),
+                culprit_mssql::plan_capture::cache::CacheRead::Definitions.source().into(),
                 ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
                     crate::capture_fixtures::MssqlFact::MssqlCachedDefinition(Box::new(native)),
                 )),

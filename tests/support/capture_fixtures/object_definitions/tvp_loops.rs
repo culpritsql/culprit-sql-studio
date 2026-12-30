@@ -1,7 +1,7 @@
 //! Controlled native retained evidence. These fixtures declare original facts and implement no plan classifier.
 use super::{
-    CollectionDescription, ObjectDefinitionFact, ObjectDefinitionRecord, SnapshotDataset, SourceState, TelemetryRecord,
-    cached_definition, cached_payload_plan, cached_payload_sql, qualified_source,
+    CollectionDescription, ObjectDefinitionFact, SnapshotDataset, SourceState, TelemetryRecord, cached_definition,
+    cached_payload_plan, cached_payload_sql, qualified_source,
 };
 use culprit_model::Counter;
 use culprit_model::plan::DefinitionPayload;
@@ -113,14 +113,13 @@ pub fn tvp_loop_evidence(case: TvpLoopCase) -> (CollectionDescription, Vec<Telem
         }];
         native.relational_input_proof = Some(bind_retained_relational_inputs(&source, &native, bindings).unwrap());
     }
-    let record = ObjectDefinitionRecord::new(
-        "native-object-definitions".into(),
+    let record = super::row_of(
+        &source,
         ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
             crate::capture_fixtures::MssqlFact::MssqlRetainedPlan(Box::new(native)),
         )),
-    )
-    .unwrap();
-    (source, vec![TelemetryRecord::ObjectDefinition(record)])
+    );
+    (source, vec![record])
 }
 
 fn document(case: TvpLoopCase, sql: &str) -> String {

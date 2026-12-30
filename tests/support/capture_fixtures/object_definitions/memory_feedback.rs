@@ -1,7 +1,7 @@
 //! Controlled native-style retained plans. This fixture declares original evidence and never interprets feedback.
 use super::{
-    CollectionDescription, ObjectDefinitionFact, ObjectDefinitionRecord, SnapshotDataset, SourceState, TelemetryRecord,
-    cached_definition, cached_payload_plan, cached_payload_sql, missing_payload, qualified_source,
+    CollectionDescription, ObjectDefinitionFact, SnapshotDataset, SourceState, TelemetryRecord, cached_definition,
+    cached_payload_plan, cached_payload_sql, missing_payload, qualified_source,
 };
 use culprit_model::Counter;
 use culprit_model::plan::PayloadUnavailable;
@@ -94,14 +94,13 @@ pub fn memory_feedback_evidence(case: MemoryFeedbackCase) -> (CollectionDescript
             cached_payload_plan(&xml)
         },
     };
-    let record = ObjectDefinitionRecord::new(
-        "native-object-definitions".into(),
+    let record = super::row_of(
+        &source,
         ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
             crate::capture_fixtures::MssqlFact::MssqlRetainedPlan(Box::new(native)),
         )),
-    )
-    .unwrap();
-    (source, vec![TelemetryRecord::ObjectDefinition(record)])
+    );
+    (source, vec![record])
 }
 
 fn document(case: MemoryFeedbackCase) -> String {

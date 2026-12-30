@@ -5,7 +5,10 @@ use culprit_model::{
     runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit},
     time::SourceContinuity,
 };
+use culprit_mysql_knowledge::digest_history::{MYSQL_DIGEST_CAPTURE, MYSQL_DIGEST_SOURCE};
+use culprit_postgres_knowledge::paged_capture::POSTGRES_STATEMENT_COUNTERS_SOURCE;
 use culprit_protocol::{SourcePartition, StatementCounter, StatementCounterSample};
+use culprit_yugabyte_knowledge::statements::SOURCE as NODE_STATEMENTS;
 
 /// Native cumulative points keep exact values and reset uncertainty. No interval or query definition is supplied.
 pub fn statement_work_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
@@ -45,8 +48,13 @@ pub fn statement_work_evidence_cases() -> Vec<(CollectionDescription, Vec<Teleme
     ]
     .into_iter()
     .map(|(engine, samples, complete, unavailable)| {
-        let records = samples.into_iter().enumerate().map(|(index, totals)| record(index, totals)).collect::<Vec<_>>();
-        let source = "native-statement-counters";
+        let (capture, source) = match engine.as_str() {
+            "mysql" => (MYSQL_DIGEST_CAPTURE, MYSQL_DIGEST_SOURCE),
+            "postgres" => (POSTGRES_STATEMENT_COUNTERS_SOURCE, "pg_stat_statements"),
+            _ => (NODE_STATEMENTS, NODE_STATEMENTS),
+        };
+        let records = samples.into_iter().enumerate().map(|(index, totals)| record(source, index, totals));
+        let records = records.collect::<Vec<_>>();
         let coverage = if unavailable {
             StateSourceCoverage::unavailable(source.into(), culprit_model::ErrorCode::PermissionDenied, None)
         } else {
@@ -56,7 +64,7 @@ pub fn statement_work_evidence_cases() -> Vec<(CollectionDescription, Vec<Teleme
             CollectionDescription {
                 partition: culprit_protocol::SourcePartition::Target,
                 target: culprit_model::DatabaseIdentity::server(engine, "db", "fixture.invalid", 5432, None).into(),
-                source: "statement-counter-capture".into(),
+                source: capture.into(),
                 continuity: SourceContinuity::Unverified,
                 observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
                     dataset: SnapshotDataset::StatementCounters,
@@ -84,7 +92,6 @@ pub fn statement_outcome_evidence_cases() -> Vec<(CollectionDescription, Vec<Tel
     ]
     .into_iter()
     .map(|(database, errors, warnings, complete)| {
-        let source = "performance_schema.events_statements_summary_by_digest";
         let mut totals = vec![metric(RuntimeMetricKey::Executions, RuntimeMetricUnit::Count, 17)];
         for (key, value) in [(RuntimeMetricKey::Errors, errors), (RuntimeMetricKey::Warnings, warnings)] {
             if let Some(value) = value {
@@ -104,7 +111,7 @@ pub fn statement_outcome_evidence_cases() -> Vec<(CollectionDescription, Vec<Tel
             distributions: vec![],
         };
         let records = vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
-            source,
+            MYSQL_DIGEST_SOURCE,
             sample.key().unwrap(),
             culprit_core::ObservationBody::StatementCounters(Box::new(sample)),
         ))];
@@ -117,7 +124,7 @@ pub fn statement_outcome_evidence_cases() -> Vec<(CollectionDescription, Vec<Tel
                 None,
             )
             .into(),
-            source: "mysql-statement-counters".into(),
+            source: MYSQL_DIGEST_CAPTURE.into(),
             partition: SourcePartition::Target,
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
@@ -125,7 +132,7 @@ pub fn statement_outcome_evidence_cases() -> Vec<(CollectionDescription, Vec<Tel
                 observed_from: "2020-01-01T12:00:00Z".into(),
                 observed_until: "2020-01-01T12:00:01Z".into(),
                 records: 1,
-                sources: vec![StateSourceCoverage::observed(source.into(), 1, complete)],
+                sources: vec![StateSourceCoverage::observed(MYSQL_DIGEST_SOURCE.into(), 1, complete)],
             }),
         };
         (description, records)
@@ -149,7 +156,6 @@ pub fn node_statement_work_evidence_cases() -> Vec<(CollectionDescription, Vec<T
     ]
     .into_iter()
     .map(|(node, epoch, populations, complete)| {
-        let source_name = "ysql-node-pg-stat-statements";
         let rows = populations
             .into_iter()
             .enumerate()
@@ -196,7 +202,7 @@ pub fn node_statement_work_evidence_cases() -> Vec<(CollectionDescription, Vec<T
                 };
                 assert!(sample.is_valid());
                 TelemetryRecord::Operational(culprit_core::Observation::sample(
-                    source_name,
+                    NODE_STATEMENTS,
                     sample.key().unwrap(),
                     culprit_core::ObservationBody::StatementCounters(Box::new(sample)),
                 ))
@@ -215,14 +221,14 @@ pub fn node_statement_work_evidence_cases() -> Vec<(CollectionDescription, Vec<T
                 member: Some(culprit_yugabyte_knowledge::statements::node_member(node).unwrap()),
                 epoch: Some(epoch.into()),
             },
-            source: source_name.into(),
+            source: NODE_STATEMENTS.into(),
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
                 dataset: SnapshotDataset::StatementCounters,
                 observed_from: "2020-01-01T12:00:00Z".into(),
                 observed_until: "2020-01-01T12:00:01Z".into(),
                 records: rows.len() as u32,
-                sources: vec![StateSourceCoverage::observed(source_name.into(), rows.len() as u32, complete)],
+                sources: vec![StateSourceCoverage::observed(NODE_STATEMENTS.into(), rows.len() as u32, complete)],
             }),
         };
         assert!(source.partition_is_consistent());
@@ -235,7 +241,7 @@ fn metric(key: RuntimeMetricKey, unit: RuntimeMetricUnit, value: u64) -> Stateme
     StatementCounter { key, unit, total: MeasurementValue::count(value) }
 }
 
-fn record(index: usize, totals: Vec<StatementCounter>) -> TelemetryRecord {
+fn record(source: &str, index: usize, totals: Vec<StatementCounter>) -> TelemetryRecord {
     let sample = StatementCounterSample {
         member: None,
         identity: NativeQueryIdentity {
@@ -255,7 +261,7 @@ fn record(index: usize, totals: Vec<StatementCounter>) -> TelemetryRecord {
     };
     assert!(sample.is_valid());
     TelemetryRecord::Operational(culprit_core::Observation::sample(
-        "native-statement-counters",
+        source,
         sample.key().unwrap(),
         culprit_core::ObservationBody::StatementCounters(Box::new(sample)),
     ))

@@ -479,7 +479,7 @@ fn cumulative_query_facts_keep_exact_totals_units_and_resets_in_the_analytical_c
     };
     let project = |sample: StatementCounterSample| {
         let record = TelemetryRecord::Operational(culprit_core::Observation::sample(
-            "native-statement-counters",
+            culprit_mysql_knowledge::digest_history::MYSQL_DIGEST_SOURCE,
             sample.key().unwrap(),
             culprit_core::ObservationBody::StatementCounters(Box::new(sample)),
         ));

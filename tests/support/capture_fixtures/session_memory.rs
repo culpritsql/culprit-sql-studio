@@ -21,7 +21,7 @@ pub fn session_memory_evidence_cases() -> Vec<(CollectionDescription, Vec<Teleme
         namespace: NativeIdentity::new("native-mysql-instance").qualified("network", "fixture-network"),
         native: NativeIdentity::new("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"),
     });
-    manifest.source.source = "session-allocation-capture".into();
+    manifest.source.source = "mysql-session-memory".into();
     let first = SessionMemoryObservation {
         source: source_id.into(),
         identity: NativeIdentity::new("61")

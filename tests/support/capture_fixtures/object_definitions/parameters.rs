@@ -1,7 +1,7 @@
 //! Controlled original native scalar evidence shared by SDK and both warehouse adapters. No SQL is executed.
 use super::{
-    CollectionDescription, ObjectDefinitionFact, ObjectDefinitionRecord, SnapshotDataset, SourceState, TelemetryRecord,
-    cached_definition, cached_payload_plan, cached_payload_sql, missing_payload, qualified_source,
+    CollectionDescription, ObjectDefinitionFact, SnapshotDataset, SourceState, TelemetryRecord, cached_definition,
+    cached_payload_plan, cached_payload_sql, missing_payload, qualified_source,
 };
 use culprit_model::Counter;
 use culprit_model::plan::PayloadUnavailable;
@@ -104,14 +104,13 @@ pub fn parameter_evidence(case: ParameterEvidenceCase) -> (CollectionDescription
         native.parameter_context_proof =
             Some(bind_retained_parameter_context(&source, &native, native_context(case)).unwrap());
     }
-    let record = ObjectDefinitionRecord::new(
-        "native-object-definitions".into(),
+    let record = super::row_of(
+        &source,
         ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
             crate::capture_fixtures::MssqlFact::MssqlRetainedPlan(Box::new(native)),
         )),
-    )
-    .unwrap();
-    (source, vec![TelemetryRecord::ObjectDefinition(record)])
+    );
+    (source, vec![record])
 }
 
 fn native_context(case: ParameterEvidenceCase) -> PlanParameterContext {

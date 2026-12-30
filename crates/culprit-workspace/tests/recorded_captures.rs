@@ -87,6 +87,9 @@ fn retained_originals_match_their_native_builders() {
         "clickhouse_source",
         native::current_request_work::clickhouse_current_request_work_evidence().0,
     );
+    check_retained_original("session_memory", native::session_memory::session_memory_evidence_cases().remove(0));
+    let postgres = native::statement_work::statement_work_evidence_cases().remove(1);
+    check_retained_original("statement_work", postgres);
     let definition = native::mysql_metadata_context::metadata_lock_original();
     check_retained_original("mysql_metadata_lock_question", question(definition.focus, definition.execution));
     let recovery = native::readable_secondary_recovery::readable_secondary_original(engine_ids::POSTGRES);

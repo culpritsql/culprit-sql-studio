@@ -1,7 +1,7 @@
 //! Controlled original native facts for replay conformance. This declares evidence; it implements no classifier.
 use super::{
-    CollectionDescription, ObjectDefinitionFact, ObjectDefinitionRecord, SnapshotDataset, SourceState, TelemetryRecord,
-    cached_definition, cached_payload_plan, cached_payload_sql, hydration_native_inputs, qualified_source,
+    CollectionDescription, ObjectDefinitionFact, SnapshotDataset, SourceState, TelemetryRecord, cached_definition,
+    cached_payload_plan, cached_payload_sql, hydration_native_inputs, qualified_source,
 };
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::Counter;
@@ -88,9 +88,7 @@ fn bound_join(sql: &str, raw_xml: &str, retained: bool) -> (CollectionDescriptio
             crate::capture_fixtures::MssqlFact::MssqlCachedDefinition(Box::new(definition)),
         ))
     };
-    let record = TelemetryRecord::ObjectDefinition(
-        ObjectDefinitionRecord::new("native-object-definitions".into(), fact).unwrap(),
-    );
+    let record = super::row_of(&source, fact);
     (source, vec![record])
 }
 
