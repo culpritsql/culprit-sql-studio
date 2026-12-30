@@ -192,6 +192,7 @@ def hidden(planted, answer, records):
     """What an answer shows less of than there is, without saying why. The product itself knows of some of it, and the script of the rest."""
     parts = {part["source"]: part for part in answer.get("sources") or []}
     lost = [f"it lacks a part of {source} and doesn't say why" for source in answer.get("unexplained") or ()]
+    lost += [f"it lacks {part['part']} and doesn't say why" for part in answer.get("missing") or () if not part.get("reason")]
     for one, count in zip(planted, shown(planted, answer, records)):
         if count < one.least and not excused(one, parts.get(one.source, {})):
             lost.append(f"it shows {count} of {one.least} {one.what} of {one.source} and doesn't say why")
@@ -328,9 +329,10 @@ def why_not(run):
 
 
 def incomplete(runs):
-    """The sources that an answer is without, as the read says it itself. It still cost what it cost."""
+    """The sources and the parts that an answer is without, as the read says it itself. It still cost what it cost."""
     return sorted({f"{source['source']} {source['state']}" for run in runs for source in run.get("sources") or []
-                   if source.get("state") in ("partial", "unavailable")})
+                   if source.get("state") in ("partial", "unavailable")}
+                  | {f"{part['part']} ({(part.get('reason') or {}).get('kind', 'no reason')})" for run in runs for part in run.get("missing") or []})
 
 
 def told(name, read, runs):

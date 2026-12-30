@@ -415,6 +415,12 @@ class WhatAnAnswerHasToShow(unittest.TestCase):
         answer = {"sources": [{"source": "runs", "records": 100, "state": "partial"}], "unexplained": ["runs"]}
         self.assertEqual(read_cost.hidden([read_cost.Planted("runs", 100)], answer, []), ["it lacks a part of runs and doesn't say why"])
 
+    def test_a_question_about_a_lock_names_the_parts_that_it_lacks_with_a_reason(self):
+        for reason, faults in (({"kind": "unlisted-holder"}, []), (None, ["it lacks locks and doesn't say why"])):
+            answer = {"sources": [{"source": "blocking", "records": 2, "state": "partial"}], "missing": [{"part": "locks", "reason": reason}]}
+            self.assertEqual(read_cost.hidden([read_cost.Planted("blocking", 2)], answer, []), faults)
+            self.assertIn(f"locks ({reason['kind'] if reason else 'no reason'})", read_cost.told("detail", "blocking", [{**answer, "elapsed_ms": 1, "used": {}}]))
+
     def test_a_right_may_only_be_missing_where_the_guide_calls_it_optional(self):
         without = {"missing_right": {"named": ["SELECT ON runs"]}}
         self.assertEqual(len(self.hidden(read_cost.Planted("runs", 100), **without)), 1)
