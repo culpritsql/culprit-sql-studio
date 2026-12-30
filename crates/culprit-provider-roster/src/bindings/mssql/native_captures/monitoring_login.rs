@@ -7,13 +7,17 @@ use culprit_model::{Result, coverage::SourceState};
 use culprit_mssql::{
     dataset::MssqlDataset,
     query_store::definitions::{LOOKUP_RIGHT, OBJECT_LOOKUP, OBJECT_NAME},
+    workload_advice::capture::{FORCED_PLANS, QUERY_HINTS, TUNING_OPTIONS, TUNING_RECOMMENDATIONS},
 };
 use culprit_mssql_provider::{
     MssqlProvider,
     native_test_support::{HeldRights, LimitedLogin, LoginChange, OwnedSourceFixture, RECORDED_PROCEDURE, finish_case},
 };
 use culprit_protocol::{CollectionStatus, query_definitions::QueryDefinition};
-use std::{collections::BTreeSet, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
 use tokio_util::sync::CancellationToken;
 
 async fn capture(
@@ -42,9 +46,20 @@ async fn by_both(
     Ok([administrator, capture(login.provider(), snapshot(dataset), cancellation).await?])
 }
 
-fn sources(captured: &Captured) -> Vec<(&str, SourceState, bool)> {
+fn sources(captured: &Captured) -> BTreeMap<&str, (SourceState, bool)> {
     let sources = &captured.source().unwrap().observation.snapshot().unwrap().sources;
-    sources.iter().map(|source| (source.source.as_ref(), source.state, source.complete_scope)).collect()
+    sources.iter().map(|source| (source.source.as_ref(), (source.state, source.complete_scope))).collect()
+}
+
+/// Since SQL Server 2022, Query Store has the plans of every replica. The columns that the read asks for don't say on which
+/// of them a plan is forced or recommended, so both answers are partial there, also without a row.
+fn tuning_since_sql_server_2022() -> BTreeMap<&'static str, (SourceState, bool)> {
+    BTreeMap::from([
+        (TUNING_OPTIONS.name, (SourceState::Collected, true)),
+        (TUNING_RECOMMENDATIONS.name, (SourceState::Partial, false)),
+        (FORCED_PLANS.name, (SourceState::Partial, false)),
+        (QUERY_HINTS.name, (SourceState::Empty, true)),
+    ])
 }
 
 fn compiled(captured: &Captured) -> BTreeSet<&str> {
@@ -85,15 +100,17 @@ async fn a_login_that_only_monitors_reads_tuning_and_compilations_like_an_admini
     let (held, [all, compilations], [by_administrator, tuning]) = seen.expect("the login reads both");
     assert_eq!(held, HeldRights::MONITORS);
     // An earlier version asked for VIEW DEFINITION. This login would have got nothing from it.
-    let [(_, state, _)] = sources(&compilations)[..] else { panic!("one source: {:?}", sources(&compilations)) };
+    let of_compilations = sources(&compilations);
+    assert_eq!(of_compilations.len(), 1, "{of_compilations:?}");
     // It's partial if the server has more queries than one read keeps.
-    assert!(matches!(state, SourceState::Collected | SourceState::Partial), "{state:?}");
+    let read = |(state, _): &(SourceState, bool)| matches!(state, SourceState::Collected | SourceState::Partial);
+    assert!(of_compilations.values().all(read), "{of_compilations:?}");
     let (all, seen) = (compiled(&all), compiled(&compilations));
     assert!(!all.is_empty(), "Query Store recorded the statements that the fixture ran");
     assert!(seen.is_superset(&all), "the administrator sees {:?} too", all.difference(&seen));
 
-    assert_eq!(sources(&tuning), sources(&by_administrator));
-    assert!(sources(&tuning).iter().all(|(_, state, _)| matches!(state, SourceState::Collected | SourceState::Empty)));
+    assert_eq!(sources(&by_administrator), tuning_since_sql_server_2022());
+    assert_eq!(sources(&tuning), tuning_since_sql_server_2022());
     assert!(!tuning.records.is_empty(), "every database has options for its automatic tuning");
     assert_eq!(tuning.records.len(), by_administrator.records.len());
 }

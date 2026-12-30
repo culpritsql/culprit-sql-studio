@@ -129,7 +129,9 @@ pub async fn seed_closed_interval(
         let [row] = rows.as_slice() else { return Err(invalid_data()) };
         let window = Window::decode(row, &original)?;
         let probe = |sql: String| OwnedApplicationProbe { pool: fixture.pool.clone(), sql };
-        let procedure = probe(format!("CREATE PROCEDURE {RECORDED_PROCEDURE} AS {PROCEDURE_BODY}"));
+        // The driver sends a statement with a list of parameters, also with an empty one. SQL Server creates no procedure
+        // in such a call (error 156), but it does in a string that the call runs.
+        let procedure = probe(format!("EXEC(N'CREATE OR ALTER PROCEDURE {RECORDED_PROCEDURE} AS {PROCEDURE_BODY}')"));
         let probe = probe(format!("EXEC {RECORDED_PROCEDURE}"));
         until_cancelled(cancellation, async {
             reader.application_probe(&procedure).await.map_err(ReadError::into_error)?;
