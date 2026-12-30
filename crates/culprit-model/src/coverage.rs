@@ -2246,6 +2246,17 @@ mod tests {
     }
 
     #[test]
+    fn the_thousand_and_first_table_that_the_server_could_not_open_is_counted_and_not_named() {
+        let names: Vec<_> = (1..=1_001).map(|table| format!("table-{table:04}")).collect();
+        let mut tables = UnopenedTables::new(1_001, names.clone());
+        assert_eq!((tables.count, tables.names.len()), (1_001, 1_000));
+        assert_eq!(tables.names, names[..1_000], "the first ones are kept");
+        assert!(tables.is_valid(), "a full list is fine");
+        tables.names = names;
+        assert!(!tables.is_valid(), "nobody saves more names than that");
+    }
+
+    #[test]
     fn a_source_that_a_cut_statement_read_with_others_says_that_nobody_knows_its_rest() {
         let words = "The statement that read waits reached its row limit and ended early. Nobody knows whether waits has \
                      more rows.";
