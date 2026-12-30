@@ -1,6 +1,7 @@
 //! What a paged read sends: the context of the server, the digest layout where it needs one, then its sources in order.
 use super::{Recipe, table_list};
 use crate::{
+    catalog::HeldTables,
     digest_history::{DigestList, DigestOverview, LeastWork},
     instance,
     read_request::{ReadDeclaration, ReadKind},
@@ -36,16 +37,25 @@ pub(in crate::reads::capture) fn declared(read: &ReadDeclaration, server: Server
         }
     }
     for recipe in recipes.iter().filter(|recipe| recipe.exists_on(server.flavor, server.version)) {
-        let send = |digests| recipe.query(server.flavor, server.version, digests, &budget);
+        let send = |digests, held| recipe.query(server.flavor, server.version, digests, held, &budget);
+        let both: &[HeldTables] = if recipe.leaves_out_held(server.flavor, server.version) {
+            &HeldTables::ALL
+        } else {
+            &HeldTables::ALL[..1]
+        };
         if let Some(kind) = recipe.list_in_parts() {
             let limit = budget.max_snapshot_rows as usize;
-            statements.extend(table_list::declared(kind, server.flavor, server.version, limit));
+            for held in both {
+                statements.extend(table_list::declared(kind, server.flavor, server.version, limit, *held));
+            }
         } else if recipe.reads_digests() {
             for (list, limit) in &lists {
-                statements.push(send(Some((&layout, list, *limit)))?);
+                statements.push(send(Some((&layout, list, *limit)), HeldTables::LeftOut)?);
             }
         } else {
-            statements.push(send(None)?);
+            for held in both {
+                statements.push(send(None, *held)?);
+            }
         }
     }
     Ok(statements)

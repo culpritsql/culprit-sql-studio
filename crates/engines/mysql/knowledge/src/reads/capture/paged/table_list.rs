@@ -5,7 +5,7 @@ use super::{
     unopened::{Unopened, found_locked},
 };
 use crate::{
-    catalog::{Kind, MOST_WARNINGS, OfTables, TABLE_NAMES, WARNINGS_SQL},
+    catalog::{HeldTables, Kind, MOST_WARNINGS, OfTables, TABLE_NAMES, WARNINGS_SQL},
     reads::{
         Flavor, native,
         session::{Rec, Value, ended_at_time_limit},
@@ -60,6 +60,7 @@ pub(super) struct Schema<'a> {
     pub(super) flavor: Flavor,
     pub(super) version: &'a str,
     pub(super) name: &'a str,
+    pub(super) held: HeldTables,
 }
 
 /// The rows of these tables, or their names. Each statement has the same limit, whatever the list has already.
@@ -76,14 +77,14 @@ fn query(kind: Kind, ask: Ask<'_, String>, schema: Schema<'_>, limit: usize) -> 
         Ask::New(tables) => OfTables::These(tables),
     };
     let row_limit = kind.native_rows(limit + 1);
-    let every = kind.query(schema.flavor, schema.version, row_limit);
+    let every = kind.query(schema.flavor, schema.version, row_limit, schema.held);
     let (sql, parameters) = of.part_of(&every, schema.name);
     Statement { sql, parameters, row_limit, pause: Default::default() }
 }
 
 /// Every statement that such a list can send.
-pub(super) fn declared(kind: Kind, flavor: Flavor, version: &str, limit: usize) -> Vec<String> {
-    let schema = Schema { flavor, version, name: "" };
+pub(super) fn declared(kind: Kind, flavor: Flavor, version: &str, limit: usize, held: HeldTables) -> Vec<String> {
+    let schema = Schema { flavor, version, name: "", held };
     let mut statements: Vec<_> =
         Ask::of_each_kind(&String::new()).map(|ask| query(kind, ask, schema, limit).sql).into();
     // Only MariaDB is asked which tables it couldn't open.
@@ -164,7 +165,7 @@ impl TableList {
             }
         }
         if self.kind == Kind::Tables {
-            self.without_unopened(&mut rows)?;
+            self.without_unopened(&mut rows, database)?;
         }
         let objects = if self.kind.joins_rows() {
             let ends = match last {
@@ -190,10 +191,10 @@ impl TableList {
     }
 
     /// Take out the rows that only name a table, and remember which tables seem to have no primary key.
-    fn without_unopened(&mut self, rows: &mut Vec<Rec>) -> Result<()> {
+    fn without_unopened(&mut self, rows: &mut Vec<Rec>, database: &str) -> Result<()> {
         let mut opened = Vec::with_capacity(rows.len());
         for row in rows.drain(..) {
-            if let Some(table) = native::catalog::unopened(self.kind, &row)? {
+            if let Some(table) = native::catalog::unopened(self.kind, &row, database)? {
                 self.told.unopened += 1;
                 self.unopened.name([table]);
                 continue;

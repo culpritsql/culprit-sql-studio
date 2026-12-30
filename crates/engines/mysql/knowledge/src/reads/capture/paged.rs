@@ -1,6 +1,7 @@
 //! Every paged native source is selected and decoded from the same declaration.
 use super::{profile::CaptureHost, recipes::rights};
 use crate::{
+    catalog::HeldTables,
     digest_history::DigestList,
     paged_capture::{MysqlPagedHeader, MysqlSettingsFrame, MysqlSnapshotKind, MysqlSnapshotRow},
     reads::{
@@ -159,6 +160,10 @@ impl Recipe {
     fn list_in_parts(self) -> Option<native::catalog::Kind> {
         if let Self::Catalog(kind) = self { kind.is_read_in_parts().then_some(kind) } else { None }
     }
+    /// A login that may not see who holds a table gets another statement.
+    fn leaves_out_held(self, flavor: Flavor, version: &str) -> bool {
+        matches!(self, Self::Catalog(kind) if kind.leaves_out_held(flavor, version))
+    }
     fn reads_digests(self) -> bool {
         matches!(self, Self::Statements | Self::Definitions)
     }
@@ -167,12 +172,13 @@ impl Recipe {
         flavor: Flavor,
         version: &str,
         digests: Option<(&native::statements::Layout, &DigestList, u32)>,
+        held: HeldTables,
         budget: &CollectionBudget,
     ) -> Result<String> {
         match self {
             Self::Settings => native::settings::query(flavor),
             Self::Replication => Ok(native::replication::query(flavor, version).into()),
-            Self::Catalog(kind) => Ok(kind.query(flavor, version, self.row_limit(budget))),
+            Self::Catalog(kind) => Ok(kind.query(flavor, version, self.row_limit(budget), held)),
             Self::Operational(kind) => Ok(kind.query(flavor, version, self.row_limit(budget))),
             Self::Statements => {
                 let (layout, list, limit) = digests.ok_or_else(native::invalid)?;
@@ -384,13 +390,13 @@ impl PagedRead {
         self.declared.contains(&recipe).then_some(()).ok_or_else(native::invalid)
     }
 
-    fn statement(&self, recipe: Recipe) -> Result<Statement> {
+    fn statement(&self, recipe: Recipe, held: HeldTables) -> Result<Statement> {
         self.require_selected(recipe)?;
         let meta = self.metadata()?;
         let digests = self.layout.as_ref().zip(self.digests.as_ref());
         let digests = digests.map(|(layout, read)| (layout, read.list(), read.row_limit()));
         let schema = &meta.connection.database_name;
-        let sql = recipe.query(meta.connection.flavor, &meta.connection.version, digests, &self.budget)?;
+        let sql = recipe.query(meta.connection.flavor, &meta.connection.version, digests, held, &self.budget)?;
         Ok(Statement {
             parameters: match recipe {
                 Recipe::Catalog(_) => crate::catalog::schema_parameters(&sql, schema),

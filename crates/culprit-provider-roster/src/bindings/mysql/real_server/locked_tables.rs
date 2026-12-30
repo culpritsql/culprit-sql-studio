@@ -1,13 +1,17 @@
 //! A change of many tables can hold all of them for as long as it waits for one more. A list of the tables keeps the others,
 //! says which ones it couldn't look at, and doesn't wait for each of them.
 use super::*;
-use culprit_model::coverage::UnopenedTables;
+use culprit_model::coverage::StateSourceCoverage;
+use culprit_mysql_knowledge::reads::{
+    Flavor,
+    native::catalog::{HeldTables, tables_query},
+};
 use std::time::{Duration, Instant};
-use support::Queryable;
+use support::{Conn, Queryable};
 
 const LOCKED: usize = 200;
 /// One wait for each table would take minutes.
-const LONGEST_READ: Duration = Duration::from_secs(5);
+const LONGEST_READ: Duration = Duration::from_secs(10);
 const RENAMING: &str = "SELECT ID FROM information_schema.PROCESSLIST WHERE STATE='Waiting for table metadata lock' \
      AND INFO LIKE 'RENAME TABLE locked_000 %'";
 
@@ -15,7 +19,30 @@ fn locked(number: usize) -> String {
     format!("locked_{number:03}")
 }
 
-async fn in_the_database(fixture: &OwnedServer) -> support::Conn {
+/// What a server does with a table that a change holds.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Release {
+    /// It waits for each one, for the names of the indexes too.
+    Mariadb,
+    /// It waits for each one that a statement asks for its numbers, and it says which ones are held.
+    Mysql8,
+    /// It waits for each one, and doesn't end a statement in between. So a list has nothing.
+    Mysql57,
+}
+
+impl Release {
+    async fn of(control: &mut Conn) -> (Self, String) {
+        let version: String = control.query_first("SELECT VERSION()").await.unwrap().unwrap();
+        let release = match Flavor::of_version(&version) {
+            Flavor::Mariadb => Self::Mariadb,
+            Flavor::Mysql if version.starts_with("5.") => Self::Mysql57,
+            Flavor::Mysql => Self::Mysql8,
+        };
+        (release, version)
+    }
+}
+
+async fn in_the_database(fixture: &OwnedServer) -> Conn {
     let mut session = fixture.control().await;
     session.query_drop("USE culprit_smoke").await.unwrap();
     session
@@ -35,12 +62,12 @@ async fn listed(fixture: &OwnedServer, captures: &mut OwnedCaptures, dataset: Sn
     let snapshot = captured.source().unwrap().observation.snapshot().unwrap();
     let [coverage] = &snapshot.sources[..] else { panic!("{dataset:?} has one source") };
     let rows = captured.records.iter().map(|row| serde_json::to_string(&row.record).unwrap()).collect();
-    Listed { rows, unopened: coverage.unopened_tables.clone() }
+    Listed { rows, coverage: coverage.clone() }
 }
 
 struct Listed {
     rows: Vec<String>,
-    unopened: Option<UnopenedTables>,
+    coverage: StateSourceCoverage,
 }
 
 impl Listed {
@@ -53,18 +80,30 @@ impl Listed {
     }
 }
 
+/// What MySQL 8 answers about a table that it couldn't open. The product recognizes such a row by these two numbers.
+async fn says_four_billion_rows_and_no_bytes(control: &mut Conn, version: &str) {
+    let sql = tables_query(Flavor::Mysql, version, HeldTables::Asked).replace('?', "'culprit_smoke'");
+    let sql = format!("SELECT row_estimate, data_bytes FROM ({sql} AND t.TABLE_NAME='{}') one", locked(0));
+    for setting in ["lock_wait_timeout=1", "information_schema_stats_expiry=0"] {
+        control.query_drop(format!("SET SESSION {setting}")).await.unwrap();
+    }
+    let row: Option<(u64, u64)> = control.query_first(sql).await.unwrap();
+    assert_eq!(row, Some((u32::MAX.into(), 0)), "{version}");
+}
+
 #[tokio::test]
 #[ignore = "requires an owned server"]
 async fn a_change_that_holds_many_tables_costs_a_list_only_those_and_no_time() {
     let fixture = OwnedServer::open();
     let mut control = in_the_database(&fixture).await;
-    let version: String = control.query_first("SELECT VERSION()").await.unwrap().unwrap();
-    let opens_each_table = version.contains("MariaDB");
+    let (release, version) = Release::of(&mut control).await;
     let columns = "(id INT AUTO_INCREMENT PRIMARY KEY, amount INT, KEY by_amount (amount))";
     for number in 0..LOCKED {
         control.query_drop(format!("CREATE TABLE {} {columns}", locked(number))).await.unwrap();
     }
     control.query_drop(format!("CREATE TABLE nobody_has_it {columns}")).await.unwrap();
+    // MySQL 8 has no next number for a table in which nobody has used one.
+    control.query_drop("INSERT INTO nobody_has_it (amount) VALUES (1)").await.unwrap();
     control.query_drop("CREATE TABLE without_a_key (amount INT)").await.unwrap();
     // The server takes the tables of a change in the order of their names, and holds them until it has the last one.
     control.query_drop(format!("CREATE TABLE z_in_use {columns}")).await.unwrap();
@@ -89,6 +128,9 @@ async fn a_change_that_holds_many_tables_costs_a_list_only_those_and_no_time() {
     for dataset in [SnapshotDataset::Tables, SnapshotDataset::Indexes, SnapshotDataset::Sequences] {
         seen.push((dataset, listed(&fixture, &mut captures, dataset).await));
     }
+    if release == Release::Mysql8 {
+        says_four_billion_rows_and_no_bytes(&mut control, &version).await;
+    }
 
     control.query_drop(format!("KILL QUERY {renaming}")).await.unwrap();
     assert!(renames.await.unwrap().is_err(), "the change was stopped");
@@ -98,19 +140,51 @@ async fn a_change_that_holds_many_tables_costs_a_list_only_those_and_no_time() {
     control.query_drop(format!("DROP TABLE {}", names.collect::<Vec<_>>().join(", "))).await.unwrap();
 
     for (dataset, list) in &seen {
-        assert!(list.has("nobody_has_it"), "{dataset:?} on {version} lost a table that nobody has locked");
-        if !opens_each_table {
-            assert_eq!((list.locked(), &list.unopened), (LOCKED, &None), "{dataset:?} on {version}");
+        let case = format!("{dataset:?} on {version}");
+        if release == Release::Mysql57 {
+            assert_eq!(list.rows, Vec::<String>::new(), "{case}");
+            assert!(list.coverage.time_limit_ms.is_some(), "{case} says that it took too long: {:?}", list.coverage);
             continue;
         }
-        let unopened = list.unopened.as_ref().unwrap_or_else(|| panic!("{dataset:?} on {version} names no table"));
-        assert_eq!((list.locked(), unopened.count), (0, LOCKED as u64), "{dataset:?} on {version}: {unopened:?}");
+        assert!(list.has("nobody_has_it"), "{case} lost a table that nobody has locked");
+        if (release, *dataset) == (Release::Mysql8, SnapshotDataset::Indexes) {
+            assert_eq!((list.locked(), &list.coverage.unopened_tables), (LOCKED, &None), "{case}");
+            continue;
+        }
+        let unopened = list.coverage.unopened_tables.as_ref();
+        let unopened = unopened.unwrap_or_else(|| panic!("{case} names no table"));
+        assert_eq!((list.locked(), unopened.count), (0, LOCKED as u64), "{case}: {unopened:?}");
         // The list of indexes can't tell a locked table from one that has none.
         if *dataset != SnapshotDataset::Indexes {
-            assert_eq!(unopened.names, (0..LOCKED).map(locked).collect::<Vec<_>>(), "{dataset:?} on {version}");
+            assert_eq!(unopened.names, (0..LOCKED).map(locked).collect::<Vec<_>>(), "{case}");
         }
     }
-    let (_, tables) = &seen[0];
-    assert!(tables.has("without_a_key"), "{version}: it has no key, and nobody has it locked");
-    assert_eq!((after.locked(), after.unopened), (LOCKED, None), "{version}: nobody holds them any more");
+    if release != Release::Mysql57 {
+        let (_, tables) = &seen[0];
+        assert!(tables.has("without_a_key"), "{version}: it has no key, and nobody has it locked");
+    }
+    let unopened = after.coverage.unopened_tables.as_ref();
+    assert_eq!((after.locked(), unopened), (LOCKED, None), "{version}: nobody holds them any more");
+}
+
+/// MySQL 8 keeps the numbers of a table for a day once somebody has asked for them. An incident about a column that is almost
+/// full can't wait for that.
+#[tokio::test]
+#[ignore = "requires an owned server"]
+async fn the_next_number_is_that_of_now_although_somebody_asked_for_it_before() {
+    let fixture = OwnedServer::open();
+    let mut control = in_the_database(&fixture).await;
+    let (_, version) = Release::of(&mut control).await;
+    control.query_drop("CREATE TABLE counted (id INT AUTO_INCREMENT PRIMARY KEY, amount INT)").await.unwrap();
+    control.query_drop("INSERT INTO counted VALUES (41, 1)").await.unwrap();
+    let mut captures = OwnedCaptures::new().unwrap();
+    for (id, next) in [(41, 42), (7_000, 7_001)] {
+        control.query_drop(format!("REPLACE INTO counted VALUES ({id}, 1)")).await.unwrap();
+        let asked = "SELECT AUTO_INCREMENT FROM information_schema.TABLES WHERE TABLE_NAME='counted'";
+        let _: Option<Option<u64>> = control.query_first(asked).await.unwrap();
+        let list = listed(&fixture, &mut captures, SnapshotDataset::Sequences).await;
+        let row = list.rows.iter().find(|row| row.contains("counted")).unwrap();
+        assert!(row.contains(&format!("\"{next}\"")), "{version}: {next} and not {row}");
+    }
+    control.query_drop("DROP TABLE counted").await.unwrap();
 }

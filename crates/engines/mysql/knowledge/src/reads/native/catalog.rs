@@ -1,7 +1,7 @@
 //! Allowlisted catalog projections. Defaults, histogram values and stored program bodies are never metadata.
 use super::*;
 pub use crate::catalog::Kind;
-use crate::catalog::{CatalogRow, IndexPart};
+use crate::catalog::{CatalogRow, IndexPart, NO_TABLE};
 use crate::reads::Flavor;
 use culprit_model::Counter;
 use culprit_model::catalog::CatalogEvidence;
@@ -27,6 +27,8 @@ fn optional_flag(row: &Rec, name: &str, yes: &str, no: &str) -> Result<Option<bo
 /// What the rows of one index say, one for each of its columns.
 fn decode_index(kind: Kind, rows: &[Rec]) -> Result<CatalogRow> {
     let first = rows.first().ok_or_else(invalid)?;
+    // If MySQL 8 couldn't open the table, the numbers of the other columns are 0.
+    let has_estimates = first.unsigned("cardinality")? != Some(NO_TABLE);
     let columns = rows.iter().map(|row| {
         for of_index in ["table_name", "index_name", "non_unique", "index_type", "visible"] {
             if row.native_text(of_index)? != first.native_text(of_index)? {
@@ -39,7 +41,7 @@ fn decode_index(kind: Kind, rows: &[Rec]) -> Result<CatalogRow> {
             descending: optional_flag(row, "collation", "D", "A")?,
             prefix_length: count(row, "sub_part")?,
         };
-        Ok((part, count(row, "cardinality")?))
+        Ok((part, count(row, "cardinality")?.filter(|_| has_estimates)))
     });
     let index = CatalogRow::Index {
         table: super::text(first, "table_name")?,
@@ -136,10 +138,24 @@ pub fn decode_declared(kind: Kind, row: &Rec) -> Result<CatalogRow> {
 }
 
 /// The table that this row only names, because the server couldn't open it.
-pub(crate) fn unopened(kind: Kind, row: &Rec) -> Result<Option<String>> {
+pub(crate) fn unopened(kind: Kind, row: &Rec, database: &str) -> Result<Option<String>> {
+    let has_no_numbers = || {
+        let says = |name, number| Ok::<_, Error>(row.unsigned(name)? == Some(number));
+        Ok::<_, Error>(says("row_estimate", NO_TABLE)? && says("data_bytes", 0)?)
+    };
     match kind {
-        Kind::Tables if row.native_text("engine")?.is_none() => super::text(row, "name").map(Some),
-        Kind::Sequences => row.native_text("unopened"),
+        Kind::Tables if row.native_text("engine")?.is_none() || has_no_numbers()? => super::text(row, "name").map(Some),
+        Kind::Partitions if has_no_numbers()? => super::text(row, "table_name").map(Some),
+        Kind::Sequences => match (row.native_text("unopened")?, row.native_text("next_value")?) {
+            (None, Some(_)) => Ok(None),
+            (Some(table), _) => Ok(Some(table)),
+            // Each table of the list has a next number, so MySQL didn't open one without.
+            (None, None) => {
+                let name = super::text(row, "table_name")?;
+                let table = name.strip_prefix(database).and_then(|name| name.strip_prefix('.')).ok_or_else(invalid)?;
+                Ok(Some(table.to_owned()))
+            }
+        },
         _ => Ok(None),
     }
 }
@@ -154,10 +170,9 @@ pub fn retained(kind: Kind, rows: &[Rec], database: &str) -> Result<CatalogEvide
     kind.retained_row(database, &declared, |column| row.native_text(column))
 }
 
-pub use crate::catalog::{auto_increment_query, columns_query, foreign_keys_query, tables_query};
-pub fn indexes_query(flavor: Flavor, version: &str, expressions: bool) -> String {
-    crate::catalog::indexes_query(flavor, version, expressions)
-}
+pub use crate::catalog::{
+    HeldTables, auto_increment_query, columns_query, foreign_keys_query, index_definitions_query, tables_query,
+};
 pub fn histogram_query(flavor: Flavor) -> String {
     crate::catalog::histogram_query(flavor)
 }

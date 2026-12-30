@@ -168,6 +168,21 @@ mod tests {
         assert!(next("varchar(20)", "127", "1").is_none());
     }
 
+    /// Until somebody inserts a row after a start of the server, MySQL says the last number that a table used. After that it
+    /// says the next one. The full column belongs to the incident either way.
+    #[test]
+    fn a_column_is_as_full_after_a_restart_as_before_it() {
+        let left = |said: &str| {
+            let column = capacity("invoice.id".into(), None, "tinyint unsigned", said.into(), "1".into()).unwrap();
+            match column.low_headroom() {
+                Some(LowSequenceHeadroom::FewSteps(steps)) => Some(steps),
+                _ => None,
+            }
+        };
+        assert_eq!((left("253"), left("254"), left("255")), (Some(2), Some(1), Some(0)));
+        assert_eq!((left("229"), left("230")), (None, Some(25)), "the last tenth begins with the next number 230");
+    }
+
     /// The first type that fits has to be the right one.
     #[test]
     fn the_server_divides_by_the_largest_number_of_the_same_type() {

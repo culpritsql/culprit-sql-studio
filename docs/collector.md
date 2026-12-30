@@ -1248,6 +1248,13 @@ high-water mark, which can include cached values. MySQL and MariaDB measure from
 `AUTO_INCREMENT` value using the captured global increment. The incident retains the original row and step count.
 An allocation failure requires a separate native error.
 
+MySQL 8 keeps the size, the number of rows and the next number of a table for a day once somebody has asked for them.
+Culprit's sessions ask for the values of now and store none. For that the server opens each table, so a table that a
+change holds for itself has only its name in the answer, and the answer says which tables those are. MariaDB opens every
+table as well, and there Culprit stops after a few that are held. An incident about a column that is almost full stays
+open as long as nobody could look at its table. After a restart MySQL 8 reports the last number that was used until
+somebody inserts a row, and from then on the next one again.
+
 PostgreSQL 14 to 17 lock a sequence for whoever reads its value and keep the lock until the transaction ends, and all
 sessions of a server share one table of locks. Culprit therefore lists the sequences without locking them and then
 reads their values in small transactions, each with at most a twentieth of the places that are free in that table when

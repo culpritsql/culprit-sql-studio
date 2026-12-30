@@ -71,6 +71,10 @@ impl Bootstrap {
 /// Every session is read-only, runs in UTC with standard backslash escaping, gives up on locks after two seconds,
 /// and never runs a statement for more than ten seconds. Settings a server refuses are skipped; read-only, UTC,
 /// and clearing `NO_BACKSLASH_ESCAPES` are required.
+///
+/// MySQL 8 keeps the sizes and next numbers of its tables for a day as soon as any session with default settings has asked
+/// for them. With an expiry of 0 a session gets what they are now, and keeps nothing for others. Any login may set it.
+/// Older servers and MariaDB take that part for a comment.
 pub(crate) const SESSION_SETUP: [(&str, bool); 4] = [
     ("SET SESSION TRANSACTION READ ONLY", true),
     (
@@ -78,7 +82,7 @@ pub(crate) const SESSION_SETUP: [(&str, bool); 4] = [
         true,
     ),
     ("SET SESSION lock_wait_timeout = 2", false),
-    ("SET SESSION innodb_lock_wait_timeout = 2", false),
+    ("SET SESSION innodb_lock_wait_timeout = 2 /*!80000 , information_schema_stats_expiry = 0 */", false),
 ];
 
 pub use culprit_mysql_knowledge::reads::Flavor;
@@ -682,7 +686,11 @@ fn unknown_tls_issuer(io: &IoError) -> bool {
 fn map_error_with_certificate_hint(error: mysql_async::Error, certificate_hint: Option<&Message>) -> Error {
     use culprit_model::error::DatabaseFailure as Class;
     match error {
-        mysql_async::Error::Server(server) => {
+        mysql_async::Error::Server(mut server) => {
+            // `ER_FILSORT_ABORT`. While MySQL 5.7 sorts, only the text says that it was the time limit.
+            if server.code == 1028 && server.message.contains("maximum statement execution time exceeded") {
+                server.code = 3024;
+            }
             let (business_code, class, hint) = match server.code {
                 1045 => (ErrorCode::AuthFailed, Class::Permission, Some(t!("provider.mysql.error.auth_hint"))),
                 1044 | 1142 | 1143 | 1227 | 1370 => (
@@ -1129,6 +1137,14 @@ mod tests {
         assert_eq!((refused.code, refused.hint), (ErrorCode::PermissionDenied, None), "the login itself is fine");
         assert_eq!(map_error(server(1142)).code, ErrorCode::PermissionDenied);
         assert_eq!(map_error(server(3024)).code, ErrorCode::Timeout);
+        // MySQL 5.7 while it sorts. Others stop a sort, too, for example if there's no room for it.
+        let while_sorting = |message: &str| {
+            let error = mysql_async::ServerError { code: 1028, message: message.into(), state: "HY000".into() };
+            map_error(mysql_async::Error::Server(error))
+        };
+        let limit = "Sort aborted: Query execution was interrupted, maximum statement execution time exceeded";
+        assert_eq!(while_sorting(limit).diagnostic(), map_error(server(3024)).diagnostic());
+        assert_eq!(while_sorting("Sort aborted: Out of memory").code, ErrorCode::QueryFailed);
         assert_eq!(map_error(server(1049)).code, ErrorCode::NotFound);
     }
 

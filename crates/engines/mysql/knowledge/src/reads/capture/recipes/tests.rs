@@ -39,7 +39,7 @@ use crate::{
     },
     session_memory, workload,
 };
-use culprit_model::{Counter, plan::DefinitionPayload};
+use culprit_model::{Counter, Error, ErrorCode, plan::DefinitionPayload};
 use culprit_protocol::{
     CollectionStop, LocalResourceReadScope, NativeReadContext, QueryAllowance, SourceShutdown,
     activity::{
@@ -84,11 +84,16 @@ struct Host {
     row_wait: bool,
     /// So many wait for a row that the server was told to do without its list.
     left_out: bool,
+    /// The login may read the tables, but not who holds one.
+    hides_held: bool,
 }
+
+/// Only the statement that leaves out the tables that a change holds has this.
+const NAMES_HELD: &str = "held.its_name";
 
 impl Host {
     /// Each case takes a branch that sends another statement.
-    fn cases(version: &'static str) -> [Self; 13] {
+    fn cases(version: &'static str) -> [Self; 15] {
         let usual = Self { version, instrumented: true, ..Default::default() };
         [
             usual,
@@ -105,6 +110,8 @@ impl Host {
             Self { row_wait: true, ..usual },
             // MySQL 8 lists them without holding anybody up, so it's never told to do without.
             Self { left_out: usual.is_dear(), ..usual },
+            Self { hides_held: true, ..usual },
+            Self { hides_held: true, large: true, ..usual },
         ]
     }
 
@@ -551,7 +558,9 @@ async fn run(read: &ReadDeclaration, session: &mut Session, host: &Host) -> Resu
                         _ => vec![],
                     };
                     paged.decode(rows, true, host.owner().grammar())?;
-                    if paged.finish_stream(Ok(()), took)? {
+                    let is_refused = host.hides_held && sql.contains(NAMES_HELD);
+                    let denied = || Err(Error::new(ErrorCode::PermissionDenied, "SELECT command denied"));
+                    if paged.finish_stream(if is_refused { denied() } else { Ok(()) }, took)? {
                         break;
                     }
                 }
@@ -857,7 +866,9 @@ fn a_row_names_the_right_that_opens_what_its_statements_read() {
                 .filter(|right| right.on.is_empty() || right.on.contains(&platform))
                 .flat_map(|right| right.right.split(" + "))
                 .collect();
-            let sent = read.statements(server).unwrap();
+            let mut sent = read.statements(server).unwrap();
+            // A login that may not see who holds a table gets the same answer from the statement without it.
+            sent.retain(|sql| !sql.contains(NAMES_HELD));
             let mut needed: BTreeSet<_> = sent.iter().flat_map(|sql| needed(sql, server.flavor)).collect();
             // They ask the server whether the login has it. Without it their answer isn't complete.
             if matches!(read.kind, ReadKind::Activity | ReadKind::Blocking | ReadKind::MetadataLocks) {

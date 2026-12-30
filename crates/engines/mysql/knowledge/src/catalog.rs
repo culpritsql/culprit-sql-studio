@@ -12,6 +12,7 @@ use crate::{
 
 pub mod archive;
 mod changes;
+mod held;
 mod index_pages;
 mod index_parts;
 mod innodb_dictionary;
@@ -24,6 +25,8 @@ pub use changes::{
     decode_setting_change, decode_table_change, decode_trigger_change, is_unsure, unknown_settings_reason,
     unknown_settings_title,
 };
+pub use held::HeldTables;
+pub(crate) use held::NO_TABLE;
 pub use index_pages::IndexPages;
 pub use index_parts::IndexPart;
 pub use innodb_dictionary::{InnoDbDictionary, InnoDbLeaf};
@@ -327,13 +330,20 @@ impl Kind {
         if self.joins_rows() { 4 * saved } else { saved }
     }
 
+    /// Whether the server opens a table for one of the values, and says which tables a change holds.
+    pub(crate) fn leaves_out_held(self, flavor: Flavor, version: &str) -> bool {
+        let opens_tables =
+            matches!(self, Self::Tables | Self::Indexes | Self::Statistics | Self::Partitions | Self::Sequences);
+        opens_tables && HeldTables::exist_on(flavor, version)
+    }
+
     /// The first `limit` rows, in the same order each time. Without one the server picks which rows a limit keeps.
-    pub fn query(self, flavor: Flavor, version: &str, limit: usize) -> String {
+    pub fn query(self, flavor: Flavor, version: &str, limit: usize, held: HeldTables) -> String {
         let sql = match self {
-            Self::Tables => tables_query(),
+            Self::Tables => tables_query(flavor, version, held),
             Self::Histograms => histogram_query(flavor),
             Self::Columns => columns_query(false),
-            Self::Indexes | Self::Statistics => indexes_query(flavor, version, false),
+            Self::Indexes | Self::Statistics => indexes_query(flavor, version, held),
             Self::ForeignKeys => foreign_keys_query(),
             Self::Checks => checks_query(flavor).into(),
             Self::Objects => "SELECT ROUTINE_NAME AS name, ROUTINE_TYPE AS routine_type, DATA_TYPE AS data_type,
@@ -347,16 +357,23 @@ impl Kind {
                     .into()
             }
             Self::Partitions => {
-                "SELECT TABLE_NAME AS table_name, PARTITION_NAME AS name, SUBPARTITION_NAME AS subpartition_name,
+                let held = held.of(flavor, version, "p");
+                let [rows, data, indexes] =
+                    ["TABLE_ROWS", "DATA_LENGTH", "INDEX_LENGTH"].map(|column| held.unless_held(column));
+                format!(
+                    "SELECT TABLE_NAME AS table_name, PARTITION_NAME AS name, SUBPARTITION_NAME AS subpartition_name,
                 PARTITION_METHOD AS method, SUBPARTITION_METHOD AS subpartition_method,
-                CAST(PARTITION_ORDINAL_POSITION AS CHAR) AS ordinal, TABLE_ROWS AS row_estimate,
-                DATA_LENGTH AS data_bytes, INDEX_LENGTH AS index_bytes
-                FROM information_schema.PARTITIONS WHERE TABLE_SCHEMA=CAST(? AS BINARY) AND PARTITION_NAME IS NOT NULL"
-                    .into()
+                CAST(PARTITION_ORDINAL_POSITION AS CHAR) AS ordinal, {rows} AS row_estimate,
+                {data} AS data_bytes, {indexes} AS index_bytes
+                FROM information_schema.PARTITIONS p {}
+                WHERE TABLE_SCHEMA=CAST(? AS BINARY) AND PARTITION_NAME IS NOT NULL",
+                    held.join()
+                )
             }
-            Self::Sequences => auto_increment_query(flavor).into(),
+            Self::Sequences => auto_increment_query(flavor, version, held),
         };
-        let used = crate::auto_increment::used_part("t.AUTO_INCREMENT", "c.COLUMN_TYPE");
+        let next = held.of(flavor, version, "t").unless_held("AUTO_INCREMENT");
+        let used = crate::auto_increment::used_part(&next, "c.COLUMN_TYPE");
         let fullest_first = format!(" ORDER BY {used} DESC, name");
         let order = match self {
             // These statements have their order.
@@ -377,17 +394,19 @@ impl Kind {
 
 /// MariaDB shows a table's constraints only to a login that may do more than read the table. Every login that may read it
 /// sees its indexes, so nobody is told that a table lacks the primary key that it has.
-pub fn tables_query() -> String {
-    concat!(
-        "SELECT t.TABLE_NAME AS name, t.TABLE_ROWS AS row_estimate, t.DATA_LENGTH AS data_bytes, t.INDEX_LENGTH AS index_bytes,
-        t.ENGINE AS engine, t.TABLE_TYPE AS table_type,
+pub fn tables_query(flavor: Flavor, version: &str, held: HeldTables) -> String {
+    let held = held.of(flavor, version, "t");
+    let [rows, data, indexes, engine] =
+        ["TABLE_ROWS", "DATA_LENGTH", "INDEX_LENGTH", "ENGINE"].map(|column| held.unless_held(column));
+    let keys = tables_in!("STATISTICS", "TABLE_SCHEMA", "", "INDEX_NAME = 'PRIMARY' AND SEQ_IN_INDEX = 1");
+    format!(
+        "SELECT t.TABLE_NAME AS name, {rows} AS row_estimate, {data} AS data_bytes, {indexes} AS index_bytes,
+        {engine} AS engine, t.TABLE_TYPE AS table_type,
         CAST(k.exact_name IS NOT NULL AS CHAR) AS has_pk
-        FROM information_schema.TABLES t LEFT JOIN ",
-        tables_in!("STATISTICS", "TABLE_SCHEMA", "", "INDEX_NAME = 'PRIMARY' AND SEQ_IN_INDEX = 1"),
-        " k ON k.exact_name = CAST(t.TABLE_NAME AS BINARY)
-        WHERE t.TABLE_SCHEMA=CAST(? AS BINARY) AND t.TABLE_TYPE='BASE TABLE'"
+        FROM information_schema.TABLES t {} LEFT JOIN {keys} k ON k.exact_name = CAST(t.TABLE_NAME AS BINARY)
+        WHERE t.TABLE_SCHEMA=CAST(? AS BINARY) AND t.TABLE_TYPE='BASE TABLE'",
+        held.join()
     )
-    .into()
 }
 /// Only MariaDB says there which table a check belongs to, and to every login that may read the table.
 fn checks_query(flavor: Flavor) -> &'static str {
@@ -411,7 +430,21 @@ pub fn columns_query(defaults: bool) -> String {
         FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=CAST(? AS BINARY) ORDER BY TABLE_NAME, ORDINAL_POSITION"
     )
 }
-pub fn indexes_query(flavor: Flavor, version: &str, expressions: bool) -> String {
+/// The definitions of the indexes for a scan. Without the estimates, for which MySQL 8 would open each table.
+pub fn index_definitions_query(flavor: Flavor, version: &str) -> String {
+    let has_expressions = flavor == Flavor::Mysql && culprit_model::version_at_least(version, [8, 0, 13]);
+    index_columns(flavor, version, if has_expressions { "EXPRESSION" } else { "NULL" }, "NULL", "")
+}
+
+/// The indexes for a capture. Expression bodies are never in it. An index of a table that a change holds is there without
+/// the estimates, and the list of the tables names the table.
+pub fn indexes_query(flavor: Flavor, version: &str, held: HeldTables) -> String {
+    let held = held.of(flavor, version, "s");
+    index_columns(flavor, version, "NULL", &held.unless_held("CARDINALITY"), &held.join())
+}
+
+/// In the order of the exact names. Otherwise the indexes of `Orders` and `orders` come mixed.
+fn index_columns(flavor: Flavor, version: &str, expression: &str, cardinality: &str, join: &str) -> String {
     let visible = match flavor {
         Flavor::Mysql if culprit_model::version_at_least(version, [8, 0, 0]) => "IS_VISIBLE",
         Flavor::Mariadb if culprit_model::version_at_least(version, [10, 6, 0]) => {
@@ -419,18 +452,12 @@ pub fn indexes_query(flavor: Flavor, version: &str, expressions: bool) -> String
         }
         _ => "NULL",
     };
-    let expression = if expressions && flavor == Flavor::Mysql && culprit_model::version_at_least(version, [8, 0, 13]) {
-        "EXPRESSION"
-    } else {
-        "NULL"
-    };
-    // Expression bodies are fetched separately by interactive scans, never in the metadata export. The order is that of the
-    // exact names. Otherwise the indexes of `Orders` and `orders` come mixed.
     format!(
         "SELECT TABLE_NAME AS table_name, INDEX_NAME AS index_name, CAST(NON_UNIQUE AS CHAR) AS non_unique,
         CAST(SEQ_IN_INDEX AS CHAR) AS seq, COLUMN_NAME AS column_name, COLLATION AS collation,
         CAST(SUB_PART AS CHAR) AS sub_part, INDEX_TYPE AS index_type, {visible} AS visible,
-        CARDINALITY AS cardinality, {expression} AS expression FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=CAST(? AS BINARY)
+        {cardinality} AS cardinality, {expression} AS expression FROM information_schema.STATISTICS s {join}
+        WHERE TABLE_SCHEMA=CAST(? AS BINARY)
         ORDER BY CAST(TABLE_NAME AS BINARY), INDEX_NAME, SEQ_IN_INDEX"
     )
 }
@@ -453,34 +480,36 @@ pub fn foreign_keys_query() -> String {
     .into()
 }
 /// The columns that count up by themselves. `unopened` is the name of a table that MariaDB couldn't open for one of the two
-/// views. MySQL has both in its dictionary and opens none.
-pub const fn auto_increment_query(flavor: Flavor) -> &'static str {
-    macro_rules! query {
-        ($join:literal, $unopened:literal, $condition:literal) => {
-            concat!(
-                "SELECT CONCAT(t.TABLE_SCHEMA,'.',t.TABLE_NAME,'.',c.COLUMN_NAME) AS name,
-    CONCAT(t.TABLE_SCHEMA,'.',t.TABLE_NAME) AS table_name, CAST(t.AUTO_INCREMENT AS CHAR) AS next_value,
-    c.COLUMN_TYPE AS column_type, CAST(@@GLOBAL.auto_increment_increment AS CHAR) AS step, ",
-                $unopened,
-                " AS unopened
-    FROM information_schema.TABLES t ",
-                $join,
-                " ",
-                tables_in!("COLUMNS", "TABLE_SCHEMA", ", COLUMN_NAME, COLUMN_TYPE", "EXTRA LIKE '%auto_increment%'"),
-                " c ON c.exact_name = CAST(t.TABLE_NAME AS BINARY)
-    WHERE t.TABLE_SCHEMA=CAST(? AS BINARY) AND ",
-                $condition
-            )
-        };
-    }
-    match flavor {
-        Flavor::Mysql => query!("JOIN", "NULL", "t.AUTO_INCREMENT IS NOT NULL"),
-        Flavor::Mariadb => query!(
+/// views. On MySQL 8 such a table has no next number.
+pub fn auto_increment_query(flavor: Flavor, version: &str, held: HeldTables) -> String {
+    let held = held.of(flavor, version, "t");
+    let next = held.unless_held("AUTO_INCREMENT");
+    let (join, unopened, condition) = match flavor {
+        Flavor::Mysql if held.are_left_out => {
+            ("JOIN", "NULL", "(held.its_name IS NOT NULL OR t.AUTO_INCREMENT IS NOT NULL)")
+        }
+        Flavor::Mysql => ("JOIN", "NULL", "t.AUTO_INCREMENT IS NOT NULL"),
+        Flavor::Mariadb => (
             "LEFT JOIN",
             "CASE WHEN c.exact_name IS NULL OR t.AUTO_INCREMENT IS NULL THEN t.TABLE_NAME END",
-            "(t.AUTO_INCREMENT IS NOT NULL OR t.ENGINE IS NULL AND t.TABLE_TYPE = 'BASE TABLE')"
+            "(t.AUTO_INCREMENT IS NOT NULL OR t.ENGINE IS NULL AND t.TABLE_TYPE = 'BASE TABLE')",
         ),
-    }
+    };
+    // MariaDB keeps each list with a long text on the disk, so the type is cut to what the longest number needs.
+    let columns = tables_in!(
+        "COLUMNS",
+        "TABLE_SCHEMA",
+        ", COLUMN_NAME, CAST(COLUMN_TYPE AS CHAR(64)) AS COLUMN_TYPE",
+        "EXTRA LIKE '%auto_increment%'"
+    );
+    format!(
+        "SELECT CONCAT(t.TABLE_SCHEMA,'.',t.TABLE_NAME,'.',c.COLUMN_NAME) AS name,
+    CONCAT(t.TABLE_SCHEMA,'.',t.TABLE_NAME) AS table_name, CAST({next} AS CHAR) AS next_value,
+    c.COLUMN_TYPE AS column_type, CAST(@@GLOBAL.auto_increment_increment AS CHAR) AS step, {unopened} AS unopened
+    FROM information_schema.TABLES t {} {join} {columns} c ON c.exact_name = CAST(t.TABLE_NAME AS BINARY)
+    WHERE t.TABLE_SCHEMA=CAST(? AS BINARY) AND {condition}",
+        held.join()
+    )
 }
 
 pub fn histogram_query(flavor: Flavor) -> String {

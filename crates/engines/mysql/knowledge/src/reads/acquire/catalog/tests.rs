@@ -57,10 +57,14 @@ fn table_row(name: &str) -> Rec {
     Rec::from_values(row)
 }
 
+fn shop() -> Probe {
+    Probe { database: "shop".into(), ..crate::reads::acquire::probe::fixture(Flavor::Mysql, true) }
+}
+
 fn table(name: &str) -> TableStat {
     let rows = vec![Ok(vec![table_row(name)]), Ok(vec![]), Ok(vec![])];
     let mut tables =
-        crate::reads::testing::complete(super::tables(&mut Read::with(rows), "shop", &mut Coverage::default()));
+        crate::reads::testing::complete(super::tables(&mut Read::with(rows), &shop(), &mut Coverage::default()));
     tables.as_mut().unwrap().pop().unwrap()
 }
 
@@ -80,7 +84,7 @@ fn a_table_without_its_counters_says_which_of_them_could_not_be_read() {
     ] {
         let mut coverage = Coverage::default();
         let mut read = Read::with(vec![listed(), io, scans]);
-        let tables = crate::reads::testing::complete(tables(&mut read, "shop", &mut coverage)).unwrap();
+        let tables = crate::reads::testing::complete(tables(&mut read, &shop(), &mut coverage)).unwrap();
         let [table] = tables.as_slice() else { panic!("the table is listed without its counters too") };
         let unread = unread.map(|source| source.name);
         assert_eq!(table.inserts, (unread != Some(sources::TABLE_WRITES.name)).then_some(5.0));
@@ -99,12 +103,35 @@ fn a_table_that_the_server_could_not_open_is_named_and_never_judged() {
     let unopened = table_row("orders").with_fields(&[("engine", Value::Null), ("has_pk", "0".into())]);
     let mut read = Read::with(vec![Ok(vec![table_row("customers"), unopened]), Ok(vec![]), Ok(vec![])]);
     let mut coverage = Coverage::default();
-    let tables = crate::reads::testing::complete(tables(&mut read, "shop", &mut coverage)).unwrap();
+    let tables = crate::reads::testing::complete(tables(&mut read, &shop(), &mut coverage)).unwrap();
     assert_eq!(tables.iter().map(|table| table.name.as_str()).collect::<Vec<_>>(), ["customers"]);
     let outcomes = coverage.outcomes();
     let outcome = source_outcome(&outcomes, sources::TABLES.name).unwrap();
     assert_eq!(outcome.state, SourceState::Partial);
     assert!(outcome.reason_text().unwrap().contains("couldn't open the table orders"));
+}
+
+/// A login without the right on `performance_schema` still gets the tables. MySQL waits for the one that a change holds, and
+/// then says this about it.
+#[test]
+fn a_table_of_mysql_that_could_not_be_opened_has_no_four_billion_rows() {
+    let numbers = |rows: u64, data: u64| [("row_estimate", rows.into()), ("data_bytes", data.into())];
+    let rows = vec![
+        table_row("customers").with_fields(&numbers(20, 16_384)),
+        table_row("orders").with_fields(&numbers(4_294_967_295, 0)),
+    ];
+    let denied = Err(culprit_model::Error::new(ErrorCode::PermissionDenied, "no right on performance_schema"));
+    let mut read = Read::with(vec![denied, Ok(rows), Ok(vec![]), Ok(vec![])]);
+    let probe = Probe { version: "8.4.13".into(), ..shop() };
+    let mut coverage = Coverage::default();
+    let tables = crate::reads::testing::complete(tables(&mut read, &probe, &mut coverage)).unwrap();
+    assert_eq!(
+        tables.iter().map(|table| (table.name.as_str(), table.rows)).collect::<Vec<_>>(),
+        [("customers", Some(20.0))]
+    );
+    let outcomes = coverage.outcomes();
+    let said = source_outcome(&outcomes, sources::TABLES.name).unwrap().reason_text().unwrap();
+    assert!(said.contains("couldn't open the table orders"), "{said}");
 }
 
 #[test]

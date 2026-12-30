@@ -10,14 +10,14 @@ use crate::{
     operations::ReplicationStatusQuery,
     probe::{GrantSource, Probe},
     reads::Flavor,
-    reads::native::catalog::{self, Kind},
+    reads::native::catalog::{self, HeldTables, Kind},
     reads::session::{QueryRead, SameConnection},
     reads::session::{Rec, query, query_one, query_with},
     reads::sources,
     reads::variables as vars,
 };
 use culprit_model::{
-    Capability, Coverage, MissingCapability, Result,
+    Capability, Coverage, ErrorCode, MissingCapability, Result,
     catalog::{ColumnInfo, ForeignKey, IndexStat, Setting, TableStat},
     coverage::UnopenedTables,
     message,
@@ -35,17 +35,32 @@ fn unique_measurements<K: Eq + Hash, V>(rows: impl Iterator<Item = (K, Option<V>
     measurements
 }
 
-/// The counters come from performance_schema. A table without them is still listed, and `coverage` says why.
-pub async fn tables(
-    conn: &mut impl crate::reads::session::QueryRead,
+/// The rows of a statement for which MySQL 8 opens the tables. A login that may not see who holds one gets them too, but the
+/// server waits for each table that somebody holds.
+pub(super) async fn numbers_of_tables(
+    conn: &mut impl QueryRead,
     db: &str,
-    coverage: &mut Coverage,
-) -> Result<Vec<TableStat>> {
-    let sql = catalog::tables_query();
-    let mut rows = query_with(conn, &sql, schema_parameters(&sql, db)).await?;
+    (flavor, version): (Flavor, &str),
+    statement: impl Fn(HeldTables) -> String,
+) -> Result<Vec<Rec>> {
+    let without_held = statement(HeldTables::LeftOut);
+    let answer = query_with(conn, &without_held, schema_parameters(&without_held, db)).await;
+    let may_see_them = !matches!(&answer, Err(error) if error.code == ErrorCode::PermissionDenied);
+    if may_see_them || !HeldTables::exist_on(flavor, version) {
+        return answer;
+    }
+    let every = statement(HeldTables::Asked);
+    query_with(conn, &every, schema_parameters(&every, db)).await
+}
+
+/// The counters come from performance_schema. A table without them is still listed, and `coverage` says why.
+pub async fn tables(conn: &mut impl QueryRead, probe: &Probe, coverage: &mut Coverage) -> Result<Vec<TableStat>> {
+    let db = probe.database.as_str();
+    let server = (probe.flavor, probe.version.as_str());
+    let mut rows = numbers_of_tables(conn, db, server, |held| catalog::tables_query(server.0, server.1, held)).await?;
     // Such a row says nothing more than the name. Without this the table would seem to have no primary key.
     let mut unopened = vec![];
-    rows.retain(|row| match catalog::unopened(Kind::Tables, row) {
+    rows.retain(|row| match catalog::unopened(Kind::Tables, row, db) {
         Ok(Some(table)) => {
             unopened.push(table);
             false
@@ -178,7 +193,7 @@ pub async fn indexes(
     probe: &Probe,
     writes: &HashMap<&str, f64>,
 ) -> Result<(Vec<IndexStat>, Option<MissingCapability>)> {
-    let sql = catalog::indexes_query(probe.flavor, &probe.version, true);
+    let sql = catalog::index_definitions_query(probe.flavor, &probe.version);
     let rows = query_with(conn, &sql, vec![Value::from(db)]).await?;
     let mut engines = crate::catalog::TableEngines::default();
     for row in query_with(conn, TABLE_ENGINES, vec![Value::from(db)]).await? {

@@ -1,5 +1,5 @@
-//! The tables of a schema that the server lists but couldn't open. Only MariaDB opens each table for its row in the catalog
-//! views, and a list doesn't wait for one that another session has locked.
+//! The tables of a schema that the server lists but couldn't open. MariaDB opens each table for its row in the catalog views,
+//! and MySQL 8 for its numbers. A list doesn't wait for one that another session holds.
 use crate::reads::{native, session::Rec};
 use culprit_model::{
     Result,

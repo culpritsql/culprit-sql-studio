@@ -2,11 +2,11 @@
 use crate::probe as declared;
 use crate::reads::session::Value;
 use crate::{
-    reads::session::{query_one, query_with},
+    reads::session::query_one,
     reads::variables as vars,
     reads::{Flavor, session::Target, sources},
 };
-use culprit_model::{Error, Result, Source, error::DatabaseCode};
+use culprit_model::{Error, ErrorCode, Result, Source, error::DatabaseCode};
 
 pub use declared::{Probe, resolved_database};
 
@@ -18,14 +18,18 @@ pub async fn probe(conn: &mut impl crate::reads::session::QueryRead, target: Tar
         .pop()
         .ok_or_else(declared::no_server_information_error)?;
     let database = resolved_database(&row, requested)?;
-    let size =
-        query_with(conn, declared::DATABASE_SIZE_SQL, vec![Value::from(database.as_str())]).await?.into_iter().next();
+    let version = row.string("version");
+    let flavor = Flavor::of_version(&version);
+    let size = |held| declared::database_size_query(flavor, &version, held);
+    let size = match super::catalog::numbers_of_tables(conn, &database, (flavor, &version), size).await {
+        // The list of the tables says why, and which ones a change holds.
+        Err(error) if error.code == ErrorCode::Timeout => None,
+        rows => rows?.into_iter().next(),
+    };
     let mut unread = Vec::new();
     let started = started_at(conn).await;
     let started_at = or_gap(&mut unread, sources::SERVER_START, started);
-    let version = row.string("version");
     let comment = row.string("comment");
-    let flavor = Flavor::of_version(&version);
     let aurora = is_aurora(conn, target.host, flavor).await;
     let platform =
         declared::detect_platform(target.host, &row.string("basedir"), &comment, aurora.as_ref().ok().copied());

@@ -7,12 +7,13 @@ use super::{
     table_list::{Schema, TableList},
     unopened::Unopened,
 };
+use crate::catalog::HeldTables;
 use crate::reads::{
     Flavor,
     native::{self, metadata::Metadata},
     session::{Rec, ended_at_time_limit, statement_limit},
 };
-use culprit_model::{Error, GrammarProfile, Result, SourceFailure, coverage::SourcePart};
+use culprit_model::{Error, ErrorCode, GrammarProfile, Result, SourceFailure, coverage::SourcePart};
 use culprit_protocol::{CollectionBudget, SnapshotRecord, SnapshotScope, list_parts::Took};
 use std::{collections::VecDeque, time::Duration};
 
@@ -62,7 +63,7 @@ impl Source {
         } else {
             let mut opened = Vec::with_capacity(rows.len());
             for row in rows {
-                match native::catalog::unopened(kind, &row)? {
+                match native::catalog::unopened(kind, &row, database)? {
                     Some(table) => self.unopened.name([table]),
                     None => opened.push(vec![row]),
                 }
@@ -99,6 +100,9 @@ impl Source {
 
 pub(super) struct NativeStreams {
     flavor: Flavor,
+    version: String,
+    /// The login may see who holds a table, as long as the server hasn't refused it.
+    held: HeldTables,
     pending: VecDeque<Recipe>,
     current: Option<Source>,
     scopes: Vec<SnapshotScope>,
@@ -116,7 +120,8 @@ impl NativeStreams {
                 scope
             })
             .collect();
-        Self { flavor: meta.connection.flavor, pending, current: None, scopes }
+        let (flavor, version) = (meta.connection.flavor, meta.connection.version.clone());
+        Self { flavor, version, held: HeldTables::LeftOut, pending, current: None, scopes }
     }
 
     /// Whether the login sees every row of this source.
@@ -145,8 +150,14 @@ impl NativeStreams {
 
     /// Whether every source has ended.
     fn finish(&mut self, result: Result<()>, took: Took, budget: &CollectionBudget) -> Result<bool> {
+        let (flavor, version, held) = (self.flavor, self.version.clone(), self.held);
         let source = self.active()?;
         source.is_open = false;
+        let may_not_see_them = matches!(&result, Err(error) if error.code == ErrorCode::PermissionDenied);
+        if may_not_see_them && held == HeldTables::LeftOut && source.recipe.leaves_out_held(flavor, &version) {
+            self.held = HeldTables::Asked;
+            return Ok(false);
+        }
         let result = match (&mut source.list, result) {
             (Some(list), Ok(())) => {
                 list.complete(took);
@@ -189,14 +200,15 @@ impl PagedRead {
     /// None means the driver must continue polling the already opened result.
     pub fn next_statement(&mut self) -> Result<Option<Statement>> {
         let streams = self.streams.as_mut().ok_or_else(native::invalid)?;
+        let held = streams.held;
         let Some(source) = streams.begin(&self.budget)? else { return Ok(None) };
         if let Some(list) = &source.list {
             let meta = &self.metadata.as_ref().ok_or_else(native::invalid)?.connection;
-            let schema = Schema { flavor: meta.flavor, version: &meta.version, name: &meta.database_name };
+            let schema = Schema { flavor: meta.flavor, version: &meta.version, name: &meta.database_name, held };
             return list.statement(schema).map(Some);
         }
         let recipe = source.recipe;
-        self.statement(recipe).map(Some)
+        self.statement(recipe, held).map(Some)
     }
 
     /// The records of these rows. `last` says that no more rows of this statement follow.
@@ -245,7 +257,7 @@ impl PagedRead {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_model::{ErrorCode, MissingRight, StateSourceCoverage, catalog::CatalogEvidence};
+    use culprit_model::{MissingRight, StateSourceCoverage, catalog::CatalogEvidence};
     use culprit_model::{
         coverage::{ListedTables, UnopenedTables},
         error_detail::CollectionStop,
@@ -427,7 +439,8 @@ mod tests {
         assert_eq!(has_ended, codes.is_none(), "it asks for the warnings only if a table may be missing");
         if let Some(codes) = codes {
             let list = streams.begin(&budget()).unwrap().and_then(|source| source.list.as_ref()).unwrap();
-            let schema = Schema { flavor: Flavor::Mariadb, version: "11.8.9-MariaDB", name: "shop" };
+            let schema =
+                Schema { flavor: Flavor::Mariadb, version: "11.8.9-MariaDB", name: "shop", held: HeldTables::LeftOut };
             let asked = list.statement(schema).unwrap();
             assert_eq!((asked.sql.as_str(), asked.pause), ("/* culprit */ SHOW WARNINGS LIMIT 2000", Duration::ZERO));
             assert!(objects(&mut streams, warnings(codes), true).unwrap().is_empty());
@@ -492,6 +505,65 @@ mod tests {
         assert_eq!(lacks(started(), vec![row("customers", None)], None), (1, None));
         let rows = vec![row("orders", Some("orders")), row("customers", None)];
         assert_eq!(lacks(started(), rows, None), (1, unopened(1, &["orders"])));
+    }
+
+    /// These are rows of MySQL 8.4 for tables that a change began to hold while the server listed them. It warns as well, but
+    /// its answer ends like any other.
+    #[test]
+    fn a_table_that_mysql_could_not_open_is_named_and_its_numbers_are_none() {
+        use crate::reads::session::Value;
+        let orders = || unopened(1, &["orders"]);
+        let numbers = |table: &str, [rows, data]: [u64; 2]| {
+            let numbers = [("row_estimate", rows.into()), ("data_bytes", data.into()), ("index_bytes", 0u64.into())];
+            self::table(table, Some("InnoDB"), true).with_fields(&numbers)
+        };
+        let tables = vec![numbers("customers", [0, 16_384]), numbers("orders", [4_294_967_295, 0])];
+        assert_eq!(
+            lacks(listing(Recipe::Catalog(Kind::Tables), &["customers", "orders"]), tables, None),
+            (1, orders())
+        );
+
+        let sequence = |table: &str, next: Value| {
+            Rec::from_values(vec![
+                ("name", format!("shop.{table}.id").as_str().into()),
+                ("table_name", format!("shop.{table}").as_str().into()),
+                ("next_value", next),
+                ("column_type", "int".into()),
+                ("step", "1".into()),
+                ("unopened", Value::Null),
+            ])
+        };
+        let sequences = vec![sequence("customers", "253".into()), sequence("orders", Value::Null)];
+        assert_eq!(lacks(started(Recipe::Catalog(Kind::Sequences)), sequences, None), (1, orders()));
+
+        let estimate = |seq, cardinality: u64| {
+            index_column("orders", "by_day", seq).with_fields(&[("cardinality", cardinality.into())])
+        };
+        let estimates = |of: [u64; 2]| {
+            saved(&mut listing(INDEXES, &["orders"]), vec![estimate(1, of[0]), estimate(2, of[1])], true)
+        };
+        assert_eq!(estimates([4_294_967_295, 0]), [named("orders", "by_day", 0)], "the index is there without them");
+        assert_eq!(estimates([7, 0]), [named("orders", "by_day", 2)]);
+    }
+
+    /// Only a login that may read `performance_schema` learns who holds a table. Any other one still gets its list.
+    #[test]
+    fn a_login_that_may_not_see_who_holds_a_table_is_answered_without_it() {
+        let denied = || Error::new(ErrorCode::PermissionDenied, "SELECT command denied for table 'metadata_locks'");
+        for recipe in [Kind::Tables, Kind::Indexes, Kind::Sequences].map(Recipe::Catalog) {
+            let mut streams =
+                if recipe == Recipe::Catalog(Kind::Sequences) { started(recipe) } else { listing(recipe, &["orders"]) };
+            assert_eq!(streams.held, HeldTables::LeftOut);
+            assert!(!streams.finish(Err(denied()), TOOK, &budget()).unwrap(), "{} asks again", recipe.source());
+            assert_eq!(streams.held, HeldTables::Asked);
+            assert!(streams.begin(&budget()).unwrap().is_some_and(|source| source.recipe == recipe));
+            assert!(streams.finish(Err(denied()), TOOK, &budget()).is_err(), "it may not read the list itself");
+        }
+        for mut other in
+            [started(Recipe::Catalog(Kind::Columns)), started_on(Flavor::Mariadb, Recipe::Catalog(Kind::Sequences))]
+        {
+            assert!(other.finish(Err(denied()), TOOK, &budget()).is_err(), "it would be the same statement");
+        }
     }
 
     /// The rows of the tables before are there, and nobody has to throw them away.

@@ -90,7 +90,7 @@ async fn acquire_with_event_validation(
     };
     let workload = collect_workload(&mut reader, host, &probe, options, &digest_status).await;
     let mut table_counters = Coverage::default();
-    let tables_result = tables(&mut reader, &db, &mut table_counters).await;
+    let tables_result = tables(&mut reader, &probe, &mut table_counters).await;
     let columns_result = columns(&mut reader, &db, &probe).await;
     let writes = writes_by_table(tables_result.as_deref().unwrap_or_default());
     let indexes_result = indexes(&mut reader, &db, &probe, &writes).await;

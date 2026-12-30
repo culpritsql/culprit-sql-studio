@@ -5,6 +5,7 @@ use culprit_model::{
 };
 use culprit_protocol::{CollectionBudget, CollectionDescriptionFields, ObservationFrame, Sample, SourcePartition};
 
+use crate::catalog::HeldTables;
 use crate::{
     ID, catalog, checks, jobs, operations,
     reads::{self, Availability, AvailabilityRule, Flavor, ServerFeatures, session::Value},
@@ -103,9 +104,11 @@ fn availability_uses_the_native_product_and_version() {
 fn a_read_of_two_views_lists_the_tables_of_one_of_them_first() {
     let statements = [
         catalog::INNODB_LEAVES.into(),
-        catalog::auto_increment_query(Flavor::Mysql).into(),
-        catalog::auto_increment_query(Flavor::Mariadb).into(),
-        catalog::tables_query(),
+        catalog::auto_increment_query(Flavor::Mysql, "8.4.0", HeldTables::LeftOut),
+        catalog::auto_increment_query(Flavor::Mysql, "8.4.0", HeldTables::Asked),
+        catalog::auto_increment_query(Flavor::Mariadb, "11.8.0-MariaDB", HeldTables::LeftOut),
+        catalog::tables_query(Flavor::Mysql, "8.4.0", HeldTables::LeftOut),
+        catalog::tables_query(Flavor::Mariadb, "11.8.0-MariaDB", HeldTables::LeftOut),
         catalog::foreign_keys_query(),
     ];
     for sql in statements {
@@ -114,7 +117,7 @@ fn a_read_of_two_views_lists_the_tables_of_one_of_them_first() {
         assert_eq!(sql.matches("exact_name = CAST(").count(), 1, "{sql}");
         assert_eq!(catalog::schema_parameters(&sql, "Sales"), vec![Value::from("Sales"); 2], "{sql}");
     }
-    let one = catalog::Kind::Columns.query(Flavor::Mysql, "8.4.0", 7);
+    let one = catalog::Kind::Columns.query(Flavor::Mysql, "8.4.0", 7, HeldTables::LeftOut);
     assert_eq!(catalog::schema_parameters(&one, "Sales"), [Value::from("Sales")]);
 }
 
@@ -125,7 +128,7 @@ fn a_part_of_a_list_names_its_tables_in_each_view_and_binds_every_name() {
     let new = ["Orders".to_owned(), "a,b'?".to_owned()];
     for flavor in [Flavor::Mysql, Flavor::Mariadb] {
         for (kind, views) in [(Kind::Tables, 2), (Kind::Indexes, 1)] {
-            let every = kind.query(flavor, "10.6.19", 17);
+            let every = kind.query(flavor, "10.6.19", 17, HeldTables::LeftOut);
             for (of, condition, bound) in [
                 (OfTables::Every, "", vec![]),
                 (
@@ -151,10 +154,10 @@ fn a_part_of_a_list_names_its_tables_in_each_view_and_binds_every_name() {
 
 #[test]
 fn catalog_sql_keeps_values_bound() {
-    let sql = catalog::Kind::Indexes.query(Flavor::Mysql, "8.0.19", 17);
+    let sql = catalog::Kind::Indexes.query(Flavor::Mysql, "8.0.19", 17, HeldTables::LeftOut);
     assert!(sql.contains("IS_VISIBLE") && sql.contains("TABLE_SCHEMA=CAST(? AS BINARY)"));
     assert!(sql.ends_with("LIMIT 17") && !sql.contains("EXPRESSION"));
-    let mariadb = catalog::Kind::Indexes.query(Flavor::Mariadb, "10.11.9", 17);
+    let mariadb = catalog::Kind::Indexes.query(Flavor::Mariadb, "10.11.9", 17, HeldTables::LeftOut);
     assert!(mariadb.contains("IGNORED") && !mariadb.contains("IS_VISIBLE"));
 }
 
@@ -497,11 +500,15 @@ fn a_list_with_a_limit_has_the_same_first_rows_each_time() {
             Histograms,
             Sequences,
         ] {
-            let sql = kind.query(flavor, version, 7);
+            let sql = kind.query(flavor, version, 7, HeldTables::LeftOut);
             assert!(sql.ends_with(" LIMIT 7") && sql.matches("ORDER BY ").count() == 1, "{sql}");
         }
-        let sequences = Sequences.query(flavor, version, 7);
-        assert!(sequences.contains(" ORDER BY t.AUTO_INCREMENT/CASE ") && sequences.ends_with(" DESC, name LIMIT 7"));
+        let sequences = Sequences.query(flavor, version, 7, HeldTables::LeftOut);
+        let next = match flavor {
+            Flavor::Mysql => "IF(held.its_name IS NULL, t.AUTO_INCREMENT, NULL)",
+            Flavor::Mariadb => "t.AUTO_INCREMENT",
+        };
+        assert!(sequences.contains(&format!(" ORDER BY {next}/CASE ")) && sequences.ends_with(" DESC, name LIMIT 7"));
         for kind in [operational::Kind::Waits, operational::Kind::Files, operational::Kind::Tables] {
             let sql = kind.query(flavor, version, 7);
             assert!(sql.contains("SUM_TIMER_WAIT DESC") && sql.ends_with("_NAME LIMIT 7"), "{sql}");

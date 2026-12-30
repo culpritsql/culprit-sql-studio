@@ -6,7 +6,7 @@ use culprit_model::{Capability, Error, MissingCapability, Platform, Profile, Res
 use culprit_mysql_portable::{PROFILE, advice_fragments as advice};
 
 use crate::{
-    catalog::RESOLVE_SCHEMA,
+    catalog::{HeldTables, NO_TABLE, RESOLVE_SCHEMA},
     grants::Grants,
     reads::{Flavor, NativeEvidenceRow, ScanRow, capture::recipes::rights},
 };
@@ -23,8 +23,20 @@ pub fn probe_sql() -> String {
     )
 }
 
-/// Bind the resolved database name.
-pub const DATABASE_SIZE_SQL: &str = "SELECT SUM(DATA_LENGTH + INDEX_LENGTH) AS size FROM information_schema.TABLES WHERE TABLE_SCHEMA=CAST(? AS BINARY)";
+/// Bind the resolved database name. The size is unknown if a change holds one of the tables.
+pub fn database_size_query(flavor: Flavor, version: &str, held: HeldTables) -> String {
+    let held = held.of(flavor, version, "t");
+    let [rows, data, indexes] = ["TABLE_ROWS", "DATA_LENGTH", "INDEX_LENGTH"].map(|column| held.unless_held(column));
+    let mut size = format!("SUM({data} + {indexes})");
+    if HeldTables::exist_on(flavor, version) {
+        size = format!("IF(SUM({rows} = {NO_TABLE} AND {data} = 0), NULL, {size})");
+    }
+    if held.are_left_out {
+        size = format!("IF(COUNT(held.its_name) = 0, {size}, NULL)");
+    }
+    let held = held.join();
+    format!("SELECT {size} AS size FROM information_schema.TABLES t {held} WHERE TABLE_SCHEMA=CAST(? AS BINARY)")
+}
 
 /// Bind server uptime in whole seconds (`u64`).
 pub const STARTED_AT_SQL: &str =
