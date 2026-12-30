@@ -100,7 +100,7 @@ const NOT_ASKED: [(&str, Releases, &str); 14] = [
         "no request waits for a page of tempdb. Only the trial of the costs has one",
     ),
     ("mssql.full-text-populations", EVERY, "no table has a full-text index. The tests in full_text.rs make one"),
-    ("mssql.query-history", EVERY, "Query Store has no finished hour. The test in history.rs has a finished minute"),
+    (HISTORY, EVERY, "Query Store has no hour of yesterday. The test in history.rs has a finished minute"),
     (
         "mssql.readable-secondary-recovery",
         EVERY,
@@ -128,6 +128,10 @@ const FINDS_ROWS: [&str; 6] = [
     "mssql.retained-plans",
     "mssql.statement-definitions",
 ];
+
+/// It's asked about yesterday, because the server of the live jobs is always younger. Its last hour is there only in a run
+/// that passes a full hour, so the test would find something else in that run than in all the others.
+const HISTORY: &str = "mssql.query-history";
 
 /// Its question is about a request that a poll saw after it had run for long, so the others come first.
 const ASKED_LAST: &str = "mssql.statement-definitions";
@@ -398,7 +402,8 @@ async fn ask_both(
             row.has_waited(MssqlRequestExecution::KEEPS_PLAN_HANDLE_AFTER_MS).await;
         }
         // Only an administrator sees everything that a question starts from.
-        let question = Box::pin(question(&mut administrator, &recipe, Some(&server), &last_hour())).await;
+        let hour = whole_hour(if id == HISTORY { 24 } else { 0 });
+        let question = Box::pin(question(&mut administrator, &recipe, Some(&server), &hour)).await;
         let not_asked = NOT_ASKED.iter().find(|(read, releases, _)| *read == id && releases.contains(&release));
         let request = match question {
             Ok((subject, selection)) => {
@@ -574,8 +579,8 @@ fn only_a_right_that_changes_something_on_this_server_helps() {
     assert!(!says("VIEW DATABASE STATE") && !says("VIEW DATABASE PERFORMANCE STATE"), "it has that one");
 }
 
-/// The one before this hour.
-fn last_hour() -> Value {
+/// The one that ended so many hours before the last full hour.
+fn whole_hour(before: i64) -> Value {
     let at = |hours_ago| (Utc::now() - TimeDelta::hours(hours_ago)).format("%Y-%m-%dT%H:00:00Z").to_string();
-    json!({"window": [at(1), at(0)]})
+    json!({"window": [at(before + 1), at(before)]})
 }
