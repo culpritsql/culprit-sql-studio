@@ -40,7 +40,9 @@ fn is_unsorted(sql: &str) -> bool {
         number.parse::<u32>().is_ok_and(|rows| rows <= 2)
     };
     let limit = ["SELECT TOP", " LIMIT "].iter().find_map(|word| outer.rfind(word).map(|at| at + word.len()));
-    limit.is_some_and(|at| !is_few(&sql[at..])) && !outer.contains("ORDER BY")
+    // Nobody can give `SHOW` an order.
+    let is_shown = outer.split_whitespace().find(|word| !["/*", "CULPRIT", "*/"].contains(word)) == Some("SHOW");
+    limit.is_some_and(|at| !is_few(&sql[at..])) && !outer.contains("ORDER BY") && !is_shown
 }
 
 /// The statement in one line, with one space between two words.
@@ -152,6 +154,7 @@ mod tests {
             "SELECT * FROM leaks ORDER BY name LIMIT 5",
             "SELECT TOP (@P1) * FROM leaks ORDER BY name",
             "SELECT TOP (1) * FROM leaks",
+            "/* culprit */ SHOW WARNINGS LIMIT 2000",
             "SELECT * FROM leaks WHERE deck=(SELECT id FROM decks LIMIT 5) AND name<>'é' LIMIT 2",
         ] {
             assert!(!is_unsorted(sorted), "{sorted}");

@@ -46,51 +46,57 @@ pub const QUESTIONS: Questions = Questions {
     ],
     opened_by: &[
         (
-            Opener::Read("mysql.activity", First::Anywhere("Nobody has looked yet at which rows a cut list keeps.")),
+            Opener::Read(
+                "mysql.activity",
+                First::Sorted("CASE WHEN trx.trx_state='LOCK WAIT' OR t.PROCESSLIST_STATE IN ("),
+            ),
             &["LockWait", "LongRequest", "ClientWait"],
         ),
         (Opener::Read("mysql.deadlock-history", First::All("The server keeps only its last deadlock.")), &["Deadlock"]),
         (
             Opener::Read(
                 "mysql.native-failures",
-                First::Anywhere("Nobody has looked yet at which rows a cut list keeps."),
+                First::Sorted(
+                    "PRIO<>'Error', ROW_NUMBER() OVER (PARTITION BY PRIO<>'Error', ERROR_CODE ORDER BY LOGGED DESC)",
+                ),
             ),
             &["LoggedFailure"],
         ),
         (
-            Opener::Read(
-                "mysql.statement-counters",
-                First::Anywhere("Nobody has looked yet at which rows a cut list keeps."),
-            ),
+            // The digests get their places by each kind of work, also by their failed runs.
+            Opener::Read("mysql.statement-counters", First::Picked("ROW_NUMBER() OVER (ORDER BY SUM_ERRORS DESC)")),
             &["HeavyStatement", "FailingStatement", "MysqlDigestRegression"],
         ),
         (
-            Opener::Read("mysql.replication", First::Anywhere("Nobody has looked yet at which rows a cut list keeps.")),
+            Opener::Read("mysql.replication", First::All("The server shows every channel that it has.")),
             &["ChannelStopped"],
         ),
         (
-            Opener::Read("mysql.operational", First::Anywhere("Nobody has looked yet at which rows a cut list keeps.")),
+            Opener::Read("mysql.operational", First::All("The read asks for each of these counters by its name.")),
             &["ConnectionRefusals", "InnodbPurgeBacklog", "InnodbWaits"],
         ),
         (
-            Opener::Read("mysql.sequences", First::Anywhere("Nobody has looked yet at which rows a cut list keeps.")),
+            Opener::Read(
+                "mysql.sequences",
+                First::Sorted("t.AUTO_INCREMENT/CASE WHEN c.COLUMN_TYPE LIKE 'tinyint%unsigned%' THEN 255E0"),
+            ),
             &["AutoIncrementBoundary"],
         ),
         (
-            Opener::Read(
-                "mysql.group-replication",
-                First::Anywhere("Nobody has looked yet at which rows a cut list keeps."),
-            ),
+            Opener::Read("mysql.group-replication", First::All("A group has at most nine members.")),
             &["GroupMemberUnreachable", "GroupMemberError", "GroupMemberGone", "ReplicationMemberChange"],
         ),
         (
-            Opener::Read("mariadb.galera", First::Anywhere("Nobody has looked yet at which rows a cut list keeps.")),
+            Opener::Read(
+                "mariadb.galera",
+                First::All("A server answers only for itself, with a fixed list of values."),
+            ),
             &["GaleraNonPrimary", "GaleraDisconnected", "ReplicationMemberChange"],
         ),
         (
             Opener::Read(
                 "mariadb.thread-pool",
-                First::Anywhere("Nobody has looked yet at which rows a cut list keeps."),
+                First::Sorted("IS_STALLED AND QUEUE_LENGTH > 0 DESC, QUEUE_LENGTH DESC"),
             ),
             &["ThreadPoolGroupStalled"],
         ),
