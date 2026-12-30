@@ -111,7 +111,7 @@ impl ReadDeclaration {
     pub fn every_statement(&self) -> Result<Vec<String>> {
         let sent = measured::EVERY.iter().map(|release| {
             let version = release.first_version();
-            self.statements(Server { flavor: release.flavor(), version: &version, profiled: true })
+            self.statements(Server { flavor: release.flavor(), version: &version })
         });
         Ok(sent.collect::<Result<Vec<_>>>()?.concat())
     }

@@ -16,7 +16,7 @@ pub(in crate::reads::capture) fn declared(read: &ReadDeclaration, server: Server
     let ReadKind::Snapshot(kind) = read.kind else { return Err(native::invalid()) };
     let (recipes, budget) = (kind.recipes(), read.budget());
     let mut statements = vec![instance::connection_context_sql()];
-    statements.extend(member(read, &recipes, server));
+    statements.extend(member(&recipes, server));
     statements.push(crate::grants::SHOW_GRANTS_SQL.into());
     let layout = Layout::known();
     let mut lists = vec![];
@@ -53,11 +53,11 @@ pub(in crate::reads::capture) fn declared(read: &ReadDeclaration, server: Server
 }
 
 /// Which instance answers matters to only some datasets, and a small budget or a refused uptime leaves it unknown.
-/// A guard holds the instance for the whole read, so a read with one always names it.
-fn member(read: &ReadDeclaration, recipes: &[Recipe], server: Server<'_>) -> Vec<String> {
+/// The collector holds the instance of an approved read until it ends, so such a read always names it.
+fn member(recipes: &[Recipe], server: Server<'_>) -> Vec<String> {
     let owned = instance::member_sql(server.member(), false);
     match recipes {
-        _ if server.profiled && read.is_guarded() => vec![server.started_member()],
+        _ if server.profiled => vec![server.started_member()],
         [Recipe::Operational(Kind::Status), ..] => vec![owned],
         [Recipe::Replication | Recipe::Statements | Recipe::Definitions] if server.configuration().is_some() => {
             vec![instance::UPTIME_SHOW_SQL.into(), instance::member_sql(server.member(), true), owned]
