@@ -1,87 +1,53 @@
-# An incident that only ClickHouse has: rows for another node pile up, because sending them keeps failing. The read is there
-# already. Each step is one hand edit. When a step no longer fits the code, move it. When it takes one more, add it.
+# An incident that only SQL Server has: something keeps its log from being used again, and the log has grown large. The
+# read is there already. Each step is one hand edit. When a step no longer fits the code, move it. When it takes one more,
+# add it.
 what = "an incident for one engine"
-# What CI has beside the quick guards that this trial runs.
-builds = ["compiler", "message keys"]
-owner = "crates/engines/clickhouse/"
-# What exists when the work stops halfway: the engine knows the incident, and no row shows it.
-halfway = ["incident", "responsible", "own-work", "after-restart", "limit", "title", "next-step", "questions", "english"]
-# Rebuilds the generated message files. Forgetting it is a step too, but not a hand edit.
+# Those that can notice something here: it adds texts, and neither a source nor a package.
+guards = ["catalog ownership", "stale translations"]
+# What CI has besides, for `--build`. The tests of a running collector exist only with this feature.
+builds.compiler = ["cargo", "clippy", "--locked", "-p", "culprit-mssql", "--lib", "--no-deps", "--", "-D", "warnings"]
+builds."message keys" = ["cargo", "test", "--locked", "-p", "culprit-model", "--lib", "every_key_the_code_uses"]
+builds."test of every kind" = ["cargo", "test", "--locked", "-p", "culprit-mssql", "--lib", "every_trouble_in_a_row"]
+builds."running collector" = ["cargo", "test", "--locked", "--config", ".cargo/simulated-days.toml", "-p", "culprit-workspace", "--features", "culprit-workspace/adapter-conformance", "--lib", "every_trouble"]
+owner = "crates/engines/mssql/"
+# What exists when the work stops halfway: the incident with its rule and texts, and no list that has it.
+halfway = ["incident", "module", "english"]
+# Rebuilds the generated message files. Forgetting it is a step too, but not a hand edit. Neither is
+# `python3 -B dev/generated_bindings.py --write`, which needs a compiler. CI compares what that one writes.
 generate = ["dev/catalog.py", "bundle", "--write"]
 
 [[step]]
 name = "incident"
-file = "crates/engines/clickhouse/knowledge/src/evidence/incident.rs"
-within = "pub enum ClickHouseIncident {"
-after = "    DistributedSendBlocked,"
-insert = "    DistributedSendFailing,"
+file = "crates/engines/mssql/knowledge/src/resources/space/kept_log.rs"
+new = "kept_log.rs"
 
 [[step]]
-name = "responsible"
-file = "crates/engines/clickhouse/knowledge/src/evidence/incident.rs"
-within = "    pub fn responsible(self) -> Responsibility {"
-after = "        match self {"
-insert = "            Self::DistributedSendFailing => who::REPLICATION,"
+name = "module"
+file = "crates/engines/mssql/knowledge/src/resources/space.rs"
+after = "pub mod allocations;"
+insert = "pub(crate) mod kept_log;"
 
 [[step]]
-name = "own-work"
-file = "crates/engines/clickhouse/knowledge/src/evidence/incident.rs"
-within = "    pub fn is_the_work_of_the_query(self) -> bool {"
-after = "            | Self::DistributedSendBlocked"
-insert = "            | Self::DistributedSendFailing"
+name = "registration"
+file = "crates/engines/mssql/knowledge/src/diagnostic_signal/original.rs"
+within = "    shown by one row {"
+after = "        CleanupBoundary(CleanupBoundary),"
+insert = """
+        #[serde(rename = "mssql-kept-log")]
+        KeptLog as crate::resources::space::kept_log::KeptLog,"""
 
+# What is saved of it, the dataset that shows it, a row that opens it and one just below its limit. A test shows the first
+# one to a running collector.
 [[step]]
-name = "after-restart"
-file = "crates/engines/clickhouse/knowledge/src/evidence/incident.rs"
-within = "    pub fn after_restart(self) -> AfterRestart {"
-after = "            | Self::DistributedSendBlocked"
-insert = "            | Self::DistributedSendFailing"
-
-# A few failures are normal while another node starts.
-[[step]]
-name = "limit"
-file = "crates/engines/clickhouse/knowledge/src/evidence/incident.rs"
-within = "    pub fn incident_limit(self) -> IncidentLimit {"
-after = "        match self {"
-insert = "            Self::DistributedSendFailing => IncidentLimit::Repeats(10),"
-
-[[step]]
-name = "title"
-file = "crates/engines/clickhouse/knowledge/src/evidence/incident.rs"
-within = "    pub fn title(self) -> Message {"
-after = "        match self {"
-insert = '            Self::DistributedSendFailing => message!("provider.clickhouse.incident.send_failing.title"),'
-
-[[step]]
-name = "next-step"
-file = "crates/engines/clickhouse/knowledge/src/evidence/incident.rs"
-within = "    pub fn followup(self) -> Message {"
-after = "        match self {"
-insert = '            Self::DistributedSendFailing => message!("provider.clickhouse.incident.send_failing.followup"),'
-
-[[step]]
-name = "rule"
-file = "crates/engines/clickhouse/knowledge/src/evidence/incident.rs"
-within = "    pub fn incident(&self) -> Option<ClickHouseIncident> {"
-after = "            Self::DistributedQueue(row) if row.is_blocked == 1 && row.data_files > 0 => DistributedSendBlocked,"
-insert = "            Self::DistributedQueue(row) if row.error_count > 0 && row.data_files > 0 => DistributedSendFailing,"
-
-[[step]]
-name = "extent"
-file = "crates/engines/clickhouse/knowledge/src/evidence/incident.rs"
-within = "    pub fn incident_extent(&self) -> Extent {"
-after = "            Self::DistributedRegression(row) => row.more_time(),"
-insert = "            Self::DistributedQueue(row) => Extent::times(row.error_count),"
-
-[[step]]
-name = "questions"
-file = "crates/engines/clickhouse/knowledge/src/questions.rs"
-after = "    DistributedSendBlocked => Asks::OwnReport,"
-insert = "    DistributedSendFailing => Asks::OwnReport,"
+name = "example"
+file = "crates/engines/mssql/knowledge/src/diagnostic_signal/original/saved.jsonl"
+after = '{"saved":{"kind":"mssql-worker-queue"}}'
+insert = '{"saved":{"kind":"mssql-kept-log"},"dataset":"operational","rows":[{"kind":"operational-space","data":{"kind":"log","population":"database-transaction-log","observed_at":"2026-01-02T03:04:05Z","database":null,"scope":"database","native_name":null,"total_bytes":"214748364800","used_bytes":"107374182400","limit_bytes":null,"growth_enabled":true,"reuse_wait":"LOG_BACKUP","parts":[]}},{"kind":"operational-space","data":{"kind":"log","population":"database-transaction-log","observed_at":"2026-01-02T03:04:05Z","database":null,"scope":"database","native_name":null,"total_bytes":"214748364800","used_bytes":"107374182399","limit_bytes":null,"growth_enabled":true,"reuse_wait":"LOG_BACKUP","parts":[]}}]}'
 
 [[step]]
 name = "english"
-file = "crates/engines/clickhouse/locales/knowledge/en.json"
+file = "crates/engines/mssql/locales/knowledge/en.json"
 [step.messages]
-"provider.clickhouse.incident.send_failing.followup" = "Check whether this node reaches the other shard, and whether the table there accepts the rows."
-"provider.clickhouse.incident.send_failing.title" = "Rows for another node wait here, because sending them keeps failing"
+"incident.mssql.kept_log.action" = "Find out what the log waits for. For LOG_BACKUP, look at the last log backups. For ACTIVE_TRANSACTION, end the oldest transaction or shorten it."
+"incident.mssql.kept_log.title" = "The log has grown large, because its space can't be used again"
+"incident.mssql.kept_log.verify" = "Check that less of the log is in use after that."

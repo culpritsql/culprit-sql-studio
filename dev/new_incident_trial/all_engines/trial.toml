@@ -2,11 +2,17 @@
 # source already have the numbers. Each step is one hand edit.
 # When a step no longer fits the code, move it. When adding an incident needs one more edit, add a step.
 what = "an incident for all engines"
-# What CI has beside the quick guards that this trial runs.
-builds = ["compiler", "message keys"]
+# Those that can notice something here: it adds texts, and neither a source nor a package.
+guards = ["catalog ownership", "stale translations"]
+# What CI has besides, for `--build`. The tests of a running collector exist only with this feature.
+builds.compiler = ["cargo", "clippy", "--locked", "-p", "culprit-checks", "-p", "culprit-core", "-p", "culprit-workspace", "--features", "culprit-workspace/adapter-conformance", "--lib", "--tests", "--no-deps", "--", "-D", "warnings"]
+builds."message keys" = ["cargo", "test", "--locked", "-p", "culprit-model", "--lib", "every_key_the_code_uses"]
+builds."running collector" = ["cargo", "test", "--locked", "--config", ".cargo/simulated-days.toml", "-p", "culprit-workspace", "--features", "culprit-workspace/adapter-conformance", "--lib", "every_trouble"]
 owner = "crates/culprit-checks/"
 # What exists when the work stops halfway: the incident with its rule and texts, and no engine that says what it asks.
 halfway = ["measure", "measure-work", "trigger", "incident", "module", "english"]
+# Rebuilds the generated message files. Forgetting it is a step too, but not a hand edit. Neither is
+# `python3 -B dev/generated_bindings.py --write`, which needs a compiler. CI compares what that one writes.
 generate = ["dev/catalog.py", "bundle", "--write"]
 
 [[step]]
@@ -41,19 +47,19 @@ insert = '        SharedTrigger::LogHeavyStatement => Asks::Nothing { reason: "C
 [[step]]
 name = "mssql"
 file = "crates/engines/mssql/knowledge/src/questions.rs"
-after = "        SharedTrigger::Deadlock | SharedTrigger::HeavyStatement => Asks::OwnReport,"
+after = "        SharedTrigger::Deadlock | SharedTrigger::LoggedFailure | SharedTrigger::HeavyStatement => Asks::OwnReport,"
 insert = "        SharedTrigger::LogHeavyStatement => Asks::OwnReport,"
 
 [[step]]
 name = "mysql"
 file = "crates/engines/mysql/knowledge/src/questions.rs"
-after = "        SharedTrigger::Deadlock | SharedTrigger::HeavyStatement | SharedTrigger::FailingStatement => Asks::OwnReport,"
+after = "        | SharedTrigger::FailingStatement => Asks::OwnReport,"
 insert = '        SharedTrigger::LogHeavyStatement => Asks::Nothing { reason: "MySQL has no such number for a statement." },'
 
 [[step]]
 name = "postgres"
 file = "crates/engines/postgres/knowledge/src/questions.rs"
-after = "        SharedTrigger::Deadlock | SharedTrigger::HeavyStatement => Asks::OwnReport,"
+after = "        SharedTrigger::Deadlock | SharedTrigger::LoggedFailure | SharedTrigger::HeavyStatement => Asks::OwnReport,"
 insert = "        SharedTrigger::LogHeavyStatement => Asks::OwnReport,"
 
 [[step]]
@@ -91,3 +97,17 @@ file = "crates/culprit-checks/locales/checks/en.json"
 "check.work_share.log.hour_so_far" = "In the hour that started at {time}, it had written {own} of {whole} of the log so far ({share})."
 "check.work_share.log.title" = "One statement wrote {share} of the log in an hour"
 "check.work_share.log.title_so_far" = "One statement wrote {share} of the log within {minutes, plural, one {# minute} other {# minutes}}"
+
+# It happens once while the collector runs.
+[[step]]
+name = "proof"
+file = "crates/culprit-workspace/src/source_host/tests/startup/acceptance/every_trouble.rs"
+within = "async fn caused(trigger: SharedTrigger) -> Caused {"
+after = "    match trigger {"
+insert = """
+        SharedTrigger::LogHeavyStatement => Caused {
+            server: with_a_last_hour_of(Work { log_bytes: Some(5 << 30), ..ran(CLOSES_DAYS.id, 1_000, 1_000, 0) }).await,
+            hours: 4,
+            title: "One statement wrote 100% of the log in an hour",
+            who: is_responsible(CLOSES_DAYS_MASKED),
+        },"""

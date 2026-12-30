@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Add a real shared check to a scratch copy, count its hand edits and find the forgotten steps that no guard notices.
 
-    python3 -B dev/shared_check_trial.py <scratch folder>
+    python3 -B dev/shared_check_trial.py <scratch folder> [--of new_incident_trial/one_engine [--build]]
 
-It runs the guards that need no compiler, and names each step that only a build or a test of the owner notices.
+It runs the guards that need no compiler, and names each step that it didn't try because only a build or a test notices it.
+With `--build` it runs those too, for a trial whose steps file has their commands. That takes many minutes.
 `shared_check_trial/trial.toml` lists the steps. Each is left out once, and once the work stops halfway. The trial's own
 tests are removed first, so only the repo's normal guards can notice. A result that differs from
 `shared_check_trial/expected.toml` fails, in either direction: when a gap is closed, its entry has to go.
-`captured_read_trial.py` does the same for a SQL Server read, and `--of new_incident_trial/one_engine` for what is in that
-folder.
+`captured_read_trial.py` does the same for a SQL Server read, and `--of` for what is in that folder.
 """
 import argparse
 from collections import Counter
@@ -59,10 +59,11 @@ SHARED_CHECK = Addition("a shared check", ROOT / "dev/shared_check_trial", FAST,
                         ("message keys", "compiler", "owner's tests", "boundaries"))
 
 
-def described(folder):
-    """A trial whose steps file says itself what it adds."""
+def described(folder, build=False):
+    """A trial whose steps file says itself what it adds, and how to run what CI has besides."""
     spec = tomllib.loads((definition := ROOT / "dev" / folder).joinpath("trial.toml").read_text(encoding="utf-8"))
-    return Addition(spec["what"], definition, FAST, tuple(spec["builds"]))
+    guards, builds = {name: FAST[name] for name in spec["guards"]}, spec["builds"]
+    return Addition(spec["what"], definition, guards | builds if build else guards, () if build else tuple(builds))
 
 
 class TrialError(Exception):
@@ -175,6 +176,10 @@ class Trial:
             files[step["file"]] = text
         return files
 
+    def has_own_tests(self):
+        """A test over everything that is registered can cover the addition too. Then it needs none, and forgets none."""
+        return self.files() != self.files(own_tests=True)
+
     def write(self, files):
         """Leave an unchanged file alone, so Cargo rebuilds only what a step touches."""
         for name, text in files.items():
@@ -205,7 +210,10 @@ def run(command, tree):
     result = subprocess.run(command, cwd=tree, env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             text=True)
     output = result.stdout.replace(f"{tree}/", "").strip()
-    return (output or f"exit code {result.returncode}") if result.returncode else ""
+    if result.returncode:
+        return output or f"exit code {result.returncode}"
+    # A filter that finds nothing passes too, and would let every step pass.
+    return "it ran no test" if "\nrunning 0 tests\n" in output else ""
 
 
 def reason(output):
@@ -271,8 +279,8 @@ def trial_run(addition, scratch):
         print(f"\n{'Left out':20}Noticed by")
         # The messages differ only in the last steps, so the packages that embed them are built once before those.
         halfway = [name for name in names if name not in trial.halfway]
-        for name, omit in [("own tests", []), ("abandoned halfway", halfway), *((name, [name]) for name in names),
-                           *([("generate", ["generate"])] if trial.generate else [])]:
+        for name, omit in [*([("own tests", [])] if trial.has_own_tests() else []), ("abandoned halfway", halfway),
+                           *((name, [name]) for name in names), *([("generate", ["generate"])] if trial.generate else [])]:
             guard, output = trial.noticed_by(guards, omit)
             results[name] = guard
             if name == "own tests":
@@ -284,6 +292,9 @@ def trial_run(addition, scratch):
         for step in trial.steps:
             if "pinned" in step:
                 print(f"{step['name']:20}not tried: {step['pinned']} fails")
+        if left := [name for name, guard in results.items()
+                    if guard == UNNOTICED and expected["noticed_by"].get(name) in addition.builds]:
+            print(f"\nNot tried, because only a build or a test notices it: {', '.join(left)}")
     return differences(addition.what, expected, len(trial.steps), outside, results, addition.builds)
 
 
@@ -291,8 +302,11 @@ def main(addition, description):
     parser = argparse.ArgumentParser(description=description, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("scratch", type=Path, help="folder for the temporary copy, outside this checkout")
     parser.add_argument("--of", metavar="FOLDER", help="add what is described in this folder of dev/ instead")
+    parser.add_argument("--build", action="store_true", help="try every step, also with the compiler and the tests")
     options = parser.parse_args()
-    addition = described(options.of) if options.of else addition
+    if options.build and not options.of:
+        parser.error("--build needs --of: only such a trial says how to run its builds")
+    addition = described(options.of, options.build) if options.of else addition
     scratch = options.scratch.resolve()
     if scratch.is_relative_to(ROOT):
         parser.error("the scratch folder must be outside this checkout")

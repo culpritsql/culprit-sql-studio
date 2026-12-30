@@ -1,0 +1,65 @@
+//! Something keeps the server from using the space of its log again, and the log has grown large.
+use super::{MssqlOperationalSpace, StoragePopulation};
+use crate::{
+    dataset::IncidentFamily,
+    facts::MssqlFact,
+    recorded_troubles::{RecordedCase, RecordedKind, RecordedWords, ShownByRow},
+};
+use culprit_check_kit::{
+    declared_incident::CaseWords,
+    incident_limit::{Extent, IncidentLimit},
+};
+use culprit_model::{Counter, message};
+use culprit_protocol::{
+    diagnostic_revision::{AfterRestart, IncidentRecovery},
+    recipes::Asks,
+};
+
+pub struct KeptLog;
+
+impl RecordedCase for KeptLog {
+    type Seen = MssqlOperationalSpace;
+    const KIND: RecordedKind<Self> = RecordedKind {
+        asks: Asks::OwnReport,
+        // A log waits for its next backup all the time. Chosen, not measured.
+        limit: IncidentLimit::Bytes(100 << 30),
+        responsible: crate::who::LOG_REUSE,
+        over: IncidentRecovery::Listed(AfterRestart::GoesOn),
+        shown_by: |log| {
+            let kept = is_the_log(log) && log.reuse_wait.as_deref().is_some_and(|reason| reason != "NOTHING");
+            kept.then(|| Extent::of_bytes(log.used_bytes.map(Counter::get)))
+        },
+        words: RecordedWords::Own(CaseWords {
+            title: |_| message!("incident.mssql.kept_log.title"),
+            next_step: |_| message!("incident.mssql.kept_log.action"),
+            verify: |_| message!("incident.mssql.kept_log.verify"),
+        }),
+    };
+    const FAMILY: Option<IncidentFamily> = Some(IncidentFamily::WorkerQueues);
+
+    fn is_valid(&self) -> bool {
+        true
+    }
+
+    fn happens_to(&self) -> Option<Vec<&str>> {
+        Some(Vec::new())
+    }
+}
+
+impl ShownByRow for KeptLog {
+    fn row<Request, Source, Row>(fact: &MssqlFact<Request, Source, Row>) -> Option<&MssqlOperationalSpace> {
+        if let MssqlFact::MssqlOperationalSpace(space) = fact { Some(space) } else { None }
+    }
+
+    fn kept(_: &MssqlOperationalSpace) -> Option<Self> {
+        Some(Self)
+    }
+
+    fn is_over(log: &MssqlOperationalSpace) -> bool {
+        is_the_log(log) && log.reuse_wait.as_deref() == Some("NOTHING")
+    }
+}
+
+fn is_the_log(space: &MssqlOperationalSpace) -> bool {
+    space.population == StoragePopulation::DatabaseTransactionLog
+}

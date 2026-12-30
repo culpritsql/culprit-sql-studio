@@ -1,6 +1,7 @@
 """The trial runs on a tiny repository whose only guard compares its rules with its list."""
 import contextlib
 import io
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -113,6 +114,10 @@ class SharedCheckTrial(unittest.TestCase):
         self.edit("trial/expected.toml", 'list = "listed"', 'list = "UNNOTICED"')
         self.assertEqual(self.run_trial()[0], ["list: listed notices this now, but the list says UNNOTICED"])
 
+    def test_an_addition_without_tests_of_its_own_forgets_none(self):
+        self.edit("trial/rule.rs", "#[cfg(test)]\nmod tests {}\n", "")
+        self.assertEqual(self.run_trial()[0], ["own tests: only in the list"])
+
     def test_one_more_necessary_edit_fails_until_it_is_a_step_and_then_until_it_is_allowed(self):
         (self.root / "extra.txt").write_text("early\n", encoding="utf-8")
         self.guards(listed="list.txt", extra="extra.txt")
@@ -160,12 +165,28 @@ class SharedCheckTrial(unittest.TestCase):
         self.assertEqual(trial.differences(*result, builds=("compiler",)), [])
         self.assertEqual(trial.differences(*result), ["rule: compiler used to notice this, now nothing does"])
 
+    def test_the_quick_run_names_what_it_leaves_to_a_build_and_the_full_run_tries_it(self):
+        build = json.dumps([sys.executable, "listed.py", "labels.txt"])
+        self.edit("trial/trial.toml", "owner =", f'what = "a rule"\nguards = ["listed"]\nbuilds.compiler = {build}\nowner =')
+        self.edit("trial/expected.toml", 'label = "UNNOTICED"', 'label = "compiler"')
+        with mock.patch.dict(trial.FAST, self.addition.guards):
+            quick, full = trial.described(self.trial), trial.described(self.trial, build=True)
+        for self.addition, left in ((quick, True), (full, False)):
+            problems, output = self.run_trial()
+            self.assertEqual(problems, [])
+            self.assertEqual("because only a build or a test notices it: label\n" in output, left)
+
     def test_the_reason_is_the_error_and_not_the_last_line(self):
         self.assertEqual(trial.reason("   Compiling a\nerror: no module `often`\n\nerror: aborting"),
                          "error: no module `often`")
         self.assertEqual(trial.reason("thread 'a' panicked at lib.rs:3:5:\nkeys not in English\nnote: run with"),
                          "keys not in English")
         self.assertEqual(trial.reason("loading\nnot listed"), "not listed")
+
+    def test_a_command_that_runs_no_test_proves_nothing(self):
+        for ran, said in (("0 tests", "it ran no test"), ("1 test", "")):
+            command = (sys.executable, "-c", f"print('compiled', 'running {ran}', 'test result: ok', sep=chr(10))")
+            self.assertEqual(trial.run(command, self.trial), said)
 
 
 class TodaysSource(unittest.TestCase):
@@ -178,7 +199,8 @@ class TodaysSource(unittest.TestCase):
                 self.assertNotEqual(today.files(), today.before)
                 left_out = {step["name"] for step in today.steps if "pinned" not in step}
                 noticed = expected["noticed_by"]
-                also = {"own tests", "abandoned halfway", *(["generate"] if today.generate else [])}
+                also = {"abandoned halfway", *(["generate"] if today.generate else []),
+                        *(["own tests"] if today.has_own_tests() else [])}
                 self.assertEqual(noticed.keys(), left_out | also)
                 edits = trial.edits_outside(today)
                 self.assertEqual(trial.differences(addition.what, expected, len(today.steps), edits, noticed), [])

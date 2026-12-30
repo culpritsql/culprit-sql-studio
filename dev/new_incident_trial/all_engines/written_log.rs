@@ -46,14 +46,3 @@ fn hour(work: &HeavyWork, time: MessageValue, is_over: bool) -> Message {
         message!("check.work_share.log.hour_so_far", time = time, own = own, whole = whole, share = percent(work))
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_gigabyte_of_the_log_is_the_least() {
-        let kind = HourIncident::that_looks_at(HeavyMeasure::LogBytes);
-        assert_eq!((kind.trigger, kind.limit.least), (SharedTrigger::LogHeavyStatement, 1_073_741_824.0));
-    }
-}
