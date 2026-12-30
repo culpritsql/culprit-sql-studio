@@ -156,6 +156,8 @@ fn the_list_is_only_made_for_a_backlog_and_a_short_queue() {
             let (list, _) = list.split_once(" LIMIT 100000) t").unwrap();
             assert!(list.contains("@@GLOBAL.innodb_max_purge_lag>0 AND "), "{version}: {list}");
             assert_eq!(list.contains("<=200"), is_dear, "{version}: {list}");
+            // Whoever can be responsible comes first, so a few rows are enough.
+            assert!(sql.ends_with("ORDER BY surely DESC, seconds DESC, t.trx_mysql_thread_id LIMIT 20"), "{sql}");
         }
     }
 }

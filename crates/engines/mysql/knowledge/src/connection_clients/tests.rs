@@ -131,8 +131,8 @@ fn connections_that_are_closed_by_now_leave_open_who_had_the_most_until_too_few_
 fn many_small_clients_are_an_even_spread_although_the_list_ends_before_the_last() {
     let rows = |listed: usize| (0..listed).map(|n| client(&format!("job-{n}"), 1, 98)).collect::<Vec<_>>();
     let is_spread = |listed| said(&seen(&rows(listed), None)).contains(TOO_SMALL_FOR_ALL);
-    assert!(is_spread(MOST_CLIENTS));
-    assert!(!is_spread(MOST_CLIENTS - 1), "79 connections belong to nobody in the list");
+    assert!(is_spread(20));
+    assert!(!is_spread(19), "79 connections belong to nobody in the list");
 }
 
 #[test]

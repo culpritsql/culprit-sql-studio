@@ -954,6 +954,13 @@ fn a_scan_names_every_right_that_opens_the_statistics_of_innodb() {
     assert_eq!(named.right.split(" + ").collect::<BTreeSet<_>>(), needed);
 }
 
+/// A schedule asks each minute only what can't send more than this. With one statement more, the sessions would be looked at
+/// every five minutes, and a lock that is gone by then would never open an incident.
+#[test]
+fn a_look_at_the_sessions_may_send_no_more_than_a_schedule_lets_it_each_minute() {
+    assert_eq!(ReadKind::Activity.declared().budget().max_queries, 26);
+}
+
 /// The numbers are the most that one such question costs a server.
 #[test]
 fn a_question_about_a_lock_is_no_regular_read_and_has_a_limit_of_its_own() {
