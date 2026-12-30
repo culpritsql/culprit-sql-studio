@@ -72,6 +72,9 @@ async fn session(config: Config, application: String, sql: String, number: u64, 
 
 pub async fn hold(mut config: Config, application: &str, count: u64, repeats: bool, sql: &str) {
     config.application_name(application);
+    // Many of them wait for a lock until the end. Without this the driver stops listening after 30 seconds and calls that a
+    // refused statement, while the server goes on with it.
+    config.command_timeout(None);
     let counts = Arc::new(Counts::default());
     let wait_for = async |opened| {
         while counts.opened.load(Ordering::Relaxed) < opened {
