@@ -69,6 +69,11 @@ SIZES = {
     "sequences": dict(tables=20000, shapes=0, databases=1, slots=0, senders=0, prepared=0, subscriptions=0, sessions=20, waiting=4,
                       connections=100, jobs=1, runs=10, aggregates=0, memory_gb=4),
 }
+# TimescaleDB keeps the successful runs only with `enable_job_execution_logging`. Such a server has more of them than the read looks at, and
+# here all that it looks at are from the time that it asks for.
+SIZES_OF_TIMESCALE = SIZES | {
+    "history": SIZES["small"] | dict(jobs=500, runs=300000, seconds_between_runs=0.25),
+}
 # More than the script sends. A server whose list is full throws out a twentieth of it.
 STATEMENTS_KEPT = 25000
 # The stages in which other sessions work and wait.
@@ -376,12 +381,13 @@ INSERT INTO app.metrics SELECT now() - make_interval(days => d), n, d FROM gener
         for i, name in enumerate([*(f"daily_{i}" for i in range(size["aggregates"])), *LATE_VIEWS]):
             self.as_owner(f"CREATE MATERIALIZED VIEW app.{name} WITH (timescaledb.continuous) AS SELECT time_bucket('1 day', at) AS day, device, "
                      f"max(value) + {i} AS value FROM app.metrics GROUP BY 1, 2 WITH NO DATA;")
+        apart = size.get("seconds_between_runs", 1)
         history = self.sql("SELECT oid::regclass FROM pg_class WHERE relname = 'bgw_job_stat_history' AND relkind = 'r'")
         self.sql(f"""WITH jobs AS (SELECT array_agg(job_id) AS ids FROM timescaledb_information.jobs WHERE job_id >= 1000)
 INSERT INTO {history} (job_id, pid, execution_start, execution_finish, succeeded, data)
-SELECT ids[1 + n % cardinality(ids)], 1, now() - make_interval(secs => n), now() - make_interval(secs => n - 1), n % 10 <> 0,
+SELECT ids[1 + n % cardinality(ids)], 1, now() - make_interval(secs => {apart} * n), now() - make_interval(secs => {apart} * (n - 1)), n % 10 <> 0,
        CASE WHEN n % 10 = 0 THEN jsonb_build_object('error_data', jsonb_build_object('sqlerrcode', '22012', 'message', 'measured')) ELSE '{{}}' END
-FROM jobs, generate_series(1, {size['runs']}) n;""")
+FROM jobs, generate_series({size['runs']}, 1, -1) n;""")
         # The last job fails for real. An answer that stops at its limit has to show it all the same.
         self.as_owner("""CREATE PROCEDURE app.fails(job_id int, config jsonb) LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'measured'; END $$;
 SELECT add_job('app.fails', '1 day', initial_start => now());""")
@@ -825,7 +831,7 @@ def main():
     images = parser.add_mutually_exclusive_group()
     images.add_argument("--image", default=IMAGE)
     images.add_argument("--timescale", dest="image", action="store_const", const=timescale_image(), help="with TimescaleDB, and only its read")
-    parser.add_argument("--sizes", type=lambda text: text.split(","), default=list(SIZES))
+    parser.add_argument("--sizes", type=lambda text: text.split(","), help="only these. Without it, all that this server has")
     parser.add_argument("--rounds", type=int, default=5)
     parser.add_argument("--reads", type=lambda text: text.split(","), help="only these. Without it, all that a schedule could send and all that an incident asks")
     parser.add_argument("--memory-gb", type=int, help="of the container at every size, instead of its own")
@@ -834,7 +840,9 @@ def main():
     parser.add_argument("--locks-only", action="store_true", help="only the stages in which the server has few places for locks. They give no numbers to record")
     parser.add_argument("--harness", help="the built test program of culprit-workspace")
     chosen = parser.parse_args()
-    if unknown := set(chosen.sizes) - set(SIZES):
+    sizes = SIZES_OF_TIMESCALE if "timescale" in chosen.image else SIZES
+    chosen.sizes = chosen.sizes or list(sizes)
+    if unknown := set(chosen.sizes) - set(sizes):
         parser.error(f"no such size: {', '.join(sorted(unknown))}")
     if chosen.locks_only and (chosen.record or chosen.record_only or "timescale" in chosen.image):
         parser.error("--locks-only has nothing to record, and TimescaleDB's read needs the other stages before it")
@@ -847,7 +855,7 @@ def main():
         result = {"image": chosen.image, "measured_on": time.strftime("%Y-%m-%d"), "emulated_cpu": False,
                   "budget": read_cost.BUDGET, "sizes": {}}
         for name in chosen.sizes:
-            size = SIZES[name] | ({"memory_gb": chosen.memory_gb} if chosen.memory_gb else {})
+            size = sizes[name] | ({"memory_gb": chosen.memory_gb} if chosen.memory_gb else {})
             started = time.monotonic()
             with Server(chosen.image, size) as server:
                 result["server"] = server.sql("SHOW server_version")

@@ -434,6 +434,18 @@ class PostgresLogin(unittest.TestCase):
         for text in makes:
             self.assertTrue(text.startswith("SET ROLE owner;\n"), text)
 
+    def test_one_size_keeps_more_runs_than_the_read_looks_at_and_the_newest_of_them_have_the_highest_ids(self):
+        size, newest = postgres.SIZES_OF_TIMESCALE["history"], 100_000
+        self.assertGreater(size["runs"], newest)
+        self.assertLess(newest * size["seconds_between_runs"], 86_400, "all of them are from the day that the read asks for")
+        server = postgres.Server("timescale/timescaledb", size)
+        server.said = []
+        server.sql, server.wait_for = (lambda text: server.said.append(text) or "history"), lambda *_: None
+        server.grow_jobs()
+        [history] = [text for text in server.said if "INSERT INTO history" in text]
+        self.assertIn("secs => 0.25 * n)", history)
+        self.assertIn("generate_series(300000, 1, -1) n", history)
+
     def test_a_guide_without_sql_is_a_mistake(self):
         with tempfile.TemporaryDirectory() as folder:
             (Path(folder) / "any.md").write_text("# Any\n\n## Permissions and setup\n\nNone.\n\n## Else\n\n```sql\nSELECT 1;\n```\n")
@@ -441,7 +453,7 @@ class PostgresLogin(unittest.TestCase):
                 read_cost.guide_sql("any", Path(folder))
 
     def test_every_read_has_something_to_show_at_every_size(self):
-        for size in postgres.SIZES.values():
+        for size in postgres.SIZES_OF_TIMESCALE.values():
             for stage in ("cold", "standby", "quiet", *postgres.BUSY, *read_cost.BESIDE):
                 planted = postgres.planted(size, 14, stage)
                 read_cost.expect_something([*postgres.READS, *postgres.QUESTIONS, postgres.TIMESCALE], planted)
