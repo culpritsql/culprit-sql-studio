@@ -20,8 +20,8 @@ const PHASE_PAUSE: Duration = Duration::from_millis(100);
 /// The output, the victim behind it and their exit can each use the whole time, and the case itself looks a few times.
 const MAX_OBSERVATIONS: u32 = 3 * (PHASE_TIMEOUT.as_millis() / PHASE_PAUSE.as_millis()) as u32 + 64;
 const MAX_FIXTURE_DISPATCHES: u32 = MAX_OBSERVATIONS + 32;
-const OUTPUT_ROWS: u64 = 8192;
-const OUTPUT_ROW_BYTES: usize = 8192;
+const OUTPUT_ROWS: u32 = 4096;
+const OUTPUT_ROW_BYTES: usize = culprit_read::stopped_client::row_bytes(OUTPUT_ROWS) as usize;
 const APPLICATION: &str = "fixture-output-consumer";
 
 pub struct OutputConsumerFixture {
@@ -110,7 +110,7 @@ impl OutputConsumerFixture {
             "output_actor":self.output.as_ref().map(|actor|&actor.identity),
             "waiter_actor":self.waiter.as_ref().map(|actor|&actor.identity),
             "output_rows":OUTPUT_ROWS,"output_row_bytes":OUTPUT_ROW_BYTES,
-            "finite_output_payload_bytes":OUTPUT_ROWS*OUTPUT_ROW_BYTES as u64,
+            "finite_output_payload_bytes":u64::from(OUTPUT_ROWS)*OUTPUT_ROW_BYTES as u64,
             "fixture_dispatches_including_ownership":self.dispatches(),"fixture_dispatch_cap":MAX_FIXTURE_DISPATCHES,
             "observer_reads":self.observations,"observer_read_cap":MAX_OBSERVATIONS,
             "case_timeout_seconds":CASE_TIMEOUT.as_secs(),"actor_statement_timeout_seconds":50,
@@ -187,7 +187,7 @@ impl OutputConsumerFixture {
         self.admit(1);
         self.output.as_mut().unwrap().start_paused_output(
             format!("SELECT pg_catalog.repeat('x',{OUTPUT_ROW_BYTES}) FROM {}.items CROSS JOIN pg_catalog.generate_series(1,{OUTPUT_ROWS}) AS fixture_output_rows",quote_ident(&self.schema)),
-            OUTPUT_ROWS,OUTPUT_ROW_BYTES,
+            OUTPUT_ROWS.into(),OUTPUT_ROW_BYTES,
         ).unwrap();
         self.wait_for_output(false).await;
         self.admit(1);
