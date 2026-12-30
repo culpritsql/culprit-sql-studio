@@ -387,7 +387,10 @@ pub(super) trait ScopeManagement {
 
     fn can_target_plan(&self, query: &str, plan: &str) -> bool;
 
-    fn clear_hints(&self, query: &str) -> Option<culprit_model::AdviceSql>;
+    /// Whether this server can remove a hint of this scope and leave the others.
+    fn can_clear_hints(&self, server: &culprit_model::ServerInfo) -> bool;
+
+    fn clear_hints(&self, query: &str, server: &culprit_model::ServerInfo) -> Option<culprit_model::AdviceSql>;
 }
 
 impl ScopeManagement for QueryStoreScope {
@@ -408,9 +411,22 @@ impl ScopeManagement for QueryStoreScope {
     fn can_target_plan(&self, query: &str, plan: &str) -> bool {
         !matches!(self, Self::Unknown) && self.is_valid() && canonical_id(query) && canonical_id(plan)
     }
-    fn clear_hints(&self, query: &str) -> Option<culprit_model::AdviceSql> {
-        render_command(self, Command::ClearHints, query)
+    fn clear_hints(&self, query: &str, server: &culprit_model::ServerInfo) -> Option<culprit_model::AdviceSql> {
+        self.can_clear_hints(server).then(|| render_command(self, Command::ClearHints, query)).flatten()
     }
+    fn can_clear_hints(&self, server: &culprit_model::ServerInfo) -> bool {
+        match self {
+            Self::ReplicaGroup { id } if id != PRIMARY => clears_hints_of_a_group(server),
+            Self::ReplicaGroup { .. } | Self::Local | Self::Unknown => true,
+        }
+    }
+}
+
+/// `sp_query_store_clear_hints` of SQL Server 2022 refuses `@replica_group_id` with error 8144. Both procedures about forced
+/// plans take it there. No catalog view lists the parameters of these procedures, so only the release can say it.
+fn clears_hints_of_a_group(server: &culprit_model::ServerInfo) -> bool {
+    server.platform().is_some_and(|platform| platform.is_azure_sql())
+        || culprit_model::version_at_least(&server.version, [17, 0, 0])
 }
 
 fn render_command(scope: &QueryStoreScope, command: Command<'_>, query: &str) -> Option<culprit_model::AdviceSql> {

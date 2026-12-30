@@ -215,15 +215,16 @@ fn explicit_hint_group_is_not_erased_by_unknown_plan_forcing_scope() {
         failures: 3.0,
         ..Default::default()
     });
-    let findings = findings(&snapshot);
-    assert_eq!(findings.len(), 1);
-    assert_eq!(findings[0].id, "tuning-advice:hint-failing:9:replica:8");
-    assert!(
-        crate::test_support::granted_fix(&snapshot, findings[0].fix.as_ref().unwrap())
-            .unwrap()
-            .contains("@replica_group_id = 8")
-    );
-    assert!(findings[0].queries.is_empty());
+    // SQL Server 2022 can't remove the hint of one group, so there the finding comes without a command.
+    for (version, can_remove) in [("16.0.4175.1", false), ("17.0.1000.7", true)] {
+        snapshot.server.version = version.into();
+        let findings = findings(&snapshot);
+        assert_eq!(findings.len(), 1, "{version}");
+        assert_eq!(findings[0].id, "tuning-advice:hint-failing:9:replica:8");
+        let command = crate::test_support::granted_fix(&snapshot, findings[0].fix.as_ref().unwrap());
+        assert_eq!(command.is_some_and(|sql| sql.contains("@replica_group_id = 8")), can_remove, "{version}");
+        assert!(findings[0].queries.is_empty());
+    }
 }
 
 fn index_recommendation(kind: &str) -> TuningRecommendation {

@@ -765,6 +765,7 @@
   "check.tuning_advice.hand_forcing_note": "Automatic plan correction (FORCE_LAST_GOOD_PLAN) is on for this database: SQL Server forces the last good plan itself once it is sure a regression costs enough (sys.dm_db_tuning_recommendations lists the ones it found), and unforces a plan it forced that turns out slower. A plan forced by hand stays forced until someone unforces it, whatever changes after.",
   "check.tuning_advice.hint_fails.fix": "Fix or clear the hint.",
   "check.tuning_advice.hint_fails.impact": "{n, plural, one {{count} failed hint} other {{count} failed hints}}",
+  "check.tuning_advice.hint_fails.no_group": "This version can't remove a hint for one replica group: here, sp_query_store_clear_hints takes no group. Newer versions can.",
   "check.tuning_advice.hint_fails.replica": "This hint applies to replica group {group}.",
   "check.tuning_advice.hint_fails.summary": "The hint {hint} is set for query {query}, but SQL Server could not apply it {n, plural, one {once} other {{count} times}}, so the query ran without it.",
   "check.tuning_advice.hint_fails.title": "A Query Store hint on query {query} failed {n, plural, one {once} other {{count} times}} ({reason})",

@@ -662,7 +662,7 @@ fn hint_fails_decision(h: &QueryHint) -> Decision<()> {
     tuning_decision(subject_id, SubjectKind::Query, &h.query_id)
 }
 
-fn hint_fails_words(h: &QueryHint, read_write: bool) -> Words {
+fn hint_fails_words(h: &QueryHint, read_write: bool, server: &culprit_model::ServerInfo) -> Words {
     use culprit_model::i18n::MessageValue;
 
     let mut f = Words::default();
@@ -689,13 +689,16 @@ fn hint_fails_words(h: &QueryHint, read_write: bool) -> Words {
     f.impact_label = t!("check.tuning_advice.hint_fails.impact", n = h.failures, count = &count);
     f.fix = Some(Fix {
         summary: t!("check.tuning_advice.hint_fails.fix"),
-        sql: read_write.then(|| h.scope.clear_hints(&h.query_id)).flatten().map(SuggestedSql::advice),
+        sql: read_write.then(|| h.scope.clear_hints(&h.query_id, server)).flatten().map(SuggestedSql::advice),
         cost: None,
     });
     f.verify = vec![t!("check.tuning_advice.hint_fails.verify")];
     match &h.scope {
         QueryStoreScope::ReplicaGroup { id } => {
-            f.caveats.push(t!("check.tuning_advice.hint_fails.replica", group = id))
+            f.caveats.push(t!("check.tuning_advice.hint_fails.replica", group = id));
+            if !h.scope.can_clear_hints(server) {
+                f.caveats.push(t!("check.tuning_advice.hint_fails.no_group"));
+            }
         }
         QueryStoreScope::Unknown => f.caveats.push(t!("check.tuning_advice.hint_fails.unknown_scope")),
         QueryStoreScope::Local => {}
@@ -844,7 +847,7 @@ impl<'a> TuningCase<'a> {
                     .map(|statements| AdviceSql::from_fragment(sql::FORCED_PLAN_GUIDANCE).concat(statements));
                 forced_plans::forced_plans_words(plans, taken_at, sql)
             }
-            TuningFinding::HintFails(hint) => hint_fails_words(hint, self.read_write),
+            TuningFinding::HintFails(hint) => hint_fails_words(hint, self.read_write, self.server.wire()),
             TuningFinding::CorrectionNotRunning(plan) => {
                 correction_not_running_words(plan, self.database, self.manage.is_some())
             }
