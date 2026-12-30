@@ -238,11 +238,16 @@ async fn answer(
             value["sources"] = json!(sources);
         }
         Err(error) => {
-            value["error"] = json!({"message": error.message, "hint": error.hint, "detail": error.detail});
+            value["error"] = refused(&error);
             return (value, Some(error));
         }
     }
     (value, None)
+}
+
+/// The message alone is the same for many refusals. The diagnostic has the line of code that refused.
+fn refused(error: &Error) -> Value {
+    json!({"message": error.message, "hint": error.hint, "detail": error.detail, "diagnostic": error.diagnostic()})
 }
 
 fn needs_another_release(error: Option<&Error>) -> bool {
@@ -293,7 +298,7 @@ async fn every_chosen_read_is_sent_as_the_collector_sends_it() {
                 let (mut told, error) =
                     match way.open(&registration, provider.as_ref(), recipe, &request, scope.as_ref()) {
                         Ok(mut source) => Box::pin(answer(&mut source, &request, &settings.records)).await,
-                        Err(error) => (json!({"error": {"message": error.message, "hint": error.hint}}), Some(error)),
+                        Err(error) => (json!({"error": refused(&error)}), Some(error)),
                     };
                 if way == Way::Approved && needs_another_release(error.as_ref()) {
                     // Nothing was read yet. The script starts to count anew with the next READY.

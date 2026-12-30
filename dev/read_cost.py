@@ -236,6 +236,16 @@ def send(server, harness, connection, reads, rounds, window, planted, each=None)
         return each_alone(server, reads, lambda read, finished: send_one(server, harness, {**settings, "reads": [read]}, finished, planted[read], each))
 
 
+def cost_of(server, answer):
+    """What the server counted for this answer. A read that is refused before it sends anything has no cost, and its own reason says more than that."""
+    try:
+        return server.counted()
+    except RuntimeError:
+        if not answer.get("error"):
+            raise
+        return {}
+
+
 def send_one(server, harness, settings, finished, planted, each):
     """The runs of one read, from a test program of its own. It waits at both ends of a run, so nothing else falls between them."""
     said, asked, failed = [], None, None
@@ -266,7 +276,7 @@ def send_one(server, harness, settings, finished, planted, each):
                     records = [json.loads(line) for line in Path(settings["records"]).read_text().splitlines()] if not why_not(answer) else None
                     lost = [] if records is None else hidden(planted, answer, records)
                     seen = {} if records is None else {f"{one.what} of {one.source}": count for one, count in zip(planted, shown(planted, answer, records))}
-                    finished.append({**answer, "faults": lost, "seen": seen, "whole_server": asked["whole_server"], "used": server.counted()})
+                    finished.append({**answer, "faults": lost, "seen": seen, "whole_server": asked["whole_server"], "used": cost_of(server, answer)})
                     if each:
                         each(value["read"], began, ended)
                 process.stdin.write("\n")
@@ -296,8 +306,10 @@ def why_not(run):
     which the server hides something."""
     error = run.get("error")
     if isinstance(error, dict):
-        # The second sentence says what somebody can do, for example which right the login lacks.
-        error = " ".join(filter(None, (error.get("message"), error.get("hint"))))
+        # The second sentence says what somebody can do, for example which right the login lacks. The line of code tells refusals with the
+        # same words apart.
+        refused_by = (error.get("diagnostic") or {}).get("locator")
+        error = " ".join(filter(None, (error.get("message"), error.get("hint"), refused_by and f"({refused_by})")))
     return error or (str(run["stopped"]) if run.get("stopped") else None) or "; ".join(run.get("faults") or []) or None
 
 

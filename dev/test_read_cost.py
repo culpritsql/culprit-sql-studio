@@ -207,7 +207,7 @@ if settings["reads"] == ["b"]:
 for round in range(settings["rounds"]):
     with open(settings["records"], "w") as records:
         print(json.dumps({{"stream": "operational-samples", "data": {{"source": "pg_class", "name": "t_1"}}}}), file=records)
-    for word, value in (("READY", {{"whole_server": False}}), ("COST", {{"answer": {{"rows": 1, "elapsed_ms": 2}}}})):
+    for word, value in (("READY", {{"whole_server": False}}), ("COST", {{"answer": {answer}}})):
         print(word, json.dumps({{"read": settings["reads"][0], "round": round, **value}}), flush=True)
         assert sys.stdin.readline() == "\\n"
 sys.exit({status} if settings["reads"] == ["a"] else 0)
@@ -249,7 +249,7 @@ class Sending(unittest.TestCase):
     # Nothing is known to be there.
     PLANTED = {read: [read_cost.Planted("pg_class", 0)] for read in ("a", "b", "c")}
 
-    def send(self, status, counted=lambda self: self.steps.append("end") or {"cpu_ms": 1}, planted=None):
+    def send(self, status, counted=lambda self: self.steps.append("end") or {"cpu_ms": 1}, planted=None, answer='{"rows": 1, "elapsed_ms": 2}'):
         class Server:
             reader_password, steps = "hidden", []
             start_counting = lambda self: self.steps.append("start")
@@ -257,7 +257,7 @@ class Sending(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as folder:
             program = Path(folder) / "harness"
-            program.write_text(HARNESS.format(python=sys.executable, status=status))
+            program.write_text(HARNESS.format(python=sys.executable, status=status, answer=answer))
             program.chmod(0o700)
             Server.counted = counted
             with redirect_stdout(io.StringIO()) as said:
@@ -299,6 +299,17 @@ class Sending(unittest.TestCase):
         runs, _, _ = self.send(0, counted)
         self.assertEqual(list(map(read_cost.why_not, runs["a"])), [None, "run 1: a session of [redacted] is still open"])
         self.assertEqual(runs["c"], [self.GOOD] * 2)
+
+    def test_a_read_that_was_refused_before_it_sent_anything_says_why(self):
+        def counted(self):
+            raise RuntimeError("the server counted 0 statements")
+
+        refused = '{"error": {"message": "It is not valid.", "diagnostic": {"locator": "a_module:7"}}, "way": "approved"}'
+        runs, _, _ = self.send(0, counted, answer=refused)
+        self.assertEqual([read_cost.why_not(run) for run in runs["a"]], ["It is not valid. (a_module:7)"] * 2)
+        self.assertIn("a (approved)", read_cost.told("open_case", "a", runs["a"]))
+        runs, _, _ = self.send(0, counted)
+        self.assertEqual(read_cost.why_not(runs["a"][-1]), "run 0: the server counted 0 statements")
 
     def test_a_test_program_that_hangs_costs_only_its_own_read(self):
         with patch.object(read_cost, "STUCK_SECONDS", 0.2):
