@@ -43,6 +43,17 @@ The [new engine checklist](docs/ARCHITECTURE.md#adding-an-engine) covers registr
   evidence type. Only independent plan attachments may set their own owner inside a snapshot. Test
   borrowed and saved data with both engines installed, then repeat with the plan owner missing.
 
+### Supported database versions
+
+- Support a release only while its maker still fixes it without a paid extension. On 31 December 2026 the oldest ones
+  are SQL Server 2017, PostgreSQL 15, MySQL 8.4 and MariaDB 10.11. Look up the maker's dates before you rely on this
+  list, and move it when a release ends.
+- Write no code, message, test, fixture or measurement for an older release. Delete what exists only for one.
+- Before you delete a version condition, check who else needs it. Azure SQL Database reports major version 12. Amazon
+  Aurora MySQL 3 reports MySQL 8.0, and Amazon still maintains it. YugabyteDB reports the PostgreSQL release that it is
+  based on, 11 or 15. MariaDB shares some of its reads with MySQL 5.7. A database on a new SQL Server can keep an old
+  compatibility level, and a saved plan can come from any release.
+
 ### Checks and evidence
 
 - Put shared rules in `culprit-checks` and engine-specific rules with their Knowledge owner. A
