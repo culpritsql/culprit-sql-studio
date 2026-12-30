@@ -200,6 +200,8 @@ def from_statements(rows):
 
 class Server(read_cost.Container):
     OPTIONS = ("--shm-size", "2g", "--stop-timeout", "120", *OPEN_FILES)
+    # Whose database it is, who runs the programs in the container, and the guide with the rights of the login.
+    OWNER, RUNS_AS, GUIDE = "postgres", ("-u", "postgres"), "postgres"
 
     def __init__(self, image, size):
         super().__init__(memory_gb=size["memory_gb"])
@@ -209,6 +211,15 @@ class Server(read_cost.Container):
         self.watching, self.from_byte = None, 0
         # How often the session beside the reads had taken its locks before the run.
         self.locked_before = None
+        self.log = f"{LOG}/measured.csv"
+
+    def client(self):
+        """Inside its container the server trusts its socket."""
+        return ["psql"]
+
+    def bench(self):
+        """The program that keeps other sessions busy. It has a container of its own."""
+        return ["pgbench", "-h", "127.0.0.1"]
 
     def start(self):
         size, preload = self.size, "pg_stat_statements,auto_explain"
@@ -237,18 +248,17 @@ class Server(read_cost.Container):
         self.port = self.published(5432)
 
     def inside(self, *command, **options):
-        return subprocess.run(["docker", "exec", "-i", "-u", "postgres", self.name, *command], capture_output=True, text=True, **options)
+        return subprocess.run(["docker", "exec", "-i", *self.RUNS_AS, self.name, *command], capture_output=True, text=True, **options)
 
-    def sql(self, text, *, database=DATABASE, user="postgres"):
-        # Inside its container the server trusts its socket.
-        done = self.inside("psql", "-X", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1", "-U", user, "-d", database, input=text)
+    def sql(self, text, *, database=DATABASE):
+        done = self.inside(*self.client(), "-X", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1", "-U", self.OWNER, "-d", database, input=text)
         if done.returncode:
             raise RuntimeError(f"SQL failed: {self.redacted(done.stderr)[-2000:]}")
         return done.stdout.strip()
 
     def as_the_guide_says(self, block):
         """Run one block of the guide with the names of this server. No image has HypoPG, and no read needs it."""
-        text = read_cost.guide_sql("timescale" if "timescale" in self.image else "postgres")[block]
+        text = read_cost.guide_sql("timescale" if "timescale" in self.image else self.GUIDE)[block]
         for theirs, ours in ((r"<strong-password>", self.reader_password), (r"DATABASE \w+", f"DATABASE {DATABASE}"), (r"SCHEMA \w+", "SCHEMA app"),
                              (r"CREATE EXTENSION IF NOT EXISTS hypopg;", ""), (r"\bjob_owner\b", "owner")):
             text = re.sub(theirs, ours, text)
@@ -271,11 +281,7 @@ CREATE TABLE app.hot(id int PRIMARY KEY, changes int NOT NULL); INSERT INTO app.
  EXECUTE format('CREATE INDEX ON app.t_%s (customer, state)', i);
  EXECUTE format('INSERT INTO app.t_%s (customer, state) SELECT n, n %% 4 FROM generate_series(1, 20) n', i);
  IF i % 100 = 0 THEN COMMIT; END IF; END LOOP; END $$;""")
-        # A name in a statement is no part of what makes it a new one, but its table and its columns are.
-        shapes = ("SELECT customer FROM app.t_%s WHERE id = 1", "SELECT state, note FROM app.t_%s WHERE customer = 7", "SELECT count(*) FROM app.t_%s")
-        for shape in shapes[:size["shapes"]]:
-            self.sql(f"""SET pg_stat_statements.track = 'all'; DO $$ BEGIN FOR i IN 1..{size['tables']} LOOP
- EXECUTE format('{shape} /* {'x' * 700} */', i); IF i % 100 = 0 THEN COMMIT; END IF; END LOOP; END $$;""")
+        self.ask_each_table()
         # The other template of TimescaleDB's image has the extension. Each database with it takes one of the server's 16 places for jobs.
         self.sql("\n".join(f"CREATE DATABASE other_{i} TEMPLATE template0;" for i in range(size["databases"])))
         for i in range(size["slots"]):
@@ -290,6 +296,14 @@ SELECT count(nextval('app.{LAST_SEQUENCE}')) FROM generate_series(1, 100);""")
             self.grow_jobs()
         self.let_the_reader_in()
         self.sql("VACUUM (ANALYZE);")
+
+    def ask_each_table(self):
+        size = self.size
+        # A name in a statement is no part of what makes it a new one, but its table and its columns are.
+        shapes = ("SELECT customer FROM app.t_%s WHERE id = 1", "SELECT state, note FROM app.t_%s WHERE customer = 7", "SELECT count(*) FROM app.t_%s")
+        for shape in shapes[:size["shapes"]]:
+            self.sql(f"""SET pg_stat_statements.track = 'all'; DO $$ BEGIN FOR i IN 1..{size['tables']} LOOP
+ EXECUTE format('{shape} /* {'x' * 700} */', i); IF i % 100 = 0 THEN COMMIT; END IF; END LOOP; END $$;""")
 
     def grow_jobs(self):
         """Jobs, continuous aggregates and a long history of runs. The history is written directly, because so many runs take days."""
@@ -317,10 +331,10 @@ SELECT add_job('app.fails', '1 day', initial_start => now());""")
 WHERE proc_name = 'fails' AND last_run_status = 'Failed'""") == "1", "the failed job")
 
     def log_size(self):
-        return int(self.inside("stat", "-c", "%s", f"{LOG}/measured.csv", check=True).stdout)
+        return int(self.inside("stat", "-c", "%s", self.log, check=True).stdout)
 
     def log_text(self):
-        return self.inside("tail", "-c", f"+{self.from_byte + 1}", f"{LOG}/measured.csv", check=True).stdout
+        return self.inside("tail", "-c", f"+{self.from_byte + 1}", self.log, check=True).stdout
 
     def read_log(self):
         return log_rows(self.log_text())
@@ -362,7 +376,7 @@ WHERE proc_name = 'fails' AND last_run_status = 'Failed'""") == "1", "the failed
         """What the server counted since then."""
         rows = self.settled()
         statements = json.loads(self.sql(f"SELECT coalesce(json_agg(s), '[]') FROM pg_stat_statements s WHERE userid = '{READER}'::regrole"))
-        used = {"sessions": len({row["session"] for row in rows}), **from_log(rows), **from_statements(statements)}
+        used = {"sessions": len({row["session"] for row in rows}), **from_log(rows), **self.from_statements(statements)}
         if not used["messages"] or not used["statements"]:
             raise RuntimeError(f"the server counted {used['messages']} messages and {used['statements']} statements of a read, so nothing says what it cost")
         if self.watching:
@@ -371,6 +385,9 @@ WHERE proc_name = 'fails' AND last_run_status = 'Failed'""") == "1", "the failed
         if self.locked_before is not None:
             used |= {"locked_beside": self.locked_beside() - self.locked_before, "refused_beside": refused_beside(self.log_text())}
         return used
+
+    def from_statements(self, rows):
+        return from_statements(rows)
 
     def locked_beside(self):
         """How often the session beside the reads has taken its locks."""
@@ -412,7 +429,7 @@ CREATE OR REPLACE PROCEDURE measuring.fill(most bigint) LANGUAGE plpgsql AS $$ D
 
     def work(self):
         """How often the steady statement beside the reads ran, and how many milliseconds it took."""
-        said = self.sql("SELECT sum(calls), sum(total_exec_time) FROM pg_stat_statements WHERE userid = 'postgres'::regrole "
+        said = self.sql(f"SELECT sum(calls), sum(total_exec_time) FROM pg_stat_statements WHERE userid = '{self.OWNER}'::regrole "
                         "AND query LIKE 'SELECT customer FROM app.t%'")
         return [float(number or 0) for number in said.split("|")]
 
@@ -456,7 +473,7 @@ class Sessions:
     def __enter__(self):
         subprocess.run(["docker", "run", "--detach", "--name", self.name, "--network", f"container:{self.server.name}", *OPEN_FILES, "-e", "PGPASSWORD",
                         "-e", "PGAPPNAME", "-e", "SCRIPT", self.server.image, "sh", "-ec", 'printf "%s\\n" "$SCRIPT" > /tmp/script.sql; '
-                        f'exec pgbench -n -h 127.0.0.1 -U postgres -f /tmp/script.sql "$@" {DATABASE}', "sessions", *self.arguments],
+                        f'exec {" ".join(self.server.bench())} -n -U {self.server.OWNER} -f /tmp/script.sql "$@" {DATABASE}', "sessions", *self.arguments],
                        check=True, stdout=subprocess.DEVNULL,
                        env={**os.environ, "PGPASSWORD": self.server.password, "PGAPPNAME": self.name, "SCRIPT": self.script})
         try:
@@ -483,7 +500,8 @@ class Statement:
         self.server, self.sql, self.holds, self.name = server, sql, holds, f"holder-{secrets.token_hex(3)}"
 
     def __enter__(self):
-        self.process = subprocess.Popen(["docker", "exec", "-i", "-u", "postgres", "-e", f"PGAPPNAME={self.name}", self.server.name, "psql", "-X", "-q", "-U", "postgres", "-d", DATABASE],
+        self.process = subprocess.Popen(["docker", "exec", "-i", *self.server.RUNS_AS, "-e", f"PGAPPNAME={self.name}", self.server.name, *self.server.client(),
+                                         "-X", "-q", "-U", self.server.OWNER, "-d", DATABASE],
                                         stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, text=True)
         self.process.stdin.write(self.sql)
         self.process.stdin.close()
@@ -522,16 +540,20 @@ CREATE OR REPLACE PROCEDURE measuring.watch() LANGUAGE plpgsql AS $$ BEGIN LOOP
 
 
 def workload(server):
-    """Senders of the log, sessions that wait for one row, and short statements at a steady rate."""
+    """Sessions that wait for one row, and short statements at a steady rate."""
     size = server.size
-    for i in range(size["senders"]):
-        subprocess.run(["docker", "exec", "-d", "-u", "postgres", server.name, "sh", "-c", f"mkdir -p /tmp/wal{i} && pg_receivewal -U postgres -D /tmp/wal{i} --slot=measured_{2 * i + 1}"
-                        if 2 * i + 1 < size["slots"] else f"mkdir -p /tmp/wal{i} && pg_receivewal -U postgres -D /tmp/wal{i}"], check=True)
     holder = Statement(server, "BEGIN; UPDATE app.hot SET changes = changes + 1 WHERE id = 1; SELECT pg_sleep(86400);\n", holds=ASLEEP)
     waiting = Sessions(server, "BEGIN;\nUPDATE app.hot SET changes = changes + 1 WHERE id = 1;\nCOMMIT;", size["waiting"])
     steady = Sessions(server, f"\\set n random(1, {min(size['tables'], 100)})\nSELECT customer FROM app.t_:n WHERE id = 1;\n"
                       "\\set h random(2, 64)\nUPDATE app.hot SET changes = changes + 1 WHERE id = :h;", 8, rate=400)
     return holder, waiting, steady
+
+
+def send_the_log(server):
+    size = server.size
+    for i in range(size["senders"]):
+        subprocess.run(["docker", "exec", "-d", "-u", "postgres", server.name, "sh", "-c", f"mkdir -p /tmp/wal{i} && pg_receivewal -U postgres -D /tmp/wal{i} --slot=measured_{2 * i + 1}"
+                        if 2 * i + 1 < size["slots"] else f"mkdir -p /tmp/wal{i} && pg_receivewal -U postgres -D /tmp/wal{i}"], check=True)
 
 
 def change_of_a_table(server):
@@ -617,6 +639,7 @@ def measure(server, harness, reads, rounds, release, limits, keep, locks_only=Fa
                 stage("standby", reads, rounds, on=standby)
         with Sessions(server, asleep, server.size["sessions"]):
             stage("quiet", reads, rounds)
+            send_the_log(server)
             holder, waiting, steady = workload(server)
             with holder, waiting, steady:
                 before, used, started = server.work(), server.processor_seconds(), time.monotonic()
