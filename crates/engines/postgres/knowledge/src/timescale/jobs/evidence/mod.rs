@@ -18,6 +18,8 @@ mod freshness;
 pub mod incidents;
 mod original;
 mod points;
+#[cfg(test)]
+mod tests;
 pub use continuous_aggregates::{
     MAX_TIMESCALE_CONTINUOUS_AGGREGATE_ROWS, TimescaleContinuousAggregate, TimescaleInvalidation,
     TimescaleMaterialization, TimescaleRelationLabel,

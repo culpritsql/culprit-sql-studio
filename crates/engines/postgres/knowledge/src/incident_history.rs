@@ -131,4 +131,37 @@ mod tests {
             Some(MeasurementScope::Database)
         );
     }
+
+    /// The jobs run in one server process. A copy of the same database has the same list with other runs.
+    #[test]
+    fn jobs_of_timescale_belong_to_one_run_of_the_server_that_has_the_database() {
+        use crate::timescale::jobs::evidence::{TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE};
+        let member = SharedResourceIdentity {
+            engine: crate::ID,
+            kind: SharedResourceKind::Instance,
+            namespace: NativeIdentity::new("deployment"),
+            native: NativeIdentity::new("member"),
+        };
+        let of = |engine| DatabaseIdentity::server(engine, "shop", "example.invalid", 5432, None).into();
+        let shared = CollectionTarget::Shared(member.clone());
+        let local = |epoch: Option<&str>| SourcePartition::InstanceLocal {
+            member: Some(member.clone()),
+            epoch: epoch.map(Into::into),
+        };
+        let started = local(Some("start"));
+        for (target, partition, source, expected) in [
+            (of(crate::ID), &started, TIMESCALE_JOBS_SOURCE, Some(MeasurementScope::Database)),
+            (of(crate::ID), &started, TIMESCALE_JOB_RUNS_SOURCE, None),
+            (of(crate::ID), &local(None), TIMESCALE_JOBS_SOURCE, None),
+            (of(crate::ID), &SourcePartition::Target, TIMESCALE_JOBS_SOURCE, None),
+            (of(culprit_model::EngineId::from_static("other")), &started, TIMESCALE_JOBS_SOURCE, None),
+            (shared, &started, TIMESCALE_JOBS_SOURCE, None),
+        ] {
+            assert_eq!(
+                timescale_measurement(&target, partition, source),
+                expected,
+                "{target:?} {partition:?} {source}"
+            );
+        }
+    }
 }
