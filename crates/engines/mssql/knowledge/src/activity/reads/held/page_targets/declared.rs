@@ -174,7 +174,7 @@ impl DeclaredRecipe for FocusedPageWait {
         measured_profile: false,
         sql: DeclaredSql {
             admission: Admission::EndpointOrAzure(Detail::PageLookup),
-            statements: |admission, _| Ok(focused_page(admission)),
+            statements: |admission, _| Ok(page_of_one_request(admission)),
         },
     };
     #[cfg(any(test, feature = "native-test-support"))]
@@ -255,6 +255,13 @@ pub(super) fn focused_page(admission: Admission) -> Vec<String> {
     let mut statements = page_requests(admission, sql::focused_observation);
     statements.push(participants_sql());
     statements.extend(mapped_pages(admission, 1));
+    statements
+}
+
+/// Everybody shares tempdb, so a page there is looked at alone.
+fn page_of_one_request(admission: Admission) -> Vec<String> {
+    let mut statements = focused_page(admission);
+    statements.push(sql::shared_tempdb_headers());
     statements
 }
 

@@ -277,7 +277,7 @@ fn request_of(activity: &Captured, application: Option<&str>) -> Result<Activity
 }
 
 fn page_wait(activity: &Captured, tempdb: bool) -> Result<ActivityWaitFocus> {
-    let page = |focus: &ActivityRequestFocus| {
+    let page = |focus: &ActivityRequestFocus, tempdb: bool| {
         focus.original.wait.as_ref().and_then(|wait| {
             let is_page = |kind| matches!(kind, WaitResourceKind::MemoryPage | WaitResourceKind::PageIo);
             wait.identified_resources
@@ -286,9 +286,13 @@ fn page_wait(activity: &Captured, tempdb: bool) -> Result<ActivityWaitFocus> {
                 .cloned()
         })
     };
-    let participant = request(activity, |focus| page(focus).is_some())?;
-    let resource = page(&participant).ok_or_else(|| missing("no page"))?;
-    Ok(ActivityWaitFocus { participant, resource })
+    let waits = |tempdb| {
+        let participant = request(activity, |focus| page(focus, tempdb).is_some())?;
+        let resource = page(&participant, tempdb).ok_or_else(|| missing("no page"))?;
+        Ok(ActivityWaitFocus { participant, resource })
+    };
+    // Everybody shares tempdb, so the requests of one database wait for its pages too.
+    if tempdb { waits(true) } else { waits(false).or_else(|_| waits(true)) }
 }
 
 fn page_tasks(activity: &Captured, context: &NativeReadContext) -> Result<CollectionSelection> {

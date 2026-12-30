@@ -41,7 +41,8 @@ pub fn recordings_of_tasks() -> Vec<Answers> {
     recordings
 }
 
-/// A poll saw one request wait for a page. A client sent the text of the first one, and the other one runs a procedure.
+/// A poll saw one request wait for a page. A client sent the text of the first one, and the second one runs a procedure. The
+/// page of the last one is in tempdb.
 pub fn recordings_of_one_request() -> Vec<Answers> {
     let of = |handle: Val| {
         let answers = waits_for(1, |page| {
@@ -49,7 +50,15 @@ pub fn recordings_of_one_request() -> Vec<Answers> {
         });
         [poll(waits_in(&answers)), answers].concat()
     };
-    vec![of(Val::Text("AB".repeat(64))), of(procedure())]
+    vec![of(Val::Text("AB".repeat(64))), of(procedure()), of_a_page_in_tempdb()]
+}
+
+/// Everybody shares tempdb, so its page is looked at alone.
+fn of_a_page_in_tempdb() -> Answers {
+    let header = super::shared_tempdb::fixture::tempdb_header(0);
+    let mut answers: Answers = vec![(&["sys.dm_db_page_info("], vec![header])];
+    answers.extend(answers_about(vec![page_wait(42, "PAGELATCH_EX", "2:1:4144")]));
+    [poll(waits_in(&answers)), answers].concat()
 }
 
 fn here(page: i64) -> String {
