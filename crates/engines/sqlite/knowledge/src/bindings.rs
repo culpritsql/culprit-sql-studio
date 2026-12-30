@@ -18,7 +18,6 @@ fn export_engine_declarations() {
     let mut rows = Export::of(env!("CARGO_CRATE_NAME"), &config);
     macro_rules! visit_rows {
         (
-            rest { $($rest:tt)* }
             shared { $($shared:tt)* }
             own { $($dataset:ident = $read:ty => $fact:ident($row:ty);)* }
         ) => { $(rows.visit::<$row>();)* };

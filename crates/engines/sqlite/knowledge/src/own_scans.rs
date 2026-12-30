@@ -1,10 +1,8 @@
 //! What the checks do with each saved capture of SQLite, for a scan that runs without a server.
 
-use culprit_model::{
-    Capability, Result, Source as DeclaredSource, SourceId, SourceState, derived_diagnosis::EvidenceUse,
-};
+use culprit_model::{Capability, Result, Source as DeclaredSource, SourceId, SourceState};
 use culprit_protocol::{
-    DatasetFields::{self, *},
+    DatasetFields::{self, Operational},
     saved_scan::{
         CaptureSubject, OnlyLive, RowUse, RowsBySource, SavedCapture, SavedIndexReads, SavedRow, SavedScans,
         SavedSource, ScanAnswer, ScanParts, ScanRead, ScanSources, ScanUse, rows_by_source,
@@ -20,6 +18,12 @@ use crate::{
     selected::retained_wal,
 };
 
+/// What a scan makes of the rows of a read, if it isn't the same for every engine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileAnalysis {
+    LogSize,
+}
+
 const WAL: RowUse = RowUse::Judged(&[SqliteCheck::SqliteWal.name()]);
 
 impl<Source: 'static, Row: SavedRow + 'static> SavedScans<Source, Row> for SqliteFact {
@@ -27,35 +31,17 @@ impl<Source: 'static, Row: SavedRow + 'static> SavedScans<Source, Row> for Sqlit
     type Catalog = Self;
 
     fn use_in_scan(source: SavedSource<SqliteDataset>) -> ScanAnswer<Self, Source, Row> {
-        if let SavedSource::Snapshot(dataset) = &source
-            && let Some(read_by) = Read::from_snapshot(dataset).and_then(|read| read.read_by)
-        {
-            return read_by().map(|none| match none {});
-        }
         match source {
             SavedSource::QueryHistory
             | SavedSource::ResourceHistory
             | SavedSource::DeadlockHistory
             | SavedSource::Activity => ScanUse::NotCollected,
-            SavedSource::Snapshot(dataset) => match dataset {
-                Operational => ScanUse::Read(ScanRead::Rows(file_health)),
-                Settings | Tables | Indexes | Columns | Statistics | ForeignKeys | Triggers => ScanUse::Shared,
-                Objects => ScanUse::EvidenceOnly(EvidenceUse::OtherCaptures),
-                StatementCounters
-                | StatementDefinitions
-                | Cleanup
-                | Replication
-                | CurrentRequestWork
-                | ReadableSecondaryRecovery
-                | NativeFailures
-                | Jobs
-                | CheckConstraints
-                | MaintenanceProgress
-                | Partitions
-                | RetainedPlans => ScanUse::NotCollected,
-                // The table has answered for these.
-                Sequences | Native(_) => ScanUse::NotCollected,
-            },
+            SavedSource::Snapshot(dataset) => {
+                let Some(read) = Read::from_snapshot(&dataset) else { return ScanUse::NotCollected };
+                (read.read_by)().map(|analysis| match analysis {
+                    FileAnalysis::LogSize => ScanRead::Rows(file_health),
+                })
+            }
         }
     }
 

@@ -1,15 +1,24 @@
 //! File catalog queries and native row contracts. The reader binds pragma arguments.
 
-use culprit_model::{Counter, EngineOwners, Result};
+use culprit_model::{Counter, EngineOwners, Result, catalog::NativeCatalogDefinition};
+use culprit_protocol::CollectionStop;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
     invalid, label,
+    selected::{definition, zero_or_one},
     session::{NativeRow, Session},
 };
 
+pub mod columns;
+pub mod foreign_keys;
+pub mod indexes;
+pub mod objects;
 pub mod sequences;
+pub mod statistics;
+pub mod tables;
+pub mod triggers;
 
 pub const EDITOR_COLUMNS: &str =
     "/* culprit */ SELECT 'main', m.name, CASE m.type WHEN 'view' THEN 'VIEW' ELSE 'BASE TABLE' END, p.name, p.type
@@ -73,6 +82,17 @@ pub enum ObjectKind {
     Trigger,
 }
 
+impl ObjectKind {
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::Table => "table",
+            Self::Index => "index",
+            Self::View => "view",
+            Self::Trigger => "trigger",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
 #[serde(deny_unknown_fields)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
@@ -93,6 +113,20 @@ impl SchemaRow {
             && label(&self.table)
             && !self.name.to_ascii_lowercase().starts_with("sqlite_")
             && (!self.virtual_table || self.kind == ObjectKind::Table)
+    }
+
+    /// What a capture keeps of it. Its SQL, with every CHECK in it, stays behind. Only the digest tells two versions apart.
+    fn recorded(self) -> NativeCatalogDefinition {
+        let table_kind = if self.virtual_table { "virtual" } else { "table" };
+        let id = self.name.clone();
+        let properties = [
+            ("name", Some(self.name)),
+            ("table_kind", (self.kind == ObjectKind::Table).then(|| table_kind.into())),
+            ("without_rowid", self.without_rowid.map(zero_or_one)),
+            ("table_name", Some(self.table)),
+            ("root_page", self.root_page.map(|page| page.get().to_string())),
+        ];
+        definition(self.kind.name(), id, properties, self.definition.as_deref())
     }
 }
 
@@ -124,6 +158,16 @@ pub enum IndexOrigin {
     Create,
     Unique,
     PrimaryKey,
+}
+
+impl IndexOrigin {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Create => "c",
+            Self::Unique => "u",
+            Self::PrimaryKey => "pk",
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
@@ -177,6 +221,8 @@ pub struct ForeignKeyRow {
     pub parent_column: Option<String>,
     pub on_delete: String,
     pub on_update: String,
+    /// SQLite reads a MATCH clause, but never follows it.
+    pub match_rule: Option<String>,
 }
 
 impl ForeignKeyRow {
@@ -321,6 +367,7 @@ pub(crate) fn foreign_key_row(table: &str, row: &NativeRow) -> Result<ForeignKey
         parent_column: optional(row, 4)?.map(str::to_owned),
         on_delete: value(row, 5)?.into(),
         on_update: value(row, 6)?.into(),
+        match_rule: optional(row, 7)?.map(str::to_owned),
     })
 }
 
@@ -345,6 +392,22 @@ pub(crate) fn indexes(session: &mut impl Session, table: &str) -> Result<Vec<Ind
 
 pub(crate) fn foreign_keys(session: &mut impl Session, table: &str) -> Result<Vec<ForeignKeyRow>> {
     session.query(FOREIGN_KEYS, &[table])?.iter().map(|row| foreign_key_row(table, row)).collect()
+}
+
+/// Asks for the rows of one table after the other. The driver stops once there are more than the capture may publish.
+fn of_each_table<File: Session, Row>(
+    file: &mut File,
+    rows: impl Fn(&mut File, &str) -> Result<Vec<Row>>,
+) -> Result<Vec<Row>> {
+    let mut found = Vec::new();
+    for table in objects(file)?.iter().filter(|object| object.kind == ObjectKind::Table) {
+        // Only its module knows what is in a virtual table.
+        if table.virtual_table {
+            return Err(CollectionStop::SourceUnavailable.error());
+        }
+        found.extend(rows(file, &table.name)?);
+    }
+    Ok(found)
 }
 
 pub(crate) fn exists(session: &mut impl Session, name: &str) -> Result<bool> {

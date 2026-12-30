@@ -1,8 +1,9 @@
 //! The values that SQLite writes into a column when a statement names none.
 use crate::{
     label,
+    own_scans::FileAnalysis,
     reads::{FileRead, Recipe},
-    session::Session,
+    session::FileSession,
 };
 use culprit_model::{
     EngineOwners, MeasurementScope, Result,
@@ -16,7 +17,6 @@ use culprit_protocol::{
     saved_scan::ScanUse,
 };
 use serde::{Deserialize, Serialize};
-use std::convert::Infallible;
 use ts_rs::TS;
 
 const DEFAULTS: &str = "/* culprit */ SELECT m.name,p.name,p.dflt_value FROM main.sqlite_schema m
@@ -67,9 +67,9 @@ impl FileRead for ColumnDefaults {
     };
     type Row = ColumnDefault;
     // It says where a value comes from that no statement wrote.
-    const READ_BY: ScanUse<Infallible> = ScanUse::EvidenceOnly(EvidenceUse::OtherCaptures);
+    const READ_BY: ScanUse<FileAnalysis> = ScanUse::EvidenceOnly(EvidenceUse::OtherCaptures);
 
-    fn rows(file: &mut impl Session) -> Result<Option<Vec<ColumnDefault>>> {
+    fn rows(file: &mut impl FileSession) -> Result<Option<Vec<ColumnDefault>>> {
         file.query(DEFAULTS, &[])?.iter().map(|row| decode(row)).collect::<Result<_>>().map(Some)
     }
 

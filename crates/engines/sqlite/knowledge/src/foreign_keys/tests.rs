@@ -1,5 +1,8 @@
 use super::*;
-use crate::{reads::FOREIGN_KEY_CHECK, session::Session};
+use crate::{
+    reads::FOREIGN_KEY_CHECK,
+    session::{FileSession, Session},
+};
 use culprit_model::{Counter, SourceOutcome, SourceState};
 
 /// What SQLite answers for one table: the rows, or an error.
@@ -22,7 +25,9 @@ impl ScanSession for File {
         assert_eq!(parameters, [table]);
         answer
     }
+}
 
+impl FileSession for File {
     fn wal_bytes(&self) -> Result<Counter> {
         panic!("not a part of this read")
     }
