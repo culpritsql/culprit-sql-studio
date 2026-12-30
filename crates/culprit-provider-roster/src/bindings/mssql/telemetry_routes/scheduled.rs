@@ -25,6 +25,11 @@ fn under_load(mut replies: Replies, position: usize, load: NativeRow) -> Replies
     replies
 }
 
+/// Nobody approves a read on the oldest server without a person who asks for it.
+pub(super) fn is_approved(server: &Recorded) -> bool {
+    server.product != Product::SqlServer2012
+}
+
 /// One provider for each kind of server that answers the capture in its own way. Each binds another approval.
 fn servers(id: &str, subject: RecipeSubject) -> Vec<MssqlProvider> {
     let replies = match id {
@@ -54,8 +59,6 @@ fn servers(id: &str, subject: RecipeSubject) -> Vec<MssqlProvider> {
         }
         id => {
             let read = DECLARED.iter().find(|read| read.id == id).unwrap();
-            // Nobody approves a read on the oldest server without a person who asks for it.
-            let is_approved = |server: &Recorded| server.product != Product::SqlServer2012;
             let servers = Recorded::of(read).into_iter().filter(|server| subject.accepts(&server.subject));
             return servers.filter(is_approved).map(|server| server.provider(None).0).collect();
         }

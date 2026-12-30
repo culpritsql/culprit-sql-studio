@@ -16,7 +16,7 @@ use culprit_mssql_provider::{
     capture_recipes::{CaptureRead, DECLARED, Reader},
     native_test_support::scripted::recorded::{Asked, Lacks, Needed, Recorded},
 };
-use culprit_protocol::{DefinitionFields, activity::ACTIVITY_TEXTS};
+use culprit_protocol::{DefinitionFields, RecipePurpose, activity::ACTIVITY_TEXTS};
 use futures_util::FutureExt;
 use parts::{Seen, found_out};
 use serde_json::Value;
@@ -31,9 +31,35 @@ struct Played {
     asked: Asked,
 }
 
-async fn play(read: &CaptureRead, request: &CollectionRequest, server: &Recorded, lacks: Option<&Lacks>) -> Played {
+/// Who opens a read. Under the approval of a collector some reads also look at the load.
+#[derive(Clone, Copy, Debug)]
+enum OpenedBy {
+    Somebody,
+    ACollector,
+}
+
+/// Each server with everybody who can open the read there.
+fn opened<'a>(read: &CaptureRead, servers: &'a [Recorded]) -> Vec<(&'a Recorded, OpenedBy)> {
+    let is_scheduled = read.builtin_safety && read.purpose == RecipePurpose::Baseline;
+    let by = |server: &Recorded| match is_scheduled && scheduled::is_approved(server) {
+        true => &[OpenedBy::Somebody, OpenedBy::ACollector][..],
+        false => &[OpenedBy::Somebody],
+    };
+    servers.iter().flat_map(|server| by(server).iter().map(move |&by| (server, by))).collect()
+}
+
+async fn play(
+    read: &CaptureRead,
+    request: &CollectionRequest,
+    (server, opened_by): (&Recorded, OpenedBy),
+    lacks: Option<&Lacks>,
+) -> Played {
     let (provider, asked) = server.provider(lacks);
-    let source = MssqlBinding::bind(provider).telemetry_source(TelemetryRequest::Ordinary(request));
+    let binding = MssqlBinding::bind(provider);
+    let source = match opened_by {
+        OpenedBy::Somebody => binding.telemetry_source(TelemetryRequest::Ordinary(request)),
+        OpenedBy::ACollector => super::scheduled_source(&binding, request, &builtin_admission(request, || true)),
+    };
     let source = source.unwrap_or_else(|error| panic!("{} of {:?} isn't opened: {error:?}", read.id, server.product));
     // As the host does. So a refusal names the right that the declaration has for it.
     let mut source = culprit_read::with_declared_rights(source, read.rights);
@@ -72,10 +98,10 @@ async fn a_read_sends_what_it_declares_and_its_rows_keep_their_promises() {
         let id = read.id;
         let declared = read.sql.templates(&request(read, &servers[0]).await.budget).unwrap();
         let (mut sent, mut filled, mut masked) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
-        for server in servers {
-            let on = format!("{id} on {:?}", server.product);
-            let request = request(read, &server).await;
-            let played = play(read, &request, &server, None).await;
+        for (server, opened_by) in opened(read, &servers) {
+            let on = format!("{id} on {:?} for {opened_by:?}", server.product);
+            let request = request(read, server).await;
+            let played = play(read, &request, (server, opened_by), None).await;
             let (capture, records) = played.answer.unwrap_or_else(|error| panic!("{on}: {error:?}"));
             let sources: BTreeSet<_> = coverage(&capture).iter().map(|source| source.source.as_str()).collect();
             if sources != read.sources.iter().copied().collect() {
@@ -84,7 +110,7 @@ async fn a_read_sends_what_it_declares_and_its_rows_keep_their_promises() {
             let mut asked = played.asked.sent;
             // Some statements are for a login that lacks the right to a part.
             for lacks in server.rights(read).iter().filter(|lacks| matches!(lacks.needed, Needed::ByParts(_))) {
-                asked.extend(play(read, &request, &server, Some(lacks)).await.asked.sent);
+                asked.extend(play(read, &request, (server, opened_by), Some(lacks)).await.asked.sent);
             }
             for statement in asked.iter().filter(|statement| !declared.contains(statement)) {
                 wrong.push(format!("{on} gets a statement that isn't declared:\n{statement}"));
@@ -111,12 +137,12 @@ async fn a_read_sends_what_it_declares_and_its_rows_keep_their_promises() {
                 assert_eq!(serde_json::to_value(again).unwrap(), saved, "{on}: a saved row comes back as another one");
                 let Some(fact) = row.fact else {
                     assert!(!matches!(read.reader(), Reader::Declared(_)), "{on} saved {record:?}");
-                    masks_its_texts(&on, &server, &saved);
+                    masks_its_texts(&on, server, &saved);
                     continue;
                 };
                 let own_key = if row.is_a_definition { fact.definition_key() } else { fact.sample_key() };
                 assert_eq!(own_key.unwrap(), row.key, "{on}: the row has another key");
-                keeps_its_promises(&on, &server, &row, &mut masked, &mut filled);
+                keeps_its_promises(&on, server, &row, &mut masked, &mut filled);
             }
         }
         for statement in declared.iter().filter(|statement| !sent.contains(*statement)) {
@@ -273,12 +299,12 @@ async fn a_missing_right_leaves_a_gap_that_names_it() {
         let mut needed = BTreeSet::new();
         let mut found = BTreeMap::new();
         let mut never_played: Vec<_> = Tried::of(read.id).unwrap().parts.iter().collect();
-        for server in servers {
+        for (server, opened_by) in opened(read, &servers) {
             // Both answers are to one question.
-            let request = request(read, &server).await;
+            let request = request(read, server).await;
             for lacks in server.rights(read) {
-                let on = format!("{} on {:?} without {}", read.id, server.product, lacks.right);
-                let played = play(read, &request, &server, Some(&lacks)).await;
+                let on = format!("{} on {:?} for {opened_by:?} without {}", read.id, server.product, lacks.right);
+                let played = play(read, &request, (server, opened_by), Some(&lacks)).await;
                 if !played.asked.withheld {
                     idle.insert((server.product.with_the_same_rights(), lacks.right));
                     continue;
@@ -287,7 +313,8 @@ async fn a_missing_right_leaves_a_gap_that_names_it() {
                 withheld += 1;
                 if let Needed::ByParts(parts) = &lacks.needed {
                     never_played.retain(|other| !parts.iter().any(|part| std::ptr::eq(*other, *part)));
-                    let whole = Seen::in_answer(&play(read, &request, &server, None).await.answer.unwrap());
+                    let whole =
+                        Seen::in_answer(&play(read, &request, (server, opened_by), None).await.answer.unwrap());
                     let declared: Vec<_> = parts.iter().flat_map(|part| part.lacks).copied().collect();
                     let missing = match &played.answer {
                         Ok(answer) => {
@@ -357,12 +384,12 @@ async fn a_read_declares_the_rights_that_the_server_does_not_refuse() {
         }
         for server in servers {
             let request = request(read, &server).await;
-            let whole = play(read, &request, &server, None).await;
+            let whole = play(read, &request, (&server, OpenedBy::Somebody), None).await;
             let seen = |played: Played| played.answer.as_ref().map(Seen::in_answer).ok();
             let undeclared = server.undeclared(read, &whole.asked.sent);
             let whole = seen(whole);
             for lacks in undeclared {
-                if seen(play(read, &request, &server, Some(&lacks)).await) != whole {
+                if seen(play(read, &request, (&server, OpenedBy::Somebody), Some(&lacks)).await) != whole {
                     wrong.push(format!("{} on {:?} needs {}", read.id, server.product, lacks.right));
                 }
             }
