@@ -481,3 +481,6 @@ pub const SCAN_SOURCES: ScanSources = ScanSources {
     },
     in_app: &[],
 };
+
+#[cfg(test)]
+mod tests;
