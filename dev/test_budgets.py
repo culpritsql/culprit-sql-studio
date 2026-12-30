@@ -39,7 +39,7 @@ class BudgetHistory(unittest.TestCase):
     def budget(self, guard, clocks, loosened=""):
         values = {"approvals-without-numbers": 0, "check-names-as-text": 0, "clock-files": clocks, "credentials-outside-secret": 0, "cut-lists": 0,
                   "guard-lines": guard, "name-lookups": 0, "one-engine-code": 0, "one-engine-questions": 0, "one-engine-settings": 0,
-                  "unproven-incidents": 0, "unscheduled-incidents": 0}
+                  "unnamed-culprits": 0, "unproven-incidents": 0, "unscheduled-incidents": 0}
         limits = "".join(f"{name} = {value}\n" for name, value in values.items() if value is not None)
         (self.root / budgets.BUDGET).write_text(f"[limits]\n{limits}[loosened]\n{loosened}")
 
@@ -63,7 +63,7 @@ class BudgetHistory(unittest.TestCase):
     def test_exact_counts_pass(self):
         self.assertEqual(self.check(), (False, "approvals-without-numbers 0, borrowed-texts 0, check-names-as-text 0, clock-files 2, credentials-outside-secret 0, cut-lists 0, engine-lines 0, "
                                                "engine-packages 0, engine-texts 0, guard-lines 10, name-lookups 0, neutral-names 0, one-engine-code 0, one-engine-questions 0, "
-                                               "one-engine-settings 0, secret-openings 0, unproven-incidents 0, unscheduled-incidents 0\n"
+                                               "one-engine-settings 0, secret-openings 0, unnamed-culprits 0, unproven-incidents 0, unscheduled-incidents 0\n"
                                                "Without a limit: 0 more lines in shared files that use the packages of only one engine.\n"))
 
     def test_growth_and_unclaimed_improvement_both_fail(self):
@@ -106,11 +106,12 @@ class BudgetHistory(unittest.TestCase):
         self.assertRefused("cut-lists: 3 now, and the limit is 0.")
 
     def test_each_name_in_a_list_of_what_is_still_missing_counts(self):
-        for name, count in ((budgets.UNPROVEN, "unproven-incidents"), (budgets.UNSCHEDULED, "unscheduled-incidents"),
-                            ("crates/engines/any/knowledge/src/reads/without_numbers.rs", "approvals-without-numbers")):
+        for name, *counts in ((budgets.UNPROVEN, "unproven-incidents"), (budgets.UNSCHEDULED, "unscheduled-incidents"),
+                              ("crates/engines/any/knowledge/src/reads/without_numbers.rs", "approvals-without-numbers", "unnamed-culprits")):
             (path := self.root / name).parent.mkdir(parents=True)
-            path.write_text('const LEFT: &[(&str, &[&str])] = &[("Nobody knew `a` how.", &["One", "a.two-three"]), ("Later.", &["Three"])];\n')
-            self.assertRefused(f"{count}: 3 now, and the limit is 0.")
+            path.write_text('const LEFT: &[(&str, &[&str])] = &[("Nobody knew `a` how.", &["One", "a.two-three"]), ("Later.", &["Three"])];\n'
+                            "if let Who::Unnamed { missing } = lag {}\n" + "Who::Unnamed { missing: || message!(LAG) }\n" * 3)
+            self.assertRefused(*(f"{count}: 3 now, and the limit is 0." for count in counts))
 
     def test_each_way_to_read_a_clock_counts(self):
         source = self.root / "crates/clock/src"

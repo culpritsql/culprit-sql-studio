@@ -156,12 +156,8 @@ def clock_files(root):
     return sum(bool(CLOCK.search(text)) for text in production(root, "crates", "app/src-tauri"))
 
 
-def name_lookups(root):
-    return sum(len(NAME_LOOKUP.findall(text)) for text in production(root, "crates/culprit-workspace", "crates/culprit-native-collector"))
-
-
-def cut_lists(root):
-    return sum(len(CUT_LIST.findall(text)) for text in production(root, "crates") if "Diagnosis for" in text)
+def said(pattern, *paths, within=""):
+    return lambda root: sum(len(pattern.findall(text)) for text in production(root, *paths) if within in text)
 
 
 def engines(root):
@@ -377,9 +373,11 @@ def listed(pattern):
 
 COUNTS = {"approvals-without-numbers": listed("crates/engines/*/knowledge/src/**/without_numbers.rs"), "borrowed-texts": borrowed_texts,
           "check-names-as-text": check_names_as_text, "clock-files": clock_files, "credentials-outside-secret": credentials_outside_secret,
-          "cut-lists": cut_lists, "engine-lines": engine_lines, "engine-packages": engine_packages, "engine-texts": engine_texts,
-          "guard-lines": guard_lines, "name-lookups": name_lookups, "neutral-names": neutral_names, "one-engine-code": one_engine_code,
-          "one-engine-questions": one_engine_questions, "one-engine-settings": one_engine_settings, "secret-openings": secret_openings,
+          "cut-lists": said(CUT_LIST, "crates", within="Diagnosis for"), "engine-lines": engine_lines, "engine-packages": engine_packages,
+          "engine-texts": engine_texts, "guard-lines": guard_lines,
+          "name-lookups": said(NAME_LOOKUP, "crates/culprit-workspace", "crates/culprit-native-collector"), "neutral-names": neutral_names,
+          "one-engine-code": one_engine_code, "one-engine-questions": one_engine_questions, "one-engine-settings": one_engine_settings,
+          "secret-openings": secret_openings, "unnamed-culprits": said(re.compile(r"\bUnnamed\s*\{\s*missing:\s*\|\|"), "crates"),
           "unproven-incidents": listed(UNPROVEN), "unscheduled-incidents": listed(UNSCHEDULED)}
 
 
