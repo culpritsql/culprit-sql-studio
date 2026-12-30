@@ -8,6 +8,7 @@ use crate::{
 };
 use culprit_model::{
     Error, ErrorCode, Result, SourceFailure, StateSourceCoverage,
+    coverage::WhyPartial,
     identity::{FocusedRequestBinding, FocusedRequestMembership},
 };
 use culprit_protocol::text_query::NoticeRead;
@@ -83,7 +84,15 @@ pub async fn capture(
     }
     let coverage = match unavailable {
         Some(failure) => StateSourceCoverage::unavailable(index::SOURCE.into(), failure, None),
-        None => StateSourceCoverage::observed(index::SOURCE.into(), observations.len() as u32, false),
+        None => {
+            let why = match binding {
+                FocusedRequestBinding::ParticipantMissing | FocusedRequestBinding::ParticipantChanged => {
+                    WhyPartial::RequestsGone
+                }
+                _ => WhyPartial::OnlyAsked,
+            };
+            StateSourceCoverage::partial(index::SOURCE.into(), observations.len() as u32, why)
+        }
     };
     Ok(FocusedRequestRead { coverage, outcome: FocusedRequestOutcome { binding, membership }, context, observations })
 }

@@ -12,6 +12,7 @@ use crate::reads::{
 };
 use culprit_model::{
     Error, ErrorCode, GrammarProfile, MeasurementScope, Result, SourceFailure, StateSourceCoverage, UtcInstant,
+    coverage::WhyPartial,
     identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
     time::canonical_time,
 };
@@ -149,7 +150,8 @@ pub async fn capture<R: culprit_protocol::text_query::MeteredQuery>(
     let membership = if is_there { FocusedRequestMembership::Observed } else { FocusedRequestMembership::NotObserved };
     let observations = if membership == FocusedRequestMembership::Observed { frame.observations() } else { vec![] };
     let count = observations.len().try_into().map_err(|_| native::invalid())?;
-    let mut coverage = StateSourceCoverage::observed(SOURCE.into(), count, false);
+    let why = if is_there { WhyPartial::OnlyAsked } else { WhyPartial::RequestsGone };
+    let mut coverage = StateSourceCoverage::partial(SOURCE.into(), count, why);
     if !completion.full_visibility {
         coverage = coverage.with_failure(Some(SourceFailure::missing(ALL_STATS)));
     }

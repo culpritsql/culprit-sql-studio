@@ -177,6 +177,7 @@ mod tests {
             let (snapshot, result) = description.observation.maintenance_progress_result().unwrap();
             assert_eq!(snapshot.sources[0].source, native_source);
             assert_eq!(snapshot.sources[0].state, culprit_model::coverage::SourceState::Partial);
+            assert_eq!(snapshot.sources[0].why_partial, Some(culprit_model::coverage::WhyPartial::OnlyAsked));
             assert_eq!(result.membership, FocusedRequestMembership::Observed);
             let CollectionRead::Page { records, next_cursor: None, .. } =
                 source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
