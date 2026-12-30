@@ -1113,7 +1113,12 @@ fn five_databases_share_three_groups_without_losing_polls_history_or_the_supplem
     assert_eq!(serde_json::to_value(&preview).unwrap(), serde_json::to_value(&enrollment.summary).unwrap());
     assert_eq!(calls.load(Ordering::SeqCst), 0);
     assert_eq!(preview.explicit_schedules, 10);
-    assert_eq!(preview.automatic.len(), 5 * 21);
+    let is_standard = |read: &&culprit_mssql::capture_recipes::CaptureRead| {
+        read.purpose == RecipePurpose::Baseline && read.subjects.contains(&RecipeSubject::Database)
+    };
+    let standard = culprit_mssql::capture_recipes::DECLARED.iter().filter(is_standard).count();
+    assert!(standard >= 21, "a read of standard monitoring is gone: {standard}");
+    assert_eq!(preview.automatic.len(), 5 * standard);
     for target in &enrollment.inventory.unwrap().targets {
         let period = |name| target.schedules.iter().find(|job| job.id == name).unwrap().every_seconds;
         assert_eq!(period("log"), 900);
