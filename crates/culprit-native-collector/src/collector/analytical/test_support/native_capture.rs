@@ -3,6 +3,7 @@
 
 use crate::collector::{
     capture::{CaptureResult, SourceFactory, collect_diagnosed},
+    diagnostics::{DiagnosticPolicies, analyze_pending},
     outbox::{CaptureRoute, Outbox},
 };
 use culprit_admission::SourceGate;
@@ -15,9 +16,11 @@ use culprit_model::{
     plan::{DefinitionPayload, digest},
 };
 use culprit_protocol::{
-    CollectionStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, OutboxLimits,
+    CollectionStatus, CollectionSubject, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, OutboxLimits,
+    collector_fleet::ActivityPolicy,
 };
 use std::{
+    collections::BTreeMap,
     io::Read,
     path::{Path, PathBuf},
     time::{Duration, Instant},
@@ -221,6 +224,43 @@ impl OwnedCaptures {
             })
         })
         .await
+    }
+
+    async fn diagnose(&mut self, connection: &str, subject: CollectionSubject) -> Result<()> {
+        let policies = DiagnosticPolicies::for_activity(connection, subject, ActivityPolicy::default())?;
+        while analyze_pending(&mut self.outbox, &policies, &CancellationToken::new(), 16, None).await? > 0 {}
+        Ok(())
+    }
+
+    /// Every incident that the diagnosis has opened in all that has been captured so far, as it wrote it down last. Some
+    /// were over before anybody read about them, so nothing follows them any more.
+    pub async fn incidents(&mut self, connection: &str, subject: CollectionSubject) -> Result<Vec<DiagnosticEpisode>> {
+        self.diagnose(connection, subject).await?;
+        let status = self.outbox.status(100, None).await?;
+        assert!(status.next_cursor.is_none(), "one owner of captures has more of them than a page");
+        let mut last: BTreeMap<String, DiagnosticEpisode> = BTreeMap::new();
+        for entry in status.entries {
+            let id = entry.capture.observation_id;
+            let written = self.outbox.files.run(|| move |files| files.validated(&id)).await?;
+            for DiagnosticRevision { episode, .. } in written.diagnostic_revisions {
+                if last.get(&episode.id).is_none_or(|known| known.revision < episode.revision) {
+                    last.insert(episode.id.clone(), episode);
+                }
+            }
+        }
+        Ok(last.into_values().collect())
+    }
+
+    /// Those of them that go on, or that still have a question.
+    pub async fn open_incidents(
+        &mut self,
+        connection: &str,
+        subject: CollectionSubject,
+    ) -> Result<Vec<DiagnosticEpisode>> {
+        self.diagnose(connection, subject).await?;
+        let page = self.outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 16).await?;
+        assert!(page.next_cursor.is_none(), "one owner of captures has more scopes than a page");
+        Ok(page.checkpoints.into_iter().flat_map(|checkpoint| checkpoint.episodes).collect())
     }
 
     pub async fn verify_retained(&mut self, capture: &Captured) -> Result<()> {
