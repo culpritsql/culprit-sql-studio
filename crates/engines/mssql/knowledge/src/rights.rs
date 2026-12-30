@@ -36,7 +36,7 @@ pub(crate) fn platforms(server: PlatformCapabilities) -> &'static [&'static str]
 mod tests;
 
 pub const SINCE_2022: &str = "SQL Server 2022+";
-pub(crate) const BEFORE_2022: &str = "SQL Server 2012-2019";
+pub const BEFORE_2022: &str = "SQL Server 2012-2019";
 pub const MANAGED_INSTANCE: &str = "Azure SQL Managed Instance";
 pub const AZURE: &str = "Azure SQL Database";
 pub const ELASTIC_POOL: &str = "Azure SQL elastic pool";

@@ -163,14 +163,14 @@ pub enum WithoutRights {
 }
 
 /// A part of an answer that needs more rights than the rest. The server doesn't refuse the read without them, so nobody
-/// would notice. The answer itself has to name the right.
+/// would notice. The answer itself has to name the right. Several parts can need the same one, and are missing together.
 #[derive(Clone, Copy, Debug)]
 pub struct PartWithRights {
     /// They aren't among the rights of the read, because a refusal would name them for nothing.
     pub rights: &'static [DeclaredRight],
     /// What the server leaves out and doesn't say. Empty if the statement asks for the right, and the server says no.
     pub hides: &'static [Hidden],
-    /// What the answer then lacks.
+    /// What the answer then lacks. Each of them has to be in a recording.
     pub lacks: &'static [Lacking],
 }
 
@@ -412,7 +412,40 @@ pub const CUSTOMER_VALUE: &str = "value of a customer";
 #[cfg(any(test, feature = "native-test-support"))]
 pub const RECORDED_DATABASE: i64 = 7;
 
-/// The answers of one server: the first one whose parts are all in a statement is what that statement gets. If the server
-/// says something else later, the later answer has the same parts and comes after it.
+/// The answers of one server: the first one whose parts are all in a statement or in its texts is what that statement gets.
+/// If the server says something else later, the later answer has the same parts and comes after it.
 #[cfg(any(test, feature = "native-test-support"))]
 pub type Answers = Vec<(&'static [&'static str], Vec<NativeRow>)>;
+
+#[cfg(any(test, feature = "native-test-support"))]
+const VERSION: &[&str] = &["the version of SQL Server"];
+
+/// Begins a recording that only SQL Server with this major version gives: 11, 16 or 17. The other recordings belong to every
+/// admitted server, and there the version is 16.
+#[cfg(any(test, feature = "native-test-support"))]
+pub fn on_version(major: i64) -> (&'static [&'static str], Vec<NativeRow>) {
+    (VERSION, vec![NativeRow::of(&[("major", crate::row::Val::Int(major))])])
+}
+
+#[cfg(any(test, feature = "native-test-support"))]
+pub fn recorded_version(answers: &Answers) -> Option<i64> {
+    use crate::row::optional_signed_integer;
+    match answers.first()? {
+        (parts, rows) if *parts == VERSION => optional_signed_integer(&rows[0], "major").unwrap(),
+        _ => None,
+    }
+}
+
+#[cfg(any(test, feature = "native-test-support"))]
+const REFUSAL: &str = "the login may not read this";
+
+/// The answer to a statement that the server refuses. The read then goes on with another one.
+#[cfg(any(test, feature = "native-test-support"))]
+pub fn refused() -> Vec<NativeRow> {
+    vec![NativeRow::of(&[(REFUSAL, crate::row::Val::Null)])]
+}
+
+#[cfg(any(test, feature = "native-test-support"))]
+pub fn is_refusal(rows: &[NativeRow]) -> bool {
+    rows.iter().any(|row| row.get(REFUSAL).is_some())
+}

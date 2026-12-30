@@ -38,9 +38,9 @@ fn saved(value: impl serde::Serialize) -> Value {
     serde_json::to_value(value).unwrap()
 }
 
-/// What is wrong with `partial`, the answer without `right`. Nothing if it lacks what `lacks` says and nothing else, and
-/// names the right wherever something is missing.
-pub(super) fn check(whole: &Seen, partial: &Seen, lacks: &[Lacking], right: &str) -> Vec<String> {
+/// Which of `lacks` are missing in `partial`, the answer without `right`, and what is wrong with it. Nothing is wrong if it
+/// lacks nothing else, and names the right wherever something is missing.
+pub(super) fn check(whole: &Seen, partial: &Seen, lacks: &[Lacking], right: &str) -> (BTreeSet<usize>, Vec<String>) {
     let mut wrong = Vec::new();
     let mut found = BTreeSet::new();
     let mut gaps = BTreeSet::new();
@@ -92,10 +92,12 @@ pub(super) fn check(whole: &Seen, partial: &Seen, lacks: &[Lacking], right: &str
     if let Some((_, key)) = partial.rows.keys().find(|at| !whole.rows.contains_key(at)) {
         wrong.push(format!("has a new row {key}"));
     }
-    for (_, lacking) in lacks.iter().enumerate().filter(|(declared, _)| !found.contains(declared)) {
-        wrong.push(format!("still has {lacking:?}"));
-    }
-    wrong
+    (found, wrong)
+}
+
+/// What no recording lacks without the right, although its read declares that it's missing then.
+pub(super) fn still_there<'a>(lacks: &'a [Lacking], found: &'a BTreeSet<usize>) -> impl Iterator<Item = &'a Lacking> {
+    lacks.iter().enumerate().filter(|(declared, _)| !found.contains(declared)).map(|(_, lacking)| lacking)
 }
 
 /// Every place where the two are different. The places in a list have no numbers.
@@ -172,22 +174,29 @@ mod tests {
     const IDENTITIES: &[Lacking] = &[Lacking::RowsOf("identities")];
 
     #[track_caller]
+    fn is_as_declared(partial: &Seen, lacks: &[Lacking]) {
+        let (found, wrong) = check(&whole(), partial, lacks, RIGHT);
+        assert_eq!((found.len(), wrong), (lacks.len(), vec![]));
+        assert_eq!(still_there(lacks, &found).next(), None);
+    }
+
+    #[track_caller]
     fn is_refused(partial: &Seen, lacks: &[Lacking], why: &str) {
-        let wrong = check(&whole(), partial, lacks, RIGHT);
+        let (_, wrong) = check(&whole(), partial, lacks, RIGHT);
         assert!(wrong.iter().any(|wrong| wrong.contains(why)), "{wrong:?}");
     }
 
     #[test]
     fn an_answer_may_lack_what_is_declared_if_it_names_the_right() {
-        assert_eq!(check(&whole(), &without_names(), NAMES, RIGHT), [""; 0]);
-        assert_eq!(check(&whole(), &without_identities(), IDENTITIES, RIGHT), [""; 0]);
+        is_as_declared(&without_names(), NAMES);
+        is_as_declared(&without_identities(), IDENTITIES);
         // The coverage can name it once for all rows.
         let mut partial = without_names();
         for key in ["1", "2"] {
             request(&mut partial, key)["chain"][0]["code"] = json!({ "name": null });
         }
         partial.sources.get_mut("requests").unwrap()["unread_use"] = json!({ "rights": [RIGHT] });
-        assert_eq!(check(&whole(), &partial, NAMES, RIGHT), [""; 0]);
+        is_as_declared(&partial, NAMES);
     }
 
     #[test]
@@ -225,7 +234,10 @@ mod tests {
 
     #[test]
     fn nothing_is_declared_that_stays() {
-        is_refused(&without_names(), &[Lacking::Field("code"), Lacking::Field("wait")], "still has Field(\"wait\")");
-        is_refused(&whole(), IDENTITIES, "still has RowsOf(\"identities\")");
+        let lacks = [Lacking::Field("code"), Lacking::Field("wait")];
+        let (found, _) = check(&whole(), &without_names(), &lacks, RIGHT);
+        assert!(still_there(&lacks, &found).eq([&Lacking::Field("wait")]));
+        let (found, _) = check(&whole(), &whole(), IDENTITIES, RIGHT);
+        assert!(still_there(IDENTITIES, &found).eq(IDENTITIES));
     }
 }

@@ -17,7 +17,9 @@ mod saved;
 pub(crate) mod selected;
 
 #[cfg(any(test, feature = "native-test-support"))]
-pub use declaration::{Answers, CUSTOMER_VALUE, RECORDED_DATABASE, Tried};
+pub use declaration::{
+    Answers, CUSTOMER_VALUE, RECORDED_DATABASE, Tried, is_refusal, on_version, recorded_version, refused,
+};
 pub use declaration::{
     Asked, Cost, DatasetRead, DeclaredRecipe, Hidden, Lacking, Listed, MaskedText, NestedTexts, PartWithRights,
     Process, ReadId, ReadRow, Recipe, Repeats, Saved, Shared, Texts, WithoutRights,

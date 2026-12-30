@@ -14,7 +14,7 @@ use culprit_mssql_knowledge::{
     },
     plan_cache::reads::cache_entry_memory::fixture::AT,
     query_store::reads::{catalog_sql::EDITION, history::state_fixture::pressure},
-    reads::{Hidden, PartWithRights, RECORDED_DATABASE, Tried},
+    reads::{Answers, Hidden, PartWithRights, RECORDED_DATABASE, Tried, is_refusal, recorded_version},
     resources::{
         pool::fixture as pool,
         reads::history::{fixture::instance_pressure_row, pool::fixture::process_start},
@@ -23,10 +23,11 @@ use culprit_mssql_knowledge::{
     row::replace,
     safety::{Admission, Owner},
     session::{CLOCK, scripted::refusal},
+    sql_parameter::SqlParameter,
 };
 use culprit_protocol::{CollectionSubject, recipes::RecipeSubject};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     sync::{Arc, Mutex},
 };
 
@@ -34,6 +35,9 @@ use std::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Product {
     SqlServer,
+    /// The oldest and the newest one. Only a recording that says so is played on them.
+    SqlServer2012,
+    SqlServer2025,
     ManagedInstance,
     AzureDatabase,
     /// Its requests say how much they read from page servers.
@@ -48,7 +52,7 @@ pub enum Product {
 impl Product {
     const fn edition(self) -> i64 {
         match self {
-            Self::SqlServer => 3,
+            Self::SqlServer | Self::SqlServer2012 | Self::SqlServer2025 => 3,
             Self::AzureDatabase
             | Self::Hyperscale
             | Self::HyperscaleWithoutPageReads
@@ -61,7 +65,12 @@ impl Product {
     /// Its answer to [`page_server_reads::CAPABILITY`](culprit_mssql_knowledge::activity::reads::page_server_reads).
     const fn page_server_reads(self) -> i64 {
         match self {
-            Self::SqlServer | Self::ManagedInstance | Self::AzureDatabase | Self::ElasticPool => 0,
+            Self::SqlServer
+            | Self::SqlServer2012
+            | Self::SqlServer2025
+            | Self::ManagedInstance
+            | Self::AzureDatabase
+            | Self::ElasticPool => 0,
             Self::Hyperscale => 1,
             Self::HiddenTier => 2,
             Self::HyperscaleWithoutPageReads => 3,
@@ -69,13 +78,33 @@ impl Product {
     }
 
     const fn major(self) -> i64 {
-        if matches!(self, Self::SqlServer) { 16 } else { 12 }
+        match self {
+            Self::SqlServer => 16,
+            Self::SqlServer2012 => 11,
+            Self::SqlServer2025 => 17,
+            _ => 12,
+        }
+    }
+
+    /// The server that a recording is about. None if it is about another one than this.
+    fn of_recording(self, recording: &Answers) -> Option<Self> {
+        let Some(major) = recorded_version(recording) else { return Some(self) };
+        let versions = [Self::SqlServer2012, Self::SqlServer, Self::SqlServer2025];
+        let version = versions.into_iter().find(|version| version.major() == major);
+        let version = version.unwrap_or_else(|| panic!("no server has the version {major}"));
+        (self == Self::SqlServer).then_some(version)
+    }
+
+    /// The one whose rights are declared. SQL Server has called them the same since 2022.
+    pub fn with_the_same_rights(self) -> Self {
+        if self == Self::SqlServer2025 { Self::SqlServer } else { self }
     }
 
     /// What the declared rights call it, the most exact name first.
     const fn names(self) -> &'static [&'static str] {
         match self {
-            Self::SqlServer => &[rights::SINCE_2022],
+            Self::SqlServer | Self::SqlServer2025 => &[rights::SINCE_2022],
+            Self::SqlServer2012 => &[rights::BEFORE_2022],
             Self::ManagedInstance => &[rights::MANAGED_INSTANCE],
             Self::AzureDatabase | Self::Hyperscale | Self::HyperscaleWithoutPageReads | Self::HiddenTier => {
                 &[rights::AZURE]
@@ -103,13 +132,13 @@ pub struct Lacks {
 }
 
 /// What a login can't have without a right.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub enum Needed {
     /// Even the proof of the owner and the look at the load. Many of them can be read with less than the read itself needs.
     ByTheProof,
     ByTheRead,
-    /// Only a part of the answer. The server refuses nothing.
-    ByAPart(&'static PartWithRights),
+    /// Only these parts of the answer, because a login lacks a right for all of them. The server refuses nothing.
+    ByParts(Vec<&'static PartWithRights>),
 }
 
 impl Lacks {
@@ -122,12 +151,12 @@ impl Lacks {
             let mut texts = sql.split('\'').enumerate();
             texts.any(|(at, text)| text.contains(name) && (at % 2 == 0 || text.contains(' ')))
         };
-        if let Needed::ByAPart(part) = self.needed {
-            let hides = if proof { &[] } else { part.hides };
+        if let Needed::ByParts(parts) = &self.needed {
+            let hides: Vec<_> = parts.iter().filter(|_| !proof).flat_map(|part| part.hides).collect();
             if hides.iter().any(|hidden| matches!(hidden, Hidden::View(view) if reads(view))) {
                 return Some(Err(refusal(ErrorCode::PermissionDenied, 300)));
             }
-            let kept: Vec<_> = results.iter().map(|rows| self.without(hides, sql, rows)).collect();
+            let kept: Vec<_> = results.iter().map(|rows| self.without(&hides, sql, rows)).collect();
             let whole = || results.iter().cloned();
             return kept
                 .iter()
@@ -155,8 +184,8 @@ impl Lacks {
         (!columns.is_empty()).then(|| Ok(results.iter().map(without).collect()))
     }
 
-    /// The same rows without the part. `None` if this statement has nothing of it.
-    fn without(&self, hides: &[Hidden], sql: &str, rows: &[Rec]) -> Option<Vec<Rec>> {
+    /// The same rows without the parts. `None` if this statement has nothing of them.
+    fn without(&self, hides: &[&Hidden], sql: &str, rows: &[Rec]) -> Option<Vec<Rec>> {
         let said = asked_rights(sql).filter(|(right, _)| *right == self.right).map(|(_, column)| (column, Val::Int(0)));
         let mut columns: Vec<_> = said.collect();
         let mut kept: Vec<_> = rows.iter().collect();
@@ -210,10 +239,11 @@ impl Recorded {
         let recordings = (tried.recordings)();
         assert!(!recordings.is_empty(), "{} has no recording", read.id);
         let servers = admitted(read, tried.parts).into_iter().flat_map(|(product, subject)| {
-            recordings.iter().map(move |recording| {
+            recordings.iter().filter_map(move |recording| {
+                let product = product.of_recording(recording)?;
                 let answer = |(parts, rows): &Answer| (*parts, rows.iter().map(|row| on(product, row)).collect());
                 let answers = recording.iter().map(answer).collect();
-                Self { product, subject: subject.clone(), proofs: proofs(product), answers, parts: tried.parts }
+                Some(Self { product, subject: subject.clone(), proofs: proofs(product), answers, parts: tried.parts })
             })
         });
         servers.collect()
@@ -231,17 +261,21 @@ impl Recorded {
             }
             lacks.push(Lacks { right: right.into(), needed: Needed::ByTheRead });
         }
+        let mut parts = BTreeMap::<_, Vec<_>>::new();
         for part in self.parts {
-            let rights = self.product.right(part.rights).into_iter().flat_map(|right| right.split(" + "));
-            lacks.extend(rights.map(|right| Lacks { right: right.into(), needed: Needed::ByAPart(part) }));
+            for right in self.product.right(part.rights).into_iter().flat_map(|right| right.split(" + ")) {
+                parts.entry(right).or_default().push(part);
+            }
         }
+        lacks.extend(
+            parts.into_iter().map(|(right, parts)| Lacks { right: right.into(), needed: Needed::ByParts(parts) }),
+        );
         lacks
     }
 
     /// Each right that a statement asks for, although the read declares it neither for all of its answer nor for a part. The
     /// rights to see a state have several names for the same thing, and the server refuses a read without them.
     pub fn undeclared(&self, read: &CaptureRead, sent: &[String]) -> Vec<Lacks> {
-        const ASKED: &PartWithRights = &PartWithRights { rights: &[], hides: &[], lacks: &[] };
         const STATE: [&str; 4] = [
             "VIEW SERVER STATE",
             "VIEW SERVER PERFORMANCE STATE",
@@ -250,17 +284,28 @@ impl Recorded {
         ];
         let mut asked: BTreeSet<_> = sent.iter().flat_map(|sql| asked_rights(sql)).map(|(right, _)| right).collect();
         asked.retain(|right| !STATE.contains(right) && !self.rights(read).iter().any(|lacks| lacks.right == *right));
-        asked.into_iter().map(|right| Lacks { right: right.into(), needed: Needed::ByAPart(ASKED) }).collect()
+        asked.into_iter().map(|right| Lacks { right: right.into(), needed: Needed::ByParts(vec![]) }).collect()
     }
 
     /// A provider that is connected to this server.
     pub fn provider(&self, lacks: Option<&Lacks>) -> (MssqlProvider, Arc<Mutex<Asked>>) {
         let asked = Arc::new(Mutex::new(Asked::default()));
         let (server, trace, lacks) = (self.clone(), asked.clone(), lacks.cloned());
-        let answered = move |sql: &str, _: &[_], limits: &[usize]| {
-            let mut trace = trace.lock().unwrap();
-            let (proof, results) = server.results(sql, limits.len(), &trace.sent);
+        // Each statement with its texts.
+        let before = Mutex::new(Vec::new());
+        let answered = move |sql: &str, parameters: &[SqlParameter], limits: &[usize]| {
+            let (mut trace, mut before) = (trace.lock().unwrap(), before.lock().unwrap());
+            let texts = parameters.iter().filter_map(|parameter| match parameter {
+                SqlParameter::Text(text) => Some(text.as_str()),
+                _ => None,
+            });
+            let question = [sql].into_iter().chain(texts).collect::<Vec<_>>().join("\n");
+            let (proof, results) = server.results(&question, limits.len(), &before);
+            before.push(question);
             trace.sent.push(sql.to_owned());
+            if results.iter().any(|rows| is_refusal(rows)) {
+                return (Err(refusal(ErrorCode::PermissionDenied, 300)), None);
+            }
             let withheld = lacks.as_ref().and_then(|lacks| lacks.answer(sql, proof, &results));
             trace.withheld |= withheld.is_some();
             (withheld.unwrap_or(Ok(results)), None)
@@ -270,25 +315,25 @@ impl Recorded {
 
     /// The first answer that fits, or as many of them as a batch has results. The proofs come after what the read recorded,
     /// and an answer without parts is for what no other one fits. It also says whether the statement only proves the owner.
-    fn results(&self, sql: &str, count: usize, sent: &[String]) -> (bool, Vec<Vec<Rec>>) {
-        let fits = |(parts, _): &&Answer| !parts.is_empty() && parts.iter().all(|part| sql.contains(part));
+    fn results(&self, asked: &str, count: usize, before: &[String]) -> (bool, Vec<Vec<Rec>>) {
+        let fits = |(parts, _): &&Answer| !parts.is_empty() && parts.iter().all(|part| asked.contains(part));
         let mut named = Vec::<&Answer>::new();
         for answer in self.answers.iter().filter(fits) {
             if !named.iter().any(|(parts, _)| *parts == answer.0) {
-                named.push(self.in_turn(answer, sent));
+                named.push(self.in_turn(answer, before));
             }
         }
         let named = named.into_iter().map(|answer| (false, answer));
         let proofs = self.proofs.iter().filter(fits).map(|answer| (true, answer));
         let other = self.answers.iter().filter(|(parts, _)| parts.is_empty()).map(|answer| (false, answer));
         let found: Vec<_> = named.chain(proofs).chain(other).take(count).collect();
-        assert_eq!(found.len(), count, "the recording has no answer for:\n{sql}");
+        assert_eq!(found.len(), count, "the recording has no answer for:\n{asked}");
         (found.iter().all(|(proof, _)| *proof), found.into_iter().map(|(_, (_, rows))| rows.clone()).collect())
     }
 
     /// Of the answers with the same parts, the first statement gets the first one, and the last one stays.
-    fn in_turn<'a>(&'a self, (parts, _): &Answer, sent: &[String]) -> &'a Answer {
-        let turn = sent.iter().filter(|sql| parts.iter().all(|part| sql.contains(part))).count();
+    fn in_turn<'a>(&'a self, (parts, _): &Answer, before: &[String]) -> &'a Answer {
+        let turn = before.iter().filter(|asked| parts.iter().all(|part| asked.contains(part))).count();
         self.answers.iter().filter(|(others, _)| others == parts).take(turn + 1).last().unwrap()
     }
 

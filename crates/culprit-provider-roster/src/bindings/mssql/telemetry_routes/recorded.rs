@@ -76,7 +76,7 @@ async fn a_read_sends_what_it_declares_and_its_rows_keep_their_promises() {
             }
             let mut asked = played.asked.sent;
             // Some statements are for a login that lacks the right to a part.
-            for lacks in server.rights(read).iter().filter(|lacks| matches!(lacks.needed, Needed::ByAPart(_))) {
+            for lacks in server.rights(read).iter().filter(|lacks| matches!(lacks.needed, Needed::ByParts(_))) {
                 asked.extend(play(read, &request, &server, Some(lacks)).await.asked.sent);
             }
             for statement in asked.iter().filter(|statement| !declared.contains(statement)) {
@@ -258,7 +258,8 @@ async fn a_missing_right_leaves_a_gap_that_names_it() {
     for (read, servers) in recorded() {
         let mut idle = BTreeSet::new();
         let mut needed = BTreeSet::new();
-        let mut parts: Vec<_> = Tried::of(read.id).unwrap().parts.iter().collect();
+        let mut found = BTreeMap::new();
+        let mut never_played: Vec<_> = Tried::of(read.id).unwrap().parts.iter().collect();
         for server in servers {
             // Both answers are to one question.
             let request = request(read, &server).await;
@@ -266,16 +267,24 @@ async fn a_missing_right_leaves_a_gap_that_names_it() {
                 let on = format!("{} on {:?} without {}", read.id, server.product, lacks.right);
                 let played = play(read, &request, &server, Some(&lacks)).await;
                 if !played.asked.withheld {
-                    idle.insert((server.product, lacks.right));
+                    idle.insert((server.product.with_the_same_rights(), lacks.right));
                     continue;
                 }
-                needed.insert((server.product, lacks.right.clone()));
+                needed.insert((server.product.with_the_same_rights(), lacks.right.clone()));
                 withheld += 1;
-                if let Needed::ByAPart(part) = lacks.needed {
-                    parts.retain(|other| !std::ptr::eq(*other, part));
+                if let Needed::ByParts(parts) = &lacks.needed {
+                    never_played.retain(|other| !parts.iter().any(|part| std::ptr::eq(*other, *part)));
                     let whole = Seen::in_answer(&play(read, &request, &server, None).await.answer.unwrap());
+                    let declared: Vec<_> = parts.iter().flat_map(|part| part.lacks).copied().collect();
                     let missing = match &played.answer {
-                        Ok(answer) => parts::check(&whole, &Seen::in_answer(answer), part.lacks, &lacks.right),
+                        Ok(answer) => {
+                            let (missing, wrong) =
+                                parts::check(&whole, &Seen::in_answer(answer), &declared, &lacks.right);
+                            let at = (server.product.with_the_same_rights(), lacks.right.clone());
+                            let (_, seen) = found.entry(at).or_insert_with(|| (declared, BTreeSet::new()));
+                            seen.extend(missing);
+                            wrong
+                        }
                         Err(error) => vec![format!("fails with {error:?}, although only a part is missing")],
                     };
                     wrong.extend(missing.into_iter().map(|wrong| format!("{on} {wrong}")));
@@ -300,10 +309,15 @@ async fn a_missing_right_leaves_a_gap_that_names_it() {
                 }
             }
         }
+        for ((product, right), (declared, seen)) in &found {
+            for lacking in parts::still_there(declared, seen) {
+                wrong.push(format!("{} on {product:?} without {right} still has {lacking:?}", read.id));
+            }
+        }
         for (product, right) in idle.difference(&needed) {
             wrong.push(format!("{} on {product:?} declares {right}, and no statement needs it", read.id));
         }
-        for part in parts {
+        for part in never_played {
             wrong.push(format!("{} declares a part, and no recorded server keeps it from a login: {part:?}", read.id));
         }
     }
