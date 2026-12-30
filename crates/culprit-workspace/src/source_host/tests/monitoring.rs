@@ -895,7 +895,6 @@ fn standard_builtin_mssql_enrollment_needs_no_operator_receipt_and_never_constru
         "mssql.objects",
         "mssql.operational",
         "mssql.partitions",
-        "mssql.plan-cache-summary",
         "mssql.query-history",
         "mssql.replication",
         "mssql.resource-history",
@@ -904,6 +903,12 @@ fn standard_builtin_mssql_enrollment_needs_no_operator_receipt_and_never_constru
         "mssql.tables",
         "mssql.triggers",
     ];
+    // A read of SQL Server's table says itself whether a new connection reads it, and how often.
+    let declared = DECLARED.iter().filter(|read| read.subjects.contains(&RecipeSubject::Database));
+    let declared: Vec<_> = declared.filter_map(|read| Tried::of(read.id)).collect();
+    for read in declared.iter().filter(|read| read.repeats != Repeats::AsForEveryEngine) {
+        assert!(!expected.contains(&read.id), "{} is in the table now, take it out of this list", read.id);
+    }
     let period =
         |id: &str| plan.summary.automatic.iter().find(|entry| entry.recipe_id == id).map(|entry| entry.every_seconds);
     // What each read had before it said so itself.
@@ -924,9 +929,7 @@ fn standard_builtin_mssql_enrollment_needs_no_operator_receipt_and_never_constru
         };
         assert_eq!(period(id), Some(before), "{id}");
     }
-    // A read of SQL Server's table says itself whether a new connection reads it, and how often.
-    let baselines = DECLARED.iter().filter(|read| read.subjects.contains(&RecipeSubject::Database));
-    for read in baselines.filter_map(|read| Tried::of(read.id)) {
+    for read in declared {
         match read.repeats {
             Repeats::EverySeconds(seconds) => {
                 expected.push(read.id);
