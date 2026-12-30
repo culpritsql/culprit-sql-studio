@@ -371,7 +371,7 @@ CONCRETE_SHADOWS = {
 TYPESCRIPT = "culprit-typescript"
 WRITERS = {
     "model": ("culprit-model", ("write_model_typescript_when_requested", "the_app_formats_numbers_as_this_module_does")),
-    "protocol": ("culprit-protocol", ("export_protocol_declarations",)),
+    "protocol": ("culprit-protocol", ("export_protocol_declarations", "declared_reads::test_support::contracts::")),
     "roster": ("culprit-portable-roster", ("export_roster_bindings",)),
     "plans": ("culprit-plans", ("::export_types",)),
     "mssql": ("culprit-mssql-portable", ("export_bindings_",)),
@@ -385,7 +385,7 @@ WRITERS = {
     "clickhouse-knowledge": ("culprit-clickhouse-knowledge", ("bindings::export_engine_declarations",)),
     "mssql-knowledge": ("culprit-mssql", ("bindings::export_engine_declarations", "reads::tests::texts::")),
     "mysql-knowledge": ("culprit-mysql-knowledge", ("bindings::export_engine_declarations",)),
-    "sqlite-knowledge": ("culprit-sqlite-knowledge", ("bindings::",)),
+    "sqlite-knowledge": ("culprit-sqlite-knowledge", ("bindings::export_engine_declarations", "reads::tests::")),
     "core": ("culprit-core", ("export_bindings_", "export_source_catalog")),
     "core-replies": ("culprit-core", ("export_composed_reply_types",)),
     "workspace": ("culprit-workspace-contracts", ("export_types",)),

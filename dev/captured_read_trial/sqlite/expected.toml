@@ -1,0 +1,13 @@
+# What the trial of a captured SQLite read finds today. It fails when a gap opens, and also when one closes: then name the
+# guard that notices it, so the gap can't come back.
+hand_edits = 3
+
+# Every edit is in the engine's own packages. A new one outside belongs into the declaration of the read.
+[outside]
+
+[noticed_by]
+"own tests" = "table of reads"
+"abandoned halfway" = "compiler"
+read = "compiler"
+module = "compiler"
+table = "compiler"

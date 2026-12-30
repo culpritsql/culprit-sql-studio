@@ -38,6 +38,7 @@ FAST = {
     "stale translations": (*PYTHON, "dev/catalog.py", "stale", "--check"),
     "source catalogs": (*PYTHON, "dev/check-source-catalog.py"),
     "dependency page": (*PYTHON, "dev/dependency_page.py", "--check"),
+    "table of reads": (*PYTHON, "dev/declared_reads.py"),
 }
 
 

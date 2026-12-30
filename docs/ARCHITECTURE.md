@@ -1211,6 +1211,13 @@ it needs and what happens without them, what it masks and who may see it. None o
 leaves one out doesn't compile. The dataset, the fact, the app's types, the recipe and the host's binding follow from the
 table. [The trial](../dev/captured_read_trial/read.rs) has a complete example.
 
+The other engines are moving to the same form. What a read and its rows say about themselves on every engine is in
+[Protocol](../crates/culprit-protocol/src/declared_reads.rs): the ID, how often it repeats, whether a collector may send it,
+whether a standby answers it, and for each row the key, the scope, the masked texts and who may see it. What only one
+engine has stands beside it, in a type of that engine. [SQLite's table](../crates/engines/sqlite/knowledge/src/reads.rs)
+is built like this. Its reads have an example file instead of a recording, and
+[the Provider Roster](../crates/culprit-provider-roster/src/bindings/sqlite/played.rs) reads each of them.
+
 A read can also fill a dataset that `every_engine` has, such as the tables. Its row names the dataset instead of adding
 one. A dataset with a row in the table belongs to that read alone, and a recipe of another read for it doesn't compile.
 
