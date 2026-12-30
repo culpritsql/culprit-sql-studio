@@ -5,13 +5,13 @@ use super::{
     joined::{Ends, JoinedRows},
     list_limits,
     table_list::{Schema, TableList},
-    unopened::Unopened,
+    unopened::{self, Unopened},
 };
 use crate::catalog::HeldTables;
 use crate::reads::{
     Flavor,
     native::{self, metadata::Metadata},
-    session::{Rec, ended_at_time_limit, statement_limit},
+    session::{FOUND_LOCKED, Rec, ended_at_time_limit, error_of_warning, statement_limit},
 };
 use culprit_model::{Error, ErrorCode, GrammarProfile, Result, SourceFailure, coverage::SourcePart};
 use culprit_protocol::{CollectionBudget, SnapshotRecord, SnapshotScope, list_parts::Took};
@@ -26,15 +26,47 @@ struct Source {
     rows: usize,
     joined: JoinedRows,
     unopened: Unopened,
+    /// The server says only in its warnings that it left out a row.
+    only_warns: bool,
+    /// The server may have left out rows of the last statement, so it's asked for its warnings about it. The time is that of
+    /// the statement.
+    ended: Option<Took>,
+    /// The codes of these warnings.
+    warnings: Vec<u32>,
     /// Only for a source that needs more than one statement.
     list: Option<TableList>,
 }
 
 impl Source {
-    fn new(recipe: Recipe, flavor: Flavor, budget: &CollectionBudget) -> Self {
-        let list = recipe.list_in_parts().map(|kind| TableList::new(kind, flavor, list_limits(budget)));
-        let (joined, unopened) = Default::default();
-        Self { recipe, is_open: false, rows: 0, joined, unopened, list }
+    fn new(recipe: Recipe, only_warns: bool, budget: &CollectionBudget) -> Self {
+        let list = recipe.list_in_parts().map(|kind| TableList::new(kind, only_warns, list_limits(budget)));
+        let (joined, unopened, ended, warnings) = Default::default();
+        Self { recipe, is_open: false, rows: 0, joined, unopened, only_warns, ended, warnings, list }
+    }
+
+    /// Whether the server may have left out a row of the statement without another word.
+    fn may_lack_rows(&self) -> bool {
+        let looks_so = match (&self.list, self.recipe) {
+            (Some(list), _) => list.may_lack_tables(),
+            (None, Recipe::Catalog(_)) => self.rows == 0,
+            (None, _) => false,
+        };
+        self.only_warns && looks_so
+    }
+
+    /// The error that should have ended the statement, but is only a warning.
+    fn unsaid_error(&self) -> Option<Error> {
+        // A list in parts counts the tables that the server found locked.
+        let counts = |code: &u32| self.list.is_some() && *code == FOUND_LOCKED;
+        self.warnings.iter().filter(|code| !counts(code)).find_map(|&code| error_of_warning(code))
+    }
+
+    /// Take these rows if they are the warnings that the server was asked for.
+    fn takes_warnings(&mut self, rows: &[Rec]) -> Result<bool> {
+        if self.ended.is_some() {
+            self.warnings.extend(unopened::codes(rows)?);
+        }
+        Ok(self.ended.is_some())
     }
 
     fn has_rows(&self) -> bool {
@@ -141,7 +173,7 @@ impl NativeStreams {
         }
         if self.current.is_none() {
             let recipe = self.pending.pop_front().ok_or_else(native::invalid)?;
-            self.current = Some(Source::new(recipe, self.flavor, budget));
+            self.current = Some(Source::new(recipe, unopened::only_warns(self.flavor, &self.version), budget));
         }
         let source = self.current.as_mut().ok_or_else(native::invalid)?;
         source.is_open = true;
@@ -158,9 +190,18 @@ impl NativeStreams {
             self.held = HeldTables::Asked;
             return Ok(false);
         }
+        let (result, took) = match source.ended.take() {
+            Some(took) => (result.and_then(|()| source.unsaid_error().map_or(Ok(()), Err)), took),
+            None if result.is_ok() && source.may_lack_rows() => {
+                source.ended = Some(took);
+                return Ok(false);
+            }
+            None => (result, took),
+        };
+        let warnings = std::mem::take(&mut source.warnings);
         let result = match (&mut source.list, result) {
             (Some(list), Ok(())) => {
-                list.complete(took);
+                list.complete(took, &warnings);
                 Ok(())
             }
             (Some(list), Err(error)) => list.stop(error),
@@ -202,6 +243,9 @@ impl PagedRead {
         let streams = self.streams.as_mut().ok_or_else(native::invalid)?;
         let held = streams.held;
         let Some(source) = streams.begin(&self.budget)? else { return Ok(None) };
+        if source.ended.is_some() {
+            return Ok(Some(unopened::warnings()));
+        }
         if let Some(list) = &source.list {
             let meta = &self.metadata.as_ref().ok_or_else(native::invalid)?.connection;
             let schema = Schema { flavor: meta.flavor, version: &meta.version, name: &meta.database_name, held };
@@ -219,6 +263,9 @@ impl PagedRead {
         grammar: &GrammarProfile,
     ) -> Result<Vec<SnapshotRecord<MysqlSnapshotRow>>> {
         let source = self.streams.as_mut().ok_or_else(native::invalid)?.active()?;
+        if source.takes_warnings(&rows)? {
+            return Ok(Vec::new());
+        }
         source.rows += rows.len();
         let recipe = source.recipe;
         let meta = self.metadata.as_ref().ok_or_else(native::invalid)?;
@@ -280,8 +327,12 @@ mod tests {
     }
 
     fn started_on(flavor: Flavor, recipe: Recipe) -> NativeStreams {
+        started_at((flavor, "8.4.0"), recipe)
+    }
+
+    fn started_at((flavor, version): (Flavor, &str), recipe: Recipe) -> NativeStreams {
         let mut meta = native::activity::test_support::metadata();
-        meta.connection.flavor = flavor;
+        (meta.connection.flavor, meta.connection.version) = (flavor, version.into());
         let mut streams = NativeStreams::new(&[recipe], &meta);
         assert!(streams.begin(&budget()).unwrap().is_some());
         streams
@@ -293,7 +344,10 @@ mod tests {
     }
 
     fn listing_on(flavor: Flavor, recipe: Recipe, tables: &[&str]) -> NativeStreams {
-        let mut streams = started_on(flavor, recipe);
+        with_names(started_on(flavor, recipe), tables)
+    }
+
+    fn with_names(mut streams: NativeStreams, tables: &[&str]) -> NativeStreams {
         let names = tables.iter().map(|&name| Rec::from_values(vec![("name", name.into())])).collect();
         assert!(objects(&mut streams, names, true).unwrap().is_empty());
         assert!(!streams.finish(Ok(()), TOOK, &budget()).unwrap());
@@ -303,6 +357,9 @@ mod tests {
 
     fn objects(streams: &mut NativeStreams, rows: Vec<Rec>, last: bool) -> Result<Vec<MysqlSnapshotRow>> {
         let source = streams.active().unwrap();
+        if source.takes_warnings(&rows)? {
+            return Ok(Vec::new());
+        }
         source.rows += rows.len();
         source.objects(rows, last, "shop", &budget())
     }
@@ -415,6 +472,34 @@ mod tests {
         assert!(started(Recipe::Statements).finish(Err(ended(Some(3024))), TOOK, &budget()).is_err());
     }
 
+    /// MySQL 5.7 opens the tables for its lists one after the other. A change can hold the first of them until the time of the
+    /// statement is over. With a row, its sort says so.
+    #[test]
+    fn a_list_without_a_row_is_an_empty_one_only_if_no_warning_says_that_the_server_gave_up() {
+        for recipe in [Kind::Indexes, Kind::Sequences, Kind::Columns].map(Recipe::Catalog) {
+            let answer = |codes: &[u64]| {
+                let mut streams = started_at((Flavor::Mysql, "5.7.44"), recipe);
+                if recipe.list_in_parts().is_some() {
+                    streams = with_names(streams, &["orders"]);
+                }
+                assert!(objects(&mut streams, vec![], true).unwrap().is_empty());
+                assert!(!streams.finish(Ok(()), TOOK, &budget()).unwrap(), "it asks for the warnings");
+                assert!(streams.begin(&budget()).unwrap().is_some());
+                assert!(objects(&mut streams, warnings(codes), true).unwrap().is_empty());
+                assert!(streams.finish(Ok(()), TOOK, &budget())?);
+                Ok::<_, Error>(streams.scopes.remove(0))
+            };
+            for codes in [&[3024][..], &[1356, 1969]] {
+                let SnapshotScope::Unavailable { failure, .. } = answer(codes).unwrap() else { panic!("{codes:?}") };
+                assert_eq!(failure, SourceFailure::not_in_time(Duration::from_millis(900)));
+            }
+            for codes in [&[][..], &[1356]] {
+                assert!(matches!(answer(codes), Ok(SnapshotScope::Available { part: None, .. })), "{codes:?}");
+            }
+            assert!(answer(&[1317]).is_err(), "somebody stopped it");
+        }
+    }
+
     fn table(name: &str, engine: Option<&str>, has_key: bool) -> Rec {
         use crate::reads::session::Value;
         Rec::from_values(vec![
@@ -438,11 +523,7 @@ mod tests {
         let has_ended = streams.finish(Ok(()), TOOK, &budget()).unwrap();
         assert_eq!(has_ended, codes.is_none(), "it asks for the warnings only if a table may be missing");
         if let Some(codes) = codes {
-            let list = streams.begin(&budget()).unwrap().and_then(|source| source.list.as_ref()).unwrap();
-            let schema =
-                Schema { flavor: Flavor::Mariadb, version: "11.8.9-MariaDB", name: "shop", held: HeldTables::LeftOut };
-            let asked = list.statement(schema).unwrap();
-            assert_eq!((asked.sql.as_str(), asked.pause), ("/* culprit */ SHOW WARNINGS LIMIT 2000", Duration::ZERO));
+            assert!(streams.begin(&budget()).unwrap().unwrap().ended.is_some());
             assert!(objects(&mut streams, warnings(codes), true).unwrap().is_empty());
             assert!(streams.finish(Ok(()), TOOK, &budget()).unwrap());
         }

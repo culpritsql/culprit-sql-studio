@@ -2,12 +2,15 @@
 //! says which ones it couldn't look at, and doesn't wait for each of them.
 use super::*;
 use culprit_model::coverage::StateSourceCoverage;
-use culprit_mysql_knowledge::reads::{
-    Flavor,
-    native::catalog::{HeldTables, tables_query},
+use culprit_mysql_knowledge::{
+    catalog::Kind,
+    reads::{
+        Flavor,
+        native::catalog::{HeldTables, tables_query},
+    },
 };
 use std::time::{Duration, Instant};
-use support::{Conn, Queryable};
+use support::{Conn, NativeError, Queryable};
 
 const LOCKED: usize = 200;
 /// One wait for each table would take minutes.
@@ -26,7 +29,7 @@ enum Release {
     Mariadb,
     /// It waits for each one that a statement asks for its numbers, and it says which ones are held.
     Mysql8,
-    /// It waits for each one, and doesn't end a statement in between. So a list has nothing.
+    /// It waits for each one until the time of the statement is over. So a list has nothing.
     Mysql57,
 }
 
@@ -91,6 +94,28 @@ async fn says_four_billion_rows_and_no_bytes(control: &mut Conn, version: &str) 
     assert_eq!(row, Some((u32::MAX.into(), 0)), "{version}");
 }
 
+/// MySQL 5.7 can end a list without a row and without an error, although its time was over while it waited for a table. That
+/// would be a schema without indexes. Then a warning still says it, and Culprit asks for that one.
+async fn says_that_its_time_is_over(control: &mut Conn, version: &str) {
+    const NOT_IN_TIME: u16 = 3024;
+    for setting in ["lock_wait_timeout=2", "max_execution_time=900"] {
+        control.query_drop(format!("SET SESSION {setting}")).await.unwrap();
+    }
+    for list in [Kind::Sequences, Kind::Indexes] {
+        let sql = list.query(Flavor::Mysql, version, 1_000, HeldTables::Asked).replace('?', "'culprit_smoke'");
+        let ended = match control.query_iter(sql).await {
+            Ok(rows) => rows.for_each_and_drop(|_| panic!("a row")).await,
+            Err(error) => Err(error),
+        };
+        let warnings: Vec<(String, u16, String)> = control.query("SHOW WARNINGS").await.unwrap();
+        println!("{version} ends {list:?} with {ended:?} and {warnings:?}");
+        let is_an_error = matches!(&ended, Err(NativeError::Server(error)) if error.code == NOT_IN_TIME);
+        let is_a_warning = ended.is_ok() && warnings.iter().any(|(_, code, _)| *code == NOT_IN_TIME);
+        assert!(is_an_error || is_a_warning, "{version}: {ended:?} and {warnings:?}");
+    }
+    control.query_drop("SET SESSION max_execution_time=0").await.unwrap();
+}
+
 #[tokio::test]
 #[ignore = "requires an owned server"]
 async fn a_change_that_holds_many_tables_costs_a_list_only_those_and_no_time() {
@@ -130,6 +155,9 @@ async fn a_change_that_holds_many_tables_costs_a_list_only_those_and_no_time() {
     }
     if release == Release::Mysql8 {
         says_four_billion_rows_and_no_bytes(&mut control, &version).await;
+    }
+    if release == Release::Mysql57 {
+        says_that_its_time_is_over(&mut control, &version).await;
     }
 
     control.query_drop(format!("KILL QUERY {renaming}")).await.unwrap();

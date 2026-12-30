@@ -1,14 +1,29 @@
-//! The tables of a schema that the server lists but couldn't open. MariaDB opens each table for its row in the catalog views,
-//! and MySQL 8 for its numbers. A list doesn't wait for one that another session holds.
-use crate::reads::{native, session::Rec};
+//! The tables of a schema that the server lists but couldn't open. MariaDB and MySQL 5.7 open each table for its row in the
+//! catalog views, and MySQL 8 for its numbers. A list doesn't wait for one that another session holds.
+use super::Statement;
+use crate::{
+    catalog::{HeldTables, MOST_WARNINGS, WARNINGS_SQL},
+    reads::{
+        Flavor, native,
+        session::{FOUND_LOCKED, Rec},
+    },
+};
 use culprit_model::{
     Result,
     coverage::{SourcePart, UnopenedTables},
 };
 use std::collections::BTreeSet;
 
-/// `ER_LOCK_WAIT_TIMEOUT`. MariaDB warns with it about each table that it found locked.
-const FOUND_LOCKED: u64 = 1205;
+/// Whether the server opens each table for its row in the catalog views. If it can't open one, it leaves out the row and only
+/// warns. If its time is over by then, it does the same with all that are left, and its answer still ends like any other.
+pub(super) fn only_warns(flavor: Flavor, version: &str) -> bool {
+    !HeldTables::exist_on(flavor, version)
+}
+
+/// What such a server is asked right after a statement whose rows may be missing.
+pub(super) fn warnings() -> Statement {
+    Statement { sql: WARNINGS_SQL.into(), parameters: vec![], row_limit: MOST_WARNINGS, pause: Default::default() }
+}
 
 #[derive(Default)]
 pub(super) struct Unopened {
@@ -42,11 +57,14 @@ impl Unopened {
     }
 }
 
-/// How many times the server found a table locked, as its warnings about the last statement say.
-pub(super) fn found_locked(warnings: &[Rec]) -> Result<u64> {
-    let mut found = 0;
-    for warning in warnings {
-        found += u64::from(warning.unsigned("Code")?.ok_or_else(native::invalid)? == FOUND_LOCKED);
-    }
-    Ok(found)
+/// What the rows of `warnings` are about.
+pub(super) fn codes(rows: &[Rec]) -> Result<Vec<u32>> {
+    let code =
+        |row: &Rec| u32::try_from(row.unsigned("Code")?.ok_or_else(native::invalid)?).map_err(|_| native::invalid());
+    rows.iter().map(code).collect()
+}
+
+/// How many times the server found a table locked.
+pub(super) fn found_locked(warnings: &[u32]) -> u64 {
+    warnings.iter().filter(|&&code| code == FOUND_LOCKED).count() as u64
 }

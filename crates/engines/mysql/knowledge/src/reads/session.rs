@@ -53,6 +53,20 @@ pub(crate) fn ended_at_time_limit(error: &culprit_model::Error) -> bool {
     let class = error.diagnostic().and_then(|diagnostic| diagnostic.class);
     matches!(class, Some(Database { code: Some(DatabaseCode::Number(MYSQL_TIME_LIMIT | MARIADB_TIME_LIMIT)), .. }))
 }
+/// The error behind a warning, if it's one that ends a statement. Whoever answers with a warning instead has left out rows.
+pub(crate) fn error_of_warning(code: u32) -> Option<culprit_model::Error> {
+    use culprit_model::error::{DatabaseCode, DatabaseFailure, Error, ErrorCode};
+    let (business_code, kind) = match code {
+        MYSQL_TIME_LIMIT | MARIADB_TIME_LIMIT | FOUND_LOCKED => (ErrorCode::Timeout, DatabaseFailure::Timeout),
+        INTERRUPTED => (ErrorCode::QueryFailed, DatabaseFailure::Cancelled),
+        _ => return None,
+    };
+    Some(Error::database(business_code, kind, Some(DatabaseCode::Number(code))))
+}
+/// `ER_LOCK_WAIT_TIMEOUT`.
+pub(crate) const FOUND_LOCKED: u32 = 1205;
+/// `ER_QUERY_INTERRUPTED`.
+const INTERRUPTED: u32 = 1317;
 /// `ER_QUERY_TIMEOUT` and `ER_STATEMENT_TIMEOUT`.
 const MYSQL_TIME_LIMIT: u32 = 3024;
 const MARIADB_TIME_LIMIT: u32 = 1969;
