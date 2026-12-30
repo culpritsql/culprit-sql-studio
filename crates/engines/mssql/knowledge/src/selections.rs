@@ -86,7 +86,7 @@ where
     Target::Own: MssqlSelectionEnvelope<Request>,
     Target: From<Target::Own>,
 {
-    CollectionSelection::target_snapshot(DatasetFields::Native(R::DATASET.into()), Target::Own::about::<R>(target))
+    CollectionSelection::target_snapshot(R::DATASET.map_native(Into::into), Target::Own::about::<R>(target))
 }
 
 pub fn columnstore_rowgroups_selection<D, Request, Target, Focus, Execution>(

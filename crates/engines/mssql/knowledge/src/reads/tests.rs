@@ -10,7 +10,7 @@ mod trial;
 /// Only a row of the table gives a read its place. This read has none, so it takes another one's.
 impl Listed for trial::SecurityPredicates {
     const NAME: DeclaredRead = DeclaredRead::MissingIndexes;
-    const DATASET: MssqlDataset = MssqlDataset::MissingIndexes;
+    const DATASET: DatasetFields<MssqlDataset> = DatasetFields::Native(MssqlDataset::MissingIndexes);
     fn into_fact<Request, Source, Row>(_: Self::Row) -> MssqlFact<Request, Source, Row> {
         unreachable!("nobody saves a row of the trial")
     }

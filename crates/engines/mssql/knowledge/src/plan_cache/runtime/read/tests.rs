@@ -44,7 +44,7 @@ fn admits(capture: &Read, own: &Own, scope: MeasurementScope) -> bool {
 #[test]
 fn a_measured_statement_belongs_to_the_plain_read_that_measured_it() {
     let grants = grants_of_one_statement();
-    let read = as_grants(DatasetFields::Native(GRANTS.dataset()));
+    let read = as_grants(GRANTS.dataset());
     assert!(admits(&read, &grants, MeasurementScope::Database));
     assert!(!admits(&read, &grants, MeasurementScope::Server), "a row about the whole server");
 
@@ -67,7 +67,7 @@ fn a_read_of_the_cache_holds_no_other_row() {
         assert!(!admits(&capture, &other, MeasurementScope::Database), "{read:?}");
     }
     for read in DeclaredRead::ALL {
-        let capture = named(DatasetFields::Native(read.dataset()), read.capture(), read.source());
+        let capture = named(read.dataset(), read.capture(), read.source());
         assert!(!admits(&capture, &other, MeasurementScope::Database), "{read:?}");
     }
     let elsewhere = as_grants(DatasetFields::Operational);

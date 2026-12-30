@@ -894,10 +894,8 @@ fn a_list_and_a_single_catalog_read_each_have_a_limit_and_a_stricter_caller_keep
         .collect::<Vec<_>>();
     let lists = catalogs.iter().filter(|catalog| is_list(catalog.read)).count();
     assert_eq!(lists, 9);
-    let of_a_catalog = |read: &&DeclaredRead| {
-        LocalResourceRead::for_dataset(culprit_protocol::DatasetFields::Native(read.dataset()))
-            == Some(LocalResourceRead::Catalog)
-    };
+    let of_a_catalog =
+        |read: &&DeclaredRead| LocalResourceRead::for_dataset(read.dataset()) == Some(LocalResourceRead::Catalog);
     let single = catalogs.len() - lists;
     assert_eq!(single, DeclaredRead::ALL.iter().filter(of_a_catalog).count());
     assert!(single > 0);

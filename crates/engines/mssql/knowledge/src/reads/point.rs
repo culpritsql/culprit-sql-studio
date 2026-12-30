@@ -63,8 +63,12 @@ pub(super) const fn is_sound<R: PointRead>() -> bool {
     R::PROOF.covers(R::RECIPE.subjects)
 }
 
+pub(super) fn answered_by<R: PointRead>() -> Option<LocalResourceRead> {
+    R::PROOF.answered_by()
+}
+
 pub(super) fn facts<R: PointRead>() -> DatasetFacts {
-    DatasetFacts::of_plain_rows(R::RECIPE.subjects, R::PROOF.answered_by(), R::READ_BY)
+    DatasetFacts::of_plain_rows(R::RECIPE.subjects, answered_by::<R>(), R::READ_BY)
 }
 
 /// What the statements found.

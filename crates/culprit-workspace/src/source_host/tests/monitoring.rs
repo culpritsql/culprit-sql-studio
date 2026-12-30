@@ -928,9 +928,13 @@ fn standard_builtin_mssql_enrollment_needs_no_operator_receipt_and_never_constru
     // A read of SQL Server's table says itself whether a new connection reads it, and how often.
     let baselines = DECLARED.iter().filter(|read| read.subjects.contains(&RecipeSubject::Database));
     for read in baselines.filter_map(|read| Tried::of(read.id)) {
-        if let Repeats::EverySeconds(seconds) = read.repeats {
-            expected.push(read.id);
-            assert_eq!(period(read.id), Some(seconds), "{}", read.id);
+        match read.repeats {
+            Repeats::EverySeconds(seconds) => {
+                expected.push(read.id);
+                assert_eq!(period(read.id), Some(seconds), "{}", read.id);
+            }
+            Repeats::AsForEveryEngine => assert!(expected.contains(&read.id), "{} has no period above", read.id),
+            Repeats::WhenAsked => {}
         }
     }
     expected.sort_unstable();

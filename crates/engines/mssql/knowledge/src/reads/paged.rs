@@ -28,8 +28,12 @@ pub(super) const fn is_sound<R: PagedRead>() -> bool {
         && (R::Stream::LOOKS_FOR_HIDDEN_OBJECTS || matches!(R::RECIPE.without_rights, WithoutRights::Refused))
 }
 
+pub(super) fn answered_by<R: PagedRead>() -> Option<LocalResourceRead> {
+    R::Stream::answered_by()
+}
+
 pub(super) fn facts<R: PagedRead>() -> DatasetFacts {
-    DatasetFacts::of_plain_rows(R::RECIPE.subjects, R::Stream::answered_by(), R::READ_BY)
+    DatasetFacts::of_plain_rows(R::RECIPE.subjects, answered_by::<R>(), R::READ_BY)
 }
 
 /// What is known when the first page comes.

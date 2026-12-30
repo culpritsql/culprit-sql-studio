@@ -26,6 +26,7 @@ use crate::{
         compilation::{capture::EditableCompilationSample, saved},
     },
     read_sources::{activity::STATEMENT_GRANTS, catalog::SEQUENCE_CAPACITY, resources::FILE_LATENCY},
+    reads::DeclaredRead,
     request_work::page_waits::shared_thing,
     resources::{
         reads::storage_io,
@@ -149,6 +150,23 @@ where
 
     fn use_in_scan(source: SavedSource<MssqlDataset>) -> ScanAnswer<Self, Source, Row> {
         use DatasetFields::*;
+        let rows_for = |analysis| match analysis {
+            DatabaseAnalysis::PlanCache => ScanRead::Rows(plan_cache),
+            DatabaseAnalysis::Waits => ScanRead::Waits(waits),
+            DatabaseAnalysis::LastFullBackup => ScanRead::Rows(last_full_backup),
+            DatabaseAnalysis::SuggestedIndexes => ScanRead::Rows(suggested_indexes),
+            DatabaseAnalysis::IndexCounters => ScanRead::Rows(index_counters),
+            DatabaseAnalysis::Tuning => ScanRead::Facts(tuning),
+            DatabaseAnalysis::Compilations => ScanRead::WithStatements(compilations),
+            DatabaseAnalysis::MemoryGrants => ScanRead::Rows(memory_grants),
+            DatabaseAnalysis::Spills => ScanRead::WithStatements(spills),
+            DatabaseAnalysis::DamagedPages => ScanRead::Rows(damaged_pages),
+        };
+        if let SavedSource::Snapshot(dataset) = source
+            && let Some(read) = DeclaredRead::of(dataset)
+        {
+            return read.read_by().map(rows_for);
+        }
         match source {
             SavedSource::QueryHistory | SavedSource::DeadlockHistory => ScanUse::Shared,
             SavedSource::ResourceHistory => ScanUse::Read(ScanRead::Limits(limits_in_use)),
@@ -165,18 +183,7 @@ where
                 Jobs => ScanUse::EvidenceOnly(EvidenceUse::Report),
                 Replication => ScanUse::Read(ScanRead::Copies(copy)),
                 StatementCounters | StatementDefinitions | Sequences | MaintenanceProgress => ScanUse::NotCollected,
-                Native(dataset) => dataset.scan_use().map(|analysis| match analysis {
-                    DatabaseAnalysis::PlanCache => ScanRead::Rows(plan_cache),
-                    DatabaseAnalysis::Waits => ScanRead::Waits(waits),
-                    DatabaseAnalysis::LastFullBackup => ScanRead::Rows(last_full_backup),
-                    DatabaseAnalysis::SuggestedIndexes => ScanRead::Rows(suggested_indexes),
-                    DatabaseAnalysis::IndexCounters => ScanRead::Rows(index_counters),
-                    DatabaseAnalysis::Tuning => ScanRead::Facts(tuning),
-                    DatabaseAnalysis::Compilations => ScanRead::WithStatements(compilations),
-                    DatabaseAnalysis::MemoryGrants => ScanRead::Rows(memory_grants),
-                    DatabaseAnalysis::Spills => ScanRead::WithStatements(spills),
-                    DatabaseAnalysis::DamagedPages => ScanRead::Rows(damaged_pages),
-                }),
+                Native(dataset) => dataset.scan_use().map(rows_for),
             },
         }
     }

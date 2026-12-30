@@ -381,11 +381,13 @@ fn export_rows_of_reads(config: &ts_rs::Config, directory: &std::path::Path) {
     macro_rules! visit_rows {
         (
             forms { $($dataset:ident = $form:ident $read:ty => $fact:ident($row:ty);)* }
+            every_engine { $($common:ident = $common_form:ident $common_read:ty => $common_fact:ident($common_row:ty);)* }
             selected { $($about:ident = $about_read:ty => $about_fact:ident($about_row:ty), $selection:ident($target:ty), $scope:ident { $seen:ident: $seen_ty:ty };)* }
             own { $($own:ident = $own_read:ty => $($own_fact:ident($own_row:ty)),*;)* }
             shared { $($shared_read:ty => $($shared_fact:ident($shared_row:ty)),*;)* }
         ) => {
             $(export.visit::<$row>();)*
+            $(export.visit::<$common_row>();)*
             $(export.visit::<$about_row>();)*
             $($(export.visit::<$own_row>();)*)*
             $($(export.visit::<$shared_row>();)*)*

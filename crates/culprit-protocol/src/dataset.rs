@@ -78,6 +78,35 @@ impl<D> DatasetFields<D> {
         matches!(self, Self::RetainedPlans)
     }
 
+    /// The streams of a dataset that every engine can have. The owner of any other one says them itself.
+    pub fn common_streams(self) -> Result<&'static [TelemetryStream], D> {
+        Ok(match self {
+            Self::StatementCounters
+            | Self::Sequences
+            | Self::Cleanup
+            | Self::Operational
+            | Self::CurrentRequestWork
+            | Self::ReadableSecondaryRecovery
+            | Self::NativeFailures
+            | Self::Jobs
+            | Self::Tables
+            | Self::Statistics
+            | Self::Indexes
+            | Self::MaintenanceProgress => &[TelemetryStream::OperationalSamples],
+            Self::Replication => &[TelemetryStream::ReplicationSamples],
+            Self::Settings => &[TelemetryStream::SettingObservations],
+            Self::StatementDefinitions
+            | Self::ForeignKeys
+            | Self::Columns
+            | Self::CheckConstraints
+            | Self::Objects
+            | Self::Triggers
+            | Self::Partitions
+            | Self::RetainedPlans => &[TelemetryStream::ObjectDefinitions],
+            Self::Native(native) => return Err(native),
+        })
+    }
+
     /// Narrow the installed native roster to one owner without using a wire name.
     /// A shared dataset is unchanged. An unrelated native owner has no projection.
     pub fn try_map_native<N>(self, project: impl FnOnce(D) -> Option<N>) -> Option<DatasetFields<N>> {
@@ -162,31 +191,7 @@ impl<D: NativeDatasetRules> DatasetFields<D> {
         self.streams()[0]
     }
     pub fn streams(self) -> &'static [TelemetryStream] {
-        match self {
-            Self::StatementCounters
-            | Self::Sequences
-            | Self::Cleanup
-            | Self::Operational
-            | Self::CurrentRequestWork
-            | Self::ReadableSecondaryRecovery
-            | Self::NativeFailures
-            | Self::Jobs
-            | Self::Tables
-            | Self::Statistics
-            | Self::Indexes
-            | Self::MaintenanceProgress => &[TelemetryStream::OperationalSamples],
-            Self::Replication => &[TelemetryStream::ReplicationSamples],
-            Self::Settings => &[TelemetryStream::SettingObservations],
-            Self::StatementDefinitions
-            | Self::ForeignKeys
-            | Self::Columns
-            | Self::CheckConstraints
-            | Self::Objects
-            | Self::Triggers
-            | Self::Partitions
-            | Self::RetainedPlans => &[TelemetryStream::ObjectDefinitions],
-            Self::Native(native) => native.streams(),
-        }
+        self.common_streams().unwrap_or_else(NativeDatasetRules::streams)
     }
     /// The two questions about one running request, each with the request in the header of its capture.
     pub fn follows_a_request(self) -> bool {

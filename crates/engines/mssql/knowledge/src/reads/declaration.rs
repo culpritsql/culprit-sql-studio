@@ -1,6 +1,6 @@
 //! What a read has to say about itself. Nothing here has a default, so a read that forgets one doesn't compile.
 use super::DeclaredRead;
-use crate::capture_recipes::{CaptureLimit, Uses};
+use crate::capture_recipes::{CaptureLimit, Selects, Uses};
 use crate::dataset::{DatabaseAnalysis, MssqlDataset};
 use crate::facts::MssqlFact;
 use crate::rights;
@@ -9,8 +9,8 @@ use crate::safety::DeclaredSql;
 use crate::subject::Identity;
 use culprit_model::{GrammarProfile, MeasurementScope, Result, error::DeclaredRight, plan::DefinitionPayload};
 use culprit_protocol::{
-    DefinitionContentKind, DefinitionFields, RecipePurpose, recipes::RecipeSubject, redact::FactShareDisposition,
-    saved_scan::ScanUse,
+    DatasetFields, DefinitionContentKind, DefinitionFields, RecipePurpose, recipes::RecipeSubject,
+    redact::FactShareDisposition, saved_scan::ScanUse,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use std::{any::Any, marker::PhantomData};
@@ -28,14 +28,15 @@ pub trait DeclaredRecipe: Sized + Send + Sync + 'static {
 pub trait DatasetRead: DeclaredRecipe {
     type Row: ReadRow;
     const SAVED: Saved;
-    /// What the checks do with its rows. If none reads them yet, it says which one has to.
+    /// What the checks do with its rows. If none reads them yet, it says which one has to. Those of a dataset that every
+    /// engine has are read the same way for all of them, which is [`ScanUse::Shared`].
     const READ_BY: ScanUse<DatabaseAnalysis>;
 }
 
 /// The place of a read in the table. Only its row there can write this.
 pub trait Listed: DatasetRead {
     const NAME: DeclaredRead;
-    const DATASET: MssqlDataset;
+    const DATASET: DatasetFields<MssqlDataset>;
     fn into_fact<Request, Source, Row>(row: Self::Row) -> MssqlFact<Request, Source, Row>;
 }
 
@@ -82,10 +83,18 @@ pub struct Recipe<Read> {
 }
 
 impl<Read> Recipe<Read> {
-    pub(super) const fn is_sound(&self) {
+    pub(super) const fn is_sound(&self, selects: Selects) {
         assert!(
-            matches!(self.purpose, RecipePurpose::Baseline) == matches!(self.repeats, Repeats::EverySeconds(_)),
+            matches!(self.purpose, RecipePurpose::Baseline) != matches!(self.repeats, Repeats::WhenAsked),
             "a baseline says how often it repeats, and every other read only answers a question"
+        );
+        assert!(
+            match self.repeats {
+                Repeats::EverySeconds(_) => matches!(selects, Selects::Dataset(DatasetFields::Native(_))),
+                Repeats::AsForEveryEngine => !matches!(selects, Selects::Dataset(DatasetFields::Native(_))),
+                Repeats::WhenAsked => true,
+            },
+            "a read says itself how often it repeats if only SQL Server has its dataset"
         );
         assert!(
             matches!(self.without_rights, WithoutRights::ObjectsHidden) == name(self.rights, rights::EVERY_OBJECT),
@@ -189,6 +198,8 @@ pub enum Lacking {
 pub enum Repeats {
     /// A new connection reads it by itself, and again after this time.
     EverySeconds(u32),
+    /// The same, but the dataset isn't SQL Server's own, so a collector reads it equally often on every engine.
+    AsForEveryEngine,
     /// Only for the question that asked for it.
     WhenAsked,
 }
@@ -197,7 +208,7 @@ impl Repeats {
     pub(crate) const fn seconds(self) -> Option<u32> {
         match self {
             Self::EverySeconds(seconds) => Some(seconds),
-            Self::WhenAsked => None,
+            Self::AsForEveryEngine | Self::WhenAsked => None,
         }
     }
 }

@@ -11,7 +11,8 @@ use culprit_core::{
 };
 use culprit_model::error::Result;
 use culprit_mssql::reads::{
-    Answer, Listed, PageOpening, PagedRead, Point, PointRead, ReadRow, RowsFrame, Selected, SelectedFrame, SelectedRead,
+    Answer, Listed, PageOpening, PagedRead, Point, PointRead, ReadRow, RowsFrame, Selected, SelectedFrame,
+    SelectedRead, dataset_about,
 };
 use culprit_protocol::{CollectionStop, TelemetryStream};
 use std::marker::PhantomData;
@@ -23,8 +24,8 @@ fn admit<R: Listed>(request: &CollectionRequest) -> Result<()> {
     require_snapshot(request, dataset::<R>())
 }
 
-const fn dataset<R: Listed>() -> SnapshotDataset {
-    SnapshotDataset::Native(NativeDataset::Mssql(R::DATASET))
+fn dataset<R: Listed>() -> SnapshotDataset {
+    R::DATASET.map_native(NativeDataset::Mssql)
 }
 
 fn record<R: Listed>(row: R::Row) -> Result<TelemetryRecord> {
@@ -92,7 +93,7 @@ impl<R: PagedRead> PageBinding<BuiltinCaptureFiles, R::Header, R::Row> for Paged
 }
 
 fn target<R: SelectedRead>(request: &CollectionRequest) -> Result<&R::Target> {
-    R::target_of(selected_target(request, R::DATASET)?).ok_or_else(culprit_mssql::row::invalid_data)
+    R::target_of(selected_target(request, dataset_about(R::KIND))?).ok_or_else(culprit_mssql::row::invalid_data)
 }
 
 impl<R: SelectedRead> CaptureBinding for Selected<R> {

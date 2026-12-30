@@ -1211,6 +1211,9 @@ it needs and what happens without them, what it masks and who may see it. None o
 leaves one out doesn't compile. The dataset, the fact, the app's types, the recipe and the host's binding follow from the
 table. [The trial](../dev/captured_read_trial/read.rs) has a complete example.
 
+A read can also fill a dataset that `every_engine` has, such as the tables. Its row names the dataset instead of adding
+one. A dataset with a row in the table belongs to that read alone, and a recipe of another read for it doesn't compile.
+
 A read has one of three forms. `point` gets all rows at once, `paged` gets them in pages, and `selected` asks about one
 object that the request names. Reads that fit none of them are `own`: they declare the same and keep their own capture.
 [The Provider Roster](../crates/culprit-provider-roster/src/bindings/mssql/telemetry_routes/recorded.rs) plays every

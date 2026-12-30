@@ -167,7 +167,7 @@ pub enum Reader {
 impl CaptureRead {
     /// A read with a form has one source, and its dataset selects it.
     pub(crate) const fn declared<R: Listed>() -> Self {
-        let (selects, reader) = (Selects::Dataset(Native(R::DATASET)), Reader::Declared(R::NAME));
+        let (selects, reader) = (Selects::Dataset(R::DATASET), Reader::Declared(R::NAME));
         Self::of::<R>(selects, const { &[R::SAVED.source] }, reader)
     }
 
@@ -1614,6 +1614,14 @@ const _: () = {
                 shared |= asked as u8 == kind as u8 && DECLARED[other].runs_on_shared_resource();
             }
             other += 1;
+        }
+        if let Selects::Dataset(dataset) = read.selects
+            && let Some(owner) = DeclaredRead::of(dataset)
+        {
+            assert!(
+                matches!(read.reader, Reader::Declared(filled_by) if filled_by as usize == owner as usize),
+                "a dataset that a read with a form fills belongs to that read alone"
+            );
         }
         if let Selects::Focused(kind) = read.selects {
             assert!(

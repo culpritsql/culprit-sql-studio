@@ -102,6 +102,7 @@ use ts_rs::TS;
 macro_rules! declare_facts {
     (
         forms { $($dataset:ident = $form:ident $read:ty => $fact:ident($row:ty);)* }
+        every_engine { $($common:ident = $common_form:ident $common_read:ty => $common_fact:ident($common_row:ty);)* }
         selected { $($about:ident = $about_read:ty => $about_fact:ident($about_row:ty), $selection:ident($target:ty), $scope:ident { $seen:ident: $seen_ty:ty };)* }
         own { $($own:ident = $own_read:ty => $($own_fact:ident($own_row:ty)),*;)* }
         shared { $($shared_read:ty => $($shared_fact:ident($shared_row:ty)),*;)* }
@@ -298,6 +299,7 @@ macro_rules! declare_facts {
 
             // The rows of the table's reads.
             $($fact(Box<$row>),)*
+            $($common_fact(Box<$common_row>),)*
             $(
                 $about_fact(Box<$about_row>),
                 $selection(Box<$target>),
@@ -325,7 +327,7 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
         use culprit_protocol::DatasetFields;
         let native = |dataset| DatasetFields::Native(D::from(dataset));
         if let Some(scope) = self.read_scope() {
-            return Some(native(scope.dataset()));
+            return Some(scope.dataset().map_native(D::from));
         }
         Some(match self {
             Self::BlockingStatementsScope { .. } => native(MssqlDataset::BlockingStatements),
@@ -638,7 +640,7 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
 
     /// The sample carries its own key unless its source supplies a separate envelope key.
     pub fn sample_key(&self) -> culprit_model::Result<String> {
-        if let Some(row) = self.read_row() {
+        if let Some(row) = self.sample_row() {
             return row.row_key();
         }
         match self {
@@ -1271,7 +1273,7 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row> culprit_pro
     }
 
     fn valid_sample_from(&self, source: &str) -> bool {
-        if let Some((sources, row)) = self.read_sources().zip(self.read_row()) {
+        if let Some((sources, row)) = self.read_sources().zip(self.sample_row()) {
             return sources.contains(&source) && row.is_valid_row();
         }
         match self {

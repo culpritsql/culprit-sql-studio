@@ -9,7 +9,7 @@ use culprit_protocol::{
     source_observation::CollectionSource,
 };
 
-use crate::reads::every_read;
+use crate::reads::{DeclaredRead, every_read};
 use crate::{facts::MssqlFact, resources::processor_capture::ProcessorRead};
 use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
 use serde::{Deserialize, Serialize};
@@ -25,6 +25,7 @@ pub use row::{PlainSubject, SAMPLES, Unscoped};
 macro_rules! declare_datasets {
     (
         forms { $($dataset:ident = $form:ident $read:ty => $fact:ident($row:ty);)* }
+        every_engine { $($common:ident = $common_form:ident $common_read:ty => $common_fact:ident($common_row:ty);)* }
         selected { $($about:ident = $about_read:ty => $about_fact:ident($about_row:ty), $selection:ident($target:ty), $scope:ident { $seen:ident: $seen_ty:ty };)* }
         own { $($own:ident = $own_read:ty => $($own_fact:ident($own_row:ty)),*;)* }
         shared { $($shared_read:ty => $($shared_fact:ident($shared_row:ty)),*;)* }
@@ -192,7 +193,7 @@ impl LocalResourceRead {
             | DatasetFields::Triggers => Some(Self::Catalog),
             DatasetFields::Operational | DatasetFields::Cleanup => Some(Self::Measurement),
             DatasetFields::Native(native) => row(native).answered_by,
-            _ => None,
+            _ => DeclaredRead::of(dataset)?.answered_by(),
         }
     }
 

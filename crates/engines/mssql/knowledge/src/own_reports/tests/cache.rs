@@ -14,7 +14,7 @@ use crate::{
     test_support::saved::{Fact, Row, Source, admitted, capture, receipt},
 };
 use culprit_model::{MeasurementScope, t, valid_digest};
-use culprit_protocol::{DatasetFields, NativeRecordIdentity, SourcePartition};
+use culprit_protocol::{NativeRecordIdentity, SourcePartition};
 
 pub(super) fn description(which: CacheRead, records: u32) -> Source {
     let mut source = Source::snapshot(fixture::local().0, which.dataset(), which.source(), records, false);
@@ -32,8 +32,7 @@ fn runtime_row(source: &Source, generation: u32) -> Row {
 #[test]
 fn the_grant_belongs_to_a_database_statement_in_a_plain_read() {
     let read = DeclaredRead::StatementGrants;
-    let mut source =
-        Source::snapshot(fixture::local().0, DatasetFields::Native(read.dataset()), read.source(), 1, false);
+    let mut source = Source::snapshot(fixture::local().0, read.dataset(), read.source(), 1, false);
     source.name = read.capture().into();
     let id = capture("grant");
     let grant = grants::decode(&grants::fixture::row(), &grants::fixture::layout()).unwrap();

@@ -5,10 +5,10 @@
 //! the read its dataset and its fact. All other lists come from these rows: the datasets, the facts, the recipes, the
 //! sources outside the archive, the types that the app gets, and the capture that the host opens.
 //!
-//! The form says how the rows arrive: all of them at one `point`, or `paged`. A `selected` read answers about one object that
-//! a request names, and the request's name is a variant of [`MssqlFocusedRecipeKind`]. A read that fits no form is among the
-//! `own` ones. It declares the same, but somebody has to write its capture and everything that its form would have given it
-//! ([`OwnRead`]).
+//! The form says how the rows arrive: all of them at one `point`, or `paged`. A dataset of `every_engine` has a form too, but
+//! it was there before: tables, indexes, triggers. A `selected` read answers about one object that a request names, and the
+//! request's name is a variant of [`MssqlFocusedRecipeKind`]. A read that fits no form is among the `own` ones. It declares
+//! the same, but somebody has to write its capture and everything that its form would have given it ([`OwnRead`]).
 mod declaration;
 mod own;
 mod paged;
@@ -29,21 +29,24 @@ pub use selected::{
     Answer, AskedAbout, Captured, ListedAbout, Original, Scope, Selected, SelectedFrame, SelectedRead, Target, original,
 };
 
+pub(crate) use declaration::AnyRow;
 pub(crate) use saved::may_hold;
 pub(crate) use selected::{AnyScope, lent};
 
-use crate::capture_recipes::CaptureRead;
-use crate::dataset::{DatasetFacts, MssqlDataset};
+use crate::capture_recipes::{CaptureRead, Selects};
+use crate::dataset::{DatabaseAnalysis, DatasetFacts, LocalResourceRead, MssqlDataset};
 use crate::facts::MssqlFact;
 use crate::focused_recipe::MssqlFocusedRecipeKind;
-use culprit_protocol::scan_sources::ArchiveSources;
+use culprit_protocol::{
+    DatasetFields, TelemetryStream, own_datasets::OwnDatasets, saved_scan::ScanUse, scan_sources::ArchiveSources,
+};
 
 /// Hands the table to the macro with this name.
 ///
 /// A row is `Dataset = form read => Fact(row)`. Saved captures hold the names of the dataset and of the fact, so a published
-/// one keeps both. A `selected` read also has the fact that holds its request, and the scope that says what the server knew
-/// about the object. An `own` read can have more than one fact, or none here if other engines have it too. A read that fills a
-/// `shared` dataset, of another read or of every engine, has the same and no name for it.
+/// one keeps both. For `every_engine`, the dataset is one of [`DatasetFields`]. A `selected` read also has the fact that holds
+/// its request, and the scope that says what the server knew about the object. An `own` read can have more than one fact, or
+/// none here if other engines have it too. If other reads fill its dataset as well, it's `shared` and names none.
 macro_rules! every_read {
     ($take:ident) => {
         $take! {
@@ -57,6 +60,7 @@ macro_rules! every_read {
                 MemoryFailures = point crate::memory_failures::reads::MemoryFailures
                     => MssqlOutOfMemory(crate::memory_failures::MssqlOutOfMemoryObservation);
             }
+            every_engine {}
             selected {
                 TableMemory = crate::catalog::reads::table_memory::TableMemory
                     => MssqlTableMemory(crate::operations::table_memory::MssqlTableMemory),
@@ -84,6 +88,7 @@ pub trait ReadVisitor {
 macro_rules! declare_reads {
     (
         forms { $($dataset:ident = $form:ident $read:ty => $fact:ident($row:ty);)* }
+        every_engine { $($common:ident = $common_form:ident $common_read:ty => $common_fact:ident($common_row:ty);)* }
         selected { $($about:ident = $about_read:ty => $about_fact:ident($about_row:ty), $selection:ident($target:ty), $scope:ident { $seen:ident: $seen_ty:ty };)* }
         own { $($own:ident = $own_read:ty => $($own_fact:ident($own_row:ty)),*;)* }
         shared { $($shared_read:ty => $($shared_fact:ident($shared_row:ty)),*;)* }
@@ -92,16 +97,18 @@ macro_rules! declare_reads {
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub enum DeclaredRead {
             $($dataset,)*
+            $($common,)*
             $($about,)*
         }
 
         impl DeclaredRead {
             /// In the order of the table.
-            pub const ALL: &[Self] = &[$(Self::$dataset,)* $(Self::$about,)*];
+            pub const ALL: &[Self] = &[$(Self::$dataset,)* $(Self::$common,)* $(Self::$about,)*];
 
             pub fn visit<V: ReadVisitor>(self, visitor: V) -> V::Output {
                 match self {
                     $(Self::$dataset => visitor.$form::<$read>(),)*
+                    $(Self::$common => visitor.$common_form::<$common_read>(),)*
                     $(Self::$about => visitor.selected::<$about_read>(),)*
                 }
             }
@@ -110,7 +117,7 @@ macro_rules! declare_reads {
         $(
             impl Listed for $read {
                 const NAME: DeclaredRead = DeclaredRead::$dataset;
-                const DATASET: MssqlDataset = MssqlDataset::$dataset;
+                const DATASET: DatasetFields<MssqlDataset> = DatasetFields::Native(MssqlDataset::$dataset);
                 fn into_fact<Request, Source, Row>(row: Self::Row) -> MssqlFact<Request, Source, Row> {
                     MssqlFact::$fact(Box::new(row))
                 }
@@ -118,9 +125,19 @@ macro_rules! declare_reads {
         )*
 
         $(
+            impl Listed for $common_read {
+                const NAME: DeclaredRead = DeclaredRead::$common;
+                const DATASET: DatasetFields<MssqlDataset> = DatasetFields::$common;
+                fn into_fact<Request, Source, Row>(row: Self::Row) -> MssqlFact<Request, Source, Row> {
+                    MssqlFact::$common_fact(Box::new(row))
+                }
+            }
+        )*
+
+        $(
             impl Listed for $about_read {
                 const NAME: DeclaredRead = DeclaredRead::$about;
-                const DATASET: MssqlDataset = MssqlDataset::$about;
+                const DATASET: DatasetFields<MssqlDataset> = DatasetFields::Native(MssqlDataset::$about);
                 fn into_fact<Request, Source, Row>(row: Self::Row) -> MssqlFact<Request, Source, Row> {
                     MssqlFact::$about_fact(Box::new(row))
                 }
@@ -152,17 +169,20 @@ macro_rules! declare_reads {
         )*
 
         const _: () = {
-            $(<$read as DeclaredRecipe>::RECIPE.is_sound();)*
+            $(<$read as DeclaredRecipe>::RECIPE.is_sound(Selects::Dataset(<$read as Listed>::DATASET));)*
             $(assert!($form::is_sound::<$read>(), "its form can't read what the recipe asks for");)*
-            $(<$about_read as DeclaredRecipe>::RECIPE.is_sound();)*
+            $(<$common_read as DeclaredRecipe>::RECIPE.is_sound(Selects::Dataset(<$common_read as Listed>::DATASET));)*
+            $(assert!($common_form::is_sound::<$common_read>(), "its form can't read what the recipe asks for");)*
+            $(<$about_read as DeclaredRecipe>::RECIPE.is_sound(Selects::Focused(<$about_read as ListedAbout>::KIND));)*
             $(assert!(selected::is_sound::<$about_read>(), "its form can't read what the recipe asks for");)*
-            $(<$own_read as DeclaredRecipe>::RECIPE.is_sound();)*
-            $(<$shared_read as DeclaredRecipe>::RECIPE.is_sound();)*
+            $(<$own_read as DeclaredRecipe>::RECIPE.is_sound(<$own_read as OwnRead>::SELECTS);)*
+            $(<$shared_read as DeclaredRecipe>::RECIPE.is_sound(<$shared_read as OwnRead>::SELECTS);)*
         };
 
         /// The recipes of the table, in its order.
         pub(crate) const RECIPES: &[CaptureRead] = &[
             $(CaptureRead::declared::<$read>(),)*
+            $(CaptureRead::declared::<$common_read>(),)*
             $(CaptureRead::selected::<$about_read>(),)*
             $(CaptureRead::own::<$own_read>(),)*
             $(CaptureRead::own::<$shared_read>(),)*
@@ -172,6 +192,7 @@ macro_rules! declare_reads {
         #[cfg(any(test, feature = "native-test-support"))]
         pub const TRIED: &[Tried] = &[
             $(Tried::read::<$read>(),)*
+            $(Tried::read::<$common_read>(),)*
             $(Tried::read::<$about_read>(),)*
             $(Tried::read::<$own_read>(),)*
             $(Tried::read::<$shared_read>(),)*
@@ -182,6 +203,7 @@ macro_rules! declare_reads {
             pub(crate) fn read_row(&self) -> Option<&dyn declaration::AnyRow> {
                 match self {
                     $(Self::$fact(row) => Some(&**row),)*
+                    $(Self::$common_fact(row) => Some(&**row),)*
                     $(Self::$about_fact(row) => Some(&**row),)*
                     $($(Self::$own_fact(row) => Some(&**row),)*)*
                     $($(Self::$shared_fact(row) => Some(&**row),)*)*
@@ -192,6 +214,7 @@ macro_rules! declare_reads {
             pub(crate) fn read_row_mut(&mut self) -> Option<&mut dyn declaration::AnyRow> {
                 match self {
                     $(Self::$fact(row) => Some(&mut **row),)*
+                    $(Self::$common_fact(row) => Some(&mut **row),)*
                     $(Self::$about_fact(row) => Some(&mut **row),)*
                     $($(Self::$own_fact(row) => Some(&mut **row),)*)*
                     $($(Self::$shared_fact(row) => Some(&mut **row),)*)*
@@ -209,6 +232,7 @@ macro_rules! declare_reads {
             pub(crate) fn read_sources(&self) -> Option<&'static [&'static str]> {
                 match self {
                     $(Self::$fact(_) => Some(DeclaredRead::$dataset.recipe().sources),)*
+                    $(Self::$common_fact(_) => Some(DeclaredRead::$common.recipe().sources),)*
                     $(Self::$about_fact(_) => Some(DeclaredRead::$about.recipe().sources),)*
                     $($(Self::$own_fact(_) => Some(<$own_read as OwnRead>::SOURCES),)*)*
                     $($(Self::$shared_fact(_) => Some(<$shared_read as OwnRead>::SOURCES),)*)*
@@ -220,6 +244,7 @@ macro_rules! declare_reads {
             pub fn declared_read(&self) -> Option<DeclaredRead> {
                 match self {
                     $(Self::$fact(_) => Some(DeclaredRead::$dataset),)*
+                    $(Self::$common_fact(_) => Some(DeclaredRead::$common),)*
                     $(Self::$about_fact(_) => Some(DeclaredRead::$about),)*
                     _ => None,
                 }
@@ -251,7 +276,7 @@ macro_rules! declare_reads {
         }
 
         /// The dataset of a selected read, by what its request is called.
-        pub(crate) const fn dataset_about(kind: MssqlFocusedRecipeKind) -> MssqlDataset {
+        pub const fn dataset_about(kind: MssqlFocusedRecipeKind) -> MssqlDataset {
             match kind {
                 $(MssqlFocusedRecipeKind::$about => MssqlDataset::$about,)*
                 _ => panic!("no selected read has this name"),
@@ -259,42 +284,56 @@ macro_rules! declare_reads {
         }
 
         impl DeclaredRead {
-            pub const fn dataset(self) -> MssqlDataset {
+            pub const fn dataset(self) -> DatasetFields<MssqlDataset> {
                 match self {
-                    $(Self::$dataset => MssqlDataset::$dataset,)*
-                    $(Self::$about => MssqlDataset::$about,)*
+                    $(Self::$dataset => <$read as Listed>::DATASET,)*
+                    $(Self::$common => <$common_read as Listed>::DATASET,)*
+                    $(Self::$about => <$about_read as Listed>::DATASET,)*
                 }
             }
 
-            fn facts(self) -> DatasetFacts {
+            /// Which process may answer for a database, so that the capture names both.
+            pub(crate) fn answered_by(self) -> Option<LocalResourceRead> {
                 match self {
-                    $(Self::$dataset => $form::facts::<$read>(),)*
-                    $(Self::$about => selected::facts::<$about_read>(),)*
+                    $(Self::$dataset => $form::answered_by::<$read>(),)*
+                    $(Self::$common => $common_form::answered_by::<$common_read>(),)*
+                    $(Self::$about => selected::facts::<$about_read>().answered_by,)*
+                }
+            }
+
+            /// What the checks do with its rows.
+            pub(crate) fn read_by(self) -> ScanUse<DatabaseAnalysis> {
+                match self {
+                    $(Self::$dataset => <$read as DatasetRead>::READ_BY,)*
+                    $(Self::$common => <$common_read as DatasetRead>::READ_BY,)*
+                    $(Self::$about => <$about_read as DatasetRead>::READ_BY,)*
                 }
             }
 
             const fn saved(self) -> Saved {
                 match self {
                     $(Self::$dataset => <$read as DatasetRead>::SAVED,)*
+                    $(Self::$common => <$common_read as DatasetRead>::SAVED,)*
                     $(Self::$about => <$about_read as DatasetRead>::SAVED,)*
                 }
             }
 
             /// The read that fills the dataset.
-            pub(crate) const fn of(dataset: MssqlDataset) -> Option<Self> {
+            pub(crate) const fn of(dataset: DatasetFields<MssqlDataset>) -> Option<Self> {
                 match dataset {
-                    $(MssqlDataset::$dataset => Some(Self::$dataset),)*
-                    $(MssqlDataset::$about => Some(Self::$about),)*
+                    $(DatasetFields::Native(MssqlDataset::$dataset) => Some(Self::$dataset),)*
+                    $(DatasetFields::$common => Some(Self::$common),)*
+                    $(DatasetFields::Native(MssqlDataset::$about) => Some(Self::$about),)*
                     _ => None,
                 }
             }
         }
 
-        /// What the reads of the table say about the dataset that they fill.
+        /// What the reads of the table say about a dataset that only SQL Server has.
         pub(crate) fn facts_of(dataset: MssqlDataset) -> Option<DatasetFacts> {
             match dataset {
-                $(MssqlDataset::$dataset => Some(DeclaredRead::$dataset.facts()),)*
-                $(MssqlDataset::$about => Some(DeclaredRead::$about.facts()),)*
+                $(MssqlDataset::$dataset => Some($form::facts::<$read>()),)*
+                $(MssqlDataset::$about => Some(selected::facts::<$about_read>()),)*
                 $(MssqlDataset::$own => Some(<$own_read as FillsDataset>::CAPTURES.facts()),)*
                 _ => None,
             }
@@ -317,7 +356,7 @@ macro_rules! declare_reads {
 
         /// The facts of the table, for a `match` that also has others.
         macro_rules! facts_of_reads {
-            () => { $(Self::$fact(_))|* $(| Self::$about_fact(_))* $($(| Self::$own_fact(_))*)* $($(| Self::$shared_fact(_))*)* };
+            () => { $(Self::$fact(_))|* $(| Self::$common_fact(_))* $(| Self::$about_fact(_))* $($(| Self::$own_fact(_))*)* $($(| Self::$shared_fact(_))*)* };
         }
         pub(crate) use facts_of_reads;
 
@@ -342,6 +381,12 @@ impl DeclaredRead {
     /// What the read declares, as every other recipe says it.
     pub const fn recipe(self) -> &'static CaptureRead {
         &RECIPES[self as usize]
+    }
+
+    /// What the archive takes its rows as.
+    pub(crate) fn stream(self) -> TelemetryStream {
+        let dataset = self.dataset();
+        dataset.common_streams().unwrap_or_else(|own| <MssqlFact<(), (), ()> as OwnDatasets>::streams(own))[0]
     }
 
     /// What the coverage and the rows of the read are called.

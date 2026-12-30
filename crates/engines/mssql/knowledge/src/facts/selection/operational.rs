@@ -42,7 +42,7 @@ impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, 
             return false;
         }
         let source = sample.source.as_str();
-        if let Some(read) = DeclaredRead::of(dataset) {
+        if let Some(read) = DeclaredRead::of(DatasetFields::Native(dataset)) {
             return self.declared_read() == Some(read) && source == read.source() && read.asks_about(target);
         }
         match (dataset, self) {
@@ -103,10 +103,7 @@ impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, 
             Self::MssqlCleanupHorizon(_) | Self::MssqlPersistentVersionStore(_) => {
                 matches!(dataset, DatasetFields::Cleanup | DatasetFields::Operational)
             }
-            _ => {
-                self.cache_measurement().map(|read| read.dataset()).or_else(|| self.retained_catalog_dataset())
-                    == Some(dataset)
-            }
+            _ => self.cache_measurement().map(|read| read.dataset()).or_else(|| self.only_dataset()) == Some(dataset),
         }
     }
 

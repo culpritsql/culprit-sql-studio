@@ -1,12 +1,12 @@
 //! Which saved rows a capture of a declared read may hold.
 use super::{DeclaredRead, Process};
 use crate::{capture_recipes::Selects, facts::MssqlFact, plan_capture::cache::CacheSource};
-use culprit_protocol::{CollectionTarget, DatasetFields, ObservedSample, SourcePartition, recipes::RecipeSubject};
+use culprit_protocol::{CollectionTarget, ObservedSample, SourcePartition, recipes::RecipeSubject};
 
 impl DeclaredRead {
     fn of_capture(source: &impl CacheSource) -> Option<Self> {
-        let DatasetFields::Native(dataset) = source.state_read()?.dataset else { return None };
-        Self::ALL.iter().copied().find(|read| *dataset == read.dataset().into())
+        let dataset = source.state_read()?.dataset;
+        Self::ALL.iter().copied().find(|read| *dataset == read.dataset().map_native(Into::into))
     }
 
     /// Whether this is a database, a server or an elastic pool of SQL Server, whichever the read asks about.

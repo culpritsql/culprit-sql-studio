@@ -18,7 +18,7 @@ use crate::{
 use culprit_model::{Error, ErrorCode, ObservationBounds, Result, StateSourceCoverage, locate_error};
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::{
-    CollectionStop, NativeReadContext, own_rows::HostRow, recipes::RecipeSubject, saved_report::OwnRead,
+    CollectionStop, DatasetFields, NativeReadContext, own_rows::HostRow, recipes::RecipeSubject, saved_report::OwnRead,
 };
 use serde::Serialize;
 use std::any::Any;
@@ -342,7 +342,7 @@ pub(crate) fn lent<R: SelectedRead, Row: HostRow, Made>(
 
 /// A scope without its read, for the places that hold one of any read.
 pub(crate) trait AnyScope<'a> {
-    fn dataset(&self) -> MssqlDataset;
+    fn dataset(&self) -> DatasetFields<MssqlDataset>;
     fn database_writable(&self) -> bool;
     fn target_key(&self) -> Result<String>;
     /// What the server said about the object, with its name in the scope.
@@ -369,7 +369,7 @@ impl<R: SelectedRead> HoldsRows for Original<'_, R> {
 }
 
 impl<'a, R: SelectedRead> AnyScope<'a> for Scope<'a, R> {
-    fn dataset(&self) -> MssqlDataset {
+    fn dataset(&self) -> DatasetFields<MssqlDataset> {
         R::DATASET
     }
 
