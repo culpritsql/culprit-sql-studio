@@ -12,6 +12,7 @@ release, and `--record-only` does that later from an OUTPUT.json, on a machine w
 """
 
 import argparse
+from contextlib import ExitStack
 import csv
 import io
 import json
@@ -33,11 +34,22 @@ READER, DATABASE = "culprit_reader", "measured"
 LOG = "/tmp/measured-log"
 # A plan can be longer than the longest field that Python expects.
 csv.field_size_limit(1 << 30)
-# The reads that a schedule or an incident can send without the name of a session, a table or a statement. Those of TimescaleDB need
-# its own image.
+# The reads that a schedule can send without the name of a session, a table or a statement. Those of TimescaleDB need its own image.
 READS = ("postgres.activity", "postgres.statement-counters", "postgres.settings", "postgres.tables", "postgres.indexes", "postgres.operational",
          "postgres.instance-operational", "postgres.replication", "postgres.sequences", "postgres.cleanup")
 TIMESCALE = "postgres.timescale-jobs"
+# These need the name of a session, so the collector asks them about an open incident. The script makes the trouble. Each with the first
+# release that can answer it.
+BLOCKING, CURRENT_WORK = "postgres.blocking", "postgres.current-request-work"
+SUBTRANSACTIONS, RECOVERY = "postgres.transaction-metadata", "postgres.readable-secondary-recovery"
+QUESTIONS = {BLOCKING: 14, CURRENT_WORK: 14, SUBTRANSACTIONS: 16, RECOVERY: 15}
+# A request that runs this long opens an incident by itself. After the short time everybody sees who has a row and who waits for it.
+LONG_REQUEST_SECONDS, SHORT_WAIT_SECONDS = 310, 15
+# A trouble that lasts shows in the first look, or a minute later.
+CASE_POLLS = 2
+# So many parts of one transaction have changed a row each. The server keeps the numbers of 65,536 at hand, so whoever looks at these rows
+# waits for the others who look up a number as well.
+PARTS, WAIT_FOR_PARTS = 300000, 30
 
 
 def timescale_image():
@@ -94,6 +106,7 @@ def planted(size, release, stage):
     # A standby has the tables and sequences of its primary, and its own statistics, sessions and slots.
     standby, busy, tables = stage == "standby", stage in BUSY, size["tables"]
     slots, prepared = (0, 0) if standby else (size["slots"], size["prepared"])
+    asked = int(stage in ("open_case", "detail"))
     sessions = lambda waiting: lambda records: len({record["data"]["key"]["session"]["id"] for record in records if record["data"]["waiting_on_lock"] or not waiting})
     owned = lambda source, least, what, seen=None, **more: Planted(source, least, what, seen, optional_right=stage == WITHOUT_MEMBERSHIP, **more)
     return {
@@ -122,6 +135,11 @@ def planted(size, release, stage):
                                # nobody can know its value.
                                Planted("pg_sequences", int(stage not in CROWDED), "sequences near their end",
                                        read_cost.rows_with(None, f'(?=.*"app[.]{LAST_SEQUENCE}")(?=.*"current_value": "{LAST_VALUE}")'), even_if_cut=True)],
+        BLOCKING: [Planted("postgres-blocking", 2 * asked, "sessions of the chain", sessions(False), even_if_cut=True),
+                   Planted("postgres-blocking", asked, "session that waits", sessions(True), even_if_cut=True)],
+        CURRENT_WORK: [Planted("pg_stat_progress_copy", asked, "copy")],
+        SUBTRANSACTIONS: [Planted("postgres-transaction-metadata", asked, "session that looks up a part")],
+        RECOVERY: [Planted("the recovery of the standby", asked, "reading", len)],
         # Every other slot is logical, and only those hold back the cleanup.
         "postgres.cleanup": [Planted("pg_replication_slots", (slots + 1) // 2), Planted("pg_prepared_xacts", prepared)],
         TIMESCALE: [Planted("timescale-jobs", size["jobs"], "jobs"),
@@ -538,6 +556,7 @@ class Statement:
 
 # Its other statements are done, and it still has their locks.
 ASLEEP = "wait_event = 'PgSleep'"
+ASLEEP_SQL = "SELECT 1;\n\\sleep 86400 s"
 
 
 def memory_of(status, kind):
@@ -581,6 +600,66 @@ def workload(server):
     steady = Sessions(server, f"\\set n random(1, {min(size['tables'], 100)})\nSELECT customer FROM app.t_:n WHERE id = 1;\n"
                       "\\set h random(2, 64)\nUPDATE app.hot SET changes = changes + 1 WHERE id = :h;", 8, rate=400)
     return holder, waiting, steady
+
+
+def long_copy(server):
+    """It computes all the time. A statement that only sleeps is no long request."""
+    tables = ", ".join(f"app.t_{number} AS t{number}" for number in range(1, 13))
+    return Statement(server, f"COPY (SELECT t1.id FROM {tables}) TO '/dev/null';\n", holds="query LIKE 'COPY (SELECT t1.id%' AND state = 'active'")
+
+
+def many_parts(server, release):
+    """A transaction with more parts than the server keeps at hand, and sessions that have to look up for each row whose part changed it."""
+    if release >= 17:
+        # From 17 on it keeps more of them if it has more memory. This is what it has without that.
+        server.sql("ALTER SYSTEM SET subtransaction_buffers = 32;")
+        server.restart()
+        server.wait_until_ready()
+    server.sql(f"CREATE TABLE IF NOT EXISTS app.parts AS SELECT i AS id, 0 AS changes FROM generate_series(1, {PARTS}) i; "
+               "CREATE UNIQUE INDEX IF NOT EXISTS parts_id ON app.parts(id);")
+    changes = Statement(server, f"BEGIN; DO $$ BEGIN FOR i IN 1..{PARTS} LOOP BEGIN UPDATE app.parts SET changes = 1 WHERE id = i; "
+                        "EXCEPTION WHEN division_by_zero THEN RAISE; END; END LOOP; END $$; SELECT pg_sleep(86400);\n", holds=ASLEEP)
+    looks = Sessions(server, f"SELECT count(*) FROM generate_series(1, 10000) a, generate_series(1, 10000) b, LATERAL (SELECT changes FROM app.parts "
+                     f"WHERE id = (a * 7919 + b * 104729) % {PARTS} + 1 OFFSET 0) looked;", WAIT_FOR_PARTS)
+    return changes, looks
+
+
+def ask_about_cases(server, stage, reads, rounds, release):
+    """The collector asks these questions while the trouble goes on."""
+    def ask(read, on=server):
+        stage("open_case", [read], rounds, polls=CASE_POLLS, on=on)
+        if on is server:
+            server.details(True)
+            try:
+                with Watch(server):
+                    stage("detail", [read], 1, polls=CASE_POLLS)
+            finally:
+                server.details(False)
+
+    if SUBTRANSACTIONS in reads:
+        changes, looks = many_parts(server, release)
+        with changes:
+            # Only if a later transaction has ended does anybody have to look up the parts of this one.
+            server.sql("UPDATE app.hot SET changes = changes + 1 WHERE id = 64;")
+            with looks, Sessions(server, ASLEEP_SQL, server.size["sessions"]):
+                time.sleep(SHORT_WAIT_SECONDS)
+                ask(SUBTRANSACTIONS)
+    with ExitStack() as others:
+        others.enter_context(Sessions(server, ASLEEP_SQL, server.size["sessions"]))
+        long = {CURRENT_WORK: server} if CURRENT_WORK in reads else {}
+        if RECOVERY in reads:
+            long[RECOVERY] = others.enter_context(Standby(server))
+        for on in long.values():
+            others.enter_context(long_copy(on))
+        began = time.monotonic()
+        if BLOCKING in reads:
+            holder, waiting, _ = workload(server)
+            with holder, waiting:
+                time.sleep(SHORT_WAIT_SECONDS)
+                ask(BLOCKING)
+        for read, on in long.items():
+            time.sleep(max(0, began + LONG_REQUEST_SECONDS - time.monotonic()))
+            ask(read, on)
 
 
 def send_the_log(server):
@@ -645,9 +724,9 @@ def measure(server, harness, reads, rounds, release, limits, keep, locks_only=Fa
     now = time.time()
     window = [time.strftime("%Y-%m-%dT%H:%M:00Z", time.gmtime(at)) for at in (now - 3600, now)]
 
-    def stage(name, some, times, on=server):
+    def stage(name, some, times, on=server, polls=0):
         there = planted(server.size | {"costliest": server.costliest}, release, name)
-        connection = {"engine": "postgres", "port": on.port, "database": DATABASE, "user": READER, "options": {
+        connection = {"engine": "postgres", "port": on.port, "database": DATABASE, "user": READER, "case_polls": polls, "options": {
             "sslmode": "disable",
             "culprit_aggregate_freshness": json.dumps([{"schema": "app", "view": view, "max_lag_minutes": 60} for view in LATE_VIEWS])}}
         for read, runs in read_cost.send(on, harness, connection, some, times, window, there).items():
@@ -673,11 +752,10 @@ def measure(server, harness, reads, rounds, release, limits, keep, locks_only=Fa
             server.restart()
             server.wait_until_ready()
             stage("cold", [read], 1)
-        asleep = "SELECT 1;\n\\sleep 86400 s"
         if server.size.get("standby"):
-            with Standby(server) as standby, Sessions(standby, asleep, server.size["sessions"]):
+            with Standby(server) as standby, Sessions(standby, ASLEEP_SQL, server.size["sessions"]):
                 stage("standby", reads, rounds, on=standby)
-        with Sessions(server, asleep, server.size["sessions"]):
+        with Sessions(server, ASLEEP_SQL, server.size["sessions"]):
             stage("quiet", reads, rounds)
             send_the_log(server)
             holder, waiting, steady = workload(server)
@@ -698,9 +776,12 @@ def measure(server, harness, reads, rounds, release, limits, keep, locks_only=Fa
                 stage("waits_for_a_change", reads, 1)
         return {"cpu_percent_without_reads": round(busy), "steady_statement_ms": workload_took}
 
-    more = {} if locks_only else ordinary()
+    questions, reads = [read for read in reads if read in QUESTIONS], [read for read in reads if read not in QUESTIONS]
+    more = ordinary() if reads and not locks_only else {}
+    if questions and not locks_only:
+        ask_about_cases(server, stage, questions, rounds, release)
     # The last ones, because the server is never the same again after them, see `places_left`.
-    for name in CROWDED:
+    for name in CROWDED if reads else ():
         with Crowded(server, name):
             stage(name, reads, 3)
     return more | {"reads": found}
@@ -714,7 +795,7 @@ def main():
     images.add_argument("--timescale", dest="image", action="store_const", const=timescale_image(), help="with TimescaleDB, and only its read")
     parser.add_argument("--sizes", type=lambda text: text.split(","), default=list(SIZES))
     parser.add_argument("--rounds", type=int, default=5)
-    parser.add_argument("--reads", type=lambda text: text.split(","), help="only these. Without it, all that a schedule could send")
+    parser.add_argument("--reads", type=lambda text: text.split(","), help="only these. Without it, all that a schedule could send and all that an incident asks")
     parser.add_argument("--memory-gb", type=int, help="of the container at every size, instead of its own")
     parser.add_argument("--record", action="store_true", help="write the worst numbers to the file of this release")
     parser.add_argument("--record-only", action="store_true", help="do that with an OUTPUT.json that is there already")
@@ -728,7 +809,7 @@ def main():
     if chosen.record_only:
         result = json.loads(chosen.output.read_text())
     else:
-        reads = chosen.reads or [TIMESCALE] if "timescale" in chosen.image else chosen.reads or list(READS)
+        reads = chosen.reads or [TIMESCALE] if "timescale" in chosen.image else chosen.reads or [*READS, *QUESTIONS]
         read_cost.expect_something(reads, planted(SIZES["small"], 18, "quiet"))
         harness = chosen.harness or read_cost.harness()
         result = {"image": chosen.image, "measured_on": time.strftime("%Y-%m-%d"), "emulated_cpu": False,
@@ -739,6 +820,7 @@ def main():
             with Server(chosen.image, size) as server:
                 result["server"] = server.sql("SHOW server_version")
                 result["release"] = int(server.sql("SHOW server_version_num")) // 10000
+                reads = [read for read in reads if QUESTIONS.get(read, 0) <= result["release"]]
                 result.setdefault("statements", read_cost.fingerprints(PACKAGE, result["release"], reads))
                 server.grow()
                 print(f"{name}: grown in {time.monotonic() - started:.0f} s", flush=True)

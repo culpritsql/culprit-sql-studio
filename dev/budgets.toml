@@ -68,8 +68,8 @@ unproven-incidents = 72
 # reason. A new kind comes with a read that runs by itself.
 unscheduled-incidents = 31
 # Approved reads whose cost nobody can look up. Each engine's `without_numbers.rs` lists its own with the reason. SQL Server
-# has none, because its rows say it themselves. Five belong to PostgreSQL, and ten to MySQL and MariaDB, whose list came later.
-approvals-without-numbers = 15
+# has none, because its rows say it themselves. Four belong to PostgreSQL, and ten to MySQL and MariaDB, whose list came later.
+approvals-without-numbers = 14
 
 # Texts that belong to an engine's package but that shared code says, counted once for each package that says them. Such
 # code decides what an engine's sentence means, so it belongs to the engine too. A text that only another engine says lies

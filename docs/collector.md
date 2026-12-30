@@ -1369,7 +1369,6 @@ another release is refused, and the refusal names these:
 | `postgres.transaction-metadata` | no | no | yes | yes | yes |
 | `postgres.timescale-jobs` | yes | yes | yes | yes | yes |
 | `postgres.activity` | yes | yes | yes | yes | yes |
-| `postgres.maintenance-progress` | yes | yes | yes | yes | yes |
 | `postgres.current-request-work` | yes | yes | yes | yes | yes |
 | `postgres.blocking` | yes | yes | yes | yes | yes |
 | `postgres.statement-counters` | yes | yes | yes | yes | yes |
