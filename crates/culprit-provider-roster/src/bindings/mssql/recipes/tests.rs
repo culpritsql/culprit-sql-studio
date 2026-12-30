@@ -963,7 +963,7 @@ fn instance_activity_declares_only_closed_native_routes_and_keeps_original_datab
     assert_eq!(instance.admission, RecipeAdmission::Unqualified);
     assert_eq!(instance.budget, original.budget);
     assert_eq!(instance.budget.max_queries, 10, "nine of the poll and the setup of its session");
-    assert_eq!(instance.budget.max_snapshot_rows, 500);
+    assert_eq!(instance.budget.max_snapshot_rows, culprit_protocol::activity::MOST_SESSIONS);
     let request = CollectionRequest {
         subject: subject(RecipeSubject::Shared(SharedResourceKind::Instance)),
         selection: CollectionSelection::plain_activity(),

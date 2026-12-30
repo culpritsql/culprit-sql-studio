@@ -9,7 +9,9 @@ use culprit_model::{
 };
 use culprit_mssql::platform::INSTANCE_RESOURCE_EDITIONS;
 use culprit_portable_roster::engine_ids;
-use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, SourceShutdown, TelemetryStream};
+use culprit_protocol::{
+    CollectionBudget, CollectionSubject, CollectionTarget, SourceShutdown, TelemetryStream, activity::MOST_SESSIONS,
+};
 
 const FROM: &str = "2020-01-01T06:00:00Z";
 const UNTIL: &str = "2020-01-01T06:00:01Z";
@@ -124,7 +126,8 @@ async fn empty_partial_prefix_and_cancelled_census_keep_native_coverage_and_orig
     let req = instance_request(instance_resource());
     for prefix in [false, true] {
         let rows = if prefix {
-            (0..501).map(|id| replace(&actor(8, "other_db", 8), &[("session_id", Val::Int(id + 10))])).collect()
+            let session = |id| replace(&actor(8, "other_db", 8), &[("session_id", Val::Int(id + 10))]);
+            (0..=i64::from(MOST_SESSIONS)).map(session).collect()
         } else {
             vec![replace(&actor(8, "shop", 7), &[("session_id", Val::Null)])]
         };
@@ -134,7 +137,7 @@ async fn empty_partial_prefix_and_cancelled_census_keep_native_coverage_and_orig
         assert_eq!(native.coverage.complete_scope, !prefix);
         assert_eq!(native.coverage.state, if prefix { SourceState::Partial } else { SourceState::Empty });
         let records = drain_stream(source.as_mut(), TelemetryStream::ActivityObservations).await;
-        assert_eq!(records.len(), if prefix { 500 } else { 0 });
+        assert_eq!(records.len(), if prefix { MOST_SESSIONS as usize } else { 0 });
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }

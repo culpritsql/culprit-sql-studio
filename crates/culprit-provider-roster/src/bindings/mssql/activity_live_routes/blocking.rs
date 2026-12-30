@@ -637,8 +637,11 @@ async fn bound_settlement_mutations_denial_and_limits_preserve_explicit_metadata
     assert!(evidence.issues.contains(&MetadataQueueIssue::NativeVisibilityUnavailable));
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 
+    // One more than the read asks for.
+    let recipes = crate::mssql::recipes::declarations();
+    let most = recipes.iter().find(|recipe| recipe.id == "mssql.blocking").unwrap().budget.max_snapshot_rows;
     let mut prefix = schema_entries();
-    while prefix.len() <= CollectionBudget::default().max_snapshot_rows as usize {
+    while prefix.len() <= most as usize {
         prefix.push(lock_entry(66, "IX", "GRANT", 1000 + prefix.len() as u64, 0));
     }
     let base = schema_entries();

@@ -208,7 +208,7 @@ async fn empty_partial_prefix_and_cancelled_census_keep_native_coverage_and_unco
     let budget = bounded_budget(&CollectionBudget::default());
     for prefix in [false, true] {
         let rows = if prefix {
-            (0..501)
+            (0..=i64::from(budget.max_snapshot_rows))
                 .map(|id| {
                     let row = actor(0, "other_db", 8);
                     replace(&row, &[("session_id", Val::Int(id + 10))])
@@ -221,7 +221,7 @@ async fn empty_partial_prefix_and_cancelled_census_keep_native_coverage_and_unco
         let frame = reader.observe().await.unwrap();
         assert_eq!(frame.snapshot.coverage.complete_scope, !prefix);
         assert_eq!(frame.snapshot.coverage.state, if prefix { SourceState::Partial } else { SourceState::Empty });
-        assert_eq!(frame.rows.len(), if prefix { 500 } else { 0 });
+        assert_eq!(frame.rows.len(), if prefix { budget.max_snapshot_rows as usize } else { 0 });
         assert!(reader.verify().await.unwrap());
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
