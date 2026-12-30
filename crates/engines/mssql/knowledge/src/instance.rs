@@ -59,7 +59,17 @@ impl Observation {
             && self.major == other.major
             && self.native.as_ref().zip(other.native.as_ref()).is_some_and(|(before, after)| before == after)
     }
+    /// Whoever asks this way has no answer without it, so a refusal says what to do about it.
     pub async fn context<R: SqlServerSession>(&self, reader: &mut R) -> Result<Option<Context>> {
+        let refused = |error: Error| match error.is_about_a_right() {
+            true => without_server_state(error, self.edition, self.major, None),
+            false => error,
+        };
+        self.context_or_refusal(reader).await.map_err(refused)
+    }
+
+    /// For a read that goes on without it.
+    pub async fn context_or_refusal<R: SqlServerSession>(&self, reader: &mut R) -> Result<Option<Context>> {
         if self.native.is_none() {
             return Ok(None);
         }
@@ -105,6 +115,14 @@ impl Context {
     pub fn capture_epoch(&self) -> Result<String> {
         serde_json::to_vec(&self.process()).map(|bytes| digest(&bytes)).map_err(|_| invalid_data())
     }
+}
+
+/// Every read that needs to know which server it asks ends here if the login may not see that. `login` is `None` if the
+/// server refused it before it said who asks.
+pub(crate) fn without_server_state(refused: Error, edition: i64, major: u32, login: Option<&str>) -> Error {
+    let login = login.unwrap_or("<login>");
+    let grant = crate::probe::monitoring_grant(edition, major, login, login);
+    refused.with_message(culprit_model::message!("provider.mssql.activity.server_state", grant = grant))
 }
 
 fn unsupported_platform() -> Error {

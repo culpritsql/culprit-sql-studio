@@ -7,7 +7,11 @@ use super::{scheduled::capture, *};
 use crate::mssql::MssqlFact;
 use asked::request;
 use culprit_core::facts::EngineFact;
-use culprit_model::{Error, Source, SourceState, StateSourceCoverage, coverage::MissingRight, error::SourceRefusal};
+use culprit_model::{
+    Error, Source, SourceState, StateSourceCoverage,
+    coverage::MissingRight,
+    error::{DatabaseFailure, SourceRefusal},
+};
 use culprit_mssql::{
     reads::{
         CUSTOMER_VALUE, Hidden, PagedRead, PartWithRights, PointRead, RECORDED_DATABASE, ReadVisitor, SelectedRead,
@@ -448,6 +452,7 @@ async fn a_missing_right_leaves_a_gap_that_names_it() {
                 }
                 match played.answer {
                     Err(error) if !names(&error, &lacks) => wrong.push(format!("{on} fails with {error:?}")),
+                    Err(error) if is_bare(&error) => wrong.push(format!("{on} only says {:?}", error.message)),
                     Err(error) if stops_remaining_reads(&error) => wrong.push(format!("{on} stops the other reads")),
                     // The host shows the refused read with its right. What its other sources answered would be lost.
                     Err(_) if matches!(lacks.needed, Needed::ByTheRead) && sources(&whole.0).len() > 1 => {
@@ -582,6 +587,12 @@ async fn a_read_declares_the_rights_that_the_server_does_not_refuse() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Whether it says only that the server refused something. Nobody knows then what to do about it.
+pub(in crate::bindings::mssql) fn is_bare(error: &Error) -> bool {
+    let native_code = error.diagnostic().and_then(|diagnostic| diagnostic.native_code());
+    error.message == Error::database(error.code, DatabaseFailure::Permission, native_code).message
 }
 
 fn names(error: &Error, lacks: &Lacks) -> bool {

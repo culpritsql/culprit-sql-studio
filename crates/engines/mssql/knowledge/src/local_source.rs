@@ -31,6 +31,8 @@ pub struct Context {
     pub instance: Option<instance::Context>,
     pub database_wide: bool,
     pub qualification_error: Option<SourceFailure>,
+    /// Who asks, as the server calls it.
+    login: Option<String>,
     process: Option<process::ProcessEpoch>,
     connection_generation: Option<u64>,
 }
@@ -102,7 +104,9 @@ impl Context {
     pub fn require_server(&self) -> Result<()> {
         match self.qualification_error.as_ref().map(SourceFailure::code) {
             Some(ErrorCode::PermissionDenied) => {
-                Err(Error::database(ErrorCode::PermissionDenied, DatabaseFailure::Permission, None))
+                let refused = Error::database(ErrorCode::PermissionDenied, DatabaseFailure::Permission, None);
+                let ActivityContext { edition, major, .. } = self.activity;
+                Err(instance::without_server_state(refused, edition, major, self.login.as_deref()))
             }
             Some(_) => Err(CollectionStop::SourceUnavailable.error()),
             None => Ok(()),
@@ -274,7 +278,7 @@ async fn read_initial_context<R: SqlServerSession>(
     if platform.edition != crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE && !platform.supports_instance() {
         return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
     }
-    let observed = platform.context(reader).await;
+    let observed = platform.context_or_refusal(reader).await;
     // Capture after the successful first platform read: an initially unacquired reader may legitimately
     // obtain its first client there. A retired optional read cannot authorize a replacement projection.
     if connection_generation != reader.connection_generation() {
@@ -403,6 +407,7 @@ pub fn decode(
         instance,
         database_wide,
         qualification_error,
+        login: optional_text(row, "reader_login")?,
         process,
         connection_generation: None,
     };

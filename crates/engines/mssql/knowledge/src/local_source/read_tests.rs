@@ -137,3 +137,26 @@ async fn optional_epoch_unavailability_on_the_unchanged_held_connection_preserve
     assert_eq!(reader.queries(), 3);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
+
+/// The hint and the declared right come from the host. These words say who has to run what.
+#[tokio::test]
+async fn whoever_may_not_see_which_server_answers_learns_what_an_administrator_has_to_run() {
+    let refused = || Err(crate::session::scripted::refusal(ErrorCode::PermissionDenied, 300));
+    for (major, right) in [("15", "VIEW SERVER STATE"), ("16", "VIEW SERVER PERFORMANCE STATE")] {
+        let platform = replace(&metadata(), &[("major", Val::Text(major.into()))]);
+        let database = replace(&row(3), &[("major", Val::Int(major.parse().unwrap()))]);
+        let mut reader = FakeRead::new(vec![Ok(vec![platform.clone()]), refused(), Ok(vec![database])]);
+        let context = Context::read(&mut reader, "fixture.invalid", 1433).await.unwrap();
+        let of_a_database = context.require_server().unwrap_err();
+        // The server says who asks only together with its database, so a read of the whole server doesn't know it yet.
+        let of_the_server = instance::read(&mut FakeRead::new(vec![Ok(vec![platform]), refused()])).await;
+        for (error, login) in [(of_a_database, "monitor"), (of_the_server.err().unwrap(), "<login>")] {
+            let says = format!(
+                "This login may not see the state of the server, and this read needs it. Ask an administrator to run \
+                 GRANT {right} TO [{login}];"
+            );
+            assert_eq!(error.message, says);
+            assert!(error.is_about_a_right(), "the host adds the right that the read declares");
+        }
+    }
+}
