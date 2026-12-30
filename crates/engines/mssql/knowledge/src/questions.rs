@@ -13,11 +13,12 @@ const NOT_MEASURED: &str =
 /// Which compilations of a query failed or took long. The one read about an hour of a statement.
 pub(crate) const COMPILATIONS: &str = "mssql.query-compilation";
 
-/// The poll of one database, and the one of the whole server.
-pub(crate) const POLLS: &[Opener] = &[
-    Opener::Read("mssql.activity", First::Anywhere("Nobody has looked yet at which rows a cut list keeps.")),
-    Opener::Read("mssql.instance-activity", First::Anywhere("Nobody has looked yet at which rows a cut list keeps.")),
-];
+/// The poll of one database, and the one of the whole server. The roster of sessions decides who has a place in them.
+pub(crate) const POLLS: &[Opener] =
+    &[Opener::Read("mssql.activity", THE_ROSTER), Opener::Read("mssql.instance-activity", THE_ROSTER)];
+const THE_ROSTER: First = First::All(
+    "One statement lists every session. Those that hold others up, wait or run come first, and a list that is cut says so.",
+);
 /// The event sessions of the server, and the one of a database.
 pub(crate) const FAILURES: &[Opener] = &[
     Opener::Read("mssql.native-failures", First::Anywhere("Nobody has looked yet at which rows a cut list keeps.")),
@@ -26,8 +27,10 @@ pub(crate) const FAILURES: &[Opener] = &[
         First::Anywhere("Nobody has looked yet at which rows a cut list keeps."),
     ),
 ];
-const QUERY_HISTORY: &[Opener] =
-    &[Opener::Read("mssql.query-history", First::Anywhere("Nobody has looked yet at which rows a cut list keeps."))];
+const QUERY_HISTORY: &[Opener] = &[Opener::Read(
+    "mssql.query-history",
+    First::All("An hour is read page by page to its end. One that needs too many pages is a gap."),
+)];
 
 /// What a host registers for SQL Server.
 pub const QUESTIONS: Questions = Questions {

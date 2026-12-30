@@ -31,7 +31,7 @@ impl DeclaredCase for SuspendedCopy {
     const KIND: CaseKind<Self> = CaseKind {
         opened_by: &[Opener::Read(
             "mssql.replication",
-            First::Anywhere("Nobody has looked yet at which rows a cut list keeps."),
+            First::All("It asks for every copy, and refuses a list of more than 1,024."),
         )],
         asks: Asks::OwnReport,
         limit: IncidentLimit::Once("the copy no longer protects the database"),

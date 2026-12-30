@@ -111,7 +111,7 @@ impl RecordedCase for CleanupBoundary {
     const KIND: RecordedKind<Self> = RecordedKind {
         opened_by: &[Opener::Read(
             "mssql.cleanup",
-            First::Anywhere("Nobody has looked yet at which rows a cut list keeps."),
+            First::Picked("h.transaction_id=@confirmed_in AND h.session_id=@confirmed_by"),
         )],
         asks: Asks::Reads(&["mssql.task-space"]),
         limit: IncidentLimit::HOLDS_CLEANUP_BACK,

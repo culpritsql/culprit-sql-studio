@@ -103,6 +103,9 @@ impl<'a> MssqlSchedulerPoint<'a> {
     }
 }
 
+const EVERY_SCHEDULER: First =
+    First::All("It asks for every scheduler. If there is no room for all of them, the list is missing and says so.");
+
 /// Tasks wait because no worker is free. Nothing in it says whose work has the workers.
 pub struct WorkerQueue;
 
@@ -111,15 +114,9 @@ impl RecordedCase for WorkerQueue {
     type Seen = Extent;
     const KIND: RecordedKind<Self> = RecordedKind {
         opened_by: &[
-            Opener::Read("mssql.operational", First::Anywhere("Nobody has looked yet at which rows a cut list keeps.")),
-            Opener::Read(
-                "mssql.shared-operational",
-                First::Anywhere("Nobody has looked yet at which rows a cut list keeps."),
-            ),
-            Opener::Read(
-                "mssql.pool-operational",
-                First::Anywhere("Nobody has looked yet at which rows a cut list keeps."),
-            ),
+            Opener::Read("mssql.operational", First::All("The server counts everybody who waits, in one row.")),
+            Opener::Read("mssql.shared-operational", EVERY_SCHEDULER),
+            Opener::Read("mssql.pool-operational", EVERY_SCHEDULER),
         ],
         asks: Asks::Reads(&["mssql.worker-starvation"]),
         limit: IncidentLimit::Wait(WaitLimit::WAIT),
