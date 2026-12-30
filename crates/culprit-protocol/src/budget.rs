@@ -60,7 +60,7 @@ impl Default for CollectionBudget {
     fn default() -> Self {
         Self {
             page_rows: 500,
-            max_snapshot_rows: crate::activity::MOST_SESSIONS,
+            max_snapshot_rows: 500,
             page_bytes: 4 * 1024 * 1024,
             total_bytes: 64 * 1024 * 1024,
             max_sql_bytes: 256 * 1024,
@@ -147,7 +147,6 @@ impl CollectionBudget {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::activity::{MAX_QUESTION_TEXT_BYTES, MOST_SESSIONS};
 
     #[test]
     fn admission_requires_two_valid_budgets_and_observes_each_limit() {
@@ -162,15 +161,6 @@ mod tests {
         assert!(!invalid.fits_within(&ceiling));
         assert!(!requested.fits_within(&invalid));
         assert!(!invalid.fits_within(&invalid));
-    }
-
-    /// The sessions of a list share one page for their statements. A longer list would leave each of them less than a
-    /// question about its request takes along.
-    #[test]
-    fn the_standard_budget_takes_a_full_list_of_sessions_with_their_statements() {
-        let budget = CollectionBudget::default();
-        assert!(budget.max_snapshot_rows >= MOST_SESSIONS);
-        assert!((budget.page_bytes / MOST_SESSIONS) as usize >= MAX_QUESTION_TEXT_BYTES);
     }
 }
 

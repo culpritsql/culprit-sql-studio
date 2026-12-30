@@ -115,25 +115,25 @@ impl Enrollment {
             followup_budgets: BTreeMap::new(),
             unusable: std::mem::take(&mut known.unusable),
         };
-        let budget = match &config.monitoring {
+        let configured = match &config.monitoring {
             MonitoringPolicy::Explicit => {
                 result.inventory = Some(config.inventory.clone());
                 result.name_unusable(config)?;
                 return Ok(result);
             }
-            MonitoringPolicy::Standard { budget } => budget,
+            MonitoringPolicy::Standard { budget } => budget.as_ref(),
         };
         let mut candidates = Vec::new();
         for target in &targets {
             if !result.unusable.contains_key(&target.connection)
-                && let Err(error) = result.select(host, target, budget, stage, &mut selected, &mut candidates)
+                && let Err(error) = result.select(host, target, configured, stage, &mut selected, &mut candidates)
             {
                 result.unusable.insert(target.connection.clone(), error);
             }
         }
         drop(selected);
         result.name_unusable(config)?;
-        result.keep_saved(&targets, budget, &known, &mut candidates);
+        result.keep_saved(&targets, configured, &known, &mut candidates);
         result.schedule(&mut targets, candidates)?;
         targets.retain(|target| !target.schedules.is_empty());
         if !targets.is_empty() {
@@ -182,7 +182,7 @@ impl Enrollment {
     fn keep_saved(
         &self,
         targets: &[FleetTarget],
-        budget: &CollectionBudget,
+        configured: Option<&CollectionBudget>,
         known: &Known,
         candidates: &mut Vec<Candidate>,
     ) {
@@ -195,7 +195,8 @@ impl Enrollment {
                 let every_seconds = enrollment::preferred_period(&saved.collection, &saved.budget);
                 let schedule = FleetSchedule { every_seconds, ..saved.clone() };
                 let target = target.id.clone();
-                candidates.push(Candidate { target, schedule, profile: None, followup_budget: budget.clone() });
+                let followup_budget = configured.cloned().unwrap_or_default();
+                candidates.push(Candidate { target, schedule, profile: None, followup_budget });
             }
         }
         candidates.sort_by_key(|Candidate { target, schedule, .. }| {
@@ -207,7 +208,7 @@ impl Enrollment {
         &mut self,
         host: &'h H,
         target: &'h FleetTarget,
-        budget: &CollectionBudget,
+        configured: Option<&CollectionBudget>,
         stage: PlanningStage,
         selected: &mut BTreeMap<&'h str, H::Selected<'h>>,
         candidates: &mut Vec<Candidate>,
@@ -247,8 +248,9 @@ impl Enrollment {
                 continue;
             };
             // Preserve the caller ceiling once; a baseline envelope cannot pay or forbid a distinct question.
-            let followup_budget = budget.clone();
-            let budget = budget.intersection(&recipe.budget);
+            let followup_budget = configured.cloned().unwrap_or_default();
+            let standard = || collection.collection().standard_budget();
+            let budget = configured.cloned().unwrap_or_else(standard).intersection(&recipe.budget);
             let profile = match &recipe.admission {
                 RecipeAdmission::Unqualified => {
                     self.gap(&target.id, Some(&recipe.id), MonitoringGapReason::Unqualified);

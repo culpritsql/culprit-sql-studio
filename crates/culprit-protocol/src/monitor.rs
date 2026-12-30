@@ -20,7 +20,7 @@ impl Default for ActivityMonitorOptions {
             poll_seconds: MIN_ACTIVITY_POLL_SECONDS,
             max_polls: None,
             policy: ActivityPolicy::default(),
-            budget: CollectionBudget::default(),
+            budget: crate::TelemetryCollection::<()>::Activity.standard_budget(),
         }
     }
 }

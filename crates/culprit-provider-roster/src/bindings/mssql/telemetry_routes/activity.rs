@@ -9,9 +9,7 @@ use culprit_model::{
 };
 use culprit_mssql::platform::INSTANCE_RESOURCE_EDITIONS;
 use culprit_portable_roster::engine_ids;
-use culprit_protocol::{
-    CollectionBudget, CollectionSubject, CollectionTarget, SourceShutdown, TelemetryStream, activity::MOST_SESSIONS,
-};
+use culprit_protocol::{CollectionSubject, CollectionTarget, SourceShutdown, TelemetryStream, activity::MOST_SESSIONS};
 
 const FROM: &str = "2020-01-01T06:00:00Z";
 const UNTIL: &str = "2020-01-01T06:00:01Z";
@@ -67,11 +65,9 @@ pub(super) fn script(edition: i64, rows: Vec<NativeRow>) -> Replies {
 }
 
 fn instance_request(resource: SharedResourceIdentity) -> CollectionRequest {
-    CollectionRequest {
-        subject: CollectionSubject::Shared { resource },
-        selection: CollectionSelection::plain_activity(),
-        budget: CollectionBudget::default(),
-    }
+    let selection = CollectionSelection::plain_activity();
+    let budget = selection.collection().standard_budget();
+    CollectionRequest { subject: CollectionSubject::Shared { resource }, selection, budget }
 }
 
 #[tokio::test]

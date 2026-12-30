@@ -17,9 +17,14 @@ fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     bounded("mssql.activity", requested)
 }
 
+/// What a poll may take if nobody configured a budget.
+fn standard_budget() -> CollectionBudget {
+    bounded_budget(&culprit_protocol::TelemetryCollection::<()>::Activity.standard_budget())
+}
+
 #[test]
 fn baseline_budget_is_shared_by_native_and_frozen_owners_without_loosening_tighter_limits() {
-    let bounded = bounded_budget(&CollectionBudget::default());
+    let bounded = standard_budget();
     assert_eq!(bounded.max_queries, MAX_POLL_QUERIES + crate::read::ReadSession::SESSION_SETUP_QUERIES);
     assert_eq!(bounded.max_snapshot_rows, culprit_protocol::activity::MOST_SESSIONS);
     assert_eq!(bounded.page_rows, 500.min(CollectionBudget::default().page_rows));

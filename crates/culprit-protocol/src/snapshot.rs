@@ -14,7 +14,7 @@ use ts_rs::TS;
 
 use crate::{
     CollectionBudget, CollectionStop, CollectionTarget, NativeReadContext, ObservationFrame, SourcePartition,
-    TelemetryStream, capture::MAX_SNAPSHOT_SOURCES, subject::same_time, valid_key,
+    TelemetryStream, activity::MOST_SESSIONS, capture::MAX_SNAPSHOT_SOURCES, subject::same_time, valid_key,
 };
 
 /// Original evidence bound to its source, independent of how the driver streams a page.
@@ -133,6 +133,16 @@ pub enum TelemetryCollection<D> {
     DerivedDiagnosis,
     CollectorConnections,
     Snapshot(D),
+}
+impl<D> TelemetryCollection<D> {
+    /// What one read may take if nobody configured a budget. Only a poll takes more rows than the others, as many as its
+    /// list of sessions may have.
+    pub fn standard_budget(&self) -> CollectionBudget {
+        match self {
+            Self::Activity => CollectionBudget { max_snapshot_rows: MOST_SESSIONS, ..CollectionBudget::default() },
+            _ => CollectionBudget::default(),
+        }
+    }
 }
 impl<D: SnapshotStreams> TelemetryCollection<D> {
     /// Local synthesis is sealed through the canonical path, never enrolled or acquired by a native provider.
@@ -342,6 +352,25 @@ mod tests {
                 StateSourceCoverage::collected("catalog".into(), 2),
                 StateSourceCoverage::observed("usage".into(), 0, false),
             ],
+        }
+    }
+
+    /// The sessions of a list share one page for their statements. A longer list would leave each of them less than a
+    /// question about its request takes along.
+    #[test]
+    fn without_a_budget_only_a_poll_lists_every_session_and_each_has_room_for_its_statement() {
+        let poll = TelemetryCollection::<String>::Activity.standard_budget();
+        assert_eq!(poll.max_snapshot_rows, MOST_SESSIONS);
+        assert!((poll.page_bytes / MOST_SESSIONS) as usize >= crate::activity::MAX_QUESTION_TEXT_BYTES);
+        assert_eq!(crate::monitor::ActivityMonitorOptions::default().budget, poll, "a monitor only polls");
+        let same = CollectionBudget { max_snapshot_rows: 500, ..poll };
+        for other in [
+            TelemetryCollection::Snapshot("inventory".to_owned()),
+            TelemetryCollection::QueryHistory,
+            TelemetryCollection::ResourceHistory,
+            TelemetryCollection::DeadlockHistory,
+        ] {
+            assert_eq!(other.standard_budget(), same, "{other:?}");
         }
     }
 

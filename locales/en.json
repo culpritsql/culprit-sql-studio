@@ -638,7 +638,7 @@
   "activity.cli.complete": "Activity baseline: {active, plural, one {# observed active episode} other {# observed active episodes}}; {uncertain, plural, one {# uncertain episode} other {# uncertain episodes}}.",
   "activity.cli.interval": "Minimum seconds between activity attempts (60–86400; default 60).",
   "activity.cli.max_polls": "Stop after this many attempts; otherwise continue until Ctrl+C or a storage or cancellation error.",
-  "activity.cli.max_rows": "Maximum native session/request rows in one activity observation.",
+  "activity.cli.max_rows": "The most rows that one read takes. If you leave it out, that is {sessions} for the list of sessions and {rows} for anything else.",
   "activity.cli.no_window": "Current activity has no historical window; omit --from and --until.",
   "activity.cli.output_failed": "The activity-monitor output could not be written.",
   "activity.cli.partial": "Native activity coverage is incomplete: {active, plural, one {# observed active episode} other {# observed active episodes}}; {uncertain, plural, one {# retained uncertain episode} other {# retained uncertain episodes}}. Missing activity remains unknown.",

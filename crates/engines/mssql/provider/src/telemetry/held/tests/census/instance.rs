@@ -113,7 +113,7 @@ async fn actual_reader_uses_all_instance_parameter_preserves_cross_database_mars
 {
     let resource = instance().await;
     let subject = CollectionSubject::Shared { resource: resource.clone() };
-    let budget = bounded_budget(&CollectionBudget::default());
+    let budget = standard_budget();
     let (mut reader, calls) = observed_reader(
         FakeRead::new(script(8, vec![actor(0, "shop", 7), actor(1, "other_db", 8)])).with_generation(1),
         &subject,
@@ -150,7 +150,7 @@ async fn wrong_requested_member_edition_unknown_role_or_native_process_stops_wit
             _ => unreachable!(),
         }
         let subject = CollectionSubject::Shared { resource };
-        let budget = bounded_budget(&CollectionBudget::default());
+        let budget = standard_budget();
         let (mut reader, _) = observed_reader(FakeRead::new(replies).with_generation(1), &subject, &budget);
         assert!(reader.observe().await.is_err(), "{case}");
         assert!(reader.query_count() <= 4);
@@ -162,7 +162,7 @@ async fn wrong_requested_member_edition_unknown_role_or_native_process_stops_wit
 async fn process_role_recovery_or_transport_changes_and_late_errors_do_not_complete_an_instance_census() {
     for case in ["process", "role", "recovery", "transport", "late-error", "caller8"] {
         let subject = CollectionSubject::Shared { resource: instance().await };
-        let mut budget = bounded_budget(&CollectionBudget::default());
+        let mut budget = standard_budget();
         let mut replies = script(8, vec![actor(0, "other_db", 8)]);
         match case {
             "process" => replies[5] = Ok(vec![crate::instance::test_support::epoch(101)]),
@@ -205,7 +205,7 @@ async fn process_role_recovery_or_transport_changes_and_late_errors_do_not_compl
 #[tokio::test]
 async fn empty_partial_prefix_and_cancelled_census_keep_native_coverage_and_unconfirmed_shutdown() {
     let subject = CollectionSubject::Shared { resource: instance().await };
-    let budget = bounded_budget(&CollectionBudget::default());
+    let budget = standard_budget();
     for prefix in [false, true] {
         let rows = if prefix {
             (0..=i64::from(budget.max_snapshot_rows))
@@ -237,7 +237,7 @@ async fn empty_partial_prefix_and_cancelled_census_keep_native_coverage_and_unco
 #[tokio::test]
 async fn limited_visibility_retains_instance_rows_only_as_an_explicit_partial_population() {
     let subject = CollectionSubject::Shared { resource: instance().await };
-    let budget = bounded_budget(&CollectionBudget::default());
+    let budget = standard_budget();
     let mut replies = script(8, vec![actor(0, "other_db", 8)]);
     replies[2] = Ok(vec![replace(&authority(8, FROM), &[("database_wide", Val::Int(0))])]);
     replies[6] = Ok(vec![replace(&authority(8, UNTIL), &[("database_wide", Val::Int(0))])]);
@@ -255,7 +255,7 @@ async fn limited_visibility_retains_instance_rows_only_as_an_explicit_partial_po
 
 #[tokio::test]
 async fn boxed_and_managed_instance_census_uses_the_same_known_native_profile_role_and_unfiltered_parameter() {
-    let budget = bounded_budget(&CollectionBudget::default());
+    let budget = standard_budget();
     for edition in crate::instance::SUPPORTED_EDITIONS {
         for writable in [true, false] {
             let resource = instance_on(*edition).await;
@@ -286,7 +286,7 @@ async fn boxed_and_managed_instance_census_uses_the_same_known_native_profile_ro
 #[tokio::test]
 async fn unknown_azure_or_older_native_profile_never_becomes_an_instance_census_or_a_managed_default() {
     let subject = CollectionSubject::Shared { resource: instance_on(3).await };
-    let budget = bounded_budget(&CollectionBudget::default());
+    let budget = standard_budget();
     for (edition, major) in [(0, 16), (1, 16), (5, 16), (6, 16), (7, 16), (9, 16), (11, 16), (12, 16), (3, 10)] {
         let native = replace(&platform(edition), &[("major", Val::Text(major.to_string()))]);
         let mut replies = vec![Ok(vec![native])];
@@ -318,7 +318,7 @@ async fn boxed_instance_keeps_exact_database_acquisition_witness_final_fences_an
         "caller8",
     ] {
         let mut resource = instance_on(3).await;
-        let mut budget = bounded_budget(&CollectionBudget::default());
+        let mut budget = standard_budget();
         let mut replies = script(3, vec![actor_on(3, 0, "other_db", 8)]);
         match case {
             "missing-file" | "missing-recovery" | "missing-role" => {

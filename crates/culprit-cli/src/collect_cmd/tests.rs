@@ -151,6 +151,20 @@ fn point_collections_choose_their_dataset_and_reject_historical_windows() {
     }
 }
 #[test]
+fn a_poll_and_a_catalog_read_share_a_chosen_limit_and_have_their_own_without_one() {
+    use clap::Parser;
+    for (chosen, sessions, tables) in [(None, 1_000, 500), (Some("300"), 300, 300), (Some("5000"), 5_000, 5_000)] {
+        for (name, rows) in [("activity", sessions), ("tables", tables)] {
+            let base = ["culprit", "collect", "once", "pilot", "--collection", name, "--output", "capture"];
+            let limit = chosen.into_iter().flat_map(|rows| ["--max-snapshot-rows", rows]);
+            let cli = crate::Cli::try_parse_from(base.into_iter().chain(limit)).unwrap();
+            let crate::Command::Collect(super::CollectCommand::Once(args)) = cli.command else { panic!("once") };
+            let budget = args.request(test_recipes()).unwrap().budget;
+            assert_eq!(budget.max_snapshot_rows, rows, "{name} {chosen:?}");
+        }
+    }
+}
+#[test]
 fn unattended_identity_configuration_applies_to_both_collection_entry_points() {
     use clap::Parser;
     for arguments in [

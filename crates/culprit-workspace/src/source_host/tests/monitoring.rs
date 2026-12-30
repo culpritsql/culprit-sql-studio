@@ -277,7 +277,7 @@ fn setup(
     let mut config = config(root);
     config.inventory.targets[0].schedules.clear();
     config.source_credentials.clear();
-    config.monitoring = MonitoringPolicy::Standard { budget: fixture.request().budget };
+    config.monitoring = MonitoringPolicy::Standard { budget: Some(fixture.request().budget) };
     let native = native_state(fixture);
     let runtime = CollectorRuntime::empty(std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
         .with_provider(engine_ids::MSSQL, registration(fixture, native.clone(), profile_intake))
@@ -712,7 +712,7 @@ fn builtin_pg_workspace(root: &Path) -> (CollectorConfig, Workspace, Arc<AtomicU
     let mut config = config(root);
     config.inventory.targets[0].schedules.clear();
     config.source_credentials.clear();
-    config.monitoring = MonitoringPolicy::Standard { budget: CollectionBudget::default() };
+    config.monitoring = MonitoringPolicy::default();
     let calls = Arc::new(AtomicUsize::new(0));
     let count = calls.clone();
     let declared = culprit_provider_roster::postgres::declaration();
@@ -852,7 +852,7 @@ fn builtin_mssql_workspace(root: &Path) -> (CollectorConfig, Workspace, Arc<Atom
     let mut config = config(root);
     config.inventory.targets[0].schedules.clear();
     config.source_credentials.clear();
-    config.monitoring = MonitoringPolicy::Standard { budget: CollectionBudget::default() };
+    config.monitoring = MonitoringPolicy::default();
     let calls = Arc::new(AtomicUsize::new(0));
     let count = calls.clone();
     let registration = ProviderRegistration::declared_with(
@@ -1044,7 +1044,7 @@ fn standard_builtin_mssql_enrollment_needs_no_operator_receipt_and_never_constru
 fn five_databases(root: &Path, groups: &[&str]) -> (CollectorConfig, Workspace, Arc<AtomicUsize>) {
     let (mut config, workspace, calls) = builtin_mssql_workspace(root);
     let budget = CollectionBudget { total_timeout_ms: 15_000, statement_timeout_ms: 1_500, ..Default::default() };
-    config.monitoring = MonitoringPolicy::Standard { budget: budget.clone() };
+    config.monitoring = MonitoringPolicy::Standard { budget: Some(budget.clone()) };
     let mut template = config.inventory.targets.remove(0);
     for (dataset, id, every_seconds) in
         [(MssqlDataset::HyperscaleLogComponents, "log", 900), (MssqlDataset::Tuning, "tuning", 3600)]
@@ -1182,9 +1182,9 @@ fn a_mysql_server_in_the_inventory_lists_its_group_every_five_minutes_without_a_
 
 /// Its own limit can allow a read far more, for a configuration that asks for it. SQL Server's query history has 100,000.
 #[test]
-fn no_scheduled_read_of_any_engine_takes_more_than_1000_rows_unless_a_budget_is_configured() {
+fn a_poll_lists_1000_sessions_and_no_other_read_takes_more_than_500_rows_unless_a_budget_is_configured() {
     let mut scheduled = 0;
-    let mut larger = Vec::new();
+    let mut wrong = Vec::new();
     for owner in culprit_portable_roster::builtin_roster().engines() {
         let Ok(registration) = crate::registry::registration(owner.id()) else { continue };
         let recipes = registration.telemetry_recipes().iter().filter(|recipe| {
@@ -1206,14 +1206,42 @@ fn no_scheduled_read_of_any_engine_takes_more_than_1000_rows_unless_a_budget_is_
             assert!(unplanned.is_none(), "{} {subject:?}: {unplanned:?}", owner.id());
             for read in plan.inventory.unwrap().targets.iter().flat_map(|target| &target.schedules) {
                 scheduled += 1;
-                if read.budget.max_snapshot_rows > 1_000 {
-                    larger.push((read.id.clone(), read.budget.max_snapshot_rows));
+                let expected = match read.collection {
+                    ScheduledCollection::Activity { .. } => 1_000..=1_000,
+                    _ => 1..=500,
+                };
+                if !expected.contains(&read.budget.max_snapshot_rows) {
+                    wrong.push((read.id.clone(), read.budget.max_snapshot_rows));
                 }
             }
         }
     }
-    assert!(larger.is_empty(), "reads that take more than 1,000 rows: {larger:?}");
+    assert!(wrong.is_empty(), "reads with another number of rows: {wrong:?}");
     assert!(scheduled > 0);
+}
+
+/// The list of sessions is the poll's own rule. A budget is a rule for everything that the collector reads.
+#[cfg(feature = "mssql")]
+#[test]
+fn a_poll_and_a_catalog_read_share_a_configured_limit_and_have_their_own_without_one() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut config, workspace, _) = builtin_mssql_workspace(root.path());
+    for (configured, sessions, tables, followup) in
+        [(None, 1_000, 500, 500), (Some(300), 300, 300, 300), (Some(5_000), 1_000, 5_000, 5_000)]
+    {
+        let budget = configured.map(|rows| CollectionBudget { max_snapshot_rows: rows, ..Default::default() });
+        config.monitoring = MonitoringPolicy::Standard { budget };
+        let plan = Enrollment::resolve(&workspace, &config).unwrap();
+        let schedules = &plan.inventory.as_ref().unwrap().targets[0].schedules;
+        let rows = |id: &str| schedules.iter().find(|read| read.id == id).unwrap().budget.max_snapshot_rows;
+        assert_eq!((rows("mssql.activity"), rows("mssql.tables")), (sessions, tables), "{configured:?}");
+        let asked = plan
+            .backend(&workspace)
+            .investigation_budget("fixture", &CollectionSubject::Database, TelemetryCollection::Activity)
+            .unwrap()
+            .unwrap();
+        assert_eq!(asked.max_snapshot_rows, followup, "{configured:?}: a question after a poll");
+    }
 }
 
 /// Only a poll that counts as looking for incidents gets the 60 seconds. Every other read waits longer.
@@ -1271,7 +1299,7 @@ fn standard_builtin_pg_profile_selectors_enroll_activity_settings_and_text_disab
     let mut config = config(root.path());
     config.inventory.targets[0].schedules.clear();
     config.source_credentials.clear();
-    config.monitoring = MonitoringPolicy::Standard { budget: CollectionBudget::default() };
+    config.monitoring = MonitoringPolicy::default();
     let calls = Arc::new(AtomicUsize::new(0));
     let count = calls.clone();
     let declared = culprit_provider_roster::postgres::declaration();

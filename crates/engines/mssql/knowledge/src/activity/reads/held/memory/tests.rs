@@ -212,7 +212,7 @@ async fn native_grant_probe_reuses_request_generations_exact_counters_and_guarde
     }
     assert!(probe.contains("r.request_id=mg.request_id"));
     assert!(probe.contains("r.database_id=DB_ID() OR NULLIF(r.database_id,0) IS NULL"));
-    assert_eq!(reader.session().calls[3].limit, 1_001);
+    assert_eq!(reader.session().calls[3].limit, 501);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 

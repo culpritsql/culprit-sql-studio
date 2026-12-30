@@ -262,7 +262,7 @@ fn standard(names: &[&str]) -> CollectorConfig {
     config.shard = "alpha".into();
     config.inventory.targets = names.iter().map(|name| target(name)).collect();
     config.source_credentials.clear();
-    config.monitoring = MonitoringPolicy::Standard { budget: CollectionBudget::default() };
+    config.monitoring = MonitoringPolicy::default();
     config
 }
 
@@ -392,7 +392,7 @@ fn an_explicit_schedule_of_a_wrong_connection_stays_and_is_not_repeated() {
 
     // With both kinds of schedules, only the ones that the collector chose come from what it saved.
     let mut both = explicit(&["a", "b"]);
-    both.monitoring = MonitoringPolicy::Standard { budget: CollectionBudget::default() };
+    both.monitoring = MonitoringPolicy::default();
     let healthy = start(&mut Host::default(), &both, None).unwrap();
     assert!(healthy.inventory.as_ref().unwrap().targets[1].schedules.len() > 1);
     let enrollment = start(&mut Host::with([("b", Wrong::SignIn)]), &both, healthy.inventory.clone()).unwrap();

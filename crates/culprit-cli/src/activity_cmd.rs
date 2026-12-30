@@ -3,6 +3,7 @@ use crate::{
     output::{Format, Out},
 };
 use clap::Args;
+use culprit_core::telemetry::TelemetryCollection;
 use culprit_model::error::Result;
 use culprit_native_collector::collector::outbox::Outbox;
 use culprit_protocol::{
@@ -36,7 +37,7 @@ impl ActivityArgs {
             poll_seconds: self.poll_seconds,
             max_polls: self.max_polls,
             policy: self.tuning.policy()?,
-            budget: self.budget.budget(),
+            budget: self.budget.budget(TelemetryCollection::Activity.standard_budget()),
         };
         options.validate()?;
         Ok(options)
@@ -107,6 +108,11 @@ mod tests {
         assert_eq!(options.policy.blocked_after_ms, 120_000);
         let options = parse(&["--running-seconds", "90"]).options().unwrap();
         assert_eq!(options.policy.running_after_ms, Some(90_000));
+    }
+    #[test]
+    fn a_monitor_lists_1000_sessions_unless_somebody_chose_another_limit() {
+        assert_eq!(parse(&[]).options().unwrap().budget.max_snapshot_rows, 1_000);
+        assert_eq!(parse(&["--max-snapshot-rows", "300"]).options().unwrap().budget.max_snapshot_rows, 300);
     }
     #[test]
     fn invalid_monitor_limits_are_rejected_before_opening_the_outbox_or_provider() {

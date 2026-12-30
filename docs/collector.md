@@ -1330,8 +1330,8 @@ The [Helm chart](../deploy/helm/culprit-collector/values.yaml) allows up to 15 s
 1.5 seconds per statement, 10,000 snapshot rows and 8 MiB per page. Each recipe can impose tighter bounds.
 Standard targets may omit `schedules`. The selected provider registration supplies
 the applicable Baseline recipes. Omitting `monitoring`, or specifying only `{ "kind": "standard" }`, uses the
-same existing default monitoring policy and `CollectionBudget`. Without a `budget`, each recipe's own limit decides
-how many rows it reads. A supplied `budget` remains a complete `CollectionBudget`, and tighter values intersect every
+same default monitoring policy and `CollectionBudget`. Without a `budget`, a poll lists up to 1,000 sessions and every
+other read takes up to 500 rows, or fewer if its recipe says so. A supplied `budget` remains a complete `CollectionBudget`, and tighter values intersect every
 selected source's own limits. It never grants admission.
 
 The service restores issued measured approvals and checks each selected provider's source-owned validated safety
@@ -2109,7 +2109,7 @@ that, it starts in the middle of them, and those behind it come late once.
 ### Captures that reach their limit of rows or bytes
 
 On PostgreSQL, YugabyteDB, MySQL and MariaDB, a capture of settings, counters or a catalog keeps as many rows as
-`max_snapshot_rows` allows, 1,000 by default. If the server has more, the capture still ends in good order. The source that
+`max_snapshot_rows` allows, 500 by default. If the server has more, the capture still ends in good order. The source that
 had more is incomplete and says that only its first rows were read. Catalogs come in the order of their IDs or names. The
 counters of waits, files and tables on MySQL and the SQL texts of PostgreSQL's statements start with the most expensive
 ones. So two captures have the same part as far as possible.
@@ -2820,10 +2820,10 @@ A poll that sees such a request for the first time can't know whether it pauses.
 request was already running at the last poll, less than 15 minutes ago, and no poll has seen it pause. After a start of
 the collector that takes one more poll. The incident still shows how long the server says that the request has run.
 
-A poll takes at most 1,000 sessions, and no more than `max_snapshot_rows`. If the server has more, the poll takes first
-those who block, wait or run something, and stops at its limit. The oldest open transactions and the longest statements
-stay in the list, however many sessions wait. A poll that stopped can still end an incident, because it counts how many
-sessions there are of each kind:
+A poll takes at most 1,000 sessions. If you configure a lower `max_snapshot_rows`, that limit holds for the poll too. If
+the server has more, the poll takes first those who block, wait or run something, and stops at its limit. The oldest
+open transactions and the longest statements stay in the list, however many sessions wait. A poll that stopped can still
+end an incident, because it counts how many sessions there are of each kind:
 
 | Engine | Counted | What a poll can then end although it stopped at its limit |
 |---|---|---|
