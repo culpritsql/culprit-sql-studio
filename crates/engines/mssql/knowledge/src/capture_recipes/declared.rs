@@ -234,7 +234,7 @@ const WRITTEN: &[CaptureRead] = &[
         subjects: &[RecipeSubject::Database],
         editions: &[],
         sources: &[read_sources::query_store::QUERY_STORE.id],
-        rights: rights::QUERY_STORE,
+        rights: rights::STATE_AND_DEFINITION,
         limit: limits::QUERY_HISTORY,
         uses: Uses::UNMEASURED,
         builtin_safety: true,
