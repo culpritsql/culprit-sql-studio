@@ -231,6 +231,21 @@ mod tests {
         }
     }
 
+    /// Without that right, a query whose procedure has no name may still belong to one.
+    #[test]
+    fn only_a_login_with_the_right_sees_the_names_of_all_procedures() {
+        use crate::{
+            query_store::reads::fixture::history::options,
+            row::{Val, replace},
+        };
+        let sees_names = |right: Val| {
+            let row = replace(&options(3, false), &[("metadata_visibility", right)]);
+            HistorySettings::decode(&row).unwrap().object_names
+        };
+        assert!(sees_names(Val::Int(1)));
+        assert!(!sees_names(Val::Int(0)) && !sees_names(Val::Null));
+    }
+
     #[test]
     fn an_hour_is_whole_unless_query_store_may_have_begun_or_stopped_in_it() {
         const FULL: u64 = 65_536;

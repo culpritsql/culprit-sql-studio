@@ -500,6 +500,24 @@ mod tests {
     }
 
     #[test]
+    fn a_statement_names_its_family_only_where_query_store_has_families() {
+        use crate::query_store::reads::fixture::history::{options, variant_definition_row};
+        let row = variant_definition_row("SELECT 1");
+        let queries = [(3, query_identity(&row).unwrap())].into();
+        let referenced = Definitions { queries, ..Definitions::default() };
+        let has_family = |variants: i64| {
+            let options = replace(&options(5, false), &[("variants", Val::Int(variants))]);
+            let settings = HistorySettings::decode(&options).unwrap();
+            let (stream, grammar) = (TelemetryStream::QueryDefinitions, culprit_mssql_portable::PROFILE.grammar());
+            match referenced.decode((&row, &3), stream, 10_000, &settings, grammar).unwrap() {
+                StoredDefinition::Query(query) => query.variant_family.is_some(),
+                _ => panic!("the text of a statement"),
+            }
+        };
+        assert_eq!([1, 0].map(has_family), [true, false]);
+    }
+
+    #[test]
     fn length_probes_pack_complete_values_and_oversized_values_remain_explicit() {
         let space = PageSpace { remaining: 10_000, limit: 2000 };
         assert_eq!(space.prefix(&[Some(1000), Some(1000)]), 1);
