@@ -198,6 +198,11 @@ culprit_protocol::own_answers! {
         GroupMemberLog(MemberLogAnswer) => GroupMemberLog,
     }
     {
+        /// One is about a request that waits for a lock, and the other about a member of the group.
+        fn came_too_late(&self) -> bool {
+            false
+        }
+
         fn next_step(&self) -> Option<Message> {
             None
         }

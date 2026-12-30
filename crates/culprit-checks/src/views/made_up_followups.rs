@@ -115,6 +115,10 @@ impl<Host: FollowupHost> RecordedAnswer<Host> for Answer {
         ReadResponse { context: &self.read.result_context, state: self.read.source_state, saw_work_at: None }
     }
 
+    fn came_too_late(&self) -> bool {
+        false
+    }
+
     fn next_step(&self) -> Option<Message> {
         None
     }

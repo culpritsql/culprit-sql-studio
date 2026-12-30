@@ -116,6 +116,9 @@ impl ReadFocus<Never> for Never {
     fn shares_answer(&self, _: &Self, _: &Never) -> bool {
         match *self {}
     }
+    fn came_too_late(&self, _: &Never) -> bool {
+        match *self {}
+    }
     fn matches_prerequisite(&self, _: &Episode) -> bool {
         match *self {}
     }

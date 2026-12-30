@@ -95,6 +95,12 @@ impl TransactionMetadataAnswer {
         matches.then_some(()).ok_or_else(|| locate_error!(super::invalid()))
     }
 
+    /// The server shows the caches only while the request runs. If it had ended, the answer is empty. An answer that
+    /// nobody was allowed to read isn't late: another read would bring the same.
+    pub(super) fn came_too_late(&self) -> bool {
+        self.source_state == SourceState::Empty && self.observation.is_none()
+    }
+
     /// Only a valid observation distinguishes zero overflows from lost visibility.
     fn observed_overflow_count(&self) -> Option<u32> {
         (self.is_valid() && self.observation.is_some()).then_some(self.overflowed_backends.len() as u32)
@@ -112,6 +118,11 @@ culprit_protocol::own_answers! {
         TransactionMetadata(TransactionMetadataAnswer) => TransactionMetadata,
     }
     {
+        fn came_too_late(&self) -> bool {
+            let Self::TransactionMetadata(answer) = self;
+            answer.came_too_late()
+        }
+
         fn next_step(&self) -> Option<Message> {
             None
         }

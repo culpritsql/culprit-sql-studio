@@ -135,6 +135,8 @@ pub trait ReadFocus<Answer>:
     fn stage_key(&self, episode_id: &str) -> Result<String>;
     fn follows(&self, stages: &SourceReadStages<Self, Answer>) -> bool;
     fn accepts_answer(&self, answer: &Answer) -> bool;
+    /// Whether the request that it's about had ended before the server was asked, so that the answer says nothing.
+    fn came_too_late(&self, answer: &Answer) -> bool;
     /// Whether this question needs no read of its own, because another incident asked the same about the same work.
     fn shares_answer(&self, asked: &Self, answer: &Answer) -> bool;
     fn matches_prerequisite(&self, episode: &Self::Episode) -> bool;
@@ -264,6 +266,11 @@ impl<Focus: ReadFocus<Answer>, Answer> SourceReadStage<Focus, Answer> {
         let Some(asked) = &self.asked_as else { return self.state.accepts_focus(&self.focus) };
         let SourceReadStageState::Answered { answer } = &self.state else { return false };
         self.focus.is_valid() && asked.accepts_answer(answer) && self.focus.shares_answer(asked, answer)
+    }
+
+    /// Its answer says nothing, because the request that it's about had ended before.
+    pub fn came_too_late(&self) -> bool {
+        matches!(&self.state, SourceReadStageState::Answered { answer } if self.focus.came_too_late(answer))
     }
 
     /// The question that was really asked, with its answer.

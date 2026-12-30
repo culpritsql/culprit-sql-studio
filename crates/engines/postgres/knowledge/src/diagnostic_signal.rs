@@ -75,7 +75,7 @@ impl PostgresDiagnosticSignal {
     /// What opens a case of each kind, and what the collector asks about it.
     pub const CASES: &'static [OwnCase] = &[(Self::NAME, TRANSACTION_METADATA_WAIT.reads())];
 
-    fn mechanism(&self) -> TransactionMetadataWait {
+    pub(crate) fn mechanism(&self) -> TransactionMetadataWait {
         let Self::TransactionMetadataWait { mechanism, .. } = self;
         *mechanism
     }

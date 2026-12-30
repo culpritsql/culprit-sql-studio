@@ -228,6 +228,10 @@ pub trait RecordedAnswer<Host: FollowupHost> {
 
     fn response(&self) -> ReadResponse<'_>;
 
+    /// Whether it says nothing because the request that it's about had ended before the read. If others still wait for
+    /// the same, [`OwnAnswers::continues`] can then ask about the next one.
+    fn came_too_late(&self) -> bool;
+
     /// What a report recommends next because of it.
     fn next_step(&self) -> Option<Message>;
 
@@ -257,6 +261,10 @@ impl<Host: FollowupHost, Answer: RecordedAnswer<Host>> RecordedAnswer<Host> for 
 
     fn response(&self) -> ReadResponse<'_> {
         self.as_ref().response()
+    }
+
+    fn came_too_late(&self) -> bool {
+        self.as_ref().came_too_late()
     }
 
     fn next_step(&self) -> Option<Message> {
@@ -459,8 +467,9 @@ pub trait OwnAnswers<Host: FollowupHost>: OwnFollowups<Host> {
         complete: bool,
     ) -> Result<()>;
 
-    /// The proof for asking the same question again, from a later row of the incident. `None` if the row or the earlier
-    /// answers don't call for it.
+    /// The proof for asking the same question again, from a later row of the incident: a second look at the same
+    /// request, or the first one at the next request if the answer came too late. `None` if the row or the earlier answers
+    /// don't call for it.
     fn continues(
         question: Self::Question,
         earlier: &[(&Self::Proof, &Self::Answer)],

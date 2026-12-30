@@ -181,10 +181,14 @@ pub fn quiet_before_the_end(limit: IncidentLimit) -> Duration {
     if matches!(limit, IncidentLimit::Wait(_)) { Duration::from_millis(QUIET_MS) } else { Duration::ZERO }
 }
 
-/// Whether to ask once more what an earlier question came too late for, when this poll saw the wait again. A page that is
-/// contended for hours gets only a few more questions.
+/// Whether to ask once more what an earlier question came too late for, when this poll saw the wait again.
 pub fn asks_again(case: &WaitRecurrence, has_answer: bool, issue: Option<&DiagnosticAnalysisIssue>) -> bool {
-    !has_answer && came_too_late(issue) && case.samples.is_power_of_two()
+    !has_answer && came_too_late(issue) && is_time_to_ask_again(case)
+}
+
+/// What many wait for during hours gets only a few more questions.
+pub fn is_time_to_ask_again(case: &WaitRecurrence) -> bool {
+    case.samples.is_power_of_two()
 }
 
 /// Whether this poll names somebody who waits after the server had only counted them. Nobody was asked before, so the

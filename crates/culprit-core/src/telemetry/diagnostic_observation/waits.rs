@@ -1,10 +1,12 @@
 //! Keeps each group of waits as one episode. `culprit_checks::blocking` decides which of them goes on.
-use crate::telemetry::{ActivityFrameEvidence, ActivityObservation, DiagnosticEpisode, DiagnosticSignal};
+use crate::telemetry::{
+    ActivityFrameEvidence, ActivityObservation, DiagnosticEpisode, DiagnosticSignal, SourceReadFocus, SourceReadStage,
+};
 use culprit_check_kit::incident_limit::Trouble;
 use culprit_checks::blocking::{
     Candidate, ListedSessions, OpenCase, OpenRuns, SameWork, SharedWait, TwoPolls, WaitCase, Waiting, Waits,
-    asks_about_another_run, asks_again, is_same_trouble, may_ask_again, names_the_first, nobody_waits_for, same_work,
-    seen_again, shared_waits, too_long_again, worth_opening,
+    asks_about_another_run, asks_again, is_same_trouble, is_time_to_ask_again, may_ask_again, names_the_first,
+    nobody_waits_for, same_work, seen_again, shared_waits, too_long_again, worth_opening,
 };
 use culprit_model::{ActivityKey, MeasurementScope, UtcInstant};
 use culprit_protocol::{
@@ -189,6 +191,19 @@ impl DiagnosticEpisode {
         let comes_back = self.seen_waits().is_some() || self.long_runs().is_some_and(|runs| !runs.keys.is_empty());
         let has_question = self.signal.asks_about_its_request();
         comes_back && has_question && may_ask_again(self.has_answer(), self.analysis.needs_work(), self.issue.as_ref())
+    }
+
+    /// The same for one of its further questions: it came too late, and a later poll can see others wait.
+    pub fn may_ask_about_the_next(&self, question: &SourceReadFocus) -> bool {
+        self.seen_waits().is_some() && self.source_reads.came_too_late(question)
+    }
+}
+
+impl SourceReadFocus {
+    /// Whether it may be asked now. Only some of the polls ask again what came too late about an earlier request.
+    pub(in crate::telemetry) fn has_its_turn(&self, episode: &DiagnosticEpisode) -> bool {
+        let came_too_late = |stage: &SourceReadStage| stage.focus.question == self.question && stage.came_too_late();
+        !episode.source_reads.iter().any(came_too_late) || episode.seen_waits().is_some_and(is_time_to_ask_again)
     }
 }
 

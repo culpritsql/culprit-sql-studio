@@ -20,6 +20,12 @@ pub enum PostgresPrerequisite<Row> {
         statement_identity: NativeIdentity,
         mechanism: TransactionMetadataWait,
     },
+    /// The next request that waited for the same, because the one before had ended before anybody could ask about it.
+    ObservedNextTransactionMetadataWait {
+        key: ActivityKey,
+        statement_identity: NativeIdentity,
+        mechanism: TransactionMetadataWait,
+    },
     ObservedTransactionMetadataContinuation {
         continuation: Box<TransactionMetadataContinuation<Row>>,
     },
@@ -35,9 +41,21 @@ impl<N: RequestSession, L: ActivityLock> PostgresPrerequisite<RequestPoint<N, L>
         })
     }
 
+    /// This request waits for the same as the one that the incident began with.
+    pub(super) fn next_after(signal: &PostgresDiagnosticSignal, request: &RequestPoint<N, L>) -> Option<Self> {
+        let next = PostgresDiagnosticSignal::request(request)?;
+        let (key, statement, mechanism) = next.metadata_participant()?;
+        (mechanism == signal.mechanism()).then(|| Self::ObservedNextTransactionMetadataWait {
+            key: key.clone(),
+            statement_identity: statement.clone(),
+            mechanism,
+        })
+    }
+
     pub fn participant(&self) -> (&ActivityKey, Option<&NativeIdentity>, TransactionMetadataWait) {
         match self {
-            Self::ObservedTransactionMetadataWait { key, statement_identity, mechanism } => {
+            Self::ObservedTransactionMetadataWait { key, statement_identity, mechanism }
+            | Self::ObservedNextTransactionMetadataWait { key, statement_identity, mechanism } => {
                 (key, Some(statement_identity), *mechanism)
             }
             Self::ObservedTransactionMetadataContinuation { continuation } => {
@@ -48,6 +66,9 @@ impl<N: RequestSession, L: ActivityLock> PostgresPrerequisite<RequestPoint<N, L>
     }
 
     pub fn matches_signal(&self, signal: &PostgresDiagnosticSignal) -> bool {
+        if let Self::ObservedNextTransactionMetadataWait { mechanism, .. } = self {
+            return *mechanism == signal.mechanism();
+        }
         signal
             .metadata_participant()
             .is_some_and(|(key, statement, mechanism)| self.participant() == (key, Some(statement), mechanism))
@@ -86,10 +107,13 @@ impl<N: RequestSession, L: ActivityLock> PostgresPrerequisite<RequestPoint<N, L>
         episode_first: &DiagnosticEvidenceRef,
         matches_origin: impl FnOnce(&ActivityRequestFocus<RequestPoint<N, L>>) -> bool,
     ) -> bool {
-        self.continuation().map_or_else(
-            || basis == episode_first,
-            |continuation| basis == &continuation.request.parent && matches_origin(&continuation.request),
-        )
+        match self {
+            Self::ObservedTransactionMetadataWait { .. } => basis == episode_first,
+            Self::ObservedNextTransactionMetadataWait { .. } => basis != episode_first,
+            Self::ObservedTransactionMetadataContinuation { continuation } => {
+                basis == &continuation.request.parent && matches_origin(&continuation.request)
+            }
+        }
     }
 
     pub fn question(&self) -> PostgresQuestion {
@@ -103,7 +127,8 @@ impl<N: RequestSession, L: ActivityLock> PostgresPrerequisite<RequestPoint<N, L>
     fn is_complete(&self) -> bool {
         match self {
             Self::ObservedTransactionMetadataContinuation { continuation } => continuation.is_valid(),
-            Self::ObservedTransactionMetadataWait { key, statement_identity, .. } => {
+            Self::ObservedTransactionMetadataWait { key, statement_identity, .. }
+            | Self::ObservedNextTransactionMetadataWait { key, statement_identity, .. } => {
                 key.is_valid() && key.request.is_some() && statement_identity.is_valid()
             }
         }
@@ -142,13 +167,17 @@ impl<N: RequestSession, L: ActivityLock> PostgresPrerequisite<RequestPoint<N, L>
 impl<Row> PostgresPrerequisite<Row> {
     /// The stored proof determines which observation the reader and incident history start from.
     pub(super) fn starting_point(&self) -> StartsFrom {
-        if self.continuation().is_some() { StartsFrom::Continuation } else { StartsFrom::First }
+        match self {
+            Self::ObservedTransactionMetadataWait { .. } => StartsFrom::First,
+            Self::ObservedNextTransactionMetadataWait { .. } => StartsFrom::Latest,
+            Self::ObservedTransactionMetadataContinuation { .. } => StartsFrom::Continuation,
+        }
     }
 
     pub fn continuation(&self) -> Option<&TransactionMetadataContinuation<Row>> {
         match self {
             Self::ObservedTransactionMetadataContinuation { continuation } => Some(continuation),
-            Self::ObservedTransactionMetadataWait { .. } => None,
+            Self::ObservedTransactionMetadataWait { .. } | Self::ObservedNextTransactionMetadataWait { .. } => None,
         }
     }
 }
@@ -186,10 +215,15 @@ where
     }
 
     fn history(&self) -> Vec<Message> {
-        self.continuation()
-            .into_iter()
-            .flat_map(|_| crate::incident_history::transaction_metadata_prerequisite())
-            .collect()
+        match self {
+            Self::ObservedTransactionMetadataWait { .. } => vec![],
+            Self::ObservedNextTransactionMetadataWait { .. } => {
+                vec![crate::incident_history::transaction_metadata_of_the_next()]
+            }
+            Self::ObservedTransactionMetadataContinuation { .. } => {
+                crate::incident_history::transaction_metadata_prerequisite().into()
+            }
+        }
     }
 }
 

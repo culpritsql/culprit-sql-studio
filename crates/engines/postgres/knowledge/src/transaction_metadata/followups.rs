@@ -38,6 +38,11 @@ fn initial_observation<'a, Row>(
     answer.observation.is_some().then_some((*proof, answer.as_ref()))
 }
 
+/// Whether the first request had ended before the read, so that nothing is known yet.
+fn came_too_late<Row>(earlier: &[(&PostgresPrerequisite<Row>, &PostgresAnswer)]) -> bool {
+    earlier.first().is_some_and(|(_, PostgresAnswer::TransactionMetadata(answer))| answer.came_too_late())
+}
+
 impl<Row, Focus, Actor: TransactionActor, Original, Conflicts, Replay>
     PostgresFact<Row, Focus, Actor, Original, Conflicts, Replay>
 {
@@ -236,17 +241,21 @@ where
         source: &Host::Capture,
         (reference, row): (&DiagnosticEvidenceRef, &ExportedRecord<Host::Record>),
     ) -> Result<Option<Nomination<Self::Proof>>> {
-        let Some((original, answer)) = initial_observation(earlier) else { return Ok(None) };
-        let request = incident.request_in(source, (reference, row))?;
-        let Some(request) = request.filter(|request| incident.is_about(request)) else { return Ok(None) };
-        let continuation = TransactionMetadataContinuation::after(original, answer, request);
-        Ok(continuation.map(|continuation| Nomination {
-            basis: reference.clone(),
-            target: source.target_partition().0.clone(),
-            proof: PostgresPrerequisite::ObservedTransactionMetadataContinuation {
-                continuation: Box::new(continuation),
-            },
-        }))
+        let Some(request) = incident.request_in(source, (reference, row))? else { return Ok(None) };
+        let proof = match initial_observation(earlier) {
+            Some((original, answer)) if incident.is_about(&request) => {
+                TransactionMetadataContinuation::after(original, answer, request).map(|continuation| {
+                    let continuation = Box::new(continuation);
+                    PostgresPrerequisite::ObservedTransactionMetadataContinuation { continuation }
+                })
+            }
+            Some(_) => None,
+            None if came_too_late(earlier) => unanswered_wait::<Host>(incident)
+                .and_then(|signal| PostgresPrerequisite::next_after(signal, &request.original)),
+            None => None,
+        };
+        let target = source.target_partition().0.clone();
+        Ok(proof.map(|proof| Nomination { basis: reference.clone(), target, proof }))
     }
 
     fn follows(proof: &Self::Proof, earlier: &[(&Self::Proof, &PostgresAnswer)]) -> bool {

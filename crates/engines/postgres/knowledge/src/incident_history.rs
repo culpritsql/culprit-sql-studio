@@ -93,6 +93,10 @@ pub fn transaction_metadata_prerequisite() -> [Message; 2] {
     ]
 }
 
+pub fn transaction_metadata_of_the_next() -> Message {
+    message!("view.transaction_metadata.of_the_next")
+}
+
 pub fn transaction_metadata(overflowed: Option<u32>) -> Vec<Message> {
     let Some(count) = overflowed else {
         return vec![message!("view.transaction_metadata.limit.unavailable")];

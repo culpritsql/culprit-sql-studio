@@ -19,6 +19,7 @@ use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_protocol::source_read::ReadQuestion;
 mod continuation;
 mod fixture;
+mod late;
 use fixture::*;
 
 #[test]

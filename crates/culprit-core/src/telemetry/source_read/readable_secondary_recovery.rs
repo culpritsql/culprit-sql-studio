@@ -204,6 +204,11 @@ impl RecordedAnswer<IncidentJournal> for ReadableSecondaryRecoveryAnswer {
         ReadResponse { context: &self.result_context, state: self.source_state, saw_work_at: self.saw_work_at() }
     }
 
+    /// It is about one request that waits for a lock, and nobody asks about another one.
+    fn came_too_late(&self) -> bool {
+        false
+    }
+
     fn next_step(&self) -> Option<Message> {
         None
     }

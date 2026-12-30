@@ -62,7 +62,7 @@ pub(super) fn exported(
         DiagnosticEvidenceRef::from_export(source, &digest(sequence.to_string().as_bytes()), &row, 0).unwrap();
     (row, reference)
 }
-fn parent(at: &str) -> (CollectionDescription, ActivityObservation) {
+pub(super) fn parent(at: &str) -> (CollectionDescription, ActivityObservation) {
     let mut actor = cache(Some(0), Some(false)).actor;
     let request = actor.key.request.as_ref().unwrap();
     actor.statement_identity = Some(culprit_postgres_knowledge::family::activity::statement_identity(

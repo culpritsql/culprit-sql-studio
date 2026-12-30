@@ -723,11 +723,18 @@ async fn came_too_late(
     intent: &DiagnosticInvestigationIntent,
 ) -> Result<Option<DiagnosticAnalysisIssue>> {
     // A shared question has a wider target than the incident that raised it.
-    let Some(asked_about) = intent.focus.activity_participant() else { return Ok(None) };
-    let checkpoint = outbox.diagnostic_checkpoint(&asked_about.target, DIAGNOSTIC_CONTROLLER_VERSION).await?;
+    let target = match (&intent.focus, intent.focus.activity_participant()) {
+        (DiagnosticFocus::SourceRead { focus }, _) => &focus.target,
+        (_, Some(asked_about)) => &asked_about.target,
+        (_, None) => return Ok(None),
+    };
+    let checkpoint = outbox.diagnostic_checkpoint(target, DIAGNOSTIC_CONTROLLER_VERSION).await?;
     let incidents = checkpoint.iter().flat_map(|checkpoint| &checkpoint.episodes);
     let mut own = incidents.filter(|incident| incident.id == intent.episode_id);
-    let is_open = own.any(DiagnosticEpisode::may_ask_again);
+    let is_open = own.any(|incident| match &intent.focus {
+        DiagnosticFocus::SourceRead { focus } => incident.may_ask_about_the_next(focus),
+        _ => incident.may_ask_again(),
+    });
     Ok(is_open.then_some(DiagnosticAnalysisIssue::NativeContextGone))
 }
 
