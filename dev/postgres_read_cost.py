@@ -53,7 +53,7 @@ SIZES = {
     "medium": dict(tables=2000, shapes=3, databases=25, slots=10, senders=3, prepared=10, subscriptions=10, sessions=200, waiting=40, standby=True,
                    connections=400, jobs=50, runs=10000, aggregates=10, memory_gb=4),
     "large": dict(tables=10000, shapes=2, databases=100, slots=50, senders=10, prepared=50, subscriptions=50, sessions=1100, waiting=200,
-                  connections=1400, jobs=500, runs=100000, aggregates=50, memory_gb=8),
+                  connections=1400, jobs=500, runs=100000, aggregates=80, memory_gb=8),
     "sequences": dict(tables=20000, shapes=0, databases=1, slots=0, senders=0, prepared=0, subscriptions=0, sessions=20, waiting=4,
                       connections=100, jobs=1, runs=10, aggregates=0, memory_gb=4),
 }
@@ -66,6 +66,9 @@ CROWDED = ("locks_nearly_all_taken", "locks_fill_up")
 # So many places are left then. A session beside the reads takes 40 of them at a time, and a read declares at most 64.
 PLACES_LEFT = 150
 LOCKS_BESIDE = 40
+# What is in trouble comes last by name and by ID, so an answer that is cut has to look for it. The sequence has 547 numbers left.
+LAST_SEQUENCE, LAST_VALUE = "zz_nearly_full", 2147483100
+LAST_VIEW = "zz_late"
 
 
 def planted(size, release, stage, member=True):
@@ -96,14 +99,20 @@ def planted(size, release, stage, member=True):
                                  *([Planted("pg_recovery", 1)] if standby else [])],
         # The script put 20 rows into each table, and one more into some of them.
         "postgres.sequences": [Planted("pg_sequences", tables, "sequences", read_cost.names(r'"app\.t_\d+_id_seq"')),
-                               Planted("pg_sequences", tables, "sequences with their value", read_cost.rows_with(None, r'"current_value": "2[01]"'), value=True)],
+                               Planted("pg_sequences", tables, "sequences with their value", read_cost.rows_with(None, r'"current_value": "2[01]"'), value=True),
+                               # Behind all others by its name, its ID and the size of its range. While the server refuses nearly every lock,
+                               # nobody can know its value.
+                               Planted("pg_sequences", int(stage not in CROWDED), "sequences near their end",
+                                       read_cost.rows_with(None, f'(?=.*"app[.]{LAST_SEQUENCE}")(?=.*"current_value": "{LAST_VALUE}")'), even_if_cut=True)],
         # Every other slot is logical, and only those hold back the cleanup.
         "postgres.cleanup": [Planted("pg_replication_slots", (slots + 1) // 2), Planted("pg_prepared_xacts", prepared)],
         TIMESCALE: [Planted("timescale-jobs", size["jobs"], "jobs"),
                     Planted("timescale-jobs", 1, "failed jobs", read_cost.rows_with("timescale-jobs", '"fails"'), even_if_cut=True),
                     owned("timescale-job-runs", size["runs"], "runs"),
                     owned("timescale-job-runs", 1, "failed runs of the last job", read_cost.rows_with("timescale-job-runs", '"fails"'), even_if_cut=True),
-                    Planted("timescale-continuous-aggregates", size["aggregates"], "continuous aggregates")],
+                    Planted("timescale-continuous-aggregates", size["aggregates"], "continuous aggregates"),
+                    Planted("timescale-continuous-aggregates", 1, "views with an objective",
+                            read_cost.rows_with("timescale-continuous-aggregates", f'"{LAST_VIEW}"'), even_if_cut=True)],
     }
 
 
@@ -272,6 +281,8 @@ CREATE TABLE app.hot(id int PRIMARY KEY, changes int NOT NULL); INSERT INTO app.
         self.sql("\n".join(f"CREATE SUBSCRIPTION measured_{i} CONNECTION 'host=127.0.0.1' PUBLICATION elsewhere WITH (connect = false);"
                             for i in range(size["subscriptions"])))
         self.sql("\n".join(f"BEGIN; INSERT INTO app.t_{i + 10} (customer) VALUES (1); PREPARE TRANSACTION 'measured_{i}';" for i in range(size["prepared"])))
+        self.sql(f"""CREATE SEQUENCE app.{LAST_SEQUENCE} AS int; SELECT setval('app.{LAST_SEQUENCE}', {LAST_VALUE - 100});
+SELECT count(nextval('app.{LAST_SEQUENCE}')) FROM generate_series(1, 100);""")
         if "timescale" in self.image:
             self.grow_jobs()
         self.let_the_reader_in()
@@ -286,8 +297,8 @@ SELECT count(add_job('app.job', '1 day', initial_start => now() + interval '1 da
 CREATE TABLE app.metrics(at timestamptz NOT NULL, device int, value float8);
 SELECT create_hypertable('app.metrics', by_range('at', interval '1 day'));
 INSERT INTO app.metrics SELECT now() - make_interval(days => d), n, d FROM generate_series(1, 200) d, generate_series(1, 20) n;""")
-        for i in range(size["aggregates"]):
-            self.sql(f"CREATE MATERIALIZED VIEW app.daily_{i} WITH (timescaledb.continuous) AS SELECT time_bucket('1 day', at) AS day, device, "
+        for i, name in enumerate([*(f"daily_{i}" for i in range(size["aggregates"])), LAST_VIEW]):
+            self.sql(f"CREATE MATERIALIZED VIEW app.{name} WITH (timescaledb.continuous) AS SELECT time_bucket('1 day', at) AS day, device, "
                      f"max(value) + {i} AS value FROM app.metrics GROUP BY 1, 2 WITH NO DATA;")
         self.sql(f"CREATE ROLE owner; ALTER DATABASE {DATABASE} OWNER TO owner;")
         history = self.sql("SELECT oid::regclass FROM pg_class WHERE relname = 'bgw_job_stat_history' AND relkind = 'r'")
@@ -577,7 +588,8 @@ def measure(server, harness, reads, rounds, release, limits, keep):
 
     def stage(name, some, times, member=True, on=server):
         there = planted(server.size, release, name, member)
-        connection = {"engine": "postgres", "port": on.port, "database": DATABASE, "user": READER, "options": {"sslmode": "disable"}}
+        connection = {"engine": "postgres", "port": on.port, "database": DATABASE, "user": READER, "options": {
+            "sslmode": "disable", "culprit_aggregate_freshness": json.dumps([{"schema": "app", "view": LAST_VIEW, "max_lag_minutes": 60}])}}
         for read, runs in read_cost.send(on, harness, connection, some, times, window, there).items():
             read_cost.too_many_locks(read, runs, limits)
             if name in CROWDED:

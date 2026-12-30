@@ -1,15 +1,28 @@
 //! Sends the reads of one engine to a server that a measuring script owns, for `dev/read_cost.py`. The script brings the
 //! server to a size and asks the server itself what each read cost. So this test names no engine and measures nothing but
 //! time. It says READY before each read and COST after it, and each time it waits until the script has noted its numbers.
+//!
+//! A read goes the way that the collector sends it, with the approval that it has. The records of its answer go into a file
+//! of the script, which knows what it put on the server and has to find it there.
 use super::*;
 use culprit_core::telemetry::{
-    CollectionRead, CollectionRequest, CollectionSelection, RecipeDescriptor, RecipeSelector, TelemetryCollection,
+    CollectionDescription, CollectionRead, CollectionRequest, CollectionSelection, RecipeAdmission, RecipeDescriptor,
+    RecipeSelector, SourceCompletion, SourceObservation, TelemetryCollection, TelemetrySource,
 };
-use culprit_protocol::{CollectionBudget, CollectionSubject, ResourceDiscoveryRequest, recipes::RecipeSubject};
-use culprit_provider_roster::TelemetryRequest;
+use culprit_model::{StateSourceCoverage, error::SourceRefusal, plan::digest};
+use culprit_protocol::{
+    CollectionBudget, CollectionStop, CollectionSubject, RecipePurpose, ResourceDiscoveryRequest,
+    recipes::RecipeSubject,
+};
+use culprit_provider_roster::{SourceProfileAdmission, TelemetryRequest};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{collections::BTreeSet, io::BufRead, time::Instant};
+use std::{
+    collections::BTreeSet,
+    io::{BufRead, Write},
+    path::PathBuf,
+    time::Instant,
+};
 
 /// What the script passes. The password comes in a variable of its own.
 #[derive(Deserialize)]
@@ -20,6 +33,8 @@ struct Settings {
     user: String,
     options: std::collections::BTreeMap<String, String>,
     reads: BTreeSet<String>,
+    /// Where the records of the last answer go, one in each line.
+    records: PathBuf,
     rounds: u32,
     budget: CollectionBudget,
     /// The time that a read of a history asks for.
@@ -58,6 +73,45 @@ impl Settings {
             TelemetryCollection::DeadlockHistory => CollectionSelection::DeadlockHistory { from, until, after: None },
             _ => return None,
         })
+    }
+}
+
+/// The way that a read goes to the server. The collector sends only what has an approval, and refuses a release that the
+/// approval doesn't cover. The other ways are for what is measured before anybody can approve it.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum Way {
+    Approved,
+    WithoutApproval,
+    WithoutApprovalForThisRelease,
+    WithoutItsCase,
+}
+
+impl Way {
+    fn of(recipe: &RecipeDescriptor) -> Self {
+        match (&recipe.admission, recipe.purpose) {
+            (RecipeAdmission::BuiltinSafety(_), RecipePurpose::Baseline) => Self::Approved,
+            (RecipeAdmission::BuiltinSafety(_), RecipePurpose::Investigation) => Self::WithoutItsCase,
+            _ => Self::WithoutApproval,
+        }
+    }
+
+    fn open(
+        self,
+        registration: &ProviderRegistration,
+        provider: &dyn Provider,
+        recipe: &RecipeDescriptor,
+        request: &CollectionRequest,
+    ) -> Result<Box<TelemetrySource>> {
+        let source = match (&recipe.admission, self) {
+            (RecipeAdmission::BuiltinSafety(policy), Self::Approved) => {
+                let (route, budget) = (digest(b"the measured server"), request.budget.clone());
+                let profile = SourceProfileAdmission::for_builtin(route, *policy.clone(), None, budget, || true)?;
+                registration.profile_source(provider, request, &profile)
+            }
+            _ => provider.telemetry()?.telemetry_source(TelemetryRequest::Ordinary(request)),
+        }?;
+        Ok(culprit_read::with_declared_rights(source, registration.rights_for(request)))
     }
 }
 
@@ -107,14 +161,24 @@ async fn subjects(settings: &Settings, recipe: &RecipeDescriptor) -> Result<Vec<
     Ok(subjects)
 }
 
-/// What came back. A read that stopped or failed has no cost, so the script has to know it.
-async fn answer(provider: &dyn Provider, request: &CollectionRequest) -> Value {
-    let opened =
-        provider.telemetry().and_then(|telemetry| telemetry.telemetry_source(TelemetryRequest::Ordinary(request)));
-    let mut source = match opened {
-        Ok(source) => source,
-        Err(error) => return json!({"error": error.message}),
-    };
+/// What a finished read says about each of its sources. One with pages knows it only at the end.
+fn sources(description: &CollectionDescription, completion: Option<SourceCompletion>) -> Vec<StateSourceCoverage> {
+    match (completion, &description.observation) {
+        (Some(SourceCompletion::Snapshot { snapshot, .. }), _) | (_, SourceObservation::Snapshot { snapshot, .. }) => {
+            snapshot.sources.clone()
+        }
+        (_, SourceObservation::Activity { snapshot, .. }) => vec![snapshot.coverage.clone()],
+        _ => vec![],
+    }
+}
+
+/// What came back, and the error if there is one. A read that stopped or failed has no cost, so the script has to know it.
+async fn answer(
+    source: &mut Box<TelemetrySource>,
+    request: &CollectionRequest,
+    records: &PathBuf,
+) -> (Value, Option<Error>) {
+    let mut file = std::io::BufWriter::new(std::fs::File::create(records).unwrap());
     let (mut rows, mut stopped) = (0, None);
     let read = async {
         let description = source.describe().await?;
@@ -123,6 +187,9 @@ async fn answer(provider: &dyn Provider, request: &CollectionRequest) -> Value {
             loop {
                 match source.read_page(*stream, cursor.as_deref()).await? {
                     CollectionRead::Page { records, next_cursor } => {
+                        for record in &records {
+                            writeln!(file, "{}", serde_json::to_string(record).unwrap()).unwrap();
+                        }
                         rows += records.len();
                         cursor = next_cursor;
                         if cursor.is_none() {
@@ -136,21 +203,32 @@ async fn answer(provider: &dyn Provider, request: &CollectionRequest) -> Value {
                 }
             }
         }
-        if stopped.is_none() {
-            source.finish().await?;
+        let completion = if stopped.is_none() { Some(source.finish().await?) } else { None };
+        if completion == Some(SourceCompletion::Changed) {
+            return Err(CollectionStop::SourceChanged.error());
         }
-        Ok::<_, Error>(description)
+        Ok::<_, Error>(sources(&description, completion))
     }
     .await;
+    file.flush().unwrap();
     let (queries, shutdown) = (source.query_count(), source.close().await);
     let mut value = json!({"queries": queries, "rows": rows, "stopped": stopped, "settled": format!("{shutdown:?}")});
     match read {
-        Ok(description) => {
-            value["sources"] = json!(description.observation.snapshot().map(|snapshot| &snapshot.sources));
+        Ok(sources) => {
+            let silent = sources.iter().filter(|source| source.lacks_rows_without_a_reason());
+            value["unexplained"] = silent.map(|source| source.source.as_str()).collect();
+            value["sources"] = json!(sources);
         }
-        Err(error) => value["error"] = json!({"message": error.message, "detail": error.detail}),
+        Err(error) => {
+            value["error"] = json!({"message": error.message, "hint": error.hint, "detail": error.detail});
+            return (value, Some(error));
+        }
     }
-    value
+    (value, None)
+}
+
+fn needs_another_release(error: Option<&Error>) -> bool {
+    matches!(error.and_then(|error| error.refusal.as_ref()), Some(SourceRefusal::UnapprovedRelease { .. }))
 }
 
 #[tokio::test]
@@ -171,16 +249,27 @@ async fn every_chosen_read_is_sent_as_the_collector_sends_it() {
         for subject in subjects {
             let budget = settings.budget.intersection(&recipe.budget);
             let request = CollectionRequest { subject, selection: selection.clone(), budget };
-            for round in 0..settings.rounds {
+            let (mut way, mut round) = (Way::of(recipe), 0);
+            while round < settings.rounds {
                 let named = json!({"read": recipe.id, "whole_server": request.subject != CollectionSubject::Database, "round": round});
                 say_and_wait("READY", &named).await;
                 // The collector's next read comes minutes later, on a connection of its own.
                 let provider = provider(&settings.connection()).unwrap();
                 let started = Instant::now();
-                let mut answer = Box::pin(answer(provider.as_ref(), &request)).await;
-                answer["elapsed_ms"] = json!(started.elapsed().as_millis() as u64);
+                let (mut told, error) = match way.open(&registration, provider.as_ref(), recipe, &request) {
+                    Ok(mut source) => Box::pin(answer(&mut source, &request, &settings.records)).await,
+                    Err(error) => (json!({"error": {"message": error.message, "hint": error.hint}}), Some(error)),
+                };
+                if way == Way::Approved && needs_another_release(error.as_ref()) {
+                    // Nothing was read yet. The script starts to count anew with the next READY.
+                    way = Way::WithoutApprovalForThisRelease;
+                    continue;
+                }
+                told["way"] = json!(way);
+                told["elapsed_ms"] = json!(started.elapsed().as_millis() as u64);
                 drop(provider);
-                say_and_wait("COST", &json!({"read": recipe.id, "round": round, "answer": answer})).await;
+                say_and_wait("COST", &json!({"read": recipe.id, "round": round, "answer": told})).await;
+                round += 1;
             }
         }
     }

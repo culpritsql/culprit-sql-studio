@@ -349,8 +349,11 @@ class PostgresLogin(unittest.TestCase):
         row = lambda source, name: {"stream": "operational-samples", "data": {"source": source, "body": {"name": name}}}
         self.assertEqual(read_cost.rows_with("jobs", '"fails"')([row("jobs", "fails"), row("jobs", "job"), row("runs", "fails")]), 1)
         counted = {"stream": "catalog", "data": {"catalog": {"identity": {"id": "1", "qualifiers": {"name": "app.t_1_id_seq"}}, "properties": {"current_value": "20"}}}}
-        listed, valued = postgres.planted(postgres.SIZES["small"], 18, "quiet")["postgres.sequences"]
+        listed, valued, last = postgres.planted(postgres.SIZES["small"], 18, "quiet")["postgres.sequences"]
         self.assertEqual((listed.seen([counted]), valued.seen([counted, {"data": {"catalog": {"properties": {}}}}])), (1, 1))
+        full = lambda value: {"data": {"catalog": {"identity": {"qualifiers": {"name": "app.zz_nearly_full"}}, "properties": {"current_value": value}}}}
+        self.assertEqual((last.seen([counted, full("2147483100")]), last.seen([full("20")]), last.even_if_cut), (1, 0, True))
+        self.assertEqual(postgres.planted(postgres.SIZES["small"], 18, "locks_fill_up")["postgres.sequences"][2].least, 0)
         self.assertEqual(read_cost.names(r'"t_\d+"')([row("jobs", "t_1"), row("jobs", "t_1"), row("jobs", "t_2")]), 2)
 
 
