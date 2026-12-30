@@ -25,6 +25,7 @@ use crate::{
         budget::{bounded_budget, focused_budget},
     },
     rights,
+    row::Val,
     safety::{Admission, DeclaredSql, activity::page_requests},
     statement_texts::{self, MODULE_NAMES},
 };
@@ -67,19 +68,26 @@ const OBJECTS_OF_TEMPDB: PartWithRights = PartWithRights {
     ..OBJECTS
 };
 
+/// The parallel tasks of the requests. The statement asks whether the login has the right, and goes without them if it hasn't.
+const TASKS: PartWithRights = PartWithRights {
+    rights: rights::TASKS,
+    hides: &[Hidden::Rows(|row| row.get("task_address").is_some_and(|address| *address != Val::Null))],
+    lacks: &[Lacking::RowsOf(PAGE_WAIT_TARGETS.id)],
+};
+
 /// The pages that the requests and the tasks of one database wait for.
 pub struct PageWaitTargets;
 
 impl DeclaredRecipe for PageWaitTargets {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.page-wait-targets"),
-        version: 5,
+        version: 6,
         purpose: RecipePurpose::Investigation,
         subjects: &[RecipeSubject::Database],
         editions: &[],
         rights: rights::STATE,
         without_rights: WithoutRights::Refused,
-        parts: &[MODULE_NAMES, OBJECTS],
+        parts: &[MODULE_NAMES, OBJECTS, TASKS],
         limit: CaptureLimit::Source(bounded_budget),
         cost: Cost::Unmeasured("not measured yet"),
         repeats: Repeats::WhenAsked,

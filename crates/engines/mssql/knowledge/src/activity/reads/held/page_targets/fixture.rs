@@ -20,15 +20,26 @@ pub fn waiting_task(session: i64, address: &str) -> NativeRow {
     replace(&replace(&page_wait(session, "CXCONSUMER", ""), &task), &own)
 }
 
-/// Everybody who waits for the pages of a database: one request for each of them, or a task whose request runs a procedure.
+/// Everybody who waits for the pages of a database: one request for each of them, or a request and a task of another one that
+/// wait for the same page.
 pub fn recordings() -> Vec<Answers> {
     let requests =
         (1..=MAX_PAGES).map(|pages| waits_for(pages, |page| page_wait(42 + page, "PAGELATCH_EX", &here(page))));
-    requests.chain([of_a_task()]).collect()
+    requests.chain([with_a_task()]).collect()
 }
 
-fn of_a_task() -> Answers {
-    waits_for(1, |page| replace(&waiting_task(42 + page, &here(page)), &[("sql_handle", procedure())]))
+/// Both requests run a procedure. A login that may not see the tasks finds only the first one.
+fn with_a_task() -> Answers {
+    let waits = [page_wait(42, "PAGELATCH_EX", &here(0)), waiting_task(43, &here(0))];
+    let waits = waits.map(|row| replace(&row, &[("sql_handle", procedure())])).to_vec();
+    let mut answers = pages(1);
+    for (parts, mut rows) in answers_about(waits) {
+        if parts == CHECKED_REQUESTS {
+            rows.truncate(1);
+        }
+        answers.push((parts, rows));
+    }
+    answers
 }
 
 /// The same after a poll that saw the requests. One of the servers refuses to show tasks.
@@ -67,6 +78,8 @@ fn here(page: i64) -> String {
 
 /// The proof of the owner names the view too, without this alias.
 const WAITS: &[&str] = &["sys.dm_exec_requests r"];
+/// The requests are checked with their tasks if one of them has some.
+const CHECKED_REQUESTS: &[&str] = &["/activity/row"];
 
 pub fn waits_in(answers: &Answers) -> Vec<NativeRow> {
     answers.iter().find(|(parts, _)| *parts == WAITS).unwrap().1.clone()
@@ -83,7 +96,7 @@ pub fn answers_about(waits: Vec<NativeRow>) -> Answers {
     vec![
         (&["sys.dm_exec_sql_text("], vec![text]),
         (&["@tasks.nodes("], numbered(task_waits::fixture::checked)),
-        (&["/activity/row"], numbered(participant)),
+        (CHECKED_REQUESTS, numbered(participant)),
         (WAITS, waits),
     ]
 }
@@ -93,20 +106,22 @@ pub fn recordings_of(wait: NativeRow) -> Answers {
     waits_for(1, |_| wait.clone())
 }
 
+fn waits_for(count: usize, wait: impl Fn(i64) -> NativeRow) -> Answers {
+    [pages(count), answers_about((0..count as i64).map(wait).collect())].concat()
+}
+
 /// Each page is in its own partition, so each one takes a part of the statement about their index.
-fn waits_for(pages: usize, wait: impl Fn(i64) -> NativeRow) -> Answers {
-    let every = |build: &dyn Fn(i64) -> NativeRow| (0..pages as i64).map(build).collect::<Vec<_>>();
+fn pages(count: usize) -> Answers {
+    let every = |build: &dyn Fn(i64) -> NativeRow| (0..count as i64).map(build).collect::<Vec<_>>();
     let partition = |page| Val::Int(1 + page);
     let header = |page| replace(&header(page as usize, 4144 + page), &[("catalog_partition_number", partition(page))]);
     let point =
         |page| replace(&point_row(), &[("target_ordinal", Val::Int(page)), ("partition_number", partition(page))]);
-    let mut answers: Answers = vec![
+    vec![
         (&["sys.dm_db_page_info("], every(&header)),
         (&["@operational_id"], vec![layout_row(true, &[])]),
         (&["sys.dm_db_index_operational_stats("], every(&point)),
-    ];
-    answers.extend(answers_about(every(&wait)));
-    answers
+    ]
 }
 
 pub const HEADER_BEFORE: usize = 4;

@@ -8,6 +8,7 @@ use culprit_model::{ErrorCode, NativeIdentity, SharedResourceIdentity, SharedRes
 use culprit_mssql_knowledge::{
     activity::reads::{
         IdentityDetail, held::database_context::fixture::epoch_fields, roster::fixture::asks_who_is_there,
+        visibility::SERVER_STATE,
     },
     backup_history::fixture::{azure_authority, local},
     capture_recipes::CaptureRead,
@@ -207,7 +208,9 @@ impl Lacks {
     /// The same rows without the parts. `None` if this statement has nothing of them.
     fn without(&self, hides: &[&Hidden], sql: &str, rows: &[Rec]) -> Option<Vec<Rec>> {
         let no = |(right, column): &(&str, &str)| *right == self.right && !self.has_another(sql, column);
-        let mut columns: Vec<_> = asked_rights(sql).filter(no).map(|(_, column)| (column, Val::Int(0))).collect();
+        let said = asked_rights(sql).filter(no).map(|(_, column)| column);
+        let has_the_role = asked_role(sql).filter(|_| self.right == ROLE);
+        let mut columns: Vec<_> = said.chain(has_the_role).map(|column| (column, Val::Int(0))).collect();
         let mut kept: Vec<_> = rows.iter().collect();
         for hidden in hides {
             match hidden {
@@ -287,6 +290,21 @@ fn inside(text: &str) -> &str {
         open == 0
     };
     text.split(closes).next().unwrap_or(text)
+}
+
+/// The role that a pool asks for.
+const ROLE: &str = "##MS_ServerStateReader##";
+
+/// The columns that say whether the login may see the state of the server. A statement can keep the answer in a variable first.
+fn asked_role(sql: &str) -> impl Iterator<Item = &str> {
+    sql.match_indices(SERVER_STATE).filter_map(|(at, _)| {
+        let after = &sql[at + SERVER_STATE.len()..];
+        let named = match sql[..at].strip_suffix(" bit=").and_then(|before| before.rsplit('@').next()) {
+            Some(variable) => after.split_once(&format!("@{variable} AS "))?.1,
+            None => after.split_once(" AS ")?.1,
+        };
+        named.split(|letter: char| !letter.is_ascii_alphanumeric() && letter != '_').next()
+    })
 }
 
 /// What a server was asked, and whether it kept something from the login.

@@ -143,6 +143,9 @@ pub const TRANSACTIONS: &[DeclaredRight] = rights!([pooled] "");
 /// whole server. Every other database shows it with what a read needs anyway.
 pub const SERVER_START: &[DeclaredRight] = rights!([pooled] "");
 
+/// The tasks of the requests that a login may see. Only a pool keeps them from a login that sees the requests.
+pub const TASKS: &[DeclaredRight] = rights!([pooled] "");
+
 /// What a page in memory belongs to. Microsoft's page for `sys.dm_db_page_info` names a right on the database everywhere,
 /// but SQL Server 2019 and 2022 refuse that one, even for a page of the login's own database.
 pub const PAGE_OWNER: &[DeclaredRight] = &[
