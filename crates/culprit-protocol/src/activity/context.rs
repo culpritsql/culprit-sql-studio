@@ -38,8 +38,8 @@ pub struct BlockingClosureDescription {
     pub max_lookups: u32,
     pub max_depth: u32,
     pub max_participants: u32,
-    /// How many more sessions the chain has than the answer shows, if it stopped at a limit and the server's list of
-    /// sessions tells.
+    /// At least so many more sessions belong to the chain. The answer stopped at a limit and has no row for them, but the
+    /// server had named them by then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub missing: Option<u32>,

@@ -69,6 +69,7 @@ pub async fn capture<R: culprit_protocol::text_query::MeteredQuery>(
     let waits = is_there && current.is_some_and(|row| row.waiting_on_lock == Some(true));
     let mut status = BlockingClosureStatus::NotRead;
     let mut asked = BTreeSet::new();
+    let mut left_out = 0;
     let mut end = None;
     if waits {
         let walk = native_activity::observe_blocking(
@@ -82,7 +83,7 @@ pub async fn capture<R: culprit_protocol::text_query::MeteredQuery>(
             },
         )
         .await?;
-        (status, asked) = (walk.status, walk.asked);
+        (status, asked, left_out) = (walk.status, walk.asked, walk.left_out);
     } else if is_there {
         for row in &mut frame.records {
             if let Some(facts) = &mut row.facts {
@@ -179,7 +180,7 @@ pub async fn capture<R: culprit_protocol::text_query::MeteredQuery>(
             max_lookups: MAX_BLOCKING_LOOKUPS,
             max_depth: MAX_BLOCKING_DEPTH,
             max_participants: budget.max_snapshot_rows,
-            missing: None,
+            missing: u32::try_from(left_out).ok().filter(|missing| *missing > 0),
         },
         detail: maintenance_progress,
     })

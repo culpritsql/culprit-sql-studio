@@ -3,7 +3,7 @@ import type { BlockingClosureStatus } from "./BlockingClosureStatus";
 
 export type BlockingClosureDescription = { status: BlockingClosureStatus, max_lookups: number, max_depth: number, max_participants: number, 
 /**
- * How many more sessions the chain has than the answer shows, if it stopped at a limit and the server's list of
- * sessions tells.
+ * At least so many more sessions belong to the chain. The answer stopped at a limit and has no row for them, but the
+ * server had named them by then.
  */
 missing?: number, };
