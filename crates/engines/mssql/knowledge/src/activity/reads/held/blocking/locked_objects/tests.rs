@@ -191,10 +191,13 @@ async fn a_follow_up_that_needs_every_question_sends_exactly_as_many_queries_as_
         let at = values.len().min(schema_locks::TEXTS);
         values.splice(
             at..at,
-            [Err(refusal(ErrorCode::Timeout, 1222)), Err(ReadError::Stopped(CollectionStop::TimedOut))],
+            [
+                Err(refusal(ErrorCode::Timeout, 1222)),
+                Err(ReadError::Stopped(CollectionStop::TimedOut)),
+                Ok(vec![row(0, &recorded("8v"))]),
+                Ok(vec![locked_object(0, "dbo.close_day", None, "P ")]),
+            ],
         );
-        values.push(Ok(vec![row(0, &recorded("8v"))]));
-        values.push(Ok(vec![locked_object(0, "dbo.close_day", None, "P ")]));
         let mut current = reader(values, CollectionBudget::default())
             .map_fixture_session(|session| session.with_binding(Pinned).with_query_limit(most));
         let read = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();

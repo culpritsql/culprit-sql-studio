@@ -133,13 +133,11 @@ impl Answers {
         replies.extend([load, sessions]);
         replies.extend(check);
         replies.extend(server());
-        let mut parts = parts.into_iter();
-        replies.extend(parts.next());
+        replies.extend(parts);
         if !locks.is_empty() {
             replies.extend(locks);
             replies.extend(server());
         }
-        replies.extend(parts);
         replies
     }
 }

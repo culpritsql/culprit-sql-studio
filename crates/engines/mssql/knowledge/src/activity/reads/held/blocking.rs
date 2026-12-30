@@ -109,19 +109,20 @@ impl<R: SqlServerSession> ActivityReader<R> {
         let (mut answers, failed) = self.read_texts(&mut completed.frame, shown, &focus.recorded).await?;
         note(AnswerPart::Statements, failed);
         let mut gone_before = gone(self, failed);
+        let failed = self.find_lock_takers(&focus.ends, gone_before, &mut answers).await?;
+        note(AnswerPart::LockTaker, failed);
+        gone_before = gone_before.or(gone(self, failed));
+        let failed = self.name_locked_objects(&focus.locks, gone_before, &mut answers).await?;
+        note(AnswerPart::ObjectName, failed);
+        // The more locks the server holds, the longer their list takes. If it runs out of time and the session is lost with it,
+        // nothing else is left to ask.
         if let Some(locks) = locks {
-            let failed = match gone_before {
+            let failed = match gone_before.or(gone(self, failed)) {
                 Some(reason) => Some(reason),
                 None => locks.attach_to(self, completed).await.err().map(missing_reason).transpose()?,
             };
             note(AnswerPart::Locks, failed);
-            gone_before = gone(self, failed);
         }
-        let failed = self.find_lock_takers(&focus.ends, gone_before, &mut answers).await?;
-        note(AnswerPart::LockTaker, failed);
-        let gone_before = gone_before.or(gone(self, failed));
-        let failed = self.name_locked_objects(&focus.locks, gone_before, &mut answers).await?;
-        note(AnswerPart::ObjectName, failed);
         last_change::name_last_changes(&focus.ends, &mut answers);
         Ok((answers, missing))
     }

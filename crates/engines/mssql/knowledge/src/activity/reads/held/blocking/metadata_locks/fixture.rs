@@ -153,7 +153,6 @@ pub const CHECK: usize = super::super::fixture::SESSIONS + 1;
 pub const TEXTS: usize = CHECK + 4;
 pub const FIRST_LOCKS: usize = TEXTS + 1;
 pub const LAST_LOCKS: usize = FIRST_LOCKS + 1;
-pub const AFTER_LOCKS: usize = LAST_LOCKS + 4;
 
 pub fn replies(first: Vec<NativeRow>, last: Vec<NativeRow>) -> Vec<ReadResult<Vec<NativeRow>>> {
     Answers {
