@@ -15,9 +15,9 @@ use culprit_mssql_knowledge::{
     plan_cache::reads::cache_entry_memory::fixture::AT,
     query_store::reads::{catalog_sql::EDITION, history::state_fixture::pressure},
     reads::{Answers, Hidden, PartWithRights, RECORDED_DATABASE, Tried, WITHOUT_RIGHT, is_refusal, recorded_version},
-    resources::{
-        pool::fixture as pool,
-        reads::history::{fixture::instance_pressure_row, pool::fixture::process_start},
+    resources::reads::history::{
+        fixture::instance_pressure_row,
+        pool::fixture::{current_member, process_start},
     },
     rights,
     row::replace,
@@ -462,7 +462,7 @@ fn proofs(product: Product) -> Vec<Answer> {
         (&["sys.dm_db_resource_stats"], vec![pressure(false)]),
         (&["sys.dm_elastic_pool_resource_stats"], vec![crate::resources::pool::test_support::pressure(AT)]),
         (&["scheduler_population_rows"], at_the_proof(&instance_pressure_row())),
-        (&["AS pool_name,\n g.cpu_limit"], at_the_proof(&pool::identity_row())),
+        (&["AS pool_name,\n g.cpu_limit"], at_the_proof(&current_member(AT))),
         (&["AS local_process_id"], vec![process_start(true)]),
         (
             &["sys.dm_user_db_resource_governance WHERE database_id=DB_ID() AND database_name=DB_NAME()"],
@@ -497,7 +497,7 @@ fn value_on(product: Product, column: &str, recorded: &Val) -> Val {
         "edition" | "engine_edition" => Val::Int(product.edition()),
         "major" if matches!(recorded, Val::Int(_)) => Val::Int(product.major()),
         "major" => Val::Text(product.major().to_string()),
-        "observed_at" | "profiles_observed_from" => Val::Text(AT.into()),
+        "observed_at" | "counter_observed_at" | "profiles_observed_from" => Val::Text(AT.into()),
         PAGE_SERVERS => Val::Int(product.page_server_reads()),
         // The rows of the catalog come from a database with another number.
         "database_id" if *recorded == Val::Int(5) => Val::Int(RECORDED_DATABASE),

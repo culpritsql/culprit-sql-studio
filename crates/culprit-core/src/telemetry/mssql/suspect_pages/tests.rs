@@ -79,7 +79,7 @@ fn point() -> SuspectPageSample {
 fn row(point: SuspectPageSample) -> crate::Observation {
     let point = sample(point.row, point.observed_at).unwrap();
     let (source, key) = (point.source.as_str().to_owned(), point.key.clone());
-    crate::Observation::engine_sample(source, key, crate::facts::MssqlFact::MssqlSuspectPages(Box::new(point)).into())
+    crate::Observation::engine_sample(source, key, crate::facts::MssqlFact::from(point).into())
 }
 #[test]
 fn retained_repaired_rows_are_distinct_from_active_errors_and_bind_one_original_id() {

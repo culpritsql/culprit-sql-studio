@@ -6,13 +6,9 @@ use crate::operations::reads::{
 };
 use crate::replication::AvailabilityColumns;
 use crate::resources::{
-    performance::{CounterRead, PROFILE, counter_query},
+    performance::{CounterRead, counter_query},
     pool,
-    reads::{
-        memory_clerks, performance,
-        processors::{self, cpu},
-        schedulers, sql, storage_io, tempdb_metadata_memory as tempdb,
-    },
+    reads::{memory_clerks, processors, schedulers, sql, storage_io, tempdb_metadata_memory as tempdb},
 };
 
 /// Azure SQL Database has no settings of a server, and its rows need no frame that names their database.
@@ -41,18 +37,6 @@ fn version_cleanup() -> Vec<String> {
         persistent::adr_query(),
         persistent::STATISTICS.to_owned(),
     ]
-}
-
-pub(crate) fn process_cpu() -> Vec<String> {
-    vec![processors::topology_sql(true), cpu::native::pool_sql(), cpu::native::history_sql()]
-}
-
-pub(crate) fn database_counters() -> culprit_model::Result<Vec<String>> {
-    Ok(vec![performance::database::query(PROFILE.database_field_ids.len() + 1)?])
-}
-
-pub(crate) fn suspect_pages() -> Vec<String> {
-    vec![Kind::SuspectPages.sql()]
 }
 
 /// The jobs of an instance, whose layout query names the permission that its version has.

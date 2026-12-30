@@ -1,6 +1,5 @@
 //! Native budgets used both to advertise a recipe and to bound the actual reader.
 use super::CaptureLimit;
-use crate::{local_point::LocalPoint, resources::processor_capture::ProcessorRead};
 use culprit_protocol::CollectionBudget;
 
 pub const DATABASE_DEADLOCKS: CaptureLimit = CaptureLimit::Source(database_deadlocks);
@@ -182,14 +181,4 @@ pub(crate) fn catalog_list(requested: &CollectionBudget) -> CollectionBudget {
 pub(crate) fn memory_failure(caller: &CollectionBudget) -> CollectionBudget {
     const OBSERVATION_CLOCKS: u32 = 2;
     crate::scan::areas::memory_failures::bounded_budget(caller, OBSERVATION_CLOCKS)
-}
-
-pub(super) fn process_cpu(caller: &CollectionBudget) -> CollectionBudget {
-    ProcessorRead::ProcessCpu.budget(caller)
-}
-pub(super) fn numa_nodes(caller: &CollectionBudget) -> CollectionBudget {
-    ProcessorRead::NumaNodes.budget(caller)
-}
-pub(super) fn suspect_pages(caller: &CollectionBudget) -> CollectionBudget {
-    LocalPoint::SuspectPages.budget(caller)
 }

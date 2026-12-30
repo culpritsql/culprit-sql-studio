@@ -1,12 +1,78 @@
 //! Host processors and SQL user schedulers are distinct server-scoped measurements.
 pub mod capture;
-use crate::resources::processor::Topology;
+use crate::capture_recipes::{CaptureLimit, Reader, Selects};
+use crate::dataset::{MssqlDataset, PlainSubject, SAMPLES, Unscoped, UnscopedRead};
+#[cfg(any(test, feature = "native-test-support"))]
+use crate::reads::Answers;
+use crate::reads::{
+    Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, OwnRead, ReadId, Recipe, Repeats, WithoutRights,
+};
+use crate::resources::processor::{
+    MSSQL_CPU_HISTORY_SOURCE, MSSQL_CPU_POOLS_SOURCE, PROCESSOR_TOPOLOGY_SOURCE, Topology,
+};
+use crate::resources::processor_capture::ProcessorRead;
 use crate::row::{integer, invalid_data};
+use crate::safety::{Admission, DeclaredSql, Owner};
 use crate::session::{ReadError, SqlServerSession};
-use culprit_model::Result;
+use culprit_model::{Result, SharedResourceKind, derived_diagnosis::EvidenceUse};
+use culprit_protocol::{DatasetFields, RecipePurpose, recipes::RecipeSubject, saved_scan::ScanUse};
 
 pub mod cpu;
 pub use cpu::{read_history as read_cpu_history, read_pools as read_cpu_pools};
+
+/// The processor time of one SQL Server process, of its resource pools and of its machine.
+pub struct ProcessCpu;
+
+impl DeclaredRecipe for ProcessCpu {
+    const RECIPE: Recipe<Self> = Recipe {
+        id: ReadId::new("mssql.process-cpu"),
+        version: 1,
+        purpose: RecipePurpose::Investigation,
+        subjects: &[RecipeSubject::Shared(SharedResourceKind::Instance)],
+        editions: crate::platform::BOXED_EDITIONS,
+        rights: crate::rights::BOXED_STATE,
+        without_rights: WithoutRights::Refused,
+        parts: &[],
+        limit: CaptureLimit::Inclusive(|caller| ProcessorRead::ProcessCpu.budget(caller)),
+        cost: Cost::Unmeasured("not measured yet"),
+        repeats: Repeats::WhenAsked,
+        builtin_safety: false,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::State(&[Owner::Instance]),
+            statements: |_, _| Ok(vec![topology_sql(true), cpu::native::pool_sql(), cpu::native::history_sql()]),
+        },
+    };
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn recordings() -> Vec<Answers> {
+        use cpu::native::fixture::{history_row, pool_row};
+        vec![vec![
+            (&["s.online_schedulers"], vec![fixture::row()]),
+            (&["AS pool_cpu_rows"], vec![pool_row()]),
+            (&["AS cpu_record"], vec![history_row()]),
+        ]]
+    }
+}
+
+impl OwnRead for ProcessCpu {
+    const SELECTS: Selects = Selects::Dataset(DatasetFields::Native(MssqlDataset::ProcessCpu));
+    const SOURCES: &'static [&'static str] =
+        &[PROCESSOR_TOPOLOGY_SOURCE, MSSQL_CPU_POOLS_SOURCE, MSSQL_CPU_HISTORY_SOURCE];
+    const READER: Reader = Reader::Processors;
+}
+
+impl FillsDataset for ProcessCpu {
+    const CAPTURES: Captures<Self> = Captures {
+        of: CapturesOf::THIS,
+        streams: SAMPLES,
+        plain_subject: PlainSubject::Instance,
+        complete_without_scope: true,
+        unscoped: Unscoped::Always(UnscopedRead::Processor(ProcessorRead::ProcessCpu)),
+        answered_by: None,
+        read_by: ScanUse::EvidenceOnly(EvidenceUse::Report),
+    };
+}
+
 /// Counts a node by its first scheduler. `COUNT(DISTINCT)` would sort, and this also explains a server without memory.
 pub fn topology_sql(include_process_cpu: bool) -> String {
     let cpu = if include_process_cpu { cpu::columns() } else { String::new() };

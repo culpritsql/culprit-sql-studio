@@ -377,7 +377,7 @@ fn invalid_original_rows_are_withheld_before_masking_and_the_explicit_gap_surviv
                 },
                 culprit_model::UtcInstant::parse("2020-01-01T00:00:00Z").unwrap(),
             );
-            let another = crate::facts::MssqlFact::MssqlSuspectPages(Box::new(another.unwrap()));
+            let another = crate::facts::MssqlFact::from(another.unwrap());
             read.observations[0].body = crate::ObservationBody::Engine(another.into());
         }
         assert!(!read.is_valid());

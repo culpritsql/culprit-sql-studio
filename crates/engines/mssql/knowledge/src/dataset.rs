@@ -38,12 +38,7 @@ macro_rules! declare_datasets {
         pub enum MssqlDataset {
             Cdc,
             ChangeFeed,
-            NumaNodes,
-            ProcessCpu,
-            DatabasePerformanceCounters,
-            SuspectPages,
             HyperscaleLogComponents,
-            WaitCounters,
             PlanCacheSummary,
             Tuning,
             QueryCompilation,

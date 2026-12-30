@@ -90,23 +90,26 @@ async fn run(read: &CaptureRead) -> Vec<Captured> {
     use capture_recipes::Reader;
     let shared = matches!(read.subjects, [RecipeSubject::Shared(_)]);
     match read.reader() {
-        Reader::Declared(_) => unreachable!("the Provider Roster plays what it recorded"),
-        Reader::AgentJobs => frozen::agent_jobs(read).await,
-        Reader::BackupHistory
+        Reader::Declared(_)
+        | Reader::BackupHistory
         | Reader::Blocking
         | Reader::BlockingStatements
         | Reader::CacheEntryMemory
         | Reader::Census
         | Reader::CompilerAdmission
+        | Reader::Counters
         | Reader::CurrentExecutionProfile
         | Reader::CurrentRequestWork
+        | Reader::LocalPoint
         | Reader::PageHolders
         | Reader::PagePopulation
         | Reader::PageWriters
+        | Reader::Processors
         | Reader::ReadableSecondaryRecovery
         | Reader::RequestMemory
         | Reader::TaskSpace
         | Reader::WorkerStarvation => unreachable!("the Provider Roster plays what it recorded"),
+        Reader::AgentJobs => frozen::agent_jobs(read).await,
         Reader::ChangeCapture => frozen::change_capture(read).await,
         Reader::NativeFailures => frozen::native_failures(read).await,
         Reader::Replication => frozen::replication(read).await,
@@ -117,11 +120,8 @@ async fn run(read: &CaptureRead) -> Vec<Captured> {
         Reader::ResourceHistory => resources::resources(read, shared).await,
         Reader::Cache(kind) => streamed::cache(read, kind).await,
         Reader::Logical(kind) => streamed::logical(read, kind).await,
-        Reader::Counters => frozen::counters(read).await,
-        Reader::LocalPoint => frozen::local_point(read).await,
         Reader::Operational => frozen::operational::operational(read).await,
         Reader::PoolSettings => frozen::pool_settings(read).await,
-        Reader::Processors => frozen::processors(read).await,
         Reader::QueryPlan => frozen::query_plan(read).await,
         Reader::Settings => frozen::settings(read).await,
     }

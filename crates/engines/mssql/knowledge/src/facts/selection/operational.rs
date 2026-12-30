@@ -58,12 +58,7 @@ impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, 
                 datasets_of_reads!()
                 | MssqlDataset::Cdc
                 | MssqlDataset::ChangeFeed
-                | MssqlDataset::NumaNodes
-                | MssqlDataset::ProcessCpu
-                | MssqlDataset::DatabasePerformanceCounters
-                | MssqlDataset::SuspectPages
                 | MssqlDataset::HyperscaleLogComponents
-                | MssqlDataset::WaitCounters
                 | MssqlDataset::PlanCacheSummary
                 | MssqlDataset::Tuning
                 | MssqlDataset::QueryCompilation

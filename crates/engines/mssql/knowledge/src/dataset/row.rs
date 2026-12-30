@@ -1,7 +1,6 @@
 //! One row per dataset, for what the collection path and the checks have to know about it.
 use super::{DatabaseAnalysis, LocalResourceRead, MssqlDataset, UnscopedRead};
 use crate::reads::{datasets_of_reads, facts_of};
-use crate::resources::processor_capture::ProcessorRead;
 use culprit_model::{SharedResourceKind, derived_diagnosis::EvidenceUse};
 use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
 use culprit_protocol::{TelemetryStream, recipes::RecipeSubject, saved_scan::ScanUse};
@@ -93,38 +92,6 @@ fn written_here(dataset: MssqlDataset) -> DatasetFacts {
             answered_by: None,
             read_by: ScanUse::EvidenceOnly(EvidenceUse::Report),
         },
-        MssqlDataset::DatabasePerformanceCounters => DatasetFacts {
-            streams: SAMPLES,
-            plain_subject: PlainSubject::Any,
-            complete_without_scope: true,
-            unscoped: Unscoped::Always(UnscopedRead::Refused),
-            answered_by: None,
-            read_by: ScanUse::EvidenceOnly(EvidenceUse::Report),
-        },
-        MssqlDataset::SuspectPages => DatasetFacts {
-            streams: SAMPLES,
-            plain_subject: PlainSubject::Any,
-            complete_without_scope: true,
-            unscoped: Unscoped::Always(UnscopedRead::Refused),
-            answered_by: None,
-            read_by: ScanUse::Read(DatabaseAnalysis::DamagedPages),
-        },
-        MssqlDataset::ProcessCpu => DatasetFacts {
-            streams: SAMPLES,
-            plain_subject: PlainSubject::Instance,
-            complete_without_scope: true,
-            unscoped: Unscoped::Always(UnscopedRead::Processor(ProcessorRead::ProcessCpu)),
-            answered_by: None,
-            read_by: ScanUse::EvidenceOnly(EvidenceUse::Report),
-        },
-        MssqlDataset::NumaNodes => DatasetFacts {
-            streams: SAMPLES,
-            plain_subject: PlainSubject::Any,
-            complete_without_scope: true,
-            unscoped: Unscoped::Always(UnscopedRead::Processor(ProcessorRead::NumaNodes)),
-            answered_by: None,
-            read_by: ScanUse::EvidenceOnly(EvidenceUse::Report),
-        },
         MssqlDataset::Cdc => DatasetFacts {
             streams: SAMPLES,
             plain_subject: PlainSubject::Any,
@@ -140,14 +107,6 @@ fn written_here(dataset: MssqlDataset) -> DatasetFacts {
             unscoped: Unscoped::Always(UnscopedRead::ChangeCapture(MssqlChangeCaptureFamily::ChangeFeed)),
             answered_by: None,
             read_by: ScanUse::EvidenceOnly(EvidenceUse::Report),
-        },
-        MssqlDataset::WaitCounters => DatasetFacts {
-            streams: &[TelemetryStream::WaitCounterSamples],
-            plain_subject: PlainSubject::Any,
-            complete_without_scope: true,
-            unscoped: Unscoped::RefusedForPool,
-            answered_by: None,
-            read_by: ScanUse::Read(DatabaseAnalysis::Waits),
         },
         MssqlDataset::PlanCacheSummary => DatasetFacts {
             streams: SAMPLES,

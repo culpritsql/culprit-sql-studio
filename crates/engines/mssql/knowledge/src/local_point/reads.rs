@@ -1,12 +1,14 @@
 //! A database-local DMV point requires the original database and held process at final verification.
 use crate::declared_read::ReadRoute;
 use crate::local_point::{LocalPoint, LocalPointFrame, LocalPointSample};
+use crate::reads::DeclaredRecipe;
 use crate::resources::performance::PROFILE;
+use crate::resources::reads::performance::database::DatabasePerformanceCounters;
 use crate::row::invalid_data;
 use crate::session::{FrozenRequest, Opening, SqlServerSession, source_failure};
 use crate::subject::observation::{DatabaseObservation, DatabasePoint, ObservedDatabase, PointCapture};
 use crate::subject::{DatabaseAuthority, Identity};
-use crate::suspect_pages::{READ, SuspectPageSample};
+use crate::suspect_pages::{READ, SuspectPageSample, SuspectPages};
 use culprit_model::{Error, ErrorCode, NativeIdentity, ObservationBounds};
 use culprit_model::{Result, StateSourceCoverage};
 use culprit_protocol::CollectionStop;
@@ -63,8 +65,8 @@ impl LocalPoint {
     /// What a login needs for this one source.
     fn rights(self) -> &'static [culprit_model::error::DeclaredRight] {
         match self {
-            Self::SuspectPages => crate::rights::SUSPECT_PAGES,
-            Self::DatabasePerformanceCounters => crate::rights::BOXED_STATE,
+            Self::SuspectPages => SuspectPages::RECIPE.rights,
+            Self::DatabasePerformanceCounters => DatabasePerformanceCounters::RECIPE.rights,
         }
     }
 }

@@ -7,7 +7,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
-use culprit_mssql_knowledge::resources::counter_capture::{WaitCounterRequest, wait_budget as bounded_budget};
+use culprit_mssql_knowledge::resources::reads::counters::{WaitCounterRequest, wait_budget as bounded_budget};
 use std::sync::atomic::Ordering;
 
 const FROM: &str = "2020-01-01T06:00:01Z";

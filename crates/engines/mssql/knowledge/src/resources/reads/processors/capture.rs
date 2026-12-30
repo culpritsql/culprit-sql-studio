@@ -1,5 +1,6 @@
 //! Selected processor populations are confirmed against the original process epoch.
 use crate::instance;
+use crate::reads::DeclaredRecipe;
 use crate::resources::numa_nodes::{MssqlNumaNodeKind, NumaNodeRead};
 use crate::resources::processor::{
     MAX_MSSQL_PROCESSOR_OBSERVATIONS, MSSQL_CPU_HISTORY_SOURCE, MSSQL_CPU_POOLS_SOURCE, PROCESSOR_TOPOLOGY_SOURCE,
@@ -51,8 +52,8 @@ impl Family {
     /// What a login needs for this one source.
     fn rights(self) -> &'static [culprit_model::error::DeclaredRight] {
         match self {
-            Self::Topology | Self::Pools | Self::History => crate::rights::BOXED_STATE,
-            Self::Nodes(_) => crate::rights::INSTANCE_STATE,
+            Self::Topology | Self::Pools | Self::History => super::ProcessCpu::RECIPE.rights,
+            Self::Nodes(_) => crate::resources::reads::numa_nodes::NumaNodes::RECIPE.rights,
         }
     }
     fn source(self) -> &'static str {

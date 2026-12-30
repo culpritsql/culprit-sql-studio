@@ -5,7 +5,7 @@ use crate::{
         native_fields::MssqlNativeFieldKind,
         numa_nodes::{MssqlNumaNodeKind, NumaNodeRead},
     },
-    row::{NativeRow, Val},
+    row::{NativeRow, Val, replace},
 };
 
 pub fn layout(kind: MssqlNumaNodeKind) -> Vec<NativeRow> {
@@ -31,4 +31,16 @@ pub fn row(kind: MssqlNumaNodeKind) -> NativeRow {
             })
             .collect::<Vec<_>>(),
     )
+}
+
+/// The columns that each supported version has.
+pub fn required_layout(kind: MssqlNumaNodeKind) -> Vec<NativeRow> {
+    let required = kind.fields().iter().filter(|field| field.required_column);
+    required.map(|field| NativeRow::of(&[("name", Val::Text(field.name.into()))])).collect()
+}
+
+/// The same row where the server shows no more than those.
+pub fn required_row(kind: MssqlNumaNodeKind) -> NativeRow {
+    let missing = kind.fields().iter().filter(|field| !field.required_column);
+    replace(&row(kind), &missing.map(|field| (field.name, Val::Null)).collect::<Vec<_>>())
 }

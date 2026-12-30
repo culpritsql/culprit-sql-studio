@@ -7,7 +7,7 @@ use culprit_model::{coverage::SourceState, error_detail::CollectionStop, time::R
 use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::{
     catalog::settings::{MssqlSettingsFormat, bounded_budget as settings_budget},
-    resources::counter_capture::wait_budget,
+    resources::reads::counters::wait_budget,
 };
 use culprit_protocol::settings::SettingNature;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown, TelemetryStream};

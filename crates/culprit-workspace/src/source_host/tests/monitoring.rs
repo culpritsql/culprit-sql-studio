@@ -903,7 +903,6 @@ fn standard_builtin_mssql_enrollment_needs_no_operator_receipt_and_never_constru
         "mssql.statistics",
         "mssql.tables",
         "mssql.triggers",
-        "mssql.wait-counters",
     ];
     let period =
         |id: &str| plan.summary.automatic.iter().find(|entry| entry.recipe_id == id).map(|entry| entry.every_seconds);

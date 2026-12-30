@@ -18,18 +18,6 @@ pub enum CaptureLimit {
     List(fn(&CollectionBudget) -> CollectionBudget),
 }
 
-const SUSPECT_RECIPE: crate::declared_read::CaptureRecipe<crate::suspect_pages::SuspectPages> =
-    crate::suspect_pages::READ.recipe;
-const SUSPECT_EDITIONS: &[i64] = &{
-    let mut editions = [0; SUSPECT_RECIPE.editions.len()];
-    let mut index = 0;
-    while index < editions.len() {
-        editions[index] = SUSPECT_RECIPE.editions[index] as i64;
-        index += 1;
-    }
-    editions
-};
-
 #[cfg(test)]
 mod full_log;
 #[cfg(test)]
@@ -82,10 +70,7 @@ mod tests {
                 assert_eq!(recipe.advertised_on(code), edition.supports_catalog(), "{} [{code}]", recipe.id);
             }
             assert_eq!(declared("mssql.database-performance-counters").advertised_on(code), edition.is_boxed());
-            assert_eq!(
-                declared("mssql.suspect-pages").advertised_on(code),
-                SUSPECT_RECIPE.editions.contains(&(code as u32))
-            );
+            assert_eq!(declared("mssql.suspect-pages").advertised_on(code), edition.is_boxed());
             assert_eq!(declared("mssql.instance-activity").advertised_on(code), edition.supports_instance());
             assert_eq!(declared("mssql.memory-failures").advertised_on(code), edition.is_managed());
             assert_eq!(pool_settings.advertised_on(code), edition.is_azure_database());

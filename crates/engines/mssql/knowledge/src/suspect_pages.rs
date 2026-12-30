@@ -1,27 +1,40 @@
 //! An editable retained aggregate, independent of both a page event feed and present integrity.
 
+#[cfg(any(test, feature = "native-test-support"))]
+use crate::reads::Answers;
 use crate::{
     LocalDatabaseAuthority, SqlServerVersion,
     activity::reads::visibility::{is_missing_right, missing_right_errors},
     authority::{invalid, native_datetime, native_id},
-    declared_read::{CaptureRecipe, DatabaseRole, DeclaredRead, ReadRoute, ScanPolicy, SelectedRead, own},
+    capture_recipes::{CaptureLimit, Reader, Selects},
+    dataset::{DatabaseAnalysis, MssqlDataset, PlainSubject, SAMPLES, Unscoped, UnscopedRead},
+    declared_read::{DeclaredRead, ReadRoute, ScanPolicy, SelectedRead, own},
     facts::{
         MssqlFact,
         snapshot::{FactIn, OwnRow, OwnSource},
     },
+    operations::reads::Kind,
     publication::LocalPointKind,
+    reads::{
+        Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, ReadId, ReadRow, Recipe, Repeats, Shared, Texts,
+        WithoutRights,
+    },
+    safety::{Admission, DeclaredSql, Owner},
 };
 use culprit_model::{
-    Counter, Coverage, Error, ErrorCode, GenericSection, LocalizedText, Result, Source, SourceContinuity, SourceState,
-    StateSourceCoverage, UtcInstant, coverage::source_outcome, i18n::MessageValue, message,
+    Counter, Coverage, Error, ErrorCode, GenericSection, LocalizedText, MeasurementScope, Result, Source,
+    SourceContinuity, SourceState, StateSourceCoverage, UtcInstant, coverage::source_outcome, i18n::MessageValue,
+    message,
 };
 use culprit_mssql_portable::ID;
 use culprit_protocol::{
     CapturedRead, CollectionBudget, CollectionDescription, CollectionDescriptionFields, CollectionStop,
-    CollectionTarget, DatasetFields, EngineTypes, NativeReadContext, ObservationFrame, Sample, SourcePartition,
-    StateSnapshotDescription, TelemetryStream,
+    CollectionTarget, DatasetFields, EngineTypes, NativeReadContext, ObservationFrame, RecipePurpose, Sample,
+    SourcePartition, StateSnapshotDescription,
     own_rows::{HostRow, RowSource, StoredRow, describe},
+    recipes::RecipeSubject,
     saved_report::OwnRead,
+    saved_scan::ScanUse,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -37,7 +50,6 @@ pub const MSSQL_SUSPECT_PAGES_KIND: crate::own_reports::MssqlReportKind =
 pub const MAX_ROWS: u32 = 1;
 /// How many damaged pages the query names, the ones that were seen last. `TOP` in [`QUERY`] is the same number.
 pub const MAX_PAGES: usize = 10;
-const SELECTED_EDITIONS: &[u32] = crate::platform::BOXED_VERSION_EDITIONS;
 const SELECTED_MIN_MAJOR: u32 = 16;
 pub const QUERY: &str = concat!(
     r#"BEGIN TRY EXEC /* culprit */ sys.sp_executesql N'SELECT /* culprit */ CONVERT(varchar(40),SYSUTCDATETIME(),127)+N''Z'' AS observed_at,DB_ID() AS native_database_id,DB_NAME() AS database_name,CONVERT(nvarchar(60),DATABASEPROPERTYEX(DB_NAME(),N''Updateability'')) AS updateability,0 AS native_error,COUNT_BIG(CASE WHEN event_type IN(1,2,3) THEN 1 END) AS count,COUNT_BIG(*) AS retained_rows,CONVERT(varchar(30),MAX(CASE WHEN event_type IN(1,2,3) THEN last_update_date END),126) AS last_native_at,(SELECT TOP(10) p.file_id,p.page_id,p.event_type,CONVERT(varchar(30),p.last_update_date,126) AS last_reported FROM msdb.dbo.suspect_pages p WHERE p.database_id=DB_ID() AND p.event_type IN(1,2,3) ORDER BY p.last_update_date DESC,p.file_id,p.page_id FOR JSON PATH) AS pages FROM msdb.dbo.suspect_pages WHERE database_id=DB_ID() OPTION(MAXDOP 1)'; END TRY BEGIN CATCH IF ERROR_NUMBER() NOT IN(207,208,916,"#,
@@ -46,6 +58,101 @@ pub const QUERY: &str = concat!(
 );
 
 pub struct SuspectPages;
+
+impl DeclaredRecipe for SuspectPages {
+    const RECIPE: Recipe<Self> = Recipe {
+        id: ReadId::new("mssql.suspect-pages"),
+        version: 5,
+        purpose: RecipePurpose::Investigation,
+        subjects: &[RecipeSubject::Database],
+        editions: crate::platform::BOXED_EDITIONS,
+        rights: crate::rights::SUSPECT_PAGES,
+        without_rights: WithoutRights::Refused,
+        parts: &[],
+        limit: CaptureLimit::Inclusive(bounded_budget),
+        cost: Cost::Unmeasured("not measured yet"),
+        repeats: Repeats::WhenAsked,
+        builtin_safety: false,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::State(&[Owner::LocalDatabase]),
+            statements: |_, _| Ok(vec![Kind::SuspectPages.sql()]),
+        },
+    };
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn recordings() -> Vec<Answers> {
+        use crate::{
+            operations::reads::suspect_pages::fixture::row,
+            reads::WITHOUT_RIGHT,
+            row::{Val, replace},
+        };
+        let here = |row| vec![replace(&row, &[("database_name", Val::Text("shop".into()))])];
+        let refused = replace(&row(0, 0), &[("native_error", Val::Int(229))]);
+        vec![vec![
+            (&["msdb.dbo.suspect_pages"], here(row(2, 3))),
+            (&[WITHOUT_RIGHT, "msdb.dbo.suspect_pages"], here(refused)),
+        ]]
+    }
+}
+
+impl crate::reads::OwnRead for SuspectPages {
+    const SELECTS: Selects = Selects::Dataset(DatasetFields::Native(MssqlDataset::SuspectPages));
+    const SOURCES: &'static [&'static str] = &[SOURCE];
+    const READER: Reader = Reader::LocalPoint;
+}
+
+impl FillsDataset for SuspectPages {
+    const CAPTURES: Captures<Self> = Captures {
+        of: CapturesOf::THIS,
+        streams: SAMPLES,
+        plain_subject: PlainSubject::Any,
+        complete_without_scope: true,
+        unscoped: Unscoped::Always(UnscopedRead::Refused),
+        answered_by: None,
+        read_by: ScanUse::Read(DatabaseAnalysis::DamagedPages),
+    };
+}
+
+/// What the server keeps about the damaged pages of a database, with the clock and the key of its own read.
+impl<Request, Source, Row> From<SuspectPageSample> for MssqlFact<Request, Source, Row> {
+    fn from(sample: SuspectPageSample) -> Self {
+        Self::SuspectPages(Box::new(sample))
+    }
+}
+
+impl ReadRow for SuspectPageSample {
+    const TEXTS: Texts<Self> = Texts::None;
+    const SHARED: Shared = Shared::Never;
+    const SCOPE: MeasurementScope = MeasurementScope::Database;
+    fn key(&self) -> Result<String> {
+        Ok(self.key.clone())
+    }
+    fn is_valid(&self) -> bool {
+        valid_sample(self)
+    }
+}
+
+/// What one capture may spend.
+pub const BUDGET: CollectionBudget = CollectionBudget {
+    page_rows: MAX_ROWS,
+    max_snapshot_rows: MAX_ROWS,
+    page_bytes: 64 * 1024,
+    total_bytes: 64 * 1024,
+    max_sql_bytes: CollectionBudget::upper_limits().max_sql_bytes,
+    max_plan_bytes: CollectionBudget::upper_limits().max_plan_bytes,
+    max_pages: 1,
+    max_queries: 12,
+    statement_timeout_ms: 1000,
+    total_timeout_ms: 5000,
+};
+
+pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
+    CollectionBudget {
+        max_sql_bytes: requested.max_sql_bytes,
+        max_plan_bytes: requested.max_plan_bytes,
+        ..requested.intersection(&BUDGET)
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
 #[serde(rename_all = "kebab-case")]
@@ -88,31 +195,12 @@ pub const READ: DeclaredRead<SuspectPages, SuspectPagesSection> = DeclaredRead {
         name: SOURCE,
         reads: culprit_model::catalog_key!("provider.mssql.source.suspect_pages"),
         delivers: &[],
-        needs: crate::rights::SUSPECT_PAGES,
+        needs: SuspectPages::RECIPE.rights,
     },
     query: QUERY,
     scan: ScanPolicy::Always,
     available,
-    recipe: CaptureRecipe {
-        id: "mssql.suspect-pages",
-        version: 5,
-        stream: TelemetryStream::OperationalSamples,
-        database_role: DatabaseRole::WritablePrimary,
-        editions: SELECTED_EDITIONS,
-        budget: CollectionBudget {
-            page_rows: MAX_ROWS,
-            max_snapshot_rows: MAX_ROWS,
-            page_bytes: 64 * 1024,
-            total_bytes: 64 * 1024,
-            max_sql_bytes: CollectionBudget::upper_limits().max_sql_bytes,
-            max_plan_bytes: CollectionBudget::upper_limits().max_plan_bytes,
-            max_pages: 1,
-            max_queries: 12,
-            statement_timeout_ms: 1000,
-            total_timeout_ms: 5000,
-        },
-        dataset: || DatasetFields::declared(SuspectPagesDataset::SuspectPages),
-    },
+    max_rows: MAX_ROWS,
     selected: SelectedRead {
         source: CAPTURE_SOURCE,
         context: selected_context,
@@ -128,7 +216,8 @@ fn available(version: SqlServerVersion, route: ReadRoute) -> bool {
     match route {
         ReadRoute::Scan | ReadRoute::OptInScan => version.is_local_instance(),
         ReadRoute::Selected => {
-            SELECTED_EDITIONS.contains(&version.edition.get()) && version.major.get() >= SELECTED_MIN_MAJOR
+            SuspectPages::RECIPE.editions.contains(&i64::from(version.edition.get()))
+                && version.major.get() >= SELECTED_MIN_MAJOR
         }
     }
 }
@@ -227,7 +316,7 @@ pub trait PageHistorySample {
 impl<Row: OwnRow> PageHistorySample for Row {
     fn page_history(&self) -> Option<&SuspectPageSample> {
         let fact: &FactIn<Row> = self.lend()?;
-        let MssqlFact::MssqlSuspectPages(sample) = fact else { return None };
+        let MssqlFact::SuspectPages(sample) = fact else { return None };
         (StoredRow::is_valid(self) && self.sample().is_plain()).then_some(sample)
     }
 }
@@ -530,7 +619,7 @@ pub(crate) fn explain_saved<Row: HostRow>(read: &OwnRead<'_, FactIn<Row>>) -> Re
         },
     };
     let rows = read.rows.iter().map(|row| match row.own()? {
-        MssqlFact::MssqlSuspectPages(sample) if row.sample.is_plain() => Ok(&**sample),
+        MssqlFact::SuspectPages(sample) if row.sample.is_plain() => Ok(&**sample),
         _ => invalid(),
     });
     (READ.selected.section)(&READ.retain(description, rows, read.is_complete())?)

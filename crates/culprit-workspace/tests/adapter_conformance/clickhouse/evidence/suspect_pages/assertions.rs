@@ -30,7 +30,7 @@ pub(in crate::adapter_conformance::clickhouse) fn evidence(
         let [TelemetryRecord::Operational(row)] = records.as_mut_slice() else {
             panic!("expected one retained history point");
         };
-        let ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlSuspectPages(point))) = &mut row.body else {
+        let ObservationBody::Engine(EngineFact::Mssql(MssqlFact::SuspectPages(point))) = &mut row.body else {
             panic!("expected a retained history point");
         };
         point.row.retained_rows = culprit_model::Counter::parse(ACTIVE_RETAINED_ROWS).unwrap();

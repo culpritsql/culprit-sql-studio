@@ -58,6 +58,13 @@ fn coverage(capture: &CollectionDescription) -> &[StateSourceCoverage] {
     }
 }
 
+/// The record as an export and every report have it.
+fn exported(on: &str, capture: &CollectionDescription, record: &TelemetryRecord) -> TelemetryRecord {
+    let identity = CaptureIdentity { observation_id: "a-recorded-read".into(), revision: None };
+    let exported = ExportedRecord::new(capture, &identity, record.clone());
+    exported.unwrap_or_else(|error| panic!("{on}: its row can't be exported: {error:?}")).record
+}
+
 #[tokio::test]
 async fn a_read_sends_what_it_declares_and_its_rows_keep_their_promises() {
     let mut wrong = Vec::new();
@@ -95,12 +102,15 @@ async fn a_read_sends_what_it_declares_and_its_rows_keep_their_promises() {
                 assert!(read.sources.contains(&row.source), "{on}: the row has another source: {}", row.source);
                 assert!(keys.insert(row.key.clone()), "{on}: two rows have the same key");
                 assert!(record.is_valid(), "{on}: its own row is invalid");
+                let shown = serde_json::to_string(&exported(&on, &capture, record)).unwrap();
+                assert!(!shown.contains(CUSTOMER_VALUE), "{on} exports a customer's value: {shown}");
                 let archived = record.validate_retained_native_row(&capture);
                 assert!(archived.is_ok(), "{on}: the archive refuses its own row: {archived:?}");
                 let saved = serde_json::to_value(record).unwrap();
                 let again: TelemetryRecord = serde_json::from_value(saved.clone()).unwrap();
                 assert_eq!(serde_json::to_value(again).unwrap(), saved, "{on}: a saved row comes back as another one");
                 let Some(fact) = row.fact else {
+                    assert!(!matches!(read.reader(), Reader::Declared(_)), "{on} saved {record:?}");
                     masks_its_texts(&on, &server, &saved);
                     continue;
                 };
@@ -147,7 +157,11 @@ fn row<'a>(capture: &'a CollectionDescription, record: &'a TelemetryRecord) -> R
             fact: ObjectDefinitionFact::Engine(EngineFact::Mssql(fact)),
             ..
         }) => Row { source, key: key.clone(), fact: Some(fact), is_a_definition: true },
-        other => panic!("a read of the table saved {other:?}"),
+        // Every engine has rows like this one. Its key is the one that an export gives it.
+        other => {
+            let key = format!("{:?}", other.native_identity());
+            Row { source: &capture.source, key, fact: None, is_a_definition: false }
+        }
     }
 }
 

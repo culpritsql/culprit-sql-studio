@@ -38,7 +38,7 @@ pub const QUESTIONS: Questions = Questions {
                 "mssql.process-cpu",
                 "mssql.numa-nodes",
                 "mssql.database-performance-counters",
-                crate::suspect_pages::READ.recipe.id,
+                "mssql.suspect-pages",
                 "mssql.tuning",
                 "mssql.agent-jobs",
                 "mssql.cdc",

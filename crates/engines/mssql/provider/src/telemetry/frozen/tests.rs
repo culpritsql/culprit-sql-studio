@@ -10,13 +10,11 @@ use culprit_mssql_knowledge::query_store::reads::history::fixture::opening;
 use culprit_mssql_knowledge::{
     agent_jobs::reads::inventory::AgentJobsRequest,
     catalog::reads::settings::capture::SettingsRequest,
-    local_point::LocalPoint,
     native_failures::reads::NativeFailuresRequest,
     operations::{change_capture::MssqlChangeCaptureFamily, reads::cleanup::CleanupRequest},
     query_store::snapshot::QueryPlanPoint,
     replication::reads::capture::ReplicationRequest,
     resources::reads::history::pool::settings::capture::PoolSettingsRequest,
-    resources::{counter_capture::WaitCounterRequest, processor_capture::ProcessorRead},
     safety::{Admission, Owner},
 };
 use culprit_protocol::{CollectionBudget, CollectionSubject};
@@ -126,38 +124,6 @@ pub(in crate::telemetry) async fn settings(read: &CaptureRead) -> Vec<Captured> 
 pub(in crate::telemetry) async fn pool_settings(read: &CaptureRead) -> Vec<Captured> {
     let script = |_| (pool_settings::pool_subject(), vec![pool_settings::replies()]);
     captured(read, PoolSettingsRequest, script, |frame| vec![frame.coverage.source.clone()]).await
-}
-
-pub(in crate::telemetry) async fn counters(read: &CaptureRead) -> Vec<Captured> {
-    use crate::telemetry::state::{pool_current, shared_tests, tests, wait_counters};
-    let script = |owner| match owner {
-        Owner::Instance => (shared_tests::subject(), vec![wait_counters::tests::replies(3)]),
-        Owner::CurrentPool => (pool_current::tests::subject(), vec![pool_current::tests::replies()]),
-        _ => (CollectionSubject::Database, vec![tests::point_replies(Ok(vec![pool_current::tests::wait()]))]),
-    };
-    captured(read, WaitCounterRequest, script, |frame| vec![frame.coverage.source.clone()]).await
-}
-
-pub(in crate::telemetry) async fn processors(read: &CaptureRead) -> Vec<Captured> {
-    use crate::telemetry::state::{numa_node_tests, process_cpu, shared_tests::subject};
-    let sources = |frame: &Frame<ProcessorRead>| frame.sources.iter().map(|row| row.source.clone()).collect();
-    if read.id == "mssql.process-cpu" {
-        let script = |_| (subject(), vec![process_cpu::tests::replies()]);
-        return captured(read, ProcessorRead::ProcessCpu, script, sources).await;
-    }
-    let script = |_| (subject(), [true, false].map(numa_node_tests::layout_replies).into());
-    captured(read, ProcessorRead::NumaNodes, script, sources).await
-}
-
-pub(in crate::telemetry) async fn local_point(read: &CaptureRead) -> Vec<Captured> {
-    use crate::telemetry::state::{database_counters, suspect_pages};
-    let sources = |frame: &Frame<LocalPoint>| vec![frame.coverage.source.clone()];
-    let (point, replies): (_, fn() -> Replies) = if read.id == "mssql.suspect-pages" {
-        (LocalPoint::SuspectPages, suspect_pages::tests::replies)
-    } else {
-        (LocalPoint::DatabasePerformanceCounters, database_counters::tests::replies)
-    };
-    captured(read, point, |_| (CollectionSubject::Database, vec![replies()]), sources).await
 }
 
 pub(in crate::telemetry) async fn query_plan(read: &CaptureRead) -> Vec<Captured> {

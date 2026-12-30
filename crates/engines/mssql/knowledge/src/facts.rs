@@ -26,7 +26,6 @@ use crate::resources::readable_history::MssqlReadableResourceHistory;
 use crate::resources::session_read::MssqlSessionReadWork;
 use crate::resources::session_read::qualification::accounting::MssqlQualificationReadWork;
 use crate::resources::space::MssqlOperationalSpace;
-use crate::suspect_pages::SuspectPageSample;
 use crate::workload_advice::capture::TuningEvidence;
 use crate::workload_advice::originals::{NativeForcedPlan, NativeQueryHint, NativeTuningRecommendation};
 use culprit_model::resources::FileIoCounters;
@@ -146,9 +145,6 @@ macro_rules! declare_facts {
             /// How much of a transaction log, of tempdb or of a filegroup is in use.
             #[serde(rename = "operational-space")]
             MssqlOperationalSpace(Box<MssqlOperationalSpace>),
-            /// What the server keeps about damaged pages of a database, with the clock and the key of its own read.
-            #[serde(rename = "suspect-pages")]
-            MssqlSuspectPages(Box<SuspectPageSample>),
             DatabaseProperties(Box<DatabasePropertiesObservation>),
             MssqlInstanceResources(Box<MssqlInstanceResourceObservation>),
             MssqlExtendedEvent(Box<MssqlExtendedEventObservation>),
@@ -430,7 +426,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             // Rows without a statement, a plan or an expression.
             Self::MssqlDatabaseFile(_)
             | Self::MssqlOperationalSpace(_)
-            | Self::MssqlSuspectPages(_)
             | Self::DatabaseProperties(_)
             | Self::MssqlInstanceResources(_)
             | Self::MssqlAgentJob(_)
@@ -527,7 +522,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             Self::MssqlAgentContext(point) => point.key(),
             Self::MssqlQueryCompilation(compilation) => compilation.key(),
             Self::MssqlDatabaseFile(file) => file.key(),
-            Self::MssqlSuspectPages(sample) => Ok(sample.key.clone()),
             Self::DatabaseProperties(point) => point.key(),
             Self::MssqlInstanceResources(point) => point.key(),
             Self::HyperscaleLogComponent(point) => point.key(),
@@ -648,7 +642,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::ReadableSecondaryRecoveryScope
             | Self::MssqlDatabaseFile(_)
             | Self::MssqlOperationalSpace(_)
-            | Self::MssqlSuspectPages(_)
             | Self::DatabaseProperties(_)
             | Self::MssqlInstanceResources(_)
             | Self::MssqlExtendedEvent(_)
@@ -785,7 +778,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             // Names, IDs, states, clocks and counts.
             Self::MssqlDatabaseFile(_)
             | Self::MssqlOperationalSpace(_)
-            | Self::MssqlSuspectPages(_)
             | Self::DatabaseProperties(_)
             | Self::MssqlInstanceResources(_)
             | Self::MssqlAgentJob(_)
@@ -1045,9 +1037,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row> culprit_pro
                 source == crate::pressure_checks::allocation::FILE_CAPACITY_SOURCE && file.is_valid()
             }
             Self::MssqlOperationalSpace(space) => space.matches_sample_source(source),
-            Self::MssqlSuspectPages(sample) => {
-                source == crate::suspect_pages::SOURCE && crate::suspect_pages::valid_sample(sample)
-            }
             Self::DatabaseProperties(point) => {
                 source == crate::catalog::database_properties::DATABASE_PROPERTIES_SOURCE && point.is_valid()
             }

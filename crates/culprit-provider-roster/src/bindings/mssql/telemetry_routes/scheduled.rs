@@ -16,7 +16,7 @@ use culprit_mssql_provider::{
 };
 use culprit_protocol::{RecipePurpose, SourceDomain, recipes::RecipeSubject};
 use futures_util::FutureExt;
-use state::{counters_and_processors as counters, fixtures, operational, settings_and_points as points};
+use state::{fixtures, operational, settings_and_points as points};
 use std::panic::AssertUnwindSafe;
 
 /// An approved capture first looks at the load. The scripts of the ordinary captures don't answer that.
@@ -38,9 +38,6 @@ fn servers(id: &str, subject: RecipeSubject) -> Vec<MssqlProvider> {
         "mssql.deadlock-history" => vec![events::quiet_replies(false)],
         "mssql.system-health-deadlocks" => vec![events::quiet_replies(true)],
         "mssql.settings" => vec![points::azure_settings_replies(), points::boxed_settings_replies()],
-        "mssql.wait-counters" => vec![points::azure_wait_replies()],
-        "mssql.pool-wait-counters" => vec![counters::pool_wait_replies()],
-        "mssql.instance-wait-counters" => [3, 8].map(counters::instance_wait_replies).into(),
         "mssql.plan-cache-summary" => vec![points::plan_cache_replies()],
         "mssql.cleanup" => {
             vec![cleanup::azure_replies(true), cleanup::azure_replies(false), cleanup::cleanup_adr_replies(true)]

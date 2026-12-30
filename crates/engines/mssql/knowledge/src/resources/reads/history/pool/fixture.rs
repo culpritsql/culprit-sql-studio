@@ -33,6 +33,20 @@ pub fn settings_member(at: &str) -> NativeRow {
     )
 }
 
+/// The same with what a read of the pool's present state asks about its member.
+pub fn current_member(at: &str) -> NativeRow {
+    let row = settings_member(at);
+    let extra = [
+        ("selected_database_id", Val::Int(7)),
+        ("database_id", Val::Int(7)),
+        ("pool_engine_edition", Val::Int(5)),
+        ("native_tier", Val::Text("General Purpose".into())),
+        ("server_performance_state", Val::Int(1)),
+        ("metadata_visibility", Val::Int(1)),
+    ];
+    NativeRow::new(row.columns().map(|(name, value)| (name, value.clone())).chain(extra))
+}
+
 pub fn settings_point(at: &str) -> NativeRow {
     let extra = [
         ("selected_database_id", Val::Int(7)),

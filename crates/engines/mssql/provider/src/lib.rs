@@ -138,8 +138,8 @@ pub use culprit_mssql_knowledge::{
     replication::reads::capture::ReplicationRequest,
     request_work::{self, execution_profile::NativeExecutionFocus},
     resources::{
-        counter_capture::WaitCounterRequest, processor_capture::ProcessorRead,
-        reads::history::pool::settings::capture::PoolSettingsRequest,
+        processor_capture::ProcessorRead,
+        reads::{counters::WaitCounterRequest, history::pool::settings::capture::PoolSettingsRequest},
     },
     session::{FrozenDeclaration, FrozenRequest, Opening, StreamRequest},
     source_read::logical::capture::LogicalRequest,

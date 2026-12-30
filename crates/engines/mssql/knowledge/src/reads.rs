@@ -127,6 +127,13 @@ macro_rules! every_read {
                     => PageWaitWriters(crate::request_work::page_waits::writers::PageWaitWriterObservation<Request>);
                 PageTaskHolders = crate::activity::reads::held::page_targets::holders::PageTaskHolders
                     => PageTaskHolders(crate::request_work::page_waits::holders::PageTaskHolderObservation<Request>);
+                WaitCounters = crate::resources::reads::counters::WaitCounters => ;
+                ProcessCpu = crate::resources::reads::processors::ProcessCpu => ;
+                NumaNodes = crate::resources::reads::numa_nodes::NumaNodes => ;
+                DatabasePerformanceCounters
+                    = crate::resources::reads::performance::database::DatabasePerformanceCounters => ;
+                SuspectPages = crate::suspect_pages::SuspectPages
+                    => SuspectPages(crate::suspect_pages::SuspectPageSample);
             }
             shared {
                 crate::activity::reads::held::blocking::BlockingChain => ;
@@ -145,6 +152,8 @@ macro_rules! every_read {
                 crate::activity::reads::held::page_targets::SharedTempdbPageWaitTargets => ;
                 crate::activity::reads::held::page_targets::FocusedPageWait => ;
                 crate::activity::reads::held::page_targets::FocusedSharedTempdbPageWait => ;
+                crate::resources::reads::counters::InstanceWaitCounters => ;
+                crate::resources::reads::counters::PoolWaitCounters => ;
             }
         }
     };

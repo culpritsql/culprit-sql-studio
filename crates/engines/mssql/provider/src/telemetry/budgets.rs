@@ -97,8 +97,7 @@ mod tests {
             assert_eq!(bind(recipe.limit, &caller).max_queries, 1);
             assert!(after_setup(bind(recipe.limit, &caller)).is_err());
         }
-        let source = &culprit_mssql_knowledge::suspect_pages::READ.recipe;
-        assert_eq!(bounded(source.id, &upper), source.budget);
+        assert_eq!(bounded("mssql.suspect-pages", &upper), culprit_mssql_knowledge::suspect_pages::BUDGET);
         let query_history = declared("mssql.query-history");
         let history = declared_budget(query_history);
         assert_eq!(history.max_queries, 128);

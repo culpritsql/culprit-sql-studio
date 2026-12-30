@@ -1,6 +1,14 @@
 //! One explicit selected population shares the native counter decoder and held source; names alone grant nothing.
 use super::*;
+use crate::capture_recipes::{CaptureLimit, Reader, Selects};
+use crate::dataset::{MssqlDataset, PlainSubject, SAMPLES, Unscoped, UnscopedRead};
+use crate::local_point::database_counter_budget;
 use crate::local_source::Context;
+#[cfg(any(test, feature = "native-test-support"))]
+use crate::reads::Answers;
+use crate::reads::{
+    Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, OwnRead, ReadId, Recipe, Repeats, WithoutRights,
+};
 use crate::resources::COUNTER_COLUMNS;
 use crate::resources::performance::{
     DATABASE_PERFORMANCE_COUNTER_PROFILE, DATABASE_PERFORMANCE_NAME_PROPERTY, PERFORMANCE_COUNTER_CLOCK_PROPERTY,
@@ -8,15 +16,65 @@ use crate::resources::performance::{
 };
 use crate::row::NativeRow;
 use crate::row::{integer, optional_integer, optional_text, text};
+use crate::safety::{Admission, DeclaredSql, Owner};
 use crate::sql_parameter::SqlParameter;
 use crate::sql_time::native_time;
 use culprit_model::ObservationBounds;
+use culprit_model::derived_diagnosis::EvidenceUse;
 use culprit_model::native_counters::NativeCounterSet;
 use culprit_model::time::canonical_time;
+use culprit_protocol::{DatasetFields, RecipePurpose, recipes::RecipeSubject, saved_scan::ScanUse};
 use std::collections::BTreeMap;
 
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
+
+/// The performance counters of one database.
+pub struct DatabasePerformanceCounters;
+
+impl DeclaredRecipe for DatabasePerformanceCounters {
+    const RECIPE: Recipe<Self> = Recipe {
+        id: ReadId::new("mssql.database-performance-counters"),
+        version: 3,
+        purpose: RecipePurpose::Investigation,
+        subjects: &[RecipeSubject::Database],
+        editions: crate::platform::BOXED_EDITIONS,
+        rights: crate::rights::BOXED_STATE,
+        without_rights: WithoutRights::Refused,
+        parts: &[],
+        limit: CaptureLimit::Inclusive(database_counter_budget),
+        cost: Cost::Unmeasured("not measured yet"),
+        repeats: Repeats::WhenAsked,
+        builtin_safety: false,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::State(&[Owner::LocalDatabase]),
+            statements: |_, _| Ok(vec![query(PROFILE.database_field_ids.len() + 1)?]),
+        },
+    };
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn recordings() -> Vec<Answers> {
+        vec![vec![(&["sys.dm_os_performance_counters"], fixture::recorded())]]
+    }
+}
+
+impl OwnRead for DatabasePerformanceCounters {
+    const SELECTS: Selects = Selects::Dataset(DatasetFields::Native(MssqlDataset::DatabasePerformanceCounters));
+    const SOURCES: &'static [&'static str] = &[crate::read_sources::resources::PERFORMANCE_COUNTERS.id];
+    const READER: Reader = Reader::LocalPoint;
+}
+
+impl FillsDataset for DatabasePerformanceCounters {
+    const CAPTURES: Captures<Self> = Captures {
+        of: CapturesOf::THIS,
+        streams: SAMPLES,
+        plain_subject: PlainSubject::Any,
+        complete_without_scope: true,
+        unscoped: Unscoped::Always(UnscopedRead::Refused),
+        answered_by: None,
+        read_by: ScanUse::EvidenceOnly(EvidenceUse::Report),
+    };
+}
 
 pub fn query(limit: usize) -> Result<String> {
     let profile = &PROFILE;

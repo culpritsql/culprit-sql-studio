@@ -7,8 +7,8 @@ use culprit_model::error::Result;
 use culprit_mssql::{
     dataset::MssqlDataset,
     resources::{
-        counter_capture::{CounterFrame, WaitCounterRequest},
         pool,
+        reads::counters::{CounterFrame, WaitCounterRequest},
     },
 };
 

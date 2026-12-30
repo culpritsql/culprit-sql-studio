@@ -110,7 +110,6 @@ where
             | Self::ReadableSecondaryRecoveryScope
             | Self::MssqlDatabaseFile(_)
             | Self::MssqlOperationalSpace(_)
-            | Self::MssqlSuspectPages(_)
             | Self::DatabaseProperties(_)
             | Self::MssqlInstanceResources(_)
             | Self::MssqlExtendedEvent(_)

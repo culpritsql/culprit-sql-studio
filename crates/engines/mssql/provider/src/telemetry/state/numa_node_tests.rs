@@ -7,8 +7,7 @@ use crate::{
     value::Val,
 };
 use culprit_mssql_knowledge::resources::{
-    native_fields::MssqlNativeField,
-    numa_nodes::{MssqlNumaNodeKind, NumaNodeRead},
+    numa_nodes::MssqlNumaNodeKind,
     processor_capture::{
         ProcessorPopulation,
         ProcessorRead::{self, NumaNodes},
@@ -25,21 +24,6 @@ fn capture(io: FakeRead, subject: &CollectionSubject, caller: &CollectionBudget)
 fn source(total: u32, deny_cpu: bool, changed: bool) -> Scripted<ProcessorRead> {
     let io = replies(deny_cpu, changed, "2020-01-01T06:02:01Z").with_generation(1);
     capture(io, &super::shared_tests::subject(), &budget(total)).unwrap()
-}
-/// A server that shows every column, or only those that each supported version has.
-pub(in crate::telemetry) fn layout_replies(every_column: bool) -> Vec<crate::read::ReadResult<Vec<crate::value::Rec>>> {
-    let mut replies = node_replies(false, false, "2020-01-01T06:02:01Z");
-    if !every_column {
-        for (index, kind) in [(3, MssqlNumaNodeKind::Cpu), (5, MssqlNumaNodeKind::Memory)] {
-            let (required, missing): (Vec<_>, Vec<_>) = kind.fields().iter().partition(|field| field.required_column);
-            let named = |field: &&MssqlNativeField| crate::value::Rec::of(&[("name", Val::Text(field.name.into()))]);
-            replies[index] = Ok(required.iter().map(named).collect());
-            let Ok(rows) = &replies[index + 1] else { panic!("a row of nodes") };
-            let missing: Vec<_> = missing.iter().map(|field| (field.name, Val::Null)).collect();
-            replies[index + 1] = Ok(vec![replace(&rows[0], &missing)]);
-        }
-    }
-    replies
 }
 fn replies(deny_cpu: bool, changed: bool, final_at: &str) -> FakeRead {
     FakeRead::new(node_replies(deny_cpu, changed, final_at))

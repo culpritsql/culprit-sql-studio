@@ -1,17 +1,206 @@
 //! The waits of a database, of a server and of an elastic pool, each with its own proof.
-use crate::activity::WaitSample;
-use crate::activity::profile::ActivityBinding;
+use crate::activity::{WaitSample, WaitScope, profile::ActivityBinding, waits_sql};
+use crate::capture_recipes::{CaptureLimit, Reader, Selects};
 use crate::database_identity::{GovernanceProjection, profile};
-use crate::resources::counter_capture::{CounterFrame, WaitCounterRequest};
+use crate::dataset::{DatabaseAnalysis, MssqlDataset, PlainSubject, Unscoped};
+use crate::platform::{ENGINE_EDITION_AZURE_SQL_DATABASE, INSTANCE_RESOURCE_EDITIONS};
+#[cfg(any(test, feature = "native-test-support"))]
+use crate::reads::Answers;
+use crate::reads::{
+    Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, OwnRead, ReadId, Recipe, Repeats, WithoutRights,
+};
 use crate::resources::pool::{MssqlPoolCurrentAuthority, MssqlPoolScopeQualification};
 use crate::rights;
 use crate::row::invalid_data;
+use crate::safety::{Admission, DeclaredSql, Owner};
 use crate::session::{FrozenRequest, MAX_BUFFERED_FAMILY_ROWS, Opening, SqlServerSession, source_failure};
 use crate::subject;
 use crate::subject::observation::HeldSubject;
 use crate::subject::{DatabaseAuthority, Identity};
+use culprit_model::error::DeclaredRight;
 use culprit_model::{Error, ErrorCode, ObservationBounds, Result, SharedResourceKind, StateSourceCoverage};
-use culprit_protocol::{CollectionStop, CollectionSubject, NativeReadContext};
+use culprit_protocol::{
+    CollectionBudget, CollectionStop, CollectionSubject, CollectionTarget, DatasetFields, NativeReadContext,
+    RecipePurpose, TelemetryStream, recipes::RecipeSubject, saved_scan::ScanUse,
+};
+
+/// The waits of one Azure SQL database.
+pub struct WaitCounters;
+/// The waits of a whole server.
+pub struct InstanceWaitCounters;
+/// The waits of an elastic pool.
+pub struct PoolWaitCounters;
+
+/// Where one of the three finds its waits, and who may see them.
+struct Waits {
+    subject: &'static [RecipeSubject],
+    editions: &'static [i64],
+    rights: &'static [DeclaredRight],
+    unmeasured: &'static str,
+    sql: DeclaredSql,
+}
+
+const fn recipe<Read>(id: ReadId<Read>, version: u32, waits: Waits) -> Recipe<Read> {
+    let Waits { subject, editions, rights, unmeasured, sql } = waits;
+    Recipe {
+        id,
+        version,
+        purpose: RecipePurpose::Baseline,
+        subjects: subject,
+        editions,
+        rights,
+        without_rights: WithoutRights::Refused,
+        parts: &[],
+        limit: CaptureLimit::Inclusive(wait_budget),
+        cost: Cost::Unmeasured(unmeasured),
+        repeats: Repeats::EverySeconds(300),
+        builtin_safety: true,
+        measured_profile: true,
+        sql,
+    }
+}
+
+const WAITS: DatasetFields<MssqlDataset> = DatasetFields::Native(MssqlDataset::WaitCounters);
+
+#[cfg(any(test, feature = "native-test-support"))]
+fn recordings() -> Vec<Answers> {
+    use crate::activity::reads::waits::fixture::row;
+    vec![vec![(&["_wait_stats"], vec![row("WRITELOG", 9_007_199_254_740_993), row("SLEEP_TASK", 10)])]]
+}
+
+impl DeclaredRecipe for WaitCounters {
+    const RECIPE: Recipe<Self> = recipe(
+        ReadId::new("mssql.wait-counters"),
+        3,
+        Waits {
+            subject: &[RecipeSubject::Database],
+            editions: &[ENGINE_EDITION_AZURE_SQL_DATABASE],
+            rights: rights::AZURE_STATE,
+            unmeasured: "not measured yet",
+            sql: DeclaredSql {
+                admission: Admission::State(&[Owner::AzureDatabase]),
+                statements: |_, _| Ok(vec![waits_sql(WaitScope::Database)]),
+            },
+        },
+    );
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn recordings() -> Vec<Answers> {
+        recordings()
+    }
+}
+
+impl OwnRead for WaitCounters {
+    const SELECTS: Selects = Selects::Dataset(WAITS);
+    const SOURCES: &'static [&'static str] = &[crate::sources::WAITS.name];
+    const READER: Reader = Reader::Counters;
+}
+
+/// The captures of the other two are the same.
+impl FillsDataset for WaitCounters {
+    const CAPTURES: Captures<Self> = Captures {
+        of: CapturesOf::THIS,
+        streams: &[TelemetryStream::WaitCounterSamples],
+        plain_subject: PlainSubject::Any,
+        complete_without_scope: true,
+        unscoped: Unscoped::RefusedForPool,
+        answered_by: None,
+        read_by: ScanUse::Read(DatabaseAnalysis::Waits),
+    };
+}
+
+impl DeclaredRecipe for InstanceWaitCounters {
+    const RECIPE: Recipe<Self> = recipe(
+        ReadId::new("mssql.instance-wait-counters"),
+        2,
+        Waits {
+            subject: &[RecipeSubject::Shared(SharedResourceKind::Instance)],
+            editions: INSTANCE_RESOURCE_EDITIONS,
+            rights: rights::INSTANCE_STATE,
+            unmeasured: "not measured yet",
+            sql: DeclaredSql {
+                admission: Admission::State(&[Owner::Instance]),
+                statements: |_, _| Ok(vec![waits_sql(WaitScope::Server)]),
+            },
+        },
+    );
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn recordings() -> Vec<Answers> {
+        recordings()
+    }
+}
+
+impl OwnRead for InstanceWaitCounters {
+    const SELECTS: Selects = Selects::Dataset(WAITS);
+    const SOURCES: &'static [&'static str] = &[crate::sources::WAITS.name];
+    const READER: Reader = Reader::Counters;
+}
+
+impl DeclaredRecipe for PoolWaitCounters {
+    const RECIPE: Recipe<Self> = recipe(
+        ReadId::new("mssql.pool-wait-counters"),
+        1,
+        Waits {
+            subject: &[RecipeSubject::Shared(SharedResourceKind::Pool)],
+            editions: &[ENGINE_EDITION_AZURE_SQL_DATABASE],
+            rights: rights::POOL_STATE,
+            unmeasured: "only Azure SQL Database answers it",
+            sql: DeclaredSql {
+                admission: Admission::State(&[Owner::CurrentPool]),
+                statements: |_, _| Ok(vec![waits_sql(WaitScope::ElasticPool)]),
+            },
+        },
+    );
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn recordings() -> Vec<Answers> {
+        recordings()
+    }
+}
+
+impl OwnRead for PoolWaitCounters {
+    const SELECTS: Selects = Selects::Dataset(WAITS);
+    const SOURCES: &'static [&'static str] = &[crate::sources::WAITS.name];
+    const READER: Reader = Reader::Counters;
+}
+
+/// Asks for the waits of the database, of the server or of the elastic pool that the request names.
+#[derive(Clone, Copy)]
+pub struct WaitCounterRequest;
+
+pub fn wait_budget(caller: &CollectionBudget) -> CollectionBudget {
+    // Includes both clocks, original/final authority, source and owned session setup.
+    caller.intersection(&CollectionBudget {
+        max_queries: 8,
+        max_snapshot_rows: 500,
+        page_rows: 500,
+        page_bytes: 256 * 1024,
+        total_bytes: 1024 * 1024,
+        statement_timeout_ms: 1000,
+        total_timeout_ms: 15000,
+        ..CollectionBudget::upper_limits()
+    })
+}
+const SHARED_WAIT_COUNTERS_CAPTURE_SOURCE: &str = "shared-wait-counter-state";
+const WAIT_COUNTERS_CAPTURE_SOURCE: &str = "wait-counter-state";
+
+pub struct CounterFrame {
+    pub context: NativeReadContext,
+    pub pool: Option<MssqlPoolCurrentAuthority>,
+    pub coverage: StateSourceCoverage,
+    pub rows: Vec<WaitSample>,
+}
+
+impl CounterFrame {
+    /// What the capture calls itself. Only a pool has the authority of one.
+    pub fn capture_source(&self) -> Option<&'static str> {
+        match (&self.pool, &self.context.target) {
+            (Some(_), CollectionTarget::Shared(_)) => Some(crate::resources::pool::MSSQL_POOL_CURRENT_SOURCE),
+            (None, CollectionTarget::Shared(_)) => Some(SHARED_WAIT_COUNTERS_CAPTURE_SOURCE),
+            (None, CollectionTarget::Database(_)) => Some(WAIT_COUNTERS_CAPTURE_SOURCE),
+            (Some(_), CollectionTarget::Database(_)) | (_, CollectionTarget::ConfiguredConnection(_)) => None,
+        }
+    }
+}
+
 struct Original {
     owner: Identity,
     context: NativeReadContext,
@@ -73,7 +262,7 @@ impl Capture {
             };
             if let Some(code) = code {
                 let error = Error::new(code, culprit_model::t!("collection.unsupported"));
-                return Ok((source_failure(source, error, rights::POOL_STATE)?, Vec::new()));
+                return Ok((source_failure(source, error, PoolWaitCounters::RECIPE.rights)?, Vec::new()));
             }
         }
         if self.max_rows == 0 {
@@ -82,9 +271,9 @@ impl Capture {
         held.admit(io).await?;
         let limit = self.max_rows.min(MAX_BUFFERED_FAMILY_ROWS);
         let (scope, rights) = match owner {
-            Identity::PoolCurrent(_) => (Scope::ElasticPool, rights::POOL_STATE),
-            Identity::Instance(_) => (Scope::Server, rights::INSTANCE_STATE),
-            _ => (Scope::Database, rights::AZURE_STATE),
+            Identity::PoolCurrent(_) => (Scope::ElasticPool, PoolWaitCounters::RECIPE.rights),
+            Identity::Instance(_) => (Scope::Server, InstanceWaitCounters::RECIPE.rights),
+            _ => (Scope::Database, WaitCounters::RECIPE.rights),
         };
         let result = waits::read(io, scope, limit).await.map_err(crate::session::ReadError::into_error);
         held.confirm_after(io, &result)?;
@@ -180,3 +369,6 @@ impl crate::session::FrozenDeclaration for Capture {
         Ok(confirmed)
     }
 }
+
+#[cfg(test)]
+mod tests;

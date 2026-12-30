@@ -11,7 +11,7 @@ use culprit_mssql_knowledge::catalog::reads::settings::capture::SettingsRequest;
 use culprit_mssql_knowledge::operations::storage::OperationalRows;
 use culprit_mssql_knowledge::query_store::snapshot::{QueryPlanPoint, QueryPlanRows};
 use culprit_mssql_knowledge::reads::{Point, ReadRow};
-use culprit_mssql_knowledge::resources::counter_capture::WaitCounterRequest;
+use culprit_mssql_knowledge::resources::reads::counters::WaitCounterRequest;
 
 fn identity() -> Rec {
     Rec::of(&[

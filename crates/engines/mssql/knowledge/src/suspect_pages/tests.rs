@@ -1,5 +1,5 @@
 use culprit_model::{DatabaseIdentity, EngineId, SourceContinuity};
-use culprit_protocol::{CollectionDescriptionFields, CollectionTarget};
+use culprit_protocol::{CollectionDescriptionFields, CollectionTarget, TelemetryStream};
 
 use super::*;
 use crate::authority::fixture::{BOXED_2022, local, point};
@@ -72,10 +72,14 @@ fn routes_use_the_original_scan_and_selected_availability() {
     assert!(!READ.available_on(old, ReadRoute::Selected));
     assert!(!READ.available_on(azure, ReadRoute::Scan));
     assert!(!READ.available_on(azure, ReadRoute::Selected));
-    assert_eq!(READ.recipe.budget.max_snapshot_rows, 1);
-    assert_eq!(READ.recipe.budget.max_queries, 12);
-    assert!(READ.recipe.budget.validate().is_ok());
-    assert!(matches!(READ.recipe.selection(), culprit_protocol::SelectionFields::Snapshot { target: None, .. }));
+    assert_eq!(BUDGET.max_snapshot_rows, 1);
+    assert_eq!(BUDGET.max_queries, 12);
+    assert!(BUDGET.validate().is_ok());
+    let selects = <SuspectPages as crate::reads::OwnRead>::SELECTS;
+    assert!(
+        matches!(selects, Selects::Dataset(DatasetFields::Native(MssqlDataset::SuspectPages))),
+        "it takes no target"
+    );
     let query = READ.query;
     let aggregate = query.find("COUNT_BIG(CASE WHEN event_type IN(1,2,3) THEN 1 END)").unwrap();
     let retained = query.find("COUNT_BIG(*) AS retained_rows").unwrap();
@@ -182,8 +186,8 @@ fn the_selected_capture_is_reserved_by_owner_source_recipe_and_stream() {
     let mut key = culprit_protocol::MeaningKey {
         owner: ID,
         source: culprit_model::SourceId::parse(CAPTURE_SOURCE).unwrap(),
-        stream: READ.recipe.stream,
-        dataset: READ.recipe.id.into(),
+        stream: SuspectPages::CAPTURES.streams[0],
+        dataset: SuspectPages::RECIPE.id.name().into(),
     };
     assert!(READ.owns_retained_read(&key).unwrap());
     key.owner = EngineId::from_static("other-owner");
@@ -191,12 +195,12 @@ fn the_selected_capture_is_reserved_by_owner_source_recipe_and_stream() {
     key.owner = ID;
     key.stream = TelemetryStream::ResourceSamples;
     assert!(READ.owns_retained_read(&key).is_err());
-    key.stream = READ.recipe.stream;
+    key.stream = SuspectPages::CAPTURES.streams[0];
     key.dataset = "another-read".into();
     assert!(READ.owns_retained_read(&key).is_err());
     key.source = culprit_model::SourceId::parse("another-source").unwrap();
     assert!(!READ.owns_retained_read(&key).unwrap());
-    key.dataset = READ.recipe.id.into();
+    key.dataset = SuspectPages::RECIPE.id.name().into();
     assert!(READ.owns_retained_read(&key).is_err());
 }
 

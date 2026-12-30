@@ -5,8 +5,8 @@ use crate::resources::test_support::{FakeRead, replace};
 use crate::telemetry::frozen::tests::{Scripted, scripted};
 use crate::telemetry::state::tests::clock;
 use crate::value::{Rec, Val};
-use culprit_mssql_knowledge::resources::counter_capture::{WaitCounterRequest, wait_budget as bounded_budget};
-use culprit_mssql_knowledge::resources::reads::history::pool::fixture::settings_member;
+use culprit_mssql_knowledge::resources::reads::counters::{WaitCounterRequest, wait_budget as bounded_budget};
+use culprit_mssql_knowledge::resources::reads::history::pool::fixture::current_member as member;
 use std::sync::atomic::Ordering;
 
 const BEFORE: &str = "2020-01-01T06:00:00Z";
@@ -14,23 +14,6 @@ const FROM: &str = "2020-01-01T06:00:01Z";
 const UNTIL: &str = "2020-01-01T06:00:02Z";
 const FINAL: &str = "2020-01-01T06:00:03Z";
 
-fn member(at: &str) -> Rec {
-    let row = settings_member(at);
-    let extra = [
-        ("selected_database_id", Val::Int(7)),
-        ("database_id", Val::Int(7)),
-        ("pool_engine_edition", Val::Int(5)),
-        ("native_tier", Val::Text("General Purpose".into())),
-        ("server_performance_state", Val::Int(1)),
-        ("metadata_visibility", Val::Int(1)),
-    ];
-    Rec::of(
-        &row.columns()
-            .chain(extra.iter().map(|(name, value)| (*name, value)))
-            .map(|(name, value)| (name, value.clone()))
-            .collect::<Vec<_>>(),
-    )
-}
 pub(in crate::telemetry) fn wait() -> Rec {
     Rec::of(&[
         ("wait_type", Val::Text("WRITELOG".into())),

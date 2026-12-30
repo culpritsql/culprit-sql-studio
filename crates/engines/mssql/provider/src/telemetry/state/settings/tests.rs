@@ -10,7 +10,7 @@ use crate::value::{Rec, Val};
 use culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row;
 use culprit_mssql_knowledge::{
     catalog::{reads::settings::capture::SettingsRequest, settings::MssqlSettingsFormat},
-    resources::counter_capture::WaitCounterRequest,
+    resources::reads::counters::WaitCounterRequest,
     session::Opening,
 };
 
@@ -502,7 +502,7 @@ async fn profiled_azure_sql_settings_and_waits_bind_the_same_database_and_verify
     assert_eq!(settings_src.close().await, SourceShutdown::Quiescent);
 
     // 2. WaitCounters under Standard profile on Azure SQL Database (edition = 5).
-    let waits_budget = culprit_mssql_knowledge::resources::counter_capture::wait_budget(&CollectionBudget::default());
+    let waits_budget = culprit_mssql_knowledge::resources::reads::counters::wait_budget(&CollectionBudget::default());
     let approval = crate::telemetry::scripted_profile::builtin(
         frame.context.target.clone(),
         frame.context.partition.clone(),
