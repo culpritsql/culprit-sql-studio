@@ -16,6 +16,20 @@ use culprit_protocol::SourceShutdown;
 mod index_operations;
 mod paired;
 
+#[test]
+fn a_login_without_the_right_to_see_tasks_misses_the_rows_of_tasks_and_no_other() {
+    use crate::reads::{DeclaredRecipe, Hidden};
+    let parts = declared::PageWaitTargets::RECIPE.parts.iter().filter(|part| part.rights == crate::rights::TASKS);
+    let hides: Vec<_> = parts
+        .flat_map(|part| part.hides)
+        .filter_map(|hidden| if let Hidden::Rows(hides) = hidden { Some(hides) } else { None })
+        .collect();
+    let [hides] = hides.as_slice() else { panic!("one rule about rows") };
+    let request = page_wait(42, "PAGELATCH_EX", "7:1:4144");
+    assert!(!hides(&request) && !hides(&NativeRow::of(&[("session_id", Val::Int(42))])));
+    assert!(hides(&replace(&request, &[("task_address", Val::Text("0000000000000042".into()))])));
+}
+
 #[tokio::test]
 async fn boxed_native_recovery_and_file_context_qualify_local_mapping_without_a_guessed_incarnation() {
     let selected = replace(&boxed_context(), &[("database_file_create_lsn", Val::Null)]);

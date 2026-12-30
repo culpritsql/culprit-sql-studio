@@ -15,7 +15,7 @@ use culprit_model::{CaptureIdentity, CaptureRevision, Result};
 use culprit_mssql_portable::reports::page_writers::PageWriterRelation;
 use culprit_protocol::{
     CollectionBudget, CollectionStop, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity,
-    REPRESENTATION_VERSION, SourceShutdown, TelemetryStream, batch_id,
+    REPRESENTATION_VERSION, SourcePartition, SourceShutdown, TelemetryStream, batch_id,
 };
 
 fn native_wire_size(row: &NativeWriterObservation, limit: usize) -> Result<usize> {
@@ -407,6 +407,31 @@ async fn selected_native_access_binding_distinguishes_read_other_unsupported_and
         PageWriterRelation::Unsupported,
         "missing index metadata is not proof of another target"
     );
+}
+
+#[tokio::test]
+async fn a_plan_is_read_only_for_a_known_server_and_a_page_that_can_be_told_again() {
+    let focus = writer_lookup().await;
+    let native = crate::activity::reads::held::database_context::fixture::test_azure_authority(&context()).unwrap();
+    let known = NativeReadContext {
+        target: focus.waiter.origin.as_origin().target.clone(),
+        partition: native.source_partition().unwrap(),
+        observed_from: "2020-01-01T06:00:00Z".into(),
+        observed_until: "2020-01-01T06:00:00Z".into(),
+        database_writable: Some(true),
+    };
+    let unknown = NativeReadContext { partition: SourcePartition::Target, ..known.clone() };
+    assert!(unknown.is_valid() && unknown.target.database().is_some());
+    let mut unexplained = focus.target.clone();
+    hide_object(&mut unexplained);
+    unexplained.object_lookup = None;
+    let stop = |target, context| match plan::classify(&write_plan(), STATEMENT, target, context) {
+        Ok(access) => panic!("{:?}", access.relation),
+        Err(error) => CollectionStop::from_error(&error),
+    };
+    assert!(plan::classify(&write_plan(), STATEMENT, &focus.target, &known).is_ok());
+    assert_eq!(stop(&focus.target, &unknown), CollectionStop::InvalidPage);
+    assert_eq!(stop(&unexplained, &known), CollectionStop::InvalidPage);
 }
 
 #[tokio::test]

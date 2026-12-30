@@ -44,6 +44,19 @@ fn read_only_and_different_targets_require_positive_native_evidence() {
 }
 
 #[test]
+fn a_write_to_an_index_of_a_table_without_a_clustered_one_is_no_write_to_its_rows() {
+    let classified = |operator: &str| {
+        let rows = WrittenObject { schema: "sales", table: "order.items", index: None };
+        planned_writes(&plan("INSERT", operator), "submitted", WriteTarget { database: "shop", object: Some(rows) }, 1)
+    };
+    let to_the_rows = WRITE.replace("Clustered Index Insert", "Table Insert").replace(" Index=\"[PK]]items]\"", "");
+    let own = MssqlPageWriteAccess { node_id: 10, operation: PageWriteOperation::Insert };
+    assert_eq!(classified(&to_the_rows), Some(PlannedWrites::Target(vec![own])));
+    let to_an_index = WRITE.replace("Clustered Index Insert", "Index Insert");
+    assert_eq!(classified(&to_an_index), Some(PlannedWrites::OtherTarget));
+}
+
+#[test]
 fn a_plan_still_tells_whether_it_writes_to_the_database_of_a_target_without_a_name() {
     let classified = |kind, operators: &str| {
         planned_writes(&plan(kind, operators), "submitted", WriteTarget { object: None, ..target() }, 1)

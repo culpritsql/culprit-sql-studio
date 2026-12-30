@@ -320,6 +320,42 @@ mod tests {
         }
     }
 
+    /// Whoever says what a plan writes to has to have the plan, its name and the statement that it belongs to.
+    #[test]
+    fn a_plan_says_what_it_writes_to_only_with_its_name_and_its_statement() {
+        let whole = crate::test_support::page_waits::writer().2.candidates.remove(0);
+        assert!(whole.is_valid() && whole.plan.is_available() && whole.plan_identity.is_some());
+        let missing = || DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing };
+        let told = |relation, change: fn(&mut PageWaitWriterCandidate<MssqlActivityPoint>)| {
+            let mut told = PageWaitWriterCandidate { relation, binding: None, ..whole.clone() };
+            change(&mut told);
+            told
+        };
+        let without_plan = |relation| PageWaitWriterCandidate { plan: missing(), ..told(relation, |_| {}) };
+        let without_statement = |relation| {
+            let mut told = told(relation, |_| {});
+            told.request.as_mut().unwrap().statement = missing();
+            told
+        };
+        for relation in
+            [PageWriterRelation::ReadOnlyPlan, PageWriterRelation::OtherTarget, PageWriterRelation::UnnamedTarget]
+        {
+            assert!(told(relation, |_| {}).is_valid(), "{relation:?}");
+            assert!(
+                !told(relation, |told| told.plan_identity = None).is_valid(),
+                "{relation:?}, a plan without a name"
+            );
+            assert!(!without_plan(relation).is_valid(), "{relation:?} without a plan");
+            assert!(!without_statement(relation).is_valid(), "{relation:?} without a statement");
+        }
+        // Whoever couldn't tell needs none of it, but a name still has to have its plan, and a write its proof.
+        let unknown = PageWriterRelation::Unsupported;
+        assert!(told(unknown, |told| told.plan_identity = None).is_valid());
+        assert!(without_statement(unknown).is_valid());
+        assert!(!without_plan(unknown).is_valid());
+        assert!(!told(PageWriterRelation::TargetObjectWrite, |_| {}).is_valid());
+    }
+
     #[test]
     fn a_plan_or_statement_that_is_too_large_says_so_itself_and_is_no_missing_row() {
         let oversized = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized };

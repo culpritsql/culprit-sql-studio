@@ -48,6 +48,29 @@ fn a_sample_is_taken_only_whole_and_from_its_own_read() {
     assert!(!Fact::ReadableSecondaryRecoveryScope.valid_sample_from("another read"), "a scope is no sample");
 }
 
+/// Whoever could save them as a sample would have the same row twice, once under each kind.
+#[test]
+fn a_definition_and_what_a_database_says_of_its_tuning_are_no_samples() {
+    use crate::plan_cache::reads::cached_definitions::{Limits, fixture};
+    let limits = Limits::from_budget(&culprit_protocol::CollectionBudget::default()).unwrap();
+    let definition = Fact::MssqlCachedDefinition(Box::new(fixture::decode(&fixture::row(), &limits, None).unwrap()));
+    assert!(definition.is_valid_definition() && definition.definition_key().is_ok());
+    let option = crate::workload_advice::AutomaticTuningOption {
+        name: "FORCE_LAST_GOOD_PLAN".into(),
+        desired: "ON".into(),
+        actual: "ON".into(),
+        reason: None,
+    };
+    let tuning = Fact::MssqlTuningAutomaticOption(Box::new(option));
+    assert!(tuning.tuning_evidence().is_some() && !tuning.is_valid_definition());
+    for fact in [definition, tuning] {
+        for own in fact.read_sources().unwrap() {
+            assert!(!fact.valid_sample_from(own), "{own}");
+        }
+        assert!(fact.sample_key().is_err());
+    }
+}
+
 #[test]
 fn a_sample_is_kept_under_its_own_key() {
     for rows::Row { fact, .. } in rows::all() {

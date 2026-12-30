@@ -93,3 +93,13 @@ fn a_text_that_no_engine_wrote_for_a_setting_is_not_shown() {
         assert_eq!(refusal.message(), plain.message(), "{words}");
     }
 }
+
+/// The collector stops asking for what a server doesn't have. Any other refusal can end while the server runs.
+#[test]
+fn only_what_a_server_does_not_have_counts_as_not_offered() {
+    let not_offered = |error: crate::Error| error.diagnostic().unwrap().is_not_offered();
+    assert!(not_offered(SourceRefusal::NotOffered.into_error()));
+    assert!(!not_offered(SourceRefusal::ReadOnly.into_error()));
+    assert!(!not_offered(SourceRefusal::unapproved_release("MySQL 9", &["MySQL 8.4"]).into_error()));
+    assert!(!not_offered(crate::locate_error!(CollectionStop::InvalidPage.error())), "it refused nothing");
+}

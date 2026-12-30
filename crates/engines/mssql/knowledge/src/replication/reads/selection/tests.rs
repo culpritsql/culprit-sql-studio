@@ -193,6 +193,17 @@ async fn names_that_the_login_may_not_see_leave_every_replica_there_and_the_gap_
         });
         assert_eq!((named, source.unproven_right.as_deref()), (missing, unproven), "{answer:?}");
     }
+    // One of the two views can show its half.
+    for half in ["group_", "replica_"] {
+        let layout = replace(&layout(Val::Int(1), 1), &[("names_visible", Val::Int(0))]);
+        let shown = availability();
+        let hidden = without_names(&shown);
+        let seen = shown.columns().filter(|(name, _)| name.starts_with(half));
+        let row = replace(&hidden, &seen.map(|(name, value)| (name, value.clone())).collect::<Vec<_>>());
+        let mut reader = FakeRead::new(vec![Ok(vec![layout]), Ok(vec![row])]);
+        let (_, coverage) = read_selected(&mut reader, 3, 10).await.unwrap().into_records(true, None);
+        assert!(!coverage[0].complete_scope && coverage[0].missing_right.is_some(), "only {half} is there");
+    }
     // With all names nothing is missing, whatever the login may do.
     let layout = replace(&layout(Val::Int(1), 1), &[("names_visible", Val::Int(0))]);
     let mut reader = FakeRead::new(vec![Ok(vec![layout]), Ok(vec![primary(), availability()])]);

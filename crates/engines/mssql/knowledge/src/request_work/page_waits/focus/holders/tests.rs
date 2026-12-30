@@ -1,7 +1,7 @@
 //! The holder of a page is what the server names for one task at one moment, not whoever held the latch before or after.
 use super::*;
 use crate::request_work::page_waits::holders::{NativeHolderObservation, PageTaskHolderRelation};
-use crate::test_support::page_waits::holder as fixture;
+use crate::test_support::page_waits::{holder as fixture, shared_target};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 
 type PageTaskHolderObservation = NativeHolderObservation;
@@ -174,4 +174,41 @@ fn the_page_a_holder_was_asked_for_is_the_one_from_that_moment_and_task() {
     assert!(!selected.matches_page(&another_task));
     original.task_wait = None;
     assert!(!selected.matches_page(&original));
+}
+
+#[test]
+fn a_holder_is_asked_for_only_while_a_task_waits_for_a_known_page_of_a_database() {
+    let (_, context, value) = fixture();
+    let page = *value.page.unwrap();
+    assert!(page.supports_task_holders(&context.target));
+    let shared = shared_target(page.target.as_ref().unwrap(), "2026-11-13T10:00:00Z", "2026-11-13T10:00:01Z");
+    let PageTargetScope::SharedResource { context: server } = &shared.scope else { panic!("{:?}", shared.scope) };
+    assert!(!page.supports_task_holders(&server.target), "a server and no database");
+    let without = |change: fn(&mut NativePageWait)| {
+        let mut page = page.clone();
+        change(&mut page);
+        page.supports_task_holders(&context.target)
+    };
+    assert!(!without(|page| page.task_wait = None));
+    assert!(!without(|page| page.task_wait.as_mut().unwrap().resource.kind = WaitResourceKind::PageIo));
+    assert!(!without(|page| page.resolution = PageWaitResolution::PermissionDenied));
+    assert!(!without(|page| page.target = None));
+    assert!(!without(|page| page.target.as_mut().unwrap().header.object_id = None), "nobody can tell it again");
+}
+
+#[test]
+fn a_page_changed_hands_only_if_one_of_the_two_looks_shows_it() {
+    let (focus, context, mut value) = fixture();
+    value.target_state = PageWriterTargetState::ChangedTarget;
+    assert!(value.is_valid() && !focus.accepts_observation(&context, &value), "both looks show the same page");
+    let rebuilt = |target: &mut MappedPageTarget| {
+        let object = target.object.as_mut().unwrap();
+        object.native.qualifiers.insert("modified_without_offset".into(), "2020-02-01T00:00:00".into());
+    };
+    let mut at_the_end = value.clone();
+    rebuilt(&mut at_the_end.final_target.as_mut().unwrap().target);
+    assert!(focus.accepts_observation(&context, &at_the_end));
+    let mut at_once = value;
+    rebuilt(at_once.page.as_mut().unwrap().target.as_mut().unwrap());
+    assert!(focus.accepts_observation(&context, &at_once));
 }

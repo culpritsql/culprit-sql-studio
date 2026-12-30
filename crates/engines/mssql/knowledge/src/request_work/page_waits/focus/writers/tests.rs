@@ -331,6 +331,19 @@ fn a_page_without_a_name_is_told_by_its_numbers() {
     assert_eq!(changed(|page| page.object_lookup = None), [None; 2], "nobody said why it has no name");
 }
 
+/// Another database can have a page with the same numbers, and tempdb belongs to every request of the server.
+#[test]
+fn only_a_whole_page_of_the_requests_own_database_is_told_by_its_numbers() {
+    let mut hidden = *fixture().0.target;
+    hide_object(&mut hidden);
+    assert!(hidden.is_identified());
+    let shared = shared_target(&hidden, "2026-11-13T10:00:00Z", "2026-11-13T10:00:01Z");
+    assert!(MappedPageIdentity::is_valid(&shared) && !shared.is_identified());
+    assert_eq!([shared.is_still(&shared), shared.is_still(&hidden)], [None; 2]);
+    let contradicts_its_header = MappedPageTarget { kind: PageWaitTargetKind::HeapData, ..hidden };
+    assert!(!MappedPageIdentity::is_valid(&contradicts_its_header) && !contradicts_its_header.is_identified());
+}
+
 #[test]
 fn unknown_index_names_and_contradictory_native_catalog_ids_cannot_authorize_writer_binding() {
     let (focus, _, _) = fixture();
