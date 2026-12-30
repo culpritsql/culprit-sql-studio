@@ -1,0 +1,176 @@
+"""What Culprit's reads cost: the numbers of a server's own log and views, and the file that keeps them. Without a database or Docker."""
+
+from contextlib import redirect_stdout
+import csv
+import io
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import postgres_read_cost as postgres
+import read_cost
+
+STATISTICS = ("! system usage stats:\n!\t{user:.6f} s user, 0.001000 s system, {elapsed:.6f} s elapsed\n"
+              "!\t[{total:.6f} s user, 0.002000 s system total]\n!\t{memory} kB max resident size\n!\t0/0 [0/16] filesystem blocks in/out")
+
+
+def line(message, detail="", *, session="6a.1", user=postgres.READER):
+    """One row as the server writes it on each release. Later releases only have more columns at the end."""
+    row = ["2026-12-30 10:00:00 UTC", user, "measured", "106", "172.17.0.1:5000", session, "3", "SELECT", "2026-12-30 09:59:59 UTC", "3/4", "0", "LOG",
+           "00000", message, detail, "", "", "", "", "", "", "", "culprit", "client backend"]
+    text = io.StringIO()
+    csv.writer(text).writerow(row)
+    return text.getvalue()
+
+
+def used(user, elapsed, total, memory=9000):
+    return STATISTICS.format(user=user, elapsed=elapsed, total=total, memory=memory)
+
+
+def run(answered=True, rows=7, **numbers):
+    return {"rows": rows, "elapsed_ms": 9, "used": {"cpu_ms": 3, **numbers}, **({} if answered else {"error": {"message": "canceled"}})}
+
+
+class TheServersOwnNumbers(unittest.TestCase):
+    def test_a_read_costs_what_its_whole_sessions_used(self):
+        log = (line("connection authorized: user=culprit_reader") + line("PARSE MESSAGE STATISTICS", used(0.002, 0.004, 0.010))
+               + line("EXECUTE MESSAGE STATISTICS", used(0.030, 0.050, 0.041, 12000)) + line("disconnection: session time: 0:00:00.1")
+               + line("QUERY STATISTICS", used(0.001, 0.002, 0.007), session="6b.1") + line("QUERY STATISTICS", used(9, 9, 9), user="postgres"))
+        rows = postgres.log_rows(log)
+        self.assertEqual(postgres.from_log(rows), {"messages": 3, "cpu_ms": 52, "duration_ms": 56, "slowest_ms": 50, "session_kb": 12000})
+
+    def test_a_plan_says_its_memory_and_its_workers(self):
+        plan = {"Query Text": 'SELECT "a", 1', "Plan": {"Node Type": "Gather", "Workers Launched": 2, "Plans": [
+            {"Sort Space Used": 100, "Sort Space Type": "Memory"}, {"Sort Space Used": 900, "Sort Space Type": "Disk"}, {"Peak Memory Usage": 40}]}}
+        found = postgres.from_log(postgres.log_rows(line("duration: 1.234 ms  plan:\n" + json.dumps(plan, indent=2))))
+        self.assertEqual((found["workers"], found["sort_kb"]), (3, 140))
+
+    def test_the_views_say_pages_and_the_log(self):
+        statement = {"query": "SELECT\n 1", "calls": 2, "total_exec_time": 4.5, "total_plan_time": 1.5, "shared_blks_hit": 10, "shared_blks_read": 3,
+                     "shared_blks_dirtied": 1, "wal_bytes": 80, "temp_blks_written": 2, "local_blks_written": 0, "rows": 5}
+        found = postgres.from_statements([statement, statement])
+        self.assertEqual((found["statements"], found["logical_reads"], found["physical_reads"], found["log_bytes"], found["temp_kb"]), (4, 26, 6, 160, 32))
+        self.assertEqual(found["dearest"][0], ["SELECT 1", 2, 6.0, 13, 5])
+
+    def test_the_numbers_of_a_run_wait_until_all_its_sessions_have_ended(self):
+        server = postgres.Server(postgres.IMAGE, postgres.SIZES["small"])
+        half = line("EXECUTE MESSAGE STATISTICS", used(0.002, 0.004, 0.010))
+        logs = iter([half, half + line("disconnection: session time: 0:00:00.1")])
+        with patch.object(server, "sql", return_value="0"), patch.object(server, "read_log", side_effect=lambda: postgres.log_rows(next(logs))), \
+                patch.object(postgres.time, "sleep") as pause:
+            self.assertEqual(len(server.settled()), 2)
+        self.assertEqual(pause.call_count, 1)
+        with patch.object(server, "sql", return_value="1"), patch.object(server, "read_log", return_value=[]), \
+                patch.object(postgres.time, "sleep"), patch.object(postgres.time, "monotonic", side_effect=[0, 16]), self.assertRaises(RuntimeError):
+            server.settled()
+
+    def test_a_script_that_counts_its_own_work_stops(self):
+        server = postgres.Server(postgres.IMAGE, postgres.SIZES["small"])
+        with patch.object(server, "start_counting"), patch.object(server, "read_log", return_value=[]), patch.object(server, "sql", return_value="1"), \
+                self.assertRaisesRegex(RuntimeError, "its own work"):
+            server.nobody_costs_nothing()
+
+
+class TheServersContainer(unittest.TestCase):
+    def test_timescale_comes_from_the_image_that_the_providers_are_tested_with(self):
+        server = postgres.Server(postgres.timescale_image(), postgres.SIZES["small"])
+        with patch.object(read_cost.subprocess, "run") as docker:
+            server.start()
+        self.assertIn("shared_preload_libraries=timescaledb,pg_stat_statements,auto_explain", docker.call_args.args[0])
+
+    def test_no_secret_is_an_argument_and_none_is_printed(self):
+        server = postgres.Server(postgres.IMAGE, postgres.SIZES["small"])
+        with patch.object(read_cost.subprocess, "run") as docker:
+            server.start()
+        self.assertFalse(any(secret in " ".join(docker.call_args.args[0]) for secret in server.secrets))
+        self.assertEqual(docker.call_args.kwargs["env"]["POSTGRES_PASSWORD"], server.password)
+        self.assertEqual(server.redacted(f"a {server.password} b {server.reader_password}"), "a [redacted] b [redacted]")
+
+
+# Stands in for the compiled test: it says what the real one says and waits for the same answers.
+HARNESS = """#!{python}
+import json, os, sys
+settings = json.loads(os.environ["CULPRIT_READ_COST"])
+print("running 1 test")
+print('SKIP {{"read": "b", "why": "only a case"}}')
+for round in range(settings["rounds"]):
+    for word, value in (("READY", {{"whole_server": False}}), ("COST", {{"answer": {{"rows": 1, "elapsed_ms": 2}}}})):
+        print(word, json.dumps({{"read": "a", "round": round, **value}}), flush=True)
+        assert sys.stdin.readline() == "\\n"
+sys.exit({status})
+"""
+
+
+class Sending(unittest.TestCase):
+    def send(self, status):
+        class Server:
+            reader_password, steps = "hidden", []
+            start_counting = lambda self: self.steps.append("start")
+            counted = lambda self: self.steps.append("end") or {"cpu_ms": 1}
+            redacted = lambda self, said: said
+
+        with tempfile.TemporaryDirectory() as folder:
+            program = Path(folder) / "harness"
+            program.write_text(HARNESS.format(python=sys.executable, status=status))
+            program.chmod(0o700)
+            with redirect_stdout(io.StringIO()) as said:
+                runs = read_cost.send(server := Server(), str(program), {"engine": "any"}, ["a", "b"], 2, ("from", "until"))
+        return runs, server.steps, said.getvalue()
+
+    def test_the_server_counts_from_just_before_a_run_until_just_after_it(self):
+        runs, steps, said = self.send(0)
+        self.assertEqual(steps, ["start", "end"] * 2)
+        self.assertEqual(runs, {"a": [{"rows": 1, "elapsed_ms": 2, "whole_server": False, "used": {"cpu_ms": 1}}] * 2})
+        self.assertIn("b wasn't sent: only a case", said)
+
+    def test_a_failed_test_program_fails_the_measurement(self):
+        with self.assertRaisesRegex(RuntimeError, "the native test failed"):
+            self.send(1)
+
+
+class TheRecord(unittest.TestCase):
+    def test_the_worst_run_counts_and_details_add_only_what_they_alone_see(self):
+        stages = {"cold": [run(cpu_ms=50, physical_reads=90)], "quiet": [run(cpu_ms=4, physical_reads=0), run(cpu_ms=6, physical_reads=1)],
+                  "beside": [run(rows=9, cpu_ms=5)], "detail": [run(cpu_ms=400, sort_kb=30, strong_locks=["RowExclusiveLock"])],
+                  "waits_for_a_change": [run(answered=False, cpu_ms=900)]}
+        cost = read_cost.worst(stages)
+        self.assertEqual({name: cost[name] for name in ("cpu_ms", "cold_cpu_ms", "physical_reads", "cold_physical_reads", "sort_kb", "rows", "strong_locks", "answered")},
+                         {"cpu_ms": 6, "cold_cpu_ms": 50, "physical_reads": 1, "cold_physical_reads": 90, "sort_kb": 30, "rows": 9,
+                          "strong_locks": ["RowExclusiveLock"], "answered": True})
+        self.assertFalse(read_cost.worst(stages | {"beside": [run(answered=False)]})["answered"])
+        self.assertIsNone(read_cost.worst({"cold": [run()]}))
+
+    def result(self, statements, *, answered=True, size="small"):
+        return {"server": "18.6", "measured_on": "2026-12-30", "emulated_cpu": False, "statements": {"a": statements},
+                "sizes": {size: {"size": {"memory_gb": 4}, "reads": {"a": {"quiet": [run(answered)]}}}}}
+
+    def test_older_numbers_stay_only_for_the_same_statements(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "new" / "18.json"
+            kept = lambda: json.loads(path.read_text())["reads"]
+            self.assertEqual(read_cost.record(self.result("x"), path), [])
+            self.assertEqual(kept()["a"]["sizes"]["small"]["server"], "18.6")
+            read_cost.record(self.result("x", size="large"), path)
+            self.assertEqual(sorted(kept()["a"]["sizes"]), ["large", "small"])
+            read_cost.record(self.result("y", size="large"), path)
+            self.assertEqual((kept()["a"]["statements"], list(kept()["a"]["sizes"])), ("y", ["large"]))
+            before = path.read_text()
+            self.assertEqual(read_cost.record(self.result("y", answered=False), path), ["a at small"])
+            self.assertEqual(path.read_text(), before)
+
+    def test_the_files_in_the_repository_look_as_the_script_writes_them(self):
+        files = sorted(postgres.RECORDS.glob("*.json"))
+        self.assertEqual([path.stem for path in files], ["14", "15", "16", "17", "18"])
+        for path in files:
+            with tempfile.TemporaryDirectory() as folder:
+                record = read_cost.Record(path)
+                record.path = Path(folder) / path.name
+                record.write()
+                self.assertEqual(record.path.read_text(), path.read_text())
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -6,6 +6,8 @@ mod hosts;
 pub(crate) mod mssql_server_tests;
 #[cfg(all(test, feature = "mysql-native-tests"))]
 pub(crate) mod mysql_server_tests;
+#[cfg(test)]
+mod read_cost;
 
 use crate::{Provider, ProviderRegistration};
 use culprit_model::{

@@ -1,5 +1,8 @@
-"""What the scripts that measure the cost of Culprit's reads share: the server's container, the build of a test program and the
-file that keeps the numbers.
+"""What Culprit's reads cost a server: the part that is the same for every engine.
+
+An engine's own script starts the server, brings it to a size and says what the server itself counted for one run of a read. Here are
+the container, the test program that sends the reads as the collector sends them, the worst run of each read, and the file that keeps
+the numbers. Nothing here judges a number: the test beside that file compares it with the statements that the read sends today.
 """
 
 import json
@@ -8,6 +11,7 @@ from pathlib import Path
 import re
 import secrets
 import subprocess
+import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -15,6 +19,7 @@ ROOT = Path(__file__).resolve().parent.parent
 PROCESSORS = 4
 STARTUP_TIMEOUT_SECONDS = 300
 STARTUP_POLL_SECONDS = 3
+TEST = "registry::read_cost::every_chosen_read_is_sent_as_the_collector_sends_it"
 # The collector's own budget, as its chart ships it.
 BUDGET = {name: int(value) for name, value in re.findall(
     r"^      (\w+): (\d+)$", (ROOT / "deploy/helm/culprit-collector/values.yaml").read_text(), re.M)
@@ -81,12 +86,111 @@ class Container:
             said = said.replace(secret, "[redacted]")
         return said
 
+    def processor_seconds(self):
+        """What the whole container has used so far."""
+        said = subprocess.run(["docker", "exec", self.name, "cat", "/sys/fs/cgroup/cpu.stat"], check=True, capture_output=True, text=True).stdout
+        return int(re.search(r"^usage_usec (\d+)", said, re.M)[1]) / 1e6
+
 
 def built(arguments):
     """A test program or an example, as Cargo builds it."""
     done = subprocess.run(["cargo", *arguments, "--message-format=json"], cwd=ROOT, check=True, stdout=subprocess.PIPE, text=True)
     programs = [message["executable"] for message in map(json.loads, done.stdout.splitlines()) if message.get("executable")]
     return programs[-1]
+
+
+def fingerprints(package, release):
+    """The fingerprint of the statements that each read of an engine sends to this release, as the engine's own package says it."""
+    program = built(["test", "--locked", "-p", package, "--lib", "--no-run"])
+    listed = subprocess.run([program, "says_what_each_read_sends", "--ignored", "--nocapture"], check=True, capture_output=True, text=True,
+                            env={**os.environ, "CULPRIT_READ_COST_RELEASE": str(release)}).stdout
+    found = dict(re.findall(r"STATEMENTS (\S+) ([0-9a-f]{64})$", listed, re.M))
+    if not found:
+        raise RuntimeError(f"{package} names no statements for release {release}")
+    return found
+
+
+def send(server, harness, connection, reads, rounds, window, each=None):
+    """Send each read `rounds` times and return its runs: what it answered, and what the server counted for it. `each` gets the time
+    when a run began and ended. The test waits at both ends of a run, so nothing else falls between them."""
+    settings = {**connection, "reads": sorted(reads), "rounds": rounds, "budget": BUDGET, "from": window[0], "until": window[1]}
+    runs, asked = {}, None
+    with tempfile.TemporaryFile("w+") as errors:
+        process = subprocess.Popen([harness, TEST, "--exact", "--ignored", "--nocapture"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                   stderr=errors, text=True, env={**os.environ, "CULPRIT_KEYCHAIN": "off", "CULPRIT_LANG": "en",
+                                                                 "CULPRIT_READ_COST": json.dumps(settings), "CULPRIT_READ_COST_PASSWORD": server.reader_password})
+        said = []
+        try:
+            for line in process.stdout:
+                told = re.search(r"(READY|COST|SKIP) (\{.*\})$", line)
+                if not told:
+                    said.append(line)
+                    continue
+                kind, value = told[1], json.loads(told[2])
+                if kind == "SKIP":
+                    print(f"  {value['read']} wasn't sent: {value['why']}", flush=True)
+                    continue
+                if kind == "READY":
+                    server.start_counting()
+                    asked, began = value, time.time()
+                else:
+                    ended = time.time()
+                    runs.setdefault(value["read"], []).append({**value["answer"], "whole_server": asked["whole_server"], "used": server.counted()})
+                    if each:
+                        each(value["read"], began, ended)
+                process.stdin.write("\n")
+                process.stdin.flush()
+        finally:
+            process.stdin.close()
+            process.stdout.close()
+            if process.wait():
+                errors.seek(0)
+                raise RuntimeError(f"the native test failed: {server.redacted(''.join(said)[-3000:] + errors.read()[-3000:])}")
+    return runs
+
+
+def why_not(run):
+    """Why this run has no answer, or nothing if it has one. A read that stops early costs less than one that answers."""
+    error = run.get("error")
+    return (error.get("message") if isinstance(error, dict) else error) or (str(run["stopped"]) if run.get("stopped") else None)
+
+
+def incomplete(runs):
+    """The sources that an answer is without, as the read says it itself. It still cost what it cost."""
+    return sorted({f"{source['source']} {source['state']}" for run in runs for source in run.get("sources") or []
+                   if source.get("state") in ("partial", "unavailable")})
+
+
+def told(name, read, runs):
+    """One line for people about a read in one stage."""
+    most = {field: max(run["used"].get(field) or 0 for run in runs) for field in ("cpu_ms", "duration_ms", "logical_reads")}
+    without = sorted({reason for reason in map(why_not, runs) if reason})
+    rows = "/".join(map(str, sorted({run.get("rows", 0) for run in runs})))
+    return (f"  {name}: {read}: {most['cpu_ms']} ms of processor, {most['duration_ms']} ms, {most['logical_reads']} pages, {rows} rows"
+            + (f", NO ANSWER: {'; '.join(without)}" if without else "") + (f", not all of {', '.join(lost)}" if (lost := incomplete(runs)) else ""))
+
+
+def worst(stages, cold=("cold",), details=("detail",), beside=("waits_for_a_change",)):
+    """The dearest run of one read at one size, over all stages. A stage with details changes the time, so only what it alone sees counts.
+    The runs in `cold` find no page in the server's memory. What happens in a stage of `beside` is told apart and isn't a cost."""
+    runs = lambda names: [run for name in names for run in stages.get(name, [])]
+    ordinary = [name for name in stages if name not in (*cold, *details, *beside)]
+    timed, detailed = runs(ordinary), runs(details)
+    if not timed:
+        return None
+    fields = sorted({field for run in timed + runs(cold) + detailed for field, value in run["used"].items() if isinstance(value, (int, float))})
+    most = lambda field, some: max((run["used"][field] for run in some if run["used"].get(field) is not None), default=None)
+    cost = {}
+    for field in fields:
+        seen = most(field, timed)
+        # Only the server's own record of the plans knows these.
+        cost[field] = most(field, detailed) if seen is None else seen
+        if field in ("physical_reads", "log_bytes", "duration_ms", "cpu_ms") and cold:
+            cost[f"cold_{field}"] = most(field, runs(cold))
+    # Whoever needs such a lock as well waits for the read.
+    strong = sorted({mode for run in detailed for mode in run["used"].get("strong_locks", ())})
+    return cost | {"strong_locks": strong, "rows": max(run.get("rows", 0) for run in timed), "elapsed_ms": max(run["elapsed_ms"] for run in timed),
+                   "answered": not any(map(why_not, timed + runs(cold) + detailed))}
 
 
 class Record:
@@ -107,3 +211,18 @@ class Record:
         lines = [f"  {json.dumps(read)}: {json.dumps(self.reads[read])}" for read in sorted(self.reads)]
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.path.write_text('{"reads": {\n' + ",\n".join(lines) + "\n}}\n")
+
+
+def record(result, path):
+    """Put the numbers of a run in place of the recorded ones. Returns the reads that weren't recorded, because a run had no answer."""
+    kept, without_answer = Record(path), []
+    for size, measured in result["sizes"].items():
+        origin = {name: result[name] for name in ("server", "measured_on", "emulated_cpu")} | {"memory_gb": measured["size"]["memory_gb"]}
+        for read, stages in measured["reads"].items():
+            cost = worst(stages)
+            if cost and cost["answered"]:
+                kept.entry(read, result["statements"][read]).setdefault("sizes", {})[size] = cost | origin
+            else:
+                without_answer.append(f"{read} at {size}")
+    kept.write()
+    return without_answer
