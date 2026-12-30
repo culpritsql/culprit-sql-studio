@@ -21,7 +21,7 @@ impl DeclaredRecipe for AgentJobs {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.agent-jobs"),
         version: 2,
-        purpose: RecipePurpose::Investigation,
+        purpose: RecipePurpose::Baseline,
         subjects: &[RecipeSubject::Database, RecipeSubject::Shared(SharedResourceKind::Instance)],
         editions: &[],
         rights: rights::AGENT_JOBS,
@@ -35,7 +35,7 @@ impl DeclaredRecipe for AgentJobs {
         }],
         limit: CaptureLimit::Source(bounded_budget),
         cost: Cost::Unmeasured("not measured yet"),
-        repeats: Repeats::WhenAsked,
+        repeats: Repeats::AsForEveryEngine,
         builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {

@@ -21,7 +21,7 @@ pub const QUESTIONS: Questions = Questions {
     unasked: &[
         (
             "Nobody has measured what it costs on a busy server. An operator can approve and schedule it.",
-            &["postgres.timescale-jobs", "postgres.statement-definitions"],
+            &["postgres.statement-definitions"],
         ),
         (
             "Maintenance opens no case by its duration alone, and the poll already shows whom it blocks.",

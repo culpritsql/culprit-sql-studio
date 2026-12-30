@@ -40,7 +40,6 @@ pub const QUESTIONS: Questions = Questions {
                 "mssql.database-performance-counters",
                 "mssql.suspect-pages",
                 "mssql.tuning",
-                "mssql.agent-jobs",
                 "mssql.cdc",
                 "mssql.change-feed",
                 "mssql.backup-history",

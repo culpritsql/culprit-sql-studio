@@ -13,7 +13,7 @@ pub(super) const NOT_SCHEDULED: &[(EngineId, &str, &str, &[&str])] = &[
     (POSTGRES, "postgres.operational", NOT_MEASURED, &["PostgresReplicationErrors", "ChecksumFailure"]),
     (POSTGRES, "postgres.instance-operational", NOT_MEASURED, &["ArchiveFailure"]),
     (POSTGRES, "postgres.sequences", NOT_MEASURED, &["SequenceBoundary"]),
-    (POSTGRES, "postgres.timescale-jobs", NOT_REPEATED, &["TimescaleMaterializationLate", "TimescaleJobFailed"]),
+    (POSTGRES, "postgres.timescale-jobs", NOT_MEASURED, &["TimescaleMaterializationLate", "TimescaleJobFailed"]),
     (POSTGRES, "the log file", "Only an operator knows where the files are.", &["LoggedFailure"]),
     (
         YUGABYTE,
@@ -43,7 +43,7 @@ pub(super) const NOT_SCHEDULED: &[(EngineId, &str, &str, &[&str])] = &[
             "PageWait",
         ],
     ),
-    (MSSQL, "mssql.agent-jobs", NOT_REPEATED, &["AgentJobFailed"]),
+    (MSSQL, "mssql.agent-jobs", NOT_MEASURED, &["AgentJobFailed"]),
     (MSSQL, "mssql.native-failures", NOT_REPEATED, &["LoggedFailure", "ExtendedEvent"]),
     (
         MSSQL,
