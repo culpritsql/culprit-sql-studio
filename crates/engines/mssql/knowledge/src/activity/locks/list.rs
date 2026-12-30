@@ -15,7 +15,10 @@
 //! SQL Server to stop.
 use crate::activity::reads::visibility::{MISSING_RIGHT_ERRORS, refused};
 use crate::row::{NativeRow, invalid_data, text};
-use culprit_model::{Error, ErrorCode, Result, error::DatabaseFailure};
+use culprit_model::{
+    Error, ErrorCode, Result,
+    error::{DatabaseFailure, SourceRefusal},
+};
 
 /// Whether SQL Server gave the list of its locks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,7 +43,8 @@ impl LockList {
         match self {
             Self::Read => Ok(()),
             Self::Refused => {
-                Err(refused(Error::database(ErrorCode::PermissionDenied, DatabaseFailure::Permission, None)))
+                let error = Error::database(ErrorCode::PermissionDenied, DatabaseFailure::Permission, None);
+                Err(refused(error).with_refusal(SourceRefusal::missing_right(crate::rights::SERVER_STATE)))
             }
         }
     }
