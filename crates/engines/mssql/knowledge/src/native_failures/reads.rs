@@ -196,58 +196,93 @@ fn named_events(columns: &str, files: &str) -> String {
 /// Where the newest events begin that fit. It takes the newest file first, and goes back to older ones only while there is
 /// room and time.
 ///
-/// A flood of errors fills whole files, and reading them took longer than the second that the read has. So it reads in
-/// steps and looks at the clock in between, and always ends by itself. Each step costs some time of its own, so a step
-/// that took less than 100 ms makes the next one twice as large. A file that it can't finish counts as unread, because
-/// its first events are its oldest ones. `file_offset` names a buffer of events: the last one can be cut, so the next step
-/// reads it again. Only a pattern, which has no offsets of a single file, is read at once.
+/// Few events of a kind are found at once. A flood of errors fills whole files, whose newest events come last, and nobody
+/// knows a place near the end of a file. So the read goes through such a file in jumps: one event says where its buffer
+/// is, and the next jump begins after that buffer. Then it reads the last megabyte, and four times as much as before
+/// while there is room and time. What it has read stays, with the time of its first event. A file without a known end
+/// counts as unread. `file_offset` names a buffer. Only a pattern, which has no offsets of a single file, is read at once.
 ///
-/// The keys of its table keep the events in both orders that it needs. So the server never sorts, and the read doesn't
-/// wait for query memory.
+/// It looks at the clock between its steps and starts none that would take too long, so it ends by itself within the
+/// second that a statement has. The keys of its table keep the events in both orders that it needs. So the server never
+/// sorts, and the read doesn't wait for query memory.
 pub fn newest_events_sql() -> String {
+    let from = "@path,NULL,CASE WHEN @after IS NOT NULL THEN @path END,@after";
+    let each_kind = [(1, "error_reported"), (2, "attention"), (3, "xml_deadlock_report")].map(|(kind, name)| {
+        format!(
+            "SELECT {kind} AS kind,file_offset,timestamp_utc FROM sys.fn_xe_file_target_read_file({from}) WHERE object_name=N'{name}'"
+        )
+    });
+    let each_kind = each_kind.join("\n   UNION ALL ");
     format!(
         r"DECLARE /* culprit */ @started datetime2=SYSUTCDATETIME(),{FILES}
 DECLARE @events TABLE(path nvarchar(260) NOT NULL,kind tinyint NOT NULL,file_offset bigint NOT NULL,timestamp_utc datetime2(7) NOT NULL,
  event int IDENTITY,PRIMARY KEY(path,kind,file_offset,event),UNIQUE(timestamp_utc,event));
+DECLARE @parts TABLE(part int PRIMARY KEY,after bigint,began datetime2(7) NOT NULL);
 DECLARE @path nvarchar(260)=(SELECT MAX(path) FROM @files),@first nvarchar(260),@kind tinyint,@name nvarchar(60);
-DECLARE @step bigint=CASE WHEN CHARINDEX(N'*',@path)=0 THEN 250 ELSE 9223372036854775807 END,@after bigint,@whole bigint,@began datetime2;
+DECLARE @step bigint=CASE WHEN CHARINDEX(N'*',@path)=0 THEN 250 ELSE 9223372036854775807 END,@every bigint=9223372036854775807;
+DECLARE @part int,@parted int,@taken int,@jump bigint,@next bigint,@after bigint,@until bigint,@from bigint,@began datetime2(7),@asked datetime2;
 DECLARE @oldest datetime2(7),@offset bigint,@since datetime2(7);
-WHILE @path IS NOT NULL AND (SELECT COUNT(*) FROM @events)<@P1
+WHILE @path IS NOT NULL AND @since IS NULL AND (SELECT COUNT(*) FROM @events)<@P1
 BEGIN
- SELECT @kind=1,@after=NULL;
+ SELECT @kind=1,@from=NULL;
  WHILE @kind<=3 AND SYSUTCDATETIME()<DATEADD(ms,700,@started)
  BEGIN
-  SELECT @began=SYSUTCDATETIME(),@name=CHOOSE(@kind,N'error_reported',N'attention',N'xml_deadlock_report');
+  SET @name=CHOOSE(@kind,N'error_reported',N'attention',N'xml_deadlock_report');
   INSERT @events SELECT TOP (@step) @path,@kind,file_offset,timestamp_utc
-   FROM sys.fn_xe_file_target_read_file(@path,NULL,CASE WHEN @after IS NOT NULL THEN @path END,@after)
+   FROM sys.fn_xe_file_target_read_file(@path,NULL,NULL,NULL)
    WHERE object_name=@name OPTION(MAXDOP 1,OPTIMIZE FOR(@step=1));
-  IF @@ROWCOUNT<@step SELECT @kind+=1,@after=NULL;
-  ELSE
+  IF @@ROWCOUNT=@step BREAK;
+  SET @kind+=1;
+ END;
+ IF @kind<=3
+ BEGIN
+  DELETE @events WHERE path=@path;
+  DELETE @parts;
+  SELECT @parted=0,@jump=1,@next=0,@after=NULL;
+  WHILE @next IS NOT NULL AND SYSUTCDATETIME()<DATEADD(ms,500,@started)
   BEGIN
-   SET @whole=(SELECT MAX(file_offset) FROM @events WHERE path=@path AND kind=@kind);
-   DELETE @events WHERE path=@path AND kind=@kind AND file_offset=@whole;
-   SET @whole=(SELECT MAX(file_offset) FROM @events WHERE path=@path AND kind=@kind);
-   IF ISNULL(@whole,-1)=ISNULL(@after,-1) OR @began>DATEADD(ms,-100,SYSUTCDATETIME()) SET @step*=2;
-   SET @after=@whole;
+   SELECT @next=MAX(file_offset),@began=MIN(timestamp_utc) FROM (SELECT TOP (@jump) file_offset,timestamp_utc
+    FROM sys.fn_xe_file_target_read_file({from})
+    WHERE object_name=@name) some OPTION(MAXDOP 1,OPTIMIZE FOR(@jump=1));
+   IF @next IS NOT NULL
+   BEGIN
+    SET @parted+=1;
+    INSERT @parts VALUES(@parted,@after,@began);
+    SET @jump=CASE WHEN @next-ISNULL(@after,0)<1048576 THEN 2*@jump ELSE (@jump+1)/2 END;
+    SET @after=@next;
+   END;
+  END;
+  IF @next IS NOT NULL OR @parted=0 BREAK;
+  SELECT @taken=1,@until=@every,@part=0;
+  WHILE @part<>1 AND (SELECT COUNT(*) FROM @events)<@P1 AND (@part=0 OR DATEADD(ms,5*DATEDIFF(ms,@asked,SYSUTCDATETIME()),SYSUTCDATETIME())<DATEADD(ms,700,@started))
+  BEGIN
+   SET @part=CASE WHEN @parted>@taken THEN @parted-@taken+1 ELSE 1 END;
+   SELECT @after=after,@began=began,@asked=SYSUTCDATETIME() FROM @parts WHERE part=@part;
+   INSERT @events SELECT TOP (@every) @path,kind,file_offset,timestamp_utc FROM (
+   {each_kind}) some WHERE file_offset+0<=@until OPTION(MAXDOP 1,OPTIMIZE FOR(@every=1));
+   SELECT @from=@after,@until=@after,@since=CASE WHEN @part>1 THEN @began END,@taken*=4;
   END;
  END;
- IF @kind<=3 BREAK;
  SET @first=@path;
- SET @path=(SELECT MAX(path) FROM @files WHERE path<@first);
+ IF @since IS NULL SET @path=(SELECT MAX(path) FROM @files WHERE path<@first);
 END;
-DELETE @events WHERE path<@first OR @first IS NULL;
 SELECT @oldest=timestamp_utc FROM @events ORDER BY timestamp_utc DESC
  OFFSET @P1-1 ROWS FETCH NEXT 1 ROWS ONLY OPTION(MAXDOP 1);
-IF @oldest IS NULL SELECT TOP (1) @since=timestamp_utc
- FROM sys.fn_xe_file_target_read_file(@first,NULL,NULL,NULL) WHERE @path IS NOT NULL AND @first IS NOT NULL OPTION(MAXDOP 1);
+IF @oldest IS NULL
+BEGIN
+ IF @since IS NULL SELECT TOP (1) @since=timestamp_utc
+  FROM sys.fn_xe_file_target_read_file(@first,NULL,NULL,NULL) WHERE @path IS NOT NULL AND @first IS NOT NULL OPTION(MAXDOP 1);
+END;
 ELSE
 BEGIN
+ SET @path=@first;
  SET @first=(SELECT MIN(path) FROM @events WHERE timestamp_utc>=@oldest);
+ IF @path<>@first SET @from=NULL;
  SET @offset=(SELECT MIN(file_offset) FROM @events WHERE path=@first AND timestamp_utc>=@oldest);
 END;
 SELECT (SELECT COUNT(*) FROM @events) AS found,@first AS path,CONVERT(varchar(40),@oldest,126) AS oldest,
- (SELECT MAX(file_offset) FROM @events WHERE path=@first AND file_offset<@offset AND CHARINDEX(N'*',@first)=0) AS buffer_before,
- CONVERT(varchar(40),@since,127)+'Z' AS read_since,CASE WHEN @oldest IS NULL AND @since IS NULL THEN @path END AS unread_file,
+ ISNULL((SELECT MAX(file_offset) FROM @events WHERE path=@first AND file_offset<@offset AND CHARINDEX(N'*',@first)=0),@from) AS buffer_before,
+ CASE WHEN @oldest IS NULL THEN CONVERT(varchar(40),@since,127)+'Z' END AS read_since,CASE WHEN @oldest IS NULL AND @since IS NULL THEN @path END AS unread_file,
  (SELECT bytes FROM @files WHERE @oldest IS NULL AND @since IS NULL AND path=@path) AS unread_bytes;"
     )
 }

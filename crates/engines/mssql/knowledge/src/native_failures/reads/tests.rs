@@ -258,8 +258,35 @@ fn the_newest_events_are_found_without_query_memory() {
     assert_eq!(times.matches("ORDER BY").count(), 1, "{times}");
     assert_eq!(texts.matches("ORDER BY").count(), 2, "{texts}");
     assert!(texts.contains("OVER(ORDER BY f.timestamp_utc DESC,f.event DESC ROWS UNBOUNDED PRECEDING)"), "{texts}");
-    assert!(times.contains("AND kind=@kind AND file_offset=@whole;"), "{times}");
-    assert!(times.contains("OPTIMIZE FOR(@step=1)") && texts.contains("OPTIMIZE FOR(@every=1)"), "{times}\n{texts}");
+    let filled = times.matches("INSERT @events SELECT TOP (@").count();
+    assert_eq!(
+        times.matches("OPTIMIZE FOR(@step=1)").count() + times.matches("OPTIMIZE FOR(@every=1)").count(),
+        filled
+    );
+    assert!(texts.contains("OPTIMIZE FOR(@every=1)"), "{texts}");
+}
+
+/// The newest events of a file are its last ones. Only the server can show that this finds them, and these are its limits.
+#[test]
+fn a_flooded_file_is_read_from_its_end_and_every_step_of_that_looks_at_the_clock() {
+    let times = newest_events_sql();
+    let read = "FROM sys.fn_xe_file_target_read_file(";
+    // From the front it reads only a few events of each kind, and the first event that a file still has.
+    assert_eq!(times.matches(&format!("{read}@path,NULL,NULL,NULL)")).count(), 1, "{times}");
+    assert_eq!(times.matches(&format!("{read}@first,NULL,NULL,NULL)")).count(), 1, "{times}");
+    // Once for a jump, and once for each kind of failure in the part at the end.
+    assert_eq!(
+        times.matches(&format!("{read}@path,NULL,CASE WHEN @after IS NOT NULL THEN @path END,@after)")).count(),
+        4
+    );
+    assert_eq!(times.matches(read).count(), 6, "{times}");
+    let loops: Vec<_> = times.lines().filter(|line| line.contains("WHILE ")).collect();
+    let [_, of_kinds, of_jumps, of_parts] = loops.as_slice() else { panic!("{loops:?}") };
+    for steps in [of_kinds, of_jumps, of_parts] {
+        assert!(steps.contains("SYSUTCDATETIME()") && steps.contains(",@started)"), "{steps}");
+    }
+    // The next part takes about four times as long as the one before it.
+    assert!(of_parts.contains("DATEADD(ms,5*DATEDIFF(ms,@asked,SYSUTCDATETIME()),SYSUTCDATETIME())"), "{of_parts}");
 }
 
 #[tokio::test]
