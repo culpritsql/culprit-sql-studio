@@ -37,6 +37,19 @@ fn authority(at: &str) -> NativeRow {
     replace(&database_context(3), &[("selected_database_id", Val::Int(7)), ("observed_at", Val::Text(at.into()))])
 }
 
+/// Which server answers for the database of the first row. A read of what a server has right now asks for it.
+pub(super) fn answering_server(first: &NativeRow, at: &str) -> NativeRow {
+    let name = first.columns().find(|(column, _)| *column == "database_name").unwrap().1.clone();
+    let named =
+        [("database_name", name.clone()), ("catalog_database_name", name), ("observed_at", Val::Text(at.into()))];
+    replace(&database_context(5), &named)
+}
+
+/// The answer to the question about the elastic pool of a database that is in none.
+pub(super) fn outside_a_pool() -> NativeRow {
+    replace(&culprit_mssql::resources::pool::fixture::identity_row(), &[("pool_name", Val::Null)])
+}
+
 fn source(
     data: Replies,
     request: &CollectionRequest,

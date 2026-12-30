@@ -1,7 +1,10 @@
 //! Native subject resolution is shared by current-state capture and its final consistency check.
 pub mod observation;
 use crate::database_identity::acquisition::DatabaseAcquisition;
-use crate::database_identity::{azure::AzureDatabase, profile};
+use crate::database_identity::{
+    azure::{self, AzureDatabase},
+    profile,
+};
 use crate::resources::log_rates::ConfiguredLogRateLimits;
 use crate::resources::reads::history::pool;
 use crate::row::invalid_data;
@@ -20,6 +23,8 @@ use culprit_protocol::{CollectionStop, CollectionSubject, CollectionTarget, Nati
 pub enum Identity {
     /// Of Azure SQL Database.
     Database(AzureDatabase),
+    /// The same with the server that answers for it, for a read of what that server has right now.
+    DatabaseOnServer(Box<local_source::Context>),
     LocalDatabase(Box<local_source::Context>),
     CatalogDatabase(Box<DatabaseAcquisition>),
     Instance(instance::Context),
@@ -31,7 +36,7 @@ impl Identity {
     pub fn target(&self) -> CollectionTarget {
         match self {
             Self::Database(owner) => owner.database().clone().into(),
-            Self::LocalDatabase(context) => context.activity.database.clone().into(),
+            Self::LocalDatabase(context) | Self::DatabaseOnServer(context) => context.activity.database.clone().into(),
             Self::CatalogDatabase(owner) => owner.target(),
             Self::Instance(context) => CollectionTarget::Shared(context.identity.clone()),
             Self::PoolServed(pool) => pool.target(),
@@ -43,7 +48,9 @@ impl Identity {
     pub fn release(&self) -> (i64, u32) {
         match self {
             Self::Instance(context) => (context.engine_edition(), context.major),
-            Self::LocalDatabase(context) => (context.activity.edition, context.activity.major),
+            Self::LocalDatabase(context) | Self::DatabaseOnServer(context) => {
+                (context.activity.edition, context.activity.major)
+            }
             Self::CatalogDatabase(owner) => owner.release(),
             Self::Database(_) | Self::PoolServed(_) | Self::PoolCurrent(_) | Self::PoolNative(_) => {
                 (crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE, 12)
@@ -53,6 +60,7 @@ impl Identity {
     pub fn partition(&self) -> Result<SourcePartition> {
         Ok(match self {
             Self::LocalDatabase(context) => context.source_partition()?,
+            Self::DatabaseOnServer(context) => context.sessions_partition()?,
             Self::CatalogDatabase(owner) => owner.owner()?.partition,
             Self::Instance(context) => SourcePartition::InstanceLocal {
                 member: Some(context.identity.clone()),
@@ -67,7 +75,7 @@ impl Identity {
     /// When the process started that `partition` names. `None` for an owner that no process is known for.
     pub fn server_started_at(&self, read_at: &str) -> Option<UtcInstant> {
         match self {
-            Self::LocalDatabase(context) => context.server_started_at(),
+            Self::LocalDatabase(context) | Self::DatabaseOnServer(context) => context.server_started_at(),
             Self::Instance(context) => local_source::process::started_at(read_at, context.ran_for_ms()),
             Self::PoolNative(context) => context.server_started_at(),
             Self::Database(owner) => owner.server_started_at(),
@@ -77,7 +85,7 @@ impl Identity {
     /// Whether the database that answered can be written to, if it is one.
     pub fn database_writable(&self) -> Option<bool> {
         match self {
-            Self::LocalDatabase(context) => context.activity.writable,
+            Self::LocalDatabase(context) | Self::DatabaseOnServer(context) => context.activity.writable,
             Self::Database(owner) => Some(owner.is_writable()),
             Self::CatalogDatabase(owner) => owner.writable(),
             Self::Instance(_) | Self::PoolServed(_) | Self::PoolCurrent(_) | Self::PoolNative(_) => None,
@@ -88,6 +96,7 @@ impl Identity {
         match self {
             Self::Database(owner) => owner.unplaced(),
             Self::PoolServed(pool) => pool.unplaced(),
+            Self::DatabaseOnServer(context) => context.unplaced(),
             _ => None,
         }
     }
@@ -102,7 +111,7 @@ impl Identity {
     }
     pub fn read_context(&self, from: &str, until: &str) -> Result<NativeReadContext> {
         let from = match self {
-            Self::LocalDatabase(owner) => owner.activity.at.as_str(),
+            Self::LocalDatabase(owner) | Self::DatabaseOnServer(owner) => owner.activity.at.as_str(),
             Self::Database(_)
             | Self::Instance(_)
             | Self::PoolServed(_)
@@ -125,7 +134,9 @@ impl Identity {
             Self::LocalDatabase(_) => {
                 crate::resources::reads::instance_admission::admit_instance_resources(reader).await
             }
-            Self::Database(_) => crate::resources::reads::admission::admit_resources(reader).await,
+            Self::Database(_) | Self::DatabaseOnServer(_) => {
+                crate::resources::reads::admission::admit_resources(reader).await
+            }
             Self::PoolServed(_) | Self::PoolCurrent(_) | Self::PoolNative(_) => {
                 crate::resources::reads::admission::admit_pool_resources(reader).await
             }
@@ -147,7 +158,7 @@ impl Identity {
                 ObservationBounds::new(&context.point.observed_at, from).is_some()
                     && ObservationBounds::new(from, until).is_some()
             }
-            Self::LocalDatabase(context) => {
+            Self::LocalDatabase(context) | Self::DatabaseOnServer(context) => {
                 ObservationBounds::new(&context.activity.at, from).is_some()
                     && ObservationBounds::new(from, until).is_some()
             }
@@ -171,6 +182,9 @@ impl Identity {
                     && original.same_source(after)
                     && original.completed(after).is_ok()
                     && ObservationBounds::new(observed_until, &after.activity.at).is_some()
+            }
+            (Self::DatabaseOnServer(before), Self::DatabaseOnServer(after)) => {
+                before.same_database(after) && ObservationBounds::new(observed_until, &after.activity.at).is_some()
             }
             _ => self == after,
         }
@@ -200,6 +214,10 @@ impl Identity {
             Self::LocalDatabase(original) => {
                 Ok(Self::LocalDatabase(Box::new(original.recheck(reader, host, port).await?)))
             }
+            Self::DatabaseOnServer(original) => {
+                original.check_transport(reader.connection_generation())?;
+                Ok(Self::DatabaseOnServer(Box::new(original.recheck(reader, host, port).await?)))
+            }
             Self::Instance(_) => Ok(Self::Instance(instance::read(reader).await?.0)),
         }
     }
@@ -210,6 +228,8 @@ pub enum DatabaseAuthority {
     /// A database of Azure SQL. The text says where the answer is on another server.
     AzureOnly(CatalogKey<'static>),
     LocalDatabase,
+    /// Like `LocalDatabase`. In Azure SQL Database the read also says which server answers for the database.
+    OnItsServer,
     Catalog,
 }
 impl DatabaseAuthority {
@@ -225,7 +245,9 @@ impl DatabaseAuthority {
                 let azure = [crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE];
                 profile::offered_profile(reader, detail, &azure, SourceRefusal::offered_elsewhere(elsewhere)).await?
             }
-            Self::LocalDatabase | Self::Catalog => profile::observed_profile(reader, detail).await?,
+            Self::LocalDatabase | Self::OnItsServer | Self::Catalog => {
+                profile::observed_profile(reader, detail).await?
+            }
         };
         if profile.edition != crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE {
             if matches!(self, Self::Catalog) {
@@ -252,9 +274,15 @@ impl DatabaseAuthority {
         } else {
             crate::database_identity::GovernanceProjection::Identity
         };
-        let (owner, configured_log_rates) = AzureDatabase::read_detail(reader, host, port, projection).await?;
+        let (identity, configured_log_rates) = if matches!(self, Self::OnItsServer) {
+            let (server, rates) = azure::read_server(reader, host, port, projection).await?;
+            (Identity::DatabaseOnServer(Box::new(server)), rates)
+        } else {
+            let (owner, rates) = AzureDatabase::read_detail(reader, host, port, projection).await?;
+            (Identity::Database(owner), rates)
+        };
         Ok(SubjectRead {
-            identity: Identity::Database(owner),
+            identity,
             configured_log_rates: match profile.configured_log_rates {
                 Ok(_) => configured_log_rates,
                 Err(error) => Err(error),

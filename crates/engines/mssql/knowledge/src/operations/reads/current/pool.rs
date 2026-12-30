@@ -108,6 +108,7 @@ pub(super) async fn read(
             database_writable: None,
         },
         pool: Some(authority),
+        shared_with: None,
         sources,
         batches: rows.batches,
     })

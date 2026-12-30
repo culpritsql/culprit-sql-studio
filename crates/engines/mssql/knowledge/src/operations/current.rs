@@ -131,6 +131,8 @@ const OPERATIONAL_CAPTURE_SOURCE: &str = "operational-state";
 pub struct OperationalFrame {
     pub context: NativeReadContext,
     pub pool: Option<MssqlPoolCurrentAuthority>,
+    /// The process of the elastic pool that answered for this database, as the pool's own frame names it.
+    pub shared_with: Option<culprit_protocol::SourcePartition>,
     pub batches: Vec<OperationalBatch>,
     pub sources: Vec<StateSourceCoverage>,
 }
@@ -146,8 +148,7 @@ impl OperationalFrame {
         }
     }
 
-    /// Only the counters of one database on one known server have a role. A server or a pool has none of its own, and in
-    /// Azure SQL Database the capture doesn't name the server.
+    /// Only the counters of one database on one known server have a role. A server or a pool has none of its own.
     pub fn local_database_writable(&self) -> Option<bool> {
         let NativeReadContext { target, partition, database_writable, .. } = &self.context;
         database_writable.filter(|_| LocalResourceRead::Measurement.accepts_partition(target, partition))
@@ -171,6 +172,7 @@ mod tests {
                 observed_until: "2026-01-01T00:00:01Z".into(),
             },
             pool,
+            shared_with: None,
             batches: Vec::new(),
             sources: Vec::new(),
         }

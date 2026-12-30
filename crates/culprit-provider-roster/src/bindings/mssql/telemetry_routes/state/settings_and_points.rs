@@ -1,5 +1,6 @@
 use super::super::{query_plan::two_replica_groups, *};
 use super::fixtures::*;
+use crate::bindings::mssql::scripted::{answering_server, outside_a_pool};
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::Counter;
 use culprit_model::error::{ErrorCode, SourceRefusal};
@@ -128,6 +129,7 @@ fn azure_operational_replies() -> Replies {
     vec![
         Ok(vec![NativeRow::of(&[("edition", Val::Int(5)), ("configured_log_rate_capability", Val::Int(1))])]),
         Ok(vec![configured_identity]),
+        Ok(vec![answering_server(&azure_identity(), "2020-01-01T06:02:00Z")]),
         Ok(vec![database_properties_row("2020-01-01T06:02:00Z")]),
         Ok(vec![azure_pressure(false)]),
         Ok(vec![space_row()]),
@@ -150,8 +152,9 @@ fn azure_operational_replies() -> Replies {
         Ok(vec![azure_pressure(false)]),
         Ok(vec![pvs_layout(5, 12, 1, 1)]),
         Ok(vec![NativeRow::of(&[("adr", Val::Int(0))])]),
+        Ok(vec![outside_a_pool()]),
         Ok(vec![clock(true, "2020-01-01T06:02:01Z")]),
-        Ok(vec![azure_identity()]),
+        Ok(vec![answering_server(&azure_identity(), "2020-01-01T06:02:02Z")]),
     ]
 }
 

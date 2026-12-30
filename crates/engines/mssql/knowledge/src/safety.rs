@@ -73,6 +73,7 @@ impl Owner {
                 azure_query_detail(GovernanceProjection::Identity),
                 azure_query_detail(GovernanceProjection::ConfiguredLogRates),
                 copy(),
+                pool::pool_settings_membership_query(),
                 sql::DATABASE.latest(),
             ],
             Self::LocalDatabase | Self::LocalDatabaseAndLogRates => vec![

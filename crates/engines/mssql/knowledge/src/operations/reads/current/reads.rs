@@ -24,7 +24,7 @@ pub struct DatabaseOperational;
 impl DeclaredRecipe for DatabaseOperational {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.operational"),
-        version: 14,
+        version: 15,
         purpose: RecipePurpose::Baseline,
         subjects: &[RecipeSubject::Database],
         editions: crate::platform::CATALOG_EDITIONS,
@@ -52,6 +52,8 @@ impl DeclaredRecipe for DatabaseOperational {
         builtin_safety: true,
         measured_profile: true,
         sql: DeclaredSql {
+            // Azure SQL Database also says which elastic pool the database is in, if the login sees when the server started.
+            // No SQL Server gets that question, so the measured numbers don't have it.
             admission: Admission::State(&[Owner::AzureDatabaseAndLogRates, Owner::LocalDatabaseAndLogRates]),
             statements: |_, _| Ok(database_statements()),
         },

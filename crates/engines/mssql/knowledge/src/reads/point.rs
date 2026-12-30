@@ -52,7 +52,9 @@ impl Proof {
     fn answered_by(self) -> Option<LocalResourceRead> {
         match self {
             Self::Database(DatabaseAuthority::Catalog) => Some(LocalResourceRead::Catalog),
-            Self::Database(DatabaseAuthority::LocalDatabase) => Some(LocalResourceRead::Measurement),
+            Self::Database(DatabaseAuthority::LocalDatabase | DatabaseAuthority::OnItsServer) => {
+                Some(LocalResourceRead::Measurement)
+            }
             Self::Database(DatabaseAuthority::AzureOnly(_)) | Self::Server => None,
         }
     }

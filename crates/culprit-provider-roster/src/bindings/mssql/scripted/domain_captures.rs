@@ -157,6 +157,7 @@ fn operational_database_replies(storage_io_rows: Vec<NativeRow>, queue_counts: [
     vec![
         Ok(vec![NativeRow::of(&[("edition", Val::Int(5)), ("configured_log_rate_capability", Val::Int(0))])]),
         Ok(vec![azure_identity_row()]),
+        Ok(vec![answering_server(&azure_identity_row(), "2020-01-01T06:02:00Z")]),
         Ok(vec![props]),
         // LogCapacity, FileCapacity, Sequences (Temp and SuspectPages are skipped on Azure Database)
         Ok(vec![azure_pressure_row()]),
@@ -186,9 +187,10 @@ fn operational_database_replies(storage_io_rows: Vec<NativeRow>, queue_counts: [
         Ok(vec![pvs_layout]),
         Ok(vec![NativeRow::of(&[("adr", Val::Int(1))])]),
         Ok(vec![pvs_row]),
-        // Closing clock and final identity recheck
+        // Its elastic pool, the closing clock and the server that still answers
+        Ok(vec![outside_a_pool()]),
         Ok(vec![clock_row(true, "2020-01-01T06:02:01Z")]),
-        Ok(vec![azure_identity_row()]),
+        Ok(vec![answering_server(&azure_identity_row(), "2020-01-01T06:02:02Z")]),
     ]
 }
 

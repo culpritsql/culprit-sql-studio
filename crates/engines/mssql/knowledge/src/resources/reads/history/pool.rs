@@ -4,8 +4,9 @@ use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 
 use super::*;
 use crate::resources::pool::history::{PoolPricing, PoolResourceSample};
-use crate::resources::pool::pool_identity_query;
-use crate::session::one;
+use crate::resources::pool::{pool_identity_query, pool_settings_membership_query};
+use crate::session::{missing_reason, one};
+use culprit_protocol::{SourcePartition, activity::MissingReason};
 
 pub mod current;
 pub mod native;
@@ -74,6 +75,30 @@ fn decode_membership(row: &NativeRow) -> Result<(Membership, String)> {
         return Err(invalid_data());
     }
     Ok((Membership { pool: Some(context), route, writable }, observed_at))
+}
+
+/// The process that answers for this database, as the reads of its elastic pool name it. It lets an incident about what
+/// they share open once. `None` if the database is in no pool, or if the server doesn't say so: then nobody may take
+/// the two for the same.
+pub(crate) async fn process_shared_by<R: SqlServerSession>(
+    io: &mut R,
+    server: &crate::local_source::Context,
+) -> Result<Option<SourcePartition>> {
+    if server.server_started_at().is_none() {
+        return Ok(None);
+    }
+    let connection = io.connection_generation();
+    let answer = one(io, &pool_settings_membership_query()).await;
+    let membership = match answer.and_then(|row| decode_membership(&row)) {
+        Ok((membership, _)) => membership,
+        // What the server doesn't say in time costs only this answer, as long as the session goes on.
+        Err(error) => match missing_reason(error.clone())? {
+            MissingReason::NotInTime if !io.still_holds(connection) => return Err(error),
+            _ => return Ok(None),
+        },
+    };
+    server.check_transport(io.connection_generation())?;
+    membership.pool.map(|pool| server.partition_of_pool(&pool.identity)).transpose()
 }
 
 pub async fn inventory<R: SqlServerSession>(io: &mut R, window: &Window) -> Result<Inventory> {

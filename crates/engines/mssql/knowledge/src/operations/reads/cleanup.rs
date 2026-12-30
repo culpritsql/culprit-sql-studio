@@ -415,9 +415,9 @@ impl FrozenDeclaration for Capture {
     }
 }
 /// The sessions that have the oldest transactions open.
-fn sessions(rows: &[CleanupRow]) -> Vec<&NativeActivityIdentity> {
+pub(super) fn sessions<'a>(rows: impl IntoIterator<Item = &'a CleanupRow>) -> Vec<&'a NativeActivityIdentity> {
     let horizons =
-        rows.iter().filter_map(|row| if let CleanupRow::Horizon(horizon) = row { Some(horizon) } else { None });
+        rows.into_iter().filter_map(|row| if let CleanupRow::Horizon(horizon) = row { Some(horizon) } else { None });
     let holders = horizons.flat_map(|horizon| [&horizon.oldest_confirmed, &horizon.oldest_unattributed_versioning]);
     holders.flatten().map(|holder| &holder.session).collect()
 }

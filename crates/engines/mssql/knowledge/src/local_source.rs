@@ -132,16 +132,20 @@ impl Context {
     }
     /// What such a read records as its place and time.
     pub fn database_read(&self, observed_until: &str) -> Result<NativeReadContext> {
+        self.read_of(self.database_partition()?, observed_until)
+    }
+    fn database_partition(&self) -> Result<SourcePartition> {
         let is_only_one = self.activity.writable == Some(true) && self.is_known_by_its_database();
-        self.read_of(if is_only_one { SourcePartition::Target } else { self.source_partition()? }, observed_until)
+        if is_only_one { Ok(SourcePartition::Target) } else { self.source_partition() }
     }
     /// The same for a read whose rows name sessions. An incident can follow them on one copy of the database, so the read
     /// says which one it was, also if that hides its start.
     pub fn sessions_read(&self, observed_until: &str) -> Result<NativeReadContext> {
-        if !self.follows_sessions() {
-            return self.database_read(observed_until);
-        }
-        self.read_of(self.source_partition()?, observed_until)
+        self.read_of(self.sessions_partition()?, observed_until)
+    }
+    /// Whose sessions, queues and other rows of the running server such a read has.
+    pub fn sessions_partition(&self) -> Result<SourcePartition> {
+        if self.follows_sessions() { self.source_partition() } else { self.database_partition() }
     }
     fn read_of(&self, partition: SourcePartition, observed_until: &str) -> Result<NativeReadContext> {
         let context = NativeReadContext {

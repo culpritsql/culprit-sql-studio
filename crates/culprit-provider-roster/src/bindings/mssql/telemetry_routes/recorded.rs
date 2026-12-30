@@ -11,7 +11,7 @@ use asked::{asks_about_a_poll, question_of, request};
 use culprit_core::{
     facts::EngineFact,
     retained_synthesis::{collected_evidence::analyze_records, operational_reports::explain_records},
-    telemetry::counter_history_source,
+    telemetry::{counter_history_source, diagnostic_original_source_kind},
 };
 use culprit_model::{
     Error, ErrorCode, SourceState, StateSourceCoverage,
@@ -306,13 +306,8 @@ fn exported(on: &str, capture: &CollectionDescription, record: &TelemetryRecord)
 }
 
 /// The reads that show an incident first elsewhere, and on Azure SQL Database never lead to one.
-const OPENS_NOTHING_ON_AZURE: [(&str, &str); 3] = [
-    ("mssql.agent-jobs", "it has no SQL Server Agent"),
-    ("mssql.replication", "it has no availability groups"),
-    // A queue for a worker belongs to one process. Until the read names it, only the poll and the read of an elastic pool
-    // open the case.
-    ("mssql.operational", "the read doesn't say there which process answered"),
-];
+const OPENS_NOTHING_ON_AZURE: [(&str, &str); 2] =
+    [("mssql.agent-jobs", "it has no SQL Server Agent"), ("mssql.replication", "it has no availability groups")];
 
 #[tokio::test]
 async fn a_read_sends_what_it_declares_and_its_rows_keep_their_promises() {
@@ -535,6 +530,12 @@ fn is_compared(capture: &CollectionDescription) -> bool {
     counter_history_source(capture) || context.is_some_and(|context| context.has_qualified_local_owner())
 }
 
+/// Whether an incident goes on or ends with this capture alone, as the one about a queue does. It can only end with a source
+/// that has every row, so such a source may be complete, as long as it says that the start is hidden.
+fn is_followed(capture: &CollectionDescription) -> bool {
+    diagnostic_original_source_kind(capture).is_some() && !counter_history_source(capture)
+}
+
 /// A login without a role on the server is the usual one in Azure SQL Database, and a pool hides from it when the server was
 /// started. A copy still tells it what the primary does. Its rows count for their own time, and each source says which role
 /// shows the start.
@@ -558,7 +559,11 @@ async fn a_copy_in_a_pool_tells_a_login_without_a_role_as_much_as_the_primary() 
                         if is_copy && COUNT_FROM_THE_START.contains(&read.id) {
                             counted.insert(read.id);
                             let mut all = sources(&capture).into_iter().filter_map(|(_, source)| source);
-                            let is_compared = is_compared(&capture) || all.any(|source| source.complete_scope);
+                            let is_followed = is_followed(&capture);
+                            let says_all = |source: &StateSourceCoverage| {
+                                source.complete_scope && !(is_followed && source.hidden_start.is_some())
+                            };
+                            let is_compared = is_compared(&capture) || all.any(says_all);
                             wrong.extend(
                                 is_compared.then(|| format!("{on} is compared without the start: {capture:?}")),
                             );

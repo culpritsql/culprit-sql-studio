@@ -11,6 +11,7 @@ use culprit_model::{
     time::{ObservationBounds, canonical_time},
 };
 use culprit_protocol::captured_snapshot::OperationalSource;
+use culprit_protocol::collector_fleet::MissingIdentity;
 use culprit_protocol::{CollectionStop, NativeReadContext};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -91,7 +92,11 @@ impl CurrentPoint for ConfiguredLogRateLimits {
     }
 
     fn accepts_coverage(context: Option<&NativeReadContext>, coverage: &StateSourceCoverage) -> bool {
-        context.is_some_and(|context| context.partition.is_qualified() || !coverage.complete_scope)
+        // A server that hides when it was started is still known by its name.
+        context.is_some_and(|NativeReadContext { partition, .. }| {
+            let names_its_server = partition.hidden_part() == Some(MissingIdentity::Epoch);
+            partition.is_qualified() || names_its_server || !coverage.complete_scope
+        })
     }
 
     fn matches_read(&self, context: Option<&NativeReadContext>, _coverage: &StateSourceCoverage) -> bool {

@@ -60,13 +60,10 @@ impl AzureDatabase {
         // The first question opens the connection, so it has no number before.
         let generation = reader.connection_generation();
         let (database, physical) = read.context.history_identity(host, port)?;
-        let owner = match read.context.writable {
-            Some(true) => Self::Primary { database, physical },
-            Some(false) => {
-                let copy = copy_of(&database, &physical, generation, reader, host, port).await?;
-                Self::Copy(Box::new(copy))
-            }
-            None => return Err(SourceRefusal::hidden_server(&UnplacedAnswer::new("Updateability", None)).into_error()),
+        let owner = if known_role(read.context.writable)? {
+            Self::Primary { database, physical }
+        } else {
+            Self::Copy(Box::new(copy_of(&database, &physical, generation, reader, host, port).await?))
         };
         Ok((owner, read.configured_log_rates))
     }
@@ -156,6 +153,27 @@ impl AzureDatabase {
     }
 }
 
+/// The server that answers for a database, also if that is the primary: for a read of what the server has right now. What
+/// it hides about itself is no reason to refuse the read, as long as the database says which one it is.
+pub(crate) async fn read_server(
+    reader: &mut impl SqlServerSession,
+    host: &str,
+    port: u16,
+    detail: GovernanceProjection,
+) -> Result<(Context, Result<Option<ConfiguredLogRateLimits>>)> {
+    let read = read_azure_detail(reader, detail).await?;
+    let generation = reader.connection_generation();
+    let (database, physical) = read.context.history_identity(host, port)?;
+    let named = Named { database: &database, physical: &physical, writable: known_role(read.context.writable)? };
+    let context = named.server(generation, reader, host, port).await?;
+    context.require_database()?;
+    Ok((context, read.configured_log_rates))
+}
+
+fn known_role(writable: Option<bool>) -> Result<bool> {
+    writable.ok_or_else(|| SourceRefusal::hidden_server(&UnplacedAnswer::new("Updateability", None)).into_error())
+}
+
 /// The server that the connection reached. It has to be the copy that gave the first answer, over the connection
 /// `generation`.
 pub(crate) async fn copy_of(
@@ -166,16 +184,35 @@ pub(crate) async fn copy_of(
     host: &str,
     port: u16,
 ) -> Result<Context> {
-    let (context, _) = read_initial(reader, host, port, IdentityDetail::AzureDatabase, Detail::Authority).await?;
-    if reader.connection_generation() != generation
-        || context.activity.database != *database
-        || context.physical_database.as_deref() != Some(physical)
-        || context.activity.writable != Some(false)
-    {
-        return Err(CollectionStop::SourceChanged.error());
+    Named { database, physical, writable: false }.server(generation, reader, host, port).await
+}
+
+/// What the first answer said about the database.
+struct Named<'a> {
+    database: &'a DatabaseIdentity,
+    physical: &'a str,
+    writable: bool,
+}
+
+impl Named<'_> {
+    async fn server(
+        &self,
+        generation: Option<u64>,
+        reader: &mut impl SqlServerSession,
+        host: &str,
+        port: u16,
+    ) -> Result<Context> {
+        let (context, _) = read_initial(reader, host, port, IdentityDetail::AzureDatabase, Detail::Authority).await?;
+        if reader.connection_generation() != generation
+            || context.activity.database != *self.database
+            || context.physical_database.as_deref() != Some(self.physical)
+            || context.activity.writable != Some(self.writable)
+        {
+            return Err(CollectionStop::SourceChanged.error());
+        }
+        context.check_transport(generation)?;
+        Ok(context)
     }
-    context.check_transport(generation)?;
-    Ok(context)
 }
 
 #[cfg(test)]

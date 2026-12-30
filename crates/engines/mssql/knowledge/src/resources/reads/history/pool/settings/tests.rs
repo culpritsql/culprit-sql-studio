@@ -122,6 +122,7 @@ fn optional_catalog_is_bounded_dynamically_guarded_and_never_referenced_by_the_f
     assert!(sql.contains("EXEC sys.sp_executesql"));
     assert!(sql.contains("SELECT /* culprit */ @rows=COUNT(*)"));
     assert!(sql.contains("SELECT TOP(2) s.elastic_pool_name"));
+    assert_eq!(sql.matches("OPTION(MAXDOP 1)").count(), 2, "each of its two lists stays with one worker");
     assert!(sql.contains("IF @culprit_membership_rows=1 SET @culprit_membership_visibility=0"));
     assert!(sql.contains("IF @culprit_membership_visibility<>0 SET @culprit_pool_name=NULL"));
     let final_select = sql.rsplit("SELECT /* culprit */ g.server_name").next().unwrap();

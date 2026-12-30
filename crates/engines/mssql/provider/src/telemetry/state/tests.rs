@@ -62,23 +62,36 @@ pub(super) use culprit_mssql_knowledge::operations::reads::fixture::{
 };
 use culprit_mssql_knowledge::query_store::reads::history::state_fixture::{budget, database_context, pressure};
 
-fn source(metadata: bool, fail_files: bool, final_identity: Rec) -> NativeOperational {
-    source_initial(metadata, fail_files, identity(), final_identity)
+const REPLICA: &str = "91487244-730d-4b83-8e49-d482241c7288";
+const OPENED: &str = "2020-01-01T06:02:00Z";
+const CHECKED: &str = "2020-01-01T06:02:02Z";
+
+/// What the server that answers for the database says about itself.
+fn server(role: &str, replica: Val, at: &str) -> Rec {
+    use culprit_mssql_knowledge::activity::reads::held::fixture::{authority, metadata};
+    let text = |value: &str| Val::Text(value.into());
+    let named = [("database_name", text("sample")), ("catalog_database_name", text("sample"))];
+    let asked = [("updateability", text(role)), ("observed_at", text(at)), ("replica_id", replica)];
+    replace(&replace(&authority(&metadata(0)), &named), &asked)
 }
-fn source_initial(metadata: bool, fail_files: bool, initial_identity: Rec, final_identity: Rec) -> NativeOperational {
-    source_with_properties(
-        metadata,
-        fail_files,
-        initial_identity,
-        final_identity,
-        property_clock(metadata, "2020-01-01T06:02:00Z"),
-    )
+fn primary(at: &str) -> Rec {
+    server("READ_WRITE", Val::Text(REPLICA.into()), at)
+}
+/// Which elastic pool the database is in.
+fn member_of(pool: Val) -> Rec {
+    replace(&culprit_mssql_knowledge::resources::pool::fixture::identity_row(), &[("pool_name", pool)])
+}
+fn source(metadata: bool, fail_files: bool) -> NativeOperational {
+    source_initial(metadata, fail_files, identity())
+}
+fn source_initial(metadata: bool, fail_files: bool, initial_identity: Rec) -> NativeOperational {
+    source_with_properties(metadata, fail_files, initial_identity, property_clock(metadata, OPENED))
 }
 fn replies_with_properties(
     metadata: bool,
     fail_files: bool,
     initial_identity: Rec,
-    final_identity: Rec,
+    [first, last]: [Rec; 2],
     properties: Rec,
 ) -> Vec<crate::read::ReadResult<Vec<Rec>>> {
     let has_configured_log_rates = initial_identity.columns().any(|(name, _)| name == "configured_log_database_id");
@@ -88,6 +101,7 @@ fn replies_with_properties(
             ("configured_log_rate_capability", Val::Int(i64::from(has_configured_log_rates))),
         ])]),
         Ok(vec![initial_identity]),
+        Ok(vec![first.clone()]),
         Ok(vec![properties]),
     ];
     for kind in native::Kind::SCAN {
@@ -127,17 +141,20 @@ fn replies_with_properties(
         Ok(vec![culprit_mssql_knowledge::operations::reads::version_store::persistent::fixture::layout(5, 12, 1, 1)]),
         Ok(vec![Rec::of(&[("adr", Val::Int(0))])]),
     ]);
-    replies.extend([Ok(vec![clock(metadata, "2020-01-01T06:02:01Z")]), Ok(vec![final_identity])]);
+    if first.columns().any(|(name, value)| name == "local_started_ticks" && *value != Val::Null) {
+        replies.push(Ok(vec![member_of(Val::Null)]));
+    }
+    replies.extend([Ok(vec![clock(metadata, "2020-01-01T06:02:01Z")]), Ok(vec![last])]);
     replies
 }
 fn source_with_properties(
     metadata: bool,
     fail_files: bool,
     initial_identity: Rec,
-    final_identity: Rec,
     properties: Rec,
 ) -> NativeOperational {
-    let replies = replies_with_properties(metadata, fail_files, initial_identity, final_identity, properties);
+    let servers = [primary(OPENED), primary(CHECKED)];
+    let replies = replies_with_properties(metadata, fail_files, initial_identity, servers, properties);
     operational(FakeRead::new(replies), &CollectionSubject::Database, &budget()).unwrap()
 }
 fn record_count(frame: &OperationalFrame) -> usize {
@@ -175,7 +192,7 @@ async fn missing_index_capture_preserves_partial_associations_and_catalog_visibi
 
 #[tokio::test]
 async fn bounded_operational_pages_retain_units_exact_sequence_values_and_unknown_parts() {
-    let mut source = source(true, false, identity());
+    let mut source = source(true, false);
     let frame = source.observe().await.unwrap();
     assert_eq!(record_count(&frame), 11);
     assert_eq!(
@@ -208,7 +225,7 @@ async fn bounded_operational_pages_retain_units_exact_sequence_values_and_unknow
 
 #[tokio::test]
 async fn missing_permissions_and_restricted_metadata_are_never_reported_as_empty_sources() {
-    let mut source = source(false, true, identity());
+    let mut source = source(false, true);
     let frame = source.observe().await.unwrap();
     for name in [crate::sources::FILE_CAPACITY.name, crate::sources::SEQUENCE_CAPACITY.name] {
         let coverage = frame.sources.iter().find(|item| item.source == name).unwrap();
@@ -234,14 +251,15 @@ async fn source_pressure_stops_before_further_statistics_clocks_or_verification_
         let replies = vec![
             Ok(vec![Rec::of(&[("edition", Val::Int(5))])]),
             Ok(vec![identity()]),
-            Ok(vec![property_clock(true, "2020-01-01T06:02:00Z")]),
+            Ok(vec![primary(OPENED)]),
+            Ok(vec![property_clock(true, OPENED)]),
             Ok(vec![sample]),
         ];
         let mut source = operational(FakeRead::new(replies), &CollectionSubject::Database, &budget()).unwrap();
         assert_eq!(CollectionStop::from_error(&source.observe().await.err().unwrap()), reason);
 
         assert!(source.verify().await.is_err());
-        assert_eq!(source.query_count(), 4);
+        assert_eq!(source.query_count(), 5);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
 }
@@ -250,8 +268,8 @@ async fn source_pressure_stops_before_further_statistics_clocks_or_verification_
 #[tokio::test]
 async fn a_database_that_uses_half_of_its_workers_refuses_the_whole_read_and_says_so() {
     let script = || {
-        let opening = property_clock(true, "2020-01-01T06:02:00Z");
-        replies_with_properties(true, false, identity(), identity(), opening)
+        let servers = [primary(OPENED), primary(CHECKED)];
+        replies_with_properties(true, false, identity(), servers, property_clock(true, OPENED))
     };
     let is_check = |reply: &crate::read::ReadResult<Vec<Rec>>| {
         let row = reply.as_ref().ok().and_then(|rows| rows.first());
@@ -277,30 +295,127 @@ async fn a_database_that_uses_half_of_its_workers_refuses_the_whole_read_and_say
     }
 }
 
-/// The second answer of a readable copy, which says which one it is.
-fn copy_named(replica: Val) -> Rec {
-    use culprit_mssql_knowledge::activity::reads::held::fixture::{authority, metadata};
-    let database = Val::Text("sample".into());
-    let role = Val::Text("READ_ONLY".into());
-    let named = [("database_name", database.clone()), ("catalog_database_name", database), ("updateability", role)];
-    replace(&replace(&authority(&metadata(0)), &named), &[("replica_id", replica)])
-}
-
 #[tokio::test]
 async fn a_copy_that_hides_which_one_it_is_gets_no_operational_read_and_a_change_of_the_role_ends_one() {
     let readonly = replace(&identity(), &[("updateability", Val::Text("READ_ONLY".into()))]);
     let edition = Ok(vec![Rec::of(&[("edition", Val::Int(5))])]);
-    let replies = vec![edition, Ok(vec![readonly.clone()]), Ok(vec![copy_named(Val::Null)])];
+    let replies = vec![edition, Ok(vec![readonly]), Ok(vec![server("READ_ONLY", Val::Null, OPENED)])];
     let mut initial = operational(FakeRead::new(replies), &CollectionSubject::Database, &budget()).unwrap();
     assert_eq!(initial.observe().await.err().unwrap().code, ErrorCode::Unsupported);
     assert_eq!(initial.query_count(), 3);
 
-    let properties = property_clock(true, "2020-01-01T06:02:00Z");
-    let mut replies = replies_with_properties(true, false, identity(), readonly, properties);
-    replies.push(Ok(vec![copy_named(Val::Text("91487244-730d-4b83-8e49-d482241c7288".into()))]));
-    let mut changed = operational(FakeRead::new(replies), &CollectionSubject::Database, &budget()).unwrap();
-    changed.observe().await.unwrap();
-    assert!(!changed.verify().await.is_ok_and(|same| same));
+    let readable = server("READ_ONLY", Val::Text(REPLICA.into()), CHECKED);
+    let another = server("READ_WRITE", Val::Text("91487244-730d-4b83-8e49-d482241c7289".into()), CHECKED);
+    let restarted = replace(&primary(CHECKED), &[("local_started_ticks", Val::Int(200))]);
+    for (after, is_same) in [(readable, false), (another, false), (restarted, false), (primary(CHECKED), true)] {
+        let servers = [primary(OPENED), after];
+        let replies = replies_with_properties(true, false, identity(), servers, property_clock(true, OPENED));
+        let mut changed = operational(FakeRead::new(replies), &CollectionSubject::Database, &budget()).unwrap();
+        changed.observe().await.unwrap();
+        assert_eq!(changed.verify().await.is_ok_and(|same| same), is_same);
+    }
+}
+
+/// The session survives one statement that ran out of time and no second one, and the last question still has to be answered.
+#[tokio::test]
+async fn a_slow_question_about_the_pool_costs_only_its_answer_and_after_a_slow_source_nobody_asks_it() {
+    use culprit_mssql_knowledge::session::scripted::Pinned;
+    let late = || Err(crate::read::ReadError::Stopped(CollectionStop::TimedOut));
+    let replies = || {
+        let servers = [primary(OPENED), primary(CHECKED)];
+        replies_with_properties(true, false, identity(), servers, property_clock(true, OPENED))
+    };
+    // After the pool come only the clock and the server's last answer. Before it stands the last statement of a source.
+    let pool = replies().len() - 3;
+    let mut slow_pool = replies();
+    slow_pool[pool] = late();
+    let mut slow_source = replies();
+    slow_source[pool - 1] = late();
+    let _ = slow_source.remove(pool);
+    for (script, asks) in [(slow_pool, true), (slow_source, false)] {
+        let session = FakeRead::new(script).with_generation(1).with_binding(Pinned);
+        let mut source = operational(session, &CollectionSubject::Database, &budget()).unwrap();
+        let frame = source.observe().await.unwrap();
+        assert_eq!(frame.shared_with, None);
+        let asked = source.trace.calls().iter().any(|call| call.sql.contains("@culprit_pool_name"));
+        assert_eq!(asked, asks);
+        let slow = frame.sources.iter().filter(|source| source.stopped == Some(CollectionStop::TimedOut)).count();
+        assert_eq!(slow, usize::from(!asks), "{:?}", frame.sources);
+        assert!(source.verify().await.unwrap());
+    }
+}
+
+/// So an incident about its workers can go on from one read to the next, and ends with the server.
+#[tokio::test]
+async fn the_primary_says_which_server_it_is_and_since_when_as_far_as_the_login_may_know() {
+    use culprit_mssql_knowledge::activity::reads::held::database_context::fixture::epoch_fields;
+    let hidden = |at: &str| replace(&primary(at), &epoch_fields(false));
+    let shown = [primary(OPENED), primary(CHECKED)];
+    for (servers, shows_start) in [(shown, true), ([hidden(OPENED), hidden(CHECKED)], false)] {
+        let replies = replies_with_properties(true, false, identity(), servers, property_clock(true, OPENED));
+        let mut source = operational(FakeRead::new(replies), &CollectionSubject::Database, &budget()).unwrap();
+        let frame = source.observe().await.unwrap();
+        let SourcePartition::InstanceLocal { member: Some(member), epoch } = &frame.context.partition else {
+            panic!("{:?}", frame.context.partition)
+        };
+        assert_eq!((member.native.id.as_str(), epoch.is_some()), (REPLICA, shows_start));
+        assert_eq!(frame.sources[0].server_started_at.is_some(), shows_start);
+        assert!(frame.sources[0].only_writer);
+        assert_eq!(frame.local_database_writable(), Some(true));
+        for source in frame.sources.iter().filter(|source| source.records > 0) {
+            assert!(source.complete_scope, "{source:?}");
+            let right = source.hidden_from().and_then(|answer| answer.right.as_deref());
+            assert_eq!(right, (!shows_start).then_some("##MS_ServerStateReader##"), "{source:?}");
+        }
+        assert!(source.verify().await.unwrap());
+    }
+}
+
+/// What a pool and its databases wait for together opens one incident, so both have to name the same process.
+#[tokio::test]
+async fn a_database_names_the_process_of_its_pool_as_the_pool_does_and_a_copy_names_its_own() {
+    use crate::telemetry::state::pool_operational::{pool_subject, replies as of_the_pool};
+    let mut pool = operational(FakeRead::new(of_the_pool()).with_generation(1), &pool_subject(), &budget()).unwrap();
+    let pool = pool.observe().await.unwrap().context.partition;
+    let process = of_the_pool()[2].as_ref().unwrap()[0].clone();
+    let start =
+        process.columns().filter(|(name, _)| name.starts_with("local_")).map(|(name, value)| (name, value.clone()));
+    let start = start.collect::<Vec<_>>();
+    let served = replace(&primary(OPENED), &start);
+    let copy =
+        replace(&served, &[("updateability", Val::Text("READ_ONLY".into())), ("local_started_ticks", Val::Int(150))]);
+    let hidden = replace(
+        &served,
+        &culprit_mssql_knowledge::activity::reads::held::database_context::fixture::epoch_fields(false),
+    );
+    let in_the_pool = || Ok(vec![member_of(Val::Text("fixture-pool".into()))]);
+    let refused = Err(refusal(ErrorCode::PermissionDenied, 300));
+    let same_pool = |process: &Option<SourcePartition>| {
+        process.as_ref().map(|process| (process == &pool, process.member() == pool.member()))
+    };
+    for (row, answer, expected) in [
+        (&served, Some(in_the_pool()), Some((true, true))),
+        (&copy, Some(in_the_pool()), Some((false, true))),
+        (&served, Some(Ok(vec![member_of(Val::Null)])), None),
+        (&served, Some(refused), None),
+        (&hidden, None, None),
+    ] {
+        let role = row.columns().find(|(name, _)| *name == "updateability").unwrap().1.clone();
+        let identity = replace(&identity(), &[("updateability", role)]);
+        let shows_start = answer.is_some();
+        let servers = [row.clone(), replace(row, &[("observed_at", Val::Text(CHECKED.into()))])];
+        let mut replies = replies_with_properties(true, false, identity, servers, property_clock(true, OPENED));
+        if let Some(answer) = answer {
+            let before_the_last_two = replies.len() - 3;
+            replies[before_the_last_two] = answer;
+        }
+        let mut source = operational(FakeRead::new(replies), &CollectionSubject::Database, &budget()).unwrap();
+        let frame = source.observe().await.unwrap();
+        assert_eq!(same_pool(&frame.shared_with), expected);
+        let asked = source.trace.calls().iter().filter(|call| call.sql.contains("@culprit_pool_name")).count();
+        assert_eq!(asked, usize::from(shows_start), "without the start its pool says nothing about the process");
+        assert!(source.verify().await.unwrap());
+    }
 }
 
 fn point_reader(reply: crate::read::ReadResult<Vec<Rec>>) -> FakeRead {
@@ -644,9 +759,11 @@ async fn groups_of_a_database_without_room_are_not_asked_about_and_the_one_befor
         FakeRead::new(vec![
             Ok(vec![Rec::of(&[("edition", Val::Int(5))])]),
             Ok(vec![identity()]),
-            Ok(vec![property_clock(true, "2020-01-01T06:02:00Z")]),
+            Ok(vec![primary(OPENED)]),
+            Ok(vec![property_clock(true, OPENED)]),
+            Ok(vec![member_of(Val::Null)]),
             Ok(vec![clock(true, "2020-01-01T06:02:01Z")]),
-            Ok(vec![identity()]),
+            Ok(vec![primary(CHECKED)]),
         ]),
         &CollectionSubject::Database,
         &budget,
@@ -658,7 +775,7 @@ async fn groups_of_a_database_without_room_are_not_asked_about_and_the_one_befor
     assert!(unread.iter().any(|source| source.stopped == Some(CollectionStop::RowLimit)));
     let answered = [SourceState::Collected, SourceState::Empty];
     assert!(unread.iter().all(|source| !answered.contains(&source.state)), "nobody may take them for empty");
-    assert_eq!(source.query_count(), 4, "beside the first row only the server's identity and its clock");
+    assert_eq!(source.query_count(), 6, "beside the first row only the server's identity, its pool and its clock");
     assert!(source.verify().await.unwrap());
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
@@ -667,7 +784,7 @@ mod configured_log_rates;
 
 #[tokio::test]
 async fn selected_operational_properties_share_the_first_clock_dispatch_and_keep_native_state_separate() {
-    let mut source = source(true, false, identity());
+    let mut source = source(true, false);
     let frame = source.observe().await.unwrap();
     let coverage = frame.sources.iter().find(|row| row.source == DATABASE_PROPERTIES_SOURCE).unwrap();
     assert_eq!(coverage.records, 1);
@@ -693,7 +810,7 @@ async fn hidden_optional_database_properties_keep_the_original_clock_and_other_o
         ("selected_database", Val::Text("sample".into())),
         ("property_error_number", Val::Int(229)),
     ]);
-    let mut source = source_with_properties(true, false, identity(), identity(), properties);
+    let mut source = source_with_properties(true, false, identity(), properties);
     let frame = source.observe().await.unwrap();
     let coverage = frame.sources.iter().find(|row| row.source == DATABASE_PROPERTIES_SOURCE).unwrap();
     assert_eq!(coverage.state, SourceState::Unavailable);

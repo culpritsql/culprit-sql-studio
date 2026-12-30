@@ -137,7 +137,7 @@ impl<'a> HeldSubject<'a> {
             return Err(CollectionStop::SourceChanged.error());
         }
         match self.owner {
-            Identity::LocalDatabase(owner) => owner.check_transport(generation)?,
+            Identity::LocalDatabase(owner) | Identity::DatabaseOnServer(owner) => owner.check_transport(generation)?,
             Identity::PoolServed(pool) => pool.check_transport(io)?,
             _ => {}
         }

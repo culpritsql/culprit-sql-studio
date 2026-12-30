@@ -7,7 +7,7 @@ pub mod reads;
 #[cfg(test)]
 mod tests;
 
-use super::point;
+use super::{cleanup, point};
 use crate::activity::profile::ActivityBinding;
 use crate::capture_room::leaves_time;
 use crate::catalog::database_properties::DATABASE_PROPERTIES_SOURCE;
@@ -15,6 +15,7 @@ use crate::database_identity::GovernanceProjection;
 use crate::operations::current::{OperationalBatch, OperationalFrame, OperationalPopulation};
 use crate::reads::DeclaredRecipe;
 use crate::resources::log_rates::CONFIGURED_LOG_RATES_SOURCE;
+use crate::resources::reads::history::pool::process_shared_by;
 use crate::rights;
 use crate::row::invalid_data;
 use crate::session::{
@@ -24,8 +25,12 @@ use crate::session::{
 use crate::subject::{self, observation::HeldSubject};
 use culprit_model::coverage::{SourcePart, WhyPartial};
 use culprit_model::time::canonical_time;
-use culprit_model::{ErrorCode, Result, SourceFailure, StateSourceCoverage, UtcInstant, error::DeclaredRight};
-use culprit_protocol::{CollectionBudget, CollectionStop, CollectionSubject, NativeReadContext, slow_source};
+use culprit_model::{
+    ErrorCode, NativeActivityIdentity, Result, SourceFailure, StateSourceCoverage, UtcInstant, error::DeclaredRight,
+};
+use culprit_protocol::{
+    CollectionBudget, CollectionStop, CollectionSubject, NativeReadContext, SourcePartition, slow_source,
+};
 use std::time::{Duration, Instant};
 struct Observed {
     owner: subject::Identity,
@@ -74,11 +79,10 @@ impl Capture {
             return Ok(());
         };
         let (edition, major) = match owner {
-            subject::Identity::LocalDatabase(owner) => (owner.activity.edition, owner.activity.major),
-            subject::Identity::Instance(owner) => (owner.engine_edition(), owner.major),
-            subject::Identity::Database(_) | subject::Identity::PoolNative(_) => {
-                (crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE, 12)
-            }
+            subject::Identity::LocalDatabase(_)
+            | subject::Identity::DatabaseOnServer(_)
+            | subject::Identity::Instance(_)
+            | subject::Identity::PoolNative(_) => owner.release(),
             _ => return Err(CollectionStop::SourceChanged.error()),
         };
         profile.check_release(edition, major)
@@ -141,9 +145,9 @@ impl Capture {
         owner: &subject::Identity,
         rows: &mut Populations,
     ) -> Result<(String, bool, Option<StateSourceCoverage>)> {
-        if let subject::Identity::Database(owner) = owner {
+        if let subject::Identity::DatabaseOnServer(owner) = owner {
             let read = crate::catalog::reads::database_properties::read(io).await?;
-            if owner.database().database != read.database {
+            if owner.activity.database.database != read.database {
                 return Err(CollectionStop::SourceChanged.error());
             }
             let coverage = match read.properties {
@@ -220,8 +224,7 @@ impl Populations {
         Ok(family.share(self.remaining).min(MAX_BUFFERED_FAMILY_ROWS))
     }
     fn has_room(&self, source: &str) -> std::result::Result<(), Box<StateSourceCoverage>> {
-        let left = Duration::from_millis(self.budget.total_timeout_ms.into()).saturating_sub(self.began.elapsed());
-        if self.too_slow || !leaves_time(&self.budget, left) {
+        if !self.has_time() {
             return Err(slow_source::not_asked(source).into());
         }
         if self.remaining == 0 {
@@ -229,6 +232,11 @@ impl Populations {
             return Err(StateSourceCoverage::unavailable(source.into(), stop.error().code, Some(stop)).into());
         }
         Ok(())
+    }
+    /// Whether another statement still leaves the time and the session for the last question.
+    fn has_time(&self) -> bool {
+        let left = Duration::from_millis(self.budget.total_timeout_ms.into()).saturating_sub(self.began.elapsed());
+        !self.too_slow && leaves_time(&self.budget, left)
     }
     /// `goes_on` says whether the session is still the one that the statements of this source were sent to.
     fn record(
@@ -256,6 +264,14 @@ impl Populations {
                 }
             }
         }
+    }
+    /// The sessions that have the oldest transactions open.
+    fn sessions(&self) -> Vec<&NativeActivityIdentity> {
+        let rows = self.batches.iter().filter_map(|batch| match &batch.population {
+            OperationalPopulation::Cleanup(row) => Some(row.as_ref()),
+            _ => None,
+        });
+        cleanup::sessions(rows)
     }
     fn push(&mut self, batch: OperationalBatch) -> Result<StateSourceCoverage> {
         let count = batch.population.record_count();
@@ -293,7 +309,7 @@ impl FrozenDeclaration for Capture {
         } else {
             (point::families(), GovernanceProjection::ConfiguredLogRates)
         };
-        let of_a_database = subject::DatabaseAuthority::LocalDatabase;
+        let of_a_database = subject::DatabaseAuthority::OnItsServer;
         let read = subject::read_detail(io, &self.subject, &self.host, self.port, detail, of_a_database).await?;
         let owner = read.identity;
         self.admit_profile(&owner)?;
@@ -301,6 +317,7 @@ impl FrozenDeclaration for Capture {
         let (opened, visible, properties) = self.opening(io, &owner, &mut rows).await?;
         let profile_from = self.bind_profile(io, &owner, &opened, &opened)?;
         let mut from = opened.clone();
+        let partition = owner.partition()?;
         let mut sources = Vec::new();
         for family in &families {
             sources.push(self.family(io, &owner, *family, visible, &mut rows).await?);
@@ -318,7 +335,8 @@ impl FrozenDeclaration for Capture {
                     let batch = OperationalBatch::new(
                         CONFIGURED_LOG_RATES_SOURCE,
                         OperationalPopulation::ConfiguredLogRates(Box::new(point)),
-                        Some(SourcePart::Because(WhyPartial::UnknownServer)),
+                        (partition == SourcePartition::Target)
+                            .then_some(SourcePart::Because(WhyPartial::UnknownServer)),
                     );
                     batch.validate()?;
                     rows.push(batch)?
@@ -329,6 +347,10 @@ impl FrozenDeclaration for Capture {
                 (Err(error), _) => source_failure(CONFIGURED_LOG_RATES_SOURCE.into(), error, rights::STATE.named)?,
             });
         }
+        let shared_with = match &owner {
+            subject::Identity::DatabaseOnServer(server) if rows.has_time() => process_shared_by(io, server).await?,
+            _ => None,
+        };
         let (until, final_visible) = HeldSubject::new(&owner, self.profile.as_ref()).clock(io).await?;
         if !final_visible {
             for (outcome, family) in sources.iter_mut().zip(families) {
@@ -351,20 +373,23 @@ impl FrozenDeclaration for Capture {
         if !owner.accepts_observation_bounds(&opened, &until) {
             return Err(CollectionStop::SourceChanged.error());
         }
+        let hidden = match &owner {
+            subject::Identity::DatabaseOnServer(server) => server.hides(server, &rows.sessions(), &partition)?,
+            _ => owner.hides(),
+        };
         let context = NativeReadContext {
             target: owner.target(),
-            partition: owner.partition()?,
+            partition,
             observed_from: from,
             observed_until: until.clone(),
             database_writable: owner.database_writable(),
         };
         let only_writer =
             crate::replica::is_only_writer(&context.target, &context.partition, context.database_writable);
-        let hidden = owner.unplaced();
-        let sources = sources.into_iter().map(|source| source.of_unknown_run(hidden.as_ref())).collect();
         let sources = name_process(sources, started_at, only_writer);
+        let sources = sources.into_iter().map(|source| hidden.mark(source)).collect();
         self.observed = Some(Observed { owner, until, profile_from });
-        Ok(OperationalFrame { context, pool: None, batches: rows.batches, sources })
+        Ok(OperationalFrame { context, pool: None, shared_with, batches: rows.batches, sources })
     }
     async fn verify<S: SqlServerSession>(&self, io: &mut S) -> Result<bool> {
         if let Some(profile) = &self.profile {
@@ -380,6 +405,9 @@ impl FrozenDeclaration for Capture {
             let context = match (&original.owner, &after) {
                 (subject::Identity::LocalDatabase(before), subject::Identity::LocalDatabase(after)) => {
                     before.completed(after)?
+                }
+                (subject::Identity::DatabaseOnServer(before), subject::Identity::DatabaseOnServer(after)) => {
+                    before.sessions_read(&after.activity.at)?
                 }
                 _ => after.read_context(original.profile_from.as_deref().ok_or_else(invalid_data)?, &original.until)?,
             };
