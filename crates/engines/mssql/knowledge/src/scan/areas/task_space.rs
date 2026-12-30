@@ -12,10 +12,13 @@ const TASK_AND_REQUEST_QUERIES: u32 = 4;
 const AZURE_AUTHORITY_QUERIES: u32 = 1;
 const BOXED_AUTHORITY_QUERIES: u32 = 3; // Existing platform, instance/process and database authority reads.
 const SOURCE_AUTHORITY_POINTS: u32 = 3;
-pub const MAX_AZURE_QUERIES: u32 = 1 + SOURCE_AUTHORITY_POINTS * AZURE_AUTHORITY_QUERIES + TASK_AND_REQUEST_QUERIES;
-pub const MAX_BOXED_QUERIES: u32 = SOURCE_AUTHORITY_POINTS * BOXED_AUTHORITY_QUERIES + TASK_AND_REQUEST_QUERIES;
+pub const AZURE_QUERIES: u32 = 1 + SOURCE_AUTHORITY_POINTS * AZURE_AUTHORITY_QUERIES + TASK_AND_REQUEST_QUERIES;
+pub const BOXED_QUERIES: u32 = SOURCE_AUTHORITY_POINTS * BOXED_AUTHORITY_QUERIES + TASK_AND_REQUEST_QUERIES;
+/// A cut list asks once more, for the tasks that hold much.
+pub const QUERIES_FOR_A_CUT_LIST: u32 = 1;
 // Discovery starts before the native profile is known; retain the larger supported envelope.
-pub const MAX_QUERIES: u32 = if MAX_BOXED_QUERIES > MAX_AZURE_QUERIES { MAX_BOXED_QUERIES } else { MAX_AZURE_QUERIES };
+pub const MAX_QUERIES: u32 =
+    QUERIES_FOR_A_CUT_LIST + if BOXED_QUERIES > AZURE_QUERIES { BOXED_QUERIES } else { AZURE_QUERIES };
 
 pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     CollectionBudget {

@@ -179,7 +179,7 @@ async fn boxed_reader_reuses_the_shared_native_owner_without_global_database_aut
         assert_eq!(source.query_count(), 10);
         assert_eq!(read.snapshot.observations.len(), 2);
         assert!(source.verify().await.unwrap());
-        assert_eq!(source.query_count(), culprit_mssql_knowledge::scan::areas::task_space::MAX_BOXED_QUERIES);
+        assert_eq!(source.query_count(), culprit_mssql_knowledge::scan::areas::task_space::BOXED_QUERIES);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
         assert_eq!(trace.closed.load(Ordering::SeqCst), 1);
         assert!(trace.queries.lock().unwrap().iter().all(|sql| !sql.contains("sys.dm_user_db_resource_governance")));
@@ -211,7 +211,7 @@ async fn azure_reader_retains_native_identity_and_primary_admission_before_task_
             assert!(read.context.partition.is_qualified());
             assert_eq!(read.snapshot.observations.len(), 2);
             assert!(source.verify().await.unwrap());
-            assert_eq!(source.query_count(), culprit_mssql_knowledge::scan::areas::task_space::MAX_AZURE_QUERIES);
+            assert_eq!(source.query_count(), culprit_mssql_knowledge::scan::areas::task_space::AZURE_QUERIES);
             let queries = trace.queries.lock().unwrap();
             for index in [1, 6, 7] {
                 assert!(queries[index].contains("sys.dm_user_db_resource_governance"));
@@ -341,12 +341,16 @@ async fn cancelled_failed_and_stricter_caller_reads_keep_the_original_close_owne
     assert_eq!(trace.closed.load(Ordering::SeqCst), 1);
     let mut capped_budget = default_budget();
     capped_budget.max_snapshot_rows = 1;
-    let (mut capped, _) = source(FakeRead::new(replies(3, 16)), None, &capped_budget);
+    let mut rows = replies(3, 16);
+    rows.insert(4, Ok(frame(3, 16).split_off(1)));
+    let (mut capped, _) = source(FakeRead::new(rows), None, &capped_budget);
     let read = capped.observe().await.unwrap();
-    assert_eq!(read.snapshot.observations.len(), 1);
+    let [large] = &read.snapshot.observations[..] else { panic!("one row was asked for") };
+    assert_eq!(large.task.execution_context_id, "1", "it holds much, and the list was cut before it");
     assert!(!read.complete_scope);
     assert!(capped.verify().await.unwrap());
-    assert_eq!(capped.query_count(), culprit_mssql_knowledge::scan::areas::task_space::MAX_BOXED_QUERIES);
+    use culprit_mssql_knowledge::scan::areas::task_space::{BOXED_QUERIES, QUERIES_FOR_A_CUT_LIST};
+    assert_eq!(capped.query_count(), BOXED_QUERIES + QUERIES_FOR_A_CUT_LIST);
     assert_eq!(capped.close().await, SourceShutdown::Quiescent);
     for stop in [CollectionStop::TimedOut, CollectionStop::Cancelled, CollectionStop::CancellationUnconfirmed] {
         let mut rows = replies(3, 16);
@@ -364,7 +368,7 @@ fn bounded_budget_includes_session_setup_and_clamps_limits() {
     let bounded = bounded_budget(&default_budget());
     assert_eq!(
         (bounded.max_snapshot_rows, bounded.statement_timeout_ms, bounded.total_timeout_ms, bounded.max_queries),
-        (200, 1000, 5000, 13 + ReadSession::SESSION_SETUP_QUERIES)
+        (200, 1000, 5000, 14 + ReadSession::SESSION_SETUP_QUERIES)
     );
 }
 
@@ -380,7 +384,7 @@ async fn source_question_reuses_native_task_reader_on_a_known_readable_member_wi
         assert_eq!(read.context.database_writable, Some(writable));
         assert_eq!(read.snapshot.observations.len(), 2);
         assert!(source.verify().await.unwrap());
-        assert_eq!(source.query_count(), culprit_mssql_knowledge::scan::areas::task_space::MAX_BOXED_QUERIES);
+        assert_eq!(source.query_count(), culprit_mssql_knowledge::scan::areas::task_space::BOXED_QUERIES);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
         assert_eq!(trace.closed.load(Ordering::SeqCst), 1);
         assert_eq!(

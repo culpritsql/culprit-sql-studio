@@ -2,8 +2,8 @@ use super::fixture::{context, reader, replies, task};
 use super::*;
 use crate::activity::reads::held::page_targets::fixture::participant;
 use crate::row::{Val, replace};
-use crate::session::ReadError;
 use crate::session::scripted::refusal;
+use crate::session::{ReadError, ReadResult};
 use crate::source_read::named_statement::NamedStatement;
 use culprit_model::Counter;
 use culprit_model::ErrorCode;
@@ -124,7 +124,7 @@ async fn tasks_asked_for_without_the_right_are_kept_as_a_part_and_never_read_as_
     assert!(captured.partly_visible && !captured.limited);
     assert!(!reader(replies(vec![task(0)])).capture_task_space().await.unwrap().partly_visible);
 
-    let nothing = replace(&task(0), &[("task_session_id", Val::Null)]);
+    let nothing = super::fixture::no_task();
     for answer in [Ok(vec![nothing]), Err(refusal(ErrorCode::PermissionDenied, 300))] {
         let mut reader = reader(vec![Ok(vec![without_the_right()]), answer]);
         let error = reader.capture_task_space().await.err().unwrap();
@@ -146,15 +146,61 @@ async fn native_rows_without_current_request_stay_unowned_without_sql_enrichment
     assert_eq!(reader.query_count(), 3);
 }
 
+/// The server has one task more than fits, and `large` is what it says about those that hold much.
+fn cut(large: ReadResult<Vec<NativeRow>>) -> Vec<ReadResult<Vec<NativeRow>>> {
+    let mut cut = replies((0..=MAX_NATIVE_ROWS as i64).map(task).collect());
+    cut.insert(2, large);
+    cut
+}
+
 #[tokio::test]
 async fn task_limit_retains_a_bounded_partial_prefix_and_never_silently_truncates_to_empty() {
-    let tasks = (0..=MAX_NATIVE_ROWS).map(|at| task(at as i64)).collect();
-    let mut reader = reader(replies(tasks));
+    let mut reader = reader(cut(Ok(vec![super::fixture::no_task()])));
     let captured = reader.capture_task_space().await.unwrap();
-    assert!(captured.limited);
+    assert!(captured.limited && captured.failure.is_none());
     assert_eq!(captured.snapshot.observations.len(), MAX_NATIVE_ROWS);
-    assert_eq!(reader.query_count(), 6);
+    assert_eq!(reader.query_count(), 7);
     assert_eq!(reader.session().calls[1].limit, 201);
+}
+
+/// The server names the tasks in no order, so the one that fills tempdb can be the one that didn't fit.
+#[tokio::test]
+async fn a_cut_list_begins_with_the_tasks_that_hold_much_and_names_each_task_once() {
+    let mut reader = reader(cut(Ok(vec![task(500), task(3)])));
+    let captured = reader.capture_task_space().await.unwrap();
+    let tasks = captured.snapshot.observations.iter().map(|row| row.task.execution_context_id.as_str());
+    let tasks: Vec<_> = tasks.collect();
+    assert_eq!((captured.limited, tasks.len(), &tasks[..4]), (true, MAX_NATIVE_ROWS, &["500", "3", "0", "1"][..]));
+    assert_eq!(tasks.iter().collect::<BTreeSet<_>>().len(), MAX_NATIVE_ROWS);
+    let asked = &reader.session().calls[2];
+    let gibibyte_in_pages = 131_072;
+    assert!(
+        matches!(asked.parameters[..], [SqlParameter::Integer(200), SqlParameter::Integer(pages)] if pages == gibibyte_in_pages)
+    );
+    assert!(asked.sql.contains(">=@P2") && !asked.sql.contains("ORDER BY") && !asked.sql.contains("GROUP BY"));
+}
+
+#[tokio::test]
+async fn a_cut_list_stays_an_answer_if_only_the_question_about_the_large_tasks_fails() {
+    let refused = || Err(refusal(ErrorCode::PermissionDenied, 300));
+    let captured = reader(cut(refused())).capture_task_space().await.unwrap();
+    assert_eq!((captured.limited, captured.snapshot.observations.len()), (true, MAX_NATIVE_ROWS));
+    assert_eq!(captured.failure, Some(SourceFailure::missing(crate::rights::SERVER_STATE.named)));
+
+    let stopped = Err(ReadError::Stopped(CollectionStop::TimedOut));
+    let error = reader(cut(stopped)).capture_task_space().await.err().unwrap();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
+}
+
+/// Both statements see the same request, a moment apart.
+#[tokio::test]
+async fn a_request_that_went_on_after_a_cut_list_keeps_only_the_task_that_holds_much() {
+    let next = replace(&task(500), &[("sql_handle", Val::Text("EF".repeat(64)))]);
+    let mut answers = cut(Ok(vec![next]));
+    assert!(answers.remove(4).is_ok(), "the request went on once more, so nobody asks for its text");
+    let captured = reader(answers).capture_task_space().await.unwrap();
+    let tasks: Vec<_> = captured.snapshot.observations.iter().map(|row| &*row.task.execution_context_id).collect();
+    assert_eq!(tasks, ["500"]);
 }
 
 #[tokio::test]

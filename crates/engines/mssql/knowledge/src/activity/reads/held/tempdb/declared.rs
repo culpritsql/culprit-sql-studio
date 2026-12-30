@@ -32,7 +32,7 @@ pub struct TaskSpace;
 impl DeclaredRecipe for TaskSpace {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.task-space"),
-        version: 7,
+        version: 8,
         purpose: RecipePurpose::Investigation,
         subjects: &[RecipeSubject::Database],
         editions: &[],
@@ -63,7 +63,7 @@ impl DeclaredRecipe for TaskSpace {
 }
 
 fn statements() -> Vec<String> {
-    let mut statements = projections(sql::observation);
+    let mut statements = [projections(sql::observation), projections(sql::with_much_space)].concat();
     statements.extend([statement_texts::query(), participants_sql()]);
     statements
 }

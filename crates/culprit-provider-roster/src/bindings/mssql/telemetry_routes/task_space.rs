@@ -22,8 +22,8 @@ use culprit_protocol::{
     CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, SourcePartition, SourceShutdown, TelemetryStream,
 };
 
-const MAX_BOXED_QUERIES: u32 = 13;
-const MAX_AZURE_QUERIES: u32 = 8;
+const BOXED_QUERIES: u32 = 13;
+const AZURE_QUERIES: u32 = 8;
 
 fn request() -> CollectionRequest {
     CollectionRequest {
@@ -274,7 +274,7 @@ async fn boxed_factory_pages_reuse_the_shared_native_owner_without_global_databa
         ));
     }
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-    assert_eq!(source.query_count(), MAX_BOXED_QUERIES);
+    assert_eq!(source.query_count(), BOXED_QUERIES);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(trace.close_count(), 1);
     let queries = trace_sql(&trace);
@@ -301,7 +301,7 @@ async fn azure_factory_retains_native_identity_and_primary_admission_before_task
             assert!(description.partition.is_qualified());
             assert_eq!(drain_stream(source.as_mut(), TelemetryStream::OperationalSamples).await.len(), 2);
             assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-            assert_eq!(source.query_count(), MAX_AZURE_QUERIES);
+            assert_eq!(source.query_count(), AZURE_QUERIES);
             let queries = trace_sql(&trace);
             for index in [1, 6, 7] {
                 assert!(queries[index].contains("sys.dm_user_db_resource_governance"));
@@ -322,14 +322,16 @@ async fn azure_factory_retains_native_identity_and_primary_admission_before_task
 async fn a_capped_task_space_read_is_published_as_partial() {
     let mut capped_request = request();
     capped_request.budget.max_snapshot_rows = 1;
-    let (mut capped, _) = source(replies(3, 16), &capped_request, Some(1));
+    let mut rows = replies(3, 16);
+    rows.insert(4, Ok(frame(3, 16).split_off(1)));
+    let (mut capped, _) = source(rows, &capped_request, Some(1));
     let description = capped.describe().await.unwrap();
     let snapshot = description.observation.snapshot().unwrap();
     assert_eq!(snapshot.records, 1);
     assert_eq!(snapshot.sources[0].state, SourceState::Partial);
     assert_eq!(drain_stream(capped.as_mut(), TelemetryStream::OperationalSamples).await.len(), 1);
     assert_eq!(capped.finish().await.unwrap(), SourceCompletion::Verified);
-    assert_eq!(capped.query_count(), MAX_BOXED_QUERIES);
+    assert_eq!(capped.query_count(), BOXED_QUERIES + 1, "a cut list asks for the tasks that hold much");
 }
 
 #[tokio::test]
@@ -383,7 +385,7 @@ async fn source_question_reuses_native_task_reader_on_a_known_readable_member_wi
         assert_eq!(description.observation.execution_context().unwrap().database_writable, Some(writable));
         assert_eq!(drain_stream(source.as_mut(), TelemetryStream::OperationalSamples).await.len(), 2);
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-        assert_eq!(source.query_count(), MAX_BOXED_QUERIES);
+        assert_eq!(source.query_count(), BOXED_QUERIES);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
         assert_eq!(trace.close_count(), 1);
         assert_eq!(trace_sql(&trace).iter().filter(|sql| sql.contains("FROM sys.dm_db_task_space_usage")).count(), 1);

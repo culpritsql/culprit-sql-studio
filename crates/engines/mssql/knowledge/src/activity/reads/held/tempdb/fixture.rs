@@ -1,3 +1,4 @@
+use super::MAX_NATIVE_ROWS;
 use crate::activity::reads::held::fixture::of_procedure;
 use crate::activity::reads::held::fixture::{details, metadata, procedure};
 use crate::activity::reads::held::page_targets::fixture::participant;
@@ -31,7 +32,13 @@ pub fn task(execution: i64) -> NativeRow {
     NativeRow::of(&values)
 }
 
-/// Two tasks of one request, which runs a statement of its client first and one of a procedure then.
+/// What the server answers if no task fits.
+pub fn no_task() -> NativeRow {
+    replace(&task(0), &[("task_session_id", Val::Null)])
+}
+
+/// Two tasks of one request, which runs a statement of its client first and one of a procedure then. The third answer is cut,
+/// so the task that holds much is asked for on its own.
 pub fn recordings() -> Vec<Answers> {
     let sql = format!("SELECT '{CUSTOMER_VALUE}'");
     let answers = |handle: Val, text| {
@@ -42,7 +49,12 @@ pub fn recordings() -> Vec<Answers> {
             (&["sys.dm_db_task_space_usage"], vec![task(0), task(1)]),
         ]
     };
-    vec![answers(Val::Text("AB".repeat(64)), details(0, &sql)), answers(procedure(), of_procedure(0, &sql))]
+    let of_a_client = answers(Val::Text("AB".repeat(64)), details(0, &sql));
+    let mut cut = of_a_client.clone();
+    cut.pop();
+    cut.push((&["sys.dm_db_task_space_usage", ">=@P2"], vec![task(500)]));
+    cut.push((&["sys.dm_db_task_space_usage"], (0..=MAX_NATIVE_ROWS as i64).map(task).collect()));
+    vec![of_a_client, answers(procedure(), of_procedure(0, &sql)), cut]
 }
 
 pub fn reader(replies: Vec<ReadResult<Vec<NativeRow>>>) -> ActivityReader<FakeRead> {

@@ -141,7 +141,7 @@ impl RecordedCase for HeldTemporarySpace {
     const KIND: RecordedKind<Self> = RecordedKind {
         opened_by: &[Opener::Read(
             "mssql.task-space",
-            First::Anywhere("Nobody has looked yet at which rows a cut list keeps."),
+            First::Picked("su.internal_objects_alloc_page_count-su.internal_objects_dealloc_page_count>=@P2"),
         )],
         asks: Asks::Reads(&["mssql.statement-definitions"]),
         limit: IncidentLimit::TEMPORARY_SPACE,

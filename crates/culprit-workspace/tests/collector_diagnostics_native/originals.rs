@@ -212,6 +212,27 @@ fn only_an_explicit_complete_same_native_cleanup_boundary_negative_resolves_and_
     ));
 }
 
+/// SQL Server names the tasks in no order, so a cut list doesn't say who isn't in it.
+#[test]
+fn a_task_that_is_missing_from_a_cut_list_can_still_fill_tempdb() {
+    let (source, rows) = diagnostic_original_evidence(Case::Temporary);
+    let first = observe(&source, &rows, None, "both-tasks");
+    assert_eq!(first.checkpoint.episodes.len(), 2);
+    for (is_whole, over) in [(false, 0), (true, 2)] {
+        let mut next = source.clone();
+        source_at(&mut next, 2);
+        let SourceObservation::Snapshot { snapshot, .. } = &mut next.observation else { unreachable!() };
+        snapshot.records = 0;
+        for list in &mut snapshot.sources {
+            *list = StateSourceCoverage::observed(list.source.clone(), 0, is_whole);
+        }
+        let update = observe(&next, &[], Some(&first.checkpoint), "neither-task");
+        let lifecycles = update.revisions.iter().map(|revision| revision.episode.lifecycle);
+        let resolved = lifecycles.filter(|lifecycle| *lifecycle == DiagnosticLifecycle::Resolved);
+        assert_eq!(resolved.count(), over, "the whole list: {is_whole}");
+    }
+}
+
 #[test]
 fn missing_native_member_historical_namespace_and_changed_process_never_borrow_current_identity_or_resolve_old_evidence()
  {
