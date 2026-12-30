@@ -116,20 +116,26 @@ def fingerprints(package, release, reads):
     return found
 
 
-def send(server, harness, connection, reads, rounds, window, each=None):
-    """Send each read `rounds` times and return its runs: what it answered, and what the server counted for it. `each` gets the time
-    when a run began and ended. A read that fails here keeps its place with the reason, and the others are still sent."""
+def each_alone(server, reads, ask):
+    """Ask for one read after the other. `ask` gets the read and the list for its finished runs. A read that fails here keeps its place with
+    the reason, and the others are still asked."""
     runs = {}
     for read in sorted(reads):
-        settings = {**connection, "reads": [read], "rounds": rounds, "budget": BUDGET, "from": window[0], "until": window[1]}
         finished = []
         try:
-            send_one(server, harness, settings, finished, each)
+            ask(read, finished)
         except Exception as error:
             finished.append({"error": {"message": f"run {len(finished)}: {server.redacted(str(error))}"}, "rows": 0, "elapsed_ms": 0, "used": {}})
         if finished:
             runs[read] = finished
     return runs
+
+
+def send(server, harness, connection, reads, rounds, window, each=None):
+    """Send each read `rounds` times and return its runs: what it answered, and what the server counted for it. `each` gets the time
+    when a run began and ended."""
+    settings = {**connection, "rounds": rounds, "budget": BUDGET, "from": window[0], "until": window[1]}
+    return each_alone(server, reads, lambda read, finished: send_one(server, harness, {**settings, "reads": [read]}, finished, each))
 
 
 def send_one(server, harness, settings, finished, each):
@@ -230,14 +236,15 @@ def worst(stages, cold=("cold",), details=("detail",), beside=BESIDE):
                    "answered": not any(map(why_not, timed + runs(cold) + detailed))}
 
 
-def without_answer(reads, result, beside=BESIDE):
-    """Each read that has no usable numbers at a size, with the reason."""
+def without_answer(reads, result, beside=BESIDE, *, worst=worst, runs=lambda stage: stage, why=why_not):
+    """Each read that has no usable numbers at a size, with the reason. A script whose stages look different says itself what a read cost
+    in them, which answers a stage has, and why one of them is none."""
     lost = []
     for size, measured in result["sizes"].items():
         for read in reads:
             stages = measured["reads"].get(read, {})
             if not (cost := worst(stages)) or not cost["answered"]:
-                reasons = sorted({reason for name, runs in stages.items() if name not in beside for reason in map(why_not, runs) if reason})
+                reasons = sorted({reason for name, stage in stages.items() if name not in beside for reason in map(why, runs(stage)) if reason})
                 lost.append(f"{read} at {size}: {'; '.join(reasons) or 'it was never sent'}")
     return lost
 

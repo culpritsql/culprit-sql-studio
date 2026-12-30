@@ -209,6 +209,12 @@ class TheRecord(unittest.TestCase):
         result["sizes"]["small"]["reads"]["a"]["cold"] = [run(answered=False)]
         self.assertEqual(read_cost.without_answer(["a"], result), ["a at small: canceled"])
 
+    def test_a_script_with_other_stages_says_itself_what_an_answer_is(self):
+        result = {"sizes": {"large": {"reads": {"a": {"busy": {"answers": ["put off", None]}, "apart": {"answers": ["ignored"]}}}}}}
+        lost = read_cost.without_answer(["a"], result, ("apart",), worst=lambda stages: {"answered": False}, runs=lambda stage: stage["answers"],
+                                        why=lambda run: run)
+        self.assertEqual(lost, ["a at large: put off"])
+
     def test_older_numbers_stay_only_for_the_same_statements(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "new" / "18.json"
