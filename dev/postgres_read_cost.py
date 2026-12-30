@@ -197,12 +197,17 @@ INSERT INTO app.metrics SELECT now() - make_interval(days => d), n, d FROM gener
         for i in range(size["aggregates"]):
             self.sql(f"CREATE MATERIALIZED VIEW app.daily_{i} WITH (timescaledb.continuous) AS SELECT time_bucket('1 day', at) AS day, device, "
                      f"max(value) + {i} AS value FROM app.metrics GROUP BY 1, 2 WITH NO DATA;")
+        # Only an owner sees the runs. For any other login the list is empty, and an empty list costs nothing.
+        self.sql(f"CREATE ROLE owner; ALTER DATABASE {DATABASE} OWNER TO owner; GRANT owner TO {READER};")
         history = self.sql("SELECT oid::regclass FROM pg_class WHERE relname = 'bgw_job_stat_history' AND relkind = 'r'")
         self.sql(f"""WITH jobs AS (SELECT array_agg(job_id) AS ids FROM timescaledb_information.jobs WHERE job_id >= 1000)
 INSERT INTO {history} (job_id, pid, execution_start, execution_finish, succeeded, data)
 SELECT ids[1 + n % cardinality(ids)], 1, now() - make_interval(secs => n), now() - make_interval(secs => n - 1), n % 10 <> 0,
        CASE WHEN n % 10 = 0 THEN jsonb_build_object('error_data', jsonb_build_object('sqlerrcode', '22012', 'message', 'measured')) ELSE '{{}}' END
 FROM jobs, generate_series(1, {size['runs']}) n;""")
+        seen = int(self.sql(f"SET ROLE {READER}; SELECT count(*) FROM timescaledb_information.job_history"))
+        if seen < size["runs"]:
+            raise RuntimeError(f"the reader sees {seen} of {size['runs']} runs, so its read would look cheaper than it is")
 
     def log_size(self):
         return int(self.inside("stat", "-c", "%s", f"{LOG}/measured.csv", check=True).stdout)
@@ -444,7 +449,7 @@ def main():
             with Server(chosen.image, size) as server:
                 result["server"] = server.sql("SHOW server_version")
                 result["release"] = int(server.sql("SHOW server_version_num")) // 10000
-                result.setdefault("statements", read_cost.fingerprints(PACKAGE, result["release"]))
+                result.setdefault("statements", read_cost.fingerprints(PACKAGE, result["release"], reads))
                 server.prepare()
                 server.grow()
                 print(f"{name}: grown in {time.monotonic() - started:.0f} s", flush=True)

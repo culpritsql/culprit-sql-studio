@@ -51,11 +51,21 @@ fn every_number_belongs_to_a_declared_read_and_says_where_it_was_measured() {
     }
 }
 
+/// Some questions need a view that came with a later release. A schedule sends its reads to all of them.
+#[test]
+fn every_scheduled_read_has_statements_for_every_release() {
+    for read in REGISTRATIONS.iter().filter(|read| read.purpose == RecipePurpose::Baseline) {
+        for release in measured::EVERY {
+            assert!(read.statements(release * 10_000).is_ok(), "{} on {release}", read.id);
+        }
+    }
+}
+
 #[test]
 #[ignore = "asked by dev/postgres_read_cost.py"]
 fn says_what_each_read_sends() {
-    let release = std::env::var("CULPRIT_READ_COST_RELEASE").unwrap().parse().unwrap();
-    for read in REGISTRATIONS {
+    let release: u32 = std::env::var("CULPRIT_READ_COST_RELEASE").unwrap().parse().unwrap();
+    for read in REGISTRATIONS.iter().filter(|read| read.statements(release * 10_000).is_ok()) {
         println!("STATEMENTS {} {}", read.id, sends(read, release));
     }
 }

@@ -102,14 +102,17 @@ def built(arguments):
     return programs[-1]
 
 
-def fingerprints(package, release):
-    """The fingerprint of the statements that each read of an engine sends to this release, as the engine's own package says it."""
+def fingerprints(package, release, reads):
+    """The fingerprint of the statements that each read of an engine sends to this release, as the engine's own package says it. All that
+    are to be measured need one, so this comes before a server is filled."""
     program = built(["test", "--locked", "-p", package, "--lib", "--no-run"])
-    listed = subprocess.run([program, "says_what_each_read_sends", "--ignored", "--nocapture"], check=True, capture_output=True, text=True,
-                            env={**os.environ, "CULPRIT_READ_COST_RELEASE": str(release)}).stdout
-    found = dict(re.findall(r"STATEMENTS (\S+) ([0-9a-f]{64})$", listed, re.M))
-    if not found:
-        raise RuntimeError(f"{package} names no statements for release {release}")
+    listed = subprocess.run([program, "says_what_each_read_sends", "--ignored", "--nocapture"], capture_output=True, text=True,
+                            env={**os.environ, "CULPRIT_READ_COST_RELEASE": str(release)})
+    found = dict(re.findall(r"STATEMENTS (\S+) ([0-9a-f]{64})$", listed.stdout, re.M))
+    if listed.returncode or not found:
+        raise RuntimeError(f"{package} doesn't say what its reads send to release {release}:\n{listed.stdout}\n{listed.stderr}")
+    if missing := sorted(set(reads) - set(found)):
+        raise RuntimeError(f"release {release} has no statements of {', '.join(missing)}")
     return found
 
 

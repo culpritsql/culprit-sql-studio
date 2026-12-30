@@ -76,6 +76,17 @@ class TheServersOwnNumbers(unittest.TestCase):
             server.nobody_costs_nothing()
 
 
+    def test_runs_that_the_reader_cannot_see_stop_the_script(self):
+        server = postgres.Server(postgres.timescale_image(), postgres.SIZES["small"] | {"aggregates": 0})
+        for seen in ("0", "100"):
+            with patch.object(server, "sql", side_effect=lambda text: seen if text.startswith("SET ROLE") else "history"):
+                if seen == "100":
+                    server.grow_jobs()
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "sees 0 of 100 runs"):
+                        server.grow_jobs()
+
+
 class TheServersContainer(unittest.TestCase):
     def test_timescale_comes_from_the_image_that_the_providers_are_tested_with(self):
         server = postgres.Server(postgres.timescale_image(), postgres.SIZES["small"])
@@ -106,6 +117,26 @@ for round in range(settings["rounds"]):
         assert sys.stdin.readline() == "\\n"
 sys.exit({status} if settings["reads"] == ["a"] else 0)
 """
+
+
+class Fingerprints(unittest.TestCase):
+    def of(self, script, reads):
+        with tempfile.TemporaryDirectory() as folder:
+            program = Path(folder) / "tests"
+            program.write_text(f"#!{sys.executable}\n{script}\n")
+            program.chmod(0o700)
+            with patch.object(read_cost, "built", return_value=str(program)):
+                return read_cost.fingerprints("an-engine", 14, reads)
+
+    def test_only_reads_that_are_measured_need_statements(self):
+        line = f"STATEMENTS a {'0' * 64}"
+        self.assertEqual(self.of(f"print({line!r})", ["a"]), {"a": "0" * 64})
+        with self.assertRaisesRegex(RuntimeError, "release 14 has no statements of b"):
+            self.of(f"print({line!r})", ["a", "b"])
+
+    def test_a_program_that_fails_says_why(self):
+        with self.assertRaisesRegex(RuntimeError, "(?s)an-engine doesn't say.*release 14.*nobody declares it"):
+            self.of("import sys; print('STATEMENTS a ' + '0' * 64); sys.exit('nobody declares it')", ["a"])
 
 
 class Sending(unittest.TestCase):
