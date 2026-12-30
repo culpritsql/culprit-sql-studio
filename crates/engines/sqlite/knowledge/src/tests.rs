@@ -33,6 +33,15 @@ fn publication_respects_each_dataset_ceiling_and_never_raises_the_native_budget(
     assert!(reads::Tables::READ.publication_budget(&invalid).is_err());
 }
 
+/// A shared report hides the name of every other source.
+#[test]
+fn each_read_has_its_source_among_the_names_of_the_engine() {
+    let names: Vec<_> = reads::SCAN_SOURCES.names().collect();
+    for read in reads::READS {
+        assert!(names.contains(&read.source), "{} reads {}, and nobody declares that name", read.id, read.source);
+    }
+}
+
 #[test]
 fn scan_and_retained_inventories_preserve_provider_names_and_refusals() {
     assert_eq!(
