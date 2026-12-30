@@ -82,7 +82,7 @@ reads! {
     "mysql.group-replication", 2, Baseline, [Instance(InstanceRead::GroupReplication)], measured::MYSQL, GroupReplication::budget, rights::INSTRUMENTS, statements::group_replication;
     "mysql.group-member-log", 1, Investigation, [ReadKind::GroupMemberLog], measured::MYSQL_ERROR_LOG, MemberLog::budget, rights::INSTRUMENTS, statements::member_log;
     "mariadb.galera", 1, Investigation, [Instance(InstanceRead::Galera)], measured::NONE, Galera::budget, rights::OPEN, statements::galera;
-    "mariadb.thread-pool", 1, Investigation, [Instance(InstanceRead::ThreadPool)], measured::NONE, ThreadPool::budget, rights::PROCESS, statements::thread_pool;
+    "mariadb.thread-pool", 2, Investigation, [Instance(InstanceRead::ThreadPool)], measured::NONE, ThreadPool::budget, rights::PROCESS, statements::thread_pool;
     "mysql.jobs", 1, Investigation, [ReadKind::Jobs], measured::NONE, ScheduledEvents::budget, rights::EVENTS, statements::jobs;
     "mysql.current-request-work", 3, Investigation, [ReadKind::CurrentRequestWork], measured::EVERY, progress::bounded_budget, rights::INSTRUMENTS, statements::current_request;
     "mysql.statement-definitions", 3, Investigation, [Snapshot(StatementDefinitions)], measured::NONE, CollectionBudget::clone, rights::INSTRUMENTS, paged::statements::declared;

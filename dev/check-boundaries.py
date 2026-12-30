@@ -3869,7 +3869,7 @@ def verify_mysql_native_ownership(root, rust):
             if match := re.search(r"FROM performance_schema\.events_stages_current|"
                                   r"OCTET_LENGTH\(e\.SQL_TEXT\) <= \?|"
                                   r"JOIN performance_schema\.events_transactions_current tx ON tx\.THREAD_ID=m\.OWNER_THREAD_ID|"
-                                  r"FROM information_schema\.THREAD_POOL_GROUPS WHERE GROUP_ID", code):
+                                  r"FROM information_schema\.THREAD_POOL_GROUPS\s+(?:WHERE|ORDER)", code):
                 raise RuntimeError(location(path.relative_to(root), code, match.start(),
                                             "MySQL native read SQL belongs to Knowledge"))
 

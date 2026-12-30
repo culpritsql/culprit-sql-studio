@@ -345,7 +345,7 @@ impl Session {
             }
             _ if sql.contains("FROM performance_schema.threads") => vec![waiter()],
             _ if sql.contains("FROM performance_schema.events_statements_histogram_by_digest")
-                || sql == crate::thread_pool::groups_query()
+                || sql == crate::thread_pool::GROUPS_QUERY
                 || sql.contains("performance_schema.replication_group_member")
                 || sql.contains("performance_schema.error_log")
                 || sql == session_memory::EVENT_QUERY =>

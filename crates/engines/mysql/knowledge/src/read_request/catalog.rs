@@ -85,7 +85,7 @@ impl InstanceRead {
             Self::SessionMemory => DatasetFields::Native(MysqlCaptureDataset::SessionMemory.into()),
             Self::GroupReplication => DatasetFields::Native(MysqlCaptureDataset::GroupReplication.into()),
             Self::Galera => DatasetFields::Native(MysqlCaptureDataset::Galera.into()),
-            Self::ThreadPool => DatasetFields::Operational,
+            Self::ThreadPool => DatasetFields::Native(MysqlCaptureDataset::ThreadPool.into()),
         }
     }
 }

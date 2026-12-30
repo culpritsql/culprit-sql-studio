@@ -290,12 +290,6 @@ fn shared_native_sources_never_fall_through_to_database_or_other_resource_routes
             }
         };
         assert!(!registration.accepts(&wrong));
-        if registration.id == "mariadb.thread-pool" {
-            let owners: Vec<_> =
-                declarations.iter().filter(|candidate| candidate.accepts(&wrong)).map(|r| r.id.as_str()).collect();
-            assert_eq!(owners, ["mysql.operational"]);
-            continue;
-        }
         assert!(provider().telemetry_source(TelemetryRequest::Ordinary(&wrong)).is_err(), "{}", registration.id);
     }
     let registration = declarations.iter().find(|recipe| recipe.id == "mysql.native-failures").unwrap();

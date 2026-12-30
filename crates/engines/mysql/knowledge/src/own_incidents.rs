@@ -10,7 +10,7 @@ use crate::{
         channel_running_from_sample, recorded_allocator,
     },
     replication_trends::{RecordedReplicationMember, ReplicationCaptureScope},
-    thread_pool::{self, MARIADB_THREAD_POOL_GROUPS, MariadbThreadGroup},
+    thread_pool::{MARIADB_THREAD_POOL_GROUPS, MariadbThreadGroup},
 };
 use culprit_check_kit::{
     incident_limit::Extent,
@@ -18,6 +18,7 @@ use culprit_check_kit::{
 };
 use culprit_model::{
     i18n::Message,
+    native_counters::NativeCounterSet,
     resources::{capacity_steps, has_capacity},
 };
 use culprit_protocol::{
@@ -53,17 +54,13 @@ where
     own.recorded_member(read.source, read.source.operational_header()?, row.row.sample(), row.own?)
 }
 
-fn thread_group<Observed, Of, Focus, Source, Row>(
-    read: &Read<'_, Observed, Of, Focus, Source>,
-    row: &RowView<'_, MysqlFact<Observed, Of, Focus>, Row>,
-) -> Option<MariadbThreadGroup>
-where
-    Source: RowSource<Row>,
-    Row: StoredRow,
-{
-    let snapshot = read.source.operational_header()?;
-    let counters = row.plain_counters().filter(|_| row.row.sample().source.as_str() == MARIADB_THREAD_POOL_GROUPS)?;
-    thread_pool::read_group(snapshot.records, &snapshot.sources, counters)
+/// Each row is right by itself, also in a list without the other groups.
+fn recorded_group<Own, Row: StoredRow>(row: &RowView<'_, Own, Row>) -> Option<MariadbThreadGroup> {
+    MariadbThreadGroup::recorded_in(group_counters(row)?)
+}
+
+fn group_counters<'a, Own, Row: StoredRow>(row: &RowView<'a, Own, Row>) -> Option<&'a NativeCounterSet> {
+    row.plain_counters().filter(|_| row.row.sample().source.as_str() == MARIADB_THREAD_POOL_GROUPS)
 }
 
 impl<Observed, Of, Focus, Source, Row> OwnIncidents<Source, Row> for MysqlFact<Observed, Of, Focus>
@@ -77,8 +74,11 @@ where
         match (&read.recorded, &read.dataset) {
             // These two say the same whether the read names its server or not.
             (Recorded::Nothing | Recorded::Acquisition, DatasetFields::Sequences) => &[Family::Allocators],
-            (Recorded::Nothing | Recorded::Acquisition, DatasetFields::Operational) => {
-                &[Family::ThreadPool, Family::GlobalStatus]
+            (Recorded::Nothing | Recorded::Acquisition, DatasetFields::Operational) => &[Family::GlobalStatus],
+            (Recorded::Nothing, DatasetFields::Native(dataset))
+                if *dataset == MysqlCaptureDataset::ThreadPool.into() =>
+            {
+                &[Family::ThreadPool]
             }
             (Recorded::Acquisition, DatasetFields::StatementCounters) => &[Family::Digests],
             (Recorded::Acquisition, DatasetFields::Replication) => &[Family::Channels],
@@ -101,7 +101,7 @@ where
                 channel_failure_from_sample(source, point).map(MysqlDiagnosticIncident::ChannelStopped)
             }
             (Family::ThreadPool, IncidentRow::Operational(row)) => {
-                thread_group(read, row)?.stalled_group().map(MysqlDiagnosticIncident::ThreadPoolGroupStalled)
+                recorded_group(row)?.stalled_group().map(MysqlDiagnosticIncident::ThreadPoolGroupStalled)
             }
             (Family::Allocators, IncidentRow::Operational(row)) => {
                 let Some(SharedBody::Catalog(point)) = row.row.shared_body() else { return None };
@@ -155,9 +155,8 @@ where
             (Family::Channels, IncidentRow::Replica { source, sample: ReplicaSample::Shared(point) }) => {
                 channel_running_from_sample(source, point)
             }
-            (Family::ThreadPool, IncidentRow::Operational(row)) => {
-                thread_group(read, row).is_some_and(|point| point.accepting_work())
-            }
+            // The list has only groups that don't take their work, so its missing row shows the end.
+            (Family::ThreadPool, _) => false,
             (Family::Galera | Family::Group, IncidentRow::Operational(row)) => {
                 member(read, row).and_then(|member| member.healthy()) == Some(family)
             }
@@ -171,7 +170,7 @@ where
             }
             // A capture without the change doesn't say that what caused it is gone.
             (Family::GlobalStatus | Family::Digests, _) => false,
-            (Family::Channels | Family::ThreadPool | Family::Allocators | Family::Galera | Family::Group, _) => false,
+            (Family::Channels | Family::Allocators | Family::Galera | Family::Group, _) => false,
         }
     }
 
@@ -193,8 +192,8 @@ where
         None
     }
 
-    fn extent(read: &IncidentRead<'_, Self, Source>, row: &RowView<'_, Self, Row>) -> Option<Extent> {
-        Some(thread_group(read, row)?.extent())
+    fn extent(_: &IncidentRead<'_, Self, Source>, row: &RowView<'_, Self, Row>) -> Option<Extent> {
+        Some(recorded_group(row)?.extent())
     }
 
     fn context<'a>(

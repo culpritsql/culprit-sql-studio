@@ -122,7 +122,7 @@ Background `culprit collect` shares the owned MySQL-family wire reader with Mari
 
 ### Galera cluster observations (`mariadb.galera`)
 
-Ordinary scans capture a lightweight 5-variable Galera readiness and flow-control summary (`wsrep_*`), treating `Donor/Desynced` state as operational context rather than an automatic outage. For deeper cluster troubleshooting on MariaDB nodes exposing native `server_uid`, run the explicit `mariadb.galera` collector recipe:
+Ordinary scans capture a lightweight 5-variable Galera readiness and flow-control summary (`wsrep_*`), treating `Donor/Desynced` state as operational context rather than an automatic outage. On MariaDB nodes with a native `server_uid`, the collector reads more with its recipe `mariadb.galera`:
 
 | `wsrep` metric group | Captured meaning and boundaries |
 |---|---|
@@ -135,9 +135,9 @@ Two complete captures of the same synced member can explain writes rejected duri
 
 ### Thread-pool admission
 
-Schedule `mariadb.thread-pool` on a discovered MariaDB instance using the Unix thread pool. A stalled worker and waiting requests in the same group open an incident. Later captures show whether it persists. A capture of the same group with an empty queue and a cleared stall flag verifies recovery. The original records include active workers, standby workers and queue length. The group summary cannot identify the waiting SQL.
+Schedule `mariadb.thread-pool` on a discovered MariaDB instance using the Unix thread pool. A stalled worker and waiting requests in the same group open an incident. Later captures show whether it persists. The incident is over when a complete capture no longer has the group, because then its queue is empty and its stall flag is cleared. The original records include active workers, standby workers and queue length. The group summary cannot identify the waiting SQL.
 
-The profile reads one summary per configured group, up to 128 groups. A larger configuration, unavailable instrumentation or a saturated listener can leave a coverage gap. This read uses the collector's existing connection settings and requires target qualification for scheduled collection.
+The profile keeps only groups with waiting requests or a stalled worker, up to 512 of them. Those that stand still while requests wait come first. If more than 512 groups are in trouble at once, the capture says that it's incomplete, and an incident whose group is missing says that its end can't be seen. Unavailable instrumentation or a saturated listener can leave a coverage gap. This read uses the collector's existing connection settings.
 
 ## Verification
 

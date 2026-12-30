@@ -1,8 +1,13 @@
 //! Which rows a saved capture of MySQL or MariaDB may hold.
 
 use crate::{
-    capture_dataset::MysqlCaptureDataset, facts::MysqlFact, reads::native::operational::counter_set_fits,
-    session_memory::SessionMemorySnapshot, source_question::MysqlQuestion, synthesis::accepts_runtime_distribution,
+    capture_dataset::MysqlCaptureDataset,
+    facts::MysqlFact,
+    reads::native::operational::counter_set_fits,
+    session_memory::SessionMemorySnapshot,
+    source_question::MysqlQuestion,
+    synthesis::accepts_runtime_distribution,
+    thread_pool::{MARIADB_THREAD_POOL_GROUPS, MariadbThreadGroup},
 };
 use culprit_model::Result;
 use culprit_protocol::{
@@ -63,6 +68,10 @@ where
                 }
                 (MysqlCaptureDataset::RuntimeDistributions, _, Some(SharedBody::RuntimeDistribution(point))) => {
                     accepts_runtime_distribution(target, snapshot, point)
+                }
+                (MysqlCaptureDataset::ThreadPool, _, Some(SharedBody::Counters(set))) => {
+                    sample.source.as_str() == MARIADB_THREAD_POOL_GROUPS
+                        && MariadbThreadGroup::recorded_in(set).is_some()
                 }
                 _ => false,
             }

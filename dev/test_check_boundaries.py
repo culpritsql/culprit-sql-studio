@@ -5381,7 +5381,7 @@ class SemanticBoundaryTests(InFolder):
             host.write_text("pub use owner::MetadataLockContextDescription;")
             for sql in (
                 "JOIN performance_schema.events_transactions_current tx ON tx.THREAD_ID=m.OWNER_THREAD_ID",
-                "SELECT GROUP_ID FROM information_schema.THREAD_POOL_GROUPS WHERE GROUP_ID < 128",
+                "SELECT GROUP_ID FROM information_schema.THREAD_POOL_GROUPS ORDER BY GROUP_ID",
             ):
                 with self.subTest(sql=sql):
                     driver.write_text(f'const SQL: &str = "{sql}";')

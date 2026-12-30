@@ -1,4 +1,4 @@
-//! Native group gauges and configuration for MariaDB's fixed-size worker pool.
+//! The groups of MariaDB's worker pool in which requests wait or a thread is stuck.
 use crate::{
     diagnostic_incident::MysqlDiagnosticIncident, incidents::MysqlIncidentFamily, invalid, reads::NativeEvidenceRow,
 };
@@ -20,26 +20,26 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 pub const MARIADB_THREAD_POOL_GROUPS: &str = "information_schema.thread_pool_groups";
-pub const MAX_GROUPS: u32 = 128;
+/// The most groups that one read lists. A server has as many as processors, if nobody says otherwise.
+pub const MAX_GROUPS: u32 = 512;
 const GAUGES_PER_GROUP: usize = 4;
 
+/// Bind one group more than the read keeps. Those that stand still while requests wait come first, then the longest queues,
+/// and the groups that take their work come last. So one of these at the end shows that all others take theirs too. A group
+/// that a smaller pool doesn't use any more still has the requests that wait in it.
 // The queue-detail table takes a group mutex while enumerating clients. Read only the group gauges.
-pub fn groups_query() -> String {
-    format!(
-        "SELECT GROUP_ID, ACTIVE_THREADS, STANDBY_THREADS, QUEUE_LENGTH, IS_STALLED
-            FROM information_schema.THREAD_POOL_GROUPS WHERE GROUP_ID < @@global.thread_pool_size LIMIT {MAX_GROUPS}"
-    )
-}
+pub const GROUPS_QUERY: &str = "SELECT GROUP_ID, ACTIVE_THREADS, STANDBY_THREADS, QUEUE_LENGTH, IS_STALLED
+            FROM information_schema.THREAD_POOL_GROUPS
+            ORDER BY IS_STALLED AND QUEUE_LENGTH > 0 DESC, QUEUE_LENGTH DESC, IS_STALLED DESC, GROUP_ID LIMIT ?";
 
 pub const CONFIGURATION_QUERY: &str = "SELECT @@global.server_uid AS server_uid, @@global.thread_handling AS handling,
             (SELECT VARIABLE_VALUE FROM information_schema.GLOBAL_VARIABLES WHERE VARIABLE_NAME='THREAD_POOL_SIZE') AS groups_configured,
             EXISTS(SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA='information_schema' AND TABLE_NAME='THREAD_POOL_GROUPS') AS groups_visible";
 
-/// A group ID is local to the server process. A resize changes the population over which requests are distributed.
+/// The number of a group is only good for one run of the server.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MariadbThreadGroup {
     pub group: u32,
-    pub group_count: u32,
     pub active: u64,
     pub standby: u64,
     pub queued: u64,
@@ -47,11 +47,10 @@ pub struct MariadbThreadGroup {
 }
 
 impl MariadbThreadGroup {
-    pub fn from_native(row: &impl NativeEvidenceRow, group_count: u32) -> Result<Self> {
+    pub fn from_native(row: &impl NativeEvidenceRow) -> Result<Self> {
         let read = |field| row.unsigned(field)?.ok_or_else(invalid);
         Ok(Self {
             group: read("group_id")?.try_into().map_err(|_| invalid())?,
-            group_count,
             active: read("active_threads")?,
             standby: read("standby_threads")?,
             queued: read("queue_length")?,
@@ -59,45 +58,33 @@ impl MariadbThreadGroup {
         })
     }
 
-    fn from_recorded_gauges(group: u32, group_count: u32, gauge: impl Fn(&str) -> Option<u64>) -> Option<Self> {
+    fn from_recorded_gauges(group: u32, gauge: impl Fn(&str) -> Option<u64>) -> Option<Self> {
         let point = Self {
             group,
-            group_count,
             active: gauge("ACTIVE_THREADS")?,
             standby: gauge("STANDBY_THREADS")?,
             queued: gauge("QUEUE_LENGTH")?,
             stalled: stalled(gauge("IS_STALLED")?)?,
         };
-        point.is_valid().then_some(point)
+        point.is_listed().then_some(point)
     }
 
-    pub fn is_valid(&self) -> bool {
-        self.group < self.group_count && self.group_count <= MAX_GROUPS
+    /// The read keeps no group that takes its work. So one that is missing in a complete answer works again.
+    pub fn is_listed(&self) -> bool {
+        self.stalled || self.queued > 0
     }
 
-    /// Native group IDs are local to one configured pool. Partial reads retain
-    /// their subset. A complete census must cover every distinct configured ID.
+    /// Each group is there once, and none that the read doesn't list.
     pub(crate) fn matches_population(groups: &[Self], coverage: &StateSourceCoverage) -> bool {
-        if coverage.source != MARIADB_THREAD_POOL_GROUPS
-            || groups.len() != coverage.records as usize
-            || groups.len() > MAX_GROUPS as usize
-        {
-            return false;
-        }
-        let Some(first) = groups.first() else {
-            return !coverage.complete_scope;
-        };
         let mut seen = std::collections::BTreeSet::new();
-        (!coverage.complete_scope || first.group_count == coverage.records)
-            && groups.iter().all(|row| row.is_valid() && row.group_count == first.group_count && seen.insert(row.group))
-    }
-
-    pub fn stalled_with_waiters(&self) -> bool {
-        self.stalled && self.queued > 0
+        coverage.source == MARIADB_THREAD_POOL_GROUPS
+            && groups.len() == coverage.records as usize
+            && groups.len() <= MAX_GROUPS as usize
+            && groups.iter().all(|row| row.is_listed() && seen.insert(row.group))
     }
 
     pub fn stalled_group(&self) -> Option<StalledGroup> {
-        (self.is_valid() && self.stalled_with_waiters()).then_some(StalledGroup { group: self.group })
+        (self.stalled && self.queued > 0).then_some(StalledGroup { group: self.group })
     }
 
     /// How many requests wait in it.
@@ -105,16 +92,12 @@ impl MariadbThreadGroup {
         Extent::times(self.queued)
     }
 
-    pub fn accepting_work(&self) -> bool {
-        !self.stalled && self.queued == 0
-    }
-
     fn identity(&self) -> NativeIdentity {
-        NativeIdentity::new(self.group.to_string()).qualified("configured_groups", self.group_count.to_string())
+        NativeIdentity::new(self.group.to_string())
     }
 
     pub fn counters(&self) -> Result<NativeCounterSet> {
-        if !self.is_valid() {
+        if !self.is_listed() {
             return Err(invalid());
         }
         let counters = self.gauges().map(|(name, value)| server_gauge(name, value));
@@ -126,6 +109,25 @@ impl MariadbThreadGroup {
             ratio_gaps: vec![],
             properties: Default::default(),
         })
+    }
+
+    /// The group that these counters are of. `None` if they are something else.
+    pub(crate) fn recorded_in(set: &NativeCounterSet) -> Option<Self> {
+        if set.scope != MeasurementScope::Server
+            || set.counters.len() != GAUGES_PER_GROUP
+            || !set.ratios.is_empty()
+            || !set.ratio_gaps.is_empty()
+            || !set.properties.is_empty()
+        {
+            return None;
+        }
+        let value = |name: &str| {
+            let gauge = set.counters.iter().find(|gauge| gauge.key == name)?;
+            let value = gauge.value.integer()?;
+            (gauge == &server_gauge(name, value)).then_some(value)
+        };
+        let point = Self::from_recorded_gauges(set.identity.id.parse().ok()?, value)?;
+        (point.identity() == set.identity).then_some(point)
     }
 
     pub fn gauges(&self) -> [(&'static str, u64); GAUGES_PER_GROUP] {
@@ -147,31 +149,6 @@ fn server_gauge(name: &str, value: u64) -> NativeCounterSample {
         MARIADB_THREAD_POOL_GROUPS,
         name,
     )
-}
-
-/// Group order is immaterial. Recovery needs all four exact server gauges and the same configured population.
-pub fn read_group(records: u32, sources: &[StateSourceCoverage], set: &NativeCounterSet) -> Option<MariadbThreadGroup> {
-    let [scope] = sources else { return None };
-    if scope.source != MARIADB_THREAD_POOL_GROUPS
-        || !scope.is_valid()
-        || !scope.complete_scope
-        || records != scope.records
-        || set.scope != MeasurementScope::Server
-        || set.counters.len() != GAUGES_PER_GROUP
-        || !set.ratios.is_empty()
-        || !set.ratio_gaps.is_empty()
-        || !set.properties.is_empty()
-    {
-        return None;
-    }
-    let group = set.identity.id.parse().ok()?;
-    let value = |name: &str| {
-        let gauge = set.counters.iter().find(|gauge| gauge.key == name)?;
-        let value = gauge.value.integer()?;
-        (gauge == &server_gauge(name, value)).then_some(value)
-    };
-    let point = MariadbThreadGroup::from_recorded_gauges(group, records, value)?;
-    (point.identity() == set.identity).then_some(point)
 }
 
 fn stalled(value: u64) -> Option<bool> {
@@ -196,7 +173,7 @@ impl DeclaredCase for StalledGroup {
         // The server calls a group stalled only after a while, so one look is enough to see that they wait.
         limit: IncidentLimit::CROWD,
         responsible: crate::who::THREAD_POOL,
-        over: IncidentRecovery::CompleteScope(AfterRestart::Over),
+        over: IncidentRecovery::Listed(AfterRestart::Over),
         // How many wait is in the row of the group, and `OwnIncidents::extent` reads it.
         shown_by: |_| Some(Extent::default()),
         words: CaseWords {
@@ -232,36 +209,45 @@ impl IncidentCase for StalledGroup {
 mod tests {
     use super::*;
 
+    const STALLED: MariadbThreadGroup =
+        MariadbThreadGroup { group: 2, active: 2, standby: 1, queued: 4, stalled: true };
+
     #[test]
-    fn only_a_complete_matching_population_and_exact_server_gauges_recover_the_group() {
-        let point = MariadbThreadGroup { group: 2, group_count: 3, active: 2, standby: 1, queued: 0, stalled: false };
-        let mut counters = point.counters().unwrap();
-        let coverage = [StateSourceCoverage::collected(MARIADB_THREAD_POOL_GROUPS.into(), 3)];
-        assert_eq!(read_group(3, &coverage, &counters), Some(point));
-        counters.counters.reverse();
-        assert_eq!(read_group(3, &coverage, &counters), Some(point));
-        let partial = [StateSourceCoverage::observed(MARIADB_THREAD_POOL_GROUPS.into(), 3, false)];
-        assert!(read_group(3, &partial, &counters).is_none());
-        let resized = [StateSourceCoverage::collected(MARIADB_THREAD_POOL_GROUPS.into(), 4)];
-        assert!(read_group(4, &resized, &counters).is_none());
-        counters.counters[0].scope = MeasurementScope::Database;
-        assert!(read_group(3, &coverage, &counters).is_none());
-        counters.counters[0].scope = MeasurementScope::Server;
-        counters.counters[0].unit = CounterUnit::Bytes;
-        assert!(read_group(3, &coverage, &counters).is_none());
-        assert!(MariadbThreadGroup { group_count: MAX_GROUPS + 1, ..point }.counters().is_err());
+    fn a_group_is_known_again_by_its_exact_server_gauges_only() {
+        let recorded = |change: fn(&mut NativeCounterSet)| {
+            let mut counters = STALLED.counters().unwrap();
+            change(&mut counters);
+            MariadbThreadGroup::recorded_in(&counters)
+        };
+        assert_eq!(recorded(|_| ()), Some(STALLED));
+        assert_eq!(recorded(|set| set.counters.reverse()), Some(STALLED));
+        assert_eq!(recorded(|set| set.counters[0].scope = MeasurementScope::Database), None);
+        assert_eq!(recorded(|set| set.counters[0].unit = CounterUnit::Bytes), None);
+        assert_eq!(recorded(|set| set.identity = NativeIdentity::new("02")), None);
+        assert_eq!(recorded(|set| drop(set.counters.pop())), None);
     }
 
     #[test]
-    fn only_a_group_of_the_pool_that_is_stalled_while_requests_wait_opens_a_case() {
-        let stalled = MariadbThreadGroup { group: 2, group_count: 3, active: 2, standby: 0, queued: 4, stalled: true };
-        assert_eq!(stalled.stalled_group(), Some(StalledGroup { group: 2 }));
-        for other in [
-            MariadbThreadGroup { queued: 0, ..stalled },
-            MariadbThreadGroup { stalled: false, ..stalled },
-            MariadbThreadGroup { group: 3, ..stalled },
-        ] {
+    fn only_a_group_that_is_stalled_while_requests_wait_opens_a_case() {
+        assert_eq!(STALLED.stalled_group(), Some(StalledGroup { group: 2 }));
+        for other in [MariadbThreadGroup { queued: 0, ..STALLED }, MariadbThreadGroup { stalled: false, ..STALLED }] {
+            assert!(other.is_listed(), "it says that the group doesn't work yet: {other:?}");
             assert_eq!(other.stalled_group(), None, "{other:?}");
         }
+    }
+
+    #[test]
+    fn a_group_that_takes_its_work_is_never_in_an_answer() {
+        let works = MariadbThreadGroup { queued: 0, stalled: false, ..STALLED };
+        assert!(works.counters().is_err());
+        let coverage = |records| StateSourceCoverage::observed(MARIADB_THREAD_POOL_GROUPS.into(), records, true);
+        let fits = |groups: &[MariadbThreadGroup]| {
+            MariadbThreadGroup::matches_population(groups, &coverage(groups.len() as u32))
+        };
+        assert!(fits(&[]), "every group works");
+        assert!(fits(&[STALLED, MariadbThreadGroup { group: 700, ..STALLED }]));
+        assert!(!fits(&[STALLED, works]));
+        assert!(!fits(&[STALLED, STALLED]));
+        assert!(!MariadbThreadGroup::matches_population(&[STALLED], &coverage(2)));
     }
 }

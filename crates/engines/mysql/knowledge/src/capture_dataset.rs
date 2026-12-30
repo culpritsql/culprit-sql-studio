@@ -22,6 +22,8 @@ pub enum MysqlCaptureDataset {
     SessionMemory,
     /// What a server logged about one member of its group.
     GroupMemberLog,
+    /// The groups of workers of a MariaDB server.
+    ThreadPool,
 }
 
 impl<Row, Read, Focus> OwnDatasets for MysqlFact<Row, Read, Focus> {
@@ -31,7 +33,7 @@ impl<Row, Read, Focus> OwnDatasets for MysqlFact<Row, Read, Focus> {
 
     fn validate_plain_subject(dataset: MysqlCaptureDataset, subject: &CollectionSubject) -> Result<()> {
         match dataset {
-            MysqlCaptureDataset::Galera | MysqlCaptureDataset::GroupReplication
+            MysqlCaptureDataset::Galera | MysqlCaptureDataset::GroupReplication | MysqlCaptureDataset::ThreadPool
                 if !matches!(subject, CollectionSubject::Shared { resource }
                     if resource.kind == SharedResourceKind::Instance) =>
             {
@@ -56,16 +58,27 @@ impl<Row, Read, Focus> OwnDatasets for MysqlFact<Row, Read, Focus> {
             }
             MysqlCaptureDataset::RuntimeDistributions
             | MysqlCaptureDataset::SessionMemory
+            | MysqlCaptureDataset::ThreadPool
             | MysqlCaptureDataset::GroupMemberLog => None,
         }
     }
 
-    fn repeats_every(_: MysqlCaptureDataset) -> Option<u32> {
-        None
+    fn repeats_every(dataset: MysqlCaptureDataset) -> Option<u32> {
+        match dataset {
+            // A node without its cluster and a group of workers that stands still stop everybody's work at once.
+            MysqlCaptureDataset::Galera | MysqlCaptureDataset::ThreadPool => Some(60),
+            MysqlCaptureDataset::GroupReplication
+            | MysqlCaptureDataset::RuntimeDistributions
+            | MysqlCaptureDataset::SessionMemory
+            | MysqlCaptureDataset::GroupMemberLog => None,
+        }
     }
 
     fn admits_incident_original(dataset: MysqlCaptureDataset) -> bool {
-        matches!(dataset, MysqlCaptureDataset::Galera | MysqlCaptureDataset::GroupReplication)
+        matches!(
+            dataset,
+            MysqlCaptureDataset::Galera | MysqlCaptureDataset::GroupReplication | MysqlCaptureDataset::ThreadPool
+        )
     }
 
     fn names_spilled_statements(_: MysqlCaptureDataset) -> bool {
@@ -86,7 +99,9 @@ impl<Row, Read, Focus> OwnDatasets for MysqlFact<Row, Read, Focus> {
         match dataset {
             MysqlCaptureDataset::GroupReplication | MysqlCaptureDataset::Galera => Some(false),
             MysqlCaptureDataset::GroupMemberLog => read.is_bare.then_some(false),
-            MysqlCaptureDataset::RuntimeDistributions | MysqlCaptureDataset::SessionMemory => None,
+            MysqlCaptureDataset::RuntimeDistributions
+            | MysqlCaptureDataset::SessionMemory
+            | MysqlCaptureDataset::ThreadPool => None,
         }
     }
 }

@@ -97,7 +97,7 @@ fn empty_session_memory_keeps_its_source_owner_and_partial_coverage() {
 }
 
 #[test]
-fn thread_pool_admission_preserves_partial_groups_and_refuses_a_false_complete_census() {
+fn thread_pool_admission_preserves_a_cut_list_and_refuses_groups_that_the_read_never_lists() {
     use culprit_mysql_knowledge::{
         frozen_capture::InstanceCapture,
         thread_pool::{MARIADB_THREAD_POOL_GROUPS, MariadbThreadGroup},
@@ -119,16 +119,16 @@ fn thread_pool_admission_preserves_partial_groups_and_refuses_a_false_complete_c
         let coverage = StateSourceCoverage::observed(MARIADB_THREAD_POOL_GROUPS.into(), groups.len() as u32, complete);
         bind_mysql_frozen(FrozenCapture::ThreadPool { owner, groups, coverage }, &request)
     };
-    let first = MariadbThreadGroup { group: 0, group_count: 2, active: 3, standby: 1, queued: 0, stalled: false };
+    let first = MariadbThreadGroup { group: 0, active: 3, standby: 1, queued: 0, stalled: true };
     let second = MariadbThreadGroup { group: 1, ..first };
     let partial = bind(vec![first], false).unwrap();
     let SourceObservation::Snapshot { snapshot, .. } = partial.description.observation else { panic!() };
     assert_eq!(snapshot.coverage_state().unwrap(), SourceState::Partial);
     assert_eq!(partial.records.len(), 1);
     assert_eq!(bind(vec![second, first], true).unwrap().records.len(), 2);
-    assert!(bind(vec![first], true).is_err());
+    assert_eq!(bind(vec![], true).unwrap().records.len(), 0, "every group takes its work");
     assert!(bind(vec![first, first], true).is_err());
-    assert!(bind(vec![first, MariadbThreadGroup { group_count: 3, ..second }], false).is_err());
+    assert!(bind(vec![first, MariadbThreadGroup { stalled: false, ..second }], false).is_err());
 }
 
 /// A report says when the last statement ended, whichever engine the session is from.

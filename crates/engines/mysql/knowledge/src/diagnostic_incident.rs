@@ -53,7 +53,7 @@ mod tests {
         let saved = saved_incidents(kinds, lines, between_two_reads::<MysqlFact<(), (), ()>>);
         // How many wait is in the row of the group and not in the case.
         let groups = [4, 5].map(|queued| {
-            let group = MariadbThreadGroup { group: 2, group_count: 3, active: 0, standby: 0, queued, stalled: true };
+            let group = MariadbThreadGroup { group: 2, active: 0, standby: 0, queued, stalled: true };
             ("ThreadPoolGroupStalled", group.stalled_group().unwrap().limit(), group.extent())
         });
         opens_from_its_limit_on(kinds, extents(&saved).chain(groups));
