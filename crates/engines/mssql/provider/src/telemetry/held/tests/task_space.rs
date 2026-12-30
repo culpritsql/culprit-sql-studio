@@ -167,28 +167,31 @@ fn with_native_role(mut rows: Vec<ReadResult<Vec<Rec>>>, role: Option<&str>) -> 
 
 #[tokio::test]
 async fn boxed_reader_reuses_the_shared_native_owner_without_global_database_authority() {
-    let (mut source, trace) = source(FakeRead::new(replies(3, 16)), None, &default_budget());
-    let read = source.observe().await.unwrap();
-    assert!(
-        matches!(&read.context.partition, SourcePartition::InstanceLocal { member: Some(member), epoch: Some(_) } if member.kind == SharedResourceKind::Instance)
-    );
-    assert!(read.context.target.database().unwrap().incarnation.is_none());
-    assert!(read.complete_scope);
-    assert_eq!(source.query_count(), 10);
-    assert_eq!(read.snapshot.observations.len(), 2);
-    assert!(source.verify().await.unwrap());
-    assert_eq!(source.query_count(), culprit_mssql_knowledge::scan::areas::task_space::MAX_BOXED_QUERIES);
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    assert_eq!(trace.closed.load(Ordering::SeqCst), 1);
-    assert!(trace.queries.lock().unwrap().iter().all(|sql| !sql.contains("sys.dm_user_db_resource_governance")));
-    let queries = trace.queries.lock().unwrap();
-    for index in [2, 9, 12] {
-        assert!(queries[index].contains("sys.database_recovery_status"));
-        assert!(queries[index].contains(" AS task_space_permission"));
-        assert_eq!(
-            queries[index].matches(culprit_mssql_knowledge::activity::reads::visibility::SERVER_STATE).count(),
-            1
+    // A managed instance has the view whatever version it calls itself.
+    for (edition, major) in [(3, 16), (8, 12)] {
+        let (mut source, trace) = source(FakeRead::new(replies(edition, major)), None, &default_budget());
+        let read = source.observe().await.unwrap();
+        assert!(
+            matches!(&read.context.partition, SourcePartition::InstanceLocal { member: Some(member), epoch: Some(_) } if member.kind == SharedResourceKind::Instance)
         );
+        assert!(read.context.target.database().unwrap().incarnation.is_none());
+        assert!(read.complete_scope);
+        assert_eq!(source.query_count(), 10);
+        assert_eq!(read.snapshot.observations.len(), 2);
+        assert!(source.verify().await.unwrap());
+        assert_eq!(source.query_count(), culprit_mssql_knowledge::scan::areas::task_space::MAX_BOXED_QUERIES);
+        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+        assert_eq!(trace.closed.load(Ordering::SeqCst), 1);
+        assert!(trace.queries.lock().unwrap().iter().all(|sql| !sql.contains("sys.dm_user_db_resource_governance")));
+        let queries = trace.queries.lock().unwrap();
+        for index in [2, 9, 12] {
+            assert!(queries[index].contains("sys.database_recovery_status"));
+            assert!(queries[index].contains(" AS task_space_permission"));
+            assert_eq!(
+                queries[index].matches(culprit_mssql_knowledge::activity::reads::visibility::SERVER_STATE).count(),
+                1
+            );
+        }
     }
 }
 
@@ -228,7 +231,7 @@ async fn azure_reader_retains_native_identity_and_primary_admission_before_task_
 #[tokio::test]
 async fn unsupported_native_profiles_permissions_and_missing_socket_proof_refuse_before_task_inventory() {
     let budget = default_budget();
-    for (edition, major) in [(3, 15), (8, 16), (6, 16)] {
+    for (edition, major) in [(3, 15), (6, 16)] {
         let (mut source, trace) = source(FakeRead::new(replies(edition, major)), None, &budget);
         assert_eq!(source.observe().await.err().unwrap().code, ErrorCode::Unsupported);
         assert!(trace.queries.lock().unwrap().iter().all(|sql| !sql.contains("FROM sys.dm_db_task_space_usage")));

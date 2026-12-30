@@ -1,7 +1,7 @@
 //! Settle one compiler gateway read before projecting a scan signal.
 
 use crate::request_work::compiler::reads::read;
-use crate::request_work::compiler::{Gateway, GatewaySample, MAX_COMPILER_GATEWAYS, gateways_available};
+use crate::request_work::compiler::{Gateway, GatewaySample, MAX_COMPILER_GATEWAYS};
 use culprit_model::resources::Signal;
 use culprit_model::{Coverage, Result};
 use culprit_protocol::CollectionBudget;
@@ -15,7 +15,7 @@ pub async fn collect(
     probe: &crate::probe::Probe,
     coverage: &mut Coverage,
 ) -> Option<CollectedGateways> {
-    if !gateways_available(probe.capabilities.major, probe.is_azure_sql_database()) {
+    if !probe.capabilities.version().is_some_and(crate::SqlServerVersion::supports_optimizer_gateways) {
         coverage.not_applicable(
             &crate::sources::COMPILATION_GATEWAYS,
             culprit_model::message!("provider.mssql.compiler_gateways.unavailable_version"),

@@ -340,10 +340,6 @@ pub fn decode_gateways<'a>(rows: impl IntoIterator<Item = &'a NativeRow>) -> Res
     Ok(samples)
 }
 
-pub const fn gateways_available(major: Option<u32>, azure_database: bool) -> bool {
-    matches!(major, Some(13..)) || azure_database
-}
-
 /// Focused compiler-admission snapshots carry one record per gateway plus the observed waiter when present.
 pub fn validates_focused_admission_header(
     records: u32,
