@@ -895,6 +895,7 @@
   "native_logs.mssql.attention.title": "Client attention recorded",
   "native_logs.mssql.deadlock.explanation": "The supplied metadata reports native deadlock graphs. A graph retained with the artifact can establish its own victim and lock edges; this metadata alone establishes neither current session ownership nor a total deadlock count.",
   "native_logs.mssql.deadlock.investigation": "If the graph was retained, use its conditional deadlock advice. Verify the original transaction and lock order before applying a change; imported session numbers do not authorize a current action.",
+  "native_logs.mssql.deadlock.several.title": "Native report with {n} deadlocks recorded",
   "native_logs.mssql.deadlock.title": "Native deadlock report recorded",
   "native_logs.mssql.error.explanation": "The error_reported event retains its native number, severity, state and interception status when present. It does not establish the eventual request outcome or identify the query that caused it.",
   "native_logs.mssql.error.investigation": "Check the native error reference and independently retained resource evidence at the event time. Captured SQL is context, not proof that it caused the condition.",

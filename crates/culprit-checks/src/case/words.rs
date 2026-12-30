@@ -178,6 +178,11 @@ pub(super) fn ring(members: &[&DerivedParticipant], when: &DerivedWhen, who: Mes
     }
 }
 
+/// A server can report several deadlocks at once, and the sentence is only about the first one.
+pub(super) fn with_other_rings(said: Message) -> Message {
+    Message::append_paragraph(said, message!("view.case.headline.ring.others"))
+}
+
 /// What a list says of one of them, before the SQL if there is any.
 pub fn member_of_ring(member: &ListedMember) -> Vec<Message> {
     let who = called(member.actor.as_ref());

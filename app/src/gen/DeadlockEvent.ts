@@ -5,7 +5,7 @@ import type { DeadlockResource } from "./DeadlockResource";
 
 export type DeadlockEvent = { 
 /**
- * The deadlock's ID, the same as in the app and in a file.
+ * The ID of the report, the same as in the app and in a file. With a single deadlock in it, that one has it, too.
  */
 position: string, file_id: string, file_offset: string, 
 /**

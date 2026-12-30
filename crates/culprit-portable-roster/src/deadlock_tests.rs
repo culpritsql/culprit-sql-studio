@@ -274,7 +274,7 @@ fn every_case() -> Vec<(&'static str, Deadlock)> {
             ),
         ),
         (
-            "cycle of three on three tables",
+            "cycle, and a session without a lock",
             Deadlock::new(
                 "pasted",
                 None,
@@ -421,16 +421,16 @@ A parallel query deadlocked with its own threads; the server broke the cycle, bu
 Threads of the same parallel plan exchange rows and waited on each other. These are usually a symptom of a plan that goes parallel when it shouldn't (a scan that an index would avoid).
 - Fix the plan that goes parallel | Find the query in Queries: usually a scan an index would avoid. As a stopgap, OPTION (MAXDOP 1) on that query, or raise cost threshold for parallelism if it is still 5. | - | config:cost-threshold-for-parallelism
 
-## EngineId("mssql") cycle of three on three tables: Cycle
-3 transactions waited on each other in a cycle on shop.a; session 61's transaction was rolled back.
-Each transaction holds a lock the next one needs. Consistent access order and shorter transactions break most cycles.
+## EngineId("mssql") cycle, and a session without a lock: Cycle
+2 transactions waited on each other in a cycle on shop.a; session 61's transaction was rolled back.
+Each transaction holds a lock the next one needs. Consistent access order and shorter transactions break most cycles. At least one session in this report holds none of these locks and waits for none of them. It may belong to another deadlock of the same moment.
 - Touch tables and rows in the same order everywhere | Make every code path that changes shop.a do it in one order (for example, always the parent row first, and rows sorted by key). Then the second transaction waits instead of deadlocking. | - | -
 - Keep transactions short | Do reads, validation and outside calls before the transaction starts; hold locks only for the writes. | - | -
 - Retry the victim | A deadlock victim can be retried safely; the application should catch error 1205 and run the transaction again. | - | -
 
 ## EngineId("mssql") cycle, nothing named: Cycle
-3 transactions waited on each other in a cycle on the same data.
-Each transaction holds a lock the next one needs. Consistent access order and shorter transactions break most cycles.
+2 transactions waited on each other in a cycle on the same data.
+Each transaction holds a lock the next one needs. Consistent access order and shorter transactions break most cycles. At least one session in this report holds none of these locks and waits for none of them. It may belong to another deadlock of the same moment.
 - Touch tables and rows in the same order everywhere | Make every code path that changes the same data do it in one order (for example, always the parent row first, and rows sorted by key). Then the second transaction waits instead of deadlocking. | - | -
 - Keep transactions short | Do reads, validation and outside calls before the transaction starts; hold locks only for the writes. | - | -
 - Retry the victim | A deadlock victim can be retried safely; the application should catch error 1205 and run the transaction again. | - | -

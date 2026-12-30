@@ -350,7 +350,12 @@ fn headline(judged: &Case, status: Status, waits: &Waits) -> Option<Message> {
         return words::responsible_part(part, case).into_iter().next();
     }
     if status == Status::Ring {
-        return case.last_ring().map(|(when, ring)| words::ring(&ring, when, names(&ring, exactly(ring.len()))));
+        return case.last_ring().map(|(when, ring)| {
+            let of_others = |entry: &&DerivedParticipant| ring.iter().all(|member| member.id() != entry.id());
+            let others = case.entries.iter().filter(of_others).any(|entry| case.waits_in_ring(entry.id(), when));
+            let said = words::ring(&ring, when, names(&ring, exactly(ring.len())));
+            if others { words::with_other_rings(said) } else { said }
+        });
     }
     let ends = judged.ends();
     if ends.is_empty()

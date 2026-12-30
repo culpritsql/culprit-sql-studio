@@ -169,11 +169,7 @@ pub(super) fn normalize_raw_event(
                 let doc = doc.map_err(|_| NativeLogProblem::MalformedRecord)?;
                 let mut found = vec![];
                 for node in doc.descendants().filter(|node| node.has_tag_name("deadlock")) {
-                    let mut graph =
-                        super::deadlocks::parse_deadlock_node(node, raw.deadlock_source, timestamp_utc.clone())
-                            .ok_or(NativeLogProblem::NativeShape)?;
-                    super::deadlocks::redact(&mut graph);
-                    found.push(graph);
+                    found.extend(shared_deadlocks(node, raw.deadlock_source, timestamp_utc.clone())?);
                 }
                 if found.is_empty() {
                     return Err(NativeLogProblem::NativeShape);
@@ -279,20 +275,22 @@ fn native_kind(
         Some("xml_deadlock_report" | "database_xml_deadlock_report") => {
             let report = fields.data_node("xml_report").ok_or(NativeLogProblem::NativeShape)?;
             for node in report.descendants().filter(|node| node.has_tag_name("deadlock")) {
-                let mut graph = super::deadlocks::parse_deadlock_node(
-                    node,
-                    "supplied-extended-events-xml",
-                    timestamp_utc.map(str::to_owned),
-                )
-                .ok_or(NativeLogProblem::NativeShape)?;
-                super::deadlocks::redact(&mut graph);
-                graphs.push(graph);
+                let at = timestamp_utc.map(str::to_owned);
+                graphs.extend(shared_deadlocks(node, "supplied-extended-events-xml", at)?);
             }
             MssqlExtendedEventKind::DeadlockReport { graphs: graphs.len() as u32 }
         }
         _ => return Err(NativeLogProblem::UnsupportedEvent),
     };
     Ok((kind, graphs))
+}
+
+/// The deadlocks of one report, without the values in their statements.
+fn shared_deadlocks(node: Node<'_, '_>, source: &str, at: Option<String>) -> Parsed<Vec<Deadlock>> {
+    let report = super::deadlocks::parse_deadlock_node(node, source, at).ok_or(NativeLogProblem::NativeShape)?;
+    let mut found = super::deadlocks::separate(report);
+    found.iter_mut().for_each(super::deadlocks::redact);
+    Ok(found)
 }
 
 fn validate_field_sizes(event: Node<'_, '_>, max: usize) -> Parsed<()> {

@@ -71,6 +71,20 @@ fn a_ring_is_told_in_the_order_in_which_each_waited_for_the_next() {
     );
 }
 
+/// A server can find several deadlocks at once. The sentence is about the first ring, so it must not sound like the only one.
+#[test]
+fn a_second_ring_of_the_same_moment_is_mentioned() {
+    let waits = [("62", "61", FIRST), ("61", "62", FIRST), ("64", "63", FIRST), ("63", "64", FIRST)];
+    let two_rings = waiting([victim("62"), member("61"), victim("64"), member("63")], &waits);
+    let others = "At the same moment, other sessions waited for each other in deadlocks of their own.";
+    let said = told(&two_rings.judge(ANYBODY));
+    assert!(said.starts_with("These two statements waited for each other") && said.ends_with(others), "{said}");
+    // Whoever only waits for a member is in no ring.
+    let waits = [("62", "61", FIRST), ("61", "62", FIRST), ("60", "61", FIRST)];
+    let one_ring = waiting([victim("62"), member("61"), affected("60")], &waits);
+    assert!(!told(&one_ring.judge(ANYBODY)).contains(others));
+}
+
 /// A server that reports a deadlock has seen the ring itself. If somebody else puts it together from single waits, one of
 /// them can have been over before the next one was read.
 #[test]

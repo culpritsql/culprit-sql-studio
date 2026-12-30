@@ -6,7 +6,7 @@ use ts_rs::TS;
 
 /// A hash of eight bytes, written with sixteen capital hexadecimal digits. No text fits into it, so it never has anything to
 /// hide.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, TS, crate::EngineOwners)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 #[serde(try_from = "String", into = "String")]
 #[ts(type = "string")]

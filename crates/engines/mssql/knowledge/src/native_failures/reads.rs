@@ -732,9 +732,13 @@ fn decode_single_event(xml: &str, at: Option<&str>, position: u32) -> Option<Mss
 
 /// A failure stays in the list even if its statement is too long. It still says what failed, when and in which session.
 fn without_long_fields(xml: &str, at: Option<&str>, position: u32) -> Option<MssqlExtendedEventObservation> {
-    // One deadlock, of which nothing else is known.
-    const UNREAD_GRAPH: &str =
-        r#"<data name="xml_report"><value><deadlock><process-list><process/></process-list></deadlock></value></data>"#;
+    // A deadlock of which nothing else is known. A report begins with its victims, and nearly each of them stands for one.
+    const UNREAD_GRAPH: &str = "<deadlock><process-list><process/></process-list></deadlock>";
+    let unread_report = |report: &str| {
+        let victims =
+            report.split_once("</victim-list>").map_or(1, |(list, _)| list.matches("<victimProcess ").count());
+        format!(r#"<data name="xml_report"><value>{}</value></data>"#, UNREAD_GRAPH.repeat(victims.clamp(1, 1_024)))
+    };
     let start = xml.find('>')? + 1;
     let (mut short, mut rest) = (xml[..start].to_owned(), &xml[start..]);
     while let Some(field) = rest.find('<').map(|start| &rest[start..]) {
@@ -743,7 +747,7 @@ fn without_long_fields(xml: &str, at: Option<&str>, position: u32) -> Option<Mss
         let whole = field.find(end).map(|at| &field[..at + end.len()]);
         match whole.filter(|field| field.len() <= MAX_FIELD_BYTES) {
             Some(field) => short.push_str(field),
-            None if field.starts_with(r#"<data name="xml_report""#) => short.push_str(UNREAD_GRAPH),
+            None if field.starts_with(r#"<data name="xml_report""#) => short.push_str(&unread_report(field)),
             None => {}
         }
         let Some(whole) = whole else { break };

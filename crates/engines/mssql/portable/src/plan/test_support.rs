@@ -6,6 +6,7 @@ use culprit_model::{
 use super::{OwnerFacts, OwnerPlan, parser};
 
 pub(super) mod deadlocks;
+pub(super) mod one_report;
 pub(super) const SAMPLE_EVENTS_XEL: &[u8] = include_bytes!("test_support/mssql-events.sample.xel");
 
 pub(super) const REUSED_LOOKUP: &str = include_str!("../../tests/data/scalar-reuse/lookup.sqlplan");

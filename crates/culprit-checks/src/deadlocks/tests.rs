@@ -232,7 +232,7 @@ fn a_shared_copy_keeps_the_statement_of_a_fix() {
         ..Default::default()
     }];
     let receipt = crate::blocking::made_up_engine::event_receipt();
-    let action = incident::retained(graph, owner, &receipt).unwrap().action.unwrap();
+    let action = incident::retained(vec![graph], owner, &receipt).unwrap().action.unwrap();
     assert!(action.render().ends_with("\n7"), "{}", action.render());
     assert_eq!(action.shared(PROFILE.grammar()).unwrap().render(), action.render());
 }
@@ -245,7 +245,7 @@ fn a_session_with_a_very_long_statement_stays_in_its_incident() {
     graph.processes[0].victim = true;
     let owner = culprit_check_kit::test_support::profile::engine();
     let receipt = crate::blocking::made_up_engine::event_receipt();
-    let incident = incident::retained(graph, owner, &receipt).unwrap();
+    let incident = incident::retained(vec![graph], owner, &receipt).unwrap();
     let took_part = &incident.participants.entries;
     let with_statement = took_part.iter().filter(|session| !session.statements.is_empty()).count();
     assert_eq!((took_part.len(), with_statement), (3, 2), "the third session has no text, and it took part");
@@ -291,7 +291,13 @@ fn a_deadlock_that_no_incident_tells_is_a_finding_the_first_time() {
 
 #[test]
 fn an_incident_says_from_the_second_time_on_how_often_it_happened() {
-    assert_eq!(incident::came_back(1), None);
-    let said = incident::came_back(2).unwrap().render();
-    assert_eq!(said, "The same deadlock happened at least 2 times in 24 hours, including this one.");
+    let said = |times, here, kinds| Some(incident::CameBack { times, here, kinds }.sentence()?.render());
+    assert_eq!(said(1, 1, 1), None);
+    let again = "The same deadlock happened at least 2 times in 24 hours, including this one.";
+    assert_eq!(said(2, 1, 1).as_deref(), Some(again));
+    // Ten of them in one report are no sign that it came back.
+    assert_eq!(said(10, 10, 1), None);
+    let again =
+        "The one that came back most often happened at least 11 times in 24 hours, including those of this moment.";
+    assert_eq!([said(11, 10, 1), said(11, 1, 2)], [Some(again.to_owned()), Some(again.to_owned())]);
 }

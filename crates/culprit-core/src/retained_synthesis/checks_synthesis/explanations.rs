@@ -460,8 +460,7 @@ impl<'a> IncidentExplanations<'a> {
         let Some(hours) = self.hours.filter(|_| is_one) else { return Ok(None) };
         let Some((original, position)) = self.originals.resolve(&episode.first)? else { return Ok(None) };
         let engine = RetainedAccess::resolve(roster, original.source().target.engine())?;
-        let times = deadlocks::times_until_row(original, position, engine, &hours.hours)?;
-        Ok(culprit_checks::deadlocks::incident::came_back(times))
+        Ok(deadlocks::times_until_row(original, position, engine, &hours.hours)?.sentence())
     }
 
     /// `None` if no read of the history has said more about this incident, or if it's gone.
@@ -863,8 +862,8 @@ impl<'a> OriginalObservation<'a> {
     ) -> Result<Explanation> {
         match self {
             Self::Deadlock(event) => {
-                let graph = original.source().retained_deadlocks(engine.owner())?.graph(event)?;
-                culprit_checks::deadlocks::incident::retained(graph, engine.owner(), &original.reference(position)?)
+                let deadlocks = original.source().retained_deadlocks(engine.owner())?.deadlocks(event)?;
+                culprit_checks::deadlocks::incident::retained(deadlocks, engine.owner(), &original.reference(position)?)
             }
             Self::Cleanup => {
                 let report = crate::retained_synthesis::collected_resources::cleanup::from_original(original)?;

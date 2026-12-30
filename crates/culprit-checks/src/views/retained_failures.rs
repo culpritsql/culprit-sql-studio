@@ -62,7 +62,7 @@ pub fn incident<Source>(
             .with_victim(&entry.title);
     explanation.add_limits(report.limitations);
     if let Some(graph) = &failed.deadlock {
-        explanation.participants = crate::deadlocks::taking_part(graph, owner, receipt)?;
+        explanation.participants = crate::deadlocks::taking_part([graph], owner, receipt)?;
     }
     if let Some(failed) = who_failed(failed, receipt) {
         add_failed(&mut explanation.participants, failed)?;

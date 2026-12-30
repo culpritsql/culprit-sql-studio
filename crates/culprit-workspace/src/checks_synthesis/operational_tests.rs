@@ -1014,7 +1014,7 @@ fn retained_deadlocks_refuse_repeated_graphs_and_events_outside_the_qualified_wi
     other.graph_ordinal += 1;
     assert!(replay.report([Ok((0, &event)), Ok((0, &other))].into_iter(), true, &mut measured).is_err());
     event.at.clone_from(&history.until);
-    assert!(replay.graph(&event).is_err());
+    assert!(replay.deadlocks(&event).is_err());
 }
 
 #[test]

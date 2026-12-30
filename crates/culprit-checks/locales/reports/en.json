@@ -364,6 +364,7 @@
   "view.case.headline.not_listed_for": "{n, plural, one {{count} session waits} other {{count} sessions wait}} for locks that the server doesn't list, so it isn't known who has them. The longest had waited {longest}.",
   "view.case.headline.retains": "{who} keeps the server from cleaning up.",
   "view.case.headline.ring": "{n, plural, =2 {These two statements waited for each other, so neither could go on.} =3 {These three statements waited for each other in a circle, so none could go on.} other {These {count} statements waited for each other in a circle, so none could go on.}} They belong to {who}.",
+  "view.case.headline.ring.others": "At the same moment, other sessions waited for each other in deadlocks of their own.",
   "view.case.headline.ring_of_sessions": "{n, plural, =2 {Two sessions waited for each other, so neither could go on:} =3 {Three sessions waited for each other in a circle, so none could go on:} other {{count} sessions waited for each other in a circle, so none could go on:}} {who}.",
   "view.case.headline.unnamed_client": "{n, plural, one {{count} request waited because its client didn't take the rows.} other {{count} requests with the same statement waited at the same moment because their client didn't take the rows.}} It isn't known which application that is.",
   "view.case.headline.waited_for": "Others waited for {who}.",

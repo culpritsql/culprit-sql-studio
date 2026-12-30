@@ -15,6 +15,9 @@ use culprit_protocol::{
     recipes::SharedTrigger,
 };
 
+mod several;
+use several::Kinds;
+
 /// The server ended a deadlock. Others take part in each of them, so each one is a case of its own.
 pub const INCIDENT: SharedIncident = SharedIncident {
     trigger: SharedTrigger::Deadlock,
@@ -25,12 +28,27 @@ pub const INCIDENT: SharedIncident = SharedIncident {
     name: NameInHistory::Kind("deadlock"),
 };
 
-pub fn retained(graph: Deadlock, owner: Engine, receipt: &DiagnosticEvidenceRef) -> Result<IncidentExplanation> {
-    let action = advice(&graph, owner)?;
-    let participants = super::taking_part(&graph, owner, receipt)?;
+/// So many kinds of deadlocks in one report get a sentence of their own.
+const MOST_NAMED_KINDS: usize = 5;
+/// The sentence about one kind names so many of its deadlocks by their sessions. The list of who took part has more.
+const MOST_NAMED_PAIRS: usize = 3;
+
+/// What one report of the server says. It can have several deadlocks, if the server found them in one search.
+pub fn retained(
+    deadlocks: Vec<Deadlock>,
+    owner: Engine,
+    receipt: &DiagnosticEvidenceRef,
+) -> Result<IncidentExplanation> {
+    let kinds = Kinds::of(&deadlocks);
+    let action = advice(kinds.examples(), owner)?;
+    let participants = super::taking_part(kinds.in_order(), owner, receipt)?;
+    let (victim_summary, said) = match deadlocks.as_slice() {
+        [one] => (one.messages.headline.clone(), one.messages.explanation.clone().into_iter().collect()),
+        _ => (Some(kinds.summary()), kinds.sentences().collect::<Vec<_>>()),
+    };
     Ok(IncidentExplanation {
-        victim_summary: graph.messages.headline,
-        claims: graph.messages.explanation.map(|said| (DerivedClaimKind::Observed, said)).into_iter().collect(),
+        victim_summary,
+        claims: said.into_iter().map(|said| (DerivedClaimKind::Observed, said)).collect(),
         action,
         verify: Some(message!("check.deadlocks.verify.graph")),
         participants,
@@ -38,15 +56,36 @@ pub fn retained(graph: Deadlock, owner: Engine, receipt: &DiagnosticEvidenceRef)
     })
 }
 
-/// How often it happened in the day until then, if this isn't the first time. Two can be chance, so that alone is no finding.
-pub fn came_back(times: u32) -> Option<Message> {
-    (times > 1).then(|| message!("check.deadlocks.incident.again", count = times))
+/// How often a deadlock happened in the day until then.
+#[derive(Clone, Copy, Debug)]
+pub struct CameBack {
+    pub times: u32,
+    /// So many of these are in the report that opened the incident.
+    pub here: u32,
+    /// How many kinds of deadlocks this report has. The numbers are of the one that came back most often.
+    pub kinds: usize,
 }
 
-fn advice(graph: &Deadlock, owner: Engine) -> Result<Option<Message>> {
+impl CameBack {
+    /// `None` if this was the first time. Two can be chance, so that alone is no finding.
+    pub fn sentence(self) -> Option<Message> {
+        let Self { times, here, kinds } = self;
+        let is_one = here == 1 && kinds == 1;
+        (times > here).then(|| {
+            if is_one {
+                message!("check.deadlocks.incident.again", count = times)
+            } else {
+                message!("check.deadlocks.incident.several.again", count = times)
+            }
+        })
+    }
+}
+
+fn advice<'d>(deadlocks: impl Iterator<Item = &'d Deadlock>, owner: Engine) -> Result<Option<Message>> {
     let mut actions = Vec::new();
     let target = AdvicePresentation::redacted_for(owner);
-    for (fix, sql) in graph.present_fixes(target)? {
+    let fixes = deadlocks.map(|deadlock| deadlock.present_fixes(target)).collect::<Result<Vec<_>>>()?;
+    for (fix, sql) in fixes.into_iter().flatten() {
         let title = fix.messages.title.clone().ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
         let detail = fix.messages.detail.clone().ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
         let action = Message::sequence(vec![title, detail], ": ");

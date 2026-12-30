@@ -7,6 +7,7 @@ pub mod continued;
 use culprit_model::i18n::{LocalizedText, Message, MessageValue};
 use culprit_model::plan::deadlock::{Deadlock, DeadlockReport};
 use culprit_model::{MeasurementScope, Result, message, t};
+use culprit_mssql_portable::plan::deadlocks::separate;
 use culprit_protocol::CollectionBudget;
 
 use crate::row::{integer, invalid_data, text};
@@ -82,7 +83,7 @@ pub async fn recent<R: SqlServerSession>(io: &mut R, since_hours: f64) -> Result
         {
             Ok(events) => {
                 report.scope = Some(MeasurementScope::Database);
-                report.deadlocks.extend(events.into_iter().flat_map(|event| event.graphs));
+                report.deadlocks.extend(events.into_iter().flat_map(|event| event.graphs).flat_map(separate));
                 report.note = Some(message!("provider.mssql.deadlocks.database_session_recent").into());
             }
             Err(error) => {
@@ -97,7 +98,7 @@ pub async fn recent<R: SqlServerSession>(io: &mut R, since_hours: f64) -> Result
     match native::read_with_parser(io, native::Origin::SystemHealth, &database, &from, &until, READ_LIMIT, true).await {
         Ok(events) => {
             report.scope = Some(MeasurementScope::Server);
-            report.deadlocks.extend(events.into_iter().flat_map(|event| event.graphs));
+            report.deadlocks.extend(events.into_iter().flat_map(|event| event.graphs).flat_map(separate));
             Deadlock::sort_newest_first(&mut report.deadlocks);
             report.deadlocks.truncate(READ_LIMIT);
             report.note = Some(message!("provider.mssql.deadlocks.configured_file_recent").into());
@@ -118,5 +119,8 @@ fn with_parser_note(recovery: Message, failure: Option<culprit_mssql_portable::p
     }
 }
 
+#[cfg(test)]
+#[path = "../../../portable/src/plan/test_support/one_report.rs"]
+pub(crate) mod one_report;
 #[cfg(test)]
 mod tests;

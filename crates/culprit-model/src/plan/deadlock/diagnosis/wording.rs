@@ -1,7 +1,7 @@
 //! Record the same arguments used to render a deadlock for retained and live views.
 
 use super::super::{Deadlock, who_held_what_message, who_ran_what_message};
-use super::Cause;
+use super::{Cause, placed, unplaced};
 use crate::{
     catalog_key,
     i18n::{Message, MessageValue},
@@ -19,7 +19,7 @@ impl Cause<'_> {
             }
         } else {
             if matches!(self, Self::Cycle) {
-                let count = graph.processes.len().max(2);
+                let count = placed(graph).len().max(2);
                 args.push(("n", MessageValue::Number(count as f64)));
                 args.push(("count", MessageValue::Digits(count.to_string())));
             }
@@ -66,6 +66,17 @@ impl Cause<'_> {
     }
 
     pub(in crate::plan::deadlock) fn explanation(self, graph: &Deadlock) -> Message {
+        let explanation = self.own_explanation(graph);
+        if unplaced(graph).next().is_none() {
+            return explanation;
+        }
+        Message::catalog(
+            catalog_key!("core.deadlock.explanation.unplaced"),
+            &[("explanation", MessageValue::Message(Box::new(explanation)))],
+        )
+    }
+
+    fn own_explanation(self, graph: &Deadlock) -> Message {
         match self {
             Self::KeyLookup { secondary: Some(index), .. } => Message::catalog(
                 catalog_key!("core.deadlock.explanation.key_lookup"),

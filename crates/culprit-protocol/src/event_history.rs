@@ -73,7 +73,7 @@ pub(crate) fn valid_position(position: &str) -> bool {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model)]
 pub struct DeadlockEvent {
-    /// The deadlock's ID, the same as in the app and in a file.
+    /// The ID of the report, the same as in the app and in a file. With a single deadlock in it, that one has it, too.
     pub position: String,
     pub file_id: String,
     pub file_offset: String,
@@ -95,6 +95,13 @@ impl DeadlockEvent {
         }
     }
 
+    /// The deadlocks of this report. A server can write one report for all that it finds at once.
+    pub fn deadlocks(&self, source: &str, scope: MeasurementScope, owner: Engine) -> Result<Vec<Deadlock>> {
+        let explain = |deadlock: &mut Deadlock| Self::explain(deadlock, scope, owner);
+        Ok(self.graph(source, scope, owner)?.separate(explain))
+    }
+
+    /// The whole report as one graph.
     pub fn graph(&self, source: &str, scope: MeasurementScope, owner: Engine) -> Result<Deadlock> {
         if !self.is_valid() {
             return Err(culprit_model::error::Error::invalid(culprit_model::t!("collection.invalid_source")));
@@ -102,9 +109,13 @@ impl DeadlockEvent {
         let id = Digest::parse(&self.position)?;
         let mut graph =
             Deadlock::with_id(id, source, Some(self.at.clone()), self.processes.clone(), self.resources.clone());
-        culprit_model::deadlock::classify_retained_in(owner.spec(), &mut graph, scope);
-        culprit_model::deadlock::redact_in(&mut graph, owner.spec());
+        Self::explain(&mut graph, scope, owner);
         Ok(graph)
+    }
+
+    fn explain(deadlock: &mut Deadlock, scope: MeasurementScope, owner: Engine) {
+        culprit_model::deadlock::classify_retained_in(owner.spec(), deadlock, scope);
+        culprit_model::deadlock::redact_in(deadlock, owner.spec());
     }
 
     pub fn redact_in(&mut self, profile: &Profile) {

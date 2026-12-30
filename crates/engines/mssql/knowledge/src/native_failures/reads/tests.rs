@@ -1,9 +1,11 @@
 use super::fixture::{azure_database, database_ring, database_session, error_xml, sys_health_config};
 use super::*;
+use crate::deadlock_history::reads::one_report::one_report;
 use crate::event_files::fixture::{FILE, event_row, file_row};
 use crate::event_files::played::{FileServer, Finds, Happened, at as utc_time};
 use crate::instance::fixture::{azure_metadata, epoch, metadata};
 use crate::native_failures::extended_events::MssqlExtendedEventKind;
+use crate::plan_capture::fixture::event_of;
 use crate::row::{NativeRow, Val, replace};
 use crate::scan::areas::native_failures::collect_from;
 use crate::session::SqlServerSession;
@@ -194,6 +196,22 @@ async fn a_failure_whose_statement_is_too_long_stays_in_the_list_without_it() {
         assert!(matches!(deadlock.kind, MssqlExtendedEventKind::DeadlockReport { graphs: 1 }));
         assert_eq!((&long.statement, &deadlock.statement), (&too_long, &too_long));
         assert!(matches!(newest.statement, DefinitionPayload::Available { .. }));
+    }
+}
+
+/// The read for deadlocks has them all. This list names how many there are, also of a report that is too long for it.
+#[tokio::test]
+async fn a_report_says_how_many_deadlocks_it_has_even_if_it_is_too_long() {
+    for deadlocks in [2, 10, 200] {
+        let at = utc_time("2026-10-11T12:00:00Z");
+        let mut server = FileServer::new("2026-10-11T12:00:01Z");
+        let xml = event_of(&utc(at), &one_report(0..deadlocks));
+        server.write(vec![Happened { xml, ..Happened::deadlock(at, "") }]);
+        let batch = read(&mut server, room(10)).await;
+        let [report] = batch.observations.as_slice() else { panic!("{batch:?}") };
+        assert_eq!(report.kind, MssqlExtendedEventKind::DeadlockReport { graphs: deadlocks as u32 });
+        let title = crate::native_failures::deadlock_title(deadlocks as u32).render();
+        assert_eq!(title, format!("Native report with {deadlocks} deadlocks recorded"));
     }
 }
 

@@ -58,7 +58,7 @@ fn long_update(table: &str, bytes: usize) -> String {
 }
 
 fn of(graph: &Deadlock) -> DerivedParticipants {
-    let taken = taking_part(graph, engine(), &event_receipt()).unwrap();
+    let taken = taking_part([graph], engine(), &event_receipt()).unwrap();
     assert!(taken.is_valid());
     taken
 }

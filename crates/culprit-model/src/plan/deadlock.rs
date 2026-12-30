@@ -4,6 +4,7 @@ mod diagnosis;
 pub mod disclosure;
 mod identity;
 mod recording;
+mod separate;
 
 use crate::ClientName;
 pub use identity::{DeadlockIdentity, DeadlockParticipant};
@@ -760,7 +761,7 @@ fn who_held_what_message(d: &Deadlock) -> Option<Message> {
         (None, _) => MessageValue::Text(r.kind.clone()),
     };
     let mut parts = Vec::new();
-    for p in &d.processes {
+    for p in diagnosis::placed(d) {
         let held = d.resources.iter().find(|r| r.holders.iter().any(|h| h.process == p.id))?;
         let wanted = d.resources.iter().find(|r| r.waiters.iter().any(|h| h.process == p.id))?;
         if thing(held) == thing(wanted) {

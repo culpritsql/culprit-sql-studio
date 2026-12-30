@@ -20,16 +20,31 @@ use culprit_protocol::{
     },
 };
 
-/// The victims come first, then the others in the order in which the server reported them.
-pub fn taking_part(graph: &Deadlock, owner: Engine, receipt: &DiagnosticEvidenceRef) -> Result<DerivedParticipants> {
-    let at = graph.at.as_deref().and_then(|at| UtcInstant::parse(at).ok()).map(|at| at.canonical());
-    let sessions = sessions(graph);
-    let case = Case { waits: waits(graph, &sessions), sessions, owner, at, receipt };
+/// The deadlocks of one report. In each of them the victims come first, then the others in the order in which the server
+/// reported them.
+pub fn taking_part<'g>(
+    deadlocks: impl IntoIterator<Item = &'g Deadlock>,
+    owner: Engine,
+    receipt: &'g DiagnosticEvidenceRef,
+) -> Result<DerivedParticipants> {
+    let mut case = Case { waits: Vec::new(), sessions: Vec::new(), alone: Vec::new(), owner, at: None, receipt };
+    let mut locks = 0;
+    for deadlock in deadlocks {
+        let sessions = sessions(deadlock);
+        case.waits.extend(waits(deadlock, &sessions, case.sessions.len(), locks));
+        locks += deadlock.resources.len();
+        case.alone.extend(sessions.iter().map(|_| sessions.len() == 1));
+        case.sessions.extend(sessions);
+        let at = || UtcInstant::parse(deadlock.at.as_deref()?).ok().map(|at| at.canonical());
+        case.at = case.at.take().or_else(at);
+    }
     largest_that_fits(|most| case.listing(most))
 }
 
 struct Case<'g> {
     sessions: Vec<Session<'g>>,
+    /// Whether nobody else took part in the deadlock of this session.
+    alone: Vec<bool>,
     waits: Vec<Wait<'g>>,
     owner: Engine,
     at: Option<String>,
@@ -63,11 +78,18 @@ fn sessions(graph: &Deadlock) -> Vec<Session<'_>> {
     sessions
 }
 
-/// Processes of one session can wait for each other. That is no wait for somebody else.
-fn waits<'g>(graph: &'g Deadlock, sessions: &[Session<'_>]) -> Vec<Wait<'g>> {
-    let session_of = |lock: &LockHolder| sessions.iter().position(|session| session.has(&lock.process));
+/// Processes of one session can wait for each other. That is no wait for somebody else. Each deadlock of a report goes on
+/// with the numbers behind those of the ones before.
+fn waits<'g>(
+    graph: &'g Deadlock,
+    sessions: &[Session<'_>],
+    sessions_before: usize,
+    locks_before: usize,
+) -> Vec<Wait<'g>> {
+    let own = |lock: &LockHolder| sessions.iter().position(|session| session.has(&lock.process));
+    let session_of = |lock: &LockHolder| own(lock).map(|session| sessions_before + session);
     let mut waits = Vec::new();
-    for (lock, place) in graph.resources.iter().zip(1..) {
+    for (lock, place) in graph.resources.iter().zip(locks_before as u32 + 1..) {
         for waited in &lock.waiters {
             for held in &lock.holders {
                 let (waiter, holder) = (session_of(waited), session_of(held));
@@ -113,8 +135,8 @@ impl Case<'_> {
     fn listing(&self, most: usize) -> Result<DerivedParticipants> {
         let mut taken = DerivedParticipants::default();
         let mut listed = Vec::new();
-        for session in self.sessions.iter().take(most) {
-            listed.push(taken.add(self.participant(session))?);
+        for (session, is_alone) in self.sessions.iter().zip(&self.alone).take(most) {
+            listed.push(taken.add(self.participant(session, *is_alone))?);
         }
         let id = |session: Option<usize>| session.and_then(|session| listed.get(session)).cloned();
         for wait in &self.waits {
@@ -129,9 +151,9 @@ impl Case<'_> {
         Ok(taken)
     }
 
-    fn participant(&self, session: &Session<'_>) -> DerivedParticipant {
+    fn participant(&self, session: &Session<'_>, is_alone: bool) -> DerivedParticipant {
         // A query whose own processes waited for each other held up nobody else.
-        let held_up_others = self.sessions.len() > 1;
+        let held_up_others = !is_alone;
         let is_affected = session.is_victim() || !held_up_others;
         let happened = if session.is_victim() { Role::Ended } else { Role::Affected };
         let roles = [is_affected.then_some(happened), held_up_others.then_some(Role::IntermediateBlocker)];

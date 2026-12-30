@@ -264,7 +264,7 @@ pub fn decode_supplied<Job>(
                             number = MessageValue::Digits(number.to_string()),
                             severity = MessageValue::Count(severity as f64)
                         ),
-                        MssqlExtendedEventKind::DeadlockReport { .. } => message!("native_logs.mssql.deadlock.title"),
+                        MssqlExtendedEventKind::DeadlockReport { graphs } => super::deadlock_title(graphs),
                     },
                 )
                 .detail(match format {

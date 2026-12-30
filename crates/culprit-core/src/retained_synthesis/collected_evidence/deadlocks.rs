@@ -5,7 +5,10 @@ use crate::{
     evidence::NativeProjection,
     telemetry::{DiagnosticEpisode, TelemetryRecord},
 };
-use culprit_checks::ledger::{self, ReadDeadlock, SeenDeadlocks, see_deadlocks};
+use culprit_checks::{
+    deadlocks::incident::CameBack,
+    ledger::{self, ReadDeadlock, SeenDeadlocks, see_deadlocks},
+};
 use culprit_evidence::original_projection::{deadlocks::History, finding::OperationalEvidence};
 use culprit_model::{
     Digest, UtcInstant,
@@ -14,6 +17,7 @@ use culprit_model::{
     plan::deadlock::Deadlock,
 };
 use culprit_protocol::DeadlockEvent;
+use std::collections::BTreeMap;
 
 /// Puts them into the snapshot. `earlier` has the hours before, and only with them somebody knows more than this read.
 pub(super) fn read(
@@ -36,13 +40,14 @@ pub(super) fn read(
     Ok(seen)
 }
 
-/// How often the deadlock of this row came back in the day until then. `saved` has the hours before.
+/// How often the deadlock of this report came back in the day until then, and how often this report has it. Of several, it's
+/// the one that came back most often. `saved` has the hours before.
 pub(in crate::retained_synthesis) fn times_until_row(
     original: &NativeProjection<'_>,
     position: usize,
     engine: RetainedAccess<'_>,
     saved: &[HourPage],
-) -> Result<u32> {
+) -> Result<CameBack> {
     let history = original.source().retained_deadlocks(engine.owner())?;
     let event = events(original).nth(position).ok_or_else(|| locate_error!(invalid()))??;
     let at = UtcInstant::parse(&event.at)?;
@@ -50,18 +55,28 @@ pub(in crate::retained_synthesis) fn times_until_row(
     // The analysis of the read itself can come after this one.
     let mut pages = seen(original, &history, saved)?.pages;
     pages.extend(saved.iter().filter(|page| page.scope == read.scope).cloned());
-    Ok(ledger::times_until(&pages, &history.graph(event)?.group(), &at))
+    let mut here = BTreeMap::<_, u32>::new();
+    for deadlock in history.deadlocks(event)? {
+        *here.entry(deadlock.group()).or_default() += 1;
+    }
+    let kinds = here.len();
+    let times = here.into_iter().map(|(group, here)| (ledger::times_until(&pages, &group, &at), here));
+    let (times, here) = times.max().ok_or_else(|| locate_error!(invalid()))?;
+    Ok(CameBack { times, here, kinds })
 }
 
 fn seen(original: &NativeProjection<'_>, history: &History<'_>, saved: &[HourPage]) -> Result<SeenDeadlocks> {
-    let graph = |(position, event): (usize, Result<&DeadlockEvent>)| {
+    let read = |(position, event): (usize, Result<&DeadlockEvent>)| {
         let record = &original.records()[position].row().record;
         let opened = DiagnosticEpisode::opened_by_row(original.source(), record, &original.reference(position)?)?;
-        Ok((history.graph(event?)?, opened))
+        Ok((history.deadlocks(event?)?, opened))
     };
-    let graphs: Vec<(Deadlock, Option<Digest>)> = events(original).enumerate().map(graph).collect::<Result<_>>()?;
-    let deadlocks: Vec<_> =
-        graphs.iter().map(|(graph, incident)| ReadDeadlock { graph, incident: incident.clone() }).collect();
+    let reports: Vec<(Vec<Deadlock>, Option<Digest>)> =
+        events(original).enumerate().map(read).collect::<Result<_>>()?;
+    let mut deadlocks = Vec::new();
+    for (of_one_report, incident) in &reports {
+        deadlocks.extend(of_one_report.iter().map(|graph| ReadDeadlock { graph, incident: incident.clone() }));
+    }
     see_deadlocks(&read_of(original)?, &deadlocks, saved)
 }
 

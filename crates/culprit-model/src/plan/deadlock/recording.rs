@@ -57,6 +57,7 @@ impl MessageSlot {
                     | "core.deadlock.explanation.lock_escalation"
                     | "core.deadlock.explanation.parallelism"
                     | "core.deadlock.explanation.cycle"
+                    | "core.deadlock.explanation.unplaced"
             ),
             Self::FixTitle => matches!(
                 key,
@@ -122,6 +123,9 @@ fn permits_child(parent: &str, argument: &str, child: &str) -> bool {
         ("common.list.more", "rest") => matches!(child, "common.list.pair" | "common.list.more"),
         (_, "victim") | ("core.deadlock.story.ran", "first" | "second") => {
             matches!(child, "core.deadlock.participant.session" | "core.deadlock.participant.process")
+        }
+        ("core.deadlock.explanation.unplaced", "explanation") => {
+            child != parent && MessageSlot::Explanation.permits_root(child)
         }
         ("core.deadlock.explanation.opposite_order_story", "story") => {
             matches!(child, "core.deadlock.story.ran" | "core.deadlock.story.held" | "core.deadlock.story.then")
