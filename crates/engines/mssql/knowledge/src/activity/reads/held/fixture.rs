@@ -254,9 +254,15 @@ pub fn idle(id: i64) -> NativeRow {
 }
 
 pub fn baseline_reader(rows: Vec<NativeRow>) -> ActivityReader<FakeRead> {
+    reader_of_moments(vec![rows])
+}
+
+/// The two statements of a poll can see different moments. Then the first of these answers is a roster of its own.
+pub fn reader_of_moments(answers: Vec<Vec<NativeRow>>) -> ActivityReader<FakeRead> {
     let after = authority(&replace(&metadata(0), &[("observed_at", Val::Text("2020-01-01T06:00:01Z".into()))]));
     let before = authority(&replace(&metadata(0), &[("observed_at", Val::Text("2020-01-01T05:59:59Z".into()))]));
-    reader(vec![Ok(vec![before]), Ok(rows), Ok(vec![after])], IdentityDetail::AzureDatabase)
+    let answers = [vec![vec![before]], answers, vec![vec![after]]].concat();
+    reader(answers.into_iter().map(Ok).collect(), IdentityDetail::AzureDatabase)
 }
 
 /// The census asks for more about a session than the other reads do.

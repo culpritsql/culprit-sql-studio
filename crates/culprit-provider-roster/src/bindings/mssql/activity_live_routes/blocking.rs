@@ -18,7 +18,7 @@ use culprit_model::{
 };
 use culprit_mssql::activity::reads::held::blocking::fixture::{Answers, SESSIONS};
 use culprit_mssql::activity::reads::held::fixture::{details, with_session};
-use culprit_mssql::activity::reads::roster::fixture::position;
+use culprit_mssql::activity::reads::roster::{self, fixture::position};
 use culprit_mssql::resources::reads::history::fixture::instance_pressure_row;
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, SourceShutdown, TelemetryStream,
@@ -256,6 +256,32 @@ async fn bound_blocking_closure_proves_owner_and_sql_through_installed_binding()
     assert!(report.relationships[0].owner_observed);
     assert!(observations.iter().find(|row| row.key.session.id == "42").unwrap().statement.is_available());
     assert!(!observations.iter().find(|row| row.key.session.id == "55").unwrap().statement.is_available());
+}
+
+/// Session 55 works in another database. The details of a poll have no request of that database, but its list has one.
+#[tokio::test]
+async fn whoever_waits_in_another_database_is_not_reported_as_the_end_of_the_chain() {
+    let by_now = fields(&owner(), &[("session_database", Val::Text("warehouse".into()))]);
+    for (waits_for, may_go_on) in [(77, true), (0, false)] {
+        let elsewhere =
+            [("session_id", Val::Int(55)), ("scope_basis", Val::Int(6)), ("session_database_id", Val::Int(9))];
+        let waits = [("wait_type", Val::Null), ("blocking_session_id", Val::Int(waits_for))];
+        let listed = fields(&fields(&waiter(), &elsewhere), &waits);
+        let mut replies = blocking_replies(vec![waiter(), by_now.clone()], true, true);
+        replies.insert(SESSIONS, Ok(vec![roster::fixture::of(&[waiter(), listed])]));
+        let request = blocking_request(blocking_focus().await, CollectionBudget::default());
+        let (mut source, _) = open_source(replies, &request, Some(1));
+        let description = source.describe().await.unwrap();
+        let records = drain(&mut *source, TelemetryStream::ActivityObservations).await;
+        assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+        let blocking = explain_blocking(&description, &records).blocking.unwrap();
+        let chain = &blocking.chains[0];
+        assert_eq!(chain.head, "55");
+        assert_eq!(chain.tree.context.as_ref().unwrap().database.as_deref(), Some("warehouse"));
+        let says = chain.headline.contains("Whether it was waiting itself isn't known.");
+        assert_eq!(says, may_go_on, "{}", chain.headline);
+    }
 }
 
 #[tokio::test]

@@ -7,7 +7,7 @@ use super::idle_connections::{self, IdleConnections};
 use super::transactions::{self, OpenTransactions};
 use super::{IdentityDetail, query_memory, text_list};
 use crate::activity::session_context::{MssqlIdleSessionConnection, MssqlSessionContext, MssqlSessionTransaction};
-use crate::activity::waits::is_execution_grant_wait;
+use crate::activity::waits::{is_execution_grant_wait, is_lock_wait_type};
 use crate::row::{NativeRow, boolean, integer, invalid_data, text};
 use crate::sql_time::native_time;
 use culprit_model::{ActivityScopeBasis, Result, coverage::UnreadAnswer};
@@ -150,9 +150,18 @@ impl SeenRequest {
         Some(query_memory::Reservation::of_request(&self.started, self.group.as_ref(), &queries))
     }
 
+    fn waits_for_somebody(&self) -> bool {
+        is_held_up(self.waits_for, self.wait.as_deref())
+    }
+
     fn waits(&self) -> bool {
         self.wait.is_some() || self.waits_for != 0
     }
+}
+
+/// Whether a request with this blocker and this wait needs somebody else to go on. Its own session isn't somebody else.
+fn is_held_up(blocker: i64, wait: Option<&str>) -> bool {
+    blocker != 0 || wait.is_some_and(is_lock_wait_type)
 }
 
 /// Where the session of a row belongs, and what a read knows about it besides the columns of the row.
@@ -165,8 +174,8 @@ pub struct Presence {
     pub connection: Option<MssqlIdleSessionConnection>,
     /// The session or its request was over before its details were read.
     pub moved_on: bool,
-    /// The session has begun a request that this poll doesn't show, and that one waits for somebody. So nobody may say that
-    /// the session itself waits for nobody.
+    /// The session has a request that this poll doesn't show, and that one waits for somebody. So nobody may say that the
+    /// session itself waits for nobody.
     pub waits_unseen: bool,
 }
 

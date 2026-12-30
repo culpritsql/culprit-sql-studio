@@ -3,10 +3,11 @@
 //! The two statements of a poll see two moments, and SQL Server gives the number of a session that ended to the next one.
 //! So the details belong to a session only if its login time is the same, and to a request only if its number and its
 //! start are the same too. Otherwise the poll shows what the roster says, and that the session has moved on.
-//! If a session waits by then in a request that nobody shows, the chain can go on behind it, and its row says so.
-use super::{Presence, RequestNumber, Roster, SeenRequest, SeenSession, SessionNumber};
+//! If a session waits in a request that nobody shows, because that began in between or works in another database, the
+//! chain can go on behind it, and its row says so.
+use super::{Presence, RequestNumber, Roster, SeenRequest, SeenSession, SessionNumber, is_held_up};
 use crate::activity::reads::session_context::RESERVED_PAGES;
-use crate::activity::waits::{is_execution_grant_wait, is_lock_wait_type};
+use crate::activity::waits::is_execution_grant_wait;
 use crate::row::{NativeRow, Val, invalid_data, optional_counter, optional_signed_integer, optional_text};
 use crate::sql_time::native_time;
 use culprit_model::{ActivityScopeBasis, Result};
@@ -254,14 +255,21 @@ impl Chosen<'_> {
         Ok((with_memory(seen, request), presence))
     }
 
-    /// Whether one of these rows of a session waits for somebody and belongs to a request that isn't shown.
+    /// Whether the session waits for somebody in a request that isn't shown. That can be one in another database, of which
+    /// only the first statement says something, or one of these rows that has begun since then.
     fn waits_unseen(&self, session: SessionNumber, same_session: &[&NativeRow]) -> Result<bool> {
+        let of_session = || self.actors.iter().filter(|actor| actor.session.number == session);
+        let is_shown = |id| of_session().any(|actor| actor.request.is_some_and(|shown| shown.id == id));
+        let mut requests = self.roster.requests.get(&session).into_iter().flatten();
+        if requests.any(|request| request.waits_for_somebody() && !is_shown(request.id)) {
+            return Ok(true);
+        }
         for row in same_session {
             if !waits_for_somebody(session, row)? {
                 continue;
             }
             let mut is_shown = false;
-            for actor in self.actors.iter().filter(|actor| actor.session.number == session) {
+            for actor in of_session() {
                 is_shown |= actor.is_in(row)?;
             }
             if !is_shown {
@@ -327,8 +335,8 @@ fn with_memory(row: NativeRow, request: Option<&SeenRequest>) -> NativeRow {
 /// A request whose own threads wait for each other names its own session.
 fn waits_for_somebody(session: SessionNumber, row: &NativeRow) -> Result<bool> {
     let blocker = optional_signed_integer(row, "blocking_session_id")?.unwrap_or(0);
-    let wait = optional_text(row, "wait_type")?;
-    Ok(blocker != 0 && blocker != i64::from(session) || wait.is_some_and(|wait| is_lock_wait_type(&wait)))
+    let blocker = if blocker == i64::from(session) { 0 } else { blocker };
+    Ok(is_held_up(blocker, optional_text(row, "wait_type")?.as_deref()))
 }
 
 /// The answer to the second statement.

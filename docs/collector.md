@@ -2561,10 +2561,11 @@ its answer while other queries wait for some. The question about who holds one r
 the details of its chain first and none of idle connections that hold nobody up, so a full connection pool can't hide
 the chain. If a session has ended or runs something else by the second statement, it stays in the poll with what the
 first one saw. Its details are named as missing, and it never gets the SQL or the transaction of somebody else who has
-its number by then. If it waits by then in a request that the poll doesn't show, the poll says that the chain can go on
-behind it. A truncated or permission-limited population stays partial. Native client-library, client-reported process,
-TDS protocol and login/last-request clock facts remain session context. Native times without a UTC offset remain
-explicit tokens. They are not reassigned a time zone or an execution epoch.
+its number by then. If it waits in a request that the poll doesn't show, because that began in between or works in
+another database, the poll says that the chain can go on behind it. A truncated or permission-limited population stays
+partial. Native client-library, client-reported process, TDS protocol and login/last-request clock facts remain session
+context. Native times without a UTC offset remain explicit tokens. They are not reassigned a time zone or an execution
+epoch.
 
 Use `--analysis session-census` on an archived Activity range, or `analysis: "session_census"` with the existing MCP
 `analyze_capture` tool and an explicitly installed local Outbox reader. Local analysis uses the same canonical

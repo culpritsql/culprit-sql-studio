@@ -113,6 +113,29 @@ async fn the_head_of_the_chain_is_read_whatever_it_does() {
     }
 }
 
+/// The second statement has no request of another database, and the chain goes on through one. The answer can't name whom
+/// that request waits for, but it says that the chain has no known end, and where to look.
+#[tokio::test]
+async fn a_blocker_that_waits_in_another_database_is_not_the_head() {
+    let elsewhere = |blocker| with_database(&replace(&waits(55, blocker, 900), &[("scope_basis", Val::Int(6))]), 9);
+    let name = [("session_database", Val::Text("warehouse".into())), ("state", Val::Text("running".into()))];
+    let by_now = replace(&owner(), &name);
+    for (blocker, end, status) in [
+        (77, BlockingClosureStatus::DepthLimit, ActivityBlockingStatus::Unknown),
+        (0, BlockingClosureStatus::Observed, ActivityBlockingStatus::Known),
+    ] {
+        let none = [("wait_type", Val::Null), ("wait_ms", Val::Null), ("blocker_generation", Val::Null)];
+        let listed = if blocker == 0 { replace(&elsewhere(0), &none) } else { elsewhere(blocker) };
+        let behind = with_database(&census_row(77, None, "sleeping"), 9);
+        let listed = with(&[waiter(), listed, behind], pool());
+        let chain = [waiter(), by_now.clone()];
+        let seen = follow_up(&listed, &chain, &chain, MOST).await.unwrap();
+        assert_eq!((&seen.sessions()[..], seen.read.closure.status), (&["42", "55"][..], end));
+        let last = seen.row("55");
+        assert_eq!((last.blocking_status, last.idle, last.database.as_deref()), (status, false, Some("warehouse")));
+    }
+}
+
 fn with_database(row: &NativeRow, database: i64) -> NativeRow {
     let columns = row.columns().map(|(name, value)| (name, value.clone()));
     NativeRow::of(&columns.chain([("session_database_id", Val::Int(database))]).collect::<Vec<_>>())

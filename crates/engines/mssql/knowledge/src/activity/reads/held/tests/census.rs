@@ -1,5 +1,5 @@
 use crate::activity::MssqlActivityPoint;
-use crate::activity::reads::held::fixture::{baseline_reader, census_row, reader, replace};
+use crate::activity::reads::held::fixture::{baseline_reader, census_row, reader, reader_of_moments, replace};
 use crate::activity::reads::held::{ActivityRecord, rows};
 use crate::activity::reads::roster::{self, Roster};
 use crate::activity::reads::{IdentityDetail, sql};
@@ -298,6 +298,37 @@ async fn a_poll_is_complete_for_its_database_although_a_blocker_is_out_of_sight(
         assert_eq!((row.waiting_on_lock, row.blocking_status), (waiting, ActivityBlockingStatus::Known));
         assert_eq!(row.wait.as_ref().map_or(vec![], |wait| wait.owners.clone()), owners);
         assert!(row.session_context.as_ref().unwrap().has_session_generation_authority(&row.key));
+    }
+}
+
+/// The details of a poll have no request of another database, so only the first statement knows that this blocker waits too.
+#[tokio::test]
+async fn a_blocker_that_waits_in_another_database_is_not_said_to_wait_for_nobody() {
+    let waits_for = |session, blocker| {
+        replace(&census_row(session, Some(0), "running"), &[("blocking_session_id", Val::Int(blocker))])
+    };
+    let elsewhere = [("scope_basis", Val::Int(6)), ("session_database_id", Val::Int(9))];
+    let by_now = replace(
+        &census_row(55, None, "running"),
+        &[
+            ("session_database_id", Val::Int(9)),
+            ("session_database_name", Val::Text("warehouse".into())),
+            ("session_database", Val::Text("warehouse".into())),
+        ],
+    );
+    let none = [("wait_type", Val::Null), ("wait_ms", Val::Null)];
+    let waits = waits_for(55, 77);
+    for (blocker, status) in [
+        (waits, ActivityBlockingStatus::Unknown),
+        (replace(&waits_for(55, 0), &none), ActivityBlockingStatus::Known),
+        (replace(&waits_for(55, 55), &[("wait_type", Val::Text("CXPACKET".into()))]), ActivityBlockingStatus::Known),
+    ] {
+        let list = roster::fixture::of(&[waits_for(42, 55), replace(&blocker, &elsewhere)]);
+        let mut reader = reader_of_moments(vec![vec![list], vec![waits_for(42, 55), by_now.clone()]]);
+        let frame = crate::activity::reads::held::census::capture(&mut reader, None).await.unwrap();
+        let blocker = frame.rows.iter().find(|row| row.key.session.id == "55").unwrap();
+        assert_eq!((blocker.blocking_status, blocker.idle), (status, false));
+        assert_eq!(blocker.database.as_deref(), Some("warehouse"));
     }
 }
 
