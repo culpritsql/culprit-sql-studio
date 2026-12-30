@@ -22,7 +22,7 @@ use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use crate::{database_identity, instance, sources};
 use culprit_model::coverage::UnreadLog;
-use culprit_model::plan::{NativeLogLimits, digest};
+use culprit_model::plan::{DefinitionPayload, NativeLogLimits, PayloadUnavailable, digest};
 use culprit_model::time::{ObservationBounds, canonical_time};
 use culprit_model::{Error, ErrorCode, MeasurementScope, Result, SharedResourceKind, UtcInstant, t};
 use culprit_protocol::{
@@ -38,6 +38,8 @@ const MAX_FILE_SIZE_MB: i64 = 512;
 const MAX_ROLLOVER_FILES: i64 = 64;
 pub const MAX_EVENT_ROWS: usize = 128;
 const MAX_EVENT_XML_BYTES: i64 = 256 * 1024;
+/// The longest statement or deadlock graph that is kept with its failure.
+const MAX_FIELD_BYTES: usize = 64 * 1024;
 const MAX_DATABASE_MEMORY_KIB: i64 = 1_024;
 const MAX_DATABASE_EVENTS: usize = 256;
 const MAX_DATABASE_RING_BYTES: i64 = 4 * 1024 * 1024;
@@ -292,8 +294,9 @@ SELECT (SELECT COUNT(*) FROM @events) AS found,@first AS path,CONVERT(varchar(40
 /// in that order, because a sort waits for query memory: 1.6 MB here, and 35 MB of tempdb for all of 5,000 errors. SQL
 /// Server finds nothing when it compares `timestamp_utc` itself, but compares the result of DATEADD.
 ///
-/// The first event without room ends the list, because the older ones behind it would hide that it's missing. One that is
-/// too large for every answer takes no room, so it doesn't end it.
+/// The first event without room ends the list, because the older ones behind it would hide that it's missing. Of an event
+/// that is too large it sends the beginning, which says what failed and when. The collation keeps that from ending within
+/// a character, because the driver refuses a whole answer with half a character in it.
 pub fn system_health_events_sql() -> String {
     let after =
         "f.path,NULL,CASE WHEN f.path=@P4 AND @P5>=0 THEN f.path END,CASE WHEN f.path=@P4 AND @P5>=0 THEN @P5 END";
@@ -302,15 +305,15 @@ pub fn system_health_events_sql() -> String {
         r#"DECLARE /* culprit */ {FILES}
 DECLARE @every bigint=9223372036854775807;
 DECLARE @found TABLE(timestamp_utc datetime2(7) NOT NULL,event int IDENTITY,file_name nvarchar(260),file_offset bigint,
- event_bytes bigint,event_xml nvarchar(max),PRIMARY KEY(timestamp_utc,event));
-INSERT @found(timestamp_utc,file_name,file_offset,event_bytes,event_xml) SELECT TOP (@every)
+ event_xml nvarchar(max),PRIMARY KEY(timestamp_utc,event));
+INSERT @found(timestamp_utc,file_name,file_offset,event_xml) SELECT TOP (@every)
  x.timestamp_utc,x.file_name,x.file_offset,
- DATALENGTH(x.event_data) AS event_bytes,CASE WHEN DATALENGTH(x.event_data)<=@P7 THEN x.event_data END AS event_xml
+ CASE WHEN DATALENGTH(x.event_data)<=@P7 THEN x.event_data ELSE LEFT(x.event_data COLLATE Latin1_General_100_CI_AS_SC,8000) END AS event_xml
 FROM @files f CROSS APPLY({events}) x
 WHERE f.path>=@P4 AND (@P6=N'' OR DATEADD(nanosecond,0,x.timestamp_utc)>=CONVERT(datetime2(7),@P6))
 OPTION(MAXDOP 1,OPTIMIZE FOR(@every=1));
 SELECT TOP (@P1) /* culprit */
- f.file_name,f.file_offset,CONVERT(varchar(40),f.timestamp_utc,127)+'Z' AS timestamp_utc,f.event_bytes,
+ f.file_name,f.file_offset,CONVERT(varchar(40),f.timestamp_utc,127)+'Z' AS timestamp_utc,
  CASE WHEN SUM(ISNULL(DATALENGTH(f.event_xml),0)) OVER(ORDER BY f.timestamp_utc DESC,f.event DESC ROWS UNBOUNDED PRECEDING)<=@P8 THEN f.event_xml END AS event_xml
 FROM @found f ORDER BY f.timestamp_utc DESC OPTION(MAXDOP 1)"#
     )
@@ -515,12 +518,12 @@ impl SystemHealthEventTarget {
                     return Err(invalid_data());
                 }
                 let at = UtcInstant::parse(&text(&row, "timestamp_utc")?)?;
-                Ok((at, (file_name, file_offset), Text::of(&row, room.largest())?))
+                Ok((at, (file_name, file_offset), optional_text(&row, "event_xml")?))
             })
             .collect::<Result<Vec<_>>>()?;
         // The server cuts its list by time, so the one too many is the oldest.
         rows.sort_by(|(left_at, left, _), (right_at, right, _)| (right_at, right).cmp(&(left_at, left)));
-        let without_room = rows.iter().position(|(.., text)| matches!(text, Text::NoRoom)).unwrap_or(rows.len());
+        let without_room = rows.iter().position(|(.., text)| text.is_none()).unwrap_or(rows.len());
         let left_out = !rows.split_off(without_room.min(room.events)).is_empty();
         rows.reverse();
         if left_out {
@@ -531,11 +534,7 @@ impl SystemHealthEventTarget {
 
         let mut observations = Vec::new();
         let mut has_row_gap = false;
-        for (at, _, text) in &rows {
-            let Text::Read(xml) = text else {
-                has_row_gap = true;
-                continue;
-            };
+        for (at, xml) in rows.iter().filter_map(|(at, _, xml)| Some((at, xml.as_ref()?))) {
             let position = crate::row::narrow::<u32>(observations.len())?;
             match decode_single_event(xml, Some(&at.canonical()), position) {
                 Some(observation) => observations.push(observation),
@@ -545,29 +544,6 @@ impl SystemHealthEventTarget {
         let truncated = unread.is_some();
         let complete_scope = !truncated && !has_row_gap && self.covers_unfiltered_event_set();
         Ok(XelEventBatch { observations, truncated, has_row_gap, complete_scope, unread })
-    }
-}
-
-/// What the server sent of one event.
-enum Text {
-    Read(String),
-    /// The newer events before it filled the answer.
-    NoRoom,
-    /// It fits into no answer at all.
-    TooLarge,
-}
-
-impl Text {
-    fn of(row: &NativeRow, largest: i64) -> Result<Self> {
-        let bytes = integer(row, "event_bytes")?;
-        if bytes < 0 {
-            return Err(invalid_data());
-        }
-        Ok(match optional_text(row, "event_xml")? {
-            _ if bytes > largest => Self::TooLarge,
-            Some(xml) => Self::Read(xml),
-            None => Self::NoRoom,
-        })
     }
 }
 
@@ -768,11 +744,18 @@ pub async fn read_database_session<R: SqlServerSession>(
             input_bytes: MAX_DATABASE_RING_BYTES as usize,
             records: MAX_DATABASE_EVENTS,
             record_bytes: MAX_EVENT_XML_BYTES as usize,
-            field_bytes: 64 * 1024,
+            field_bytes: MAX_FIELD_BYTES,
         },
     )
     .map_err(|_| invalid_data())?;
     let mut observations = parsed.records;
+    let shortened = parsed.issues.iter().filter_map(|issue| {
+        let event = xml.split("<event ").nth(issue.position as usize + 1)?;
+        without_long_fields(&format!("<event {event}"), None, issue.position)
+    });
+    let whole = observations.len();
+    observations.extend(shortened);
+    let has_every_event = observations.len() - whole == parsed.issues.len();
     observations.sort_by_cached_key(|event| event.timestamp_utc.as_deref().and_then(|at| UtcInstant::parse(at).ok()));
     let left_out = observations.len().saturating_sub(room.events);
     observations.drain(..left_out);
@@ -782,7 +765,7 @@ pub async fn read_database_session<R: SqlServerSession>(
         row.position = crate::row::narrow::<u32>(position)?;
     }
     let complete_scope = parsed.stopped.is_none()
-        && parsed.issues.is_empty()
+        && has_every_event
         && left_out == 0
         && has_error_reported
         && has_attention
@@ -863,7 +846,39 @@ pub async fn collect_staged<R: SqlServerSession>(
     Ok((snapshot, batch.complete_scope, batch.unread))
 }
 
-fn decode_single_event(
+/// An event of the files, or the beginning of one.
+fn decode_single_event(xml: &str, at: Option<&str>, position: u32) -> Option<MssqlExtendedEventObservation> {
+    decode_whole_event(xml, at, position).or_else(|| without_long_fields(xml, at, position))
+}
+
+/// A failure stays in the list even if its statement is too long. It still says what failed, when and in which session.
+fn without_long_fields(xml: &str, at: Option<&str>, position: u32) -> Option<MssqlExtendedEventObservation> {
+    // One deadlock, of which nothing else is known.
+    const UNREAD_GRAPH: &str =
+        r#"<data name="xml_report"><value><deadlock><process-list><process/></process-list></deadlock></value></data>"#;
+    let start = xml.find('>')? + 1;
+    let (mut short, mut rest) = (xml[..start].to_owned(), &xml[start..]);
+    while let Some(field) = rest.find('<').map(|start| &rest[start..]) {
+        let ends = [("<data ", "</data>"), ("<action ", "</action>")];
+        let Some((_, end)) = ends.into_iter().find(|(start, _)| field.starts_with(start)) else { break };
+        let whole = field.find(end).map(|at| &field[..at + end.len()]);
+        match whole.filter(|field| field.len() <= MAX_FIELD_BYTES) {
+            Some(field) => short.push_str(field),
+            None if field.starts_with(r#"<data name="xml_report""#) => short.push_str(UNREAD_GRAPH),
+            None => {}
+        }
+        let Some(whole) = whole else { break };
+        rest = &field[whole.len()..];
+    }
+    short.push_str("</event>");
+    let mut row = decode_whole_event(&short, at, position)?;
+    if matches!(row.statement, DefinitionPayload::Unavailable { .. }) {
+        row.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized };
+    }
+    Some(row)
+}
+
+fn decode_whole_event(
     xml: &str,
     fallback_timestamp_utc: Option<&str>,
     position: u32,
@@ -874,7 +889,7 @@ fn decode_single_event(
             input_bytes: MAX_EVENT_XML_BYTES as usize,
             records: 1,
             record_bytes: MAX_EVENT_XML_BYTES as usize,
-            field_bytes: 64 * 1024,
+            field_bytes: MAX_FIELD_BYTES,
         },
     )
     .ok()?;

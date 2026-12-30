@@ -88,12 +88,15 @@ fn room(events: usize) -> Room {
 
 /// What the server sends of its events, of which the newest comes first. It does with them what the statement says.
 fn sent(events: &[NativeRow], room: Room) -> Vec<NativeRow> {
-    let mut bytes = 0;
+    let bytes = |xml: &str| xml.encode_utf16().count() as i64 * 2;
+    let mut sent = 0;
     let texts = events.iter().take(room.events + 1).map(|event| {
-        let own = integer(event, "event_bytes").unwrap();
-        bytes += if own <= room.largest() { own } else { 0 };
-        let fits = own <= room.largest() && bytes <= room.text_bytes;
-        if fits { event.clone() } else { replace(event, &[("event_xml", Val::Null)]) }
+        let mut xml = text(event, "event_xml").unwrap();
+        if bytes(&xml) > room.largest() {
+            xml = xml.chars().take(8_000).collect();
+        }
+        sent += bytes(&xml);
+        replace(event, &[("event_xml", if sent <= room.text_bytes { Val::Text(xml) } else { Val::Null })])
     });
     texts.collect()
 }
@@ -133,25 +136,70 @@ async fn many_failures_with_long_statements_leave_out_the_oldest_and_say_since_w
     }
 }
 
+/// The one that fails is often the one with a very long statement: the server has no memory left to compile it.
 #[tokio::test]
-async fn a_failure_that_fits_into_no_answer_hides_none_of_the_others() {
-    let huge = failure(1, &"x".repeat(200_000));
-    let events = [failure(0, "SELECT 1"), huge.clone(), failure(2, "SELECT 2")];
-    let mut io = FakeRead::new(vec![
-        Ok(vec![sys_health_config()]),
-        Ok(vec![newest_events(3)]),
-        Ok(sent(&events, room(10))),
-        Ok(vec![newest_events(1)]),
-        Ok(sent(&[huge], room(10))),
-    ]);
-    let target = SystemHealthEventTarget::read(&mut io).await.unwrap();
-    let batch = target.failures(&mut io, room(10)).await.unwrap();
-    assert_eq!(batch.observations.len(), 2);
-    assert_eq!(batch.unread, None, "nothing older was left out");
-    assert!(batch.has_row_gap && !batch.complete_scope);
-    // Alone, it isn't an empty log.
-    let batch = target.failures(&mut io, room(10)).await.unwrap();
-    assert!(batch.observations.is_empty() && batch.has_row_gap && !batch.complete_scope);
+async fn a_failure_whose_statement_is_too_long_stays_in_the_list_without_it() {
+    let deadlock = |seconds: u32, statement: &str| {
+        let at = time(&failure(seconds, ""));
+        let process = format!("<process id=\"a\"><inputbuf>{statement}</inputbuf></process>");
+        let graph = format!("<deadlock><process-list>{process}</process-list></deadlock>");
+        let xml = format!(
+            "<event name=\"xml_deadlock_report\" package=\"sqlserver\" timestamp=\"{at}\"><data name=\"xml_report\"><value>{graph}</value></data></event>"
+        );
+        xel_row("/var/opt/mssql/log/system_health_0_100.xel", 512, &at, &xml)
+    };
+    for characters in [70_000, 100_000, 200_000] {
+        let long = "x".repeat(characters);
+        let events = [failure(0, "SELECT 1"), failure(1, &long), deadlock(2, &long), failure(3, "SELECT 2")];
+        let replies = vec![Ok(vec![sys_health_config()]), Ok(vec![newest_events(4)]), Ok(sent(&events, room(10)))];
+        let mut io = FakeRead::new(replies);
+        let target = SystemHealthEventTarget::read(&mut io).await.unwrap();
+        let batch = target.failures(&mut io, room(10)).await.unwrap();
+        let mut found = batch.observations.clone();
+        found.sort_by_key(|event| std::cmp::Reverse(event.timestamp.clone()));
+        let times: Vec<_> = found.iter().map(|event| event.timestamp.clone().unwrap()).collect();
+        assert_eq!(times, events.each_ref().map(time), "{characters}: each one says when it happened");
+        assert!(!batch.has_row_gap && batch.unread.is_none(), "{characters}: none is missing");
+        let [newest, long, deadlock, _] = found.as_slice() else { panic!("{found:?}") };
+        let too_long = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized };
+        assert!(matches!(long.kind, MssqlExtendedEventKind::ErrorReported { number: 1222, severity: 16, .. }));
+        assert!(matches!(deadlock.kind, MssqlExtendedEventKind::DeadlockReport { graphs: 1 }));
+        assert_eq!((&long.statement, &deadlock.statement), (&too_long, &too_long));
+        assert!(matches!(newest.statement, DefinitionPayload::Available { .. }));
+    }
+}
+
+#[test]
+fn an_event_that_nobody_can_read_is_no_failure() {
+    let at = Some("2026-10-11T11:59:59.1000000Z");
+    for broken in ["", "<event", "<event name=\"error_reported\" package=\"sqlserver\">", "<event>x</event>"] {
+        assert_eq!(decode_single_event(broken, at, 0), None, "{broken}");
+    }
+}
+
+/// Half a character at the end of one text costs the whole answer: the driver refuses it.
+#[test]
+fn the_beginning_of_an_event_never_ends_within_a_character() {
+    let sql = system_health_events_sql();
+    assert_eq!(sql.matches("LEFT(x.event_data").count(), 1);
+    assert!(sql.contains("LEFT(x.event_data COLLATE Latin1_General_100_CI_AS_SC,"), "{sql}");
+}
+
+#[tokio::test]
+async fn a_long_statement_in_the_ring_of_a_database_costs_no_failure() {
+    let events = [failure(2, "SELECT 1"), failure(1, &"x".repeat(70_000)), failure(0, "SELECT 2")];
+    let xml: String = events.iter().map(|event| text(event, "event_xml").unwrap()).collect();
+    let xml = format!("<RingBufferTarget truncated=\"0\" eventCount=\"3\" droppedCount=\"0\">{xml}</RingBufferTarget>");
+    let ring = [("target_bytes", Val::Int(xml.len() as i64 * 2)), ("target_xml", Val::Text(xml))];
+    let ring = replace(&database_ring(), &ring);
+    let mut io = FakeRead::new(vec![Ok(vec![azure_database()]), Ok(vec![database_session()]), Ok(vec![ring])]);
+    let database = database_identity::read_azure(&mut io).await.unwrap();
+    let frame = read_database_session(&mut io, &database, "azure.fixture.invalid", 1433, room(10)).await.unwrap().frame;
+    let times: Vec<_> = frame.observations.iter().map(|event| event.timestamp.clone().unwrap()).collect();
+    assert_eq!(times, events.each_ref().map(time));
+    let without: Vec<_> = frame.observations.iter().map(|event| event.statement.digest().is_none()).collect();
+    assert_eq!(without, [false, true, false]);
+    assert!(frame.complete_scope);
 }
 
 #[tokio::test]
