@@ -11,6 +11,7 @@ import type { OtherMembers } from "./OtherMembers";
 import type { QueryMemoryGap } from "./QueryMemoryGap";
 import type { RefusedAnswer } from "./RefusedAnswer";
 import type { SourceState } from "./SourceState";
+import type { UnopenedTables } from "./UnopenedTables";
 import type { UnplacedAnswer } from "./UnplacedAnswer";
 import type { UnreadAnswer } from "./UnreadAnswer";
 import type { UnreadCount } from "./UnreadCount";
@@ -105,6 +106,10 @@ only_writer?: boolean,
  * Set when a list that was read in several parts lacks tables, or has some that were gone at its end.
  */
 tables?: ListedTables, 
+/**
+ * Set when the server couldn't open some of the tables that it lists. The source says nothing about them.
+ */
+unopened_tables?: UnopenedTables, 
 /**
  * Set when the rows have counts that each member of the cluster keeps for itself.
  */

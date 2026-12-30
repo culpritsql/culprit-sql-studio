@@ -3,4 +3,4 @@
 /**
  * Native acquisition identities, available before a provider has read its first row.
  */
-export type MysqlDataset = "group-replication" | "runtime-distributions" | "galera" | "session-memory" | "group-member-log";
+export type MysqlDataset = "group-replication" | "runtime-distributions" | "galera" | "session-memory" | "group-member-log" | "thread-pool";
