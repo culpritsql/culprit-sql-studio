@@ -6,7 +6,10 @@ use super::{
 pub use culprit_core::telemetry::fixture::cases::JobsCase;
 use culprit_model::{DatabaseIdentity, ErrorCode};
 use culprit_model::{
-    coverage::StateSourceCoverage, error_detail::CollectionStop, identity::NativeIdentity, plan::digest,
+    coverage::StateSourceCoverage,
+    error_detail::CollectionStop,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    plan::digest,
     time::SourceContinuity,
 };
 use culprit_postgres_knowledge::timescale::jobs::evidence::{
@@ -79,7 +82,7 @@ pub fn jobs_evidence(case: JobsCase) -> (CollectionDescription, Vec<TelemetryRec
                 objective: Some(TimescaleMaterializationObjective {
                     extension: metadata.extension.as_ref().unwrap().key().unwrap(),
                     materialization_id: 2,
-                    server_started_at: "2026-10-31T12:00:00Z".into(),
+                    server_started_at: STARTED_AT.into(),
                     max_lag_minutes: 180,
                 }),
             });
@@ -160,7 +163,7 @@ pub fn jobs_evidence(case: JobsCase) -> (CollectionDescription, Vec<TelemetryRec
             None,
         )
         .into(),
-        partition: SourcePartition::Target,
+        partition: SourcePartition::InstanceLocal { member: Some(member()), epoch: Some(STARTED_AT.into()) },
         source: TIMESCALE_JOBS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
@@ -188,6 +191,16 @@ pub fn jobs_evidence(case: JobsCase) -> (CollectionDescription, Vec<TelemetryRec
     );
     (source, rows.into_iter().map(TelemetryRecord::Operational).collect())
 }
+/// The scheduler runs in one server process, so its rows belong to that run of this server.
+fn member() -> SharedResourceIdentity {
+    SharedResourceIdentity {
+        engine: culprit_portable_roster::engine_ids::POSTGRES,
+        kind: SharedResourceKind::Instance,
+        namespace: NativeIdentity::new("private-jobs-lineage"),
+        native: NativeIdentity::new("private-jobs-member"),
+    }
+}
+const STARTED_AT: &str = "2026-10-31T12:00:00Z";
 const FROM: &str = "2026-11-15T12:00:00.123456Z";
 const UNTIL: &str = "2026-11-15T12:00:01.123456Z";
 fn metadata() -> TimescaleJobsMetadata {

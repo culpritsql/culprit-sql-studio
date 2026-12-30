@@ -95,7 +95,14 @@ pub fn layout_rows() -> Vec<NativeRow> {
 }
 
 /// What a login gets that may read the five tables without being an administrator, and what it gets without one of them.
-pub fn recorded() -> Answers {
+/// The other one may read only what the jobs and their steps are, so nothing says when they ran or whether they failed.
+pub fn recorded() -> Vec<Answers> {
+    const HISTORY: usize = 2;
+    const ACTIVITY: usize = 3;
+    vec![of_login_without(&[]), of_login_without(&[HISTORY, ACTIVITY])]
+}
+
+fn of_login_without(tables: &[usize]) -> Answers {
     const LAYOUT: &str = "HAS_PERMS_BY_NAME(wanted.object_name";
     const WITHOUT: [&[&str]; 5] = [
         &[WITHOUT_RIGHT, "SELECT ON msdb.dbo.sysjobs", LAYOUT],
@@ -106,7 +113,8 @@ pub fn recorded() -> Answers {
     ];
     let layout = |hidden: Option<usize>| -> Vec<_> {
         let row = |row: &NativeRow| {
-            let shown = hidden.is_none_or(|kind| integer(row, "kind").unwrap() != kind as i64);
+            let kind = integer(row, "kind").unwrap();
+            let shown = !tables.iter().chain(&hidden).any(|hidden| *hidden as i64 == kind);
             replace(row, &[("is_sysadmin", Val::Int(0)), ("object_select", Val::Int(shown.into()))])
         };
         layout_rows().iter().map(row).collect()

@@ -46,7 +46,7 @@ impl DeclaredRecipe for AgentJobs {
     };
     #[cfg(any(test, feature = "native-test-support"))]
     fn recordings() -> Vec<Answers> {
-        vec![super::fixture::recorded()]
+        super::fixture::recorded()
     }
     #[cfg(any(test, feature = "native-test-support"))]
     fn saves() -> serde_json::Value {
