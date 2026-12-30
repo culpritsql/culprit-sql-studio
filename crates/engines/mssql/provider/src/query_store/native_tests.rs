@@ -23,6 +23,8 @@ use culprit_mssql_knowledge::{
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown, TelemetryStream};
 use std::{sync::Arc, time::Duration};
 
+mod plan_commands;
+
 #[tokio::test]
 #[ignore = "requires disposable loopback SQL Server and CULPRIT_MSSQL_SOURCE_TEST_PORT / CULPRIT_MSSQL_SOURCE_TEST_PASSWORD"]
 async fn native_streaming_reuses_the_owned_decoder_and_drains_late_errors_or_cancellation_before_release() {

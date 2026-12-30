@@ -59,7 +59,7 @@ const NOT_ASKED: [(&str, &str); 12] = [
     ),
     ("mssql.full-text-populations", "no table has a full-text index. The tests in full_text.rs make one"),
     ("mssql.page-wait-tasks", "no request waits for a page. The test in holders.rs has one"),
-    ("mssql.readable-secondary-recovery", "no secondary. Workspace's test readable_secondary.rs has one"),
+    ("mssql.readable-secondary-recovery", "no secondary. Workspace's test native_mssql_readable_secondary.rs has one"),
     ("mssql.table-memory", "nobody chose a table. The test in table_memory.rs does"),
 ];
 

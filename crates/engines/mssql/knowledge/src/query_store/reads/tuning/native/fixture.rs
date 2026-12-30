@@ -122,12 +122,13 @@ pub fn replica_rows(groups: i64) -> Vec<NativeRow> {
     (1..=groups).map(|group| crate::query_store::reads::replicas::fixture::row(group, group, None)).collect()
 }
 
-/// What a server knows of its plans and hints depends on its version. The newest one also keeps a history for each group of
-/// replicas. If there are several, nobody can tell to which of them a forced plan belongs.
+/// What a server knows of its plans and hints depends on its version. The newest ones also keep a history for each group of
+/// replicas. If there are several, nobody can tell to which of them a forced plan belongs. Without a secondary, the list of
+/// them is empty.
 pub fn recordings() -> Vec<Answers> {
-    let server = |replica_groups: i64, hint_replica: i64, hint_source: i64| -> Answers {
+    let server = |replica_groups: Option<i64>, hint_replica: i64, hint_source: i64| -> Answers {
         let layout = [
-            ("runtime_replica", Val::Int(replica_groups.min(1))),
+            ("runtime_replica", Val::Int(i64::from(replica_groups.is_some()))),
             ("forcing_type", Val::Int(hint_replica)),
             ("hint_replica", Val::Int(hint_replica)),
             ("hint_source", Val::Int(hint_source)),
@@ -142,14 +143,14 @@ pub fn recordings() -> Vec<Answers> {
         }
         vec![
             (&["AS hint_source"], vec![replace(&layout_row(), &layout)]),
-            (&["FROM sys.query_store_replicas"], replica_rows(replica_groups)),
+            (&["FROM sys.query_store_replicas"], replica_rows(replica_groups.unwrap_or_default())),
             (&["FROM sys.database_automatic_tuning_options"], vec![option_row()]),
             (&["FROM sys.dm_db_tuning_recommendations"], vec![recommendation_row(), index_row()]),
             (&["FROM sys.query_store_plan WHERE is_forced_plan=1"], vec![replace(&forced_row(), &forced)]),
             (&["FROM sys.query_store_query_hints"], vec![replace(&hint_row(), &hint)]),
         ]
     };
-    vec![server(0, 0, 0), server(0, 0, 1), server(0, 1, 0), server(1, 1, 1), server(2, 1, 1)]
+    vec![server(None, 0, 0), server(None, 0, 1), server(None, 1, 0), server(Some(0), 1, 1), server(Some(2), 1, 1)]
 }
 
 pub fn layout() -> Layout {

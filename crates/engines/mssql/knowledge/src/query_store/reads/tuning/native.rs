@@ -38,7 +38,7 @@ pub struct Layout {
     query_store: bool,
     forcing_type: bool,
     runtime_replica: bool,
-    /// The only group of replicas that Query Store knows.
+    /// The only group of replicas that writes into this Query Store.
     only_replica: Option<String>,
     hints: bool,
     hint_replica: bool,
@@ -51,7 +51,7 @@ impl Layout {
         let mut layout = Self::decode(row)?;
         if layout.query_store && layout.runtime_replica {
             layout.only_replica = match replicas::read(reader).await {
-                Ok(known) => known.and_then(|known| known.only_group()),
+                Ok(known) => replicas::only_group(known.as_ref()),
                 Err(error) if stops_remaining_reads(&error) => return Err(error),
                 // Without the list, nobody can say whose a plan is. The plans are still worth showing.
                 Err(_) => None,

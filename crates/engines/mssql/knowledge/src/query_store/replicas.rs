@@ -16,6 +16,9 @@ use std::collections::BTreeSet;
 
 pub const MAX_REPLICA_GROUP_ROWS: usize = 100;
 pub const MAX_REPLICA_NAME_BYTES: usize = 4096;
+/// The group of the primary. Microsoft's pages about `sys.query_store_plan_forcing_locations` and about Query Store for
+/// secondary replicas say it in their queries: `CASE replica_group_id WHEN 1 THEN 'PRIMARY'`.
+pub const PRIMARY: &str = "1";
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 struct ReplicaGroup {
@@ -57,12 +60,6 @@ impl Catalog {
             .into_iter()
             .map(|id| id.to_string())
             .collect()
-    }
-
-    /// The one that every plan belongs to, if Query Store knows no other.
-    pub fn only_group(&self) -> Option<String> {
-        let mut ids = self.ids().into_iter();
-        ids.next().filter(|_| ids.next().is_none())
     }
 
     pub fn select(&self, requested: Option<&NativeIdentity>) -> Result<Population> {
@@ -124,6 +121,24 @@ impl Catalog {
         };
         if catalog.is_valid() { Ok(catalog) } else { Err(invalid_data()) }
     }
+}
+
+/// The group that every plan belongs to, if only one writes into this Query Store.
+///
+/// Microsoft's page about `sys.query_store_replicas` says that it has rows "when Query Store for readable secondaries is
+/// enabled". That's off on SQL Server unless somebody enables it. So without a row, only the primary writes.
+pub fn only_group(known: Option<&Catalog>) -> Option<String> {
+    let Some(known) = known else { return Some(PRIMARY.into()) };
+    let mut ids = known.ids().into_iter();
+    ids.next().filter(|_| ids.next().is_none())
+}
+
+/// Whether the primary alone writes, for a list of groups that comes from the rows of a window. A read takes it from there
+/// only if `sys.query_store_replicas` has no row, see [`only_group`].
+pub fn is_of_the_primary_alone(catalog: &RuntimePopulationCatalog) -> bool {
+    let [only] = catalog.populations.as_slice() else { return false };
+    matches!(catalog.membership, RuntimePopulationMembership::ObservedWindow { .. })
+        && only.identity == NativeIdentity::new(PRIMARY)
 }
 
 pub fn requested_group(requested: &NativeIdentity) -> Result<i64> {

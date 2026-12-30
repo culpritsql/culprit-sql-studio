@@ -375,3 +375,42 @@ fn observed_window_group_keeps_positive_runtime_but_cannot_supply_plan_managemen
     assert!(scan.fix.as_ref().unwrap().sql.is_none());
     assert!(!scan.verify.iter().any(|line| line.contains("EXEC ")));
 }
+
+/// The usual SQL Server since 2022: its list of replicas is empty, and the rows of the window name the primary. The finding
+/// keeps its cost and its commands, and they name no group.
+#[test]
+fn a_server_without_secondaries_gets_the_forced_scan_with_commands_that_name_no_group() {
+    let mut snapshot = force_snapshot();
+    let of_the_window = |snapshot: &mut Snapshot, groups: &[&str]| {
+        let workload = snapshot.workload.as_mut().unwrap();
+        workload.population = Some(NativeIdentity::new("1"));
+        let at = |time: &Option<String>| culprit_model::UtcInstant::parse(time.as_ref().unwrap()).unwrap();
+        workload.population_catalog = Some(RuntimePopulationCatalog {
+            membership: culprit_model::workload::RuntimePopulationMembership::ObservedWindow {
+                from: at(&workload.window_start),
+                until: at(&workload.window_end),
+            },
+            source: culprit_mssql::read_sources::query_store::QUERY_STORE.id.into(),
+            partitioned: true,
+            requires_selection: groups.len() > 1,
+            populations: groups
+                .iter()
+                .map(|id| RuntimePopulation { identity: NativeIdentity::new(*id), label: Message::from(*id) })
+                .collect(),
+        });
+    };
+    let scan = |snapshot: &Snapshot| {
+        findings(snapshot).into_iter().find(|finding| finding.id == "tuning-advice:forced-scan:9").unwrap()
+    };
+    snapshot.mssql_mut().unwrap().tuning.as_mut().unwrap().plan_scope =
+        QueryStoreScope::ReplicaGroup { id: "1".into() };
+    of_the_window(&mut snapshot, &["1"]);
+    let found = scan(&snapshot);
+    assert!(found.impact.db_time_share.is_some());
+    let sql = crate::test_support::granted_fix(&snapshot, found.fix.as_ref().unwrap()).unwrap();
+    assert!(sql.contains("EXEC sp_query_store_unforce_plan @query_id = 9, @plan_id = 9;"), "{sql}");
+    assert!(found.verify.iter().any(|line| line.contains("EXEC sp_query_store_force_plan")));
+    // Rows of a second group contradict the empty list, so nobody knows whose plan a command would change.
+    of_the_window(&mut snapshot, &["1", "2"]);
+    assert!(scan(&snapshot).fix.as_ref().unwrap().sql.is_none());
+}

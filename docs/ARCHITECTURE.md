@@ -1240,7 +1240,8 @@ The live jobs start SQL Server 2017, 2019, 2022 and 2025. Each of them gets ever
 server of its release, and the whole read wherever no incident is needed to ask it. So
 [the live test](../crates/culprit-provider-roster/src/bindings/mssql/native_captures/every_read.rs) covers a new read
 without another line. If a server can't answer a statement, the test names the reason in a list of its own, and an entry
-that is no longer needed fails.
+that is no longer needed fails. Each of these servers also runs the commands that a finding about a plan or a hint gives,
+[exactly as they're written](../crates/engines/mssql/provider/src/query_store/native_tests/plan_commands.rs).
 
 The engine's `questions.rs` says what makes the collector open a read that isn't on its schedule. For each kind of case
 it names the reads that show it first and lists those that it asks for, or says that the first report is the whole

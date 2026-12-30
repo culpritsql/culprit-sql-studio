@@ -130,17 +130,17 @@ async fn application_tuning_keeps_successful_siblings_and_discards_all_results_i
     );
 }
 
-/// A forced plan belongs to the only group of replicas that there is. With several, or without their list, nobody knows it,
-/// and the plan is still shown.
+/// A forced plan belongs to the only group of replicas that there is. An empty list means the primary alone. With several,
+/// or if the server refuses the list, nobody knows it, and the plan is still shown.
 #[tokio::test]
 async fn a_plan_has_the_scope_of_the_only_history_that_query_store_has() {
     let denied = || Err(refusal(culprit_model::ErrorCode::PermissionDenied, 300));
     let only = QueryStoreScope::ReplicaGroup { id: "1".into() };
     for (replicas, expected) in [
         (None, QueryStoreScope::Local),
+        (Some(Ok(vec![])), only.clone()),
         (Some(Ok(replica_rows(1))), only),
         (Some(Ok(replica_rows(2))), QueryStoreScope::Unknown),
-        (Some(Ok(vec![])), QueryStoreScope::Unknown),
         (Some(denied()), QueryStoreScope::Unknown),
     ] {
         let layout = replace(&layout_row(), &[("runtime_replica", Val::Int(i64::from(replicas.is_some())))]);

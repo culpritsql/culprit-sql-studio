@@ -1,5 +1,6 @@
 //! SQL Server Query Store and automatic tuning presentation models.
 
+use crate::query_store::replicas::{PRIMARY, is_of_the_primary_alone};
 use culprit_model::{WorkloadKind, workload::Workload};
 use culprit_mssql_portable::query_store_advice::{Command, canonical_id};
 use serde::{Deserialize, Serialize};
@@ -399,7 +400,8 @@ impl ScopeManagement for QueryStoreScope {
             && workload.is_some_and(|work| {
                 work.kind() == Some(culprit_model::WorkloadKind::IntervalHistory)
                     && work.population_catalog.as_ref().is_some_and(|catalog| {
-                        catalog.has_complete_membership() && self.qualifies(catalog, work.population.as_ref())
+                        (catalog.has_complete_membership() || is_of_the_primary_alone(catalog))
+                            && self.qualifies(catalog, work.population.as_ref())
                     })
             })
     }
@@ -414,7 +416,8 @@ impl ScopeManagement for QueryStoreScope {
 fn render_command(scope: &QueryStoreScope, command: Command<'_>, query: &str) -> Option<culprit_model::AdviceSql> {
     let group = match scope {
         QueryStoreScope::Local => None,
-        QueryStoreScope::ReplicaGroup { id } => Some(id.as_str()),
+        // Microsoft's pages about these procedures name the primary as the default. Older releases know no number.
+        QueryStoreScope::ReplicaGroup { id } => (id != PRIMARY).then_some(id.as_str()),
         QueryStoreScope::Unknown => return None,
     };
     command.advice(query, group)
@@ -431,6 +434,23 @@ mod query_store_scope_tests {
         let scope = QueryStoreScope::ReplicaGroup { id: "7".into() };
         assert_eq!(serde_json::to_value(&scope).unwrap(), serde_json::json!({ "kind": "replica-group", "id": "7" }));
         assert!(scope.is_valid());
+    }
+
+    /// A number that the server doesn't need could be one that its release doesn't know.
+    #[test]
+    fn a_command_names_a_group_only_if_it_is_not_the_primary() {
+        let sql = |scope: QueryStoreScope| {
+            let advice = scope.force_command(PlanCommand::Force, "7", "8")?;
+            let profile = &culprit_mssql_portable::PROFILE;
+            advice.render(culprit_model::AdviceDisclosure::Granted, profile.dialect(), profile.grammar()).ok()
+        };
+        let group = |id: &str| QueryStoreScope::ReplicaGroup { id: id.into() };
+        let plain = "EXEC sp_query_store_force_plan @query_id = 7, @plan_id = 8;";
+        assert_eq!(sql(QueryStoreScope::Local).as_deref(), Some(plain));
+        assert_eq!(sql(group("1")).as_deref(), Some(plain));
+        let of_the_secondary = "EXEC sp_query_store_force_plan @query_id = 7, @plan_id = 8, @replica_group_id = 2;";
+        assert_eq!(sql(group("2")).as_deref(), Some(of_the_secondary));
+        assert_eq!(sql(QueryStoreScope::Unknown), None);
     }
 
     #[test]

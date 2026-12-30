@@ -88,7 +88,8 @@ POSTGRES_REPLICATION_IMAGES = {"postgres-replication": "postgres:18.6", "postgre
 # One server of every release that a scheduled read is approved for (`mod measured` of PostgreSQL's recipes).
 POSTGRES_RELEASE_IMAGES = {**{f"postgres-{release}": f"postgres:{release}" for release in range(14, 18)},
                            "postgres-18": "postgres:18.6"}
-# The releases of SQL Server beside 2022, which every other live test uses. Each gets every read once.
+# The releases of SQL Server beside 2022, which every other live test uses. Each gets every read and every command about a
+# plan once.
 MSSQL_RELEASE_IMAGES = {f"mssql-{release}": f"mcr.microsoft.com/mssql/server:{release}-latest" for release in (2017, 2019, 2025)}
 MARIADB_GALERA_IMAGE = "mariadb:11.8-ubi"
 MYSQL_CATALOG_DATABASE = "CatalogCaseProof"
@@ -194,6 +195,9 @@ MSSQL_STRICT_WRITER = (MSSQL_NATIVE_CAPTURES + "writers::"
                        "local_native_writer_plans_keep_targeted_writes_separate_from_readers_and_other_resources")
 MSSQL_MARS_CENSUS = MSSQL_NATIVE_CAPTURES + "mars_census::"
 MSSQL_EVERY_READ_TESTS = MSSQL_NATIVE_CAPTURES + "every_read::"
+MSSQL_PLAN_COMMAND_TEST = ("query_store::native_tests::plan_commands::"
+                           "every_command_about_a_plan_or_a_hint_does_what_it_says_as_it_is_written")
+MSSQL_RELEASE_TESTS = ((PROVIDER_ROSTER, MSSQL_EVERY_READ_TESTS), ("culprit-mssql-provider", MSSQL_PLAN_COMMAND_TEST))
 MSSQL_AGENT_TESTS = MSSQL_NATIVE_CAPTURES + "jobs::"
 MSSQL_CDC_TESTS = MSSQL_NATIVE_CAPTURES + "cdc::"
 # Needs the settings of dev/measure_investigations.py, which runs it on a server of its own.
@@ -1476,7 +1480,7 @@ SPECIAL_FIXTURES = {
     **{name: ("mssql", 4, lambda tests, name=name, kind=kind: seeded(kind(fixture_named("mssql", name=name)), tests))
        for name, (kind, _) in MSSQL_DEDICATED_CASES.items()},
     **{name: ("mssql", 4, lambda tests, name=name, image=image: seeded(
-        Database(fixture_named("mssql", name=name, image=image)), tests or [(PROVIDER_ROSTER, MSSQL_EVERY_READ_TESTS)]))
+        Database(fixture_named("mssql", name=name, image=image)), tests or list(MSSQL_RELEASE_TESTS)))
        for name, image in MSSQL_RELEASE_IMAGES.items()},
     "mssql-agent": ("mssql", 4, lambda tests: seeded(AgentDatabase(fixture_named("mssql", name="mssql-agent")),
                                                      tests or [(PROVIDER_ROSTER, MSSQL_AGENT_TESTS), (PROVIDER_ROSTER, MSSQL_CDC_TESTS)])),

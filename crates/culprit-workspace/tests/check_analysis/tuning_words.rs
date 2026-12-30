@@ -356,13 +356,13 @@ fn query_hint_failures_keep_replica_scopes_and_clear_the_observed_replica() {
     let hints: Vec<_> = findings.iter().filter(|finding| finding.id.contains("hint-failing:")).collect();
     assert_eq!(hints.len(), 2);
     assert_ne!(hints[0].id, hints[1].id);
-    for group in ["1", "2"] {
+    // The first group is the primary, which is the default of the procedure.
+    for (group, command) in [
+        ("1", "EXEC sys.sp_query_store_clear_hints @query_id = 7;"),
+        ("2", "EXEC sys.sp_query_store_clear_hints @query_id = 7, @replica_group_id = 2;"),
+    ] {
         let finding = hints.iter().find(|finding| finding.id.ends_with(&format!("replica:{group}"))).unwrap();
-        assert!(
-            super::granted_fix(&culprit_portable_roster::engine_ids::MSSQL, finding)
-                .unwrap()
-                .contains(&format!("@replica_group_id = {group};"))
-        );
+        assert!(super::granted_fix(&culprit_portable_roster::engine_ids::MSSQL, finding).unwrap().contains(command));
         assert_eq!(finding.caveats.len(), 1);
     }
 }
