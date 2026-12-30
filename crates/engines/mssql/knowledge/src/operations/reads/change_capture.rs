@@ -327,3 +327,6 @@ fn change_feed_unavailable(
     };
     code.map(|code| StateSourceCoverage::unavailable(name.into(), SourceFailure::coded(code, rights::STATE), None))
 }
+
+#[cfg(test)]
+mod tests;

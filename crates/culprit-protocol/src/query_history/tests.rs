@@ -86,3 +86,35 @@ fn a_read_may_say_at_its_end_only_that_the_waits_are_missing() {
         waits["categories"] = json!({ "3": meaning("Lock"), "4": meaning("Latch") });
     }));
 }
+
+#[test]
+fn a_history_that_says_who_read_it_names_the_database_and_its_role() {
+    use culprit_model::{DatabaseIdentity, EngineId};
+    let from = |incarnation: Option<&str>, database_writable| {
+        let engine = EngineId::from_static("test-extension");
+        let mut database = DatabaseIdentity::server(engine, "app", "fixture.invalid", 1433, None);
+        database.incarnation = incarnation.map(Into::into);
+        let reader = NativeReadContext {
+            target: database.into(),
+            partition: crate::SourcePartition::Target,
+            observed_from: "2026-01-08T05:04:05Z".into(),
+            observed_until: "2026-01-08T05:04:06Z".into(),
+            database_writable,
+        };
+        let history: QueryHistoryDescription = serde_json::from_value(json!({
+            "interval": { "native_id": "period-4", "from": "2026-01-08T03:04:05Z", "until": "2026-01-08T04:04:05Z" },
+            "acquisition_owner": reader,
+            "recording": { "kind": "throughout" },
+            "query_ids": { "kind": "in-target" },
+            "population_binding": { "kind": "unknown" },
+            "waits": null,
+            "dimensions": {},
+            "native_properties": {}
+        }))
+        .unwrap();
+        history.is_valid()
+    };
+    assert!(from(Some("created"), Some(true)) && from(Some("created"), Some(false)));
+    assert!(!from(Some("created"), None), "nobody knows its role");
+    assert!(!from(None, Some(true)), "another database can have this name");
+}

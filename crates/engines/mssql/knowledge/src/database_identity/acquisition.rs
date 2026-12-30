@@ -1,6 +1,5 @@
 //! One held native database owner supplies acquisition and pressure admission; each source keeps its data semantics.
 use crate::local_source::Context;
-use crate::row::invalid_data;
 use crate::session::{ReadError, SqlServerSession};
 use culprit_model::{Error, ErrorCode, Result};
 use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, QueryIdGeneration};
@@ -68,10 +67,6 @@ impl DatabaseAcquisition {
     fn observed(context: Context, connection_generation: Option<u64>) -> Result<Self> {
         let profile = Profile::for_edition(context.activity.edition, context.activity.major)?;
         context.require_database()?;
-        let owner = context.database_read(&context.activity.at)?;
-        if !owner.names_its_database() || owner.database_writable.is_none() {
-            return Err(invalid_data());
-        }
         Ok(Self { profile, native: Box::new(context), connection_generation })
     }
     pub fn owner(&self) -> Result<NativeReadContext> {
@@ -120,7 +115,6 @@ impl DatabaseAcquisition {
         let original = self.owner()?;
         if self.profile != after.profile
             || self.connection_generation != after.connection_generation
-            || !after.owner()?.follows_database_read(&original)
             || !self.native.same_server_for_database(&after.native)
         {
             return Err(CollectionStop::SourceChanged.error());
@@ -148,5 +142,24 @@ mod tests {
             assert!(Profile::for_edition(edition, 19).is_err());
         }
         assert!(Profile::for_edition(0, 16).is_err());
+    }
+
+    /// Without the right to see when its server started, a primary keeps its name and its place over a failover.
+    #[tokio::test]
+    async fn a_read_ends_on_the_server_where_it_started() {
+        use crate::activity::reads::held::database_context::fixture::{epoch_fields, row};
+        use crate::activity::reads::held::fixture::replace;
+        use crate::{instance::fixture::azure_metadata, row::Val, session::scripted::FakeRead};
+        let on = async |physical: &str| {
+            let hidden = replace(&row(5), &epoch_fields(false));
+            let hidden = replace(&hidden, &[("physical_incarnation", Val::Text(physical.into()))]);
+            let mut io = FakeRead::new(vec![Ok(vec![azure_metadata()]), Ok(vec![hidden])]).with_generation(1);
+            DatabaseAcquisition::read(&mut io, "fixture.invalid", 1433).await.unwrap()
+        };
+        let before = on("physical-before").await;
+        assert!(before.completed(&on("physical-before").await).is_ok());
+        let after = on("physical-after").await;
+        assert_eq!(after.owner().unwrap(), before.owner().unwrap(), "both are saved as the same place");
+        assert!(before.completed(&after).is_err());
     }
 }

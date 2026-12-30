@@ -1,7 +1,9 @@
-use super::fixture::{authority, native_platform, pressure, replies, request};
+use super::fixture::{authority, native_platform, options, pressure, replies, request};
+use crate::activity::reads::held::database_context::fixture::epoch_fields;
 use crate::query_store::reads::history::discovery::read;
 use crate::row::{NativeRow, Val, replace};
 use crate::session::scripted::FakeRead;
+use crate::sql_parameter::SqlParameter;
 use culprit_protocol::{CollectionStop, SourcePartition};
 
 fn interval(id: i64, from: &str, until: &str) -> NativeRow {
@@ -66,4 +68,47 @@ async fn a_changed_native_owner_or_repeated_interval_cannot_complete_discovery()
         let mut reader = replies(edition, vec![row.clone(), row], "2026-11-10T08:01:00Z", authority(edition));
         assert!(read(&mut reader, "fixture.invalid", 1433, &request()).await.is_err());
     }
+}
+/// Without the right to see when its server started, a primary is saved as the same place before and after a failover.
+/// Query Store moves with the database, so the next page starts where the last one ended. `commit_evidence::increases` has
+/// the other side: no counter is compared there.
+#[tokio::test]
+async fn after_a_failover_that_nobody_can_see_the_history_goes_on_where_it_stopped() {
+    let hours = ["2026-11-10T05:45:00Z", "2026-11-10T06:45:00Z", "2026-11-10T07:45:00Z"];
+    let kept = [interval(17, hours[0], hours[1]), interval(18, hours[1], hours[2])];
+    let server = |database: &str, replica: &str, rows: &[NativeRow], at: &str| {
+        let says = [
+            ("physical_incarnation", Val::Text(database.into())),
+            ("replica_id", Val::Text(replica.into())),
+            ("observed_at", Val::Text(at.into())),
+        ];
+        let itself = replace(&replace(&authority(5), &epoch_fields(false)), &says);
+        let clock = NativeRow::of(&[("observed_at", Val::Text(at.into())), ("metadata_from", Val::Null)]);
+        let answers = [native_platform(5), itself.clone(), pressure(), options(5, true), clock];
+        let answers = answers.into_iter().map(|row| vec![row]).chain([rows.to_vec(), vec![itself]]);
+        FakeRead::new(answers.map(Ok).collect())
+    };
+    let before = "11111111-2222-3333-4444-555555555555";
+    let after = "66666666-7777-8888-9999-000000000000";
+
+    let mut request = request();
+    let mut first = server("physical-before", before, &kept, "2026-11-10T08:01:00Z").with_generation(1);
+    let page = read(&mut first, "fixture.invalid", 1433, &request).await.unwrap();
+    request.cursor.clone_from(&page.next_cursor);
+    let mut second = server("physical-after", after, &kept[1..], "2026-11-10T08:10:00Z").with_generation(2);
+    let next = read(&mut second, "fixture.invalid", 1433, &request).await.unwrap();
+
+    assert_eq!((&next.partition, &next.observed_at), (&page.partition, &page.observed_at), "one list of hours");
+    let asked =
+        &second.calls.iter().find(|call| call.sql.contains("runtime_stats_interval_id>@P6")).unwrap().parameters;
+    assert!(matches!(asked.last(), Some(SqlParameter::Integer(17))), "{asked:?}");
+    let given: Vec<_> = page.intervals.iter().chain(&next.intervals).collect();
+    let [one, two] = given.as_slice() else { panic!("no hour is missing and none comes twice: {given:?}") };
+    assert_eq!((one.native_id.as_str(), two.native_id.as_str()), ("17", "18"));
+    assert_eq!(one.until, two.from);
+    assert!(next.next_cursor.is_none());
+
+    // The new server can't repeat an hour that the old one has already given.
+    let mut again = server("physical-after", after, &kept, "2026-11-10T08:10:00Z").with_generation(2);
+    assert!(read(&mut again, "fixture.invalid", 1433, &request).await.is_err());
 }

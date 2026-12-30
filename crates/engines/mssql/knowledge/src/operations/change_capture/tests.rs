@@ -43,3 +43,25 @@ fn a_header_needs_its_own_dataset_and_all_three_of_its_sources() {
         assert!(refused(|header| header.sources[2].source = "another-source".into()));
     }
 }
+
+#[test]
+fn a_saved_read_counts_only_for_a_database_of_this_engine_that_is_known() {
+    use culprit_model::{DatabaseIdentity, EngineId};
+    let family = MssqlChangeCaptureFamily::Cdc;
+    let header = header(family);
+    let counts = |engine: EngineId, incarnation: Option<&str>| {
+        let mut database = DatabaseIdentity::server(engine, "app", "fixture.invalid", 1433, None);
+        database.incarnation = incarnation.map(Into::into);
+        let context = NativeReadContext {
+            target: database.into(),
+            partition: culprit_protocol::SourcePartition::Target,
+            observed_from: header.observed_from.clone(),
+            observed_until: header.observed_until.clone(),
+            database_writable: Some(true),
+        };
+        ChangeCaptureRead::from_snapshot(family, &header, context, &SourceContinuity::Unverified, true).is_ok()
+    };
+    assert!(counts(crate::ID, Some("created")));
+    assert!(!counts(crate::ID, None));
+    assert!(!counts(EngineId::from_static("another-engine"), Some("created")));
+}
