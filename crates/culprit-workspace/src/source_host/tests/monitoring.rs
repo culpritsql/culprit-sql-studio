@@ -32,17 +32,17 @@ use culprit_portable_roster::engine_ids;
 use culprit_protocol::RecipePurpose;
 use culprit_protocol::RecipeQualificationState;
 use culprit_protocol::connection::ConnectionSpec;
-use culprit_protocol::recipes::RecipeSubject;
+use culprit_protocol::recipes::{RecipeSubject, WhenBusy};
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, CollectionTarget, FleetCollectionEvent, FleetSummary, MonitoringGapReason,
     NativeReadContext, SourcePartition, SourceShutdown, TelemetryStream,
     collector_fleet::{IntervalDiscoveryPage, IntervalDiscoveryRequest, MIN_ACTIVITY_POLL_SECONDS, MonitoringPolicy},
 };
-use std::collections::BTreeSet;
 use std::sync::{
     Mutex,
     atomic::{AtomicBool, AtomicUsize, Ordering},
 };
+use std::{cell::Cell, collections::BTreeSet};
 
 #[cfg(feature = "mssql")]
 mod day;
@@ -81,6 +81,22 @@ type OpenSource = dyn Fn(&CollectionRequest) -> Result<Box<TelemetrySource>> + S
 struct NativeProvider {
     open: Arc<OpenSource>,
     native: Arc<NativeState>,
+    when_busy: Mutex<WhenBusy>,
+}
+thread_local! {
+    static WHEN_BUSY: Cell<WhenBusy> = const { Cell::new(WhenBusy::WaitsForRoom) };
+}
+/// Whether the read that a scripted server is asked for goes on if its load is too high.
+pub(super) fn when_busy() -> WhenBusy {
+    WHEN_BUSY.get()
+}
+impl NativeProvider {
+    fn opened(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
+        WHEN_BUSY.set(*self.when_busy.lock().unwrap());
+        let source = (self.open)(request);
+        WHEN_BUSY.set(WhenBusy::WaitsForRoom);
+        source
+    }
 }
 #[async_trait::async_trait]
 impl TelemetryProvider for NativeProvider {
@@ -90,11 +106,14 @@ impl TelemetryProvider for NativeProvider {
     ) -> culprit_protocol::lost_read::ReadCheck {
         culprit_protocol::lost_read::ReadCheck::unknown(culprit_protocol::lost_read::EndUnknown::Unsupported)
     }
+    fn next_read_when_busy(&self, when_busy: WhenBusy) {
+        *self.when_busy.lock().unwrap() = when_busy;
+    }
     fn telemetry_source(&self, input: TelemetryRequest<'_>) -> Result<Box<TelemetrySource>> {
         match input {
-            TelemetryRequest::Ordinary(request) => (self.open)(request),
+            TelemetryRequest::Ordinary(request) => self.opened(request),
             TelemetryRequest::Profiled { request, profile } => Ok(Box::new(ProfileRead {
-                source: (self.open)(request)?,
+                source: self.opened(request)?,
                 profile: profile.clone(),
                 native: self.native.clone(),
             })),
@@ -223,7 +242,7 @@ pub(super) fn scripted_registration(
     let factory = Arc::new(move |spec: &ConnectionSpec, _context| {
         let (database, answer) = (spec.database.clone().unwrap(), answer.clone());
         let open = Arc::new(move |request: &CollectionRequest| answer(&database, request));
-        Ok(Box::new(NativeProvider { open, native: native.clone() }) as Box<dyn Provider>)
+        Ok(Box::new(NativeProvider { open, native: native.clone(), when_busy: Mutex::default() }) as Box<dyn Provider>)
     });
     let policy = ProviderConstructionPolicy::DeferredNativeWork;
     ProviderRegistration::new(engine_ids::MSSQL, factory, policy, vec![fixture.recipe.clone()])
@@ -247,7 +266,7 @@ fn registration(
         engine_ids::MSSQL,
         Arc::new(move |_, _context| {
             calls.factories.fetch_add(1, Ordering::SeqCst);
-            Ok(Box::new(NativeProvider { open: open.clone(), native: calls.clone() }))
+            Ok(Box::new(NativeProvider { open: open.clone(), native: calls.clone(), when_busy: Mutex::default() }))
         }),
         ProviderConstructionPolicy::DeferredNativeWork,
         vec![fixture.recipe.clone()],
@@ -609,7 +628,7 @@ async fn revocation_between_source_calls_withholds_new_work_but_keeps_the_origin
         .unwrap();
     let reads = fixture.clone();
     let open: Arc<OpenSource> = Arc::new(move |_| Ok(reads.telemetry_source()));
-    let provider = NativeProvider { open, native: native.clone() };
+    let provider = NativeProvider { open, native: native.clone(), when_busy: Mutex::default() };
     let mut source = registration.profile_source(&provider, &request, profile).unwrap();
     source.describe().await.unwrap();
     assert_eq!(native.source_queries.load(Ordering::SeqCst), 1);

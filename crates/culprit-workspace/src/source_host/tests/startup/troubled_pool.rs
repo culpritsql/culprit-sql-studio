@@ -3,6 +3,7 @@
 //! health output tells the three apart. The collector's own disk is slow all the time, so the analysis has to fit
 //! between the polls.
 
+use super::super::monitoring::when_busy;
 use super::shard::{Accepted, Reads, Shard, free_address, get, metrics, schedule};
 use super::*;
 use culprit_admission::disk::slow::{self, Disk};
@@ -10,6 +11,7 @@ use culprit_core::telemetry::{
     BuiltinCaptureFiles, CollectionDescription, ReadWorkMetrics, SourceCompletion, TelemetryCollection, TelemetrySource,
 };
 use culprit_model::{ErrorCode, LimitedResource, MeasuredLoad, MeasurementScope, error::PressureReading};
+use culprit_protocol::recipes::WhenBusy;
 use culprit_protocol::{CaptureSource, CollectionStatus, HeldCaptures, SourceShutdown, TelemetryStream};
 use std::{collections::BTreeMap, ops::Range, sync::Mutex};
 use tokio::time::Instant;
@@ -172,7 +174,8 @@ async fn a_broken_read_and_a_busy_server_delay_no_poll_that_they_do_not_concern(
     let answer = move |database: &str, request: &CollectionRequest| {
         let now = start.elapsed().as_secs();
         let is_measured = request.collection() != TelemetryCollection::Activity;
-        if is_measured && BUSY.contains(&now) && ["broken", "sibling"].contains(&database) {
+        let asks_for_the_load = is_measured && when_busy() == WhenBusy::WaitsForRoom;
+        if asks_for_the_load && BUSY.contains(&now) && ["broken", "sibling"].contains(&database) {
             let (scope, metric) = (MeasurementScope::Server, Some("avg_instance_cpu_percent".to_owned()));
             let (value, limit, sample_age_seconds) = (Some(97.0), Some(70.0), Some(12));
             let resource = Some(LimitedResource::Cpu);

@@ -1080,6 +1080,39 @@ fn after_an_hour_of_load_one_read_at_a_time_goes_past_it_the_latest_first_and_th
     }
 }
 
+/// A limit of the server can refuse a read that doesn't ask for the load. The next one would find the same.
+#[test]
+fn a_server_that_refuses_even_the_reads_that_go_past_its_load_gets_one_a_minute_and_each_has_its_turn() {
+    let fleet = pools::busy_shard();
+    let (mut scheduler, mut state) = initialize(&fleet);
+    let (mut now, mut went, mut turns) = (0, Vec::new(), BTreeSet::new());
+    while now < 2 * 3_600 {
+        now = next_start(&scheduler, now);
+        let Work::Scheduled(job) = reserve(&mut scheduler, &mut state, now) else { panic!("nothing was enqueued") };
+        let measures = !matches!(job.schedule.collection, ScheduledCollection::Activity { .. });
+        let is_refused = measures && job.resource == "west";
+        if is_refused && scheduler.when_busy() == WhenBusy::GoesAnyway {
+            went.push(now);
+            turns.insert((job.target, job.schedule.id));
+        }
+        now += 1;
+        let (outcome, load) = match (is_refused, measures) {
+            (true, _) => (Outcome::Pressure, refused_for(Server, Some(Cpu))),
+            (false, true) => (Outcome::Complete, with_room(&[Database, Server])),
+            (false, false) => (Outcome::Complete, LoadCheck::default()),
+        };
+        settle(&mut scheduler, &mut state, now, outcome, &load);
+    }
+    assert!(went.len() > 60 && gaps(&went).all(|gap| gap >= 60), "{went:?}");
+    for target in &fleet.targets[..2] {
+        for schedule in target.schedules.iter().filter(|schedule| {
+            !matches!(schedule.collection, ScheduledCollection::Activity { .. }) && schedule.every_seconds <= 480
+        }) {
+            assert!(turns.contains(&(target.id.clone(), schedule.id.clone())), "{} never had a turn", schedule.id);
+        }
+    }
+}
+
 #[test]
 fn a_read_goes_past_a_busy_server_only_if_a_load_put_it_off_and_never_past_a_refusal_of_the_server_itself() {
     let fleet = FleetInventory { targets: vec![pools::pool_member(0, "west")] };

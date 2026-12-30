@@ -25,7 +25,7 @@
 //! one of a pool goes past a load: the one that is late by the most of its own periods. The next one waits until that one
 //! has ended and the pool has rested for it like for any read: fifty times its processor time, but at least 2 and at most
 //! 60 seconds. Then it asks for the load itself before it reads. So what all of them cost together doesn't grow with the
-//! number of databases.
+//! number of databases. If the server refuses even the one that goes past its load, the next one follows in a minute.
 //!
 //! An activity poll measures nothing, so it proves nothing about a load, and it goes on every minute. Only when the
 //! server refuses an activity poll itself, because its pool is full, the others wait for the next try as well.

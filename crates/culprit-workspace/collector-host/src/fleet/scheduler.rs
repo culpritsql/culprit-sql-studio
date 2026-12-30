@@ -837,8 +837,11 @@ impl<N: Clone + Eq> Scheduler<N> {
         resource.learn(kind, load, pending.asked(), now);
         let was_sent = !matches!(kind, OutcomeKind::Skipped { .. }) && !kind.sent_nothing();
         if was_sent && self.when_busy() == WhenBusy::GoesAnyway {
-            resource.pressure.went_past(now.saturating_add(rest_when_busy));
-            pending.turned_away_at = matches!(kind, OutcomeKind::Pressure).then_some(now);
+            let is_refused = matches!(kind, OutcomeKind::Pressure);
+            // The next read would find the same, so it waits as long as a poll that was refused.
+            let rest = if is_refused { rest_when_busy.max(RESOURCE_GAP) } else { rest_when_busy };
+            resource.pressure.went_past(now.saturating_add(rest));
+            pending.turned_away_at = is_refused.then_some(now);
         }
         if measured_nothing {
             resource.pressure.tried(pending.asked(), now);
