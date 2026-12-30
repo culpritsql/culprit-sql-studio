@@ -26,8 +26,6 @@ pub const QUESTIONS: Questions = Questions {
             &[
                 "mysql.runtime-distributions",
                 "mysql.session-memory",
-                "mariadb.galera",
-                "mariadb.thread-pool",
                 "mysql.jobs",
                 "mysql.statement-definitions",
                 "mysql.cleanup",
@@ -43,7 +41,6 @@ pub const QUESTIONS: Questions = Questions {
                 "mysql.triggers",
                 "mysql.partitions",
                 "mysql.statistics",
-                "mysql.sequences",
             ],
         ),
     ],

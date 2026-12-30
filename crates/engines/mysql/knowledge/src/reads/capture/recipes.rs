@@ -81,8 +81,8 @@ reads! {
     "mysql.session-memory", 1, Investigation, [Instance(InstanceRead::SessionMemory)], measured::NONE, SessionMemory::budget, rights::INSTRUMENTS, statements::session_memory;
     "mysql.group-replication", 2, Baseline, [Instance(InstanceRead::GroupReplication)], measured::MYSQL, GroupReplication::budget, rights::INSTRUMENTS, statements::group_replication;
     "mysql.group-member-log", 1, Investigation, [ReadKind::GroupMemberLog], measured::MYSQL_ERROR_LOG, MemberLog::budget, rights::INSTRUMENTS, statements::member_log;
-    "mariadb.galera", 1, Investigation, [Instance(InstanceRead::Galera)], measured::NONE, Galera::budget, rights::OPEN, statements::galera;
-    "mariadb.thread-pool", 2, Investigation, [Instance(InstanceRead::ThreadPool)], measured::NONE, ThreadPool::budget, rights::PROCESS, statements::thread_pool;
+    "mariadb.galera", 1, Baseline, [Instance(InstanceRead::Galera)], measured::NONE, Galera::budget, rights::OPEN, statements::galera;
+    "mariadb.thread-pool", 2, Baseline, [Instance(InstanceRead::ThreadPool)], measured::NONE, ThreadPool::budget, rights::PROCESS, statements::thread_pool;
     "mysql.jobs", 1, Investigation, [ReadKind::Jobs], measured::NONE, ScheduledEvents::budget, rights::EVENTS, statements::jobs;
     "mysql.current-request-work", 3, Investigation, [ReadKind::CurrentRequestWork], measured::EVERY, progress::bounded_budget, rights::INSTRUMENTS, statements::current_request;
     "mysql.statement-definitions", 3, Investigation, [Snapshot(StatementDefinitions)], measured::NONE, CollectionBudget::clone, rights::INSTRUMENTS, paged::statements::declared;
@@ -96,7 +96,7 @@ reads! {
     "mysql.triggers", 1, Investigation, [Snapshot(Catalog(Kind::Triggers))], measured::NONE, CollectionBudget::clone, rights::TRIGGERS, paged::statements::declared;
     "mysql.partitions", 1, Investigation, [Snapshot(Catalog(Kind::Partitions))], measured::NONE, CollectionBudget::clone, rights::TABLES, paged::statements::declared;
     "mysql.statistics", 2, Investigation, [Snapshot(Catalog(Kind::Statistics))] or [Snapshot(Catalog(Kind::Histograms))], measured::NONE, CollectionBudget::clone, rights::TABLES, paged::statements::declared;
-    "mysql.sequences", 1, Investigation, [Snapshot(Catalog(Kind::Sequences))], measured::NONE, CollectionBudget::clone, rights::TABLES, paged::statements::declared;
+    "mysql.sequences", 1, Baseline, [Snapshot(Catalog(Kind::Sequences))], measured::NONE, CollectionBudget::clone, rights::TABLES, paged::statements::declared;
 }
 
 impl ReadDeclaration {

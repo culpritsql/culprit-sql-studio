@@ -172,6 +172,9 @@ fn baseline_and_investigation_meaning_is_explicit_without_qualifying_native_cost
         "mysql.group-replication",
         "mysql.tables",
         "mysql.indexes",
+        "mysql.sequences",
+        "mariadb.galera",
+        "mariadb.thread-pool",
     ] {
         assert_eq!(declarations.iter().find(|recipe| recipe.id == id).unwrap().purpose, RecipePurpose::Baseline);
     }
@@ -179,7 +182,6 @@ fn baseline_and_investigation_meaning_is_explicit_without_qualifying_native_cost
         "mysql.blocking",
         "mysql.metadata-lock-context",
         "mysql.session-memory",
-        "mariadb.galera",
         "mysql.runtime-distributions",
         "mysql.statement-definitions",
         "mysql.current-request-work",
@@ -394,9 +396,9 @@ fn current_request_work_requires_its_database_subject_and_exact_source_statement
 }
 
 #[test]
-fn galera_is_an_explicit_shared_investigation_with_one_original_point_and_no_cost_or_default_approval() {
+fn galera_is_a_shared_baseline_with_one_original_point_and_waits_for_its_numbers() {
     let recipe = declarations().into_iter().find(|recipe| recipe.id == "mariadb.galera").unwrap();
-    assert_eq!(recipe.purpose, RecipePurpose::Investigation);
+    assert_eq!(recipe.purpose, RecipePurpose::Baseline);
     assert_eq!(recipe.admission, RecipeAdmission::Unqualified);
     assert_eq!(recipe.subjects, [RecipeSubject::Shared(SharedResourceKind::Instance)]);
     assert_eq!((recipe.budget.max_queries, recipe.budget.max_snapshot_rows), (17, 1));

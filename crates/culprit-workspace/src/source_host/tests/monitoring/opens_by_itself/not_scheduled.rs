@@ -25,9 +25,9 @@ pub(super) const NOT_SCHEDULED: &[(EngineId, &str, &str, &[&str])] = &[
     (MYSQL, "mysql.statement-counters", NOT_MEASURED, &["HeavyStatement", "FailingStatement", "MysqlDigestRegression"]),
     (MYSQL, "mysql.operational", NOT_MEASURED, &["ConnectionRefusals", "InnodbPurgeBacklog", "InnodbWaits"]),
     (MYSQL, "mysql.native-failures", NOT_MEASURED, &["LoggedFailure"]),
-    (MYSQL, "mysql.sequences", NOT_REPEATED, &["AutoIncrementBoundary"]),
-    (MYSQL, "mariadb.thread-pool", NOT_REPEATED, &["ThreadPoolGroupStalled"]),
-    (MYSQL, "mariadb.galera", NOT_REPEATED, &["GaleraNonPrimary", "GaleraDisconnected", "ReplicationMemberChange"]),
+    (MYSQL, "mysql.sequences", NOT_MEASURED, &["AutoIncrementBoundary"]),
+    (MYSQL, "mariadb.thread-pool", NOT_MEASURED, &["ThreadPoolGroupStalled"]),
+    (MYSQL, "mariadb.galera", NOT_MEASURED, &["GaleraNonPrimary", "GaleraDisconnected", "ReplicationMemberChange"]),
     (
         MSSQL,
         "mssql.instance-activity",
