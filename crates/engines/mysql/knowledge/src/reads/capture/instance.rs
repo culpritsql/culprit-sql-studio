@@ -21,7 +21,10 @@ pub trait InstanceQuery: Send + 'static {
     fn verify(reader: &mut impl QueryRead, before: &Self::Context) -> impl Future<Output = Result<bool>> + Send;
 }
 
-use crate::reads::{acquire::native_failures, native::error_log};
+use crate::reads::{
+    acquire::native_failures,
+    native::{error_log, local_context},
+};
 pub struct NativeFailures;
 impl InstanceQuery for NativeFailures {
     type Context = error_log::context::Context;
@@ -38,8 +41,8 @@ impl InstanceQuery for NativeFailures {
         let captured = native_failures::capture(reader, limit, Some(expected)).await?;
         let complete_scope = !captured.observations.truncated;
         let (snapshot, context) = captured.into_parts();
-
-        Ok((FrozenCapture::ErrorLog { snapshot, complete_scope }, context))
+        let process_epoch = local_context::process_epoch(context.instance.started_second);
+        Ok((FrozenCapture::ErrorLog { snapshot, process_epoch, complete_scope }, context))
     }
     async fn verify(reader: &mut impl QueryRead, before: &Self::Context) -> Result<bool> {
         let (after, _) = error_log::context::read(reader).await?;

@@ -21,6 +21,8 @@ pub enum FrozenCapture {
     Blocking(Box<crate::blocking_capture::BlockingCapture>),
     ErrorLog {
         snapshot: MysqlErrorLogSnapshot,
+        /// The run of the server that answered. An entry can be older.
+        process_epoch: String,
         complete_scope: bool,
     },
     SessionMemory {

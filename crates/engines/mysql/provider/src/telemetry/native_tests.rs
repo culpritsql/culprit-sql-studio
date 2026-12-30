@@ -1255,18 +1255,19 @@ async fn retained_error_log_metadata_is_shared_bounded_and_message_free() {
         read: InstanceRead::NativeFailures,
     };
     let mut reader = frozen_reader(&provider, selection(), &budget);
-    let FrozenCapture::ErrorLog { snapshot, complete_scope: _ } = read_frozen(&mut reader).await else {
+    let FrozenCapture::ErrorLog { snapshot, process_epoch, .. } = read_frozen(&mut reader).await else {
         panic!("native error-log capture")
     };
     assert!(reader.query_count() <= crate::native_failures::budget().max_queries);
     assert_eq!(snapshot.resource.as_ref(), Some(&context.instance.resource));
+    assert_eq!(process_epoch, native::local_context::process_epoch(context.instance.started_second));
     assert!(!snapshot.observations.is_empty());
     assert!(snapshot.observations.len() <= error_log::MAX_ROWS);
     assert!(snapshot.observations.iter().all(|row| row.is_valid() && row.message.is_none()));
 
     let limited_budget = CollectionBudget { page_rows: 1, max_snapshot_rows: 1, ..budget.clone() };
     let mut reader = frozen_reader(&provider, selection(), &limited_budget);
-    let FrozenCapture::ErrorLog { snapshot, complete_scope } = read_frozen(&mut reader).await else {
+    let FrozenCapture::ErrorLog { snapshot, complete_scope, .. } = read_frozen(&mut reader).await else {
         panic!("bounded error-log capture")
     };
     assert!(!complete_scope);

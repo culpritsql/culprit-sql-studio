@@ -323,8 +323,8 @@ fn bind_mysql_blocking(read: BlockingCapture, request: &CollectionRequest) -> Re
 pub fn bind_mysql_frozen(capture: FrozenCapture, request: &CollectionRequest) -> Result<FrozenObservation> {
     match capture {
         FrozenCapture::Blocking(frame) => bind_mysql_blocking(*frame, request),
-        FrozenCapture::ErrorLog { snapshot, complete_scope } => {
-            let header = InstanceHeader::error_log(&request.subject, &snapshot, complete_scope)?;
+        FrozenCapture::ErrorLog { snapshot, process_epoch, complete_scope } => {
+            let header = InstanceHeader::error_log(&request.subject, &snapshot, process_epoch, complete_scope)?;
             let rows = snapshot.observations.into_iter().map(|row| MysqlFact::MysqlErrorLog(Box::new(row)));
             bind_instance_rows(header, None, rows)
         }

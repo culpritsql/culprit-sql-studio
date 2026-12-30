@@ -5,7 +5,7 @@ use culprit_mysql_knowledge::{
     frozen_capture::FrozenCapture, native_failures::error_log::MysqlErrorLogSnapshot, reads::sources,
     resource_discovery::InstanceRead, session_memory::SessionMemorySnapshot,
 };
-use culprit_protocol::CollectionSubject;
+use culprit_protocol::{CollectionStop, CollectionSubject};
 
 fn instance() -> SharedResourceIdentity {
     culprit_mysql_knowledge::instance::resource(
@@ -23,7 +23,7 @@ fn request(read: InstanceRead) -> CollectionRequest {
     }
 }
 
-fn assert_partial_empty(capture: FrozenCapture, read: InstanceRead) {
+fn assert_partial_empty(capture: FrozenCapture, read: InstanceRead) -> StateSourceCoverage {
     let bound = bind_mysql_frozen(capture, &request(read)).unwrap();
     let SourceObservation::Snapshot { snapshot, .. } = bound.description.observation else {
         panic!("missing instance snapshot");
@@ -32,6 +32,8 @@ fn assert_partial_empty(capture: FrozenCapture, read: InstanceRead) {
     assert_eq!(snapshot.coverage_state().unwrap(), SourceState::Partial);
     assert_eq!(snapshot.records, 0);
     assert!(bound.records.is_empty());
+    let [source] = snapshot.sources.try_into().unwrap();
+    source
 }
 
 #[test]
@@ -43,9 +45,14 @@ fn the_empty_error_log_cannot_be_relabelled_from_another_native_source() {
         resource: Some(instance()),
         observations: vec![],
     };
-    let capture = |snapshot| FrozenCapture::ErrorLog { snapshot, complete_scope: false };
+    let capture = |snapshot| FrozenCapture::ErrorLog {
+        snapshot,
+        process_epoch: "observed-process".into(),
+        complete_scope: false,
+    };
     let read = InstanceRead::NativeFailures;
-    assert_partial_empty(capture(snapshot.clone()), read);
+    let cut = assert_partial_empty(capture(snapshot.clone()), read);
+    assert_eq!(cut.stopped, Some(CollectionStop::RowLimit), "whoever reads the list has to know that it goes on");
     let mut conflicting = snapshot.clone();
     conflicting.source = sources::SESSION_MEMORY.name.into();
     assert!(conflicting.is_valid());

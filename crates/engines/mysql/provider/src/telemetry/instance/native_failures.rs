@@ -1,5 +1,8 @@
 use super::*;
-use crate::{native::error_log, native_failures};
+use crate::{
+    native::{error_log, local_context},
+    native_failures,
+};
 type Reader<R> = InstanceReader<R, NativeFailures>;
 
 use crate::rows::Value;
@@ -80,10 +83,11 @@ async fn final_verification_cannot_bypass_the_caller_budget_after_owned_setup() 
 async fn frozen_native_rows_share_scan_decoder_and_never_requery_or_attach_current_threads_while_paging() {
     let mut source = reader(2);
     source.limit = budget().max_snapshot_rows as usize;
-    let FrozenCapture::ErrorLog { snapshot, complete_scope } = source.observe().await.unwrap() else {
+    let FrozenCapture::ErrorLog { snapshot, process_epoch, complete_scope } = source.observe().await.unwrap() else {
         panic!("native error log")
     };
     assert_eq!(snapshot.resource, Some(context_rows::resource()));
+    assert_eq!(process_epoch, local_context::process_epoch(10_000 - 100));
     assert!(snapshot.is_valid() && complete_scope);
     assert_eq!(snapshot.observations.len(), 2);
     assert_eq!(source.query_count(), 7);
@@ -110,7 +114,7 @@ async fn frozen_native_rows_share_scan_decoder_and_never_requery_or_attach_curre
 async fn a_known_limit_is_partial_and_changed_native_context_cannot_complete_the_capture() {
     let mut source = reader(3);
     source.limit = 2;
-    let FrozenCapture::ErrorLog { snapshot, complete_scope } = source.observe().await.unwrap() else {
+    let FrozenCapture::ErrorLog { snapshot, complete_scope, .. } = source.observe().await.unwrap() else {
         panic!("native error log")
     };
     assert_eq!(snapshot.observations.len(), 2);

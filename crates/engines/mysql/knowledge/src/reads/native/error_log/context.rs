@@ -3,8 +3,8 @@ pub use crate::native_failures::error_log::unavailable;
 use crate::{reads::native, reads::native::instance, reads::session::QueryRead};
 use culprit_model::Result;
 
-/// The route's verified native hosting instance. Process and session qualifiers remain private to this read;
-/// retained diagnostics can come from a previous run and cannot acquire the current process generation.
+/// The route's verified native hosting instance, and the run of it that answers. An entry of the log can come from an
+/// earlier run, so only the read says which run it was, and never the entry.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Context {
     pub instance: instance::Identity,

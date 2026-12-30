@@ -14,7 +14,8 @@ use crate::{
 use culprit_model::{Result, SharedResourceIdentity, StateSourceCoverage};
 use culprit_protocol::captured_snapshot::population::SourcePopulation;
 use culprit_protocol::{
-    CollectionSubject, CollectionTarget, DatasetFields, NativeReadContext, SourcePartition, StateSnapshotDescription,
+    CollectionStop, CollectionSubject, CollectionTarget, DatasetFields, NativeReadContext, SourcePartition,
+    StateSnapshotDescription,
 };
 
 /// The host supplies only its dataset union. The native read determines the original
@@ -27,14 +28,25 @@ pub struct InstanceHeader<D> {
 }
 
 impl<D: From<MysqlCaptureDataset> + PartialEq> InstanceHeader<D> {
-    pub fn error_log(subject: &CollectionSubject, native: &MysqlErrorLogSnapshot, complete: bool) -> Result<Self> {
+    pub fn error_log(
+        subject: &CollectionSubject,
+        native: &MysqlErrorLogSnapshot,
+        process_epoch: String,
+        complete: bool,
+    ) -> Result<Self> {
         if native.source != sources::NATIVE_FAILURES.name || !native.is_valid() {
             return Err(invalid());
         }
-        let context =
-            mysql_target(native.resource.as_ref().ok_or_else(invalid)?, &native.observed_from, &native.observed_until)?;
+        let member = native.resource.as_ref().ok_or_else(invalid)?;
+        let context = NativeReadContext {
+            // Only a named run of a named server can open an incident.
+            partition: SourcePartition::InstanceLocal { member: Some(member.clone()), epoch: Some(process_epoch) },
+            ..mysql_target(member, &native.observed_from, &native.observed_until)?
+        };
         let records = u32::try_from(native.observations.len()).map_err(|_| invalid())?;
-        let coverage = StateSourceCoverage::observed(native.source.clone(), records, complete);
+        let mut coverage = StateSourceCoverage::observed(native.source.clone(), records, complete);
+        // Nothing but its limit ends this list early.
+        coverage.stopped = (!complete).then_some(CollectionStop::RowLimit);
         Self::single_source(subject, InstanceRead::NativeFailures, context, coverage)
     }
 
