@@ -455,6 +455,36 @@ async fn run_query_needs_a_read_only_statement_and_a_person() {
     assert!(runs.iter().all(|e| e.sql.is_some() && e.client == "test-agent"));
 }
 
+/// Whether a text shows this name or number. The audit keeps a fingerprint of each statement, and any short number can come
+/// up by chance among its digits. So a number counts only if it stands alone.
+fn shows(text: &str, private: &str) -> bool {
+    let is_number = private.bytes().all(|byte| byte.is_ascii_digit());
+    let goes_on = |next: Option<char>| next.is_some_and(|next| next.is_ascii_alphanumeric());
+    text.match_indices(private).any(|(at, _)| {
+        let (before, after) = (&text[..at], &text[at + private.len()..]);
+        !is_number || !(goes_on(before.chars().next_back()) || goes_on(after.chars().next()))
+    })
+}
+
+#[test]
+fn a_private_number_is_found_wherever_it_stands_alone_and_a_name_everywhere() {
+    for text in ["id = 84621", "id=84621;", "\"84621\"", "(84621,1)", "N'84621'", "9f84621c and 84621"] {
+        assert!(shows(text, "84621"), "{text}");
+    }
+    for text in ["\"9f84621c\"", "\"84621c\"", "184621"] {
+        assert!(!shows(text, "84621"), "{text}");
+    }
+    assert!(shows("9private-orderx", "private-order"));
+}
+
+/// No field of the audit may show them, also none that somebody adds later.
+fn assert_audit_hides(f: &Fixture, private: &[&str]) {
+    let audit = std::fs::read_to_string(f.ws.paths().data.join("audit.jsonl")).unwrap();
+    for private in private {
+        assert!(!shows(&audit, private), "audit.jsonl shows {private}: {audit}");
+    }
+}
+
 #[tokio::test]
 async fn audit_records_every_call_and_sql_only_where_sent() {
     let f = fixture("audit");
@@ -474,8 +504,7 @@ async fn audit_records_every_call_and_sql_only_where_sent() {
         ]
     );
     assert!(log.iter().all(|e| e.connection.as_deref() == Some("replay-demo")));
-    let raw_file = std::fs::read_to_string(f.ws.paths().data.join("audit.jsonl")).unwrap();
-    assert!(!raw_file.contains("audit-tools-canary") && !raw_file.contains("424242"));
+    assert_audit_hides(&f, &["audit-tools-canary", "424242"]);
 }
 
 #[test]
