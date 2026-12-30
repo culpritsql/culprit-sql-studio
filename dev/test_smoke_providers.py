@@ -1616,6 +1616,44 @@ except RuntimeError:
                         stream.close()
 
 
+class JoiningACluster(unittest.TestCase):
+    """How the second and the third node of the YugabyteDB cluster start, with a `yugabyted` that only says what it is told."""
+
+    def started(self, *ends):
+        description = (Path(smoke.ROOT) / "dev/yugabyte/cluster.compose.yml").read_text()
+        script = re.search(r"(?ms)^x-join: &join \|\n(.*?)^\n", description)[1].replace("$$", "$").replace("sleep 3", "sleep 0")
+        self.assertEqual(description.count("- *join"), 2)
+        with tempfile.TemporaryDirectory() as folder:
+            node = Path(folder) / "bin/yugabyted"
+            node.parent.mkdir()
+            said = Path(folder) / "said"
+            ends = "".join(f'{number}) echo "{words}"; exit {code};;\n' for number, (words, code) in enumerate(ends, 1))
+            node.write_text(f'#!/bin/bash\necho "$@" >> attempts\ncase $(wc -l < attempts | tr -d " ") in\n{ends}esac\n')
+            node.chmod(0o755)
+            script = script.replace("/tmp/said", str(said))
+            done = subprocess.run(["bash", "-c", script, "join", "--advertise_address=culprit-yb-cluster-3"], cwd=folder,
+                                  capture_output=True, text=True, timeout=60)
+            return done.returncode, (Path(folder) / "attempts").read_text().splitlines(), done.stdout
+
+    def setUp(self):
+        if subprocess.run(["tail", "--version"], capture_output=True).returncode:
+            self.skipTest("the image has GNU tail, and this system doesn't")
+
+    def test_a_node_asks_again_if_the_first_one_did_not_answer(self):
+        silent = ("ERROR: Master node present at culprit-yb-cluster-1:7000 is not reachable.", 1)
+        code, attempts, said = self.started(silent, silent, ("Node joined a running cluster", 0))
+        self.assertEqual((code, len(attempts)), (0, 3))
+        self.assertEqual(set(attempts), {"start --join=culprit-yb-cluster-1 --advertise_address=culprit-yb-cluster-3"})
+        self.assertIn("Attempt 2 to join the cluster has failed.", said)
+        code, attempts, _ = self.started(*[silent] * 6)
+        self.assertEqual((code, len(attempts)), (1, 5))
+
+    def test_every_other_end_of_a_node_is_the_end_of_its_container(self):
+        for end in [("ERROR: Failed to start the node.", 1), ("", 137), ("", 0)]:
+            code, attempts, _ = self.started(end)
+            self.assertEqual((code, len(attempts)), (end[1], 1))
+
+
 class ClusterOwnership(unittest.TestCase):
     def cluster(self):
         cluster = smoke.YugabyteCluster()

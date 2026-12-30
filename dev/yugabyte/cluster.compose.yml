@@ -33,6 +33,23 @@ x-node: &node
     timeout: 5s
     retries: 60
 
+# A joining yugabyted asks the first node once whether it is there, and ends if a busy machine lets it wait too long for the
+# answer. Only that is tried again. Every other end is the end of the container. The shell is its first process, so it passes
+# on the signal that stops it.
+x-join: &join |
+  trap 'kill -TERM "$$node"; wait "$$node"; exit' TERM
+  for attempt in 1 2 3 4 5; do
+    bin/yugabyted start --join=culprit-yb-cluster-1 "$$@" > /tmp/said 2>&1 &
+    node=$$!
+    tail --pid="$$node" --lines=+1 --follow /tmp/said &
+    wait "$$node"
+    code=$$?
+    grep -q "is not reachable" /tmp/said || exit "$$code"
+    echo "Attempt $$attempt to join the cluster has failed."
+    sleep 3
+  done
+  exit 1
+
 services:
   yb1:
     <<: *node
@@ -55,10 +72,11 @@ services:
     depends_on:
       yb1: {condition: service_healthy}
     command:
-      - bin/yugabyted
-      - start
+      - bash
+      - -c
+      - *join
+      - join
       - --advertise_address=culprit-yb-cluster-2
-      - --join=culprit-yb-cluster-1
       - --background=false
       - --callhome=false
       - --ui=false
@@ -72,10 +90,11 @@ services:
     depends_on:
       yb2: {condition: service_healthy}
     command:
-      - bin/yugabyted
-      - start
+      - bash
+      - -c
+      - *join
+      - join
       - --advertise_address=culprit-yb-cluster-3
-      - --join=culprit-yb-cluster-1
       - --background=false
       - --callhome=false
       - --ui=false
