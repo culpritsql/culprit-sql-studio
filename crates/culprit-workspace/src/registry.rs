@@ -116,6 +116,27 @@ pub(crate) fn driver_registration(
     ProviderRegistration::declared(declaration).map_err(DriverSelectionError::Registration)
 }
 
+/// What a read asks about if its declaration names this subject, on a made-up server.
+#[cfg(all(test, feature = "collector"))]
+pub(crate) fn played_subject(
+    engine: &EngineId,
+    subject: &culprit_protocol::recipes::RecipeSubject,
+) -> culprit_protocol::CollectionSubject {
+    use culprit_model::identity::{NativeIdentity, SharedResourceIdentity};
+    use culprit_protocol::{CollectionSubject, recipes::RecipeSubject};
+    match subject {
+        RecipeSubject::Database | RecipeSubject::DatabaseWhenAsked => CollectionSubject::Database,
+        RecipeSubject::Shared(kind) => CollectionSubject::Shared {
+            resource: SharedResourceIdentity {
+                engine: engine.clone(),
+                kind: *kind,
+                namespace: NativeIdentity::new("fixture-network"),
+                native: NativeIdentity::new("fixture-instance"),
+            },
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use culprit_protocol::connection::ConnectionSpec;
@@ -311,8 +332,7 @@ mod tests {
     #[test]
     fn every_read_that_the_default_schedule_enrolls_opens_with_its_builtin_policy() {
         use culprit_core::telemetry::{CollectionRequest, RecipeAdmission};
-        use culprit_model::identity::{NativeIdentity, SharedResourceIdentity};
-        use culprit_protocol::{CollectionBudget, CollectionSubject, recipes::RecipeSubject};
+        use culprit_protocol::CollectionBudget;
         for owner in culprit_portable_roster::builtin_roster().engines() {
             let engine = owner.id();
             let registration = registration(engine.clone()).unwrap();
@@ -333,17 +353,7 @@ mod tests {
                     .unwrap();
                 for subject in &recipe.subjects {
                     let request = CollectionRequest {
-                        subject: match subject {
-                            RecipeSubject::Database | RecipeSubject::DatabaseWhenAsked => CollectionSubject::Database,
-                            RecipeSubject::Shared(kind) => CollectionSubject::Shared {
-                                resource: SharedResourceIdentity {
-                                    engine: engine.clone(),
-                                    kind: *kind,
-                                    namespace: NativeIdentity::new("fixture-network"),
-                                    native: NativeIdentity::new("fixture-instance"),
-                                },
-                            },
-                        },
+                        subject: played_subject(&engine, subject),
                         selection: scheduled(&recipe.selector),
                         budget: CollectionBudget::default().intersection(&recipe.budget),
                     };
@@ -489,7 +499,6 @@ mod tests {
 mod builtin_safety_tests {
     use culprit_model::plan::digest;
     use culprit_portable_roster::engine_ids;
-    use culprit_protocol::CollectionSubject;
     use culprit_protocol::RecipePurpose;
 
     use super::*;
@@ -509,9 +518,10 @@ mod builtin_safety_tests {
             let mut forged = policy.as_ref().clone();
             forged.templates_sha256 = digest(b"not-the-selected-reader");
             assert!(!registration.verify_builtin_safety(&forged).unwrap());
-            if recipe.purpose == RecipePurpose::Baseline {
+            let subjects = if recipe.purpose == RecipePurpose::Baseline { recipe.subjects.as_slice() } else { &[] };
+            for subject in subjects {
                 let request = CollectionRequest {
-                    subject: CollectionSubject::Database,
+                    subject: played_subject(registration.engine(), subject),
                     selection: match &recipe.selector {
                         RecipeSelector::Collection(TelemetryCollection::Activity) => {
                             CollectionSelection::plain_activity()

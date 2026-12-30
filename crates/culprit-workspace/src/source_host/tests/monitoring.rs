@@ -1166,17 +1166,7 @@ fn without_configured_budget(
     for (index, subject) in subjects.iter().enumerate() {
         config.inventory.targets.push(FleetTarget {
             id: format!("target-{index}"),
-            subject: match subject {
-                RecipeSubject::Database | RecipeSubject::DatabaseWhenAsked => CollectionSubject::Database,
-                RecipeSubject::Shared(kind) => CollectionSubject::Shared {
-                    resource: SharedResourceIdentity {
-                        engine: engine.clone(),
-                        kind: *kind,
-                        namespace: NativeIdentity::new("fixture-network"),
-                        native: NativeIdentity::new("fixture-instance"),
-                    },
-                },
-            },
+            subject: crate::registry::played_subject(&engine, subject),
             ..template.clone()
         });
     }

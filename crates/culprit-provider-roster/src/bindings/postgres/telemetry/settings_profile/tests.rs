@@ -36,6 +36,8 @@ struct Read {
     generation: u64,
     setup_charged: bool,
     batches: VecDeque<Result<ReadBatch<Row>>>,
+    /// Which numbers each statement of the list binds, in their order. Most bind none.
+    numbers: VecDeque<Vec<i64>>,
     page_rows: usize,
     late_failure: bool,
     hold_batch: bool,
@@ -105,15 +107,22 @@ impl SnapshotIo for Read {
         limit: usize,
         parameter: Option<culprit_pgwire_host::ArrayParameter>,
     ) -> Result<()> {
-        if sql.contains("FROM pg_catalog.pg_settings") {
-            let Some(culprit_pgwire_host::ArrayParameter::Text(names)) = parameter else {
-                panic!("settings must bind their allowlist");
-            };
+        use culprit_pgwire_host::ArrayParameter::{Signed, Text};
+        let expected = self.numbers.pop_front().expect("every statement of the list is declared");
+        let numbers = if sql.contains("FROM pg_catalog.pg_settings") {
+            let Some(Text(names)) = parameter else { panic!("settings must bind their allowlist") };
             assert!(sql.contains("name=ANY($1::text[])"));
             assert_eq!(names.len() as u32, inspection::settings::capture_rows());
+            vec![]
         } else {
-            assert!(parameter.is_none(), "non-settings reads do not bind a settings allowlist");
-        }
+            assert_eq!(sql.contains("$1"), parameter.is_some(), "{sql}");
+            match parameter {
+                Some(Signed(numbers)) => numbers,
+                Some(Text(names)) => panic!("only the settings bind names: {names:?} in {sql}"),
+                None => vec![],
+            }
+        };
+        assert_eq!(numbers, expected, "{sql}");
         let rows = self.query(sql, limit).await?;
         if rows.is_empty() {
             self.batches.push_back(Ok(ReadBatch { rows: vec![], complete: !self.late_failure }));
@@ -213,6 +222,7 @@ fn reader_for(
                 generation: 1,
                 setup_charged: false,
                 batches: VecDeque::new(),
+                numbers: [vec![]].into(),
                 page_rows: request.budget.page_rows as usize,
                 late_failure: false,
                 hold_batch: false,

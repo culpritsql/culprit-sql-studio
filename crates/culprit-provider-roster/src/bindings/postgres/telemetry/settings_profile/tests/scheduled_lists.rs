@@ -28,7 +28,16 @@ fn member(at: &str) -> Result<Vec<Row>> {
     Ok(vec![test_support::member_at("127.0.0.1", at)])
 }
 
-/// What a server with one sequence, no replica and no holder answers.
+/// Which numbers the statements of a list bind. Only the sequences are asked for by those that the list before has shown.
+fn numbers(list: PageRead) -> VecDeque<Vec<i64>> {
+    match list {
+        PageRead::Sequences => [vec![], vec![17_301]].into(),
+        PageRead::Tables | PageRead::Indexes => [vec![], vec![]].into(),
+        _ => [vec![]].into(),
+    }
+}
+
+/// What a server with one table, one index, one sequence, no replica and no holder answers.
 fn answers(list: PageRead, major: u32) -> Replies {
     let covered = serde_json::to_string(&coverage(false)).unwrap();
     let places = (major < 18).then_some("6400");
@@ -63,6 +72,21 @@ fn answers(list: PageRead, major: u32) -> Replies {
             Some(test_support::row(&["tables", "filtered", "sequences"].map(|kind| (kind, Some("f"))))),
         ),
         PageRead::InstanceOperational => (vec![vec![]], Some(test_support::row(&[("can_read", Some("t"))]))),
+        // Which ones there are, and then their rows.
+        PageRead::Tables | PageRead::Indexes => {
+            let table = if list == PageRead::Tables { "relation_id" } else { "table_oid" };
+            let row = test_support::row(&[
+                (table, Some("17201")),
+                ("index_oid", Some("17202")),
+                ("schema_name", Some("public")),
+                ("table_name", Some("orders")),
+                ("index_name", Some("by_day")),
+                ("has_predicate", Some("f")),
+                ("native_stats", Some("{\"seq_scan\":1}")),
+                ("all_rows", Some("1")),
+            ]);
+            (vec![vec![test_support::row(&[("table_oid", Some("17201"))])], vec![row]], None)
+        }
         _ => (vec![vec![]], None),
     };
     let own_right = || own_right.clone().map(|row| Ok(vec![row]));
@@ -100,7 +124,12 @@ fn scheduled(read: &str) -> CollectionRequest {
     }
 }
 
-fn io(replies: Replies, request: &CollectionRequest, profile: &culprit_read::NativeProfileGuard) -> Read {
+fn io(
+    list: PageRead,
+    replies: Replies,
+    request: &CollectionRequest,
+    profile: &culprit_read::NativeProfileGuard,
+) -> Read {
     let query_limit = Some(request.budget.max_queries.saturating_sub(1) as usize);
     Read {
         original: test_support::Reader { replies, query_limit, ..Default::default() },
@@ -111,6 +140,7 @@ fn io(replies: Replies, request: &CollectionRequest, profile: &culprit_read::Nat
         generation: 1,
         setup_charged: false,
         batches: VecDeque::new(),
+        numbers: numbers(list),
         page_rows: request.budget.page_rows as usize,
         late_failure: false,
         hold_batch: false,
@@ -135,7 +165,7 @@ async fn every_release_that_a_scheduled_list_is_approved_for_completes_it_and_an
             let profile = builtin_profile(read.id, &request);
             let replies = answers(list, major);
             let sends = replies.len();
-            let (io, subject) = (io(replies, &request, &profile), request.subject.clone());
+            let (io, subject) = (io(list, replies, &request, &profile), request.subject.clone());
             let reader = PostgresSnapshotReader::from_fixture(io, list, subject, request.budget.clone(), Some(profile));
             let mut source = bound_source(reader, &request).unwrap();
             if !read.approved.contains(&major) {
@@ -150,9 +180,15 @@ async fn every_release_that_a_scheduled_list_is_approved_for_completes_it_and_an
             }
             let label = format!("{} on {major}", read.id);
             let initial = source.describe().await.unwrap_or_else(|error| panic!("{label}: {error:?}"));
+            let mut rows = 0;
             for stream in initial.observation.snapshot_dataset().unwrap().streams() {
-                read_stream(&mut source, *stream).await.unwrap_or_else(|error| panic!("{label}: {error:?}"));
+                let read = read_stream(&mut source, *stream).await;
+                rows += read.unwrap_or_else(|error| panic!("{label}: {error:?}")).len();
             }
+            if let PageRead::Tables | PageRead::Indexes | PageRead::Sequences = list {
+                assert_eq!(rows, 1, "{label} saves the one that there is");
+            }
+            assert!(source.reader().fixture_io().numbers.is_empty(), "{label} sends every statement of the list");
             let end = source.finish().await.unwrap_or_else(|error| panic!("{label}: {error:?}"));
             let whole = initial.completed(end).unwrap().unwrap();
             assert!(whole.partition_is_consistent() && whole.observation.covers_request(), "{label}");
