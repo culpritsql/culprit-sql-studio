@@ -36,7 +36,8 @@ IMAGE = "mysql:8.4"
 # The other sessions come from this image for every server, because MySQL's own images don't have such a client.
 OTHERS_IMAGE, OTHERS_PROGRAM = "mariadb:11.8", "mariadb-slap"
 PACKAGE = "culprit-mysql-knowledge"
-RECORDS = read_cost.ROOT / "crates/engines/mysql/knowledge/src/reads/capture/recipes/measured_cost"
+KNOWLEDGE = read_cost.ROOT / "crates/engines/mysql/knowledge/src"
+RECORDS = KNOWLEDGE / "reads/capture/recipes/measured_cost"
 READER, DATABASE = "culprit_reader", "measured"
 # The image lets the server write there, and it isn't the data directory, which has to be empty at the first start.
 ERROR_LOG = "/var/lib/mysql-files/measured.err"
@@ -171,6 +172,15 @@ def planted(size, stage):
         # A group that takes its work isn't in the list.
         "mariadb.thread-pool": [Planted("information_schema.thread_pool_groups", int(stage == "stalled"), "stalled group", even_if_cut=True)],
     }
+
+
+def source_text(file, name):
+    """The text of a constant of Culprit, so that the script measures what Culprit sends."""
+    return re.search(rf'pub const {name}: &str =\s*"([^"]+)";', (KNOWLEDGE / file).read_text(encoding="utf-8"))[1]
+
+
+def own_session():
+    return source_text("reads/session.rs", "OWN_SESSION")
 
 
 def with_totals(block, fits):
@@ -592,6 +602,17 @@ SET GLOBAL innodb_lock_wait_timeout = 1000000;""")
                          "performance_schema.events_statements_summary_by_user_by_event_name WHERE USER = 'worker' "
                          "AND EVENT_NAME IN ('statement/sql/select', 'statement/sql/update')")[0]
         return [float(row["CALLS"]), float(row["TOOK"]) / 1e9]
+
+    def count_own_sessions(self, times):
+        """How long the server needs for what a scan asks to know which connections are Culprit's own."""
+        counted = source_text("scan/pressure.rs", "OWN_SESSIONS_MARKED_SQL").replace("?", f"'{own_session()}'")
+        rows = self.sql(f"""SET @began = SYSDATE(6);
+SET @counted = ({counted});
+SELECT @counted, TIMESTAMPDIFF(MICROSECOND, @began, SYSDATE(6));
+DO SLEEP(0.25);
+""" * times, "--skip-column-names").split("\n")
+        counts, took = zip(*(map(int, row.split("\t")) for row in rows if row))
+        return {"sessions": min(counts), "median_ms": round(statistics.median(took) / 1000, 2), "worst_ms": round(max(took) / 1000, 2)}
 
     def log_statements(self, on):
         """The server's own log has a statement as the read sent it, with its values. It goes into a table and not into a file."""
@@ -1041,7 +1062,7 @@ def per_call(before, after):
 
 def measure(server, harness, reads, rounds, keep):
     """All stages of one size."""
-    found, kept, newcomers = {}, {}, {}
+    found, kept, newcomers, own_sessions = {}, {}, {}, {}
 
     def send(name, some, times, polls):
         now = time.time()
@@ -1121,7 +1142,8 @@ def measure(server, harness, reads, rounds, keep):
         server.sql("SET GLOBAL innodb_max_purge_lag = 0;")
     if "mysql.activity" in reads:
         # The server looks at every session to answer that question, also at those of other databases, which the poll doesn't list.
-        others = Sessions(server, "idle", "USE information_schema;SELECT SLEEP(86400)", server.size["others"])
+        # Each has the variable by which a scan counts Culprit's own sessions, so that list is as long as it can be.
+        others = Sessions(server, "idle", f"USE information_schema;SET @{own_session()} = 1;SELECT SLEEP(86400)", server.size["others"])
         with StoppedClients(server, STOPPED_CLIENTS), others:
             time.sleep(STOPPED_SECONDS)
             # The log of the statements would have the others in it.
@@ -1133,8 +1155,11 @@ def measure(server, harness, reads, rounds, keep):
             # This goes through the same list of sessions, and every monitoring sends it.
             with Newcomers(server) as monitored:
                 server.sql("SHOW GLOBAL STATUS;SELECT SLEEP(0.25);\n" * POLLS_BESIDE_OTHERS)
-            newcomers = {"alone": alone.took(), "beside_the_polls": beside.took(), "beside_show_global_status": monitored.took()}
-            print(f"  others who connect and leave: {json.dumps(newcomers)}", flush=True)
+            with Newcomers(server) as counting:
+                own_sessions = server.count_own_sessions(POLLS_BESIDE_OTHERS)
+            newcomers = {"alone": alone.took(), "beside_the_polls": beside.took(), "beside_show_global_status": monitored.took(),
+                         "beside_the_count_of_own_sessions": counting.took()}
+            print(f"  others who connect and leave: {json.dumps(newcomers)}\n  the count of Culprit's own sessions: {json.dumps(own_sessions)}", flush=True)
     if "mariadb.thread-pool" in reads and "groups" in server.size:
         with StalledGroup(server):
             stage("stalled", ["mariadb.thread-pool"], 1, answers=True)
@@ -1146,7 +1171,8 @@ def measure(server, harness, reads, rounds, keep):
             measure_second_member(server, stage)
         except (OSError, RuntimeError, TimeoutError, subprocess.CalledProcessError) as error:
             print(f"  no second member of the cluster: {server.redacted(str(error))}", flush=True)
-    return {"answers": kept, "cpu_percent_without_reads": round(busy), "steady_statement_ms": workload_took, "newcomers": newcomers, "reads": found}
+    return {"answers": kept, "cpu_percent_without_reads": round(busy), "steady_statement_ms": workload_took, "newcomers": newcomers,
+            "count_of_own_sessions": own_sessions, "reads": found}
 
 
 def without_answer(result):

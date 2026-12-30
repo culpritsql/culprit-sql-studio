@@ -461,6 +461,15 @@ class TheRecord(unittest.TestCase):
                 record.write()
                 self.assertEqual(record.path.read_text(), path.read_text())
 
+    def test_the_count_of_own_sessions_that_is_measured_is_the_one_that_a_scan_sends(self):
+        counted = mysql.source_text("scan/pressure.rs", "OWN_SESSIONS_MARKED_SQL")
+        self.assertRegex(counted, r"^SELECT COUNT\(\*\) AS n FROM performance_schema\.user_variables_by_thread .* = \?$")
+        self.assertRegex(mysql.own_session(), r"^\w+$")
+        server = object.__new__(mysql.Server)
+        with patch.object(mysql.Server, "sql", return_value="4001\t1500\n4002\t2500\n4001\t9000\n") as sql:
+            self.assertEqual(server.count_own_sessions(3), {"sessions": 4001, "median_ms": 2.5, "worst_ms": 9.0})
+        self.assertEqual(sql.call_args.args[0].count("WHERE VARIABLE_NAME = 'culprit_session'"), 3)
+
 
 if __name__ == "__main__":
     unittest.main()
