@@ -1,7 +1,8 @@
 use crate::{
-    CollectionManifest, ExportedRecord, SavedInvestigation, TelemetryRange, TelemetryStream, batch_id, canonical_time,
+    CollectionManifest, DiagnosticEvidenceRef, ExportedRecord, NativeRecordIdentity, SavedInvestigation,
+    TelemetryRange, TelemetryStream, batch_id, canonical_time,
 };
-use culprit_model::Result;
+use culprit_model::{CaptureIdentity, Result};
 use serde_json::Value;
 
 #[test]
@@ -82,4 +83,24 @@ fn range_keys_keep_the_same_clock_precision_and_focused_key_checks() {
     );
     assert!(canonical_time("2020-01-01T00:00:00.0000000001Z").is_err());
     assert!(TelemetryRange::Focused { key: "A".repeat(64) }.canonical().is_err());
+}
+
+#[test]
+fn a_reference_is_of_the_row_with_the_same_source_and_key() {
+    let row = |source: &str, key: &str| NativeRecordIdentity::Operational { source: source.into(), key: key.into() };
+    let reference = DiagnosticEvidenceRef {
+        origin: Default::default(),
+        capture: CaptureIdentity { observation_id: "poll".into(), revision: None },
+        manifest_sha256: Default::default(),
+        source_scope_id: String::new(),
+        stream: TelemetryStream::OperationalSamples,
+        native_key: row("members", "a"),
+        batch_id: String::new(),
+        record_id: Default::default(),
+        payload_sha256: Default::default(),
+        representation_version: 1,
+        row_ordinal: 0,
+    };
+    assert!(reference.is_of(&row("members", "a")));
+    assert!(!reference.is_of(&row("members", "b")) && !reference.is_of(&row("waits", "a")));
 }

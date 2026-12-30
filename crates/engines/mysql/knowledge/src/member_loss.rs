@@ -174,7 +174,7 @@ impl IncidentCase for GroupMemberLoss {
 
     /// The incident is about the member, although the row of another one shows that it's gone.
     fn can_open_from(&self, identity: &NativeRecordIdentity) -> bool {
-        &self.listed.reference.native_key == identity
+        self.listed.reference.is_of(identity)
     }
 
     /// The group gets and loses other members in the meantime.

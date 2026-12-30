@@ -150,7 +150,7 @@ impl IncidentCase for MysqlDigestRegression {
     }
 
     fn can_open_from(&self, identity: &NativeRecordIdentity) -> bool {
-        &self.end.reference.native_key == identity
+        self.end.reference.is_of(identity)
     }
 
     fn happens_to(&self) -> Option<Vec<&str>> {

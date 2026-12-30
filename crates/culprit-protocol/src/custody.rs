@@ -519,6 +519,11 @@ impl DiagnosticEvidenceRef {
             && self.source_scope_id == capture.source_scope_id
     }
 
+    /// Whether it's the reference of the row with this name.
+    pub fn is_of(&self, row: &NativeRecordIdentity) -> bool {
+        self.native_key == *row
+    }
+
     /// Both rows come out of the same read, whether a capture has it, a saved scan or only a view.
     pub fn is_of_the_read_of(&self, other: &Self) -> bool {
         self.origin == other.origin

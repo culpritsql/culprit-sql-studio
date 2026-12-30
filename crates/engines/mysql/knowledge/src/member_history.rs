@@ -265,7 +265,7 @@ impl IncidentCase for ReplicationMemberInterval {
     }
 
     fn accepts_identity(&self, identity: &NativeRecordIdentity) -> bool {
-        &self.after.reference.native_key == identity
+        self.after.reference.is_of(identity)
     }
 
     /// It names its row, and no other shows it.

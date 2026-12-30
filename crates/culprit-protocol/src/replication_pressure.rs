@@ -106,7 +106,7 @@ impl<Gauge: ReplicationMeasurement> NativeIncident for ReplicationPressureTrigge
     }
 
     fn can_open_from(&self, identity: &NativeRecordIdentity) -> bool {
-        self.confirmation.reference.native_key == *identity
+        self.confirmation.reference.is_of(identity)
     }
 
     fn recovery_policy(&self) -> IncidentRecovery {
