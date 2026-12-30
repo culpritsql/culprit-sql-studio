@@ -1,10 +1,11 @@
 //! Which rows of a capture a diagnosis takes back from the archive.
-use super::{takes_back, takes_back_incident_rows_only};
+use super::{eligible_source, takes_back, takes_back_incident_rows_only};
 use crate::telemetry::{
-    CollectionDescription, SourceObservation, TelemetryRecord, native_read_context::tests::read_context,
+    CollectionDescription, SourceObservation, TelemetryRecord, activity_frame::tests::instance_source,
+    native_read_context::tests::read_context,
 };
 use crate::test_support::captures;
-use culprit_protocol::{CollectionTarget, NativeReadContext};
+use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 
 /// One hour of Query Store, in which the first runtime row counts failed executions.
 fn query_store_hour() -> (CollectionDescription, Vec<TelemetryRecord>) {
@@ -46,4 +47,14 @@ fn every_row_of_another_capture_is_taken_back() {
     let (source, rows) = captures::activity();
     assert!(!takes_back_incident_rows_only(&source));
     assert!(!rows.is_empty() && rows.iter().all(|row| takes_back(&source, row)));
+}
+
+/// A poll of one database and one of a whole server both lead to incidents, if the server says which one it is.
+#[test]
+fn whoever_polls_a_whole_server_is_told_about_its_incidents() {
+    assert!(eligible_source(&captures::activity().0, None).unwrap());
+    let server = instance_source(1);
+    assert!(eligible_source(&server, None).unwrap());
+    let unnamed = CollectionDescription { partition: SourcePartition::Target, ..server };
+    assert!(!eligible_source(&unnamed, None).unwrap());
 }

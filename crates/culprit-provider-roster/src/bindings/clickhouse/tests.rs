@@ -26,6 +26,8 @@ use culprit_core::{SnapshotDraft as Snapshot, telemetry::*};
 use culprit_model::{Capability, SharedResourceIdentity, SharedResourceKind, WorkloadKind};
 use culprit_portable_roster::engine_ids;
 
+mod searched;
+
 /// What ClickHouse measured about the runs of the statement at this place.
 fn own_costs(checked: &culprit_core::Snapshot, position: usize) -> &ClickHouseQueryResources {
     checked.native().workload.queries[&position].costs.as_ref().unwrap().lend().unwrap()

@@ -4,7 +4,7 @@ mod asked;
 mod parts;
 
 use super::{scheduled::capture, *};
-use crate::mssql::MssqlFact;
+use crate::{mssql::MssqlFact, searched::is_searched_for_incidents};
 use asked::{request, request_if_any};
 use culprit_core::facts::EngineFact;
 use culprit_model::{
@@ -13,6 +13,7 @@ use culprit_model::{
     error::{DatabaseFailure, SourceRefusal},
 };
 use culprit_mssql::{
+    capture_recipes::DECLARED_READS,
     reads::{
         CUSTOMER_VALUE, Hidden, PagedRead, PartWithRights, PointRead, RECORDED_DATABASE, ReadVisitor, SelectedRead,
         Tried,
@@ -252,6 +253,15 @@ fn exported(on: &str, capture: &CollectionDescription, record: &TelemetryRecord)
     exported.unwrap_or_else(|error| panic!("{on}: its row can't be exported: {error:?}")).record
 }
 
+/// The reads that show an incident first elsewhere, and on Azure SQL Database never lead to one.
+const OPENS_NOTHING_ON_AZURE: [(&str, &str); 3] = [
+    ("mssql.agent-jobs", "it has no SQL Server Agent"),
+    ("mssql.replication", "it has no availability groups"),
+    // A queue for a worker belongs to one process. Until the read names it, only the poll and the read of an elastic pool
+    // open the case.
+    ("mssql.operational", "the read doesn't say there which process answered"),
+];
+
 #[tokio::test]
 async fn a_read_sends_what_it_declares_and_its_rows_keep_their_promises() {
     let (mut wrong, mut decisions) = (Vec::new(), Decisions::default());
@@ -267,6 +277,16 @@ async fn a_read_sends_what_it_declares_and_its_rows_keep_their_promises() {
             let request = request(read, server).await;
             let played = play(read, &request, (server, opened_by), None).await;
             let (capture, records) = played.answer.unwrap_or_else(|error| panic!("{on}: {error:?}"));
+            // The collector would keep the answer, and nothing would ever open.
+            let on_azure = server.product.edition() == 5;
+            let excused = OPENS_NOTHING_ON_AZURE.iter().find(|(read, _)| on_azure && *read == id).map(|(_, why)| why);
+            match (is_searched_for_incidents(&DECLARED_READS.questions, id, &capture), excused) {
+                (Some(false), None) => {
+                    wrong.push(format!("{on} shows incidents first, and nobody looks for them in its answer"));
+                }
+                (Some(true), Some(why)) => wrong.push(format!("{on} opens incidents, so {why:?} isn't true any more")),
+                _ => {}
+            }
             captures.push(serde_json::to_value((&capture, &records)).unwrap());
             let sources: BTreeSet<_> = sources(&capture).into_iter().map(|(source, _)| source.to_owned()).collect();
             // Each server has its own source for a history. A snapshot says also what it didn't get.

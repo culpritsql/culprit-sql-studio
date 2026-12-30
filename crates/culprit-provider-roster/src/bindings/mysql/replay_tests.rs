@@ -4,7 +4,7 @@ use super::{
     captures::{MysqlPageBinding, bind_mysql_frozen},
     recipe_catalog,
 };
-use crate::replay::{captured, is_searched_for_incidents};
+use crate::{replay::captured, searched::is_searched_for_incidents};
 use culprit_core::telemetry::{CollectionRequest, CollectionSelection, TelemetrySource};
 use culprit_model::{Engine, ErrorCode, Result, SharedResourceIdentity, SharedResourceKind};
 use culprit_mysql_knowledge::{
@@ -310,7 +310,7 @@ async fn the_collector_keeps_the_answer_of_every_read_in_pages_with_and_without_
                     "{label}"
                 );
                 assert_eq!(context.database_writable, Some(!is_replica), "{label}");
-                match is_searched_for_incidents(&DECLARED_READS.questions, declared.id, &captured).unwrap() {
+                match is_searched_for_incidents(&DECLARED_READS.questions, declared.id, captured.source().unwrap()) {
                     Some(true) => drop(searched.insert(declared.id)),
                     Some(false) => refused.push(format!("{label}: nobody looks for incidents in it")),
                     None => {}

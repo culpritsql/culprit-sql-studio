@@ -121,6 +121,9 @@ async fn same_held_counter_reader_uses_six_charges_exact_native_entries_and_no_t
         let (first, second) = (first.clone(), second.clone());
         let completed = original.completed(source.finish().await.unwrap()).unwrap().unwrap();
         assert_eq!(source.query_count(), 6);
+        let questions = &culprit_postgres_provider::recipes::DECLARED_READS.questions;
+        let searched = crate::searched::is_searched_for_incidents(questions, "postgres.statement-counters", &completed);
+        assert_eq!(searched, Some(true), "a counter that jumps opens an incident");
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
         assert_eq!(source.reader().fixture_io().original.calls.len(), 5);
         assert_eq!(

@@ -1,13 +1,15 @@
 //! The short lists and the sequences, from their first statement to the proof that one server answered all of them, under the
 //! policy that a collector in Standard uses.
 use super::*;
+use crate::searched::is_searched_for_incidents;
 use culprit_model::error::SourceRefusal;
 use culprit_postgres_knowledge::{
     instance::decode_instance,
     retention::{RetentionCoverage, read::coverage},
 };
-use culprit_postgres_provider::recipes::REGISTRATIONS;
+use culprit_postgres_provider::recipes::{DECLARED_READS, REGISTRATIONS};
 use culprit_protocol::RecipePurpose;
+use std::collections::BTreeSet;
 
 const LISTS: [PageRead; 7] = [
     PageRead::Operational,
@@ -157,6 +159,7 @@ fn assert_names_the_release(read: &str, major: u32, approved: &[u32], refused: &
 
 #[tokio::test]
 async fn every_release_that_a_scheduled_list_is_approved_for_completes_it_and_another_one_is_named() {
+    let mut searched = BTreeSet::new();
     for list in LISTS {
         let read = Route::Snapshot(list).declared();
         assert_eq!(read.approved, [14, 15, 16, 17, 18], "{}", read.id);
@@ -192,19 +195,33 @@ async fn every_release_that_a_scheduled_list_is_approved_for_completes_it_and_an
             let end = source.finish().await.unwrap_or_else(|error| panic!("{label}: {error:?}"));
             let whole = initial.completed(end).unwrap().unwrap();
             assert!(whole.partition_is_consistent() && whole.observation.covers_request(), "{label}");
+            match is_searched_for_incidents(&DECLARED_READS.questions, read.id, &whole) {
+                Some(true) => drop(searched.insert(read.id)),
+                Some(false) => panic!("{label}: nobody looks for incidents in it"),
+                None => {}
+            }
             let sources = &whole.observation.snapshot().unwrap().sources;
             assert!(sources.iter().all(|source| source.failure().is_none()), "{label}: {sources:?}");
             assert_eq!(source.reader().fixture_io().original.calls.len(), sends, "{label}");
             assert_eq!(source.close().await, SourceShutdown::Quiescent);
         }
     }
+    let with_incidents = [
+        PageRead::Operational,
+        PageRead::InstanceOperational,
+        PageRead::Replication,
+        PageRead::Sequences,
+        PageRead::Cleanup,
+    ];
+    let with_incidents = with_incidents.map(|list| Route::Snapshot(list).declared().id);
+    assert_eq!(searched, with_incidents.into(), "the lists that show an incident first");
 }
 
 /// A read that somebody approves later needs such a test as well.
 #[test]
 fn every_approved_baseline_has_a_test_that_plays_it_to_its_end() {
     let approved = REGISTRATIONS.iter().filter(|read| read.is_guarded() && read.purpose == RecipePurpose::Baseline);
-    let approved: std::collections::BTreeSet<_> = approved.map(|read| read.id).collect();
+    let approved: BTreeSet<_> = approved.map(|read| read.id).collect();
     let here = LISTS.map(|list| Route::Snapshot(list).declared().id);
     let elsewhere = ["postgres.activity", "postgres.settings", "postgres.statement-counters"];
     assert_eq!(approved, here.into_iter().chain(elsewhere).collect());

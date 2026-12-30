@@ -1,10 +1,10 @@
-use crate::postgres::captures::bind_postgres_jobs;
+use crate::{postgres::captures::bind_postgres_jobs, searched::is_searched_for_incidents};
 use culprit_core::telemetry::*;
 use culprit_model::error_detail::CollectionStop;
 use culprit_postgres_host::native::capture::JobReader;
 use culprit_postgres_provider::{
     native_test_support::{inspection::collect_jobs as collect_from, job_rows as test_support},
-    recipes::Route,
+    recipes::{DECLARED_READS, Route},
 };
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
 use culprit_read::FrozenSource;
@@ -39,6 +39,8 @@ async fn frozen_pages_and_verification_reuse_the_original_job_read_and_close_onc
     let description = source.describe().await.unwrap();
     let queries = source.query_count();
     assert!(description.observation.covers_request());
+    let searched = is_searched_for_incidents(&DECLARED_READS.questions, Route::Jobs.declared().id, &description);
+    assert_eq!(searched, Some(true), "a job that failed opens an incident");
     let page = source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap();
     let CollectionRead::Page { records, next_cursor: None } = page else { panic!("original bounded job page") };
     assert!(records.iter().any(|record| matches!(record, TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(culprit_postgres_knowledge::facts::PostgresFact::TimescaleJobState(point))), .. }) if point.configuration_check.as_ref().is_some_and(|check| check.name == "validate_owned_configuration"))));

@@ -37,6 +37,18 @@ fn request(registration: &Registration, budget: CollectionBudget) -> CollectionR
     }
 }
 
+/// Core decides in which answers it looks for incidents, and no test here plays an answer of these two. The tests of the
+/// running collector cause what they show, or `WITHOUT_A_PROOF` there names it.
+const PLAYED_ONLY_IN_THE_COLLECTOR: [&str; 2] = ["yugabyte.operational", "yugabyte.statement-counters"];
+
+#[test]
+fn a_new_read_that_shows_incidents_first_is_played_here_or_listed() {
+    let mut opening = culprit_yugabyte_host::native::recipes::DECLARED_READS.questions.opening_reads();
+    assert!(opening.remove("yugabyte.activity").is_some(), "one test asks for the polls of all engines");
+    let unplayed: Vec<_> = opening.into_keys().collect();
+    assert_eq!(unplayed, PLAYED_ONLY_IN_THE_COLLECTOR, "ask `is_searched_for_incidents` about its played answer");
+}
+
 #[test]
 fn every_public_declaration_has_one_actual_offline_constructor_and_only_the_approval_of_its_row() {
     let declarations = declarations();

@@ -1,7 +1,11 @@
 //! Each kind of case of each engine opens with the standard schedule, without a read that somebody adds by hand. The real
 //! plan is asked here. An engine only says which read shows a kind first.
 use super::*;
-use culprit_protocol::recipes::Opener;
+use culprit_core::telemetry::{
+    CollectionDescription, SourceObservation, TelemetryCollection, TelemetryRecord, diagnostic_custody::eligible_source,
+};
+use culprit_model::{DatabaseIdentity, EngineId, MeasurementScope};
+use culprit_protocol::{ActivityPopulation, recipes::Opener};
 use not_scheduled::NOT_SCHEDULED;
 use std::collections::BTreeMap;
 
@@ -59,6 +63,51 @@ fn every_kind_of_case_opens_with_the_standard_schedule_or_its_read_is_listed_wit
     assert!(new.is_empty(), "no scheduled read opens these. Schedule the read, or list it with the reason: {new:#?}");
     let solved: Vec<_> = listed.difference(&found).collect();
     assert!(solved.is_empty(), "these open by themselves now, or are gone. Take them off the list: {solved:#?}");
+}
+
+/// The poll of such a target, as the collector keeps it.
+fn poll_of(engine: EngineId, subject: RecipeSubject) -> CollectionDescription {
+    let saved = include_bytes!("../../../../../../fixtures/retained/activity.json");
+    let (mut poll, _): (CollectionDescription, Vec<TelemetryRecord>) = serde_json::from_slice(saved).unwrap();
+    let RecipeSubject::Shared(kind) = subject else {
+        poll.target = DatabaseIdentity::server(engine, "shop", "example.invalid", 1, None).into();
+        return poll;
+    };
+    let (namespace, native) = (NativeIdentity::new("servers"), NativeIdentity::new("one-of-them"));
+    let server = SharedResourceIdentity { engine, kind, namespace, native };
+    poll.target = CollectionTarget::Shared(server.clone());
+    poll.partition = SourcePartition::InstanceLocal { member: Some(server), epoch: Some("its-start".into()) };
+    let SourceObservation::Activity { snapshot, .. } = &mut poll.observation else { panic!("a poll") };
+    snapshot.epoch = Some("its-start".into());
+    snapshot.scope = MeasurementScope::Server;
+    snapshot.population = ActivityPopulation::UserSessionsCurrentRequestsAndBlockers;
+    poll
+}
+
+/// Core decides in which answers it looks for incidents. From a poll that it turns away nothing would ever open, whatever
+/// the engine declares. The answers of the other reads have headers of their engine, so its own tests ask the same there.
+#[test]
+fn incidents_are_looked_for_in_every_poll_that_shows_them_first() {
+    let (mut polled, mut turned_away) = (Vec::new(), Vec::new());
+    for owner in culprit_portable_roster::builtin_roster().engines() {
+        let Ok(registration) = crate::registry::registration(owner.id()) else { continue };
+        let opening = registration.questions().opening_reads();
+        for recipe in registration.telemetry_recipes() {
+            let is_poll = recipe.selector == RecipeSelector::Collection(TelemetryCollection::Activity);
+            if !is_poll || !opening.contains_key(recipe.id.as_str()) {
+                continue;
+            }
+            for &subject in &recipe.subjects {
+                polled.push(subject);
+                if !eligible_source(&poll_of(owner.id(), subject), None).unwrap() {
+                    turned_away.push(format!("{} of a {subject:?}", recipe.id));
+                }
+            }
+        }
+    }
+    let server = RecipeSubject::Shared(SharedResourceKind::Instance);
+    assert!(polled.contains(&RecipeSubject::Database) && polled.contains(&server), "{polled:?}");
+    assert!(turned_away.is_empty(), "nobody looks for incidents in {turned_away:#?}");
 }
 
 /// The reads whose cut lists can still lose the rows in trouble, and what repairs them. The other reads of the same engine

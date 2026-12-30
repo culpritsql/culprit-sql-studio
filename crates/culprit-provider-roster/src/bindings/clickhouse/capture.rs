@@ -113,12 +113,7 @@ struct Reader {
 #[async_trait::async_trait]
 impl ObservationReader<BuiltinCaptureFiles> for Reader {
     async fn observe(&mut self, request: &CollectionRequest) -> Result<FrozenObservation> {
-        match self.native.observe().await? {
-            Capture::Operational(captured) => operational(captured, investigation_focus(&request.selection)),
-            Capture::Activity(captured) => {
-                bind_activity(captured, request.selection.database_request_focus(SnapshotDataset::CurrentRequestWork))
-            }
-        }
+        bind(self.native.observe().await?, &request.selection)
     }
 
     async fn verify(&mut self, _: &CollectionDescription) -> Result<bool> {
@@ -140,6 +135,15 @@ impl ObservationReader<BuiltinCaptureFiles> for Reader {
 
     async fn close(&mut self) -> SourceShutdown {
         self.native.close().await
+    }
+}
+
+pub(super) fn bind(captured: Capture, selection: &CollectionSelection) -> Result<FrozenObservation> {
+    match captured {
+        Capture::Operational(captured) => operational(captured, investigation_focus(selection)),
+        Capture::Activity(captured) => {
+            bind_activity(captured, selection.database_request_focus(SnapshotDataset::CurrentRequestWork))
+        }
     }
 }
 

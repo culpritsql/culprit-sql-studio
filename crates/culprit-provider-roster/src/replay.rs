@@ -1,15 +1,13 @@
 //! A test sends its read through the collector's own capture. An engine can find its answer in order while a shared rule
 //! refuses it, and then the collector has nothing.
 use async_trait::async_trait;
-use culprit_core::telemetry::{
-    BuiltinCaptureFiles, CollectionRequest, TelemetrySource, diagnostic_original_source_kind,
-};
+use culprit_core::telemetry::{BuiltinCaptureFiles, CollectionRequest, TelemetrySource};
 use culprit_model::{Result, Roster};
 use culprit_native_collector::collector::{
     analytical::test_support::native_capture::{Captured, OwnedCaptures},
     capture::{CaptureAdmission, SourceFactory},
 };
-use culprit_protocol::{CollectionStatus, recipes::Questions};
+use culprit_protocol::CollectionStatus;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
@@ -43,17 +41,4 @@ pub(crate) async fn captured(
     let source = captured.source()?;
     assert!(source.partition_is_consistent() && source.observation.covers_request(), "{label}: {source:?}");
     Ok(captured)
-}
-
-/// Whether the diagnosis looks for incidents in this answer. An engine can expect another header there than the one that
-/// its read has, and then the collector keeps every answer and nothing ever opens. `None` for a read that shows none first.
-pub(crate) fn is_searched_for_incidents(
-    questions: &Questions,
-    read: &str,
-    captured: &Captured,
-) -> Result<Option<bool>> {
-    if !questions.opening_reads().contains_key(read) {
-        return Ok(None);
-    }
-    Ok(Some(diagnostic_original_source_kind(captured.source()?).is_some()))
 }
