@@ -15,8 +15,8 @@
 //! of a hosted database and at nothing on a server of its own.
 //!
 //! No scheduled read waits for a busy server without an end. One that was refused, or that has to wait for what another
-//! one measures, goes out when it is [`PERIODS_PUT_OFF`] of its own periods late, whatever the load is then. It keeps its
-//! limits. So a server that is always busy still gets a read of every five minutes about every twenty minutes, and no
+//! one measures, goes out when it is [`PERIODS_PUT_OFF`] of its own periods late, whatever the load is then. A collector
+//! that starts again counts from its start. The read keeps its limits. So a server that is always busy still gets a read of every five minutes about every twenty minutes, and no
 //! incident stays unseen. A question isn't sent that way, and a read that the server itself refuses rests like before.
 //!
 //! An activity poll measures nothing, so it proves nothing about a load, and it goes on every minute. Only when the
@@ -560,14 +560,14 @@ impl<N> ScheduledJob<N> {
         self.goes_anyway_at(pressure).map_or(with_room, |at| with_room.min(at))
     }
 
-    /// From when on it goes out although the load is still too high. None if no load has put it off since it was due: a
-    /// collector that comes back after a day finds every read late, and that is no reason to go past a check.
+    /// From when on it goes out although the load is still too high. None if no load has put it off since it was due. Only
+    /// this run of the collector counts: one that comes back after a day finds every read late, but no load did that.
     pub(super) fn goes_anyway_at(&self, pressure: &Pressure) -> Option<Duration> {
         let read = self.asked();
         let was_put_off = self.refused_at > self.due || pressure.unmeasured(read).next().is_some();
         let period = Duration::from_secs(u64::from(self.job.schedule.every_seconds));
-        let late = Moment::ago(self.late_by, self.due).plus(PERIODS_PUT_OFF * period);
-        // Never right after its last refusal, also when it was late before that.
+        let late = self.due.saturating_add(PERIODS_PUT_OFF * period);
+        // Never right after its last refusal.
         let at = late.max(self.refused_at.saturating_add(RESOURCE_GAP)).max(pressure.refused_by_server(read));
         was_put_off.then_some(at)
     }
