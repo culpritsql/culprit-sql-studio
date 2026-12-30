@@ -6,19 +6,19 @@ import type { MssqlPageTaskWait } from "./MssqlPageTaskWait";
 import type { NativeIdentity } from "./NativeIdentity";
 import type { ObservedWaitResource } from "./ObservedWaitResource";
 
-export type MssqlDiagnosticSignal = { "kind": "request-memory", key: ActivityKey, statement_identity: NativeIdentity | null, 
+export type MssqlDiagnosticSignal = { "kind": "request-memory" } & { key: ActivityKey, statement_identity: NativeIdentity | null, 
 /**
  * The text of a request that had no current statement.
  */
-code?: CodeIdentity | null, } | { "kind": "compilation-admission", key: ActivityKey, statement_identity: NativeIdentity | null, 
+code?: CodeIdentity | null, } | { "kind": "compilation-admission" } & { key: ActivityKey, statement_identity: NativeIdentity | null, 
 /**
  * The text of a request that had no current statement.
  */
-code?: CodeIdentity | null, } | { "kind": "worker-starvation", key: ActivityKey, statement_identity: NativeIdentity | null, 
+code?: CodeIdentity | null, } | { "kind": "worker-starvation" } & { key: ActivityKey, statement_identity: NativeIdentity | null, 
 /**
  * The text of a request that had no current statement.
  */
-code?: CodeIdentity | null, } | { "kind": "log-rate-governance", key: ActivityKey, statement_identity: NativeIdentity | null, 
+code?: CodeIdentity | null, } | { "kind": "log-rate-governance" } & { key: ActivityKey, statement_identity: NativeIdentity | null, 
 /**
  * The text of a request that had no current statement.
  */

@@ -3,16 +3,15 @@ import type { GroupMemberLoss } from "./GroupMemberLoss";
 import type { GroupMemberName } from "./GroupMemberName";
 import type { InnodbPurgeBacklog } from "./InnodbPurgeBacklog";
 import type { InnodbWaitInterval } from "./InnodbWaitInterval";
-import type { MysqlChannelFailure } from "./MysqlChannelFailure";
 import type { MysqlConnectionRefusalInterval } from "./MysqlConnectionRefusalInterval";
 import type { MysqlDigestRegression } from "./MysqlDigestRegression";
 import type { ReplicationMemberInterval } from "./ReplicationMemberInterval";
 
-export type MysqlDiagnosticIncident = { "kind": "channel-stopped" } & MysqlChannelFailure | { "kind": "mysql-digest-regression", regression: MysqlDigestRegression, } | { "kind": "connection-refusals", interval: MysqlConnectionRefusalInterval, } | { "kind": "innodb-purge-backlog", crossing: InnodbPurgeBacklog, } | { "kind": "innodb-waits", interval: InnodbWaitInterval, } | { "kind": "replication-member-change", interval: ReplicationMemberInterval, } | { "kind": "auto-increment-boundary", column: string, remaining_steps?: number, } | { "kind": "thread-pool-group-stalled", group: number, } | { "kind": "galera-non-primary" } | { "kind": "galera-disconnected" } | { "kind": "group-member-unreachable", member: GroupMemberName, 
+export type MysqlDiagnosticIncident = { "kind": "channel-stopped" } & { channel: string, receiver: number | null, applier: number | null, } | { "kind": "mysql-digest-regression", regression: MysqlDigestRegression, } | { "kind": "connection-refusals", interval: MysqlConnectionRefusalInterval, } | { "kind": "innodb-purge-backlog", crossing: InnodbPurgeBacklog, } | { "kind": "innodb-waits", interval: InnodbWaitInterval, } | { "kind": "replication-member-change", interval: ReplicationMemberInterval, } | { "kind": "auto-increment-boundary" } & { column: string, remaining_steps?: number, } | { "kind": "thread-pool-group-stalled" } & { group: number, } | { "kind": "galera-non-primary" } | { "kind": "galera-disconnected" } | { "kind": "group-member-unreachable" } & { member: GroupMemberName, 
 /**
  * How many members the group had, with this one.
  */
-members?: number, } | { "kind": "group-member-error", member: GroupMemberName, 
+members?: number, } | { "kind": "group-member-error" } & { member: GroupMemberName, 
 /**
  * How many members the group had, with this one.
  */
