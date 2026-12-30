@@ -13,11 +13,11 @@ use culprit_mssql_provider::{
     native_test_support::read,
 };
 use culprit_protocol::{
-    RecipePurpose,
+    ActivityWaitOwner, RecipePurpose,
     connection::{AuthKind, ConnectionSpec},
 };
 use serde_json::{Value, json};
-use std::time::Instant;
+use std::{collections::BTreeSet, time::Instant};
 
 /// What the script passes. Passwords come only through the environment of this process.
 struct Settings(Value);
@@ -132,7 +132,7 @@ async fn answer(provider: &MssqlBinding, request: &CollectionRequest, rights: &'
         Ok(source) => culprit_read::with_declared_rights(source, rights),
         Err(error) => return json!({"error": {"code": error.code, "message": error.message}}),
     };
-    let mut rows = 0;
+    let (mut rows, mut sessions) = (0, Vec::new());
     let read = async {
         let description = source.describe().await?;
         let mut stopped = None;
@@ -142,6 +142,10 @@ async fn answer(provider: &MssqlBinding, request: &CollectionRequest, rights: &'
                 match source.read_page(*stream, cursor.as_deref()).await? {
                     CollectionRead::Page { records, next_cursor } => {
                         rows += records.len();
+                        sessions.extend(records.into_iter().filter_map(|record| match record {
+                            TelemetryRecord::Activity(row) => Some(row),
+                            _ => None,
+                        }));
                         cursor = next_cursor;
                         if cursor.is_none() {
                             break;
@@ -169,9 +173,12 @@ async fn answer(provider: &MssqlBinding, request: &CollectionRequest, rights: &'
             value["stopped"] = json!(stopped);
             value["sources"] = json!(description.observation.snapshot().map(|snapshot| &snapshot.sources));
             value["activity"] = json!(description.observation.activity().map(|activity| &activity.coverage));
+            value["cut_off"] = json!(description.observation.activity().and_then(|activity| activity.cut_off()));
+            value["chains_begin_with"] = json!(chains_begin_with(&sessions));
             // Without a row, or with fewer of them, these say why.
             value["chain"] = json!(description.observation.focused_blocking_result().map(
-                |(_, found)| json!({"request": found.binding, "at_the_end": found.request_end, "missing": found.chain.missing}),
+                |(_, found)| json!({"request": found.binding, "at_the_end": found.request_end, "missing": found.chain.missing,
+                    "sessions_left_out": found.closure.missing}),
             ));
         }
         Err(error) => {
@@ -180,4 +187,15 @@ async fn answer(provider: &MssqlBinding, request: &CollectionRequest, rights: &'
         }
     }
     value
+}
+
+/// The programs of those that hold somebody up and wait for nobody. An incident names them, however long the list is.
+fn chains_begin_with(sessions: &[Box<ActivityObservation>]) -> BTreeSet<&str> {
+    let owners = |row: &ActivityObservation| row.wait.iter().flat_map(|wait| wait.owners.clone()).collect::<Vec<_>>();
+    let awaited: BTreeSet<_> = sessions.iter().flat_map(|row| owners(row)).collect();
+    let holds = |row: &ActivityObservation| {
+        awaited.iter().any(|owner| matches!(owner, ActivityWaitOwner::Session { id, .. } if *id == row.key.session.id))
+    };
+    let first = sessions.iter().filter(|row| owners(row).is_empty() && holds(row));
+    first.filter_map(|row| row.client.as_ref()?.application.as_deref()).collect()
 }
