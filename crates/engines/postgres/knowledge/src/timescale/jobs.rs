@@ -249,6 +249,8 @@ pub fn runs(view: RunView, columns_in_view: &Columns, from: &UtcInstant, until: 
     )
 }
 
+/// The views with an objective come first, because only they can be late. $1 has their names, each as a JSON array of its
+/// schema and its name.
 pub fn continuous_aggregate_sql(granular_refresh: bool, limit: u32) -> String {
     let granular = if granular_refresh { "c.granular_refresh_enabled::text" } else { "NULL::text" };
     format!(
@@ -257,7 +259,8 @@ pub fn continuous_aggregate_sql(granular_refresh: bool, limit: u32) -> String {
          c.view_owner::text,c.materialized_only::text,c.compression_enabled::text,\
          c.materialization_hypertable_schema::text,c.materialization_hypertable_name::text,\
          {granular} AS granular_refresh_enabled,{COUNTED} AS {ALL_ROWS} FROM timescaledb_information.continuous_aggregates c CROSS JOIN stamp \
-         ORDER BY c.view_schema,c.view_name LIMIT {limit}",
+         ORDER BY pg_catalog.jsonb_build_array(c.view_schema,c.view_name)=ANY($1::text[]::jsonb[]) DESC,\
+         c.view_schema,c.view_name LIMIT {limit}",
         iso_micros("stamp.at"),
     )
 }

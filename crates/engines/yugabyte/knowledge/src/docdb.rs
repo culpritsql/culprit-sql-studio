@@ -400,12 +400,16 @@ pub fn terminations_sql(
     Ok((sql, params))
 }
 
+/// The nodes that come closest to their memory limit come first, so a list that ends early still names them.
 pub fn resources_sql(limit: u32) -> String {
     let limit = limit.clamp(1, MAX_NODES) + 1;
+    let bytes =
+        |name: &str| format!("CASE WHEN (metrics->>'{name}')~'^[0-9]{{1,18}}$' THEN (metrics->>'{name}')::numeric END");
+    let used = format!("{}/nullif({},0)", bytes("tserver_root_memory_consumption"), bytes("tserver_root_memory_limit"));
     format!("SELECT uuid,status,metrics->>'cpu_usage_user' AS cpu_user,metrics->>'cpu_usage_system' AS cpu_system,
         metrics->>'memory_total' AS total,metrics->>'memory_available' AS available,metrics->>'memory_free' AS free,
         metrics->>'tserver_root_memory_consumption' AS tracked,metrics->>'tserver_root_memory_limit' AS hard_limit,
-        metrics->>'tserver_root_memory_soft_limit' AS soft_limit FROM pg_catalog.yb_servers_metrics() ORDER BY uuid LIMIT {limit}")
+        metrics->>'tserver_root_memory_soft_limit' AS soft_limit FROM pg_catalog.yb_servers_metrics() ORDER BY {used} DESC NULLS LAST,uuid LIMIT {limit}")
 }
 
 pub fn clock_sql() -> String {

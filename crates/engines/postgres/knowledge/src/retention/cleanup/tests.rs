@@ -6,10 +6,11 @@ use crate::{
 use culprit_model::Counter;
 use culprit_model::{
     StateSourceCoverage,
+    coverage::SourcePart,
     resources::{CLEANUP_SLOT_ATTENTION_XIDS, CleanupHolder},
 };
 use culprit_protocol::{
-    StateSnapshotDescription,
+    CollectionStop, StateSnapshotDescription,
     diagnostic_revision::{AfterRestart, IncidentRecovery, NativeIncident},
     text_query::Row,
 };
@@ -131,6 +132,50 @@ fn unrecognized_duplicate_and_incomplete_capture_rows_cannot_nominate_a_holder()
     }
     header.sources[0].complete_scope = false;
     assert!(CleanupCapture::from_snapshot("shop", &header).is_none());
+}
+
+/// The list has the oldest holder of each kind of cleanup, and says that it lacks others.
+#[test]
+fn a_list_that_ended_at_its_limit_names_the_oldest_holder() {
+    let coverage = read::coverage(false);
+    let coverage_key = coverage.key().unwrap();
+    let slots = [slot("oldest", Some(CLEANUP_SLOT_ATTENTION_XIDS + 1)), slot("second", Some(5))];
+    let keys = slots.each_ref().map(|slot| slot.key().unwrap());
+    let row = |at: usize| Some(CleanupRow::Holder { source: &slots[at].source, key: &keys[at], holder: &slots[at] });
+    let pin = |header: &StateSnapshotDescription<()>| {
+        let covered =
+            CleanupRow::Coverage { source: RetentionCoverage::SOURCE, key: &coverage_key, coverage: &coverage };
+        let roster =
+            CleanupCapture::from_snapshot("shop", header)?.qualify([Some(covered), row(0), row(1)].into_iter())?;
+        assert!(roster.pin(row(1).unwrap()).is_none());
+        roster.pin(row(0).unwrap())
+    };
+    let mut header = snapshot();
+    for source in &mut header.sources {
+        *source = source.clone().with_part(Some(SourcePart::UnknownRest));
+        assert!(!source.complete_scope && source.missing_rows_message().is_some(), "it says that there can be more");
+    }
+    assert_eq!(pin(&header).unwrap().name, "oldest");
+    // Another end than the limit doesn't say which holders came.
+    header.sources[1].stopped = Some(CollectionStop::TimedOut);
+    assert!(pin(&header).is_none());
+}
+
+/// The oldest holder of the data can be much younger than what holds back only the catalogs. Both have to come.
+#[test]
+fn the_oldest_holders_of_the_data_and_of_the_catalogs_come_before_all_others() {
+    for version in [140_000, 180_000] {
+        let sql = read::capture_query(version, false, 5).unwrap();
+        let (_, order) = sql.rsplit_once(" ORDER BY native_source<>").unwrap();
+        assert_eq!(
+            order,
+            "'cleanup-horizon-coverage',least(row_number() OVER (ORDER BY of_data DESC NULLS LAST),row_number() OVER (ORDER BY of_all DESC NULLS LAST)) LIMIT 5"
+        );
+        for kind in read::Kind::ALL {
+            let sql = read::query(kind, version, 5);
+            assert!(sql.ends_with(" DESC NULLS LAST LIMIT 5") && sql.contains(" ORDER BY "), "{sql}");
+        }
+    }
 }
 
 #[test]

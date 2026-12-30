@@ -2,6 +2,7 @@
 use super::*;
 use crate::timescale::jobs;
 use culprit_model::{ErrorCode, SourceFailure};
+use culprit_protocol::text_query::ArrayParameter;
 
 pub(super) struct MaterializationRead<'a> {
     pub available: bool,
@@ -32,8 +33,11 @@ pub(super) async fn read<R: QueryRead>(
     } else {
         config_sql.clone()
     };
-    let result = match reader.query(&query, max_rows).await {
-        Err(error) if materialization.available && missing_catalog(&error) => reader.query(&config_sql, max_rows).await,
+    let with_objective = || ArrayParameter::Text(materialization.objectives.views());
+    let result = match reader.query_array_rows(&query, with_objective(), max_rows).await {
+        Err(error) if materialization.available && missing_catalog(&error) => {
+            reader.query_array_rows(&config_sql, with_objective(), max_rows).await
+        }
         result => result,
     };
     let mut rows = match result {

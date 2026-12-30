@@ -1,5 +1,5 @@
 //! Decide which native cleanup horizons a complete capture can attribute.
-//! A replayed row can confirm an existing pin. Only a complete roster can nominate it.
+//! A replayed row can confirm an existing pin. Only a roster with the oldest holders can nominate it.
 use super::{
     CleanupHorizon, MAX_RETENTION_HOLDERS, RetentionCoverage, RetentionObservation, RetentionSnapshot,
     RetentionSourceCoverage, every_distance_known, oldest_retention_holders, read,
@@ -179,12 +179,12 @@ pub struct CleanupCapture<'a> {
 }
 
 impl<'a> CleanupCapture<'a> {
+    /// A list that ended at its limit of rows still has the oldest holders, because they come first.
     pub fn from_snapshot<D>(database: &'a str, snapshot: &'a StateSnapshotDescription<D>) -> Option<Self> {
-        if snapshot
-            .sources
-            .iter()
-            .any(|source| !source.complete_scope || source.error_code.is_some() || source.stopped.is_some())
-        {
+        let has_the_oldest = |source: &StateSourceCoverage| {
+            (source.complete_scope || source.unknown_rest) && source.error_code.is_none() && source.stopped.is_none()
+        };
+        if !snapshot.sources.iter().all(has_the_oldest) {
             return None;
         }
         let bounds = ObservationBounds::new(&snapshot.observed_from, &snapshot.observed_until)?;

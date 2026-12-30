@@ -257,7 +257,11 @@ pub fn query(
     );
     let endpoint = if standby { recovery(version, &common, pause_access) } else { senders(&common) };
     let slots = slots(standby, database, &common);
-    Ok(format!("SELECT * FROM ({endpoint} UNION ALL {slots}) native_replication LIMIT {limit}"))
+    // What the server itself follows is one row. A slot that has lost its WAL comes before all others.
+    Ok(format!(
+        "SELECT * FROM ({endpoint} UNION ALL {slots}) native_replication ORDER BY native_source<>'{STANDBY}',\
+         coalesce(native_values::jsonb->>'wal_status','')<>'lost' LIMIT {limit}"
+    ))
 }
 
 fn senders(common: &str) -> String {

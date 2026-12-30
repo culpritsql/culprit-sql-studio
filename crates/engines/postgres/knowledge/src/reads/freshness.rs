@@ -40,6 +40,11 @@ impl FreshnessObjectives {
         }
         Ok(objectives)
     }
+    /// The names of the views, each as a JSON array of its schema and its name.
+    pub fn views(&self) -> Vec<String> {
+        let views = self.0.iter().flat_map(|(schema, views)| views.keys().map(move |view| (schema, view)));
+        views.map(|view| serde_json::json!(view).to_string()).collect()
+    }
     pub fn for_view(&self, view: &TimescaleRelationLabel) -> Option<u32> {
         self.0.get(&view.schema)?.get(&view.name).copied()
     }
@@ -66,6 +71,7 @@ mod tests {
                 expected
             );
         }
+        assert_eq!(objectives.views(), [r#"["Sales.eu","Hourly"]"#]);
         for invalid in
             [format!("[{entry},{entry}]"), format!("[{}]", entry.replace("63", "0")), "[{}]".into(), "invalid".into()]
         {

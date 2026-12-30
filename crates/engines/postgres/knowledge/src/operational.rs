@@ -152,7 +152,14 @@ pub fn selected_query(
         .filter(|name| *name != memory::SOURCE_NAME || memory_access == MemoryAccess::Available)
         .map(|name| branch(name, meta, profile))
         .collect::<Result<Vec<_>>>()?;
-    let query = format!("SELECT * FROM ({}) native_health LIMIT {limit}", branches.join(" UNION ALL "));
+    // Every other source has a fixed number of rows. The subscriptions come last, and those with the most errors first.
+    let errors = |name: &str| format!("coalesce((native_values::jsonb->>'{name}')::numeric,0)");
+    let query = format!(
+        "SELECT * FROM ({}) native_health ORDER BY CASE WHEN native_source='{SUBSCRIPTIONS_SOURCE}' THEN {}+{} END DESC NULLS FIRST LIMIT {limit}",
+        branches.join(" UNION ALL "),
+        errors("apply_error_count"),
+        errors("sync_error_count")
+    );
     if matches!(selection, Selection::Database) {
         let member =
             if meta.counter_member_access { endpoint_json_sql() } else { "SELECT NULL::jsonb AS member".into() };

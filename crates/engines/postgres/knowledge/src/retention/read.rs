@@ -29,6 +29,17 @@ impl Kind {
     pub const fn source(self) -> &'static str {
         native_source(self.holder())
     }
+
+    /// How far a row holds back the cleanup of the data, and the cleanup of anything.
+    const fn distances(self) -> [&'static str; 2] {
+        const SESSION: &str = "greatest(s.data_xmin_age::bigint,s.transaction_id_age::bigint)";
+        const PREPARED: &str = "s.transaction_id_age::bigint";
+        match self {
+            Self::Session => [SESSION, SESSION],
+            Self::Slot => ["s.data_xmin_age::bigint", "greatest(s.data_xmin_age::bigint,s.catalog_xmin_age::bigint)"],
+            Self::Prepared => [PREPARED, PREPARED],
+        }
+    }
 }
 
 pub(super) const fn native_source(holder: CleanupHolder) -> &'static str {
@@ -39,7 +50,8 @@ pub(super) const fn native_source(holder: CleanupHolder) -> &'static str {
     }
 }
 
-fn branch(kind: Kind, version: u32) -> String {
+/// One kind of holder, as the subquery `s`.
+fn holders(kind: Kind, version: u32) -> String {
     let observed = iso("pg_catalog.clock_timestamp()");
     let sql = match kind {
         Kind::Session => {
@@ -87,14 +99,19 @@ fn branch(kind: Kind, version: u32) -> String {
             iso("prepared")
         ),
     };
-    format!(
-        "SELECT '{}'::text AS native_source,pg_catalog.to_jsonb(s)::text AS native_values FROM ({sql}) s",
-        kind.source()
-    )
+    format!("({sql}) s")
 }
 
+const VALUES: &str = "pg_catalog.to_jsonb(s)::text AS native_values";
+
+/// The holders that hold back the most come first, so a list that ends at its limit still names them.
 pub fn query(kind: Kind, version: u32, limit: usize) -> String {
-    format!("{} LIMIT {limit}", branch(kind, version))
+    let [_, distance] = kind.distances();
+    format!(
+        "SELECT '{}'::text AS native_source,{VALUES} FROM {} ORDER BY {distance} DESC NULLS LAST LIMIT {limit}",
+        kind.source(),
+        holders(kind, version)
+    )
 }
 /// Every source of the read.
 pub(crate) fn declared() -> impl Iterator<Item = &'static str> {
@@ -117,13 +134,26 @@ pub fn coverage(standby: bool) -> RetentionCoverage {
 pub fn scope_complete(source: &str, standby: bool) -> bool {
     !standby || source != Kind::Session.source()
 }
+
+/// All kinds together. A list that ends at its limit has the oldest holder of the data and the oldest one of all, because
+/// each comes first in its own order, and the two orders take turns.
 pub fn capture_query(version: u32, standby: bool, limit: usize) -> Result<String> {
-    let branches = Kind::ALL.map(|kind| branch(kind, version));
+    let branches = Kind::ALL.map(|kind| {
+        let [data, all] = kind.distances();
+        format!(
+            "SELECT '{}'::text AS native_source,{VALUES},{data} AS of_data,{all} AS of_all FROM {}",
+            kind.source(),
+            holders(kind, version)
+        )
+    });
     let encoded = serde_json::to_string(&coverage(standby)).map_err(|_| invalid())?.replace('\'', "''");
+    let source = RetentionCoverage::SOURCE;
+    let place = |distance: &str| format!("row_number() OVER (ORDER BY {distance} DESC NULLS LAST)");
     Ok(format!(
-        "SELECT * FROM (SELECT '{}'::text AS native_source,'{encoded}'::text AS native_values UNION ALL {}) cleanup_holders LIMIT {limit}",
-        RetentionCoverage::SOURCE,
-        branches.join(" UNION ALL ")
+        "SELECT native_source,native_values FROM (SELECT '{source}'::text AS native_source,'{encoded}'::text AS native_values,NULL::bigint AS of_data,NULL::bigint AS of_all UNION ALL {}) cleanup_holders ORDER BY native_source<>'{source}',least({},{}) LIMIT {limit}",
+        branches.join(" UNION ALL "),
+        place("of_data"),
+        place("of_all")
     ))
 }
 pub fn decode_coverage(row: &impl NativeRow, standby: bool) -> Result<RetentionCoverage> {

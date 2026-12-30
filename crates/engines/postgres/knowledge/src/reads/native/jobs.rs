@@ -23,7 +23,9 @@ use culprit_model::{
     coverage::{HiddenRows, SourcePart},
     error::{DeclaredRight, Held},
 };
-use culprit_protocol::{CollectionBudget, CollectionStop, NativeRow, text_query::ReadBinding};
+use culprit_protocol::{
+    CollectionBudget, CollectionStop, NativeRow, list_parts::places_of_each, text_query::ReadBinding,
+};
 
 #[cfg(test)]
 use std::collections::BTreeMap;
@@ -138,12 +140,9 @@ struct Places {
 
 impl Places {
     fn within(rows: u32) -> Self {
-        let share = |most: u32| {
-            let share = u64::from(rows) * u64::from(most) / MAX_TIMESCALE_JOB_OBSERVATIONS as u64;
-            most.min(share as u32)
-        };
-        let (runs, aggregates) = (share(MAX_JOB_RUN_ROWS), share(MAX_TIMESCALE_CONTINUOUS_AGGREGATE_ROWS));
-        Self { states: MAX_JOB_STATE_ROWS.min(rows - runs - aggregates), runs, aggregates }
+        let most = [MAX_JOB_STATE_ROWS, MAX_JOB_RUN_ROWS, MAX_TIMESCALE_CONTINUOUS_AGGREGATE_ROWS];
+        let [states, runs, aggregates] = places_of_each(rows, most);
+        Self { states, runs, aggregates }
     }
 }
 

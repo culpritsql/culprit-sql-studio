@@ -84,7 +84,9 @@ async fn original_public_configuration_uses_one_paid_select_and_preserves_unknow
         assert!(point.compression_enabled);
         assert_eq!(point.granular_refresh_enabled, granular.then_some(false));
         let sql = &io.calls[5];
-        assert!(sql.ends_with("ORDER BY c.view_schema,c.view_name LIMIT 65"));
+        assert!(sql.ends_with(
+            "ORDER BY pg_catalog.jsonb_build_array(c.view_schema,c.view_name)=ANY($1::text[]::jsonb[]) DESC,c.view_schema,c.view_name LIMIT 65"
+        ));
         assert_eq!(sql.contains("c.granular_refresh_enabled::text"), granular);
         for forbidden in [
             "view_definition",
