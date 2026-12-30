@@ -28,17 +28,12 @@ fn recorded_state(state: &str) -> Rec {
 }
 /// `recording` is what Query Store says of itself after the read.
 pub(super) fn answers(before: Rec, after: Rec, selected: bool, recording: &str) -> Vec<ReadResult<Vec<Rec>>> {
-    let (first_proof, last_proof) = if selected { (clock(LAST), after) } else { (after, clock(LAST)) };
-    vec![
-        Ok(vec![Rec::of(&[("edition", Val::Int(5))])]),
-        Ok(vec![before]),
-        Ok(vec![clock(FIRST)]),
-        Ok(vec![pressure()]),
-        Ok(vec![pressure()]),
-        Ok(vec![recorded_state(recording)]),
-        Ok(vec![first_proof]),
-        Ok(vec![last_proof]),
-    ]
+    // An export from Azure SQL Database asks for the time. The others have it from the proof of their server.
+    let at = |time: &str| (!selected).then(|| clock(time));
+    let rows =
+        [Some(Rec::of(&[("edition", Val::Int(5))])), Some(before), at(FIRST), Some(pressure()), Some(pressure())];
+    let end = [Some(recorded_state(recording)), Some(after), at(LAST)];
+    rows.into_iter().chain(end).flatten().map(|row| Ok(vec![row])).collect()
 }
 pub(super) fn with_authority(
     before: Rec,
@@ -159,11 +154,9 @@ pub fn compilation_cost_fixture(kind: CompilationCostFixture, budget: &Collectio
                 vec![
                     Ok(vec![Rec::of(&[("edition", Val::Int(5))])]),
                     Ok(vec![measured_authority(FIRST, 11)]),
-                    Ok(vec![clock(FIRST)]),
                     Ok(vec![pressure()]),
                     Ok(vec![pressure()]),
                     Ok(vec![recorded_state("READ_WRITE")]),
-                    Ok(vec![clock(LAST)]),
                     Ok(vec![after]),
                 ],
                 vec![batch(culprit_mssql_knowledge::query_store::reads::fixture::compilation_row(), true).unwrap()],

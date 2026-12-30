@@ -243,7 +243,7 @@ const WRITTEN: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.query-compilation",
-        version: 7,
+        version: 8,
         purpose: RecipePurpose::Investigation,
         selects: Selects::Dataset(Native(MssqlDataset::QueryCompilation)),
         subjects: &[RecipeSubject::Database],

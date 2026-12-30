@@ -177,8 +177,8 @@ pub(super) fn stored_answer(
 }
 fn assert_selected_call(trace: &ReadTrace, id: &str, limit: usize) {
     let calls = trace.calls();
-    assert_eq!(calls.len(), 6, "four description reads, existing pressure admission, one body stream");
-    let call = &calls[5];
+    assert_eq!(calls.len(), 5, "three description reads, existing pressure admission, one body stream");
+    let call = &calls[4];
     assert_eq!(call.sql, compilation::selected_sql());
     let [Parameter::Text(actual)] = call.parameters.as_slice() else { panic!("one typed native ID selector") };
     let expected = format!("<ids><id id=\"{id}\"/></ids>");
@@ -187,13 +187,13 @@ fn assert_selected_call(trace: &ReadTrace, id: &str, limit: usize) {
 }
 
 #[tokio::test]
-async fn original_query_reuses_selected_template_encoder_decoder_and_eight_read_owner() {
+async fn original_query_reuses_selected_template_encoder_decoder_and_its_owner() {
     let original = original_query("3");
     let (mut source, trace) =
         selected_source(&original.request, vec![batch(compilation::row(), true)], SourceShutdown::Quiescent);
     assert_eq!(source.query_count(), 0);
     let initial = source.describe().await.unwrap();
-    assert_eq!(source.query_count(), 4);
+    assert_eq!(source.query_count(), 3);
     let CollectionRead::Page { records, next_cursor } =
         source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
     else {
@@ -202,7 +202,7 @@ async fn original_query_reuses_selected_template_encoder_decoder_and_eight_read_
     assert!(next_cursor.is_none());
     assert_selected_call(&trace, "3", original.request.budget.max_snapshot_rows as usize + 1);
     let completed = initial.completed(source.finish().await.unwrap()).unwrap().unwrap();
-    assert_eq!(source.query_count(), 9);
+    assert_eq!(source.query_count(), 7);
     let answer = answer(&original, &completed, records);
     let QueryCompilationSelection::Observed { observation, counters } = &answer.selection else { panic!() };
     assert_eq!(observation.row_ordinal, 0, "position in this genuinely selected source stream");
@@ -275,7 +275,7 @@ async fn empty_and_recycled_incarnations_keep_explicit_answer_gaps_without_fallb
             }
         );
         assert_eq!(answer.unresolved, QueryCompilationGap::ALL);
-        assert_eq!(source.query_count(), 9);
+        assert_eq!(source.query_count(), 7);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
 }
@@ -311,7 +311,7 @@ async fn a_selected_query_keeps_its_exact_number_and_the_rows_that_fit_and_refus
         "it says that there are more"
     );
     assert!(!coverage.complete_scope);
-    assert_eq!(source.query_count(), 9, "the end is checked as always, and nothing is read again");
+    assert_eq!(source.query_count(), 7, "the end is checked as always, and nothing is read again");
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     let row = replace(&compilation::row(), &[("query_id", Val::Int(4))]);
     let (mut source, _) = selected_source(&original.request, vec![batch(row, true)], SourceShutdown::Quiescent);
@@ -320,7 +320,7 @@ async fn a_selected_query_keeps_its_exact_number_and_the_rows_that_fit_and_refus
         CollectionStop::from_error(&source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap_err()),
         CollectionStop::SourceChanged
     );
-    assert_eq!(source.query_count(), 6);
+    assert_eq!(source.query_count(), 5);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 
@@ -329,7 +329,7 @@ async fn unrepresentable_native_id_refuses_before_streaming_without_all_query_fa
     let original = original_query("9223372036854775808");
     let (mut source, trace) = selected_source(&original.request, vec![], SourceShutdown::Quiescent);
     assert!(source.describe().await.is_err());
-    assert_eq!(source.query_count(), 4);
+    assert_eq!(source.query_count(), 3);
     assert_eq!(trace.stream_count(), 0);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
@@ -348,13 +348,13 @@ async fn cancellation_retirement_and_final_owner_change_preserve_failure_and_shu
         CollectionStop::Cancelled
     );
     assert!(source.finish().await.is_err());
-    assert_eq!(source.query_count(), 6);
+    assert_eq!(source.query_count(), 5);
     assert_eq!(source.close().await, SourceShutdown::Unconfirmed);
     let (mut source, trace) = selected_source(&original.request, vec![], SourceShutdown::Unconfirmed);
     source.describe().await.unwrap();
     assert_eq!(source.close().await, SourceShutdown::Unconfirmed);
     assert!(source.read_page(TelemetryStream::OperationalSamples, None).await.is_err());
-    assert_eq!(source.query_count(), 4);
+    assert_eq!(source.query_count(), 3);
     assert_eq!(trace.stream_count(), 0);
     let after = replace(
         &authority(LAST),
@@ -365,6 +365,6 @@ async fn cancellation_retirement_and_final_owner_change_preserve_failure_and_shu
     source.describe().await.unwrap();
     source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap();
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Changed);
-    assert_eq!(source.query_count(), 9);
+    assert_eq!(source.query_count(), 7);
     assert_eq!(source.close().await, SourceShutdown::Unconfirmed);
 }

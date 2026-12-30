@@ -12,7 +12,7 @@ use crate::session::{
     Opening, ReadError, SqlServerSession, StreamHolder, StreamQuery, StreamRequest, clock as native_clock,
 };
 use crate::sql_parameter::limit_parameter;
-use culprit_model::{DatabaseIdentity, Error, ErrorCode, Result, SourceFailure, coverage::UnreadCount, t};
+use culprit_model::{DatabaseIdentity, Error, ErrorCode, Result, coverage::UnreadCount, t};
 use culprit_protocol::{
     CollectionBudget, CollectionStop, LocalResourceReadScope, SnapshotRecheck, SnapshotScope, SourcePartition,
 };
@@ -105,10 +105,7 @@ impl LogicalCapture {
         let one_server = self.needs_one_server();
         if azure && !one_server && self.read == LogicalRead::QueryCompilation {
             let (database, physical) = profile::identity(io, &self.host, self.port).await?;
-            let (observed_from, visible) = native_clock(io).await?;
-            if !visible {
-                return Err(crate::catalog::visibility::unavailable());
-            }
+            let (observed_from, _) = native_clock(io).await?;
             let header = LogicalHeader {
                 read: self.read,
                 target: database.clone().into(),
@@ -141,9 +138,6 @@ impl LogicalCapture {
             }
         } else if one_server {
             LocalResourceReadScope::from_context(&actual)?;
-        }
-        if self.read == LogicalRead::QueryCompilation && !native_clock(io).await?.1 {
-            return Err(crate::catalog::visibility::unavailable());
         }
         let partition =
             if one_server || self.focus.is_some() { SourcePartition::Target } else { actual.partition.clone() };
@@ -212,17 +206,15 @@ impl crate::session::StreamDeclaration for LogicalCapture {
             NativeLayout::LogComponents(_) => true,
         };
         let all_kept = original.most_kept(self.limit).is_none_or(|most| self.rows <= most);
-        let (observed_until, visible, unplaced, complete, execution) = match &original.authority {
+        let (observed_until, unplaced, complete, execution) = match &original.authority {
             Authority::Azure { database, physical } => {
                 let current = profile::identity(io, &self.host, self.port).await?;
                 if database != &current.0 || physical != &current.1 {
                     return Ok(SnapshotRecheck::changed());
                 }
-                let (at, visible) = native_clock(io).await?;
-                (at, visible, None, visible, None)
+                (native_clock(io).await?.0, None, true, None)
             }
             Authority::Server(before) => {
-                let visible = self.read != LogicalRead::QueryCompilation || native_clock(io).await?.1;
                 let after = before.recheck(io, &self.host, self.port).await?;
                 let context = match before.completed(&after) {
                     Ok(context) => context,
@@ -241,9 +233,9 @@ impl crate::session::StreamDeclaration for LogicalCapture {
                 }
                 let is_placed = context.partition.is_qualified();
                 let unplaced = if is_placed { None } else { before.unplaced().map(Box::new) };
-                let complete = is_placed && before.database_wide && after.database_wide && visible;
+                let complete = is_placed && before.database_wide && after.database_wide;
                 let at = context.observed_until.clone();
-                (at, visible, unplaced, complete, self.focus.as_ref().map(|_| Box::new(context)))
+                (at, unplaced, complete, self.focus.as_ref().map(|_| Box::new(context)))
             }
         };
         let source = self.read.source().into();
@@ -253,7 +245,7 @@ impl crate::session::StreamDeclaration for LogicalCapture {
             SnapshotScope::Available {
                 source,
                 complete: complete && recorded && all_kept,
-                failure: (!visible).then(|| SourceFailure::missing(crate::rights::DEFINITION)),
+                failure: None,
                 unread_counts: original.unread_counts.clone(),
                 part: None,
                 unread_texts: None,

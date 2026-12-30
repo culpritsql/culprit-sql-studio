@@ -86,21 +86,12 @@ async fn after_a_compile_wait(edition: i64, recorded: usize, state: &str, max_sn
 async fn read(edition: i64, asked: Asked, recorded: usize, state: &str, max_snapshot_rows: u32) -> Kept {
     let mut answers = vec![Ok(one("edition", Val::Int(edition)))];
     answers.extend(authority(edition, BEFORE));
-    answers.extend([
-        Ok(clock(BEFORE)),
-        Ok(calm(edition)),
-        Ok(calm(edition)),
-        Ok(one("actual_state_desc", Val::Text(state.into()))),
-    ]);
-    // An export from Azure SQL Database belongs to the database and not to one server.
+    // An export from Azure SQL Database belongs to the database and not to one server, so no proof of a server says when it was.
     let of_the_database = edition == AZURE && matches!(asked, Asked::Export);
-    if of_the_database {
-        answers.extend(authority(edition, AFTER));
-    }
-    answers.push(Ok(clock(AFTER)));
-    if !of_the_database {
-        answers.extend(authority(edition, AFTER));
-    }
+    answers.extend(of_the_database.then(|| Ok(clock(BEFORE))));
+    answers.extend([Ok(calm(edition)), Ok(calm(edition)), Ok(one("actual_state_desc", Val::Text(state.into())))]);
+    answers.extend(authority(edition, AFTER));
+    answers.extend(of_the_database.then(|| Ok(clock(AFTER))));
     let mut io = FakeRead::new(answers);
     let budget = CollectionBudget { max_snapshot_rows, ..CollectionBudget::default() };
     let focus = match asked {
@@ -288,9 +279,8 @@ async fn a_failed_run_from_before_a_restore_isnt_looked_up() {
 async fn a_number_that_can_not_be_right_costs_at_most_its_own_query() {
     let mut answers = vec![Ok(one("edition", Val::Int(ENTERPRISE)))];
     answers.extend(authority(ENTERPRISE, BEFORE));
-    answers.extend([Ok(clock(BEFORE)), Ok(calm(ENTERPRISE)), Ok(calm(ENTERPRISE))]);
+    answers.extend([Ok(calm(ENTERPRISE)), Ok(calm(ENTERPRISE))]);
     answers.push(Ok(one("actual_state_desc", Val::Text("READ_WRITE".into()))));
-    answers.push(Ok(clock(AFTER)));
     answers.extend(authority(ENTERPRISE, AFTER));
     let mut io = FakeRead::new(answers);
     let (budget, focus) = (CollectionBudget::default(), Some(focus(ENTERPRISE, None).await));
