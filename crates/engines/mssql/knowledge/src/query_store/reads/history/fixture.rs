@@ -1,3 +1,5 @@
+pub mod recorded;
+
 use crate::resources::reads::history::fixture::{instance_pressure_row, latest_row};
 use crate::row::replace;
 use crate::row::{NativeRow, Val};

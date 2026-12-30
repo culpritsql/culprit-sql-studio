@@ -16,7 +16,10 @@ use culprit_mssql_provider::{
     capture_recipes::{CaptureRead, DECLARED, Reader},
     native_test_support::scripted::recorded::{Asked, Lacks, Needed, Recorded},
 };
-use culprit_protocol::{DefinitionFields, RecipePurpose, SampleHistoryHeader, activity::ACTIVITY_TEXTS};
+use culprit_protocol::{
+    DefinitionFields, RecipePurpose, SampleHistoryHeader, activity::ACTIVITY_TEXTS,
+    collector_fleet::IntervalDiscoveryRequest,
+};
 use futures_util::FutureExt;
 use parts::{Seen, found_out};
 use serde_json::Value;
@@ -61,14 +64,38 @@ async fn play(
         OpenedBy::ACollector => super::scheduled_source(&binding, request, &builtin_admission(request, || true)),
     };
     let source = source.unwrap_or_else(|error| panic!("{} of {:?} isn't opened: {error:?}", read.id, server.product));
+    let intervals = match (opened_by, read.reader()) {
+        (OpenedBy::ACollector, Reader::QueryHistory) => closed_intervals(&binding).await,
+        _ => Ok(()),
+    };
     // As the host does. So a refusal names the right that the declaration has for it.
     let mut source = culprit_read::with_declared_rights(source, read.rights);
-    let answer = AssertUnwindSafe(capture(source.as_mut(), request)).catch_unwind().await;
+    let answer = AssertUnwindSafe(async {
+        intervals?;
+        capture(source.as_mut(), request).await
+    });
+    let answer = answer.catch_unwind().await;
     // The panic's own message says which answer the recording lacks.
     let answer = answer.unwrap_or_else(|_| panic!("{} can't be read from {:?}", read.id, server.product));
     assert_eq!(source.close().await, SourceShutdown::Quiescent, "{}", read.id);
     let asked = std::mem::take(&mut *asked.lock().unwrap());
     Played { answer, asked }
+}
+
+/// Before a collector reads an interval, it asks which ones of a window are closed, here one a page.
+async fn closed_intervals(binding: &MssqlBinding) -> culprit_model::Result<()> {
+    let mut request = IntervalDiscoveryRequest {
+        from: "2020-01-01T03:30:00Z".into(),
+        until: "2020-01-01T05:00:00Z".into(),
+        cursor: None,
+        limit: 1,
+        budget: CollectionBudget::default(),
+    };
+    for more in [true, false] {
+        request.cursor = binding.telemetry_intervals(&request, None).await?.next_cursor;
+        assert_eq!(request.cursor.is_some(), more);
+    }
+    Ok(())
 }
 
 /// Each read of the table with its servers.

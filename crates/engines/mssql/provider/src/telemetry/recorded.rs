@@ -1,7 +1,7 @@
 //! Servers that answer a read as its declaration recorded it. So a new read needs no script of its own.
 use crate::{
     MssqlProvider,
-    read::{ReadError, scripted},
+    read::{ReadError, integer, scripted},
     value::{Rec, Val},
 };
 use culprit_model::{ErrorCode, NativeIdentity, SharedResourceIdentity, SharedResourceKind, error::DeclaredRight};
@@ -14,7 +14,10 @@ use culprit_mssql_knowledge::{
     },
     plan_cache::reads::cache_entry_memory::fixture::AT,
     query_store::reads::{catalog_sql::EDITION, history::state_fixture::pressure},
-    reads::{Answers, Hidden, PartWithRights, RECORDED_DATABASE, Tried, WITHOUT_RIGHT, is_refusal, recorded_version},
+    reads::{
+        Answers, Hidden, ONE_ROW_A_PAGE, PartWithRights, RECORDED_DATABASE, Tried, WITHOUT_RIGHT, is_refusal,
+        recorded_version,
+    },
     resources::reads::history::{
         fixture::instance_pressure_row,
         pool::fixture::{current_member, process_start},
@@ -227,7 +230,7 @@ fn asked_rights(sql: &str) -> impl Iterator<Item = (&str, &str)> {
     sql.match_indices("HAS_PERMS_BY_NAME(").filter_map(move |(at, question)| {
         let (before, after) = (&sql[..at], &sql[at + question.len()..]);
         let after = after.split(" UNION ").next()?;
-        let right = after.split('\'').skip(1).step_by(2).find(|right| right.starts_with("VIEW "))?;
+        let right = inside(after).split('\'').find(|right| right.starts_with("VIEW "))?;
         let column = match before.strip_suffix(" int=").and_then(|before| before.rsplit_once('@')) {
             Some((_, variable)) => sql.split_once(&format!("@{variable} AS "))?.1,
             // The first name after a cast's own `AS bit`.
@@ -235,6 +238,16 @@ fn asked_rights(sql: &str) -> impl Iterator<Item = (&str, &str)> {
         };
         Some((right, column.split(|letter: char| !letter.is_ascii_alphanumeric() && letter != '_').next()?))
     })
+}
+
+/// What comes before the parenthesis that closes the one before the text.
+fn inside(text: &str) -> &str {
+    let mut open = 1;
+    let closes = |letter: char| {
+        open += i32::from(letter == '(') - i32::from(letter == ')');
+        open == 0
+    };
+    text.split(closes).next().unwrap_or(text)
 }
 
 /// What a server was asked, and whether it kept something from the login.
@@ -322,7 +335,10 @@ impl Recorded {
                 _ => None,
             });
             let question = [sql].into_iter().chain(texts).collect::<Vec<_>>().join("\n");
-            let (proof, results) = server.results(&question, limits.len(), &before);
+            let (proof, mut results) = server.results(&question, limits.len(), &before);
+            if sql.contains(LISTS_ITS_IDS) {
+                results.iter_mut().for_each(|rows| rows.retain(|row| is_listed(row, parameters)));
+            }
             let without = server.without_right(&question).filter(|_| !proof);
             before.push(question);
             trace.sent.push(sql.to_owned());
@@ -371,10 +387,23 @@ impl Recorded {
         self.answers.iter().filter(|(others, _)| others == parts).take(turn + 1).last().unwrap()
     }
 
+    /// What the request asks for. A recorded server with several pages has only a few rows for each.
+    pub fn page_rows(&self) -> Option<u32> {
+        self.answers.iter().any(|(parts, _)| *parts == [ONE_ROW_A_PAGE]).then_some(1)
+    }
+
     /// Whether the server said this text in the recording.
     pub fn said(&self, text: &str) -> bool {
         self.answers.iter().any(|(_, rows)| format!("{rows:?}").contains(text))
     }
+}
+
+/// Such a statement gets only the rows of the IDs that it lists.
+const LISTS_ITS_IDS: &str = ") ids(id)";
+
+fn is_listed(row: &Rec, parameters: &[SqlParameter]) -> bool {
+    let id = integer(row, "id").unwrap();
+    parameters.iter().any(|parameter| matches!(parameter, SqlParameter::Integer(listed) if *listed == id))
 }
 
 fn admitted(read: &CaptureRead, parts: &[PartWithRights]) -> Vec<(Product, CollectionSubject)> {

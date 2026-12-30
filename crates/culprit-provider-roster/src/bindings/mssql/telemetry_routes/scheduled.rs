@@ -33,9 +33,6 @@ pub(super) fn is_approved(server: &Recorded) -> bool {
 /// One provider for each kind of server that answers the capture in its own way. Each binds another approval.
 fn servers(id: &str, subject: RecipeSubject) -> Vec<MssqlProvider> {
     let replies = match id {
-        "mssql.query-history" => {
-            vec![query_history::empty_replies(), query_history::boxed::complete_replies(3, true, vec![], vec![])]
-        }
         "mssql.settings" => vec![points::azure_settings_replies(), points::boxed_settings_replies()],
         "mssql.plan-cache-summary" => vec![points::plan_cache_replies()],
         "mssql.cleanup" => {
@@ -76,7 +73,7 @@ pub(super) fn request(recipe: &RecipeDescriptor, subject: CollectionSubject) -> 
         subject,
         selection: match recipe.selector.discoverable_collection().unwrap() {
             TelemetryCollection::QueryHistory => {
-                CollectionSelection::QueryHistory { from: until, until: "2020-01-01T07:00:00Z".into() }
+                CollectionSelection::QueryHistory { from: "2020-01-01T05:00:00Z".into(), until }
             }
             TelemetryCollection::ResourceHistory => CollectionSelection::ResourceHistory { from, until },
             TelemetryCollection::DeadlockHistory => CollectionSelection::DeadlockHistory { from, until, after: None },

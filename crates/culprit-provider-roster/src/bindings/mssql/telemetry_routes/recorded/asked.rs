@@ -12,7 +12,7 @@ use culprit_protocol::DatasetFields;
 pub(super) async fn request(read: &CaptureRead, server: &Recorded) -> CollectionRequest {
     let recipe = crate::mssql::declaration().recipes.into_iter().find(|recipe| recipe.id == read.id).unwrap();
     let subject = server.subject.clone();
-    match (read.selects, read.reader()) {
+    let mut request = match (read.selects, read.reader()) {
         (_, Reader::Declared(name)) => name.visit(Question { recipe: &recipe, subject }),
         (
             Selects::Question(_)
@@ -23,7 +23,9 @@ pub(super) async fn request(read: &CaptureRead, server: &Recorded) -> Collection
             _,
         ) => asked_after_a_poll(&recipe, server).await,
         _ => scheduled::request(&recipe, subject),
-    }
+    };
+    request.budget.page_rows = server.page_rows().unwrap_or(request.budget.page_rows);
+    request
 }
 
 struct Question<'a> {

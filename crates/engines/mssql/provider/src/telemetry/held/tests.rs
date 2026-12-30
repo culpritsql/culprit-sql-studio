@@ -4,7 +4,6 @@ use crate::capture_budgets::bounded;
 use crate::local_source;
 use crate::resources::test_support::FakeRead;
 use crate::telemetry::frozen::tests as frozen;
-use crate::telemetry::history_tests::declared as history;
 use crate::telemetry::streamed::tests::declared as streamed;
 use culprit_model::SharedResourceIdentity;
 use culprit_mssql_knowledge::{
@@ -107,6 +106,7 @@ async fn run(read: &CaptureRead) -> Vec<Captured> {
         | Reader::PagePopulation
         | Reader::PageWriters
         | Reader::Processors
+        | Reader::QueryHistory
         | Reader::ReadableSecondaryRecovery
         | Reader::RequestMemory
         | Reader::ResourceHistory
@@ -116,7 +116,6 @@ async fn run(read: &CaptureRead) -> Vec<Captured> {
         Reader::ChangeCapture => frozen::change_capture(read).await,
         Reader::Replication => frozen::replication(read).await,
         Reader::Cleanup => frozen::cleanup(read).await,
-        Reader::QueryHistory => history::query_store(read).await,
         Reader::Cache(kind) => streamed::cache(read, kind).await,
         Reader::Logical(kind) => streamed::logical(read, kind).await,
         Reader::Operational => frozen::operational::operational(read).await,

@@ -7,7 +7,6 @@ use crate::resources::{instance::pressure, pool, reads::sql};
 use culprit_protocol::CollectionBudget;
 
 pub(crate) mod activity;
-pub(crate) mod history;
 pub(crate) mod snapshot;
 pub(crate) mod streams;
 

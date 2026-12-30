@@ -18,7 +18,8 @@ pub(crate) mod selected;
 
 #[cfg(any(test, feature = "native-test-support"))]
 pub use declaration::{
-    Answers, CUSTOMER_VALUE, RECORDED_DATABASE, Tried, WITHOUT_RIGHT, is_refusal, on_version, recorded_version, refused,
+    Answers, CUSTOMER_VALUE, ONE_ROW_A_PAGE, RECORDED_DATABASE, Tried, WITHOUT_RIGHT, is_refusal, on_version,
+    recorded_version, refused,
 };
 pub use declaration::{
     Asked, Cost, DatasetRead, DeclaredRecipe, Hidden, Lacking, Listed, MaskedText, NestedTexts, PartWithRights,
@@ -159,6 +160,7 @@ macro_rules! every_read {
                 crate::resources::reads::history::managed_instance::ManagedInstanceResourceHistory => ;
                 crate::deadlock_history::reads::database::DatabaseDeadlocks => ;
                 crate::deadlock_history::reads::system_health::SystemHealthDeadlocks => ;
+                crate::query_store::reads::history::QueryHistory => ;
                 crate::native_failures::reads::NativeFailures
                     => MssqlExtendedEvent(culprit_mssql_portable::plan::MssqlExtendedEventObservation);
                 crate::native_failures::reads::DatabaseNativeFailures => ;

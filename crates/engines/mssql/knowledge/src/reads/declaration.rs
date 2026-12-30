@@ -427,6 +427,11 @@ pub const RECORDED_DATABASE: i64 = 7;
 #[cfg(any(test, feature = "native-test-support"))]
 pub const WITHOUT_RIGHT: &str = "(without the right)";
 
+/// Stands for a request with one row a page, in place of an answer. So a recording needs only a few rows for the statement
+/// that goes on after a page.
+#[cfg(any(test, feature = "native-test-support"))]
+pub const ONE_ROW_A_PAGE: &str = "(one row a page)";
+
 /// The answers of one server: the first one whose parts are all in a statement or in its texts is what that statement gets.
 /// If the server says something else later, the later answer has the same parts and comes after it.
 #[cfg(any(test, feature = "native-test-support"))]

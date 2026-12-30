@@ -1,8 +1,5 @@
 //! Native budgets used both to advertise a recipe and to bound the actual reader.
-use super::CaptureLimit;
 use culprit_protocol::CollectionBudget;
-
-pub const QUERY_HISTORY: CaptureLimit = CaptureLimit::Inclusive(query_history);
 
 pub(super) fn cleanup(requested: &CollectionBudget) -> CollectionBudget {
     use crate::operations::reads::cleanup::{MAX_READER_QUERIES, MAX_RECORDS};
@@ -72,21 +69,6 @@ pub(super) fn operational(requested: &CollectionBudget) -> CollectionBudget {
         total_bytes: requested.total_bytes.min(4 * 1024 * 1024),
         max_pages: requested.max_pages.min(64),
         statement_timeout_ms: requested.statement_timeout_ms.min(1_000),
-        total_timeout_ms: requested.total_timeout_ms.min(15_000),
-        ..requested.clone()
-    }
-}
-
-fn query_history(requested: &CollectionBudget) -> CollectionBudget {
-    CollectionBudget {
-        page_rows: requested.page_rows.min(500),
-        page_bytes: requested.page_bytes.min(8 * 1024 * 1024),
-        total_bytes: requested.total_bytes.min(64 * 1024 * 1024),
-        max_queries: requested.max_queries.min(128),
-        max_pages: requested.max_pages.min(32),
-        max_sql_bytes: requested.max_sql_bytes.min(256 * 1024),
-        max_plan_bytes: requested.max_plan_bytes.min(2 * 1024 * 1024),
-        statement_timeout_ms: requested.statement_timeout_ms.min(1_500),
         total_timeout_ms: requested.total_timeout_ms.min(15_000),
         ..requested.clone()
     }

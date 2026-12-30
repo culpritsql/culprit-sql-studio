@@ -23,7 +23,7 @@ use crate::resources::hyperscale_log_components;
 use crate::resources::pool;
 use crate::rights;
 use crate::safety::streams;
-use crate::safety::{Admission, DeclaredSql, Owner, history, snapshot};
+use crate::safety::{Admission, DeclaredSql, Owner, snapshot};
 use crate::source_read::MssqlQuestion;
 use crate::source_read::logical::LogicalRead;
 use crate::source_read::statement_definitions::STATEMENT_DEFINITIONS_SOURCE;
@@ -225,25 +225,6 @@ pub const DECLARED: &[CaptureRead] = &{
 };
 
 const WRITTEN: &[CaptureRead] = &[
-    CaptureRead {
-        id: "mssql.query-history",
-        version: 11,
-        purpose: RecipePurpose::Baseline,
-        selects: Selects::QueryHistory,
-        subjects: &[RecipeSubject::Database],
-        editions: &[],
-        sources: &[read_sources::query_store::QUERY_STORE.id],
-        rights: rights::STATE_AND_DEFINITION,
-        limit: limits::QUERY_HISTORY,
-        uses: Uses::UNMEASURED,
-        builtin_safety: true,
-        measured_profile: false,
-        sql: DeclaredSql {
-            admission: Admission::EndpointOrAzure(Detail::Authority),
-            statements: |_, _| Ok(history::query_store()),
-        },
-        reader: Reader::QueryHistory,
-    },
     CaptureRead {
         id: "mssql.settings",
         version: 8,

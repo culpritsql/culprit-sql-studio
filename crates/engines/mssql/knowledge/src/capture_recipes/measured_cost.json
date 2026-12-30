@@ -20,7 +20,6 @@
   "mssql.plan-cache-summary": {"not_measured": "not measured yet"},
   "mssql.pool-operational": {"not_measured": "only Azure SQL Database answers it"},
   "mssql.query-compilation": {"not_measured": "only Azure SQL Database answers it"},
-  "mssql.query-history": {"not_measured": "not measured yet"},
   "mssql.replication": {"not_measured": "not measured yet"},
   "mssql.resource-pool-settings": {"not_measured": "only Azure SQL Database answers it"},
   "mssql.retained-plans": {"not_measured": "not measured yet"},
