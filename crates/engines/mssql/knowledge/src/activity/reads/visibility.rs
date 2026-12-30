@@ -37,6 +37,7 @@ pub fn is_missing_right(error: i64) -> bool {
 }
 
 /// Azure SQL Database asks for the role on the server only in elastic pools and on Basic, S0 and S1.
+/// CONTROL SERVER is here for an administrator, who sees everything without the role. Culprit never tells anybody to grant it.
 pub const SERVER_STATE: &str = concat!(
     r#"CASE WHEN CAST(SERVERPROPERTY('EngineEdition') AS int)=5 THEN
   CASE WHEN IS_SRVROLEMEMBER('##MS_ServerStateReader##')=1

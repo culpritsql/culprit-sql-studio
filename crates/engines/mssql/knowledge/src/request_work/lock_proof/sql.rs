@@ -73,7 +73,8 @@ const LISTED: &str =
 // catalog tables, 88 milliseconds of CPU instead of 2. LOOP JOIN keeps it from that.
 //
 // On Azure SQL Database only the owner of the database sees how the request of another session was started. Others can
-// get an error there. So nobody else asks for it, and an error costs only this part.
+// get an error there, and no right that only reads changes that. So the statement asks whether the login has CONTROL, and
+// goes on without this part if it hasn't. Culprit never tells anybody to grant CONTROL. An error costs only this part too.
 // https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-views/sys-dm-exec-input-buffer-transact-sql
 //
 // The text of a parameterized statement begins with its parameters. SQL Server also writes such texts itself, and then
