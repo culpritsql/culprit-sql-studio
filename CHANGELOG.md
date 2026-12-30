@@ -108,6 +108,7 @@ Culprit can now trace an incident to the statement behind it. For example, when 
 - **Partitioned tables that somebody analyzed.** PostgreSQL gives such a table a size of -1 pages. The collector then refused the list of all tables of that database, so its archive had none.
 - **Dropping an index on YugabyteDB.** The server waits for nobody: an open transaction that has written to the table fails. Every advice for such a drop now begins with that.
 - **The lock behind a blocked session.** On MySQL and MariaDB, Live asks a second time for the table and the index of the lock. If that failed, they were missing and nothing said why. Now a note says it.
+- **Live without the locks.** If the server can't list the locks in time, Live now says so above the chains and not only among the limitations below them. An open view asks such a server at most once or twice a minute instead of every few seconds. `culprit blocking` says it before the chains too.
 - **Hidden values.** Shared reports keep the names of procedures and SQL Server's query hints. They no longer have checksums from which somebody could confirm a guessed value.
 - **ClickHouse.** Your own statements have limits of their own, and leaving one stops it on the server.
 - **ClickHouse's query log.** On older servers, a read of 15 minutes went over the log of the whole day. From about a million statements a day, ClickHouse refused such reads later in the day, so failures, slow statements and the timeline were missing. Now a read goes over only the minutes that it asks for.

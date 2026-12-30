@@ -3,6 +3,7 @@
 //! To list them can cost a server more than all the rest of Live, because some servers go through every lock that somebody holds. So
 //! a source rests after each list for as long as after any other read, and until then Live shows the last one. A session still waits
 //! for the same lock as long as it's in the same wait.
+use super::live_evidence::about_missing_locks;
 use culprit_admission::rest_after;
 use culprit_core::{ListedLocks, LockWait};
 use culprit_model::{
@@ -12,7 +13,7 @@ use culprit_model::{
     message,
     profile::ClassifiedLockKind,
 };
-use culprit_protocol::Session;
+use culprit_protocol::{Session, read_metrics::ReadCost};
 use std::{collections::BTreeMap, sync::Mutex, time::Duration};
 use tokio::time::Instant;
 
@@ -43,10 +44,15 @@ pub(crate) enum Look {
     Refresh,
 }
 
-/// What Live shows while the source rests.
+/// What Live shows while the source rests. The note says from when the locks are, or why there are none.
 pub(super) struct LastList {
-    pub locks: Result<Vec<LockWait>>,
+    pub locks: Vec<LockWait>,
     pub note: ReportText,
+}
+
+/// A server doesn't say what a list cost that it didn't finish. It can have worked all the time on it.
+fn cost_of_failure(took: Duration) -> ReadCost {
+    ReadCost { cpu_ms: Some(u64::try_from(took.as_millis()).unwrap_or(u64::MAX)), ..ReadCost::default() }
 }
 
 fn waiting(sessions: &[Session]) -> impl Iterator<Item = &Session> {
@@ -88,16 +94,22 @@ impl LockLists {
         if !listed.early && waiting(sessions).filter(is_new).any(|session| waits_for_a_definition(profile, session)) {
             return None;
         }
-        let known =
-            |lock: &LockWait| waiting(sessions).any(|session| session.id == lock.session && listed.knows(session, now));
-        let locks = listed.locks.clone().map(|locks| locks.into_iter().filter(known).collect());
         let rest = listed.rests_until.saturating_duration_since(now).as_secs_f64() * 1_000.0;
-        let note = message!(
-            "engine.execution.earlier_locks",
-            at = MessageValue::Timestamp(listed.taken_at.clone()),
-            rest = MessageValue::Duration(rest)
-        );
-        Some(LastList { locks, note: note.into() })
+        let rest = MessageValue::Duration(rest);
+        let locks = match &listed.locks {
+            Ok(locks) => locks,
+            Err(error) => {
+                let why = about_missing_locks(error);
+                let note = message!("engine.execution.missing_locks", rest = rest, why = why);
+                return Some(LastList { locks: Vec::new(), note: note.into() });
+            }
+        };
+        let known = |lock: &&LockWait| {
+            waiting(sessions).any(|session| session.id == lock.session && listed.knows(session, now))
+        };
+        let at = MessageValue::Timestamp(listed.taken_at.clone());
+        let note = message!("engine.execution.earlier_locks", at = at, rest = rest);
+        Some(LastList { locks: locks.iter().filter(known).cloned().collect(), note: note.into() })
     }
 
     /// Keeps what a list said that was asked for at `began` and is there `now`.
@@ -109,8 +121,9 @@ impl LockLists {
         listed: Result<ListedLocks>,
         (began, now): (Instant, Instant),
     ) -> Result<Vec<LockWait>> {
-        let cost = listed.as_ref().map(|listed| listed.cost).unwrap_or_default();
-        let (rest, _) = rest_after(now.saturating_duration_since(began), cost);
+        let took = now.saturating_duration_since(began);
+        let cost = listed.as_ref().map_or_else(|_| cost_of_failure(took), |listed| listed.cost);
+        let (rest, _) = rest_after(took, cost);
         let locks = listed.map(|listed| listed.waits);
         let mut lists = self.0.lock().unwrap_or_else(|poison| poison.into_inner());
         let early = look == Look::Refresh && lists.get(route).is_some_and(|before| began < before.rests_until);

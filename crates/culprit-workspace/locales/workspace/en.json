@@ -78,6 +78,7 @@
   "engine.execution.interrupt_production": "'{name}' is a production connection; Culprit never cancels or ends sessions there",
   "engine.execution.interrupt_production_hint": "Use the database's own tooling, or mark the connection as non-production if it isn't one.",
   "engine.execution.live_elsewhere": "The live refresh belongs to another connection or database engine.",
+  "engine.execution.missing_locks": "The locks are missing here, and Culprit asks for them again in {rest}. {why}",
   "engine.execution.needs_values": "The statement text may need parameter values; open it in the editor to explain it with real values",
   "engine.execution.no_cancel": "{engine} can't stop another session's statement on its own",
   "engine.execution.no_cancel_hint": "End the session instead; its open transaction rolls back.",

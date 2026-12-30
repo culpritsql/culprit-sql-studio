@@ -3020,6 +3020,7 @@ keys = [
   "engine.execution.interrupt_production",
   "engine.execution.interrupt_production_hint",
   "engine.execution.live_elsewhere",
+  "engine.execution.missing_locks",
   "engine.execution.needs_values",
   "engine.execution.no_cancel",
   "engine.execution.no_cancel_hint",

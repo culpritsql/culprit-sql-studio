@@ -344,7 +344,7 @@ Two plans of the same statement (two Query Store plans, before and after an inde
 ### Live
 
 - A thin status strip leads: a live dot with freshness (*"Updated 2 s ago"*, *"Paused while hidden"*; polling stops when the window is hidden or paused), a five-minute sparkline of active and blocked sessions, and a Sessions / Deadlocks switch.
-- Active sessions (idle hidden by default), long transactions, idle-in-transaction (amber left stripe). Auto-refresh every 2.5 s, space to pause. If the list of locks cost the server much, Live keeps the last one for a while. It says from when it is, why and when the next one comes, and the button beside that asks at once. Kill/cancel exists only on non-production connections.
+- Active sessions (idle hidden by default), long transactions, idle-in-transaction (amber left stripe). Auto-refresh every 2.5 s, space to pause. If the list of locks cost the server much, Live keeps the last one for a while. It says from when it is, why and when the next one comes, and the button beside that asks at once. If the list didn't come, the same place says why the locks are missing, and Live waits as long as if the server had worked on it all that time. Kill/cancel exists only on non-production connections.
 
 #### Blocking chains
 

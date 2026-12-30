@@ -845,17 +845,11 @@ impl Execution<'_> {
                     None => {
                         let listed = self.connections.forget_rejected(route, provider.lock_waits().await);
                         let read = (now, tokio::time::Instant::now());
-                        (lists.keep(look, &route.revision, &live.taken_at, listed, read), None)
-                    }
-                };
-                let locks = match locks {
-                    Ok(locks) => locks,
-                    Err(error) if culprit_read::shutdown_unknown(&error) => {
-                        return Err(error);
-                    }
-                    Err(error) => {
-                        live.notes = live_evidence::without_lock_details(live.notes, &error);
-                        Vec::new()
+                        match lists.keep(look, &route.revision, &live.taken_at, listed, read) {
+                            Ok(locks) => (locks, None),
+                            Err(error) if culprit_read::shutdown_unknown(&error) => return Err(error),
+                            Err(error) => (Vec::new(), Some(live_evidence::about_missing_locks(&error).into())),
+                        }
                     }
                 };
                 for lock in &locks {
