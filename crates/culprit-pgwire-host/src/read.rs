@@ -129,6 +129,8 @@ pub struct ReadSession {
     streaming: Option<StreamingCursor<Row>>,
     active: Option<JoinHandle<CompletedRead>>,
     budget: CollectionBudget,
+    /// After this time the server ends a statement itself. Every connection of this session is set up with it.
+    server_limit: Duration,
     time: culprit_read::ReadTime,
     queries: u32,
     /// The connection that is being opened or set up. It stays here if the caller stops waiting for it.
@@ -175,6 +177,7 @@ impl ReadSession {
             streaming: None,
             active: None,
             time: culprit_read::ReadTime::new(&budget, sessions),
+            server_limit: Duration::from_millis(budget.statement_timeout_ms.into()),
             budget,
             queries: 0,
             connecting: None,
@@ -249,6 +252,14 @@ impl ReadSession {
     }
     fn remaining(&self) -> Result<Duration> {
         Ok(self.remaining_total()?.min(Duration::from_millis(self.budget.statement_timeout_ms.into())))
+    }
+    /// How long a statement may take until this session stops it. The server gets a little more time to do that itself:
+    /// then nobody sent a request to stop it that could still arrive late, and the session goes on.
+    fn statement_time(&self) -> Result<Duration> {
+        let own = Duration::from_millis(self.budget.statement_timeout_ms.into());
+        let until_the_server_ends_it = self.server_limit + self.server_limit / 10;
+        let most = if own < self.server_limit { own } else { until_the_server_ends_it };
+        Ok(self.remaining_total()?.min(most))
     }
     /// The end of its own time, or of the operation that it belongs to.
     fn deadline(&self) -> Instant {
@@ -378,7 +389,7 @@ impl ReadSession {
             Some(client) => client,
             None => self.acquire().await?,
         };
-        let timeout = self.remaining()?;
+        let timeout = self.statement_time()?;
         if let Some(profile) = &self.profile
             && let Err(error) = profile.check_connection(Some(self.connection_generation))
         {
@@ -404,6 +415,7 @@ impl ReadSession {
                     row_limit,
                     byte_limit,
                     timeout,
+                    server_limit: self.server_limit,
                     dispatch,
                     profile: self.profile.clone(),
                 },

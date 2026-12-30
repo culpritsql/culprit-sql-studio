@@ -25,6 +25,8 @@ pub enum Reply {
     Empty,
     /// An error with this SQLSTATE.
     Refuse(&'static str),
+    /// Ends the statement itself after this time, as it does with a `statement_timeout`.
+    TimeOutAfter(std::time::Duration),
     LoseConnection,
     LoseAfterRow,
     RunUntilStopped,
@@ -269,6 +271,10 @@ impl Session {
             }
             Reply::Empty => self.send(b'C', b"SELECT 0\0").await,
             Reply::Refuse(state) => self.error(state, "scripted refusal").await,
+            Reply::TimeOutAfter(limit) => {
+                tokio::time::sleep(limit).await;
+                self.error("57014", "canceling statement due to statement timeout").await
+            }
             Reply::LoseConnection => Err(lost()),
             Reply::LoseAfterRow => {
                 self.row("id", "7", described).await?;

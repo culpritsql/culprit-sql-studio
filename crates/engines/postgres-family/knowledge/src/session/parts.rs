@@ -22,7 +22,7 @@ impl Parts {
         Ok(None)
     }
 
-    /// The session ended with the query that ran out of time, and another one doesn't have to be the same server.
+    /// The session may have ended with the query that ran out of time, and another one doesn't have to be the same server.
     pub fn has_lost_its_session(&self) -> bool {
         self.missing.iter().any(|one| one.reason == MissingReason::NotInTime)
     }

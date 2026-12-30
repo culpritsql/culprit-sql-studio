@@ -12,11 +12,15 @@ pub async fn timeout_confirmed(connector: &Connector) -> ClientReadMetrics {
     let error = reader.query("SELECT pg_catalog.pg_sleep(30)", 1).await.err().unwrap();
     assert!(error.code == ErrorCode::Timeout || CollectionStop::from_error(&error) == CollectionStop::TimedOut);
     assert!(started.elapsed() < Duration::from_secs(8));
+    // The server ended it at its own limit, so the same session answers the next statement.
+    assert_eq!(reader.connection_generation(), Some(1));
+    assert_eq!(reader.query("SELECT 1", 1).await.unwrap().len(), 1);
+    assert_eq!(reader.connection_generation(), Some(1));
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     let metrics = reader.metrics().unwrap();
     assert!(metrics.is_valid() && !metrics.has_unconfirmed_work());
     assert_eq!(metrics.active_tasks, 0);
-    assert_eq!(reader.queries(), 2);
+    assert_eq!(reader.queries(), 3);
     assert_eq!(metrics.templates.iter().map(|metric| metric.timeouts).sum::<u32>(), 1);
     metrics
 }

@@ -281,6 +281,69 @@ async fn an_application_session_goes_on_after_a_statement_that_ran_out_of_time()
     }
 }
 
+/// Nobody sent a request to stop it, so none can arrive late and hit the next statement.
+#[tokio::test]
+async fn a_session_goes_on_after_a_statement_that_the_server_ended_at_its_own_limit() {
+    use culprit_pgwire::scripted_server::{Reply, Server};
+    // The answer has to arrive within another tenth of it, also on a computer that runs many tests at once.
+    const LIMIT: Duration = Duration::from_secs(3);
+    let server =
+        Server::start(|sql| if sql.contains("slow") { Reply::TimeOutAfter(LIMIT) } else { Reply::Empty }).await;
+    let budget = CollectionBudget { statement_timeout_ms: LIMIT.as_millis() as u32, ..Default::default() };
+    let mut reader = ReadSession::new(crate::connect::loopback(server.port), budget.clone());
+    let late = reader.query("slow", 1).await.unwrap_err();
+    assert_eq!(CollectionStop::from_error(&late), CollectionStop::TimedOut);
+    assert_eq!(reader.connection_generation(), Some(1));
+    assert!(reader.query("next", 1).await.unwrap().is_empty());
+    assert_eq!(reader.connection_generation(), Some(1));
+    assert_eq!(server.stops(), [""; 0], "the session didn't ask for a stop");
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+
+    // A caller that gives its statements less time than the server does has to stop them, and that ends the session.
+    let mut reader = ReadSession::new(crate::connect::loopback(server.port), budget);
+    culprit_protocol::text_query::TimedQuery::shorten_statements(&mut reader, LIMIT / 30);
+    assert_eq!(CollectionStop::from_error(&reader.query("slow", 1).await.unwrap_err()), CollectionStop::TimedOut);
+    assert_eq!(reader.connection_generation(), None);
+}
+
+/// The server doesn't end its statement at the limit, as on a connection that hangs. The session stops it a tenth later,
+/// and that request to stop could still arrive late. So the session ends.
+#[tokio::test]
+async fn a_statement_that_goes_on_beyond_the_servers_limit_is_stopped_and_ends_the_session() {
+    use culprit_pgwire::scripted_server::{Reply, Server};
+    const LIMIT: Duration = Duration::from_millis(200);
+    let server = Server::start(|sql| if sql.contains("slow") { Reply::RunUntilStopped } else { Reply::Empty }).await;
+    let budget = CollectionBudget { statement_timeout_ms: LIMIT.as_millis() as u32, ..Default::default() };
+    let mut reader = ReadSession::new(crate::connect::loopback(server.port), budget);
+    reader.initialize().await.unwrap();
+    let started = Instant::now();
+    let late = reader.query("slow", 1).await.unwrap_err();
+    assert_eq!(CollectionStop::from_error(&late), CollectionStop::TimedOut);
+    assert!(started.elapsed() >= LIMIT + LIMIT / 10, "the server had its own time to end it");
+    assert_eq!(server.stops().len(), 1);
+    assert_eq!(reader.connection_generation(), None);
+    let next = reader.query("next", 1).await.unwrap_err();
+    assert_eq!(CollectionStop::from_error(&next), CollectionStop::SourceChanged);
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+}
+
+/// Each of them may take a tenth longer than the server's limit, but all of them together no longer than the read.
+#[tokio::test]
+async fn many_slow_statements_never_take_longer_than_the_whole_read_may() {
+    use culprit_pgwire::scripted_server::{Reply, Server};
+    let server = Server::start(|sql| if sql.contains("slow") { Reply::RunUntilStopped } else { Reply::Empty }).await;
+    let budget = CollectionBudget { statement_timeout_ms: 1_000, total_timeout_ms: 1_000, ..Default::default() };
+    let mut reader = ReadSession::new(crate::connect::loopback(server.port), budget);
+    assert!(reader.statement_time().unwrap() <= Duration::from_secs(1), "the read ends before the tenth begins");
+    assert_eq!(CollectionStop::from_error(&reader.query("slow", 1).await.unwrap_err()), CollectionStop::TimedOut);
+    let nothing_left = reader.statement_time().unwrap_err();
+    assert_eq!(CollectionStop::from_error(&nothing_left), CollectionStop::TimedOut);
+
+    let budget = CollectionBudget { statement_timeout_ms: 1_000, total_timeout_ms: 60_000, ..Default::default() };
+    let reader = ReadSession::new(crate::connect::loopback(server.port), budget);
+    assert_eq!(reader.statement_time().unwrap(), Duration::from_millis(1_100));
+}
+
 /// A caller with a deadline of its own drops the read. Its statement was stopped, and only a session that may go on
 /// waits for the end of it.
 #[tokio::test]

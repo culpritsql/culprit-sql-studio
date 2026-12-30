@@ -15,6 +15,8 @@ pub(super) struct ReadRequest {
     pub row_limit: usize,
     pub byte_limit: usize,
     pub timeout: Duration,
+    /// When the server ends the statement itself.
+    pub server_limit: Duration,
     pub dispatch: ReadDispatch,
     pub profile: Option<culprit_read::NativeProfileGuard>,
 }
@@ -84,6 +86,7 @@ impl ReadTask {
         }
         let retention = output.retention_control();
         let (limits, mut limit_reached) = mpsc::channel(1);
+        let started = std::time::Instant::now();
         let query = drain(&self.client, self.connector.policy(), &self.request, progress, limits, output);
         tokio::pin!(query);
         let reason = tokio::select! {
@@ -99,9 +102,12 @@ impl ReadTask {
                 outcome.failed = result.is_err();
                 outcome.timed_out |= timed_out;
                 outcome.unconfirmed = !confirmed;
-                let interrupted=result.as_ref().err().is_some_and(|error|
-                    error.sql_state.as_ref()==Some(&tokio_postgres::error::SqlState::QUERY_CANCELED)
-                );
+                // The server has the same answer for its own time limit and for a request to stop. Before that limit
+                // somebody else sent one, and another one could still arrive and hit the next statement.
+                let interrupted = started.elapsed() < self.request.server_limit
+                    && result.as_ref().err().is_some_and(|error| {
+                        error.sql_state.as_ref() == Some(&tokio_postgres::error::SqlState::QUERY_CANCELED)
+                    });
                 return TaskResult { result, confirmed, interrupted, outcome };
             }
         };

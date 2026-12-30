@@ -67,8 +67,8 @@ pub fn not_its_own() -> culprit_model::Error {
 }
 
 /// These errors end their session, or say that there was none. The classes 08 and 28 (connection and login) do too.
-/// A canceled statement (57014) counts as well: the driver gives its session up, because the cancel request can arrive late
-/// and would hit the next statement.
+/// A canceled statement (57014) isn't refused either: it ran out of time, or somebody stopped it. The session goes on only if
+/// the server ended the statement at its own limit, and only the driver knows that.
 /// <https://www.postgresql.org/docs/18/errcodes-appendix.html>
 const ENDS_THE_SESSION: [&str; 9] = ["25P03", "25P04", "53300", "57014", "57P01", "57P02", "57P03", "57P04", "57P05"];
 
