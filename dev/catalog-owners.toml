@@ -3562,6 +3562,7 @@ keys = [
   "collection.partial.perhaps_on_primary",
   "collection.partial.requests_gone",
   "collection.partial.running_plan",
+  "collection.partial.silent_members",
   "collection.partial.too_costly",
   "collection.partial.unknown_copies",
   "collection.partial.unknown_database",

@@ -963,6 +963,8 @@ pub enum WhyPartial {
     PerhapsOnPrimary,
     /// Culprit didn't ask for a part, because the server had too much to do for it.
     TooCostly,
+    /// Other members of the cluster have a part of it. They gave no complete answer now or a short while ago.
+    SilentMembers,
 }
 
 impl WhyPartial {
@@ -983,6 +985,7 @@ impl WhyPartial {
             Self::NotRecording => crate::message!("collection.partial.not_recording", source = source),
             Self::PerhapsOnPrimary => crate::message!("collection.partial.perhaps_on_primary", source = source),
             Self::TooCostly => crate::message!("collection.partial.too_costly", source = source),
+            Self::SilentMembers => crate::message!("collection.partial.silent_members", source = source),
         }
     }
 }
@@ -2641,6 +2644,7 @@ mod tests {
             (WhyPartial::NotRecording, "records no new ones"),
             (WhyPartial::PerhapsOnPrimary, "read it on the primary"),
             (WhyPartial::TooCostly, "too much work"),
+            (WhyPartial::SilentMembers, "gave no complete answer"),
         ];
         for (why, words) in whys {
             for rows in [0, 3] {

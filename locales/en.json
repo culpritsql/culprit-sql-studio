@@ -3655,6 +3655,7 @@
   "collection.partial.perhaps_on_primary": "This copy of the database shows no entries of {source}. To be sure that there are none, read it on the primary.",
   "collection.partial.requests_gone": "Some requests of {source} ended or went on to their next statement before Culprit had read them.",
   "collection.partial.running_plan": "{source} shows the plan while it was still running. Parts that had already ended, or hadn't started yet, can be missing.",
+  "collection.partial.silent_members": "Other members of the cluster know a part of {source}. They gave no complete answer, and Culprit waits before it asks them again.",
   "collection.partial.too_costly": "Culprit left out a part of {source}. The server had too much work at that moment to read it as well.",
   "collection.partial.unknown_copies": "The server doesn't say for every entry of {source} for which copies of the database it is.",
   "collection.partial.unknown_database": "The server doesn't say for every entry of {source} to which database it belongs.",
