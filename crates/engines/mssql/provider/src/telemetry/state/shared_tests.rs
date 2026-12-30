@@ -2,8 +2,10 @@ use super::*;
 use crate::instance::test_support::{epoch, metadata};
 use crate::resources::test_support::{FakeRead, replace};
 use crate::value::{Rec, Val};
+use culprit_model::SourceFailure;
 use culprit_mssql_knowledge::operations::storage::OperationalRows;
 use culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row;
+use culprit_mssql_knowledge::rights;
 
 pub(in crate::telemetry) fn subject() -> CollectionSubject {
     CollectionSubject::Shared {
@@ -165,8 +167,9 @@ async fn the_emitted_shared_partition_is_the_existing_native_process_generation_
 async fn unavailable_tempdb_log_keeps_the_independent_data_population_and_does_not_requery() {
     const LOG_LAYOUT_REPLY: usize = 4;
     for (field, value, expected) in [
-        ("log_permission", Val::Int(0), ErrorCode::PermissionDenied),
-        ("usage_columns", Val::Int(2), ErrorCode::Unsupported),
+        ("log_permission", Val::Int(0), SourceFailure::missing(rights::INSTANCE_STATE)),
+        ("metadata_visible", Val::Int(0), SourceFailure::missing(rights::TEMPDB_DEFINITION)),
+        ("usage_columns", Val::Int(2), ErrorCode::Unsupported.into()),
     ] {
         let mut replies = replies(metadata());
         replies[LOG_LAYOUT_REPLY] = Ok(vec![replace(
@@ -179,7 +182,7 @@ async fn unavailable_tempdb_log_keeps_the_independent_data_population_and_does_n
         let log = frame.sources.iter().find(|source| source.source == crate::sources::LOG_CAPACITY.name).unwrap();
         let data = frame.sources.iter().find(|source| source.source == crate::sources::TEMP_CAPACITY.name).unwrap();
         assert_eq!(log.state, SourceState::Unavailable);
-        assert_eq!(log.error_code, Some(expected));
+        assert_eq!(log.failure(), Some(expected));
         assert_eq!(log.records, 0);
         assert_eq!(data.state, SourceState::Collected);
         assert_eq!(data.records, 1);

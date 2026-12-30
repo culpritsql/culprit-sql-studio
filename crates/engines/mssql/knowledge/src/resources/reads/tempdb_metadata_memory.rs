@@ -86,7 +86,7 @@ pub async fn read<R: SqlServerSession>(
     let failure = if !boolean(&row, "permission")? {
         Some(SourceFailure::missing(crate::rights::INSTANCE_STATE))
     } else if !boolean(&row, "metadata_visible")? {
-        Some(SourceFailure::missing(crate::rights::DEFINITION))
+        Some(SourceFailure::missing(crate::rights::TEMPDB_DEFINITION))
     } else if integer(&row, "columns_present")? != REQUIRED_COLUMNS {
         Some(ErrorCode::Unsupported.into())
     } else {

@@ -63,6 +63,8 @@ GRANT VIEW DEFINITION TO [culprit_reader];
 
 - **`VIEW ANY DATABASE`** shows a login the names of all databases on a SQL Server, and `public` has it by default. The performance counters of one database need it, because they go by its name and Culprit compares that with the names of the others. If somebody took this right away, only these counters are missing, and Culprit names the right.
 
+- **`VIEW ANY DEFINITION`** is optional. With it a login also sees how full tempdb's log is and, on SQL Server 2022 and later, what tempdb keeps of its own metadata in memory. Without it only these two are missing, and Culprit names this right. SQL Server also accepts `VIEW DEFINITION` in tempdb, but every start of the server makes tempdb anew, and the right is gone then.
+
 - **SQL Server 2017–2019**: Replace the `PERFORMANCE STATE` grants above with `GRANT VIEW SERVER STATE TO [culprit_reader];` in `master` and `GRANT VIEW DATABASE STATE TO [culprit_reader];` in the target database.
 - **Azure SQL Database**: Grant `VIEW DATABASE STATE` and `SHOWPLAN` inside the target user database. `VIEW DATABASE PERFORMANCE STATE` alone isn't enough for the collector's activity poll.
 - **Azure SQL elastic pools, Basic, S0 and S1**: These rights on the database are enough for the sessions, the requests, their locks, Query Store and the database's own counters. The server role `##MS_ServerStateReader##` can also give the collector access to workers, tasks, running plans, the plan cache and [index usage](https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-views/sys-dm-db-index-usage-stats-transact-sql). If Azure denies the usage read, Culprit keeps the index list and sizes, marks usage as unknown and names the missing role.

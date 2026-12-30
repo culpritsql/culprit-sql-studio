@@ -103,6 +103,9 @@ pub const AUDITS: &[DeclaredRight] =
 /// The limits that a workload group has for tempdb. Only SQL Server 2025 has them.
 pub const WORKLOAD_GROUP_LIMITS: &[DeclaredRight] =
     &[DeclaredRight::on_platforms(EVERY_OBJECT_OF_THE_SERVER, &[SINCE_2022])];
+/// What tempdb says about its log and about its metadata in memory. Every start makes tempdb anew, and a right that somebody
+/// gave in it is gone then. So it's the one for all databases.
+pub const TEMPDB_DEFINITION: &[DeclaredRight] = &[DeclaredRight::everywhere(EVERY_OBJECT_OF_THE_SERVER)];
 /// A login without this right isn't let into the database, whatever other rights it has.
 pub const DATABASE_ACCESS: &[DeclaredRight] = &[DeclaredRight::everywhere("CONNECT")];
 /// Sessions, requests and their locks, and what one database has used.
