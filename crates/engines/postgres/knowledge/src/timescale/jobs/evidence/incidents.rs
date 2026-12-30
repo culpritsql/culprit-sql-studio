@@ -156,3 +156,21 @@ impl SchedulerIncident<'_> {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_protocol::diagnostic_revision::NativeIncident;
+
+    #[test]
+    fn a_late_view_has_a_name_and_an_objective() {
+        let is_valid = |name: &str, max_lag_minutes| {
+            let view = TimescaleRelationLabel { schema: "app".into(), name: name.into() };
+            PostgresDiagnosticIncident::TimescaleMaterializationLate(LateMaterialization { view, max_lag_minutes })
+                .is_valid()
+        };
+        assert!(is_valid("daily", 1));
+        assert!(!is_valid("daily", 0), "no objective");
+        assert!(!is_valid("", 1), "no view");
+    }
+}

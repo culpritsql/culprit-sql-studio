@@ -1,8 +1,18 @@
-use super::{CleanupCapture, CleanupHorizon, CleanupRow, read};
-use crate::retention::{RetentionCoverage, RetentionObservation, RetentionSnapshot};
+use super::{CleanupCapture, CleanupHorizon, CleanupRow, PostgresCleanupPin, read};
+use crate::{
+    diagnostic_incident::PostgresDiagnosticIncident,
+    retention::{RetentionCoverage, RetentionObservation, RetentionSnapshot},
+};
 use culprit_model::Counter;
-use culprit_model::{StateSourceCoverage, resources::CLEANUP_SLOT_ATTENTION_XIDS};
-use culprit_protocol::{StateSnapshotDescription, text_query::Row};
+use culprit_model::{
+    StateSourceCoverage,
+    resources::{CLEANUP_SLOT_ATTENTION_XIDS, CleanupHolder},
+};
+use culprit_protocol::{
+    StateSnapshotDescription,
+    diagnostic_revision::{AfterRestart, IncidentRecovery, NativeIncident},
+    text_query::Row,
+};
 
 const AT: &str = "2026-11-13T08:00:00Z";
 
@@ -166,4 +176,26 @@ fn a_shared_snapshot_rejects_an_out_of_database_holder_before_removing_context()
     assert_eq!(read, original);
     read.share_for_database("shop").unwrap();
     assert!(read.is_valid());
+}
+
+#[test]
+fn a_pin_needs_a_transaction_and_only_that_of_a_session_ends_with_the_server() {
+    let pin = |holder, native_xid: &str| {
+        let pin = PostgresCleanupPin {
+            holder,
+            name: "orders".into(),
+            horizon: CleanupHorizon::Data,
+            native_xid: native_xid.into(),
+        };
+        PostgresDiagnosticIncident::PostgresCleanupHorizon { pin: Box::new(pin) }
+    };
+    for (holder, over) in [
+        (CleanupHolder::Session, AfterRestart::Over),
+        (CleanupHolder::PreparedTransaction, AfterRestart::GoesOn),
+        (CleanupHolder::ReplicationSlot, AfterRestart::GoesOn),
+    ] {
+        assert!(pin(holder, "1234").is_valid());
+        assert_eq!(pin(holder, "1234").recovery_policy(), IncidentRecovery::Listed(over), "{holder:?}");
+        assert!(!pin(holder, "2").is_valid(), "{holder:?} with a number that no transaction gets");
+    }
 }

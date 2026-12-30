@@ -333,3 +333,6 @@ macro_rules! own_incidents {
     // A name for the one field of a variant, which only the pattern of a variant with a field may have.
     (@bind $name:ident $case:ty) => { $name };
 }
+
+#[cfg(test)]
+mod tests;

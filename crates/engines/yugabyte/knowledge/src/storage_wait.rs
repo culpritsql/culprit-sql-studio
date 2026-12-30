@@ -410,6 +410,10 @@ mod tests {
         assert!(request.request.names(&row(point.key().unwrap())));
         let other = YsqlStorageRequest { request_id: OTHER.into(), ..request.request.clone() };
         assert!(!other.names(&row(point.key().unwrap())), "the row of another request");
+        assert!(request.request.can_open_from(&row(point.key().unwrap())));
+        assert!(!other.can_open_from(&row(point.key().unwrap())), "the row of another request");
+        let elsewhere = NativeRecordIdentity::Operational { source: "sessions".into(), key: point.key().unwrap() };
+        assert!(!request.request.can_open_from(&elsewhere), "the same key in another source");
         assert!(
             replay(&point, &crate::evidence::ysql_operational_source("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), end)
                 .is_none()

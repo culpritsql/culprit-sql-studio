@@ -301,6 +301,9 @@ mod tests {
         };
         assert_eq!(interval.increase(), Some(3));
         assert!(interval.matches_sample(&database, &header, &row()));
+        assert!(interval.accepts_identity(&interval.after.reference.native_key));
+        let another = NativeRecordIdentity::Operational { source: native.into(), key: digest(b"another row") };
+        assert!(!interval.accepts_identity(&another));
         assert!(PostgresErrorReadings::from_samples(&database, &header, [row(), row()]).is_err());
         let mut replaced = counters.clone();
         replaced.identity = replaced.identity.qualified("subid", "43");

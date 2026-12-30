@@ -193,3 +193,58 @@ fn local_interval(row: &MssqlAgentHistory) -> Option<(NaiveDateTime, NaiveDateTi
     let seconds = i64::try_from(row.elapsed_seconds()?).ok()?;
     Some((start, start.checked_add_signed(TimeDelta::try_seconds(seconds)?)?))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agent_jobs::{HISTORY, tests::metadata};
+    use culprit_model::UtcInstant;
+
+    const AT: &str = "2026-12-30T08:00:00Z";
+
+    struct Row {
+        key: String,
+        run: MssqlAgentHistory,
+    }
+
+    impl AgentObservation for Row {
+        fn agent_sample(&self) -> Option<AgentSampleRef<'_>> {
+            Some(AgentSampleRef { source: HISTORY, key: &self.key, row: AgentRowRef::History(&self.run) })
+        }
+    }
+
+    fn row(step_id: &str, run_status: i32) -> Row {
+        let run = MssqlAgentHistory {
+            observed_at: UtcInstant::parse(AT).unwrap(),
+            job_id: "aa100000-0000-0000-0000-000000000001".into(),
+            instance_id: "41".into(),
+            step_id: step_id.into(),
+            stored_step_name: None,
+            run_status,
+            run_date: "20261230".into(),
+            run_time: "75500".into(),
+            run_duration: "10".into(),
+            sql_message_id: "0".into(),
+            sql_severity: "0".into(),
+            retries_attempted: "0".into(),
+            reported_server: None,
+        };
+        Row { key: run.key().unwrap(), run }
+    }
+
+    #[test]
+    fn only_the_record_of_the_whole_job_says_how_a_run_ended() {
+        let metadata = metadata(8);
+        let original = AgentOriginal { metadata: &metadata, bounds: ObservationBounds::new(AT, AT).unwrap() };
+        let (whole_job, one_step) = ("0", "1");
+        let (failed, succeeded) = (0, 1);
+
+        assert!(original.failed_run(&row(whole_job, failed)).is_some());
+        assert!(original.failed_run(&row(whole_job, succeeded)).is_none());
+        assert!(original.failed_run(&row(one_step, failed)).is_none());
+
+        assert!(original.work(&row(whole_job, succeeded)).is_some_and(|(_, work)| work.went_well.is_some()));
+        assert!(original.work(&row(whole_job, failed)).is_none());
+        assert!(original.work(&row(one_step, succeeded)).is_none());
+    }
+}

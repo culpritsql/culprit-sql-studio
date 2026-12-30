@@ -87,3 +87,21 @@ impl LastNumbers {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_protocol::diagnostic_revision::NativeIncident;
+
+    #[test]
+    fn the_last_numbers_need_a_sequence_and_few_steps() {
+        let is_valid = |sequence: &str, steps| {
+            let case = LastNumbers { sequence: sequence.into(), remaining_steps: NonZeroU16::new(steps) };
+            PostgresDiagnosticIncident::SequenceBoundary(case).is_valid()
+        };
+        assert!(is_valid("orders_id_seq", 0), "none is left");
+        assert!(is_valid("orders_id_seq", LowSequenceHeadroom::FEW_STEPS_LIMIT));
+        assert!(!is_valid("orders_id_seq", LowSequenceHeadroom::FEW_STEPS_LIMIT + 1));
+        assert!(!is_valid("", 1), "no sequence");
+    }
+}
