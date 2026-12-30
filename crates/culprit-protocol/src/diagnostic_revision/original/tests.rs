@@ -59,6 +59,24 @@ fn a_read_that_cannot_tell_ends_no_listed_state() {
     assert!(proof(&read(4, 6), &seen_since).is_none(), "it could have looked before that");
 }
 
+/// The login may not read one sequence. That says nothing about another one, whose row shows that it's all right again.
+#[test]
+fn a_healthy_row_ends_its_incident_whatever_the_read_left_out_beside_it() {
+    let right = ReadLacks::Right { right: culprit_model::coverage::MissingRight::NotKnown };
+    for lacks in [ReadLacks::Part, right] {
+        let mut healthy = read(5, 6);
+        healthy.complete.clear();
+        healthy.partial.insert("waits".to_owned(), lacks);
+        assert!(proof(&healthy, &incident(Signal::Listed)).is_none(), "the row could be what it left out");
+        healthy.healthy.insert(TASK.clone(), evidence("later"));
+        let ended = proof(&healthy, &incident(Signal::Listed));
+        assert!(matches!(ended, Some(DiagnosticRecoveryProof::ObservedHealthySubject { .. })), "{ended:?}");
+        let mut seen_since = incident(Signal::Listed);
+        seen_since.last_seen_at = at(7);
+        assert!(proof(&healthy, &seen_since).is_none(), "an older read came later");
+    }
+}
+
 /// A statement that got slower: each read only has a running total, and the row can be another one the next time.
 #[test]
 fn what_only_two_reads_show_is_over_when_two_later_ones_show_it() {

@@ -231,26 +231,29 @@ impl RecoveryInventory {
             return false;
         }
         let read_afterwards = || self.was_read_after(scope, history);
-        // The counters of one subject are exact, whatever the read had no room for.
-        if let DiagnosticRecoveryProof::ObservedHealthySubject { compared_with: Some(_), observed_at, .. } = proof {
-            return observed_at == &self.until && read_afterwards();
+        // A row is exact about its own subject, whatever the read had no room for or the login may not see beside it.
+        if let DiagnosticRecoveryProof::ObservedHealthySubject { compared_with, observed_at, .. } = proof {
+            let is_read =
+                self.complete.get(source) == Some(&SourceState::Collected) || self.partial.contains_key(source);
+            return (compared_with.is_some() || is_read) && observed_at == &self.until && read_afterwards();
         }
-        let Some(state) = self.complete.get(source) else { return false };
+        if !self.complete.contains_key(source) {
+            return false;
+        }
         match (proof, history.signal.recovery_basis()) {
             (DiagnosticRecoveryProof::CompleteScope { .. }, RecoveryBasis::Population { quiet_for, .. }) => {
                 read_afterwards() && (self.until.datetime() - last_seen).to_std().unwrap_or_default() >= quiet_for
             }
             (DiagnosticRecoveryProof::CompleteScope { .. }, RecoveryBasis::Listed(_)) => read_afterwards(),
             (DiagnosticRecoveryProof::CompleteScope { .. }, _) => false,
-            (DiagnosticRecoveryProof::ObservedHealthySubject { observed_at, .. }, _) => {
-                *state == SourceState::Collected && observed_at == &self.until && read_afterwards()
-            }
             (DiagnosticRecoveryProof::ReplicationGaugeReturned { observed_at, .. }, _) => {
                 self.complete.len() == self.declared && observed_at == &self.until && last_seen <= self.from.datetime()
             }
-            // Hours come from a history, never from what a source has now. A new process needs no inventory.
+            // The rows of a subject are decided above. Hours come from a history, never from what a source has now. A new
+            // process needs no inventory.
             (
-                DiagnosticRecoveryProof::QuietHours { .. }
+                DiagnosticRecoveryProof::ObservedHealthySubject { .. }
+                | DiagnosticRecoveryProof::QuietHours { .. }
                 | DiagnosticRecoveryProof::HistoryReplaced { .. }
                 | DiagnosticRecoveryProof::ServerRestarted { .. }
                 | DiagnosticRecoveryProof::AnotherCopyTookOver { .. },
