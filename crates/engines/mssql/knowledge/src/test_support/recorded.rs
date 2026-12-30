@@ -405,8 +405,10 @@ pub struct Asked {
 pub enum OnlyRead {
     /// Its server has a copy of the primary's database. The catalog is the primary's, too.
     IsACopy,
-    /// Somebody set it to read-only, or it is a snapshot.
+    /// Somebody set it to read-only.
     IsSetSo,
+    /// It shows another database of its own server as it was. Its server still has the only one that can be written.
+    IsASnapshot,
 }
 
 /// One server that answers a read, with the subject that it proves.
@@ -504,19 +506,36 @@ impl Recorded {
 
     /// The same server when its database only can be read. It says so in all of its answers, and nothing else is different.
     pub fn read_only(&self, why: OnlyRead) -> Self {
-        let there = |(name, value): (&str, &Val)| {
+        self.saying(|name, value| {
             let is_writable =
                 name.ends_with("updateability") && matches!(value, Val::Text(text) if text == "READ_WRITE");
-            let is_set = name == "is_read_only" && why == OnlyRead::IsSetSo;
-            let said = if is_writable {
-                Val::Text("READ_ONLY".into())
+            let is_set = name == "is_read_only" && why != OnlyRead::IsACopy
+                || name == "database_is_snapshot" && why == OnlyRead::IsASnapshot;
+            // The samples of its load say what it was. One that somebody set to read-only is still the primary.
+            let is_no_primary = name == "replica_role" && *value == Val::Int(0) && why == OnlyRead::IsACopy;
+            if is_writable {
+                Some(Val::Text("READ_ONLY".into()))
             } else if is_set {
-                Val::Bool(true)
+                Some(Val::Bool(true))
             } else {
-                value.clone()
-            };
-            (name.to_owned(), said)
-        };
+                is_no_primary.then_some(Val::Int(1))
+            }
+        })
+    }
+
+    /// The same database in Azure on a tier whose copies have no ID. All that are only read have the same name there.
+    pub fn without_replica_id(&self) -> Self {
+        self.saying(|name, value| match (name, value) {
+            ("replica_id", Val::Text(_)) => Some(Val::Null),
+            ("database_edition", Val::Text(tier)) if tier == "Hyperscale" => Some(Val::Text("BusinessCritical".into())),
+            _ => None,
+        })
+    }
+
+    /// The same server with another value wherever `other` has one.
+    fn saying(&self, other: impl Fn(&str, &Val) -> Option<Val>) -> Self {
+        let there =
+            |(name, value): (&str, &Val)| (name.to_owned(), other(name, value).unwrap_or_else(|| value.clone()));
         let row = |row: &NativeRow| NativeRow::new(row.columns().map(there));
         let all =
             |answers: &[Answer]| answers.iter().map(|(parts, rows)| (*parts, rows.iter().map(row).collect())).collect();
@@ -823,7 +842,8 @@ fn with_log_limits(database: &NativeRow) -> NativeRow {
         ("configured_log_workload_group", Val::Int(9_007_199_254_740_993)),
         ("configured_log_resource_pool", Val::Int(0)),
         ("configured_log_instance", Val::Null),
-        ("configured_log_observed_at", Val::Text(AT.into())),
+        // They come with the first question of a read, before a copy says which one it is.
+        ("configured_log_observed_at", Val::Text("2020-01-01T05:59:59Z".into())),
     ];
     NativeRow::new(database.columns().map(|(name, value)| (name, value.clone())).chain(limits))
 }
@@ -846,6 +866,10 @@ fn on(product: Product, row: &NativeRow) -> NativeRow {
 }
 
 const PAGE_SERVERS: &str = "request_page_server_read_capability";
+/// What the answers of Azure call the one database that a connection reaches there.
+const NAME: &str = "shop";
+/// Every server has these too.
+const SYSTEM: [&str; 4] = ["master", "model", "msdb", "tempdb"];
 
 fn value_on(product: Product, column: &str, recorded: &Val) -> Val {
     match column {
@@ -858,6 +882,11 @@ fn value_on(product: Product, column: &str, recorded: &Val) -> Val {
         "incarnation" | "logical_database_guid" if matches!(recorded, Val::Text(_)) => Val::Text(DATABASE.into()),
         "physical_incarnation" | "physical_database_guid" if matches!(recorded, Val::Text(_)) => {
             Val::Text(PHYSICAL.into())
+        }
+        "database_name" | "catalog_database_name"
+            if product.edition() == 5 && matches!(recorded, Val::Text(name) if !SYSTEM.contains(&name.as_str())) =>
+        {
+            Val::Text(NAME.into())
         }
         // The rows of the catalog come from a database with another number.
         "database_id" if *recorded == Val::Int(5) => Val::Int(RECORDED_DATABASE),

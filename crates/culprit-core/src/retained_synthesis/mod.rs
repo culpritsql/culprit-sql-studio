@@ -22,7 +22,7 @@ impl crate::telemetry::CollectionDescription {
         owner: culprit_model::Engine,
     ) -> culprit_model::Result<culprit_evidence::original_projection::deadlocks::History<'_>> {
         let invalid = || culprit_model::error::Error::invalid(culprit_model::t!("collection.invalid_source"));
-        if !self.is_partition_qualified() {
+        if !self.partition.places_events() {
             return Err(invalid());
         }
         let history = self.observation.events().ok_or_else(invalid)?;

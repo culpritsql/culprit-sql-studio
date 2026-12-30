@@ -6,8 +6,11 @@ use culprit_protocol::{
     CollectionStop, CollectionTarget, DiagnosticInputIneligibility, QueryIdGeneration, QueryIdOwner, SourcePartition,
 };
 
-use crate::local_source::Context;
-use crate::row::{NativeRow, integer, text};
+use crate::{
+    dataset::is_about_the_database,
+    local_source::Context,
+    row::{NativeRow, integer, text},
+};
 use culprit_protocol::query_definitions::{DefinitionSource, StatementReferencesExt};
 
 /// Query Store binds signed 64-bit native identifiers. Signs, separators and
@@ -117,7 +120,7 @@ pub fn query_store_owner(
     partition: &SourcePartition,
     query_ids: &QueryIdGeneration,
 ) -> Option<QueryIdOwner> {
-    (*partition == SourcePartition::Target && target.engine() == crate::ID).then(|| query_ids.owner(target)).flatten()
+    is_about_the_database(target, partition).then(|| query_ids.owner(target)).flatten()
 }
 
 /// Query Store's logical namespace needs no invented acquisition context from a runtime interval.

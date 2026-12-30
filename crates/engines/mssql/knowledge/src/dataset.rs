@@ -172,6 +172,14 @@ impl LocalResourceRead {
     }
 }
 
+/// Whether this answer is about the database itself: its objects and its Query Store, which are the same on each of its
+/// copies. A read names the server that answered, except on the copy in Azure that takes the writes: a database has only
+/// one of those.
+pub(crate) fn is_about_the_database(target: &CollectionTarget, partition: &SourcePartition) -> bool {
+    target.engine() == crate::ID
+        && (*partition == SourcePartition::Target || LocalResourceRead::Catalog.accepts_partition(target, partition))
+}
+
 pub(crate) const MEMBER_READS: MemberReads<MssqlDataset> = MemberReads {
     of_one_member: |dataset| LocalResourceRead::for_dataset(dataset).is_some(),
     names_member: |dataset, target, partition| {

@@ -6,7 +6,7 @@ use super::{
 use crate::telemetry::{
     CollectionDescription, DiagnosticInputQualification, DiagnosticOriginalCondition, DiagnosticSourceKind,
     EngineCondition, EngineConditionSource, EngineIncident, ProviderIncident, SourceObservation,
-    StateSnapshotDescription, TelemetryCollection, diagnostic_original_input_qualification,
+    StateSnapshotDescription, TelemetryCollection, TelemetryRecord, diagnostic_original_input_qualification,
     diagnostic_original_source_kind,
 };
 use culprit_clickhouse_knowledge::own_conditions::{ClickhouseCondition, ClickhouseConditionFamily};
@@ -462,10 +462,8 @@ fn every_kind_of_moment_says_what_shows_an_old_one_and_every_state_what_a_restar
     }
 }
 
-/// The report about deadlocks links each of them to its incident. An old one has none, so there must be no link either.
-#[test]
-fn a_saved_deadlock_names_an_incident_only_if_it_was_news_when_it_was_read() {
-    use crate::telemetry::TelemetryRecord;
+/// A deadlock that `partition` had at 03:12, read at `observed_at`.
+fn a_saved_deadlock(partition: SourcePartition, observed_at: &str) -> (CollectionDescription, TelemetryRecord) {
     use culprit_model::deadlock::{DeadlockPattern, DeadlockProcess};
     use culprit_protocol::{DeadlockEvent, EventHistoryDescription};
 
@@ -480,33 +478,70 @@ fn a_saved_deadlock_names_an_incident_only_if_it_was_news_when_it_was_read() {
         resources: vec![],
         pattern: DeadlockPattern::Cycle,
     });
+    let source = CollectionDescription {
+        target: DatabaseIdentity::server(MSSQL, "db", "fixture.invalid", 1433, None).into(),
+        partition,
+        source: culprit_model::coverage::sources::DEADLOCKS.into(),
+        continuity: culprit_model::SourceContinuity::Unverified,
+        observation: SourceObservation::event_history(EventHistoryDescription {
+            from: "2026-10-01T03:00:00Z".into(),
+            until: "2026-10-01T04:00:00Z".into(),
+            observed_at: observed_at.into(),
+            retained_from: Some("2026-10-01T03:00:00Z".into()),
+            read_until: None,
+            next: None,
+            history_complete: true,
+            unavailable_error: None,
+        }),
+    };
+    (source, deadlock)
+}
+
+fn incident_of_a_deadlock(source: &CollectionDescription, deadlock: &TelemetryRecord) -> Option<culprit_model::Digest> {
+    let mut evidence = reference("deadlock");
+    evidence.stream = TelemetryStream::DeadlockEvents;
+    evidence.batch_id = batch_id("deadlock", evidence.stream).unwrap();
+    evidence.source_scope_id = source.diagnostic_scope().unwrap().receipt_scope_id().unwrap();
+    evidence.native_key = deadlock.native_identity();
+    DiagnosticEpisode::opened_by_row(source, deadlock, &evidence).unwrap()
+}
+
+/// The report about deadlocks links each of them to its incident. An old one has none, so there must be no link either.
+#[test]
+fn a_saved_deadlock_names_an_incident_only_if_it_was_news_when_it_was_read() {
     let incident = |observed_at: &str| {
-        let source = CollectionDescription {
-            target: DatabaseIdentity::server(MSSQL, "db", "fixture.invalid", 1433, None).into(),
-            partition: SourcePartition::Target,
-            source: culprit_model::coverage::sources::DEADLOCKS.into(),
-            continuity: culprit_model::SourceContinuity::Unverified,
-            observation: SourceObservation::event_history(EventHistoryDescription {
-                from: "2026-10-01T03:00:00Z".into(),
-                until: "2026-10-01T04:00:00Z".into(),
-                observed_at: observed_at.into(),
-                retained_from: Some("2026-10-01T03:00:00Z".into()),
-                read_until: None,
-                next: None,
-                history_complete: true,
-                unavailable_error: None,
-            }),
-        };
-        let mut evidence = reference("deadlock");
-        evidence.stream = TelemetryStream::DeadlockEvents;
-        evidence.batch_id = batch_id("deadlock", evidence.stream).unwrap();
-        evidence.source_scope_id = source.diagnostic_scope().unwrap().receipt_scope_id().unwrap();
-        evidence.native_key = deadlock.native_identity();
-        DiagnosticEpisode::opened_by_row(&source, &deadlock, &evidence).unwrap()
+        let (source, deadlock) = a_saved_deadlock(SourcePartition::Target, observed_at);
+        incident_of_a_deadlock(&source, &deadlock)
     };
     assert!(incident("2026-10-01T04:00:00Z").is_some());
     assert!(incident("2026-10-03T03:12:00Z").is_some(), "exactly two days");
     assert_eq!(incident("2026-10-03T03:12:01Z"), None);
+}
+
+/// A deadlock says itself when it happened. So the copy that had it is enough, also if it hides when it was started. A
+/// server that doesn't even say which one it is has no deadlock that anybody could find again.
+#[test]
+fn a_deadlock_needs_the_copy_that_had_it_and_not_its_start() {
+    use culprit_protocol::CaptureExport as _;
+
+    let copy = SharedResourceIdentity {
+        engine: MSSQL,
+        kind: SharedResourceKind::Node,
+        namespace: culprit_model::NativeIdentity::new("logical"),
+        native: culprit_model::NativeIdentity::new("copy"),
+    };
+    let known = |member: Option<&SharedResourceIdentity>, epoch: Option<&str>| {
+        let partition = SourcePartition::InstanceLocal { member: member.cloned(), epoch: epoch.map(str::to_owned) };
+        let (source, deadlock) = a_saved_deadlock(partition, "2026-10-01T04:00:00Z");
+        let capture = culprit_model::CaptureIdentity { observation_id: "a-read".into(), revision: None };
+        let is_exported = TelemetryRecord::export(&source, &capture, deadlock.clone()).is_ok();
+        assert_eq!(source.partition_is_consistent(), is_exported);
+        is_exported && incident_of_a_deadlock(&source, &deadlock).is_some()
+    };
+    assert!(known(Some(&copy), Some("first")));
+    assert!(known(Some(&copy), None));
+    assert!(!known(None, Some("first")));
+    assert!(!known(None, None));
 }
 
 #[test]

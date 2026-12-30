@@ -9,13 +9,14 @@ use crate::{
     sql_parameter::SqlParameter,
     test_support::{
         self,
-        recorded::{Asked, Recorded},
+        recorded::{Asked, OnlyRead, Recorded},
         saved::{Fact, Source},
     },
 };
 use culprit_model::{Result, SourceState, error::SourceRefusal};
 use culprit_protocol::{
-    CollectionBudget, CollectionSubject, NativeReadContext, SourcePartition, SourceShutdown, recipes::ReadUse,
+    CollectionBudget, CollectionSubject, NativeReadContext, SourcePartition, SourceShutdown,
+    collector_fleet::MissingIdentity, recipes::ReadUse,
 };
 use std::{ops::Range, pin::Pin};
 
@@ -145,6 +146,7 @@ impl ReadVisitor for Points {
             for server in &Recorded::of(R::NAME.recipe()) {
                 rows_come_from_one_proven_owner::<R>(server).await;
                 a_row_of_another_database_ends_the_read::<R>(server).await;
+                a_copy_that_hides_its_start_answers_for_its_own_time::<R>(server).await;
             }
         })
     }
@@ -240,6 +242,37 @@ async fn a_row_of_another_database_ends_the_read<R: PointRead>(server: &Recorded
         named += u32::from(io.said);
     }
     assert!(named > 0, "{on}: no row says which database it's from");
+}
+
+/// Each readable copy has its own requests and counters. In an elastic pool it hides its start from most logins. Then it says
+/// which copy it is, and nobody may compare its rows with later ones.
+async fn a_copy_that_hides_its_start_answers_for_its_own_time<R: PointRead>(server: &Recorded) {
+    let on = format!("{} on a copy of {:?}", R::RECIPE.id.name(), server.product);
+    let copy = server.read_only(OnlyRead::IsACopy);
+    let ask = async |io: &mut Session<'_>| take(Point::<R>::default(), opening::<R>(&copy), io).await;
+    // Some have an answer only on the primary, and some belong to the whole server.
+    let Ok(whole) = ask(&mut Session::new(&copy)).await else { return };
+    if server.product.edition() != 5 || whole.frame.partition.member().is_none() {
+        return;
+    }
+    let hidden = epoch_fields(false).into_iter().map(|(column, value)| Says(0..usize::MAX, column, value));
+    let taken = ask(&mut Session::saying(&copy, hidden)).await;
+    // A pool goes on for longer than a copy, and rows of two copies would look like one series.
+    if copy.subject != CollectionSubject::Database {
+        let refusal = taken.err().and_then(|error| error.diagnostic().and_then(|said| said.refusal.clone()));
+        let role =
+            SourceRefusal::MissingRight { rights: vec!["##MS_ServerStateReader##".into()], every_read_asks: None };
+        assert_eq!(refusal, Some(role), "{on}");
+        return;
+    }
+    let taken = taken.unwrap_or_else(|error| panic!("{on}: {error:?}"));
+    assert!(matches!(taken.confirmed, Ok(true)), "{on}: {:?}", taken.confirmed);
+    let (seen, coverage) = (whole.frame.coverage, taken.frame.coverage);
+    assert_eq!((whole.frame.partition.hidden_part(), &seen.unplaced), (None, &None), "{on}");
+    assert_eq!(taken.frame.partition.hidden_part(), Some(MissingIdentity::Epoch), "{on}");
+    let has_read = seen.state != SourceState::NotApplicable;
+    assert_eq!(coverage.unplaced.is_some(), has_read, "{on}: {coverage:?}");
+    assert_eq!((coverage.complete_scope, coverage.records), (false, seen.records), "{on}: {coverage:?}");
 }
 
 #[tokio::test]
@@ -398,11 +431,7 @@ async fn knows_its_database_where_the_server_hides_itself<R: SelectedRead>(
     }
     let taken = ask(&mut Session::saying(server, hidden(always.clone()).chain(named()))).await.unwrap();
     assert!(matches!(taken.confirmed, Ok(true)), "{on}: {:?}", taken.confirmed);
-    assert_eq!(
-        taken.frame.context.partition.hidden_part(),
-        Some(culprit_protocol::collector_fleet::MissingIdentity::Epoch),
-        "{on}"
-    );
+    assert_eq!(taken.frame.context.partition.hidden_part(), Some(MissingIdentity::Epoch), "{on}");
     is_saved_as_one_capture_of_its_object(taken.frame);
 
     let refused = ask(&mut Session::saying(server, hidden(always.clone()).chain(copy(Val::Null)))).await.err();

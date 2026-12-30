@@ -81,7 +81,7 @@ impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, 
                     result.focus.database_writable,
                 )
             }
-            Self::CacheEntryMemoryScope { focus } => Some(focus.investigation_database_writable()),
+            Self::CacheEntryMemoryScope { focus } => Some(focus.context.database_writable),
             _ => None,
         }
     }

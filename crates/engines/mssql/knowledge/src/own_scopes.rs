@@ -83,7 +83,11 @@ where
                 SchedulerOriginal::of(source, snapshot).and_then(|read| metadata.original(read)).is_some()
             }
             Self::MssqlPoolSettingsScope { membership } => {
-                membership.fits_capture(source, snapshot) && partition.is_qualified_for(target)
+                // A readable copy can hide when it started. Its settings are then those of their own time.
+                let is_whole = snapshot.sources.iter().any(|source| source.complete_scope);
+                let is_known = partition.is_qualified_for(target)
+                    || !is_whole && crate::replica::is_database_copy(target, partition);
+                membership.fits_capture(source, snapshot) && is_known
             }
             Self::MssqlReplicationScope { scope, database_writable } => {
                 scope.fits_capture(source, snapshot, *database_writable)

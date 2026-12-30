@@ -30,12 +30,12 @@ pub struct PoolSettingsFrame {
     pub values: Vec<crate::catalog::settings::SettingRow>,
 }
 
-const MAX_TOTAL_QUERIES: u32 = 9;
+const MAX_TOTAL_QUERIES: u32 = 10;
 const PAGE_BYTES: u32 = 16 * 1024;
 const TOTAL_BYTES: u32 = 32 * 1024;
 
 pub fn bounded_budget(caller: &CollectionBudget) -> CollectionBudget {
-    // SET1 + Azure profile1 + initial member1 + clocks2 + pressure1 + layout1 + point1 + final member1.
+    // SET1 + Azure profile1 + initial member1 + which copy1 + clocks2 + pressure1 + layout1 + point1 + final member1.
     caller.intersection(&CollectionBudget {
         max_queries: MAX_TOTAL_QUERIES,
         max_snapshot_rows: MSSQL_POOL_SETTING_NAMES.len() as u32,

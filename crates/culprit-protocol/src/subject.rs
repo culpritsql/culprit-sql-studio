@@ -11,7 +11,7 @@ use culprit_model::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{collector_fleet::MissingIdentity, invalid_page, valid_key};
+use crate::{TelemetryStream, collector_fleet::MissingIdentity, invalid_page, valid_key};
 
 /// Stable namespace for a retained source, shared by exported captures and replay.
 pub const CAPTURE_SCOPE_DOMAIN: &str = "outbox-source-v1";
@@ -349,6 +349,35 @@ impl SourcePartition {
         }
     }
 
+    /// Whether an event with its own time is known by this. It needs the member that had it, and not the run of its server.
+    pub fn places_events(&self) -> bool {
+        self.is_qualified() || self.hidden_part() == Some(MissingIdentity::Epoch)
+    }
+
+    /// Whether it's known whose tables and settings this is about. A database with an incarnation keeps them when its server
+    /// starts again. So a copy that names itself doesn't have to say since when it runs. An engine only gives an incarnation
+    /// that stays for the whole life of the database, and the target also has the address. So a restored database on another
+    /// server is another target, even if it got the same one.
+    pub fn places_database(&self, target: &CollectionTarget) -> bool {
+        let has_its_own_id = || target.database().is_some_and(|database| database.incarnation.is_some());
+        self.is_qualified() || self.hidden_part() == Some(MissingIdentity::Epoch) && has_its_own_id()
+    }
+
+    /// Whether somebody can find a row of this stream again. Those of a history are known by the server that they are from.
+    /// The others belong to their capture.
+    pub fn identifies_rows_of(&self, target: &CollectionTarget, stream: TelemetryStream) -> bool {
+        let is_known = match stream {
+            TelemetryStream::DeadlockEvents => self.places_events(),
+            TelemetryStream::QueryDefinitions
+            | TelemetryStream::PlanDefinitions
+            | TelemetryStream::QueryRuntime
+            | TelemetryStream::QueryWaits
+            | TelemetryStream::ResourceSamples => self.is_qualified(),
+            _ => return true,
+        };
+        is_known && !matches!(target, CollectionTarget::ConfiguredConnection(_))
+    }
+
     /// What a question about one native process lacks here. A target namespace never names a process.
     pub fn missing_part(&self) -> Option<MissingIdentity> {
         match self {
@@ -535,11 +564,10 @@ impl NativeReadContext {
     /// Enough for rows that the database itself keeps: the server that has it names itself, or the database is known by its
     /// own incarnation. Then a copy has to say which one it is, but not since when it runs.
     pub fn names_its_database(&self) -> bool {
-        let Some(database) = self.target.database() else { return false };
-        let names_its_copy = || self.is_valid() && self.partition.hidden_part() == Some(MissingIdentity::Epoch);
-        self.has_qualified_local_owner()
-            || self.names_only_its_database()
-            || database.incarnation.is_some() && names_its_copy()
+        self.target.database().is_some()
+            && (self.partition != SourcePartition::Target || self.names_only_its_database())
+            && self.is_valid()
+            && self.partition.places_database(&self.target)
     }
 
     /// Exact source-owned local database/member/generation, without requiring a globally portable namespace.

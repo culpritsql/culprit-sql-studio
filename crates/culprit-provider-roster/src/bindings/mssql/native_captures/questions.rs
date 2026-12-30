@@ -418,8 +418,7 @@ async fn cache_entry(captures: &mut OwnedCaptures) -> Result<CollectionSelection
     let grants = SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::StatementGrants));
     let grants =
         Box::pin(captures.capture(CollectionSelection::plain_snapshot(grants), &CancellationToken::new())).await?;
-    let mut context = grants.source()?.snapshot_read_context()?;
-    context.database_writable = Some(true);
+    let context = grants.source()?.snapshot_read_context()?;
     let statement = grants.records.iter().find_map(|record| match &record.record {
         TelemetryRecord::Operational(row) => match row.body.engine_fact()? {
             EngineFact::Mssql(MssqlFact::MssqlStatementGrants(grant)) => Some(grant.context.clone()),

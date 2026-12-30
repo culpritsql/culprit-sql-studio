@@ -34,20 +34,43 @@ pub struct PlayedRow<'a, Record> {
 /// What a server said to a read, as far as a copy of its database has to say the same.
 #[derive(Debug)]
 pub struct Answered {
-    sources: Vec<(String, SourceState, Option<ErrorCode>)>,
+    sources: Vec<SaidSource>,
     rows: Vec<Value>,
+}
+
+#[derive(Debug)]
+struct SaidSource {
+    source: String,
+    state: SourceState,
+    error_code: Option<ErrorCode>,
+    /// The rows are there, and it says what the server hides about itself.
+    is_unplaced: bool,
+}
+
+impl SaidSource {
+    fn new(source: &StateSourceCoverage) -> Self {
+        let StateSourceCoverage { source: name, state, error_code, unplaced, .. } = source;
+        Self { source: name.clone(), state: *state, error_code: *error_code, is_unplaced: unplaced.is_some() }
+    }
+
+    fn says_as_much_as(&self, other: &Self) -> bool {
+        let has_read = matches!(other.state, SourceState::Collected | SourceState::Empty | SourceState::Partial);
+        self.source == other.source
+            && self.error_code == other.error_code
+            && (self.state == other.state || self.is_unplaced && has_read)
+    }
 }
 
 impl Answered {
     pub fn new<'a>(sources: impl IntoIterator<Item = &'a StateSourceCoverage>, rows: &[impl Serialize]) -> Self {
-        let said = |source: &StateSourceCoverage| (source.source.clone(), source.state, source.error_code);
         let rows = rows.iter().map(|row| serde_json::to_value(row).unwrap()).collect();
-        Self { sources: sources.into_iter().map(said).collect(), rows }
+        Self { sources: sources.into_iter().map(SaidSource::new).collect(), rows }
     }
 
     /// A value can be another one, because a row says which server it is from.
     fn says_as_much_as(&self, other: &Self) -> bool {
-        self.sources == other.sources
+        self.sources.len() == other.sources.len()
+            && self.sources.iter().zip(&other.sources).all(|(here, there)| here.says_as_much_as(there))
             && self.rows.len() == other.rows.len()
             && self.rows.iter().zip(&other.rows).all(|(here, there)| fills(here, there))
     }

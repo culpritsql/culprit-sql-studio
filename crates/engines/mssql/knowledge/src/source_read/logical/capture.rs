@@ -205,7 +205,9 @@ impl crate::session::StreamDeclaration for LogicalCapture {
                 if *owner != owner.recheck(io, &self.host, self.port).await? {
                     return Ok(SnapshotRecheck::changed());
                 }
-                (native_clock(io).await?.0, None, true, None)
+                let unplaced = owner.unplaced().map(Box::new);
+                let is_placed = unplaced.is_none();
+                (native_clock(io).await?.0, unplaced, is_placed, None)
             }
             Authority::Server(before) => {
                 let after = before.recheck(io, &self.host, self.port).await?;

@@ -56,6 +56,24 @@ async fn the_primary_is_the_database_and_a_copy_says_which_server_it_is() {
     assert!(primary != copy);
 }
 
+/// Nobody has seen yet whether a named replica has the ID of its primary or one of its own. Its name is enough.
+#[tokio::test]
+async fn a_named_replica_is_a_database_of_its_own() {
+    let primary = read(vec![named(text("READ_WRITE"))]).await.0.unwrap();
+    for incarnation in ["logical-guid", "an-id-of-its-own"] {
+        let own_name = [("database_name", text("shop_named")), ("incarnation", text(incarnation))];
+        let first = replace(&named(text("READ_ONLY")), &own_name);
+        let second = replace(&copy(&own_name), &[("catalog_database_name", text("shop_named"))]);
+        let replica = read(vec![first, second]).await.0.unwrap();
+        assert_ne!(replica.database(), primary.database(), "{incarnation}");
+        assert_eq!(replica.database().database, "shop_named");
+        assert!(
+            !replica.is_writable() && replica.partition().unwrap().is_qualified(),
+            "it still says which copy it is"
+        );
+    }
+}
+
 #[tokio::test]
 async fn two_copies_and_two_starts_of_one_copy_are_three_servers() {
     let first = copied(&[]).await;
@@ -72,12 +90,10 @@ async fn a_copy_that_hides_its_start_still_answers_and_one_without_a_name_does_n
     let hidden = copied(&epoch_fields(false)).await;
     assert!(matches!(hidden.partition().unwrap(), SourcePartition::InstanceLocal { member: Some(_), epoch: None }));
     assert!(!hidden.is_writable());
-    let (context, answer) = hidden.context_of_one_read(UNTIL, UNTIL).unwrap();
+    let context = hidden.read_context(UNTIL, UNTIL).unwrap();
     assert_eq!((context.partition, context.database_writable), (hidden.partition().unwrap(), Some(false)));
-    assert_eq!(answer.unwrap().right.as_deref(), Some("##MS_ServerStateReader##"));
-    let refused = hidden.read_context(UNTIL, UNTIL).unwrap_err();
-    assert!(refused.message.contains("##MS_ServerStateReader##"), "later reads can't go on from it: {refused:?}");
-    assert_eq!(copied(&[]).await.context_of_one_read(UNTIL, UNTIL).unwrap().1, None);
+    assert_eq!(hidden.unplaced().unwrap().right.as_deref(), Some("##MS_ServerStateReader##"));
+    assert_eq!(copied(&[]).await.unplaced(), None);
 
     let nameless = read(vec![named(text("READ_ONLY")), copy(&[("replica_id", Val::Null)])]).await.0;
     let refused = nameless.err().expect("its rows could be of any copy");

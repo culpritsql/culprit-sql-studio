@@ -373,7 +373,7 @@ mod tests {
     #[test]
     fn a_failed_run_is_looked_up_only_in_its_own_query_store() {
         let (local, _) = crate::authority::fixture::local();
-        let CollectionTarget::Database(mut database) = local.target else { panic!("native database fixture") };
+        let CollectionTarget::Database(mut database) = local.target.clone() else { panic!("native database fixture") };
         database.incarnation = None;
         let shop = CollectionTarget::Database(database.clone());
         database.database = "stock".into();
@@ -385,8 +385,11 @@ mod tests {
             MssqlPrerequisite::<()>::ObservedQueryHistoryFailure { query: query.clone(), query_ids }
         };
         let found = |asked: &QueryIdGeneration, history: &QueryIdGeneration, answer: &CollectionTarget| {
-            let place = |target| (target, &SourcePartition::Target);
-            failed(asked).query_in(history, place(&shop), place(answer)).cloned()
+            // The history names no server, and the answer names the one that gave it.
+            let same = |by| failed(asked).query_in(history, (&shop, &SourcePartition::Target), (answer, by)).cloned();
+            let found = same(&SourcePartition::Target);
+            assert_eq!(same(&local.partition), found, "{answer:?}");
+            found
         };
         assert_eq!(found(&before, &before, &shop), Some(query.clone()));
         assert_eq!(found(&before, &before, &stock), None, "another database");

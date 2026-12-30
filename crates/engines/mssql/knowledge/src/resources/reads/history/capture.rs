@@ -87,7 +87,7 @@ impl ResourceScope for DatabaseScope {
         from: &str,
         until: &str,
     ) -> Result<(NativeReadContext, Option<UnplacedAnswer>)> {
-        context.context_of_one_read(from, until)
+        Ok((context.read_context(from, until)?, context.unplaced()))
     }
     fn owner(&self, context: &Self::Context) -> Identity {
         Identity::Database(context.clone())

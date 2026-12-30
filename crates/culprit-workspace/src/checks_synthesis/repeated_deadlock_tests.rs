@@ -1,7 +1,11 @@
 //! Follows the same deadlock from read to read: each time it's an incident, and one finding says that it comes back.
 use culprit_core::{DerivedFinding, telemetry::*};
-use culprit_model::{Digest, Severity, SourceContinuity, ledger::EarlierPages};
-use culprit_protocol::{EventHistoryDescription, SourcePartition};
+use culprit_model::{
+    Digest, NativeIdentity, Severity, SharedResourceIdentity, SharedResourceKind, SourceContinuity,
+    ledger::EarlierPages,
+};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{CollectionTarget, EventHistoryDescription, SourcePartition};
 
 use super::operational_tests::{
     RECORDED_AT, RetainedCaptureBuffer, after, complete_deadlock_history, diagnosed, display, policy,
@@ -10,9 +14,13 @@ use super::operational_tests::{
 use super::{case_reading::Claimed, repeated_wait_tests::keep};
 
 /// A read of six minutes with the same deadlock, which happened at the 55th minute of this hour.
-fn read_in(hour: u32, partition: SourcePartition) -> RetainedCaptureBuffer {
+fn read_in(hour: u32) -> RetainedCaptureBuffer {
+    read_from(hour, |_| ())
+}
+
+fn read_from(hour: u32, place: impl FnOnce(&mut CollectionDescription)) -> RetainedCaptureBuffer {
     let mut source = complete_deadlock_history("2020-01-01T11:56:00Z").source().clone();
-    source.partition = partition;
+    place(&mut source);
     source.continuity = SourceContinuity::Unverified;
     source.observation = SourceObservation::event_history(EventHistoryDescription {
         from: format!("2020-01-01T{hour:02}:50:00Z"),
@@ -56,7 +64,7 @@ fn incident(read: &RetainedCaptureBuffer, kept: &EarlierPages) -> (String, Strin
 #[test]
 fn each_deadlock_is_an_incident_and_the_third_of_a_day_is_one_finding_that_links_them() {
     let mut kept = EarlierPages::default();
-    let reads = [8, 9, 11].map(|hour| read_in(hour, SourcePartition::Target));
+    let reads = [8, 9, 11].map(read_in);
     let mut told = Vec::new();
     for (read, times) in reads.iter().zip([1, 2, 3]) {
         // The diagnosis can come before the check of the same read, and after it.
@@ -90,9 +98,17 @@ fn each_deadlock_is_an_incident_and_the_third_of_a_day_is_one_finding_that_links
 
 #[test]
 fn a_deadlock_that_no_incident_tells_is_a_finding_the_first_time() {
-    // The read doesn't say which server answered, so nobody can say whose incident it would be.
-    let partition = SourcePartition::InstanceLocal { member: None, epoch: Some("fixture-start".into()) };
-    let read = read_in(8, partition);
+    // A whole server that hides since when it runs. Its deadlocks are saved, and no incident can follow them.
+    let member = SharedResourceIdentity {
+        engine: engine_ids::MSSQL,
+        kind: SharedResourceKind::Instance,
+        namespace: NativeIdentity::new("fixture-network"),
+        native: NativeIdentity::new("db-host-1"),
+    };
+    let read = read_from(8, |source| {
+        source.target = CollectionTarget::Shared(member.clone());
+        source.partition = SourcePartition::InstanceLocal { member: Some(member), epoch: None };
+    });
     assert_eq!(diagnostic_original_source_kind(read.source()), None);
     let [row] = <[_; 1]>::try_from(found(&read, &mut EarlierPages::default())).ok().unwrap();
     assert!(row.finding.facts.incidents.is_empty());

@@ -18,7 +18,7 @@ use crate::rights;
 use crate::row::integer;
 use crate::safety::{Admission, DeclaredSql, Owner};
 use culprit_model::time::ObservationBounds;
-use culprit_model::{Error, ErrorCode, error::SourceRefusal};
+use culprit_model::{Error, ErrorCode, coverage::UnplacedAnswer, error::SourceRefusal};
 use culprit_protocol::{
     CollectionSubject, CollectionTarget, DatasetFields, RecipePurpose, SourcePartition, recipes::RecipeSubject,
 };
@@ -80,6 +80,8 @@ pub struct Context {
     pub partition: SourcePartition,
     /// The connection to a readable copy.
     generation: Option<u64>,
+    /// What a readable copy didn't say about its process.
+    hidden: Option<UnplacedAnswer>,
 }
 impl Context {
     pub async fn read(
@@ -113,6 +115,7 @@ impl Context {
             observed_at,
             partition: SourcePartition::Target,
             generation: None,
+            hidden: None,
         };
         if !context.membership.writable {
             context.generation = generation;
@@ -127,9 +130,10 @@ impl Context {
     async fn place_copy(&mut self, reader: &mut impl SqlServerSession, host: &str, port: u16) -> Result<()> {
         let (_, physical) = self.database.history_identity(host, port)?;
         let copy = copy_of(&self.database_identity, &physical, self.generation, reader, host, port).await?;
-        self.partition = match (&self.target, copy.unplaced()) {
+        self.hidden = copy.unplaced();
+        self.partition = match (&self.target, &self.hidden) {
             (CollectionTarget::Shared(_), Some(hidden)) => {
-                return Err(SourceRefusal::hidden_server(&hidden).into_error());
+                return Err(SourceRefusal::hidden_server(hidden).into_error());
             }
             (CollectionTarget::Shared(pool), None) => copy.partition_of_pool(pool)?,
             _ => {

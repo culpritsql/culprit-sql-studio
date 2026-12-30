@@ -124,13 +124,13 @@ impl CatalogScope<'_> {
 /// Where a catalog of the same database can be filed. [`qualify`] still judges each one that is there.
 pub fn places<S: CatalogSource>(primary: &S) -> Vec<SourcePartition> {
     let Some(scope) = primary.target().database().and(primary.catalog_scope()) else { return Vec::new() };
-    if !scope.partition.is_qualified() {
+    if !scope.partition.places_database(primary.target()) {
         return Vec::new();
     }
     let mut places = vec![scope.partition.clone()];
     let read_by = scope.owner.as_ref().map(|owner| owner.context().partition.clone());
     for place in std::iter::once(SourcePartition::Target).chain(read_by) {
-        if place.is_qualified() && !places.contains(&place) {
+        if place.places_database(primary.target()) && !places.contains(&place) {
             places.push(place);
         }
     }
@@ -150,7 +150,7 @@ pub fn qualify<'a, S: CatalogSource>(
     }
     let source = primary.catalog_scope()?;
     let catalog = candidate.catalog_scope()?;
-    if !source.partition.is_qualified() || !catalog.partition.is_qualified() {
+    if !source.partition.places_database(primary.target()) || !catalog.partition.places_database(candidate.target()) {
         return None;
     }
     let is_settings = dataset == &DatasetFields::Settings;
@@ -177,10 +177,10 @@ pub fn qualify<'a, S: CatalogSource>(
     qualified.then_some(catalog)
 }
 
-/// Whether the history of the whole database was read from the process that the catalog is of.
+/// Whether the history of the whole database was read from the server that the catalog is of.
 fn read_from(source: &CatalogScope<'_>, catalog: &CatalogScope<'_>, target: &CollectionTarget) -> bool {
     matches!(source.owner, Some(ReadOwner::HistoryAcquisition(owner))
-        if owner.has_qualified_local_owner()
+        if owner.names_its_database()
             && &owner.target == target
             && &owner.partition == catalog.partition)
 }

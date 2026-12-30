@@ -442,6 +442,11 @@ fn render_command(scope: &QueryStoreScope, command: Command<'_>, query: &str) ->
 #[cfg(test)]
 mod query_store_scope_tests {
     use super::*;
+    use crate::{
+        query_store::{population::Population, replicas::observed_catalog, settings::ACTUAL_STATE},
+        tests::healthy,
+    };
+    use culprit_model::{NativeIdentity, Platform, workload::RuntimePopulationMembership};
 
     #[test]
     fn unknown_is_the_default_plan_authority_and_shared_hint_wire_scope_is_explicit() {
@@ -467,6 +472,46 @@ mod query_store_scope_tests {
         let of_the_secondary = "EXEC sp_query_store_force_plan @query_id = 7, @plan_id = 8, @replica_group_id = 2;";
         assert_eq!(sql(group("2")).as_deref(), Some(of_the_secondary));
         assert_eq!(sql(QueryStoreScope::Unknown), None);
+    }
+
+    /// Whether the plans of the group `chosen` can be forced when the workload is of `read`. The server lists the groups, or
+    /// they come from the rows of a window.
+    fn can_manage(chosen: &str, read: i64, groups: &[i64], is_listed: bool) -> bool {
+        let groups = groups.iter().map(|id| Population::ReplicaGroup(*id));
+        let mut catalog = observed_catalog(groups, "2026-10-11T07:00:00Z", "2026-10-11T08:00:00Z").unwrap();
+        if is_listed {
+            catalog.membership = RuntimePopulationMembership::NativeCatalog;
+        }
+        let writes = healthy().setting(ACTUAL_STATE, "READ_WRITE").admit();
+        let fields = writes.base().fields();
+        let mut workload = fields.workload.clone().unwrap();
+        workload.kind = Some(WorkloadKind::IntervalHistory);
+        workload.population = Some(NativeIdentity::new(read.to_string()));
+        workload.population_catalog = Some(catalog);
+        QueryStoreScope::ReplicaGroup { id: chosen.into() }.can_manage(fields, Some(&workload))
+    }
+
+    #[test]
+    fn plans_are_forced_only_for_the_group_that_was_read_and_only_if_all_groups_are_known() {
+        assert!(can_manage("2", 2, &[1, 2], true));
+        assert!(!can_manage("1", 2, &[1, 2], true), "the numbers are of another group");
+        assert!(can_manage("1", 1, &[1], false), "without a list only the primary writes");
+        assert!(!can_manage("2", 2, &[2], false), "nobody knows which other groups there are");
+        assert!(!can_manage("1", 1, &[1, 2], false));
+    }
+
+    #[test]
+    fn a_hint_of_one_group_is_only_cleared_where_the_procedure_takes_a_group() {
+        let clears = |version: &str, platform, id: &str| {
+            let mut server = healthy().admit().base().fields().server.clone();
+            (server.version, server.platform) = (version.into(), platform);
+            QueryStoreScope::ReplicaGroup { id: id.into() }.can_clear_hints(&server)
+        };
+        let azure = [Platform::AzureSqlDatabase, Platform::AzureSqlManagedInstance].map(Some);
+        assert!(clears("16.0.4150.1", None, "1"), "the primary needs no group");
+        assert!(!clears("16.0.4150.1", None, "2"));
+        assert!(clears("17.0.1000.7", None, "2"));
+        assert!(azure.into_iter().all(|platform| clears("12.0.2000.8", platform, "2")));
     }
 
     #[test]

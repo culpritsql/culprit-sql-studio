@@ -59,7 +59,9 @@ fn settings_need_a_known_server_or_a_known_database() {
     // A service that hides its servers.
     assert!(from(SourcePartition::Target, Some("orders since March")));
     assert!(!from(SourcePartition::Target, None));
-    assert!(!from(server(None), Some("orders since March")), "nobody knows since when the server runs");
+    // Settings can be compared across a restart. So a copy that hides its start only has to say which one it is.
+    assert!(from(server(None), Some("orders since March")));
+    assert!(!from(server(None), None), "nobody knows which database has this address now");
 }
 
 #[test]

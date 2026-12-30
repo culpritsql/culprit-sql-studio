@@ -131,7 +131,7 @@ impl crate::session::FrozenDeclaration for Capture {
         if let Some(approval) = &self.profile
             && local.is_none()
         {
-            approval.guard().bind_native(&context, io.connection_generation())?;
+            approval.guard().bind_server(&context, owner.unplaced().as_ref(), io.connection_generation())?;
         }
         let version = match local {
             Some(local) => self.profile.as_ref().map(|_| LocalSettingsVersion {
@@ -176,7 +176,7 @@ impl crate::session::FrozenDeclaration for Capture {
                 (Identity::LocalDatabase(before), Identity::LocalDatabase(after)) => before.completed(after)?,
                 _ => original.context.clone(),
             };
-            approval.guard().verify_final(&context, io.connection_generation())?;
+            approval.guard().verify_server(&context, after.unplaced().as_ref(), io.connection_generation())?;
         }
         Ok(true)
     }

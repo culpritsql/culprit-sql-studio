@@ -142,6 +142,8 @@ impl<Dataset, Settings, Request, Blocking, Source: DiagnosticSource, Fact>
                     || snapshot.is_valid()
                         && snapshot.sources.iter().all(|source| !source.complete_scope || is_known(source))
             }
+            // Each event says itself when it happened. So the member that had it is enough.
+            Self::EventHistory { scope: None, .. } => partition.places_events(),
             // The provisional page supplies the names. Its final snapshot supplies the coverage.
             Self::PagedSnapshot { snapshot, header: None, scope: None } => {
                 partition.is_qualified() || snapshot.is_valid()

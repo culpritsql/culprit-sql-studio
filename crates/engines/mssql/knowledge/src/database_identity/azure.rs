@@ -135,20 +135,16 @@ impl AzureDatabase {
         }
     }
 
-    /// What a read says about its owner that later reads go on from. So a copy has to show which run of its server answered.
-    pub fn read_context(&self, from: &str, until: &str) -> Result<NativeReadContext> {
-        if let Self::Copy(context) = self {
-            context.require_run()?;
-        }
-        Ok(self.context_of_one_read(from, until)?.0)
-    }
-
-    /// For a read that needs its server for its own time only, with what the server hides about itself.
-    pub fn context_of_one_read(&self, from: &str, until: &str) -> Result<(NativeReadContext, Option<UnplacedAnswer>)> {
-        let hidden = match self {
+    /// What a copy hides about itself. The rows of the primary are the database's, so nobody asks which run answered.
+    pub fn unplaced(&self) -> Option<UnplacedAnswer> {
+        match self {
             Self::Primary { .. } => None,
             Self::Copy(context) => context.unplaced(),
-        };
+        }
+    }
+
+    /// Who answers this read, for its own time. A copy that hides its start has no run here, see [`Self::unplaced`].
+    pub fn read_context(&self, from: &str, until: &str) -> Result<NativeReadContext> {
         let context = NativeReadContext {
             target: self.database().clone().into(),
             partition: self.partition()?,
@@ -156,7 +152,7 @@ impl AzureDatabase {
             observed_until: until.to_owned(),
             database_writable: Some(self.is_writable()),
         };
-        context.is_valid().then_some((context, hidden)).ok_or_else(invalid_data)
+        context.is_valid().then_some(context).ok_or_else(invalid_data)
     }
 }
 

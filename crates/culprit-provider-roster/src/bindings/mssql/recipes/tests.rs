@@ -682,8 +682,8 @@ fn pool_governance_settings_are_one_closed_investigation_recipe_with_a_total_inc
     assert_eq!(recipe.selector, crate::mssql::selections::resource_pool_settings_selector());
     assert_eq!(recipe.purpose, RecipePurpose::Investigation);
     assert_eq!(recipe.admission, RecipeAdmission::Unqualified);
-    assert_eq!(recipe.budget.max_queries, 9);
-    assert_eq!(budgets::after_setup(recipe.budget.clone()).unwrap().max_queries, 8);
+    assert_eq!(recipe.budget.max_queries, 10, "a readable copy also says when its process started");
+    assert_eq!(budgets::after_setup(recipe.budget.clone()).unwrap().max_queries, 9);
     let original =
         CollectionBudget { max_queries: 7, total_timeout_ms: 1500, statement_timeout_ms: 500, ..Default::default() };
     let bounded = culprit_mssql::resources::pool::settings::bounded_budget(&original);

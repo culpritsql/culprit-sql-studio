@@ -79,7 +79,6 @@ impl MssqlReadableResourceHistory {
                 partition => partition.hidden_part() == Some(MissingIdentity::Epoch),
             }
             && ObservationBounds::new(&self.current_reader.observed_until, &self.history.observed_at).is_some()
-            && self.observed_role != Some(MssqlResourceReplicaRole::Primary)
             && (self.observed_role.is_some() || self.history.expected_samples == 0)
     }
 
@@ -201,7 +200,9 @@ pub(crate) mod tests {
         let mut history = valid_history();
         assert_eq!(history.coverage_state().unwrap(), SourceState::Partial);
         history.observed_role = Some(MssqlResourceReplicaRole::Primary);
-        assert!(history.coverage_state().is_err());
+        assert_eq!(history.coverage_state().unwrap(), SourceState::Partial, "its database is set to read-only");
+        history.observed_role = None;
+        assert!(history.coverage_state().is_err(), "its samples name no role");
         let mut missing_incarnation = valid_history();
         if let CollectionTarget::Database(database) = &mut missing_incarnation.current_reader.target {
             database.incarnation = None;

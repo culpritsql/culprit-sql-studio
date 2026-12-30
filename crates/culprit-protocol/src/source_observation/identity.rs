@@ -46,16 +46,7 @@ where
         let (target, partition) = source.target_partition();
         if source.observation().has_conflicting_scope()
             || !partition.is_valid_for(target)
-            || !partition.is_qualified_for(target)
-                && matches!(
-                    stream,
-                    TelemetryStream::QueryDefinitions
-                        | TelemetryStream::PlanDefinitions
-                        | TelemetryStream::QueryRuntime
-                        | TelemetryStream::QueryWaits
-                        | TelemetryStream::ResourceSamples
-                        | TelemetryStream::DeadlockEvents
-                )
+            || !partition.identifies_rows_of(target, stream)
         {
             return Err(invalid_source_partition());
         }

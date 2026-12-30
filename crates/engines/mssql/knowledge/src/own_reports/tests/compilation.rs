@@ -10,6 +10,7 @@ use crate::{
         reads::{compilation::CompilationLayout, fixture::compilation_row},
     },
     read_sources::query_store::QUERY_COMPILATION,
+    replica,
     row::{Val, replace},
     test_support::{
         engine,
@@ -18,12 +19,14 @@ use crate::{
 };
 use culprit_check_kit::own_reports::ReportContext;
 use culprit_model::{
-    EngineAccess, MeasurementScope, ScanReference, ServerInfo, SourceId, SourceOutcome, SourceState,
+    EngineAccess, MeasurementScope, NativeIdentity, ScanReference, ServerInfo, SharedResourceIdentity,
+    SharedResourceKind, SourceId, SourceOutcome, SourceState,
     error_detail::DeliveryProblem,
     plan::{DefinitionPayload, PayloadUnavailable},
 };
+use culprit_mssql_portable::reports::compilation::QueryStoreDefinitionNamespace;
 use culprit_protocol::{
-    CollectionTarget,
+    CollectionTarget, SourcePartition,
     captured_snapshot::{CapturedReadRef, CapturedSource, history::definitions::QueryDefinitionEvidence},
     own_scan::ScanFacts,
 };
@@ -149,6 +152,51 @@ fn a_published_comparison_limits_both_lists_and_observes_scan_disclosure() {
     assert!(!public.to_string().contains("private"));
     let local = query_compilation::try_shown(&report, granted_policy()).unwrap();
     assert_eq!(local["comparison"]["baseline"]["id"], "password=private");
+}
+
+/// All copies of a database have the same Query Store, so its history and an earlier read can be from another one.
+#[test]
+fn what_a_copy_read_belongs_to_the_query_store_of_its_database() {
+    let previous = inventory("2020-01-01T07:00:00Z", 1);
+    let definitions = Source::query_definitions(inventory("2020-01-01T08:00:00Z", 1).context);
+    let (then, now, texts) = (capture("then"), capture("now"), capture("definitions"));
+    let streams = vec![definitions.snapshot_population().unwrap()];
+    let texts = CapturedReadRef::new(&definitions, texts.capture, texts.manifest_sha256, streams).unwrap();
+    let read_by = |kind, name: &str, epoch: Option<&str>| {
+        let mut current = inventory("2020-01-01T08:00:00Z", 1);
+        let member = SharedResourceIdentity {
+            engine: crate::ID,
+            kind,
+            namespace: NativeIdentity::new("native-db").qualified("kind", replica::LOGICAL_DATABASE),
+            native: NativeIdentity::new(name).qualified("kind", replica::DATABASE_COMPUTE),
+        };
+        current.context.partition =
+            SourcePartition::InstanceLocal { member: Some(member), epoch: epoch.map(str::to_owned) };
+        let rows = statements(&current);
+        let mut beside = compared_with(previous.read(&then, &rows));
+        let selected_rows = 0;
+        beside.query_definitions = Some(QueryDefinitionEvidence {
+            source: &definitions,
+            read: &texts,
+            rows: &[],
+            selected_rows,
+            read_complete: true,
+        });
+        query_compilation::saved(&current.read(&now, &rows), &beside)
+    };
+    use SharedResourceKind::{Instance, Node, Pool};
+    for (kind, name, epoch) in [
+        (Node, "READ_ONLY", Some("start")),
+        (Node, "READ_ONLY", None),
+        (Node, "READ_WRITE", Some("start")),
+        (Instance, "a server of one's own", Some("start")),
+    ] {
+        let MssqlReport::QueryCompilation(report) = read_by(kind, name, epoch).unwrap() else { panic!("{name}") };
+        assert_eq!(report.definition_read.unwrap().namespace, QueryStoreDefinitionNamespace::Matched, "{name}");
+        assert_eq!(report.comparison.unwrap().issues, [], "{name}");
+    }
+    assert!(read_by(Node, "another copy", Some("start")).is_err(), "no copy of this database has such a name");
+    assert!(read_by(Pool, "READ_ONLY", Some("start")).is_err(), "a pool has no Query Store");
 }
 
 #[test]

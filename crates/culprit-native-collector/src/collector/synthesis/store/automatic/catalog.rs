@@ -61,7 +61,7 @@ fn family(companion: Companion) -> Result<String> {
 fn filed_at(source: &CollectionDescription, companion: Companion) -> Result<Option<String>> {
     let Some(database) = source.target.database() else { return Ok(None) };
     let is_certain = companion != Companion::StatementTexts || database.incarnation.is_some();
-    if !is_certain || !source.partition_is_consistent() || !source.partition.is_qualified() {
+    if !is_certain || !source.partition_is_consistent() || !source.partition.places_database(&source.target) {
         return Ok(None);
     }
     place(source, &source.partition).map(Some)

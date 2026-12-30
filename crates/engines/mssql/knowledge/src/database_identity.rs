@@ -67,6 +67,12 @@ const AZURE_RELATION: &str = "sys.dm_user_db_resource_governance WHERE database_
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DatabaseAuthority {
     pub database: String,
+    /// `logical_database_guid` of Azure SQL Database, "a unique identifier for a user database that remains unchanged through
+    /// the life of a user database". A restart, a failover and another service objective leave it as it is.
+    /// <https://learn.microsoft.com/en-us/sql/relational-databases/system-dynamic-management-views/sys-dm-user-db-resource-governor-azure-sql-database>
+    /// No page says what a copy or a restored database gets, so the address of the server has to be the same as well. If a
+    /// database restored under its old name on its old server gets the same one, it counts as the one before. Any other SQL
+    /// Server has none, because its `database_id` is given out again.
     pub incarnation: Option<String>,
     physical_incarnation: Option<String>,
     pub writable: Option<bool>,

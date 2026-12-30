@@ -72,6 +72,22 @@ fn a_named_server_setting_still_needs_its_physical_owner_and_a_known_nature() {
     assert_eq!(assess(&source.without_owner(), &value), Err(Issue::UnqualifiedCatalogScope));
 }
 
+/// What a server is set to belongs to its process. The next answer can come from another one, and only its start tells.
+#[test]
+fn a_copy_that_hides_its_start_counts_for_the_settings_of_its_database_and_not_for_those_of_its_server() {
+    let mut read = context(1, 2);
+    let CollectionTarget::Database(database) = &mut read.target else { unreachable!() };
+    database.incarnation = Some("one".into());
+    let SourcePartition::InstanceLocal { epoch, .. } = &mut read.partition else { unreachable!() };
+    *epoch = None;
+    let source = Read::of(Dataset::Settings, &read);
+    for purpose in [SettingUse::History, SettingUse::Advice] {
+        let assess = |scope| project(&source, &observation(scope), &read.target.engine(), purpose);
+        assert_eq!(assess(MeasurementScope::Database).unwrap().unwrap().value, "4");
+        assert_eq!(assess(MeasurementScope::Server), Err(Issue::UnqualifiedCatalogScope));
+    }
+}
+
 #[test]
 fn history_skips_only_options_with_no_configured_running_or_secondary_value() {
     use SettingUse::{Advice, History};

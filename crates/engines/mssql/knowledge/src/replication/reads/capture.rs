@@ -287,9 +287,12 @@ mod tests {
     use crate::{
         activity::reads::IdentityDetail,
         activity::reads::held::database_context::fixture::{epoch_fields, row},
+        instance::fixture::{epoch, metadata},
         local_source::read_initial,
+        replication::reads::fixture::layout,
+        resources::reads::history::fixture::instance_pressure_row,
         row::{Val, replace},
-        session::scripted::FakeRead,
+        session::scripted::{FakeRead, Pinned},
     };
 
     async fn owner(tier: &str, role: &str, shows_its_start: bool) -> Context {
@@ -308,6 +311,25 @@ mod tests {
         let owner = owner(tier, role, shows_its_start).await;
         let (context, is_placed) = place(&owner, &owner, is_one_replica).unwrap();
         (context.partition.member().is_some(), is_placed)
+    }
+
+    /// How the read ends on a server of its own on which one task waits for a worker, and how many statements it sent.
+    async fn on_a_busy_server(mut io: FakeRead) -> (Option<CollectionStop>, usize) {
+        let mut capture = Capture { limit: 100, host: "fixture.invalid".into(), port: 1433, original: None };
+        let read = crate::session::FrozenDeclaration::observe(&mut capture, &mut io).await;
+        (read.err().map(|error| ReadError::Source(error).stop().unwrap()), io.calls.len())
+    }
+
+    /// Whoever asks once decides about the load themselves.
+    #[tokio::test]
+    async fn only_a_read_that_a_collector_repeats_leaves_a_busy_server_alone() {
+        let owner = || [vec![metadata()], vec![epoch(100)], vec![row(3)]].map(Ok);
+        let busy = replace(&instance_pressure_row(), &[("worker_queue", Val::Int(1))]);
+        let repeated = owner().into_iter().chain([Ok(vec![busy])]).collect();
+        let repeated = FakeRead::new(repeated).with_binding(Pinned);
+        assert_eq!(on_a_busy_server(repeated).await, (Some(CollectionStop::Pressure), 4));
+        let once = owner().into_iter().chain([Ok(vec![layout(Val::Int(0), 0)])]).chain(owner()).collect();
+        assert_eq!(on_a_busy_server(FakeRead::new(once)).await, (None, 7));
     }
 
     #[tokio::test]

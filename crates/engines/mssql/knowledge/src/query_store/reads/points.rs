@@ -135,11 +135,12 @@ impl DatabasePoint for QueryPlanRead {
         }
     }
     fn frame(&self, observed: &ObservedDatabase, (sources, rows): Self::Rows) -> Result<Self::Frame> {
+        let hidden = observed.owner.unplaced();
         Ok(QueryPlanFrame {
             target: observed.owner.target(),
             partition: observed.owner.partition()?,
             window: observed.window.clone(),
-            sources,
+            sources: sources.into_iter().map(|source| source.of_unknown_run(hidden.as_ref())).collect(),
             rows,
         })
     }

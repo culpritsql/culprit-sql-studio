@@ -1,12 +1,13 @@
 //! A compact prior read retains exact compilation counters, never SQL, plans or memory allocations.
 use super::MssqlQueryCompilation;
+use crate::dataset::is_about_the_database;
 use culprit_model::{
     Comparison, Counter, DatabaseIdentity, NativeQueryIdentity, ResetMarker, Result, ScanReference, SourceState,
     ids::valid_evidence_key as valid_key,
     serialization::{JsonSizeError, json_size},
     time::{canonical_time, valid_reset},
 };
-use culprit_protocol::{CollectionStop, NativeReadContext, SourcePartition, database_resource_id};
+use culprit_protocol::{CollectionStop, NativeReadContext, database_resource_id};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use ts_rs::TS;
@@ -125,8 +126,8 @@ fn bounded_size(value: &impl Serialize, limit: usize) -> Result<usize> {
 
 pub fn compilation_context_is_valid(context: &NativeReadContext) -> bool {
     context.is_valid()
-        && context.target.database().is_some_and(|database| database.engine == crate::ID)
-        && context.partition == SourcePartition::Target
+        && context.target.database().is_some()
+        && is_about_the_database(&context.target, &context.partition)
 }
 
 pub fn native_context_fits_database(context: &NativeReadContext, database: &DatabaseIdentity) -> bool {

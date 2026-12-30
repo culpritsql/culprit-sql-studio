@@ -86,13 +86,19 @@ impl Identity {
     /// What the owner of an answer hides about itself. The other owners don't answer without it.
     pub fn unplaced(&self) -> Option<UnplacedAnswer> {
         match self {
+            Self::Database(owner) => owner.unplaced(),
             Self::PoolServed(pool) => pool.unplaced(),
             _ => None,
         }
     }
     /// The same for the sources of the answer.
     pub fn hides(&self) -> HiddenServer {
-        self.unplaced().map(HiddenServer::without_its_start).unwrap_or_default()
+        let hidden = self.unplaced();
+        match self {
+            // The events of a pool say themselves when they happened.
+            Self::PoolServed(_) => hidden.map(HiddenServer::without_its_start).unwrap_or_default(),
+            _ => HiddenServer::of_unknown_run(hidden),
+        }
     }
     pub fn read_context(&self, from: &str, until: &str) -> Result<NativeReadContext> {
         let from = match self {

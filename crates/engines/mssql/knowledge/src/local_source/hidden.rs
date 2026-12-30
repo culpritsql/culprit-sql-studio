@@ -18,6 +18,11 @@ impl HiddenServer {
         Self { start: Some(HiddenStart { answer, ran_since: None }), place: None }
     }
 
+    /// For a server whose rows count for their own time only. `None` if it says which run of it answered.
+    pub fn of_unknown_run(place: Option<UnplacedAnswer>) -> Self {
+        Self { start: None, place }
+    }
+
     pub fn mark(&self, source: StateSourceCoverage) -> StateSourceCoverage {
         let has_rows = source.complete_scope || source.records > 0;
         match &self.start {

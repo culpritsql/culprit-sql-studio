@@ -20,7 +20,7 @@ pub use engine::{
     explain_captured_settings, explain_history, explain_query_history, keep_original, keep_original_settings,
 };
 #[cfg(any(test, feature = "test-support"))]
-pub use engine::{explain_rows, explain_setting_rows};
+pub use engine::{explain_records, explain_rows, explain_setting_rows};
 
 pub fn explain_in(
     kind: LocalCaptureAnalysisKind,

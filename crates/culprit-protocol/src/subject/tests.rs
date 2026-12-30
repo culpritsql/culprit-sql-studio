@@ -352,14 +352,40 @@ fn a_read_never_belongs_to_a_scan_when_either_database_is_unknown() {
 fn a_server_hides_one_part_of_itself_only_if_it_says_the_other() {
     let member = Some(resource(SharedResourceKind::Node, "replica"));
     let start = Some("first".to_owned());
-    let says = |member: &Option<SharedResourceIdentity>, epoch: &Option<String>| {
-        SourcePartition::InstanceLocal { member: member.clone(), epoch: epoch.clone() }.hidden_part()
+    let digest = culprit_model::plan::digest(b"route");
+    let connection = ConfiguredConnectionIdentity::new("fixture", &digest, "app", ENGINE).unwrap();
+    let connection = CollectionTarget::ConfiguredConnection(connection);
+    let (_, database) = scanned("app");
+    let database = CollectionTarget::Database(database);
+    let on = |member: &Option<SharedResourceIdentity>, epoch: &Option<String>| SourcePartition::InstanceLocal {
+        member: member.clone(),
+        epoch: epoch.clone(),
     };
-    assert_eq!(says(&member, &start), None);
-    assert_eq!(says(&member, &None), Some(MissingIdentity::Epoch));
-    assert_eq!(says(&None, &start), Some(MissingIdentity::Member));
-    assert_eq!(says(&None, &None), None);
-    assert_eq!(SourcePartition::Target.hidden_part(), None);
+    // An event has its own time. So it's enough to know who had it.
+    for (partition, hidden, places_events) in [
+        (on(&member, &start), None, true),
+        (on(&member, &None), Some(MissingIdentity::Epoch), true),
+        (on(&None, &start), Some(MissingIdentity::Member), false),
+        (on(&None, &None), None, false),
+        (SourcePartition::Target, None, true),
+    ] {
+        assert_eq!(partition.hidden_part(), hidden, "{partition:?}");
+        assert_eq!(partition.places_events(), places_events, "{partition:?}");
+        let mut without_an_id = database.clone();
+        let CollectionTarget::Database(address) = &mut without_an_id else { unreachable!() };
+        address.incarnation = None;
+        assert_eq!(partition.places_database(&database), places_events, "{partition:?}");
+        assert_eq!(partition.places_database(&without_an_id), partition.is_qualified(), "{partition:?}");
+        let identifies = |target, stream| partition.identifies_rows_of(target, stream);
+        assert_eq!(identifies(&database, TelemetryStream::DeadlockEvents), places_events, "{partition:?}");
+        assert_eq!(identifies(&database, TelemetryStream::ResourceSamples), partition.is_qualified(), "{partition:?}");
+        assert!(
+            identifies(&database, TelemetryStream::OperationalSamples),
+            "a row of a snapshot belongs to its capture"
+        );
+        assert!(!identifies(&connection, TelemetryStream::DeadlockEvents), "nobody knows which server that is");
+        assert!(identifies(&connection, TelemetryStream::OperationalSamples));
+    }
 }
 
 #[test]

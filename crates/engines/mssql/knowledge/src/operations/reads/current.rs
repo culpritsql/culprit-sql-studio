@@ -92,7 +92,7 @@ impl Capture {
     ) -> Result<Option<String>> {
         let Some(profile) = &self.profile else { return Ok(None) };
         let context = owner.read_context(from, until)?;
-        profile.guard().bind_native(&context, io.connection_generation())?;
+        profile.guard().bind_server(&context, owner.unplaced().as_ref(), io.connection_generation())?;
         Ok(Some(context.observed_from))
     }
     async fn family(
@@ -360,6 +360,8 @@ impl FrozenDeclaration for Capture {
         };
         let only_writer =
             crate::replica::is_only_writer(&context.target, &context.partition, context.database_writable);
+        let hidden = owner.unplaced();
+        let sources = sources.into_iter().map(|source| source.of_unknown_run(hidden.as_ref())).collect();
         let sources = name_process(sources, started_at, only_writer);
         self.observed = Some(Observed { owner, until, profile_from });
         Ok(OperationalFrame { context, pool: None, batches: rows.batches, sources })
@@ -381,7 +383,7 @@ impl FrozenDeclaration for Capture {
                 }
                 _ => after.read_context(original.profile_from.as_deref().ok_or_else(invalid_data)?, &original.until)?,
             };
-            profile.guard().verify_final(&context, io.connection_generation())?;
+            profile.guard().verify_server(&context, after.unplaced().as_ref(), io.connection_generation())?;
         }
         Ok(true)
     }

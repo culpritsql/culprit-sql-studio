@@ -247,7 +247,7 @@ impl<R: SqlServerSession> EventRead<R> {
                     .ok_or_else(|| CollectionStop::SourceChanged.error())?;
                 let context = owner.read_context(&at, &at)?;
                 if let Some(profile) = self.profile() {
-                    profile.bind_native(&context, self.io.connection_generation())?;
+                    profile.bind_server(&context, owner.unplaced().as_ref(), self.io.connection_generation())?;
                 }
                 let NativeReadContext { target, partition, .. } = context;
                 let session = ConfiguredDatabaseSession::probe(&mut self.io).await?;
@@ -354,8 +354,9 @@ impl<R: SqlServerSession> EventRead<R> {
                 if ObservationBounds::new(initial_at, &final_at).is_none() {
                     return Ok(false);
                 }
-                profile
-                    .verify_final(&expected.read_context(initial_at, &final_at)?, self.io.connection_generation())?;
+                let context = expected.read_context(initial_at, &final_at)?;
+                let hidden = expected.unplaced();
+                profile.verify_server(&context, hidden.as_ref(), self.io.connection_generation())?;
             }
             if !configured {
                 let current_session = ConfiguredDatabaseSession::probe(&mut self.io).await?;

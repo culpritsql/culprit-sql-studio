@@ -3,7 +3,10 @@ use crate::facts::{
     MssqlFact,
     snapshot::{FactIn, OwnSource, SnapshotSample},
 };
-use crate::read_sources::catalog::{INDEXES, TABLES};
+use crate::{
+    dataset::is_about_the_database,
+    read_sources::catalog::{INDEXES, TABLES},
+};
 
 use super::{
     indexes::{
@@ -22,7 +25,7 @@ use culprit_model::{
 };
 use culprit_mssql_portable::reports::catalog::MssqlIndexParentKind;
 use culprit_protocol::{
-    CollectionStop, DatasetFields, NativeReadContext, ObservedSample, SourcePartition, StateSnapshotDescription,
+    CollectionStop, DatasetFields, NativeReadContext, ObservedSample, StateSnapshotDescription,
     captured_snapshot::CapturedSnapshotRead, own_rows::HostRow, saved_report::OwnRead,
 };
 use std::collections::BTreeSet;
@@ -136,9 +139,8 @@ impl<'a> CatalogOriginal<'a> {
             || !snapshot.is_valid()
             || context.observed_from != snapshot.observed_from
             || context.observed_until != snapshot.observed_until
-            || context.target.engine() != crate::ID
             || context.target.database().is_none()
-            || !matches!(context.partition, SourcePartition::Target)
+            || !is_about_the_database(&context.target, &context.partition)
             || count > coverage.records as usize
             || read_complete && count != coverage.records as usize
         {
@@ -351,6 +353,7 @@ mod tests {
     fn a_catalog_is_interpreted_only_for_its_own_database_and_source() {
         use crate::dataset::MssqlDataset;
         use culprit_model::{DatabaseIdentity, EngineId, NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+        use culprit_protocol::SourcePartition;
         let bind = |engine: EngineId, partition, dataset: DatasetFields<MssqlDataset>, records, read_complete| {
             let context = NativeReadContext {
                 target: DatabaseIdentity::server(engine, "app", "fixture.invalid", 1433, None).into(),
@@ -376,7 +379,10 @@ mod tests {
             namespace: NativeIdentity::new("machine"),
             native: NativeIdentity::new("instance"),
         };
-        let local = SourcePartition::InstanceLocal { member: Some(member), epoch: Some("start".into()) };
-        assert!(!bind(crate::ID, local, DatasetFields::Indexes, 0, true));
+        let by = |member| SourcePartition::InstanceLocal { member, epoch: Some("start".into()) };
+        assert!(bind(crate::ID, by(Some(member.clone())), DatasetFields::Indexes, 0, true), "a server of one's own");
+        let pool = SharedResourceIdentity { kind: SharedResourceKind::Pool, ..member };
+        assert!(!bind(crate::ID, by(Some(pool)), DatasetFields::Indexes, 0, true), "a pool has no indexes");
+        assert!(!bind(crate::ID, by(None), DatasetFields::Indexes, 0, true), "nobody knows who answered");
     }
 }

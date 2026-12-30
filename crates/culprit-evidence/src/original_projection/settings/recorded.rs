@@ -20,14 +20,14 @@ use culprit_protocol::{
 use std::collections::BTreeSet;
 
 /// The rows come from one complete read of the settings. Its server or its database is known, and so is whether the
-/// database accepted changes.
+/// database accepted changes. Settings can be compared across a restart, so nobody needs to know since when it ran.
 fn is_one_read<Dataset: PartialEq>(
     header: &StateSnapshotDescription<DatasetFields<Dataset>>,
     acquisition: &NativeReadContext,
     target: &CollectionTarget,
     rows: usize,
 ) -> Result<bool> {
-    let owner_is_known = acquisition.has_qualified_local_owner() || acquisition.names_only_its_database();
+    let owner_is_known = acquisition.has_qualified_local_owner() || acquisition.names_its_database();
     Ok(owner_is_known
         && header.dataset == DatasetFields::Settings
         && header.is_valid()

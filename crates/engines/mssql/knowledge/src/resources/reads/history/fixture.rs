@@ -103,7 +103,7 @@ pub fn window_of(inventory: NativeRow, samples: [NativeRow; 2]) -> Answers {
     vec![(&["AS retained_count"], vec![inventory]), (&["TOP (@P1) ", "AS sample_at"], samples.into())]
 }
 
-/// The history of a database that writes.
+/// The history of a Hyperscale database that writes.
 pub fn primary() -> Answers {
-    window_of(recorded_inventory(), RECORDED_AT.map(row))
+    window_of(recorded_inventory(), RECORDED_AT.map(|at| readable_member::sample(at, 0)))
 }

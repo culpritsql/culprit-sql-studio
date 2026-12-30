@@ -15,7 +15,7 @@ use crate::{
     sql_parameter::limit_parameter,
 };
 use culprit_model::{
-    Engine, GrammarProfile, Result, SourceFailure,
+    Engine, GrammarProfile, Result, SourceFailure, UnplacedAnswer,
     catalog::MAX_CATALOG_EXPRESSION_BYTES,
     coverage::UnreadCount,
     error::{DeclaredRight, SourceRefusal},
@@ -98,6 +98,14 @@ impl Authority {
         }
     }
 
+    /// What a copy hides about itself. Its catalog is the database's, so the rows are complete without it.
+    fn unplaced(&self) -> Option<UnplacedAnswer> {
+        match self {
+            Self::Azure { owner, .. } => owner.unplaced(),
+            Self::Local(_) => None,
+        }
+    }
+
     fn index_usage_right(&self) -> &'static [DeclaredRight] {
         match self {
             Self::Azure { .. } => crate::rights::POOL_STATE.named,
@@ -173,7 +181,7 @@ impl<D: CatalogRecipe> crate::session::StreamDeclaration for CatalogCapture<D> {
         }
         let context = authority.initial()?;
         if let Some(guard) = io.read_binding() {
-            guard.bind_native(&context, io.connection_generation())?;
+            guard.bind_server(&context, authority.unplaced().as_ref(), io.connection_generation())?;
         }
         authority.admit(io).await?;
         let layout = D::layout(io, &self.budget).await?;
@@ -266,7 +274,7 @@ impl<D: CatalogRecipe> crate::session::StreamDeclaration for CatalogCapture<D> {
                 let (at, visible) = clock(io).await?;
                 let context = owner.read_context(observed_from, &at)?;
                 if let Some(guard) = io.read_binding() {
-                    guard.verify_final(&context, io.connection_generation())?;
+                    guard.verify_server(&context, owner.unplaced().as_ref(), io.connection_generation())?;
                 }
                 // How often an index is used is counted by each copy for itself.
                 (at, (!owner.is_writable()).then(|| Box::new(context)), visible, visible)

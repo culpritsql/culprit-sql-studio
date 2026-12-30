@@ -1,25 +1,33 @@
 //! What automatic tuning, the recommendations, the forced plans and the hints of Query Store say, from one saved capture.
 //! No scan has this report: there, the checks read these rows.
 use super::MssqlReport;
-use crate::{facts::snapshot::FactIn, workload_advice::tuning::report};
+use crate::{facts::snapshot::FactIn, replica::is_database_copy, workload_advice::tuning::report};
 use culprit_check_kit::presentation::{
     entries::{ENTRY_LIMIT, summary},
     text::{BRIEF_FINDING_LIMIT, append_brief_titles},
     work_summary::{SourceQualification, Summary, append_entries_shown, render_summary},
 };
-use culprit_model::{Result, disclosure::SqlDisclosure, error_detail::DeliveryProblem, locate_error, without_secrets};
+use culprit_model::{
+    Result, disclosure::SqlDisclosure, error_detail::DeliveryProblem, locate_error, message, without_secrets,
+};
 use culprit_mssql_portable::reports::tuning::TuningReport;
 use culprit_protocol::{SourcePartition, own_rows::HostRow, saved_report::OwnRead};
 use serde_json::{Value, json};
 
-/// A forced plan of one server says nothing about its copies. So a read of one server has to name it.
+/// A forced plan of one server says nothing about its copies. So a read of one server has to name it, and one of a copy says
+/// whose advice this is. No page of Microsoft says whether a copy keeps recommendations of its own.
 pub(super) fn saved<Row: HostRow>(read: &OwnRead<'_, FactIn<Row>>) -> Result<MssqlReport> {
     let broken = || locate_error!(DeliveryProblem::Integrity.error());
-    if matches!(read.context.partition, SourcePartition::InstanceLocal { .. }) && !read.context.names_its_instance() {
+    let context = &read.context;
+    let is_a_copy = is_database_copy(&context.target, &context.partition);
+    if context.partition != SourcePartition::Target && !context.names_its_instance() && !is_a_copy {
         return Err(broken());
     }
     let rows = read.rows.iter().map(|row| Some((row.sample.source.as_str(), row.own().ok()?.tuning_evidence()?)));
-    let report = report::explain(rows, &read.outcomes()?)?;
+    let mut report = report::explain(rows, &read.outcomes()?)?;
+    if context.database_writable == Some(false) {
+        report.limitations.insert(0, message!("view.tuning.limit.read_only").into());
+    }
     Ok(MssqlReport::Tuning(Box::new(report)))
 }
 

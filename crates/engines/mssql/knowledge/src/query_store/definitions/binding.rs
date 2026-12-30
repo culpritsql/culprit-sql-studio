@@ -1,8 +1,11 @@
 //! Select statements by Query Store incarnation and original database namespace.
 //! The caller authenticates each capture and its canonical rows before handing over the borrowed evidence.
 
-use crate::query_store::identity::{
-    query_store_owner, query_store_query_identity_is_complete, query_store_query_incarnation_key,
+use crate::{
+    dataset::is_about_the_database,
+    query_store::identity::{
+        query_store_owner, query_store_query_identity_is_complete, query_store_query_incarnation_key,
+    },
 };
 use culprit_model::{Error, NativeQueryIdentity, Result, error_detail::CollectionStop, locate_error};
 use culprit_mssql_portable::reports::compilation::{
@@ -180,7 +183,7 @@ fn owner(
     partition: &SourcePartition,
     query_ids: &QueryIdGeneration,
 ) -> Result<Option<QueryIdOwner>> {
-    if target.engine() != crate::ID || target.database().is_none() || *partition != SourcePartition::Target {
+    if target.database().is_none() || !is_about_the_database(target, partition) {
         return Err(locate_error!(invalid()));
     }
     Ok(query_store_owner(target, partition, query_ids))

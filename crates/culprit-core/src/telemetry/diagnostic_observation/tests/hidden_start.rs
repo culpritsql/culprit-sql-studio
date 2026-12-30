@@ -99,11 +99,12 @@ fn play(run: impl Fn(u64) -> Run, rows: impl Fn(u64) -> Vec<ActivityObservation>
 #[test]
 fn each_kind_of_incident_opens_goes_on_and_ends_as_it_does_with_the_start() {
     type Rows = fn(u64) -> Vec<ActivityObservation>;
+    type Kind = (&'static str, Rows, fn(&DiagnosticSignal) -> bool);
     let page: Rows = |_| vec![actor()];
     let named: Rows = |at| blocked(session("70"), at);
     let number: Rows = |at| blocked(ActivityWaitOwner::Session { id: "77".into(), generation: None }, at);
     let slow: Rows = |at| long(40 + at);
-    let kinds: [(&str, Rows, fn(&DiagnosticSignal) -> bool); 4] = [
+    let kinds: [Kind; 4] = [
         ("page", page, |signal| matches!(signal, DiagnosticSignal::Engine(_))),
         ("blocker", named, |signal| matches!(signal, DiagnosticSignal::LockWait { .. })),
         ("number", number, |signal| matches!(signal, DiagnosticSignal::LockWait { .. })),

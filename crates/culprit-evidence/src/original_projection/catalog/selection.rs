@@ -74,7 +74,7 @@ where
             let scope = source.catalog_scope().ok_or_else(|| locate_error!(invalid()))?;
             if !source.target().is_valid()
                 || source.target().database().is_none()
-                || (candidate.input == usize::from(JUDGED_INPUT) && !scope.partition.is_qualified())
+                || (candidate.input == usize::from(JUDGED_INPUT) && !scope.partition.places_database(source.target()))
                 || !candidate.header.is_valid()
                 || candidate.original.records().len() > candidate.header.records as usize
             {

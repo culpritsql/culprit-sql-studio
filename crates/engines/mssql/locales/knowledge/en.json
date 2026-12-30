@@ -213,7 +213,8 @@
       "view.statement_grants.summary.empty": "79d5168a06a829a408a25e79b18dd07984dcadfb887a1afc047aa10b59c6d256",
       "view.statement_grants.summary.entries": "2d8ab59ae18d8a7aa92024629d9a3ad7a7d326c3d87fca7f63d73e6d4675f741",
       "view.statement_grants.title": "3eb4e29f424805adab2648371d4c3427d9e7687cadbb6f07db02e22979609a05",
-      "view.task_space.invalid_capture": "cbd3b8d2439579103d2d9d55bb9d5a0aa885abc8f305eed61ddd4bf123f17305"
+      "view.task_space.invalid_capture": "cbd3b8d2439579103d2d9d55bb9d5a0aa885abc8f305eed61ddd4bf123f17305",
+      "view.tuning.limit.read_only": "1fc63b789a5317b2a65bd815cf4f24ee65daa6a9c72927b919bfa04395fd2543"
     }
   },
   "check.audit_log.mssql": "Create a server audit that writes to durable storage, and in this database an audit specification with DATABASE_PERMISSION_CHANGE_GROUP, DATABASE_PRINCIPAL_CHANGE_GROUP and SCHEMA_OBJECT_CHANGE_GROUP. Then turn both on. In Azure SQL Database, turn on Auditing in the portal instead.",
@@ -3083,6 +3084,7 @@
   "view.tuning.limit.definition": "Some script or hint definitions were unavailable at capture time; their missing bodies remain unknown.",
   "view.tuning.limit.execution": "Native query and plan IDs here do not establish a link to a live query, another capture or its execution costs.",
   "view.tuning.limit.management": "Captured scripts remain evidence. This readback does not establish current schema, a writable primary management connection or permission to change a plan.",
+  "view.tuning.limit.read_only": "This server only reads the database, so these are the recommendations, forced plans and hints that it shows itself. If it is a replica, its primary can show others. Compare them there before you change something.",
   "view.tuning.limit.scope": "Some native plan or hint scopes are unknown. Matching IDs cannot assign those facts to a Query Store replica group or its workload.",
   "view.tuning.limit.source_not_applicable": "Some native sources are marked not applicable; they were not observed as successful tuning reads.",
   "view.tuning.limit.source_partial": "At least one source is partial. Retained positive observations remain useful, but missing tuning facts cannot be treated as absent.",

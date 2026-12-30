@@ -62,16 +62,10 @@ pub(super) fn observation(context: &AzureDatabase, inventory: &Inventory) -> Res
 pub(super) fn validate_inventory(context: &AzureDatabase, inventory: &Inventory) -> Result<()> {
     let valid = match context {
         AzureDatabase::Primary { .. } => inventory.replica_role.is_none_or(|role| role == 0),
-        AzureDatabase::Copy(_) => inventory.replica_role.is_none_or(|role| {
-            matches!(
-                MssqlResourceReplicaRole::from_native_code(role),
-                Some(
-                    MssqlResourceReplicaRole::HighAvailabilitySecondary
-                        | MssqlResourceReplicaRole::GeoReplicationForwarder
-                        | MssqlResourceReplicaRole::NamedReplica
-                )
-            )
-        }),
+        // A primary can only be read either if somebody set its database to read-only.
+        AzureDatabase::Copy(_) => {
+            inventory.replica_role.is_none_or(|role| MssqlResourceReplicaRole::from_native_code(role).is_some())
+        }
     };
     if !valid {
         return Err(CollectionStop::SourceChanged.error());
@@ -111,7 +105,7 @@ pub(super) async fn page(
     let rows = samples
         .into_iter()
         .map(|sample| {
-            if sample.replica_role.is_none_or(|role| role == MssqlResourceReplicaRole::Primary) {
+            if sample.replica_role.is_none() {
                 return Err(CollectionStop::SourceChanged.error());
             }
             Ok(ResourceHistorySample::Database(sample))

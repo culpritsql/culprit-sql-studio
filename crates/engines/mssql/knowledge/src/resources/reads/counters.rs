@@ -333,7 +333,8 @@ impl crate::session::FrozenDeclaration for Capture {
         let held = HeldSubject::new(&owner, self.profile.as_ref()).with_instance_generation(instance_generation);
         let (from, _) = held.clock(io).await?;
         if let Some(profile) = &self.profile {
-            profile.guard().bind_native(&owner.read_context(&from, &from)?, io.connection_generation())?;
+            let context = owner.read_context(&from, &from)?;
+            profile.guard().bind_server(&context, owner.unplaced().as_ref(), io.connection_generation())?;
         }
         let (coverage, rows) = self.family(io, &owner, &held).await?;
         held.check(io)?;
@@ -359,6 +360,7 @@ impl crate::session::FrozenDeclaration for Capture {
             return Err(CollectionStop::SourceChanged.error());
         }
         let context = owner.read_context(&from, &until)?;
+        let coverage = coverage.of_unknown_run(owner.unplaced().as_ref());
         self.observed = Some(Original { owner, context: context.clone(), instance_generation });
         Ok(CounterFrame { context, pool, coverage, rows })
     }
@@ -384,7 +386,7 @@ impl crate::session::FrozenDeclaration for Capture {
         if confirmed && let Some(profile) = &self.profile {
             let final_context =
                 after.read_context(&original.context.observed_from, final_at.as_deref().unwrap_or(until))?;
-            profile.guard().verify_final(&final_context, io.connection_generation())?;
+            profile.guard().verify_server(&final_context, after.unplaced().as_ref(), io.connection_generation())?;
         }
         Ok(confirmed)
     }
