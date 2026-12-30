@@ -14,6 +14,7 @@ pub const ANYBODY: Responsibility = Responsibility::OneOf {
         Suspect::Part(DerivedPartKind::ServiceLimit, PartEvidence::ReachedLimit),
         Suspect::Part(DerivedPartKind::ServiceLimit, PartEvidence::EngineReported),
         Suspect::Part(DerivedPartKind::Setting, PartEvidence::FoundByCheck),
+        Suspect::Part(DerivedPartKind::Application, PartEvidence::Listed),
     ],
     unknown: || message!("view.case.who.lock"),
 };

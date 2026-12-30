@@ -791,6 +791,8 @@ pub fn responsible_part(part: &ResponsiblePart, case: &DerivedParticipants) -> V
         DerivedPartKind::SchemaChange => message!("view.case.part.schema_change", name = name),
         DerivedPartKind::Maintenance => message!("view.case.part.maintenance", name = name),
         DerivedPartKind::ServiceLimit => message!("view.case.part.service_limit", name = name),
+        DerivedPartKind::Application => message!("view.case.part.application", name = name),
+        DerivedPartKind::Login => message!("view.case.part.login", name = name),
     }];
     words.extend(part.value().map(|value| message!("view.case.part.value", value = MessageValue::name(value))));
     words.extend(part.used().map(|used| message!("view.case.part.used", used = MessageValue::name(used))));
@@ -799,6 +801,9 @@ pub fn responsible_part(part: &ResponsiblePart, case: &DerivedParticipants) -> V
         DerivedPartProof::EngineReported => message!("view.case.part.engine_reported"),
         DerivedPartProof::ReachedLimit => message!("view.case.part.reached_limit"),
         DerivedPartProof::FoundByCheck => message!("view.case.part.found_by_check"),
+        DerivedPartProof::Listed { at } => {
+            message!("view.case.part.listed", at = MessageValue::Timestamp(at.clone()))
+        }
         DerivedPartProof::RanAsParticipant { participant, .. } => {
             let worker = case.get(participant).map_or_else(|| Message::from(participant.as_str()), who);
             message!("view.case.part.ran_as", who = worker)

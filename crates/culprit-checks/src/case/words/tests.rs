@@ -726,6 +726,8 @@ fn what_is_responsible_without_being_a_statement_is_named_with_its_proof() {
         DerivedPartKind::SchemaChange,
         DerivedPartKind::Maintenance,
         DerivedPartKind::ServiceLimit,
+        DerivedPartKind::Application,
+        DerivedPartKind::Login,
     ];
     let text = |part: &ResponsiblePart| said(&responsible_part(part, &case));
     let kinds = all_differ(kinds.map(|kind| Message::from(text(&part(kind, DerivedPartProof::EngineReported)))));
@@ -734,6 +736,11 @@ fn what_is_responsible_without_being_a_statement_is_named_with_its_proof() {
     let limit = limit.reached("104").unwrap();
     assert!(text(&limit).contains("It was 100 at that time. 104 of it was in use."), "{}", text(&limit));
     assert!(text(&limit).ends_with("it had reached what it allows."), "{}", text(&limit));
+    let listed = text(&part(DerivedPartKind::Application, DerivedPartProof::Listed { at: AT.into() }));
+    assert!(
+        listed.starts_with("The application nightly is responsible. A list of the server showed it at "),
+        "{listed}"
+    );
     let job = DerivedPartProof::RanAsParticipant { participant: "61".into(), when: vec![DerivedWhen::look(AT)] };
     let job = part(DerivedPartKind::Job, job).on("sales.orders").unwrap();
     assert!(text(&job).ends_with("It concerned sales.orders. Session 61 worked for it."), "{}", text(&job));

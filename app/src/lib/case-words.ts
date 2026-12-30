@@ -168,6 +168,8 @@ const PART: Record<DerivedPartKind, string> = {
   "schema-change": key("view.case.part.schema_change"),
   maintenance: key("view.case.part.maintenance"),
   "service-limit": key("view.case.part.service_limit"),
+  application: key("view.case.part.application"),
+  login: key("view.case.part.login"),
 };
 
 // The branches of the message for the whole, as `culprit_checks::work_share` chooses them.
@@ -621,6 +623,9 @@ export function partWords(part: ResponsiblePart, participants: DerivedParticipan
       break;
     case "found-by-check":
       words.push(t("view.case.part.found_by_check"));
+      break;
+    case "listed":
+      words.push(t("view.case.part.listed", { at: part.proof.at }));
       break;
     case "ran-as-participant":
       words.push(t("view.case.part.ran_as", { who: nameOf(part.proof.participant, participants) }));

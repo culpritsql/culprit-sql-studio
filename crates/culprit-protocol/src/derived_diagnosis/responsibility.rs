@@ -49,6 +49,7 @@ pub enum PartEvidence {
     EngineReported,
     ReachedLimit,
     FoundByCheck,
+    Listed,
     RanAsParticipant,
 }
 
@@ -60,6 +61,14 @@ pub struct PartName {
     object: Option<String>,
     value: Option<String>,
     reached: Option<String>,
+    listed: Option<Box<Listed>>,
+}
+
+/// The row of a list that shows it, which can be another one than the row that opened the case.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Listed {
+    at: String,
+    row: DiagnosticEvidenceRef,
 }
 
 impl PartName {
@@ -87,13 +96,18 @@ impl PartName {
         Self { reached: Some(used.into()), ..self }
     }
 
+    /// The row of a list that shows it, and when the server made that list.
+    pub fn listed(self, at: impl Into<String>, row: DiagnosticEvidenceRef) -> Self {
+        Self { listed: Some(Box::new(Listed { at: at.into(), row })), ..self }
+    }
+
     pub fn responsible(
         self,
         kind: DerivedPartKind,
         proof: DerivedPartProof,
         evidence: Vec<DiagnosticEvidenceRef>,
     ) -> Result<ResponsiblePart> {
-        let Self { name, identity, object, value, reached } = self;
+        let Self { name, identity, object, value, reached, listed: _ } = self;
         let mut part = ResponsiblePart::new(kind, name, proof, evidence)?;
         if let Some(identity) = identity {
             part = part.identified(identity)?;
@@ -186,14 +200,19 @@ pub struct NamedPart {
 }
 
 impl NamedPart {
-    /// `row` is the one that names it. Whoever worked for a job or for maintenance is a session, so a row alone can't say
-    /// that.
-    pub fn shown_in(self, row: DiagnosticEvidenceRef) -> Result<ResponsiblePart> {
-        let proof = match self.shown_by {
-            PartEvidence::EngineReported => DerivedPartProof::EngineReported,
-            PartEvidence::ReachedLimit => DerivedPartProof::ReachedLimit,
-            PartEvidence::FoundByCheck => DerivedPartProof::FoundByCheck,
-            PartEvidence::RanAsParticipant => return Err(locate_error!(DeliveryProblem::InvalidContract.error())),
+    /// `opening` is the row that opened the case. It names the part itself, except for what a list has shown. Whoever worked
+    /// for a job or for maintenance is a session, so a row alone can't say that.
+    pub fn shown_in(self, opening: DiagnosticEvidenceRef) -> Result<ResponsiblePart> {
+        let (proof, row) = match (self.shown_by, self.name.listed.as_deref()) {
+            (PartEvidence::EngineReported, None) => (DerivedPartProof::EngineReported, opening),
+            (PartEvidence::ReachedLimit, None) => (DerivedPartProof::ReachedLimit, opening),
+            (PartEvidence::FoundByCheck, None) => (DerivedPartProof::FoundByCheck, opening),
+            (PartEvidence::Listed, Some(Listed { at, row })) => {
+                (DerivedPartProof::Listed { at: at.clone() }, row.clone())
+            }
+            (PartEvidence::RanAsParticipant | PartEvidence::Listed, None) | (_, Some(_)) => {
+                return Err(locate_error!(DeliveryProblem::InvalidContract.error()));
+            }
         };
         self.name.responsible(self.kind, proof, vec![row])
     }
@@ -216,6 +235,7 @@ impl DerivedPartProof {
             Self::EngineReported => PartEvidence::EngineReported,
             Self::ReachedLimit => PartEvidence::ReachedLimit,
             Self::FoundByCheck => PartEvidence::FoundByCheck,
+            Self::Listed { .. } => PartEvidence::Listed,
             Self::RanAsParticipant { .. } => PartEvidence::RanAsParticipant,
         }
     }

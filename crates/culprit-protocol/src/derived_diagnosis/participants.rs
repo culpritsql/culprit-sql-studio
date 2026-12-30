@@ -836,9 +836,10 @@ impl DerivedParticipants {
                     self.get(participant)
                         .is_some_and(|worker| worker.roles.iter().any(|at| worked(at) && had_part_of(worker, at)))
                 }
-                DerivedPartProof::EngineReported | DerivedPartProof::ReachedLimit | DerivedPartProof::FoundByCheck => {
-                    true
-                }
+                DerivedPartProof::EngineReported
+                | DerivedPartProof::ReachedLimit
+                | DerivedPartProof::FoundByCheck
+                | DerivedPartProof::Listed { .. } => true,
             }),
             Status::StatementConfirmed => self.entries.iter().any(|entry| {
                 let ends = |at: &DerivedRolesAt| {

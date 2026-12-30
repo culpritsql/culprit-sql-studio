@@ -564,6 +564,10 @@ pub enum DerivedPartKind {
     Maintenance,
     /// What the service or the machine allows at most.
     ServiceLimit,
+    /// All connections that have this application name.
+    Application,
+    /// All connections of this login, where nobody knows their application.
+    Login,
 }
 
 /// What a session did when it was read.

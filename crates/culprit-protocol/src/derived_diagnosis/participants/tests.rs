@@ -2,6 +2,7 @@ use super::*;
 use crate::derived_diagnosis::{
     CaseVerdict, DerivedCase, DerivedConfidence, DerivedDiagnosisDescription, DerivedImpact, DerivedInputReference,
     ListedRing, ListedStatements,
+    responsibility::{NamedPart, PartEvidence, PartName},
 };
 use crate::{
     Look, NativeRecordIdentity, TelemetryStream, TransactionWaitOwner,
@@ -547,6 +548,8 @@ fn something_else_than_a_statement_can_be_responsible_with_its_own_proof() {
         ResponsiblePart::new(DerivedPartKind::Job, "", DerivedPartProof::EngineReported, vec![receipt("a")]).is_err()
     );
     assert!(ResponsiblePart::new(DerivedPartKind::Job, "a", DerivedPartProof::EngineReported, vec![]).is_err());
+    let listed = |at: &str| part(DerivedPartKind::Application, DerivedPartProof::Listed { at: at.into() });
+    assert!(listed(FIRST).is_ok() && listed("noon").is_err());
 
     let job = |participant: &str| {
         let when = vec![DerivedWhen::look(FIRST)];
@@ -561,6 +564,20 @@ fn something_else_than_a_statement_can_be_responsible_with_its_own_proof() {
     assert_eq!(read_back(&blocked), blocked);
     blocked.entries.remove(0);
     assert!(!blocked.is_valid());
+}
+
+#[test]
+fn what_a_list_names_stands_on_the_row_of_the_list_and_not_on_the_one_that_opened_the_case() {
+    let named =
+        |shown_by, name| NamedPart { kind: DerivedPartKind::Application, shown_by, name }.shown_in(receipt("counter"));
+    let shop = || PartName::new("shop");
+    let listed = || shop().listed(FIRST, receipt("client"));
+    let part = named(PartEvidence::Listed, listed()).unwrap();
+    assert_eq!(part.proof(), &DerivedPartProof::Listed { at: FIRST.into() });
+    assert_eq!(part.evidence(), [receipt("client")]);
+    assert_eq!(named(PartEvidence::EngineReported, shop()).unwrap().evidence(), [receipt("counter")]);
+    assert!(named(PartEvidence::Listed, shop()).is_err(), "no row shows it");
+    assert!(named(PartEvidence::EngineReported, listed()).is_err(), "two rows would show it");
 }
 
 #[test]

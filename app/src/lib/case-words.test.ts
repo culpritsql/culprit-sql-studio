@@ -263,15 +263,18 @@ test("caseInShort, claimWords and confidenceWords cover every claim kind, confid
     "schema-change": { kind: "schema-change", proof: { kind: "ran-as-participant", participant: incidentCase.participants.entries[0]!.id, when: [] } },
     maintenance: { kind: "maintenance", proof: { kind: "ran-as-participant", participant: "unlisted-actor", when: [] } },
     "service-limit": { kind: "service-limit", proof: { kind: "reached-limit" } },
+    application: { kind: "application", proof: { kind: "listed", at: "2030-05-06T07:08:09Z" } },
+    login: { kind: "login", proof: { kind: "listed", at: "2030-05-06T07:08:09Z" } },
   } satisfies Record<DerivedPartKind, { kind: DerivedPartKind; proof: DerivedPartProof }>;
 
   const proofCoverage = {
     "engine-reported": partKinds.job.proof,
     "reached-limit": partKinds["service-limit"].proof,
     "found-by-check": partKinds.setting.proof,
+    listed: partKinds.application.proof,
     "ran-as-participant": partKinds["schema-change"].proof,
   } satisfies Record<DerivedPartProof["kind"], DerivedPartProof>;
-  expect(Object.keys(proofCoverage)).toHaveLength(4);
+  expect(Object.keys(proofCoverage)).toHaveLength(5);
 
   const parts = Object.values(partKinds).map(({ kind, proof }, index) => ({
     kind,

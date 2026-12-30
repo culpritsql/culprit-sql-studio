@@ -1,5 +1,5 @@
 //! What is responsible without being a statement or a session. It needs a proof as much as a statement does.
-use super::{DerivedWhen, bounded, redaction::keep_name, statements::cited};
+use super::{DerivedWhen, bounded, redaction::keep_name, statements::cited, utc};
 use crate::DiagnosticEvidenceRef;
 use culprit_model::{
     NativeIdentity, Result, derived_diagnosis::DerivedPartKind, dialect::grammar::GrammarProfile,
@@ -55,6 +55,8 @@ pub enum DerivedPartProof {
     ReachedLimit,
     /// A check read it from the server and found the problem in it.
     FoundByCheck,
+    /// A list of the server showed it at this time, and what the list says of it is enough.
+    Listed { at: String },
     /// This participant worked for it, as seen at these times.
     RanAsParticipant { participant: String, when: Vec<DerivedWhen> },
 }
@@ -105,6 +107,7 @@ impl ResponsiblePart {
         public((kind, identity, evidence));
         match proof {
             DerivedPartProof::EngineReported | DerivedPartProof::ReachedLimit | DerivedPartProof::FoundByCheck => {}
+            DerivedPartProof::Listed { at } => public(at),
             DerivedPartProof::RanAsParticipant { participant, when } => public((participant, when)),
         }
         hide_secrets(std::iter::once(name).chain(value).chain(reached));
@@ -146,7 +149,10 @@ impl ResponsiblePart {
                 DerivedPartProof::RanAsParticipant { when, .. } => {
                     !when.is_empty() && when.iter().all(DerivedWhen::is_valid)
                 }
-                _ => true,
+                DerivedPartProof::Listed { at } => utc(at),
+                DerivedPartProof::EngineReported | DerivedPartProof::ReachedLimit | DerivedPartProof::FoundByCheck => {
+                    true
+                }
             }
             && cited(&self.evidence);
         valid.then_some(self).ok_or_else(|| locate_error!(DeliveryProblem::InvalidContract.error()))
@@ -156,7 +162,10 @@ impl ResponsiblePart {
     pub fn worker(&self) -> Option<&str> {
         match &self.proof {
             DerivedPartProof::RanAsParticipant { participant, .. } => Some(participant),
-            DerivedPartProof::EngineReported | DerivedPartProof::ReachedLimit | DerivedPartProof::FoundByCheck => None,
+            DerivedPartProof::EngineReported
+            | DerivedPartProof::ReachedLimit
+            | DerivedPartProof::FoundByCheck
+            | DerivedPartProof::Listed { .. } => None,
         }
     }
 }
