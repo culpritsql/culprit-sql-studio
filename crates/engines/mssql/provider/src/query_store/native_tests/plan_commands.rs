@@ -8,15 +8,17 @@ use crate::{
 use culprit_model::{AdviceDisclosure::Granted, AdviceSql};
 use culprit_mssql_knowledge::{
     query_store::replicas::PRIMARY,
-    workload_advice::{PlanCommand, QueryStorePolicy, QueryStoreScope, capture::TuningRow},
+    workload_advice::{PlanCommand, QueryStorePolicy, QueryStoreScope, capture::TuningRow, clears_hints_of_a_group},
 };
 use culprit_mssql_portable::{PROFILE, query_store_advice::Command};
 
 const STATEMENT: &str = "SELECT N'plan-command-fixture' AS label, SUM(v.n) AS n FROM (VALUES(1),(2),(3)) v(n)";
-/// Every parameter of the three procedures on this server, for the log of the job.
-const PARAMETERS: &str = "SELECT ISNULL(STRING_AGG(CONCAT(OBJECT_NAME(object_id),' ',name),', ') WITHIN GROUP (ORDER BY object_id,parameter_id),'') AS found FROM sys.all_parameters WHERE object_id IN (OBJECT_ID('sys.sp_query_store_force_plan'),OBJECT_ID('sys.sp_query_store_unforce_plan'),OBJECT_ID('sys.sp_query_store_clear_hints'))";
-const REPLICAS: &str = "SELECT ISNULL(STRING_AGG(CONCAT(replica_group_id,' with role ',role_type),', '),'') AS found FROM sys.query_store_replicas";
+const VERSION: &str = "SELECT CONVERT(varchar(128),SERVERPROPERTY('ProductVersion')) AS found";
+const REPLICAS: &str = "SELECT ISNULL(STRING_AGG(CONCAT(replica_group_id,' with role ',role_type,' and name ',replica_name),', '),'') AS found FROM sys.query_store_replicas";
+const HAS_REPLICAS: &str =
+    "SELECT CASE WHEN OBJECT_ID(N'sys.query_store_replicas') IS NULL THEN '0' ELSE '1' END AS found";
 const GROUPS: &str = "SELECT ISNULL(STRING_AGG(replica_group_id,', '),'') AS found FROM (SELECT DISTINCT replica_group_id FROM sys.query_store_runtime_stats) r";
+const HINTS: &str = "SELECT CONVERT(varchar(9),COUNT(*)) AS found FROM sys.query_store_query_hints";
 const LOCATIONS: &str = "SELECT ISNULL(STRING_AGG(CONCAT('plan ',plan_id,' in group ',replica_group_id),', '),'') AS found FROM sys.query_store_plan_forcing_locations";
 
 async fn text(client: &mut MsClient, sql: &str) -> String {
@@ -52,6 +54,11 @@ async fn every_command_about_a_plan_or_a_hint_does_what_it_says_as_it_is_written
             .await
             .unwrap();
     crate::test_support::query_store_ready(&mut client).await;
+    // For the log of the job, before anything here can fail.
+    let lists_replicas = text(&mut client, HAS_REPLICAS).await == "1";
+    if lists_replicas {
+        println!("replicas: [{}]", text(&mut client, REPLICAS).await);
+    }
     batch(&mut client, STATEMENT).await;
     batch(&mut client, "EXEC sys.sp_query_store_flush_db").await;
     let found = text(&mut client, &format!(
@@ -66,9 +73,8 @@ async fn every_command_about_a_plan_or_a_hint_does_what_it_says_as_it_is_written
     let layout = Layout::read(&mut read).await.unwrap();
     let scope = layout.plan_scope();
     let has_groups = scope != QueryStoreScope::Local;
-    println!("parameters: {}", text(&mut client, PARAMETERS).await);
+    assert_eq!(has_groups, lists_replicas);
     if has_groups {
-        println!("replicas: [{}]", text(&mut client, REPLICAS).await);
         println!("groups of the rows: [{}]", text(&mut client, GROUPS).await);
         assert_eq!(scope, QueryStoreScope::ReplicaGroup { id: PRIMARY.into() }, "this server has no secondary");
     }
@@ -105,17 +111,35 @@ async fn every_command_about_a_plan_or_a_hint_does_what_it_says_as_it_is_written
         }
     }
     if has_groups {
+        let mut probe = crate::probe::tests::probe(3, false);
+        probe.version = text(&mut client, VERSION).await;
+        let server = crate::probe::server_info(&probe, vec![], vec![], crate::conn::standalone_owner());
+        let takes_a_group = clears_hints_of_a_group(&server);
         for group in [None, Some(PRIMARY)] {
             let hint = format!("EXEC sys.sp_query_store_set_hints @query_id={query}, @query_hints=N'OPTION(MAXDOP 1)'");
             batch(&mut client, &hint).await;
             let (sql, error) = run(&mut client, &Command::ClearHints.advice(query, group).unwrap()).await;
-            let left =
-                text(&mut client, "SELECT CONVERT(varchar(9),COUNT(*)) AS found FROM sys.query_store_query_hints")
-                    .await;
+            let left = text(&mut client, HINTS).await;
             println!("{sql} -> hints left: {left}{}", error.map(|error| format!(", {error}")).unwrap_or_default());
-            if left != "0" {
-                wrong.push(sql);
+            // Where the server refuses the group, nobody gets this command.
+            if (left == "0") != (group.is_none() || takes_a_group) {
+                wrong.push(format!(
+                    "{sql} leaves {left} hints, and the advice for {} expects another number",
+                    server.version
+                ));
             }
+        }
+        batch(&mut client, &format!("EXEC sys.sp_query_store_clear_hints @query_id={query}")).await;
+        // For the log of the job: what the server says to a group whose replica doesn't exist.
+        for command in ["sys.sp_query_store_force_plan", "sys.sp_query_store_unforce_plan"] {
+            let sql = format!("EXEC {command} @query_id={query}, @plan_id={plan}, @replica_group_id=2");
+            let error = match client.simple_query(sql.as_str()).await {
+                Ok(answer) => answer.into_results().await.err(),
+                Err(error) => Some(error),
+            };
+            let locations = text(&mut client, LOCATIONS).await;
+            let forced = text(&mut client, &is_forced).await;
+            println!("{sql} -> forced: {forced}, locations: [{locations}], error: {error:?}");
         }
     }
     assert_eq!(read.close().await, SourceShutdown::Quiescent);

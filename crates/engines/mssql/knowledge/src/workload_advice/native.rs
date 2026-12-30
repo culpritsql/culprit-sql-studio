@@ -424,7 +424,7 @@ impl ScopeManagement for QueryStoreScope {
 
 /// `sp_query_store_clear_hints` of SQL Server 2022 refuses `@replica_group_id` with error 8144. Both procedures about forced
 /// plans take it there. No catalog view lists the parameters of these procedures, so only the release can say it.
-fn clears_hints_of_a_group(server: &culprit_model::ServerInfo) -> bool {
+pub fn clears_hints_of_a_group(server: &culprit_model::ServerInfo) -> bool {
     server.platform().is_some_and(|platform| platform.is_azure_sql())
         || culprit_model::version_at_least(&server.version, [17, 0, 0])
 }
