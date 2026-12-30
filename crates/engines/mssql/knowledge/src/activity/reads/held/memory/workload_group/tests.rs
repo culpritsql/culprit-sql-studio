@@ -23,6 +23,15 @@ fn reader(
     ])
 }
 
+#[test]
+fn the_inventory_knows_its_own_columns_and_which_of_them_are_limits() {
+    let (counters, limits): (Vec<_>, Vec<_>) =
+        (names().map(inventory_name).collect(), limit_names().map(limit_inventory_name).collect());
+    assert!(counters.iter().all(|name| is_inventory_name(name) && !is_limit(name)));
+    assert!(limits.iter().all(|name| is_inventory_name(name) && is_limit(name)));
+    assert!(!is_inventory_name("workload_group.name") && !is_limit("workload_group_limits.name"));
+}
+
 #[tokio::test]
 async fn selected_original_group_keeps_exact_current_peak_rejections_and_stored_fractional_limits_in_one_read() {
     let mut reader = reader(17, columns(true), vec![row()]);

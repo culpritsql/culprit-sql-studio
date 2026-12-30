@@ -378,6 +378,18 @@ mod tests {
     }
 
     #[test]
+    fn a_question_about_a_server_that_refused_to_say_who_it_is_ends_with_the_refusal() {
+        let answer = |code: ErrorCode| {
+            let error = AuthorityRead { context: None, failure: Some(code.into()) }.required().err().unwrap();
+            (error.code, error.detail)
+        };
+        let refused = Error::database(ErrorCode::PermissionDenied, DatabaseFailure::Permission, None);
+        assert_eq!(answer(ErrorCode::PermissionDenied), (refused.code, refused.detail));
+        let unavailable = CollectionStop::SourceUnavailable.error();
+        assert_eq!(answer(ErrorCode::Timeout), (unavailable.code, unavailable.detail));
+    }
+
+    #[test]
     fn native_uncertainty_budget_cancellation_and_source_change_stop_both_consumers_without_an_authority_retry() {
         for stop in [
             CollectionStop::Cancelled,

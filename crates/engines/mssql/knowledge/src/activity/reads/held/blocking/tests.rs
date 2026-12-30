@@ -12,6 +12,16 @@ use culprit_model::DatabaseIdentity;
 use culprit_protocol::SourceShutdown;
 use culprit_protocol::request_work::RequestOrigin;
 
+#[test]
+fn a_login_without_the_definitions_misses_the_rows_that_name_an_index() {
+    use crate::reads::{DeclaredRecipe, Hidden};
+    let hidden = declared::BlockingChain::RECIPE.parts.iter().flat_map(|part| part.hides);
+    let hides: Vec<_> =
+        hidden.filter_map(|hidden| if let Hidden::Rows(hides) = hidden { Some(hides) } else { None }).collect();
+    let misses = |column: &str| hides.iter().any(|hides| hides(&NativeRow::of(&[(column, Val::Null)])));
+    assert!(misses("index_name") && !misses("object_name"));
+}
+
 #[tokio::test]
 async fn the_server_must_have_room_before_the_lock_chain_is_read() {
     let lookup = native_lookup().await;
