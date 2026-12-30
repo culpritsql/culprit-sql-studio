@@ -483,6 +483,14 @@ impl Coverage {
         }
     }
 
+    /// `source` was read, and this is what its rows lack.
+    pub fn lacks(&mut self, source: &Source, rows: usize, part: SourcePart) {
+        let read = StateSourceCoverage::observed(source.name.into(), rows as u32, false).with_part(Some(part));
+        if let Some(reason) = read.missing_rows_message().or_else(|| read.first_rows_message()) {
+            self.partial(source, reason);
+        }
+    }
+
     /// `source` read part of what it should about one table (`schema.table`): a note about that table, and the
     /// source partial.
     pub fn partial_table(&mut self, source: &Source, table: &str, reason: impl Into<crate::i18n::Message>) {
@@ -854,6 +862,11 @@ pub enum SourcePart {
     FirstRows {
         of: Option<u64>,
     },
+    /// As many rows as one read may bring, and how they were chosen among all that the source has.
+    Chosen {
+        of: u64,
+        by: ChosenBy,
+    },
     /// The first rows up to a limit of bytes. The next one had no room any more.
     FirstBytes,
     /// A list of tables, or of what belongs to them, that was read in several parts.
@@ -866,6 +879,59 @@ pub enum SourcePart {
         calls: CallsWithoutEntry,
         costliest: Option<CostliestPart>,
     },
+    /// Every row is there, and some lack a value that the server has.
+    WithoutValue(UnreadValues),
+}
+
+/// Why a list that is cut has these rows and no others.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[serde(rename_all = "kebab-case")]
+#[engine_owners(api = crate)]
+pub enum ChosenBy {
+    /// The read looked at every row, and these come closest to their end.
+    ClosestToEnd,
+    /// The read looked only at those that used the most of their numbers since the server last reset its statistics. One
+    /// that is nearly full can be missing if it was hardly used since then.
+    MostUsed,
+}
+
+/// How many rows are there without a value that the server has, and why. Each of these rows shows the value as unknown.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq, crate::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = crate)]
+pub struct UnreadValues {
+    pub column: String,
+    /// Another session had a lock on them, and the read doesn't wait until it's gone.
+    pub locked: u32,
+    /// The server had no place for the locks that the read needs for them.
+    pub no_room: u32,
+    /// The read had no more time, or no more statements, for them.
+    pub too_many: u32,
+}
+
+impl UnreadValues {
+    pub fn rows(&self) -> u32 {
+        self.locked.saturating_add(self.no_room).saturating_add(self.too_many)
+    }
+
+    fn is_valid(&self, records: u32) -> bool {
+        !self.column.is_empty() && self.rows() > 0 && self.rows() <= records
+    }
+
+    /// One sentence for each reason.
+    pub fn message(&self, source: &str) -> crate::i18n::Message {
+        let column = self.column.as_str();
+        let locked = (self.locked > 0).then(|| {
+            crate::message!("collection.unread_values.locked", rows = self.locked, source = source, column = column)
+        });
+        let no_room = (self.no_room > 0).then(|| {
+            crate::message!("collection.unread_values.no_room", rows = self.no_room, source = source, column = column)
+        });
+        let too_many = (self.too_many > 0).then(|| {
+            crate::message!("collection.unread_values.too_many", rows = self.too_many, source = source, column = column)
+        });
+        crate::i18n::Message::paragraph([locked, no_room, too_many].into_iter().flatten().collect())
+    }
 }
 
 /// The other members of a cluster in which each one counts for itself, so that a read knows only the counts of the one that
@@ -974,8 +1040,10 @@ impl SourcePart {
             | Self::CostliestOfMore(_)
             | Self::FailureKinds(_)
             | Self::FirstRows { .. }
+            | Self::Chosen { .. }
             | Self::FirstBytes
-            | Self::UnknownRest => true,
+            | Self::UnknownRest
+            | Self::WithoutValue(_) => true,
             Self::FullList { calls, costliest } => costliest.is_some() || calls.leaves_something_out(),
         }
     }
@@ -1303,6 +1371,14 @@ pub struct StateSourceCoverage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub other_members: Option<OtherMembers>,
+    /// Set when some of the rows lack a value that the server has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub unread_values: Option<UnreadValues>,
+    /// How the rows were chosen, if the source has more and the read didn't just take the first ones.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub chosen_by: Option<ChosenBy>,
 }
 impl StateSourceCoverage {
     /// Many servers only say for how long they have run, so that two reads would calculate two times that are a little
@@ -1432,7 +1508,7 @@ impl StateSourceCoverage {
             Some(SourcePart::FailureKinds(part)) => Some(part),
             _ => None,
         };
-        (self.all_rows, self.tables) = (None, None);
+        (self.all_rows, self.chosen_by, self.tables, self.unread_values) = (None, None, None, None);
         (self.costliest, self.calls_without_entry) = match part {
             Some(SourcePart::Costliest(part)) => (Some(part), None),
             Some(SourcePart::CostliestOfMore(part)) => {
@@ -1445,12 +1521,21 @@ impl StateSourceCoverage {
                 self.all_rows = of;
                 (None, None)
             }
+            Some(SourcePart::Chosen { of, by }) => {
+                self.stopped = Some(CollectionStop::RowLimit);
+                (self.all_rows, self.chosen_by) = (Some(of), Some(by));
+                (None, None)
+            }
             Some(SourcePart::FirstBytes) => {
                 self.stopped = Some(CollectionStop::ByteLimit);
                 (None, None)
             }
             Some(SourcePart::Tables(tables)) => {
                 self.tables = Some(tables);
+                (None, None)
+            }
+            Some(SourcePart::WithoutValue(values)) => {
+                self.unread_values = Some(values);
                 (None, None)
             }
             Some(SourcePart::FailureKinds(_) | SourcePart::UnknownRest) | None => (None, None),
@@ -1499,9 +1584,22 @@ impl StateSourceCoverage {
             self.unproven_right.as_deref().map(|right| closed::not_proven(right, self.source.as_str().into()));
         let counts = self.unread_counts_message();
         let late = self.not_in_time_message();
+        let values = self.unread_values.as_ref().map(|values| values.message(&self.source));
         let of_sessions = [waits, blockers, transactions, memory, texts, index_use, unplaced];
-        let of_rows =
-            [rest, costliest, failure_kinds, tables, without_entry, log, counts, refused, right, unproven, late];
+        let of_rows = [
+            rest,
+            costliest,
+            failure_kinds,
+            tables,
+            without_entry,
+            log,
+            counts,
+            values,
+            refused,
+            right,
+            unproven,
+            late,
+        ];
         let known = of_rows.into_iter().chain(of_sessions);
         let messages = known.flatten().collect::<Vec<_>>();
         (!messages.is_empty()).then(|| crate::i18n::Message::paragraph(messages))
@@ -1536,7 +1634,21 @@ impl StateSourceCoverage {
         Some(match (stop, self.all_rows) {
             (CollectionStop::RowLimit | CollectionStop::ByteLimit, _) if rows == 0 => stop.message(),
             (CollectionStop::RowLimit | CollectionStop::ByteLimit, Some(all)) => {
-                crate::message!("collection.more_rows_of", rows = rows, all = all as usize, source = source)
+                let all = all as usize;
+                match self.chosen_by {
+                    None => crate::message!("collection.more_rows_of", rows = rows, all = all, source = source),
+                    Some(ChosenBy::ClosestToEnd) => {
+                        crate::message!(
+                            "collection.more_rows_of.closest_to_end",
+                            rows = rows,
+                            all = all,
+                            source = source
+                        )
+                    }
+                    Some(ChosenBy::MostUsed) => {
+                        crate::message!("collection.more_rows_of.most_used", rows = rows, all = all, source = source)
+                    }
+                }
             }
             (CollectionStop::RowLimit | CollectionStop::ByteLimit, None) => {
                 crate::message!("collection.more_rows", rows = rows, source = source)
@@ -1608,6 +1720,8 @@ impl StateSourceCoverage {
             only_writer: false,
             tables: None,
             other_members: None,
+            unread_values: None,
+            chosen_by: None,
         }
     }
     /// Without any rows of the source, for a reason that `state` names.
@@ -1687,9 +1801,14 @@ impl StateSourceCoverage {
             && self.query_memory.as_ref().is_none_or(|gap| self.records > 0 && gap.is_valid())
             && (!self.unknown_rest || self.state == SourceState::Partial)
             && self.all_rows.is_none_or(|all| self.state == SourceState::Partial && all > self.records.into())
+            && (self.chosen_by.is_none() || self.all_rows.is_some())
             && self.tables.as_ref().is_none_or(|tables| {
                 tables.is_valid() && (self.state == SourceState::Partial || !tables.gone().is_empty())
             })
+            && self
+                .unread_values
+                .as_ref()
+                .is_none_or(|values| self.state == SourceState::Partial && values.is_valid(self.records))
     }
 
     fn unread_counts_are_valid(&self) -> bool {
@@ -1777,6 +1896,29 @@ mod tests {
     }
 
     #[test]
+    fn rows_without_a_value_say_how_many_and_why() {
+        let source = StateSourceCoverage::collected("sequences".into(), 9);
+        let without = |locked, no_room, too_many| {
+            let values = UnreadValues { column: "last_value".into(), locked, no_room, too_many };
+            source.clone().with_part(Some(SourcePart::WithoutValue(values)))
+        };
+        let read = without(1, 0, 2);
+        assert!(read.is_valid() && !read.fully_observed(), "nobody knows what the three have");
+        assert_eq!(
+            read_outcome(&read, 9, true).unwrap().reason_text().unwrap(),
+            "1 row of sequences has no last_value, because another session had it locked and a read doesn't wait for that. 2 rows of sequences have no last_value, because one read has no time for more."
+        );
+        assert_eq!(
+            read_outcome(&without(0, 4, 0), 9, true).unwrap().reason_text().unwrap(),
+            "4 rows of sequences have no last_value, because the server had no room for the locks that it takes to read them."
+        );
+        assert!(
+            !without(0, 0, 0).is_valid() && !without(5, 5, 0).is_valid(),
+            "at least one row, and no more than there are"
+        );
+    }
+
+    #[test]
     fn an_unread_count_is_named_and_only_missing_rows_make_the_source_partial() {
         let count = |rows, rows_left_out| UnreadCount { column: "row_count".into(), rows, rows_left_out };
         let source = StateSourceCoverage::collected("tables".into(), 3);
@@ -1815,9 +1957,15 @@ mod tests {
             "Only the first 500 of the 1,200 rows of tables were read. One read takes no more.",
             "The telemetry source stopped before the read completed.",
         );
+        let closest = "Culprit read 500 of the 1,200 rows of tables. It looked at all of them, and these come closest to their end.";
+        let used = "Culprit read 500 of the 1,200 rows of tables, those that used the most of their numbers since the server last \
+            reset its statistics. One read looks at no more. A row that is nearly full but was hardly used since then can be \
+            missing.";
         for (rows, words, part, stop) in [
             (500, many, SourcePart::FirstRows { of: None }, CollectionStop::RowLimit),
             (500, of, SourcePart::FirstRows { of: Some(1_200) }, CollectionStop::RowLimit),
+            (500, closest, SourcePart::Chosen { of: 1_200, by: ChosenBy::ClosestToEnd }, CollectionStop::RowLimit),
+            (500, used, SourcePart::Chosen { of: 1_200, by: ChosenBy::MostUsed }, CollectionStop::RowLimit),
             (0, none, SourcePart::FirstRows { of: None }, CollectionStop::RowLimit),
             (0, none, SourcePart::FirstRows { of: Some(1_200) }, CollectionStop::RowLimit),
             (500, many, SourcePart::FirstBytes, CollectionStop::ByteLimit),

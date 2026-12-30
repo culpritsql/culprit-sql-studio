@@ -143,6 +143,8 @@ impl JobExecutionAssessment {
                     all_rows: None,
                     tables: None,
                     other_members: None,
+                    unread_values: None,
+                    chosen_by: None,
                     time_limit_ms: None,
                     only_writer: false,
                 }

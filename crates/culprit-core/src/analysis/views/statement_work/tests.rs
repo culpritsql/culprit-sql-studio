@@ -319,6 +319,8 @@ fn report_for(
             unread_texts: None,
             unread_use: None,
             other_members: None,
+            unread_values: None,
+            chosen_by: None,
             unproven_right: None,
             unknown_rest: false,
             server_started_at: None,
