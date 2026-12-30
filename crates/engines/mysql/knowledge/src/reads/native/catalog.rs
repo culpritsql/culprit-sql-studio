@@ -135,6 +135,15 @@ pub fn decode_declared(kind: Kind, row: &Rec) -> Result<CatalogRow> {
     decoded.valid_for(kind).then_some(decoded).ok_or_else(invalid)
 }
 
+/// The table that this row only names, because the server couldn't open it.
+pub(crate) fn unopened(kind: Kind, row: &Rec) -> Result<Option<String>> {
+    match kind {
+        Kind::Tables if row.native_text("engine")?.is_none() => super::text(row, "name").map(Some),
+        Kind::Sequences => row.native_text("unopened"),
+        _ => Ok(None),
+    }
+}
+
 /// `rows` are all that the server has about one object.
 pub fn retained(kind: Kind, rows: &[Rec], database: &str) -> Result<CatalogEvidence> {
     let (declared, row) = match rows {
@@ -145,7 +154,7 @@ pub fn retained(kind: Kind, rows: &[Rec], database: &str) -> Result<CatalogEvide
     kind.retained_row(database, &declared, |column| row.native_text(column))
 }
 
-pub use crate::catalog::{AUTO_INCREMENT_QUERY, columns_query, foreign_keys_query, tables_query};
+pub use crate::catalog::{auto_increment_query, columns_query, foreign_keys_query, tables_query};
 pub fn indexes_query(flavor: Flavor, version: &str, expressions: bool) -> String {
     crate::catalog::indexes_query(flavor, version, expressions)
 }

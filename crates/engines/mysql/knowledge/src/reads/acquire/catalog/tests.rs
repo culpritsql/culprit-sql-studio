@@ -93,6 +93,20 @@ fn a_table_without_its_counters_says_which_of_them_could_not_be_read() {
     }
 }
 
+/// The row of such a table says that it has no primary key, whatever it has.
+#[test]
+fn a_table_that_the_server_could_not_open_is_named_and_never_judged() {
+    let unopened = table_row("orders").with_fields(&[("engine", Value::Null), ("has_pk", "0".into())]);
+    let mut read = Read::with(vec![Ok(vec![table_row("customers"), unopened]), Ok(vec![]), Ok(vec![])]);
+    let mut coverage = Coverage::default();
+    let tables = crate::reads::testing::complete(tables(&mut read, "shop", &mut coverage)).unwrap();
+    assert_eq!(tables.iter().map(|table| table.name.as_str()).collect::<Vec<_>>(), ["customers"]);
+    let outcomes = coverage.outcomes();
+    let outcome = source_outcome(&outcomes, sources::TABLES.name).unwrap();
+    assert_eq!(outcome.state, SourceState::Partial);
+    assert!(outcome.reason_text().unwrap().contains("couldn't open the table orders"));
+}
+
 #[test]
 fn innodb_statistics_that_could_not_be_read_are_a_gap() {
     let refused = || Err(CollectionStop::TimedOut.error());

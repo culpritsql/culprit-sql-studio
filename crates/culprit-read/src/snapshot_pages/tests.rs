@@ -1,7 +1,7 @@
 use super::*;
 use culprit_model::{
     SourceState, UnplacedAnswer,
-    coverage::{HiddenRows, UnreadAnswer},
+    coverage::{HiddenRows, UnopenedTables, UnreadAnswer},
     error_detail::CollectionStop,
 };
 
@@ -204,7 +204,8 @@ fn a_list_that_fills_every_page_of_its_capture_needs_no_other_one_to_end() {
 /// The rows of a table that is gone are too many, and a capture without place for all rows has too few.
 #[test]
 fn a_list_that_was_cut_doesnt_claim_to_be_whole_apart_from_its_gone_tables() {
-    let read = |max_snapshot_rows| {
+    let gone = || SourcePart::Tables(ListedTables::Without { gone: vec!["orders".into()] });
+    let read = |max_snapshot_rows, part| {
         let budget = CollectionBudget { max_snapshot_rows, ..Default::default() };
         let mut pages = SnapshotPages::new(&budget, &declaration().sources).unwrap();
         pages.admit(ReadBatch { rows: vec!["orders".to_owned(), "users".into()], complete: true }, decode).unwrap();
@@ -214,7 +215,7 @@ fn a_list_that_was_cut_doesnt_claim_to_be_whole_apart_from_its_gone_tables() {
             complete: true,
             failure: None,
             unread_counts: vec![],
-            part: Some(SourcePart::Tables(ListedTables::Without { gone: vec!["orders".into()] })),
+            part: Some(part),
             unread_texts: None,
             unread_use: None,
             other_members: None,
@@ -222,10 +223,17 @@ fn a_list_that_was_cut_doesnt_claim_to_be_whole_apart_from_its_gone_tables() {
             unplaced: None,
         };
         let snapshot = pages.completion(&declaration(), "2026-10-01T10:01:00Z".into(), vec![scope]).unwrap();
-        (snapshot.sources[0].state, snapshot.sources[0].stopped)
+        assert!(snapshot.is_valid());
+        let source = &snapshot.sources[0];
+        (source.state, source.stopped, source.unopened_tables.clone())
     };
-    assert_eq!(read(2), (SourceState::Collected, None));
-    assert_eq!(read(1), (SourceState::Partial, Some(CollectionStop::RowLimit)));
+    assert_eq!(read(2, gone()), (SourceState::Collected, None, None));
+    assert_eq!(read(1, gone()), (SourceState::Partial, Some(CollectionStop::RowLimit), None));
+    let tables = UnopenedTables::new(1, ["lines".to_owned()]);
+    let unopened = || SourcePart::WithoutUnopened { tables: tables.clone(), rest: Some(Box::new(gone())) };
+    assert_eq!(read(2, unopened()), (SourceState::Partial, None, Some(tables.clone())));
+    let both = (SourceState::Partial, Some(CollectionStop::RowLimit), Some(tables.clone()));
+    assert_eq!(read(1, unopened()), both);
 }
 
 type Read = Vec<(u32, SourceState, Option<CollectionStop>)>;

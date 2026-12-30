@@ -26,6 +26,7 @@ pub use digests::EarlierDigests;
 pub(super) mod statements;
 mod streams;
 mod table_list;
+mod unopened;
 use streams::NativeStreams;
 
 #[cfg(test)]
@@ -281,6 +282,8 @@ pub struct PagedRead {
 /// everything that it has read.
 const CONTEXT_QUERIES: u32 =
     SESSION_SETUP_QUERIES + native::metadata::IDENTITY_QUERIES + native::metadata::CLOSING_IDENTITY_QUERIES;
+/// A part of a list, and on MariaDB the question which of its tables the server couldn't open.
+const LIST_QUERIES: u32 = QUERIES_WITH_VALUES + 1;
 
 /// The tables or the indexes of a schema, in parts if there are many. A database with more than this keeps the first ones
 /// by name, and the capture says how many there are.
@@ -292,7 +295,7 @@ const CATALOG_LIMIT: CollectionBudget = CollectionBudget {
     page_rows: 250,
     page_bytes: 4 * 1024 * 1024,
     total_bytes: 128 * 1024 * 1024,
-    max_queries: CONTEXT_QUERIES + 110 * QUERIES_WITH_VALUES,
+    max_queries: CONTEXT_QUERIES + 110 * LIST_QUERIES,
     statement_timeout_ms: 1000,
     total_timeout_ms: 15_000,
     ..CollectionBudget::upper_limits()
@@ -302,7 +305,7 @@ fn list_limits(budget: &CollectionBudget) -> ListLimits {
     ListLimits {
         statement: statement_limit(budget),
         read: Duration::from_millis(budget.total_timeout_ms.into()),
-        statements: budget.max_queries.saturating_sub(CONTEXT_QUERIES) / QUERIES_WITH_VALUES,
+        statements: budget.max_queries.saturating_sub(CONTEXT_QUERIES) / LIST_QUERIES,
         rows: budget.max_snapshot_rows as usize,
         slow_statement: SlowStatement::EndsTheList,
     }

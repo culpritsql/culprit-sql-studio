@@ -51,6 +51,15 @@ macro_rules! tables_in {
     };
 }
 
+/// MariaDB opens each table for its row in these views, and another session can have one locked for as long as a change of
+/// it takes. Without this the statement waits for that table until its own time limit, and the list loses all others. With
+/// it the server says at once what it couldn't open and goes on. It has a warning for each time that it found one locked.
+const WITHOUT_WAITING: &str = "SET STATEMENT lock_wait_timeout = 0, max_error_count = 2000 FOR ";
+
+/// The warnings about the statement before, on the same connection. As many as `WITHOUT_WAITING` lets the server keep.
+pub(crate) const MOST_WARNINGS: usize = 2_000;
+pub(crate) const WARNINGS_SQL: &str = "/* culprit */ SHOW WARNINGS LIMIT 2000";
+
 /// Each `?` of a statement about the catalog is the schema.
 pub fn schema_parameters(sql: &str, schema: &str) -> Vec<Value> {
     vec![Value::from(schema); sql.matches('?').count()]
@@ -308,6 +317,11 @@ impl Kind {
         matches!(self, Self::Tables | Self::Indexes)
     }
 
+    /// Whether the read says which tables the server couldn't open. Any other list would lack them and not say so.
+    const fn names_unopened_tables(self) -> bool {
+        matches!(self, Self::Tables | Self::Indexes | Self::Sequences)
+    }
+
     /// How many rows of the server a read takes for so many saved ones. Few indexes have more than four columns.
     pub(crate) const fn native_rows(self, saved: usize) -> usize {
         if self.joins_rows() { 4 * saved } else { saved }
@@ -340,7 +354,7 @@ impl Kind {
                 FROM information_schema.PARTITIONS WHERE TABLE_SCHEMA=CAST(? AS BINARY) AND PARTITION_NAME IS NOT NULL"
                     .into()
             }
-            Self::Sequences => AUTO_INCREMENT_QUERY.into(),
+            Self::Sequences => auto_increment_query(flavor).into(),
         };
         let order = match self {
             // These statements have their order.
@@ -352,7 +366,8 @@ impl Kind {
             Self::Objects => " ORDER BY name, routine_type",
             Self::Partitions => " ORDER BY table_name, PARTITION_ORDINAL_POSITION, SUBPARTITION_ORDINAL_POSITION",
         };
-        format!("/* culprit */ {sql}{order} LIMIT {limit}")
+        let at_once = if flavor == Flavor::Mariadb && self.names_unopened_tables() { WITHOUT_WAITING } else { "" };
+        format!("/* culprit */ {at_once}{sql}{order} LIMIT {limit}")
     }
 }
 
@@ -433,15 +448,36 @@ pub fn foreign_keys_query() -> String {
     )
     .into()
 }
-pub const AUTO_INCREMENT_QUERY: &str = concat!(
-    "SELECT CONCAT(t.TABLE_SCHEMA,'.',t.TABLE_NAME,'.',c.COLUMN_NAME) AS name,
+/// The columns that count up by themselves. `unopened` is the name of a table that MariaDB couldn't open for one of the two
+/// views. MySQL has both in its dictionary and opens none.
+pub const fn auto_increment_query(flavor: Flavor) -> &'static str {
+    macro_rules! query {
+        ($join:literal, $unopened:literal, $condition:literal) => {
+            concat!(
+                "SELECT CONCAT(t.TABLE_SCHEMA,'.',t.TABLE_NAME,'.',c.COLUMN_NAME) AS name,
     CONCAT(t.TABLE_SCHEMA,'.',t.TABLE_NAME) AS table_name, CAST(t.AUTO_INCREMENT AS CHAR) AS next_value,
-    c.COLUMN_TYPE AS column_type, CAST(@@GLOBAL.auto_increment_increment AS CHAR) AS step
-    FROM information_schema.TABLES t JOIN ",
-    tables_in!("COLUMNS", "TABLE_SCHEMA", ", COLUMN_NAME, COLUMN_TYPE", "EXTRA LIKE '%auto_increment%'"),
-    " c ON c.exact_name = CAST(t.TABLE_NAME AS BINARY)
-    WHERE t.TABLE_SCHEMA=CAST(? AS BINARY) AND t.AUTO_INCREMENT IS NOT NULL"
-);
+    c.COLUMN_TYPE AS column_type, CAST(@@GLOBAL.auto_increment_increment AS CHAR) AS step, ",
+                $unopened,
+                " AS unopened
+    FROM information_schema.TABLES t ",
+                $join,
+                " ",
+                tables_in!("COLUMNS", "TABLE_SCHEMA", ", COLUMN_NAME, COLUMN_TYPE", "EXTRA LIKE '%auto_increment%'"),
+                " c ON c.exact_name = CAST(t.TABLE_NAME AS BINARY)
+    WHERE t.TABLE_SCHEMA=CAST(? AS BINARY) AND ",
+                $condition
+            )
+        };
+    }
+    match flavor {
+        Flavor::Mysql => query!("JOIN", "NULL", "t.AUTO_INCREMENT IS NOT NULL"),
+        Flavor::Mariadb => query!(
+            "LEFT JOIN",
+            "CASE WHEN c.exact_name IS NULL OR t.AUTO_INCREMENT IS NULL THEN t.TABLE_NAME END",
+            "(t.AUTO_INCREMENT IS NOT NULL OR t.ENGINE IS NULL AND t.TABLE_TYPE = 'BASE TABLE')"
+        ),
+    }
+}
 
 pub fn histogram_query(flavor: Flavor) -> String {
     match flavor {

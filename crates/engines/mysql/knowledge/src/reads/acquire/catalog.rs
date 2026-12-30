@@ -19,6 +19,7 @@ use crate::{
 use culprit_model::{
     Capability, Coverage, MissingCapability, Result,
     catalog::{ColumnInfo, ForeignKey, IndexStat, Setting, TableStat},
+    coverage::UnopenedTables,
     message,
 };
 use culprit_protocol::CollectionStop;
@@ -41,7 +42,20 @@ pub async fn tables(
     coverage: &mut Coverage,
 ) -> Result<Vec<TableStat>> {
     let sql = catalog::tables_query();
-    let rows = query_with(conn, &sql, schema_parameters(&sql, db)).await?;
+    let mut rows = query_with(conn, &sql, schema_parameters(&sql, db)).await?;
+    // Such a row says nothing more than the name. Without this the table would seem to have no primary key.
+    let mut unopened = vec![];
+    rows.retain(|row| match catalog::unopened(Kind::Tables, row) {
+        Ok(Some(table)) => {
+            unopened.push(table);
+            false
+        }
+        _ => true,
+    });
+    if !unopened.is_empty() {
+        let tables = UnopenedTables::new(unopened.len() as u64, unopened);
+        coverage.partial(&sources::TABLES, tables.message(Kind::Tables.source()));
+    }
     let io = query_with(conn, TABLE_IO_SUMMARY_SQL, vec![Value::from(db)]).await;
     let io = unique_measurements(
         coverage

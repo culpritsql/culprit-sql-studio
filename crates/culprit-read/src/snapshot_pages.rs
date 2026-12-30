@@ -31,6 +31,23 @@ impl SourceCount {
         self.rows > 0 || self.held || self.cut.is_some()
     }
 
+    /// What the source lacks, also because a row of it didn't fit.
+    fn lacks(&self, part: Option<SourcePart>) -> Option<SourcePart> {
+        match part {
+            // More tables came and went than one list can have, also of those rows that fit.
+            Some(SourcePart::Tables(ListedTables::Changed { .. })) => part,
+            Some(SourcePart::WithoutUnopened { tables, rest }) => {
+                let rest = self.lacks(rest.map(|rest| *rest)).map(Box::new);
+                Some(SourcePart::WithoutUnopened { tables, rest })
+            }
+            // A row of this very source didn't fit, so it lacks more than the reader knows.
+            Some(SourcePart::UnknownRest | SourcePart::Tables(_) | SourcePart::WithoutValue(_)) | None => {
+                self.cut.clone().or(part)
+            }
+            known => known,
+        }
+    }
+
     fn coverage(&self, scope: SnapshotScope) -> Result<StateSourceCoverage> {
         match scope {
             SnapshotScope::NotApplicable { source } if self.rows == 0 => {
@@ -50,26 +67,15 @@ impl SourceCount {
                 other_members,
                 unproven_right,
                 unplaced,
-            } => {
-                let part = match part {
-                    // More tables came and went than one list can have, also of those rows that fit.
-                    Some(SourcePart::Tables(ListedTables::Changed { .. })) => part,
-                    // A row of this very source didn't fit, so it lacks more than the reader knows.
-                    Some(SourcePart::UnknownRest | SourcePart::Tables(_) | SourcePart::WithoutValue(_)) | None => {
-                        self.cut.clone().or(part)
-                    }
-                    known => known,
-                };
-                Ok(StateSourceCoverage::observed(source, self.rows, complete && !self.incomplete_scope)
-                    .with_unread_counts(unread_counts)
-                    .with_part(part)
-                    .with_failure(failure)
-                    .with_unread_texts(unread_texts)
-                    .with_unread_use(unread_use.map(culprit_model::coverage::UnreadAnswer::Refused))
-                    .with_other_members(other_members)
-                    .with_unproven_right(unproven_right)
-                    .with_unplaced(unplaced.map(|answer| *answer)))
-            }
+            } => Ok(StateSourceCoverage::observed(source, self.rows, complete && !self.incomplete_scope)
+                .with_unread_counts(unread_counts)
+                .with_part(self.lacks(part))
+                .with_failure(failure)
+                .with_unread_texts(unread_texts)
+                .with_unread_use(unread_use.map(culprit_model::coverage::UnreadAnswer::Refused))
+                .with_other_members(other_members)
+                .with_unproven_right(unproven_right)
+                .with_unplaced(unplaced.map(|answer| *answer))),
             SnapshotScope::Unavailable { .. } | SnapshotScope::NotApplicable { .. } => Err(invalid_source()),
         }
     }

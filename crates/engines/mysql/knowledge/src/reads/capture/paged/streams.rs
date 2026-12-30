@@ -5,8 +5,10 @@ use super::{
     joined::{Ends, JoinedRows},
     list_limits,
     table_list::{Schema, TableList},
+    unopened::Unopened,
 };
 use crate::reads::{
+    Flavor,
     native::{self, metadata::Metadata},
     session::{Rec, ended_at_time_limit, statement_limit},
 };
@@ -22,14 +24,16 @@ struct Source {
     /// How many rows that statement has delivered.
     rows: usize,
     joined: JoinedRows,
+    unopened: Unopened,
     /// Only for a source that needs more than one statement.
     list: Option<TableList>,
 }
 
 impl Source {
-    fn new(recipe: Recipe, budget: &CollectionBudget) -> Self {
-        let list = recipe.list_in_parts().map(|kind| TableList::new(kind, list_limits(budget)));
-        Self { recipe, is_open: false, rows: 0, joined: JoinedRows::default(), list }
+    fn new(recipe: Recipe, flavor: Flavor, budget: &CollectionBudget) -> Self {
+        let list = recipe.list_in_parts().map(|kind| TableList::new(kind, flavor, list_limits(budget)));
+        let (joined, unopened) = Default::default();
+        Self { recipe, is_open: false, rows: 0, joined, unopened, list }
     }
 
     fn has_rows(&self) -> bool {
@@ -56,7 +60,14 @@ impl Source {
         let objects = if kind.joins_rows() {
             self.joined.objects(rows, ends)?
         } else {
-            rows.into_iter().map(|row| vec![row]).collect()
+            let mut opened = Vec::with_capacity(rows.len());
+            for row in rows {
+                match native::catalog::unopened(kind, &row)? {
+                    Some(table) => self.unopened.name([table]),
+                    None => opened.push(vec![row]),
+                }
+            }
+            opened
         };
         let saved = |rows: &Vec<Rec>| native::catalog::retained(kind, rows, database);
         objects.iter().map(|rows| saved(rows).map(|row| MysqlSnapshotRow::Catalog(kind, row))).collect()
@@ -66,8 +77,9 @@ impl Source {
     fn part(&self, budget: &CollectionBudget) -> Option<SourcePart> {
         match (&self.list, self.recipe) {
             (Some(list), _) => list.part(),
-            (None, Recipe::Catalog(_)) if self.rows >= self.recipe.row_limit(budget) => {
-                Some(SourcePart::FirstRows { of: None })
+            (None, Recipe::Catalog(_)) => {
+                let is_cut = self.rows >= self.recipe.row_limit(budget);
+                self.unopened.part(is_cut.then_some(SourcePart::FirstRows { of: None }))
             }
             (None, _) => None,
         }
@@ -86,6 +98,7 @@ impl Source {
 }
 
 pub(super) struct NativeStreams {
+    flavor: Flavor,
     pending: VecDeque<Recipe>,
     current: Option<Source>,
     scopes: Vec<SnapshotScope>,
@@ -103,7 +116,7 @@ impl NativeStreams {
                 scope
             })
             .collect();
-        Self { pending, current: None, scopes }
+        Self { flavor: meta.connection.flavor, pending, current: None, scopes }
     }
 
     /// Whether the login sees every row of this source.
@@ -123,7 +136,7 @@ impl NativeStreams {
         }
         if self.current.is_none() {
             let recipe = self.pending.pop_front().ok_or_else(native::invalid)?;
-            self.current = Some(Source::new(recipe, budget));
+            self.current = Some(Source::new(recipe, self.flavor, budget));
         }
         let source = self.current.as_mut().ok_or_else(native::invalid)?;
         source.is_open = true;
@@ -233,7 +246,10 @@ impl PagedRead {
 mod tests {
     use super::*;
     use culprit_model::{ErrorCode, MissingRight, StateSourceCoverage, catalog::CatalogEvidence};
-    use culprit_model::{coverage::ListedTables, error_detail::CollectionStop};
+    use culprit_model::{
+        coverage::{ListedTables, UnopenedTables},
+        error_detail::CollectionStop,
+    };
     use native::{catalog::Kind, operational::Kind as Operational};
 
     const TOOK: Took = Took { statement: Duration::from_millis(1), read: Duration::from_millis(10) };
@@ -248,14 +264,24 @@ mod tests {
     }
 
     fn started(recipe: Recipe) -> NativeStreams {
-        let mut streams = NativeStreams::new(&[recipe], &native::activity::test_support::metadata());
+        started_on(Flavor::Mysql, recipe)
+    }
+
+    fn started_on(flavor: Flavor, recipe: Recipe) -> NativeStreams {
+        let mut meta = native::activity::test_support::metadata();
+        meta.connection.flavor = flavor;
+        let mut streams = NativeStreams::new(&[recipe], &meta);
         assert!(streams.begin(&budget()).unwrap().is_some());
         streams
     }
 
     /// The server has already said which tables there are, and works on their rows.
     fn listing(recipe: Recipe, tables: &[&str]) -> NativeStreams {
-        let mut streams = started(recipe);
+        listing_on(Flavor::Mysql, recipe, tables)
+    }
+
+    fn listing_on(flavor: Flavor, recipe: Recipe, tables: &[&str]) -> NativeStreams {
+        let mut streams = started_on(flavor, recipe);
         let names = tables.iter().map(|&name| Rec::from_values(vec![("name", name.into())])).collect();
         assert!(objects(&mut streams, names, true).unwrap().is_empty());
         assert!(!streams.finish(Ok(()), TOOK, &budget()).unwrap());
@@ -375,6 +401,97 @@ mod tests {
         begun.active().unwrap().rows = 1;
         assert!(begun.finish(Err(ended(Some(3024))), TOOK, &budget()).is_err());
         assert!(started(Recipe::Statements).finish(Err(ended(Some(3024))), TOOK, &budget()).is_err());
+    }
+
+    fn table(name: &str, engine: Option<&str>, has_key: bool) -> Rec {
+        use crate::reads::session::Value;
+        Rec::from_values(vec![
+            ("name", name.into()),
+            ("engine", engine.map_or(Value::Null, Value::from)),
+            ("row_estimate", Value::Null),
+            ("data_bytes", Value::Null),
+            ("index_bytes", Value::Null),
+            ("table_type", "BASE TABLE".into()),
+            ("has_pk", if has_key { "1" } else { "0" }.into()),
+        ])
+    }
+
+    fn warnings(codes: &[u64]) -> Vec<Rec> {
+        codes.iter().map(|&code| Rec::from_values(vec![("Code", code.into())])).collect()
+    }
+
+    /// What the list lacks after these rows and, if it asks for them, the warnings of the server.
+    fn lacks(mut streams: NativeStreams, rows: Vec<Rec>, codes: Option<&[u64]>) -> (usize, Option<SourcePart>) {
+        let saved = objects(&mut streams, rows, true).unwrap().len();
+        let has_ended = streams.finish(Ok(()), TOOK, &budget()).unwrap();
+        assert_eq!(has_ended, codes.is_none(), "it asks for the warnings only if a table may be missing");
+        if let Some(codes) = codes {
+            let list = streams.begin(&budget()).unwrap().and_then(|source| source.list.as_ref()).unwrap();
+            let schema = Schema { flavor: Flavor::Mariadb, version: "11.8.9-MariaDB", name: "shop" };
+            let asked = list.statement(schema).unwrap();
+            assert_eq!((asked.sql.as_str(), asked.pause), ("/* culprit */ SHOW WARNINGS LIMIT 2000", Duration::ZERO));
+            assert!(objects(&mut streams, warnings(codes), true).unwrap().is_empty());
+            assert!(streams.finish(Ok(()), TOOK, &budget()).unwrap());
+        }
+        (saved, part(&streams).cloned())
+    }
+
+    fn unopened(count: u64, names: &[&str]) -> Option<SourcePart> {
+        let tables = UnopenedTables::new(count, names.iter().map(ToString::to_string));
+        Some(SourcePart::WithoutUnopened { tables, rest: None })
+    }
+
+    /// The server warns once for each view that couldn't open a table, and about views whose tables are gone.
+    #[test]
+    fn a_locked_table_of_mariadb_costs_only_itself_and_is_named() {
+        const TABLES: Recipe = Recipe::Catalog(Kind::Tables);
+        let tables = || listing_on(Flavor::Mariadb, TABLES, &["customers", "orders"]);
+        let keyed = |name| table(name, Some("InnoDB"), true);
+        let locked = || table("orders", None, false);
+        assert_eq!(lacks(tables(), vec![keyed("customers"), keyed("orders")], None), (2, None));
+        assert_eq!(lacks(tables(), vec![keyed("customers"), locked()], None), (1, unopened(1, &["orders"])));
+        // A table without a key next to a locked one has no key. If the lock came or went between the two views, nobody knows.
+        let without_key = || vec![table("customers", Some("InnoDB"), false), locked()];
+        assert_eq!(lacks(tables(), without_key(), Some(&[1205, 1356, 1205])), (1, unopened(1, &["orders"])));
+        let both = unopened(2, &["customers", "orders"]);
+        assert_eq!(lacks(tables(), without_key(), Some(&[1205, 1205, 1205])), (1, both));
+        // MySQL has the whole dictionary at hand.
+        let mysql = listing(TABLES, &["customers"]);
+        assert_eq!(lacks(mysql, vec![table("customers", Some("InnoDB"), false)], None), (1, None));
+    }
+
+    #[test]
+    fn a_list_of_indexes_says_how_many_tables_of_mariadb_were_locked() {
+        let listing = |tables| listing_on(Flavor::Mariadb, INDEXES, tables);
+        let customers = || vec![index_column("customers", "by_name", 1)];
+        assert_eq!(lacks(listing(&["customers"]), customers(), None), (1, None));
+        let two = ["customers", "orders"];
+        assert_eq!(lacks(listing(&two), customers(), Some(&[])), (1, None), "it has no index");
+        assert_eq!(lacks(listing(&two), customers(), Some(&[1356])), (1, None), "that is about a view");
+        assert_eq!(lacks(listing(&two), customers(), Some(&[1205])), (1, unopened(1, &["orders"])));
+        let three = ["customers", "lines", "orders"];
+        assert_eq!(lacks(listing(&three), customers(), Some(&[1205])), (1, unopened(1, &[])), "it's one of two");
+        assert_eq!(lacks(listing(&three), customers(), Some(&[1205; 2])), (1, unopened(2, &["lines", "orders"])));
+    }
+
+    #[test]
+    fn a_locked_table_of_mariadb_keeps_no_other_column_that_counts_up_from_being_read() {
+        use crate::reads::session::Value;
+        let row = |table: &str, unopened: Option<&str>| {
+            let text = |text: &str| if unopened.is_some() { Value::Null } else { text.into() };
+            Rec::from_values(vec![
+                ("name", text(&format!("shop.{table}.id"))),
+                ("table_name", format!("shop.{table}").as_str().into()),
+                ("next_value", text("7")),
+                ("column_type", text("int(11)")),
+                ("step", "1".into()),
+                ("unopened", unopened.map_or(Value::Null, Value::from)),
+            ])
+        };
+        let started = || started_on(Flavor::Mariadb, Recipe::Catalog(Kind::Sequences));
+        assert_eq!(lacks(started(), vec![row("customers", None)], None), (1, None));
+        let rows = vec![row("orders", Some("orders")), row("customers", None)];
+        assert_eq!(lacks(started(), rows, None), (1, unopened(1, &["orders"])));
     }
 
     /// The rows of the tables before are there, and nobody has to throw them away.

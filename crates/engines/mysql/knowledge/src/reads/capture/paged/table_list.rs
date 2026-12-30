@@ -2,9 +2,10 @@
 use super::{
     MysqlSnapshotRow, Statement,
     joined::{Ends, JoinedRows},
+    unopened::{Unopened, found_locked},
 };
 use crate::{
-    catalog::{Kind, OfTables, TABLE_NAMES},
+    catalog::{Kind, MOST_WARNINGS, OfTables, TABLE_NAMES, WARNINGS_SQL},
     reads::{
         Flavor, native,
         session::{Rec, Value, ended_at_time_limit},
@@ -12,9 +13,30 @@ use crate::{
 };
 use culprit_model::{Error, Result, coverage::SourcePart, error_detail::CollectionStop};
 use culprit_protocol::list_parts::{Ask, ListInParts, ListLimits, Took};
+use std::collections::BTreeSet;
+
+/// How the server ended a statement.
+#[derive(Clone, Copy)]
+enum Ended {
+    /// With its last row.
+    Whole(Took),
+    AtTheLimitOfRows,
+}
+
+/// What the rows of the open statement say about its tables. MariaDB can have found one of them locked.
+#[derive(Default)]
+struct Told {
+    /// Those with at least one row.
+    listed: BTreeSet<String>,
+    /// How many of them have a row that says they couldn't be opened.
+    unopened: u64,
+    /// Those that seem to have no primary key. It can also be that only the view of the indexes couldn't open them.
+    without_key: Vec<String>,
+}
 
 pub(super) struct TableList {
     kind: Kind,
+    flavor: Flavor,
     parts: ListInParts<String>,
     /// How many rows a capture saves.
     limit: usize,
@@ -24,6 +46,12 @@ pub(super) struct TableList {
     rows: usize,
     has_rows: bool,
     joined: JoinedRows,
+    told: Told,
+    unopened: Unopened,
+    /// The statement has ended, and the server is asked for its warnings about it.
+    ended: Option<Ended>,
+    /// How often these warnings say that it found a table locked.
+    locked: u64,
 }
 
 /// The schema of a server.
@@ -54,21 +82,32 @@ fn query(kind: Kind, ask: Ask<'_, String>, schema: Schema<'_>, limit: usize) -> 
 }
 
 /// Every statement that such a list can send.
-pub(super) fn declared(kind: Kind, flavor: Flavor, version: &str, limit: usize) -> [String; 4] {
+pub(super) fn declared(kind: Kind, flavor: Flavor, version: &str, limit: usize) -> Vec<String> {
     let schema = Schema { flavor, version, name: "" };
-    Ask::of_each_kind(&String::new()).map(|ask| query(kind, ask, schema, limit).sql)
+    let mut statements: Vec<_> =
+        Ask::of_each_kind(&String::new()).map(|ask| query(kind, ask, schema, limit).sql).into();
+    // Only MariaDB is asked which tables it couldn't open.
+    if flavor == Flavor::Mariadb {
+        statements.push(WARNINGS_SQL.into());
+    }
+    statements
 }
 
 impl TableList {
-    pub(super) fn new(kind: Kind, limits: ListLimits) -> Self {
+    pub(super) fn new(kind: Kind, flavor: Flavor, limits: ListLimits) -> Self {
         Self {
             kind,
+            flavor,
             parts: ListInParts::new(limits),
             limit: limits.rows,
             names: Vec::new(),
             rows: 0,
             has_rows: false,
             joined: JoinedRows::default(),
+            told: Told::default(),
+            unopened: Unopened::default(),
+            ended: None,
+            locked: 0,
         }
     }
 
@@ -82,10 +121,14 @@ impl TableList {
     }
 
     pub(super) fn part(&self) -> Option<SourcePart> {
-        self.parts.part().cloned()
+        self.unopened.part(self.parts.part().cloned())
     }
 
     pub(super) fn statement(&self, schema: Schema<'_>) -> Result<Statement> {
+        if self.ended.is_some() {
+            let (sql, row_limit) = (WARNINGS_SQL.into(), MOST_WARNINGS);
+            return Ok(Statement { sql, parameters: vec![], row_limit, pause: Default::default() });
+        }
         let ask = self.parts.ask().ok_or_else(native::invalid)?;
         Ok(Statement { pause: self.parts.pause(), ..query(self.kind, ask, schema, self.limit) })
     }
@@ -101,7 +144,11 @@ impl TableList {
     }
 
     /// The saved row of each table or index that these rows complete.
-    pub(super) fn rows(&mut self, rows: Vec<Rec>, last: bool, database: &str) -> Result<Vec<MysqlSnapshotRow>> {
+    pub(super) fn rows(&mut self, mut rows: Vec<Rec>, last: bool, database: &str) -> Result<Vec<MysqlSnapshotRow>> {
+        if self.ended.is_some() {
+            self.locked += found_locked(&rows)?;
+            return Ok(Vec::new());
+        }
         self.rows += rows.len();
         if let Some(Ask::Tables { .. }) = self.parts.ask() {
             for row in &rows {
@@ -110,7 +157,14 @@ impl TableList {
             return Ok(Vec::new());
         }
         for row in &rows {
-            self.parts.row_of(&self.table_of(row)?);
+            let table = self.table_of(row)?;
+            self.parts.row_of(&table);
+            if self.kind != Kind::Tables {
+                self.told.listed.insert(table);
+            }
+        }
+        if self.kind == Kind::Tables {
+            self.without_unopened(&mut rows)?;
         }
         let objects = if self.kind.joins_rows() {
             let ends = match last {
@@ -135,17 +189,72 @@ impl TableList {
         Ok(saved)
     }
 
+    /// Take out the rows that only name a table, and remember which tables seem to have no primary key.
+    fn without_unopened(&mut self, rows: &mut Vec<Rec>) -> Result<()> {
+        let mut opened = Vec::with_capacity(rows.len());
+        for row in rows.drain(..) {
+            if let Some(table) = native::catalog::unopened(self.kind, &row)? {
+                self.told.unopened += 1;
+                self.unopened.name([table]);
+                continue;
+            }
+            if row.native_text("has_pk")?.as_deref() == Some("0") {
+                self.told.without_key.push(native::text(&row, "name")?);
+            }
+            opened.push(row);
+        }
+        *rows = opened;
+        Ok(())
+    }
+
+    /// The tables of the statement that lack something, although its rows don't say that they couldn't be opened.
+    fn suspects(&self) -> Vec<String> {
+        if self.flavor != Flavor::Mariadb {
+            return Vec::new();
+        }
+        if self.kind == Kind::Tables {
+            return self.told.without_key.clone();
+        }
+        let asked = self.parts.asked_for().iter();
+        let asked = asked.filter(|table| !self.is_cut() || Some(*table) < self.told.listed.last());
+        asked.filter(|table| !self.told.listed.contains(*table)).cloned().collect()
+    }
+
     /// The server has sent all rows of the statement.
     pub(super) fn complete(&mut self, took: Took) {
         if let Some(Ask::Tables { .. }) = self.parts.ask() {
-            self.parts.tables(std::mem::take(&mut self.names), took);
-        } else if self.is_cut() {
-            self.parts.cut(CollectionStop::RowLimit);
-        } else {
-            self.has_rows = true;
-            self.parts.complete(took);
+            self.rows = 0;
+            return self.parts.tables(std::mem::take(&mut self.names), took);
         }
-        self.rows = 0;
+        let ended = match self.ended.take() {
+            Some(ended) => {
+                let suspects = self.suspects();
+                match self.kind {
+                    // Both views of the statement open each table. One that only the view of the indexes found locked has a
+                    // row that denies its key.
+                    Kind::Tables if self.locked > 2 * self.told.unopened => self.unopened.name(suspects),
+                    Kind::Tables => {}
+                    _ => self.unopened.some_of(self.locked, suspects),
+                }
+                ended
+            }
+            None => {
+                let ended = if self.is_cut() { Ended::AtTheLimitOfRows } else { Ended::Whole(took) };
+                if !self.suspects().is_empty() {
+                    (self.ended, self.locked) = (Some(ended), 0);
+                    return;
+                }
+                ended
+            }
+        };
+        match ended {
+            Ended::AtTheLimitOfRows => self.parts.cut(CollectionStop::RowLimit),
+            Ended::Whole(took) => {
+                self.has_rows = true;
+                self.parts.complete(took);
+            }
+        }
+        (self.rows, self.told) = (0, Told::default());
     }
 
     /// If the server ended the statement at its time limit, the list keeps what it has. An error stays one if it has
@@ -155,7 +264,7 @@ impl TableList {
         if !(asks_for_rows && ended_at_time_limit(&error) && (self.has_rows || self.rows > 0)) {
             return Err(error);
         }
-        self.joined = JoinedRows::default();
+        (self.joined, self.told, self.ended) = Default::default();
         self.parts.cut(CollectionStop::TimedOut);
         Ok(())
     }

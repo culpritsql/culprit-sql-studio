@@ -241,6 +241,9 @@ impl Session {
             }
             session_memory::CONSUMERS_SQL => memory::consumer_rows(true, true, true),
             GROUP_LAYOUT => group::layout(),
+            crate::catalog::WARNINGS_SQL => vec![],
+            // On MariaDB, such a table can also be a locked one, so the read asks for the warnings of the server.
+            _ if sql.contains(" AS has_pk") => vec![self.point().with_fields(&[("has_pk", "0".into())])],
             _ if sql == crate::activity::consumers_query(false) => actor::consumers(true),
             _ if sql == crate::activity::consumers_query(true) => {
                 actor::consumers(true).into_iter().chain([enabled("events_stages_current")]).collect()

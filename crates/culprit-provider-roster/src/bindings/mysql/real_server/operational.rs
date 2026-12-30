@@ -19,6 +19,8 @@ mod connection_admission;
 mod innodb_waits;
 #[path = "kept_answers.rs"]
 mod kept_answers;
+#[path = "locked_tables.rs"]
+mod locked_tables;
 #[path = "purge_backlog.rs"]
 mod purge_backlog;
 #[path = "row_queues.rs"]

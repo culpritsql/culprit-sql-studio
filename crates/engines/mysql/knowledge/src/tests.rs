@@ -103,7 +103,8 @@ fn availability_uses_the_native_product_and_version() {
 fn a_read_of_two_views_lists_the_tables_of_one_of_them_first() {
     let statements = [
         catalog::INNODB_LEAVES.into(),
-        catalog::AUTO_INCREMENT_QUERY.into(),
+        catalog::auto_increment_query(Flavor::Mysql).into(),
+        catalog::auto_increment_query(Flavor::Mariadb).into(),
         catalog::tables_query(),
         catalog::foreign_keys_query(),
     ];

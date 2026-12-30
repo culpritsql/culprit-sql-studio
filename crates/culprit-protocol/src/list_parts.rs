@@ -205,6 +205,16 @@ impl<Table: Clone + Ord + ToString> ListInParts<Table> {
         })
     }
 
+    /// The tables that the open statement is about.
+    pub fn asked_for(&self) -> &[Table] {
+        match self.step {
+            Step::Every => &self.tables,
+            Step::Part(end) => &self.tables[self.read..end],
+            Step::New => self.next_new(),
+            Step::Tables | Step::TablesAgain | Step::Done(_) => &[],
+        }
+    }
+
     /// How long the server rests before the next question.
     pub fn pause(&self) -> Duration {
         self.pause

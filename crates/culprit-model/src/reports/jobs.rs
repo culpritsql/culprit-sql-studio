@@ -142,6 +142,7 @@ impl JobExecutionAssessment {
                     server_started_at: None,
                     all_rows: None,
                     tables: None,
+                    unopened_tables: None,
                     other_members: None,
                     unread_values: None,
                     chosen_by: None,
