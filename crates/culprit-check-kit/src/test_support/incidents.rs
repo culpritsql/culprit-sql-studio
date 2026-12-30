@@ -7,7 +7,7 @@ use crate::{
     own_signals::OwnSignal,
     who::LOCK_HOLDER,
 };
-use culprit_model::{derived_diagnosis::DerivedParticipantRole, i18n::Message};
+use culprit_model::{derived_diagnosis::DerivedParticipantRole, i18n::Message, redact::redact_message_values};
 use culprit_protocol::{
     NativeRecordIdentity,
     derived_diagnosis::responsibility::{Named, PartEvidence, Responsibility, Suspect},
@@ -164,13 +164,21 @@ pub fn saved_cases(lines: &str) -> impl Iterator<Item = serde_json::Value> {
     lines.lines().map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()["saved"].take())
 }
 
-/// Two kinds with the same title can't be told apart in the history of incidents.
+/// Two kinds with the same title can't be told apart in the history of incidents, and neither can two cases of a kind if a
+/// saved title hides what tells them apart.
 #[derive(Default)]
 struct Titles<'a>(BTreeMap<String, &'a str>);
 
 impl<'a> Titles<'a> {
     fn add(&mut self, kind: &'a str, title: &Message) {
-        let first = *self.0.entry(says_something(kind, title)).or_insert(kind);
+        let said = says_something(kind, title);
+        // What isn't said to be a name or a measurement can be a value of a statement, and these look like one.
+        let looks_like_a_value = |text: &str| text.contains(|one: char| one.is_ascii_digit() || one == '\'');
+        let hides = |text: &str| if looks_like_a_value(text) { "?".to_owned() } else { text.to_owned() };
+        let mut saved = title.clone();
+        redact_message_values(&mut saved, &hides);
+        assert_eq!(saved.render(), said, "a saved {kind} hides a part of its title");
+        let first = *self.0.entry(said).or_insert(kind);
         assert_eq!(first, kind, "two kinds are called {:?}", title.render());
     }
 }

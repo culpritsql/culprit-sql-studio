@@ -9,6 +9,7 @@ use culprit_check_kit::{
 use culprit_model::message;
 use culprit_model::{
     MeasurementScope, NativeIdentity, Result, StateSourceCoverage,
+    i18n::MessageValue,
     native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
 };
 use culprit_protocol::{
@@ -182,7 +183,9 @@ impl DeclaredCase for StalledGroup {
         // How many wait is in the row of the group, and `OwnIncidents::extent` reads it.
         shown_by: |_| Some(Extent::default()),
         words: CaseWords {
-            title: |case| message!("incident.mariadb.thread_pool.stalled", group = case.group.to_string()),
+            title: |case| {
+                message!("incident.mariadb.thread_pool.stalled", group = MessageValue::name(&case.group.to_string()))
+            },
             next_step: |_| message!("incident.mariadb.thread_pool.action"),
             verify: |_| message!("incident.mariadb.thread_pool.verify"),
         },

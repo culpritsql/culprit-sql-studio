@@ -7,7 +7,10 @@ use culprit_check_kit::{
 use culprit_model::{
     MeasurementScope, NativeIdentity, ObservationBounds, UtcInstant, native_counters::NativeCounterSet,
 };
-use culprit_model::{i18n::Message, message};
+use culprit_model::{
+    i18n::{Message, MessageValue},
+    message,
+};
 use culprit_protocol::{
     CollectionTarget, NativeRecordIdentity, SourcePartition,
     blocking::SampledWait,
@@ -128,13 +131,11 @@ impl YsqlStorageRequest {
     }
 
     fn title(&self) -> Message {
+        // A bare number would be hidden like a value of a statement.
+        let query = MessageValue::name(&self.query_id);
         match self.operation {
-            YsqlStorageOperation::Read => {
-                message!("incident.ysql.storage.read", query = &self.query_id, node = &self.node)
-            }
-            YsqlStorageOperation::Write => {
-                message!("incident.ysql.storage.write", query = &self.query_id, node = &self.node)
-            }
+            YsqlStorageOperation::Read => message!("incident.ysql.storage.read", query = query, node = &self.node),
+            YsqlStorageOperation::Write => message!("incident.ysql.storage.write", query = query, node = &self.node),
         }
     }
 }

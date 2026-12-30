@@ -249,7 +249,7 @@ async fn each_trouble_that_shows_after_hours_opens_an_incident_that_says_who_is_
 #[tokio::test(start_paused = true)]
 async fn an_error_of_the_server_itself_opens_an_incident_with_its_statement() {
     let server = with_a_log(|_, _, now| ring_of(1, 701, now));
-    Caused { server, hours: 1, title: "SQL Server logged error ", who: suffered_and_nobody_is_known() }
+    Caused { server, hours: 1, title: "SQL Server logged error 701", who: suffered_and_nobody_is_known() }
         .tells_its_incident()
         .await;
 }

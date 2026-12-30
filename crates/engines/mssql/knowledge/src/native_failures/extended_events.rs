@@ -13,7 +13,9 @@ use culprit_model::SharedResourceIdentity;
 use culprit_model::{
     DatabaseIdentity, Result, UtcInstant,
     coverage::{StateSourceCoverage, UnreadLog},
+    i18n::MessageValue,
     ids::valid_evidence_key,
+    message,
 };
 pub use culprit_mssql_portable::plan::{MssqlExtendedEventKind, MssqlExtendedEventObservation};
 use culprit_protocol::{
@@ -108,7 +110,7 @@ impl RecordedCase for LoggedEvent {
         over: IncidentRecovery::Moment(OldMoment::ShownElsewhere(RecordedAt::Logged)),
         shown_by: |_| Some(Extent::times(1)),
         words: RecordedWords::ItsReport {
-            title: |event| culprit_model::message!("native_logs.mssql.incident", error = event.error.as_str()),
+            title: |event| message!("native_logs.mssql.incident", error = MessageValue::name(event.error.as_str())),
         },
     };
     const FAMILY: Option<IncidentFamily> = None;
@@ -210,8 +212,6 @@ pub fn decode_supplied<Job>(
 ) -> culprit_protocol::own_logs::LogRecords<Vec<MssqlExtendedEventObservation>, Job> {
     use culprit_model::{
         events::{ChangeEvent, EventKind, EventSource},
-        i18n::MessageValue,
-        message,
         plan::ImportedEventDeadlock,
     };
     use culprit_mssql_portable::plan::{
