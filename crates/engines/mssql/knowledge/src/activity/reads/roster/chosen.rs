@@ -235,18 +235,23 @@ impl Roster {
 const WHO: [&str; 6] =
     ["program_name", "login_name", "host_name", "client_interface_name", "host_process_id", "client_version"];
 
-impl Chosen<'_> {
-    /// The parameter that names these sessions for the second statement: a 1 at the position of each number, and a 0 for
-    /// everybody else. With a list of numbers the server would go through the whole list for each of its sessions.
-    pub fn parameter(&self) -> String {
-        let mut wanted = Vec::new();
-        for position in self.actors.iter().map(|actor| usize::from(actor.session.number)) {
-            wanted.resize(wanted.len().max(position), '0');
-            if let Some(this) = position.checked_sub(1).and_then(|index| wanted.get_mut(index)) {
-                *this = '1';
-            }
+/// The parameter that names sessions: a 1 at the position of each number, and a 0 for everybody else. With a list of numbers
+/// the server would go through the whole list for each of its sessions.
+pub fn named_in_a_parameter(sessions: impl Iterator<Item = SessionNumber>) -> String {
+    let mut wanted = Vec::new();
+    for position in sessions.map(usize::from) {
+        wanted.resize(wanted.len().max(position), '0');
+        if let Some(this) = position.checked_sub(1).and_then(|index| wanted.get_mut(index)) {
+            *this = '1';
         }
-        wanted.into_iter().collect()
+    }
+    wanted.into_iter().collect()
+}
+
+impl Chosen<'_> {
+    /// Names these sessions for the second statement.
+    pub fn parameter(&self) -> String {
+        named_in_a_parameter(self.actors.iter().map(|actor| actor.session.number))
     }
 
     /// One row for each of these sessions, from the answer to the second statement.

@@ -15,6 +15,12 @@ pub enum TaskRows {
     Refused,
 }
 
+/// Whoever waits for a page. `@P2` names the sessions that somebody asked about, as a 1 at the position of each number, or
+/// is NULL for all of them. So a list about one request has no room for the waits of others.
+///
+/// A list can be cut. The tasks that have waited for `@P3` milliseconds come first, because they are worth an incident.
+/// Nothing sorts them, because a sort needs memory that the server can lack right now.
+///
 /// Only active user requests already reporting page waits are sampled. Reuse the shared request columns/decoder,
 /// without idle-transaction probes, SQL text, plans, grouping or ordering in this opt-in diagnostic.
 pub fn observation(
@@ -31,7 +37,8 @@ pub fn observation(
  JOIN sys.dm_exec_sessions s ON s.session_id=r.session_id
  LEFT JOIN sys.dm_exec_sessions b ON b.session_id=r.blocking_session_id
  WHERE r.session_id<>@@SPID AND s.is_user_process=1 AND r.database_id=DB_ID()
-  AND (r.wait_type LIKE 'PAGELATCH[_]%' OR r.wait_type LIKE 'PAGEIOLATCH[_]%')"#,
+  AND (r.wait_type LIKE 'PAGELATCH[_]%' OR r.wait_type LIKE 'PAGEIOLATCH[_]%') AND {asked}"#,
+        asked = is_asked_about("r.session_id"),
         request = super::super::sql::request_columns(availability),
         task = super::task_waits::empty_projection(),
     );
@@ -39,8 +46,9 @@ pub fn observation(
     // profile stays CostUnqualified. The list of waiting tasks has no request_id: dm_os_tasks supplies that native
     // association, including MARS requests.
     // https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-objects/sys-dm-os-tasks-transact-sql
-    let tasks = format!(
-        r#"SELECT {request},0 AS no_current_request,1 AS scope_basis,
+    let of_tasks = |waited: &str| {
+        format!(
+            r#"SELECT {request},0 AS no_current_request,1 AS scope_basis,
  {task}
  FROM @waiting w
  JOIN sys.dm_os_tasks task ON task.task_address=w.task_address
@@ -48,17 +56,19 @@ pub fn observation(
  JOIN sys.dm_exec_requests r ON r.session_id=task.session_id AND r.request_id=task.request_id
  JOIN sys.dm_exec_sessions s ON s.session_id=r.session_id
  LEFT JOIN sys.dm_exec_sessions b ON b.session_id=r.blocking_session_id
- WHERE r.session_id<>@@SPID AND s.is_user_process=1 AND r.database_id=DB_ID()"#,
-        request = super::super::sql::request_columns(availability),
-        task = super::task_waits::projection(),
-    );
-    let rows = format!("{requests}\nUNION ALL\n{tasks}");
+ WHERE r.session_id<>@@SPID AND s.is_user_process=1 AND r.database_id=DB_ID() AND ISNULL(w.wait_duration_ms,0){waited}"#,
+            request = super::super::sql::request_columns(availability),
+            task = super::task_waits::projection(),
+        )
+    };
+    let rows = [of_tasks(">=@P3"), requests.clone(), of_tasks("<@P3")].join("\nUNION ALL\n");
     let select = |rows: &str| super::super::sql::request_frame_select_with_context(rows, identity, TASK_COLUMNS);
     // Azure's role-specific documentation demonstrates this membership function in user databases, while
     // the general function documentation says it can return 0 there. Only a positive result grants admission;
     // 0/NULL never establish task absence. No virtual-master or owner-name probe is made.
     // https://learn.microsoft.com/azure/azure-sql/database/security-server-roles#c-complete-example-add-a-login-to-a-server-level-role-retrieve-metadata-for-role-membership-and-permissions-and-run-a-test-query
-    let tasks = || format!("{}{}", waiting_tasks::list(waiting_tasks::FOR_A_PAGE), select(&rows));
+    let listed = format!("{} AND {}", waiting_tasks::FOR_A_PAGE, is_asked_about("session_id"));
+    let tasks = || format!("{}{}", waiting_tasks::list(&listed), select(&rows));
     let statement = match wanted {
         TaskRows::Documented => {
             let (tasks, requests) = (tasks(), select(&requests));
@@ -68,6 +78,10 @@ pub fn observation(
         TaskRows::Refused => select(&requests),
     };
     format!("{}{}{statement}", super::super::sql::FRAME_CLOCK, declared())
+}
+
+fn is_asked_about(session: &str) -> String {
+    format!("(@P2 IS NULL OR SUBSTRING(@P2,{session},1)='1')")
 }
 
 /// What each row says about the tasks as a whole. [`declared`] has the values.

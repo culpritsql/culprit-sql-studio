@@ -35,10 +35,7 @@ pub const PAGE_WAIT: SignalKind<Signal> = SignalKind {
 
 /// The poll saw the request. Which task waited for which page comes from the page of tasks.
 pub const PAGE_TASK_WAIT: SignalKind<Signal> = SignalKind {
-    opened_by: &[Opener::Read(
-        "mssql.page-wait-tasks",
-        First::Anywhere("Nobody has looked yet at which rows a cut list keeps."),
-    )],
+    opened_by: &[Opener::Read("mssql.page-wait-tasks", First::Picked("ISNULL(w.wait_duration_ms,0)>=@P3"))],
     asks: Asks::Reads(&["mssql.focused-page-task-holders"]),
     limit: IncidentLimit::Wait(WaitLimit::WAIT),
     responsible: crate::who::PAGE,

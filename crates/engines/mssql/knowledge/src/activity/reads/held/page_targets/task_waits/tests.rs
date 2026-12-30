@@ -44,6 +44,21 @@ async fn parallel_task_waiters_are_preserved_while_their_coordinator_waits_elsew
     assert_eq!(native.close().await, SourceShutdown::Quiescent);
 }
 
+/// The list holds 64 rows. The tasks that have waited for long open an incident, so they come first, and without a sort.
+#[tokio::test]
+async fn the_tasks_that_have_waited_for_long_come_before_everybody_else() {
+    let mut native =
+        crate::activity::reads::held::page_targets::fixture::reader(replies(vec![task_row("0000000000000101", 1)]));
+    native.capture_page_wait_targets().await.unwrap();
+    let sql = &native.session().calls[1].sql;
+    let with_tasks = sql.split_once("\nELSE\n").unwrap().0;
+    let place = |part: &str| with_tasks.find(part).unwrap_or_else(|| panic!("{part} isn't in {with_tasks}"));
+    let requests = place("(r.wait_type LIKE 'PAGELATCH[_]%'");
+    assert!(place("ISNULL(w.wait_duration_ms,0)>=@P3") < requests);
+    assert!(requests < place("ISNULL(w.wait_duration_ms,0)<@P3"));
+    assert!(!sql.contains("ORDER BY"));
+}
+
 #[tokio::test]
 async fn a_reused_or_ended_task_tuple_withholds_sql_association_but_retains_its_original_raw_wait() {
     for (field, value, relation) in [

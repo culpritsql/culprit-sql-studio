@@ -109,6 +109,19 @@ async fn unknown_original_does_no_native_work_and_unknown_current_role_does_not_
     assert_eq!(native.close().await, SourceShutdown::Quiescent);
 }
 
+/// 64 others that wait for a page would otherwise take the whole list.
+#[tokio::test]
+async fn a_list_about_known_requests_has_no_room_for_others() {
+    let mut native = reader(successful_replies(vec![page_wait(42, "PAGELATCH_EX", "7:1:4144")]));
+    native.capture_paired_page_wait_targets(&original_context(), &original_requests()).await.unwrap();
+    let asked = &native.session().calls[1];
+    let SqlParameter::Text(sessions) = &asked.parameters[1] else { panic!("the sessions have to be named") };
+    assert_eq!(*sessions, format!("{}1", "0".repeat(41)));
+    for named in ["SUBSTRING(@P2,session_id,1)='1'", "SUBSTRING(@P2,r.session_id,1)='1'"] {
+        assert!(asked.sql.contains(named), "{named}");
+    }
+}
+
 fn assert_no_deep_reads(reader: &ActivityReader<FakeRead>) {
     assert!(reader.session().calls.iter().all(|call| {
         !call.sql.contains("sys.dm_db_page_info(")

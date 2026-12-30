@@ -2,8 +2,11 @@
 //! Permissions and native fields: https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-objects/sys-dm-os-waiting-tasks-transact-sql
 use super::*;
 use crate::activity::reads::held::{ActivityRecord, NativeStatement};
+use crate::activity::reads::roster::{SessionNumber, named_in_a_parameter};
+use crate::diagnostic_signal::PAGE_TASK_WAIT;
 use crate::row::{NativeRow, Val};
 use crate::row::{RowError, optional_count, optional_text};
+use culprit_check_kit::incident_limit::IncidentLimit;
 use culprit_model::ActivityKey;
 
 #[cfg(any(test, feature = "native-test-support"))]
@@ -119,24 +122,38 @@ pub fn resource(wait_type: &str, description: &str) -> Option<ObservedWaitResour
 }
 
 impl<R: SqlServerSession> ActivityReader<R> {
-    async fn page_rows(&mut self, wanted: TaskRows, limit: usize) -> Result<Vec<NativeRow>> {
+    async fn page_rows(
+        &mut self,
+        wanted: TaskRows,
+        asked: Option<&BTreeSet<SessionNumber>>,
+        limit: usize,
+    ) -> Result<Vec<NativeRow>> {
         let sql = sql::observation(self.options.identity, self.request_page_server_read_capability, wanted);
-        self.io
-            .query(&sql, vec![SqlParameter::Integer(limit as i64 + 1)], limit + 1)
-            .await
-            .map_err(ReadError::into_error)
+        let sessions = asked.map(|sessions| SqlParameter::Text(named_in_a_parameter(sessions.iter().copied())));
+        let parameters = vec![
+            SqlParameter::Integer(limit as i64 + 1),
+            sessions.unwrap_or(SqlParameter::NullText),
+            SqlParameter::Integer(long_wait_ms()),
+        ];
+        self.io.query(&sql, parameters, limit + 1).await.map_err(ReadError::into_error)
     }
 
-    pub async fn page_population(&mut self, wanted: TaskRows) -> Result<Population> {
+    /// The waits of these requests, or of everybody.
+    pub async fn page_population(
+        &mut self,
+        wanted: TaskRows,
+        requests: Option<&[ActivityRequestSelector]>,
+    ) -> Result<Population> {
         if self.observed {
             return Err(invalid_data());
         }
         self.observed = true;
         let limit = self.options.budget.max_snapshot_rows.min(MAX_PAGE_WAIT_OBSERVATIONS as u32) as usize;
         let connection = self.connection_generation();
-        let (rows, refusal) = match self.page_rows(wanted, limit).await {
+        let asked = requests.map(sessions_of).transpose()?;
+        let (rows, refusal) = match self.page_rows(wanted, asked.as_ref(), limit).await {
             Err(error) if wanted == TaskRows::Asked && self.only_refused(connection, &error) => {
-                (self.page_rows(TaskRows::Refused, limit).await?, Some(error))
+                (self.page_rows(TaskRows::Refused, asked.as_ref(), limit).await?, Some(error))
             }
             rows => (rows?, None),
         };
@@ -214,6 +231,18 @@ impl<R: SqlServerSession> ActivityReader<R> {
         }
         Ok(())
     }
+}
+
+/// A task that has waited for so long is worth an incident, so no list may leave it out.
+fn long_wait_ms() -> i64 {
+    let IncidentLimit::Wait(limit) = PAGE_TASK_WAIT.limit else {
+        unreachable!("the wait for a page is judged by its time")
+    };
+    limit.lasts_ms as i64
+}
+
+fn sessions_of(requests: &[ActivityRequestSelector]) -> Result<BTreeSet<SessionNumber>> {
+    requests.iter().map(|request| request.key.session.id.parse().map_err(|_| invalid_data())).collect()
 }
 
 pub fn withhold_conflicting_locators(records: &mut [ActivityRecord]) {

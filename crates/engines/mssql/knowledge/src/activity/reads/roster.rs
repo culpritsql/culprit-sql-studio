@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod chosen;
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
-pub use chosen::Chosen;
+pub use chosen::{Chosen, named_in_a_parameter};
 
 /// SQL Server numbers its sessions from 1 to 32,767.
 pub type SessionNumber = u16;

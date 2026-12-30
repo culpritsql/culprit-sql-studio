@@ -400,7 +400,11 @@ async fn distinct_page_and_participant_limits_are_partial_without_querying_overf
     let (snapshot, coverage) = crate::scan::areas::page_waits::collect_from(&mut reader, false).await;
     assert_eq!(snapshot.unwrap().observations.len(), 64);
     assert_eq!(coverage.outcomes()[0].state, SourceState::Partial);
-    assert!(matches!(&reader.session().calls[1].parameters[0], SqlParameter::Integer(65)));
+    let asked = &reader.session().calls[1].parameters[..];
+    assert!(
+        matches!(asked, [SqlParameter::Integer(65), SqlParameter::NullText, SqlParameter::Integer(1_000)]),
+        "nobody asked about single sessions"
+    );
     assert_eq!(reader.session().closed, 1);
 }
 

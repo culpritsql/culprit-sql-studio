@@ -207,7 +207,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
                 return Err(CollectionStop::SourceChanged.error());
             }
         }
-        let mut population = self.page_population(wanted).await?;
+        let mut population = self.page_population(wanted, original.map(|(_, requests)| requests)).await?;
         if !initial.matches_initial(&population.frame) {
             return Err(CollectionStop::SourceChanged.error());
         }
@@ -229,7 +229,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         resource: &SharedResourceIdentity,
     ) -> Result<PageWaitCapture> {
         let initial = context::initial_shared(self, resource).await?;
-        let population = self.page_population(TaskRows::Documented).await?;
+        let population = self.page_population(TaskRows::Documented, None).await?;
         if !initial.matches_initial(&population.frame) {
             return Err(CollectionStop::SourceChanged.error());
         }

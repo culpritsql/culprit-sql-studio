@@ -389,7 +389,10 @@ impl Server {
                 self.seen = self.everybody(sql.contains("idle_connection_scope"), now);
                 vec![roster::fixture::of(&self.seen)]
             }
-            1 => {
+            // A server of its own is also asked what the blockers run, which only a row that still waits answers.
+            3 | 4 if matches!(parameters[2], SqlParameter::Text(_)) => std::mem::take(&mut self.seen),
+            // Nobody waits for a page. Whoever may not see the tasks names the requests that were asked about.
+            1 | 3 if !matches!(parameters.get(1), Some(SqlParameter::Integer(_))) => {
                 let rights = [
                     ("page_info_available", Val::Int(1)),
                     ("page_permission", Val::Int(1)),
@@ -398,8 +401,6 @@ impl Server {
                 ];
                 vec![self.row(&with(&context, &rights), now)]
             }
-            // A server of its own is also asked what the blockers run, which only a row that still waits answers.
-            3 | 4 if matches!(parameters[2], SqlParameter::Text(_)) => std::mem::take(&mut self.seen),
             3 => {
                 self.page_questions += 1;
                 let [_, SqlParameter::Integer(session), _] = parameters else { panic!("{parameters:?}") };
