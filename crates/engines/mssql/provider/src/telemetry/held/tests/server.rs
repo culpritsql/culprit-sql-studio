@@ -15,7 +15,6 @@ use culprit_mssql_knowledge::{
     sql_parameter::SqlParameter,
 };
 use culprit_protocol::CollectionStop;
-use std::collections::VecDeque;
 
 pub(in crate::telemetry) const HOST: &str = "fixture.invalid";
 pub(in crate::telemetry) const PORT: u16 = 1433;
@@ -152,16 +151,12 @@ impl Server {
             refuses: None,
             hides_transactions: false,
             query_limit: u32::MAX,
-            objects: VecDeque::new(),
             sent: Vec::new(),
             stream: Vec::new(),
             approval: None,
         }
     }
 }
-
-/// Only the question which objects there are begins like this.
-const WHICH_OBJECTS: &str = "SELECT TOP (@P1) DB_ID() AS database_id,o.object_id FROM sys.objects o";
 
 /// A procedure in the scripted database. The handle includes its native database and object numbers.
 pub(super) fn procedure() -> Val {
@@ -180,8 +175,6 @@ pub(in crate::telemetry) struct ScriptedSession {
     /// The login may not read the views about transactions.
     pub(in crate::telemetry) hides_transactions: bool,
     pub(in crate::telemetry) query_limit: u32,
-    /// What it says each time a catalog asks which objects there are.
-    pub(in crate::telemetry) objects: VecDeque<Vec<Rec>>,
     pub(in crate::telemetry) sent: Vec<String>,
     pub(in crate::telemetry) stream: Vec<Rec>,
     /// Some reads look at the load of the server only when they are approved.
@@ -239,9 +232,6 @@ impl SqlServerSession for ScriptedSession {
         }
         if self.refuses.is_some_and(|part| sql.contains(part)) {
             return Err(refusal(ErrorCode::PermissionDenied, 300));
-        }
-        if sql.contains(WHICH_OBJECTS) {
-            return Ok(self.objects.pop_front().expect("a catalog asks for its objects once more"));
         }
         let asked = parameters.iter().fold(sql.to_owned(), |asked, parameter| match parameter {
             SqlParameter::Text(text) => asked + "\n" + text,

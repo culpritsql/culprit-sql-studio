@@ -106,7 +106,7 @@ impl CatalogRecipe for Statistics {
         window_sql(window)
     }
     fn decode(row: &NativeRow, _: &(), _: &GrammarProfile) -> Result<MssqlStatisticsSnapshot, RowError> {
-        Ok(MssqlStatisticsSnapshot::decode(row)?)
+        MssqlStatisticsSnapshot::decode(row)
     }
     fn is_whole(row: &MssqlStatisticsSnapshot) -> bool {
         row.properties_available

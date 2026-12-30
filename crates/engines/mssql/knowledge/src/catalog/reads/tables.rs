@@ -184,7 +184,7 @@ impl CatalogRecipe for Tables {
         window_sql(layout, window)
     }
     fn decode(row: &NativeRow, layout: &Layout, _: &GrammarProfile) -> Result<MssqlTableSnapshot, RowError> {
-        Ok(decode(row, layout)?)
+        decode(row, layout)
     }
     fn is_whole(row: &MssqlTableSnapshot) -> bool {
         row.heap_configuration.as_ref().is_none_or(|configuration| configuration.partitions_complete)
