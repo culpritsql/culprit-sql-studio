@@ -9,9 +9,7 @@ use crate::dataset::MssqlDataset;
 use crate::focused_recipe::{self, MssqlFocusedRecipeKind};
 use crate::local_source::Detail;
 use crate::plan_cache::reads::capture::{retained_definitions, statement_plans};
-use crate::plan_cache::reads::summary::summary_sql;
 use crate::plan_capture::cache::{CacheRead, RETAINED_PLANS_SOURCE};
-use crate::platform;
 use crate::query_store::reads::compilation;
 use crate::query_store::reads::tuning;
 use crate::read_sources;
@@ -222,25 +220,6 @@ pub const DECLARED: &[CaptureRead] = &{
 };
 
 const WRITTEN: &[CaptureRead] = &[
-    CaptureRead {
-        id: "mssql.plan-cache-summary",
-        version: 2,
-        purpose: RecipePurpose::Baseline,
-        selects: Selects::Dataset(Native(MssqlDataset::PlanCacheSummary)),
-        subjects: &[RecipeSubject::Database],
-        editions: &[platform::ENGINE_EDITION_AZURE_SQL_DATABASE],
-        sources: &[read_sources::query_store::PLAN_CACHE_USE.id],
-        rights: rights::AZURE_SERVER_STATE,
-        limit: CaptureLimit::Source(limits::catalog),
-        uses: Uses::UNMEASURED,
-        builtin_safety: true,
-        measured_profile: false,
-        sql: DeclaredSql {
-            admission: Admission::State(&[Owner::AzureDatabase]),
-            statements: |_, _| Ok(vec![summary_sql()]),
-        },
-        reader: Reader::QueryPlan,
-    },
     CaptureRead {
         id: "mssql.tuning",
         version: 5,

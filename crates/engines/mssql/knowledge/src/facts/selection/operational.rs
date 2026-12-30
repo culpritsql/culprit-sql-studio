@@ -54,13 +54,7 @@ impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, 
                     && target.database().is_some_and(|database| point.fits_database(database))
             }
             // The row belongs to another dataset, or to one whose scope or question says which rows it holds.
-            (
-                datasets_of_reads!()
-                | MssqlDataset::PlanCacheSummary
-                | MssqlDataset::Tuning
-                | MssqlDataset::QueryCompilation,
-                _,
-            ) => false,
+            (datasets_of_reads!() | MssqlDataset::Tuning | MssqlDataset::QueryCompilation, _) => false,
         }
     }
 

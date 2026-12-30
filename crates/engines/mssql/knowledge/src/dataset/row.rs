@@ -83,14 +83,6 @@ fn written_here(dataset: MssqlDataset) -> DatasetFacts {
             // those open an incident for it.
             read_by: ScanUse::Read(DatabaseAnalysis::Compilations),
         },
-        MssqlDataset::PlanCacheSummary => DatasetFacts {
-            streams: SAMPLES,
-            plain_subject: PlainSubject::Any,
-            complete_without_scope: true,
-            unscoped: Unscoped::Always(UnscopedRead::PlanCacheSummary),
-            answered_by: None,
-            read_by: ScanUse::Read(DatabaseAnalysis::PlanCache),
-        },
         MssqlDataset::Tuning => DatasetFacts {
             streams: &[TelemetryStream::TuningObservations],
             plain_subject: PlainSubject::Any,
