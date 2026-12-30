@@ -46,6 +46,7 @@ use std::sync::{
 
 #[cfg(feature = "mssql")]
 mod day;
+mod opens_by_itself;
 
 /// What the question about who blocks a PostgreSQL request may ask, with the setup of its session.
 const BLOCKING_QUERIES: u32 = 27;

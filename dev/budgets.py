@@ -59,6 +59,7 @@ ROSTER = "app/src/gen/engines.json"
 ONE_ENGINE_PARTS = {"Query Store", "DocDB", "InnoDB"}
 SECRET = "crates/culprit-model/src/secret.rs"
 UNPROVEN = "crates/culprit-workspace/src/source_host/tests/startup/acceptance/every_trouble/without_a_proof.rs"
+UNSCHEDULED = "crates/culprit-workspace/src/source_host/tests/monitoring/opens_by_itself/not_scheduled.rs"
 # The methods of `Secret`, also ones added later. All but `is_empty` hand out or copy what it holds.
 OPENS = re.compile(r"\bfn\s+(?!is_empty\b)(\w+)[^;{(]*\(\s*(?:&\s*)?(?:mut\s+)?self\b")
 # Field names that only a credential has. "token" is also a cursor or a lease, so there the type has to say it.
@@ -368,11 +369,12 @@ def one_engine_settings(root):
     return found
 
 
-def unproven_incidents(root):
-    """The kinds of incidents in the list of those that no test causes. Each reason there has a list of names."""
-    path = root / UNPROVEN
-    lists = re.findall(r"&\[([^][]*)\]", path.read_text(encoding="utf-8")) if path.is_file() else ()
-    return sum(len(re.findall(r'"\w+"', names)) for names in lists)
+def listed(pattern):
+    """The names in the lists of what is still missing. Each reason there has a list of names."""
+    def count(root):
+        lists = [names for path in root.glob(pattern) for names in re.findall(r"&\[([^][]*)\]", path.read_text(encoding="utf-8"))]
+        return sum(len(re.findall(r'"[\w.-]+"', names)) for names in lists)
+    return count
 
 
 COUNTS = {"borrowed-texts": borrowed_texts, "check-names-as-text": check_names_as_text, "clock-files": clock_files,
@@ -381,7 +383,7 @@ COUNTS = {"borrowed-texts": borrowed_texts, "check-names-as-text": check_names_a
           "guard-lines": guard_lines, "name-lookups": name_lookups, "neutral-names": neutral_names,
           "one-engine-code": one_engine_code, "one-engine-questions": one_engine_questions,
           "one-engine-settings": one_engine_settings, "secret-openings": secret_openings,
-          "unproven-incidents": unproven_incidents}
+          "unproven-incidents": listed(UNPROVEN), "unscheduled-incidents": listed(UNSCHEDULED)}
 
 
 def flat(counts):

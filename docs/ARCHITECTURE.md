@@ -2071,20 +2071,29 @@ An incident of one engine is a [`DeclaredIncident`](../crates/culprit-check-kit/
 3. Add a line to the `saved.jsonl` beside that list: what is saved of a case, a row that opens it and one just below the
    limit. On SQL Server it also names the dataset that has these rows. One test tries all kinds with these lines, so a kind
    needs no tests of its own for that.
-4. Write the English messages under a prefix that the engine owns in `dev/catalog-owners.toml`, such as `incident.mssql.`.
-5. Run `python3 -B dev/generated_bindings.py --write` and `python3 dev/catalog.py bundle --write`.
-6. Prove it, as described below. The row of step 3 is enough for a kind of SQL Server that its log space or its oldest
+4. Name the read that shows it first in `opened_by`, in the engine's `questions.rs`. That read has to run by itself, as
+   described below.
+5. Write the English messages under a prefix that the engine owns in `dev/catalog-owners.toml`, such as `incident.mssql.`.
+6. Run `python3 -B dev/generated_bindings.py --write` and `python3 dev/catalog.py bundle --write`.
+7. Prove it, as described below. The row of step 3 is enough for a kind of SQL Server that its log space or its oldest
    cleanup transaction shows.
 
 An incident of all engines is a [`SharedIncident`](../crates/culprit-check-kit/src/shared_incident.rs). One about the
 hours of a statement is an [`HourIncident`](../crates/culprit-checks/src/work_share/incident.rs). Name it in
 [`shared_triggers!`](../crates/culprit-protocol/src/recipes/asked.rs), register it, and say in each engine's `questions.rs`
-what that engine asks. Then run the two commands of step 5 for it too.
+what that engine asks and which of its reads shows it. Then run the two commands of step 6 for it too.
 
 A kind counts as proven once a test lets the collector run, causes the trouble and reads in the product who is
 responsible. [every_trouble.rs](../crates/culprit-workspace/src/source_host/tests/startup/acceptance/every_trouble.rs)
 causes each kind that all engines have, and names the test for a kind that only one engine has. The kinds that still lack
 one stand in `without_a_proof.rs` with the reason. `dev/budgets.toml` counts them, so that list only gets shorter.
+
+A kind also has to open without anybody's help.
+[opens_by_itself.rs](../crates/culprit-workspace/src/source_host/tests/monitoring/opens_by_itself.rs) makes a plan with
+the standard schedule for each target that an engine has, and looks for the read that shows the kind first. A read that
+answers a question counts too, if the case that asks it opens. The kinds whose read doesn't run by itself stand in
+`not_scheduled.rs` with the reason, and `dev/budgets.toml` counts them too. The test believes the engine about which read
+shows a kind. It doesn't ask for each release of a server, so a read that is approved for one release counts.
 
 Some evidence is new to the collector and takes more than this:
 
