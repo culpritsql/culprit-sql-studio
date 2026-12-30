@@ -102,7 +102,8 @@ fn a_page_described_before_its_rows_needs_a_bound_read_and_a_valid_description()
     }
 }
 
-/// The servers of the engine "roles" can be read-only copies. The others are nodes that all write.
+/// The servers of the engine "roles" can be read-only copies. The others are nodes that all write. Only a server with a
+/// role says how far its copies are.
 struct Policy;
 
 impl AcquisitionPolicy<()> for Policy {
@@ -112,8 +113,8 @@ impl AcquisitionPolicy<()> for Policy {
     fn accepts_local_read(_: DatasetFields<Self>, _: &NativeReadContext) -> bool {
         unreachable!()
     }
-    fn owns_database_replication(_: &EngineId) -> bool {
-        false
+    fn owns_database_replication(engine: &EngineId) -> bool {
+        engine.as_str() == "roles"
     }
     fn servers_have_role(engine: &EngineId) -> bool {
         engine.as_str() == "roles"
@@ -175,6 +176,13 @@ fn a_list_of_tables_is_the_database_s_and_a_list_of_statements_the_server_s() {
             assert_eq!(of_settings(has_no_settings, engine, kind, role, Some(())), None, "{engine}");
         }
     }
+    // How far the copies of a database are belongs to the server that says so. A read-only copy knows it for itself.
+    for role in [true, false] {
+        assert_eq!(namespace(Replication, "roles", Instance, Some(role)), Some(false), "{role}");
+    }
+    assert_eq!(namespace(Replication, "roles", Instance, None), None, "nobody knows whether it's a copy");
+    assert_eq!(namespace(Replication, "roles", Node, Some(true)), None, "a node isn't the server that has the copy");
+    assert_eq!(namespace(Replication, "nodes", Instance, Some(true)), None, "this engine says it for no database");
     assert_eq!(namespace(Tables, "roles", Instance, None), None, "it may have been a copy");
     assert_eq!(namespace(Tables, "nodes", Instance, None), None, "no node of the cluster");
 }
