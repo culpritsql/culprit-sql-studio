@@ -1,5 +1,5 @@
 use super::{
-    test_support::{CUSTOMER_VALUE, Promises},
+    test_support::{CUSTOMER_VALUE, PlayedRow, Promises},
     *,
 };
 use crate::{DefinitionContentKind, DefinitionFields};
@@ -106,6 +106,82 @@ fn the_test_of_every_engine_finds_each_mistake_in_a_read_without_tests_of_its_ow
     ] {
         assert!(found.iter().any(|found| found.contains(says)), "{says}: {found:?}");
     }
+}
+
+/// What the test of every engine says about a capture of these rows, once `change` has made its mistake.
+fn captured(names: &[&str], change: impl Fn(&mut PlayedRow<'_, Fact<NONE>>)) -> Vec<String> {
+    let facts: Vec<_> = names.iter().map(|name| rule::<NONE>(name)).collect();
+    let played = facts.iter().zip(names).map(|(record, name)| {
+        let key = (*name).to_owned();
+        let mut row = PlayedRow { key, record, is_valid: true, is_kept: true, exported: Some(record.clone()) };
+        change(&mut row);
+        row
+    });
+    let mut promises = Promises::default();
+    promises.capture("a file", Ok(&played.collect::<Vec<_>>()), 100);
+    promises.finish("rules")
+}
+
+#[test]
+fn the_test_of_every_engine_finds_each_mistake_in_a_whole_capture() {
+    let two = &["one", "another"][..];
+    assert_eq!(captured(two, |_| {}), [""; 0]);
+    let named_after_a_value = |row: &mut PlayedRow<'_, Fact<NONE>>| row.exported = Some(rule(CUSTOMER_VALUE));
+    for (found, says) in [
+        (captured(&["one", "one"], |_| {}), "two rows have the key \"one\""),
+        (captured(&["one"], |_| {}), "has to show how two rows differ, and has 1"),
+        (captured(two, named_after_a_value), "an exported row shows a customer's value"),
+        (captured(two, |row| row.exported = None), "its row can't be exported"),
+        (captured(two, |row| row.is_valid = false), "its own row is invalid"),
+        (captured(two, |row| row.is_kept = false), "the archive refuses its own row"),
+    ] {
+        assert!(found.iter().any(|found| found.contains(says)), "{says}: {found:?}");
+    }
+}
+
+/// A file has one size, so its example can't have two.
+#[test]
+fn an_example_needs_a_second_row_only_where_there_can_be_one() {
+    let found = |rows: &[PlayedRow<'_, Fact<NONE>>], most| {
+        let mut promises = Promises::default();
+        promises.capture("a file", Ok(rows), most);
+        promises.finish("rules").len()
+    };
+    let record = rule("one");
+    let only =
+        PlayedRow { key: "one".into(), record: &record, is_valid: true, is_kept: true, exported: Some(record.clone()) };
+    assert_eq!((found(&[], 1), found(&[only], 1), found(&[], 100)), (1, 0, 1));
+}
+
+#[test]
+fn an_example_that_nobody_can_read_and_a_row_that_changes_in_the_archive_are_mistakes() {
+    /// It forgets on the way back what it was.
+    #[derive(Serialize, Deserialize)]
+    struct Forgets {
+        #[serde(skip_deserializing)]
+        name: String,
+    }
+    let record = Forgets { name: "one".into() };
+    let row = PlayedRow { key: "one".into(), record: &record, is_valid: true, is_kept: true, exported: None };
+    let mut promises = Promises::default();
+    promises.capture("a file", Ok(&[row]), 1);
+    promises.capture::<Forgets>("a file", Err(&crate::CollectionStop::InvalidPage.error()), 1);
+    let found = promises.finish("rules");
+    for says in ["comes back as another one", "its example can't be read"] {
+        assert!(found.iter().any(|found| found.contains(says)), "{says}: {found:?}");
+    }
+}
+
+#[test]
+fn a_read_declares_what_it_sends_and_sends_what_it_declares() {
+    let found = |declared: &[&str], sent: &[&str]| {
+        let mut promises = Promises::default();
+        promises.statements("rules", &declared.iter().collect(), &sent.iter().collect());
+        promises.finish("rules")
+    };
+    assert_eq!(found(&["a", "b"], &["b", "a"]), [""; 0]);
+    assert_eq!(found(&["a"], &["a", "b"]), ["rules sends a statement that it doesn't declare: \"b\""]);
+    assert_eq!(found(&["a", "b"], &["a"]), ["rules declares a statement that it never sends: \"b\""]);
 }
 
 #[test]
