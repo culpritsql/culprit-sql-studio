@@ -152,6 +152,98 @@ impl InstanceQuery for ThreadPool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::reads::{
+        native::galera::tests::{UID, context_rows, resource},
+        session::Rec,
+        testing::{Read, complete},
+    };
+    use culprit_model::{MissingRight, SourceState};
+
+    fn owner(mode: &str, groups: u32, visible: bool) -> Vec<Result<Vec<Rec>>> {
+        let mut replies = context_rows("2026-11-13T10:00:00.123456Z");
+        replies[1] = Ok(vec![Rec::from_values(vec![
+            ("server_uid", Value::from(UID)),
+            ("handling", Value::from(mode)),
+            ("groups_configured", Value::from(groups.to_string())),
+            ("groups_visible", Value::from(u32::from(visible))),
+        ])]);
+        replies
+    }
+
+    fn group(id: u32) -> Rec {
+        group_with(id, 5, true)
+    }
+
+    fn group_with(id: u32, queued: u32, is_stalled: bool) -> Rec {
+        Rec::from_values(vec![
+            ("group_id", id.into()),
+            ("active_threads", 1_u32.into()),
+            ("standby_threads", 0_u32.into()),
+            ("queue_length", queued.into()),
+            ("is_stalled", u32::from(is_stalled).into()),
+        ])
+    }
+
+    /// What the read keeps on such a server, whose groups are `listed`. `None` if it isn't asked for them.
+    fn observed(
+        (mode, groups, visible): (&str, u32, bool),
+        listed: Option<Result<Vec<Rec>>>,
+    ) -> (Vec<MariadbThreadGroup>, StateSourceCoverage) {
+        let mut replies = owner(mode, groups, visible);
+        replies.extend(listed);
+        replies.extend(owner(mode, groups, visible));
+        let mut reader = Read::with(replies);
+        let limit = budget().max_snapshot_rows as usize;
+        let (frame, _) = complete(ThreadPool::observe(&mut reader, &resource(), limit)).unwrap();
+        assert!(reader.replies.is_empty(), "the server was asked for everything that it had an answer to");
+        let FrozenCapture::ThreadPool { groups, coverage, .. } = frame else { panic!("a capture of the pool") };
+        (groups, coverage)
+    }
+
+    const POOL: (&str, u32, bool) = ("pool-of-threads", 4 * MAX_GROUPS, true);
+
+    /// The server puts the group that stands still first.
+    #[test]
+    fn an_answer_with_too_many_groups_in_trouble_keeps_the_first_ones_and_says_that_it_is_cut() {
+        let listed = (0..=MAX_GROUPS).map(|at| group(2 * MAX_GROUPS - at)).collect();
+        let (groups, coverage) = observed(POOL, Some(Ok(listed)));
+        assert_eq!((groups.len() as u32, coverage.stopped), (MAX_GROUPS, Some(CollectionStop::RowLimit)));
+        assert!(!coverage.complete_scope);
+        assert!(groups.iter().all(|group| group.stalled_group().is_some() && group.group > MAX_GROUPS));
+    }
+
+    /// The groups that take their work come last, so one of them shows that all behind it do too.
+    #[test]
+    fn one_working_group_at_the_end_of_the_answer_shows_that_the_others_work() {
+        let works = (0..MAX_GROUPS - 1).map(|id| group_with(id, 0, false));
+        let listed = [group(1_500), group_with(700, 1, false)].into_iter().chain(works).collect();
+        let (groups, coverage) = observed(POOL, Some(Ok(listed)));
+        assert_eq!(groups.iter().map(|group| group.group).collect::<Vec<_>>(), [700, 1_500]);
+        assert!(coverage.fully_observed());
+    }
+
+    #[test]
+    fn a_missing_right_and_a_server_without_a_pool_are_not_a_pool_that_works() {
+        let works = || vec![group_with(0, 0, false), group_with(1, 0, false)];
+        for (server, listed, state) in [
+            (("one-thread-per-connection", 1, true), None, SourceState::NotApplicable),
+            (("pool-of-threads", 2, false), None, SourceState::Unavailable),
+            (("pool-of-threads", 2, true), Some(vec![group(0)]), SourceState::Collected),
+            (("pool-of-threads", 2, true), Some(works()), SourceState::Empty),
+        ] {
+            let (_, coverage) = observed(server, listed.map(Ok));
+            assert_eq!(coverage.state, state);
+            assert!(coverage.stopped.is_none());
+        }
+        // The pool of Windows has no such groups, which doesn't show that they work.
+        let one = ("pool-of-threads", 1, true);
+        assert_eq!(observed(one, Some(Ok(vec![]))).1.error_code, Some(ErrorCode::Unsupported));
+        let denied = Error::new(ErrorCode::PermissionDenied, "denied");
+        let (_, coverage) = observed(one, Some(Err(denied)));
+        assert_eq!(coverage.error_code, Some(ErrorCode::PermissionDenied));
+        assert_eq!(coverage.missing_right, Some(MissingRight::Named { rights: vec!["PROCESS".into()] }));
+    }
+
     #[test]
     fn caller_limits_survive_the_thread_pool_envelope() {
         let strict =
