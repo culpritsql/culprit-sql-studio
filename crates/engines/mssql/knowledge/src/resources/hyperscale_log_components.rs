@@ -1,4 +1,9 @@
 //! Native SQL Server Hyperscale log-rate acquisition, validation and interpretation.
+mod declared;
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
+pub use declared::HyperscaleLogComponents;
+
 use crate::facts::{MssqlFact, snapshot::FactIn};
 use crate::rights::database_right;
 use crate::row::{
@@ -456,5 +461,7 @@ pub async fn read_layout(reader: &mut impl crate::session::SqlServerSession) -> 
     Layout::decode(row)
 }
 
+#[cfg(test)]
+mod layout_tests;
 #[cfg(test)]
 mod tests;

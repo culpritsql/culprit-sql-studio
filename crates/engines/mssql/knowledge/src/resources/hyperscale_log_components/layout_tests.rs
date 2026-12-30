@@ -1,5 +1,5 @@
 use super::fixture::{layout_row, native_row};
-use crate::resources::hyperscale_log_components::{Layout, read_layout};
+use super::{Layout, read_layout};
 use crate::row::{Val, replace};
 use crate::session::scripted::FakeRead;
 use culprit_model::Counter;

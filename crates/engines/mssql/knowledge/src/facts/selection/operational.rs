@@ -56,7 +56,6 @@ impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, 
             // The row belongs to another dataset, or to one whose scope or question says which rows it holds.
             (
                 datasets_of_reads!()
-                | MssqlDataset::HyperscaleLogComponents
                 | MssqlDataset::PlanCacheSummary
                 | MssqlDataset::Tuning
                 | MssqlDataset::QueryCompilation,

@@ -5,7 +5,7 @@ use crate::plan_cache::reads::{
     cached_runtime, grants, relational_inputs, retained_definitions, statement_plans,
 };
 use crate::query_store::reads::{compilation, costs};
-use crate::resources::{hyperscale_log_components as hyperscale, instance::pressure, reads::sql as resources};
+use crate::resources::{instance::pressure, reads::sql as resources};
 use culprit_model::Result;
 use culprit_protocol::CollectionBudget;
 
@@ -51,8 +51,4 @@ pub(crate) fn query_compilation() -> Vec<String> {
         costs::heaviest_compilations_sql(),
         compilation::RECORDING_SQL.to_owned(),
     ]
-}
-
-pub(crate) fn log_components() -> Vec<String> {
-    vec![hyperscale::LAYOUT.to_owned(), hyperscale::components_sql(true), hyperscale::components_sql(false)]
 }

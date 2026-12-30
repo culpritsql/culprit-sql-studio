@@ -1,7 +1,7 @@
 //! One row per dataset, for what the collection path and the checks have to know about it.
 use super::{DatabaseAnalysis, LocalResourceRead, MssqlDataset, UnscopedRead};
 use crate::reads::{datasets_of_reads, facts_of};
-use culprit_model::{SharedResourceKind, derived_diagnosis::EvidenceUse};
+use culprit_model::SharedResourceKind;
 use culprit_protocol::{TelemetryStream, recipes::RecipeSubject, saved_scan::ScanUse};
 
 /// Every column is required, so a new dataset answers each question before it compiles.
@@ -82,14 +82,6 @@ fn written_here(dataset: MssqlDataset) -> DatasetFacts {
             // It counts finished compilations. How many requests wait to compile is in the activity captures, and
             // those open an incident for it.
             read_by: ScanUse::Read(DatabaseAnalysis::Compilations),
-        },
-        MssqlDataset::HyperscaleLogComponents => DatasetFacts {
-            streams: SAMPLES,
-            plain_subject: PlainSubject::Database,
-            complete_without_scope: true,
-            unscoped: Unscoped::Always(UnscopedRead::NativeMeasurement),
-            answered_by: None,
-            read_by: ScanUse::EvidenceOnly(EvidenceUse::Report),
         },
         MssqlDataset::PlanCacheSummary => DatasetFacts {
             streams: SAMPLES,

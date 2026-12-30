@@ -395,9 +395,6 @@ mod description_tests;
 mod discovery_tests;
 
 #[cfg(test)]
-mod hyperscale_log_components_tests;
-
-#[cfg(test)]
 mod database_counters_tests;
 
 #[cfg(test)]

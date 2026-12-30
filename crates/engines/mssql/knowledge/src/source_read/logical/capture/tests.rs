@@ -160,7 +160,7 @@ async fn a_server_of_its_own_has_no_log_components() {
 /// are there without that.
 #[tokio::test]
 async fn a_database_in_a_pool_keeps_its_log_components_and_names_the_right_that_shows_their_server() {
-    use crate::query_store::reads::history::fixture::{layout_row, native_row};
+    use crate::resources::hyperscale_log_components::fixture::{layout_row, native_row};
     let read = |started: bool| async move {
         let database = |at: &str| -> Vec<NativeRow> {
             let hyperscale = [

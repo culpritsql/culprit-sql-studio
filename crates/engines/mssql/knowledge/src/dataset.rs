@@ -36,7 +36,6 @@ macro_rules! declare_datasets {
         #[derive(culprit_model::EngineOwners)]
         #[engine_owners(api = culprit_model, fixed = crate::ID)]
         pub enum MssqlDataset {
-            HyperscaleLogComponents,
             PlanCacheSummary,
             Tuning,
             QueryCompilation,

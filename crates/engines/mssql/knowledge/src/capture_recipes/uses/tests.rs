@@ -88,7 +88,7 @@ fn judged(says: Most, measured: Option<u32>) -> Option<String> {
 fn recorded(read: &CaptureRead, measured: &Measured) -> Option<Read> {
     let recorded = measured.reads.get(read.id).cloned();
     match Tried::of(read.id).map(|read| read.cost) {
-        Some(reads::Cost::Unmeasured(reason)) => {
+        Some(reads::Cost::Unmeasured(reason) | reads::Cost::UnmeasuredButWritesNoLog(reason)) => {
             Some(Read { not_measured: Some(reason.into()), ..recorded.unwrap_or_default() })
         }
         _ => recorded,

@@ -6,6 +6,7 @@ use crate::{
 };
 use culprit_model::{ErrorCode, NativeIdentity, SharedResourceIdentity, SharedResourceKind, error::DeclaredRight};
 use culprit_mssql_knowledge::{
+    activity::reads::held::database_context::fixture::epoch_fields,
     backup_history::fixture::{azure_authority, local},
     capture_recipes::CaptureRead,
     instance::{
@@ -160,7 +161,9 @@ impl Lacks {
             |name: &str| sql.split('\'').skip(1).step_by(2).any(|text| mentions(text, name) && text.contains(' '));
         let reads = |name: &str| in_the_code(name) || in_a_text(name);
         if let Needed::ByParts(parts) = &self.needed {
-            let hides: Vec<_> = parts.iter().filter(|_| !proof).flat_map(|part| part.hides).collect();
+            // Only the proof asks when the server started. What else a part hides is in the statements of the read.
+            let is_here = |hidden: &&Hidden| matches!(hidden, Hidden::ServerStart) == proof;
+            let hides: Vec<_> = parts.iter().flat_map(|part| part.hides).filter(is_here).collect();
             if hides.iter().any(|hidden| matches!(hidden, Hidden::View(view) if reads(view))) {
                 return Some(Err(refusal(ErrorCode::PermissionDenied, 300)));
             }
@@ -202,6 +205,7 @@ impl Lacks {
                 Hidden::Column(name) => columns.push((name, Val::Null)),
                 Hidden::Refusal(name) => columns.push((name, Val::Int(300))),
                 Hidden::Rows(hides) => kept.retain(|row| !hides(row)),
+                Hidden::ServerStart => columns.extend(epoch_fields(false)),
                 Hidden::View(_) => {}
             }
         }

@@ -7,6 +7,7 @@ use culprit_mssql_knowledge::{
     plan_cache::reads::capture::CacheRequest,
     plan_capture::cache::{CacheFocus, CacheRead, CacheSelection},
     query_store::identity::query_id_generation,
+    resources::hyperscale_log_components,
     safety::{Admission, Owner},
     source_read::logical::RecordedQuery,
 };
@@ -103,29 +104,17 @@ pub(in crate::telemetry) async fn cache(read: &CaptureRead, kind: CacheRead) -> 
 fn logical_row(kind: LogicalRead) -> Rec {
     match kind {
         LogicalRead::QueryCompilation => culprit_mssql_knowledge::query_store::reads::fixture::compilation_row(),
-        LogicalRead::HyperscaleLogComponents => {
-            in_this_database(&culprit_mssql_knowledge::query_store::reads::history::fixture::native_row())
-        }
+        LogicalRead::HyperscaleLogComponents => in_this_database(&hyperscale_log_components::fixture::native_row()),
     }
 }
 
-/// `configured_rate_columns` says whether the server lets this login read the rate that is set.
-pub(in crate::telemetry) fn logical_answers(
-    server: Server,
-    kind: LogicalRead,
-    configured_rate_columns: i64,
-) -> Vec<Answer> {
-    let (row, layout) = (
-        logical_row(kind),
-        in_this_database(&culprit_mssql_knowledge::query_store::reads::history::fixture::layout_row()),
-    );
+pub(in crate::telemetry) fn logical_answers(server: Server, kind: LogicalRead) -> Vec<Answer> {
+    let row = logical_row(kind);
+    let layout = in_this_database(&hyperscale_log_components::fixture::layout_row());
     let mut answers = admitted();
     answers.extend::<[Answer; 7]>([
         (&["actual_state_desc"], vec![Rec::of(&[("actual_state_desc", Val::Text("READ_WRITE".into()))])]),
-        (
-            &["AS supported_columns"],
-            vec![replace(&layout, &[("configured_rate_columns", Val::Int(configured_rate_columns))])],
-        ),
+        (&["AS supported_columns"], vec![layout]),
         (&["AS configured_max_log_rate_bps"], vec![row.clone()]),
         (&["sys.dm_user_db_resource_governance"], vec![identity()]),
         (&["SYSUTCDATETIME()", "AS metadata_visibility"], vec![clock(AT)]),
@@ -150,17 +139,11 @@ pub(in crate::telemetry) async fn logical(read: &CaptureRead, kind: LogicalRead)
 async fn logical_on(server: Server, read: &CaptureRead, kind: LogicalRead) -> Vec<Captured> {
     let context = owner(server).await;
     let owner = LocalResourceReadScope::from_context(&context.completed(&context).unwrap()).unwrap();
-    let mut focuses = vec![(None, 1)];
-    if kind == LogicalRead::QueryCompilation {
-        let id = crate::read::text(&logical_row(kind), "query_id").unwrap();
-        let query = Some(RecordedQuery { id, query_ids: query_id_generation(&context).unwrap() });
-        focuses.push((Some(LogicalFocus { owner: owner.clone(), query }), 1));
-    }
-    // The log components are also read from a server whose configured rate has no readable column.
-    focuses.push((Some(LogicalFocus { owner, query: None }), 0));
+    let id = crate::read::text(&logical_row(kind), "query_id").unwrap();
+    let query = Some(RecordedQuery { id, query_ids: query_id_generation(&context).unwrap() });
     let mut captured = Vec::new();
-    for (focus, configured_rate_columns) in focuses {
-        let answers = logical_answers(server, kind, configured_rate_columns);
+    for focus in [None, Some(LogicalFocus { owner: owner.clone(), query }), Some(LogicalFocus { owner, query: None })] {
+        let answers = logical_answers(server, kind);
         captured.push(play(read, LogicalRequest { read: kind, focus }, server.answering(answers), kind.source()).await);
     }
     captured

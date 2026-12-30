@@ -40,7 +40,6 @@ use crate::operations::transactions::{MssqlCleanupHorizon, MssqlCleanupTransacti
 use crate::own_reports::labels::carried;
 use crate::replication::hyperscale::{MssqlHyperscaleReplica, MssqlReplicationScope};
 use crate::replication::samples::{AvailabilityReplicaSample, GeoReplicationSample, MssqlAzureReplicaState};
-use crate::resources::hyperscale_log_components::HyperscaleLogComponent;
 use crate::resources::log_rates::{CONFIGURED_LOG_RATES_SOURCE, ConfiguredLogRateLimits, ConfiguredLogRateRead};
 use crate::resources::managed_instance::{MssqlManagedInstanceResourceHistory, MssqlManagedInstanceResourceSample};
 use crate::source_read::MssqlQuestion;
@@ -146,7 +145,6 @@ macro_rules! declare_facts {
             MssqlCleanupTransaction(Box<MssqlCleanupTransaction>),
             MssqlPersistentVersionStore(Box<MssqlPersistentVersionStore>),
             MssqlQueryCompilation(Box<MssqlQueryCompilation>),
-            HyperscaleLogComponent(Box<HyperscaleLogComponent>),
             ConfiguredLogRateLimits(Box<ConfiguredLogRateLimits>),
             Queue(QueueSample),
             FileIo(Box<FileIoCounters>),
@@ -412,7 +410,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::MssqlCleanupHorizon(_)
             | Self::MssqlCleanupTransaction(_)
             | Self::MssqlPersistentVersionStore(_)
-            | Self::HyperscaleLogComponent(_)
             | Self::ConfiguredLogRateLimits(_)
             | Self::Queue(_)
             | Self::FileIo(_)
@@ -491,7 +488,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             Self::MssqlDatabaseFile(file) => file.key(),
             Self::DatabaseProperties(point) => point.key(),
             Self::MssqlInstanceResources(point) => point.key(),
-            Self::HyperscaleLogComponent(point) => point.key(),
             Self::ConfiguredLogRateLimits(point) => point.key(),
             Self::Queue(queue) => Ok(queue.kind.observation_key().into()),
             Self::FileIo(counters) => Ok(crate::resources::files::file_io_key(counters)),
@@ -613,7 +609,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::MssqlCleanupTransaction(_)
             | Self::MssqlPersistentVersionStore(_)
             | Self::MssqlQueryCompilation(_)
-            | Self::HyperscaleLogComponent(_)
             | Self::ConfiguredLogRateLimits(_)
             | Self::Queue(_)
             | Self::FileIo(_)
@@ -738,7 +733,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::MssqlCleanupHorizon(_)
             | Self::MssqlCleanupTransaction(_)
             | Self::MssqlPersistentVersionStore(_)
-            | Self::HyperscaleLogComponent(_)
             | Self::ConfiguredLogRateLimits(_)
             | Self::Queue(_)
             | Self::FileIo(_)
@@ -999,10 +993,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row> culprit_pro
             Self::MssqlCleanupHorizon(horizon) => horizon.is_valid(),
             Self::MssqlPersistentVersionStore(store) => store.is_valid(),
             Self::MssqlQueryCompilation(compilation) => compilation.is_valid(),
-            Self::HyperscaleLogComponent(point) => {
-                source == crate::resources::hyperscale_log_components::HYPERSCALE_LOG_COMPONENTS_SOURCE
-                    && point.is_valid()
-            }
             Self::ConfiguredLogRateLimits(point) => {
                 source == crate::resources::log_rates::CONFIGURED_LOG_RATES_SOURCE && point.is_valid()
             }

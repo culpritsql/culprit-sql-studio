@@ -32,7 +32,7 @@ async fn ask(id: &str, load: Vec<Rec>) -> (Result<()>, Vec<String>) {
     let read = row(id);
     let mut answers: Vec<Answer> = vec![(&[LOAD], load)];
     answers.extend(match read.reader() {
-        capture_recipes::Reader::Logical(kind) => streamed::logical_answers(AZURE, kind, 1),
+        capture_recipes::Reader::Logical(kind) => streamed::logical_answers(AZURE, kind),
         capture_recipes::Reader::BlockingStatements => blocking::statement_answers(AZURE),
         capture_recipes::Reader::Blocking => blocking::answers(AZURE),
         _ => panic!("missing answers for {id}"),

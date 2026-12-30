@@ -16,7 +16,6 @@ fn export_engine_declarations() {
         AvailabilityGroupContext, AvailabilityReplicaContext, AvailabilityReplicaSample, GeoReplicationSample,
         MssqlAzureReplicaState, MssqlReplicaDatabaseProgress,
     };
-    use crate::resources::hyperscale_log_components::HyperscaleLogComponent;
     use crate::resources::log_rates::{ConfiguredLogRateLimits, ConfiguredLogRateRead};
     use crate::resources::managed_instance::{MssqlManagedInstanceResourceHistory, MssqlManagedInstanceResourceSample};
     use crate::source_read::execution_profile::{CurrentExecutionProfileAnswer, CurrentExecutionProfileReport};
@@ -300,7 +299,6 @@ fn export_engine_declarations() {
     MssqlBackupHistoryObservation::export(&config).unwrap();
     ConfiguredLogRateLimits::export(&config).unwrap();
     ConfiguredLogRateRead::export(&config).unwrap();
-    HyperscaleLogComponent::export(&config).unwrap();
     MemoryFailureJsonDocument::export(&config).unwrap();
     MemoryFailureJsonQualification::export(&config).unwrap();
     MemoryFailureSnapshot::export(&config).unwrap();

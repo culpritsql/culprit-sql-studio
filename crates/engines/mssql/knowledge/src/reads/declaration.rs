@@ -150,6 +150,9 @@ pub enum Cost {
     Measured(Uses),
     /// It counts as using everything, so every limit stops it. With the reason why nobody measured it.
     Unmeasured(&'static str),
+    /// Nobody measured it either, but its SQL shows that it writes no log. So only the limit of the log lets it through. Only
+    /// for a read that can't be measured, because no server that answers it can be set up for that. With that reason.
+    UnmeasuredButWritesNoLog(&'static str),
 }
 
 /// What a login gets that lacks a right of the read.
@@ -185,6 +188,8 @@ pub enum Hidden {
     View(&'static str),
     /// The statement itself goes on after the refusal, and this column has the number of the error.
     Refusal(&'static str),
+    /// The proof of the owner doesn't say when the server started, and the read goes on.
+    ServerStart,
 }
 
 /// What an answer lacks if one of its parts is missing.
@@ -195,6 +200,8 @@ pub enum Lacking {
     Field(&'static str),
     /// Rows of this source. Its coverage is a gap that names the right.
     RowsOf(&'static str),
+    /// Which run of the server the rows of this source are from. All of them are there, and its coverage names the right.
+    ServerOf(&'static str),
 }
 
 /// How long a capture stands for the present state.

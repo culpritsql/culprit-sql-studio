@@ -143,6 +143,8 @@ macro_rules! every_read {
                     => MssqlCdc(crate::operations::cdc::MssqlCdcObservation);
                 ChangeFeed = crate::operations::reads::change_feed::ChangeFeed
                     => MssqlChangeFeed(crate::operations::change_feed::MssqlChangeFeedObservation);
+                HyperscaleLogComponents = crate::resources::hyperscale_log_components::HyperscaleLogComponents
+                    => HyperscaleLogComponent(crate::resources::hyperscale_log_components::HyperscaleLogComponent);
             }
             shared {
                 crate::activity::reads::held::blocking::BlockingChain => ;

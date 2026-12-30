@@ -16,7 +16,6 @@ use crate::query_store::reads::compilation;
 use crate::query_store::reads::tuning;
 use crate::read_sources;
 use crate::reads::{Cost, DeclaredRead, DeclaredRecipe, Listed, OwnRead, RECIPES, SelectedRead};
-use crate::resources::hyperscale_log_components;
 use crate::rights;
 use crate::safety::streams;
 use crate::safety::{Admission, DeclaredSql, Owner};
@@ -166,6 +165,9 @@ impl CaptureRead {
             uses: match recipe.cost {
                 Cost::Measured(uses) => uses,
                 Cost::Unmeasured(_) => Uses::UNMEASURED,
+                Cost::UnmeasuredButWritesNoLog(reason) => {
+                    Uses { log_writes: StatedNone { reason }, ..Uses::UNMEASURED }
+                }
             },
             builtin_safety: recipe.builtin_safety,
             measured_profile: recipe.measured_profile,
@@ -325,28 +327,6 @@ const WRITTEN: &[CaptureRead] = &[
             statements: |_, _| Ok(streams::query_compilation()),
         },
         reader: Reader::Logical(LogicalRead::QueryCompilation),
-    },
-    CaptureRead {
-        id: "mssql.hyperscale-log-components",
-        version: 5,
-        purpose: RecipePurpose::Investigation,
-        selects: Selects::Dataset(Native(MssqlDataset::HyperscaleLogComponents)),
-        subjects: &[RecipeSubject::Database],
-        editions: &[platform::ENGINE_EDITION_AZURE_SQL_DATABASE],
-        sources: &[read_sources::resources::HYPERSCALE_LOG_COMPONENTS.id],
-        rights: rights::AZURE_STATE,
-        limit: CaptureLimit::Source(hyperscale_log_components::bounded_budget),
-        uses: Uses {
-            log_writes: StatedNone { reason: "It only reads, and only Hyperscale on Azure answers it" },
-            ..Uses::UNMEASURED
-        },
-        builtin_safety: true,
-        measured_profile: false,
-        sql: DeclaredSql {
-            admission: Admission::State(&[Owner::AzureEndpoint]),
-            statements: |_, _| Ok(streams::log_components()),
-        },
-        reader: Reader::Logical(LogicalRead::HyperscaleLogComponents),
     },
 ];
 

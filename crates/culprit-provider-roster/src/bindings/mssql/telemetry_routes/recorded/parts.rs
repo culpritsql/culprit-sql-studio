@@ -65,13 +65,21 @@ pub(super) fn check(whole: &Seen, partial: &Seen, lacks: &[Lacking], right: &str
         if ["state", "complete_scope", "records"].iter().all(|field| with[field] == without[field]) {
             continue;
         }
-        gaps.insert(name);
-        let is_this = |(_, lacking): &(usize, &Lacking)| matches!(lacking, Lacking::RowsOf(source) if source == name);
+        let is_unplaced = with["records"] == without["records"] && without.get("unplaced").is_some();
+        let (names_it_in, what) = if is_unplaced { ("unplaced", "the server") } else { ("missing_right", "rows") };
+        if !is_unplaced {
+            gaps.insert(name);
+        }
+        let is_this = |(_, lacking): &(usize, &Lacking)| match lacking {
+            Lacking::ServerOf(source) => is_unplaced && source == name,
+            Lacking::RowsOf(source) => !is_unplaced && source == name,
+            Lacking::Field(_) => false,
+        };
         match lacks.iter().enumerate().find(is_this) {
             Some((declared, _)) => _ = found.insert(declared),
-            None => wrong.push(format!("doesn't declare that rows of {name} are missing")),
+            None => wrong.push(format!("doesn't declare that {what} of {name} can be missing")),
         }
-        if without["complete_scope"] != false || !names(with.get("missing_right"), without.get("missing_right")) {
+        if without["complete_scope"] != false || !names(with.get(names_it_in), without.get(names_it_in)) {
             wrong.push(format!("leaves no gap in {name} that names the right"));
         }
     }
@@ -180,8 +188,18 @@ mod tests {
         partial
     }
 
+    /// The answer with every row, where nobody knows which run of the server the requests are from.
+    fn without_server() -> Seen {
+        let mut partial = whole();
+        let source = partial.sources.get_mut("requests").unwrap();
+        (source["state"], source["complete_scope"]) = (json!("partial"), json!(false));
+        source["unplaced"] = json!({ "missing": "start", "right": RIGHT });
+        partial
+    }
+
     const NAMES: &[Lacking] = &[Lacking::Field("code")];
     const IDENTITIES: &[Lacking] = &[Lacking::RowsOf("identities")];
+    const SERVER: &[Lacking] = &[Lacking::ServerOf("requests")];
 
     #[track_caller]
     fn is_as_declared(partial: &Seen, lacks: &[Lacking]) {
@@ -200,6 +218,7 @@ mod tests {
     fn an_answer_may_lack_what_is_declared_if_it_names_the_right() {
         is_as_declared(&without_names(), NAMES);
         is_as_declared(&without_identities(), IDENTITIES);
+        is_as_declared(&without_server(), SERVER);
         // The coverage can name it once for all rows.
         let mut partial = without_names();
         for key in ["1", "2"] {
@@ -220,6 +239,9 @@ mod tests {
         let mut complete = without_identities();
         complete.sources.insert("identities".into(), source(0, false));
         is_refused(&complete, IDENTITIES, "leaves no gap in identities");
+        let mut silent = without_server();
+        silent.sources.get_mut("requests").unwrap()["unplaced"] = json!({ "missing": "start" });
+        is_refused(&silent, SERVER, "leaves no gap in requests");
     }
 
     #[test]
@@ -230,7 +252,13 @@ mod tests {
         let mut fewer = without_names();
         fewer.rows.remove(&("requests".to_owned(), "2".to_owned()));
         is_refused(&fewer, NAMES, "loses the row 2");
-        is_refused(&without_identities(), NAMES, "doesn't declare that rows of identities are missing");
+        is_refused(&without_identities(), NAMES, "doesn't declare that rows of identities can be missing");
+        is_refused(&without_server(), NAMES, "doesn't declare that the server of requests can be missing");
+        let mut fewer = without_server();
+        fewer.rows.remove(&("requests".to_owned(), "2".to_owned()));
+        is_refused(&fewer, SERVER, "loses the row 2");
+        fewer.sources.get_mut("requests").unwrap()["records"] = json!(1);
+        is_refused(&fewer, SERVER, "doesn't declare that rows of requests can be missing");
         let mut nothing = without_identities();
         nothing.rows.clear();
         is_refused(&nothing, IDENTITIES, "keeps no row");
@@ -249,5 +277,7 @@ mod tests {
         assert!(still_there(&lacks, &found).eq([&Lacking::Field("wait")]));
         let (found, _) = check(&whole(), &whole(), IDENTITIES, RIGHT);
         assert!(still_there(IDENTITIES, &found).eq(IDENTITIES));
+        let (found, _) = check(&whole(), &whole(), SERVER, RIGHT);
+        assert!(still_there(SERVER, &found).eq(SERVER));
     }
 }

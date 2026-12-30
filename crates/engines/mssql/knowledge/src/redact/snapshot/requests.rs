@@ -116,7 +116,6 @@ where
             | Self::MssqlCleanupTransaction(_)
             | Self::MssqlPersistentVersionStore(_)
             | Self::MssqlQueryCompilation(_)
-            | Self::HyperscaleLogComponent(_)
             | Self::ConfiguredLogRateLimits(_)
             | Self::Queue(_)
             | Self::FileIo(_)
