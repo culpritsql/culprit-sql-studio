@@ -31,7 +31,7 @@ pub(super) async fn request(read: &CaptureRead, server: &Recorded) -> Collection
             asked_after_a_poll(&recipe, server).await
         }
         (Selects::Dataset(DatasetFields::Native(MssqlDataset::QueryCompilation)), _) if server.has_a_poll() => {
-            let mut case = OwnedCaptures::new(server.provider(None).0).unwrap();
+            let mut case = OwnedCaptures::new(provider(server, None).0).unwrap();
             let query = query_identity(&compilation_row()).unwrap();
             let selection = compiled_queries(&mut case, query, server.query_ids()).await.unwrap();
             CollectionRequest { subject, selection, budget: CollectionBudget::default().intersection(&recipe.budget) }
@@ -68,7 +68,7 @@ impl ReadVisitor for Question<'_> {
 }
 
 async fn asked_after_a_poll(recipe: &RecipeDescriptor, server: &Recorded) -> CollectionRequest {
-    let connected = || server.provider(None).0;
+    let connected = || provider(server, None).0;
     let whole = match &server.subject {
         CollectionSubject::Shared { .. } => Some(this_server(connected).await.unwrap()),
         _ => None,

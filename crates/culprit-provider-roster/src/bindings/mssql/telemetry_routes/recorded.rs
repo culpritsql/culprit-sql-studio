@@ -18,7 +18,7 @@ use culprit_mssql::{
 };
 use culprit_mssql_provider::{
     capture_recipes::{CaptureRead, DECLARED, Reader},
-    native_test_support::scripted::recorded::{Asked, Lacks, Needed, Product, Recorded},
+    native_test_support::scripted::recorded::{Asked, Lacks, Needed, Product, Recorded, provider},
 };
 use culprit_protocol::{
     DefinitionFields, RecipePurpose, SampleHistoryHeader, activity::ACTIVITY_TEXTS,
@@ -61,7 +61,7 @@ async fn play(
     (server, opened_by): (&Recorded, OpenedBy),
     lacks: Option<&Lacks>,
 ) -> Played {
-    let (provider, asked) = server.provider(lacks);
+    let (provider, asked) = provider(server, lacks);
     let binding = MssqlBinding::bind(provider);
     let source = match opened_by {
         OpenedBy::Somebody => binding.telemetry_source(TelemetryRequest::Ordinary(request)),

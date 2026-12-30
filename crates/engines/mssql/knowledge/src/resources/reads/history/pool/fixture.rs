@@ -1,5 +1,5 @@
 use crate::resources::pool::fixture::identity_row;
-use crate::row::{NativeRow, Val};
+use crate::row::{NativeRow, Val, replace};
 
 pub fn row(at: &str) -> NativeRow {
     NativeRow::of(&[
@@ -31,6 +31,14 @@ pub fn settings_member(at: &str) -> NativeRow {
             ("observed_at", Val::Text(at.into())),
         ],
     )
+}
+
+/// The load of a quiet pool, at one point.
+pub fn pressure(at: &str) -> NativeRow {
+    let quiet = ["avg_cpu_percent", "avg_instance_cpu_percent", "avg_data_io_percent", "avg_log_write_percent"];
+    let load = replace(&row(at), &quiet.map(|name| (name, Val::Float(10.0))));
+    let at = [("observed_at", Val::Text(at.into()))];
+    NativeRow::new(load.columns().map(|(name, value)| (name, value.clone())).chain(at))
 }
 
 /// The same with what a read of the pool's present state asks about its member.

@@ -8,7 +8,7 @@ use culprit_model::{Result, SharedResourceKind, error::SourceRefusal, error_deta
 use culprit_mssql_provider::{
     MssqlProvider,
     capture_recipes::DECLARED,
-    native_test_support::scripted::recorded::{Product, Recorded},
+    native_test_support::scripted::recorded::{self, Product, Recorded},
 };
 use culprit_protocol::{RecipePurpose, SourceDomain, recipes::RecipeSubject};
 use futures_util::FutureExt;
@@ -24,7 +24,7 @@ pub(super) fn is_approved(server: &Recorded) -> bool {
 fn servers(id: &str, subject: RecipeSubject) -> Vec<MssqlProvider> {
     let read = DECLARED.iter().find(|read| read.id == id).unwrap();
     let servers = Recorded::of(read).into_iter().filter(|server| subject.accepts(&server.subject));
-    servers.filter(is_approved).map(|server| server.provider(None).0).collect()
+    servers.filter(is_approved).map(|server| recorded::provider(&server, None).0).collect()
 }
 
 fn subject_of(subject: RecipeSubject) -> CollectionSubject {

@@ -10,20 +10,22 @@
 //! request's name is a variant of [`MssqlFocusedRecipeKind`]. A read that fits no form is among the `own` ones. It declares
 //! the same, but somebody has to write its capture and everything that its form would have given it ([`OwnRead`]).
 mod declaration;
+#[cfg(any(test, feature = "native-test-support"))]
+mod fixture;
 mod own;
 mod paged;
 mod point;
 mod saved;
 pub(crate) mod selected;
 
-#[cfg(any(test, feature = "native-test-support"))]
-pub use declaration::{
-    Answers, CUSTOMER_VALUE, ONE_ROW_A_PAGE, RECORDED_DATABASE, Tried, WITHOUT_RIGHT, is_refusal, on_version,
-    recorded_version, refused,
-};
 pub use declaration::{
     Asked, Cost, DatasetRead, DeclaredRecipe, Hidden, Lacking, Listed, MaskedText, NestedTexts, PartWithRights,
     Process, ReadId, ReadRow, Recipe, Repeats, Saved, Shared, Texts, WithoutRights,
+};
+#[cfg(any(test, feature = "native-test-support"))]
+pub use fixture::{
+    Answers, CUSTOMER_VALUE, ONE_ROW_A_PAGE, RECORDED_DATABASE, Tried, WITHOUT_RIGHT, is_refusal, on_version,
+    recorded_version, refused,
 };
 pub use own::{Captures, CapturesOf, FillsDataset, OwnRead};
 pub use paged::{PageOpening, Paged, PagedRead, PagesOfOneOwner};
@@ -346,24 +348,6 @@ macro_rules! declare_reads {
                     $($(Self::$shared_fact(row) => Some(&mut **row),)*)*
                     _ => None,
                 }
-            }
-
-            /// Whether a read of the table alone has such rows, so that they say themselves how they are told apart.
-            #[cfg(any(test, feature = "native-test-support"))]
-            pub fn is_of_a_read(&self) -> bool {
-                self.read_row().is_some()
-            }
-
-            /// Where the row says that it has a customer's text, also if this one has none there.
-            #[cfg(any(test, feature = "native-test-support"))]
-            pub fn masked_places(&self) -> Vec<&'static str> {
-                self.read_row().map(|row| row.places()).unwrap_or_default()
-            }
-
-            /// Those of them that repeat the request of the question, which no poll reads a text for.
-            #[cfg(any(test, feature = "native-test-support"))]
-            pub fn asked_places(&self) -> &'static [&'static str] {
-                self.read_row().map(|row| row.asked_places()).unwrap_or_default()
             }
         }
 

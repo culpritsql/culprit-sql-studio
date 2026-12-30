@@ -17,6 +17,7 @@ pub mod memory_failures;
 pub mod origin;
 pub mod page_waits;
 pub mod process_cpu;
+pub mod recorded;
 pub mod request_memory;
 #[cfg(test)]
 pub mod saved;

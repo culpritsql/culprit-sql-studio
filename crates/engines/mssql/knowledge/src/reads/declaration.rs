@@ -1,4 +1,6 @@
 //! What a read has to say about itself. Nothing here has a default, so a read that forgets one doesn't compile.
+#[cfg(any(test, feature = "native-test-support"))]
+use super::Answers;
 use super::DeclaredRead;
 use crate::capture_recipes::{CaptureLimit, Selects, Uses};
 use crate::dataset::{DatabaseAnalysis, MssqlDataset};
@@ -404,82 +406,4 @@ impl<Row: ReadRow> AnyRow for Row {
             Texts::Nested(texts) => texts.asked,
         }
     }
-}
-
-/// A read without its type, for the tests.
-#[cfg(any(test, feature = "native-test-support"))]
-pub struct Tried {
-    pub id: &'static str,
-    pub cost: Cost,
-    pub repeats: Repeats,
-    pub parts: &'static [PartWithRights],
-    pub recordings: fn() -> Vec<Answers>,
-}
-
-#[cfg(any(test, feature = "native-test-support"))]
-impl Tried {
-    pub(super) const fn read<R: DeclaredRecipe>() -> Self {
-        let Recipe { id, cost, repeats, parts, .. } = R::RECIPE;
-        Self { id: id.name(), cost, repeats, parts, recordings: R::recordings }
-    }
-
-    pub fn of(read: &crate::capture_recipes::CaptureRead) -> &'static Self {
-        super::TRIED.iter().find(|tried| tried.id == read.id).unwrap()
-    }
-}
-
-/// Every text of a customer in a recording has this value in it. The tests look for it where it must no longer be.
-#[cfg(any(test, feature = "native-test-support"))]
-pub const CUSTOMER_VALUE: &str = "value of a customer";
-
-/// The number that the database has in a recording, and in the object that a selected read asks about.
-#[cfg(any(test, feature = "native-test-support"))]
-pub const RECORDED_DATABASE: i64 = 7;
-
-/// Stands first among the parts of an answer that only a login without the right gets. A statement needs one if it asks for
-/// the right before it reads, or catches the refusal. If each right hides something else, the right is one of the parts.
-#[cfg(any(test, feature = "native-test-support"))]
-pub const WITHOUT_RIGHT: &str = "(without the right)";
-
-/// Stands for a request with one row a page, in place of an answer. So a recording needs only a few rows for the statement
-/// that goes on after a page.
-#[cfg(any(test, feature = "native-test-support"))]
-pub const ONE_ROW_A_PAGE: &str = "(one row a page)";
-
-/// The answers of one server: the first one whose parts are all in a statement or in its texts is what that statement gets.
-/// If the server says something else later, the later answer has the same parts and comes after it.
-#[cfg(any(test, feature = "native-test-support"))]
-pub type Answers = Vec<(&'static [&'static str], Vec<NativeRow>)>;
-
-#[cfg(any(test, feature = "native-test-support"))]
-const VERSION: &[&str] = &["the version of SQL Server"];
-
-/// Begins a recording that only SQL Server with this major version gives: 11, 16 or 17. The other recordings belong to every
-/// admitted server, and there the version is 16.
-#[cfg(any(test, feature = "native-test-support"))]
-pub fn on_version(major: i64) -> (&'static [&'static str], Vec<NativeRow>) {
-    (VERSION, vec![NativeRow::of(&[("major", crate::row::Val::Int(major))])])
-}
-
-#[cfg(any(test, feature = "native-test-support"))]
-pub fn recorded_version(answers: &Answers) -> Option<i64> {
-    use crate::row::optional_signed_integer;
-    match answers.first()? {
-        (parts, rows) if *parts == VERSION => optional_signed_integer(&rows[0], "major").unwrap(),
-        _ => None,
-    }
-}
-
-#[cfg(any(test, feature = "native-test-support"))]
-const REFUSAL: &str = "the login may not read this";
-
-/// The answer to a statement that the server refuses. The read then goes on with another one.
-#[cfg(any(test, feature = "native-test-support"))]
-pub fn refused() -> Vec<NativeRow> {
-    vec![NativeRow::of(&[(REFUSAL, crate::row::Val::Null)])]
-}
-
-#[cfg(any(test, feature = "native-test-support"))]
-pub fn is_refusal(rows: &[NativeRow]) -> bool {
-    rows.iter().any(|row| row.get(REFUSAL).is_some())
 }
