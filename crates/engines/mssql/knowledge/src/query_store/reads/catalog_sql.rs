@@ -168,7 +168,8 @@ pub fn edition(detail: crate::database_identity::GovernanceProjection) -> String
     match detail {
         crate::database_identity::GovernanceProjection::Identity => EDITION.to_owned(),
         crate::database_identity::GovernanceProjection::ConfiguredLogRates => format!(
-            "SELECT /* culprit */ native.edition,{} AS configured_log_rate_capability FROM ({}) native",
+            "SELECT /* culprit */ native.edition,{} AS configured_log_rate_capability FROM ({}) native \
+             OPTION(MAXDOP 1)",
             crate::resources::log_rates::CAPABILITY,
             EDITION
         ),
