@@ -1,5 +1,6 @@
 //! Holds each approval against what `dev/postgres_read_cost.py` measured on a server of the same release.
 use super::*;
+use crate::family::sql_lint::orders_by_a_constant;
 use culprit_protocol::measured_cost::{
     Approved, Measured, entries, fault, mistaken_approvals, statements_fingerprint, without_an_origin,
 };
@@ -67,12 +68,7 @@ fn no_statement_orders_its_rows_by_a_constant() {
     for read in REGISTRATIONS {
         for release in measured::EVERY {
             for sql in read.statements(release * 10_000).into_iter().flatten() {
-                for constant in ["true", "false", "NULL", "''"] {
-                    for before in [",", "ORDER BY "] {
-                        let key = format!("{before}{constant} DESC");
-                        assert!(!sql.contains(&key), "{} on {release} has `{key}`: {sql}", read.id);
-                    }
-                }
+                assert!(!orders_by_a_constant(&sql), "{} on {release}: {sql}", read.id);
             }
         }
     }
