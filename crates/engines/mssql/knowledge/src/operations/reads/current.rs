@@ -298,8 +298,9 @@ impl FrozenDeclaration for Capture {
         let owner = read.identity;
         self.admit_profile(&owner)?;
         let mut rows = self.populations()?;
-        let (mut from, visible, properties) = self.opening(io, &owner, &mut rows).await?;
-        let profile_from = self.bind_profile(io, &owner, &from, &from)?;
+        let (opened, visible, properties) = self.opening(io, &owner, &mut rows).await?;
+        let profile_from = self.bind_profile(io, &owner, &opened, &opened)?;
+        let mut from = opened.clone();
         let mut sources = Vec::new();
         for family in &families {
             sources.push(self.family(io, &owner, *family, visible, &mut rows).await?);
@@ -346,7 +347,8 @@ impl FrozenDeclaration for Capture {
         }
         sources.extend(properties);
         let started_at = owner.server_started_at(&from);
-        if !owner.accepts_observation_bounds(&from, &until) {
+        // The limits of the log come with the first question, before a copy says which one it is.
+        if !owner.accepts_observation_bounds(&opened, &until) {
             return Err(CollectionStop::SourceChanged.error());
         }
         let context = NativeReadContext {

@@ -72,3 +72,20 @@ async fn malformed_optional_configuration_does_not_erase_other_operational_facts
     );
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
+
+#[tokio::test]
+async fn a_copy_shows_the_limits_of_its_log_although_they_come_before_it_says_which_one_it_is() {
+    let read_only = [("updateability", Val::Text("READ_ONLY".into()))];
+    let before = [("configured_log_observed_at", Val::Text("2020-01-01T05:59:59Z".into()))];
+    let first = replace(&replace(&configured_identity(), &read_only), &before);
+    let last = replace(&identity(), &read_only);
+    let mut replies = replies_with_properties(true, false, first, last, property_clock(true, "2020-01-01T06:02:00Z"));
+    replies.insert(2, Ok(vec![copy_named(Val::Text("91487244-730d-4b83-8e49-d482241c7288".into()))]));
+    let mut source = operational(FakeRead::new(replies), &CollectionSubject::Database, &budget()).unwrap();
+    let frame = source.observe().await.unwrap();
+    let limits = frame.sources.iter().find(|source| source.source == CONFIGURED_LOG_RATES_SOURCE).unwrap();
+    assert_eq!(limits.records, 1);
+    assert_eq!(frame.context.observed_from, canonical_time("2020-01-01T05:59:59Z").unwrap());
+    assert_eq!(frame.context.database_writable, Some(false));
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+}
