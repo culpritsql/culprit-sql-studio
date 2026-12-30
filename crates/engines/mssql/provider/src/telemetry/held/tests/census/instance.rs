@@ -130,7 +130,7 @@ async fn actual_reader_uses_all_instance_parameter_preserves_cross_database_mars
     assert_eq!(reader.query_count(), 8);
     assert!(reader.verify().await.unwrap());
     assert_eq!(reader.query_count(), 8);
-    assert_eq!(calls.lock().unwrap()[3..5], [who_is_there(), (vec![1000, 0], 1000)]);
+    assert_eq!(calls.lock().unwrap()[3..5], [who_is_there(), (vec![2_000, 0], 2_000)]);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 
@@ -277,7 +277,7 @@ async fn boxed_and_managed_instance_census_uses_the_same_known_native_profile_ro
             assert_eq!(frame.rows.len(), 1);
             assert!(reader.verify().await.unwrap());
             assert_eq!(reader.query_count(), 8);
-            assert_eq!(calls.lock().unwrap()[3..5], [who_is_there(), (vec![1000, 0], 1000)]);
+            assert_eq!(calls.lock().unwrap()[3..5], [who_is_there(), (vec![2_000, 0], 2_000)]);
             assert_eq!(reader.close().await, SourceShutdown::Quiescent);
         }
     }

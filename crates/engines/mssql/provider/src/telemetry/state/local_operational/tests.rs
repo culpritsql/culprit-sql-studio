@@ -110,7 +110,8 @@ async fn boxed_and_managed_instance_files_keep_local_only_owner_and_one_existing
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
         assert_eq!(source.trace.close_count(), 1);
         assert_eq!(source.trace.calls()[FILE_READ].sql, baseline.calls[0].sql);
-        assert_eq!(source.trace.calls()[FILE_READ].limit, 501);
+        let most = native_budget(&CollectionSubject::Database, &budget()).max_snapshot_rows as usize;
+        assert_eq!(source.trace.calls()[FILE_READ].limit, most + 1);
         // This fake records templates before dispatch. The shared ReadQuery owner marks every buffered and
         // streaming monitoring batch; its fixture_dispatch_tests pin the actual wire provenance.
         assert!(source.trace.calls().iter().all(|call| !call.sql.contains("sys.master_files")
