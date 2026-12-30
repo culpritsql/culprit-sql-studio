@@ -3,7 +3,9 @@ use super::*;
 use culprit_check_kit::incident_limit::WaitLimit;
 use culprit_mysql_knowledge::reads::innodb_copy::RENEWED_AFTER;
 use culprit_protocol::{
-    ActivityWaitOwner, MAX_BLOCKING_PARTICIPANTS, activity::PreviousRequest, collector_fleet::ActivityPolicy,
+    ActivityWaitOwner, MAX_BLOCKING_PARTICIPANTS,
+    activity::{FIRST_OF_EACH_KIND, PreviousRequest},
+    collector_fleet::ActivityPolicy,
 };
 use futures_util::{StreamExt as _, stream};
 use std::{collections::BTreeSet, time::Duration};
@@ -31,6 +33,9 @@ const WORKS: &str = "INFO LIKE '%culprit_queues%'";
 
 /// So whoever has the row has to come first in the answer to a question.
 const MORE_THAN_AN_ANSWER_NAMES: usize = MAX_BLOCKING_PARTICIPANTS as usize + 5;
+
+/// A list with less room than sessions that wait. The first of each kind still have their place in it.
+const LESS_ROOM_THAN_WAITERS: u32 = 2 * FIRST_OF_EACH_KIND as u32;
 
 /// Somebody who changed a row and does nothing more, and everybody who waits for that row.
 struct Queue {
@@ -209,6 +214,30 @@ async fn live_shows_who_has_the_row(fixture: &OwnedServer, lines: &[Queue], case
     }
 }
 
+/// The crowd doesn't push out whoever has the row, nor a long statement that waits for nobody.
+async fn a_short_list_still_has_who_explains_them(fixture: &OwnedServer, captures: &mut OwnedCaptures, line: &Queue) {
+    let mut long = Queue { holder: fixture.control().await, waiters: Vec::new(), waiting: JoinSet::new() };
+    long.holder.query_drop("START TRANSACTION").await.unwrap();
+    long.add(fixture, "SELECT SLEEP(600), 'culprit_queues'".into()).await;
+    long.until_everybody(WORKS, fixture).await;
+    let mut request = poll();
+    request.budget.max_snapshot_rows = LESS_ROOM_THAN_WAITERS;
+    let polled = fixture.capture_request(captures, "short-list", request).await;
+    let session = |record: &TelemetryRecord| match record {
+        TelemetryRecord::Activity(row) => row.key.session.id.clone(),
+        other => panic!("a poll has only sessions: {other:?}"),
+    };
+    let listed: BTreeSet<_> = polled.records.iter().map(|record| session(&record.record)).collect();
+    assert_eq!(listed.len(), LESS_ROOM_THAN_WAITERS as usize);
+    for (who, id) in [("who has the row", line.holder.id()), ("the long statement", long.waiters[0])] {
+        assert!(listed.contains(&id.to_string()), "{who} isn't in {listed:?}");
+    }
+    let mut control = fixture.control().await;
+    kill(&mut control, &long.waiters).await;
+    control.disconnect().await.unwrap();
+    long.end().await;
+}
+
 /// The sessions for which the open incidents say that everybody waits.
 fn blamed(checkpoint: &DiagnosticCheckpoint) -> BTreeSet<String> {
     let owner = |episode: &DiagnosticEpisode| {
@@ -283,6 +312,7 @@ async fn everybody_who_waits_for_a_row_is_one_incident_that_names_who_has_it_and
         }
         live_shows_who_has_the_row(&fixture, &lines, &case).await;
         if waiters == TOO_MANY_FOR_THE_LIST {
+            a_short_list_still_has_who_explains_them(&fixture, &mut captures, &lines[0]).await;
             // Fewer wait now, so the server's list is asked again.
             kill(&mut control, &lines[0].waiters[..waiters / 2]).await;
             tokio::time::sleep(NEXT_POLL).await;

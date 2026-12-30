@@ -498,10 +498,10 @@ fn a_poll_at_its_limit_says_how_many_sessions_the_server_had() {
     let windows = sql.matches("OVER every_session").count();
     assert_eq!(
         (windows, sql.matches("OVER").count()),
-        (5, 5),
-        "MySQL reads the list again for each other window: {sql}"
+        (5, 6),
+        "MySQL reads the list again for each other window, and only the order needs one: {sql}"
     );
-    let window = sql.find("WINDOW every_session AS ()").unwrap();
+    let window = sql.find("WINDOW every_session AS (), each_kind AS (PARTITION BY ").unwrap();
     assert!(sql.find("WHERE t.TYPE").unwrap() < window && window < sql.rfind("ORDER BY").unwrap(), "{sql}");
 
     let mut old = metadata();
@@ -568,17 +568,34 @@ fn a_session_inside_a_procedure_is_listed_once() {
 
 #[test]
 fn a_limit_cuts_off_the_sessions_that_explain_a_block_last() {
-    let sql = crate::activity::instrumented_query(Flavor::Mysql, "8.4.0", 501, true);
-    let order = &sql[sql.find("ORDER BY").unwrap()..];
-    let places = [
-        "WHEN trx.trx_state='LOCK WAIT' OR t.PROCESSLIST_STATE IN (",
+    let sql = |version, open| crate::activity::instrumented_query(Flavor::of_version(version), version, 501, open);
+    let order = |sql: String| sql[sql.rfind("ORDER BY").unwrap()..].to_owned();
+    let sorted = |order: &str, parts: &[&str]| {
+        let mut rest = order;
+        for part in parts {
+            let place = rest.find(part).unwrap_or_else(|| panic!("{part} in {order}"));
+            rest = &rest[place + part.len()..];
+        }
+        assert!(rest.is_empty(), "{rest} after the last part of {order}");
+    };
+    let kinds = [
+        "CASE WHEN trx.trx_state='LOCK WAIT' OR t.PROCESSLIST_STATE IN (",
         "'Waiting for table metadata lock'",
         "THEN 0 WHEN trx.trx_id IS NOT NULL THEN 1",
         "WHEN t.PROCESSLIST_COMMAND<>'Sleep' THEN 2 ELSE 3 END",
-        "trx.trx_started, t.PROCESSLIST_ID LIMIT 501",
-    ]
-    .map(|part| order.find(part).unwrap_or_else(|| panic!("{part} in {order}")));
-    assert!(places.is_sorted(), "{order}");
+    ];
+    let oldest = "trx.trx_started,t.PROCESSLIST_TIME DESC,t.PROCESSLIST_ID";
+    let end = format!(",{oldest} LIMIT 501");
+    let first = "=3 OR ROW_NUMBER() OVER each_kind>50,";
+    for version in ["8.4.6", "8.0.46", "10.6.27-MariaDB", "11.8.9-MariaDB"] {
+        sorted(&order(sql(version, true)), &[&kinds[..], &[first], &kinds, &[&end]].concat());
+        // The window has the same order as the list. Otherwise its first 50 would be others.
+        assert!(sql(version, true).contains(&format!(" ORDER BY {oldest})")), "{version}");
+    }
+    // It can't number the sessions of a kind.
+    sorted(&order(sql("5.7.44", true)), &[&kinds[..], &[&end]].concat());
+    let end = "THEN 0 WHEN t.PROCESSLIST_COMMAND<>'Sleep' THEN 2 ELSE 3 END,t.PROCESSLIST_TIME DESC,t.PROCESSLIST_ID LIMIT 501";
+    assert!(sql("8.4.6", false).ends_with(end), "without the right for the transactions: {}", sql("8.4.6", false));
 }
 
 #[test]
