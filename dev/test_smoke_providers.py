@@ -1212,7 +1212,7 @@ class MssqlNativePrerequisites(unittest.TestCase):
         ]:
             self.assertFalse(any(skip in name for skip in skips))
 
-    def test_ag_default_workload_runs_both_cases_on_existing_roles_and_explicit_selection_stays_exact(self):
+    def test_ag_default_workload_runs_both_cases_on_existing_roles_and_every_read_on_the_copy_and_explicit_selection_stays_exact(self):
         primary = self.fixture(smoke.Database, "mssql-ag-primary")
         secondary = self.fixture(smoke.Database, "mssql-ag-secondary")
         topology = smoke.SqlServerReplication(primary, secondary, smoke.OWNER_LABEL)
@@ -1222,18 +1222,22 @@ class MssqlNativePrerequisites(unittest.TestCase):
             database.test = Mock()
         topology.verify()
         for role, database, rows in topology.members:
-            self.assertEqual(database.test.call_count, 3 if role == "secondary" else 2)
+            self.assertEqual(database.test.call_count, 4 if role == "secondary" else 2)
             self.assertEqual(database.test.call_args_list[0].args, (smoke.PROVIDER_ROSTER, smoke.AG_REPLICATION_TEST))
             self.assertEqual(database.test.call_args_list[1].args, (smoke.PROVIDER_ROSTER, smoke.AG_WORKLOAD_TEST))
             environment = database.test.call_args_list[1].kwargs["environment"]
             self.assertEqual(environment["CULPRIT_MSSQL_REPLICATION_EXPECT_ROLE"], role)
             self.assertEqual(environment["CULPRIT_MSSQL_REPLICATION_EXPECT_ROWS"], str(rows))
             self.assertEqual(environment["CULPRIT_MSSQL_REPLICATION_EXPECT_GROUP"], topology.name)
+        every_read = secondary.test.call_args_list[2]
+        self.assertEqual(every_read.args, (smoke.PROVIDER_ROSTER, smoke.AG_EVERY_READ_TEST))
+        self.assertEqual(every_read.kwargs["environment"], {"CULPRIT_MSSQL_REPLICATION_EXPECT_ROLE": "secondary",
+                                                            "CULPRIT_MSSQL_REPLICATION_EXPECT_GROUP": topology.name})
         failover = secondary.test.call_args
         self.assertEqual(failover.args, ("culprit-workspace", smoke.AG_SECONDARY_TEST))
         self.assertEqual(failover.kwargs["environment"]["CULPRIT_MSSQL_AG_PRIMARY_OWNER"], primary.owner)
         topology.verify([(smoke.PROVIDER_ROSTER, smoke.AG_WORKLOAD_TEST)])
-        self.assertEqual([database.test.call_count for _, database, _ in topology.members], [3, 4])
+        self.assertEqual([database.test.call_count for _, database, _ in topology.members], [3, 5])
 
 
 class NativeSelection(unittest.TestCase):

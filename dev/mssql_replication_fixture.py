@@ -52,6 +52,7 @@ AG_SECONDARY_TEST = ("checks_synthesis::explanations::context_tests::native_mssq
                      "owned_mssql_ag_readable_secondary_redo_blocker_and_drain_intervention_reach_canonical_gold")
 AG_WORKLOAD_TEST = ("native_captures::replica_workload::"
                     "owned_readable_ag_workload_uses_real_factory_and_isolates_original_member_cache_populations")
+AG_EVERY_READ_TEST = "native_captures::every_read::on_a_copy::"
 CERTIFICATE_LINE_WIDTH = len(CERTIFICATE_PREFIX) + CERTIFICATE_CHUNK_HEX
 
 
@@ -281,6 +282,9 @@ WHERE g.name={sql_string(self.name)} ORDER BY r.replica_server_name;
         self.sql(self.primary, "CREATE TABLE dbo.culprit_ag_marker (owner char(24) NOT NULL PRIMARY KEY); "
                  f"INSERT dbo.culprit_ag_marker VALUES ({sql_string(self.primary.owner)});",
                  selected_database=self.database_name)
+        # Nobody can create a procedure on the copy. A test has a session wait in this one, for a row in tempdb.
+        self.sql(self.primary, "CREATE PROCEDURE dbo.culprit_waits AS UPDATE ##culprit_held_row SET n=2 WHERE id=1;",
+                 selected_database=self.database_name)
         prefix = f"/var/opt/mssql/data/culprit_ag_{self.primary.owner}"
         self.sql(self.primary, f"ALTER DATABASE [{self.database_name}] SET RECOVERY FULL; "
                  f"BACKUP DATABASE [{self.database_name}] TO DISK={sql_string(prefix + '.bak')} "
@@ -431,9 +435,12 @@ THEN N'ready' ELSE N'pending' END"""
             for crate, selection in tests:
                 database.test(crate, selection, environment=environment)
         if not selected_tests:
+            on_the_secondary = {"CULPRIT_MSSQL_REPLICATION_EXPECT_ROLE": "secondary",
+                                "CULPRIT_MSSQL_REPLICATION_EXPECT_GROUP": self.name}
+            self.secondary.test(PROVIDER_ROSTER, AG_EVERY_READ_TEST, environment=on_the_secondary)
             # It reads the secondary and starts its work on the primary.
             self.secondary.test("culprit-workspace", AG_SECONDARY_TEST, environment={
-                "CULPRIT_MSSQL_REPLICATION_EXPECT_ROLE": "secondary", "CULPRIT_MSSQL_REPLICATION_EXPECT_GROUP": self.name,
+                **on_the_secondary,
                 "CULPRIT_MSSQL_AG_PRIMARY_PORT": self.primary.port, "CULPRIT_MSSQL_AG_PRIMARY_OWNER": self.primary.owner,
                 "CULPRIT_MSSQL_AG_PRIMARY_PASSWORD": self.primary.password,
                 "CULPRIT_NATIVE_COST_RECEIPT_DIR": str(directories["secondary"])})

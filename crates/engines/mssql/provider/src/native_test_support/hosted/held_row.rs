@@ -16,6 +16,8 @@ pub struct HeldRow {
     holder: MsClient,
     waiter: JoinHandle<()>,
     since: Instant,
+    /// What the session that has the lock does at the end.
+    ends_with: [&'static str; 2],
 }
 
 impl HeldRow {
@@ -40,11 +42,34 @@ INSERT dbo.culprit_held_row(id,n) VALUES(1,0)",
         // The server knows the plan of a statement only after its first complete run.
         batch(&mut waiter, WAITS).await;
         batch(&mut holder, "BEGIN TRANSACTION; UPDATE dbo.culprit_held_row SET n=1 WHERE id=1").await;
+        let ends_with = ["ROLLBACK", "DROP PROCEDURE dbo.culprit_waits; DROP TABLE dbo.culprit_held_row"];
+        Self::between(holder, waiter, ends_with).await
+    }
+
+    /// The same in a database that can only be read. Its sessions can write to tempdb, so the row is in a table there. The
+    /// module came from the primary, where the pair of servers got it.
+    pub async fn on_a_copy(fixture: &OwnedSourceFixture) -> Result<Self> {
+        let login = |application| fixture.connection_config(fixture.database(), application);
+        let mut holder = connect(&login("culprit-held-row"), SessionKind::User).await?;
+        batch(
+            &mut holder,
+            "CREATE TABLE ##culprit_held_row(id int NOT NULL PRIMARY KEY,n int NOT NULL);
+INSERT ##culprit_held_row(id,n) VALUES(1,0)",
+        )
+        .await;
+        let mut waiter = connect(&login("culprit-waits-for-a-row"), SessionKind::User).await?;
+        batch(&mut waiter, "SET LOCK_TIMEOUT 60000").await;
+        batch(&mut waiter, WAITS).await;
+        batch(&mut holder, "BEGIN TRANSACTION; UPDATE ##culprit_held_row SET n=1 WHERE id=1").await;
+        Self::between(holder, waiter, ["ROLLBACK", "DROP TABLE ##culprit_held_row"]).await
+    }
+
+    async fn between(holder: MsClient, mut waiter: MsClient, ends_with: [&'static str; 2]) -> Result<Self> {
         let waiter = tokio::spawn(async move {
             batch(&mut waiter, WAITS).await;
             waiter.close().await.unwrap();
         });
-        let mut row = Self { holder, waiter, since: Instant::now() };
+        let mut row = Self { holder, waiter, since: Instant::now(), ends_with };
         tokio::time::timeout(Duration::from_secs(30), row.until_somebody_waits()).await.expect("somebody waits")?;
         Ok(row)
     }
@@ -66,9 +91,10 @@ INSERT dbo.culprit_held_row(id,n) VALUES(1,0)",
 
     /// Let the other session have the row, and wait until both are done.
     pub async fn end(mut self) {
-        batch(&mut self.holder, "ROLLBACK").await;
+        let [gives_the_lock_back, cleans_up] = self.ends_with;
+        batch(&mut self.holder, gives_the_lock_back).await;
         self.waiter.await.unwrap();
-        batch(&mut self.holder, "DROP PROCEDURE dbo.culprit_waits; DROP TABLE dbo.culprit_held_row").await;
+        batch(&mut self.holder, cleans_up).await;
         self.holder.close().await.unwrap();
     }
 }

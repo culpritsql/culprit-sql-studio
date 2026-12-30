@@ -1,11 +1,13 @@
 //! Every read of the table on a real server, once. A statement that the server can't run fails here in every live job, so
 //! neither a new read nor a changed one needs a live test of its own to show that its SQL works.
+mod on_a_copy;
+
 use super::{
     super::telemetry_routes::{
         recorded::{Statements, answered_on, sources, statements_for, statements_for_everybody},
         scheduled::capture,
     },
-    questions::{question, this_server},
+    questions::{ThisServer, question, this_server},
     *,
 };
 use chrono::{TimeDelta, Utc};
@@ -23,7 +25,7 @@ use culprit_mssql_provider::{
         declared_types, finish_case, leave_a_failure, refused_text, release_and_database, scripted::recorded::Sent,
     },
 };
-use culprit_protocol::SourceShutdown;
+use culprit_protocol::{SourceShutdown, declared_reads::OnStandby};
 use futures_util::{StreamExt, stream};
 use serde_json::{Value, json};
 use std::{
@@ -380,6 +382,83 @@ struct Asked {
     wrong: Vec<String>,
 }
 
+/// It gets everything that the server has.
+struct Administrator<'a> {
+    fixture: &'a OwnedSourceFixture,
+    captures: OwnedCaptures,
+}
+
+impl<'a> Administrator<'a> {
+    fn of(fixture: &'a OwnedSourceFixture) -> Self {
+        Self { fixture, captures: OwnedCaptures::new(fixture.provider()).unwrap() }
+    }
+}
+
+impl Asked {
+    /// The question of a read and its whole answer. Without one, `wrong` says why, or the server has nothing to ask about.
+    /// `on_a_copy` is what the read declares for a database that can only be read, if this is one.
+    async fn ask_all(
+        &mut self,
+        administrator: &mut Administrator<'_>,
+        recipe: &RecipeDescriptor,
+        (server, release, on_a_copy): (&ThisServer, i64, Option<OnStandby>),
+        cancellation: &CancellationToken,
+    ) -> Option<(CollectionRequest, Captured)> {
+        let id = recipe.id.as_str();
+        // Only an administrator sees everything that a question starts from.
+        let hour = whole_hour(if id == HISTORY { 24 } else { 0 });
+        let question = Box::pin(question(&mut administrator.captures, recipe, Some(server), &hour)).await;
+        let not_asked = NOT_ASKED.iter().find(|(read, releases, _)| *read == id && releases.contains(&release));
+        let request = match question {
+            Ok((subject, selection)) => {
+                let budget = recipe.budget.intersection(&CollectionBudget::default());
+                CollectionRequest { subject, selection, budget }
+            }
+            Err(error) if not_asked.is_some() && lacks_its_beginning(&error) => return None,
+            Err(error) => {
+                self.wrong.push(format!("{id} can't be asked: {error:?}"));
+                return None;
+            }
+        };
+        let answer = Box::pin(administrator.captures.capture_request(request.clone(), cancellation)).await;
+        if answer.is_err() {
+            // Its session can still have a statement, so the next read gets another one.
+            *administrator = Administrator::of(administrator.fixture);
+        }
+        let whole = match (answer, not_asked) {
+            (Ok(captured), None) => captured,
+            (Err(error), Some(_)) if lacks_its_beginning(&error) => return None,
+            // One of them is only about copies.
+            (Ok(captured), Some(_)) if on_a_copy.is_some() => captured,
+            (Ok(_), Some((_, _, why))) => {
+                self.wrong.push(format!("{id} can be asked now, so the reason is wrong: {why}"));
+                return None;
+            }
+            (Err(error), _) => {
+                self.wrong.push(format!("{id} has no answer: {error:?}"));
+                return None;
+            }
+        };
+        self.reads += 1;
+        for (source, coverage) in sources(whole.source().unwrap()) {
+            let Some(coverage) = coverage else { continue };
+            // The log of the job shows what a server leaves out, and for a copy also what the read declares about it.
+            if !coverage.complete_scope || coverage.state == SourceState::Unavailable {
+                println!("release {release}: {id} lacks a part, on a copy {on_a_copy:?}: {coverage:?}");
+            }
+            let is_refused = coverage.error_code == Some(ErrorCode::QueryFailed);
+            if !is_refused && coverage.state != SourceState::Unavailable {
+                continue;
+            }
+            match not_here(id, source, release).filter(|_| !is_refused) {
+                Some(known) => _ = self.needed.insert(known),
+                None => self.wrong.push(format!("{id} has nothing from {source}: {coverage:?}")),
+            }
+        }
+        Some((request, whole))
+    }
+}
+
 async fn ask_both(
     fixture: &OwnedSourceFixture,
     (release, answered): (i64, &BTreeSet<&'static str>),
@@ -389,8 +468,7 @@ async fn ask_both(
 ) -> Asked {
     let mut asked = Asked::default();
     let server = Box::pin(this_server(|| fixture.provider())).await.unwrap();
-    let captures = || OwnedCaptures::new(fixture.provider()).unwrap();
-    let mut administrator = captures();
+    let mut administrator = Administrator::of(fixture);
     let mut recipes = crate::mssql::recipes::declarations();
     recipes.sort_by_key(|recipe| recipe.id == ASKED_LAST);
     for recipe in recipes {
@@ -401,51 +479,9 @@ async fn ask_both(
         if id == ASKED_LAST {
             row.has_waited(MssqlRequestExecution::KEEPS_PLAN_HANDLE_AFTER_MS).await;
         }
-        // Only an administrator sees everything that a question starts from.
-        let hour = whole_hour(if id == HISTORY { 24 } else { 0 });
-        let question = Box::pin(question(&mut administrator, &recipe, Some(&server), &hour)).await;
-        let not_asked = NOT_ASKED.iter().find(|(read, releases, _)| *read == id && releases.contains(&release));
-        let request = match question {
-            Ok((subject, selection)) => {
-                let budget = recipe.budget.intersection(&CollectionBudget::default());
-                CollectionRequest { subject, selection, budget }
-            }
-            Err(error) if not_asked.is_some() && lacks_its_beginning(&error) => continue,
-            Err(error) => {
-                asked.wrong.push(format!("{id} can't be asked: {error:?}"));
-                continue;
-            }
-        };
-        let answer = Box::pin(administrator.capture_request(request.clone(), cancellation)).await;
-        if answer.is_err() {
-            // Its session can still have a statement, so the next read gets another one.
-            administrator = captures();
-        }
-        let whole = match (answer, not_asked) {
-            (Ok(captured), None) => captured,
-            (Err(error), Some(_)) if lacks_its_beginning(&error) => continue,
-            (Ok(_), Some((_, _, why))) => {
-                asked.wrong.push(format!("{id} can be asked now, so the reason is wrong: {why}"));
-                continue;
-            }
-            (Err(error), _) => {
-                asked.wrong.push(format!("{id} has no answer: {error:?}"));
-                continue;
-            }
-        };
+        let found = Box::pin(asked.ask_all(&mut administrator, &recipe, (&server, release, None), cancellation)).await;
+        let Some((request, whole)) = found else { continue };
         let whole = whole.source().unwrap();
-        asked.reads += 1;
-        for (source, coverage) in sources(whole) {
-            let Some(coverage) = coverage else { continue };
-            let is_refused = coverage.error_code == Some(ErrorCode::QueryFailed);
-            if !is_refused && coverage.state != SourceState::Unavailable {
-                continue;
-            }
-            match not_here(id, source, release).filter(|_| !is_refused) {
-                Some(known) => _ = asked.needed.insert(known),
-                None => asked.wrong.push(format!("{id} has nothing from {source}: {coverage:?}")),
-            }
-        }
         let rows: Vec<_> = sources(whole)
             .into_iter()
             .filter_map(|(source, coverage)| Some((source, coverage?.records)))
@@ -461,7 +497,7 @@ async fn ask_both(
         let silent = partial.as_ref().map(|partial| without_a_word(whole, partial)).unwrap_or_default();
         if !silent.is_empty() {
             // The rows can also have gone in the meantime. Then an administrator has none anymore either.
-            let again = Box::pin(administrator.capture_request(request, cancellation)).await.unwrap();
+            let again = Box::pin(administrator.captures.capture_request(request, cancellation)).await.unwrap();
             let still = without_a_word(again.source().unwrap(), partial.as_ref().unwrap());
             let silent = silent.into_iter().filter(|source| still.contains(source));
             asked.wrong.extend(silent.map(|source| format!("{id} has no rows of {source} and calls that complete")));

@@ -19,7 +19,7 @@ import time
 from dataclasses import dataclass, replace
 
 from replication_fixtures import MySqlReplication, PostgresReplication, PostgresReadableRecovery
-from mssql_replication_fixture import AG_REPLICATION_TEST, AG_SECONDARY_TEST, AG_WORKLOAD_TEST, SQL_SERVER_AG_IMAGE, SqlServerReplication
+from mssql_replication_fixture import AG_EVERY_READ_TEST, AG_REPLICATION_TEST, AG_SECONDARY_TEST, AG_WORKLOAD_TEST, SQL_SERVER_AG_IMAGE, SqlServerReplication
 from mysql_replication_fixture import MySqlMovingReplication
 from mysql_group_replication_fixture import NEGATIVE_SELECTION as NO_GROUP_REPLICATION_TEST, MySqlGroupReplication
 from mariadb_galera_fixture import MariaDbGalera
@@ -799,7 +799,7 @@ SELECT 1;"""
         if self.fixture.engine == "mssql" and crate == PROVIDER_ROSTER:
             optional += (MSSQL_SCALAR_GRANT_TEST, MSSQL_REFUSED_CONNECTION, MSSQL_QUERY_HISTORY_TEST,
                          MSSQL_AGENT_TESTS, MSSQL_CDC_TESTS, MSSQL_MARS_CENSUS, MSSQL_INVESTIGATION_COST_TEST,
-                         MSSQL_STRICT_WRITER, AG_REPLICATION_TEST, AG_WORKLOAD_TEST, *MSSQL_DATABASE_COUNTER_TESTS,
+                         MSSQL_STRICT_WRITER, AG_REPLICATION_TEST, AG_WORKLOAD_TEST, AG_EVERY_READ_TEST, *MSSQL_DATABASE_COUNTER_TESTS,
                          MSSQL_MONITORING_LOGIN_TEST,
                          *MSSQL_FULL_TEXT_TESTS)
         if self.fixture.engine == "mssql" and crate == WORKSPACE:
