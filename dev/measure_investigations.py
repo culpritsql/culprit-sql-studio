@@ -692,22 +692,29 @@ def told(stage):
 
 
 def record(result):
-    """Put the numbers of this run in place of the recorded ones, and keep those of the reads and sizes that it left out."""
+    """Put the numbers of this run in place of the recorded ones, and keep those of the reads and sizes that it left out. Each number
+    says itself where and when it was measured, because a later run measures only some of them again. If a read sends other statements
+    now, its older numbers say nothing about them."""
     kept = json.loads(RECORD.read_text())
-    kept |= {"server": result["server"], "measured_on": result["measured_on"], "emulated_cpu": result["emulated_cpu"]}
+    origin = {name: result[name] for name in ("server", "measured_on", "emulated_cpu")}
     for size, measured in result["sizes"].items():
         for read, stages in measured["reads"].items():
-            if cost := worst(stages):
-                entry = kept["reads"].setdefault(read, {})
-                entry.pop("not_measured", None)
-                entry.setdefault("sizes", {})[size] = cost
+            cost = worst(stages)
             busy = [told(stages[state]) for state in ("cpu_60", "cpu_85", "cpu_100") if state in stages]
-            if busy and all(state["worst"] for state in busy):
+            busy = busy if all(state["worst"] for state in busy) else []
+            if not cost and not busy:
+                continue
+            entry = kept["reads"].get(read, {})
+            if entry.get("statements") != result["statements"][read]:
+                entry = {"statements": result["statements"][read]}
+            kept["reads"][read] = entry
+            if cost:
+                entry.setdefault("sizes", {})[size] = cost | origin
+            if busy:
                 entry["at_high_cpu"] = [{"server_cpu_percent": state["cpu_percent"], "first_cpu_ms": round(state["first"]["cpu_ms"]),
-                                         "cpu_ms": round(state["worst"]["cpu_ms"])} for state in busy]
+                                         "cpu_ms": round(state["worst"]["cpu_ms"]), **origin} for state in busy]
     lines = [f'  {json.dumps(read)}: {json.dumps(kept["reads"][read])}' for read in sorted(kept["reads"])]
-    head = "".join(f"{json.dumps(name)}: {json.dumps(kept[name])}, " for name in ("server", "measured_on", "emulated_cpu"))
-    RECORD.write_text("{" + head + '"reads": {\n' + ",\n".join(lines) + "\n}}\n")
+    RECORD.write_text('{"reads": {\n' + ",\n".join(lines) + "\n}}\n")
 
 
 def tempdb_kb(server, templates):
@@ -907,13 +914,14 @@ def main():
                             check=True, capture_output=True, text=True).stdout
     declared = [line.split() for line in listed.splitlines() if line.startswith(("INVESTIGATION ", "BASELINE "))]
     if chosen.reads:
-        reads = [read for _, read in declared if read in chosen.reads.split(",")]
+        reads = [read for _, read, _ in declared if read in chosen.reads.split(",")]
     else:
-        reads = [read for kind, read in declared if kind == "INVESTIGATION"]
+        reads = [read for kind, read, _ in declared if kind == "INVESTIGATION"]
     with Server(chosen.attach, chosen.image) as server:
         server.prepare()
         result = {"server": server.value("SELECT CONCAT(CONVERT(varchar(40), SERVERPROPERTY('ProductVersion')), ' ', CONVERT(varchar(60), SERVERPROPERTY('Edition')))"),
-                  "measured_on": time.strftime("%Y-%m-%d"), "emulated_cpu": platform.machine() != "x86_64", "budget": BUDGET, "sizes": {}}
+                  "measured_on": time.strftime("%Y-%m-%d"), "emulated_cpu": platform.machine() != "x86_64", "budget": BUDGET,
+                  "statements": {read: statements for _, read, statements in declared}, "sizes": {}}
         for name in chosen.sizes.split(","):
             def keep(measured):
                 result["sizes"][name] = {"size": SIZES[name], **measured}

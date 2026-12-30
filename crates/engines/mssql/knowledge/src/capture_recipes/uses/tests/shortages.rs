@@ -140,7 +140,7 @@ fn the_standard_settings_have_a_read_that_looks_at_each_load() {
                 let is_regular = read.purpose == RecipePurpose::Baseline && read.builtin_safety;
                 is_regular && read.subjects.contains(&subject) && read.advertised_on(*edition)
             };
-            let looks = |read: &&CaptureRead| super::statements(read).contains(&check);
+            let looks = |read: &&CaptureRead| read.statements().contains(&check);
             let ids: Vec<_> = DECLARED.iter().filter(is_standard).filter(looks).map(|read| read.id).collect();
             assert!(
                 ids.contains(&one),

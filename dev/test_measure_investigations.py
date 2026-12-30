@@ -1,8 +1,11 @@
-"""SQL Server readiness and container ownership, without a database or Docker."""
+"""SQL Server readiness, container ownership and the recorded numbers, without a database or Docker."""
 
 from contextlib import redirect_stdout
 import io
+import json
 import os
+from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -52,3 +55,50 @@ class MeasurementServer(unittest.TestCase):
         with costs.Server("existing", costs.IMAGE):
             self.assertEqual(self.removed(), [])
         self.assertEqual(self.removed(), [])
+
+
+class RecordedNumbers(unittest.TestCase):
+    """A run measures some reads. The numbers of the others come from another day, and often from another machine."""
+
+    STATEMENTS = {"asked": "a1", "left_out": "b1", "never": "c1"}
+    BEFORE = {"server": "16.0.1", "measured_on": "2026-12-27", "emulated_cpu": True}
+    NOW = {"server": "16.0.2", "measured_on": "2026-12-31", "emulated_cpu": False}
+
+    def setUp(self):
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        self.file = self.enterContext(patch.object(costs, "RECORD", Path(folder) / "measured_cost.json"))
+        self.enterContext(patch.object(costs, "worst", side_effect=lambda stages: {"cpu_ms": stages["quiet"]}))
+        busy = {"server_cpu_percent": 85, "first_cpu_ms": 9, "cpu_ms": 5}
+        self.old = {"cpu_ms": 1} | self.BEFORE
+        self.file.write_text(json.dumps({"reads": {
+            "asked": {"statements": "a1", "sizes": {"small": self.old, "large": self.old}, "at_high_cpu": [busy | self.BEFORE]},
+            "left_out": {"statements": "b1", "sizes": {"small": self.old}, "at_high_cpu": [busy | self.BEFORE]},
+            "never": {"not_measured": "only on Azure"}}}))
+
+    def reads(self):
+        return json.loads(self.file.read_text())["reads"]
+
+    def record(self, read, stages, **now):
+        costs.record(self.NOW | {"statements": self.STATEMENTS | now, "sizes": {"small": {"reads": {read: stages}}}})
+
+    def test_recording_one_read_leaves_the_origin_of_all_other_numbers(self):
+        before = self.reads()
+        self.record("asked", {"quiet": 2})
+        after = self.reads()
+        self.assertEqual(after["asked"]["sizes"], {"small": {"cpu_ms": 2} | self.NOW, "large": self.old})
+        self.assertEqual(after["asked"]["at_high_cpu"], before["asked"]["at_high_cpu"])
+        self.assertEqual({read: after[read] for read in ("left_out", "never")}, {read: before[read] for read in ("left_out", "never")})
+
+    def test_the_cost_on_a_busy_server_has_an_origin_of_its_own(self):
+        run = {"cpu_ms": 7.0}
+        busy = {"quiet": 2, **{state: {} for state in ("cpu_60", "cpu_85", "cpu_100")}}
+        with patch.object(costs, "told", return_value={"cpu_percent": 90, "first": run, "worst": run}):
+            self.record("never", busy)
+        measured = self.reads()["never"]
+        self.assertNotIn("not_measured", measured)
+        self.assertEqual(measured["statements"], "c1")
+        self.assertEqual(measured["at_high_cpu"], [{"server_cpu_percent": 90, "first_cpu_ms": 7, "cpu_ms": 7} | self.NOW] * 3)
+
+    def test_numbers_of_other_statements_are_dropped(self):
+        self.record("asked", {"quiet": 2}, asked="a2")
+        self.assertEqual(self.reads()["asked"], {"statements": "a2", "sizes": {"small": {"cpu_ms": 2} | self.NOW}})

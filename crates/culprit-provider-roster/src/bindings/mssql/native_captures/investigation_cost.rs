@@ -7,7 +7,10 @@ use super::{
     *,
 };
 use culprit_model::error::{DeclaredRight, Error};
-use culprit_mssql_provider::{capture_recipes::DECLARED, native_test_support::read};
+use culprit_mssql_provider::{
+    capture_recipes::{CaptureRead, DECLARED},
+    native_test_support::read,
+};
 use culprit_protocol::{
     RecipePurpose,
     connection::{AuthKind, ConnectionSpec},
@@ -52,12 +55,16 @@ fn declared() -> Vec<RecipeDescriptor> {
     crate::mssql::recipes::declarations()
 }
 
+fn declared_read(recipe: &RecipeDescriptor) -> &'static CaptureRead {
+    DECLARED.iter().find(|read| read.id == recipe.id).unwrap()
+}
+
 #[test]
 #[ignore = "asked by dev/measure_investigations.py"]
 fn declared_reads() {
     for recipe in declared() {
         let kind = if recipe.purpose == RecipePurpose::Investigation { "INVESTIGATION" } else { "BASELINE" };
-        println!("{kind} {}", recipe.id);
+        println!("{kind} {} {}", recipe.id, declared_read(&recipe).fingerprint());
     }
 }
 
@@ -71,7 +78,7 @@ async fn every_declared_read_is_sent_through_its_installed_source() {
     let rounds = settings.0["rounds"].as_u64().unwrap();
     let server = Box::pin(this_server(|| settings.provider("sa"))).await.unwrap();
     for recipe in declared().into_iter().filter(|recipe| settings.0["reads"][&recipe.id] == true) {
-        let rights = DECLARED.iter().find(|read| read.id == recipe.id).unwrap().rights;
+        let rights = declared_read(&recipe).rights;
         for round in 0..rounds {
             // A question about a request is asked about one that still runs, so each try looks for its own. The captures of
             // a try that ran out of time can't be used again.

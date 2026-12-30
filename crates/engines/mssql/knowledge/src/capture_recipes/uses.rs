@@ -64,5 +64,20 @@ impl Most {
     }
 }
 
+#[cfg(any(test, feature = "native-test-support"))]
+impl super::CaptureRead {
+    /// Everything that the read can send, also to prove who owns it and to check the load.
+    pub fn statements(&self) -> Vec<String> {
+        use super::CaptureLimit::{Inclusive, List, Source};
+        let (Source(bound) | List(bound) | Inclusive(bound)) = self.limit;
+        self.sql.templates(&bound(&culprit_protocol::CollectionBudget::upper_limits())).unwrap()
+    }
+
+    /// What `measured_cost.json` calls these statements, so numbers of others don't count as theirs.
+    pub fn fingerprint(&self) -> String {
+        culprit_protocol::declared_read_fingerprint(&[], &[], self.statements().iter().map(String::as_str))
+    }
+}
+
 #[cfg(test)]
 mod tests;

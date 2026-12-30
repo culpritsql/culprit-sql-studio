@@ -1,8 +1,7 @@
 use super::*;
-use crate::capture_recipes::{CaptureLimit, CaptureRead, DECLARED};
+use crate::capture_recipes::{CaptureRead, DECLARED};
 use crate::reads::{self, Tried};
 use Most::{AtMost, StatedNone, Unmeasured};
-use culprit_protocol::{CollectionBudget, declared_read_fingerprint};
 use std::collections::BTreeMap;
 
 /// From here on the check of the load calls the processor busy.
@@ -34,6 +33,15 @@ struct Read {
     at_high_cpu: Vec<Busy>,
 }
 
+/// Where and when a number was measured. Each one says it itself, because a later run measures only some reads again.
+#[derive(Debug, serde::Deserialize)]
+struct Origin {
+    server: String,
+    measured_on: String,
+    #[serde(rename = "emulated_cpu")]
+    _emulated_cpu: bool,
+}
+
 #[derive(Clone, Copy, serde::Deserialize)]
 struct Busy {
     server_cpu_percent: u32,
@@ -62,16 +70,6 @@ struct Cost {
     log_bytes: u32,
     cold_log_bytes: u32,
     grant_kb: u32,
-}
-
-/// Everything that the read can send, also to prove who owns it and to check the load.
-fn statements(read: &CaptureRead) -> Vec<String> {
-    let (CaptureLimit::Source(bound) | CaptureLimit::List(bound) | CaptureLimit::Inclusive(bound)) = read.limit;
-    read.sql.templates(&bound(&CollectionBudget::upper_limits())).unwrap()
-}
-
-fn fingerprint(read: &CaptureRead) -> String {
-    declared_read_fingerprint(&[], &[], statements(read).iter().map(String::as_str))
 }
 
 /// What is wrong with one number of a row.
@@ -121,10 +119,22 @@ fn every_row_says_what_was_measured_and_nothing_else() {
     let measured: Measured = serde_json::from_str(MEASURED).unwrap();
     let rows = DECLARED
         .iter()
-        .flat_map(|read| wrong(read.id, read.uses, &fingerprint(read), recorded(read, &measured).as_ref()));
+        .flat_map(|read| wrong(read.id, read.uses, &read.fingerprint(), recorded(read, &measured).as_ref()));
     assert_eq!(rows.collect::<Vec<_>>(), [""; 0], "measure with dev/measure_investigations.py, or say Unmeasured");
     let unknown = measured.reads.keys().filter(|id| !DECLARED.iter().any(|read| read.id == *id));
     assert_eq!(unknown.collect::<Vec<_>>(), [""; 0], "numbers of reads that aren't declared");
+}
+
+#[test]
+fn every_number_says_where_and_when_it_was_measured() {
+    let measured: serde_json::Value = serde_json::from_str(MEASURED).unwrap();
+    for (id, read) in measured["reads"].as_object().unwrap() {
+        let sizes = read["sizes"].as_object().into_iter().flat_map(|sizes| sizes.values());
+        for number in sizes.chain(read["at_high_cpu"].as_array().into_iter().flatten()) {
+            let origin: Origin = serde_json::from_value(number.clone()).unwrap_or_else(|error| panic!("{id}: {error}"));
+            assert!(!origin.server.is_empty() && origin.measured_on.len() == "2026-12-27".len(), "{id}: {origin:?}");
+        }
+    }
 }
 
 #[test]
@@ -245,7 +255,7 @@ fn only_the_components_of_the_log_rate_state_a_use_that_nobody_can_measure() {
     for read in stated {
         let uses = Uses { log_writes: Unmeasured, ..read.uses };
         assert_eq!(uses, Uses::UNMEASURED, "{} states only that it writes no log", read.id);
-        for statement in statements(read) {
+        for statement in read.statements() {
             assert!(only_reads(&statement), "{}: {statement}", read.id);
         }
     }
@@ -258,7 +268,7 @@ fn a_row_with_one_worker_holds_each_of_its_statements_to_it() {
     let one = DECLARED.iter().filter(|read| read.uses.workers == AtMost(OWN_WORKER));
     let free = one.flat_map(|read| {
         let reads_rows = |statement: &String| statement.contains("FROM");
-        let free = statements(read).into_iter().filter(reads_rows).filter(|sql| !sql.contains("MAXDOP 1"));
+        let free = read.statements().into_iter().filter(reads_rows).filter(|sql| !sql.contains("MAXDOP 1"));
         free.map(|statement| format!("{}: {statement}", read.id))
     });
     assert_eq!(free.collect::<Vec<_>>(), [""; 0]);
