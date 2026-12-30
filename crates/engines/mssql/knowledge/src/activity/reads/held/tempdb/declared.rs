@@ -4,7 +4,7 @@ use super::sql;
 use crate::reads::Answers;
 use crate::{
     activity::reads::held::participants::participants_sql,
-    capture_recipes::{CaptureLimit, Reader, Selects},
+    capture_recipes::{CaptureLimit, Most::AtMost, Reader, Selects, Uses},
     dataset::{DatabaseAnalysis, LocalResourceRead, MssqlDataset, PlainSubject, SAMPLES, Unscoped, UnscopedRead},
     local_source::Detail,
     read_sources::activity::TASK_SPACE,
@@ -26,6 +26,15 @@ use culprit_protocol::{
     saved_scan::ScanUse,
 };
 
+/// Its first run reads its views from disk. It writes a little to the log, and nothing once its plans are in the cache.
+const USES: Uses = Uses {
+    workers: AtMost(1),
+    data_reads: AtMost(87),
+    log_writes: AtMost(1_646),
+    memory_grants: AtMost(0),
+    at_high_cpu: None,
+};
+
 /// How much temporary space each task has taken and given back.
 pub struct TaskSpace;
 
@@ -40,7 +49,7 @@ impl DeclaredRecipe for TaskSpace {
         without_rights: WithoutRights::Refused,
         parts: &[MODULE_NAMES],
         limit: CaptureLimit::Source(bounded_budget),
-        cost: Cost::Unmeasured("not measured yet"),
+        cost: Cost::Measured(USES),
         repeats: Repeats::WhenAsked,
         builtin_safety: true,
         measured_profile: false,

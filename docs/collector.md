@@ -1279,8 +1279,8 @@ SQL owner by matching transaction numbers. Both warehouse paths retain the origi
 Native fleet capture supports a verified writable Azure SQL Database or boxed SQL Server 2022+ source; Managed
 Instance fleet capture remains unavailable. The shared native owner is checked before, after and at completion,
 with the same one-second statement and five-second absolute limits. Boxed capture permits thirteen native queries
-and Azure permits eight; stricter caller budgets are preserved. Recipe `mssql.task-space` version 7 remains
-cost-unqualified and never enables automatic polling. It retains
+and Azure permits eight, and a list that is cut takes one more; stricter caller budgets are preserved. On a test server
+one capture took up to 359 ms of CPU. It isn't asked on a schedule. It retains
 exact page counters, native task tuples, request-check clocks and source coverage. The same pure view serves
 scans and authenticated readback from either warehouse. Current checked SQL does not prove allocation ownership;
 partial, unavailable and complete-empty sources stay distinct. The shared explanation distinguishes recorded
