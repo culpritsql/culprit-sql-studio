@@ -530,7 +530,11 @@ impl Server {
     fn unscripted(&mut self, sql: &str, parameters: &[SqlParameter], now: DateTime<Utc>) -> Vec<NativeRow> {
         if let Some(idle) = self.idle_load(sql, now) {
             self.load_checks.push(now);
-            return vec![with(&idle, &self.load)];
+            let load = vec![with(&idle, &self.load)];
+            return match &self.reports {
+                Some(reports) => reports(sql, load, now),
+                None => load,
+            };
         }
         let hour = self.hour.as_ref().and_then(|hour| hour.answer(sql, parameters, now));
         let hours = || self.hours.as_ref().and_then(|hours| hours.answer(sql, parameters, now));

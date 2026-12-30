@@ -75,5 +75,6 @@ insert = """
             title: "The log has grown large, because its space can't be used again",
             who: "Maintenance is responsible: LOG_BACKUP",
             lasts: 1,
+            quiet: 1,
         }
     }),"""

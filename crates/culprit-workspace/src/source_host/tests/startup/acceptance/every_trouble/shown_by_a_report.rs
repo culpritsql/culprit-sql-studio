@@ -8,7 +8,10 @@ use crate::source_host::tests::startup::{
 use chrono::TimeDelta;
 use culprit_collector_host::fleet::enrollment::STANDARD_PERIOD_SECONDS;
 use culprit_mssql::{
-    activity::reads::held::{fixture::details, page_targets::fixture::participant, tempdb::fixture as tasks},
+    activity::reads::held::{
+        fixture::details, page_targets::fixture::participant, tempdb::fixture as tasks,
+        worker_starvation::fixture as workers,
+    },
     memory_failures,
     operations::reads::open_transactions,
     platform::ENGINE_EDITION_MANAGED_INSTANCE,
@@ -28,6 +31,8 @@ struct Reported {
     who: &'static str,
     /// So many reports show it before it's over.
     lasts: u32,
+    /// So many quiet reports it takes until its incident ends.
+    quiet: u32,
 }
 
 /// One test for each kind. So each is right or wrong by itself, and they run beside each other. A new kind needs one entry
@@ -71,6 +76,7 @@ each_alone![
             who: "A limit of the service is responsible: committed_memory_target_mb. It was 8192 MB at that time. 8190 MB of \
                   it was in use.",
             lasts: 1,
+            quiet: 1,
         }
     }),
     // The copy of this server stops, and the one of the other server goes on.
@@ -96,11 +102,49 @@ each_alone![
             title: "Data movement is suspended on local availability replica",
             who: "Maintenance is responsible: SUSPEND_FROM_REDO",
             lasts: 1,
+            quiet: 1,
         }
     }),
     (cleanup_boundary, a_transaction_stays_open()),
     (cleanup_boundary_on_azure, on_azure(a_transaction_stays_open())),
     (cleanup_boundary_where_the_start_is_hidden, where_the_start_is_hidden(a_transaction_stays_open())),
+    // Only the reports of a whole server show this queue. They count who waits at each scheduler and don't know for how
+    // long, so five tasks open it if the next report finds as many. Session 42 has a worker.
+    (worker_queue, {
+        let mut server = Server::new(SHOP, vec![]);
+        server.edition = ENTERPRISE;
+        server.scripts = vec![Script {
+            recipe: "mssql.worker-starvation",
+            asks: |_, sql| sql.contains("worker_row_kind"),
+            answers: |server, _, now| {
+                let task = server.row(&moved(&workers::row(server.edition), now), now);
+                workers::batch(&task).map(Ok).into()
+            },
+        }];
+        Reported {
+            kind: "WorkerQueue",
+            server: server.watched_as_a_whole(),
+            shows: |_, mut rows, at| {
+                let waiting = match at.stage() {
+                    Stage::BelowTheLimit => 4,
+                    Stage::Lasts => 5,
+                    Stage::Over => return rows,
+                };
+                // One statement counts them for each scheduler, and the check of the load for all of them.
+                for column in ["work_queue_count", "worker_queue"] {
+                    if let Some(row) = rows.iter_mut().find(|row| cell(row, column).is_some()) {
+                        *row = replace(row, &[(column, Val::Int(waiting))]);
+                    }
+                }
+                rows
+            },
+            title: "Which observed work held workers",
+            who: "Session 42",
+            lasts: 2,
+            // A wait can come back within fifteen minutes.
+            quiet: 4,
+        }
+    }),
     // It ran an hour ago, then it fails once, and its next run goes well again.
     (agent_job_failed, {
         let mut server = Server::new(SHOP, vec![]);
@@ -120,6 +164,7 @@ each_alone![
             title: "SQL Server Agent job nightly-report failed in history record 1004.",
             who: "Job nightly-report is responsible.",
             lasts: 1,
+            quiet: 1,
         }
     }),
 ];
@@ -158,6 +203,7 @@ fn a_transaction_stays_open() -> Reported {
         title: HOLDS_CLEANUP,
         who: "Session 42 keeps the server from cleaning up.",
         lasts: 1,
+        quiet: 1,
     }
 }
 
@@ -279,7 +325,7 @@ fn its_runs(recorded: &NativeRow, at: Moment) -> Vec<NativeRow> {
 
 impl Reported {
     async fn reaches_a_person(self) {
-        let Self { kind, mut server, shows, title, who, lasts } = self;
+        let Self { kind, mut server, shows, title, who, lasts, quiet } = self;
         if !can_be_seen(kind) {
             let waits = WITHOUT_A_PROOF.iter().any(|(engine, _, kinds)| *engine == MSSQL && kinds.contains(&kind));
             assert!(waits, "nobody can see {kind}, and nobody says why");
@@ -289,16 +335,32 @@ impl Reported {
         let start = clock::now();
         let at = move |now| Moment { now, lasts_from: start + EACH, over_from: start + EACH * (1 + lasts) };
         let reports: Reports = Box::new(move |sql, rows, now| shows(sql, rows, at(now)));
+        let mut questions: BTreeSet<_> = server.scripts.iter().map(|script| script.recipe).collect();
+        // The question of a report is about one run of the server. Where nobody knows the run, nobody asks it yet.
+        questions.retain(|_| server.runs_on.as_ref().is_none_or(|runs_on| runs_on.shows_its_start));
         server.reports = Some(reports);
         let collector = Collector::new(vec![server.on_the_standard_schedule()]).await;
         collector.has_the_schedule_of_a_user();
         // The poll of a whole server isn't on the schedule yet, but these reports are.
         let log = Log::with_all_incomplete(|_| true);
-        works_with(&collector, (EACH * (2 + lasts)).as_secs(), &log).await;
+        works_with(&collector, (EACH * (1 + lasts + quiet)).as_secs(), &log).await;
 
         let pages = collector.told_about(SHOP, 5).await;
         let mut problems = log.0.all_incomplete();
+        // Other reads would add to this trouble, so they wait for its end.
+        problems.retain(|problem| kind != "WorkerQueue" || !problem.contains(r#"metric: Some("worker_queue")"#));
         problems.extend(what_is_wrong(&pages, title, &[who.into()]));
+        // An answer that comes later says nothing about it.
+        let asked = collector.servers.lock().unwrap()[SHOP].investigated.clone();
+        let in_time =
+            |question: &&str| asked.iter().any(|(recipe, now)| recipe == question && *now < at(*now).over_from);
+        let since_it_began = |now: DateTime<Utc>| (now - at(now).lasts_from).num_seconds();
+        let late = questions.iter().filter(|question| !in_time(question));
+        problems.extend(late.map(|question| {
+            let asked = asked.iter().filter(|(recipe, _)| recipe == question);
+            let seconds = asked.map(|(_, now)| since_it_began(*now)).collect::<Vec<_>>();
+            format!("nobody asked {question} while it lasted, only so many seconds after it began: {seconds:?}")
+        }));
         let incidents = answers(&pages).into_iter().filter(|answer| answer.kind == DerivedAnswerKind::Incident);
         problems.extend(
             incidents

@@ -15,12 +15,6 @@ pub(super) const WITHOUT_A_PROOF: &[(EngineId, &str, &[&str])] = &[
         &["TemporarySpace"],
     ),
     (
-        MSSQL,
-        "The report that shows it is read also while workers are short, but no incident opens from it in a running collector. \
-         Nobody knows yet why.",
-        &["WorkerQueue"],
-    ),
-    (
         MYSQL,
         NOBODY_ASKS,
         &[
