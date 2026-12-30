@@ -7,9 +7,7 @@ use super::uses::Most::StatedNone;
 use super::{CaptureLimit, Uses};
 use crate::dataset::MssqlDataset;
 use crate::focused_recipe::{self, MssqlFocusedRecipeKind};
-use crate::local_source::Detail;
-use crate::plan_cache::reads::capture::retained_definitions;
-use crate::plan_capture::cache::{CacheRead, RETAINED_PLANS_SOURCE};
+use crate::plan_capture::cache::CacheRead;
 use crate::query_store::reads::compilation;
 use crate::query_store::reads::tuning;
 use crate::read_sources;
@@ -242,25 +240,6 @@ const WRITTEN: &[CaptureRead] = &[
             statements: |_, _| Ok(tuning::native::templates()),
         },
         reader: Reader::QueryPlan,
-    },
-    CaptureRead {
-        id: "mssql.retained-plans",
-        version: 10,
-        purpose: RecipePurpose::Investigation,
-        selects: Selects::Dataset(DatasetFields::RetainedPlans),
-        subjects: &[RecipeSubject::Database],
-        editions: &[],
-        sources: &[RETAINED_PLANS_SOURCE],
-        rights: rights::SERVER_STATE,
-        limit: CaptureLimit::Inclusive(retained_definitions::bounded_budget),
-        uses: Uses::UNMEASURED,
-        builtin_safety: true,
-        measured_profile: false,
-        sql: DeclaredSql {
-            admission: Admission::EndpointOrAzure(Detail::Authority),
-            statements: |_, budget| streams::retained_plans(budget),
-        },
-        reader: Reader::Cache(CacheRead::RetainedPlans),
     },
     CaptureRead {
         id: "mssql.query-compilation",

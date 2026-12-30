@@ -188,6 +188,8 @@ macro_rules! every_read {
                 crate::native_failures::reads::DatabaseNativeFailures => ;
                 crate::plan_cache::reads::capture::statement_plans::StatementPlans
                     => MssqlStatementPlan(crate::plan_cache::definitions::MssqlStatementPlan);
+                crate::plan_cache::reads::capture::retained_definitions::RetainedPlans
+                    => MssqlRetainedPlan(crate::plan_cache::definitions::MssqlRetainedPlanDefinition);
             }
         }
     };

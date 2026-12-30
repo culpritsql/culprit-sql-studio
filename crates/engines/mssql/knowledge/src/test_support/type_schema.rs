@@ -1,6 +1,7 @@
 //! A cached plan with a table parameter, and the type that the parameter has now.
 use crate::plan_cache::definitions::{MssqlCachedPayload, MssqlModuleParameters, MssqlRetainedPlanDefinition};
 use crate::plan_cache::runtime::CachedStatementContext;
+use crate::reads::AnyRow;
 use culprit_model::Counter;
 use culprit_model::plan::{DefinitionPayload, REDACTION_VERSION, digest};
 use culprit_model::workload::StatementOrigin;
@@ -89,6 +90,13 @@ fn payload(text: &str) -> MssqlCachedPayload {
             is_cut: false,
         },
     }
+}
+
+/// The row as the archive takes it.
+pub fn masked() -> MssqlRetainedPlanDefinition {
+    let mut row = retained();
+    row.mask_texts(culprit_mssql_portable::PROFILE.grammar());
+    row
 }
 
 pub fn retained() -> MssqlRetainedPlanDefinition {

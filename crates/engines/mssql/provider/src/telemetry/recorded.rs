@@ -6,7 +6,7 @@ use crate::{
 };
 use culprit_model::{ErrorCode, NativeIdentity, SharedResourceIdentity, SharedResourceKind, error::DeclaredRight};
 use culprit_mssql_knowledge::{
-    activity::reads::held::database_context::fixture::epoch_fields,
+    activity::reads::{held::database_context::fixture::epoch_fields, roster::fixture::asks_who_is_there},
     backup_history::fixture::{azure_authority, local},
     capture_recipes::CaptureRead,
     instance::{
@@ -422,6 +422,11 @@ impl Recorded {
     /// What the request asks for. A recorded server with several pages has only a few rows for each.
     pub fn page_rows(&self) -> Option<u32> {
         self.answers.iter().any(|(parts, _)| *parts == [ONE_ROW_A_PAGE]).then_some(1)
+    }
+
+    /// Whether the recording begins with a poll, so that a question can be about a request that it saw.
+    pub fn has_a_poll(&self) -> bool {
+        self.answers.iter().any(|(parts, _)| parts.first().is_some_and(|part| asks_who_is_there(part)))
     }
 
     /// Whether the server said this text in the recording.

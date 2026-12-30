@@ -190,6 +190,33 @@ pub struct MssqlRetainedPlanDefinition {
     /// Last-known native batch XML may be simplified or lack runtime measurements. Nothing is executed to obtain it.
     pub batch_plan: MssqlCachedPayload,
 }
+impl ReadRow for MssqlRetainedPlanDefinition {
+    const TEXTS: Texts<Self> = Texts::Masked(&[
+        MaskedText {
+            kind: DefinitionContentKind::Sql,
+            at: "statement/payload",
+            text: |row| Some(&row.statement.payload),
+            mask: |row, grammar| row.statement.redact_sql(grammar),
+        },
+        MaskedText {
+            kind: DefinitionContentKind::Plan,
+            at: "batch_plan/payload",
+            text: |row| Some(&row.batch_plan.payload),
+            mask: |row, _| row.batch_plan.redact(redact_showplan_payload),
+        },
+    ]);
+    const SHARED: Shared = Shared::Never;
+    const SCOPE: MeasurementScope = MeasurementScope::Database;
+
+    fn key(&self) -> Result<String> {
+        self.context.identity.row_name().map(RowName::into_text)
+    }
+
+    fn is_valid(&self) -> bool {
+        self.is_valid()
+    }
+}
+
 impl MssqlRetainedPlanDefinition {
     pub fn is_valid(&self) -> bool {
         self.context.is_valid()
@@ -217,10 +244,6 @@ impl MssqlRetainedPlanDefinition {
                 self.batch_plan.payload,
                 DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }
             )
-    }
-    pub fn redact(&mut self) {
-        self.statement.redact_sql(culprit_mssql_portable::PROFILE.grammar());
-        self.batch_plan.redact(redact_showplan_payload);
     }
 }
 

@@ -3,7 +3,6 @@ use super::MssqlFact;
 use crate::dataset::MssqlDataset;
 use crate::reads::AnyRow;
 use culprit_model::{Result, error_detail::CollectionStop};
-use culprit_mssql_portable::reports::statements::RowName;
 use culprit_protocol::{
     DatasetFields, TelemetryStream,
     activity::{ActivityLock, RequestPoint, RequestSession},
@@ -41,22 +40,13 @@ impl<Session: RequestSession, Lock: ActivityLock, Source, Row> MssqlFact<Request
     }
 
     pub fn definition_key(&self) -> Result<String> {
-        if let Some(row) = self.definition_row() {
-            return row.row_key();
-        }
-        match self {
-            Self::MssqlRetainedPlan(definition) => definition.context.identity.row_name().map(RowName::into_text),
-            _ => Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error())),
+        match self.definition_row() {
+            Some(row) => row.row_key(),
+            None => Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error())),
         }
     }
     pub fn is_valid_definition(&self) -> bool {
-        if let Some(row) = self.definition_row() {
-            return row.is_valid_row();
-        }
-        match self {
-            Self::MssqlRetainedPlan(definition) => definition.is_valid(),
-            _ => false,
-        }
+        self.definition_row().is_some_and(|row| row.is_valid_row())
     }
     pub fn redact_definition(&mut self, grammar: &culprit_model::GrammarProfile) -> Result<()> {
         if self.is_a_definition()
@@ -65,10 +55,6 @@ impl<Session: RequestSession, Lock: ActivityLock, Source, Row> MssqlFact<Request
             row.mask_texts(grammar);
             return Ok(());
         }
-        match self {
-            Self::MssqlRetainedPlan(definition) => definition.redact(),
-            _ => return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error())),
-        }
-        Ok(())
+        Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
     }
 }

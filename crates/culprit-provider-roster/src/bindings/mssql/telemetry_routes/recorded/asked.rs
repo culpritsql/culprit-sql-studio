@@ -22,6 +22,10 @@ pub(super) async fn request(read: &CaptureRead, server: &Recorded) -> Collection
             | Selects::Dataset(DatasetFields::ReadableSecondaryRecovery),
             _,
         ) => asked_after_a_poll(&recipe, server).await,
+        // Somebody can also ask for the plans of all statements.
+        (Selects::Dataset(DatasetFields::RetainedPlans), _) if server.has_a_poll() => {
+            asked_after_a_poll(&recipe, server).await
+        }
         _ => scheduled::request(&recipe, subject),
     };
     request.budget.page_rows = server.page_rows().unwrap_or(request.budget.page_rows);

@@ -4,8 +4,6 @@ use crate::telemetry::held::tests::server::{Answer, HOST, PORT, ScriptedSession,
 use crate::telemetry::held::tests::{Captured, owner};
 use culprit_mssql_knowledge::{
     activity::reads::page_server_reads::Availability,
-    plan_cache::reads::capture::CacheRequest,
-    plan_capture::cache::{CacheFocus, CacheRead, CacheSelection},
     query_store::identity::query_id_generation,
     resources::hyperscale_log_components,
     safety::{Admission, Owner},
@@ -60,38 +58,6 @@ pub(super) fn admitted() -> Vec<Answer> {
 
 pub(super) fn in_this_database(row: &Rec) -> Rec {
     replace(row, &[("database_id", Val::Int(7))])
-}
-
-pub(in crate::telemetry) async fn cache(read: &CaptureRead, kind: CacheRead) -> Vec<Captured> {
-    use crate::telemetry::streamed::cache_script as rows;
-    let named = in_this_database(&rows::frame(kind.dataset(), Some(true)));
-    let statement = rows::statement_context(named.clone());
-    let mut captured = Vec::new();
-    for &server in Server::admitted_by(read.sql.admission) {
-        let context = owner(server).await;
-        let focus = || CacheFocus {
-            selected: CacheSelection::Plan(Box::new(statement.clone())),
-            owner: LocalResourceReadScope::from_context(&context.completed(&context).unwrap()).unwrap(),
-        };
-        let selections: &[bool] = match kind {
-            CacheRead::RetainedPlans => &[false, true],
-            CacheRead::Definitions | CacheRead::StatementDefinitions => {
-                unreachable!("the Provider Roster plays what it recorded")
-            }
-        };
-        for &selected in selections {
-            let mut answers = admitted();
-            answers.extend::<[Answer; 4]>([
-                (&["@plans xml"], vec![rows::binding_row(named.clone())]),
-                (&["AS last_actual"], vec![rows::feature(1, 1)]),
-                (&["LAST_QUERY_PLAN_STATS"], vec![Rec::of(&[("value", Val::Int(1))])]),
-                (&[], vec![named.clone()]),
-            ]);
-            let request = CacheRequest { read: kind, focus: selected.then(&focus) };
-            captured.push(play(read, request, server.answering(answers), kind.source()).await);
-        }
-    }
-    captured
 }
 
 fn logical_row(kind: LogicalRead) -> Rec {

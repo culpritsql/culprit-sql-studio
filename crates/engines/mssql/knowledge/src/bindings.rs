@@ -69,7 +69,6 @@ fn export_engine_declarations() {
     crate::plan_cache::definitions::MssqlParameterContextProof::export(&config).unwrap();
     crate::plan_cache::definitions::MssqlRelationalInputBinding::export(&config).unwrap();
     crate::plan_cache::definitions::MssqlRelationalInputProof::export(&config).unwrap();
-    crate::plan_cache::definitions::MssqlRetainedPlanDefinition::export(&config).unwrap();
     crate::request_work::memory::ExecutionGrantObservation::<()>::export(&config).unwrap();
     crate::request_work::memory::ExecutionGrantQueue::export(&config).unwrap();
     crate::request_work::memory::ExecutionGrantResourceObservation::export(&config).unwrap();

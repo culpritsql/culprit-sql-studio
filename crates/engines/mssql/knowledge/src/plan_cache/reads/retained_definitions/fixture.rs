@@ -1,7 +1,11 @@
+use crate::activity::reads::held::current_request_work_fixture as work;
 use crate::plan_cache::definitions::MssqlRetainedPlanDefinition;
-use crate::plan_cache::reads::cached_statements;
+use crate::plan_cache::reads::cache_entry_memory::fixture::AT;
+use crate::plan_cache::reads::cached_statements::{self, fixture::with_role};
+use crate::plan_cache::reads::relational_inputs::fixture::binding_row;
 use crate::plan_cache::reads::retained_definitions::{DecodeStage, Layout, decode_original};
 use crate::plan_capture::{DefinitionRead, PlanInputOrigin};
+use crate::reads::{Answers, CUSTOMER_VALUE};
 use crate::row::{NativeRow, Val, replace};
 use culprit_model::{Error, Result};
 use culprit_protocol::CollectionStop;
@@ -80,6 +84,41 @@ pub fn summary(stage: &str, row: &NativeRow, source_qualified: Option<bool>, err
         "native_plan_utf16_bytes": crate::row::optional_counter(row, "plan_bytes").ok().flatten(),
         "xml": xml,
     })
+}
+
+/// The plans of all statements, and then only the one that a request ran with. A poll saw this request at work.
+pub fn recordings() -> Vec<Answers> {
+    let all = crate::plan_cache::reads::cached_definitions::fixture::recorded();
+    let current = work::cache(AT, 4);
+    let of_a_customer = |text: &str| text.replace("private-current-request-secret", CUSTOMER_VALUE);
+    let same = [
+        "plan_handle",
+        "sql_handle",
+        "statement_start_offset",
+        "statement_end_offset",
+        "creation_time",
+        "plan_generation_num",
+        "database_id",
+        "query_hash",
+    ];
+    let same = same.map(|column| (column, current.get(column).unwrap().clone()));
+    let one = replace(&row(Some(&of_a_customer(work::SQL)), &of_a_customer(work::XML)), &same);
+    let mut about_a_request = kept(with_role(&one, true));
+    about_a_request.extend(work::running("READ_WRITE"));
+    about_a_request
+        .extend([(&["work_elapsed_ms"] as &[_], vec![work::point(AT)]), (&["sys.dm_exec_query_stats"], vec![current])]);
+    vec![kept(all), about_a_request]
+}
+
+/// A server that keeps the last plan of each statement, and this one is in its cache.
+fn kept(statement: NativeRow) -> Answers {
+    let module = binding_row(&cached_statements::context(&statement).unwrap());
+    vec![
+        (&["AS last_actual"], vec![feature(1, 1)]),
+        (&["LAST_QUERY_PLAN_STATS"], vec![NativeRow::of(&[("value", Val::Int(1))])]),
+        (&["@plans xml"], vec![module]),
+        (&["sys.dm_exec_query_plan_stats(qs.plan_handle)"], vec![statement]),
+    ]
 }
 
 pub fn tvp_row() -> NativeRow {

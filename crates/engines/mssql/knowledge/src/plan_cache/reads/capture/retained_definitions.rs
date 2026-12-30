@@ -1,10 +1,17 @@
 use super::CacheRecipe;
+use crate::capture_recipes::{CaptureLimit, Reader, Selects};
+use crate::local_source::Detail;
 use crate::plan_cache::reads::retained_definitions;
 use crate::plan_cache::runtime::CachedStatementContext;
 use crate::plan_cache::runtime::CachedStatementIdentity;
 use crate::plan_capture::PlanInputOrigin;
-use crate::plan_capture::cache::{CacheRead, CacheRow, CacheSelection};
+use crate::plan_capture::cache::{CacheRead, CacheRow, CacheSelection, RETAINED_PLANS_SOURCE};
+#[cfg(any(test, feature = "native-test-support"))]
+use crate::reads::Answers;
+use crate::reads::{Cost, DeclaredRecipe, Lacking, OwnRead, PartWithRights, ReadId, Recipe, Repeats, WithoutRights};
+use crate::rights;
 use crate::row::{NativeRow, RowError, invalid_data};
+use crate::safety::{Admission, DeclaredSql, streams};
 use crate::session::SqlServerSession;
 use crate::sql_parameter::SqlParameter;
 use crate::sql_parameter::limit_parameter;
@@ -13,7 +20,47 @@ use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_mssql_portable::Handle;
 use culprit_protocol::CollectionBudget;
 use culprit_protocol::CollectionStop;
+use culprit_protocol::{DatasetFields, RecipePurpose, recipes::RecipeSubject};
+
 pub struct RetainedPlans;
+
+impl DeclaredRecipe for RetainedPlans {
+    const RECIPE: Recipe<Self> = Recipe {
+        id: ReadId::new("mssql.retained-plans"),
+        version: 10,
+        purpose: RecipePurpose::Investigation,
+        subjects: &[RecipeSubject::Database],
+        editions: &[],
+        rights: rights::SERVER_STATE,
+        without_rights: WithoutRights::Refused,
+        // The statement asks whether the login has it. Without it, nobody learns which columns a table type has.
+        parts: &[PartWithRights {
+            rights: rights::DEFINITION,
+            hides: &[],
+            lacks: &[Lacking::Field("current_type_schema")],
+        }],
+        limit: CaptureLimit::Inclusive(bounded_budget),
+        cost: Cost::Unmeasured("not measured yet"),
+        repeats: Repeats::WhenAsked,
+        builtin_safety: true,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::EndpointOrAzure(Detail::Authority),
+            statements: |_, budget| streams::retained_plans(budget),
+        },
+    };
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn recordings() -> Vec<Answers> {
+        retained_definitions::fixture::recordings()
+    }
+}
+
+impl OwnRead for RetainedPlans {
+    const SELECTS: Selects = Selects::Dataset(DatasetFields::RetainedPlans);
+    const SOURCES: &'static [&'static str] = &[RETAINED_PLANS_SOURCE];
+    const READER: Reader = Reader::Cache(CacheRead::RetainedPlans);
+}
+
 const MAX_RETAINED_STATEMENTS: u32 = 64;
 // A boxed/MI read uses three initial and three final authority projections, versus two and one on Azure SQL.
 // Layout, two admission checks, one payload stream and binding check complete twelve reader calls.
@@ -122,3 +169,6 @@ impl CacheRecipe for RetainedPlans {
         layout.bindings.require_verified(reader).await
     }
 }
+
+#[cfg(test)]
+mod tests;

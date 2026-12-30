@@ -12,7 +12,6 @@
   "mssql.objects": {"not_measured": "not measured yet"},
   "mssql.partitions": {"not_measured": "not measured yet"},
   "mssql.query-compilation": {"not_measured": "only Azure SQL Database answers it"},
-  "mssql.retained-plans": {"not_measured": "not measured yet"},
   "mssql.statement-definitions": {"statements": "fb5a3157edb787984f835f1c0155eae2f041b093ba914eff2d996abc00fbfb32", "sizes": {"small": {"statements": 10, "cpu_ms": 179, "duration_ms": 194, "logical_reads": 80820, "physical_reads": 21, "cold_physical_reads": 159, "log_bytes": 0, "cold_log_bytes": 0, "tempdb_log_bytes": 408148, "bytes": 3754282, "grant_kb": 0, "asked_grant_kb": 0, "price": 0, "spills": 0, "tempdb_kb": 4480, "workers": 1, "locks_application_tables": false, "answered": true, "server": "16.0.4335.5 Developer Edition (64-bit)", "measured_on": "2026-12-27", "emulated_cpu": true}}},
   "mssql.statistics": {"not_measured": "not measured yet"},
   "mssql.tables": {"not_measured": "not measured yet"},
