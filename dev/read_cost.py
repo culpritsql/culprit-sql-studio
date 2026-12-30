@@ -353,7 +353,7 @@ def too_many_locks(read, runs, limits):
 
 
 # What happens in these stages is told apart and isn't a cost.
-BESIDE = ("waits_for_a_change", "locks_nearly_all_taken", "locks_fill_up")
+BESIDE = ("waits_for_a_change", "locks_nearly_all_taken", "locks_fill_up", "slow_storage")
 
 
 def worst(stages, cold=("cold",), details=("detail",), beside=BESIDE):

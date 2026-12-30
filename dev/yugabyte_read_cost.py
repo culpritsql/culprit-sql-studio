@@ -35,6 +35,8 @@ SIZES = {
     "cluster": dict(tables=100, shapes=3, sessions=20, waiting=4, ended=2, nodes=18, memory_gb=11),
 }
 STATEMENTS_KEPT = 20000
+# In this stage the storage is slow and nobody holds a row. So many sessions change one row each, and as many change several at once.
+SLOW, WRITERS = "slow_storage", 2
 
 
 def image():
@@ -46,6 +48,7 @@ def planted(size, stage, node="node"):
     """What each read has to show in a stage, because this script put it there."""
     # After a restart the node knows no statement and no ended query, and nobody else is connected.
     cold, busy, tables = stage == "cold", stage in BUSY, size["tables"]
+    slow_changes = lambda event: rows_with(None, rf'"storage-event": "{event}"')
     here = f"ysql-activity-{node}"
     who = lambda records, does: len({record["data"]["key"]["session"]["id"] for record in records if does(record["data"])})
     waits = lambda row: row.get("waiting_on_lock")
@@ -67,6 +70,8 @@ def planted(size, stage, node="node"):
             # Each of the waiting sessions waits for its row all the time, and the newest samples alone don't show for how long.
             Planted("yb_active_session_history", busy * size["waiting"], "long waits for storage", rows_with(None, "sampled-storage-request"),
                     even_if_cut=True),
+            Planted("yb_active_session_history", (stage == SLOW) * WRITERS, "slow changes of one row", slow_changes("TableWrite"), even_if_cut=True),
+            Planted("yb_active_session_history", (stage == SLOW) * WRITERS, "slow changes of many rows", slow_changes("StorageFlush"), even_if_cut=True),
             Planted("yb_terminated_queries", 0 if cold else size["ended"], "ended queries", rows_with(None, '"temp-file-limit"'))],
     }
 
@@ -185,6 +190,36 @@ CREATE TABLE app.hot(id int PRIMARY KEY, changes int NOT NULL); INSERT INTO app.
             "storage_wait_ms": total("docdb_wait_time", "catalog_wait_time"), "writes_to_storage": total("docdb_write_rpcs")}
 
 
+class SlowStorage:
+    """The storage sleeps before it applies a change. Each session has rows of its own, so none of them waits for another one's transaction."""
+
+    # https://github.com/yugabyte/yugabyte-db/blob/2026.1/src/yb/tablet/tablet.cc (Tablet::ApplyRowOperations)
+    FLAG = "TEST_inject_sleep_before_applying_write_batch_ms"
+
+    def __init__(self, server):
+        change = "UPDATE app.hot SET changes = changes + 1 WHERE id"
+        self.server = server
+        self.sessions = (Sessions(server, f"\\set id 10 + :client_id\n{change} = :id;", WRITERS),
+                         Sessions(server, f"\\set id 20 + 10 * :client_id\n{change} BETWEEN :id AND :id + 9;", WRITERS))
+
+    def sleep(self, milliseconds):
+        self.server.inside(f"{HOME}/bin/yb-ts-cli", f"--server_address={self.server.name}:9100", "--force", "set_flag", self.FLAG, str(milliseconds), check=True)
+
+    def __enter__(self):
+        self.sleep(8000)
+        for some in self.sessions:
+            some.__enter__()
+        waited = """SELECT count(*) FROM (SELECT FROM yb_active_session_history WHERE wait_event_component = 'YSQL' AND wait_event_type = 'RPCWait'
+ AND sample_time > now() - interval '4 minutes' GROUP BY root_request_id HAVING max(sample_time) - min(sample_time) >= interval '6 seconds') requests"""
+        self.server.wait_for(lambda: int(self.server.sql(waited)) >= 2 * WRITERS, "changes that wait for the storage")
+        return self
+
+    def __exit__(self, *_):
+        self.sleep(0)
+        for some in self.sessions:
+            some.__exit__()
+
+
 def change_of_a_table():
     """A migration that has changed a table and doesn't commit."""
     return "BEGIN; ALTER TABLE app.t_1 ADD COLUMN later int; SELECT pg_sleep(86400);\n"
@@ -200,11 +235,11 @@ def measure(server, harness, reads, rounds, keep):
         if name != "cold":
             server.end_queries()
         connection = {"engine": "yugabyte", "port": server.port, "database": postgres.DATABASE, "user": READER, "options": {"sslmode": "disable"}}
-        for read, runs in read_cost.send(server, harness, connection, some, times, window, 
-                                          planted(server.size | {"costliest": server.costliest}, name, node)).items():
+        sent = read_cost.send(server, harness, connection, some, times, window, planted(server.size | {"costliest": server.costliest}, name, node))
+        for read, runs in sent.items():
             found.setdefault(read, {})[name] = runs
             print(f"{read_cost.told(name, read, runs)}, {max(run['used'].get('node_cpu_ms') or 0 for run in runs)} ms on the node", flush=True)
-        if any(map(read_cost.why_not, sum((found[read].get(name, []) for read in some), []))):
+        if any(map(read_cost.why_not, sum(sent.values(), []))):
             print(server.waits(), flush=True)
         keep(found)
 
@@ -239,6 +274,9 @@ def measure(server, harness, reads, rounds, keep):
                 server.details(False)
         with postgres.Statement(server, change_of_a_table(), holds=postgres.ASLEEP):
             stage("waits_for_a_change", reads, 1)
+        with SlowStorage(server):
+            stage(SLOW, reads, 1)
+            print(server.waits(), flush=True)
     return {"cpu_percent_without_reads": round(100 * usual / read_cost.PROCESSORS), "cpu_percent_beside": round(busy),
             "steady_statement_ms": workload_took, "reads": found}
 
