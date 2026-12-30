@@ -294,12 +294,23 @@ async fn a_broken_read_and_a_busy_server_delay_no_poll_that_they_do_not_concern(
             assert!(pair[0] == pair[1] || pair[0].1 == pair[1].0, "{pair:?}");
         }
         if ["broken", "sibling"].contains(&database) {
+            // It is due a minute after the last one, and a load puts it off for three more. The other database of the pool
+            // may go first, and after that the pool rests for up to a minute.
+            let (apart, other_first) = (4 * 60, 60);
+            let ends = shard.log.of(database, "deadlocks").into_iter();
+            let past = ends.filter(|(at, status)| {
+                BUSY.contains(&(*at - start).as_secs()) && *status == CollectionStatus::Complete
+            });
+            assert_eq!(
+                past.count() as u64,
+                (BUSY.end - BUSY.start) / apart,
+                "deadlock reads of {database} past the load"
+            );
             let at = |time: &str| culprit_model::parse_utc_instant(time).unwrap();
             let lengths =
                 all[&(database.to_owned(), "deadlocks")][1..].iter().map(|(from, until)| at(until) - at(from));
-            let longest = lengths.max().unwrap().num_seconds();
-            let busy = (BUSY.end - BUSY.start) as i64;
-            assert!((busy..busy + 150).contains(&longest), "one deadlock read covers the busy time: {longest} s");
+            let longest = lengths.max().unwrap().num_seconds() as u64;
+            assert!((apart..=apart + other_first).contains(&longest), "a deadlock read covers {longest} s");
         }
         let windows = &all[&(database.to_owned(), "resources")];
         let caught_up = culprit_model::parse_utc_instant(&windows.last().unwrap().1).unwrap();

@@ -1181,6 +1181,7 @@ fn collector_health_exposes_independent_freshness_stages_and_never_clears_unconf
             gap: None,
             refused_followup: None,
             followup_delay_ms: None,
+            past_load: false,
             times: Default::default(),
         })
         .unwrap();

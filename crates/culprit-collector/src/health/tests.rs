@@ -221,6 +221,7 @@ pub(super) fn event(status: CollectionStatus) -> FleetCollectionEvent {
         gap: None,
         refused_followup: None,
         followup_delay_ms: None,
+        past_load: false,
         times: Default::default(),
     }
 }
@@ -434,6 +435,12 @@ async fn a_load_that_was_too_high_is_shown_wherever_it_counts_until_a_refused_re
         report("refused", CollectionStatus::Incomplete(CollectionStop::PressureUnavailable));
         let unavailable = reason.map(|_| "pressure-unavailable");
         assert_eq!(shown(), is([Some("pressure-unavailable"), None, unavailable]), "{scope:?}");
+        // One that went out because it had waited too long doesn't show that this is over, and the next one waits too.
+        let (target, connection) = ("refused".into(), "refused".into());
+        let past = FleetCollectionEvent { target, connection, past_load: true, ..event(CollectionStatus::Complete) };
+        health.collection(&past).unwrap();
+        assert_eq!(shown(), is([Some("pressure-unavailable"), None, unavailable]), "{scope:?}");
+        // The next one finds room, and nobody has to be refused before that shows.
         report("refused", CollectionStatus::Complete);
         assert_eq!(shown(), is([None, None, None]), "{scope:?}");
     }

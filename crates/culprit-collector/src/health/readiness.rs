@@ -223,8 +223,9 @@ impl State {
             return Some(CollectionStop::SourceChanged);
         }
         let busy = self.busy_databases.get(target).or_else(|| self.busy.get(&schedule.group))?;
-        // What was read since then doesn't have to wait.
-        schedule.last_complete.is_none_or(|complete| complete < busy.since).then_some(busy.stopped)
+        // What found room since then doesn't have to wait.
+        let found_room = !schedule.past_load && schedule.last_complete.is_some_and(|complete| complete >= busy.since);
+        (!found_room).then_some(busy.stopped)
     }
 
     /// The schedules that nothing holds and that their server offers, each with its target.

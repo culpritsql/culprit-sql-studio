@@ -145,6 +145,8 @@ struct Schedule {
     last_failed: bool,
     /// Why the last attempt ended early. None once an attempt is complete.
     stopped: Option<CollectionStop>,
+    /// Whether its server was still too busy for it when it was complete the last time, so that the next one waits again.
+    past_load: bool,
     /// What went wrong in the database then, if somebody could tell.
     failure: Option<DatabaseFailure>,
     /// Why the server doesn't answer this read. It answers other ones.
@@ -203,6 +205,7 @@ impl Schedule {
                 self.pause_after_complete = rest_after(event, now);
                 self.last_failed = false;
                 self.stopped = None;
+                self.past_load = event.past_load;
                 self.refused = None;
             }
             CollectionStatus::Incomplete(stopped) => {
@@ -318,6 +321,7 @@ impl CollectorHealth {
                     last_answer: None,
                     last_failed: false,
                     stopped: None,
+                    past_load: false,
                     failure: None,
                     refused: None,
                     failed_at: None,
@@ -512,8 +516,9 @@ impl CollectorHealth {
             };
             // What the archive already has says nothing about the source.
             let has_room = event.status == CollectionStatus::Complete && event.work != FleetWork::SkipCommitted;
-            // An activity poll goes on while its server is busy, so its answer doesn't show that this is over.
-            let is_over = has_room && state.was_refused(event);
+            // An activity poll goes on while its server is busy, and so does a read that was put off for too long. Their
+            // answers don't show that this is over.
+            let is_over = has_room && !event.past_load && state.waited_for_room(event);
             if (pressure.is_some() || is_over)
                 && let Some(group) = state.group(&event.target, &event.connection)
             {
@@ -913,11 +918,13 @@ impl State {
             }
         }
     }
-    /// Whether the last attempt of the same schedule was refused because its server was busy.
-    fn was_refused(&self, event: &FleetCollectionEvent) -> bool {
+    /// Whether its server was too busy for the last attempt of the same schedule, also if that one went out anyway.
+    fn waited_for_room(&self, event: &FleetCollectionEvent) -> bool {
         let schedule = self.schedules.get(&(event.target.clone(), event.schedule.clone()));
         schedule.is_some_and(|schedule| {
-            matches!(schedule.stopped, Some(CollectionStop::Pressure | CollectionStop::PressureUnavailable))
+            let is_refused =
+                matches!(schedule.stopped, Some(CollectionStop::Pressure | CollectionStop::PressureUnavailable));
+            is_refused || schedule.past_load
         })
     }
     /// Each waiting group once, whatever the number of its lost reads.

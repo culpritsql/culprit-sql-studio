@@ -1,7 +1,7 @@
 //! Destination-independent static fleet collection. The embedding backend retains authentication and native guards.
 
 use culprit_protocol::lost_read::{ReadEnd, RecordedSessions};
-use culprit_protocol::recipes::{Asks, Trigger};
+use culprit_protocol::recipes::{Asks, Trigger, WhenBusy};
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, FleetCollectionEvent, FleetSummary, FleetWork,
     SourceWorkState,
@@ -447,6 +447,7 @@ impl<'a> FleetRunner<'a> {
             let decides = settled && result.doubt.is_none() && !result.outcome.sent_nothing();
             self.unobserved.heard(&job, &result, finished).map_err(Ended::unrecorded)?;
             let load = result.load_check();
+            let went_anyway = self.scheduler.when_busy() == WhenBusy::GoesAnyway;
             let is_large_list = matches!(result.outcome, scheduler::Outcome::LargeList);
             self.scheduler.settle(finished, result.outcome, result.cost, &load).map_err(Ended::unrecorded)?;
             let start = result.source.as_ref().and_then(|source| source.partition.native_epoch());
@@ -457,6 +458,8 @@ impl<'a> FleetRunner<'a> {
                 let complete = result.event.status == CollectionStatus::Complete;
                 self.holds.tried(&mut self.scheduler, &result.event.connection, complete, finished)
             });
+            let is_complete = result.event.status == CollectionStatus::Complete;
+            result.event.past_load = is_complete && went_anyway && self.scheduler.is_still_busy();
             // A question that the source never got is still the first one.
             result.event.followup_delay_ms = waiting
                 .filter(|(key, _)| self.scheduler.first_question_since(key).is_none())

@@ -568,6 +568,7 @@ fn metadata_result(job: &Job, work: FleetWork, more: bool) -> WorkResult {
             gap: None,
             refused_followup: None,
             followup_delay_ms: None,
+            past_load: false,
             times: Default::default(),
         },
         outcome: if work == FleetWork::SkipCommitted {

@@ -151,6 +151,7 @@ async fn the_first_refusal_of_a_read_reaches_the_log_as_a_monitoring_gap() {
         gap: None,
         refused_followup: None,
         followup_delay_ms: None,
+        past_load: false,
         times: Default::default(),
     };
     for _ in 0..2 {

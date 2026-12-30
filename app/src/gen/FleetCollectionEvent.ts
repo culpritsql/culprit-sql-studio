@@ -55,4 +55,8 @@ refused_followup?: RefusedFollowup,
 /**
  * From the poll that first saw the live request to the first statement of the first read about it.
  */
-followup_delay_ms?: number, times: WorkTimes, };
+followup_delay_ms?: number, 
+/**
+ * It is complete because it had waited too long already, and its server is still too busy for it.
+ */
+past_load?: boolean, times: WorkTimes, };

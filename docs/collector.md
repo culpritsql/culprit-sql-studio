@@ -4262,9 +4262,10 @@ asks the archive whether it has them already. When the archive doesn't answer, t
 
 A schedule that is held back on purpose names the reason too, also when it hasn't had its turn:
 
-- `pressure`: the load of its server, its pool or its database was too high for a read, until one that was refused is
-  complete. A schedule that was read since then, for example an activity poll, doesn't have the reason. After a restart
-  during such a rest the reason is back with the next attempt.
+- `pressure`: the load of its server, its pool or its database was too high for a read, until one that was refused finds
+  room. A read that went out because it was three of its periods late ends the reason only if the load was low enough by
+  then, and otherwise has it itself. A schedule that was read since then, for example an activity poll, doesn't have the
+  reason. After a restart during such a rest the reason is back with the next attempt.
 - `cancellation-unconfirmed`: an earlier read of its admission group may still run, so the whole group is held.
 - `source-changed`: its connection leads to another database than before, so this database is held.
 

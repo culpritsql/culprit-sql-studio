@@ -924,6 +924,12 @@ impl<N: Clone + Eq> Scheduler<N> {
         }
         deadlines.question_goes_first_at(pending).map(|first| first.max(at))
     }
+    /// Whether a load is still too high for the scheduled work that has just finished.
+    pub fn is_still_busy(&self) -> bool {
+        let Some(WorkKey::Scheduled { key }) = &self.completed else { return false };
+        let read = self.static_index(key).ok().map(|index| &self.jobs[index]);
+        read.is_some_and(|read| self.resources[&read.job.resource].pressure.is_high(read.asked()))
+    }
     fn static_index(&self, key: &str) -> Result<usize> {
         self.jobs.iter().position(|pending| pending.job.key == key).ok_or_else(|| locate_error!(state_failed()))
     }
