@@ -1,6 +1,9 @@
 //! What MySQL and MariaDB are asked about a case, and which of their reads no case asks for.
-use crate::diagnostic_incident::MysqlDiagnosticIncident;
-use culprit_protocol::recipes::{Asks, Opener, Questions, SharedTrigger};
+use crate::{
+    diagnostic_incident::MysqlDiagnosticIncident, read_request::ReadDeclaration, reads::capture::recipes::DECLARED,
+};
+use culprit_model::Result;
+use culprit_protocol::recipes::{Asks, First, Opener, Questions, SharedTrigger};
 
 /// What a host registers for MySQL and MariaDB.
 pub const QUESTIONS: Questions = Questions {
@@ -45,18 +48,58 @@ pub const QUESTIONS: Questions = Questions {
         ),
     ],
     opened_by: &[
-        (Opener::Read("mysql.activity"), &["LockWait", "LongRequest", "ClientWait"]),
-        (Opener::Read("mysql.deadlock-history"), &["Deadlock"]),
-        (Opener::Read("mysql.native-failures"), &["LoggedFailure"]),
-        (Opener::Read("mysql.statement-counters"), &["HeavyStatement", "FailingStatement", "MysqlDigestRegression"]),
-        (Opener::Read("mysql.replication"), &["ChannelStopped"]),
-        (Opener::Read("mysql.operational"), &["ConnectionRefusals", "InnodbPurgeBacklog", "InnodbWaits"]),
-        (Opener::Read("mysql.sequences"), &["AutoIncrementBoundary"]),
         (
-            Opener::Read("mysql.group-replication"),
+            Opener::Read("mysql.activity", First::Anywhere("Nobody has looked yet at which rows a cut list keeps.")),
+            &["LockWait", "LongRequest", "ClientWait"],
+        ),
+        (Opener::Read("mysql.deadlock-history", First::All("The server keeps only its last deadlock.")), &["Deadlock"]),
+        (
+            Opener::Read(
+                "mysql.native-failures",
+                First::Anywhere("Nobody has looked yet at which rows a cut list keeps."),
+            ),
+            &["LoggedFailure"],
+        ),
+        (
+            Opener::Read(
+                "mysql.statement-counters",
+                First::Anywhere("Nobody has looked yet at which rows a cut list keeps."),
+            ),
+            &["HeavyStatement", "FailingStatement", "MysqlDigestRegression"],
+        ),
+        (
+            Opener::Read("mysql.replication", First::Anywhere("Nobody has looked yet at which rows a cut list keeps.")),
+            &["ChannelStopped"],
+        ),
+        (
+            Opener::Read("mysql.operational", First::Anywhere("Nobody has looked yet at which rows a cut list keeps.")),
+            &["ConnectionRefusals", "InnodbPurgeBacklog", "InnodbWaits"],
+        ),
+        (
+            Opener::Read("mysql.sequences", First::Anywhere("Nobody has looked yet at which rows a cut list keeps.")),
+            &["AutoIncrementBoundary"],
+        ),
+        (
+            Opener::Read(
+                "mysql.group-replication",
+                First::Anywhere("Nobody has looked yet at which rows a cut list keeps."),
+            ),
             &["GroupMemberUnreachable", "GroupMemberError", "GroupMemberGone", "ReplicationMemberChange"],
         ),
-        (Opener::Read("mariadb.galera"), &["GaleraNonPrimary", "GaleraDisconnected", "ReplicationMemberChange"]),
-        (Opener::Read("mariadb.thread-pool"), &["ThreadPoolGroupStalled"]),
+        (
+            Opener::Read("mariadb.galera", First::Anywhere("Nobody has looked yet at which rows a cut list keeps.")),
+            &["GaleraNonPrimary", "GaleraDisconnected", "ReplicationMemberChange"],
+        ),
+        (
+            Opener::Read(
+                "mariadb.thread-pool",
+                First::Anywhere("Nobody has looked yet at which rows a cut list keeps."),
+            ),
+            &["ThreadPoolGroupStalled"],
+        ),
     ],
+    statements: |recipe| {
+        let read = DECLARED.iter().filter(|read| read.id == recipe);
+        Ok(read.map(ReadDeclaration::every_statement).collect::<Result<Vec<_>>>()?.concat())
+    },
 };

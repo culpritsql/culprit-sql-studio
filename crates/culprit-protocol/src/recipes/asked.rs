@@ -1,6 +1,7 @@
 //! What makes the collector open a read that isn't on its schedule. An engine says which of its reads a case asks for,
 //! and names every other one with the reason. A read that nobody asks for would look like a working investigation.
 use crate::RecipePurpose;
+use culprit_model::Result;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Names what can open a case on every engine, each of them once.
@@ -90,11 +91,14 @@ impl Asks {
 /// A trigger that only one engine has, by the name of its variant.
 pub type OwnTrigger = (&'static str, Asks);
 
+mod first_rows;
+pub use first_rows::First;
+
 /// Where the first row about a trouble comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Opener {
-    /// The read with this recipe ID.
-    Read(&'static str),
+    /// The read with this recipe ID, and which rows it brings if there are more than it may bring.
+    Read(&'static str, First),
     /// The server's log file. Only an operator knows where it is.
     LogFile,
     /// No case of this kind is opened on this engine.
@@ -103,7 +107,7 @@ pub enum Opener {
 
 impl Opener {
     fn read(self) -> Option<&'static str> {
-        if let Self::Read(read) = self { Some(read) } else { None }
+        if let Self::Read(read, _) = self { Some(read) } else { None }
     }
 }
 
@@ -117,6 +121,9 @@ pub struct Questions {
     pub unasked: &'static [(&'static str, &'static [&'static str])],
     /// The kinds of cases by what opens them. Each kind is here, and more than once if several reads can show it.
     pub opened_by: &'static [(Opener, &'static [&'static str])],
+    /// Everything that the read with this recipe ID can send, for each version of its server that the engine knows. It
+    /// shows whether the read does what `opened_by` says about it.
+    pub statements: fn(recipe: &str) -> Result<Vec<String>>,
 }
 
 /// A read as its engine registers it.
@@ -137,6 +144,7 @@ impl Questions {
             Opener::Nothing { reason: "The collector looks for no trouble in this source." },
             SharedTrigger::NAMES,
         )],
+        statements: |_| Ok(vec![]),
     };
 
     pub fn of(&self, trigger: Trigger) -> Asks {
@@ -177,7 +185,7 @@ impl Questions {
             read.extend(answers);
         }
         let is_missing = |opener: &Opener| match opener {
-            Opener::Read(id) => !read.contains(id),
+            Opener::Read(id, _) => !read.contains(id),
             Opener::LogFile => true,
             Opener::Nothing { .. } => false,
         };

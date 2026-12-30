@@ -1,9 +1,11 @@
-use super::{Asks, Opener, OwnTrigger, Questions, RegisteredRead, SharedTrigger, Trigger};
+use super::{Asks, First, Opener, OwnTrigger, Questions, RegisteredRead, SharedTrigger, Trigger};
 use crate::RecipePurpose::{self, Baseline, Investigation};
 
 const RUST: OwnTrigger = ("Rust", Asks::Reads(&["ship.hull"]));
 const FLOOD: OwnTrigger = ("Flood", Asks::Reads(&["ship.pumps", "ship.hull"]));
 const NIGHT: OwnTrigger = ("Night", Asks::Nothing { reason: "nobody can see" });
+
+const ALL: First = First::All("The ship is small.");
 
 const GOOD: Questions = Questions {
     shared: |trigger| match trigger {
@@ -14,14 +16,15 @@ const GOOD: Questions = Questions {
     own: &[&[RUST, FLOOD, NIGHT]],
     unasked: &[("only the harbour asks", &["ship.papers"])],
     opened_by: &[
-        (Opener::Read("ship.log"), &["LockWait", "ClientWait", "Flood"]),
-        (Opener::Read("ship.pumps"), &["Rust"]),
+        (Opener::Read("ship.log", ALL), &["LockWait", "ClientWait", "Flood"]),
+        (Opener::Read("ship.pumps", ALL), &["Rust"]),
         (Opener::LogFile, &["LoggedFailure"]),
         (
             Opener::Nothing { reason: "it can't happen at sea" },
             &["LongRequest", "Deadlock", "HeavyStatement", "FailingStatement", "Night"],
         ),
     ],
+    statements: |_| Ok(vec![]),
 };
 
 fn ship() -> Vec<RegisteredRead<'static>> {
@@ -93,7 +96,7 @@ fn every_kind_of_case_says_what_opens_it() {
     const NOTHING: (Opener, &[&str]) = (Opener::Nothing { reason: "calm" }, SharedTrigger::NAMES);
     const WRONG: &[(Opener, &[&str])] = &[
         NOTHING,
-        (Opener::Read("ship.radar"), &["Rust", "Flood", "Night", "Iceberg"]),
+        (Opener::Read("ship.radar", ALL), &["Rust", "Flood", "Night", "Iceberg"]),
         (Opener::LogFile, &["Deadlock"]),
     ];
     assert_eq!(
@@ -109,10 +112,10 @@ fn every_kind_of_case_says_what_opens_it() {
 #[test]
 fn a_kind_opens_by_itself_if_a_scheduled_read_or_the_answer_to_an_open_case_shows_it() {
     let log = (Opener::LogFile, "LoggedFailure");
-    let rust = (Opener::Read("ship.pumps"), "Rust");
+    let rust = (Opener::Read("ship.pumps", ALL), "Rust");
     assert_eq!(GOOD.unopened(|id| id == "ship.log", |_| true), [log]);
     assert_eq!(GOOD.unopened(|id| id == "ship.log", |id| id != "ship.pumps"), [rust, log], "a flood gets no answer");
-    let of_the_log = ["LockWait", "ClientWait", "Flood"].map(|kind| (Opener::Read("ship.log"), kind));
+    let of_the_log = ["LockWait", "ClientWait", "Flood"].map(|kind| (Opener::Read("ship.log", ALL), kind));
     assert_eq!(
         GOOD.unopened(|_| false, |_| true),
         [&of_the_log[..], &[rust, log]].concat(),

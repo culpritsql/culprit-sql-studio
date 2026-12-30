@@ -107,6 +107,15 @@ impl ReadDeclaration {
         (self.statements)(self, server)
     }
 
+    /// Everything that the read can send to any release that Culprit was tested with.
+    pub fn every_statement(&self) -> Result<Vec<String>> {
+        let sent = measured::EVERY.iter().map(|release| {
+            let version = release.first_version();
+            self.statements(Server { flavor: release.flavor(), version: &version, profiled: true })
+        });
+        Ok(sent.collect::<Result<Vec<_>>>()?.concat())
+    }
+
     /// Whether the built-in safety policy covers this read on some release.
     pub fn is_guarded(&self) -> bool {
         !self.approved.is_empty()

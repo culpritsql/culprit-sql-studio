@@ -1,9 +1,11 @@
 //! What SQL Server is asked about a case, and which of its reads no case asks for.
 use crate::{
+    capture_recipes::{CaptureRead, DECLARED},
     diagnostic_incident::MssqlDiagnosticIncident,
     diagnostic_signal::{MssqlDiagnosticSignal, original::MssqlOriginalCondition},
 };
-use culprit_protocol::recipes::{Asks, Opener, Questions, SharedTrigger};
+use culprit_model::Result;
+use culprit_protocol::recipes::{Asks, First, Opener, Questions, SharedTrigger};
 
 const NOT_MEASURED: &str =
     "Nobody has measured what it costs on a busy server. An operator can approve and schedule it.";
@@ -67,7 +69,7 @@ pub const QUESTIONS: Questions = Questions {
     ],
     opened_by: &[
         (
-            Opener::Read("mssql.activity"),
+            Opener::Read("mssql.activity", First::Anywhere("Nobody has looked yet at which rows a cut list keeps.")),
             &[
                 "LockWait",
                 "LongRequest",
@@ -80,7 +82,10 @@ pub const QUESTIONS: Questions = Questions {
             ],
         ),
         (
-            Opener::Read("mssql.instance-activity"),
+            Opener::Read(
+                "mssql.instance-activity",
+                First::Anywhere("Nobody has looked yet at which rows a cut list keeps."),
+            ),
             &[
                 "LockWait",
                 "LongRequest",
@@ -92,19 +97,89 @@ pub const QUESTIONS: Questions = Questions {
                 "PageWait",
             ],
         ),
-        (Opener::Read("mssql.page-wait-tasks"), &["PageTaskWait"]),
-        (Opener::Read("mssql.deadlock-history"), &["Deadlock"]),
-        (Opener::Read("mssql.system-health-deadlocks"), &["Deadlock"]),
-        (Opener::Read("mssql.query-history"), &["HeavyStatement", "FailingStatement"]),
-        (Opener::Read("mssql.native-failures"), &["LoggedFailure", "ExtendedEvent"]),
-        (Opener::Read("mssql.database-native-failures"), &["LoggedFailure", "ExtendedEvent"]),
-        (Opener::Read("mssql.operational"), &["WorkerQueue"]),
-        (Opener::Read("mssql.shared-operational"), &["WorkerQueue"]),
-        (Opener::Read("mssql.pool-operational"), &["WorkerQueue"]),
-        (Opener::Read("mssql.memory-failures"), &["OutOfMemory"]),
-        (Opener::Read("mssql.cleanup"), &["CleanupBoundary"]),
-        (Opener::Read("mssql.task-space"), &["TemporarySpace"]),
-        (Opener::Read("mssql.replication"), &["MovementSuspended"]),
-        (Opener::Read("mssql.agent-jobs"), &["AgentJobFailed"]),
+        (
+            Opener::Read(
+                "mssql.page-wait-tasks",
+                First::Anywhere("Nobody has looked yet at which rows a cut list keeps."),
+            ),
+            &["PageTaskWait"],
+        ),
+        (
+            Opener::Read(
+                "mssql.deadlock-history",
+                First::Anywhere("Nobody has looked yet at which rows a cut list keeps."),
+            ),
+            &["Deadlock"],
+        ),
+        (
+            Opener::Read(
+                "mssql.system-health-deadlocks",
+                First::Anywhere("Nobody has looked yet at which rows a cut list keeps."),
+            ),
+            &["Deadlock"],
+        ),
+        (
+            Opener::Read(
+                "mssql.query-history",
+                First::Anywhere("Nobody has looked yet at which rows a cut list keeps."),
+            ),
+            &["HeavyStatement", "FailingStatement"],
+        ),
+        (
+            Opener::Read(
+                "mssql.native-failures",
+                First::Anywhere("Nobody has looked yet at which rows a cut list keeps."),
+            ),
+            &["LoggedFailure", "ExtendedEvent"],
+        ),
+        (
+            Opener::Read(
+                "mssql.database-native-failures",
+                First::Anywhere("Nobody has looked yet at which rows a cut list keeps."),
+            ),
+            &["LoggedFailure", "ExtendedEvent"],
+        ),
+        (
+            Opener::Read("mssql.operational", First::Anywhere("Nobody has looked yet at which rows a cut list keeps.")),
+            &["WorkerQueue"],
+        ),
+        (
+            Opener::Read(
+                "mssql.shared-operational",
+                First::Anywhere("Nobody has looked yet at which rows a cut list keeps."),
+            ),
+            &["WorkerQueue"],
+        ),
+        (
+            Opener::Read(
+                "mssql.pool-operational",
+                First::Anywhere("Nobody has looked yet at which rows a cut list keeps."),
+            ),
+            &["WorkerQueue"],
+        ),
+        (
+            Opener::Read(
+                "mssql.memory-failures",
+                First::Anywhere("Nobody has looked yet at which rows a cut list keeps."),
+            ),
+            &["OutOfMemory"],
+        ),
+        (
+            Opener::Read("mssql.cleanup", First::Anywhere("Nobody has looked yet at which rows a cut list keeps.")),
+            &["CleanupBoundary"],
+        ),
+        (
+            Opener::Read("mssql.task-space", First::Anywhere("Nobody has looked yet at which rows a cut list keeps.")),
+            &["TemporarySpace"],
+        ),
+        (
+            Opener::Read("mssql.replication", First::Anywhere("Nobody has looked yet at which rows a cut list keeps.")),
+            &["MovementSuspended"],
+        ),
+        (Opener::Read("mssql.agent-jobs", First::Sorted("first_ones.place")), &["AgentJobFailed"]),
     ],
+    statements: |recipe| {
+        let read = DECLARED.iter().filter(|read| read.id == recipe);
+        Ok(read.map(CaptureRead::every_statement).collect::<Result<Vec<_>>>()?.concat())
+    },
 };

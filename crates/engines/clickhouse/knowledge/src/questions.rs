@@ -1,6 +1,6 @@
 //! What ClickHouse is asked about a case.
-use crate::evidence::ClickHouseIncident;
-use culprit_protocol::recipes::{Asks, Opener, Questions, SharedTrigger};
+use crate::{evidence::ClickHouseIncident, reads::recipes};
+use culprit_protocol::recipes::{Asks, First, Opener, Questions, SharedTrigger};
 
 /// The log of finished queries has the statements behind it.
 pub(crate) const RECORDED_EXECUTION: Asks = Asks::Reads(&["clickhouse.recorded-execution"]);
@@ -26,13 +26,25 @@ pub const QUESTIONS: Questions = Questions {
     own: &[ClickHouseIncident::ASKS],
     unasked: &[],
     opened_by: &[
-        (Opener::Read("clickhouse.activity"), &["LongRequest"]),
         (
-            Opener::Read("clickhouse.node-health"),
+            Opener::Read(
+                "clickhouse.activity",
+                First::Anywhere("Nobody has looked yet at which rows a cut list keeps."),
+            ),
+            &["LongRequest"],
+        ),
+        (
+            Opener::Read(
+                "clickhouse.node-health",
+                First::Anywhere("Nobody has looked yet at which rows a cut list keeps."),
+            ),
             &["SustainedCpu", "LowMemoryHeadroom", "GrowingMergeQueue", "GlobalWorkerQueueDelay"],
         ),
         (
-            Opener::Read("clickhouse.operational"),
+            Opener::Read(
+                "clickhouse.operational",
+                First::Anywhere("Mutations and the replication queue are cut by the names of their tables."),
+            ),
             &[
                 "HeavyStatement",
                 "MemoryLimit",
@@ -78,4 +90,8 @@ pub const QUESTIONS: Questions = Questions {
             &["LoggedFailure", "FailingStatement"],
         ),
     ],
+    statements: |recipe| {
+        let read = recipes().filter(|read| read.id == recipe);
+        Ok(read.flat_map(|read| read.templates().map(str::to_owned).collect::<Vec<_>>()).collect())
+    },
 };

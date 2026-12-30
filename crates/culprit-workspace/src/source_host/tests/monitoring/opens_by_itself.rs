@@ -12,7 +12,7 @@ fn unopened(engine: &culprit_model::EngineId) -> BTreeSet<(String, &'static str)
     let (questions, declared) = (registration().questions(), registration());
     let recipes = declared.telemetry_recipes();
     let openers = questions.opened_by.iter().filter_map(|(opener, _)| match opener {
-        Opener::Read(id) => recipes.iter().find(|recipe| recipe.id == *id),
+        Opener::Read(id, _) => recipes.iter().find(|recipe| recipe.id == *id),
         Opener::LogFile | Opener::Nothing { .. } => None,
     });
     let mut missing = BTreeSet::new();
@@ -31,8 +31,8 @@ fn unopened(engine: &culprit_model::EngineId) -> BTreeSet<(String, &'static str)
         for (opener, kind) in questions.unopened(is_scheduled, is_answered) {
             match opener {
                 // Another subject has this read.
-                Opener::Read(id) if of_the_subject(id).is_none() => {}
-                Opener::Read(id) => drop(missing.insert((id.to_owned(), kind))),
+                Opener::Read(id, _) if of_the_subject(id).is_none() => {}
+                Opener::Read(id, _) => drop(missing.insert((id.to_owned(), kind))),
                 Opener::LogFile => drop(missing.insert(("the log file".to_owned(), kind))),
                 Opener::Nothing { .. } => unreachable!("nothing can be missing for it"),
             }
@@ -59,4 +59,27 @@ fn every_kind_of_case_opens_with_the_standard_schedule_or_its_read_is_listed_wit
     assert!(new.is_empty(), "no scheduled read opens these. Schedule the read, or list it with the reason: {new:#?}");
     let solved: Vec<_> = listed.difference(&found).collect();
     assert!(solved.is_empty(), "these open by themselves now, or are gone. Take them off the list: {solved:#?}");
+}
+
+/// The engines whose cut lists can still lose the rows in trouble, and what repairs them.
+const LOSES_TROUBLE: &[(&str, &str)] = &[("clickhouse", "ClickHouse's cut lists have a pull request of their own.")];
+
+/// Whichever rows a list has to leave out when it is cut, they aren't those that would open a case.
+#[test]
+fn a_cut_list_still_has_the_rows_that_open_a_case() {
+    let mut mistakes = BTreeMap::new();
+    for owner in culprit_portable_roster::builtin_roster().engines() {
+        let Ok(registration) = crate::registry::registration(owner.id()) else { continue };
+        let found = registration.questions().lists_that_lose_trouble().unwrap();
+        if !found.is_empty() {
+            mistakes.insert(owner.id().to_string(), found);
+        }
+    }
+    for (engine, reason) in LOSES_TROUBLE {
+        assert!(mistakes.remove(*engine).is_some(), "{engine} is repaired. Take it off the list: {reason}");
+    }
+    assert!(
+        mistakes.is_empty(),
+        "say at each opener which rows come first, and let its statements do so: {mistakes:#?}"
+    );
 }

@@ -1,6 +1,6 @@
 //! What YugabyteDB is asked about a case, and which of its reads no case asks for.
 use crate::diagnostic_incident::YugabyteDiagnosticIncident;
-use culprit_protocol::recipes::{Asks, Opener, Questions, SharedTrigger};
+use culprit_protocol::recipes::{Asks, First, Opener, Questions, SharedTrigger};
 
 /// What a host registers for YugabyteDB.
 pub const QUESTIONS: Questions = Questions {
@@ -35,11 +35,22 @@ pub const QUESTIONS: Questions = Questions {
         ),
     ],
     opened_by: &[
-        (Opener::Read("yugabyte.activity"), &["LockWait", "LongRequest", "ClientWait"]),
-        (Opener::Read("yugabyte.statement-counters"), &["HeavyStatement"]),
         (
-            Opener::Read("yugabyte.operational"),
-            &["YsqlStorageWait", "TserverMemoryLimit", "TempFileLimit", "YsqlTermination"],
+            Opener::Read("yugabyte.activity", First::Sorted("CASE WHEN wait_event_type='Lock' THEN 0")),
+            &["LockWait", "LongRequest", "ClientWait"],
+        ),
+        (Opener::Read("yugabyte.statement-counters", First::Picked("WHERE s.dbid=")), &["HeavyStatement"]),
+        (Opener::Read("yugabyte.operational", First::Sorted("sample_time DESC")), &["YsqlStorageWait"]),
+        (
+            Opener::Read(
+                "yugabyte.operational",
+                First::Sorted("CASE WHEN (metrics->>'tserver_root_memory_consumption')"),
+            ),
+            &["TserverMemoryLimit"],
+        ),
+        (
+            Opener::Read("yugabyte.operational", First::Sorted("query_end_time DESC")),
+            &["TempFileLimit", "YsqlTermination"],
         ),
         (
             Opener::Nothing { reason: "Culprit doesn't read the log of a YugabyteDB node." },
@@ -47,4 +58,5 @@ pub const QUESTIONS: Questions = Questions {
         ),
         (Opener::Nothing { reason: "YugabyteDB doesn't count the failed runs of a statement." }, &["FailingStatement"]),
     ],
+    statements: crate::reads::recipes::every_statement,
 };
