@@ -2,6 +2,10 @@
 
 use crate::family::settings::SettingsRead;
 
+/// `shared_buffers` isn't here, because it changes nothing: tables, indexes and catalogs are in DocDB, which has a cache of
+/// its own, and temporary tables use the memory of their session. Only the one row of a sequence goes through a shared
+/// buffer, and it's read again each time.
+/// <https://github.com/yugabyte/yugabyte-db/blob/2026.1/src/postgres/src/backend/storage/buffer/bufmgr.c>
 const NAMES: &[&str] = &[
     "yb_enable_cbo",
     "yb_enable_optimizer_statistics",
@@ -82,6 +86,12 @@ pub fn project_observation(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_setting_that_changes_nothing_on_this_server_isn_t_listed() {
+        assert!(NAMES.contains(&"work_mem"), "sorts and hashes run in the sessions, as in PostgreSQL");
+        assert!(!NAMES.contains(&"shared_buffers"), "nobody finds a table's rows there");
+    }
 
     /// `yb_enable_cbo` can be set by any session, but only the node's configuration changes it for all of them.
     #[test]
