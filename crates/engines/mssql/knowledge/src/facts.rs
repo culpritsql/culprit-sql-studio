@@ -3,10 +3,7 @@
 //! Type parameters are supplied by the host for envelope types that refer back to its
 //! cross-engine capture, observation or prepared-report graph.
 
-use crate::agent_jobs::{
-    AgentObservation, AgentRowRef, MssqlAgentContext, MssqlAgentHistory, MssqlAgentJob, MssqlAgentJobsMetadata,
-    MssqlAgentJobsSnapshot, MssqlAgentStep,
-};
+use crate::agent_jobs::{AgentObservation, AgentRowRef, MssqlAgentJobsMetadata, MssqlAgentJobsSnapshot};
 use crate::catalog::database_properties::{DatabasePropertiesObservation, DatabasePropertiesRead};
 use crate::operations::change_capture::history::RecordedChangeCaptureHistories;
 use crate::plan_cache::definitions::{MssqlCachedDefinition, MssqlRetainedPlanDefinition, MssqlStatementPlan};
@@ -145,10 +142,6 @@ macro_rules! declare_facts {
             MssqlOperationalSpace(Box<MssqlOperationalSpace>),
             DatabaseProperties(Box<DatabasePropertiesObservation>),
             MssqlInstanceResources(Box<MssqlInstanceResourceObservation>),
-            MssqlAgentJob(Box<MssqlAgentJob>),
-            MssqlAgentStep(Box<MssqlAgentStep>),
-            MssqlAgentHistory(Box<MssqlAgentHistory>),
-            MssqlAgentContext(Box<MssqlAgentContext>),
             MssqlCleanupHorizon(MssqlCleanupHorizon),
             MssqlCleanupTransaction(Box<MssqlCleanupTransaction>),
             MssqlPersistentVersionStore(Box<MssqlPersistentVersionStore>),
@@ -422,10 +415,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::MssqlOperationalSpace(_)
             | Self::DatabaseProperties(_)
             | Self::MssqlInstanceResources(_)
-            | Self::MssqlAgentJob(_)
-            | Self::MssqlAgentStep(_)
-            | Self::MssqlAgentHistory(_)
-            | Self::MssqlAgentContext(_)
             | Self::MssqlCleanupHorizon(_)
             | Self::MssqlCleanupTransaction(_)
             | Self::MssqlPersistentVersionStore(_)
@@ -505,10 +494,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
         }
         match self {
             facts_of_reads!() => Err(crate::row::invalid_data()),
-            Self::MssqlAgentJob(point) => point.key(),
-            Self::MssqlAgentStep(point) => point.key(),
-            Self::MssqlAgentHistory(point) => point.key(),
-            Self::MssqlAgentContext(point) => point.key(),
             Self::MssqlQueryCompilation(compilation) => compilation.key(),
             Self::MssqlDatabaseFile(file) => file.key(),
             Self::DatabaseProperties(point) => point.key(),
@@ -633,10 +618,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::MssqlOperationalSpace(_)
             | Self::DatabaseProperties(_)
             | Self::MssqlInstanceResources(_)
-            | Self::MssqlAgentJob(_)
-            | Self::MssqlAgentStep(_)
-            | Self::MssqlAgentHistory(_)
-            | Self::MssqlAgentContext(_)
             | Self::MssqlCleanupHorizon(_)
             | Self::MssqlCleanupTransaction(_)
             | Self::MssqlPersistentVersionStore(_)
@@ -765,10 +746,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::MssqlOperationalSpace(_)
             | Self::DatabaseProperties(_)
             | Self::MssqlInstanceResources(_)
-            | Self::MssqlAgentJob(_)
-            | Self::MssqlAgentStep(_)
-            | Self::MssqlAgentHistory(_)
-            | Self::MssqlAgentContext(_)
             | Self::MssqlCleanupHorizon(_)
             | Self::MssqlCleanupTransaction(_)
             | Self::MssqlPersistentVersionStore(_)
@@ -949,7 +926,7 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
         match self {
             Self::MssqlCdc(point) => Some(point.source()),
             Self::MssqlChangeFeed(point) => Some(point.source()),
-            _ => None,
+            _ => self.agent_row().map(|row| row.point().source()),
         }
     }
 
@@ -1009,11 +986,7 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row> culprit_pro
         }
         match self {
             Self::MssqlOperationalSpace(space) => space.scope.into(),
-            Self::MssqlInstanceResources(_)
-            | Self::MssqlAgentJob(_)
-            | Self::MssqlAgentStep(_)
-            | Self::MssqlAgentHistory(_)
-            | Self::MssqlAgentContext(_) => MeasurementScope::Server,
+            Self::MssqlInstanceResources(_) => MeasurementScope::Server,
             _ => MeasurementScope::Database,
         }
     }
@@ -1035,10 +1008,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row> culprit_pro
             Self::MssqlInstanceResources(point) => {
                 source == crate::resources::instance::INSTANCE_RESOURCES_SOURCE && point.is_valid()
             }
-            Self::MssqlAgentJob(point) => source == crate::agent_jobs::JOBS && point.is_valid(),
-            Self::MssqlAgentStep(point) => source == crate::agent_jobs::STEPS && point.is_valid(),
-            Self::MssqlAgentHistory(point) => source == crate::agent_jobs::HISTORY && point.is_valid(),
-            Self::MssqlAgentContext(point) => source == crate::agent_jobs::CONTEXT && point.is_valid(),
             Self::MssqlCleanupHorizon(horizon) => horizon.is_valid(),
             Self::MssqlPersistentVersionStore(store) => store.is_valid(),
             Self::MssqlQueryCompilation(compilation) => compilation.is_valid(),

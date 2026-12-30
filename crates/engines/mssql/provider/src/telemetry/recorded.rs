@@ -149,10 +149,10 @@ impl Lacks {
 
     /// What the server says instead. `None` if the login needs no such right for this statement.
     fn answer(&self, sql: &str, proof: bool, results: &[Vec<Rec>]) -> Option<Result<Vec<Vec<Rec>>, ReadError>> {
-        let in_the_code = |name: &str| sql.split('\'').step_by(2).any(|code| code.contains(name));
+        let in_the_code = |name: &str| sql.split('\'').step_by(2).any(|code| mentions(code, name));
         // A name alone in quotes is only a question about it. In a longer text it's part of a statement that the server builds.
         let in_a_text =
-            |name: &str| sql.split('\'').skip(1).step_by(2).any(|text| text.contains(name) && text.contains(' '));
+            |name: &str| sql.split('\'').skip(1).step_by(2).any(|text| mentions(text, name) && text.contains(' '));
         let reads = |name: &str| in_the_code(name) || in_a_text(name);
         if let Needed::ByParts(parts) = &self.needed {
             let hides: Vec<_> = parts.iter().filter(|_| !proof).flat_map(|part| part.hides).collect();
@@ -208,9 +208,9 @@ impl Lacks {
         is_withheld.then(|| kept.into_iter().map(|row| replace(row, &columns)).collect())
     }
 
-    /// Whether a statement that asks for this right asks for the missing one. The rights to see a state have several names.
+    /// Whether a statement that asks for this right asks for the missing one.
     fn is(&self, right: &str) -> bool {
-        right == self.right || self.is_state() && right.ends_with("STATE")
+        right == self.right || self.is_state() && STATE.contains(&right)
     }
 
     fn is_state(&self) -> bool {
@@ -222,6 +222,16 @@ impl Lacks {
         self.right != Self::DEFINITION
             && (sql.contains("BEGIN CATCH") || asked_rights(sql).any(|(right, _)| self.is(right)))
     }
+}
+
+/// The rights to see a state have several names for the same thing, and the server refuses a read without them.
+const STATE: [&str; 4] =
+    ["VIEW SERVER STATE", "VIEW SERVER PERFORMANCE STATE", "VIEW DATABASE STATE", "VIEW DATABASE PERFORMANCE STATE"];
+
+/// Whether the text has this name, or a longer one if it ends with `_`. So `sysjobs` isn't in `sysjobsteps`.
+fn mentions(text: &str, name: &str) -> bool {
+    let goes_on = |after: &str| after.starts_with(|next: char| next.is_ascii_alphanumeric() || next == '_');
+    text.match_indices(name).any(|(at, _)| name.ends_with('_') || !goes_on(&text[at + name.len()..]))
 }
 
 /// Each right that a statement asks for with `HAS_PERMS_BY_NAME`, and the column that says whether the login has it. A right
@@ -289,34 +299,25 @@ impl Recorded {
         let right = self.product.right(read.rights);
         assert!(right.is_some() || read.rights.is_empty(), "{} declares no right for {:?}", read.id, self.product);
         let mut lacks = Vec::new();
-        for right in right.into_iter().flat_map(|right| right.split(" + ")) {
+        for right in right.into_iter().flat_map(each) {
             // The catalog refuses nothing, so the proof doesn't notice it.
             if right != Lacks::DEFINITION {
-                lacks.push(Lacks { right: right.into(), needed: Needed::ByTheProof });
+                lacks.push(Lacks { right: right.clone(), needed: Needed::ByTheProof });
             }
-            lacks.push(Lacks { right: right.into(), needed: Needed::ByTheRead });
+            lacks.push(Lacks { right, needed: Needed::ByTheRead });
         }
         let mut parts = BTreeMap::<_, Vec<_>>::new();
         for part in self.parts {
-            for right in self.product.right(part.rights).into_iter().flat_map(|right| right.split(" + ")) {
+            for right in self.product.right(part.rights).into_iter().flat_map(each) {
                 parts.entry(right).or_default().push(part);
             }
         }
-        lacks.extend(
-            parts.into_iter().map(|(right, parts)| Lacks { right: right.into(), needed: Needed::ByParts(parts) }),
-        );
+        lacks.extend(parts.into_iter().map(|(right, parts)| Lacks { right, needed: Needed::ByParts(parts) }));
         lacks
     }
 
-    /// Each right that a statement asks for, although the read declares it neither for all of its answer nor for a part. The
-    /// rights to see a state have several names for the same thing, and the server refuses a read without them.
+    /// Each right that a statement asks for, although the read declares it neither for all of its answer nor for a part.
     pub fn undeclared(&self, read: &CaptureRead, sent: &[String]) -> Vec<Lacks> {
-        const STATE: [&str; 4] = [
-            "VIEW SERVER STATE",
-            "VIEW SERVER PERFORMANCE STATE",
-            "VIEW DATABASE STATE",
-            "VIEW DATABASE PERFORMANCE STATE",
-        ];
         let mut asked: BTreeSet<_> = sent.iter().flat_map(|sql| asked_rights(sql)).map(|(right, _)| right).collect();
         asked.retain(|right| !STATE.contains(right) && !self.rights(read).iter().any(|lacks| lacks.right == *right));
         asked.into_iter().map(|right| Lacks { right: right.into(), needed: Needed::ByParts(vec![]) }).collect()
@@ -381,7 +382,8 @@ impl Recorded {
     /// What the recording has for a login that lacks the right.
     fn without_right(&self, asked: &str, right: &str) -> Option<&Answer> {
         let fits = |rest: &[&str]| rest.iter().all(|part| *part == right || asked.contains(part));
-        let is_it = |parts: &[&str]| parts.split_first().is_some_and(|(first, rest)| *first == WITHOUT_RIGHT && fits(rest));
+        let is_it =
+            |parts: &[&str]| parts.split_first().is_some_and(|(first, rest)| *first == WITHOUT_RIGHT && fits(rest));
         self.answers.iter().find(|(parts, _)| is_it(parts))
     }
 
@@ -408,6 +410,19 @@ const LISTS_ITS_IDS: &str = ") ids(id)";
 fn is_listed(row: &Rec, parameters: &[SqlParameter]) -> bool {
     let id = integer(row, "id").unwrap();
     parameters.iter().any(|parameter| matches!(parameter, SqlParameter::Integer(listed) if *listed == id))
+}
+
+/// The rights of a declared list. A table without a schema is in the one of the table before it.
+fn each(rights: &'static str) -> impl Iterator<Item = String> {
+    let mut schema = "";
+    rights.split(" + ").map(move |right| match right.rsplit_once('.') {
+        Some((before, _)) => {
+            schema = before;
+            right.to_owned()
+        }
+        None if right.contains(' ') || right.starts_with("##") => right.to_owned(),
+        None => format!("{schema}.{right}"),
+    })
 }
 
 fn admitted(read: &CaptureRead, parts: &[PartWithRights]) -> Vec<(Product, CollectionSubject)> {

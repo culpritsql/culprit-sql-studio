@@ -169,10 +169,10 @@ pub const SUSPECT_PAGES: &[DeclaredRight] = rights!([boxed_2022 boxed_older] " +
 pub const BACKUP_HISTORY: &[DeclaredRight] =
     rights!([boxed_2022 older_or_managed] " + SELECT ON msdb.dbo.backupset", [azure] "");
 /// Whether the service that runs the jobs is there, and since when. It's a right of its own since SQL Server 2022.
-pub const SERVER_SERVICES: &[DeclaredRight] = &[
-    DeclaredRight::on_platforms("VIEW SERVER SECURITY STATE", &[SINCE_2022]),
-    DeclaredRight::on_platforms("VIEW SERVER STATE", &[BEFORE_2022, MANAGED_INSTANCE]),
-];
+pub const SERVER_SERVICES: &[DeclaredRight] =
+    &[SERVICES_SINCE_2022[0], DeclaredRight::on_platforms("VIEW SERVER STATE", &[BEFORE_2022, MANAGED_INSTANCE])];
+pub const SERVICES_SINCE_2022: &[DeclaredRight] =
+    &[DeclaredRight::on_platforms("VIEW SERVER SECURITY STATE", &[SINCE_2022])];
 /// Azure SQL Database has no jobs of its own. The read says so for the one database that it has identified.
 pub const AGENT_JOBS: &[DeclaredRight] = rights!(
     [boxed_2022 older_or_managed]

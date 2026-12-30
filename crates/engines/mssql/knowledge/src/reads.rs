@@ -167,6 +167,10 @@ macro_rules! every_read {
                 crate::query_store::reads::history::QueryHistory => ;
                 crate::catalog::reads::settings::Settings => ;
                 crate::operations::reads::cleanup::Cleanup => ;
+                crate::agent_jobs::reads::AgentJobs
+                    => MssqlAgentJob(crate::agent_jobs::MssqlAgentJob), MssqlAgentStep(crate::agent_jobs::MssqlAgentStep),
+                    MssqlAgentHistory(crate::agent_jobs::MssqlAgentHistory),
+                    MssqlAgentContext(crate::agent_jobs::MssqlAgentContext);
                 crate::replication::reads::Replication => ;
                 crate::resources::reads::history::pool::settings::PoolSettings => ;
                 crate::native_failures::reads::NativeFailures

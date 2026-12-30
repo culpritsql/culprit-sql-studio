@@ -7,7 +7,6 @@ use crate::{
 };
 use culprit_mssql_knowledge::query_store::reads::history::fixture::opening;
 use culprit_mssql_knowledge::{
-    agent_jobs::reads::inventory::AgentJobsRequest,
     query_store::snapshot::QueryPlanPoint,
     resources::reads::history::pool::settings::capture::PoolSettingsRequest,
     safety::{Admission, Owner},
@@ -126,38 +125,4 @@ pub(in crate::telemetry) async fn query_plan(read: &CaptureRead) -> Vec<Captured
         (CollectionSubject::Database, servers.collect())
     };
     captured(read, QueryPlanPoint::Tuning, script, sources).await
-}
-
-/// A frame of one object or of one log has one source, which Core gives it.
-fn given_by_core(read: &CaptureRead) -> Vec<String> {
-    read.sources.iter().map(|source| (*source).to_owned()).collect()
-}
-
-/// Every server that the script answers for, by name.
-async fn servers<D: FrozenRequest + Clone>(
-    read: &CaptureRead,
-    request: D,
-    servers: Vec<(&str, CollectionSubject, Replies)>,
-    sources: fn(&Frame<D>) -> Vec<String>,
-) -> Vec<Captured> {
-    let mut captures = Vec::new();
-    for (server, subject, replies) in servers {
-        captures.push(capture(read, request.clone(), &subject, (server.to_owned(), replies), sources).await);
-    }
-    captures
-}
-
-pub(in crate::telemetry) async fn agent_jobs(read: &CaptureRead) -> Vec<Captured> {
-    use crate::jobs::tests::fixtures::{request, server};
-    use culprit_mssql_knowledge::agent_jobs::MssqlAgentObject::{Activity, Services, Sessions};
-    use culprit_mssql_knowledge::agent_jobs::reads::fixture::azure;
-    let instance = || request().0;
-    let scripts = vec![
-        ("SQL Server 2019", instance(), server("15", None)),
-        ("SQL Server 2022 without job activity", instance(), server("16", Some(Activity))),
-        ("a server without agent sessions", instance(), server("15", Some(Sessions))),
-        ("a server without its services", instance(), server("15", Some(Services))),
-        ("Azure SQL Database", CollectionSubject::Database, azure()),
-    ];
-    servers(read, AgentJobsRequest, scripts, |frame| frame.sources.iter().map(|row| row.source.clone()).collect()).await
 }

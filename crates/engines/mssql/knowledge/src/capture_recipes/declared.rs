@@ -5,7 +5,6 @@
 use super::limits;
 use super::uses::Most::{AtMost, StatedNone};
 use super::{CaptureLimit, Uses};
-use crate::agent_jobs;
 use crate::dataset::MssqlDataset;
 use crate::focused_recipe::{self, MssqlFocusedRecipeKind};
 use crate::local_source::Detail;
@@ -351,25 +350,6 @@ const WRITTEN: &[CaptureRead] = &[
             statements: |_, _| Ok(snapshot::shared_operational()),
         },
         reader: Reader::Operational,
-    },
-    CaptureRead {
-        id: "mssql.agent-jobs",
-        version: 2,
-        purpose: RecipePurpose::Investigation,
-        selects: Selects::Dataset(DatasetFields::Jobs),
-        subjects: &[RecipeSubject::Database, RecipeSubject::Shared(SharedResourceKind::Instance)],
-        editions: &[],
-        sources: &agent_jobs::SOURCES,
-        rights: rights::AGENT_JOBS,
-        limit: CaptureLimit::Source(agent_jobs::reads::bounded_budget),
-        uses: Uses::UNMEASURED,
-        builtin_safety: false,
-        measured_profile: false,
-        sql: DeclaredSql {
-            admission: Admission::State(&[Owner::InstanceEpoch, Owner::AzureIdentity]),
-            statements: |_, _| Ok(snapshot::agent_jobs()),
-        },
-        reader: Reader::AgentJobs,
     },
     CaptureRead {
         id: "mssql.cached-runtime",

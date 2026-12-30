@@ -15,7 +15,7 @@ use culprit_mssql_knowledge::{
     reads::Tried,
     request_work::compiler::CompilerLookup,
 };
-use culprit_protocol::{SourcePartition, recipes::RecipeSubject, request_work::RequestOrigin};
+use culprit_protocol::{SourcePartition, request_work::RequestOrigin};
 use futures_util::FutureExt;
 use server::{Answer, HOST, PORT, ScriptedSession, Server};
 use std::panic::AssertUnwindSafe;
@@ -86,38 +86,37 @@ async fn instance(server: Server) -> (SharedResourceIdentity, SourcePartition) {
 /// Each native request has its script here, so a recipe with a new one doesn't compile without it.
 async fn run(read: &CaptureRead) -> Vec<Captured> {
     use capture_recipes::Reader;
-    let shared = matches!(read.subjects, [RecipeSubject::Shared(_)]);
     match read.reader() {
         Reader::Declared(_)
+        | Reader::AgentJobs
         | Reader::BackupHistory
         | Reader::Blocking
         | Reader::BlockingStatements
         | Reader::CacheEntryMemory
         | Reader::Census
-        | Reader::CompilerAdmission
         | Reader::ChangeCapture
         | Reader::Cleanup
+        | Reader::CompilerAdmission
         | Reader::Counters
         | Reader::CurrentExecutionProfile
         | Reader::CurrentRequestWork
-        | Reader::NativeFailures
         | Reader::Deadlocks
         | Reader::LocalPoint
         | Reader::ManagedInstanceHistory
+        | Reader::NativeFailures
         | Reader::PageHolders
         | Reader::PagePopulation
         | Reader::PageWriters
         | Reader::PoolSettings
         | Reader::Processors
-        | Reader::Settings
         | Reader::QueryHistory
-        | Reader::Replication
         | Reader::ReadableSecondaryRecovery
+        | Reader::Replication
         | Reader::RequestMemory
         | Reader::ResourceHistory
+        | Reader::Settings
         | Reader::TaskSpace
         | Reader::WorkerStarvation => unreachable!("the Provider Roster plays what it recorded"),
-        Reader::AgentJobs => frozen::agent_jobs(read).await,
         Reader::Cache(kind) => streamed::cache(read, kind).await,
         Reader::Logical(kind) => streamed::logical(read, kind).await,
         Reader::Operational => frozen::operational::operational(read).await,

@@ -3,6 +3,7 @@ mod decode;
 pub mod inventory;
 pub mod layout;
 mod native;
+pub use inventory::AgentJobs;
 pub use native::{ReadSubject, capture};
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;

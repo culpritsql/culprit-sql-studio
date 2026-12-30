@@ -5,18 +5,6 @@ use crate::resources::{
     reads::{memory_clerks, processors, schedulers, sql, storage_io, tempdb_metadata_memory as tempdb},
 };
 
-/// The jobs of an instance, whose layout query names the permission that its version has.
-pub(crate) fn agent_jobs() -> Vec<String> {
-    use crate::agent_jobs::reads::{layout, sql};
-    let mut statements = sql::templates();
-    statements.extend([
-        layout::query(15),
-        layout::query(16),
-        crate::resources::instance::pressure::instance_pressure_sql(),
-    ]);
-    statements
-}
-
 /// A read that starts once the load of its server or of its database allows it.
 pub(crate) fn under_load(mut object: Vec<String>) -> Vec<String> {
     object.extend([sql::DATABASE.latest(), crate::resources::instance::pressure::instance_pressure_sql()]);

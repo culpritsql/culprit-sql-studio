@@ -22,7 +22,7 @@ impl Seen {
         let sources = sources(capture).into_iter().map(|(name, source)| (name.to_owned(), saved(source)));
         let rows = records.iter().map(|record| {
             let row = row(capture, record);
-            ((row.source.to_owned(), row.key), saved(record))
+            ((row.source.unwrap_or(&capture.source).to_owned(), row.key), saved(record))
         });
         let answer = found_out(capture).map(|answer| ((FOUND_OUT.to_owned(), String::new()), answer));
         Self { sources: sources.collect(), rows: rows.chain(answer).collect() }
@@ -89,7 +89,10 @@ pub(super) fn check(whole: &Seen, partial: &Seen, lacks: &[Lacking], right: &str
                 None => wrong.push(format!("doesn't declare that {place} is missing")),
             }
         }
-        let in_its_source = || names(whole.sources.get(source), partial.sources.get(source));
+        // What the capture found out is about all of its sources.
+        let is_its = |name: &&String| source == FOUND_OUT || *name == source;
+        let names_it = |name: &String| names(whole.sources.get(name), partial.sources.get(name));
+        let in_its_source = || partial.sources.keys().filter(is_its).any(names_it);
         if !places.is_empty() && !names(Some(with), Some(without)) && !in_its_source() {
             wrong.push(format!("doesn't name the right for {places:?}"));
         }

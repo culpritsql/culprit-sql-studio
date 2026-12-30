@@ -31,7 +31,7 @@ impl<'a> From<&'a AgentRow> for AgentRowRef<'a> {
 }
 
 impl<'a> AgentRowRef<'a> {
-    pub(super) fn point(self) -> &'a dyn AgentPoint {
+    pub(crate) fn point(self) -> &'a dyn AgentPoint {
         match self {
             Self::Job(point) => point,
             Self::Step(point) => point,

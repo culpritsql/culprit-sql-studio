@@ -1,7 +1,8 @@
 use std::collections::BTreeSet;
 
 use super::{AgentPoint, CONTEXT, HISTORY, JOBS, MssqlAgentJobsMetadata, MssqlAgentObject, STEPS};
-use culprit_model::{Result, UtcInstant, plan::digest};
+use crate::reads::{ReadRow, Shared, Texts};
+use culprit_model::{MeasurementScope, Result, UtcInstant, plan::digest};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -258,6 +259,23 @@ fn positive_i32(value: &str) -> bool {
 fn native_local_time(value: &str) -> bool {
     native_datetime(value, "0001", 7)
 }
+
+macro_rules! rows_of_the_server {
+    ($($row:ty),*) => {
+        $(impl ReadRow for $row {
+            const TEXTS: Texts<Self> = Texts::None;
+            const SHARED: Shared = Shared::Never;
+            const SCOPE: MeasurementScope = MeasurementScope::Server;
+            fn key(&self) -> Result<String> {
+                self.key()
+            }
+            fn is_valid(&self) -> bool {
+                self.is_valid()
+            }
+        })*
+    };
+}
+rows_of_the_server!(MssqlAgentJob, MssqlAgentStep, MssqlAgentHistory, MssqlAgentContext);
 
 impl AgentPoint for MssqlAgentJob {
     fn source(&self) -> &'static str {

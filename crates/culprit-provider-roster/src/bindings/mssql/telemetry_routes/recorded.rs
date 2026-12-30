@@ -7,7 +7,7 @@ use super::{scheduled::capture, *};
 use crate::mssql::MssqlFact;
 use asked::request;
 use culprit_core::facts::EngineFact;
-use culprit_model::{Error, StateSourceCoverage, coverage::MissingRight, error::SourceRefusal};
+use culprit_model::{Error, SourceState, StateSourceCoverage, coverage::MissingRight, error::SourceRefusal};
 use culprit_mssql::{
     reads::{CUSTOMER_VALUE, PagedRead, PointRead, RECORDED_DATABASE, ReadVisitor, SelectedRead, Tried},
     session::stops_remaining_reads,
@@ -151,8 +151,8 @@ async fn a_read_sends_what_it_declares_and_its_rows_keep_their_promises() {
             }
             reported.extend(sources);
             let mut asked = played.asked.sent;
-            // Some statements are for a login that lacks the right to a part.
-            for lacks in server.rights(read).iter().filter(|lacks| matches!(lacks.needed, Needed::ByParts(_))) {
+            // Some statements are for a login that lacks a right.
+            for lacks in &server.rights(read) {
                 asked.extend(play(read, &request, (server, opened_by), Some(lacks)).await.asked.sent);
             }
             let asked: Vec<_> = asked.iter().map(|sql| as_declared(sql)).collect();
@@ -165,11 +165,16 @@ async fn a_read_sends_what_it_declares_and_its_rows_keep_their_promises() {
             assert!(!found_out.to_string().contains(CUSTOMER_VALUE), "{on} shows a customer's value: {found_out}");
             // It needs no rows of its own if it has the texts of the requests that the earlier poll saw.
             let answers_the_poll = texts_in(&found_out).values().any(|text| text["state"] == "available");
-            assert!(!records.is_empty() || answers_the_poll, "{on}: a recording without a row shows nothing");
+            let has_none = |(_, source): &(&str, Option<&StateSourceCoverage>)| {
+                source.is_some_and(|source| source.state == SourceState::NotApplicable)
+            };
+            let is_shown = !records.is_empty() || answers_the_poll || self::sources(&capture).iter().all(has_none);
+            assert!(is_shown, "{on}: a recording without a row shows nothing");
             let mut keys = BTreeSet::new();
             for record in &records {
                 let row = row(&capture, record);
-                assert!(read.sources.contains(&row.source), "{on}: the row has another source: {}", row.source);
+                let is_declared = row.source.is_none_or(|source| read.sources.contains(&source));
+                assert!(is_declared, "{on}: the row has another source: {:?}", row.source);
                 assert!(keys.insert(row.key.clone()), "{on}: two rows have the same key");
                 assert!(record.is_valid(), "{on}: its own row is invalid");
                 let shown = serde_json::to_string(&exported(&on, &capture, record)).unwrap();
@@ -181,7 +186,7 @@ async fn a_read_sends_what_it_declares_and_its_rows_keep_their_promises() {
                 assert_eq!(serde_json::to_value(again).unwrap(), saved, "{on}: a saved row comes back as another one");
                 let Some(fact) = row.fact else {
                     assert!(!matches!(read.reader(), Reader::Declared(_)), "{on} saved {record:?}");
-                    masks_its_texts(&on, server, &saved);
+                    masks_its_texts(&on, server, record, &saved);
                     continue;
                 };
                 let own_key = if row.is_a_definition { fact.definition_key() } else { fact.sample_key() };
@@ -223,9 +228,10 @@ fn as_declared(sql: &str) -> String {
 }
 
 struct Row<'a> {
-    source: &'a str,
+    /// `None` if the row doesn't say from which source of its capture it is.
+    source: Option<&'a str>,
     key: String,
-    /// `None` if the row is in the form that every engine has, such as a session.
+    /// `None` if the row is in the form that every engine has, such as a session or a counter.
     fact: Option<&'a MssqlFact>,
     is_a_definition: bool,
 }
@@ -233,36 +239,40 @@ struct Row<'a> {
 fn row<'a>(capture: &'a CollectionDescription, record: &'a TelemetryRecord) -> Row<'a> {
     match record {
         TelemetryRecord::Activity(session) => {
-            // The transaction of an idle session is what the poll knows about it, and not its name.
+            // A capture lists a session once, and each of its requests once, so these two find the row again. The whole
+            // native key has the transaction too. A login without the right to see transactions gets the same session
+            // without it, and with that key the test would take it for another one.
             let key = serde_json::to_string(&(&session.key.session, &session.key.request)).unwrap();
-            Row { source: &capture.source, key, fact: None, is_a_definition: false }
+            Row { source: Some(&capture.source), key, fact: None, is_a_definition: false }
         }
         TelemetryRecord::Operational(Observation { source, key, body, .. }) => {
             let fact = match body {
                 ObservationBody::Engine(EngineFact::Mssql(fact)) => Some(fact),
                 _ => None,
             };
-            Row { source: source.as_str(), key: key.clone(), fact, is_a_definition: false }
+            Row { source: Some(source.as_str()), key: key.clone(), fact, is_a_definition: false }
         }
         TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord {
             source,
             key,
             fact: ObjectDefinitionFact::Engine(EngineFact::Mssql(fact)),
             ..
-        }) => Row { source, key: key.clone(), fact: Some(fact), is_a_definition: true },
-        // Every engine has rows like this one. Its key is the one that an export gives it.
+        }) => Row { source: Some(source), key: key.clone(), fact: Some(fact), is_a_definition: true },
+        // Counters, histories and other rows that every engine has. No right changes their name, so the whole native key
+        // counts, which is also the one in an export.
         other => {
             let key = format!("{:?}", other.native_identity());
-            Row { source: &capture.source, key, fact: None, is_a_definition: false }
+            Row { source: None, key, fact: None, is_a_definition: false }
         }
     }
 }
 
 /// The reader of a row that every engine has masks its texts itself, so nobody has to do it later.
-fn masks_its_texts(on: &str, server: &Recorded, saved: &Value) {
+fn masks_its_texts(on: &str, server: &Recorded, record: &TelemetryRecord, saved: &Value) {
     assert!(!saved.to_string().contains(CUSTOMER_VALUE), "{on} shows a customer's value: {saved}");
+    let is_a_session = matches!(record, TelemetryRecord::Activity(_));
     for (at, text) in texts_in(&saved["data"]) {
-        assert!(is_at("**", &at), "{on}: the row has a text at {at}, and no request has one there");
+        assert!(!is_a_session || is_at("**", &at), "{on}: the row has a text at {at}, and no request has one there");
         let said = text["state"] != "available" || server.said(CUSTOMER_VALUE);
         assert!(said, "{on}: CUSTOMER_VALUE has to be in the texts that the server answered");
     }
