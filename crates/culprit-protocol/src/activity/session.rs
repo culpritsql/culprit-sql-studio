@@ -332,3 +332,31 @@ impl<Native: NativeSessionDetails> ActivitySession for ActivitySessionContext<Na
         self.native.as_deref().and_then(Native::transaction_log)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_model::NativeActivityIdentity;
+    use serde_json::{from_value, json};
+
+    /// Both come from the client, so a stored session can hold any text there.
+    #[test]
+    fn a_session_is_valid_only_if_both_names_that_its_client_gave_fit() {
+        let key = ActivityKey {
+            session: NativeActivityIdentity { id: "7".into(), generation: "1".into() },
+            request: None,
+            transaction: None,
+        };
+        let long = "x".repeat(ClientName::MOST_BYTES + 1);
+        for (process, library, is_valid) in
+            [("412", "libmysql", true), ("412", &*long, false), ("", "libmysql", false), ("", &*long, false)]
+        {
+            let session = ActivitySessionContext::<Infallible> {
+                client_process_id: Some(process.into()),
+                client_library: Some(from_value(json!(library)).unwrap()),
+                ..ActivitySessionContext::without_details(SessionLifecycle::Idle)
+            };
+            assert_eq!(session.is_valid_for(&key, true), is_valid, "{process:?}, {} bytes", library.len());
+        }
+    }
+}

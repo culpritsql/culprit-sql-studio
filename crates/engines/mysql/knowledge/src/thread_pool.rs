@@ -216,6 +216,7 @@ impl IncidentCase for StalledGroup {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use culprit_model::native_counters::{CounterRatioGap, CounterRatioKind, CounterRatioSupport, NativeCounterRatio};
 
     const STALLED: MariadbThreadGroup =
         MariadbThreadGroup { group: 2, active: 2, standby: 1, queued: 4, stalled: true };
@@ -233,6 +234,29 @@ mod tests {
         assert_eq!(recorded(|set| set.counters[0].unit = CounterUnit::Bytes), None);
         assert_eq!(recorded(|set| set.identity = NativeIdentity::new("02")), None);
         assert_eq!(recorded(|set| drop(set.counters.pop())), None);
+        // Whatever else is in it, a group has none of it.
+        assert_eq!(recorded(|set| set.counters.push(set.counters[0].clone())), None);
+        assert_eq!(recorded(|set| drop(set.properties.insert("state".into(), "idle".into()))), None);
+        let ratio = || NativeCounterRatio {
+            kind: CounterRatioKind::LockWaitAverageInputs,
+            numerator: None,
+            base: None,
+            support: CounterRatioSupport::Unknown,
+            observed_at: None,
+        };
+        let gap = || CounterRatioGap {
+            key: "ACTIVE_THREADS".into(),
+            raw_value: "-1".into(),
+            native_object: MARIADB_THREAD_POOL_GROUPS.into(),
+            native_name: "ACTIVE_THREADS".into(),
+            native_instance: None,
+            native_type: "1".into(),
+        };
+        let mut with_a_ratio = STALLED.counters().unwrap();
+        with_a_ratio.ratios.push(ratio());
+        let mut with_a_gap = STALLED.counters().unwrap();
+        with_a_gap.ratio_gaps.push(gap());
+        assert_eq!([with_a_ratio, with_a_gap].map(|set| MariadbThreadGroup::recorded_in(&set)), [None, None]);
     }
 
     #[test]

@@ -669,3 +669,55 @@ mod table_engine_tests {
         assert!(!engines.is_clustered("Orders", true));
     }
 }
+
+#[cfg(test)]
+mod statement_tests {
+    use super::*;
+
+    const KINDS: [Kind; 11] = [
+        Kind::Tables,
+        Kind::Indexes,
+        Kind::Columns,
+        Kind::ForeignKeys,
+        Kind::Checks,
+        Kind::Objects,
+        Kind::Triggers,
+        Kind::Partitions,
+        Kind::Statistics,
+        Kind::Histograms,
+        Kind::Sequences,
+    ];
+
+    /// MySQL doesn't know the words, and the statement would fail. On MariaDB a list that can't say which tables it lacks
+    /// waits for each of them, because without them it would look whole.
+    #[test]
+    fn only_a_list_of_mariadb_that_names_the_tables_it_lacks_goes_on_without_them() {
+        for (version, goes_on) in
+            [("11.8.3-MariaDB", &[Kind::Tables, Kind::Indexes, Kind::Sequences][..]), ("8.4.11", &[]), ("5.7.44", &[])]
+        {
+            for kind in KINDS {
+                let sql = kind.query(Flavor::of_version(version), version, 10, HeldTables::LeftOut);
+                let starts = sql.starts_with("/* culprit */ SET STATEMENT lock_wait_timeout = 0");
+                assert_eq!(starts, goes_on.contains(&kind), "{version} {kind:?}: {sql}");
+            }
+        }
+    }
+
+    /// If the server kept more of them than the read takes, a list would seem to lack fewer tables than it does.
+    #[test]
+    fn a_read_takes_as_many_warnings_as_the_server_keeps() {
+        assert!(WITHOUT_WAITING.contains(&format!("max_error_count = {MOST_WARNINGS} ")), "{WITHOUT_WAITING}");
+        assert!(WARNINGS_SQL.ends_with(&format!(" LIMIT {MOST_WARNINGS}")), "{WARNINGS_SQL}");
+    }
+
+    /// A server without the column refuses the whole statement, and the report would have no index.
+    #[test]
+    fn only_a_mysql_that_has_expressions_in_its_indexes_is_asked_for_them() {
+        for (version, asks) in
+            [("5.7.44", false), ("8.0.12", false), ("8.0.13", true), ("8.4.11", true), ("11.8.3-MariaDB", false)]
+        {
+            let sql = index_definitions_query(Flavor::of_version(version), version);
+            assert_eq!(sql.contains("EXPRESSION AS expression"), asks, "{version}: {sql}");
+        }
+    }
+}

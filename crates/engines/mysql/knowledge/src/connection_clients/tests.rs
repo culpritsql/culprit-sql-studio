@@ -13,12 +13,17 @@ const AT: &str = "2026-12-30T14:05:00.000Z";
 const TOO_SMALL_FOR_ALL: &str = "the limit is too small for all of them together";
 
 pub(crate) fn reference(source: &str, set: &NativeCounterSet) -> DiagnosticEvidenceRef {
+    reference_in("read", source, set)
+}
+
+/// The same row in the read with this name.
+pub(crate) fn reference_in(read: &str, source: &str, set: &NativeCounterSet) -> DiagnosticEvidenceRef {
     let stream = TelemetryStream::OperationalSamples;
     let revision = CaptureRevision { outbox_id: "box".into(), owner_epoch: "1".into(), sequence: "1".into() };
     DiagnosticEvidenceRef {
         origin: Default::default(),
-        batch_id: batch_id("read", stream).unwrap(),
-        capture: CaptureIdentity { observation_id: "read".into(), revision: Some(revision) },
+        batch_id: batch_id(read, stream).unwrap(),
+        capture: CaptureIdentity { observation_id: read.into(), revision: Some(revision) },
         manifest_sha256: digest(b"manifest").into(),
         source_scope_id: digest(b"scope"),
         stream,
@@ -31,7 +36,7 @@ pub(crate) fn reference(source: &str, set: &NativeCounterSet) -> DiagnosticEvide
 }
 
 /// A client with this name and so many connections, on a server that allows 100.
-fn client(name: &str, connections: u64, open: u64) -> Rec {
+pub(crate) fn client(name: &str, connections: u64, open: u64) -> Rec {
     Rec::from_values(vec![
         ("login", if name.is_empty() { Value::Null } else { "shop".into() }),
         ("application", if name.is_empty() { Value::Null } else { name.into() }),

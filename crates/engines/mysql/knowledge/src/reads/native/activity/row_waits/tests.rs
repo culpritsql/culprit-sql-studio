@@ -254,6 +254,37 @@ fn a_cut_text_names_who_has_the_row_and_the_number_of_those_who_wait_is_a_lower_
     assert!(polled.rows.iter().all(|row| row.session_context.unnamed_waiters.is_none()));
 }
 
+/// A long queue that the text says nothing about gets one request that stands for everybody in it. The text says enough if it
+/// names somebody of this database, or if it has all who wait and none of them is here.
+#[test]
+fn one_request_stands_for_a_long_queue_only_if_the_text_leaves_open_who_is_in_it() {
+    const LONGEST: u64 = 202;
+    let whole = |parts: &[String]| status("MariaDB", parts);
+    let cut = |parts: &[String]| {
+        let text = format!("... truncated...\n{}--------\nEND OF INNODB MONITOR OUTPUT\n", parts.concat());
+        vec![Rec::from_values(vec![("status", text.as_str().into())])]
+    };
+    let (waits, has_rows) = (|session| waits_in_the_text(session, 2), has_rows_in_the_text);
+    // Those of other databases have the numbers from 900 on.
+    for (case, text, stands_for, counted) in [
+        ("everybody is known, and nobody is here", whole(&[waits(900), has_rows(901)]), None, None),
+        ("nobody who is known is here", cut(&[waits(900), has_rows(901)]), Some(250), None),
+        ("one is here", cut(&[waits(LONGEST), has_rows(901)]), None, None),
+        ("one is here, behind a session that is here too", cut(&[waits(LONGEST), has_rows(1)]), None, Some(1)),
+        ("the same, and everybody is known", whole(&[waits(LONGEST), has_rows(1)]), None, None),
+        ("nobody is known", cut(&[has_rows(1)]), Some(250), None),
+    ] {
+        let rows = (3..=LONGEST).map(|id| runs(id, id, 250)).chain([has_a_transaction(1)]).collect();
+        let answers = vec![Ok(text), no_client()];
+        let polled = poll(&server(MARIADB, true), &mut EarlierPolls::default(), rows, answers);
+        let unnamed: Vec<_> = polled.rows.iter().filter_map(|row| row.session_context.unnamed_waiters).collect();
+        assert_eq!(unnamed.first().map(|one| one.waiters.at_least), stands_for, "{case}");
+        assert!(unnamed.len() <= 1, "{case}: {unnamed:?}");
+        let behind_it = polled.rows[polled.at(1)].session_context.waiters;
+        assert_eq!(behind_it.map(|waiters| waiters.at_least), counted, "{case}");
+    }
+}
+
 /// The second way. The one that ran longest stands for all of them, and nobody says that it waits.
 #[test]
 fn a_queue_that_no_text_names_is_counted_and_says_why() {

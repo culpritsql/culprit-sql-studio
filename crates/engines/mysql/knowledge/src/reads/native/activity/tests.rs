@@ -330,7 +330,10 @@ fn a_request_that_waits_is_found_also_while_the_list_of_the_transactions_is_old(
     let rows = |now| {
         let listed = in_transaction(after(1, 40, now), 421, 45_000, Some(40_000));
         let idle = row(2, "Sleep", false).with_fields(&[("elapsed_ps", 9_000_000_000_000u64.into())]);
-        vec![listed, idle, after(3, 5, now), after(4, 30, now), after(5, 0, now)]
+        // Its last statement has ended, and the next one hasn't begun.
+        let between = row_with(6, "Query", false, &[("elapsed_ps", 50_000_000_000_000u64.into())])
+            .with_fields(&[("row_waits_now", now.into()), ("row_waits_listed", 1u64.into())]);
+        vec![listed, idle, after(3, 5, now), after(4, 30, now), after(5, 0, now), between]
     };
     let answer = |thread: u64, waits| Rec::from_values(vec![("thread_id", thread.into()), ("waits", waits)]);
     crate::reads::testing::complete(async {

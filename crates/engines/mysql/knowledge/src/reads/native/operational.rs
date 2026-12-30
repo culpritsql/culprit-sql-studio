@@ -348,6 +348,18 @@ mod tests {
     use super::*;
     use crate::reads::session::Value;
 
+    /// The names of the applications are in an instrument. A server that keeps none, or a login that may not read it, still
+    /// says who has the connections.
+    #[test]
+    fn the_list_of_the_clients_asks_for_applications_only_where_the_server_can_tell_them() {
+        for (flavor, version) in [(Flavor::Mysql, "8.4.6"), (Flavor::Mariadb, "11.8.9-MariaDB")] {
+            for (way, asks) in [(Way::Usual, true), (Way::WithoutInstruments, false)] {
+                let sql = Kind::Clients.query(flavor, version, 10, way);
+                assert_eq!(sql.contains("session_connect_attrs"), asks, "{version}: {sql}");
+            }
+        }
+    }
+
     #[test]
     fn a_transaction_without_a_known_age_keeps_everything_else() {
         let row = |age| {

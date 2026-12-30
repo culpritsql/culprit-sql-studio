@@ -283,10 +283,14 @@ impl MysqlAdmissionFrame {
 
 #[cfg(test)]
 mod tests {
-    use super::{FLUSH_AGE, REFUSALS, SOURCE, recorded_status};
+    use super::*;
+    use crate::connection_clients::{
+        counter_set,
+        tests::{client, reference_in},
+    };
     use culprit_model::{
-        MeasurementScope, NativeIdentity,
-        native_counters::{CounterNature, CounterUnit, MeasurementValue, NativeCounterSample, NativeCounterSet},
+        ErrorCode, StateSourceCoverage,
+        native_counters::{CounterNature, CounterUnit, NativeCounterSample},
     };
 
     #[test]
@@ -321,5 +325,81 @@ mod tests {
         assert!(serde_json::from_value::<NativeCounterSet>(wire).is_err());
         set.counters[0].value = MeasurementValue::Real(1.0);
         assert!(recorded_status(REFUSALS, &set).is_none());
+    }
+    /// What a read says that began in this minute and took one second. The server has run for days.
+    fn frame(
+        read: &str,
+        minute: u32,
+        refused: u64,
+        who: Option<&str>,
+        list: StateSourceCoverage,
+    ) -> MysqlAdmissionFrame {
+        let status = |name: &str, value: u64| {
+            let (unit, nature) = status_spec(name).unwrap().measurement();
+            let sample = NativeCounterSample::gauge(name, value, unit, MeasurementScope::Server, SOURCE, name);
+            NativeCounterSet {
+                identity: NativeIdentity::new(name),
+                scope: MeasurementScope::Server,
+                counters: vec![NativeCounterSample { nature, ..sample }],
+                ratios: vec![],
+                ratio_gaps: vec![],
+                properties: [("counter_member".into(), "a".repeat(64))].into(),
+            }
+        };
+        let sets = [status(REFUSALS, refused), status(FLUSH_AGE, 900_000)];
+        let until = format!("2026-12-30T14:{minute:02}:01.000Z");
+        let mut samples = AdmissionSamples::default();
+        for set in &sets {
+            samples.record(set, &reference_in(read, SOURCE, set)).unwrap();
+        }
+        if let Some(who) = who {
+            let set = counter_set(&client(who, 60, 97)).unwrap();
+            samples.record_client(&until, &set, &reference_in(read, connection_clients::SOURCE, &set)).unwrap();
+        }
+        let snapshot = StateSnapshotDescription {
+            dataset: (),
+            observed_from: format!("2026-12-30T14:{minute:02}:00.000Z"),
+            observed_until: until,
+            records: 3,
+            sources: vec![StateSourceCoverage::collected(SOURCE.into(), 2), list],
+        };
+        samples.finish(&snapshot).unwrap()
+    }
+
+    fn listed() -> StateSourceCoverage {
+        StateSourceCoverage::collected(connection_clients::SOURCE.into(), 1)
+    }
+
+    /// The counters came, and the list of the clients didn't. Only its own source can say why.
+    #[test]
+    fn a_missing_list_of_the_clients_says_why_it_is_missing() {
+        let denied =
+            StateSourceCoverage::unavailable(connection_clients::SOURCE.into(), ErrorCode::PermissionDenied, None);
+        let clients = frame("later", 5, 9, None, denied.clone()).clients;
+        assert_eq!(clients, ConnectionClients::Unseen { gap: Some(Box::new(denied)) });
+        assert_eq!(frame("later", 5, 9, None, listed()).clients, ConnectionClients::Unseen { gap: None });
+    }
+
+    /// A saved incident can come from outside. It is only that of this read if all of it is.
+    #[test]
+    fn a_read_shows_only_the_refusals_that_it_has_itself() {
+        type Change = fn(&mut MysqlConnectionRefusalInterval);
+        let later = frame("later", 5, 9, Some("nightly"), listed());
+        let shown = later.change(&frame("earlier", 0, 4, Some("web"), listed())).unwrap();
+        assert!(later.contains_after(&shown));
+        let changes: [(&str, Change); 6] = [
+            ("another server", |shown| shown.member = "b".repeat(64)),
+            ("another time", |shown| shown.observed_until = "2026-12-30T14:06:00.000Z".into()),
+            ("another number", |shown| shown.after.value = Counter::new(10)),
+            ("another reset", |shown| shown.seconds_since_flush.value = Counter::new(900_001)),
+            ("other clients", |shown| shown.clients = ConnectionClients::Unseen { gap: None }),
+            ("no increase", |shown| shown.before.value = Counter::new(9)),
+        ];
+        for (what, change) in changes {
+            let mut other = shown.clone();
+            change(&mut other);
+            assert_eq!(other.increase().is_none(), what == "no increase", "{what}");
+            assert!(!later.contains_after(&other), "{what}");
+        }
     }
 }

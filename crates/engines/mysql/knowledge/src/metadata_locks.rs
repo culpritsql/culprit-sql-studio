@@ -509,6 +509,28 @@ mod tests {
         assert!(!ticket(Some("0")).is_valid() && !ticket(Some("other")).is_valid());
     }
 
+    /// The server can leave out any part of a transaction. What it says is kept, and nothing at all is no transaction.
+    #[test]
+    fn one_known_part_is_enough_for_a_transaction() {
+        use crate::reads::session::{Rec, Value};
+        let parts = || -> [(&'static str, Value); 4] {
+            [
+                ("transaction_event_id", 2u64.into()),
+                ("transaction_timer_start", 9_000u64.into()),
+                ("transaction_state", "ACTIVE".into()),
+                ("transaction_end_event_id", 8u64.into()),
+            ]
+        };
+        let with = |known: Option<&str>| {
+            let kept = |(part, value)| (part, if known == Some(part) { value } else { Value::Null });
+            decode_transaction(&Rec::from_values(parts().map(kept).into())).unwrap()
+        };
+        assert_eq!(with(None), None);
+        for (part, _) in parts() {
+            assert!(with(Some(part)).is_some(), "{part}");
+        }
+    }
+
     #[test]
     fn retained_metadata_tickets_match_only_their_original_request_database_and_window() {
         let observed_at = "2026-01-03T00:00:00Z";

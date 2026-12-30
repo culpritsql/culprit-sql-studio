@@ -207,6 +207,22 @@ mod tests {
         assert!(!no_clock.read_only.unwrap());
     }
 
+    /// Many tables, or one that somebody holds, cost the report the size of the database. Anything else says that the server
+    /// can't be read.
+    #[test]
+    fn a_database_whose_size_took_too_long_is_read_without_it() {
+        let after_the_size = |size: Result<Vec<Rec>>| {
+            let rest = [uptime(), started(), native(1305), flag("v", 0)];
+            let mut read = Read::with([server(MYSQL, &[]), size].into_iter().chain(rest).collect());
+            complete(probe(&mut read, Target { host: HOST, port: 3306, database: Some("shop") }))
+        };
+        assert_eq!(after_the_size(flag("size", 4_096)).unwrap().size_bytes, Some(4_096.0));
+        let slow = after_the_size(Err(Error::new(ErrorCode::Timeout, "too long"))).unwrap();
+        assert_eq!((slow.size_bytes, slow.database.as_str()), (None, "shop"));
+        let lost = after_the_size(Err(Error::new(ErrorCode::ConnectionFailed, "lost")));
+        assert_eq!(lost.err().map(|error| error.code), Some(ErrorCode::ConnectionFailed));
+    }
+
     #[test]
     fn what_a_server_does_not_have_is_an_answer() {
         for code in [1046, 1305, 1370] {

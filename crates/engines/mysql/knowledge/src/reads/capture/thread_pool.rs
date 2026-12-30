@@ -200,22 +200,24 @@ mod tests {
         (groups, coverage)
     }
 
-    const POOL: (&str, u32, bool) = ("pool-of-threads", 4 * MAX_GROUPS, true);
+    /// So many groups fit into one page of the answer.
+    const MOST: u32 = 512;
+    const POOL: (&str, u32, bool) = ("pool-of-threads", 4 * MOST, true);
 
     /// The server puts the group that stands still first.
     #[test]
     fn an_answer_with_too_many_groups_in_trouble_keeps_the_first_ones_and_says_that_it_is_cut() {
-        let listed = (0..=MAX_GROUPS).map(|at| group(2 * MAX_GROUPS - at)).collect();
+        let listed = (0..=MOST).map(|at| group(2 * MOST - at)).collect();
         let (groups, coverage) = observed(POOL, Some(Ok(listed)));
-        assert_eq!((groups.len() as u32, coverage.stopped), (MAX_GROUPS, Some(CollectionStop::RowLimit)));
+        assert_eq!((groups.len() as u32, coverage.stopped), (MOST, Some(CollectionStop::RowLimit)));
         assert!(!coverage.complete_scope);
-        assert!(groups.iter().all(|group| group.stalled_group().is_some() && group.group > MAX_GROUPS));
+        assert!(groups.iter().all(|group| group.stalled_group().is_some() && group.group > MOST));
     }
 
     /// The groups that take their work come last, so one of them shows that all behind it do too.
     #[test]
     fn one_working_group_at_the_end_of_the_answer_shows_that_the_others_work() {
-        let works = (0..MAX_GROUPS - 1).map(|id| group_with(id, 0, false));
+        let works = (0..MOST - 1).map(|id| group_with(id, 0, false));
         let listed = [group(1_500), group_with(700, 1, false)].into_iter().chain(works).collect();
         let (groups, coverage) = observed(POOL, Some(Ok(listed)));
         assert_eq!(groups.iter().map(|group| group.group).collect::<Vec<_>>(), [700, 1_500]);
@@ -228,6 +230,7 @@ mod tests {
         for (server, listed, state) in [
             (("one-thread-per-connection", 1, true), None, SourceState::NotApplicable),
             (("pool-of-threads", 2, false), None, SourceState::Unavailable),
+            (("pool-of-threads", 0, true), None, SourceState::Unavailable),
             (("pool-of-threads", 2, true), Some(vec![group(0)]), SourceState::Collected),
             (("pool-of-threads", 2, true), Some(works()), SourceState::Empty),
         ] {

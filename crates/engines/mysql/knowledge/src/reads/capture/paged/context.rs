@@ -114,9 +114,6 @@ impl PagedRead {
 
     async fn final_metadata(&self, reader: &mut impl QueryRead, host: &impl CaptureHost) -> Result<Metadata> {
         let target = host.target();
-        if host.profile().is_some() && !(self.is_guarded() && self.generation.is_some()) {
-            return Err(CollectionStop::SourceChanged.error());
-        }
         match self.generation {
             Some(generation) => self.read_metadata(&mut SameConnection::new(reader, generation)?, target).await,
             None => self.read_metadata(reader, target).await,
@@ -133,6 +130,7 @@ impl PagedRead {
         let after = self.final_metadata(reader, host).await?;
         host.check_profile()?;
         let before = self.metadata()?;
+        // A read with a profile has a session, because `bind_owner` refuses one without.
         let execution = if self.generation.is_some() {
             let context = before.activity_context(&after)?;
             if let Some(profile) = host.profile() {

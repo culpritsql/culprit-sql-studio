@@ -25,7 +25,7 @@ use crate::{
             activity::{client_waits, payload, test_support as actor},
             galera::tests::status_rows,
             group_replication::tests as group,
-            locks::metadata_context::tests::endpoint,
+            locks::metadata_context::tests::{endpoint, ticket},
             metadata::Metadata,
             scheduled_events::test_support as events,
             session_memory::tests as memory,
@@ -88,6 +88,8 @@ struct Host {
     waits_for_client: bool,
     /// The login may read the tables and see all sessions, but not what `performance_schema` says of them.
     hides_held: bool,
+    /// Whether an entry of its list of table locks says something that no server should, at the first look and the second.
+    unread_lock: [bool; 2],
 }
 
 /// Only the statement that leaves out the tables that a change holds has the first, and the ones that name the application
@@ -309,7 +311,13 @@ impl Session {
             _ if sql == lock_capture::table_queues::sql(self.host.flavor(), self.host.version) => {
                 [(2u64, "SHARED_WRITE", "GRANTED"), (1, "EXCLUSIVE", "PENDING")].map(contested).into()
             }
-            _ if sql.contains("OWNER_EVENT_ID") => endpoint(AT),
+            _ if sql.contains("OWNER_EVENT_ID") => {
+                // This statement is the last one sent, so the first look finds itself alone.
+                let look = self.sent.iter().filter(|sent| *sent == sql).count() - 1;
+                let is_unread = self.host.unread_lock.get(look) == Some(&true);
+                let unread = is_unread.then(|| ticket(4, 4, "", "GRANTED"));
+                endpoint(AT).into_iter().chain(unread).collect()
+            }
             _ if sql == crate::activity::selected_request_query(payload::COLUMNS, 2) => {
                 let waits_for_a_row = without_list || self.host.left_out || self.host.prepared_owner;
                 vec![if waits_for_a_row { updating() } else { waiter() }]
@@ -747,6 +755,23 @@ fn a_question_that_reaches_its_limit_keeps_who_is_in_the_way_and_says_what_it_di
                 assert_eq!(CollectionStop::from_error(&error), CollectionStop::QueryLimit, "{version}: {limit}");
             }
         }
+    }
+}
+
+/// The entry that nobody can read may be the one in the way. So the answer names the others and says that it isn't sure.
+#[test]
+fn a_table_lock_that_cannot_be_read_is_said_whichever_look_had_it() {
+    let unclear = MissingPart { part: AnswerPart::Locks, reason: MissingReason::UnclearLock };
+    for unread_lock in [[false, false], [true, false], [false, true], [true, true]] {
+        let host = Host { version: "8.4.6", instrumented: true, unread_lock, ..Default::default() };
+        let request = complete(blocked_request(&host, true)).unwrap();
+        let (answer, _) = answer_within(u32::MAX, host, &request).unwrap();
+        let has_unread = unread_lock != [false, false];
+        assert_eq!(answer.missing.contains(&unclear), has_unread, "{unread_lock:?}: {:?}", answer.missing);
+        let waits = answer.frame.rows.iter().filter_map(|row| row.wait.as_ref()?.resources.as_ref()).flatten();
+        let points: Vec<_> = waits.filter_map(|lock| lock.native.as_deref()).collect();
+        let [point] = points.as_slice() else { panic!("one list of the locks: {points:?}") };
+        assert_eq!((point.snapshot_complete, point.tickets.len()), (!has_unread, 3), "{unread_lock:?}");
     }
 }
 

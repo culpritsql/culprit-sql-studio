@@ -208,6 +208,27 @@ mod tests {
         assert_eq!(counters[1].value, MeasurementValue::count(0));
     }
 
+    /// MySQL 8 gives a table that it couldn't open the largest number of rows and no bytes. A full table with an estimate like
+    /// that, or an empty one, isn't such a table.
+    #[test]
+    fn only_a_table_with_the_largest_number_of_rows_and_no_bytes_was_not_opened() {
+        for (rows, bytes, was_opened) in
+            [(NO_TABLE, 0_u64, false), (NO_TABLE, 16_384, true), (0, 0, true), (12, 16_384, true)]
+        {
+            let row = Rec::from_values(vec![
+                ("name", "orders".into()),
+                ("table_name", "orders".into()),
+                ("engine", "InnoDB".into()),
+                ("row_estimate", rows.into()),
+                ("data_bytes", bytes.into()),
+            ]);
+            for kind in [Kind::Tables, Kind::Partitions] {
+                let named = unopened(kind, &row, "shop").unwrap();
+                assert_eq!(named.is_none(), was_opened, "{kind:?} with {rows} rows and {bytes} bytes: {named:?}");
+            }
+        }
+    }
+
     #[test]
     fn routine_decoder_keeps_native_namespaces_without_definition_text() {
         let bind = |routine_type| {

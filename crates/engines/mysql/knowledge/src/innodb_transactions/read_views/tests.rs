@@ -11,9 +11,9 @@ use culprit_model::SourceFailure;
 
 const BEFORE: &str = "2026-12-30T14:00:00.000Z";
 const AT: &str = "2026-12-30T14:05:00.000Z";
-const LIST: Asked = Asked::List { with_application: true };
+pub(crate) const LIST: Asked = Asked::List { with_application: true };
 
-fn transaction(session: &str, surely: u64, seconds: impl Into<Value>) -> Rec {
+pub(crate) fn transaction(session: &str, surely: u64, seconds: impl Into<Value>) -> Rec {
     Rec::from_values(vec![
         ("id", "421".into()),
         ("session_id", session.into()),
@@ -93,6 +93,24 @@ fn a_transaction_of_unknown_age_is_never_blamed() {
     assert_eq!(blamed(&found), None);
     let text = said(&found);
     assert!(text.contains("Session 42 has a transaction open.") && text.contains("doesn't say since when"), "{text}");
+    // Next to one whose age is known, nobody can say that it's the oldest.
+    let (unknown, known) = (|| transaction("42", 0, Value::Null), || transaction("7", 0, 5u64));
+    for rows in [[unknown(), known()], [known(), unknown()]] {
+        let PurgeHolder::CanHold { holder } = holder(&rows, None) else { panic!("two that can") };
+        assert_eq!(holder.session, "7");
+    }
+}
+
+/// A stored capture can come from outside, and then a number of something else would become an age.
+#[test]
+fn an_age_is_only_what_the_list_of_the_transactions_calls_so() {
+    let Ok(Answer::Holder(set)) = answer(&transaction("42", 1, 151u64), LIST) else { panic!("a transaction") };
+    assert!(HolderRows::default().record(AT, &set).is_ok());
+    for (key, object) in [("rows", SOURCE), ("seconds", "another-list")] {
+        let mut other = set.clone();
+        (other.counters[0].key, other.counters[0].native_object) = (key.into(), object.into());
+        assert!(HolderRows::default().record(AT, &other).is_err(), "{key} of {object}");
+    }
 }
 
 #[test]

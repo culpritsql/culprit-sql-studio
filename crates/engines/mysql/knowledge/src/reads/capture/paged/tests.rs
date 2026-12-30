@@ -122,3 +122,75 @@ fn an_unmeasured_member_counter_keeps_its_status_identity_on_a_native_page() {
     assert!(selected.accepts(Operation::Status.source(), &reading));
     assert!(!selected.accepts(Operation::InnoDb.source(), &reading));
 }
+
+/// Two answers are of one server only if the server names itself and the driver knows its session. Without both, a capture
+/// says nothing about its server instead of something that nobody has checked.
+#[test]
+fn a_capture_names_its_server_only_if_the_server_and_the_session_are_known() {
+    let member = crate::instance::resource(Flavor::Mysql, "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee").unwrap();
+    for (member, session, names_it) in
+        [(Some(&member), Some(7), true), (Some(&member), None, false), (None, Some(7), false), (None, None, false)]
+    {
+        for (asked, kind) in [("settings", MysqlSnapshotKind::Settings), ("counters", MysqlSnapshotKind::Operational)] {
+            let meta = Metadata { member: member.cloned(), ..native::activity::test_support::metadata() };
+            let mut read = PagedRead::new(kind, &CollectionBudget::default());
+            let context = read.bind_owner(&meta, None, session, session).unwrap();
+            assert_eq!(context.is_some(), names_it, "{asked} {member:?} {session:?}");
+            // Whose settings they are, only the settings say.
+            let product = names_it && kind == MysqlSnapshotKind::Settings;
+            assert_eq!(read.settings_frame(&meta).is_some(), product, "{asked} {member:?} {session:?}");
+        }
+    }
+}
+
+/// A list of indexes that reached its limit of rows didn't come to the tables after its last one. So nobody knows whether the
+/// server could open them, and only one before that is missing because it was locked.
+#[test]
+fn a_cut_list_names_no_table_that_it_did_not_come_to() {
+    use super::table_list::TableList;
+    use crate::reads::session::FOUND_LOCKED;
+    use culprit_model::coverage::{SourcePart, UnopenedTables};
+    use culprit_protocol::list_parts::Took;
+
+    let index_of = |table: &str, columns: u64| {
+        let column = |seq: u64| {
+            Rec::from_values(vec![
+                ("table_name", table.into()),
+                ("index_name", "PRIMARY".into()),
+                ("non_unique", "0".into()),
+                ("seq", seq.to_string().into()),
+                ("column_name", format!("part_{seq}").into()),
+                ("collation", "A".into()),
+                ("sub_part", Value::Null),
+                ("index_type", "BTREE".into()),
+                ("visible", "YES".into()),
+                ("cardinality", 5_u64.into()),
+            ])
+        };
+        (1..=columns).map(column).collect::<Vec<_>>()
+    };
+    let unopened = |saved: usize, columns: u64, locked: usize| {
+        let limits = ListLimits {
+            statement: Duration::from_secs(1),
+            read: Duration::from_secs(15),
+            statements: 20,
+            rows: saved,
+            slow_statement: SlowStatement::EndsTheList,
+        };
+        let took = Took { statement: Duration::from_millis(1), read: Duration::from_millis(1) };
+        let mut list = TableList::new(Kind::Indexes, true, limits);
+        let names = ["a", "b", "c", "d"].map(|name| Rec::from_values(vec![("name", name.into())]));
+        list.rows(names.into(), true, "shop").unwrap();
+        list.complete(took, &[]);
+        let answer = ["a", "c"].into_iter().flat_map(|table| index_of(table, columns)).collect();
+        list.rows(answer, true, "shop").unwrap();
+        list.complete(took, &vec![FOUND_LOCKED; locked]);
+        list.part()
+    };
+    let without = |names: &[&str]| UnopenedTables::new(names.len() as u64, names.iter().map(ToString::to_string));
+    // Four rows of the server for each index, and one more than it saves: eight rows are the limit.
+    let Some(SourcePart::WithoutUnopened { tables, rest: Some(_) }) = unopened(1, 4, 1) else { panic!("a cut list") };
+    assert_eq!(tables, without(&["b"]), "the list ended at c");
+    let Some(SourcePart::WithoutUnopened { tables, .. }) = unopened(100, 4, 2) else { panic!("a list to its end") };
+    assert_eq!(tables, without(&["b", "d"]));
+}
