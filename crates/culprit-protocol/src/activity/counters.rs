@@ -19,6 +19,10 @@ pub struct ActivityCounters {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub page_server_reads: Option<Counter>,
+    /// The rows that the running statement has sent to its client so far.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub rows_sent: Option<Counter>,
 }
 impl ActivityCounters {
     pub fn is_valid(&self) -> bool {
@@ -38,6 +42,7 @@ impl ActivityCounters {
             (self.physical_reads, before.physical_reads),
             (self.writes, before.writes),
             (self.page_server_reads, before.page_server_reads),
+            (self.rows_sent, before.rows_sent),
         ]
         .into_iter()
         .filter_map(|(now, earlier)| now.zip(earlier));

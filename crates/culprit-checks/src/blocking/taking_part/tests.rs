@@ -276,7 +276,7 @@ fn who_has_memory_while_its_client_does_not_read_holds_the_others_up() {
     waits_on(&mut idle, vec![]);
     idle.wait.as_mut().unwrap().native_type = Some(CLIENT_WAIT.into());
     let rows = [waits_for_memory("60"), idle, with_memory(request("62"), 4_096)];
-    let rules = WaitRules { client_output: Some(CLIENT_WAIT), ..WaitRules::NONE };
+    let rules = WaitRules { client_output: &[CLIENT_WAIT], ..WaitRules::NONE };
     let holders = |rules: &WaitRules| {
         let taken =
             seen(&rows, true, |seen| taking_part(&seen.with_wait_rules(rules), &rows[0].key, None, &ENGINE).unwrap());

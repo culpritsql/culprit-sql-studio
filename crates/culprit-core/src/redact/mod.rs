@@ -41,7 +41,7 @@ pub fn is_public_progress_wait(profile: &culprit_model::Profile, wait: &str) -> 
         return false;
     }
     let rules = crate::own_policies(profile.id).wait_rules;
-    let exact_native_wait = rules.client_output.is_some_and(|w| trimmed.eq_ignore_ascii_case(w))
+    let exact_native_wait = rules.client_output.iter().any(|wait| trimmed.eq_ignore_ascii_case(wait))
         || rules.mechanism(trimmed).is_some()
         || rules.commit_stage(trimmed).is_some();
     exact_native_wait || profile.is_public_progress_wait(trimmed)

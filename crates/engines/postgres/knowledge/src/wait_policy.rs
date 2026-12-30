@@ -12,7 +12,7 @@ use crate::settings::{IO_TIMING, io_timing_disabled, timing_change};
 use culprit_protocol::wait_semantics::WaitRules;
 
 pub static RULES: WaitRules = WaitRules {
-    client_output: Some("Client: ClientWrite"),
+    client_output: &["Client: ClientWrite"],
     mechanism_for: |_| None,
     class_for: crate::family::activity::wait_class,
     commit_stage_for: crate::commit_evidence::wait_stage,

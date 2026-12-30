@@ -274,7 +274,7 @@ impl DiagnosticSignal {
     }
 
     fn source_produces_client_output(id: &culprit_model::EngineId) -> bool {
-        crate::own_policies(id).wait_rules.client_output.is_some()
+        !crate::own_policies(id).wait_rules.client_output.is_empty()
     }
 
     pub fn is_valid(&self) -> bool {

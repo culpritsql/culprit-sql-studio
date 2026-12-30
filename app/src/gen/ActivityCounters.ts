@@ -6,4 +6,8 @@ export type ActivityCounters = { resources?: RequestResourceCounters, cpu_ms: Co
 /**
  * Native request-lifetime page-server reads. No statement attribution, elapsed time or cache-miss inference.
  */
-page_server_reads?: Counter, };
+page_server_reads?: Counter, 
+/**
+ * The rows that the running statement has sent to its client so far.
+ */
+rows_sent?: Counter, };
