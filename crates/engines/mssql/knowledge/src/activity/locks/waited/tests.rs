@@ -1,6 +1,7 @@
 use super::*;
 use crate::row::{NativeRow, Val};
 use crate::session::scripted::FakeRead;
+use culprit_model::error::SourceRefusal;
 
 /// OBJECT_NAME waits for an object that somebody is changing, and one of them would cost every lock of the list. SQL
 /// Server lists all of its locks for each read of them.
@@ -20,7 +21,11 @@ fn the_names_of_locks_never_wait_for_an_object_that_is_being_changed() {
 fn locks_are_listed_only_while_a_request_or_one_of_its_parallel_tasks_can_wait_for_one() {
     let sql = lock_waits_sql();
     let (condition, listed) = sql.split_once(" INSERT @waits SELECT request_session_id,request_mode").unwrap();
-    assert!(condition.contains("IF NOT EXISTS(SELECT 1 FROM sys.dm_exec_requests WHERE session_id<>@@SPID"), "{sql}");
+    assert!(
+        condition.contains("=1 AND NOT EXISTS(SELECT 1 FROM sys.dm_exec_requests WHERE session_id<>@@SPID"),
+        "{sql}"
+    );
+    assert!(condition.contains(&format!("IF ({SERVER_STATE})=1 AND ")), "only its own requests say nothing: {sql}");
     assert!(condition.contains(" SET @list='read';\nELSE\nBEGIN\n"), "nobody waits, and that is known: {sql}");
     assert!(condition.contains("(wait_type LIKE 'LCK[_]M%' OR wait_type LIKE 'CX%'))"), "{sql}");
     assert!(
@@ -50,5 +55,7 @@ async fn a_list_of_locks_that_was_not_read_is_not_an_empty_one() {
     assert_eq!(waiting.cost.cpu_ms, Some(400), "Live rests for as long as that asks for");
     assert_eq!(waiting.waits.iter().map(|wait| wait.session.as_str()).collect::<Vec<_>>(), ["61"]);
     let refused = read(vec![row("refused", Val::Null)]).await.unwrap_err();
+    let named = refused.diagnostic().unwrap().refusal.clone();
+    assert_eq!(named, Some(SourceRefusal::missing_right(crate::rights::SERVER_STATE)));
     assert!(refused.hint.unwrap().contains("##MS_ServerStateReader##"), "the right in an elastic pool");
 }

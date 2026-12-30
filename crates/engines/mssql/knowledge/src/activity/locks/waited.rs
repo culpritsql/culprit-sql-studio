@@ -1,5 +1,6 @@
 //! The locks that the blocked sessions of a live view wait for.
 use super::list::{LockList, unless_refused};
+use crate::activity::reads::visibility::SERVER_STATE;
 use crate::changing_modules;
 use crate::row::{invalid_data, optional_integer};
 use crate::session::{SqlServerSession, rows as query};
@@ -22,14 +23,15 @@ const LISTED_WAITS: &str = "  INSERT @waits SELECT request_session_id,request_mo
 /// names of this database come from sys.objects, and those of others only from objects that nobody is changing.
 ///
 /// The list is read only if somebody waits. A parallel request reports that it waits for its own tasks, and one of those can
-/// wait for a lock.
+/// wait for a lock. A login that sees only its own requests can't tell whether somebody waits, so it asks for the list and is
+/// refused.
 fn lock_waits_sql() -> String {
     let named = changing_modules::named("w.database_id", "w.entity");
     format!(
         r#"
 DECLARE /* culprit */ @waits TABLE(session_id smallint,mode nvarchar(60),resource nvarchar(60),database_id int,entity bigint);
 DECLARE @list varchar(10);
-IF NOT EXISTS(SELECT 1 FROM sys.dm_exec_requests WHERE session_id<>@@SPID AND(wait_type LIKE 'LCK[_]M%' OR wait_type LIKE 'CX%'))
+IF ({SERVER_STATE})=1 AND NOT EXISTS(SELECT 1 FROM sys.dm_exec_requests WHERE session_id<>@@SPID AND(wait_type LIKE 'LCK[_]M%' OR wait_type LIKE 'CX%'))
  SET @list='read';
 ELSE
 BEGIN
