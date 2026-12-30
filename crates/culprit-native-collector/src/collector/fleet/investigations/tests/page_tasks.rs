@@ -138,7 +138,7 @@ async fn intent(runtime: &Runtime) -> DiagnosticInvestigationIntent {
 }
 
 /// Lets the login ask this question too, at the same measured cost.
-fn also_asks(fixture: &mut Harness, selector: FocusedRecipeKind) {
+pub(super) fn also_asks(fixture: &mut Harness, selector: FocusedRecipeKind) {
     let mut recipe = fixture.backend.recipe.clone();
     recipe.id = format!("fixture.also-{}", fixture.backend.additional_recipes.len());
     recipe.selector = RecipeSelector::Focused(selector);

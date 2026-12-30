@@ -1,13 +1,14 @@
 //! A current lock closure may explain its exact original request; it never proves historical recovery.
 use super::{DiagnosticCheckpoint, DiagnosticFocusUpdate, focused_checkpoint, invalid};
+use crate::facts::RequestWorkRules;
 use crate::telemetry::{
-    ActivityFrameEvidence, ActivityObservation, CollectionDescription, DiagnosticActivityRow, DiagnosticEpisode,
-    DiagnosticInvestigationIntent, DiagnosticReport,
+    ActivityFrameEvidence, ActivityObservation, ActivityRequestFocus, CollectionDescription, DiagnosticActivityRow,
+    DiagnosticEpisode, DiagnosticInvestigationIntent, DiagnosticReport,
 };
 use culprit_checks::blocking::remember_texts;
 use culprit_model::error::Result;
 use culprit_model::identity::{FocusedRequestBinding, FocusedRequestMembership};
-use culprit_protocol::activity::ChainRead;
+use culprit_protocol::activity::{ChainRead, WorkText};
 use culprit_protocol::diagnostic_revision::{FocusResult, NewAnswer};
 use culprit_protocol::{DiagnosticAnalysisStatus, collector_fleet::DiagnosticAnalysisIssue};
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeRecordIdentity};
@@ -34,17 +35,24 @@ pub fn analyze_diagnostic_blocking(
     let update = checkpoint.apply(
         [&result.focus.parent],
         |before| before.analysis.needs_work() && before.matches_blocking_focus(&result.focus),
-        |_| {
-            let known = result.chain.answers.iter().any(|answer| answer.is_known());
+        |before| {
+            let own_text = answered.text_of(&result.focus.original).filter(|text| text.is_known());
+            let known = own_text.is_some() || result.chain.answers.iter().any(|answer| answer.is_known());
             let found = |found: FocusResult<DiagnosticReport>| found.with_answer(NewAnswer::of(&answered));
             let late = result.chain.ran_out_of_time().then(DiagnosticAnalysisIssue::not_in_time);
+            // This incident is about one request, and asked the read only for its statement.
+            let is_alone = before.signal.asks_about_its_work();
             // Without a lock there is no chain to follow, so nobody looked who waits now. The texts are all that was asked for.
-            if !result.focus.is_blocking_focus() {
+            if is_alone || !result.focus.is_blocking_focus() {
                 let refused = |code| DiagnosticAnalysisIssue::SourceUnavailable { code: Some(code), stopped: None };
                 return Ok(match (late, result.chain.refused_statements()) {
                     (Some(late), _) => FocusResult::partial(None, late),
                     (None, Some(code)) => FocusResult::unresolved(None, refused(code)),
+                    (None, None) if is_alone && has_more_to_ask(&result.focus, own_text) => {
+                        found(FocusResult::awaiting_context(None))
+                    }
                     (None, None) if known => FocusResult::answered(NewAnswer::of(&answered)),
+                    (None, None) if is_alone => FocusResult::missing_detail(result.binding),
                     (None, None) => FocusResult::partial(None, DiagnosticAnalysisIssue::NativeContextGone),
                 });
             }
@@ -81,6 +89,14 @@ pub fn analyze_diagnostic_blocking(
         },
     )?;
     with_texts_remembered(update, Some(&answered))
+}
+
+/// Whether the engine's read about the work of a request finds the one that runs this.
+fn has_more_to_ask(focus: &ActivityRequestFocus, text: Option<WorkText<'_>>) -> bool {
+    let statement = text.and_then(|text| text.statement.shown_text());
+    statement.is_some_and(|statement| {
+        RequestWorkRules::of(&focus.target.engine()).is_some_and(|rules| rules.finds(Some(&statement)))
+    })
 }
 
 /// The next incidents can show the texts that this read brought back.

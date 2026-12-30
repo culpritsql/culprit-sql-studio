@@ -60,9 +60,12 @@ impl DiagnosticEpisode {
             if !self.needs_blocking_statements() {
                 return vec![RecipeSelector::Focused(FocusedRecipeKind::Blocking)];
             }
-            Some(FocusedRecipeKind::Blocking)
+            vec![FocusedRecipeKind::Blocking]
+        } else if self.signal.asks_about_its_work() {
+            let statement = self.needs_its_statement().then_some(FocusedRecipeKind::Blocking);
+            statement.into_iter().chain([FocusedRecipeKind::CurrentRequestWork]).collect()
         } else {
-            self.signal.asks_about_its_work().then_some(FocusedRecipeKind::CurrentRequestWork)
+            vec![]
         };
         let own = EngineFocus::next(&self.scope.target.engine(), self);
         own.into_iter().chain(shared).map(RecipeSelector::Focused).collect()
@@ -136,7 +139,11 @@ impl DiagnosticEpisode {
         if seen.reference != Some(reference) {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        let plan = if matches!(selector, RecipeSelector::Focused(FocusedRecipeKind::Blocking)) {
+        let asks_for_a_chain = matches!(selector, RecipeSelector::Focused(FocusedRecipeKind::Blocking));
+        if asks_for_a_chain && self.signal.asks_about_its_work() {
+            return self.plan_its_statement(poll.source(), seen.observation, reference);
+        }
+        let plan = if asks_for_a_chain {
             self.plan_blocking_focus(poll.source(), seen.observation, reference)?
         } else {
             self.plan_engine_question(poll.source(), seen.observation, reference, Some(poll))?

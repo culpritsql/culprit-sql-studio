@@ -366,13 +366,15 @@ fn only_the_first_receipt_can_authorize_the_population_even_when_a_later_point_h
 }
 
 /// A long-running request gets its general question in any case. Its tasks are asked about first, and only on SQL Server.
+/// PostgreSQL has another read for its statement, and what else to ask depends on that.
 #[test]
 fn the_tasks_come_before_the_general_question_and_never_instead_of_it() {
     use crate::analysis::views::incident_history::tests::first;
     use culprit_portable_roster::engine_ids::{MSSQL, POSTGRES};
     let general = RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork);
     let tasks = PopulationCase::new().question(0).selector();
-    for (engine, expected) in [(MSSQL, vec![tasks, general.clone()]), (POSTGRES, vec![general])] {
+    let statement = RecipeSelector::Focused(FocusedRecipeKind::Blocking);
+    for (engine, expected) in [(MSSQL, vec![tasks, general.clone()]), (POSTGRES, vec![statement, general])] {
         let mut episode = first().episode;
         episode.scope.target = DatabaseIdentity::server(engine, "orders", "db.invalid", 1433, None).into();
         assert_eq!(episode.primary_questions(), expected);

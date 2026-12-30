@@ -158,7 +158,6 @@ fn an_incident_about_which_an_engine_reads_something_has_a_question() {
 
 /// The kinds of incidents about a session that nothing gives the statement of, and why.
 const WITHOUT_A_STATEMENT: &[(EngineId, &str, &str)] = &[
-    (POSTGRES, "LongRequest", "The read about the work of a request finds only COPY."),
     (POSTGRES, "TransactionMetadataWait", "Its one question is about the cache of the session that blocked it."),
     (YUGABYTE, "LongRequest", "Culprit has no read for the work of one running request yet."),
     (YUGABYTE, "LockWait", "The cluster itself names who holds the lock, and not what they ran."),
@@ -187,8 +186,11 @@ fn an_incident_about_a_session_has_a_question_that_brings_its_statement() {
                 trigger != Trigger::Shared(SharedTrigger::ClientWait) || rules.client_output.is_some(),
                 "{engine:?} names no wait for a client, so its poll opens no such incident"
             );
-            let brings_it = if signal.asks_about_its_work() {
-                RequestWorkRules::of(&engine).is_some_and(|rules| rules.only.is_none())
+            // If a later read found the trouble, it asked for the statement at the same time.
+            let brings_it = if signal.seen_by_read().is_some() {
+                true
+            } else if signal.asks_about_its_work() {
+                RequestWorkRules::of(&engine).is_some()
             } else {
                 signal.asks_about_its_request() && !questions.of(trigger).reads().is_empty()
             };

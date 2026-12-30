@@ -6,8 +6,9 @@ use culprit_model::{ActivityKey, ActivityScopeBasis, Metric, NativeIdentity, for
 /// How an engine follows a running request. Each engine that can do it does it in one way, so the engine of a capture
 /// says which way that was.
 pub trait OwnRequestWork: Sized {
-    /// The command whose requests it finds, if it doesn't find every request that a poll shows. The others then stay
-    /// without their statement.
+    /// The command whose requests it finds, if it doesn't find every request that a poll shows. Then the read that finds who
+    /// waits for whom has to bring the statement of any request, also of one that waits for nobody. It is asked first, and
+    /// this one only about a request that turns out to run this command.
     const ONLY: Option<&'static str> = None;
     /// The source that its reads name. An empty or partial read has no row that could say whose it is.
     fn request_source() -> &'static str;

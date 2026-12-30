@@ -68,6 +68,8 @@ pub trait RequestSession: NativeSessionDetails {
     /// Whether a request can still wait after its last statement has ended. A follow-up may then name the request
     /// alone. Any other engine must name the statement it asks about.
     fn waits_between_statements(engine: &EngineId) -> bool;
+    /// Whether the read that finds who waits for whom also brings the statement of a request that waits for nobody.
+    fn reads_one_as_a_chain(engine: &EngineId) -> bool;
 }
 
 /// An original snapshot with the scope derived from its capture.
@@ -334,6 +336,11 @@ impl<N: RequestSession, L: ActivityLock> ActivityRequestFocus<RequestPoint<N, L>
     pub fn has_others_to_ask_about(&self) -> bool {
         let class = self.original.request_wait().and_then(|wait| wait.class);
         self.is_blocking_focus() || self.is_valid() && class.is_some_and(ActivityWaitClass::is_shortage)
+    }
+
+    /// Whether the read that finds who waits for whom can start from it.
+    pub fn starts_a_chain(&self) -> bool {
+        self.has_others_to_ask_about() || self.is_valid() && N::reads_one_as_a_chain(&self.target.engine())
     }
 
     /// Retained non-empty native wait token for an active database-scoped request on a qualified local partition.

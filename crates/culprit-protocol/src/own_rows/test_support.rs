@@ -25,6 +25,9 @@ impl RequestSession for Infallible {
     fn waits_between_statements(_: &EngineId) -> bool {
         false
     }
+    fn reads_one_as_a_chain(_: &EngineId) -> bool {
+        false
+    }
 }
 
 /// What a read recorded about itself.

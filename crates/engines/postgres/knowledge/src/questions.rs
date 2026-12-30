@@ -17,7 +17,12 @@ pub const QUESTIONS: Questions = Questions {
         SharedTrigger::LockWait => CaseReads { opened_by: POLL, asks: Asks::Reads(&["postgres.blocking"]) },
         SharedTrigger::LongRequest => CaseReads {
             opened_by: POLL,
-            asks: Asks::Reads(&["postgres.current-request-work", "postgres.readable-secondary-recovery"]),
+            // The first brings the statement. The second finds only a COPY, and says how far it is.
+            asks: Asks::Reads(&[
+                "postgres.blocking",
+                "postgres.current-request-work",
+                "postgres.readable-secondary-recovery",
+            ]),
         },
         // PostgreSQL names the wait. It measures neither how long it lasts nor how much the request has sent, so a client
         // that has stopped looks like one that only reads slowly.

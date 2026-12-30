@@ -420,7 +420,8 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                     let intent = admission.investigation.as_ref().expect("only an incident asks about a chain");
                     assert_eq!(intent.selection().unwrap(), request.selection);
                     assert_eq!(intent.qualification.budget(), &request.budget);
-                    assert!(self.focus_failure.is_some(), "this server only plays a read that fails");
+                    let fails = self.focus_failure.is_some() || self.focus_refusal.is_some();
+                    assert!(fails, "this server only plays a read that fails");
                     self.activity.clone()
                 }
                 CollectionSelection::DeadlockHistory { from, until, .. } => {

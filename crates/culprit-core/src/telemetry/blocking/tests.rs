@@ -42,6 +42,7 @@ use culprit_protocol::{
 };
 
 mod maintenance;
+mod one_request;
 
 pub(crate) fn fixture(
     qualified_parent: bool,
@@ -434,6 +435,17 @@ fn current_references(source: &CollectionDescription, rows: &[ActivityObservatio
     references_of("later-focused-blocking-native-read", "2", source, rows)
 }
 
+fn capture_of(read: &str, sequence: &str) -> CaptureIdentity {
+    CaptureIdentity {
+        observation_id: read.into(),
+        revision: Some(CaptureRevision {
+            outbox_id: digest(b"controlled blocking reader outbox"),
+            owner_epoch: "1".into(),
+            sequence: sequence.into(),
+        }),
+    }
+}
+
 fn references_of(
     read: &str,
     sequence: &str,
@@ -441,14 +453,7 @@ fn references_of(
     rows: &[ActivityObservation],
 ) -> Vec<DiagnosticEvidenceRef> {
     let roster = culprit_portable_roster::builtin_roster();
-    let capture = CaptureIdentity {
-        observation_id: read.into(),
-        revision: Some(CaptureRevision {
-            outbox_id: digest(b"controlled blocking reader outbox"),
-            owner_epoch: "1".into(),
-            sequence: sequence.into(),
-        }),
-    };
+    let capture = capture_of(read, sequence);
     rows.iter()
         .enumerate()
         .map(|(ordinal, row)| {

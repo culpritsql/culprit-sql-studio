@@ -167,7 +167,7 @@ impl DiagnosticFocus {
         match self {
             Self::RecordedExecution { focus } => focus.is_valid(),
             Self::SourceRead { focus } => focus.is_valid(),
-            Self::Blocking { focus, chain } => focus.has_others_to_ask_about() && focus.accepts_chain(chain),
+            Self::Blocking { focus, chain } => focus.starts_a_chain() && focus.accepts_chain(chain),
             Self::CurrentRequestWork { focus } => focus.is_current_request_work_focus(),
             Self::Engine(question) => question.is_valid(),
         }

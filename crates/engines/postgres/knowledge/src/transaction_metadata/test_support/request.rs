@@ -73,6 +73,9 @@ impl RequestSession for Backend {
     fn waits_between_statements(_: &EngineId) -> bool {
         false
     }
+    fn reads_one_as_a_chain(engine: &EngineId) -> bool {
+        *engine == crate::ID
+    }
 }
 
 pub(in crate::transaction_metadata) fn continuation(previous_key: String) -> TransactionMetadataContinuation<Point> {

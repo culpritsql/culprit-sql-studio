@@ -22,7 +22,9 @@ impl DiagnosticEpisode {
     }
 
     pub fn matches_blocking_focus(&self, focus: &ActivityRequestFocus) -> bool {
-        self.matches_request_origin(focus) && self.signal.asks_about_those_involved() && self.waits_like(focus)
+        self.matches_request_origin(focus)
+            && (self.signal.asks_about_those_involved() && self.waits_like(focus)
+                || self.has_its_statement_from_a_chain())
     }
 
     /// Whether this request waits for what the incident is about.

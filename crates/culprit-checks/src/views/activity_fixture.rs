@@ -84,6 +84,9 @@ impl RequestSession for Session {
     fn waits_between_statements(_: &EngineId) -> bool {
         false
     }
+    fn reads_one_as_a_chain(_: &EngineId) -> bool {
+        false
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, EngineOwners)]

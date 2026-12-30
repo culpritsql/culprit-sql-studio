@@ -320,6 +320,10 @@ impl RequestSession for MssqlSessionContext {
     fn waits_between_statements(engine: &EngineId) -> bool {
         *engine == crate::ID
     }
+
+    fn reads_one_as_a_chain(_: &EngineId) -> bool {
+        false
+    }
 }
 
 /// Session 42, with the times and the statement that a reader needs to look it up again.
