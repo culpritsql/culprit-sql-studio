@@ -15,7 +15,7 @@ use culprit_model::{
 use culprit_protocol::{
     CollectionBudget, CollectionStop, CollectionSubject, activity::MissingReason, recipes::ReadUse,
 };
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod scripted;
@@ -49,8 +49,8 @@ pub struct Opening {
     pub host: String,
     pub port: u16,
     pub approval: Option<crate::activity::profile::ActivityBinding>,
-    /// Where the last read of the server's event files ended.
-    pub reached: crate::event_files::KeptPlace,
+    /// The failures of the server that the reads before this one found.
+    pub kept_failures: crate::native_failures::reads::KeptFailures,
 }
 
 /// A question that one frozen capture answers.
@@ -255,6 +255,10 @@ pub trait SqlServerSession: Send {
         Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")).into())
     }
     fn queries(&self) -> u32;
+    /// The clock of a read that has to end by itself. A server in a test has its own.
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
     /// Currently owned transport generation, not the last acquisition counter. None before first acquisition,
     /// after retirement/return, or when ownership is uncertain. An unsettled original task retains its owner;
     /// callers must still await that task and source completion. This is no native server/counter identity.

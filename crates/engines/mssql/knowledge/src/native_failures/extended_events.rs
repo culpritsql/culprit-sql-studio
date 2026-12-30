@@ -313,7 +313,7 @@ mod tests {
         for unread in [
             None,
             Some(UnreadLog::Before { time: "2026-10-11T12:00:00Z".into() }),
-            Some(UnreadLog::NewestFile { file: "/log/events_1.xel".into(), bytes: 1 << 20 }),
+            Some(UnreadLog::Newest { after: Some("2026-10-11T12:00:00Z".into()), before: None, not_by_time: false }),
         ] {
             let database = DatabaseIdentity::server(crate::ID, "app", "fixture.invalid", 1433, None);
             let coverage = ExtendedEventsFrame {

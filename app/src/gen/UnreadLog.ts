@@ -3,4 +3,16 @@
 /**
  * What a read left out of a log that is too long for it. It takes the newest entries first.
  */
-export type UnreadLog = { "kind": "before", time: string, } | { "kind": "before-on-the-servers-clock", time: string, } | { "kind": "newest-file", file: string, bytes: number, };
+export type UnreadLog = { "kind": "before", time: string, } | { "kind": "before-on-the-servers-clock", time: string, } | { "kind": "newest", 
+/**
+ * A read had all of them last at this time.
+ */
+after?: string, 
+/**
+ * The read goes back to this time, and there can be older entries.
+ */
+before?: string, 
+/**
+ * The server doesn't find entries by their time the way Culprit expects, so each read gets less far.
+ */
+not_by_time?: boolean, };

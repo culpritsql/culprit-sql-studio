@@ -64,7 +64,9 @@ pub const QUESTIONS: Questions = Questions {
                 ),
                 Opener::Read(
                     "mssql.system-health-deadlocks",
-                    First::All("A read without room for all of them ends early, and the next one goes on from there."),
+                    First::All(
+                        "The newest ones come first, and the next reads get those that this one had no time for.",
+                    ),
                 ),
             ],
             asks: Asks::OwnReport,

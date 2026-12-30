@@ -619,8 +619,8 @@ pub(crate) struct Pool {
     pub(crate) sessions: culprit_read::SessionRecord,
     /// For the collector's next read. Only the reads of a schedule ask for it.
     when_busy: Mutex<WhenBusy>,
-    /// Where the last read of the server's event files ended.
-    pub(crate) reached: culprit_mssql_knowledge::event_files::KeptPlace,
+    /// The failures of the server that its reads found so far.
+    pub(crate) kept_failures: culprit_mssql_knowledge::native_failures::reads::KeptFailures,
 }
 // The driver's configuration holds the password in plain text.
 culprit_model::never_implements!(Pool: std::fmt::Debug);
@@ -673,7 +673,7 @@ impl Pool {
             engine,
             sessions: Default::default(),
             when_busy: Mutex::default(),
-            reached: Default::default(),
+            kept_failures: Default::default(),
         }
     }
 

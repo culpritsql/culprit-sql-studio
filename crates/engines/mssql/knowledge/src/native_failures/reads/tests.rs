@@ -1,43 +1,36 @@
-use super::fixture::{
-    azure_database, database_ring, database_session, error_xml, newest_events, sys_health_config, xel_row,
-};
+use super::fixture::{azure_database, database_ring, database_session, error_xml, sys_health_config};
 use super::*;
+use crate::event_files::fixture::{FILE, event_row, file_row};
+use crate::event_files::played::{FileServer, Finds, Happened, at as utc_time};
 use crate::instance::fixture::{azure_metadata, epoch, metadata};
 use crate::native_failures::extended_events::MssqlExtendedEventKind;
-use crate::row::{Val, replace};
+use crate::row::{NativeRow, Val, replace};
 use crate::scan::areas::native_failures::collect_from;
 use crate::session::SqlServerSession;
 use crate::session::scripted::{FakeRead, refusal};
 use culprit_model::{SourceState, coverage::UnreadLog};
 
-fn attention_xml(at: &str, sql: &str) -> String {
-    format!(
-        "<event name=\"attention\" package=\"sqlserver\" timestamp=\"{at}\"><data name=\"duration\"><value>2500000</value></data><action name=\"session_id\" package=\"sqlserver\"><value>59</value></action><action name=\"client_app_name\" package=\"sqlserver\"><value>checkout-api</value></action><action name=\"sql_text\" package=\"sqlserver\"><value>{sql}</value></action></event>"
-    )
+/// The first read of a server.
+async fn read(server: &mut FileServer, room: Room) -> XelEventBatch {
+    let target = SystemHealthEventTarget::read(server).await.unwrap();
+    target.failures(server, room, &mut List::default()).await.unwrap()
+}
+
+fn times(batch: &XelEventBatch) -> Vec<String> {
+    batch.observations.iter().map(|event| event.timestamp.clone().unwrap()).collect()
 }
 
 #[tokio::test]
 async fn identical_events_of_one_buffer_stay_distinct_and_a_filtered_session_is_never_complete() {
-    let config = sys_health_config();
-    let at = "2026-10-11T12:00:00.1234567Z";
-    let identical = attention_xml(at, "SELECT 'secret-literal' WHERE order_id = 42");
-    let file = "/var/opt/mssql/log/system_health_0_100.xel";
-    let error = |time: &str, number, severity| xel_row(file, 1024, time, &error_xml(time, number, severity, false));
-    let rows = vec![
-        xel_row(file, 512, at, &identical),
-        xel_row(file, 512, at, &identical),
-        error("2026-10-11T12:00:00.2234567Z", 701, 17),
-        error("2026-10-11T12:00:00.3234567Z", 1222, 16),
-    ];
-    let read = async |limit| {
-        let replies = vec![Ok(vec![config.clone()]), Ok(vec![newest_events(4)]), Ok(rows.clone())];
-        let mut io = FakeRead::new(replies);
-        let target = SystemHealthEventTarget::read(&mut io).await.unwrap();
-        let batch = target.failures(&mut io, room(limit), &mut None).await.unwrap();
-        assert!(io.calls.iter().all(|call| !call.sql.contains("dm_xe_session_targets")));
-        batch
-    };
-    let whole = read(10).await;
+    let mut server = FileServer::new("2026-10-11T12:00:01Z");
+    let cancelled = utc_time("2026-10-11T12:00:00.1234567Z");
+    let identical = Happened::attention(cancelled, "SELECT 'secret-literal' WHERE order_id = 42");
+    server.write(vec![identical.clone(), identical]);
+    server.write(vec![
+        Happened::error(utc_time("2026-10-11T12:00:00.2234567Z"), 701),
+        Happened::error(utc_time("2026-10-11T12:00:00.3234567Z"), 1222),
+    ]);
+    let whole = read(&mut server, room(10)).await;
     assert_eq!(whole.observations.len(), 4);
     assert_ne!(whole.observations[0].position, whole.observations[1].position);
     let attention = MssqlExtendedEventKind::Attention { native_duration: Some("2500000".into()) };
@@ -45,39 +38,31 @@ async fn identical_events_of_one_buffer_stay_distinct_and_a_filtered_session_is_
     assert!(!serde_json::to_string(&whole.observations).unwrap().contains("secret-literal"));
     assert!(whole.complete_scope && !whole.truncated && !whole.has_row_gap);
 
-    let cut = read(3).await;
+    let cut = read(&mut server, room(3)).await;
     assert_eq!(cut.observations.len(), 3);
     assert!(cut.truncated && !cut.complete_scope, "a read that left out an event has only a part");
 
     // Predicated session (default system_health behavior) stays partial even when every returned row is read.
-    let predicated_config = replace(&config, &[("has_event_predicate", Val::Int(1))]);
-    let mut io_pred = FakeRead::new(vec![Ok(vec![predicated_config]), Ok(vec![newest_events(0)])]);
-    let predicated_target = SystemHealthEventTarget::read(&mut io_pred).await.unwrap();
-    let empty_predicated = predicated_target.failures(&mut io_pred, room(10), &mut None).await.unwrap();
+    let mut server = FileServer::new("2026-10-11T12:00:01Z");
+    server.begin_file();
+    server.configuration = replace(&sys_health_config(), &[("has_event_predicate", Val::Int(1))]);
+    let empty_predicated = read(&mut server, room(10)).await;
+    assert!(empty_predicated.observations.is_empty());
     assert!(!empty_predicated.complete_scope, "filtered system_health must never claim complete absence");
 }
 
 #[tokio::test]
 async fn a_full_answer_keeps_the_newest_failures_and_leaves_out_the_oldest() {
-    let file = "/var/opt/mssql/log/system_health_0_100.xel";
-    let row = |offset: i64, second: u32| {
-        let at = format!("2026-10-11T12:00:0{second}.0000000Z");
-        xel_row(file, offset, &at, &error_xml(&at, 701, 17, false))
-    };
-    // The server sends the newest that fit, in any order: here three events in the buffer 1024 and two in the buffer 512.
-    let events = [row(512, 1), row(512, 2), row(1024, 3), row(1024, 4), row(1024, 5)];
+    let mut server = FileServer::new("2026-10-11T12:00:06Z");
+    let failed = |second: u32| Happened::error(utc_time(&format!("2026-10-11T12:00:0{second}Z")), 701);
+    server.write(vec![failed(1), failed(2)]);
+    server.write(vec![failed(3), failed(4), failed(5)]);
     for (limit, seconds, truncated) in
         [(2, vec![4, 5], true), (3, vec![3, 4, 5], true), (4, vec![2, 3, 4, 5], true), (5, vec![1, 2, 3, 4, 5], false)]
     {
-        let mut sent = events[events.len().saturating_sub(limit + 1)..].to_vec();
-        sent.rotate_left(1);
-        let border = newest_events(events.len() as i64);
-        let mut io = FakeRead::new(vec![Ok(vec![sys_health_config()]), Ok(vec![border]), Ok(sent)]);
-        let target = SystemHealthEventTarget::read(&mut io).await.unwrap();
-        let batch = target.failures(&mut io, room(limit), &mut None).await.unwrap();
-        let kept: Vec<_> = batch.observations.iter().map(|event| event.timestamp.clone().unwrap()).collect();
-        let expected: Vec<_> = seconds.iter().map(|second| format!("2026-10-11T12:00:0{second}.0000000Z")).collect();
-        assert_eq!(kept, expected, "{limit}");
+        let batch = read(&mut server, room(limit)).await;
+        let expected: Vec<_> = seconds.iter().map(|second| format!("2026-10-11T12:00:0{second}.000Z")).collect();
+        assert_eq!(times(&batch), expected, "{limit}");
         assert_eq!((batch.truncated, batch.complete_scope), (truncated, !truncated), "{limit}");
     }
 }
@@ -86,81 +71,124 @@ fn room(events: usize) -> Room {
     Room { events, ..Room::of(&bounded_budget(&CollectionBudget::default())) }
 }
 
-/// What the server sends of its events, of which the newest comes first. It does with them what the statement says.
-fn sent(events: &[NativeRow], room: Room) -> Vec<NativeRow> {
-    let bytes = |xml: &str| xml.encode_utf16().count() as i64 * 2;
-    let mut sent = 0;
-    let texts = events.iter().take(room.events + 1).map(|event| {
-        let mut xml = text(event, "event_xml").unwrap();
-        if bytes(&xml) > room.largest() {
-            xml = xml.chars().take(8_000).collect();
-        }
-        sent += bytes(&xml);
-        replace(event, &[("event_xml", if sent <= room.text_bytes { Val::Text(xml) } else { Val::Null })])
-    });
-    texts.collect()
-}
-
 /// One of the failures of a flood: so many seconds before noon, with a statement of so many characters.
 fn failure(seconds: u32, statement: &str) -> NativeRow {
     let at = format!("2026-10-11T11:{:02}:{:02}.1000000Z", 59 - seconds / 60, 59 - seconds % 60);
     let action = format!("<action name=\"sql_text\" package=\"sqlserver\"><value>{statement}</value></action></event>");
     let xml = error_xml(&at, 1222, 16, false).replace("</event>", &action);
-    xel_row("/var/opt/mssql/log/system_health_0_100.xel", 512, &at, &xml)
+    event_row(1, 512, &at, &xml)
 }
 
 fn time(event: &NativeRow) -> String {
     text(event, "timestamp_utc").unwrap()
 }
 
+/// The failures of a flood that ended now, one in a second. Each has a statement of so many characters.
+fn flooded(failures: i64, character: &str, characters: usize) -> FileServer {
+    let mut server = FileServer::new("2026-10-11T12:00:00Z");
+    let ago = |seconds| server.now - chrono::TimeDelta::seconds(seconds);
+    let events: Vec<_> = (0..failures)
+        .rev()
+        .map(|seconds| Happened::statement(ago(seconds), 1222, &character.repeat(characters)))
+        .collect();
+    for block in events.chunks(20) {
+        server.write(block.to_vec());
+    }
+    server.returning = std::time::Duration::from_micros(100);
+    server
+}
+
+fn seconds_before_noon(batch: &XelEventBatch) -> Vec<i64> {
+    let noon = utc_time("2026-10-11T12:00:00Z");
+    times(batch).iter().map(|time| (noon - utc_time(time)).num_seconds()).collect()
+}
+
+/// A collector keeps the list of every server in its memory, so its texts have a limit too.
 #[tokio::test]
 async fn many_failures_with_long_statements_leave_out_the_oldest_and_say_since_when_the_list_is_complete() {
-    let budget = bounded_budget(&CollectionBudget::default());
-    let room = Room::of(&budget);
     for character in ["x", "漢"] {
-        let events: Vec<_> = (0..200).map(|seconds| failure(seconds, &character.repeat(8_000))).collect();
-        let border = replace(&newest_events(200), &[("oldest", Val::Text("2026-10-11T11:57:51.1000000".into()))]);
-        let replies = vec![Ok(vec![sys_health_config()]), Ok(vec![border]), Ok(sent(&events, room))];
-        let mut io = FakeRead::new(replies).with_answer_limit(budget.page_bytes);
-        let target = SystemHealthEventTarget::read(&mut io).await.unwrap();
-        let batch = target.failures(&mut io, room, &mut None).await.unwrap();
-        let kept = batch.observations.len();
-        assert!((100..MAX_EVENT_ROWS).contains(&kept), "{character}: {kept}");
-        let expected: Vec<_> = events[..kept].iter().rev().map(time).collect();
-        let times: Vec<_> = batch.observations.iter().map(|event| event.timestamp.clone().unwrap()).collect();
-        assert_eq!(times, expected, "the newest stay");
-        let oldest = canonical_time(&expected[0]).unwrap();
+        let mut server = flooded(200, character, 9_000);
+        let of_one = read(&mut server, room(1)).await.observations;
+        let room = Room { kept_bytes: serde_json::to_vec(&of_one[0]).unwrap().len() * 60 + 30, ..room(MAX_EVENT_ROWS) };
+        let batch = read(&mut server, room).await;
+        let kept = batch.observations.len() as i64;
+        assert_eq!(kept, 60, "{character}");
+        assert_eq!(seconds_before_noon(&batch), (0..kept).rev().collect::<Vec<_>>(), "the newest stay");
+        let bytes = serde_json::to_vec(&batch.observations).unwrap().len();
+        assert!(bytes <= room.kept_bytes + 1_000, "{character}: {bytes}");
+        let oldest = canonical_time(&times(&batch)[0]).unwrap();
         assert_eq!(batch.unread, Some(UnreadLog::Before { time: oldest }));
         assert!(!batch.complete_scope && !batch.has_row_gap);
-        assert_eq!(io.calls[2].parameters.last(), Some(&SqlParameter::Integer(room.text_bytes)));
+    }
+}
+
+/// The room for 128 events without their texts is already more than a small answer has.
+#[tokio::test]
+async fn a_small_answer_still_has_the_newest_failures() {
+    for (page_bytes, at_least) in [(48 * 1024, 4), (128 * 1024, 15), (256 * 1024, 30), (1024 * 1024, 120)] {
+        let mut server = flooded(200, "漢", 1_000);
+        server.answer_limit = page_bytes as usize;
+        let budget = bounded_budget(&CollectionBudget { page_bytes, ..Default::default() });
+        let batch = read(&mut server, Room::of(&budget)).await;
+        // Older ones are there too, but with others missing between them.
+        let whole = seconds_before_noon(&batch).into_iter().rev().zip(0..).take_while(|(it, nth)| it == nth).count();
+        assert!(whole >= at_least, "{page_bytes}: {whole}");
+    }
+}
+
+/// One time can have an error, a cancelled statement and a deadlock, each kind in another block. Only one owner gives them
+/// an order, so the list is the same wherever it is cut, and says since when it is complete.
+#[tokio::test]
+async fn failures_of_the_same_time_stay_in_their_order_wherever_the_list_is_cut() {
+    let [before, at, after] = [4, 5, 6].map(|second| utc_time(&format!("2026-10-11T12:00:0{second}Z")));
+    let mut server = FileServer::new("2026-10-11T12:00:07Z");
+    server.write(vec![Happened::deadlock(at, "SELECT 1"), Happened::attention(at, "SELECT 1")]);
+    server.write(vec![Happened::error(at, 2), Happened::error(before, 1), Happened::error(at, 3)]);
+    server.write(vec![Happened::error(after, 4)]);
+    let order = ["error 4", "deadlock", "attention", "error 3", "error 2", "error 1"];
+    let everything = read(&mut server, room(10)).await;
+    assert_eq!(everything.unread, None);
+    let bytes: Vec<_> =
+        everything.observations.iter().rev().map(|event| serde_json::to_vec(event).unwrap().len()).collect();
+    for fits in 1..=order.len() {
+        let by_rows = room(fits);
+        let by_bytes = Room { kept_bytes: bytes[..fits].iter().sum::<usize>() + 10, ..room(10) };
+        for room in [by_rows, by_bytes] {
+            let batch = read(&mut server, room).await;
+            let kept = batch.observations.iter().rev().map(|event| match event.kind {
+                MssqlExtendedEventKind::ErrorReported { number, .. } => format!("error {number}"),
+                MssqlExtendedEventKind::Attention { .. } => "attention".to_owned(),
+                _ => "deadlock".to_owned(),
+            });
+            assert_eq!(kept.collect::<Vec<_>>(), order[..fits], "{room:?}");
+            let since = |at| Some(UnreadLog::Before { time: utc(at) });
+            let complete = [after, after, after, after, at].map(since);
+            assert_eq!(batch.unread, complete.get(fits - 1).cloned().flatten(), "{room:?}");
+        }
     }
 }
 
 /// The one that fails is often the one with a very long statement: the server has no memory left to compile it.
 #[tokio::test]
 async fn a_failure_whose_statement_is_too_long_stays_in_the_list_without_it() {
-    let deadlock = |seconds: u32, statement: &str| {
-        let at = time(&failure(seconds, ""));
-        let process = format!("<process id=\"a\"><inputbuf>{statement}</inputbuf></process>");
-        let graph = format!("<deadlock><process-list>{process}</process-list></deadlock>");
-        let xml = format!(
-            "<event name=\"xml_deadlock_report\" package=\"sqlserver\" timestamp=\"{at}\"><data name=\"xml_report\"><value>{graph}</value></data></event>"
-        );
-        xel_row("/var/opt/mssql/log/system_health_0_100.xel", 512, &at, &xml)
-    };
     for characters in [70_000, 100_000, 200_000] {
         let long = "x".repeat(characters);
-        let events = [failure(0, "SELECT 1"), failure(1, &long), deadlock(2, &long), failure(3, "SELECT 2")];
-        let replies = vec![Ok(vec![sys_health_config()]), Ok(vec![newest_events(4)]), Ok(sent(&events, room(10)))];
-        let mut io = FakeRead::new(replies);
-        let target = SystemHealthEventTarget::read(&mut io).await.unwrap();
-        let batch = target.failures(&mut io, room(10), &mut None).await.unwrap();
-        let mut found = batch.observations.clone();
-        found.sort_by_key(|event| std::cmp::Reverse(event.timestamp.clone()));
-        let times: Vec<_> = found.iter().map(|event| event.timestamp.clone().unwrap()).collect();
-        assert_eq!(times, events.each_ref().map(time), "{characters}: each one says when it happened");
+        let at = [3, 2, 1, 0].map(|seconds| utc_time("2026-10-11T12:00:00Z") - chrono::TimeDelta::seconds(seconds));
+        let mut server = FileServer::new("2026-10-11T12:00:01Z");
+        server.write(vec![
+            Happened::statement(at[0], 1222, "SELECT 2"),
+            Happened::deadlock(at[1], &long),
+            Happened::statement(at[2], 1222, &long),
+            Happened::statement(at[3], 1222, "SELECT 1"),
+        ]);
+        let batch = read(&mut server, room(10)).await;
+        assert_eq!(
+            times(&batch),
+            at.map(|at| utc(at).replace(".000000000Z", ".000Z")),
+            "{characters}: each one says when it happened"
+        );
         assert!(!batch.has_row_gap && batch.unread.is_none(), "{characters}: none is missing");
-        let [newest, long, deadlock, _] = found.as_slice() else { panic!("{found:?}") };
+        let [_, deadlock, long, newest] = batch.observations.as_slice() else { panic!("{batch:?}") };
         let too_long = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized };
         assert!(matches!(long.kind, MssqlExtendedEventKind::ErrorReported { number: 1222, severity: 16, .. }));
         assert!(matches!(deadlock.kind, MssqlExtendedEventKind::DeadlockReport { graphs: 1 }));
@@ -175,14 +203,6 @@ fn an_event_that_nobody_can_read_is_no_failure() {
     for broken in ["", "<event", "<event name=\"error_reported\" package=\"sqlserver\">", "<event>x</event>"] {
         assert_eq!(decode_single_event(broken, at, 0), None, "{broken}");
     }
-}
-
-/// Half a character at the end of one text costs the whole answer: the driver refuses it.
-#[test]
-fn the_beginning_of_an_event_never_ends_within_a_character() {
-    let sql = system_health_events_sql();
-    assert_eq!(sql.matches("LEFT(x.event_data").count(), 1);
-    assert!(sql.contains("LEFT(x.event_data COLLATE Latin1_General_100_CI_AS_SC,"), "{sql}");
 }
 
 #[tokio::test]
@@ -206,16 +226,20 @@ async fn a_long_statement_in_the_ring_of_a_database_costs_no_failure() {
 #[tokio::test]
 async fn a_deadlock_in_the_files_of_a_server_is_listed_and_opens_no_second_incident() {
     use crate::{deadlock_history::reads::database::fixture::event, native_failures::extended_events::incident_weight};
-    let file = "/var/opt/mssql/log/system_health_0_100.xel";
     let [graph_at, error_at, memory_at] =
-        ["1533333", "1600000", "1700000"].map(|at| format!("2020-01-01T06:00:30.{at}Z"));
+        ["1533333", "1600000", "1700000"].map(|at| utc_time(&format!("2020-01-01T06:00:30.{at}Z")));
     let graph = event(1).replace("database_xml_deadlock_report", "xml_deadlock_report");
-    let (error, memory) = (error_xml(&error_at, 1205, 13, false), error_xml(&memory_at, 701, 17, false));
-    let events = [(&graph_at, &graph), (&error_at, &error), (&memory_at, &memory)];
-    let rows = events.map(|(at, xml)| xel_row(file, 512, at, xml)).into();
-    let mut io = FakeRead::new(vec![Ok(vec![sys_health_config()]), Ok(vec![newest_events(3)]), Ok(rows)]);
-    let target = SystemHealthEventTarget::read(&mut io).await.unwrap();
-    let batch = target.failures(&mut io, room(10), &mut None).await.unwrap();
+    let failed = |at, number, severity| Happened {
+        xml: error_xml(&utc(at), number, severity, false),
+        ..Happened::error(at, number)
+    };
+    let mut server = FileServer::new("2020-01-01T06:01:00Z");
+    server.write(vec![
+        Happened { xml: graph, ..Happened::deadlock(graph_at, "") },
+        failed(error_at, 1205, 13),
+        failed(memory_at, 701, 17),
+    ]);
+    let batch = read(&mut server, room(10)).await;
     assert_eq!(batch.observations.len(), 3, "the report lists all of them");
     let opens: Vec<_> = batch.observations.iter().map(|event| incident_weight(event).is_some()).collect();
     assert_eq!(opens, [false, false, true]);
@@ -262,7 +286,7 @@ async fn the_ring_of_a_database_keeps_its_newest_failures() {
         format!("<RingBufferTarget truncated=\"0\" eventCount=\"200\" droppedCount=\"0\">{xml}</RingBufferTarget>");
     let bytes = ("target_bytes", Val::Int(xml.len() as i64 * 2));
     let ring = replace(&database_ring(), &[bytes, ("target_xml", Val::Text(xml))]);
-    let replies = vec![Ok(vec![azure_database()]), Ok(vec![database_session()]), Ok(vec![ring])];
+    let replies = vec![Ok(vec![azure_database()]), Ok(vec![database_session()]), Ok(vec![ring.clone()])];
     let mut io = FakeRead::new(replies).with_answer_limit(budget.page_bytes);
     let database = database_identity::read_azure(&mut io).await.unwrap();
     let room = Room::of(&budget);
@@ -272,125 +296,17 @@ async fn the_ring_of_a_database_keeps_its_newest_failures() {
     assert_eq!(times, expected);
     assert_eq!(frame.unread, Some(UnreadLog::Before { time: canonical_time(&expected[0]).unwrap() }));
     assert!(!frame.complete_scope);
-}
 
-#[tokio::test]
-async fn a_flooded_server_gives_its_newest_failures_and_says_how_far_back_they_go() {
-    let file = "/var/opt/mssql/log/system_health_0_100.xel";
-    let at = "2026-10-11T12:00:05.0000000Z";
-    let event = xel_row(file, 2048, at, &error_xml(at, 701, 17, false));
-    let before = |time: &str| Some(UnreadLog::Before { time: canonical_time(time).unwrap() });
-    let oldest = || ("oldest", Val::Text("2026-10-11T12:00:04.0000000".into()));
-    let since = || ("read_since", Val::Text("2026-10-11T11:00:00.0000000Z".into()));
-    for (found, changed, events, unread) in [
-        // One more than fits: the time of the oldest that stays.
-        (2, vec![oldest(), ("buffer_before", Val::Int(1024))], 2, before(at)),
-        // All of the files that were read fit, but there was no time for an older one.
-        (1, vec![since()], 1, before("2026-10-11T11:00:00.0000000Z")),
-        (0, vec![since()], 0, before("2026-10-11T11:00:00.0000000Z")),
-        // The newest file alone takes too long.
-        (
-            0,
-            vec![("path", Val::Null), ("unread_file", Val::Text(file.into())), ("unread_bytes", Val::Int(104_857_600))],
-            0,
-            Some(UnreadLog::NewestFile { file: file.into(), bytes: 104_857_600 }),
-        ),
-        // Everything was read.
-        (1, vec![], 1, None),
-        (0, vec![], 0, None),
-    ] {
-        let border = replace(&newest_events(found), &changed);
-        let sent = vec![event.clone(); events];
-        let mut io = FakeRead::new(vec![Ok(vec![sys_health_config()]), Ok(vec![border]), Ok(sent)]);
-        let target = SystemHealthEventTarget::read(&mut io).await.unwrap();
-        let batch = target.failures(&mut io, room(1), &mut None).await.unwrap();
-        assert_eq!(batch.unread, unread);
-        assert_eq!(batch.observations.len(), events.min(1));
-        assert_eq!((batch.truncated, batch.complete_scope), (unread.is_some(), unread.is_none()));
-        assert_eq!(io.calls.len(), if events == 0 { 2 } else { 3 }, "without an event there is no text to fetch");
-        if found == 2 {
-            let [.., SqlParameter::Text(path), SqlParameter::Integer(buffer), SqlParameter::Text(from), _, _] =
-                io.calls[2].parameters.as_slice()
-            else {
-                panic!("{:?}", io.calls[2].parameters)
-            };
-            assert_eq!((path.as_str(), *buffer, from.as_str()), (file, 1024, "2026-10-11T12:00:04.0000000"));
-        }
-    }
-    // Without a list of the files nobody knows which one takes too long, or its size.
-    let unknown = replace(&newest_events(0), &[("unread_file", Val::Text("/log/system_health_*.xel".into()))]);
-    let mut io = FakeRead::new(vec![Ok(vec![sys_health_config()]), Ok(vec![unknown])]);
-    let target = SystemHealthEventTarget::read(&mut io).await.unwrap();
-    let error = target.failures(&mut io, room(1), &mut None).await.err().unwrap();
-    assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
-}
-
-#[test]
-fn each_kind_of_failure_is_asked_for_by_its_own_name() {
-    let (times, texts) = (newest_events_sql(), system_health_events_sql());
-    assert!(times.contains("CHOOSE(@kind,N'error_reported',N'attention',N'xml_deadlock_report')"), "{times}");
-    assert!(times.contains("WHERE object_name=@name"), "{times}");
-    for name in ["error_reported", "attention", "xml_deadlock_report"] {
-        assert_eq!(texts.matches(&format!("WHERE object_name=N'{name}'")).count(), 1, "{texts}");
-    }
-    for sql in [&times, &texts] {
-        // For a list of names SQL Server decodes every event of every file, and 50 MB of them already took longer than
-        // the second that the read has.
-        assert!(!sql.contains(" IN ("), "{sql}");
-    }
-    // Reading a full file at once can take longer than that second, and then nothing of it would be left.
-    assert!(times.contains("SELECT TOP (@step)"), "{times}");
-    assert!(times.contains("WHILE @kind<=3 AND SYSUTCDATETIME()<DATEADD(ms,700,@started)"), "{times}");
-    // Sorting all events with their text would write tens of megabytes to tempdb, so the first pass must not have it.
-    assert!(!times.contains("event_data"), "{times}");
-}
-
-#[test]
-fn the_newest_events_are_found_without_query_memory() {
-    let (times, texts) = (newest_events_sql(), system_health_events_sql());
-    // Events of the same millisecond can be more than fit, and then the newest must stay. The key has them in that order.
-    assert!(texts.contains("PRIMARY KEY(timestamp_utc,event)"), "{texts}");
-    assert!(texts.ends_with("FROM @found f ORDER BY f.timestamp_utc DESC OPTION(MAXDOP 1)"), "{texts}");
-    assert!(times.contains("PRIMARY KEY(path,kind,file_offset,event),UNIQUE(timestamp_utc,event)"), "{times}");
-    // Each of these made the server sort: an order that no key has, the largest value in a condition, and an unknown
-    // number of rows for a table with a key.
-    assert_eq!(times.matches("ORDER BY").count(), 1, "{times}");
-    assert_eq!(texts.matches("ORDER BY").count(), 2, "{texts}");
-    assert!(texts.contains("OVER(ORDER BY f.timestamp_utc DESC,f.event DESC ROWS UNBOUNDED PRECEDING)"), "{texts}");
-    let filled = times.matches("INSERT @events SELECT TOP (@").count();
-    assert_eq!(
-        times.matches("OPTIMIZE FOR(@step=1)").count() + times.matches("OPTIMIZE FOR(@every=1)").count(),
-        filled
-    );
-    assert!(texts.contains("OPTIMIZE FOR(@every=1)"), "{texts}");
-}
-
-/// The newest events of a file are its last ones. Only the server can show that this finds them, and these are its limits.
-#[test]
-fn a_flooded_file_is_read_from_its_end_and_every_step_of_that_looks_at_the_clock() {
-    let times = newest_events_sql();
-    let read = "FROM sys.fn_xe_file_target_read_file(";
-    // Once for a few events of each kind, once for a step, and once for each kind of failure in the parts at the end. All of
-    // them go on from the place that they reached, and never begin at the front of a file that an earlier read went through.
-    let on = |path: &str, after: &str| {
-        format!("{read}@{path},NULL,CASE WHEN @{after} IS NOT NULL THEN @{path} END,@{after})")
-    };
-    assert_eq!(times.matches(&on("path", "after")).count(), 5, "{times}");
-    // The time of the first event since when the list is complete.
-    assert_eq!(times.matches(&on("first", "from")).count(), 1, "{times}");
-    assert_eq!(times.matches(read).count(), 6, "{times}");
-    let loops: Vec<_> = times.lines().filter(|line| line.contains("WHILE ")).collect();
-    let [_, of_kinds, of_steps, of_parts] = loops.as_slice() else { panic!("{loops:?}") };
-    for steps in [of_kinds, of_steps, of_parts] {
-        assert!(steps.contains("SYSUTCDATETIME()") && steps.contains(",@started)"), "{steps}");
-    }
-    // Many small steps take a busy server longer than a few large ones, and a step that is too large takes all the time.
-    assert!(times.contains("@jump=1+CASE WHEN @took<=12 THEN 8*@jump ELSE 100*@jump/@took END"), "{times}");
-    // An earlier part is read up to the end of the file, so it takes as long as all the parts behind it.
-    assert!(
-        of_parts.contains("DATEADD(ms,3*(SELECT SUM(took) FROM @parts WHERE part>=@part),SYSUTCDATETIME())"),
-        "{of_parts}"
-    );
+    let xml = text(&events[0], "event_xml").unwrap().repeat(3);
+    let xml = format!("<RingBufferTarget truncated=\"0\" eventCount=\"3\" droppedCount=\"0\">{xml}</RingBufferTarget>");
+    let ring = replace(&ring, &[("target_bytes", Val::Int(xml.len() as i64 * 2)), ("target_xml", Val::Text(xml))]);
+    let mut io = FakeRead::new(vec![Ok(vec![azure_database()]), Ok(vec![database_session()]), Ok(vec![ring])]);
+    let database = database_identity::read_azure(&mut io).await.unwrap();
+    let frame =
+        read_database_session(&mut io, &database, "azure.fixture.invalid", 1433, Room { events: 2, ..room }).await;
+    let frame = frame.unwrap().frame;
+    let next = canonical_time(&time(&events[0]).replace("1000000Z", "1000001Z")).unwrap();
+    assert_eq!((frame.observations.len(), frame.unread), (2, Some(UnreadLog::Before { time: next })));
 }
 
 #[tokio::test]
@@ -402,9 +318,10 @@ async fn the_files_of_a_new_server_are_found_by_their_bare_name() {
         (r"\\files\events\system_health.xel", r"\\files\events\", "system_health_*.xel"),
     ] {
         let config = replace(&sys_health_config(), &[("file_path", Val::Text(configured.into()))]);
-        let mut io = FakeRead::new(vec![Ok(vec![config]), Ok(vec![newest_events(0)])]);
+        let answers = [vec![config], vec![file_row(FILE)], vec![], vec![], vec![]].map(Ok);
+        let mut io = FakeRead::new(answers.into());
         let target = SystemHealthEventTarget::read(&mut io).await.unwrap();
-        target.failures(&mut io, room(3), &mut None).await.unwrap();
+        target.failures(&mut io, room(3), &mut List::default()).await.unwrap();
         let [_, SqlParameter::Text(sent_folder), SqlParameter::Text(sent_pattern), ..] =
             io.calls[1].parameters.as_slice()
         else {
@@ -432,31 +349,22 @@ async fn the_files_of_a_new_server_are_found_by_their_bare_name() {
 
 #[tokio::test]
 async fn a_scan_of_a_server_with_failures_stays_within_the_limit_of_its_statements() {
-    let at = "2020-01-01T06:00:00.0000000Z";
-    let event = xel_row("/var/opt/mssql/log/system_health_0_100.xel", 512, at, &error_xml(at, 701, 17, false));
+    let mut server = flooded(2_000, "x", 10);
+    server.finds = Finds::ByTime;
+    server.opening = std::time::Duration::from_millis(1);
+    let (found, coverage) = collect_from(&mut server, "sql.fixture.invalid", 1433).await;
+    assert_eq!(found.map(|found| found.observations.len()), Some(MAX_EVENT_ROWS), "{:?}", coverage.outcomes());
     let limit = bounded_budget(&CollectionBudget::default()).max_queries;
-    let mut io = FakeRead::new(vec![
-        Ok(vec![metadata()]),
-        Ok(vec![epoch(100)]),
-        Ok(vec![sys_health_config()]),
-        Ok(vec![newest_events(1)]),
-        Ok(vec![event]),
-        Ok(vec![sys_health_config()]),
-        Ok(vec![metadata()]),
-        Ok(vec![epoch(100)]),
-    ])
-    .with_query_limit(limit);
-    let (found, coverage) = collect_from(&mut io, "sql.fixture.invalid", 1433).await;
-    assert_eq!(found.map(|found| found.observations.len()), Some(1), "{:?}", coverage.outcomes());
+    assert!((9..=limit).contains(&server.queries()), "{}", server.queries());
 }
 
 /// system_health only records some errors, so its list is always a part. Nobody can know that from "partial" alone.
 #[tokio::test]
 async fn a_scan_says_why_the_list_of_a_filtered_session_is_only_a_part() {
-    let filtered = || Ok(vec![replace(&sys_health_config(), &[("has_event_predicate", Val::Int(1))])]);
-    let server = || [Ok(vec![metadata()]), Ok(vec![epoch(100)])];
-    let answers = server().into_iter().chain([filtered(), Ok(vec![newest_events(0)]), filtered()]).chain(server());
-    let (found, coverage) = collect_from(&mut FakeRead::new(answers.collect()), "sql.fixture.invalid", 1433).await;
+    let mut server = FileServer::new("2020-01-01T06:00:00Z");
+    server.begin_file();
+    server.configuration = replace(&sys_health_config(), &[("has_event_predicate", Val::Int(1))]);
+    let (found, coverage) = collect_from(&mut server, "sql.fixture.invalid", 1433).await;
     assert!(found.is_some_and(|found| found.observations.is_empty()));
     let outcomes = coverage.outcomes();
     let outcome = outcomes.iter().find(|it| it.source == sources::NATIVE_FAILURES.name).unwrap();

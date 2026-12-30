@@ -87,7 +87,7 @@ impl StreamScript {
             host: "fixture.invalid".into(),
             port: 1433,
             approval: None,
-            reached: Default::default(),
+            kept_failures: Default::default(),
         };
         Ok((catalog.declare(opening, OnSession(io)), trace))
     }

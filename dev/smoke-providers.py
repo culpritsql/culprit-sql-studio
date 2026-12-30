@@ -213,7 +213,10 @@ MSSQL_MARS_CENSUS = MSSQL_NATIVE_CAPTURES + "mars_census::"
 MSSQL_EVERY_READ_TESTS = MSSQL_NATIVE_CAPTURES + "every_read::"
 MSSQL_PLAN_COMMAND_TEST = ("query_store::native_tests::plan_commands::"
                            "every_command_about_a_plan_or_a_hint_does_what_it_says_as_it_is_written")
-MSSQL_RELEASE_TESTS = ((PROVIDER_ROSTER, MSSQL_EVERY_READ_TESTS), ("culprit-mssql-provider", MSSQL_PLAN_COMMAND_TEST))
+# Culprit goes through the event files by what each version does with them.
+MSSQL_EVENT_FILES_TEST = "deadlocks::native_tests::flooded_files::"
+MSSQL_RELEASE_TESTS = ((PROVIDER_ROSTER, MSSQL_EVERY_READ_TESTS), ("culprit-mssql-provider", MSSQL_PLAN_COMMAND_TEST),
+                       ("culprit-mssql-provider", MSSQL_EVENT_FILES_TEST))
 MSSQL_AGENT_TESTS = MSSQL_NATIVE_CAPTURES + "jobs::"
 MSSQL_CDC_TESTS = MSSQL_NATIVE_CAPTURES + "cdc::"
 # Needs the settings of dev/measure_investigations.py, which runs it on a server of its own.

@@ -314,6 +314,7 @@ async fn sql_server_native_deadlock_read_keeps_malformed_documents_out_of_the_st
             &[
                 ("observed_at", Text(at)),
                 ("event_session_id", Int(1)),
+                ("max_dispatch_latency", Int(120_000)),
                 ("target_id", Int(1)),
                 ("target_package", Text("package0")),
                 ("file_path_type", Text("nvarchar")),

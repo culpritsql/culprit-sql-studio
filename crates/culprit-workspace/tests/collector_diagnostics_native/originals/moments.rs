@@ -341,6 +341,43 @@ fn five_errors_within_an_hour_open_one_incident_however_many_reads_bring_them() 
     assert_eq!((&only(&sixth).id, counted(only(&sixth)).0), (&opened.id, 6));
 }
 
+/// A collector that starts again knows no failure of the log. Its first read brings the newest ones and the later reads those
+/// before them, so what was told long ago comes back in parts.
+#[test]
+fn a_collector_that_starts_again_tells_nothing_twice_while_it_reads_the_log_anew() {
+    let all: Vec<_> = (1..=6).map(at_minute).collect();
+    let all: Vec<_> = all.iter().map(String::as_str).collect();
+    for errors in [(701, 17), (4014, 20)] {
+        let (source, rows) = logged_errors(errors, &all[..5], None, 0);
+        let first = observe(&source, &rows, None, "before-the-start");
+        assert_eq!(counted(only(&first)).0, 5);
+        let mut before = first.checkpoint.clone();
+        for (second, unread) in [(2, 3), (4, 1), (6, 0)] {
+            let since = (unread > 0).then_some(all[unread]);
+            let (source, rows) = logged_errors(errors, &all[unread..5], since, second);
+            let update = observe(&source, &rows, Some(&before), &format!("anew-{second}"));
+            assert!(update.revisions.is_empty() && update.refusals.is_empty(), "{errors:?}: {unread} unread");
+            before = update.checkpoint;
+        }
+        let (source, rows) = logged_errors(errors, &all, None, 8);
+        let next = observe(&source, &rows, Some(&before), "one-more");
+        assert_eq!((&only(&next).id, counted(only(&next)).0), (&only(&first).id, 6));
+    }
+}
+
+/// In a flood the newest failures come first, and the ones before them need another read.
+#[test]
+fn five_errors_open_an_incident_also_if_the_newest_of_them_were_read_first() {
+    let all: Vec<_> = (1..=5).map(at_minute).collect();
+    let all: Vec<_> = all.iter().map(String::as_str).collect();
+    let (source, rows) = logged_errors((4014, 20), &all[3..], Some(all[3]), 0);
+    let newest = observe(&source, &rows, None, "the-newest");
+    assert!(newest.revisions.is_empty() && newest.refusals.is_empty());
+    let (source, rows) = logged_errors((4014, 20), &all, None, 2);
+    let whole = observe(&source, &rows, Some(&newest.checkpoint), "the-ones-before");
+    assert_eq!(counted(only(&whole)).0, 5);
+}
+
 #[test]
 fn five_errors_in_a_day_open_no_incident() {
     let times: Vec<_> =

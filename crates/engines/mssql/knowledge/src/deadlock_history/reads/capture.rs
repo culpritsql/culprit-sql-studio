@@ -1,5 +1,5 @@
 //! Read a bounded retained-event window and verify its original owner before publication.
-use super::{ConfiguredDatabaseSession, continued::Limits, native, native::Covered, system_health};
+use super::{ConfiguredDatabaseSession, native, native::Covered, system_health};
 use crate::{
     activity::profile::ActivityReadApproval,
     database_identity::{azure::AzureDatabase, profile},
@@ -182,12 +182,10 @@ impl<R: SqlServerSession> EventRead<R> {
             EventOwner::Database { session: None, .. } => Covered::default(),
             EventOwner::Instance { instance, target } => {
                 admit_instance_resources(&mut self.io).await.map_err(ReadError::into_error)?;
-                // Half of the read's bytes, so that its other answers have room too.
-                let CollectionBudget { page_bytes, total_bytes, .. } = self.request.budget;
-                let limits = Limits { deadlocks, bytes: total_bytes / 2, answer_bytes: page_bytes };
+                let room = system_health::room(&self.request.budget);
                 let epoch = target.capture_epoch(instance)?;
                 let after = self.request.after.as_deref();
-                target.new_events(&mut self.io, &epoch, after, self.request.bounds, limits).await?
+                target.new_events(&mut self.io, &epoch, after, self.request.bounds, room).await?
             }
         };
         if covered.events.len() > deadlocks {

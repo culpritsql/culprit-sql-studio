@@ -25,7 +25,7 @@ fn declaration(budget: CollectionBudget, host: &str, port: u16) -> Result<Captur
         host: host.into(),
         port,
         approval: None,
-        reached: Default::default(),
+        kept_failures: Default::default(),
     })
 }
 

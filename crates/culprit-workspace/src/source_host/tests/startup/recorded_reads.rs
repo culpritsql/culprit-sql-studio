@@ -3,7 +3,6 @@
 use chrono::{DateTime, DurationRound, NaiveDateTime, TimeDelta, Utc};
 use culprit_mssql::{
     capture_recipes::{CaptureRead, DECLARED},
-    deadlock_history::reads::fixture::file_end,
     reads::RECORDED_DATABASE,
     row::{NativeRow, Val, replace},
     sql_parameter::SqlParameter,
@@ -127,16 +126,12 @@ fn healthy(rows: Vec<NativeRow>) -> Vec<NativeRow> {
         &[("is_suspended", Val::Int(0)), ("suspend_reason", Val::Null), ("native_suspend_reason", Val::Null)];
     const SCHEDULER: &[(&str, Val)] = &[("work_queue_count", Val::Int(0))];
     let is_a_failure = |row: &NativeRow| cell(row, "oom_cause").is_some();
-    // How far a file was read stands in a row of its own if it has no new event.
-    let has_an_event = |row: &NativeRow| cell(row, "end_offset").is_some() && cell(row, "event_xml").is_some();
+    let is_an_event = |row: &NativeRow| cell(row, "file_offset").is_some() && cell(row, "event_xml").is_some();
     let well = |row: NativeRow| {
-        if has_an_event(&row) {
-            return file_end(Some(512), None);
-        }
         let own = [QUEUE, COPY, SCHEDULER].into_iter().find(|columns| cell(&row, columns[0].0).is_some());
         own.map_or(row.clone(), |columns| replace(&row, columns))
     };
-    rows.into_iter().filter(|row| !is_a_failure(row)).map(well).collect()
+    rows.into_iter().filter(|row| !is_a_failure(row) && !is_an_event(row)).map(well).collect()
 }
 
 fn own_statements(read: &CaptureRead) -> Vec<String> {

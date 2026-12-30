@@ -18,7 +18,7 @@ fn only_retained_indexes_with_withheld_usage_report_the_pool_right() {
             host: "fixture.invalid".into(),
             port: 1433,
             approval: None,
-            reached: Default::default(),
+            kept_failures: Default::default(),
         };
         let mut capture = CatalogCapture::<Indexes>::new(Indexes::SAVED.source, opening);
         capture.observed = Some(ObservedCatalog {

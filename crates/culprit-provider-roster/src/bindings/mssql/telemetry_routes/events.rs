@@ -3,7 +3,7 @@
 use super::*;
 use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_model::{coverage::SourceState, error::ErrorCode, error_detail::CollectionStop, time::SourceContinuity};
-use culprit_mssql::deadlock_history::reads::fixture::file_row;
+use culprit_mssql::event_files::fixture::{FILE, event_row, file_row};
 use culprit_mssql::resources::reads::history::fixture::instance_pressure_row;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{
@@ -155,6 +155,7 @@ fn shared_configuration() -> NativeRow {
     NativeRow::of(&[
         ("observed_at", Val::Text("2020-01-01T06:02:00Z".into())),
         ("event_session_id", Val::Int(1)),
+        ("max_dispatch_latency", Val::Int(120_000)),
         ("target_id", Val::Int(1)),
         ("target_package", Val::Text("package0".into())),
         ("file_path_type", Val::Text("nvarchar".into())),
@@ -176,8 +177,7 @@ fn shared_rows() -> Vec<NativeRow> {
     let at = "2020-01-01T06:00:01.1234567Z";
     let named = shared_event_xml(at);
     let unnamed = shared_event_xml("2020-01-01T06:00:01.1234568Z").replace(r#" currentdbname="shop""#, "");
-    let second = file_row("2020-01-01T06:00:01.1234568Z", &unnamed);
-    vec![file_row(at, &named), replace(&second, &[("event_number", Val::Int(2))])]
+    vec![event_row(1, 512, at, &named), event_row(2, 512, "2020-01-01T06:00:01.1234568Z", &unnamed)]
 }
 
 fn shared_replies(events: Vec<NativeRow>, final_configuration: Vec<NativeRow>, final_instance: NativeRow) -> Replies {
@@ -186,6 +186,7 @@ fn shared_replies(events: Vec<NativeRow>, final_configuration: Vec<NativeRow>, f
         Ok(vec![instance_epoch(100)]),
         Ok(vec![shared_configuration()]),
         Ok(vec![instance_pressure_row()]),
+        Ok(vec![file_row(FILE)]),
         Ok(events),
         Ok(final_configuration),
         Ok(vec![replace(&final_instance, &[("observed_at", Val::Text("2020-01-01T06:03:00Z".into()))])]),
@@ -407,7 +408,7 @@ async fn shared_original_source_keeps_named_other_and_unresolved_graphs_without_
     )));
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    assert_eq!(source.query_count(), 8);
+    assert_eq!(source.query_count(), 9);
     assert!(trace.calls().iter().all(|call| !call.sql.contains("sys.dm_xe_sessions")));
     assert_eq!(trace.close_count(), 1);
     assert!(trace.calls().iter().all(|call| !call.sql.contains("dm_xe_session_targets")));
@@ -420,8 +421,10 @@ async fn a_deadlock_in_two_windows_is_reported_once_and_has_one_id_if_the_collec
     let read = async |until: &str, position: Option<String>| {
         let mut request = shared_request();
         let CollectionSelection::DeadlockHistory { until: end, after, .. } = &mut request.selection else { panic!() };
+        // Behind the two that a position knows there is nothing new.
+        let rows = if position.is_some() { vec![] } else { shared_rows() };
         (*end, *after) = (until.into(), position);
-        let replies = shared_replies(shared_rows(), vec![shared_configuration()], instance_metadata());
+        let replies = shared_replies(rows, vec![shared_configuration()], instance_metadata());
         let (mut source, _) = source(replies, &request, None);
         let description = source.describe().await.unwrap();
         let next = description.observation.events().unwrap().next.clone();

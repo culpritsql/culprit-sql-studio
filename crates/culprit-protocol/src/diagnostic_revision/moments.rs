@@ -83,12 +83,14 @@ pub struct EarlierMoments {
 }
 
 impl MomentTime {
-    /// Since when a read has every entry of a log, if it left out older ones and had time for the newest.
+    /// The time before which a read left out entries of a log. There can be older ones.
     pub(super) fn read_back_to(unread: &UnreadLog) -> culprit_model::Result<Option<Self>> {
         match unread {
             UnreadLog::Before { time } => UtcInstant::parse(time).map(|time| Some(Self::Utc(time))),
             UnreadLog::BeforeOnTheServersClock { time } => Ok(Some(Self::OfServer(time.clone()))),
-            UnreadLog::NewestFile { .. } => Ok(None),
+            UnreadLog::Newest { before, .. } => {
+                before.as_deref().map(UtcInstant::parse).transpose().map(|time| time.map(Self::Utc))
+            }
         }
     }
 

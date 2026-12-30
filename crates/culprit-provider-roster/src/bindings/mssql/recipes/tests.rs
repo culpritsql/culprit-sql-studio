@@ -45,7 +45,7 @@ fn registered_source_versions_include_native_acquisition_policy_revisions() {
             ("mssql.managed-instance-resource-history", 2),
             ("mssql.pool-resource-history", 2),
             ("mssql.deadlock-history", 4),
-            ("mssql.system-health-deadlocks", 5),
+            ("mssql.system-health-deadlocks", 6),
             ("mssql.activity", 13),
             ("mssql.blocking", 7),
             ("mssql.page-wait-targets", 7),
@@ -72,7 +72,7 @@ fn registered_source_versions_include_native_acquisition_policy_revisions() {
             ("mssql.shared-operational", 14),
             ("mssql.pool-operational", 4),
             ("mssql.memory-failures", 5),
-            ("mssql.native-failures", 3),
+            ("mssql.native-failures", 4),
             ("mssql.database-native-failures", 2),
             ("mssql.plan-cache-summary", 2),
             ("mssql.missing-indexes", 3),
@@ -271,7 +271,10 @@ fn configured_system_health_declares_bounded_shared_baseline_safety_with_finite_
     assert_eq!(recipe.subjects, [RecipeSubject::Shared(SharedResourceKind::Instance)]);
     assert_eq!(recipe.purpose, RecipePurpose::Baseline);
     assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
-    assert_eq!(recipe.budget.max_queries, 9, "seven reader queries, the load check and one session SET batch");
+    assert_eq!(
+        recipe.budget.max_queries, 26,
+        "16 steps in the files, nine queries beside them and one session SET batch, so it still counts as a poll"
+    );
     assert_eq!(recipe.budget.max_snapshot_rows, 50);
     assert_eq!(recipe.budget.statement_timeout_ms, 1000);
     assert_eq!(recipe.budget.total_timeout_ms, 15000);

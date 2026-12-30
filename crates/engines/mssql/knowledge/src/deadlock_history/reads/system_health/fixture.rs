@@ -1,4 +1,5 @@
-use crate::deadlock_history::reads::fixture::file_row;
+use crate::event_files::fixture::{FILE, event_row, file_row, flood, unlisted_files};
+use crate::event_files::walk::FIRST_STEP;
 use crate::plan_capture::fixture::{event_of, whole_graph};
 use crate::reads::{Answers, CUSTOMER_VALUE};
 use crate::row::{NativeRow, Val};
@@ -10,6 +11,7 @@ pub fn configuration() -> NativeRow {
     NativeRow::of(&[
         ("observed_at", Val::Text("2020-01-01T06:02:00Z".into())),
         ("event_session_id", Val::Int(1)),
+        ("max_dispatch_latency", Val::Int(120_000)),
         ("target_id", Val::Int(1)),
         ("target_package", Val::Text("package0".into())),
         ("file_path_type", Val::Text("nvarchar".into())),
@@ -74,6 +76,27 @@ pub fn recorded() -> Answers {
     let at = "2020-01-01T05:59:30.1234567Z";
     vec![
         (&["AS file_path_type"], vec![configuration()]),
-        (&["AS end_offset"], vec![file_row(at, &event_of(at, &whole_graph(CUSTOMER_VALUE)))]),
+        (&["AS written_later"], vec![file_row(FILE)]),
+        (&["AS first_at"], vec![]),
+        (
+            &["object_name=N'xml_deadlock_report'"],
+            vec![event_row(1, 4_096, at, &event_of(at, &whole_graph(CUSTOMER_VALUE)))],
+        ),
+    ]
+}
+
+/// A storm of deadlocks on a server that doesn't list its files.
+pub fn recorded_storm() -> Answers {
+    let storm = flood(FIRST_STEP, |at| event_of(at, &whole_graph(CUSTOMER_VALUE)));
+    let known = vec![storm[0].clone()];
+    let first = NativeRow::of(&[("first_at", Val::Text("2020-01-01T05:00:00Z".into()))]);
+    vec![
+        (&["AS file_path_type"], vec![configuration()]),
+        (&["AS written_later"], vec![unlisted_files()]),
+        (&["AS first_at"], vec![first]),
+        (&["object_name=N'xml_deadlock_report') named"], storm),
+        // The server finds an event by its time, and only that one.
+        (&["object_name=N'xml_deadlock_report' AND"], known),
+        (&["object_name=N'xml_deadlock_report' AND"], vec![]),
     ]
 }

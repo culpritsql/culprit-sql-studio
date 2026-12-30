@@ -2,7 +2,9 @@ use super::{SourceOutcome, explain, primary_source, t};
 use crate::facts::{EngineFact, MssqlFact};
 use culprit_model::SourceState;
 use culprit_model::plan::{ActivityClient, DefinitionPayload, PayloadUnavailable};
+use culprit_mssql::event_files::played::{FileServer, Happened};
 use culprit_mssql::native_failures::extended_events::MssqlExtendedEventsSnapshot;
+use culprit_mssql::scan::areas::native_failures::collect_from;
 use culprit_mssql_portable::plan::{MssqlExtendedEventKind, MssqlExtendedEventObservation};
 use culprit_mysql_knowledge::facts::MysqlFact;
 use culprit_mysql_knowledge::native_failures::error_log::{MysqlErrorLogObservation, MysqlErrorLogSnapshot};
@@ -365,4 +367,35 @@ fn a_shared_failure_read_names_the_same_source_as_its_observation() {
         assert!(shared.observations.iter().any(|row| row.source == label && row.body.engine_fact() == Some(retained)));
         assert_eq!(original.native_failures_fact().unwrap(), Some(&fact));
     }
+}
+
+/// The report about a server whose event files gave no failure.
+async fn report_without_failures(mut server: FileServer) -> super::RetainedFailureReport {
+    let (found, coverage) = collect_from(&mut server, "sql.fixture.invalid", 1433).await;
+    let evidence = EngineFact::Mssql(MssqlFact::ExtendedEvents(Box::new(found.unwrap())));
+    let source = coverage.outcomes().into_iter().find(|it| Some(&*it.source) == primary_source(&evidence)).unwrap();
+    explain(&evidence, Some(&source)).unwrap()
+}
+
+/// Both lists are empty, so only the words tell a server without failures from one that takes too long to open its files.
+/// This goes the whole way, from the answer of the server to the report.
+#[tokio::test]
+async fn a_read_without_time_for_any_event_never_looks_like_a_server_without_failures() {
+    let mut server = FileServer::new("2020-01-01T06:00:00Z");
+    server.begin_file();
+    let everything = report_without_failures(server).await;
+    let mut server = FileServer::new("2020-01-01T06:00:00Z");
+    let at = server.now;
+    server.write(vec![Happened::error(at, 701)]);
+    server.opening = 2 * server.statement_limit;
+    let nothing = report_without_failures(server).await;
+    assert!(everything.entries.is_empty() && nothing.entries.is_empty());
+    assert_eq!((everything.source_state, everything.source_reason), (Some(SourceState::Empty), None));
+    assert_eq!(nothing.source_state, Some(SourceState::Partial));
+    let why = nothing.source_reason.unwrap();
+    assert!(why.contains("enough time to read") && why.contains("its newest entries can be missing"), "{why}");
+    let is_part = |report: &[culprit_model::i18n::ReportText]| {
+        report.iter().any(|text| text.as_str() == t!("view.memory_failures.limit.source_partial"))
+    };
+    assert!(is_part(&nothing.limitations) && !is_part(&everything.limitations));
 }

@@ -115,24 +115,24 @@ pub fn read_sql(newest_first: bool) -> String {
 }
 
 pub fn decode_with_parser(row: &NativeRow) -> EventRead<Event> {
-    let xml = text(row, "event_xml")?;
-    let at = canonical_time(&text(row, "at")?)?;
     let offset = integer(row, "file_offset")?;
     if offset < 0 {
         return Err(invalid_data().into());
     }
-    let file = text(row, "file_name")?;
-    let proof = Event::proof(&("xml_deadlock_report", &file, offset, &at, &xml))?;
+    decode(&text(row, "file_name")?, offset, canonical_time(&text(row, "at")?)?, &text(row, "event_xml")?)
+}
+
+/// One event of a file, with the time that the file has for it.
+pub(super) fn decode(file: &str, offset: i64, at: String, xml: &str) -> EventRead<Event> {
+    let proof = Event::proof(&("xml_deadlock_report", file, offset, &at, xml))?;
     let mut parser = None;
-    let graphs = culprit_mssql_portable::plan::deadlocks::parse_with_time_observed(
-        &xml,
-        "system_health",
-        Some(&at),
-        |failure| parser = Some(failure),
-    )
-    .map_err(|error| ReadFailure { error, parser })?;
+    let graphs =
+        culprit_mssql_portable::plan::deadlocks::parse_with_time_observed(xml, "system_health", Some(&at), |failure| {
+            parser = Some(failure)
+        })
+        .map_err(|error| ReadFailure { error, parser })?;
     // Invalid/unparseable native XML must not look like an empty successful event.
-    culprit_mssql_portable::plan::xml::read(&xml, |doc| {
+    culprit_mssql_portable::plan::xml::read(xml, |doc| {
         doc.map(|_| ()).map_err(|failure| ReadFailure {
             error: invalid_data().with_hint(failure.message()),
             parser: Some(failure),

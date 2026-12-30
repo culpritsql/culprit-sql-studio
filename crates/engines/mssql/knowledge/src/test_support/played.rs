@@ -118,7 +118,7 @@ pub fn opening_of(limit: CaptureLimit, server: &Recorded) -> Opening {
         host: HOST.into(),
         port: PORT,
         approval: None,
-        reached: Default::default(),
+        kept_failures: Default::default(),
     }
 }
 

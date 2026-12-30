@@ -1,9 +1,14 @@
 //! Nonflushing configured-file collection. Metadata witnesses describe the read owner at its boundaries,
 //! never an older event's process/session generation or an uninterrupted retention horizon.
-use super::continued::{self, Limits};
+use super::continued::{self, DEADLOCK, Room};
 use super::event_budget;
 use super::native::{self, Covered, Event};
 use crate::capture_recipes::{CaptureLimit, Reader, Selects};
+use crate::event_files::{
+    self, LATE_BY_SECONDS, Log,
+    walk::{self, BEHIND_THE_LAST_STEP, FIRST_EVENT, events_sql},
+};
+use crate::instance;
 use crate::platform::INSTANCE_RESOURCE_EDITIONS;
 #[cfg(any(test, feature = "native-test-support"))]
 use crate::reads::Answers;
@@ -13,7 +18,6 @@ use crate::rights;
 use crate::row::{integer, invalid_data, optional_integer, optional_text, text};
 use crate::safety::{Admission, DeclaredSql, Owner};
 use crate::session::{ReadError, SqlServerSession};
-use crate::{event_files, instance};
 use chrono::{DateTime, Utc};
 use culprit_model::coverage::sources::DEADLOCKS;
 use culprit_model::plan::digest;
@@ -30,7 +34,7 @@ pub struct SystemHealthDeadlocks;
 impl DeclaredRecipe for SystemHealthDeadlocks {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.system-health-deadlocks"),
-        version: 5,
+        version: 6,
         purpose: RecipePurpose::Baseline,
         subjects: &[RecipeSubject::Shared(SharedResourceKind::Instance)],
         editions: INSTANCE_RESOURCE_EDITIONS,
@@ -45,12 +49,21 @@ impl DeclaredRecipe for SystemHealthDeadlocks {
         measured_profile: true,
         sql: DeclaredSql {
             admission: Admission::State(&[Owner::InstanceEpoch]),
-            statements: |_, _| Ok(vec![CONFIGURATION.to_owned(), instance_pressure_sql(), continued::events_sql()]),
+            statements: |_, _| {
+                Ok(vec![
+                    CONFIGURATION.to_owned(),
+                    instance_pressure_sql(),
+                    walk::files_sql(),
+                    FIRST_EVENT.to_owned(),
+                    events_sql(DEADLOCK, false),
+                    events_sql(DEADLOCK, true),
+                ])
+            },
         },
     };
     #[cfg(any(test, feature = "native-test-support"))]
     fn recordings() -> Vec<Answers> {
-        vec![fixture::recorded()]
+        vec![fixture::recorded(), fixture::recorded_storm()]
     }
     #[cfg(any(test, feature = "native-test-support"))]
     fn saves() -> serde_json::Value {
@@ -64,23 +77,36 @@ impl OwnRead for SystemHealthDeadlocks {
     const READER: Reader = Reader::Deadlocks;
 }
 
-fn budget(requested: &CollectionBudget) -> CollectionBudget {
-    const READER_QUERIES: u32 = 8;
+pub(super) fn budget(requested: &CollectionBudget) -> CollectionBudget {
     const EVENT_ROWS: u32 = 50;
-    event_budget(requested, READER_QUERIES, EVENT_ROWS)
+    event_budget(requested, QUERIES_BESIDE_THE_STEPS + STEPS + BEHIND_THE_LAST_STEP, EVENT_ROWS)
+}
+
+/// A collector does this every minute, so it asks less often than the read of the failures. With more than 26 statements,
+/// and one of them prepares the session, it would have to wait behind the other reads.
+const STEPS: u32 = 12;
+
+/// Who the server is and what its session writes, before and after the read, its load, its files and the first event.
+const QUERIES_BESIDE_THE_STEPS: u32 = 9;
+
+/// What a read with this budget has room for beside its other answers. Those have half of its bytes.
+pub(crate) fn room(budget: &CollectionBudget) -> Room {
+    Room {
+        deadlocks: budget.max_snapshot_rows as usize,
+        bytes: budget.total_bytes / 2,
+        answer_bytes: budget.page_bytes,
+        steps: budget.max_queries.saturating_sub(QUERIES_BESIDE_THE_STEPS + BEHIND_THE_LAST_STEP),
+    }
 }
 
 const MAX_CONFIGURED_PATH_BYTES: i64 = 8_000;
-/// SQL Server writes the events of `system_health` into the file after two minutes at the latest. The third minute is
-/// for a server that is slow to do it.
-pub const LATE_BY_SECONDS: u32 = 180;
 
 // https://learn.microsoft.com/en-us/sql/relational-databases/system-dynamic-management-objects/sys-dm-xe-session-targets-transact-sql
 // Persistent catalog configuration remains readable when the emitter is stopped. It does not read target_data.
 // sys.dm_xe_session_targets would force target flushing; it is deliberately absent from this route.
 pub const CONFIGURATION: &str = r#"SELECT TOP(2) /* culprit */
  CONVERT(varchar(40),SYSUTCDATETIME(),127)+'Z' AS observed_at,
- c.event_session_id,target.target_id,target.package AS target_package,
+ c.event_session_id,c.max_dispatch_latency,target.target_id,target.package AS target_package,
  CONVERT(varchar(128),SQL_VARIANT_PROPERTY(f.value,'BaseType')) AS file_path_type,
  DATALENGTH(CONVERT(nvarchar(max),f.value)) AS file_path_bytes,
  CASE WHEN DATALENGTH(CONVERT(nvarchar(max),f.value))<=8000 THEN CONVERT(nvarchar(4000),f.value) END AS file_path,
@@ -102,7 +128,7 @@ OPTION(MAXDOP 1,LOOP JOIN)"#;
 pub struct ConfiguredTarget {
     at: String,
     configuration_fingerprint: String,
-    pattern: String,
+    log: Log,
 }
 
 impl ConfiguredTarget {
@@ -127,22 +153,24 @@ impl ConfiguredTarget {
             return Err(event_files::unavailable());
         }
         let path = optional_text(row, "file_path")?.ok_or_else(event_files::unavailable)?;
-        let pattern = event_files::configured_pattern(&path)?;
+        let max_dispatch_latency = integer(row, "max_dispatch_latency")?;
+        let log = Log::configured(&path, max_dispatch_latency)?;
         let max_file_size_mb = optional_integer(row, "max_file_size_mb")?;
         let max_rollover_files = optional_integer(row, "max_rollover_files")?;
         let configuration_fingerprint = digest(
             &serde_json::to_vec(&(
-                "system-health-configured-file-v3",
+                "system-health-configured-file-v4",
                 session_id,
                 target_id,
                 "package0",
                 path,
                 max_file_size_mb,
                 max_rollover_files,
+                max_dispatch_latency,
             ))
             .map_err(|_| invalid_data())?,
         );
-        Ok(Self { at, configuration_fingerprint, pattern })
+        Ok(Self { at, configuration_fingerprint, log })
     }
 
     pub fn observed_at(&self) -> &str {
@@ -174,19 +202,19 @@ impl ConfiguredTarget {
     ) -> native::EventRead<Vec<Event>> {
         // TOP/row caps, byte limits and timeouts fence returned data/client retention. They do not bound
         // server file scanning or sorting across rollover files, so only a person's own request reads this way.
-        native::read_file(io, &self.pattern, from, until, limit, newest_first).await
+        native::read_file(io, &self.log.pattern, from, until, limit, newest_first).await
     }
 
-    /// The deadlocks since the last read, from the two newest files at most.
+    /// The deadlocks since the last read. In a storm that's a part of them, and the newest come first.
     pub(super) async fn new_events<R: SqlServerSession>(
         &self,
         io: &mut R,
         epoch: &str,
         after: Option<&str>,
         window: (DateTime<Utc>, DateTime<Utc>),
-        limits: Limits,
+        room: Room,
     ) -> Result<Covered> {
-        continued::read(io, &continued::Request { pattern: &self.pattern, epoch, after, window, limits }).await
+        continued::read(io, &continued::Request { log: &self.log, epoch, after, window, room }).await
     }
 }
 

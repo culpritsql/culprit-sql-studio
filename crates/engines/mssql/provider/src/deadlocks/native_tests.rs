@@ -8,6 +8,8 @@ use culprit_model::plan::digest;
 use culprit_protocol::{CollectionBudget, CollectionStop, DeadlockEvent, SourceShutdown};
 use system_health::tests::owned_fixture::{self, EventFile};
 
+mod flooded_files;
+
 #[tokio::test]
 #[ignore = "requires nonce-owned disposable SQL Server and private native receipts; unrelated-history cost remains unqualified"]
 async fn retained_event_reads_are_measured_with_large_unrelated_event_history() {
