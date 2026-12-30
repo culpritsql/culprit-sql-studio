@@ -171,7 +171,10 @@ async fn rows_come_from_one_proven_owner<R: PointRead>(server: &Recorded) {
     let RowsFrame { target, partition, window, database_writable, coverage, rows } = taken.frame;
     let whole = matches!(coverage.state, SourceState::Collected | SourceState::Empty);
     assert_eq!(whole, coverage.complete_scope, "{on}: {coverage:?}");
-    assert!(whole || coverage.state == SourceState::NotApplicable, "{on}: {coverage:?}");
+    // A server can have more than one answer has room for. Then the answer says since when it has everything.
+    let says_where_it_ends = coverage.state == SourceState::Partial && coverage.unread_log.is_some();
+    let is_known = whole || says_where_it_ends || coverage.state == SourceState::NotApplicable;
+    assert!(is_known, "{on}: {coverage:?}");
     let names_the_process =
         matches!(R::PROOF, Proof::Database(_)) && matches!(partition, SourcePartition::InstanceLocal { .. });
     let context = NativeReadContext {

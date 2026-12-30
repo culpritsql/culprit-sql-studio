@@ -71,7 +71,7 @@ fn registered_source_versions_include_native_acquisition_policy_revisions() {
             ("mssql.operational", 14),
             ("mssql.shared-operational", 13),
             ("mssql.pool-operational", 3),
-            ("mssql.memory-failures", 4),
+            ("mssql.memory-failures", 5),
             ("mssql.native-failures", 3),
             ("mssql.database-native-failures", 2),
             ("mssql.plan-cache-summary", 2),
@@ -300,7 +300,7 @@ fn specialized_descriptors_take_their_envelopes_from_native_profile_owners() {
     let activity = declarations().into_iter().find(|descriptor| descriptor.id == "mssql.activity").unwrap();
     assert_eq!(activity.budget, budgets::bounded("mssql.activity", &CollectionBudget::upper_limits()));
     let oom = declarations().into_iter().find(|descriptor| descriptor.id == "mssql.memory-failures").unwrap();
-    assert_eq!(oom.budget.max_queries, 9, "six native phases, two snapshot clocks and one possible session SET");
+    assert_eq!(oom.budget.max_queries, 11, "eight native phases, two snapshot clocks and one possible session SET");
 }
 
 #[test]

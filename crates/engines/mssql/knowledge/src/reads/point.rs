@@ -13,7 +13,8 @@ use crate::{
     },
 };
 use culprit_model::{
-    Error, ErrorCode, Result, SourceFailure, SourceState, StateSourceCoverage, coverage::UnreadCount,
+    Error, ErrorCode, Result, SourceFailure, SourceState, StateSourceCoverage,
+    coverage::{UnreadCount, UnreadLog},
     time::ObservationWindow,
 };
 use culprit_protocol::{CollectionBudget, CollectionStop, CollectionTarget, SourcePartition, recipes::RecipeSubject};
@@ -78,12 +79,14 @@ pub struct Found<Row> {
     pub unread_counts: Vec<UnreadCount>,
     /// A part that the server refused, while the rows are there.
     pub gap: Option<SourceFailure>,
+    /// What the rows lack of a log that is too long for one read.
+    pub unread_log: Option<UnreadLog>,
 }
 
 /// Rows that all came, with nothing missing.
 impl<Row> From<Vec<Row>> for Found<Row> {
     fn from(rows: Vec<Row>) -> Self {
-        Self { rows, unread_counts: Vec::new(), gap: None }
+        Self { rows, unread_counts: Vec::new(), gap: None, unread_log: None }
     }
 }
 
@@ -103,7 +106,7 @@ pub async fn one_statement<S: SqlServerSession, Row>(
         }
         decode(row)
     })?;
-    Ok(Some(Found { rows, unread_counts, gap: None }))
+    Ok(Some(Found { unread_counts, ..rows.into() }))
 }
 
 /// Asks a point read for all of its rows.
@@ -179,10 +182,11 @@ impl<R: PointRead> DatabasePoint for Rows<R> {
         let answer = R::rows(io, &question).await;
         held.confirm_after(io, &answer)?;
         match answer {
-            Ok(Some(Found { rows, unread_counts, gap })) => {
+            Ok(Some(Found { rows, unread_counts, gap, unread_log })) => {
                 let coverage = StateSourceCoverage::observed(source, rows.len() as u32, gap.is_none())
                     .with_unread_counts(unread_counts)
-                    .with_failure(gap);
+                    .with_failure(gap)
+                    .with_unread_log(unread_log);
                 Ok((coverage, rows))
             }
             Ok(None) => Ok((StateSourceCoverage::not_applicable(source), Vec::new())),

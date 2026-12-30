@@ -60,9 +60,9 @@ fn replies(after: Rec, failure: Option<ReadError>) -> Vec<crate::read::ReadResul
 }
 
 #[tokio::test]
-async fn nine_total_queries_keep_setup_and_both_clocks_without_widening_a_stricter_caller() {
+async fn the_limit_has_room_for_setup_both_clocks_and_a_list_that_is_too_long_and_a_stricter_caller_keeps_its_own() {
     let limits = crate::capture_budgets::bounded(RECIPE, &budget());
-    assert_eq!(limits.max_queries, 9);
+    assert_eq!(limits.max_queries, 11);
     assert_eq!(limits.max_snapshot_rows, 128);
     assert_eq!(limits.statement_timeout_ms, 3000);
     assert_eq!(limits.total_timeout_ms, 10_000);
@@ -106,7 +106,7 @@ async fn constructing_shared_oom_and_pool_operational_profiles_is_read_free_with
     assert_eq!(limits.total_bytes, 8 * 1024 * 1024);
     assert_eq!(limits.statement_timeout_ms, 1000);
     assert_eq!(limits.total_timeout_ms, 15000);
-    assert_eq!(crate::capture_budgets::bounded(RECIPE, &caller).max_queries, 9, "the OOM ledger remains independent");
+    assert_eq!(crate::capture_budgets::bounded(RECIPE, &caller).max_queries, 11, "the OOM ledger remains independent");
     let mut source = operational(FakeRead::new(vec![]), &subject, &caller).unwrap();
     assert!(source.trace.calls().is_empty(), "constructing a pool profile never acquires its native owner");
     assert_eq!(source.close().await, SourceShutdown::Quiescent);

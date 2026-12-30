@@ -8,7 +8,8 @@ use crate::{
     capture_recipes::{CaptureLimit, limits},
     dataset::DatabaseAnalysis,
     memory_failures::{
-        Availability, MssqlOutOfMemoryObservation, NATIVE_ROWS, PLATFORM_SQL, history_sql, qualify_read_error,
+        Availability, MAX_MEMORY_FAILURE_OBSERVATIONS, MssqlOutOfMemoryObservation, NATIVE_ROWS, PLATFORM_SQL,
+        event_time, event_times_sql, history_between_sql, history_sql, qualify_read_error,
     },
     platform::{ENGINE_EDITION_AZURE_SQL_DATABASE, ENGINE_EDITION_MANAGED_INSTANCE},
     reads::{
@@ -16,12 +17,14 @@ use crate::{
         Saved, Shared, Texts, WithoutRights,
     },
     rights,
-    row::{integer, invalid_data},
+    row::{NativeRow, integer, invalid_data},
     safety::{Admission, DeclaredSql, Owner},
     session::{ReadError, SqlServerSession},
     sql_parameter::SqlParameter,
 };
-use culprit_model::{Error, ErrorCode, MeasurementScope, Result, SharedResourceKind, derived_diagnosis::EvidenceUse};
+use culprit_model::{
+    Error, ErrorCode, MeasurementScope, Result, SharedResourceKind, coverage::UnreadLog, derived_diagnosis::EvidenceUse,
+};
 use culprit_protocol::{CollectionStop, RecipePurpose, recipes::RecipeSubject, saved_scan::ScanUse};
 
 impl ReadRow for MssqlOutOfMemoryObservation {
@@ -42,7 +45,7 @@ pub struct MemoryFailures;
 impl DeclaredRecipe for MemoryFailures {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.memory-failures"),
-        version: 4,
+        version: 5,
         purpose: RecipePurpose::Baseline,
         subjects: &[
             RecipeSubject::Shared(SharedResourceKind::Instance),
@@ -59,12 +62,14 @@ impl DeclaredRecipe for MemoryFailures {
         measured_profile: true,
         sql: DeclaredSql {
             admission: Admission::State(&[Owner::Instance, Owner::Pool]),
-            statements: |_, _| Ok(vec![PLATFORM_SQL.to_owned(), history_sql()]),
+            statements: |_, _| {
+                Ok(vec![PLATFORM_SQL.to_owned(), history_sql(), event_times_sql(), history_between_sql()])
+            },
         },
     };
     #[cfg(any(test, feature = "native-test-support"))]
     fn recordings() -> Vec<Answers> {
-        vec![vec![(&[super::NATIVE_OBJECT], vec![fixture::row()])]]
+        vec![vec![(&[super::NATIVE_OBJECT], vec![fixture::row()])], fixture::too_many()]
     }
     #[cfg(any(test, feature = "native-test-support"))]
     fn saves() -> serde_json::Value {
@@ -114,26 +119,72 @@ async fn keeps_events(reader: &mut impl SqlServerSession) -> Result<bool> {
     }
 }
 
+/// What the server kept, and how far back the read has all of it if that was too much for one read.
+#[derive(Debug)]
+pub struct KeptEvents {
+    pub events: Vec<MssqlOutOfMemoryObservation>,
+    pub unread: Option<UnreadLog>,
+}
+
+impl From<KeptEvents> for Found<MssqlOutOfMemoryObservation> {
+    fn from(KeptEvents { events, unread }: KeptEvents) -> Self {
+        Self { unread_log: unread, ..events.into() }
+    }
+}
+
 /// None is a known unsupported boxed SQL Server product. Other failures retain their native error; no fallback.
-pub async fn read(
-    reader: &mut impl SqlServerSession,
-    limit: usize,
-) -> Result<Option<Vec<MssqlOutOfMemoryObservation>>> {
+pub async fn read(reader: &mut impl SqlServerSession, limit: usize) -> Result<Option<KeptEvents>> {
     if limit == 0 {
         return Err(CollectionStop::RowLimit.error());
     }
     if keeps_events(reader).await? { events(reader, limit).await.map(Some) } else { Ok(None) }
 }
 
-async fn events(reader: &mut impl SqlServerSession, limit: usize) -> Result<Vec<MssqlOutOfMemoryObservation>> {
+/// The newest events. A server that has more of them than fit is short of memory, and a sort would ask it for some. So
+/// it only names their times, and Culprit finds the newest ones among those.
+async fn events(reader: &mut impl SqlServerSession, limit: usize) -> Result<KeptEvents> {
     let limit = limit.min(NATIVE_ROWS);
-    let rows = reader
-        .query(&history_sql(), vec![SqlParameter::Integer((limit + 1) as i64)], limit + 1)
-        .await
-        .map_err(|error| qualify_read_error(error.into_error()))?;
-    if rows.len() > limit {
+    let rows = ask(reader, history_sql(), limit + 1, []).await?;
+    if rows.len() <= limit {
+        return Ok(KeptEvents { events: decoded(&rows)?, unread: None });
+    }
+    let times = ask(reader, event_times_sql(), MAX_MEMORY_FAILURE_OBSERVATIONS + 1, []).await?;
+    if times.len() > MAX_MEMORY_FAILURE_OBSERVATIONS {
         return Err(CollectionStop::RowLimit.error());
     }
+    let mut times = times.iter().map(event_time).collect::<Result<Vec<_>>>()?;
+    times.sort_unstable_by(|one, other| other.cmp(one));
+    // It started again in between, and its list is empty.
+    let Some(newest) = times.first().cloned() else { return Ok(KeptEvents { events: Vec::new(), unread: None }) };
+    let since = oldest_that_fits(&times, limit);
+    // Newer ones than these are for the next read.
+    let rows = ask(reader, history_between_sql(), limit, [since.to_owned(), newest]).await?;
+    let is_cut = times.len() > limit;
+    let unread = is_cut.then(|| UnreadLog::BeforeOnTheServersClock { time: since.to_owned() });
+    Ok(KeptEvents { events: decoded(&rows)?, unread })
+}
+
+/// The time since when all events fit. `newest_first` has at least one. Of too many at the very same time some are left
+/// out, and none of them is newer than the others.
+fn oldest_that_fits(newest_first: &[String], limit: usize) -> &str {
+    let fitting = &newest_first[..limit.min(newest_first.len())];
+    let left_out = newest_first.get(limit);
+    let whole = fitting.iter().rev().find(|time| Some(*time) != left_out);
+    whole.unwrap_or(&newest_first[0])
+}
+
+async fn ask<const TIMES: usize>(
+    reader: &mut impl SqlServerSession,
+    sql: String,
+    rows: usize,
+    between: [String; TIMES],
+) -> Result<Vec<NativeRow>> {
+    let between = between.map(SqlParameter::Text);
+    let parameters = [SqlParameter::Integer(rows as i64)].into_iter().chain(between).collect();
+    reader.query(&sql, parameters, rows).await.map_err(|error| qualify_read_error(error.into_error()))
+}
+
+fn decoded(rows: &[NativeRow]) -> Result<Vec<MssqlOutOfMemoryObservation>> {
     rows.iter().enumerate().map(|(position, row)| MssqlOutOfMemoryObservation::decode(row, position)).collect()
 }
 

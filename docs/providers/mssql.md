@@ -172,7 +172,7 @@ empty buffer only describes the currently retained events.
 `culprit scan shop --memory-failures` (and `--collection memory-failures`) reads [`sys.dm_os_out_of_memory_events`](https://learn.microsoft.com/en-us/sql/relational-databases/system-dynamic-management-objects/sys-dm-os-out-of-memory-events?view=azuresqldb-current) on **Azure SQL Database** and **Azure SQL Managed Instance** (boxed SQL Server is excluded because Microsoft marks the view unsupported there).
 
 - **Shared hosting scope**: Reports instance-wide (Managed Instance) or elastic-pool / hosting-level memory events rather than blaming the current database or a specific query.
-- **Bounded projection**: Reads at most 128 rows without server-side sorting, joins or JSON parsing inside a 3-second statement / 10-second total budget, keeping offset-free native event timestamps separate from UTC capture bounds.
+- **Bounded projection**: Reads at most 128 rows without server-side sorting, joins or JSON parsing inside a 3-second statement / 10-second total budget. If the server keeps more, Culprit asks for the times of all of them, up to 4,096, and then for the newest ones. The report and the incidents then say back to when the list goes. It is keeping offset-free native event timestamps separate from UTC capture bounds.
 - **Incidents**: On a Managed Instance an event opens an incident of the instance. In an elastic pool it opens an
   incident of the pool, if SQL Server tells the login when the pool's process started. Culprit asks nothing more after
   an event of a pool, because SQL Server names neither the database nor the statement, and each question looks at one

@@ -1,5 +1,9 @@
-//! One retained out-of-memory event, and the platform row read before it.
-use crate::row::{NativeRow, Val};
+//! One retained out-of-memory event, more of them than fit into an answer, and the platform row read before them.
+use crate::{
+    memory_failures::{NATIVE_OBJECT, NATIVE_ROWS},
+    reads::Answers,
+    row::{NativeRow, Val, replace},
+};
 
 pub fn platform(edition: i64) -> NativeRow {
     NativeRow::of(&[("edition", Val::Int(edition))])
@@ -29,4 +33,18 @@ pub fn row() -> NativeRow {
         ("top_resource_pools", Val::Text("null".into())),
         ("possible_leaked_memory_clerks", Val::Text("{broken".into())),
     ])
+}
+
+/// A server that kept more than fit. It lists them in the order of its buffer, where the newest ones have taken the place of
+/// the oldest. So it's asked for the first of them, then for the times of all, and then for the newest ones.
+pub fn too_many() -> Answers {
+    const KEPT: usize = 200;
+    const BEGINS_AT: usize = 77;
+    let time = |second: usize| Val::Text(format!("2026-11-13T05:{:02}:{:02}.003", second / 60, second % 60));
+    let in_the_buffer = || (0..KEPT).map(|place| (place + BEGINS_AT) % KEPT);
+    let event = |second| replace(&row(), &[("event_time", time(second))]);
+    let newest = in_the_buffer().filter(|second| *second >= KEPT - NATIVE_ROWS).map(event).collect();
+    let first = in_the_buffer().take(NATIVE_ROWS + 1).map(event).collect();
+    let times = in_the_buffer().map(|second| NativeRow::of(&[("event_time", time(second))])).collect();
+    vec![(&["WHERE event_time>="], newest), (&["oom_cause_desc"], first), (&[NATIVE_OBJECT], times)]
 }

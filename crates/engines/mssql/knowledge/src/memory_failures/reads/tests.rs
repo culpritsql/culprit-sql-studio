@@ -20,7 +20,8 @@ const FACTOR: &str = "oom_factor";
 async fn supported_read_preserves_native_duplicates_signed_values_nulls_and_raw_json() {
     for edition in [5, 8] {
         let mut reader = FakeRead::new(vec![Ok(vec![platform(edition)]), Ok(vec![row(), row()])]);
-        let facts = read(&mut reader, 10).await.unwrap().unwrap();
+        let KeptEvents { events: facts, unread } = read(&mut reader, 10).await.unwrap().unwrap();
+        assert_eq!(unread, None);
         assert_eq!(facts.iter().map(|row| row.position).collect::<Vec<_>>(), [0, 1]);
         assert_ne!(facts[0].key().unwrap(), facts[1].key().unwrap());
         let fact = &facts[0];
@@ -65,10 +66,54 @@ async fn source_bounds_fail_explicitly_instead_of_dropping_or_merging_events() {
     let mut reader = FakeRead::new(vec![]);
     assert_eq!(CollectionStop::from_error(&read(&mut reader, 0).await.unwrap_err()), CollectionStop::RowLimit);
     assert!(reader.calls.is_empty());
-    let mut reader = FakeRead::new(vec![Ok(vec![platform(5)]), Ok(vec![row(), row()])]);
-    assert_eq!(CollectionStop::from_error(&read(&mut reader, 1).await.unwrap_err()), CollectionStop::RowLimit);
-    assert_eq!(reader.calls.len(), 2);
+    // Nobody knows which of them are the newest if the server doesn't give the times of all.
+    let too_many = vec![row(); MAX_MEMORY_FAILURE_OBSERVATIONS + 1];
+    let mut reader = FakeRead::new(vec![Ok(vec![platform(5)]), Ok(vec![row(), row()]), Ok(too_many)]);
+    assert_eq!(CollectionStop::from_error(&read(&mut reader, 1).await.err().unwrap()), CollectionStop::RowLimit);
+    assert_eq!(reader.calls.len(), 3);
     assert!(MssqlOutOfMemoryObservation::decode(&row(), MAX_MEMORY_FAILURE_OBSERVATIONS).is_err());
+}
+
+fn time(second: u32) -> String {
+    format!("2026-11-13T05:13:{second:02}.003")
+}
+fn at(second: u32) -> NativeRow {
+    replace(&row(), &[(EVENT_TIME, Val::Text(time(second)))])
+}
+
+/// The server lists them in no order, and it lacks the memory for a sort.
+#[tokio::test]
+async fn a_server_with_more_events_than_fit_gives_its_newest_ones_and_says_how_far_back_they_go() {
+    let kept = [3, 1, 4, 2, 5].map(at);
+    let answers = [vec![platform(5)], kept[..4].to_vec(), kept.to_vec(), [5, 3, 4].map(at).to_vec()];
+    let mut reader = FakeRead::new(answers.map(Ok).into());
+    let KeptEvents { events, unread } = read(&mut reader, 3).await.unwrap().unwrap();
+    let times: Vec<_> = events.iter().map(|event| event.event_time_without_offset.clone()).collect();
+    assert_eq!(times, [5, 3, 4].map(time));
+    assert_eq!(unread, Some(UnreadLog::BeforeOnTheServersClock { time: time(3) }));
+    let last = reader.calls.last().unwrap();
+    let [SqlParameter::Integer(3), SqlParameter::Text(since), SqlParameter::Text(until)] = last.parameters.as_slice()
+    else {
+        panic!("{:?}", last.parameters)
+    };
+    assert_eq!([since, until], [&time(3), &time(5)], "a newer one is for the next read");
+    for call in &reader.calls {
+        assert!(!call.sql.contains("ORDER BY") && call.sql.contains("/* culprit */"), "{}", call.sql);
+    }
+
+    // It started again after the first answer.
+    let answers = [vec![platform(5)], kept.to_vec(), vec![]];
+    let KeptEvents { events, unread } = read(&mut FakeRead::new(answers.map(Ok).into()), 3).await.unwrap().unwrap();
+    assert!(events.is_empty() && unread.is_none());
+}
+
+#[test]
+fn events_of_the_same_time_stay_together_unless_there_are_too_many_of_them() {
+    let newest_first = [5, 4, 3, 3, 1].map(time);
+    for (limit, since) in [(1, 5), (2, 4), (3, 4), (4, 3), (5, 1), (9, 1)] {
+        assert_eq!(oldest_that_fits(&newest_first, limit), time(since), "{limit}");
+    }
+    assert_eq!(oldest_that_fits(&[7, 7, 7].map(time), 2), time(7));
 }
 
 #[test]

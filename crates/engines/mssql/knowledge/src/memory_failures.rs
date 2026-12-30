@@ -23,7 +23,9 @@ use std::collections::BTreeSet;
 use ts_rs::TS;
 
 mod read;
-pub use read::{NATIVE_OBJECT, PLATFORM_SQL, history_sql, qualify_read_error};
+pub use read::{
+    NATIVE_OBJECT, PLATFORM_SQL, event_time, event_times_sql, history_between_sql, history_sql, qualify_read_error,
+};
 
 mod meaning;
 pub use meaning::explain;
@@ -161,7 +163,7 @@ impl RecordedCase for OutOfMemory {
     const KIND: RecordedKind<Self> = RecordedKind {
         opened_by: &[Opener::Read(
             "mssql.memory-failures",
-            First::Anywhere("Nobody has looked yet at which rows a cut list keeps."),
+            First::All("The newest ones that fit are read, and a list that is cut says since when it is complete."),
         )],
         asks: Asks::OwnReport,
         limit: IncidentLimit::Once("the server ran out of memory"),
