@@ -1279,9 +1279,8 @@ acquisition bounds without inventing per-source clocks. Separate PVS and transac
 SQL owner by matching transaction numbers. Both warehouse paths retain the original source outcomes and facts.
 
 `task-space` explains database-target task allocation/deallocation captures from `operational-samples`.
-Native fleet capture supports a verified writable Azure SQL Database or boxed SQL Server 2022+ source; Managed
-Instance fleet capture remains unavailable. The shared native owner is checked before, after and at completion,
-with the same one-second statement and five-second absolute limits. Boxed capture permits thirteen native queries
+The collector asks for them on Azure SQL Database, on Azure SQL Managed Instance and on SQL Server from 2017 on. The
+shared native owner is checked before, after and at completion, with the same one-second statement and five-second absolute limits. Boxed capture permits thirteen native queries
 and Azure permits eight, and a list that is cut takes one more; stricter caller budgets are preserved. On a test server
 one capture took up to 359 ms of CPU. It isn't asked on a schedule. It retains
 exact page counters, native task tuples, request-check clocks and source coverage. The same pure view serves

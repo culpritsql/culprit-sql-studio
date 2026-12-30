@@ -78,7 +78,7 @@ const NOT_HERE: [(&str, &[&str], Releases, &str); 3] = [
 /// The reads whose question starts from something that this case doesn't have, and who asks the whole question instead: a
 /// live test, or only the trial of what a read costs. The server still gets the text of each one, in the test of the
 /// statements.
-const NOT_ASKED: [(&str, Releases, &str); 14] = [
+const NOT_ASKED: [(&str, Releases, &str); 13] = [
     ("mssql.columnstore-rowgroups", EVERY, "no table has a columnstore index. The test in rowgroups.rs makes one"),
     ("mssql.focused-compiler-admission", EVERY, "no request waits to compile. Only the trial of the costs has one"),
     ("mssql.focused-page-task-holders", EVERY, "no request waits for a page. The test in holders.rs has one"),
@@ -106,11 +106,6 @@ const NOT_ASKED: [(&str, Releases, &str); 14] = [
         EVERY,
         "no secondary. Workspace's test native_mssql_readable_secondary.rs has one",
     ),
-    (
-        "mssql.retained-plans",
-        BEFORE_SQL_SERVER_2022,
-        "the question follows the work of a request, and SQL Server 2022 is the first that shows it",
-    ),
     ("mssql.table-memory", EVERY, "nobody chose a table. The test in table_memory.rs does"),
     (
         "mssql.worker-starvation",
@@ -119,14 +114,15 @@ const NOT_ASKED: [(&str, Releases, &str); 14] = [
     ),
 ];
 
-/// This case leaves something for them to find.
-const FINDS_ROWS: [&str; 6] = [
-    "mssql.activity",
-    "mssql.blocking",
-    "mssql.current-request-work",
-    "mssql.native-failures",
-    "mssql.retained-plans",
-    "mssql.statement-definitions",
+/// This case leaves something for them to find, on every release that can show it.
+const FINDS_ROWS: [(&str, Releases); 6] = [
+    ("mssql.activity", EVERY),
+    ("mssql.blocking", EVERY),
+    ("mssql.current-request-work", EVERY),
+    ("mssql.native-failures", EVERY),
+    // SQL Server 2019 is the first that keeps the last actual plan of a statement.
+    ("mssql.retained-plans", 15..=17),
+    ("mssql.statement-definitions", EVERY),
 ];
 
 /// It's asked about yesterday, because the server of the live jobs is always younger. Its last hour is there only in a run
@@ -486,8 +482,17 @@ async fn ask_both(
             .filter(|(_, rows)| *rows > 0)
             .collect();
         println!("release {release}: {id} has {rows:?}");
-        if FINDS_ROWS.contains(&id) && rows.is_empty() {
-            asked.wrong.push(format!("{id} finds nothing, although this case has something for it"));
+        let is_new_in_a_later_one =
+            || sources(whole).iter().any(|(_, read)| read.is_some_and(|read| read.state == SourceState::NotApplicable));
+        match FINDS_ROWS.iter().find(|(read, _)| *read == id) {
+            Some((_, releases)) if releases.contains(&release) && rows.is_empty() => {
+                asked.wrong.push(format!("{id} finds nothing, although this case has something for it"));
+            }
+            // Nobody may take that for a server that has nothing.
+            Some((_, releases)) if !releases.contains(&release) && !is_new_in_a_later_one() => {
+                asked.wrong.push(format!("{id} doesn't say that release {release} can't show it: {rows:?}"));
+            }
+            _ => {}
         }
         let partial = Box::pin(ask_as(&login, &recipe, &request)).await;
         let untold = untold(whole, &partial, platform);

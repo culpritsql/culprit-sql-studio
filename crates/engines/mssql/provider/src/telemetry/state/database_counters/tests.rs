@@ -177,7 +177,7 @@ async fn unsupported_platform_or_unknown_owner_refuses_before_counter_dispatch()
         assert_eq!(source.query_count(), 4);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
-    for (edition, major) in [(3, 15), (8, 16)] {
+    for (edition, major, asked) in [(3, 10, 2), (8, 16, 4)] {
         let mut rows = replies();
         rows[0] = Ok(vec![Rec::of(&[("edition", Val::Int(edition))])]);
         rows[1] =
@@ -188,7 +188,24 @@ async fn unsupported_platform_or_unknown_owner_refuses_before_counter_dispatch()
         )]);
         let mut source = source(rows, &budget());
         assert!(source.observe().await.is_err());
-        assert_eq!(source.query_count(), 4);
+        assert_eq!(source.query_count(), asked);
+        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    }
+}
+#[tokio::test]
+async fn every_maintained_release_reads_the_counters_of_its_database() {
+    for major in [14, 15, 16, 17] {
+        let mut rows = replies();
+        for index in [1, 8] {
+            rows[index] = Ok(vec![replace(&metadata(), &[("major", Val::Text(major.to_string()))])]);
+        }
+        for (index, at) in [(3, "2020-01-01T06:00:00Z"), (10, "2020-01-01T06:00:02Z")] {
+            rows[index] = Ok(vec![replace(&authority(at), &[("major", Val::Int(major))])]);
+        }
+        let mut source = source(rows, &budget());
+        let frame = source.observe().await.unwrap();
+        assert_eq!((frame.coverage.state, frame.sample.is_some()), (SourceState::Collected, true), "{major}");
+        assert!(source.verify().await.unwrap(), "{major}");
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
 }

@@ -320,11 +320,7 @@ fn hidden() -> culprit_model::Error {
 
 fn admit_profile(context: &super::database_context::Context, profile: TaskSpaceProfile) -> Result<()> {
     let activity = &context.activity;
-    let supported = match profile {
-        TaskSpaceProfile::Scan => activity.version()?.supports_catalog(),
-        TaskSpaceProfile::Collection | TaskSpaceProfile::Question => activity.version()?.supports_task_space(),
-    };
-    if !supported {
+    if !activity.version()?.supports_catalog() {
         return Err(culprit_model::Error::new(
             culprit_model::ErrorCode::Unsupported,
             culprit_model::t!("collection.unsupported"),

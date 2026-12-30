@@ -416,9 +416,13 @@ fn focused_binding(state: RequestState) -> FocusedRequestBinding {
         RequestState::Changed => FocusedRequestBinding::ParticipantChanged,
     }
 }
+/// A managed instance has all of these views and columns, and wants `VIEW SERVER STATE` for them:
+/// https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-objects/sys-dm-exec-requests-transact-sql
+/// https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-objects/sys-dm-exec-query-stats-transact-sql
+/// https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-objects/sys-dm-exec-query-profiles-transact-sql
+/// https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-objects/sys-dm-os-workers-transact-sql
 pub fn admit(context: &Context, origin: RequestOrigin<'_>) -> Result<()> {
-    let supported = context.activity.version()?.supports_current_request_work();
-    if !supported {
+    if !context.activity.version()?.supports_catalog() {
         return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
     }
     // What was asked about a known run of the server needs to know it again.

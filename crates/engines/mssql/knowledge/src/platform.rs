@@ -174,8 +174,9 @@ impl SqlServerVersion {
         self.engine_edition().is_boxed() && self.major.get() >= minimum_major
     }
 
+    /// Whether the counters of a database carry its name. In Azure they carry the ID that the service gave it.
     pub const fn supports_database_performance_counters(self) -> bool {
-        self.is_boxed_since(16)
+        self.engine_edition().is_boxed() && self.supports_catalog()
     }
 
     /// Whether a server has what came with this version of SQL Server. A managed instance always calls itself version 12, so
@@ -189,28 +190,13 @@ impl SqlServerVersion {
         self.is_instance_since(14)
     }
 
+    /// Whether a table can be memory-optimized.
     pub const fn supports_table_memory(self) -> bool {
-        self.is_azure_database() || self.is_instance_since(16)
+        self.is_azure_database() || self.is_instance_since(12)
     }
 
     pub const fn supports_worker_starvation(self) -> bool {
         self.is_azure_database() || self.is_instance_since(13)
-    }
-
-    /// What a request has done, and the profile of its running plan. A managed instance has all of these views and columns,
-    /// and wants `VIEW SERVER STATE` for them:
-    /// https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-objects/sys-dm-exec-requests-transact-sql
-    /// https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-objects/sys-dm-exec-query-stats-transact-sql
-    /// https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-objects/sys-dm-exec-query-profiles-transact-sql
-    /// https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-objects/sys-dm-os-workers-transact-sql
-    pub const fn supports_current_request_work(self) -> bool {
-        self.is_azure_database() && self.major.get() >= 12 || self.is_instance_since(16)
-    }
-
-    /// A managed instance wants `VIEW SERVER STATE` for it:
-    /// https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-objects/sys-dm-db-task-space-usage-transact-sql
-    pub const fn supports_task_space(self) -> bool {
-        self.is_azure_database() && self.major.get() >= 11 || self.is_instance_since(16)
     }
 
     /// The page names a managed instance, but not the right that it wants. On the other pages that is `VIEW SERVER STATE`:
@@ -524,28 +510,27 @@ mod tests {
 
     #[test]
     fn native_and_archived_capabilities_keep_the_same_qualified_boundaries() {
-        for (edition, major, catalog, census, table_memory, task_space, work, workers, gateways) in [
-            (3, 10, false, false, false, false, false, false, false),
-            (3, 11, true, false, false, false, false, false, false),
-            (3, 12, true, false, false, false, false, false, false),
-            (3, 13, true, false, false, false, false, true, true),
-            (3, 16, true, true, true, true, true, true, true),
-            (4, 17, true, false, true, true, true, true, true),
-            (5, 11, true, false, true, true, false, true, true),
-            (5, 12, true, true, true, true, true, true, true),
-            (8, 12, true, true, true, true, true, true, true),
-            (8, 15, true, true, true, true, true, true, true),
-            (8, 16, true, true, true, true, true, true, true),
-            (8, 18, true, false, true, true, true, true, true),
-            (6, 16, false, false, false, false, false, false, false),
-            (73, 16, false, false, false, false, false, false, false),
+        for (edition, major, catalog, census, table_memory, counters, workers, gateways) in [
+            (3, 10, false, false, false, false, false, false),
+            (3, 11, true, false, false, true, false, false),
+            (3, 12, true, false, true, true, false, false),
+            (3, 13, true, false, true, true, true, true),
+            (3, 16, true, true, true, true, true, true),
+            (4, 17, true, false, true, true, true, true),
+            (5, 11, true, false, true, false, true, true),
+            (5, 12, true, true, true, false, true, true),
+            (8, 12, true, true, true, false, true, true),
+            (8, 15, true, true, true, false, true, true),
+            (8, 16, true, true, true, false, true, true),
+            (8, 18, true, false, true, false, true, true),
+            (6, 16, false, false, false, false, false, false),
+            (73, 16, false, false, false, false, false, false),
         ] {
             let version = SqlServerVersion::from_native(edition, major).unwrap();
             assert_eq!(version.supports_catalog(), catalog, "{version:?}");
             assert_eq!(version.supports_builtin_census(), census, "{version:?}");
             assert_eq!(version.supports_table_memory(), table_memory, "{version:?}");
-            assert_eq!(version.supports_task_space(), task_space, "{version:?}");
-            assert_eq!(version.supports_current_request_work(), work, "{version:?}");
+            assert_eq!(version.supports_database_performance_counters(), counters, "{version:?}");
             assert_eq!(version.supports_worker_starvation(), workers, "{version:?}");
             assert_eq!(version.supports_optimizer_gateways(), gateways, "{version:?}");
             assert_eq!(version.is_local_instance(), crate::instance::supports_profile(edition, major));

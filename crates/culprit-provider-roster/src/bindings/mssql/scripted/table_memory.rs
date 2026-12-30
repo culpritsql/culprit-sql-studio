@@ -222,9 +222,10 @@ async fn hidden_native_target_and_unsupported_platform_do_not_publish_a_zero_mem
     assert_eq!(closed.close_count(), 1);
     let mut data = replies();
     let original = data[0].as_ref().unwrap()[0].clone();
-    data[0] = Ok(vec![replace(&original, &[("major", Val::Text("15".into()))])]);
+    // SQL Server 2014 is the first one that keeps a table in memory.
+    data[0] = Ok(vec![replace(&original, &[("major", Val::Text("11".into()))])]);
     let original = data[2].as_ref().unwrap()[0].clone();
-    data[2] = Ok(vec![replace(&original, &[("major", Val::Int(15))])]);
+    data[2] = Ok(vec![replace(&original, &[("major", Val::Int(11))])]);
     let (mut source, _) = super::source(data, &request(), Some(1));
     assert_eq!(source.describe().await.unwrap_err().code, ErrorCode::Unsupported);
     assert_eq!(source.query_count(), 3);

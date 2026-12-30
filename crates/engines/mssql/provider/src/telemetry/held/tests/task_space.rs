@@ -219,7 +219,7 @@ async fn azure_reader_retains_native_identity_and_asks_no_database_of_an_unknown
 #[tokio::test]
 async fn unsupported_native_profiles_and_missing_socket_proof_refuse_before_task_inventory_and_a_right_does_there() {
     let budget = default_budget();
-    for (edition, major) in [(3, 15), (6, 16)] {
+    for (edition, major) in [(3, 10), (6, 16)] {
         let (mut source, trace) = source(FakeRead::new(replies(edition, major)), None, &budget);
         assert_eq!(source.observe().await.err().unwrap().code, ErrorCode::Unsupported);
         assert!(trace.queries.lock().unwrap().iter().all(|sql| !sql.contains("FROM sys.dm_db_task_space_usage")));
