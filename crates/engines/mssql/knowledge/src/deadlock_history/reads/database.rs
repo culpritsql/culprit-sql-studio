@@ -1,17 +1,65 @@
 //! Explicitly configured database-scoped deadlock evidence. Never read Azure's internal `dl` session:
 //! https://learn.microsoft.com/azure/azure-sql/database/xevent-db-diff-from-svr#best-practices
-use super::native::{Covered, Event, EventRead, ReadFailure};
+use super::event_budget;
+use super::native::{self, Covered, Event, EventRead, ReadFailure};
+use crate::capture_recipes::{CaptureLimit, Reader, Selects};
+#[cfg(any(test, feature = "native-test-support"))]
+use crate::reads::Answers;
+use crate::reads::{Cost, DeclaredRecipe, OwnRead, ReadId, Recipe, Repeats, WithoutRights};
+use crate::rights;
 use crate::row::{NativeRow, integer, invalid_data, text};
+use crate::safety::{Admission, DeclaredSql, Owner};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
+use culprit_model::coverage::sources::DEADLOCKS;
 use culprit_model::plan::digest;
 use culprit_model::time::canonical_time;
 use culprit_model::{Error, ErrorCode, Result, t, valid_digest};
-use culprit_protocol::CollectionStop;
+use culprit_protocol::{CollectionBudget, CollectionStop, RecipePurpose, recipes::RecipeSubject};
 use std::collections::BTreeSet;
 
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
+
+/// The deadlocks of one Azure SQL database, from the event session that somebody made for Culprit.
+pub struct DatabaseDeadlocks;
+
+impl DeclaredRecipe for DatabaseDeadlocks {
+    const RECIPE: Recipe<Self> = Recipe {
+        id: ReadId::new("mssql.deadlock-history"),
+        version: 4,
+        purpose: RecipePurpose::Baseline,
+        subjects: &[RecipeSubject::Database],
+        editions: &[],
+        rights: rights::STATE,
+        without_rights: WithoutRights::Refused,
+        parts: &[],
+        limit: CaptureLimit::Source(budget),
+        cost: Cost::Unmeasured("not measured yet"),
+        repeats: Repeats::AsForEveryEngine,
+        builtin_safety: true,
+        measured_profile: true,
+        sql: DeclaredSql {
+            admission: Admission::State(&[Owner::AzureHistory]),
+            statements: |_, _| Ok(vec![native::SERVER.to_owned(), CONFIGURATION.to_owned(), target_sql()]),
+        },
+    };
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn recordings() -> Vec<Answers> {
+        vec![fixture::recorded()]
+    }
+}
+
+impl OwnRead for DatabaseDeadlocks {
+    const SELECTS: Selects = Selects::DeadlockHistory { late_by_seconds: LATE_BY_SECONDS };
+    const SOURCES: &'static [&'static str] = &[DEADLOCKS];
+    const READER: Reader = Reader::Deadlocks;
+}
+
+fn budget(requested: &CollectionBudget) -> CollectionBudget {
+    const READER_QUERIES: u32 = 12;
+    event_budget(requested, READER_QUERIES, crate::deadlock_history::DATABASE_RING_EVENTS)
+}
 
 pub const SESSION: &str = "culprit_deadlocks";
 const MAX_MEMORY_KIB: i64 = 1024;

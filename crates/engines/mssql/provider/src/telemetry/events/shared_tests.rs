@@ -1,13 +1,8 @@
 use super::*;
 use crate::instance::test_support::{epoch, metadata};
 use crate::resources::test_support::{FakeRead, replace};
-use crate::telemetry::{
-    held::{self, tests::Captured},
-    history_tests::declared::captured,
-};
 use crate::value::{Rec, Val};
 use culprit_model::{ErrorCode, NativeIdentity, SharedResourceIdentity};
-use culprit_mssql_knowledge::capture_recipes::CaptureRead;
 use culprit_mssql_knowledge::deadlock_history::reads::fixture::{file_end, file_row};
 use culprit_mssql_knowledge::deadlock_history::reads::system_health::fixture::configuration;
 use culprit_mssql_knowledge::plan_capture::fixture::{KEY_LOOKUP_XDL, event};
@@ -367,17 +362,6 @@ fn shared_profile_only_intersects_caller_limits_and_never_becomes_a_database_or_
     let CollectionSubject::Shared { resource } = &mut unsupported else { panic!() };
     resource.kind = SharedResourceKind::Pool;
     assert!(fixture(FakeRead::new(vec![]), &unsupported, FROM, UNTIL, &budget(), "unused".into(), 1433).is_err());
-}
-
-/// The files of the event session that every instance runs, over two pages.
-pub(in crate::telemetry) async fn system_health(read: &CaptureRead) -> Captured {
-    let io = replies(rows(), vec![configuration()], metadata());
-    let budget = CollectionBudget { page_rows: 1, ..held::tests::budget(read) };
-    let mut source = fixture(io, &subject(), FROM, UNTIL, &budget, "unused-label".into(), 1433).unwrap();
-    consume(&mut source).await;
-    assert!(source.recheck().await.unwrap());
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    captured(read, "an instance", &source.read.session().calls)
 }
 
 #[tokio::test]

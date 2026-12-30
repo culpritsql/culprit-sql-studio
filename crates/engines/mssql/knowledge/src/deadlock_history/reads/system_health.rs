@@ -1,17 +1,69 @@
 //! Nonflushing configured-file collection. Metadata witnesses describe the read owner at its boundaries,
 //! never an older event's process/session generation or an uninterrupted retention horizon.
 use super::continued::{self, Limits};
+use super::event_budget;
 use super::native::{self, Covered, Event};
+use crate::capture_recipes::{CaptureLimit, Reader, Selects};
+use crate::platform::INSTANCE_RESOURCE_EDITIONS;
+#[cfg(any(test, feature = "native-test-support"))]
+use crate::reads::Answers;
+use crate::reads::{Cost, DeclaredRecipe, OwnRead, ReadId, Recipe, Repeats, WithoutRights};
+use crate::resources::instance::pressure::instance_pressure_sql;
+use crate::rights;
 use crate::row::{integer, invalid_data, optional_integer, optional_text, text};
+use crate::safety::{Admission, DeclaredSql, Owner};
 use crate::session::{ReadError, SqlServerSession};
 use crate::{event_files, instance};
 use chrono::{DateTime, Utc};
-use culprit_model::Result;
+use culprit_model::coverage::sources::DEADLOCKS;
 use culprit_model::plan::digest;
 use culprit_model::time::canonical_time;
+use culprit_model::{Result, SharedResourceKind};
+use culprit_protocol::{CollectionBudget, RecipePurpose, recipes::RecipeSubject};
 
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
+
+/// The deadlocks of a whole server, from the files of the event session that SQL Server always runs.
+pub struct SystemHealthDeadlocks;
+
+impl DeclaredRecipe for SystemHealthDeadlocks {
+    const RECIPE: Recipe<Self> = Recipe {
+        id: ReadId::new("mssql.system-health-deadlocks"),
+        version: 4,
+        purpose: RecipePurpose::Baseline,
+        subjects: &[RecipeSubject::Shared(SharedResourceKind::Instance)],
+        editions: INSTANCE_RESOURCE_EDITIONS,
+        rights: rights::INSTANCE_STATE,
+        without_rights: WithoutRights::Refused,
+        parts: &[],
+        limit: CaptureLimit::Source(budget),
+        cost: Cost::Unmeasured("not measured yet"),
+        repeats: Repeats::AsForEveryEngine,
+        builtin_safety: true,
+        measured_profile: true,
+        sql: DeclaredSql {
+            admission: Admission::State(&[Owner::InstanceEpoch]),
+            statements: |_, _| Ok(vec![CONFIGURATION.to_owned(), instance_pressure_sql(), continued::events_sql()]),
+        },
+    };
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn recordings() -> Vec<Answers> {
+        vec![fixture::recorded()]
+    }
+}
+
+impl OwnRead for SystemHealthDeadlocks {
+    const SELECTS: Selects = Selects::DeadlockHistory { late_by_seconds: LATE_BY_SECONDS };
+    const SOURCES: &'static [&'static str] = &[DEADLOCKS];
+    const READER: Reader = Reader::Deadlocks;
+}
+
+fn budget(requested: &CollectionBudget) -> CollectionBudget {
+    const READER_QUERIES: u32 = 8;
+    const EVENT_ROWS: u32 = 50;
+    event_budget(requested, READER_QUERIES, EVENT_ROWS)
+}
 
 const MAX_CONFIGURED_PATH_BYTES: i64 = 8_000;
 /// SQL Server writes the events of `system_health` into the file after two minutes at the latest. The third minute is

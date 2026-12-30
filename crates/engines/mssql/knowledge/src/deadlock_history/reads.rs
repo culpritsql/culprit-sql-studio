@@ -8,6 +8,7 @@ use culprit_model::i18n::{LocalizedText, Message, MessageValue};
 use culprit_model::plan::deadlock::{Deadlock, DeadlockReport};
 use culprit_model::{MeasurementScope, Result, message, t};
 use culprit_protocol::{
+    CollectionBudget,
     activity::{ListedLocks, LockWait},
     read_metrics::ReadCost,
 };
@@ -24,6 +25,20 @@ pub use database::ConfiguredSession as ConfiguredDatabaseSession;
 pub mod fixture;
 pub mod native;
 pub mod system_health;
+
+/// What both reads of deadlocks may spend.
+fn event_budget(requested: &CollectionBudget, queries: u32, events: u32) -> CollectionBudget {
+    CollectionBudget {
+        page_rows: requested.page_rows.min(50),
+        max_snapshot_rows: requested.max_snapshot_rows.min(events),
+        max_pages: requested.max_pages.min(events),
+        total_bytes: requested.total_bytes.min(16 * 1024 * 1024),
+        max_queries: requested.max_queries.min(queries),
+        statement_timeout_ms: requested.statement_timeout_ms.min(1_000),
+        total_timeout_ms: requested.total_timeout_ms.min(15_000),
+        ..requested.clone()
+    }
+}
 
 /// The locks that somebody still waits for.
 const LISTED_WAITS: &str = "  INSERT @waits SELECT request_session_id,request_mode,resource_type,resource_database_id,

@@ -157,6 +157,8 @@ macro_rules! every_read {
                 crate::resources::reads::history::ResourceHistory => ;
                 crate::resources::reads::history::PoolResourceHistory => ;
                 crate::resources::reads::history::managed_instance::ManagedInstanceResourceHistory => ;
+                crate::deadlock_history::reads::database::DatabaseDeadlocks => ;
+                crate::deadlock_history::reads::system_health::SystemHealthDeadlocks => ;
             }
         }
     };

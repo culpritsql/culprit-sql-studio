@@ -1,5 +1,6 @@
 use crate::deadlock_history::reads::database::read_with_parser;
-use crate::deadlock_history::reads::native::Event;
+use crate::deadlock_history::reads::native::{self, Event};
+use crate::reads::{Answers, CUSTOMER_VALUE};
 use crate::row::{NativeRow, Val, replace};
 use culprit_model::Result;
 
@@ -53,4 +54,21 @@ pub fn target_xml(xml: &str) -> NativeRow {
         ("dropped_event_count", Val::Int(0)),
         ("dropped_buffer_count", Val::Int(0)),
     ])
+}
+
+/// A ring with one deadlock, half a minute before the recording's clock.
+pub fn recorded() -> Answers {
+    let event = event(1)
+        .replace("2020-01-01T06:00:30.1533333Z", "2020-01-01T05:59:30.1533333Z")
+        .replace("private-deadlock-canary", CUSTOMER_VALUE);
+    let server = NativeRow::of(&[
+        ("edition", Val::Int(5)),
+        ("db", Val::Text("shop".into())),
+        ("observed_at", Val::Text("2020-01-01T06:00:00Z".into())),
+    ]);
+    vec![
+        (&[native::SERVER], vec![server]),
+        (&["AS session_key"], vec![configuration()]),
+        (&["AS target_xml"], vec![target(&[event])]),
+    ]
 }

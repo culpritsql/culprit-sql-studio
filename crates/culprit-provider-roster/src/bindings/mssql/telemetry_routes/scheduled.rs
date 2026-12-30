@@ -36,8 +36,6 @@ fn servers(id: &str, subject: RecipeSubject) -> Vec<MssqlProvider> {
         "mssql.query-history" => {
             vec![query_history::empty_replies(), query_history::boxed::complete_replies(3, true, vec![], vec![])]
         }
-        "mssql.deadlock-history" => vec![events::quiet_replies(false)],
-        "mssql.system-health-deadlocks" => vec![events::quiet_replies(true)],
         "mssql.settings" => vec![points::azure_settings_replies(), points::boxed_settings_replies()],
         "mssql.plan-cache-summary" => vec![points::plan_cache_replies()],
         "mssql.cleanup" => {
@@ -72,17 +70,15 @@ fn subject_of(subject: RecipeSubject) -> CollectionSubject {
 }
 
 pub(super) fn request(recipe: &RecipeDescriptor, subject: CollectionSubject) -> CollectionRequest {
-    let (from, until) = ("2020-01-01T06:00:00Z".to_owned(), "2020-01-01T06:01:00Z".to_owned());
+    // They are recorded, and nobody asks a server for later events or samples than it has.
+    let (from, until) = ("2020-01-01T05:59:00Z".to_owned(), "2020-01-01T06:00:00Z".to_owned());
     CollectionRequest {
         subject,
         selection: match recipe.selector.discoverable_collection().unwrap() {
             TelemetryCollection::QueryHistory => {
-                CollectionSelection::QueryHistory { from, until: "2020-01-01T07:00:00Z".into() }
+                CollectionSelection::QueryHistory { from: until, until: "2020-01-01T07:00:00Z".into() }
             }
-            // They are recorded, and nobody asks a server for later samples than it has.
-            TelemetryCollection::ResourceHistory => {
-                CollectionSelection::ResourceHistory { from: "2020-01-01T05:59:00Z".into(), until: from }
-            }
+            TelemetryCollection::ResourceHistory => CollectionSelection::ResourceHistory { from, until },
             TelemetryCollection::DeadlockHistory => CollectionSelection::DeadlockHistory { from, until, after: None },
             TelemetryCollection::Activity => CollectionSelection::plain_activity(),
             TelemetryCollection::Snapshot(dataset) => CollectionSelection::plain_snapshot(dataset),

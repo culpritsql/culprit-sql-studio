@@ -1,5 +1,4 @@
 //! What the histories send that are still declared elsewhere.
-use crate::deadlock_history::reads::{continued, database, native, system_health as xel};
 use crate::query_store::{
     QueryStoreReadMode,
     layout::NativeLayout,
@@ -55,12 +54,4 @@ pub(crate) fn query_store() -> Vec<String> {
         }
     }
     statements
-}
-
-pub(crate) fn database_deadlocks() -> Vec<String> {
-    vec![native::SERVER.to_owned(), database::CONFIGURATION.to_owned(), database::target_sql()]
-}
-
-pub(crate) fn system_health() -> Vec<String> {
-    vec![xel::CONFIGURATION.to_owned(), instance_pressure_sql(), continued::events_sql()]
 }

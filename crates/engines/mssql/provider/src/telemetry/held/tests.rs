@@ -99,6 +99,7 @@ async fn run(read: &CaptureRead) -> Vec<Captured> {
         | Reader::Counters
         | Reader::CurrentExecutionProfile
         | Reader::CurrentRequestWork
+        | Reader::Deadlocks
         | Reader::LocalPoint
         | Reader::ManagedInstanceHistory
         | Reader::PageHolders
@@ -115,7 +116,6 @@ async fn run(read: &CaptureRead) -> Vec<Captured> {
         Reader::NativeFailures => frozen::native_failures(read).await,
         Reader::Replication => frozen::replication(read).await,
         Reader::Cleanup => frozen::cleanup(read).await,
-        Reader::Deadlocks => history::deadlocks(read, shared).await,
         Reader::QueryHistory => history::query_store(read).await,
         Reader::Cache(kind) => streamed::cache(read, kind).await,
         Reader::Logical(kind) => streamed::logical(read, kind).await,

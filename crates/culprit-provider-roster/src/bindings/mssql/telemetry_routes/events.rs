@@ -187,11 +187,6 @@ fn file_row(at: &str, xml: &str) -> NativeRow {
     ])
 }
 
-/// The files were read to their end, and there was no deadlock.
-fn no_file_row() -> NativeRow {
-    replace(&file_row("", ""), &[("event_path", Val::Null)])
-}
-
 fn shared_rows() -> Vec<NativeRow> {
     let at = "2020-01-01T06:00:01.1234567Z";
     let named = shared_event_xml(at);
@@ -277,14 +272,6 @@ fn approved_database_replies([logical, physical]: Incarnations, created: &str, e
         Ok(vec![db_pressure()]),
         Ok(vec![target]),
     ]
-}
-
-pub(super) fn quiet_replies(shared: bool) -> Replies {
-    if shared {
-        shared_replies(vec![no_file_row()], vec![shared_configuration()], instance_metadata())
-    } else {
-        approved_database_replies(ORIGINAL, "2020-01-01T05:00:00.6133333", db_event(1))
-    }
 }
 
 async fn profiled_database_record(database: Incarnations, created: &str, event: String) -> String {

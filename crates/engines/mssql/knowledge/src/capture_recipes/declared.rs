@@ -7,7 +7,6 @@ use super::uses::Most::{AtMost, StatedNone};
 use super::{CaptureLimit, Uses};
 use crate::agent_jobs;
 use crate::dataset::MssqlDataset;
-use crate::deadlock_history::reads::{database, system_health};
 use crate::focused_recipe::{self, MssqlFocusedRecipeKind};
 use crate::local_source::Detail;
 use crate::native_failures;
@@ -245,44 +244,6 @@ const WRITTEN: &[CaptureRead] = &[
             statements: |_, _| Ok(history::query_store()),
         },
         reader: Reader::QueryHistory,
-    },
-    CaptureRead {
-        id: "mssql.deadlock-history",
-        version: 4,
-        purpose: RecipePurpose::Baseline,
-        selects: Selects::DeadlockHistory { late_by_seconds: database::LATE_BY_SECONDS },
-        subjects: &[RecipeSubject::Database],
-        editions: &[],
-        sources: &[culprit_model::coverage::sources::DEADLOCKS],
-        rights: rights::STATE,
-        limit: limits::DATABASE_DEADLOCKS,
-        uses: Uses::UNMEASURED,
-        builtin_safety: true,
-        measured_profile: true,
-        sql: DeclaredSql {
-            admission: Admission::State(&[Owner::AzureHistory]),
-            statements: |_, _| Ok(history::database_deadlocks()),
-        },
-        reader: Reader::Deadlocks,
-    },
-    CaptureRead {
-        id: "mssql.system-health-deadlocks",
-        version: 4,
-        purpose: RecipePurpose::Baseline,
-        selects: Selects::DeadlockHistory { late_by_seconds: system_health::LATE_BY_SECONDS },
-        subjects: &[RecipeSubject::Shared(SharedResourceKind::Instance)],
-        editions: platform::INSTANCE_RESOURCE_EDITIONS,
-        sources: &[culprit_model::coverage::sources::DEADLOCKS],
-        rights: rights::INSTANCE_STATE,
-        limit: limits::SHARED_DEADLOCKS,
-        uses: Uses::UNMEASURED,
-        builtin_safety: true,
-        measured_profile: true,
-        sql: DeclaredSql {
-            admission: Admission::State(&[Owner::InstanceEpoch]),
-            statements: |_, _| Ok(history::system_health()),
-        },
-        reader: Reader::Deadlocks,
     },
     CaptureRead {
         id: "mssql.settings",

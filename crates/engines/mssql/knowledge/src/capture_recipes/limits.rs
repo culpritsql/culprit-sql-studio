@@ -2,9 +2,7 @@
 use super::CaptureLimit;
 use culprit_protocol::CollectionBudget;
 
-pub const DATABASE_DEADLOCKS: CaptureLimit = CaptureLimit::Source(database_deadlocks);
 pub const QUERY_HISTORY: CaptureLimit = CaptureLimit::Inclusive(query_history);
-pub const SHARED_DEADLOCKS: CaptureLimit = CaptureLimit::Source(shared_deadlocks);
 
 pub(super) fn cleanup(requested: &CollectionBudget) -> CollectionBudget {
     use crate::operations::reads::cleanup::{MAX_READER_QUERIES, MAX_RECORDS};
@@ -18,33 +16,6 @@ pub(super) fn cleanup(requested: &CollectionBudget) -> CollectionBudget {
         max_queries: requested.max_queries.min(MAX_READER_QUERIES),
         statement_timeout_ms: requested.statement_timeout_ms.min(1_000),
         total_timeout_ms: requested.total_timeout_ms.min(15_000),
-        ..requested.clone()
-    }
-}
-
-const EVENT_PAGE_ROWS: u32 = 50;
-const INSTANCE_EVENT_ROWS: u32 = 50;
-const SHARED_READER_QUERIES: u32 = 8;
-const DATABASE_READER_QUERIES: u32 = 12;
-const SHARED_TOTAL_BYTES: u32 = 16 * 1024 * 1024;
-const SHARED_STATEMENT_TIMEOUT_MS: u32 = 1_000;
-const SHARED_TOTAL_TIMEOUT_MS: u32 = 15_000;
-
-fn shared_deadlocks(requested: &CollectionBudget) -> CollectionBudget {
-    event_budget(requested, SHARED_READER_QUERIES, INSTANCE_EVENT_ROWS)
-}
-fn database_deadlocks(requested: &CollectionBudget) -> CollectionBudget {
-    event_budget(requested, DATABASE_READER_QUERIES, crate::deadlock_history::DATABASE_RING_EVENTS)
-}
-fn event_budget(requested: &CollectionBudget, query_limit: u32, event_limit: u32) -> CollectionBudget {
-    CollectionBudget {
-        page_rows: requested.page_rows.min(EVENT_PAGE_ROWS),
-        max_snapshot_rows: requested.max_snapshot_rows.min(event_limit),
-        max_pages: requested.max_pages.min(event_limit),
-        total_bytes: requested.total_bytes.min(SHARED_TOTAL_BYTES),
-        max_queries: requested.max_queries.min(query_limit),
-        statement_timeout_ms: requested.statement_timeout_ms.min(SHARED_STATEMENT_TIMEOUT_MS),
-        total_timeout_ms: requested.total_timeout_ms.min(SHARED_TOTAL_TIMEOUT_MS),
         ..requested.clone()
     }
 }

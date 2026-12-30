@@ -16,8 +16,13 @@ use culprit_mssql_knowledge::capture_recipes::CaptureRead;
 use culprit_mssql_knowledge::database_identity::profile;
 use culprit_mssql_knowledge::deadlock_history::{
     DeadlockHistoryHeader,
-    reads::capture::{EventRead, EventRequest},
+    reads::{
+        capture::{EventRead, EventRequest},
+        database::DatabaseDeadlocks,
+        system_health::SystemHealthDeadlocks,
+    },
 };
+use culprit_mssql_knowledge::reads::DeclaredRecipe;
 use culprit_protocol::{
     CollectionBudget, CollectionReadFields, CollectionSubject, DeadlockEvent, SourceShutdown, TelemetryStream,
 };
@@ -28,10 +33,10 @@ use std::sync::Arc;
 type EventPage = CollectionReadFields<DeadlockEvent, String>;
 
 pub fn shared_budget(requested: &CollectionBudget) -> CollectionBudget {
-    crate::capture_budgets::bind(culprit_mssql_knowledge::capture_recipes::limits::SHARED_DEADLOCKS, requested)
+    crate::capture_budgets::bind(SystemHealthDeadlocks::RECIPE.limit, requested)
 }
 pub fn database_budget(requested: &CollectionBudget) -> CollectionBudget {
-    crate::capture_budgets::bind(culprit_mssql_knowledge::capture_recipes::limits::DATABASE_DEADLOCKS, requested)
+    crate::capture_budgets::bind(DatabaseDeadlocks::RECIPE.limit, requested)
 }
 pub struct DeadlockSelection(EventRequest);
 impl DeadlockSelection {
@@ -193,13 +198,9 @@ fn fixture_after<R: NativeRead>(
 pub(super) mod tests {
     use super::*;
     use crate::resources::test_support::{FakeRead, replace};
-    use crate::telemetry::{
-        held::tests::{Captured, budget as declared_budget},
-        history_tests::declared::captured,
-        scripted_profile,
-    };
+
     use crate::value::{Rec, Val};
-    use culprit_mssql_knowledge::capture_recipes::CaptureRead;
+
     use culprit_mssql_knowledge::resources::reads::history::fixture::latest_row;
     const FROM: &str = "2020-01-01T06:00:00Z";
     const UNTIL: &str = "2020-01-01T06:01:00Z";
@@ -255,27 +256,6 @@ pub(super) mod tests {
             Ok(vec![pressure()]),
             Ok(verified),
         ]
-    }
-    /// The ring of a database's own event session, read with the approval that looks at the load first.
-    pub(in crate::telemetry) async fn database(read: &CaptureRead) -> Captured {
-        use culprit_mssql_knowledge::deadlock_history::reads::database::fixture::target;
-        let mut owner = culprit_model::DatabaseIdentity::server(culprit_mssql_knowledge::ID, "db", "host", 1433, None);
-        owner.incarnation = Some("logical".into());
-        let approval = scripted_profile::builtin(owner.into(), SourcePartition::Target, Some(true), || true);
-        let events = target(&[event(1)]);
-        let mut replies = ring_script(events.clone(), vec![events]);
-        // An approved recheck asks for the time after it has proved who owns the ring.
-        replies.insert(7, Ok(vec![server()]));
-        let io = FakeRead::new(replies).with_generation(1).with_binding(approval.guard().clone());
-        let subject = CollectionSubject::Database;
-        let budget = declared_budget(read);
-        let mut source =
-            fixture_with_approval(io, &subject, FROM, UNTIL, &budget, "host".into(), 1433, Some(approval)).unwrap();
-        source.observe().await.unwrap();
-        source.read_page(TelemetryStream::DeadlockEvents, None).await.unwrap();
-        assert!(source.recheck().await.unwrap());
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
-        captured(read, "a database", &source.read.session().calls)
     }
     /// While a server is too busy, one deadlock poll a minute asks whether that is over. The same goes for a database whose
     /// log is full.

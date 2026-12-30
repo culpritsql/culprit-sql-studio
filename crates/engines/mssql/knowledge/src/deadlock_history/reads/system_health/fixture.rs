@@ -1,3 +1,6 @@
+use crate::deadlock_history::reads::fixture::file_row;
+use crate::plan_capture::fixture::{event_of, whole_graph};
+use crate::reads::{Answers, CUSTOMER_VALUE};
 use crate::row::{NativeRow, Val};
 use crate::row::{invalid_data, text};
 use culprit_model::Result;
@@ -64,4 +67,13 @@ pub fn quote(value: &str) -> String {
 
 pub fn field(name: &str, value: &str) -> NativeRow {
     NativeRow::of(&[("name", Val::Text(name.into())), ("value", Val::Text(value.into()))])
+}
+
+/// A file with one deadlock, half a minute before the recording's clock.
+pub fn recorded() -> Answers {
+    let at = "2020-01-01T05:59:30.1234567Z";
+    vec![
+        (&["AS file_path_type"], vec![configuration()]),
+        (&["AS end_offset"], vec![file_row(at, &event_of(at, &whole_graph(CUSTOMER_VALUE)))]),
+    ]
 }

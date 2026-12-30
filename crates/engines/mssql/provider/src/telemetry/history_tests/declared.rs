@@ -3,15 +3,9 @@ use super::{
     boxed::{lengths, plan_definition, query_definition},
     *,
 };
-use crate::{
-    resources::test_support::Call,
-    telemetry::{
-        events,
-        held::tests::{
-            Captured, budget,
-            server::{Answer, HOST, PORT, Server},
-        },
-    },
+use crate::telemetry::held::tests::{
+    Captured, budget,
+    server::{Answer, HOST, PORT, Server},
 };
 use culprit_mssql_knowledge::query_store::reads::history::fixture::options;
 use culprit_mssql_knowledge::query_store::reads::history::fixture::pressure;
@@ -25,16 +19,8 @@ use culprit_mssql_knowledge::{
 use culprit_protocol::collector_fleet::IntervalDiscoveryRequest;
 
 /// The host names the source of a history, so a script takes it from the row.
-pub(in crate::telemetry) fn captured(read: &CaptureRead, server: &str, calls: &[Call]) -> Captured {
-    of(read, server.into(), calls.iter().map(|call| call.sql.clone()).collect())
-}
-
 fn of(read: &CaptureRead, server: String, statements: Vec<String>) -> Captured {
     Captured { server, statements, sources: read.sources.iter().map(|&source| source.into()).collect() }
-}
-
-pub(in crate::telemetry) async fn deadlocks(read: &CaptureRead, shared: bool) -> Vec<Captured> {
-    vec![if shared { events::shared_tests::system_health(read).await } else { events::tests::database(read).await }]
 }
 
 /// What the server says about Query Store: whether it knows replicas and which optional columns it has.
