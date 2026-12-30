@@ -361,9 +361,20 @@ def without_answer(reads, result, beside=BESIDE, *, worst=worst, runs=lambda sta
             if not (cost := worst(stages)) or not cost["answered"]:
                 reasons = sorted({reason for name, stage in stages.items() if name not in beside for reason in map(why, runs(stage)) if reason})
                 lost.append(f"{read} at {size}: {'; '.join(reasons) or 'it was never sent'}")
-            elif silent := sorted({reason for name, stage in stages.items() if name in beside for run in runs(stage) if isinstance(run, dict)
-                                   for reason in run.get("faults", ())}):
-                lost.append(f"{read} at {size}: {'; '.join(silent)}")
+            else:
+                lost += faults_beside([read], {"sizes": {size: measured}}, beside, runs=runs)
+    return lost
+
+
+def faults_beside(reads, result, beside=BESIDE, *, runs=lambda stage: stage):
+    """What each read did wrong in the stages in `beside`."""
+    lost = []
+    for size, measured in result["sizes"].items():
+        for read in reads:
+            sent = [run for name, stage in measured["reads"].get(read, {}).items() if name in beside for run in runs(stage)]
+            faults = {reason for run in sent if isinstance(run, dict) for reason in run.get("faults", ())}
+            if faults:
+                lost.append(f"{read} at {size}: {'; '.join(sorted(faults))}")
     return lost
 
 

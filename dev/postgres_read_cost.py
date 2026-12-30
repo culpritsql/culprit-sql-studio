@@ -66,6 +66,8 @@ CROWDED = ("locks_nearly_all_taken", "locks_fill_up")
 # So many places are left then. A session beside the reads takes 40 of them at a time, and a read declares at most 64.
 PLACES_LEFT = 150
 LOCKS_BESIDE = 40
+# How to find that session's statement again. `pg_stat_statements` keeps a comment and puts something else in place of each number.
+BESIDE_THE_READS = "/* takes places beside the reads */"
 # What is in trouble comes last by name and by ID, so an answer that is cut has to look for it. The sequence has 547 numbers left.
 LAST_SEQUENCE, LAST_VALUE = "zz_nearly_full", 2147483100
 LAST_VIEW = "zz_late"
@@ -274,7 +276,8 @@ CREATE TABLE app.hot(id int PRIMARY KEY, changes int NOT NULL); INSERT INTO app.
         for shape in shapes[:size["shapes"]]:
             self.sql(f"""SET pg_stat_statements.track = 'all'; DO $$ BEGIN FOR i IN 1..{size['tables']} LOOP
  EXECUTE format('{shape} /* {'x' * 700} */', i); IF i % 100 = 0 THEN COMMIT; END IF; END LOOP; END $$;""")
-        self.sql("\n".join(f"CREATE DATABASE other_{i};" for i in range(size["databases"])))
+        # The other template of TimescaleDB's image has the extension. Each database with it takes one of the server's 16 places for jobs.
+        self.sql("\n".join(f"CREATE DATABASE other_{i} TEMPLATE template0;" for i in range(size["databases"])))
         for i in range(size["slots"]):
             self.sql(f"SELECT pg_create_physical_replication_slot('measured_{i}', true);" if i % 2 else
                      f"SELECT pg_create_logical_replication_slot('measured_{i}', 'pgoutput');")
@@ -371,7 +374,7 @@ WHERE proc_name = 'fails' AND last_run_status = 'Failed'""") == "1", "the failed
 
     def locked_beside(self):
         """How often the session beside the reads has taken its locks."""
-        return int(self.sql("SELECT coalesce(sum(calls), 0) FROM pg_stat_statements WHERE query LIKE '%pg_advisory_xact_lock(-%'"))
+        return int(self.sql(f"SELECT coalesce(sum(calls), 0) FROM pg_stat_statements WHERE query LIKE 'SELECT {BESIDE_THE_READS}%'"))
 
     def places_left(self):
         """How many more locks the server takes until it says that it has no place. That is more than its settings say, because the table of
@@ -554,7 +557,7 @@ class Crowded:
                                                         "SELECT pg_sleep(86400);\n", holds=ASLEEP),
             "locks_fill_up": lambda: Statement(server, f"CALL measuring.fill({most});\n", holds="query LIKE 'CALL measuring.fill%'"),
         }[stage]()
-        self.beside = Sessions(server, f"BEGIN;\nSELECT count(pg_advisory_xact_lock(-1000 * (:client_id + 1) - n)) FROM generate_series(1, {LOCKS_BESIDE}) n;\nCOMMIT;",
+        self.beside = Sessions(server, f"BEGIN;\nSELECT {BESIDE_THE_READS} count(pg_advisory_xact_lock(-1000 * (:client_id + 1) - n)) FROM generate_series(1, {LOCKS_BESIDE}) n;\nCOMMIT;",
                                1, rate=1000)
 
     def __enter__(self):
@@ -580,8 +583,8 @@ def per_call(before, after):
     return round(took / max(calls, 1), 4)
 
 
-def measure(server, harness, reads, rounds, release, limits, keep):
-    """All stages of one size. `limits` says how many locks each read may have at once."""
+def measure(server, harness, reads, rounds, release, limits, keep, locks_only=False):
+    """All stages of one size, or only the last ones. `limits` says how many locks each read may have at once."""
     found = {}
     now = time.time()
     window = [time.strftime("%Y-%m-%dT%H:%M:00Z", time.gmtime(at)) for at in (now - 3600, now)]
@@ -598,42 +601,46 @@ def measure(server, harness, reads, rounds, release, limits, keep):
             print(read_cost.told(name, read, runs), flush=True)
         keep(found)
 
-    if TIMESCALE in reads:
-        # Most logins don't belong to the owner of the jobs. The guide says how to change that, and only then every run has its cost.
-        stage("without_membership", [TIMESCALE], 1, member=False)
-        server.as_the_guide_says(1)
-    for read in reads:
-        # After a restart the server has no page in its own memory. The machine's cache of its files stays.
-        server.restart()
-        server.wait_until_ready()
-        stage("cold", [read], 1)
-    asleep = "SELECT 1;\n\\sleep 86400 s"
-    if server.size.get("standby"):
-        with Standby(server) as standby, Sessions(standby, asleep, server.size["sessions"]):
-            stage("standby", reads, rounds, on=standby)
-    with Sessions(server, asleep, server.size["sessions"]):
-        stage("quiet", reads, rounds)
-        holder, waiting, steady = workload(server)
-        with holder, waiting, steady:
-            before, used, started = server.work(), server.processor_seconds(), time.monotonic()
-            time.sleep(20)
-            busy = 100 * (server.processor_seconds() - used) / (time.monotonic() - started) / read_cost.PROCESSORS
-            between = server.work()
-            stage("beside", reads, rounds)
-            workload_took = {"alone": per_call(before, between), "beside_the_reads": per_call(between, server.work())}
-            server.details(True)
-            try:
-                with Watch(server):
-                    stage("detail", reads, 2)
-            finally:
-                server.details(False)
-        with change_of_a_table(server):
-            stage("waits_for_a_change", reads, 1)
+    def ordinary():
+        if TIMESCALE in reads:
+            # Most logins don't belong to the owner of the jobs. The guide says how to change that, and only then every run has its cost.
+            stage("without_membership", [TIMESCALE], 1, member=False)
+            server.as_the_guide_says(1)
+        for read in reads:
+            # After a restart the server has no page in its own memory. The machine's cache of its files stays.
+            server.restart()
+            server.wait_until_ready()
+            stage("cold", [read], 1)
+        asleep = "SELECT 1;\n\\sleep 86400 s"
+        if server.size.get("standby"):
+            with Standby(server) as standby, Sessions(standby, asleep, server.size["sessions"]):
+                stage("standby", reads, rounds, on=standby)
+        with Sessions(server, asleep, server.size["sessions"]):
+            stage("quiet", reads, rounds)
+            holder, waiting, steady = workload(server)
+            with holder, waiting, steady:
+                before, used, started = server.work(), server.processor_seconds(), time.monotonic()
+                time.sleep(20)
+                busy = 100 * (server.processor_seconds() - used) / (time.monotonic() - started) / read_cost.PROCESSORS
+                between = server.work()
+                stage("beside", reads, rounds)
+                workload_took = {"alone": per_call(before, between), "beside_the_reads": per_call(between, server.work())}
+                server.details(True)
+                try:
+                    with Watch(server):
+                        stage("detail", reads, 2)
+                finally:
+                    server.details(False)
+            with change_of_a_table(server):
+                stage("waits_for_a_change", reads, 1)
+        return {"cpu_percent_without_reads": round(busy), "steady_statement_ms": workload_took}
+
+    more = {} if locks_only else ordinary()
     # The last ones, because the server is never the same again after them, see `places_left`.
     for name in CROWDED:
         with Crowded(server, name):
             stage(name, reads, 3)
-    return {"cpu_percent_without_reads": round(busy), "steady_statement_ms": workload_took, "reads": found}
+    return more | {"reads": found}
 
 
 def main():
@@ -648,10 +655,13 @@ def main():
     parser.add_argument("--memory-gb", type=int, help="of the container at every size, instead of its own")
     parser.add_argument("--record", action="store_true", help="write the worst numbers to the file of this release")
     parser.add_argument("--record-only", action="store_true", help="do that with an OUTPUT.json that is there already")
+    parser.add_argument("--locks-only", action="store_true", help="only the stages in which the server has few places for locks. They give no numbers to record")
     parser.add_argument("--harness", help="the built test program of culprit-workspace")
     chosen = parser.parse_args()
     if unknown := set(chosen.sizes) - set(SIZES):
         parser.error(f"no such size: {', '.join(sorted(unknown))}")
+    if chosen.locks_only and (chosen.record or chosen.record_only or "timescale" in chosen.image):
+        parser.error("--locks-only has nothing to record, and TimescaleDB's read needs the other stages before it")
     if chosen.record_only:
         result = json.loads(chosen.output.read_text())
     else:
@@ -676,7 +686,7 @@ def main():
                     chosen.output.write_text(json.dumps(result, indent=1) + "\n")
 
                 limits = read_cost.lock_limits(PACKAGE, result["release"], places_for_locks(size))
-                measured = measure(server, harness, reads, chosen.rounds, result["release"], limits, keep)
+                measured = measure(server, harness, reads, chosen.rounds, result["release"], limits, keep, chosen.locks_only)
                 keep(measured.pop("reads"), measured)
             print(f"{name}: measured after {time.monotonic() - started:.0f} s", flush=True)
         result["asked"] = sorted(reads)
@@ -684,7 +694,7 @@ def main():
     if chosen.record or chosen.record_only:
         read_cost.record(result, RECORDS / f"{result['release']}.json")
     # Every read has had its turn by now, and the numbers of the others are written.
-    if lost := read_cost.without_answer(result["asked"], result):
+    if lost := (read_cost.faults_beside if chosen.locks_only else read_cost.without_answer)(result["asked"], result):
         sys.exit("no numbers for:\n" + "\n".join(lost))
 
 
