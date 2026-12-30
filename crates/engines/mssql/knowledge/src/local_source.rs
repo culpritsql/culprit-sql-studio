@@ -415,6 +415,8 @@ pub fn query(identity: IdentityDetail, detail: Detail) -> String {
     let (recovery, join) = if identity == IdentityDetail::AzureDatabase {
         ("CAST(NULL AS varchar(36)) AS database_guid,CAST(NULL AS varchar(36)) AS recovery_fork_guid", "")
     } else {
+        // A login without `VIEW ANY DATABASE` still sees the row of its own database in this view. That was seen on SQL
+        // Server 2022, it isn't documented. Without the row there is no `database_guid`, and the identity can't be proven.
         (
             "CONVERT(varchar(36),recovery.database_guid) AS database_guid,CONVERT(varchar(36),recovery.recovery_fork_guid) AS recovery_fork_guid",
             "LEFT JOIN sys.database_recovery_status recovery ON recovery.database_id=sd.database_id",
