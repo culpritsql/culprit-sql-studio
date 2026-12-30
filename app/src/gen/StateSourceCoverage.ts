@@ -19,6 +19,7 @@ import type { UnreadLockWaits } from "./UnreadLockWaits";
 import type { UnreadLog } from "./UnreadLog";
 import type { UnreadValues } from "./UnreadValues";
 import type { UtcInstant } from "./UtcInstant";
+import type { WhyPartial } from "./WhyPartial";
 
 export type StateSourceCoverage = { source: string, state: SourceState, records: number, complete_scope: boolean, error_code: ErrorCode | null, 
 /**
@@ -88,6 +89,10 @@ unproven_right?: string,
  * Set when the statement that read this source and others ended early, and nobody knows whether this one has more.
  */
 unknown_rest?: boolean, 
+/**
+ * Set when nothing failed and the source still doesn't show everything.
+ */
+why_partial?: WhyPartial, 
 /**
  * When the server that answered was started, by its own clock. Set where a later read has to know whether it's still
  * the same process.

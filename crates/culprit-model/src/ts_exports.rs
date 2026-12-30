@@ -100,6 +100,7 @@ fn write_typescript(directory: &std::path::Path) -> Result<(), ts_rs::ExportErro
     crate::StateSourceCoverage::export(&config)?;
     crate::coverage::UnreadCount::export(&config)?;
     crate::coverage::UnreadValues::export(&config)?;
+    crate::coverage::WhyPartial::export(&config)?;
     crate::coverage::ChosenBy::export(&config)?;
     crate::coverage::CostliestPart::export(&config)?;
     crate::index_parts::AttachedIndexPart::export(&config)?;

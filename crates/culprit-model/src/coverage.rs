@@ -886,6 +886,52 @@ pub enum SourcePart {
     },
     /// Every row is there, and some lack a value that the server has.
     WithoutValue(UnreadValues),
+    /// Nothing failed, and the source still doesn't show everything.
+    Because(WhyPartial),
+}
+
+/// Why a source doesn't show everything although nothing failed.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[serde(rename_all = "kebab-case")]
+#[engine_owners(api = crate)]
+pub enum WhyPartial {
+    /// Only what waited at the moment of the read.
+    OneMoment,
+    /// The server shows a running plan as it is right now.
+    RunningPlan,
+    /// Only what somebody asked about.
+    OnlyAsked,
+    /// What one copy of a database knows about the others.
+    OneReplica,
+    /// The server, or somebody who tidies up there, deletes old entries.
+    KeptHistory,
+    /// The answer lacks something that such a server normally returns.
+    LeftOut,
+    /// The server doesn't say for every entry to which database it belongs.
+    UnknownDatabase,
+    /// The server doesn't say for every entry for which copies of the database it is.
+    UnknownCopies,
+    /// Nobody knows which server answered, and another one can answer the next time.
+    UnknownServer,
+    /// A request ended or went on to its next statement before it was read.
+    RequestsGone,
+}
+
+impl WhyPartial {
+    fn message(self, source: &str) -> crate::i18n::Message {
+        match self {
+            Self::OneMoment => crate::message!("collection.partial.one_moment", source = source),
+            Self::RunningPlan => crate::message!("collection.partial.running_plan", source = source),
+            Self::OnlyAsked => crate::message!("collection.partial.only_asked", source = source),
+            Self::OneReplica => crate::message!("collection.partial.one_replica", source = source),
+            Self::KeptHistory => crate::message!("collection.partial.kept_history", source = source),
+            Self::LeftOut => crate::message!("collection.partial.left_out", source = source),
+            Self::UnknownDatabase => crate::message!("collection.partial.unknown_database", source = source),
+            Self::UnknownCopies => crate::message!("collection.partial.unknown_copies", source = source),
+            Self::UnknownServer => crate::message!("collection.partial.unknown_server", source = source),
+            Self::RequestsGone => crate::message!("collection.partial.requests_gone", source = source),
+        }
+    }
 }
 
 /// Why a list that is cut has these rows and no others.
@@ -1092,7 +1138,8 @@ impl SourcePart {
             | Self::FirstBytes
             | Self::WithoutUnopened { .. }
             | Self::UnknownRest
-            | Self::WithoutValue(_) => true,
+            | Self::WithoutValue(_)
+            | Self::Because(_) => true,
             Self::FullList { calls, costliest } => costliest.is_some() || calls.leaves_something_out(),
         }
     }
@@ -1402,6 +1449,10 @@ pub struct StateSourceCoverage {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(as = "Option<bool>", optional)]
     pub unknown_rest: bool,
+    /// Set when nothing failed and the source still doesn't show everything.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub why_partial: Option<WhyPartial>,
     /// When the server that answered was started, by its own clock. Set where a later read has to know whether it's still
     /// the same process.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1602,9 +1653,18 @@ impl StateSourceCoverage {
                 self.unread_values = Some(values);
                 (None, None)
             }
+            Some(SourcePart::Because(why)) => {
+                self.why_partial = Some(why);
+                (None, None)
+            }
             Some(SourcePart::FailureKinds(_) | SourcePart::UnknownRest) | None => (None, None),
         };
         self
+    }
+
+    /// Rows that aren't all, although nothing failed. Nobody may conclude from them that something isn't there.
+    pub fn partial(source: String, records: u32, why: WhyPartial) -> Self {
+        Self { why_partial: Some(why), ..Self::observed(source, records, false) }
     }
 
     /// A source without some of its rows can't establish absence.
@@ -1625,6 +1685,7 @@ impl StateSourceCoverage {
     /// What this source lacks although the capture ended in good order.
     pub fn missing_rows_message(&self) -> Option<crate::i18n::Message> {
         let rest = self.unknown_rest.then(|| crate::message!("collection.unknown_rest", source = self.source.as_str()));
+        let why_partial = self.why_partial.map(|why| why.message(&self.source));
         let costliest = self.costliest.map(|part| part.message(&self.source, self.has_more_than_listed()));
         let failure_kinds = self.failure_kinds.map(|part| part.message(&self.source));
         let tables = self.tables.as_ref().and_then(|tables| tables.message(&self.source));
@@ -1653,6 +1714,7 @@ impl StateSourceCoverage {
         let of_sessions = [waits, blockers, transactions, memory, texts, index_use, unplaced];
         let of_rows = [
             rest,
+            why_partial,
             costliest,
             failure_kinds,
             tables,
@@ -1781,6 +1843,7 @@ impl StateSourceCoverage {
             unread_use: None,
             unproven_right: None,
             unknown_rest: false,
+            why_partial: None,
             server_started_at: None,
             all_rows: None,
             only_writer: false,
@@ -1866,7 +1929,7 @@ impl StateSourceCoverage {
                 .chain(&self.unread_blockers)
                 .all(|unread| self.records > 0 && unread.is_valid())
             && self.query_memory.as_ref().is_none_or(|gap| self.records > 0 && gap.is_valid())
-            && (!self.unknown_rest || self.state == SourceState::Partial)
+            && (!(self.unknown_rest || self.why_partial.is_some()) || self.state == SourceState::Partial)
             && self.all_rows.is_none_or(|all| self.state == SourceState::Partial && all > self.records.into())
             && (self.chosen_by.is_none() || self.all_rows.is_some())
             && self.tables.as_ref().is_none_or(|tables| {
@@ -2181,6 +2244,39 @@ mod tests {
         }
         let whole = StateSourceCoverage::collected("waits".into(), 3);
         assert!(whole.is_valid() && serde_json::to_value(&whole).unwrap().get("unknown_rest").is_none());
+    }
+
+    #[test]
+    fn a_partial_source_says_why_and_that_nothing_failed() {
+        let whys = [
+            (WhyPartial::OneMoment, "waited at the moment of the read"),
+            (WhyPartial::RunningPlan, "while it was still running"),
+            (WhyPartial::OnlyAsked, "only what this question asked for"),
+            (WhyPartial::OneReplica, "this copy of the database knows"),
+            (WhyPartial::KeptHistory, "that the server still keeps"),
+            (WhyPartial::LeftOut, "didn't return everything"),
+            (WhyPartial::UnknownDatabase, "to which database"),
+            (WhyPartial::UnknownCopies, "for which copies of the database"),
+            (WhyPartial::UnknownServer, "which server"),
+            (WhyPartial::RequestsGone, "ended or went on"),
+        ];
+        for (why, words) in whys {
+            for rows in [0, 3] {
+                let read = StateSourceCoverage::partial("rows".into(), rows, why);
+                let whole = StateSourceCoverage::collected("rows".into(), rows);
+                assert_eq!(whole.with_part(Some(SourcePart::Because(why))), read, "{why:?}");
+                assert!(read.is_valid() && !read.fully_observed() && !read.lacks_rows_without_a_reason(), "{why:?}");
+                assert_eq!((read.state, read.stopped, read.error_code), (SourceState::Partial, None, None), "{why:?}");
+                let outcome = read_outcome(&read, rows as usize, true).unwrap();
+                assert_eq!(outcome.state, SourceState::Partial, "{why:?}");
+                assert!(outcome.reason_text().unwrap().contains(words), "{why:?}: {:?}", outcome.reason_text());
+                let state = if rows == 0 { SourceState::Empty } else { SourceState::Collected };
+                assert!(!StateSourceCoverage { state, complete_scope: true, ..read.clone() }.is_valid(), "{why:?}");
+                // A list that is cut besides has both reasons.
+                let cut = read.with_part(Some(SourcePart::FirstRows { of: None }));
+                assert_eq!((cut.why_partial, cut.stopped), (Some(why), Some(CollectionStop::RowLimit)), "{why:?}");
+            }
+        }
     }
 
     #[test]
