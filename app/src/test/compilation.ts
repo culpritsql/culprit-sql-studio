@@ -28,6 +28,7 @@ export function compilationObservation(index = 0): Observation {
               context_settings_id: "5", object_id: "1999", query_hash: "0123456789ABCDEF",
               initial_compile_at: "2020-01-01T06:00:00Z",
             } },
+            query_ids: { kind: "in-target" },
             last_compile_at: "2020-01-01T06:01:00Z",
             compilations: "9007199254740993", average_duration_us: 1500.5,
             timings: { last_duration_us: null, binding: unknownStage(), optimization: unknownStage() },

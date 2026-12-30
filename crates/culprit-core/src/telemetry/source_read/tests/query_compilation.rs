@@ -120,6 +120,7 @@ fn query() -> NativeQueryIdentity {
 }
 fn point() -> MssqlQueryCompilation {
     MssqlQueryCompilation {
+        query_ids: culprit_protocol::QueryIdGeneration::InTarget,
         identity: query(),
         statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
         origin: StatementOrigin::Application,

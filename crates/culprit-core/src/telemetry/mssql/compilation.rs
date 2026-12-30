@@ -33,6 +33,7 @@ mod tests {
     };
     pub(super) fn observation() -> MssqlQueryCompilation {
         MssqlQueryCompilation {
+            query_ids: culprit_protocol::QueryIdGeneration::InTarget,
             statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
             origin: StatementOrigin::Unknown,
             identity: NativeQueryIdentity {

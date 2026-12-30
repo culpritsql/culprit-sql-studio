@@ -148,8 +148,10 @@ impl ShareOwn for MssqlSnapshotFacts {
             }
             redact_scan(reference);
         }
-        if let Some(CompilationBaseline { reference, source, context, source_state, points }) = compilations_before {
-            public((source_state, points));
+        if let Some(CompilationBaseline { reference, source, context, source_state, query_ids, points }) =
+            compilations_before
+        {
+            public((source_state, query_ids, points));
             hide_secrets([source]);
             if let Some(context) = context {
                 redact_read_context(context);
@@ -279,7 +281,7 @@ mod tests {
     use culprit_model::Counter;
     use culprit_model::time::canonical_time;
     use culprit_model::{DatabaseIdentity, NativeIdentity, StateSourceCoverage};
-    use culprit_protocol::{NativeReadContext, SourcePartition};
+    use culprit_protocol::{NativeReadContext, QueryIdGeneration, SourcePartition};
 
     use super::*;
     use crate::replication::samples::{AvailabilityGroupContext, AvailabilityReplicaContext};
@@ -449,6 +451,7 @@ mod tests {
                 source: "Server=db;Password=pa55;".into(),
                 context: None,
                 source_state: None,
+                query_ids: QueryIdGeneration::InTarget,
                 points: vec![],
             }),
             ..Default::default()

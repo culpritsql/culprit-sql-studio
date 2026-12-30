@@ -347,6 +347,7 @@ pub fn query_compilation_evidence() -> (CollectionDescription, Vec<TelemetryReco
         sources: vec![StateSourceCoverage::collected(source.into(), 1)],
     });
     let compilation = MssqlQueryCompilation {
+        query_ids: culprit_protocol::QueryIdGeneration::InTarget,
         statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
         origin: StatementOrigin::Unknown,
         identity: NativeQueryIdentity {

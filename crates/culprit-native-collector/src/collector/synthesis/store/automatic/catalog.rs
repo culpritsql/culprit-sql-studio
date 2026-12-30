@@ -57,10 +57,14 @@ fn family(companion: Companion) -> Result<String> {
 }
 
 /// Catalogs lie under the address of their database. That doesn't prove much, so `qualify` judges each one by the rule of
-/// its engine. The texts of statements lie only under a database that nobody can mistake for another one.
+/// its engine. The texts of statements lie there only if their history says which state of the database its query IDs
+/// belong to. After a restore, another statement can have the same ID.
 fn filed_at(source: &CollectionDescription, companion: Companion) -> Result<Option<String>> {
-    let Some(database) = source.target.database() else { return Ok(None) };
-    let is_certain = companion != Companion::StatementTexts || database.incarnation.is_some();
+    if source.target.database().is_none() {
+        return Ok(None);
+    }
+    let is_certain = companion != Companion::StatementTexts
+        || source.query_history().is_some_and(|history| history.query_id_owner(&source.target).is_some());
     if !is_certain || !source.partition_is_consistent() || !source.partition.places_database(&source.target) {
         return Ok(None);
     }
@@ -96,8 +100,10 @@ fn belongs(
 ) -> bool {
     match companion {
         Companion::Catalog(_) => qualify(policy, primary, other).is_some(),
+        // A history can be about the database itself, while the capture beside it names the server that counted.
         Companion::StatementTexts => {
-            needs_statements(primary) && primary.target == other.target && primary.partition == other.partition
+            let is_same_place = other.partition == SourcePartition::Target || primary.partition == other.partition;
+            needs_statements(primary) && primary.target == other.target && is_same_place
         }
     }
 }

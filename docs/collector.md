@@ -1054,6 +1054,8 @@ retain the complete native query identity and its lifetime. Collector read bound
 clocks. These records do not establish a current compiler, a memory owner or a selected-window compilation rate.
 A capture keeps the 256 queries with the lowest query IDs and is partial if Query Store has more. If Query Store is off
 or read-only, its old queries make a partial capture, and without any query the refusal names the setting.
+On a server of your own, a capture also names the state of the database that its query IDs belong to, because after a
+restore another query can have the same ID. Two captures of different states aren't compared.
 Partial, unavailable and complete-empty evidence stay distinct; an empty
 per-query selection cannot erase separately collected database-wide compilation totals.
 Binding and optimization duration/CPU measurements stay separate. Native averages retain floating-point precision;

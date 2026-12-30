@@ -99,11 +99,8 @@ async fn the_check_of_compile_counters_reads_them_with_the_history_of_their_data
         let read = serde_json::to_string(&analysis.report).unwrap();
         has_its_text.insert(on.clone(), read.contains(STATEMENT));
     }
-    // The capture of the counters doesn't save which state of an own server's database their queries are from.
-    // So their text isn't found there today. That's number 60 in the tracker.
-    let expected = ["AzureDatabase", "ElasticPool", "ManagedInstance", "SqlServer"].into_iter().flat_map(|on| {
-        let is_known = on == "AzureDatabase" || on == "ElasticPool";
-        [(on.to_owned(), is_known), (format!("a copy of {on}"), is_known)]
-    });
+    let expected = ["AzureDatabase", "ElasticPool", "ManagedInstance", "SqlServer"]
+        .into_iter()
+        .flat_map(|on| [(on.to_owned(), true), (format!("a copy of {on}"), true)]);
     assert_eq!(has_its_text, expected.collect());
 }

@@ -14,7 +14,8 @@ use crate::session::{
 use crate::sql_parameter::limit_parameter;
 use culprit_model::{DatabaseIdentity, Error, ErrorCode, Result, coverage::UnreadCount, t};
 use culprit_protocol::{
-    CollectionBudget, CollectionStop, LocalResourceReadScope, SnapshotRecheck, SnapshotScope, SourcePartition,
+    CollectionBudget, CollectionStop, LocalResourceReadScope, QueryIdGeneration, SnapshotRecheck, SnapshotScope,
+    SourcePartition,
 };
 use std::convert::Infallible;
 enum Authority {
@@ -27,6 +28,12 @@ impl Authority {
         match self {
             Self::Azure(owner) => owner.database(),
             Self::Server(context) => &context.activity.database,
+        }
+    }
+    fn query_ids(&self) -> Result<QueryIdGeneration> {
+        match self {
+            Self::Azure(_) => Ok(QueryIdGeneration::InTarget),
+            Self::Server(context) => query_id_generation(context),
         }
     }
     async fn admit(&self, io: &mut impl SqlServerSession) -> Result<()> {
@@ -174,9 +181,10 @@ impl crate::session::StreamDeclaration for LogicalCapture {
         let original = self.observed.as_mut().ok_or_else(invalid_data)?;
         let database = original.authority.database();
         let layout = &original.layout;
+        let query_ids = original.authority.query_ids()?;
         let kept = original.most_kept(self.limit).map_or(rows.len(), |most| most.saturating_sub(self.rows));
         let decoded = decode_rows(rows.iter().take(kept), &mut original.unread_counts, |row| match layout {
-            NativeLayout::Compilation(layout) => Ok(LogicalRow::Compilation(Box::new(layout.decode(row)?))),
+            NativeLayout::Compilation(layout) => Ok(LogicalRow::Compilation(Box::new(layout.decode(row, &query_ids)?))),
             NativeLayout::LogComponents(layout) => {
                 Ok(LogicalRow::LogComponent(Box::new(layout.component(row, database)?)))
             }

@@ -4,6 +4,7 @@ import type { Counter } from "./Counter";
 import type { DefinitionPayload } from "./DefinitionPayload";
 import type { MssqlCompilationTimings } from "./MssqlCompilationTimings";
 import type { NativeQueryIdentity } from "./NativeQueryIdentity";
+import type { QueryIdGeneration } from "./QueryIdGeneration";
 import type { ResetMarker } from "./ResetMarker";
 import type { StatementOrigin } from "./StatementOrigin";
 
@@ -12,6 +13,10 @@ export type MssqlQueryCompilation = {
  * Native references are scoped by the capture's database, not a different profile's definition ID.
  */
 identity: NativeQueryIdentity, 
+/**
+ * Which state of that database the query ID belongs to. After a restore, another query can have the same ID.
+ */
+query_ids: QueryIdGeneration, 
 /**
  * Complete bounded original definition, qualified against this exact query incarnation. It may have been
  * read before these counters; availability is independent and a prefix cannot establish statement policy.

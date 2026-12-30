@@ -60,7 +60,8 @@ fn failed_query() -> (Source, Row, DiagnosticEvidenceRef, QueryCompilationAnswer
     let mut inventory = read.result_context.clone();
     inventory.partition = culprit_protocol::SourcePartition::Target;
     let source = Source::new(inventory, MssqlDataset::QueryCompilation, name, 1);
-    let query = CompilationLayout::Heaviest.decode(&compilation_row()).unwrap();
+    let query =
+        CompilationLayout::Heaviest.decode(&compilation_row(), &culprit_protocol::QueryIdGeneration::InTarget).unwrap();
     let observed = database_followup::row(name, query.key().unwrap(), 0);
     let selection = QueryCompilationSelection::from_candidates(
         &query.identity,

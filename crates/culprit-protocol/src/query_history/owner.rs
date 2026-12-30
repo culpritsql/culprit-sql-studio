@@ -54,7 +54,7 @@ impl QueryIdGeneration {
         }
     }
 
-    pub(super) fn is_valid(&self) -> bool {
+    pub fn is_valid(&self) -> bool {
         self.id().is_none_or(valid_key)
     }
 }

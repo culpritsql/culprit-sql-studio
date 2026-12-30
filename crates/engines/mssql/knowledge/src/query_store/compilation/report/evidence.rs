@@ -5,7 +5,10 @@ use super::{
     InterpretedCompilation, NativeReadContext, QueryStoreDefinitionRead, Result, SourceOutcome, bind_cases,
     compare_cases, explain_cases, interpret, invalid,
 };
-use crate::query_store::compilation::{baseline::compilation_context_is_valid, capture::CompilationSample};
+use crate::query_store::compilation::{
+    baseline::compilation_context_is_valid,
+    capture::{CompilationSample, recorded_query_ids},
+};
 use culprit_model::engine_access::EngineAccess;
 use culprit_protocol::{
     captured_snapshot::history::{HistorySource, definitions::QueryDefinitionEvidence},
@@ -30,7 +33,9 @@ impl<'a> BoundCompilation<'a> {
         S: HistorySource + DefinitionSource,
         S::Record: From<&'a QueryDefinition>,
     {
-        let definitions = definitions.map(|input| DefinitionIndex::for_compiler(input, context)).transpose()?;
+        let query_ids = recorded_query_ids(context, rows.clone().filter_map(|row| row.compilation()))?;
+        let definitions =
+            definitions.map(|input| DefinitionIndex::for_compiler(input, context, &query_ids)).transpose()?;
         Self::with_definitions(context, rows, source, definitions)
     }
 

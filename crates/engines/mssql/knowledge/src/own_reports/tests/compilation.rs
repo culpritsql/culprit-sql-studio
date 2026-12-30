@@ -6,7 +6,7 @@ use super::{
 use crate::dataset::MssqlDataset;
 use crate::{
     query_store::{
-        compilation::capture::CompilationSnapshot,
+        compilation::{MssqlQueryCompilation, capture::CompilationSnapshot},
         reads::{compilation::CompilationLayout, fixture::compilation_row},
     },
     read_sources::query_store::QUERY_COMPILATION,
@@ -14,22 +14,24 @@ use crate::{
     row::{Val, replace},
     test_support::{
         engine,
-        saved::{Fact, Row, Source, capture, compared_with, scan::Scan},
+        saved::{Fact, Row, Source, admitted, capture, compared_with, scan::Scan},
     },
 };
 use culprit_check_kit::own_reports::ReportContext;
 use culprit_model::{
-    EngineAccess, MeasurementScope, NativeIdentity, ScanReference, ServerInfo, SharedResourceIdentity,
+    EngineAccess, MeasurementScope, NativeIdentity, Result, ScanReference, ServerInfo, SharedResourceIdentity,
     SharedResourceKind, SourceId, SourceOutcome, SourceState,
     error_detail::DeliveryProblem,
     plan::{DefinitionPayload, PayloadUnavailable},
 };
 use culprit_mssql_portable::reports::compilation::QueryStoreDefinitionNamespace;
 use culprit_protocol::{
-    CollectionTarget, SourcePartition,
+    CollectionTarget, QueryIdGeneration, SourcePartition,
     captured_snapshot::{CapturedReadRef, CapturedSource, history::definitions::QueryDefinitionEvidence},
     own_scan::ScanFacts,
+    saved_report::SavedRows,
 };
+use serde_json::{Value, json};
 
 fn inventory(at: &str, queries: u32) -> Source {
     let mut native = context();
@@ -40,15 +42,17 @@ fn inventory(at: &str, queries: u32) -> Source {
     Source::new(native, MssqlDataset::QueryCompilation, QUERY_COMPILATION.id, queries)
 }
 
+fn statement(id: u32, query_ids: &QueryIdGeneration) -> MssqlQueryCompilation {
+    let native = replace(&compilation_row(), &[("query_id", Val::Int(id.into()))]);
+    let mut query = CompilationLayout::Heaviest.decode(&native, query_ids).unwrap();
+    query.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted };
+    query
+}
+
 fn statements(read: &Source) -> Vec<Row> {
-    (1..=read.snapshot.records)
-        .map(|id| {
-            let native = replace(&compilation_row(), &[("query_id", Val::Int(id.into()))]);
-            let mut query = CompilationLayout::Heaviest.decode(&native).unwrap();
-            query.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted };
-            read.row(query.key().unwrap(), Fact::MssqlQueryCompilation(Box::new(query)))
-        })
-        .collect()
+    let row =
+        |query: MssqlQueryCompilation| read.row(query.key().unwrap(), Fact::MssqlQueryCompilation(Box::new(query)));
+    (1..=read.snapshot.records).map(|id| row(statement(id, &QueryIdGeneration::InTarget))).collect()
 }
 
 #[test]
@@ -190,6 +194,7 @@ fn what_a_copy_read_belongs_to_the_query_store_of_its_database() {
         (Node, "READ_ONLY", None),
         (Node, "READ_WRITE", Some("start")),
         (Instance, "a server of one's own", Some("start")),
+        (Instance, "a server of one's own", None),
     ] {
         let MssqlReport::QueryCompilation(report) = read_by(kind, name, epoch).unwrap() else { panic!("{name}") };
         assert_eq!(report.definition_read.unwrap().namespace, QueryStoreDefinitionNamespace::Matched, "{name}");
@@ -233,4 +238,56 @@ fn a_definition_stream_must_be_separate_from_both_counter_captures() {
             assert!(report.comparison.is_some());
         }
     }
+}
+
+struct Kept<'a>(&'a Source, Fact);
+
+impl SavedRows<Fact> for Kept<'_> {
+    fn fact(&self, _: &str) -> Result<&Fact> {
+        Ok(&self.1)
+    }
+    fn reference(&self, _: &str) -> String {
+        "row 1".into()
+    }
+    fn scope(&self) -> Result<Option<&Fact>> {
+        Ok(None)
+    }
+    fn target_partition(&self) -> (&CollectionTarget, &SourcePartition) {
+        (&self.0.context.target, &self.0.context.partition)
+    }
+}
+
+/// Two exports are about the same queries only if both say the same, and a server of one's own can restore a database.
+#[test]
+fn an_export_says_whose_query_ids_it_lists_as_far_as_anybody_knows() {
+    let azure = inventory("2020-01-01T08:00:00Z", 1);
+    let (local, _) = crate::authority::fixture::local();
+    let mut of_an_unknown_run = local.clone();
+    let SourcePartition::InstanceLocal { epoch, .. } = &mut of_an_unknown_run.partition else { unreachable!() };
+    *epoch = None;
+    let [own, older] = [local, of_an_unknown_run]
+        .map(|context| Source::new(context, MssqlDataset::QueryCompilation, QUERY_COMPILATION.id, 1));
+    let known = |id: &str| QueryIdGeneration::Known { id: id.into() };
+    let shown = |source: &Source, query_ids: QueryIdGeneration| {
+        let fact = || Fact::MssqlQueryCompilation(Box::new(statement(1, &query_ids)));
+        let rows = [source.row(statement(1, &query_ids).key().unwrap(), fact())];
+        let report = query_compilation::saved(&source.read(&capture("now"), &rows), &admitted()).unwrap();
+        let entry = query_compilation::local(&report, &Kept(source, fact()), None).unwrap()["entries"][0].clone();
+        assert_eq!(
+            (&entry["reference"], &entry["historical_native_identity"]["query_id"]),
+            (&json!("row 1"), &json!("1"))
+        );
+        ["database_namespace", "database_state"].map(|name| entry["historical_native_identity"][name].clone())
+    };
+    let [of_azure, of_own] = [&azure, &own].map(|source| json!(source.context.target.telemetry_id().unwrap()));
+    assert_eq!(shown(&azure, QueryIdGeneration::InTarget), [of_azure, Value::Null]);
+    assert_eq!(shown(&own, known("before")), [of_own.clone(), json!("before")]);
+    assert_eq!(shown(&own, known("after a restore")), [of_own.clone(), json!("after a restore")]);
+    assert_eq!(
+        shown(&older, known("before")),
+        [of_own, json!("before")],
+        "the database says it, not the run of its server"
+    );
+    let unknown = QueryIdGeneration::Unknown { refusal: None };
+    assert_eq!(shown(&own, unknown), [Value::Null, Value::Null], "its name alone is no owner");
 }

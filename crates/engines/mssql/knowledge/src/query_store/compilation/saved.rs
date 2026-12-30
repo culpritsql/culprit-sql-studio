@@ -1,7 +1,7 @@
 //! Compile counters out of a saved capture. It names its queries, and their statements were saved with a query history.
 use super::{
     MssqlQueryCompilation,
-    capture::{CompilationSnapshot, EditableCompilationSample},
+    capture::{CompilationSnapshot, EditableCompilationSample, recorded_query_ids},
     report::bind_cases,
     view::{invalid, lacks_its_statement},
 };
@@ -24,7 +24,8 @@ where
     Row: EditableCompilationSample + Clone + 'a,
     Source: HistorySource<Record: From<&'a QueryDefinition>> + DefinitionSource,
 {
-    let saved = statements.map(|saved| DefinitionIndex::for_compiler(saved, Some(&context))).transpose()?;
+    let query_ids = recorded_query_ids(Some(&context), rows.clone().filter_map(|row| row.compilation()))?;
+    let saved = statements.map(|saved| DefinitionIndex::for_compiler(saved, Some(&context), &query_ids)).transpose()?;
     let cases = bind_cases(rows.clone(), saved.as_ref(), Some(&outcome))?;
     let counted: Vec<_> = cases.iter().map(|case| case.with_statement()).collect();
     let outcome = judged(outcome, &counted);

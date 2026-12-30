@@ -32,7 +32,7 @@ pub struct QueryCompilation;
 impl DeclaredRecipe for QueryCompilation {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.query-compilation"),
-        version: 8,
+        version: 9,
         purpose: RecipePurpose::Investigation,
         subjects: &[RecipeSubject::Database],
         editions: &[],

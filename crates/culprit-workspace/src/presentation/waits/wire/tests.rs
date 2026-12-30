@@ -486,6 +486,7 @@ fn compilation_report_data(entries: usize) -> Report {
     let observations = (0..entries)
         .map(|index| {
             let native = MssqlQueryCompilation {
+                query_ids: culprit_protocol::QueryIdGeneration::InTarget,
                 statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
                 origin: StatementOrigin::Unknown,
                 identity: NativeQueryIdentity {

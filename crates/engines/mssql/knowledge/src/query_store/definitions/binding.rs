@@ -37,15 +37,14 @@ impl<'a> DefinitionIndex<'a> {
     pub(in crate::query_store) fn for_compiler<S>(
         input: QueryDefinitionEvidence<'a, S>,
         context: Option<&NativeReadContext>,
+        query_ids: &QueryIdGeneration,
     ) -> Result<Self>
     where
         S: HistorySource + DefinitionSource,
         S::Record: From<&'a QueryDefinition>,
     {
         let original = match context {
-            Some(context) if context.is_valid() => {
-                owner(&context.target, &context.partition, &QueryIdGeneration::InTarget)?
-            }
+            Some(context) if context.is_valid() => owner(&context.target, &context.partition, query_ids)?,
             Some(_) => return Err(locate_error!(invalid())),
             None => None,
         };

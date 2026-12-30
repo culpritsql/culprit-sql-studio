@@ -335,9 +335,8 @@ async fn saved_compile_counters_are_judged_by_the_statement_in_the_saved_history
         assert!(found.iter().all(|row| !row.inputs.is_empty()), "{}: the finding names its row", case.name);
 
         let knows_enough = match case.name {
-            "matched" | "endpoint_alias" | "short_unicode_sql" | "ordinary_statement" | "monitoring" | "internal" => {
-                true
-            }
+            "matched" | "endpoint_alias" | "short_unicode_sql" | "ordinary_statement" | "monitoring" | "internal"
+            | "own_server" => true,
             // Too cheap to be worth a warning, whatever the statement says.
             "cheap_directive" | "native_zero" | "native_large_count" => true,
             _ => false,

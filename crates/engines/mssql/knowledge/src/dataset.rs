@@ -173,11 +173,13 @@ impl LocalResourceRead {
 }
 
 /// Whether this answer is about the database itself: its objects and its Query Store, which are the same on each of its
-/// copies. A read names the server that answered, except on the copy in Azure that takes the writes: a database has only
-/// one of those.
+/// copies and stay when its server starts again. A read names the server that answered, except on the copy in Azure that
+/// takes the writes: a database has only one of those. It doesn't have to say which run of the server it was. A read of a
+/// database that is older than SQL Server 2005 can't, because its files have no GUID.
 pub(crate) fn is_about_the_database(target: &CollectionTarget, partition: &SourcePartition) -> bool {
-    target.engine() == crate::ID
-        && (*partition == SourcePartition::Target || LocalResourceRead::Catalog.accepts_partition(target, partition))
+    target.engine() == crate::ID && *partition == SourcePartition::Target
+        || crate::read_sources::owns_local_catalog_partition(target, partition)
+        || crate::replica::is_database_copy(target, partition)
 }
 
 pub(crate) const MEMBER_READS: MemberReads<MssqlDataset> = MemberReads {

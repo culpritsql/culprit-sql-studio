@@ -23,7 +23,7 @@ fn query(id: i64, last_memory_kb: Option<i64>) -> MssqlQueryCompilation {
             ("max_compile_memory_kb", memory(last_memory_kb)),
         ],
     );
-    CompilationLayout::Heaviest.decode(&native).unwrap()
+    CompilationLayout::Heaviest.decode(&native, &culprit_protocol::QueryIdGeneration::InTarget).unwrap()
 }
 
 type Rows = Vec<(DiagnosticEvidenceRef, MssqlQueryCompilation)>;

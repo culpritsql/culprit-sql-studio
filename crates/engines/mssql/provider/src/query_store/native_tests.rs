@@ -255,9 +255,9 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
     let snapshots =
         reader.read(&costs::compilation_snapshot_sql(), vec![], costs::RECORDED_COMPILATIONS + 1).await.unwrap();
     let snapshots = snapshots.iter().map(costs::Compilation::decode).collect::<Result<Vec<_>, _>>().unwrap();
-    assert!(
-        snapshots.iter().any(|row| row.identity.query_id == query_id && row.count > 0 && row.observation().is_valid())
-    );
+    assert!(snapshots.iter().any(|row| row.identity.query_id == query_id
+        && row.count > 0
+        && row.observation(&culprit_protocol::QueryIdGeneration::InTarget).is_valid()));
     reader.read(&families::sql(), vec![Parameter::Integer(60)], families::MOST_ROWS).await.unwrap();
     let tuning = tuning::read(&mut reader).await;
     let definitions = reader.definitions(&plans, definitions::Kind::Plan, 2 * 1024 * 1024).await.unwrap();

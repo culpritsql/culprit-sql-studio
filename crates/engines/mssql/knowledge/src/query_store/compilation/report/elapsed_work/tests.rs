@@ -14,7 +14,7 @@ use culprit_model::{
     t,
     workload::StatementOrigin,
 };
-use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
+use culprit_protocol::{CollectionTarget, NativeReadContext, QueryIdGeneration, SourcePartition};
 
 struct Row {
     key: String,
@@ -47,6 +47,7 @@ fn source(state: SourceState) -> SourceOutcome {
 
 fn observation(count: u64) -> Row {
     let native = MssqlQueryCompilation {
+        query_ids: QueryIdGeneration::InTarget,
         statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
         origin: StatementOrigin::Unknown,
         identity: NativeQueryIdentity {
@@ -81,6 +82,7 @@ fn baseline(row: &Row) -> CompilationBaseline {
         source: "query compilation fixture".into(),
         context: Some(before()),
         source_state: Some(SourceState::Collected),
+        query_ids: row.native.query_ids.clone(),
         points: vec![CompilationCounterPoint::from_compilation(&row.key, &row.native)],
         reference: None,
     }
@@ -142,6 +144,31 @@ fn matched_native_cumulative_means_estimate_interval_elapsed_work_and_reuse_mate
             .contains(&t!("view.compilation.comparison.entry.elapsed", elapsed = format::duration(50_000.0)))
     );
     assert!(report.limitations.contains(&t!("view.compilation.comparison.limit.estimated")));
+}
+
+/// The query ID and its counters start again from the backup.
+#[test]
+fn counters_from_before_a_restore_of_an_own_server_are_not_compared() {
+    let (previous, row, after) = endpoints();
+    let state = |name: &str| QueryIdGeneration::Known { id: name.into() };
+    let issues = |before: QueryIdGeneration, now: QueryIdGeneration| {
+        let mut own = [previous.context.clone().unwrap(), after.clone()];
+        for context in &mut own {
+            let CollectionTarget::Database(database) = &mut context.target else { panic!("a database") };
+            database.incarnation = None;
+        }
+        let [earlier, later] = own;
+        let previous = CompilationBaseline { context: Some(earlier), query_ids: before, ..previous.clone() };
+        let mut native = row.native.clone();
+        native.query_ids = now;
+        let row = Row { key: row.key.clone(), native };
+        compare(Some(&later), &[&row], Some(&source(SourceState::Collected)), &previous).unwrap().issues
+    };
+    assert_eq!(issues(state("now"), state("now")), []);
+    assert_eq!(issues(state("before"), state("now")), [Issue::DifferentSource]);
+    let hidden = QueryIdGeneration::Unknown { refusal: None };
+    assert_eq!(issues(hidden.clone(), state("now")), [Issue::NativeNamespaceUnavailable]);
+    assert_eq!(issues(hidden.clone(), hidden), [Issue::NativeNamespaceUnavailable]);
 }
 
 #[test]

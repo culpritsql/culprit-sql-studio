@@ -11,6 +11,7 @@ use culprit_model::{
     time::canonical_time,
     workload::StatementOrigin,
 };
+use culprit_protocol::QueryIdGeneration;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -70,9 +71,10 @@ impl Compilation {
             seconds_since_first: signed_integer(row, "compiling_s")?,
         })
     }
-    pub fn observation(&self) -> MssqlQueryCompilation {
+    pub fn observation(&self, query_ids: &QueryIdGeneration) -> MssqlQueryCompilation {
         MssqlQueryCompilation {
             identity: self.identity.clone(),
+            query_ids: query_ids.clone(),
             statement: self.statement.clone(),
             origin: self.origin,
             last_compile_at: self.last_at.clone(),

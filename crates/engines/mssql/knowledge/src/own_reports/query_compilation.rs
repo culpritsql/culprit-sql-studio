@@ -2,11 +2,13 @@
 use super::{MssqlReport, explained};
 use crate::{
     facts::{
+        MssqlFact,
         scan::{self, OwnScan},
         snapshot::FactIn,
     },
     query_store::{
         compilation::{
+            MssqlQueryCompilation,
             baseline::CompilationBaseline,
             report::{CompilationExplanation, CompilationReport, evidence::BoundCompilation},
         },
@@ -28,7 +30,6 @@ use culprit_model::{
     hide_secrets, identity::NativeQueryIdentity, locate_error, message, t, without_secrets,
 };
 use culprit_protocol::{
-    CollectionTarget, SourcePartition,
     own_rows::{HostRow, Lends, RequestIn},
     query_definitions::DefinitionSource,
     saved_report::{OwnCompanions, OwnRead, SavedRows},
@@ -223,6 +224,14 @@ fn shown_entry(entry: &CompilationExplanation, policy: SqlDisclosure) -> Result<
     Ok(value)
 }
 
+fn compiled<Row: HostRow>(fact: &FactIn<Row>) -> Result<&MssqlQueryCompilation> {
+    if let MssqlFact::MssqlQueryCompilation(compiled) = fact {
+        Ok(compiled)
+    } else {
+        Err(locate_error!(DeliveryProblem::Integrity.error()))
+    }
+}
+
 pub(super) fn local<Row: HostRow>(
     report: &MssqlReport,
     rows: &dyn SavedRows<FactIn<Row>>,
@@ -232,48 +241,39 @@ pub(super) fn local<Row: HostRow>(
         return Err(locate_error!(DeliveryProblem::Integrity.error()));
     };
     let (target, partition) = rows.target_partition();
-    Ok(local_json(target, partition, report, |key| rows.reference(key)))
-}
-
-pub fn local_json(
-    target: &CollectionTarget,
-    partition: &SourcePartition,
-    report: &CompilationReport,
-    reference: impl Fn(&str) -> String,
-) -> Value {
-    let namespace = identity::query_store_database_namespace(target, partition);
-    summary(
+    let entries = report.entries.iter().take(ENTRY_LIMIT).map(|entry| {
+        let compiled = compiled(rows.fact(&entry.observation_key)?)?;
+        let owner = identity::query_store_owner(target, partition, &compiled.query_ids);
+        Ok(json!({
+            "reference": rows.reference(&entry.observation_key),
+            "historical_native_identity": {
+                "database_namespace": owner.as_ref().map(|owner| &owner.database),
+                // A server of one's own keeps the name of a database that it restores, and counts its queries anew.
+                "database_state": owner.as_ref().and_then(|owner| owner.generation.as_ref()),
+                "query_id": entry.identity.query_id,
+                "context_settings_id": entry.identity.qualifiers.get("context_settings_id"),
+                "object_id": entry.identity.qualifiers.get("object_id"),
+                "query_hash": entry.identity.qualifiers.get("query_hash"),
+                "initial_compile_at": entry.identity.qualifiers.get("initial_compile_at"),
+            },
+            "statement": entry.statement.as_deref().map(statement),
+            "title": entry.title,
+            "explanation": entry.explanation,
+            "metrics": entry.metrics,
+            "investigation": entry.investigation,
+            "verify": entry.verify,
+        }))
+    });
+    let entries = entries.collect::<Result<Vec<_>>>()?;
+    Ok(summary(
         &report.title,
         &report.summary,
         report.source_state,
         report.source_reason.as_deref(),
         &report.limitations,
         report.entries.len(),
-        report
-            .entries
-            .iter()
-            .take(ENTRY_LIMIT)
-            .map(|entry| {
-                json!({
-                    "reference": reference(&entry.observation_key),
-                    "historical_native_identity": {
-                        "database_namespace": namespace,
-                        "query_id": entry.identity.query_id,
-                        "context_settings_id": entry.identity.qualifiers.get("context_settings_id"),
-                        "object_id": entry.identity.qualifiers.get("object_id"),
-                        "query_hash": entry.identity.qualifiers.get("query_hash"),
-                        "initial_compile_at": entry.identity.qualifiers.get("initial_compile_at"),
-                    },
-                    "statement": entry.statement.as_deref().map(statement),
-                    "title": entry.title,
-                    "explanation": entry.explanation,
-                    "metrics": entry.metrics,
-                    "investigation": entry.investigation,
-                    "verify": entry.verify,
-                })
-            })
-            .collect(),
-    )
+        entries,
+    ))
 }
 
 fn statement(statement: &QueryStoreStatementExplanation) -> Value {

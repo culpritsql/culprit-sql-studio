@@ -12,7 +12,7 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable},
     workload::StatementOrigin,
 };
-use culprit_mssql_portable::reports::compilation::QueryStoreStatementBinding;
+use culprit_mssql_portable::reports::compilation::{CompilationComparisonIssue, QueryStoreStatementBinding};
 use culprit_protocol::TelemetryStream;
 
 fn compilation_in(
@@ -107,6 +107,18 @@ async fn original_definitions_recover_supported_compile_policy_without_replacing
             result.baseline_context.as_ref().unwrap().capture_manifest_sha256,
             baseline.capture_manifest_sha256()
         );
+        let comparison = result.report.comparison.as_ref().unwrap();
+        let is_known = !matches!(case.name, "missing_namespace" | "own_server_hides_its_state");
+        assert_eq!(
+            comparison.issues.contains(&CompilationComparisonIssue::NativeNamespaceUnavailable),
+            !is_known,
+            "{}: {:?}",
+            case.name,
+            comparison.issues
+        );
+        // A count below the earlier one began anew.
+        let is_compared = is_known && case.name != "native_zero";
+        assert_eq!(comparison.entries.len(), usize::from(is_compared), "{}", case.name);
         let entry = &result.report.entries[0];
         assert_eq!(entry.statement.as_ref().map(|statement| statement.binding), case.binding, "{}", case.name);
         assert_eq!(

@@ -114,6 +114,14 @@ pub fn query_id_generation(context: &Context) -> Result<QueryIdGeneration> {
     Ok(QueryIdGeneration::Known { id: digest(&id) })
 }
 
+/// What the target alone says about its query IDs, for a read that doesn't ask for the state of the database.
+pub fn query_ids_of_target(target: &CollectionTarget) -> QueryIdGeneration {
+    match target.database().is_some_and(|database| database.incarnation.is_some()) {
+        true => QueryIdGeneration::InTarget,
+        false => QueryIdGeneration::Unknown { refusal: None },
+    }
+}
+
 /// Whose Query Store it is. `None` when the name of the database is all that is known.
 pub fn query_store_owner(
     target: &CollectionTarget,

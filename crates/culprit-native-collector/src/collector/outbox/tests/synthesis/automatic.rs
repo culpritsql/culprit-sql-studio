@@ -872,12 +872,16 @@ async fn compile_counters_are_analyzed_beside_the_newest_query_history_of_their_
     let (texts, text_rows) = case("matched").definitions.unwrap();
     let (other_texts, other_rows) = case("changed_namespace").definitions.unwrap();
     let (counters, counter_rows) = case("matched").current;
+    let own_server = case("own_server");
+    let (own_texts, own_text_rows) = own_server.definitions.unwrap();
+    let own_history = captured_fixture(&mut outbox, own_texts, own_text_rows).await;
+    let own_counted = captured_fixture(&mut outbox, own_server.current.0, own_server.current.1).await;
 
     let older = captured_fixture(&mut outbox, texts.clone(), text_rows.clone()).await;
     let newest = captured_fixture(&mut outbox, texts, text_rows).await;
     let other = captured_fixture(&mut outbox, other_texts.clone(), other_rows.clone()).await;
     let counted = captured_fixture(&mut outbox, counters.clone(), counter_rows.clone()).await;
-    for _ in 0..4 {
+    for _ in 0..6 {
         assert!(matches!(turn(&outbox, &observer).await, SynthesisTurn::Committed { .. }));
     }
     // The queue needs the room, and the history leaves for the next one of another database.
@@ -897,6 +901,8 @@ async fn compile_counters_are_analyzed_beside_the_newest_query_history_of_their_
     };
     let no_catalog = vec![SynthesisContextIssue::CatalogNotRetainedAsOf];
     assert_eq!(analysis(&counted), (vec![original(&root, &newest)], no_catalog.clone()));
+    // The counters name the server that answered, and the history only the database.
+    assert_eq!(analysis(&own_counted).0, [original(&root, &own_history)]);
     for history in [&older, &newest, &other] {
         assert_eq!(analysis(history), (vec![], no_catalog.clone()), "no other analysis reads these texts");
     }

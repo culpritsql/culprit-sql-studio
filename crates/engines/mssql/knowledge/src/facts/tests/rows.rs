@@ -144,6 +144,7 @@ pub(super) fn grants() -> StatementGrantStatistics {
 
 pub(super) fn compilation() -> MssqlQueryCompilation {
     MssqlQueryCompilation {
+        query_ids: culprit_protocol::QueryIdGeneration::InTarget,
         statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
         origin: culprit_model::workload::StatementOrigin::Unknown,
         identity: NativeQueryIdentity {

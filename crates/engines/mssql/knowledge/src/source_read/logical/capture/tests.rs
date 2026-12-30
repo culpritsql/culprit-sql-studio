@@ -4,13 +4,16 @@ use super::*;
 use crate::{
     activity::reads::held::database_context,
     instance::fixture::{epoch, metadata},
-    query_store::reads::fixture::compilation_row,
+    query_store::{
+        compilation::{baseline::compilation_context_is_valid, compilation_owner},
+        reads::fixture::compilation_row,
+    },
     resources::reads::history::fixture::{instance_pressure_row, latest_row},
     row::{Val, lacks, replace},
     session::{StreamDeclaration, scripted::FakeRead},
 };
 use culprit_model::{UnplacedAnswer, error::SourceRefusal};
-use culprit_protocol::QueryIdGeneration;
+use culprit_protocol::{NativeReadContext, QueryIdGeneration};
 
 const HOST: &str = "fixture.invalid";
 const PORT: u16 = 1433;
@@ -273,6 +276,81 @@ async fn a_failed_run_from_before_a_restore_isnt_looked_up() {
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
         assert!(io.calls.iter().all(|call| !call.sql.contains("query_store_query")));
     }
+}
+
+/// So nobody takes the text of another query for this one.
+#[tokio::test]
+async fn each_compile_counter_says_which_state_of_the_database_its_query_is_from() {
+    let saved = async |edition, asked: Asked, fork: &str| {
+        let mut database = authority(edition, BEFORE);
+        let Some(Ok(rows)) = database.last_mut() else { panic!("the database comes last") };
+        if edition != AZURE {
+            rows[0] = replace(&rows[0], &[("recovery_fork_guid", Val::Text(fork.into()))]);
+        }
+        let mut answers = vec![Ok(one("edition", Val::Int(edition)))];
+        answers.extend(database);
+        answers.extend((edition == AZURE && matches!(asked, Asked::Export)).then(|| Ok(clock(BEFORE))));
+        answers.push(Ok(calm(edition)));
+        let mut io = FakeRead::new(answers);
+        let focus = match asked {
+            Asked::Export => None,
+            Asked::Query => Some(focus(edition, Some("1")).await),
+            Asked::AfterACompileWait => Some(focus(edition, None).await),
+        };
+        let (read, budget) = (LogicalRead::QueryCompilation, CollectionBudget::default());
+        let mut capture = LogicalCapture::new(read, &budget, focus, HOST.into(), PORT, SnapshotPurpose::Dataset);
+        capture.describe(&mut io).await.unwrap();
+        let row = replace(&compilation_row(), &[("query_id", Val::Int(1))]);
+        let Some(LogicalRow::Compilation(row)) = capture.decode(&[row]).unwrap().pop() else { panic!("one query") };
+        assert!(row.is_valid());
+        row.query_ids
+    };
+    let now = "native-recovery-fork";
+    let of_the_server = saved(ENTERPRISE, Asked::Export, now).await;
+    assert!(matches!(of_the_server, QueryIdGeneration::Known { .. }), "{of_the_server:?}");
+    assert_ne!(saved(ENTERPRISE, Asked::Export, "another-after-a-restore").await, of_the_server);
+    for asked in [Asked::Query, Asked::AfterACompileWait] {
+        assert_eq!(saved(ENTERPRISE, asked, now).await, of_the_server);
+    }
+    for asked in [Asked::Export, Asked::Query, Asked::AfterACompileWait] {
+        assert_eq!(saved(AZURE, asked, now).await, QueryIdGeneration::InTarget);
+    }
+}
+
+/// The files of a database that is older than SQL Server 2005 have no GUID. So nobody can say which run of its server
+/// answered. The counters are kept as a part, and the report takes them.
+#[tokio::test]
+async fn an_export_of_a_very_old_database_is_kept_without_the_run_of_its_server() {
+    let old = |at| {
+        let mut answers = authority(ENTERPRISE, at);
+        let Some(Ok(rows)) = answers.last_mut() else { panic!("the database comes last") };
+        rows[0] = replace(&rows[0], &[("database_file_guid", Val::Null)]);
+        answers
+    };
+    let mut answers = vec![Ok(one("edition", Val::Int(ENTERPRISE)))];
+    answers.extend(old(BEFORE));
+    answers.extend([Ok(calm(ENTERPRISE)), Ok(calm(ENTERPRISE))]);
+    answers.push(Ok(one("actual_state_desc", Val::Text("READ_WRITE".into()))));
+    answers.extend(old(AFTER));
+    let mut io = FakeRead::new(answers);
+    let (read, budget) = (LogicalRead::QueryCompilation, CollectionBudget::default());
+    let mut capture = LogicalCapture::new(read, &budget, None, HOST.into(), PORT, SnapshotPurpose::Dataset);
+    let header = capture.describe(&mut io).await.unwrap();
+    capture.begin(&mut io).await.unwrap().unwrap();
+    let Some(LogicalRow::Compilation(row)) = capture.decode(&[compilation_row()]).unwrap().pop() else {
+        panic!("a query")
+    };
+    let after = capture.recheck(&mut io).await.unwrap();
+    assert!(matches!(after.scopes.as_slice(), [SnapshotScope::Available { complete: false, failure: None, .. }]));
+
+    let partition = header.partition;
+    assert!(matches!(&partition, SourcePartition::InstanceLocal { member: Some(_), epoch: None }), "{partition:?}");
+    let (observed_from, observed_until) = (header.observed_from, after.observed_until);
+    let database_writable = Some(true);
+    let context =
+        NativeReadContext { target: header.target, partition, observed_from, observed_until, database_writable };
+    assert!(compilation_context_is_valid(&context));
+    assert!(compilation_owner(&context, &row.query_ids).is_some());
 }
 
 #[tokio::test]
