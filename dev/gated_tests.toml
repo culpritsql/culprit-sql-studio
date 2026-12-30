@@ -13,14 +13,9 @@
 "culprit-workspace collected_evidence::vendor_conformance::export_vendor_field_conformance_from_canonical_original_evidence" = "It writes a file for a person who asks for it"
 "culprit-workspace source_host::tests::startup::real_trouble::a_controlled_wait_is_told_with_the_statement_that_the_server_recorded_or_with_none" = "It needs somebody who makes the wait on the server, and no script does yet"
 
-# full-suite.yml runs these before a release. A pull request runs the shorter simulations beside them.
+# full-suite.yml runs this before a release. A pull request runs the same with a queue a sixteenth as large.
 [scheduled]
-"culprit-workspace collector_diagnostics_native::originals::history_reconciliation::more_than_4096_groups_across_intervals_archive_restart_and_reconcile_the_old_native_group" = "It takes ten minutes"
-"culprit-workspace source_host::tests::startup::archive_outage::the_default_queue_covers_more_than_an_hour_without_an_archive" = "It collects more than 8,000 captures"
-"culprit-workspace source_host::tests::startup::first_minutes::everything_that_is_due_at_the_start_is_read_archived_and_delivered" = "It needs a job of its own for the standard reads of five databases"
-"culprit-workspace source_host::tests::startup::simulated_day::a_pool_that_is_full_for_hours_needs_no_operator_and_comes_back" = "It takes more than ten minutes"
-"culprit-workspace source_host::tests::startup::simulated_day::a_slow_and_then_a_missing_archive_needs_no_operator" = "It takes more than ten minutes"
-"culprit-workspace source_host::tests::startup::simulated_day::a_whole_day_with_refused_reads_and_without_a_warehouse_for_two_hours_publishes_everything" = "It takes about an hour"
+"culprit-workspace source_host::tests::startup::archive_outage::the_default_queue_covers_more_than_an_hour_without_an_archive" = "It takes eight minutes on GitHub, because the default queue is only full after more than 8,000 captures"
 
 # Modules whose code asks for the operating system, and that the short run on Windows leaves out. full-suite.yml
 # tests all of them there.

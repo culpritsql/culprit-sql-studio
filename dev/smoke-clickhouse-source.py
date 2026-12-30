@@ -67,11 +67,30 @@ class Server:
     def utc_now(self):
         return self.ask("SELECT toString(now64(6, 'UTC'))")
 
-    def pressure_rows(self, since, minima):
+    def write_logs(self):
+        """Afterwards the log has the end of every request that was answered. Over HTTP, ClickHouse answers first, then logs
+        the end, and only then takes the request off its list."""
+        running = "FROM system.processes WHERE is_initial_query AND query_id != queryID()"
+        deadline = time.monotonic() + 15
+        while self.ask(f"SELECT count() {running}") != "0":
+            if time.monotonic() > deadline:
+                raise AssertionError(f"still running: {self.rows(f'SELECT query_id, elapsed, left(query, 170) AS query {running}')}")
+            time.sleep(0.05)
         self.ask("SYSTEM FLUSH LOGS")
+
+    def pressure_rows(self, since, minima):
+        self.write_logs()
         return self.observe("execution_pressure", since=since, until=self.utc_now(),
                             min_duration_ms=1000, pressure_events=",".join(minima),
                             pressure_minima=",".join(map(str, minima.values())))
+
+    def requests(self, since, events):
+        """Every request since then with its counters, for the message of a check that misses one."""
+        counters = ", ".join(f"ProfileEvents['{event}'] AS {event}" for event in events)
+        return self.rows("SELECT query_id, type, exception_code, query_start_time_microseconds AS started, query_duration_ms, "
+                         f"databases, {counters} FROM system.query_log WHERE type != 'QueryStart' AND is_initial_query "
+                         "AND query_start_time_microseconds >= {since:DateTime64(6, 'UTC')} AND NOT startsWith(query, '/* culprit */') "
+                         "ORDER BY started", param_since=since)
 
 
 @contextmanager
@@ -139,7 +158,7 @@ def verify_archived_plan_pair(db, run, workspace, target):
     for query_id, ordered, logged in [("plan-before", 1, 1), ("plan-after", 0, 1), ("plan-absent", 0, 0)]:
         db.ask("SELECT n, count() FROM orders.plan_pair GROUP BY n LIMIT 4", database="orders",
                optimize_aggregation_in_order=ordered, log_query_plans=logged, query_id=query_id)
-    db.ask("SYSTEM FLUSH LOGS")
+    db.write_logs()
     terminals = db.rows("SELECT query_id, toUnixTimestamp64Micro(query_start_time_microseconds) AS started_us, "
                         "toUnixTimestamp64Micro(event_time_microseconds) AS ended_us FROM system.query_log "
                         "WHERE query_id IN ('plan-before','plan-after','plan-absent') AND is_initial_query "
@@ -288,7 +307,7 @@ def verify_execution_spills(db):
                             "max_bytes_before_external_set=2097152,max_bytes_ratio_before_external_set=0")
     if left_out_on_23(db, "the spill of a join, because this release doesn't count what a join writes to disk"):
         del workloads["join"]
-    # One after the other. At the same time, the row of the join was missing once in fifteen runs.
+    since = db.utc_now()
     for label, (_, query, tuning) in workloads.items():
         db.run(f"{query} SETTINGS {tuning},max_threads=1 FORMAT Null",
                "--database=orders", f"--query_id=observed-{label}-spill")
@@ -296,7 +315,8 @@ def verify_execution_spills(db):
     rows = db.pressure_rows(db.since, {event: threshold for event, _, _ in workloads.values()})
     by_execution = {(row["request"]["query_id"], row["event"]): row for row in rows}
     for label, (event, _, _) in workloads.items():
-        row = by_execution[(f"observed-{label}-spill", event)]
+        row = by_execution.get((f"observed-{label}-spill", event))
+        assert row, (label, event, rows, db.requests(since, [event for event, _, _ in workloads.values()]))
         request = row["request"]
         assert request["database"] == "orders" and int(request["started_us"]) < int(request["ended_us"]), row
         assert int(row["value"]) >= threshold, row
@@ -305,7 +325,7 @@ def verify_execution_spills(db):
 
 
 def report_pressure_read_cost(db):
-    db.ask("SYSTEM FLUSH LOGS")
+    db.write_logs()
     samples = db.rows(
         "SELECT query_duration_ms, read_rows, read_bytes, result_rows, memory_usage, startsWith(query, '/* culprit */') AS marker, startsWith(query_id, 'culprit-') AS owned_id "
         "FROM system.query_log WHERE type='QueryFinish' AND is_initial_query "
@@ -338,7 +358,7 @@ def verify_lost_read_question(question_test, env, password, *tests):
 
 def verify_stopped_statement(db):
     """The provider test left one statement while another one ran. Only the first may have been stopped."""
-    db.ask("SYSTEM FLUSH LOGS")
+    db.write_logs()
     rows = db.rows("SELECT query_id, exception_code, query FROM system.query_log WHERE type != 'QueryStart' AND is_initial_query "
                    "AND initial_user='source_reader' AND (query LIKE '%KILL QUERY WHERE%' OR query LIKE '%system.numbers%' "
                    "OR query LIKE '%sleep(3)%') AND query NOT LIKE '%system.processes%'")
@@ -378,7 +398,9 @@ def verify_cpu_slot_contention(db):
             client.result()
     rows = db.pressure_rows(since, {"ConcurrencyControlWaitMicroseconds": 1_000_000})
     matched = {row["request"]["query_id"]: int(row["value"]) for row in rows}
-    assert matched.keys() == identifiers and min(matched.values()) >= 1_000_000, rows
+    assert matched.keys() == identifiers and min(matched.values()) >= 1_000_000, (
+        rows, db.requests(since, ["ConcurrencyControlWaitMicroseconds", "ConcurrencyControlPreemptions", "OSCPUWaitMicroseconds",
+                                  "OSCPUVirtualTimeMicroseconds"]))
     print(f"Native CPU-slot wait in microseconds: {matched}", flush=True)
 
 
@@ -438,7 +460,8 @@ def verify_packed_part_spill(db):
            "WHERE (SELECT sleep(1.2) FROM orders.spill_input LIMIT 1)=0 SETTINGS max_threads=1", database="orders", query_id="packed-part-insert")
     event = "ExternalPackedPartWriterCompressedBytes"
     rows = db.pressure_rows(since, {event: 64 << 20})
-    spill = next(row for row in rows if row["request"]["query_id"] == "packed-part-insert")
+    spill = next((row for row in rows if row["request"]["query_id"] == "packed-part-insert"), None)
+    assert spill, (rows, db.requests(since, [event]))
     assert spill["event"] == event and spill["request"]["database"] == "orders" and int(spill["value"]) >= 64 << 20
     print(f"Native packed-part temporary writes in bytes: {spill['value']}", flush=True)
 
@@ -479,7 +502,8 @@ def verify_memory_overcommit_wait(db):
         for query in (picked, holder):
             assert "QUERY_WAS_CANCELLED" in query.result(), query.result()
     rows = db.pressure_rows(since, {"MemoryOvercommitWaitTimeMicroseconds": 1_000_000})
-    wait = next(row for row in rows if row["request"]["query_id"] == "overcommit-waiter")
+    wait = next((row for row in rows if row["request"]["query_id"] == "overcommit-waiter"), None)
+    assert wait, (rows, db.requests(since, ["MemoryOvercommitWaitTimeMicroseconds"]))
     assert wait["request"]["database"] == "orders" and int(wait["value"]) >= 1_000_000, wait
     print(f"Native overcommit wait in microseconds: {wait['value']}", flush=True)
 
@@ -579,7 +603,7 @@ def verify_table_lock_contention(db):
     rows = db.pressure_rows(since, dict.fromkeys(expected.values(), 1000))
     observed = {row["request"]["query_id"]: int(row["value"]) for row in rows
                 if row["request"]["database"] == "orders" and expected.get(row["request"]["query_id"]) == row["event"]}
-    assert observed.keys() == expected.keys() and min(observed.values()) >= 1000, observed
+    assert observed.keys() == expected.keys() and min(observed.values()) >= 1000, (rows, db.requests(since, expected.values()))
     print(f"Native table lock waits in milliseconds: {observed}", flush=True)
 
 
@@ -595,7 +619,7 @@ def verify_distributed_regression(db):
     compared_since, since, upper = (db.ask(f"SELECT toString(now64(6, 'UTC') + INTERVAL {minutes} MINUTE)")
                                     for minutes in (-15, 0, 15))
     batch(1.2)
-    db.ask("SYSTEM FLUSH LOGS")
+    db.write_logs()
     rows = db.observe("distributed_regressions", compared_since=compared_since, since=since, until=upper, min_runs=5, factor=2, delta_ms=1000)
     assert any(int(row["earlier_runs"]) == 5 and int(row["recent_runs"]) == 5 and row["earlier_example"][0] != row["example"][0]
                and int(row["earlier_example"][2]) < int(row["boundary_us"]) <= int(row["example"][2]) for row in rows), rows
@@ -642,7 +666,7 @@ def verify(image, provider_test, question_test, cli):
         db.run("INSERT INTO orders.async_events SETTINGS async_insert=1,wait_for_async_insert=1 VALUES (2)")
         record_faults(db)
         metrics = record_investigation_inputs(db)
-        db.ask("SYSTEM FLUSH LOGS")
+        db.write_logs()
         db.until = db.ask("SELECT toString(now64(6, 'UTC'))")
         assert db.observe("identity")[0]["database"] == "orders"
         views = db.observe("view_events", slow_ms=1000)

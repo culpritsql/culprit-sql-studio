@@ -10,14 +10,15 @@ use culprit_protocol::{CollectionBudget, CollectionSubject};
 use std::sync::Arc;
 
 /// The installed adapter on a connection pool that the fixture already owns.
+#[derive(Clone)]
 pub(crate) struct FixtureSource {
-    provider: Box<dyn Provider>,
+    provider: Arc<dyn Provider>,
     case: Option<DiagnosticScope>,
 }
 
 impl FixtureSource {
     pub(crate) fn new(endpoint: &SourceEndpoint) -> Self {
-        Self { provider: culprit_provider_roster::mssql::test_support::bind(endpoint.provider()), case: None }
+        Self { provider: culprit_provider_roster::mssql::test_support::bind(endpoint.provider()).into(), case: None }
     }
 
     /// Asks about this case with the approval that the collector asks with. Only then does a question keep its session after

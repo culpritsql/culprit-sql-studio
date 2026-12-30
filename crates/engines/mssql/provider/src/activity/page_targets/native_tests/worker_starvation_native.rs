@@ -27,12 +27,19 @@ const ACTOR_SETTLEMENT_TIMEOUT: Duration = Duration::from_secs(10);
 const STARVED_WORKER_LIMIT: u32 = 128;
 const SUSTAINED_EXTRA_ACTORS: usize = 4;
 // SQL Server divides its workers among one scheduler for each CPU it sees, and a session stays with its scheduler. So
-// there are half as many requests again as workers, or a scheduler with few sessions keeps a free one for the probe.
+// there are half as many requests again as workers. Which scheduler a session gets is up to the server, and one that got
+// few keeps a free worker for the probe. Then sessions of the reserve join until requests queue at every scheduler.
 const STAGGERED_WAVES: usize = 8;
 const ACTORS_PER_WAVE: usize = 24;
 const MAX_CONCURRENT_ACTOR_LOGINS: usize = 4;
 const FIRST_WAVE_LOCK_TIMEOUT_MS: u32 = 400;
 const WAVE_INTERVAL_MS: u32 = 50;
+const RESERVE_ACTORS: usize = 96;
+const ACTORS_PER_ADDITION: usize = 8;
+/// The requests of a wave end one after the other, so a shorter queue can be empty again for a moment.
+const QUEUED_AT_EACH_SCHEDULER: i64 = 4;
+const SATURATION_TIMEOUT: Duration = Duration::from_secs(10);
+const SATURATION_POLL: Duration = Duration::from_millis(100);
 
 const SEED_PARALLEL_TABLE: &str = "CREATE TABLE dbo.culprit_worker_items(
     id int NOT NULL CONSTRAINT PK_culprit_worker_items PRIMARY KEY CLUSTERED,
@@ -127,11 +134,11 @@ impl WorkerStarvationFixture<'_> {
                     .inspect_err(phase_failure("connect sustained actors"))?,
             );
         }
-        let mut wave_clients = Vec::with_capacity(STAGGERED_WAVES * ACTORS_PER_WAVE);
-        for wave in 0..STAGGERED_WAVES {
+        let mut wave_clients = Vec::with_capacity(STAGGERED_WAVES * ACTORS_PER_WAVE + RESERVE_ACTORS);
+        for wave in 0..STAGGERED_WAVES + RESERVE_ACTORS / ACTORS_PER_WAVE {
             owned_case::require_active(cancellation)?;
             // Requests end at different times, so a worker is often free for the capture while others still queue.
-            let timeout_ms = FIRST_WAVE_LOCK_TIMEOUT_MS + wave as u32 * WAVE_INTERVAL_MS;
+            let timeout_ms = FIRST_WAVE_LOCK_TIMEOUT_MS + (wave % STAGGERED_WAVES) as u32 * WAVE_INTERVAL_MS;
             let names = (0..ACTORS_PER_WAVE).map(|slot| format!("mssql-worker-wave-{wave}-{slot}")).collect::<Vec<_>>();
             for batch in names.chunks(MAX_CONCURRENT_ACTOR_LOGINS) {
                 owned_case::require_active(cancellation)?;
@@ -147,6 +154,9 @@ impl WorkerStarvationFixture<'_> {
                 wave_clients.extend(clients.into_iter().map(|client| (client, timeout_ms)));
             }
         }
+
+        let reserve = wave_clients.split_off(STAGGERED_WAVES * ACTORS_PER_WAVE);
+        let observer = self.fixture.client("mssql-worker-queue-oracle").await?;
 
         // Compile the actual scan on its own session before the gate can block a compilation-time read.
         owned_case::until_cancelled(cancellation, fixture::execute(&mut parallel_client, PARALLEL_CONTRIBUTOR_SQL))
@@ -173,24 +183,53 @@ impl WorkerStarvationFixture<'_> {
         for client in sustained_clients {
             self.sustained.spawn(run_actor(client, LOCK_WAITER_SQL.into(), None));
         }
-        for (client, timeout_ms) in wave_clients {
-            self.burst.spawn(run_actor(client, burst_sql(timeout_ms), Some(self.burst_over.clone())));
-        }
-
-        // Give the burst time to queue before the earliest lock timeout releases its workers.
-        tokio::time::sleep(Duration::from_millis(140)).await;
+        self.join_burst(wave_clients);
+        self.fill_every_scheduler(observer, reserve, cancellation).await?;
 
         owned_case::require_active(cancellation)?;
         Ok((waiter_id, parallel_id))
     }
 
+    fn join_burst(&mut self, clients: impl IntoIterator<Item = (MsClient, u32)>) {
+        for (client, timeout_ms) in clients {
+            self.burst.spawn(run_actor(client, burst_sql(timeout_ms), Some(self.burst_over.clone())));
+        }
+    }
+
+    /// Returns once requests queue at every scheduler, so that no session finds a free worker.
+    async fn fill_every_scheduler(
+        &mut self,
+        mut observer: MsClient,
+        mut reserve: Vec<(MsClient, u32)>,
+        cancellation: &CancellationToken,
+    ) -> Result<()> {
+        let deadline = tokio::time::Instant::now() + SATURATION_TIMEOUT;
+        let outcome = loop {
+            owned_case::require_active(cancellation)?;
+            let free = match schedulers_with_room(&mut observer).await {
+                Ok(free) if free.is_empty() => break Ok(()),
+                Ok(free) => free,
+                Err(error) => break Err(error),
+            };
+            if tokio::time::Instant::now() > deadline {
+                break Err(invalid(&format!(
+                    "a scheduler still has room, with {} sessions left in the reserve: {free:?}",
+                    reserve.len()
+                )));
+            }
+            self.join_burst(reserve.split_off(reserve.len().saturating_sub(ACTORS_PER_ADDITION)));
+            tokio::time::sleep(SATURATION_POLL).await;
+        };
+        let mut unused = Ok(());
+        for (client, _) in reserve {
+            unused = unused.and(owned_case::retire(client).await);
+        }
+        outcome.and(owned_case::retire(observer).await).and(unused)
+    }
+
     /// The workers and the queued requests of each scheduler, to show why a probe still found a free worker.
     pub async fn scheduler_loads(&self) -> Result<Vec<String>> {
-        self.lines(
-            "SELECT /* culprit fixture */ CONCAT(scheduler_id,': ',current_workers_count,' workers, ',active_workers_count,' active, ',work_queue_count,' queued') AS line
-             FROM sys.dm_os_schedulers WHERE status='VISIBLE ONLINE' ORDER BY scheduler_id",
-        )
-        .await
+        self.lines(&scheduler_loads_sql(0)).await
     }
 
     /// How many tasks wait, and for what.
@@ -285,6 +324,19 @@ impl WorkerStarvationFixture<'_> {
             }
         }
     }
+}
+
+/// The schedulers at which at least so many requests don't queue. With 0, all of them.
+fn scheduler_loads_sql(queued: i64) -> String {
+    format!(
+        "SELECT /* culprit fixture */ CONCAT(scheduler_id,': ',current_workers_count,' workers, ',active_workers_count,' active, ',work_queue_count,' queued') AS line
+         FROM sys.dm_os_schedulers WHERE status='VISIBLE ONLINE' AND ({queued}=0 OR work_queue_count<{queued}) ORDER BY scheduler_id"
+    )
+}
+
+async fn schedulers_with_room(observer: &mut MsClient) -> Result<Vec<String>> {
+    let rows = crate::conn::query(observer, &scheduler_loads_sql(QUEUED_AT_EACH_SCHEDULER)).await.map_err(map_error)?;
+    rows.iter().map(|row| text(row, "line")).collect()
 }
 
 fn phase_failure(phase: &str) -> impl FnOnce(&culprit_model::Error) + '_ {

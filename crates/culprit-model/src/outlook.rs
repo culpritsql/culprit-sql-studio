@@ -47,3 +47,24 @@ impl LimitReading {
         self.limit.is_valid() && self.used.is_finite() && self.used >= 0.0 && self.room.is_finite() && self.room > 0.0
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reading_says_how_much_of_a_real_limit_is_used() {
+        let whole = LimitReading { limit: CauseSubject::Database, used: 0.0, room: 0.5, goes: Goes::Up, warn_days: 7 };
+        assert!(whole.is_valid(), "something can be empty");
+        let nameless = CauseSubject::Shared { resource: String::new() };
+        for broken in [
+            LimitReading { limit: nameless, ..whole.clone() },
+            LimitReading { used: -1.0, ..whole.clone() },
+            LimitReading { used: f64::INFINITY, ..whole.clone() },
+            LimitReading { room: 0.0, ..whole.clone() },
+            LimitReading { room: f64::INFINITY, ..whole.clone() },
+        ] {
+            assert!(!broken.is_valid(), "{broken:?}");
+        }
+    }
+}

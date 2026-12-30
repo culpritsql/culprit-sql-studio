@@ -12,11 +12,19 @@ use culprit_mssql_knowledge::{
     resources::session_read::qualification::SourceReadMetrics,
 };
 use std::{
+    cell::RefCell,
     collections::{BTreeMap, BTreeSet},
+    rc::Rc,
     time::Duration,
 };
 
 const ACTOR_WINDOW: Duration = Duration::from_secs(4);
+/// Whether the second pattern writes to a target of its own. In this order a server that gets faster or slower meanwhile
+/// favours neither of the two.
+const ABBA: [bool; 4] = [false, true, true, false];
+/// One block was too short: both claims were true on 20 machines, but 6 of 240 blocks didn't show it.
+const COMPARED_BLOCKS: usize = 3;
+const ROUNDS_PER_ROUTE: usize = COMPARED_BLOCKS * ABBA.len() / 2;
 
 #[tokio::test]
 #[ignore = "requires disposable loopback SQL Server and CULPRIT_MSSQL_SOURCE_TEST_PORT / CULPRIT_MSSQL_SOURCE_TEST_PASSWORD"]
@@ -125,35 +133,45 @@ fn delta(
 #[tokio::test]
 #[ignore = "requires disposable loopback SQL Server and CULPRIT_MSSQL_SOURCE_TEST_PORT / CULPRIT_MSSQL_SOURCE_TEST_PASSWORD"]
 async fn local_controlled_write_routing_changes_target_contention_under_comparable_abba_load() {
-    fixture::run(|fixture| {
+    // On a server that had just started, the first block was wrong far more often than the later ones. So it's never compared.
+    abba_block(0).await;
+    let (mut baseline, mut separated) = (Vec::new(), Vec::new());
+    for block in 1..=COMPARED_BLOCKS {
+        for (split, measured) in ABBA.into_iter().zip(abba_block(block).await) {
+            if split { separated.push(measured) } else { baseline.push(measured) }
+        }
+    }
+    let comparison = compare(&baseline, &separated).expect("complete rounds");
+    println!(
+        "{}",
+        serde_json::json!({
+            "fixture":"ABBA-write-routing",
+            "native_combined_latch_ms_per_completed_write_baseline":comparison.baseline_latch_ms_per_write,
+            "native_combined_latch_ms_per_completed_write_separated":comparison.separated_latch_ms_per_write,
+            "whole_work_completed_inserts_per_second_baseline":comparison.baseline_writes_per_second,
+            "whole_work_completed_inserts_per_second_separated":comparison.separated_writes_per_second,
+            "interpretation":"owned intervention comparison, not a production promise or elapsed-time share",
+            "direct_holder_proven":false,"native_cost_qualified":false,
+        })
+    );
+    comparison.require_improvement().expect("owned write routing comparison");
+}
+
+/// The rounds of one block, in a database of its own.
+async fn abba_block(block: usize) -> Vec<RoundMeasurement> {
+    let rounds = Rc::new(RefCell::new(Vec::new()));
+    let measured = rounds.clone();
+    fixture::run(move |fixture| {
         Box::pin(async move {
-            let mut baseline = Vec::new();
-            let mut separated = Vec::new();
-            for (round, split) in [false, true, true, false].into_iter().enumerate() {
-                let measured = measure(fixture, round, split).await?;
-                if split {
-                    separated.push(measured);
-                } else {
-                    baseline.push(measured);
-                }
+            for (round, split) in ABBA.into_iter().enumerate() {
+                let round = measure(fixture, block * ABBA.len() + round, split).await?;
+                measured.borrow_mut().push(round);
             }
-            let comparison = compare(&baseline, &separated)?;
-            println!(
-                "{}",
-                serde_json::json!({
-                    "fixture":"ABBA-write-routing",
-                    "native_combined_latch_ms_per_completed_write_baseline":comparison.baseline_latch_ms_per_write,
-                    "native_combined_latch_ms_per_completed_write_separated":comparison.separated_latch_ms_per_write,
-                    "whole_work_completed_inserts_per_second_baseline":comparison.baseline_writes_per_second,
-                    "whole_work_completed_inserts_per_second_separated":comparison.separated_writes_per_second,
-                    "interpretation":"owned intervention comparison, not a production promise or elapsed-time share",
-                    "direct_holder_proven":false,"native_cost_qualified":false,
-                })
-            );
-            comparison.require_improvement()
+            Ok(())
         })
     })
     .await;
+    rounds.take()
 }
 
 async fn measure(fixture: &mut Fixture, round: usize, separated: bool) -> Result<RoundMeasurement> {
@@ -178,7 +196,7 @@ async fn measure(fixture: &mut Fixture, round: usize, separated: bool) -> Result
     };
     println!(
         "{}",
-        serde_json::json!({"round":round,"pattern_b_separate_index":separated,"writers_per_pattern":WRITERS_PER_PATTERN,
+        serde_json::json!({"round":round,"compared":round>=ABBA.len(),"pattern_b_separate_index":separated,"writers_per_pattern":WRITERS_PER_PATTERN,
         "completed_a":measured.writes/2,"completed_b":measured.writes/2,
         "expected_inserts_per_worker":super::workload::ABBA_INSERTS_PER_WORKER,
         "elapsed_seconds":elapsed.as_secs_f64(),"completed_inserts_per_second":measured.writes as f64/elapsed.as_secs_f64(),
@@ -250,7 +268,6 @@ impl Comparison {
 }
 
 fn compare(baseline: &[RoundMeasurement], separated: &[RoundMeasurement]) -> Result<Comparison> {
-    const ROUNDS_PER_ROUTE: usize = 2;
     if baseline.len() != ROUNDS_PER_ROUTE
         || separated.len() != ROUNDS_PER_ROUTE
         || baseline.iter().any(|round| round.combined_latch_ms == 0 || round.hot.latch_waits == 0)
@@ -291,8 +308,8 @@ mod tests {
 
     #[test]
     fn comparable_completed_work_must_reduce_combined_latches_and_improve_whole_work_throughput() {
-        let baseline = [round(1000, 0, 2); 2];
-        let separated = [round(250, 250, 1); 2];
+        let baseline = [round(1000, 0, 2); ROUNDS_PER_ROUTE];
+        let separated = [round(250, 250, 1); ROUNDS_PER_ROUTE];
         let comparison = compare(&baseline, &separated).unwrap();
         assert_eq!(comparison.baseline_latch_ms_per_write, 5.0);
         assert_eq!(comparison.separated_latch_ms_per_write, 2.5);
@@ -302,26 +319,33 @@ mod tests {
     }
 
     #[test]
+    fn a_server_that_gets_slower_meanwhile_favours_neither_route() {
+        let places = |route: bool| ABBA.iter().enumerate().filter(move |(_, split)| **split == route).map(|(at, _)| at);
+        assert_eq!(places(true).count(), places(false).count());
+        assert_eq!(places(true).sum::<usize>(), places(false).sum::<usize>());
+    }
+
+    #[test]
     fn lower_hot_index_waits_cannot_hide_pressure_transferred_to_the_second_index() {
-        let baseline = [round(1000, 0, 2); 2];
-        let separated = [round(100, 2000, 1); 2];
+        let baseline = [round(1000, 0, 2); ROUNDS_PER_ROUTE];
+        let separated = [round(100, 2000, 1); ROUNDS_PER_ROUTE];
         assert!(separated[0].hot.latch_ms < baseline[0].hot.latch_ms);
         assert!(compare(&baseline, &separated).unwrap().require_improvement().is_err());
     }
 
     #[test]
     fn lower_combined_waits_cannot_hide_slower_whole_work_throughput() {
-        let baseline = [round(1000, 0, 1); 2];
-        let separated = [round(100, 100, 2); 2];
+        let baseline = [round(1000, 0, 1); ROUNDS_PER_ROUTE];
+        let separated = [round(100, 100, 2); ROUNDS_PER_ROUTE];
         assert!(compare(&baseline, &separated).unwrap().require_improvement().is_err());
     }
 
     #[test]
     fn healthy_or_missing_baseline_rounds_are_not_a_causal_success() {
-        let separated = [round(100, 100, 1); 2];
-        assert!(compare(&[round(0, 0, 2); 2], &separated).is_err());
-        assert!(compare(&[round(1000, 0, 2)], &separated).is_err());
-        assert!(compare(&[round(1000, 0, 2); 2], &separated[..1]).is_err());
+        let separated = [round(100, 100, 1); ROUNDS_PER_ROUTE];
+        assert!(compare(&[round(0, 0, 2); ROUNDS_PER_ROUTE], &separated).is_err());
+        assert!(compare(&[round(1000, 0, 2); ROUNDS_PER_ROUTE - 1], &separated).is_err());
+        assert!(compare(&[round(1000, 0, 2); ROUNDS_PER_ROUTE], &separated[1..]).is_err());
     }
 
     async fn indexes() -> BTreeMap<String, MssqlIndexOperations> {

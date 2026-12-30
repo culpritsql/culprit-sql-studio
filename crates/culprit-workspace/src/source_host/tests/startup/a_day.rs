@@ -1,5 +1,7 @@
 //! Hours of the collector on a paused clock. The login has rights in its database only, one part after the other is
 //! slow or away, and the service restarts in the middle of that. None of it may need an operator.
+//!
+//! These take longest, and tests start in the order of their names. This module comes first, so that the others run beside.
 
 use super::shard::{self, Accepted, Archive, Reads, Warehouse, metrics, schedule};
 use super::*;
@@ -17,8 +19,11 @@ const HOUR: Duration = Duration::from_secs(3_600);
 
 /// The first is on its own. The other two share a pool.
 const DATABASES: [(&str, &str); 3] = [("quiet", "quiet"), ("first", "pool"), ("second", "pool")];
-/// Longest time between two samples of a database that nothing holds back.
-const LONGEST_GAP: Duration = Duration::from_secs(75);
+/// Longest time between two samples of a database that nothing holds back, and what a poll may start late.
+const LONGEST_GAP: Duration = Duration::from_secs(60).saturating_add(LATE);
+const LATE: Duration = Duration::from_secs(15);
+/// How often every database is read in the calm hours.
+const SELDOM: Duration = Duration::from_secs(600);
 /// Every incident lasts 20 minutes, and the same one is back ten minutes later.
 const INCIDENT: Duration = Duration::from_secs(20 * 60);
 const INCIDENT_AGAIN: Duration = Duration::from_secs(30 * 60);
@@ -32,6 +37,8 @@ struct Hours {
     length: u32,
     /// The service stops then, and starts again at once.
     restart: Duration,
+    /// From this hour on every database is read `SELDOM`. What comes after it needs hours to pass and not more samples.
+    calm: Option<u32>,
     slow_archive: Range<u64>,
     no_archive: Range<u64>,
     full_pool: Range<u64>,
@@ -137,7 +144,13 @@ impl Accepted for Diary {
 
 impl Diary {
     fn longest_gap(&self, database: &str) -> Duration {
-        self.samples.lock().unwrap()[database].windows(2).map(|pair| pair[1] - pair[0]).max().unwrap()
+        self.longest_gap_in(database, |_| true)
+    }
+    /// Of the gaps that end at such a time.
+    fn longest_gap_in(&self, database: &str, chosen: impl Fn(Instant) -> bool) -> Duration {
+        let samples = self.samples.lock().unwrap();
+        let gaps = samples[database].windows(2).filter(|pair| chosen(pair[1])).map(|pair| pair[1] - pair[0]);
+        gaps.max().unwrap()
     }
 }
 
@@ -167,7 +180,7 @@ struct Lived {
 /// the database that nothing holds back is read on time, and the warehouse has everything in the end.
 async fn live(hours: Hours) -> Lived {
     let (root, clock) = (tempfile::tempdir().unwrap(), std::time::Instant::now());
-    let config = day_config(root.path());
+    let mut config = day_config(root.path());
     let (start, length, reads) = (Instant::now(), HOUR * hours.length, [Reads::recorded(), Reads::recorded().idle()]);
     let (archive, warehouse, full_pool) = (Archive::default(), Warehouse::at(root.path()), hours.full_pool);
     let answers = move |database: &str, request: &_| answer(&reads, database, request, start, &full_pool);
@@ -175,7 +188,15 @@ async fn live(hours: Hours) -> Lived {
     runtime.initialize(&config).await.unwrap();
 
     let (diary, mut most, mut health) = (Diary::default(), 0, Health::default());
-    for until in [hours.restart, length] {
+    let calm = hours.calm.map_or(length, |hour| HOUR * hour);
+    for until in BTreeSet::from([hours.restart, calm, length]) {
+        if start.elapsed() >= calm {
+            config
+                .inventory
+                .targets
+                .iter_mut()
+                .for_each(|target| target.schedules[0].every_seconds = SELDOM.as_secs() as u32);
+        }
         let part = async {
             while start.elapsed() < until {
                 archive.answers(!hours.no_archive.contains(&hour(start)));
@@ -196,6 +217,12 @@ async fn live(hours: Hours) -> Lived {
                     println!("hour {}: {captures} captures, {ranges} without the warehouse", hour(start));
                 }
             }
+            // The last request to the warehouse ends before the service does, and a read that the stop cancels is tried
+            // again only a period later. So the stop begins right after a read of the quiet database.
+            let read = diary.accepted("quiet");
+            while until < length && diary.accepted("quiet") == read {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
         };
         shard::during_at_most(length + HOUR, &runtime, &config, &diary, part).await;
         // Only what the stop cancelled.
@@ -212,18 +239,21 @@ async fn live(hours: Hours) -> Lived {
     let queue = Outbox::inspect(&config.state.join("outbox"), 256, None).await.unwrap();
     assert!(queue.captures < 20, "{} captures are left", queue.captures);
     shard::everything_is_delivered(&runtime, &config, &diary).await;
-    let quiet = diary.longest_gap("quiet");
+    let quiet = diary.longest_gap_in("quiet", |at| at - start <= calm);
     assert!(quiet <= LONGEST_GAP, "{quiet:?} without a sample");
+    if calm < length {
+        let seldom = DATABASES.map(|(name, _)| diary.longest_gap_in(name, |at| at - start > calm));
+        assert!(seldom.iter().all(|gap| *gap <= SELDOM + LATE), "{seldom:?} without a sample in the calm hours");
+    }
     Lived { start, length, diary, health }
 }
 
-/// Run these with `--ignored --nocapture` before a release.
 #[tokio::test(start_paused = true)]
-#[ignore = "takes about an hour"]
 async fn a_whole_day_with_refused_reads_and_without_a_warehouse_for_two_hours_publishes_everything() {
     let day = live(Hours {
         length: 24,
         restart: HOUR * 3,
+        calm: Some(5),
         slow_archive: NEVER,
         no_archive: NEVER,
         full_pool: NEVER,
@@ -235,11 +265,11 @@ async fn a_whole_day_with_refused_reads_and_without_a_warehouse_for_two_hours_pu
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "takes more than ten minutes"]
 async fn a_slow_and_then_a_missing_archive_needs_no_operator() {
     live(Hours {
         length: 7,
         restart: HOUR * 2 + Duration::from_secs(600),
+        calm: None,
         slow_archive: 1..3,
         no_archive: 4..5,
         full_pool: NEVER,
@@ -249,11 +279,11 @@ async fn a_slow_and_then_a_missing_archive_needs_no_operator() {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "takes more than ten minutes"]
 async fn a_pool_that_is_full_for_hours_needs_no_operator_and_comes_back() {
     let lived = live(Hours {
         length: 6,
         restart: HOUR * 3,
+        calm: None,
         slow_archive: NEVER,
         no_archive: NEVER,
         full_pool: 1..5,

@@ -108,8 +108,14 @@ impl OwnedCaptures {
         let request =
             Self::bound_request(CollectionRequest { subject, selection, budget: CollectionBudget::default() })?;
         let profile = super::telemetry_routes::builtin_admission(&request, || true);
-        let source = super::telemetry_routes::scheduled_source(&self.provider, &request, &profile)?;
-        self.capture_prepared(request, source, cancellation).await
+        let (provider, asked) = (&self.provider, request.clone());
+        let source = |_: &CaptureIdentity| {
+            let source = super::telemetry_routes::scheduled_source(provider, &asked, &profile);
+            super::outbox_capture::SingleSource::new(asked.clone(), source.expect("a declared read has its source"))
+        };
+        let route = fixture_capture_route(SAVED_ID);
+        Box::pin(self.retained.capture_saved("owned-native-capture-fixture", route, request, cancellation, source))
+            .await
     }
 
     fn bound_request(provisional: CollectionRequest) -> Result<CollectionRequest> {
@@ -128,7 +134,7 @@ impl OwnedCaptures {
     ) -> Result<Captured> {
         Box::pin(async {
             self.retained
-                .capture_saved(
+                .capture_saved_once(
                     "owned-native-capture-fixture",
                     fixture_capture_route(SAVED_ID),
                     request.clone(),

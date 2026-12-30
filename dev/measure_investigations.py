@@ -26,6 +26,8 @@ import sys
 import tempfile
 import time
 
+import mssql_clock
+
 ROOT = Path(__file__).resolve().parent.parent
 IMAGE = "mcr.microsoft.com/mssql/server:2022-latest"
 # Match the CPUs SQL Server sees to the container quota. A quota alone can leave it reporting the entire Docker host,
@@ -105,20 +107,23 @@ class Server:
         self.tables = set()
 
     def __enter__(self):
-        if not self.attached:
-            subprocess.run(["docker", "run", "--detach", "--pull=never", "--name", self.name, "--platform", "linux/amd64",
-                            "--cpus", str(PROCESSORS), "--cpuset-cpus", f"0-{PROCESSORS - 1}", "--memory", "4g",
-                            "-p", "127.0.0.1::1433", "-e", "ACCEPT_EULA", "-e", "MSSQL_PID",
-                            "-e", "MSSQL_SA_PASSWORD", "-e", "MSSQL_AGENT_ENABLED", "-e", "MSSQL_MEMORY_LIMIT_MB", self.image],
-                           check=True, stdout=subprocess.DEVNULL,
-                           env={**os.environ, "ACCEPT_EULA": "Y", "MSSQL_PID": "Developer", "MSSQL_AGENT_ENABLED": "true",
-                                "MSSQL_MEMORY_LIMIT_MB": "3072", "MSSQL_SA_PASSWORD": self.password})
         try:
+            if not self.attached:
+                mssql_clock.start_until_right(self.start, self.start_again, self.clock_speed)
             self.wait_until_ready()
         except BaseException:
             self.remove_owned()
             raise
         return self
+
+    def start(self):
+        subprocess.run(["docker", "run", "--detach", "--pull=never", "--name", self.name, "--platform", "linux/amd64",
+                        "--cpus", str(PROCESSORS), "--cpuset-cpus", f"0-{PROCESSORS - 1}", "--memory", "4g",
+                        "-p", "127.0.0.1::1433", "-e", "ACCEPT_EULA", "-e", "MSSQL_PID",
+                        "-e", "MSSQL_SA_PASSWORD", "-e", "MSSQL_AGENT_ENABLED", "-e", "MSSQL_MEMORY_LIMIT_MB", self.image],
+                       check=True, stdout=subprocess.DEVNULL,
+                       env={**os.environ, "ACCEPT_EULA": "Y", "MSSQL_PID": "Developer", "MSSQL_AGENT_ENABLED": "true",
+                            "MSSQL_MEMORY_LIMIT_MB": "3072", "MSSQL_SA_PASSWORD": self.password})
 
     def wait_until_ready(self):
         published = subprocess.run(["docker", "port", self.name, "1433"], check=True, capture_output=True, text=True).stdout
@@ -127,11 +132,21 @@ class Server:
         ready = """IF EXISTS (SELECT 1 FROM sys.databases WHERE state <> 0)
  OR NOT EXISTS (SELECT 1 FROM sys.configurations WHERE name = N'Agent XPs' AND CONVERT(int,value_in_use) = 1)
  THROW 51000, 'starting', 1"""
+        self.wait_for(ready, "SQL Server and SQL Server Agent")
+
+    def wait_for(self, text, what):
         until = time.monotonic() + STARTUP_TIMEOUT_SECONDS
-        while self.sql(ready, check=False) is None:
+        while self.sql(text, check=False) is None:
             if time.monotonic() > until:
-                raise TimeoutError("SQL Server and SQL Server Agent did not become ready")
+                raise TimeoutError(f"{what} did not become ready")
             time.sleep(STARTUP_POLL_SECONDS)
+
+    def clock_speed(self):
+        self.wait_for("SELECT 1", "SQL Server")
+        return mssql_clock.speed(self.sql(mssql_clock.SPEED))
+
+    def start_again(self):
+        subprocess.run(["docker", "restart", self.name], check=True, stdout=subprocess.DEVNULL)
 
     def __exit__(self, *_):
         self.remove_owned()

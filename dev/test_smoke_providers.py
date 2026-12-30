@@ -199,6 +199,7 @@ class DisposableOwnership(unittest.TestCase):
             environment = run_tests.call_args.args[3]
             with socket.create_connection(("127.0.0.1", int(environment["CULPRIT_SMOKE_RESTART"])), timeout=10) as runner:
                 answers.append(runner.makefile().read())
+            return True
 
         database.test_environment = Mock(return_value={})
         with patch.object(smoke, "run_tests", side_effect=live_test) as run_tests:
@@ -282,6 +283,21 @@ class DisposableOwnership(unittest.TestCase):
                     sleep.assert_not_called()
                 database.sql.assert_not_called()
                 self.assertEqual(database.commands.run.call_args_list[-1].args[0], ["docker", "logs", "--tail", "60", database.name])
+
+    def test_a_server_that_stopped_ends_its_tests_and_shows_its_log(self):
+        for state, passed in [("exited", False), ("running", False), ("exited", True)]:
+            with self.subTest(state=state, passed=passed), patch.object(smoke, "run_tests", return_value=passed) as run:
+                database = self.database()
+                database.port = "55439"
+                database.commands.run.side_effect = lambda args, **_: (0, f"{database.owner}\t{state}\t139\n")
+                tests = [(smoke.WORKSPACE, "first::"), (smoke.WORKSPACE, "second::")]
+                if state == "exited" and not passed:
+                    with self.assertRaisesRegex(RuntimeError, r"stopped during the tests \(exited, exit 139\)"):
+                        database.verify(tests)
+                    self.assertEqual(database.commands.run.call_args_list[-1].args[0], ["docker", "logs", "--tail", "60", database.name])
+                else:
+                    database.verify(tests)
+                self.assertEqual(run.call_count, 1 if state == "exited" and not passed else 2)
 
     def test_foreign_readiness_owner_stops_without_sql_or_reading_its_logs(self):
         database = self.database()
@@ -685,6 +701,7 @@ class MssqlFixtureIdentity(unittest.TestCase):
         database.commands = Mock()
         database.commands.run.side_effect = lambda args, **_: (0, database.owner if args[:2] == ["docker", "inspect"] else "")
         database.wait_until_ready = Mock()
+        database.clock_speed = Mock(return_value=1.0)
         with redirect_stdout(io.StringIO()):
             with database:
                 self.assertEqual(database.commands.run.call_count, 3)
@@ -981,6 +998,41 @@ class MssqlNativePrerequisites(unittest.TestCase):
             if fixture.engine == "mssql":
                 continue
             self.assertEqual(smoke.Database(fixture).readiness_query(), "SELECT 1;")
+
+    def test_every_start_of_a_sql_server_ends_with_a_right_clock_and_the_port_of_the_last_start(self):
+        for begin in ("start", "restart"):
+            with self.subTest(begin=begin):
+                database = self.fixture(smoke.Database, "mssql")
+                ports, speeds, ran = iter(["50001", "50001", "50002", "50002"]), iter(["2.011", "2.012", "1.000"]), []
+
+                def docker(args, **_):
+                    ran.append(args[1])
+                    if args[1] == "port":
+                        return 0, f"127.0.0.1:{next(ports)}\n"
+                    return 0, f"{database.owner}\trunning\t0\n" if "State.Status" in " ".join(args) else database.owner
+
+                def sql(text, **_):
+                    ran.append("speed" if text == smoke.mssql_clock.SPEED else "ready" if text == database.readiness_query() else "answers")
+                    return 0, f"clock speed {next(speeds)}\n" if ran[-1] == "speed" else ""
+
+                database.commands, database.sql = Mock(), sql
+                database.commands.run.side_effect = docker
+                with redirect_stdout(io.StringIO()) as said:
+                    getattr(database, begin)()
+                self.assertEqual([step for step in ran if step not in ("inspect", "image", "create", "port")],
+                                 [begin, "answers", "speed", "answers", "speed", "restart", "answers", "speed", "ready"])
+                self.assertIn("runs right after 2 starts, at 2.011, then 1.000 times the right speed", said.getvalue())
+                self.assertIn(f"ready at 127.0.0.1:{database.port}", said.getvalue())
+                self.assertEqual((ran.count("port"), database.port), (4, "50002"), "a server gets another port when it starts again")
+
+    def test_no_test_can_restart_a_sql_server_without_a_measurement_of_its_new_clock(self):
+        database = self.fixture(smoke.Database, "mssql")
+        database.commands = Mock()
+        with self.assertRaisesRegex(RuntimeError, "nobody would measure its new clock"):
+            database.begin_restart()
+        database.commands.run.assert_not_called()
+        chosen = [selection for _, _, tests in smoke.servers(database.fixture, None) for _, selection in tests]
+        self.assertFalse([selection for selection in chosen if smoke.RESTART_TEST in selection])
 
     def test_empty_catalog_reuses_database_preparation_without_a_seed_table_reader_or_workload(self):
         empty = self.fixture(smoke.EmptyCatalogDatabase, "mssql-empty-catalog")

@@ -3,6 +3,7 @@ import contextlib
 import io
 import json
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import tomllib
@@ -349,6 +350,14 @@ class Answers(unittest.TestCase):
             self.assertEqual(mutation.nothing(answer), empty, answer)
         with self.assertRaises(KeyError):
             mutation.nothing("Verdict")
+
+    def test_a_file_that_is_left_out_as_a_fixture_is_only_built_for_tests(self):
+        fixture = re.compile(r"(#\[cfg\(.*\btest\b.*\)\]\n(?:#\[.*\n)*)?^(?:pub(?:\(.*\))? )?mod fixtures?;", re.MULTILINE)
+        guarded = [bool(found[1]) for path in mutation.git("ls-files", "crates").splitlines()
+                   if path.endswith(".rs") and not mutation.is_test(path) and mutation.package_of(path)
+                   for found in fixture.finditer((mutation.ROOT / path).read_text(encoding="utf-8"))]
+        self.assertGreater(len(guarded), 50)
+        self.assertTrue(all(guarded))
 
     def test_every_engine_in_core_has_answers_to_silence(self):
         core = [path.read_text(encoding="utf-8") for path in mutation.ROOT.glob("crates/culprit-core/src/**/*.rs")

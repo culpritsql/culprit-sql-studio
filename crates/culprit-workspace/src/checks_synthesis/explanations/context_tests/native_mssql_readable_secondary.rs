@@ -196,7 +196,7 @@ async fn capture(
     let factory = FixtureSource::new(endpoint);
     let request = capture_request(CollectionSubject::Database, selection)?;
     let cap = Box::new(
-        Box::pin(captures.capture("owned-mssql-ag-secondary", request, cancellation, move |_| factory)).await?,
+        Box::pin(captures.capture("owned-mssql-ag-secondary", request, cancellation, move |_| factory.clone())).await?,
     );
     assert_eq!(cap.manifest.status, CollectionStatus::Complete);
     let metrics = cap.manifest.read_metrics.as_ref().unwrap();

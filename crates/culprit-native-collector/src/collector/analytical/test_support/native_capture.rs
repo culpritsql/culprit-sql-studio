@@ -2,7 +2,7 @@
 //! Actual source, final witness, lease, canonical bytes and close ownership remain with production collection.
 
 use crate::collector::{
-    capture::{SourceFactory, collect},
+    capture::{CaptureResult, SourceFactory, collect_diagnosed},
     outbox::{CaptureRoute, Outbox},
 };
 use culprit_admission::SourceGate;
@@ -10,6 +10,7 @@ use culprit_core::telemetry::*;
 use culprit_model::Result;
 use culprit_model::{
     CaptureIdentity,
+    error::PressureReading,
     error_detail::CollectionStop,
     plan::{DefinitionPayload, digest},
 };
@@ -19,10 +20,15 @@ use culprit_protocol::{
 use std::{
     io::Read,
     path::{Path, PathBuf},
-    time::Instant,
+    time::{Duration, Instant},
 };
 use tokio_util::sync::CancellationToken;
 const MAX_MANIFEST_BYTES: usize = 128 * 1024;
+/// The collector asks again a minute after a busy server put a read off. Nobody else needs that minute here.
+const ASK_AGAIN_AFTER: Duration = Duration::from_secs(1);
+const LONGEST_REST: Duration = Duration::from_secs(60);
+/// The next poll also asks again for a read that ran out of its time. Three in a row are no accident of a busy machine.
+const LATE_POLLS: u32 = 3;
 
 pub struct OwnedCaptures {
     outbox: Outbox,
@@ -61,9 +67,9 @@ impl OwnedCaptures {
         connection: &str,
         request: CollectionRequest,
         cancellation: &CancellationToken,
-        factory: impl FnOnce(&CaptureIdentity) -> F,
+        factory: impl FnMut(&CaptureIdentity) -> F,
     ) -> Result<Captured> {
-        self.capture_inner(connection, None, request, cancellation, factory).await
+        self.capture_like_polls(connection, None, request, cancellation, factory).await
     }
 
     /// Issue the same sealed saved-route association used by the local completed-capture reader.
@@ -73,9 +79,52 @@ impl OwnedCaptures {
         route: CaptureRoute<'_>,
         request: CollectionRequest,
         cancellation: &CancellationToken,
+        factory: impl FnMut(&CaptureIdentity) -> F,
+    ) -> Result<Captured> {
+        self.capture_like_polls(label, Some(route), request, cancellation, factory).await
+    }
+
+    /// For a source that can be read only once, so nobody can ask again.
+    pub async fn capture_saved_once<F: SourceFactory<BuiltinCaptureFiles>>(
+        &mut self,
+        label: &str,
+        route: CaptureRoute<'_>,
+        request: CollectionRequest,
+        cancellation: &CancellationToken,
         factory: impl FnOnce(&CaptureIdentity) -> F,
     ) -> Result<Captured> {
         self.capture_inner(label, Some(route), request, cancellation, factory).await
+    }
+
+    async fn capture_like_polls<F: SourceFactory<BuiltinCaptureFiles>>(
+        &mut self,
+        label: &str,
+        route: Option<CaptureRoute<'_>>,
+        request: CollectionRequest,
+        cancellation: &CancellationToken,
+        mut factory: impl FnMut(&CaptureIdentity) -> F,
+    ) -> Result<Captured> {
+        let deadline = tokio::time::Instant::now() + LONGEST_REST;
+        let mut late = 0;
+        loop {
+            let captured = self.capture_inner(label, route, request.clone(), cancellation, &mut factory).await;
+            let asks_again = match &captured {
+                Err(error) if is_put_off(error) => tokio::time::Instant::now() < deadline,
+                Err(error) if is_late(error) => {
+                    late += 1;
+                    late < LATE_POLLS
+                }
+                _ => false,
+            };
+            if !asks_again {
+                return captured;
+            }
+            tokio::select! {
+                biased;
+                () = cancellation.cancelled() => return captured,
+                () = tokio::time::sleep(ASK_AGAIN_AFTER) => (),
+            }
+        }
     }
 
     async fn capture_inner<F: SourceFactory<BuiltinCaptureFiles>>(
@@ -96,10 +145,19 @@ impl OwnedCaptures {
             let identity = lease.identity().clone();
             let output = lease.directory().to_owned();
             let factory = factory(&identity);
-            let manifest =
-                collect(&self.gate, &factory, request, &output, identity.clone(), cancellation, Some(&mut lease))
-                    .await
-                    .inspect_err(|error| report_failure("capture", error))?;
+            let captured = collect_diagnosed(
+                &self.gate,
+                &factory,
+                request,
+                &output,
+                identity.clone(),
+                cancellation,
+                Some(&mut lease),
+            );
+            let CaptureResult { manifest, diagnostic } = captured.await.inspect_err(|error| {
+                report_failure("capture", error);
+                tell_load(error, &[]);
+            })?;
             if manifest.capture != identity || identity.revision.is_none() {
                 return Err(invalid("native parent did not retain its actual durable lease"));
             }
@@ -108,7 +166,9 @@ impl OwnedCaptures {
                 // artifact/status before returning; cancellation never becomes a complete or quiescent parent.
                 incomplete(&manifest);
                 lease.finish().await?;
-                return Err(stop.error());
+                let error = diagnostic.into_iter().fold(stop.error(), culprit_model::Error::with_diagnostic);
+                tell_load(&error, manifest.read_metrics.as_ref().map_or(&[], |metrics| &metrics.measured_loads.high));
+                return Err(error);
             }
             let metrics = manifest.read_metrics.as_ref().ok_or_else(|| invalid("native source accounting absent"))?;
             if !metrics.is_valid()
@@ -238,6 +298,38 @@ fn invalid(reason: &str) -> culprit_model::Error {
     culprit_model::Error::new(culprit_model::ErrorCode::InvalidInput, reason)
 }
 
+/// Whether the server was too busy for this read.
+fn is_put_off(error: &culprit_model::Error) -> bool {
+    CollectionStop::from_error(error) == CollectionStop::Pressure
+}
+
+/// Whoever waits for a read that was put off has to be told which load was too high. A page of Query Store says only that
+/// it stopped, so what the read `measured` counts too. That can be more than the load that decided.
+fn tell_load(error: &culprit_model::Error, measured: &[PressureReading]) {
+    if !is_put_off(error) {
+        return;
+    }
+    let decided = error.diagnostic().and_then(|diagnostic| diagnostic.pressure.as_ref());
+    let high = decided.map_or(measured, std::slice::from_ref);
+    let high = high.iter().filter(|load| load.is_known()).collect::<Vec<_>>();
+    assert!(!high.is_empty(), "a read was put off without the load that was too high: {error:?}");
+    eprintln!("owned capture put off by a busy server: {}", serde_json::json!(high));
+}
+
+/// Whether a statement of this read reached the time limit that the collector gives it, and has ended for certain.
+fn is_late(error: &culprit_model::Error) -> bool {
+    let stopped = error.diagnostic().and_then(|diagnostic| diagnostic.stopped_read.as_ref());
+    let has_ended = |read: &&culprit_model::error::StoppedRead| {
+        read.statement.is_some() && read.limit.is_some() && read.stop_confirmed
+    };
+    let Some(stopped) = stopped.filter(has_ended) else { return false };
+    let is_late = CollectionStop::from_error(error) == CollectionStop::TimedOut;
+    if is_late {
+        eprintln!("owned capture ran out of time: {}", serde_json::json!(stopped));
+    }
+    is_late
+}
+
 pub fn report_failure(stage: &str, error: &culprit_model::Error) {
     eprintln!(
         "owned capture boundary failure: {}",
@@ -254,6 +346,8 @@ fn incomplete(manifest: &CollectionManifest) {
             "reference_integrity_complete":manifest.references.integrity_complete,
             "read_metrics_valid":manifest.read_metrics.as_ref().map(ReadWorkMetrics::is_valid),
             "native_work_unconfirmed":manifest.read_metrics.as_ref().map(ReadWorkMetrics::has_unconfirmed_work),
+            "high_loads":manifest.read_metrics.as_ref().map(|metrics|&metrics.measured_loads.high),
+            "stopped_read":manifest.stopped_read,
             "read_templates":manifest.read_metrics.as_ref().map(|metrics|metrics.templates.iter().map(|metric|serde_json::json!({
                 "template_id":metric.template_id,"completed_tasks":metric.completed_tasks,
                 "failures":metric.failures,"rows_decoded":metric.rows_decoded,
@@ -265,3 +359,6 @@ fn incomplete(manifest: &CollectionManifest) {
         })
     );
 }
+
+#[cfg(test)]
+mod tests;

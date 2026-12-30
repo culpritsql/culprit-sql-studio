@@ -87,7 +87,7 @@ async fn owned_settings_profile_accounts_for_every_query_and_binds_the_current_m
     let captured = captures
         .capture("owned-global-settings", request.clone(), &CancellationToken::new(), |_| Factory {
             provider: provider.clone(),
-            admission: profile,
+            admission: profile.clone(),
         })
         .await
         .unwrap();

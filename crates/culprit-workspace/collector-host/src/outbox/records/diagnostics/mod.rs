@@ -13,7 +13,7 @@ mod checkpoint;
 pub use checkpoint::{CheckpointPage, checkpoint_keys, checkpoint_page, replace_checkpoint, saved_checkpoint};
 mod history;
 mod hours;
-mod retirement;
+pub(in crate::outbox) mod retirement;
 mod seen_waits;
 pub use history::*;
 pub use hours::*;
@@ -33,31 +33,40 @@ pub use steps::*;
 
 /// Request and file bytes belong to the capture. These independent controller payloads can
 /// survive eviction of those files. SQLite measures their UTF-8 bytes without loading each body.
+pub(super) const CHARGES: &[Charge] = &[
+    Charge { name: "diagnostic_inputs", table: "diagnostic_inputs", bytes: "$.charged_bytes" },
+    Charge { name: "diagnostic_original_groups", table: "diagnostic_original_groups", bytes: "$.charged_bytes" },
+    Charge {
+        name: "diagnostic_heads",
+        table: "diagnostic_heads",
+        bytes: "octet_length($.checkpoint_json)+octet_length($.capture_json)+octet_length($.checksum)",
+    },
+    Charge {
+        name: "diagnostic_steps",
+        table: "diagnostic_steps",
+        bytes: "coalesce(octet_length($.update_json),0)+coalesce(octet_length($.result_json),0)",
+    },
+    Charge {
+        name: "diagnostic_hours",
+        table: "diagnostic_hours",
+        bytes: "octet_length($.history)+octet_length($.recorded)",
+    },
+    Charge { name: "diagnostic_cases", table: "diagnostic_cases", bytes: "coalesce(octet_length($.episode),0)" },
+    Charge {
+        name: "diagnostic_seen_waits",
+        table: "diagnostic_seen_waits",
+        bytes: "octet_length($.page)+octet_length($.waited_for)",
+    },
+];
+
+#[cfg(any(test, feature = "test-support"))]
 pub fn charged_bytes(conn: &JournalRead<'_>) -> Result<u64> {
-    let payloads: i64 = conn
-        .db()
-        .query_row(
-            "SELECT
-           (SELECT coalesce(sum(octet_length(checkpoint_json)+octet_length(capture_json)+octet_length(checksum)),0) FROM diagnostic_heads)
-          +(SELECT coalesce(sum(coalesce(octet_length(update_json),0)+coalesce(octet_length(result_json),0)),0)
-            FROM diagnostic_steps)
-          +(SELECT coalesce(sum(octet_length(history)+octet_length(recorded)),0) FROM diagnostic_hours)
-          +(SELECT coalesce(sum(octet_length(episode)),0) FROM diagnostic_cases)
-          +(SELECT coalesce(sum(octet_length(page)+octet_length(waited_for)),0) FROM diagnostic_seen_waits)",
-            [],
-            |row| row.get(0),
-        )
-        .map_err(failed_here!())?;
-    input_bytes(conn)?
-        .checked_add(capture_journal::bytes_from_sql(payloads)?)
-        .ok_or_else(|| locate_error!(problem(OutboxProblem::Capacity)))
+    crate::outbox::repository::charges::bytes_of(conn, CHARGES)
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub fn input_bytes(conn: &JournalRead<'_>) -> Result<u64> {
-    let value: i64 = conn.db()
-        .query_row("SELECT (SELECT coalesce(sum(charged_bytes),0) FROM diagnostic_inputs)+(SELECT coalesce(sum(charged_bytes),0) FROM diagnostic_original_groups)", [], |row| row.get(0))
-        .map_err(failed_here!())?;
-    capture_journal::bytes_from_sql(value)
+    crate::outbox::repository::charges::bytes_of(conn, &CHARGES[..2])
 }
 
 fn input_metadata_charge(

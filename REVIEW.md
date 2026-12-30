@@ -19,7 +19,7 @@ Engine identity is appropriate when selecting a driver, parser or native detail 
 
 ## Guards to run before pushing
 
-The [Guards workflow](.github/workflows/guards.yml) refuses a change that these commands refuse. The first six take seconds, the last three compile. `python3 -B dev/repository_checks.py` runs the first seven and every Python test side by side, and finds new `test_*.py` files itself; add a part of a name to run only that.
+The [Guards workflow](.github/workflows/guards.yml) refuses a change that these commands refuse. The first six take seconds, the last four compile. `python3 -B dev/repository_checks.py` runs the first seven and every Python test side by side, and finds new `test_*.py` files itself; add a part of a name to run only that.
 
 | Command | What it asks |
 | --- | --- |
@@ -32,5 +32,6 @@ The [Guards workflow](.github/workflows/guards.yml) refuses a change that these 
 | `python3 -B dev/check-boundaries.py` | Do dependencies and shared code keep to their direction? |
 | `python3 -B dev/rule_mutation.py --since origin/main` | Does the owner's test notice each rule you changed? A rule without a test needs one, or a line with the reason in `dev/rule_mutation.toml`. |
 | `python3 -B dev/new_engine_trial.py FOLDER` | Can an engine still be added with the listed steps? The copy goes into `FOLDER`, the build into `target/guards`. |
+| `cargo check --locked -p PACKAGE`, then with `--all-targets` | Does the package compile alone, or does it need a feature that only another package asks for? `python3 -B dev/packages_alone.py` asks this of all, in about half an hour. |
 
 Use the existing architecture map to locate the owner and the repository validation table to choose the final checks. [Architecture](docs/ARCHITECTURE.md) · [Validation](CLAUDE.md#validation-choose-the-scope-before-compiling)

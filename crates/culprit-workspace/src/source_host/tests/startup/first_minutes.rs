@@ -63,7 +63,6 @@ impl Accepted for Log {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "takes several minutes"]
 async fn everything_that_is_due_at_the_start_is_read_archived_and_delivered() {
     let (root, clock) = (tempfile::tempdir().unwrap(), std::time::Instant::now());
     let schedules = super::super::monitoring::standard_schedules(&DATABASES.map(|(_, pool)| pool));

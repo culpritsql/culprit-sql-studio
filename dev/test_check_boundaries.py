@@ -190,6 +190,20 @@ def check_wasm_catalog_types():
             print(f"{name}: {expected}")
 
 
+class InFolder(unittest.TestCase):
+    """The cases write their files into a folder of their own."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+
+    def write(self, path, body):
+        (path := self.root / path).parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body)
+        return path
+
+
 class BrowserCatalogTests(unittest.TestCase):
     def test_new_raw_readers_and_aliases_are_rejected(self):
         examples = (
@@ -273,11 +287,9 @@ class BrowserCatalogTests(unittest.TestCase):
                 BOUNDARIES.verify_wasm_catalog(root, module(facts), sources)
 
 
-class BrowserWorkflowInputTests(unittest.TestCase):
+class BrowserWorkflowInputTests(InFolder):
     def setUp(self):
-        temp = tempfile.TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
+        super().setUp()
         self.write("dev/browser_inputs.py", (BOUNDARIES.ROOT / "dev/browser_inputs.py").read_text())
         for path in ("dev/browser/inputs.py", "dev/browser/__init__.py", "dev/browser_import_policy.py"):
             self.write(path, (BOUNDARIES.ROOT / path).read_text())
@@ -302,12 +314,6 @@ class BrowserWorkflowInputTests(unittest.TestCase):
         for name in ("wasm-sync.yml", "plan-viewer-sync.yml"):
             workflow = ".github/workflows/" + name
             self.write(workflow, (BOUNDARIES.ROOT / workflow).read_text())
-
-    def write(self, name, content):
-        path = self.root / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content)
-        return path
 
     def compiler_reads(self, path):
         escaped = str(path).replace(" ", "\\ ")
@@ -2216,18 +2222,7 @@ class WasmDistributionBoundaryTests(unittest.TestCase):
             BOUNDARIES.verify_wasm_artifacts(self.root)
 
 
-class ArchitectureCeilingTests(unittest.TestCase):
-    def setUp(self):
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name)
-
-    def write(self, relative, body):
-        path = self.root / relative
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(body)
-        return path
-
+class ArchitectureCeilingTests(InFolder):
     def measured(self, scope, rule):
         return next(sites for name, owner, _, sites in BOUNDARIES.architecture_ceilings(self.root)
                     if owner == scope and name == rule)
@@ -4798,11 +4793,9 @@ core_bridge = { package = "culprit-model", path = "../culprit-model" }
 
 
 
-class PortableOwnerBoundaryTests(unittest.TestCase):
+class PortableOwnerBoundaryTests(InFolder):
     def setUp(self):
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name)
+        super().setUp()
         self.write("Cargo.toml", '[workspace.dependencies]\nserde = "1"\nserde_json = "1"')
         self.manifest = BOUNDARIES.BUILTIN_MANIFEST
         self.paths = BOUNDARIES.portable_package_manifests(self.manifest)
@@ -4858,12 +4851,6 @@ culprit-engine-owners-derive = { path = "engine-owners-derive" }
                 id: &ID, plan: &PLAN, read_safety: &READ_SAFETY, grammar: &GRAMMAR, products: PRODUCTS,
             };
         """)
-
-    def write(self, relative, body):
-        path = self.root / relative
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(body)
-        return path
 
     def profile_boundary(self):
         rust = BOUNDARIES.RustSources(self.root)
@@ -4968,11 +4955,9 @@ culprit-engine-owners-derive = { path = "engine-owners-derive" }
                 BOUNDARIES.verify_portable_owner_dependencies(self.root, self.manifest)
 
 
-class NativeSpecBoundaryTests(unittest.TestCase):
+class NativeSpecBoundaryTests(InFolder):
     def setUp(self):
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name)
+        super().setUp()
         self.src = self.root / "crates/culprit-core/src"
         self.write(self.src / "lib.rs", "pub mod engines; pub mod model;")
         self.write(self.src / "model/mod.rs", """
@@ -4998,11 +4983,6 @@ class NativeSpecBoundaryTests(unittest.TestCase):
                 }
             }
         """)
-
-    @staticmethod
-    def write(path, body):
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(body)
 
     def replace_in(self, path, old, new):
         source = path.read_text()

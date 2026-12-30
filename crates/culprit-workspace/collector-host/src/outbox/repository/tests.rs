@@ -1,6 +1,6 @@
 use super::super::StoreLifecycle;
 use super::super::fixture::{FixtureCaptures, REQUEST, journal, reserve};
-use super::super::records::{connection_control, diagnostics, file_feeds};
+use super::super::records::{connection_control, diagnostics, file_feeds, service};
 use super::*;
 use culprit_model::ErrorDetail;
 use culprit_protocol::{FileFeedPosition, FileFeedRange, TelemetryRange};
@@ -127,10 +127,10 @@ fn a_restored_sample_charges_what_it_adds_and_is_refused_after_the_first_read() 
             if id == "local" && diagnostics::acknowledgement(tx, id)?.is_none() {
                 diagnostics::enroll_input(tx, input(id), None)?;
             }
-            let before = used_bytes(tx)?;
+            let before = used(tx)?.bytes;
             let body = diagnostics::RestoredBody { metadata: input(id), encoded: ROWS, checksum: "sum", evidence_only };
             let added = diagnostics::restore_input(tx, lifecycle, body, |_, _| Ok(()))?;
-            assert_eq!(used_bytes(tx)?, before + added);
+            assert_eq!(used(tx)?.bytes, before + added);
             Ok(added)
         })
     };
@@ -266,6 +266,66 @@ fn the_oldest_capture_the_archive_lacks_is_counted_from_its_end_and_read_from_th
     let mut plan = journal.test_conn().prepare(&format!("EXPLAIN QUERY PLAN {UNARCHIVED_QUERY}")).unwrap();
     let plan: String = plan.query_row([""], |row| row.get(3)).unwrap();
     assert!(plan.contains("COVERING INDEX capture_state (state=? AND archive_range=?)"), "{plan}");
+}
+
+/// These run for each capture, however many wait for the archive.
+#[test]
+fn a_long_queue_answers_from_an_index_without_sorting_what_waits() {
+    let root = tempfile::tempdir().unwrap();
+    let journal = journal(root.path(), 1 << 30);
+    let unneeded_inputs = retention::free_query(diagnostics::retirement::INPUTS, retention::REQUIRED);
+    for (query, answered_by, parameters) in [
+        (NEXT_ARCHIVE_QUERY, "SCAN captures USING INDEX capture_unarchived", 2),
+        (selection::READY_AFTER_QUERY, "((epoch,sequence)>(?,?))", 4),
+        (connection_control::NEXT_ARCHIVED_QUERY, "SEARCH c USING INDEX capture_state (state=?)", 4),
+        (queue::WITHOUT_RESULT_QUERY, "USING INDEX synthesis_without_result (policy_key=?)", 1),
+        (&unneeded_inputs, "SEARCH c USING INDEX sqlite_autoindex_captures_1 (observation_id=?)", 1),
+        ("SELECT 1 FROM batches WHERE observation_id=?1", "INDEX batch_capture", 1),
+        ("SELECT 1 FROM range_heads WHERE observation_id=?1", "INDEX range_head_capture", 1),
+    ] {
+        let mut plan = journal.test_conn().prepare(&format!("EXPLAIN QUERY PLAN {query}")).unwrap();
+        let plan = plan.query_map(rusqlite::params_from_iter(vec![1; parameters]), |row| row.get::<_, String>(3));
+        let plan = plan.unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap().join("\n");
+        assert!(plan.contains(answered_by), "{query}: {plan}");
+        // Few reads fail, so those may be sorted.
+        assert!(!plan.contains("TEMP B-TREE") || query == connection_control::NEXT_ARCHIVED_QUERY, "{query}: {plan}");
+    }
+}
+
+/// The limits of the queue ask the totals and never the rows.
+#[test]
+fn the_totals_follow_each_row_that_is_added_changed_replaced_removed_or_rolled_back() {
+    let root = tempfile::tempdir().unwrap();
+    let mut journal = journal(root.path(), 1 << 30);
+    let counted = |journal: &CaptureJournal<FixtureCaptures>| {
+        let total = |conn: &JournalRead<'_>| {
+            charges::assert_counted(conn);
+            used(conn)
+        };
+        journal.with_conn(total).unwrap()
+    };
+    assert_eq!(counted(&journal), Space::default());
+    let capture = reserve(&mut journal, |_, _| Ok(())).unwrap();
+    let reserved = counted(&journal);
+    assert_eq!(reserved, Space::capture(capture.charged_bytes));
+
+    for (value, bytes) in [("1", 1), ("{\"long\":1}", 10), ("22", 2)] {
+        // This statement replaces the row before it.
+        journal.with_tx(|tx| service::write(tx, "work", value)).unwrap();
+        assert_eq!(counted(&journal).bytes, reserved.bytes + "work".len() as u64 + bytes);
+    }
+    let before = counted(&journal);
+    let failed: Result<()> = journal.with_tx(|tx| {
+        service::write(tx, "other", "3")?;
+        Err(problem(OutboxProblem::Storage))
+    });
+    assert!(failed.is_err());
+    assert_eq!(counted(&journal), before);
+
+    journal.commit_terminal(&capture, OutboxCaptureState::Incomplete, None, 7, None, None, |_| Ok(())).unwrap();
+    assert_eq!(counted(&journal).bytes, before.bytes - capture.charged_bytes + 7);
+    journal.test_conn().execute_batch("DELETE FROM captures; DELETE FROM service_records").unwrap();
+    assert_eq!(counted(&journal), Space::default());
 }
 
 #[test]

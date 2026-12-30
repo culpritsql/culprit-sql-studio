@@ -204,7 +204,8 @@ async fn polls_go_on_without_an_archive_and_nothing_that_they_saw_is_lost() {
     assert!(covered > Duration::from_secs(4 * 60), "only {covered:?}");
 }
 
-/// Run it with `--ignored --nocapture` after a change to the limits, to the schedules or to what one read leaves.
+/// Run it with `--config .cargo/simulated-days.toml` and `--ignored --nocapture` after a change to the limits, to the
+/// schedules or to what one read leaves. It takes about three minutes.
 #[tokio::test(start_paused = true)]
 #[ignore = "collects more than 8,000 captures"]
 async fn the_default_queue_covers_more_than_an_hour_without_an_archive() {

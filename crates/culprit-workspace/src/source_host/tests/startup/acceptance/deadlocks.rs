@@ -156,8 +156,10 @@ async fn a_deadlock_has_the_whole_long_statement_and_gets_the_text_that_its_grap
     let columns: Vec<_> = (0..400).map(|column| format!("pages_{column} = 98765")).collect();
     let long: &str = format!("UPDATE dbo.visits SET {} WHERE id = 98765", columns.join(", ")).leak();
     let mut server = Server::new(SHOP, vec![]);
+    server.hours = Some(history(3, &[CLOSES_DAYS], vec![vec![ran(CLOSES_DAYS.id, 10, 900, 0)]]).await);
     server.deadlocks = Some(vec![ScriptedDeadlock {
-        at: clock::now() + chrono::TimeDelta::seconds(20),
+        // The first look of the collector finds it. One that came later would be found only after these 60 seconds.
+        at: clock::now() - chrono::TimeDelta::minutes(1),
         object: "dbo.stock_days",
         parties: vec![
             Party { session: 81, hash: SMALLER_ONES[3].hash, sql: long, sent: None, row: "8194443284a0" },
@@ -170,7 +172,6 @@ async fn a_deadlock_has_the_whole_long_statement_and_gets_the_text_that_its_grap
             },
         ],
     }]);
-    server.hours = Some(history(3, &[CLOSES_DAYS], vec![vec![ran(CLOSES_DAYS.id, 10, 900, 0)]]).await);
     let collector = collected(server, 60).await;
     let shown = |case: &Row, session: &str| {
         let participants = parsed(case, "Participants");

@@ -56,6 +56,8 @@ test("a new tag is drafted only after the full suite and every build", async () 
   expect(Object.keys(full.on)).toContain("workflow_call");
   expect(Object.keys((await file(full.jobs.ci.uses)).on)).toContain("workflow_call");
   expect(Object.keys(full.jobs).filter((job) => full.jobs[job]["continue-on-error"])).toEqual([]);
+  // What guards.yml has proven only saves time there.
+  expect(full.jobs.alone.steps.at(-1).run).toEndWith("dev/packages_alone.py --lists \"$RUNNER_TEMP/lists\" --all");
 });
 
 // `tauri build` refuses to bundle when these differ, and a pull request builds no bundle.

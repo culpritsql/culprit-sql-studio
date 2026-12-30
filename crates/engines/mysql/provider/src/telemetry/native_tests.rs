@@ -1163,6 +1163,8 @@ async fn a_run_in_the_slow_log_is_found_in_the_minute_in_which_it_ran() {
     app.query_drop("USE culprit_smoke").await.unwrap();
     app.query_drop("SET SESSION long_query_time=0").await.unwrap();
     app.query_drop("SELECT SLEEP(0.1) AS found_in_its_minute").await.unwrap();
+    // The server answers first and writes to its log then. When it takes the next statement, it has written.
+    app.query_drop("DO 1").await.unwrap();
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64();
     app.disconnect().await.unwrap();
     admin.query_drop(format!("SET GLOBAL slow_query_log={log}")).await.unwrap();

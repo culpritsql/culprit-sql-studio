@@ -17,7 +17,7 @@ use culprit_model::{
     error_detail::{DeliveryProblem, OutboxProblem},
     locate_error,
 };
-use repository::{CaptureTx, JournalRead};
+use repository::{CaptureTx, JournalRead, charges::Charge};
 use rusqlite::{OptionalExtension, params};
 
 fn integrity() -> culprit_model::Error {
@@ -28,9 +28,8 @@ fn capacity() -> culprit_model::Error {
     problem(OutboxProblem::Capacity)
 }
 
-/// Schema and charge ownership are inseparable. Every journal, including an inspection,
-/// accounts for all durable participants regardless of the native adapter installed.
-/// Connection control keeps its columns in the capture's own row.
+/// Schema and charge ownership are inseparable. Every journal accounts for all durable participants
+/// regardless of the native adapter installed. Connection control keeps its columns in the capture's own row.
 pub(super) const SCHEMAS: &[&str] = &[
     file_feeds::SCHEMA,
     diagnostics::SCHEMA,
@@ -43,19 +42,15 @@ pub(super) const SCHEMAS: &[&str] = &[
     service::SCHEMA,
 ];
 
-pub(super) fn charged_bytes(conn: &JournalRead<'_>) -> Result<u64> {
-    [
-        file_feeds::charged_bytes(conn)?,
-        connection_control::charged_bytes(conn)?,
-        diagnostics::charged_bytes(conn)?,
-        qualifications::charged_bytes(conn)?,
-        outputs::charged_bytes(conn)?,
-        queue::charged_bytes(conn)?,
-        heads::charged_bytes(conn)?,
-        ledger::charged_bytes(conn)?,
-        answers::charged_bytes(conn)?,
-        service::charged_bytes(conn)?,
-    ]
-    .into_iter()
-    .try_fold(0_u64, |total, charge| total.checked_add(charge).ok_or_else(|| locate_error!(capacity())))
-}
+pub(super) const CHARGES: &[&[Charge]] = &[
+    file_feeds::CHARGES,
+    connection_control::CHARGES,
+    diagnostics::CHARGES,
+    qualifications::CHARGES,
+    outputs::CHARGES,
+    queue::CHARGES,
+    heads::CHARGES,
+    ledger::CHARGES,
+    answers::CHARGES,
+    service::CHARGES,
+];

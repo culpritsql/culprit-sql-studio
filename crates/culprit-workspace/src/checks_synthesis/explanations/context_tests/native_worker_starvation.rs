@@ -278,7 +278,7 @@ async fn capture_subject(
             fixture_capture_route(SAVED_ID),
             request,
             cancellation,
-            move |_| factory,
+            move |_| factory.clone(),
         ))
         .await?,
     );

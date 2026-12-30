@@ -193,6 +193,25 @@ struct Windows {
     ends: HashMap<Option<TelemetryStream>, DateTime<Utc>>,
 }
 
+/// In the order they were sent, and by range: every question is about one of them, and a day has ten thousand.
+#[derive(Default)]
+struct Transfers {
+    all: Vec<Sent>,
+    of_range: HashMap<String, Vec<usize>>,
+}
+
+impl Transfers {
+    fn add(&mut self, sent: Sent) {
+        self.of_range.entry(sent.range_id.clone()).or_default().push(self.all.len());
+        self.all.push(sent);
+    }
+    fn visible(&self, range: &RangeManifest) -> impl Iterator<Item = &Sent> {
+        let now = clock::now();
+        let of_range = self.of_range.get(&range.range_id).into_iter().flatten();
+        of_range.map(|index| &self.all[*index]).filter(move |sent| sent.visible <= now)
+    }
+}
+
 /// A warehouse that keeps what it gets, except while it is away.
 #[derive(Clone)]
 pub(super) struct Warehouse {
@@ -200,7 +219,7 @@ pub(super) struct Warehouse {
     away: Arc<AtomicBool>,
     held: Arc<Mutex<Option<(Held, String)>>>,
     windows: Arc<Mutex<Windows>>,
-    sent: Arc<Mutex<Vec<Sent>>>,
+    sent: Arc<Mutex<Transfers>>,
 }
 
 impl Warehouse {
@@ -225,7 +244,7 @@ impl Warehouse {
         *self.held.lock().unwrap() = None;
     }
     pub(super) fn sent(&self) -> Vec<Sent> {
-        self.sent.lock().unwrap().clone()
+        self.sent.lock().unwrap().all.clone()
     }
     /// One marker for each range and one transfer for each of its batches.
     pub(super) fn assert_everything_arrived_once(&self, archived: &[RangeManifest]) {
@@ -259,21 +278,18 @@ impl Warehouse {
             *end = at + windows.length;
         }
         let visible = *end + windows.ingestion;
-        self.sent.lock().unwrap().push(Sent { at, visible, range_id: range.range_id.clone(), batch });
+        self.sent.lock().unwrap().add(Sent { at, visible, range_id: range.range_id.clone(), batch });
     }
     /// The rows of this range that aren't there yet.
     fn hidden(&self, range: &RangeManifest) -> Vec<RowReceipt> {
-        let (sent, now) = (self.sent.lock().unwrap(), clock::now());
-        let on_its_way = |batch: &str| {
-            let same = |sent: &&Sent| sent.batch.as_ref().is_some_and(|(_, id)| id == batch);
-            !sent.iter().filter(same).any(|sent| sent.range_id == range.range_id && sent.visible <= now)
-        };
+        let sent = self.sent.lock().unwrap();
+        let on_its_way =
+            |batch: &str| !sent.visible(range).any(|sent| sent.batch.as_ref().is_some_and(|(_, id)| id == batch));
         let batches = range.batches.iter().filter(|batch| on_its_way(&batch.batch_id));
         batches.flat_map(|batch| batch.rows.iter().cloned()).collect()
     }
     fn shows_marker(&self, range: &RangeManifest) -> bool {
-        let (sent, now) = (self.sent.lock().unwrap(), clock::now());
-        sent.iter().any(|sent| sent.batch.is_none() && sent.range_id == range.range_id && sent.visible <= now)
+        self.sent.lock().unwrap().visible(range).any(|sent| sent.batch.is_none())
     }
     pub(super) fn answers(&self, answers: bool) {
         self.away.store(!answers, Ordering::SeqCst);
@@ -661,7 +677,7 @@ pub(super) async fn until(
     }
 }
 
-/// Longer than any script but that of a simulated day.
+/// Longer than any script but those of `a_day`.
 const LONGEST_SCRIPT: Duration = Duration::from_secs(8 * 3_600);
 
 /// The collector runs while the test does this. A run that takes no sample of a database shows nothing about it.

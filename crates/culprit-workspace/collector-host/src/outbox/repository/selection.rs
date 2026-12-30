@@ -71,6 +71,11 @@ pub(crate) fn reference_of(conn: &JournalRead<'_>, observation_id: &str) -> Resu
     reference(position, observation_id.into(), &owner(conn)?, manifest_sha256, &range)
 }
 
+/// The `+` lets SQLite begin at the position instead of sorting all that is ready.
+pub(super) const READY_AFTER_QUERY: &str =
+    "SELECT observation_id,epoch,sequence,collection,manifest_sha,range_json FROM captures
+     WHERE +state=?1 AND (epoch,sequence)>(?2,?3) ORDER BY epoch,sequence LIMIT ?4";
+
 pub(crate) fn visit_ready_after<D: serde::de::DeserializeOwned>(
     tx: &CaptureTx<'_>,
     after: Position,
@@ -78,14 +83,7 @@ pub(crate) fn visit_ready_after<D: serde::de::DeserializeOwned>(
     mut visit: impl FnMut(ReadyEntry<D>) -> Result<()>,
 ) -> Result<()> {
     let owner = owner(tx)?;
-    let mut statement = tx
-        .db()
-        .prepare(
-            "SELECT observation_id,epoch,sequence,collection,manifest_sha,range_json FROM captures
-         WHERE state=?1 AND (epoch,sequence)>(?2,?3)
-         ORDER BY epoch,sequence LIMIT ?4",
-        )
-        .map_err(failed_here!())?;
+    let mut statement = tx.db().prepare_cached(READY_AFTER_QUERY).map_err(failed_here!())?;
     let rows = statement
         .query_map(params![encode(&OutboxCaptureState::Ready)?, after.epoch, after.sequence, limit], |row| {
             Ok((

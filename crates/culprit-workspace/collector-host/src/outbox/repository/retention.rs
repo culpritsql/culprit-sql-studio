@@ -3,8 +3,7 @@
 use super::{CaptureTx, JournalRead, OutboxProblem, SourceWorkState, encode, problem};
 use crate::outbox::OriginalHistoryWitness;
 use culprit_model::{Result, locate_error};
-use rusqlite::params;
-use std::collections::BTreeSet;
+use rusqlite::{params, params_from_iter};
 
 pub fn original_history(conn: &JournalRead<'_>) -> Result<OriginalHistoryWitness> {
     let witness = conn
@@ -65,33 +64,31 @@ fn require_single_generation(changed: usize) -> Result<()> {
     Ok(())
 }
 
-/// Whether the queue could let go of one of these. `steps` and `inputs` select observation IDs. The conditions are those of
-/// `pinned_ids`, `unsettled_capture_ids` and, for inputs, `originals_requiring_inputs`, but nothing is read beyond the first
-/// that is free.
-pub(crate) fn any_free(conn: &JournalRead<'_>, steps: &str, inputs: &str) -> Result<bool> {
-    let held = "observation_id IN (SELECT observation_id FROM diagnostic_pins)
-        OR observation_id IN (SELECT observation_id FROM captures WHERE source_work IN (?1,?2))";
-    let required =
-        "observation_id IN (SELECT observation_id FROM captures WHERE source_work<>?3 OR archive_range IS NULL)";
-    let any = format!(
-        "SELECT EXISTS(SELECT 1 FROM ({steps}) WHERE NOT ({held}))
-         OR EXISTS(SELECT 1 FROM ({inputs}) WHERE NOT ({held}) AND NOT ({required}))"
-    );
-    let mut any = conn.db().prepare_cached(&any).map_err(failed_here!())?;
-    let states = [SourceWorkState::Active, SourceWorkState::Unconfirmed, SourceWorkState::Quiescent];
-    let [active, unconfirmed, quiescent] = states.map(|state| encode(&state));
-    any.query_row([active?, unconfirmed?, quiescent?], |row| row.get(0)).map_err(failed_here!())
+/// Which of these observations neither a pin nor a read that may still go on holds. `chosen` selects them.
+pub(crate) fn free(conn: &JournalRead<'_>, chosen: &str) -> Result<Vec<String>> {
+    free_unless(conn, chosen, "source_work IN (?1,?2)", &[SourceWorkState::Active, SourceWorkState::Unconfirmed])
 }
 
-/// Only an absent original or a quiescent one with a verified archive acknowledgement
-/// may release a replay input. An in-progress source can still publish new evidence.
-pub(crate) fn originals_requiring_inputs(tx: &CaptureTx<'_>) -> Result<BTreeSet<String>> {
-    let mut query = tx
-        .db()
-        .prepare("SELECT observation_id FROM captures WHERE source_work<>?1 OR archive_range IS NULL")
-        .map_err(failed_here!())?;
-    query
-        .query_map([encode(&SourceWorkState::Quiescent)?], |row| row.get(0))
+/// The same for replay inputs. Only an absent original or a quiescent one with a verified archive acknowledgement
+/// may release one. An in-progress source can still publish new evidence.
+pub(crate) fn free_inputs(conn: &JournalRead<'_>, chosen: &str) -> Result<Vec<String>> {
+    free_unless(conn, chosen, REQUIRED, &[SourceWorkState::Quiescent])
+}
+pub(super) const REQUIRED: &str = "source_work<>?1 OR archive_range IS NULL";
+
+/// Each row looks for its own capture. A list of all captures would be made anew after every archived one.
+pub(super) fn free_query(chosen: &str, held: &str) -> String {
+    format!(
+        "SELECT observation_id FROM ({chosen}) AS kept
+         WHERE NOT EXISTS(SELECT 1 FROM diagnostic_pins AS p WHERE p.observation_id=kept.observation_id)
+           AND NOT EXISTS(SELECT 1 FROM captures AS c WHERE c.observation_id=kept.observation_id AND ({held}))"
+    )
+}
+
+fn free_unless(conn: &JournalRead<'_>, chosen: &str, held: &str, states: &[SourceWorkState]) -> Result<Vec<String>> {
+    let mut free = conn.db().prepare_cached(&free_query(chosen, held)).map_err(failed_here!())?;
+    let states = states.iter().map(encode).collect::<Result<Vec<_>>>()?;
+    free.query_map(params_from_iter(states), |row| row.get(0))
         .map_err(failed_here!())?
         .collect::<rusqlite::Result<_>>()
         .map_err(failed_here!())

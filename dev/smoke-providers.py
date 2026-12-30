@@ -25,6 +25,7 @@ from mysql_group_replication_fixture import NEGATIVE_SELECTION as NO_GROUP_REPLI
 from mariadb_galera_fixture import MariaDbGalera
 from postgres_activity_cost import measure_activity_cost
 from postgres_subscription_fixture import seed_subscription_failure
+import mssql_clock
 import postgres_log_rotation
 from restart_on_request import restarts_on_request
 from side_by_side import Group, side_by_side, uninterrupted
@@ -403,7 +404,7 @@ def build_arguments(engines, crates=(), *, logs=False):
 
 
 def run_tests(commands, crate, selection, environment, *, skip=(), engine=None):
-    """Starts a compiled test program where `cargo test` would start it."""
+    """Starts a compiled test program where `cargo test` would start it, and says whether every test passed."""
     if crate == PROVIDER_ROSTER and not selection.startswith("bindings::"):
         # The engines share names of modules. A broad filter must only run on its own database.
         if not engine:
@@ -418,10 +419,11 @@ def run_tests(commands, crate, selection, environment, *, skip=(), engine=None):
                                     echo=True, cwd=program.folder)
     if code:
         FAILED_TESTS.append(f"{crate} {selection}")
-        return
+        return False
     counts = re.findall(r"test result: ok\. (\d+) passed", output)
     if not counts or sum(map(int, counts)) == 0:
         raise RuntimeError(f"{crate} {selection} did not execute any live tests")
+    return True
 
 
 @contextmanager
@@ -510,8 +512,14 @@ class Database:
         for name in environment:
             args += ["-e", name]
         self.commands.run([*args, fixture.image, *command, *self.options], env=environment)
-        self.commands.run(["docker", "start", self.name])
+        self.begin(lambda: self.commands.run(["docker", "start", self.name]))
         self.wait_until_ready()
+
+    def begin(self, how):
+        if self.fixture.engine == "mssql":
+            mssql_clock.start_until_right(how, self.restart_container, self.clock_speed)
+        else:
+            how()
 
     def find_port(self):
         _, port = self.commands.run(["docker", "port", self.name, str(self.fixture.port)])
@@ -521,33 +529,41 @@ class Database:
         return self.port
 
     def wait_until_ready(self):
+        self.wait_for(self.readiness_query())
+        print(f"  {self.fixture.name} ready at 127.0.0.1:{self.port}", flush=True)
+
+    def clock_speed(self):
+        # As soon as the server answers, so that a wrong one doesn't settle first.
+        self.wait_for("SELECT 1;")
+        return mssql_clock.speed(self.sql(mssql_clock.SPEED, database=self.admin_database())[1])
+
+    def wait_for(self, query):
         self.find_port()
         deadline = time.monotonic() + STARTUP_BUDGET
         while time.monotonic() < deadline:
             self.require_running()
             try:
-                status, _ = self.sql(self.readiness_query(), database=self.admin_database(), check=False, timeout=5)
+                status, _ = self.sql(query, database=self.admin_database(), check=False, timeout=5)
             except TimeoutError:
                 status = 1
             if status == 0:
-                print(f"  {self.fixture.name} ready at 127.0.0.1:{self.port}", flush=True)
                 return
             time.sleep(READY_POLL)
         self.commands.run(["docker", "logs", "--tail", "60", self.name], check=False, echo=True)
         raise TimeoutError(f"{self.fixture.name} did not become ready")
 
-    def require_running(self):
+    def require_running(self, during="startup"):
         template = '{{index .Config.Labels "' + OWNER_LABEL + '"}}\t{{.State.Status}}\t{{.State.ExitCode}}'
         status, result = self.commands.run(
             ["docker", "inspect", "--format", template, self.name], check=False, timeout=5,
         )
         fields = result.strip().split("\t")
         if status or len(fields) != 3 or fields[0] != self.owner:
-            raise RuntimeError("the exact owned fixture disappeared during readiness")
+            raise RuntimeError(f"the exact owned fixture disappeared during {during}")
         _, state, exit_code = fields
         if state != "running":
             self.commands.run(["docker", "logs", "--tail", "60", self.name], check=False, echo=True)
-            raise RuntimeError(f"{self.fixture.name} stopped during startup ({state}, exit {exit_code})")
+            raise RuntimeError(f"{self.fixture.name} stopped during {during} ({state}, exit {exit_code})")
 
     def readiness_query(self):
         if self.fixture.engine == "mssql":
@@ -561,11 +577,13 @@ SELECT 1;"""
         return "SELECT 1;"
 
     def restart(self):
-        self.restart_container()
+        self.begin(self.restart_container)
         self.wait_until_ready()
 
     def begin_restart(self):
         """The server may still be starting when this returns the port. A collector finds it like that too."""
+        if self.fixture.engine == "mssql":
+            raise RuntimeError("no test restarts a SQL Server this way, because nobody would measure its new clock")
         self.restart_container()
         return self.find_port()
 
@@ -771,8 +789,11 @@ SELECT 1;"""
         skips += [module for module in optional if module not in selection]
         with receipts(self.fixture.engine) as kept, \
                 restarts_on_request(self.begin_restart) if RESTART_TEST in selection else nullcontext({}) as restarts:
-            run_tests(self.commands, crate, selection, self.test_environment() | kept | restarts | (environment or {}),
-                      skip=skips, engine=self.fixture.engine)
+            passed = run_tests(self.commands, crate, selection, self.test_environment() | kept | restarts | (environment or {}),
+                               skip=skips, engine=self.fixture.engine)
+        if not passed:
+            # Without its server every later test fails too, and none of them says why.
+            self.require_running("the tests")
 
     def verify(self, tests):
         for crate, selection in tests:

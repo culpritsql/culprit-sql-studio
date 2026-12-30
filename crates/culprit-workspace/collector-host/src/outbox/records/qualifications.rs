@@ -61,13 +61,8 @@ pub fn issued(
     Ok((json, bytes))
 }
 
-pub fn charged_bytes(conn: &JournalRead<'_>) -> Result<u64> {
-    let bytes: i64 = conn
-        .db()
-        .query_row("SELECT coalesce(sum(charged_bytes),0) FROM qualifications", [], |row| row.get(0))
-        .map_err(failed_here!())?;
-    repository::bytes_from_sql(bytes)
-}
+pub(super) const CHARGES: &[Charge] =
+    &[Charge { name: "qualifications", table: "qualifications", bytes: "$.charged_bytes" }];
 pub(crate) const SCHEMA: &str = "
 CREATE TABLE qualifications(connection TEXT NOT NULL,recipe_id TEXT NOT NULL,binding_json TEXT NOT NULL,charged_bytes INTEGER NOT NULL CHECK(charged_bytes>=0),PRIMARY KEY(connection,recipe_id));
 ";

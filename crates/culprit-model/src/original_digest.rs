@@ -143,6 +143,16 @@ mod tests {
     }
 
     #[test]
+    fn a_digest_equals_only_its_own_text_whichever_side_it_stands_on() {
+        let digest = OriginalDigest::from("9e107d9d372bb6826bd81d3542a419d6");
+        for (text, same) in [("9e107d9d372bb6826bd81d3542a419d6", true), ("9e107d9d372bb6826bd81d3542a419d7", false)] {
+            let owned = text.to_owned();
+            assert_eq!([digest == *text, digest == text, digest == owned], [same; 3], "{text}");
+            assert_eq!([*text == digest, text == digest, owned == digest], [same; 3], "{text}");
+        }
+    }
+
+    #[test]
     fn a_server_digests_with_md5() {
         let of_server = "9e107d9d372bb6826bd81d3542a419d6";
         assert!(OriginalDigest::from(of_server).is_md5());

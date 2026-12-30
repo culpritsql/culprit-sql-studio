@@ -218,8 +218,9 @@ async fn capture(
 ) -> Result<Box<Captured>> {
     let factory = FixtureSource::new(endpoint);
     let request = capture_request(CollectionSubject::Database, selection)?;
-    let cap =
-        Box::new(Box::pin(captures.capture("owned-parallel-operator", request, cancellation, move |_| factory)).await?);
+    let cap = Box::new(
+        Box::pin(captures.capture("owned-parallel-operator", request, cancellation, move |_| factory.clone())).await?,
+    );
     assert_eq!(cap.manifest.status, CollectionStatus::Complete);
     let metrics = cap.manifest.read_metrics.as_ref().unwrap();
     assert!(metrics.is_valid() && !metrics.has_unconfirmed_work());

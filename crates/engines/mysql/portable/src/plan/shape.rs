@@ -1,6 +1,6 @@
 use super::json_members;
 use culprit_model::plan::{MAX_PLAN_DEPTH, json_parse_message, too_deep};
-use culprit_model::{Error, Result, message, t};
+use culprit_model::{Error, Result, message};
 use serde_json::{Map, Value};
 
 mod v1;
@@ -54,7 +54,7 @@ fn has_mariadb_markers(value: &Value) -> bool {
 
 #[cfg(feature = "plan-codecs")]
 pub(super) fn too_large(len: usize) -> Error {
-    Error::invalid(t!(
+    Error::invalid(culprit_model::t!(
         "engine.plans.too_large",
         size = culprit_model::format::digits((len / (1024 * 1024)).to_string())
     ))

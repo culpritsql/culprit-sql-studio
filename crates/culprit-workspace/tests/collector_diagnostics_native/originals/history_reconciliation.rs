@@ -225,7 +225,6 @@ async fn the_first_group_is_reconciled_from_the_archive_after_later_ones_and_a_r
 }
 /// So nothing adds up over the captures until it reaches the most that one saved state holds.
 #[tokio::test]
-#[ignore = "takes ten minutes, part of the last run before a release"]
 async fn more_than_4096_groups_across_intervals_archive_restart_and_reconcile_the_old_native_group() {
     let windows = 164;
     assert!(GROUPS as usize * windows as usize > MAX_DIAGNOSTIC_EPISODES);

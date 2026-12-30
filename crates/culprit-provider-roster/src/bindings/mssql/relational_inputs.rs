@@ -19,7 +19,7 @@ use culprit_native_collector::collector::{
 };
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_protocol::{ActivityWaitOwner, TelemetryStream};
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 mod psp;
 mod scalar_grant;
@@ -29,13 +29,15 @@ use crate::{TelemetryProvider, TelemetryRequest};
 use culprit_native_collector::collector::capture::SourceFactory;
 use culprit_protocol::{CollectionBudget, CollectionSubject};
 
-struct OwnedSqlSource(MssqlBinding);
+/// A new capture opens a new source on the same provider.
+#[derive(Clone)]
+struct OwnedSqlSource(Arc<MssqlBinding>);
 
 #[async_trait::async_trait]
 impl SourceFactory<BuiltinCaptureFiles> for OwnedSqlSource {
     fn capture_admission(
         &self,
-    ) -> std::sync::Arc<dyn culprit_native_collector::collector::capture::CaptureAdmission<BuiltinCaptureFiles>> {
+    ) -> Arc<dyn culprit_native_collector::collector::capture::CaptureAdmission<BuiltinCaptureFiles>> {
         culprit_native_collector::collector::capture::test_capture_admission()
     }
 

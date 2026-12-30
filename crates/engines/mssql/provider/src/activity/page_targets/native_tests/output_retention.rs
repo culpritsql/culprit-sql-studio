@@ -15,7 +15,7 @@ use culprit_model::{NativeActivityIdentity, Result};
 use culprit_protocol::CollectionStop;
 use futures_util::{FutureExt, TryStreamExt, future::LocalBoxFuture};
 use std::{panic::AssertUnwindSafe, time::Duration};
-use tokio::{sync::oneshot, task::JoinHandle};
+use tokio::{sync::oneshot, task::JoinHandle, time::Instant};
 use tokio_util::sync::CancellationToken;
 
 pub const OUTPUT_APPLICATION: &str = "mssql-output-retention-owner";
@@ -34,6 +34,7 @@ struct PausedOutputActor {
 pub struct OutputRetentionFixture<'a> {
     fixture: &'a mut Fixture,
     paused: Option<PausedOutputActor>,
+    blocked_since: Option<Instant>,
 }
 
 impl OutputRetentionFixture<'_> {
@@ -111,6 +112,7 @@ impl OutputRetentionFixture<'_> {
         cancellation: &CancellationToken,
     ) -> Result<NativeActivityIdentity> {
         let (waiter_client, waiter_identity) = self.connect_actor(OUTPUT_WAITER_APPLICATION, cancellation).await?;
+        self.blocked_since = Some(Instant::now());
         actors::start(
             &mut self.fixture.workers,
             vec![(waiter_client, 0u8, COLLATERAL_WAITER_SQL.into())],
@@ -210,11 +212,16 @@ impl OutputRetentionFixture<'_> {
             let _ = release.send(());
         }
         let task = paused.task.take().ok_or_else(|| invalid("owned output actor task missing"))?;
+        let released = Instant::now();
         let drained = tokio::time::timeout(Duration::from_secs(15), task)
             .await
             .map_err(|_| CollectionStop::CancellationUnconfirmed.error())?
             .map_err(|_| CollectionStop::CancellationUnconfirmed.error())??;
-        let completed = self.fixture.finish_workload().await?;
+        let (gave_all, blocked_since) = (released.elapsed(), self.blocked_since);
+        let completed = self.fixture.finish_workload().await.inspect_err(|error| {
+            let waited = blocked_since.map(|since| since.elapsed());
+            eprintln!("{COLLATERAL_WAITER_SQL}\nfailed {waited:?} after its start with {error}. The stopped request gave the rest of its rows in {gave_all:?}");
+        })?;
         if completed.len() != 1 || completed[0].inserts != 1 {
             return Err(invalid("collateral DDL waiter did not complete after output drain"));
         }
@@ -244,7 +251,8 @@ pub async fn run_output_retention_case(
     Box::pin(fixture::run(move |fixture| {
         Box::pin(async move {
             let cancellation = CancellationToken::new();
-            let body = test(OutputRetentionFixture { fixture, paused: None }, cancellation.clone());
+            let body =
+                test(OutputRetentionFixture { fixture, paused: None, blocked_since: None }, cancellation.clone());
             let (expired, result) =
                 owned_case::finish_case(tokio::time::Instant::now() + CASE_TIMEOUT, &cancellation, body).await;
             result?;
