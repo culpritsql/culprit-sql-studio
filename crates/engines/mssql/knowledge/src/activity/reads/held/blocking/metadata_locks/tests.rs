@@ -221,6 +221,32 @@ async fn permission_denial_and_a_native_prefix_remain_original_gaps_instead_of_h
     }
 }
 
+/// SQL Server gives the locks in the order in which it finds them.
+#[tokio::test]
+async fn the_order_of_the_list_changes_nothing_in_the_answer() {
+    let lookup = crate::activity::reads::held::blocking::fixture::native_lookup().await;
+    let mut in_order = entries();
+    in_order.push(NativeEntry::Lock(Box::new(native_lock(42, "IS", "WAIT", 41))));
+    let mut answers = Vec::new();
+    for turns in 0..in_order.len() {
+        let mut turned = in_order.clone();
+        turned.rotate_left(turns);
+        turned.reverse();
+        let mut current =
+            reader(replies(endpoint(in_order.clone()), endpoint(turned.clone())), CollectionBudget::default());
+        let observed = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
+        assert_eq!(current.close().await, SourceShutdown::Quiescent);
+        answers.push(observed.frame.rows);
+        let mut current = reader(replies(endpoint(turned), endpoint(in_order.clone())), CollectionBudget::default());
+        let observed = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
+        assert_eq!(current.close().await, SourceShutdown::Quiescent);
+        answers.push(observed.frame.rows);
+    }
+    let modes = object_points(&answers[0], "42").iter().map(|point| point.requested_mode.clone()).collect::<Vec<_>>();
+    assert_eq!(modes, [MssqlObjectLockMode::Other("IS".into()), MssqlObjectLockMode::SchemaStability].map(Some));
+    assert!(answers.iter().all(|answer| *answer == answers[0]));
+}
+
 /// So the statement doesn't list them. A job with a lock on every table would leave no room for the wait and its blocker.
 #[tokio::test]
 async fn locks_on_other_tables_say_nothing_about_the_chain() {
