@@ -7,18 +7,13 @@ use culprit_model::derived_diagnosis::AnsweredStatementKind;
 use culprit_mssql_provider::native_test_support::{HeldRow, OwnedSourceFixture, release_and_database};
 use serde::Deserialize;
 use serde_json::Value;
-use std::collections::BTreeSet;
 use std::time::Duration;
 
 const POLL: &str = "mssql.activity";
-/// It reads the SQL of the statements that the poll saw.
-const WHAT_THEY_RAN: &str = "mssql.blocking-statements";
-/// It names the statement that took the lock.
+/// It names the statement that took the lock, and brings the SQL of everybody involved.
 const WHO_BLOCKS: &str = "mssql.blocking";
 /// The poll itself says who blocks whom. The question about the lock follows it before any other read of the schedule.
 const UNTIL_THE_ANSWER: Duration = Duration::from_secs(10);
-/// On a release where nobody has approved that question, the one about the SQL alone comes after it and its pause.
-const UNTIL_THE_SQL: Duration = Duration::from_secs(20);
 /// The first one can be a moment too early.
 const UNTIL_THE_NEXT_POLL: Duration = Duration::from_secs(60);
 /// The first poll after the wait is due a minute after the last one. The second one leaves nothing open.
@@ -55,10 +50,8 @@ async fn a_collector_opens_the_incident_of_a_lock_wait_on_every_release_and_clos
     println!("SQL Server {release}, somebody waits at {}", chrono::Utc::now().format("%H:%M:%S%.3f"));
     // A shorter wait opens nothing.
     row.has_waited(1_000).await;
-    let is_asked = release == 16;
-    let (last_question, limit) = if is_asked { (WHO_BLOCKS, UNTIL_THE_ANSWER) } else { (WHAT_THEY_RAN, UNTIL_THE_SQL) };
-    let answered = Box::pin(collector.has_answer(&database, last_question));
-    let is_missing = tokio::time::timeout(UNTIL_THE_NEXT_POLL + limit, answered).await.is_err();
+    let answered = Box::pin(collector.has_answer(&database, WHO_BLOCKS));
+    let is_missing = tokio::time::timeout(UNTIL_THE_NEXT_POLL + UNTIL_THE_ANSWER, answered).await.is_err();
     Box::pin(row.end()).await;
     println!("SQL Server {release}, the wait lasted until {}", chrono::Utc::now().format("%H:%M:%S%.3f"));
     Box::pin(collector.has_more(&database, POLL, POLLS_AFTER_THE_WAIT)).await;
@@ -80,9 +73,9 @@ async fn a_collector_opens_the_incident_of_a_lock_wait_on_every_release_and_clos
         collector.log.all_incomplete().into_iter().partition(|one| one.contains(": Incomplete(TimedOut), "));
     println!("SQL Server {release}: {} reads ran out of time: {too_slow:#?}", too_slow.len());
     println!("SQL Server {release}: {states:?}, incomplete {incomplete:#?}\n{}", told(last));
-    let after = collector.log.answered_after(POLL, last_question);
-    println!("SQL Server {release}: {last_question} ended {after:?} after the poll");
-    assert!(!is_missing && after.is_some_and(|after| after <= limit), "{last_question}: {after:?}");
+    let after = collector.log.answered_after(POLL, WHO_BLOCKS);
+    println!("SQL Server {release}: {WHO_BLOCKS} ended {after:?} after the poll");
+    assert!(!is_missing && after.is_some_and(|after| after <= UNTIL_THE_ANSWER), "{WHO_BLOCKS}: {after:?}");
     assert_eq!((states.first(), states.last()), (Some(&"active"), Some(&"resolved")), "{states:?}");
 
     let participants = parsed(last, "Participants");
@@ -92,24 +85,13 @@ async fn a_collector_opens_the_incident_of_a_lock_wait_on_every_release_and_clos
     assert!(blocker.to_string().contains(HAS_THE_ROW), "{blocker:#}");
 
     let refused = collector.log.missing_rights.lock().unwrap().clone().unwrap();
-    let lacking = refused.iter().map(|one| one.recipe.as_str()).collect::<BTreeSet<_>>();
-    let expected = match release {
-        16 => BTreeSet::new(),
-        17 => BTreeSet::from([WHO_BLOCKS]),
-        _ => BTreeSet::from([WHAT_THEY_RAN, WHO_BLOCKS]),
-    };
-    assert_eq!(lacking, expected, "{refused:#?}");
-    for one in refused.iter().filter(|one| one.recipe == WHO_BLOCKS) {
-        assert!(told(last).contains(&one.says), "the incident doesn't say what is missing: {}", one.says);
-    }
+    assert!(refused.is_empty(), "{refused:#?}");
     let mut all = participants.as_array().unwrap().iter();
     let waits = all.find(|one| one["client"]["application"] == WAITS).unwrap()["statements"].to_string();
     let holds = &blocker["statements"];
     println!("SQL Server {release}, who has the row: {holds}\nwho waits: {waits}");
-    // The lookup on 2025 reads what a client sent, and not the text of the procedure that waits.
-    assert_eq!(holds.to_string().contains(TAKES_THE_LOCK), release >= 16);
-    assert_eq!(waits.contains(WAITS_FOR_IT), is_asked);
+    assert!(holds.to_string().contains(TAKES_THE_LOCK) && waits.contains(WAITS_FOR_IT));
     let of_the_lock = |one: &Value| AnsweredStatementKind::deserialize(&one["kind"]).unwrap().blames();
-    assert_eq!(holds.as_array().unwrap().iter().any(of_the_lock), is_asked, "the statement that took the lock");
+    assert!(holds.as_array().unwrap().iter().any(of_the_lock), "the statement that took the lock");
     assert_eq!(incomplete, [""; 0], "SQL Server {release} doesn't answer everything");
 }

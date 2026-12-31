@@ -1606,9 +1606,7 @@ The settings of YugabyteDB aren't in the table, because no saved settings can be
 
 On SQL Server a release counts as a whole. **The collector polls by itself on:** SQL Server 2017 and later, Azure SQL
 Database and Azure SQL Managed Instance. Microsoft no longer maintains the releases before 2017. A newer release has
-the same limits, also if nobody has measured it yet. One question goes to fewer servers: the collector asks who blocks
-whom, with their statements, only on SQL Server 2022 and in Azure. On the other releases it can cost more than its limits.
-An incident there names those whom the poll saw, and says that this release isn't asked for the rest.
+the same limits, also if nobody has measured it yet.
 
 The question who waits for whom comes last. If it alone runs out of its second, the poll keeps its sessions, says that
 nobody knows for whom they wait, and the next poll asks again. After two such answers in a row, or if the login lacks the
@@ -2029,7 +2027,7 @@ share it wait.
   The first two reads after flushing the caches can load plans and system pages. The receipt records those separately
   from repeated reads. Admission uses the higher observed cost for both physical reads and log writes. In a
   forced cold replay, the participant SQL lookup needed up to 553 pages, the worker investigation up to 704
-  and the full lock investigation up to 766. Each count includes the source and load checks.
+  and the full lock investigation up to 940, on SQL Server 2019. Each count includes the source and load checks.
   The collector uses those measurements before starting a read. It defers all three under storage pressure.
   Once a query starts, it can read more pages than the test recorded. These tests do not cover elastic pools.
 - Both reads of the files of `system_health` were measured on SQL Server 2017, 2019, 2022 and 2025, also with thousands of
@@ -2230,12 +2228,12 @@ the lock can be asked only while somebody waits for it, so that question goes fi
 object names, and it reads the SQL of the whole chain by the handles that the poll recorded, also that of
 procedures. The server can still have these texts when the wait is over.
 
-If that question has no answer, for example because nobody has approved it for the release or because it
-took too long, a smaller lookup follows. It asks only for client SQL that the recorded handles of the waiter
-and its chain can still identify. If no participant has such a handle, the collector skips it. A question
-about the lock that took too long comes up again after the lookup. While the server is too busy to be asked,
-both wait. A request elsewhere in the same poll cannot stand in for a participant. A session number alone
-cannot identify a request after it ends.
+If that question has no answer, for example because the login lacks a right or because it took too long, a
+smaller lookup follows. It asks only for client SQL that the recorded handles of the waiter and its chain
+can still identify. If no participant has such a handle, the collector skips it. A question about the lock
+that took too long comes up again after the lookup. While the server is too busy to be asked, both wait. A
+request elsewhere in the same poll cannot stand in for a participant. A session number alone cannot identify
+a request after it ends.
 
 The collector saves any statements it can verify, even if other statements are missing. The lookup leaves
 what the incident says about the lock as it was. If the lock question is asked again later, it keeps every

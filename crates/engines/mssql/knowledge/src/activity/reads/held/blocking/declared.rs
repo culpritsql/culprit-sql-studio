@@ -52,8 +52,8 @@ impl DeclaredRecipe for BlockingChain {
             // The first statements that are compiled make SQL Server bring the statistics of its own catalog up to date, if they
             // are due: it read all of sys.sysrowsets for that, 14 ms, and made new ones for sys.sysclsobjs. Both are written to
             // the log of the database. The runs after it wrote nothing.
-            data_reads: AtMost(850),
-            log_writes: AtMost(1888),
+            data_reads: AtMost(1_000),
+            log_writes: AtMost(2_778),
             // Who waits for whom has to be known during a shortage of query memory too, so no statement here sorts or hashes. A large
             // grant can also make SQL Server say that its memory is low (process_physical_low). Then this read still runs, because
             // that is when it's needed.

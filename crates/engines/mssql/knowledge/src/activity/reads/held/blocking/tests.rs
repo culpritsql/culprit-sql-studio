@@ -188,24 +188,17 @@ async fn a_built_in_approval_refuses_a_release_that_is_no_longer_maintained_by_i
     }
 }
 
-/// A person can ask on SQL Server 2025 too. A collector doesn't, before anybody agrees to what it costs there.
+/// The limits of its row hold on all of them, and a newer one gets those of the newest that was measured.
 #[tokio::test]
-async fn a_built_in_approval_asks_only_where_the_question_costs_what_its_row_says() {
+async fn a_built_in_approval_asks_on_every_release_that_is_maintained() {
     use crate::{activity::profile::ActivityReadApproval, session::scripted::Pinned};
     let approval = ActivityReadApproval::Builtin(std::sync::Arc::new(Pinned) as _);
-    let approved = ["SQL Server 2022", "Azure SQL Database", "Azure SQL Managed Instance"];
-    let of_2025 = SourceRefusal::unapproved_release("SQL Server 2025", &approved);
-    for (server, approval, refused) in [
-        ((2, 16, None), Some(&approval), None),
-        ((2, 17, None), None, None),
-        ((2, 17, None), Some(&approval), Some(of_2025)),
-    ] {
+    for server in [(2, 14, None), (2, 15, None), (2, 16, None), (2, 17, None), (2, 18, None)] {
         let mut current =
             reader(from_server(server, replies(vec![waiter(), owner()], true, true)), CollectionBudget::default());
         let lookup = lookup_from(server, waiter()).await;
-        let read = current.capture_focused_blocking_with_profile(&lookup, approval).await;
-        let refusal = read.err().map(|error| error.diagnostic().and_then(|cause| cause.refusal.clone()));
-        assert_eq!(refusal, refused.map(Some), "{server:?}");
+        let read = current.capture_focused_blocking_with_profile(&lookup, Some(&approval)).await;
+        assert!(read.is_ok(), "{server:?}: {:?}", read.err());
         assert_eq!(current.close().await, SourceShutdown::Quiescent);
     }
 }
