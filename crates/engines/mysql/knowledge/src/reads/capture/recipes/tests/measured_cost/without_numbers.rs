@@ -2,6 +2,6 @@
 //! goes down.
 
 pub(super) const WITHOUT_NUMBERS: &[(&str, &[&str])] = &[(
-    "They ask about a session or a member of an open case, and the measuring script opens none yet.",
-    &["mysql.blocking", "mysql.metadata-lock-context", "mysql.group-member-log", "mysql.current-request-work"],
+    "It asks about a member that has left its group, and no group has been measured with one yet.",
+    &["mysql.group-member-log"],
 )];
