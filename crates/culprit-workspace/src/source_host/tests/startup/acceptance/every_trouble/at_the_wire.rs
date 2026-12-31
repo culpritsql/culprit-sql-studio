@@ -175,9 +175,11 @@ async fn problems_of(engine: &EngineId, trouble: Trouble) -> Vec<String> {
     problems
 }
 
-/// Two products of one engine can have the same kind of trouble, and two reads of one product can show it.
+/// Two products of one engine can have the same kind of trouble, and two reads of one product can show it. The name of a
+/// connection has no more than 64 letters, so the engine isn't in it a second time.
 fn connection(product: &str, kind: &str, shown_by: &str) -> String {
-    format!("{product}-{kind}-{}", shown_by.replace('.', "-"))
+    let (_, read) = shown_by.split_once('.').unwrap();
+    format!("{product}-{kind}-{read}")
 }
 
 /// No such host exists, so nothing leaves this machine.
