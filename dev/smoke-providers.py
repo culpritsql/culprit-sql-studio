@@ -221,8 +221,12 @@ MSSQL_PLAN_COMMAND_TEST = ("query_store::native_tests::plan_commands::"
                            "every_command_about_a_plan_or_a_hint_does_what_it_says_as_it_is_written")
 # Culprit goes through the event files by what each version does with them.
 MSSQL_EVENT_FILES_TEST = "deadlocks::native_tests::flooded_files::"
+MSSQL_CATALOG_TESTS = MSSQL_NATIVE_CAPTURES + "catalog::"
+MSSQL_DATABASE_ID_TEST = "query_store::native_tests::database_ids::"
+# The history is the last one, because it gives Query Store of this database an interval of one minute.
 MSSQL_RELEASE_TESTS = ((PROVIDER_ROSTER, MSSQL_EVERY_READ_TESTS), ("culprit-mssql-provider", MSSQL_PLAN_COMMAND_TEST),
-                       ("culprit-mssql-provider", MSSQL_EVENT_FILES_TEST))
+                       ("culprit-mssql-provider", MSSQL_EVENT_FILES_TEST), (PROVIDER_ROSTER, MSSQL_CATALOG_TESTS),
+                       ("culprit-mssql-provider", MSSQL_DATABASE_ID_TEST), (PROVIDER_ROSTER, MSSQL_QUERY_HISTORY_TEST))
 MSSQL_AGENT_TESTS = MSSQL_NATIVE_CAPTURES + "jobs::"
 MSSQL_CDC_TESTS = MSSQL_NATIVE_CAPTURES + "cdc::"
 # Needs the settings of dev/measure_investigations.py, which runs it on a server of its own.

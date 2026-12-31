@@ -12,7 +12,8 @@ use std::sync::Arc;
 /// `dev/smoke-providers.py` creates it on every fixture.
 const LOGIN: &str = "smoke_reader";
 const HELD: &str = "SELECT /* culprit fixture */
- CASE WHEN HAS_PERMS_BY_NAME(NULL,NULL,'VIEW SERVER PERFORMANCE STATE')=1 THEN 1 ELSE 0 END AS server_state,
+ CASE WHEN ISNULL(HAS_PERMS_BY_NAME(NULL,NULL,'VIEW SERVER PERFORMANCE STATE'),HAS_PERMS_BY_NAME(NULL,NULL,'VIEW SERVER STATE'))=1
+ THEN 1 ELSE 0 END AS server_state,
  CASE WHEN HAS_PERMS_BY_NAME(NULL,NULL,'VIEW ANY DATABASE')=1 THEN 1 ELSE 0 END AS database_names,
  CASE WHEN HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DEFINITION')=1 THEN 1 ELSE 0 END AS definitions,
  CASE WHEN HAS_PERMS_BY_NAME(NULL,NULL,'ALTER ANY DATABASE')=1 THEN 1 ELSE 0 END AS changes_databases,
@@ -21,7 +22,7 @@ const HELD: &str = "SELECT /* culprit fixture */
 /// What an administrator changes about the login.
 #[derive(Clone, Copy, Debug)]
 pub enum LoginChange {
-    /// What `docs/providers/mssql.md` asks of a login that monitors a server since SQL Server 2022.
+    /// What `docs/providers/mssql.md` asks of a login that monitors a server.
     LetMonitor,
     HideDatabaseNames,
     /// The login is as the fixture made it.
@@ -47,16 +48,26 @@ impl LoginChange {
     fn sql(self) -> String {
         let on_its_database = ON_ITS_DATABASE.join(",");
         let change = match self {
-            Self::LetMonitor => "GRANT VIEW SERVER PERFORMANCE STATE TO smoke_reader".into(),
+            Self::LetMonitor => on_the_server("GRANT", "TO"),
             Self::HideDatabaseNames => "DENY VIEW ANY DATABASE TO smoke_reader".into(),
-            Self::TakeBack => "REVOKE VIEW SERVER PERFORMANCE STATE FROM smoke_reader; \
-                               REVOKE VIEW ANY DATABASE FROM smoke_reader"
-                .into(),
+            Self::TakeBack => {
+                format!("{}; REVOKE VIEW ANY DATABASE FROM smoke_reader", on_the_server("REVOKE", "FROM"))
+            }
             Self::LetReadItsDatabase => format!("GRANT {on_its_database} TO smoke_reader"),
             Self::TakeBackItsDatabase => format!("REVOKE {on_its_database} FROM smoke_reader"),
         };
         format!("/* culprit fixture */ {change};")
     }
+}
+
+/// SQL Server 2022 split the smaller right off. An older one doesn't know it, and refuses the statement.
+fn on_the_server(change: &str, preposition: &str) -> String {
+    format!(
+        "DECLARE @right nvarchar(60)=N'VIEW SERVER STATE'; \
+         IF EXISTS(SELECT 1 FROM sys.fn_builtin_permissions(N'SERVER') \
+          WHERE permission_name=N'VIEW SERVER PERFORMANCE STATE') SET @right=N'VIEW SERVER PERFORMANCE STATE'; \
+         EXEC(N'{change} '+@right+N' {preposition} smoke_reader')"
+    )
 }
 
 /// What the server says that the login may do.

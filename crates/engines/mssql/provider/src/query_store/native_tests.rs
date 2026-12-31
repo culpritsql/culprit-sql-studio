@@ -23,6 +23,7 @@ use culprit_mssql_knowledge::{
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown, TelemetryStream};
 use std::{sync::Arc, time::Duration};
 
+mod database_ids;
 mod plan_commands;
 
 #[tokio::test]

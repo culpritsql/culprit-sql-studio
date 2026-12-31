@@ -483,7 +483,10 @@ class SqlServerReleases(unittest.TestCase):
                 self.assertEqual((server.fixture.name, server.fixture.image), (name, image))
                 self.assertEqual(tests, [(smoke.PROVIDER_ROSTER, smoke.MSSQL_EVERY_READ_TESTS),
                                          ("culprit-mssql-provider", smoke.MSSQL_PLAN_COMMAND_TEST),
-                                         ("culprit-mssql-provider", smoke.MSSQL_EVENT_FILES_TEST)])
+                                         ("culprit-mssql-provider", smoke.MSSQL_EVENT_FILES_TEST),
+                                         (smoke.PROVIDER_ROSTER, smoke.MSSQL_CATALOG_TESTS),
+                                         ("culprit-mssql-provider", smoke.MSSQL_DATABASE_ID_TEST),
+                                         (smoke.PROVIDER_ROSTER, smoke.MSSQL_QUERY_HISTORY_TEST)])
                 database.commands = Mock()
                 database.sql("SELECT 1;")
                 tools = "/opt/mssql-tools/bin/sqlcmd" if name == "mssql-2017" else "/opt/mssql-tools18/bin/sqlcmd"

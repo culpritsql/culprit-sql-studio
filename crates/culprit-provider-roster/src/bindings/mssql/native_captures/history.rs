@@ -23,7 +23,7 @@ use tokio_util::sync::CancellationToken;
 const ADMISSION_TIMEOUT: Duration = Duration::from_secs(10);
 const CASE_TIMEOUT: Duration = Duration::from_secs(150);
 #[tokio::test]
-#[ignore = "requires fresh explicit nonce-owned loopback SQL2022 with READ_WRITE/ALL Query Store and CULPRIT_NATIVE_COST_RECEIPT_DIR; owned-only one-minute configuration/probe; select the dedicated mssql-query-history fixture"]
+#[ignore = "requires the owned SQL Server of the live jobs and CULPRIT_NATIVE_COST_RECEIPT_DIR. It empties Query Store of its database"]
 async fn owned_boxed_history_keeps_native_acquisition_separate_from_data_identity_and_replays_canonically() {
     let directory = receipt_directory();
     let cancellation = CancellationToken::new();

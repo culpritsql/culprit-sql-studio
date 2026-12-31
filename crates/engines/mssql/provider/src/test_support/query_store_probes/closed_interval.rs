@@ -9,11 +9,13 @@ use culprit_model::{ObservationBounds, TelemetryInterval};
 use futures_util::FutureExt;
 use std::time::Duration;
 const MAX_INTERVAL_WAIT_MS: u64 = 60_000;
+/// Several tests share a server, and their plans don't fit into one read. So Query Store forgets them first.
 /// Nobody knows any more what the flush at the end is for. It has been here since the first version of this test. The
 /// flush further below has a reason of its own.
 const CONFIGURE: &str = concat!(
     "ALTER DATABASE /* culprit */ CURRENT SET QUERY_STORE ",
     "(OPERATION_MODE=READ_WRITE, QUERY_CAPTURE_MODE=ALL, INTERVAL_LENGTH_MINUTES=1); ",
+    "ALTER DATABASE /* culprit */ CURRENT SET QUERY_STORE CLEAR; ",
     "WAITFOR /* culprit */ DELAY '00:00:00.250'; ",
     "EXEC /* culprit */ sys.sp_query_store_flush_db"
 );
@@ -41,10 +43,13 @@ pub const RECORDED_PROCEDURE: &str = "dbo.culprit_owned_history";
 /// one in memory. Another flush after the interval has closed would combine them. The collector never asks for one.
 #[cfg(feature = "native-test-support")]
 const PROCEDURE_BODY: &str = "SELECT id FROM dbo.culprit_owned_compile_probe WHERE id=1";
+/// Before SQL Server 2022 the rows have no group of copies. The name then means the empty one around them.
 #[cfg(feature = "native-test-support")]
 const TOTALS_SQL: &str = r#"SELECT /* culprit */ COUNT_BIG(*) AS native_rows,SUM(r.count_executions) AS executions,
  (SELECT COUNT_BIG(*) FROM (SELECT DISTINCT c.plan_id,c.execution_type,c.replica_group_id
-  FROM sys.query_store_runtime_stats c WHERE c.runtime_stats_interval_id=@P1) d) AS counts,
+  FROM (SELECT CAST(NULL AS bigint) AS replica_group_id) before_2022
+  CROSS APPLY (SELECT plan_id,execution_type,replica_group_id FROM sys.query_store_runtime_stats
+   WHERE runtime_stats_interval_id=@P1) c) d) AS counts,
  (SELECT ISNULL(SUM(w.total_query_wait_time_ms),0) FROM sys.query_store_wait_stats w
   WHERE w.runtime_stats_interval_id=@P1) AS wait_ms
 FROM sys.query_store_runtime_stats r WHERE r.runtime_stats_interval_id=@P1 OPTION(MAXDOP 1)"#;

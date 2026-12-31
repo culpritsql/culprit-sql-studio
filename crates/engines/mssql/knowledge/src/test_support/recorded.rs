@@ -435,6 +435,9 @@ pub fn asks_for_columns(sql: &str) -> bool {
     asks_for_nothing_else(sql) || flags(sql).next().is_some()
 }
 
+/// The answers of Query Store that say more than yes or no: also that the login may not see it.
+const MORE_THAN_A_FLAG: [&str; 2] = ["page_server_read_availability", "variants"];
+
 /// Then the whole answer is about the server.
 fn asks_for_nothing_else(sql: &str) -> bool {
     let mut views = sql.split("FROM ").skip(1).peekable();
@@ -444,14 +447,16 @@ fn asks_for_nothing_else(sql: &str) -> bool {
 /// The columns of the answer that say whether the server has a view or a column. The others are about the login or the
 /// database.
 fn flags(sql: &str) -> impl Iterator<Item = &str> {
-    sql.split("CASE WHEN ").skip(1).filter_map(|flag| {
+    let more = MORE_THAN_A_FLAG.into_iter().filter(move |name| sql.contains(&format!(" ELSE 2 END AS {name},")));
+    let flags = sql.split("CASE WHEN ").skip(1).filter_map(|flag| {
         let ends = [" THEN 1 ELSE 0 END AS ", " THEN 0 ELSE 1 END AS "];
         let (question, name) = ends.iter().find_map(|end| flag.split_once(end))?;
         let is_about_the_server =
             COLUMNS.iter().any(|columns| question.contains(columns)) || question.contains("OBJECT_ID(N'sys.");
         let name = name.split(|letter: char| !letter.is_ascii_alphanumeric() && letter != '_').next()?;
         (is_about_the_server && !question.contains("HAS_PERMS_BY_NAME(")).then_some(name)
-    })
+    });
+    flags.chain(more)
 }
 
 impl Recorded {
