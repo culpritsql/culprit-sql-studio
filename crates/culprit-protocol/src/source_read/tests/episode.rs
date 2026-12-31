@@ -11,11 +11,11 @@ use crate::{
     },
     diagnostic_scope::{DiagnosticPeriod, DiagnosticSource},
     own_focus::SeenByRead,
-    replication_pressure::ReplicationMeasurement,
+    replication_pressure::{ReplicationMeasurement, ReplicationPressurePoint, ReplicationPressureTrigger},
 };
 use culprit_model::{
-    ActivityKey, CaptureIdentity, CaptureRevision, DatabaseIdentity, Digest, EngineId, NativeActivityIdentity,
-    i18n::Message, workload::family::StatementId,
+    ActivityKey, CaptureIdentity, CaptureRevision, Counter, DatabaseIdentity, Digest, EngineId, NativeActivityIdentity,
+    NativeIdentity, i18n::Message, workload::family::StatementId,
 };
 use std::sync::LazyLock;
 
@@ -62,24 +62,27 @@ impl DiagnosticReferences for Never {
         std::iter::empty()
     }
 }
-impl ReplicationMeasurement for Never {
-    fn accepts_identity(self, _: &NativeRecordIdentity) -> bool {
-        match self {}
+/// How far a replica is behind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct Lag;
+impl ReplicationMeasurement for Lag {
+    fn accepts_identity(self, identity: &NativeRecordIdentity) -> bool {
+        identity == &*TASK
     }
     fn accepts_empty_subject(self) -> bool {
-        match self {}
+        false
     }
     fn minimum_growth(self) -> u64 {
-        match self {}
+        1
     }
     fn change(self, _: &str, _: u64, _: u64) -> Message {
-        match self {}
+        self.verification()
     }
     fn verification(self) -> Message {
-        match self {}
+        culprit_model::message!("view.synthesis.verify")
     }
     fn missing(self) -> fn() -> Message {
-        match self {}
+        || Lag.verification()
     }
 }
 
@@ -220,6 +223,8 @@ pub(crate) enum Signal {
     Listed,
     /// A state that only two reads together show.
     Compared,
+    /// A replica of the whole server that falls behind.
+    Behind,
 }
 /// So long nothing may be seen of it.
 pub(crate) const QUIET: std::time::Duration = std::time::Duration::from_secs(900);
@@ -236,26 +241,40 @@ static WHO: LazyLock<ActivityKey> = LazyLock::new(|| ActivityKey {
 });
 /// The row in which every read shows it.
 pub(crate) static TASK: LazyLock<NativeRecordIdentity> = LazyLock::new(|| evidence("first").native_key);
+/// It was at 10 before it fell behind.
+static BEHIND: LazyLock<ReplicationPressureTrigger<Lag>> = LazyLock::new(|| {
+    let point = |read, value| ReplicationPressurePoint { reference: evidence(read), value: Counter::new(value) };
+    ReplicationPressureTrigger {
+        gauge: Lag,
+        binding: NativeIdentity::new("cluster"),
+        subject: "replica".into(),
+        database_writable: Some(true),
+        baseline: point("before", 10),
+        increase: point("rise", 20),
+        confirmation: point("first", 30),
+    }
+});
 impl DiagnosticReferences for Signal {
     fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
         std::iter::empty()
     }
 }
 impl RevisionSignal for Signal {
-    type Gauge = Never;
-    fn recovery_basis(&self) -> RecoveryBasis<'_, Never> {
+    type Gauge = Lag;
+    fn recovery_basis(&self) -> RecoveryBasis<'_, Lag> {
         match self {
             Self::Waits => RecoveryBasis::Population { quiet_for: std::time::Duration::ZERO, whole_at: Some(3) },
             Self::SeenByRead => RecoveryBasis::Population { quiet_for: QUIET, whole_at: None },
             Self::Moment | Self::LostMoment => RecoveryBasis::PointOnly,
             Self::Listed => RecoveryBasis::Listed(&TASK),
             Self::Compared => RecoveryBasis::Compared,
+            Self::Behind => RecoveryBasis::Replication(&BEHIND),
         }
     }
     fn after_restart(&self) -> Option<AfterRestart> {
         match self {
             Self::Waits | Self::SeenByRead => Some(AfterRestart::Over),
-            Self::Listed | Self::Compared => Some(AfterRestart::GoesOn),
+            Self::Listed | Self::Compared | Self::Behind => Some(AfterRestart::GoesOn),
             Self::Moment | Self::LostMoment => None,
         }
     }
@@ -275,7 +294,7 @@ impl RevisionSignal for Signal {
         match self {
             Self::Moment => Some(OldMoment::ShownElsewhere(())),
             Self::LostMoment => Some(OldMoment::OnlyInAnIncident),
-            Self::Waits | Self::SeenByRead | Self::Listed | Self::Compared => None,
+            Self::Waits | Self::SeenByRead | Self::Listed | Self::Compared | Self::Behind => None,
         }
     }
     fn failed_run(&self) -> Option<&'static str> {
@@ -297,7 +316,7 @@ impl RevisionSignal for Signal {
         "MadeUp"
     }
     fn trouble_of(&self) -> TroubleOf {
-        TroubleOf::Database
+        if matches!(self, Self::Behind) { TroubleOf::Server } else { TroubleOf::Database }
     }
     fn is_same_trouble(&self, other: &Self) -> bool {
         self == other

@@ -182,3 +182,6 @@ impl DerivedIncident {
 fn invalid() -> culprit_model::Error {
     DeliveryProblem::InvalidContract.error()
 }
+
+#[cfg(test)]
+mod tests;

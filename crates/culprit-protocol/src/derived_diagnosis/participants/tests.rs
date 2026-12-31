@@ -21,7 +21,11 @@ use culprit_model::{
     finding::Confidence,
     identity::{CaptureIdentity, CaptureRevision, SessionLifecycle},
     plan::{DefinitionPayload, PayloadUnavailable, digest},
-    workload::share::{StorageUse, StorageWork},
+    time::TelemetryInterval,
+    workload::{
+        family::{FamilyBasis, FamilyMember, RecordedPeriod, RecordedWork, StatementFamily, StatementId},
+        share::{StorageUse, StorageWork},
+    },
 };
 use std::convert::Infallible;
 
@@ -680,6 +684,42 @@ fn a_match_needs_what_it_claims() {
         unreachable!()
     };
     assert!(add(DerivedHistoryMatch::Exact { query: query("42"), plans, evidence }).is_err());
+}
+
+/// The log has the text next to the numbers, and calls the statement by an ID of its own.
+#[test]
+fn a_recorded_statement_is_the_one_that_its_record_measured() {
+    let id = |hash: &str| StatementId::HashOnly { hash: hash.into(), schema: None };
+    let is_valid = |identity: StatementId, evidence: DiagnosticEvidenceRef| {
+        let interval = TelemetryInterval { native_id: "71".into(), from: FIRST.into(), until: LATER.into() };
+        let period = RecordedPeriod { intervals: 1, interval, work: RecordedWork::nothing() };
+        let member = FamilyMember {
+            query: query("41"),
+            object: None,
+            object_lookup: None,
+            plans: vec![],
+            periods: vec![period],
+        };
+        let family = StatementFamily {
+            id: id("0A"),
+            basis: FamilyBasis::QueryHashOnly,
+            text_digest: None,
+            differs_in: Default::default(),
+            also_in_callers: false,
+            members: vec![member],
+            omitted: None,
+        };
+        let found =
+            DerivedHistoryMatch::Recorded { family: Box::new(family), evidence: vec![evidence], has_its_text: true };
+        let mut statement = supported("61");
+        history(&mut statement, found);
+        let DerivedParticipantStatement::Supported { statement: named, .. } = &mut statement else { unreachable!() };
+        named.identity = Some(DerivedStatementIdentity::Recorded(identity));
+        DerivedParticipants::default().add(with(head("61"), statement)).is_ok()
+    };
+    assert!(is_valid(id("0A"), sample()));
+    assert!(!is_valid(id("0B"), sample()), "the record is about another statement");
+    assert!(!is_valid(id("0A"), receipt("61")), "a session measures nothing");
 }
 
 fn code(content: CodeContent) -> RequestCode {
