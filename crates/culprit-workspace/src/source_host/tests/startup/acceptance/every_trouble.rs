@@ -39,11 +39,11 @@ use without_a_proof::WITHOUT_A_PROOF;
 
 mod at_the_wire;
 mod loopback;
-#[cfg(all(feature = "mysql-native-tests", feature = "postgres-native-tests"))]
+#[cfg(all(feature = "mysql-native-tests", feature = "postgres-native-tests", feature = "yugabyte-native-tests"))]
 mod on_each_product;
 mod run_unknown;
 mod seen_by_a_poll;
-#[cfg(all(feature = "mysql-native-tests", feature = "postgres-native-tests"))]
+#[cfg(all(feature = "mysql-native-tests", feature = "postgres-native-tests", feature = "yugabyte-native-tests"))]
 mod shared_without_a_proof;
 mod shown_by_a_report;
 mod without_a_proof;

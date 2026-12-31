@@ -60,10 +60,11 @@ fn configured(directory: &Path) -> (CollectorConfig, Workspace, Enrollment) {
 }
 
 /// The transaction of the holder is open and does nothing. A poll asks the cluster itself who waits for whom, so there is
-/// no question afterwards. The incident says who had the row and who waited, with their applications.
+/// no question afterwards. The incident says who had the row and who waited, with their applications. It's over when the
+/// next poll finds nobody waiting.
 #[tokio::test]
 #[ignore = "requires the owned YugabyteDB fixture"]
-async fn normal_builtin_yugabyte_row_wait_names_who_had_the_row_and_who_waited_for_it() {
+pub(super) async fn normal_builtin_yugabyte_row_wait_names_who_had_the_row_and_who_waited_for_it() {
     let ((holder, held_by), (waiter, waited_in)) = (session("fixture-nightly").await, session("fixture-shop").await);
     holder.batch_execute(&format!("DROP TABLE IF EXISTS {TABLE}")).await.unwrap();
     holder
@@ -91,10 +92,12 @@ async fn normal_builtin_yugabyte_row_wait_names_who_had_the_row_and_who_waited_f
     assert_eq!(read[0], "yugabyte.activity");
     read.sort_unstable();
     assert_eq!(read, BASELINES, "the poll has the answer already, so nobody asks a second time");
+    watch.read_next("yugabyte.activity").await;
 
     let pages = Box::pin(watch.told_about(CONNECTION)).await;
     let ((answer, case), printed) = (only_incident(&pages), printed(&pages));
     eprintln!("{}\n\n{printed}", list(&pages));
+    assert!(!answer.is_open, "nobody waits any more:\n{printed}");
     let is_process = |id: Option<String>, process: i32| id.is_some_and(|id| id.ends_with(&format!("/{process}")));
     let head = case.only(Role::HeadBlocker);
     assert!(is_process(head.session_id(), held_by), "{held_by} had the row: {head:#?}");
