@@ -207,8 +207,8 @@ fn assert_native_channels(fixture: &Fixture, samples: &[&NativeReplicationSample
                 }
             }
         }
+        assert_eq!(set.properties["source_user"], "culprit_unavailable", "the login that the source has to accept");
         for private in [
-            "source_user",
             "master_user",
             "source_password",
             "master_password",
