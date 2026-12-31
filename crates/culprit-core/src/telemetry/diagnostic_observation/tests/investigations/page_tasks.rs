@@ -6,6 +6,8 @@ use super::{
     SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, actor, digest, frame, observe,
     observe_again, owner_manifest, scenario,
 };
+use crate::evidence::NativeProjection;
+use crate::retained_synthesis::checks_synthesis::explanations::IncidentExplanations;
 use crate::telemetry::ActivityWait;
 use crate::telemetry::DiagnosticFocusPlan;
 use crate::telemetry::NativeDataset;
@@ -16,6 +18,8 @@ use crate::telemetry::{
     DiagnosticRecoveryProof, PageWaitObservation, observe_diagnostic_later_read,
 };
 use crate::telemetry::{EngineFocus, MssqlDiagnosticFocus};
+use crate::test_support::captures::ReadOnlyFixture;
+use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_model::{CaptureIdentity, CaptureRevision, DatabaseIdentity, ErrorCode, UtcInstant};
 use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::read_sources::activity::PAGE_WAIT_TARGETS;
@@ -449,6 +453,13 @@ impl TaskRead {
         Self { source, input, rows }
     }
 
+    /// The same read as its saved capture has it.
+    fn saved_as(original: &NativeProjection<'_>) -> Self {
+        let rows = original.records().iter().zip(0..);
+        let rows = rows.map(|(row, ordinal)| (original.reference(ordinal).unwrap(), row.row().record.clone()));
+        Self { source: original.source().clone(), input: original.original().clone(), rows: rows.collect() }
+    }
+
     fn observe(
         &self,
         case: &PopulationCase,
@@ -528,6 +539,40 @@ fn a_page_that_no_task_waits_for_any_more_is_over_after_the_quiet_time_of_every_
         too_soon.last_seen_at = UtcInstant::parse("2020-01-01T00:05:00Z").unwrap();
         assert!(!fits(&too_soon));
     }
+}
+
+/// Whoever opens a saved incident checks its end again. Everything else about these two is right.
+#[tokio::test]
+async fn a_saved_end_is_refused_if_its_read_came_too_early_or_still_shows_the_page() {
+    let case = PopulationCase::new();
+    let intent = case.intent(0);
+    let saved = async |sequence, minute, pages: &[u32]| {
+        let TaskRead { source, rows, .. } = TaskRead::at(&case, &intent, minute, pages);
+        let rows = rows.into_iter().map(|(_, record)| record).collect();
+        let at = format!("2020-01-01T00:{minute:02}:01Z");
+        ReadOnlyFixture::capture_selected(source, rows, sequence, &at, &[EvidenceFamily::OperationalSamples]).await
+    };
+    let [opened, last, waits] = [saved(1, 1, &[42]).await, saved(2, 17, &[]).await, saved(3, 17, &[42]).await];
+    let [opened, last, waits] = [&opened, &last, &waits].map(|capture| capture.verified_original().unwrap());
+    let first = TaskRead::saved_as(&opened).observe(&case, None, Some(&intent)).checkpoint;
+    let over = TaskRead::saved_as(&last).observe(&case, Some(&first), Some(&intent)).checkpoint;
+    let [ended] = over.episodes.as_slice() else { panic!("{:?}", over.episodes) };
+    let end =
+        |read: &NativeProjection<'_>| Some(DiagnosticRecoveryProof::CompleteScope { capture: read.original().clone() });
+    assert_eq!((ended.lifecycle, &ended.recovery), (DiagnosticLifecycle::Resolved, &end(&last)));
+
+    let roster = culprit_portable_roster::builtin_roster();
+    let is_believed = |episode: &DiagnosticEpisode, read: &NativeProjection<'_>| {
+        IncidentExplanations::new(&[&opened]).for_episode_in(episode, &roster).expect("nobody can check the end");
+        IncidentExplanations::new(&[&opened, read]).for_episode_in(episode, &roster).is_ok()
+    };
+    assert!(is_believed(ended, &last));
+    let mut too_early = ended.clone();
+    too_early.last_seen_at = UtcInstant::parse("2020-01-01T00:05:00Z").unwrap();
+    assert!(!is_believed(&too_early, &last), "a wait can come back until it was away for long enough");
+    let mut still_waits = ended.clone();
+    still_waits.recovery = end(&waits);
+    assert!(!is_believed(&still_waits, &waits));
 }
 
 /// Refused, failed or answered: the general question of the same request is still owed exactly as before.
