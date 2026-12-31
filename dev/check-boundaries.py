@@ -29,11 +29,11 @@ from boundary_portable import (
 from boundary_driver_reads import verify_driver_reads
 from boundary_pgwire import verify_pgwire_drivers
 from boundary_rust import (
-    ATTR, BRACES, BRACKETS, DECL, FOLLOWING_ATTRIBUTE, MOD, PARENTHESES, PATH, PATH_ATTR, RUST_TOKENS, TEST_ATTR, USE,
+    ATTR, BRACES, BRACKETS, DECL, FOLLOWING_ATTRIBUTE, FOR_UNIT_TESTS, MOD, PARENTHESES, PATH, PATH_ATTR, RUST_TOKENS, USE,
     INHERENT_IMPL, RUST_FUNCTION, TYPE_ALIAS, alias_type, function_params_end, location, return_type, type_boundary,
     RustNames, RustSources, RustText, after_balanced, blank_ranges, cfg_without_tests, comma_separated, containing_block,
     import_paths, item_end, manifest_site, mask_tokens, module_surface, modules_in_file,
-    path_parts, production_source, rust_ascii_string, rust_string_literals, without_doc_attributes,
+    path_parts, production_source, rust_ascii_string, rust_string_literals, test_only_ranges, without_doc_attributes,
 )
 from boundary_sentences import verify_stored_sentences
 from boundary_test_home import verify_test_workspaces
@@ -2669,7 +2669,7 @@ class RustWithoutUnitTests(RustSources):
     def read(self, path):
         if path not in self._text:
             masked = mask_tokens(self.saved(path))
-            code = blank_ranges(masked, _unit_test_only_ranges(masked))
+            code = blank_ranges(masked, test_only_ranges(masked, FOR_UNIT_TESTS))
             self._text[path] = RustText(code, code)
         return self._text[path]
 
@@ -3300,51 +3300,6 @@ def verify_no_global_language_state(root, rust):
                 )
 
 
-def _cfg_without_unit_tests(expr):
-    """Evaluate cfg predicates keeping feature = "test-support" active and excluding only #[cfg(test)]."""
-    expr = expr.strip()
-    if expr == "test":
-        return False
-    group = re.fullmatch(r"(any|all|not)\s*\((.*)\)", expr, re.S)
-    if not group:
-        return None
-    values = [_cfg_without_unit_tests(arg) for _, arg in comma_separated(group[2]) if arg.strip()]
-    if group[1] == "not":
-        return not values[0] if len(values) == 1 and values[0] is not None else None
-    decisive = group[1] == "any"
-    if decisive in values:
-        return decisive
-    return None if None in values else not decisive
-
-
-def _unit_test_only_ranges(body):
-    if "test" not in body or "#" not in body:
-        return []
-    syntax = mask_tokens(body, literals=True)
-    excluded = []
-    skip_to = 0
-    for attr in ATTR.finditer(syntax):
-        if attr.start() < skip_to:
-            continue
-        end = after_balanced(syntax, attr.end(), BRACKETS, "[")
-        contents = body[attr.end():end - 1].strip()
-        cfg = re.fullmatch(r"cfg\s*\((.*)\)", contents, re.S)
-        if not TEST_ATTR.fullmatch(contents) and not (cfg and _cfg_without_unit_tests(cfg[1]) is False):
-            continue
-        if attr[1]:
-            start, end = containing_block(syntax, attr.start())
-            if start:
-                end -= 1
-        else:
-            start = attr.start()
-            while other := FOLLOWING_ATTRIBUTE.match(syntax, end):
-                end = after_balanced(syntax, other.end(), BRACKETS, "[")
-            end = item_end(syntax, end)
-        excluded.append((start, end))
-        skip_to = end
-    return excluded
-
-
 def _load_collector_host_modules(lib):
     """Load every non-unit-test Host or binding module, including feature-gated and #[path] targets."""
     if not lib.is_file():
@@ -3359,7 +3314,7 @@ def _load_collector_host_modules(lib):
         visited.add(key)
         raw = path.read_text()
         masked = mask_tokens(raw)
-        code = blank_ranges(masked, _unit_test_only_ranges(masked))
+        code = blank_ranges(masked, test_only_ranges(masked, FOR_UNIT_TESTS))
         group = list(modules_in_file(path, module_name, code, mask_tokens(code, literals=True)))
         for mod in group:
             loaded.append((path, code, mod))

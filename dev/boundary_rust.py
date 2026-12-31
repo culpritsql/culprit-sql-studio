@@ -88,15 +88,19 @@ def comma_separated(body):
     yield start, body[start:]
 
 
-def cfg_without_tests(expr, *, resolve=None):
+FOR_TESTS = re.compile(r'test|feature\s*=\s*"(?:native-)?test-support"')
+FOR_UNIT_TESTS = re.compile("test")  # Another package's tests can use what the features above switch on.
+
+
+def cfg_without_tests(expr, *, resolve=None, off=FOR_TESTS):
     """Keep unknown predicates possible. A build may supply known feature or target facts."""
     expr = expr.strip()
-    if expr == "test" or re.fullmatch(r'feature\s*=\s*"(?:native-)?test-support"', expr):
+    if off.fullmatch(expr):
         return False
     group = re.fullmatch(r"(any|all|not)\s*\((.*)\)", expr, re.S)
     if not group:
         return resolve(expr) if resolve is not None else None
-    values = [cfg_without_tests(arg, resolve=resolve) for _, arg in comma_separated(group[2]) if arg.strip()]
+    values = [cfg_without_tests(arg, resolve=resolve, off=off) for _, arg in comma_separated(group[2]) if arg.strip()]
     if group[1] == "not":
         return not values[0] if len(values) == 1 and values[0] is not None else None
     decisive = group[1] == "any"
@@ -141,7 +145,7 @@ def item_end(syntax, start):
     raise RuntimeError("unterminated test-only Rust item")
 
 
-def test_only_ranges(body):
+def test_only_ranges(body, off=FOR_TESTS):
     # Test code is a test target, a #[test] item, or an item impossible with test/test-support off,
     # including its external modules. Other cfg predicates are possible; cfg_attr and generated modules are not expanded.
     if "test" not in body or "#" not in body:
@@ -155,7 +159,7 @@ def test_only_ranges(body):
         end = after_balanced(syntax, attr.end(), BRACKETS, "[")
         contents = body[attr.end():end - 1].strip()
         cfg = re.fullmatch(r"cfg\s*\((.*)\)", contents, re.S)
-        if not TEST_ATTR.fullmatch(contents) and not (cfg and cfg_without_tests(cfg[1]) is False):
+        if not TEST_ATTR.fullmatch(contents) and not (cfg and cfg_without_tests(cfg[1], off=off) is False):
             continue
         if attr[1]:
             start, end = containing_block(syntax, attr.start())
