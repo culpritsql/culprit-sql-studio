@@ -221,17 +221,15 @@ pub enum MssqlSettingsFormat {
 }
 
 impl MssqlSettingsFormat {
-    /// The saved major is a canonical integer. SQL Server supports 2016 through
-    /// 2025 in this format. Azure's own products also report major version 12.
+    /// The saved major is a canonical integer. SQL Server has this format since 2016, and nobody refuses a release that is
+    /// newer than this build of Culprit. Azure's own products call themselves version 12.
     fn normalize_version(self, raw: &str) -> Option<String> {
-        const SERVER: std::ops::RangeInclusive<u32> = 13..=17;
-        const AZURE: std::ops::RangeInclusive<u32> = 12..=17;
-        let supported = match self {
-            Self::Server => SERVER,
-            Self::ManagedInstance | Self::AzureSqlDatabase => AZURE,
+        let oldest = match self {
+            Self::Server => 13,
+            Self::ManagedInstance | Self::AzureSqlDatabase => 12,
         };
         let major = raw.parse::<u32>().ok()?;
-        (supported.contains(&major) && major.to_string() == raw).then(|| format!("{major}.0"))
+        (major >= oldest && major.to_string() == raw).then(|| format!("{major}.0"))
     }
 
     fn deployment(self) -> Option<crate::platform::Deployment> {
@@ -333,10 +331,11 @@ mod tests {
         assert_eq!(managed.normalize_version("12").as_deref(), Some("12.0"));
         assert!(server.normalize_version("12").is_none());
         for format in [server, managed] {
-            for major in [13, 17] {
+            // Nobody has built 18 yet.
+            for major in [13, 17, 18] {
                 assert_eq!(format.normalize_version(&major.to_string()), Some(format!("{major}.0")));
             }
-            for raw in ["", "11", "18", "013", "+13", "13.0", "16 ", "１２"] {
+            for raw in ["", "11", "013", "018", "+13", "13.0", "16 ", "１２"] {
                 assert!(format.normalize_version(raw).is_none());
             }
         }
