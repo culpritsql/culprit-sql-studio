@@ -23,6 +23,7 @@
   "replica": "system.replicas",
   "replication-task": "system.replication_queue",
   "running-statement": "system.processes.node-statements",
+  "sending-stop": "system.query_log.sending-stops",
   "view-event": "system.query_views_log",
   "worker-execution": "system.query_log.workers",
   "worker-pool-window": "system.metric_log.global-worker-queue"

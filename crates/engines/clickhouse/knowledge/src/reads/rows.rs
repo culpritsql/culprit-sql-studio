@@ -2,6 +2,7 @@
 use culprit_model::{
     ClientName, Result,
     catalog::{ColumnInfo, TableStat},
+    ids::valid_evidence_key as valid_key,
     plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
 };
 use serde::{Deserialize, Serialize};
@@ -369,6 +370,45 @@ impl NodeStatementRow {
             sample: text_without_values(&self.statement, self.statement_complete, self.statement_closed),
         };
         ClickHouseObservation::NodeStatement(row.clone()).is_valid().then_some(row).ok_or_else(invalid_response)
+    }
+}
+
+/// The newest statement that stopped or started the sending of one table.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_clickhouse_portable::ID)]
+pub struct SendingStopRow {
+    pub node: String,
+    /// Empty for the newest statement that mentions the sending of a distributed table and says nobody knows what.
+    pub of_table: String,
+    pub is_stop: u8,
+    pub query_id: String,
+    pub family: String,
+    pub started_us: i64,
+    pub ended_us: i64,
+    pub by_user: String,
+    pub application: String,
+    pub host: String,
+    pub statement: String,
+    pub statement_complete: u8,
+    pub statement_closed: u8,
+}
+
+impl SendingStopRow {
+    /// `None` if a part is wrong without which it names nobody.
+    pub(super) fn stop(&self, database: &str) -> Option<ClickHouseObservation> {
+        let row = ClickHouseObservation::SendingStop(ClickHouseSendingStop {
+            node: self.node.clone(),
+            database: database.into(),
+            table: self.of_table.clone(),
+            // The client chooses it, so it can be anything.
+            query_id: Some(self.query_id.clone()).filter(|id| valid_key(id)),
+            started_us: self.started_us,
+            ended_us: self.ended_us,
+            family: self.family.clone(),
+            client: logged_client(&self.by_user, &self.application, &self.host),
+            sample: text_without_values(&self.statement, self.statement_complete, self.statement_closed),
+        });
+        row.is_valid().then_some(row)
     }
 }
 

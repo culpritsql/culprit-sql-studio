@@ -1,6 +1,6 @@
 use super::*;
 use crate::evidence::ClickHouseIncident;
-use crate::test_capture::{Row, failed_insert, family, node_statement, row, saved};
+use crate::test_capture::{Row, failed_insert, family, node_statement, row, saved, sending_stop};
 use culprit_check_kit::test_support::saved_conditions;
 use culprit_model::finding::QueryPart;
 use culprit_protocol::{
@@ -52,7 +52,7 @@ fn a_case_is_called_what_went_wrong_and_not_what_to_do_about_it() {
 
 #[test]
 fn every_incident_keeps_its_saved_form_and_opens_from_its_limit_on() {
-    let others = [node_statement(1, "etl", [9, 9], [9, 9])];
+    let others = [node_statement(1, "etl", [9, 9], [9, 9]), sending_stop("events", "ops")];
     let shown_by = |_: Option<()>, row: &ClickHouseObservation| {
         let condition = ClickHouseOriginalCondition::from_observation(row)?;
         let names = named_by(condition.incident.declared().names, row);

@@ -53,6 +53,7 @@ keys = [
   "provider.clickhouse.verify",
   "provider.clickhouse.view_duration",
   "provider.clickhouse.view_summary",
+  "provider.clickhouse.stop_not_understood",
   "provider.clickhouse.work_since",
   "provider.clickhouse.work_too_much",
   "provider.clickhouse.worker_summary",

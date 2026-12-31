@@ -289,7 +289,9 @@ fn operational_accepts(read: &Read, scope: &ReadScope) -> bool {
     use super::Use;
     match scope {
         ReadScope::Database => {
-            matches!(read.usage, Use::Operational(_) | Use::OperationalAndNode(_) | Use::QueryFamilies)
+            let of_a_database =
+                matches!(read.usage, Use::Operational(_) | Use::OperationalTrouble | Use::QueryFamilies);
+            of_a_database || matches!(read.usage, Use::OperationalAndNode(_))
         }
         ReadScope::Node => matches!(read.usage, Use::NodeHealth | Use::OperationalAndNode(_) | Use::NodeTrouble),
         ReadScope::RecordedRequest { .. } => matches!(read.usage, Use::Recorded),
@@ -396,6 +398,9 @@ impl NativeRow for ClickHouseObservation {
             (ReadScope::Database, Self::DistributedRegression(row)) => {
                 culprit_model::parse_utc_instant(from).is_ok_and(|clock| clock.timestamp_micros() == row.until_us)
             }
+            (ReadScope::Database, Self::SendingStop(row)) => {
+                culprit_model::parse_utc_instant(from).is_ok_and(|clock| row.ended_us < clock.timestamp_micros())
+            }
             (ReadScope::Database, Self::QueryFamily(row)) => row.until == from,
             (ReadScope::Database, Self::NodeMinute(row)) => minute_precedes(row.minute, from),
             (ReadScope::Database, Self::ActivityMinute(row)) => minute_precedes(row.minute, from),
@@ -492,6 +497,7 @@ observation_rows! {
     ClickHouseReplica => Replica,
     ClickHouseReplicationTask => ReplicationTask,
     ClickHouseDistributedQueue => DistributedQueue,
+    ClickHouseSendingStop => SendingStop,
     ClickHouseAsyncInsert => AsyncInsert,
     ClickHouseExecution => Execution,
     ClickHouseQuerySample => QuerySample,

@@ -55,8 +55,14 @@ pub const WAITING_QUERY: Responsibility = Responsibility::OneOf {
     unknown: || message!("who.clickhouse.waiting"),
 };
 
-/// A replica or a distributed table doesn't keep up.
+/// A replica doesn't keep up.
 pub const REPLICATION: Responsibility = Responsibility::Unnamed { missing: || message!("who.clickhouse.replication") };
+
+/// A distributed table doesn't send its rows any more, because somebody stopped it.
+pub const BLOCKED_SENDS: Responsibility = Responsibility::OneOf {
+    who: &[Suspect::Statement(StatementEvidence::AskedForIt)],
+    unknown: || message!("who.clickhouse.sends"),
+};
 
 /// The server can't change the rows of a table as somebody asked it to.
 pub const MUTATION: Responsibility = Responsibility::OneOf {

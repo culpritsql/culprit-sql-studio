@@ -39,6 +39,7 @@
   "provider.clickhouse.source.replicas": "replica status (system.replicas)",
   "provider.clickhouse.source.replication_queue": "queued replication tasks (system.replication_queue)",
   "provider.clickhouse.source.running_statements": "running statements with the most threads and new parts, read while the node is in trouble (system.processes)",
+  "provider.clickhouse.source.sending_stops": "statements that stopped the sending of distributed tables, read while a queue is stopped (system.query_log)",
   "provider.clickhouse.source.tables": "table statistics (system.tables)",
   "provider.clickhouse.source.timeline": "query counts and durations over time (system.query_log)",
   "provider.clickhouse.source.view_events": "slow or failed materialized view executions (system.query_views_log)",

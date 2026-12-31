@@ -18,6 +18,7 @@ mod recorded;
 mod recorded_plans;
 mod rows;
 mod scan;
+mod sending_stops;
 pub mod shown;
 pub mod source_id;
 mod validation;
@@ -42,7 +43,7 @@ pub use recorded::{
 pub use recorded_plans::sample_examples;
 pub use rows::{
     ColumnRow, ExampleRow, ExecutionRow, FailureRow, FamilyRow, LiveProcessRow, NodeStatementRow, PlanAvailabilityRow,
-    ProcessRow, ServerVersionRow, TableRow, TerminalPlanRow, TimelineRow,
+    ProcessRow, SendingStopRow, ServerVersionRow, TableRow, TerminalPlanRow, TimelineRow,
 };
 pub use scan::acquire;
 pub use validation::{
@@ -98,6 +99,8 @@ pub enum Target {
 pub enum Use {
     Scan,
     Operational(u8),
+    /// Only while a table of the database doesn't send its rows.
+    OperationalTrouble,
     NodeHealth,
     /// Only while the node is in a trouble that its statements can be named for.
     NodeTrouble,
@@ -355,6 +358,10 @@ reads! {
     "SHOW TABLES + SELECT ON system.distribution_queue",
     ClickHouseDistributedQueue => ClickHouseDistributedQueue, Database, Operational(10), 128, Observation,
     [include_str!("sql/distribution_queue.sql")];
+    SendingStops: CLICKHOUSE_SENDING_STOPS, catalog_key!("provider.clickhouse.source.sending_stops"), [],
+    "SELECT ON system.query_log",
+    SendingStopRow => ClickHouseSendingStop, Database, OperationalTrouble, 128, Observation,
+    [include_str!("sql/sending_stops.sql")], log(30_000_000);
     AsyncInserts: CLICKHOUSE_ASYNC_INSERTS, catalog_key!("provider.clickhouse.source.async_inserts"), [],
     "SELECT ON system.asynchronous_insert_log",
     ClickHouseAsyncInsert => ClickHouseAsyncInsert, Database, Operational(11), 128, Observation,

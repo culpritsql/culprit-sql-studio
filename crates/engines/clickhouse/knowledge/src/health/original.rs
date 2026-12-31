@@ -2,7 +2,7 @@
 use crate::evidence::{
     ClickHouseIncident, ClickHouseInsertFailures, ClickHouseInvestigation, ClickHouseObservation, OperationalSource,
 };
-use crate::reads::source_id::{CLICKHOUSE_NODE_STATEMENTS, CLICKHOUSE_RUNNING_STATEMENTS};
+use crate::reads::source_id::{CLICKHOUSE_NODE_STATEMENTS, CLICKHOUSE_RUNNING_STATEMENTS, CLICKHOUSE_SENDING_STOPS};
 use chrono::{DateTime, Utc};
 use culprit_check_kit::{
     incident_limit::DeclaredTrouble,
@@ -10,7 +10,7 @@ use culprit_check_kit::{
 };
 use culprit_model::{
     DatabaseIdentity, DatabaseLocation, MeasurementScope, NativeQueryIdentity, SharedResourceKind, StateSourceCoverage,
-    coverage::UnreadLog,
+    coverage::{UnreadLog, WhyPartial},
     finding::QueryPart,
     i18n::{Message, MessageValue, ReportText},
     ids::valid_evidence_key,
@@ -177,7 +177,7 @@ pub fn recorded_meaning<'a>(
         verify: shared_message(verification(point)),
         beside: shares.chain(beside).take(MAX_CONTEXT_REFERENCES).collect(),
         statement,
-        at_work: at_work.into_iter().map(|(run, _)| run).collect(),
+        at_work: who_stopped(point, &others).into_iter().chain(at_work.into_iter().map(|(run, _)| run)).collect(),
         limitations: Vec::new(),
     })
 }
@@ -229,23 +229,53 @@ fn moment(us: i64) -> Option<String> {
     DateTime::<Utc>::from_timestamp_micros(us).map(crate::reads::instant)
 }
 
-/// Why a read has nothing, or not all, about the statements that this trouble is about.
-pub fn unread_work(point: &ClickHouseObservation, sources: &[StateSourceCoverage]) -> Vec<Message> {
-    if point.asks_for_work().is_none() {
-        return Vec::new();
-    }
-    let of_work = sources
-        .iter()
-        .filter(|read| [CLICKHOUSE_NODE_STATEMENTS, CLICKHOUSE_RUNNING_STATEMENTS].contains(&read.source.as_str()));
+/// The statement that stopped the rows of this table.
+fn who_stopped(point: &ClickHouseObservation, others: &[(usize, &ClickHouseObservation)]) -> Option<RecordedRun> {
+    let table = point.stopped_table()?;
+    others.iter().find_map(|(place, other)| {
+        let ClickHouseObservation::SendingStop(stop) = other else { return None };
+        (stop.table == table).then_some(())?;
+        Some(RecordedRun {
+            place: *place,
+            statement: MeantStatement {
+                identity: other.query()?,
+                part: QueryPart::AskedForIt,
+                text: Some((*place, stop.sample.clone())),
+            },
+            client: Some(stop.client.clone()),
+            started_at: moment(stop.started_us)?,
+            ended_at: moment(stop.ended_us)?,
+        })
+    })
+}
+
+/// Why a read has nothing, or not all, about the statements that this trouble is about. The newest statement that stopped
+/// a table is all that there is to find, so an unread rest of the log is only missing without it.
+pub fn unread_work(
+    point: &ClickHouseObservation,
+    named: &[RecordedRun],
+    sources: &[StateSourceCoverage],
+) -> Vec<Message> {
+    let asked: &[&str] = match point.stopped_table() {
+        Some(_) if !named.is_empty() => &[],
+        Some(_) => &[CLICKHOUSE_SENDING_STOPS],
+        None if point.asks_for_work().is_some() => &[CLICKHOUSE_NODE_STATEMENTS, CLICKHOUSE_RUNNING_STATEMENTS],
+        None => &[],
+    };
+    let of_work = sources.iter().filter(|read| asked.contains(&read.source.as_str()));
     let unread = of_work.filter_map(|read| {
         let has_too_much = matches!(read.stopped, Some(CollectionStop::RowLimit | CollectionStop::ByteLimit));
         if has_too_much && read.source != CLICKHOUSE_RUNNING_STATEMENTS {
             return Some(culprit_model::message!("provider.clickhouse.work_too_much"));
         }
+        if point.stopped_table().is_some() && read.why_partial == Some(WhyPartial::NotUnderstood) {
+            return Some(culprit_model::message!("provider.clickhouse.stop_not_understood"));
+        }
         let source = MessageValue::name(&read.source);
         let nothing = |_| culprit_model::message!("provider.clickhouse.source_unread", source = source);
+        // A stop is named by its own time, so only who worked the most depends on how far the read went back.
         let since = match read.unread_log.as_deref() {
-            Some(UnreadLog::Before { time }) => Some(time),
+            Some(UnreadLog::Before { time }) if point.stopped_table().is_none() => Some(time),
             _ => None,
         };
         let shorter = since.map(|time| {
@@ -376,15 +406,20 @@ fn context_message(point: &ClickHouseObservation, context: &ClickHouseObservatio
 mod tests {
     use super::{
         ClickHouseIncident, ClickHouseObservation, ClickHouseOriginalCondition, MeasurementScope, RecordedMeaning,
-        StateSourceCoverage, diagnostic_measurement, recorded_meaning, recorded_run, unread_work,
+        RecordedRun, StateSourceCoverage, diagnostic_measurement, recorded_meaning, recorded_run, unread_work,
     };
     use crate::evidence::{CLICKHOUSE_NODE_SOURCE, CLICKHOUSE_OPERATIONAL_SOURCE};
     use crate::own_conditions::ClickhouseConditionFamily;
-    use crate::reads::source_id::{CLICKHOUSE_NODE_STATEMENTS, CLICKHOUSE_RUNNING_STATEMENTS};
-    use crate::test_capture::{failed_insert, family, full_disk, node_statement};
+    use crate::reads::source_id::{
+        CLICKHOUSE_NODE_STATEMENTS, CLICKHOUSE_RUNNING_STATEMENTS, CLICKHOUSE_SENDING_STOPS,
+    };
+    use crate::test_capture::{failed_insert, family, full_disk, node_statement, sending_stop};
     use culprit_check_kit::own_conditions::ConditionFamily;
     use culprit_model::{
-        DatabaseIdentity, ErrorCode, coverage::UnreadLog, finding::QueryPart, i18n::Message,
+        DatabaseIdentity, ErrorCode,
+        coverage::{SourcePart, UnreadLog, WhyPartial},
+        finding::QueryPart,
+        i18n::Message,
         workload::family::FamilyBasis,
     };
     use culprit_protocol::{CollectionStop, CollectionTarget, SourcePartition};
@@ -533,6 +568,47 @@ mod tests {
         "The log was too busy to name statements that have already ended. It has more than this read may go over.";
 
     #[test]
+    fn a_table_that_sends_nothing_names_who_stopped_it() {
+        let queue = |table: &str| -> ClickHouseObservation {
+            serde_json::from_value(serde_json::json!({ "kind": "distributed-queue", "observation": {
+                "node": "node", "database": "demo", "table": table, "queue_id": "ab".repeat(32), "is_blocked": 1,
+                "error_count": 0, "data_files": 4, "data_compressed_bytes": 1, "last_error_seconds": 0,
+            } }))
+            .unwrap()
+        };
+        let stops = [sending_stop("orders", "ops"), sending_stop("events", "deploy")];
+        assert!(stops.iter().all(ClickHouseObservation::is_valid));
+        let who = |table: &str| {
+            let named = recorded_meaning(&queue(table), stops.iter().enumerate()).unwrap().at_work;
+            let who = |run: RecordedRun| (run.statement.part, run.client.unwrap().user.unwrap().to_string());
+            named.into_iter().map(who).collect::<Vec<_>>()
+        };
+        assert_eq!(who("events"), [(QueryPart::AskedForIt, "deploy".into())]);
+        assert!(who("else").is_empty());
+        let not_read = |stop: CollectionStop| {
+            let read = StateSourceCoverage::unavailable(CLICKHOUSE_SENDING_STOPS.into(), stop.error().code, Some(stop));
+            unread_work(&queue("events"), &[], &[read]).iter().map(Message::render).collect::<Vec<_>>()
+        };
+        assert_eq!(not_read(CollectionStop::TimedOut), [CollectionStop::TimedOut.message().render()]);
+        assert_eq!(not_read(CollectionStop::RowLimit), [TOO_BUSY]);
+        // Without the whole log, nobody can say that it has no such statement.
+        let since = UnreadLog::Before { time: "2026-01-02T03:04:00Z".into() };
+        let part = StateSourceCoverage::collected(CLICKHOUSE_SENDING_STOPS.into(), 0).with_unread_log(Some(since));
+        let part = [part];
+        let said = unread_work(&queue("else"), &[], &part).iter().map(Message::render).collect::<String>();
+        assert!(said.contains("Older entries were left out"), "{said}");
+        let part = StateSourceCoverage::collected(CLICKHOUSE_SENDING_STOPS.into(), 0)
+            .with_part(Some(SourcePart::Because(WhyPartial::NotUnderstood)));
+        let part = [part];
+        let said = unread_work(&queue("else"), &[], &part).iter().map(Message::render).collect::<Vec<_>>();
+        let nobody = "Culprit couldn't read a statement about the sending of distributed tables. So nobody can say who \
+                      stopped this one.";
+        assert_eq!(said, [nobody]);
+        let named = recorded_meaning(&queue("events"), stops.iter().enumerate()).unwrap().at_work;
+        assert!(unread_work(&queue("events"), &named, &part).is_empty(), "the newest one is all that there is");
+    }
+
+    #[test]
     fn a_node_in_trouble_says_why_it_names_nobody() {
         let read = |source: &str| StateSourceCoverage::collected(source.into(), 0);
         let late = StateSourceCoverage::unavailable(
@@ -541,7 +617,7 @@ mod tests {
             Some(CollectionStop::TimedOut),
         );
         let said = |point: &ClickHouseObservation, sources: &[StateSourceCoverage]| {
-            unread_work(point, sources).iter().map(Message::render).collect::<Vec<_>>()
+            unread_work(point, &[], sources).iter().map(Message::render).collect::<Vec<_>>()
         };
         let sources = [read("system.metric_log"), late, read(CLICKHOUSE_RUNNING_STATEMENTS)];
         assert_eq!(said(&busy_workers(), &sources), [CollectionStop::TimedOut.message().render()]);

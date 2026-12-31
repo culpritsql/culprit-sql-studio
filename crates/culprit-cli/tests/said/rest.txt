@@ -401,6 +401,7 @@ ClickHouse
   system.replicas           replica status (system.replicas) · adds detail
   system.replication_queue  queued replication tasks (system.replication_queue) · adds detail
   system.distribution_queue distributed table send queues (system.distribution_queue) · adds detail
+  system.query_log.sending-stops statements that stopped the sending of distributed tables, read while a queue is stopped (system.query_log) · adds detail
   system.asynchronous_insert_log asynchronous insert results (system.asynchronous_insert_log) · adds detail
   system.query_log.execution individual query executions (system.query_log) · adds detail
   system.query_metric_log   resource samples for individual queries (system.query_metric_log) · adds detail

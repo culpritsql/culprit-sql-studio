@@ -461,7 +461,7 @@ def binding_owners():
             ClickHouseParts ClickHousePartsMinute ClickHousePlanComparison ClickHousePopulation ClickHousePopulationPart
             ClickHousePostponement ClickHousePressureEvent ClickHousePressureMetric
             ClickHouseProcessInterval ClickHouseQueryFamily ClickHouseQueryResources ClickHouseQuerySample
-            ClickHouseReplica ClickHouseReplicationTask ClickHouseRequestIdentity ClickHouseViewEvent
+            ClickHouseReplica ClickHouseReplicationTask ClickHouseRequestIdentity ClickHouseSendingStop ClickHouseViewEvent
             ClickHouseWorkerExecution ClickHouseWorkerPoolMinute ClickHouseWorkerPoolWindow ClickhouseFact
             ClickHouseOriginalCondition ClickhouseCondition ClickhouseConditionFamily
         """.split()}),

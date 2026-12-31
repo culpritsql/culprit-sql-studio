@@ -46,7 +46,9 @@ impl Recipe {
         let mut reads: Vec<_> = READS
             .iter()
             .filter(|read| match self.kind {
-                RecipeKind::Operational => health_order(read).is_some() || read.usage == Use::QueryFamilies,
+                RecipeKind::Operational => {
+                    health_order(read).is_some() || matches!(read.usage, Use::QueryFamilies | Use::OperationalTrouble)
+                }
                 RecipeKind::RecordedExecution => read.usage == Use::Recorded,
                 RecipeKind::Activity | RecipeKind::CurrentRequestWork => false,
                 RecipeKind::NodeHealth => {
@@ -94,7 +96,7 @@ pub fn recipes() -> impl ExactSizeIterator<Item = Recipe> {
             RecipeKind::Operational => {
                 let health_reads = READS.iter().filter(|read| health_order(read).is_some()).count();
                 budget.max_snapshot_rows = MAX_ROWS_PER_SOURCE * health_reads as u32;
-                ("clickhouse.operational", 6, rights::HEALTH)
+                ("clickhouse.operational", 7, rights::HEALTH)
             }
             RecipeKind::RecordedExecution => {
                 // With the default of a minute, no collector would find room for this between two polls.

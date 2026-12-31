@@ -38,6 +38,12 @@ impl ClickHouseObservation {
                 (&mut row.node, &mut row.database)
             }
             Self::ExecutionPressure(row) => return row.request.redact_for_sharing(),
+            Self::SendingStop(row) => {
+                row.redact_statement();
+                row.client.hide_secrets();
+                hide_secrets(row.query_id.as_mut());
+                (&mut row.node, &mut row.database)
+            }
             Self::DistributedRegression(row) => {
                 hide_secrets([&mut row.example.0]);
                 if let Some((id, ..)) = &mut row.earlier_example {

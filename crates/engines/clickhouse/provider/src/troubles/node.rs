@@ -86,6 +86,7 @@ const ANSWERS: &[(&str, Answer)] = &[
     (sql::<reads::Replicas>(), tables::replicas),
     (sql::<reads::ReplicationQueue>(), tables::replication_queue),
     (sql::<reads::DistributionQueue>(), tables::distribution_queue),
+    (sql::<reads::SendingStops>(), tables::sending_stops),
     (sql::<reads::AsyncInserts>(), tables::async_inserts),
     (sql::<reads::ViewEvents>(), tables::view_events),
     (sql::<reads::WorkerExecutions>(), |_| vec![]),

@@ -149,6 +149,7 @@
   "provider.clickhouse.replication.faults": "ClickHouse reported a replication condition on {affected} local replicas.",
   "provider.clickhouse.replication.observed": "ClickHouse reported {replicas} local replicas with {queued} queued tasks.",
   "provider.clickhouse.source_unread": "The server gave no answer for {source}. It could have shown who was at work.",
+  "provider.clickhouse.stop_not_understood": "Culprit couldn't read a statement about the sending of distributed tables. So nobody can say who stopped this one.",
   "provider.clickhouse.table_summary": "Node {node} recorded this condition for {table} in {database}. Native record {record} identifies the affected work.",
   "provider.clickhouse.verify": "Read the same system table on {node} and verify that subsequent work completes successfully.",
   "provider.clickhouse.view_duration": "{view} took {duration} writing to {destination} for request {request}.",
@@ -176,6 +177,7 @@
   "who.clickhouse.node": "The counters of the node show this. They don't say which statement or merge used the most.",
   "who.clickhouse.parts": "The table is known. Which inserts made so many parts isn't confirmed.",
   "who.clickhouse.replication": "The table is known. What keeps ClickHouse from finishing the work stands in its own message.",
+  "who.clickhouse.sends": "Somebody stopped the sending. ClickHouse shows that it's stopped, and no statement was found that did it.",
   "who.clickhouse.slow": "The log says how long the query took. It doesn't show that the query did this work itself, or what it waited for.",
   "who.clickhouse.waiting": "ClickHouse says how long the query waited. It doesn't say which other query had what it needed.",
   "who.clickhouse.workers": "The counters of the node show how long the jobs waited. No statement is known that had many of its threads."

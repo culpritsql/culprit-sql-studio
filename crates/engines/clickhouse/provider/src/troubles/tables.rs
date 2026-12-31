@@ -1,7 +1,7 @@
 //! What a node says about its tables: replicas and queues, and work that it does later for somebody else.
 use super::{
     MINUTE,
-    node::{FAMILY, Look, NODE, Run, Wrong},
+    node::{CLIENT, FAMILY, Look, NODE, Run, Wrong},
 };
 use culprit_read::scripted_trouble::Stage;
 use serde_json::{Value, json};
@@ -118,6 +118,23 @@ pub(super) fn distribution_queue(look: &Look) -> Vec<Value> {
         "queue_id": "3F2A9C1D5E7B80461122334455667788990011223344556677889900AABBCCDD", "is_blocked": is_blocked,
         "error_count": 3, "data_files": 4, "data_compressed_bytes": 65_536, "last_error_seconds": look.seconds() - 20,
     })]
+}
+
+/// The log of queries has who stopped the sending when the trouble began, and that somebody started that of another table.
+pub(super) fn sending_stops(look: &Look) -> Vec<Value> {
+    let row = |of_table: &str, is_stop: u8, ended_us: i64, statement: &str| {
+        json!({
+            "node": NODE, "of_table": of_table, "is_stop": is_stop, "query_id": format!("7c9e-stop-{is_stop}"),
+            "family": "31", "started_us": ended_us - 900, "ended_us": ended_us,
+            "by_user": CLIENT[0], "application": CLIENT[1], "host": CLIENT[2], "statement": statement,
+            "statement_complete": 1, "statement_closed": 1,
+        })
+    };
+    let stopped = look.at.lasts_from.timestamp_micros() - 5_000;
+    vec![
+        row("orders_everywhere", 1, stopped, "SYSTEM STOP DISTRIBUTED SENDS orders_everywhere"),
+        row("clicks_everywhere", 0, stopped - 600_000_000, "SYSTEM START DISTRIBUTED SENDS clicks_everywhere"),
+    ]
 }
 
 /// <https://clickhouse.com/docs/operations/system-tables/asynchronous_insert_log>

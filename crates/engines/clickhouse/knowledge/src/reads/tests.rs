@@ -137,13 +137,13 @@ fn a_question_about_one_query_fits_between_two_polls() {
 #[test]
 fn inventory_and_recipes_are_derived_from_the_same_reads() {
     let all: Vec<_> = SOURCES.iter().map(|source| source.name).collect();
-    assert_eq!(READS.len(), 31);
+    assert_eq!(READS.len(), 32);
     assert_eq!(all.len(), READS.len() + 1);
     assert_eq!(DISK_TIMINGS.needs, ActivityMinutes::READ.source.needs);
     assert_eq!(all.iter().collect::<BTreeSet<_>>().len(), all.len());
     assert_eq!(&all[..4], ["tables", "columns", "workload", "system.query_log.timeline"]);
     assert_eq!(&all[READS.len() - 1..], ["system.query_log.families", culprit_model::coverage::sources::FILE_LATENCY]);
-    assert_eq!(OBSERVATION_SOURCES.len(), 27);
+    assert_eq!(OBSERVATION_SOURCES.len(), 28);
     assert!(OBSERVATION_SOURCES.iter().all(|(_, source)| all.contains(source)));
     assert!(READS.iter().all(|read| read.source_id().is_ok() && read.budget().validate().is_ok()));
     let recipes: Vec<_> = recipes().collect();
@@ -155,7 +155,7 @@ fn inventory_and_recipes_are_derived_from_the_same_reads() {
     assert_eq!(
         recipes.iter().map(|recipe| (recipe.id, recipe.version, recipe.budget.max_snapshot_rows)).collect::<Vec<_>>(),
         [
-            ("clickhouse.operational", 6, 2176),
+            ("clickhouse.operational", 7, 2176),
             ("clickhouse.recorded-execution", 6, 273),
             ("clickhouse.activity", 1, MOST_SESSIONS),
             ("clickhouse.current-request-work", 1, 1),
@@ -163,7 +163,7 @@ fn inventory_and_recipes_are_derived_from_the_same_reads() {
         ]
     );
     let ordered: Vec<_> = recipes[0].reads().map(|read| read.source.name).collect();
-    assert_eq!(ordered.len(), 18);
+    assert_eq!(ordered.len(), 19);
     assert_eq!(ordered[..17], scan_health_reads().map(|read| read.source.name).collect::<Vec<_>>());
     assert_eq!(
         &ordered[..5],
@@ -175,7 +175,7 @@ fn inventory_and_recipes_are_derived_from_the_same_reads() {
             "system.query_log.exceptions",
         ]
     );
-    assert_eq!(ordered.last(), Some(&source_id::CLICKHOUSE_QUERY_FAMILIES));
+    assert_eq!(ordered[17..], [source_id::CLICKHOUSE_SENDING_STOPS, source_id::CLICKHOUSE_QUERY_FAMILIES]);
 }
 
 #[test]
@@ -661,6 +661,19 @@ fn a_sample_belongs_to_its_run_only_while_that_could_run() {
     // Another record names the run without its times, so it can have begun long before.
     assert!(fits(Some(ClickHouseMention::Ran), "query-1", -60_000_000));
     assert!(!fits(Some(ClickHouseMention::Ran), "query-2", -60_000_000));
+}
+
+#[test]
+fn a_stop_belongs_to_a_capture_that_began_after_it() {
+    let ClickHouseObservation::SendingStop(row) = crate::test_capture::sending_stop("events", "ops") else {
+        unreachable!()
+    };
+    let from_us = culprit_model::parse_utc_instant(FROM).unwrap().timestamp_micros();
+    let fits = |ended_us: i64| {
+        let row = ClickHouseObservation::SendingStop(ClickHouseSendingStop { ended_us, ..row.clone() });
+        operational_point_fits(&database_capture(row.clone()).description, &row)
+    };
+    assert_eq!([from_us - 1, from_us].map(fits), [true, false]);
 }
 
 #[test]

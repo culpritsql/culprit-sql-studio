@@ -1,5 +1,5 @@
 use super::*;
-use crate::test_capture::node_statement;
+use crate::test_capture::{node_statement, sending_stop};
 use culprit_check_kit::incident_limit::Extent;
 use culprit_model::{ClientName, own_facts::ShareOwn};
 
@@ -420,6 +420,28 @@ fn a_statement_at_work_ended_in_the_five_minutes_before_the_look_or_while_it_was
     let five_minutes = 5 * 60 * 1_000_000;
     assert_eq!([-five_minutes, 0, 2_000_000].map(fits), [true; 3]);
     assert_eq!([-five_minutes - 1, 2_000_001].map(fits), [false; 2]);
+}
+
+#[test]
+fn a_stop_with_one_wrong_part_is_refused_whichever_it_is() {
+    let ClickHouseObservation::SendingStop(row) = sending_stop("events", "ops") else { unreachable!() };
+    assert!(row.is_valid());
+    assert!(ClickHouseSendingStop { query_id: None, ..row.clone() }.is_valid(), "it still says who it was");
+    let wrong: [fn(&mut ClickHouseSendingStop); 8] = [
+        |row| row.query_id = Some(String::new()),
+        |row| row.node.clear(),
+        |row| row.started_us = 0,
+        |row| row.ended_us = row.started_us - 1,
+        |row| row.table.clear(),
+        |row| row.family = "no number".into(),
+        |row| row.client = too_long_a_name(),
+        |row| row.sample = exchanged_text(),
+    ];
+    for (number, spoil) in wrong.into_iter().enumerate() {
+        let mut row = row.clone();
+        spoil(&mut row);
+        assert!(!row.is_valid(), "wrong part {number}");
+    }
 }
 
 #[test]

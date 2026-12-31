@@ -136,7 +136,8 @@ impl<Source: RowSource<Row>, Row: StoredRow> OwnConditions<Source, Row> for Clic
         let point = points.find(|(own, _)| *own == place).map(|(_, point)| point);
         let sources = read.source.operational_header().map_or(&[][..], |header| &header.sources);
         let meaning = point.and_then(|point| {
-            Some(RecordedMeaning { limitations: unread_work(point, sources), ..recorded_meaning(point, others)? })
+            let meaning = recorded_meaning(point, others)?;
+            Some(RecordedMeaning { limitations: unread_work(point, &meaning.at_work, sources), ..meaning })
         });
         meaning.map(Some).ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))
     }

@@ -50,6 +50,7 @@ mod incident;
 mod node_work;
 mod performance;
 mod plan_comparison;
+mod sending_stop;
 mod storage;
 use health::closed_minute;
 pub(crate) use health::minute_precedes_capture;
@@ -62,6 +63,7 @@ pub use performance::{ClickHouseQueryResources, valid_clickhouse_endpoint};
 pub use plan_comparison::{
     CLICKHOUSE_MAX_PLAN_NODES, CLICKHOUSE_PLAN_COMPARISON_SOURCE, ClickHouseOperatorShape, ClickHousePlanComparison,
 };
+pub use sending_stop::ClickHouseSendingStop;
 mod validation;
 mod workload;
 pub use workload::{CapturedWorkload, ClickHouseLoggedWork, ClickHousePopulation, ClickHousePopulationPart};
@@ -123,6 +125,7 @@ pub enum ClickHouseObservation {
     Replica(ClickHouseReplica),
     ReplicationTask(ClickHouseReplicationTask),
     DistributedQueue(ClickHouseDistributedQueue),
+    SendingStop(ClickHouseSendingStop),
     AsyncInsert(ClickHouseAsyncInsert),
 }
 
@@ -334,6 +337,7 @@ observation_sources! {
     ReplicationTask => source_id::CLICKHOUSE_REPLICATION_QUEUE,
     AsyncInsert => source_id::CLICKHOUSE_ASYNC_INSERTS,
     DistributedQueue => source_id::CLICKHOUSE_DISTRIBUTION_QUEUE,
+    SendingStop => source_id::CLICKHOUSE_SENDING_STOPS,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]

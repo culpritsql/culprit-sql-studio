@@ -22,6 +22,7 @@ fn export_engine_declarations() {
     crate::evidence::CurrentRequestWork::export(&config).unwrap();
     crate::evidence::ClickHouseDiskSpace::export(&config).unwrap();
     crate::evidence::ClickHouseDistributedQueue::export(&config).unwrap();
+    crate::evidence::ClickHouseSendingStop::export(&config).unwrap();
     crate::evidence::ClickHouseDistributedRegression::export(&config).unwrap();
     crate::evidence::ClickHouseExecution::export(&config).unwrap();
     crate::evidence::ClickHouseExecutionPressure::export(&config).unwrap();

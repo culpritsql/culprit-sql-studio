@@ -116,6 +116,17 @@ pub(crate) fn node_statement(number: u64, user: &str, had: [u64; 2], of_all: [u6
     .unwrap()
 }
 
+/// Who stopped this table from sending its rows. The run has the name of its user.
+pub(crate) fn sending_stop(table: &str, user: &str) -> ClickHouseObservation {
+    let grammar = culprit_clickhouse_portable::PROFILE.grammar();
+    serde_json::from_value(serde_json::json!({ "kind": "sending-stop", "observation": {
+        "node": "node", "database": "demo", "table": table, "query_id": user, "started_us": 1, "ended_us": 2,
+        "family": "7", "client": { "user": user },
+        "sample": DefinitionPayload::sql_with_grammar("SYSTEM STOP DISTRIBUTED SENDS", grammar),
+    } }))
+    .unwrap()
+}
+
 pub(crate) fn saved(rows: &[Row]) -> SavedRead<Infallible> {
     let mut sources = std::collections::BTreeMap::new();
     for row in rows {

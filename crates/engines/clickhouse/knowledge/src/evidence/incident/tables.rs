@@ -137,7 +137,7 @@ pub const DISTRIBUTED_SEND_BLOCKED: ClickHouseKind = ClickHouseKind {
     opened_by: crate::questions::OPERATIONAL,
     asks: Asks::OwnReport,
     limit: IncidentLimit::Once("rows don't reach the other nodes"),
-    responsible: who::REPLICATION,
+    responsible: who::BLOCKED_SENDS,
     names: &[],
     over: IncidentRecovery::Listed(AfterRestart::GoesOn),
     shown_by: |row| {

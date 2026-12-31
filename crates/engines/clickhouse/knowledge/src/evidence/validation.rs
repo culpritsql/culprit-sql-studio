@@ -36,6 +36,7 @@ impl ClickHouseObservation {
                 .qualified("from", &row.from)
                 .qualified("until", &row.until),
             Self::Execution(row) => row.focus.identity(),
+            Self::SendingStop(row) => row.identity(),
             Self::ExecutionPressure(row) => row.request.identity().qualified("profile_event", row.event.native_name()),
             Self::DistributedRegression(row) => NativeIdentity::new("clickhouse-distributed-regression-v1")
                 .qualified("node", &row.node)
@@ -184,6 +185,7 @@ impl ClickHouseObservation {
                 Self::PartEvent(row) => row.occurred_us > 0 && valid_key(&row.event),
                 Self::DistributedRegression(row) => row.is_valid(),
                 Self::ExecutionPressure(row) => row.is_valid(),
+                Self::SendingStop(row) => row.is_valid(),
                 Self::Execution(row) => row.is_valid(),
                 Self::ViewEvent(row) => row.is_valid(),
                 Self::QuerySample(row) => row.sampled_us > 0 && row.peak_memory_usage >= row.memory_usage,

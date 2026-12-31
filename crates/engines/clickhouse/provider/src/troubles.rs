@@ -252,7 +252,16 @@ const OF_TABLES: &[Of<OfTables>] = &[
     ("ReplicaReadOnly", OfTables::ReplicaIsReadOnly, "A replica reported read-only state", &[NETWORK]),
     ("ReplicaSessionExpired", OfTables::ReplicaLostItsSession, "A replica lost its Keeper session", &[NETWORK]),
     ("ReplicaDelay", OfTables::ReplicaIsLate, "A replica reported at least five minutes of delay", &[UNFINISHED]),
-    ("DistributedSendBlocked", OfTables::SendingIsBlocked, "A distributed insert queue is blocked", &[UNFINISHED]),
+    (
+        "DistributedSendBlocked",
+        OfTables::SendingIsBlocked,
+        "A distributed insert queue is blocked",
+        &[
+            "The server's log shows that it asked for exactly this, and that nothing has taken it back since.",
+            "SQL excerpt: SYSTEM STOP DISTRIBUTED SENDS orders_everywhere",
+            BY,
+        ],
+    ),
 ];
 
 /// Another log than the one of queries shows them, and names the run.

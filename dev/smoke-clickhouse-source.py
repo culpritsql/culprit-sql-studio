@@ -707,6 +707,45 @@ def verify_who_was_at_work(db):
           f"{row['threads_ms']} and later {reader['threads_ms']} ms of threads by {reader['by_user']}", flush=True)
 
 
+def verify_who_stopped_the_sending(db):
+    """The queue of a distributed table says that it's stopped. The log has the statement, however somebody wrote the table."""
+    password = uuid.uuid4().hex
+    db.ask("CREATE TABLE orders.received(n UInt64) ENGINE=MergeTree ORDER BY n")
+    db.ask("CREATE TABLE orders.sent AS orders.received ENGINE=Distributed('default', 'orders', 'received')")
+    db.ask(f"CREATE USER operator IDENTIFIED BY '{password}'")
+    db.ask("GRANT SYSTEM DISTRIBUTED SENDS ON *.* TO operator")
+    since = db.utc_now()
+    assert "SYNTAX_ERROR" in db.refused("SYSTEM STOP DISTRIBUTED SENDS"), "nobody can stop all tables at once"
+    db.ask("SELECT 'SYSTEM STOP DISTRIBUTED SENDS orders.sent'", database="orders")
+    for text, is_stop in [
+        ("SYSTEM STOP DISTRIBUTED SENDS orders.sent", 1),
+        ('/* over */ system start distributed sends "orders"."sent"', 0),
+        ("SYSTEM STOP\nDISTRIBUTED SENDS `sent`", 1),
+        ("SYSTEM/**/START/* a * b */DISTRIBUTED -- why\n SENDS # and who\n orders /* here */ . sent/* now */;", 0),
+        ("/* one */ SYSTEM STOP /* two */ DISTRIBUTED /* three\n*/ SENDS sent -- until later", 1),
+    ]:
+        db.ask(text, user="operator", password=password, database="orders")
+        if is_stop:
+            db.ask("INSERT INTO orders.sent SETTINGS prefer_localhost_replica=0, insert_distributed_sync=0 VALUES (1)")
+        db.write_logs()
+        rows = db.observe("sending_stops", since=since, until=db.utc_now(), row_limit=128, text_bytes=4096)
+        [row] = [row for row in rows if row["of_table"] == "sent"]
+        assert (int(row["is_stop"]), row["by_user"]) == (is_stop, "operator") and "sent" in row["statement"], (text, rows)
+        [queue] = [row for row in db.observe("distribution_queue") if row["table"] == "sent"]
+        assert int(queue["is_blocked"]) == is_stop and (int(queue["data_files"]) > 0 or not is_stop), (text, queue)
+    # Nobody can tell which table this one names, so the answer has it without one, and with nothing of its text.
+    db.ask("SYSTEM START DISTRIBUTED SENDS orders.`\\x73ent`")
+    db.write_logs()
+    rows = db.observe("sending_stops", since=since, until=db.utc_now(), row_limit=128, text_bytes=4096)
+    newest, older = rows
+    assert (newest["of_table"], newest["statement"], older["of_table"]) == ("", "", "sent"), rows
+    assert int(newest["ended_us"]) > int(older["ended_us"]), rows
+    [queue] = [row for row in db.observe("distribution_queue") if row["table"] == "sent"]
+    assert int(queue["is_blocked"]) == 0, queue
+    db.ask("SYSTEM START DISTRIBUTED SENDS orders.sent")
+    print(f"The sending was stopped by {row['by_user']} with {row['statement']!r}", flush=True)
+
+
 def verify_statement_texts(db):
     """The page shows the text of a query without its values, and none if the server has only a part of it. Says which of
     these queries it is whole for."""
@@ -914,6 +953,7 @@ def verify(image, provider_test, question_test, cli):
                                           "native_tests::scripted_rows::a_real_server_has_every_column_and_every_error_that_the_scripted_ones_answer_with")
                 report_pressure_read_cost(db)
         verify_who_was_at_work(db)
+        verify_who_stopped_the_sending(db)
         verify_distributed_regression(db)
         verify_cpu_slot_contention(db)
         verify_part_cleanup_observation(db)

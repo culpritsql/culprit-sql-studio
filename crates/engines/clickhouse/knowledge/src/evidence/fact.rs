@@ -109,6 +109,7 @@ impl ClickhouseFact {
                 ClickHouseObservation::NodeStatement(row) | ClickHouseObservation::RunningStatement(row) => {
                     row.redact_statement()
                 }
+                ClickHouseObservation::SendingStop(row) => row.redact_statement(),
                 // Names, IDs, states, clocks and counts. An exception has its name without its message.
                 ClickHouseObservation::NodeMinute(_)
                 | ClickHouseObservation::NodePressure(_)
@@ -181,6 +182,7 @@ impl ClickhouseFact {
                 ClickHouseObservation::NodeStatement(row) | ClickHouseObservation::RunningStatement(row) => {
                     fields.add(Sql, "observation/sample", &row.sample)
                 }
+                ClickHouseObservation::SendingStop(row) => fields.add(Sql, "observation/sample", &row.sample),
                 ClickHouseObservation::Execution(row) => {
                     if let Some(statement) = &row.statement {
                         fields.add(Sql, "observation/statement", statement);

@@ -121,6 +121,10 @@ struct Sent {
     replicas: Vec<ClickHouseReplica>,
     /// Its jobs waited for a worker in each of the last five minutes.
     has_busy_workers: bool,
+    /// The queues of these tables are stopped.
+    stopped: Vec<&'static str>,
+    /// Who stopped or started them.
+    stops: Vec<SendingStopRow>,
     /// The server refuses these with this error.
     refuses: Option<(&'static str, u32)>,
 }
@@ -137,6 +141,8 @@ impl Sent {
             sees_columns: Some(1),
             replicas: vec![],
             has_busy_workers: false,
+            stopped: vec![],
+            stops: vec![],
             refuses: None,
         }
     }
@@ -203,6 +209,21 @@ impl Session for Sent {
                 intervals: 58,
             };
             serde_json::json!([5, 4, 3, 2, 1].map(minute))
+        } else if statement == DistributionQueue::READ.statements[0] {
+            let queue = |table: &&str| ClickHouseDistributedQueue {
+                node: "node".into(),
+                database: "demo".into(),
+                table: (*table).into(),
+                queue_id: "ab".repeat(32),
+                is_blocked: 1,
+                error_count: 0,
+                data_files: 4,
+                data_compressed_bytes: 1,
+                last_error_seconds: 0,
+            };
+            serde_json::json!(self.stopped.iter().map(queue).collect::<Vec<_>>())
+        } else if statement == SendingStops::READ.statements[0] {
+            serde_json::json!(self.stops)
         } else if statement == NodeStatements::READ.statements[0] {
             serde_json::json!([at_work(400), NodeStatementRow { family: "8".into(), ..at_work(600) }])
         } else if statement == RunningStatements::READ.statements[0] {
@@ -211,6 +232,26 @@ impl Session for Sent {
             serde_json::json!([])
         };
         Ok(serde_json::to_vec(&serde_json::json!({ "data": rows })).unwrap())
+    }
+}
+
+/// The statement that stopped or started the sending of a table, so many seconds after the server started.
+fn sending(of_table: &str, is_stop: u8, at: i64) -> SendingStopRow {
+    let ended_us = fixture().clock().unwrap().timestamp_micros() - (i64::from(fixture().uptime_s) - at) * 1_000_000;
+    SendingStopRow {
+        node: "node".into(),
+        of_table: of_table.into(),
+        is_stop,
+        query_id: format!("run-{at}"),
+        family: "7".into(),
+        started_us: ended_us - 900,
+        ended_us,
+        by_user: "ops".into(),
+        application: "clickhouse-client".into(),
+        host: "::ffff:10.0.0.7".into(),
+        statement: "SYSTEM STOP DISTRIBUTED SENDS".into(),
+        statement_complete: 1,
+        statement_closed: 1,
     }
 }
 
@@ -273,7 +314,7 @@ fn a_recipe_declares_exactly_the_statements_that_its_captures_send() {
         for (version, selection) in
             VERSIONS.into_iter().flat_map(|version| selections().into_iter().map(move |one| (version, one)))
         {
-            let session = Sent { has_busy_workers: true, ..Sent::on(version) };
+            let session = Sent { has_busy_workers: true, stopped: vec!["orders"], ..Sent::on(version) };
             let open = || Ok(session.clone());
             let mut reader = CaptureReader::new(open, "localhost".into(), 8123, selection, &recipe.budget).unwrap();
             complete(reader.observe()).unwrap();
@@ -300,6 +341,84 @@ fn node_capture(session: Sent, budget: &CollectionBudget) -> (OperationalCapture
     let of_work = [NodeStatements::READ, RunningStatements::READ];
     let sent = of_work.iter().filter(|read| sent.contains(read.statements[0])).map(|read| read.source.name);
     (read, sent.collect())
+}
+
+#[test]
+fn only_a_database_with_a_stopped_queue_is_asked_who_stopped_it() {
+    let budget = recipes().find(|recipe| recipe.kind == RecipeKind::Operational).unwrap().budget;
+    let capture = |stopped: &[&'static str], refuses, budget: &CollectionBudget| {
+        let stops = [("orders", 1, 40), ("events", 0, 20), ("others", 1, 10)];
+        let stops = stops.map(|(table, is_stop, at)| sending(table, is_stop, at)).to_vec();
+        let session = Sent { stopped: stopped.to_vec(), stops, refuses, ..Sent::on(VERSIONS[1]) };
+        let selection = CaptureSelection::Operational(None);
+        let mut reader =
+            CaptureReader::new(|| Ok(session.clone()), "localhost".into(), 8123, selection, budget).unwrap();
+        let Capture::Operational(read) = complete(reader.observe()).unwrap() else { panic!("operational capture") };
+        assert!(complete(reader.verify()).unwrap(), "it leaves room for the last look at the server");
+        let sent = session.statements.lock().unwrap().contains(SendingStops::READ.statements[0]);
+        let coverage = read.sources.iter().find(|source| source.source == source_id::CLICKHOUSE_SENDING_STOPS);
+        let stops = read.records.iter().filter_map(|row| match row.observation()? {
+            ClickHouseObservation::SendingStop(stop) => Some((stop.table.clone(), stop.query_id.clone()?)),
+            _ => None,
+        });
+        (sent, stops.collect::<Vec<_>>(), coverage.map(|source| source.stopped))
+    };
+    assert_eq!(capture(&[], None, &budget), (false, vec![], None));
+    // Somebody has started the sending of one of them again since, so another reason stops it.
+    let stops = vec![("orders".to_owned(), "run-40".to_owned())];
+    assert_eq!(capture(&["orders", "events", "rows"], None, &budget), (true, stops, Some(None)));
+    let refused = capture(&["orders"], Some((SendingStops::READ.statements[0], 158)), &budget);
+    assert_eq!(refused, (true, vec![], Some(Some(CollectionStop::RowLimit))));
+}
+
+/// Which stopped tables name somebody, with the name of the run. The other text says why a table can lack one.
+fn who_stopped(stops: Vec<SendingStopRow>) -> (Vec<(String, Option<String>)>, Option<String>) {
+    let budget = recipes().find(|recipe| recipe.kind == RecipeKind::Operational).unwrap().budget;
+    let session = Sent { stopped: vec!["events", "orders"], stops, ..Sent::on(VERSIONS[1]) };
+    let selection = CaptureSelection::Operational(None);
+    let mut reader = CaptureReader::new(|| Ok(session.clone()), "localhost".into(), 8123, selection, &budget).unwrap();
+    let Capture::Operational(read) = complete(reader.observe()).unwrap() else { panic!("operational capture") };
+    let named = read.records.iter().filter_map(|row| match row.observation()? {
+        ClickHouseObservation::SendingStop(stop) => {
+            assert!(stop.sample.whole_text().is_some() && stop.client.user.is_some() && stop.client.host.is_some());
+            Some((stop.table.clone(), stop.query_id.clone()))
+        }
+        _ => None,
+    });
+    let source = read.sources.iter().find(|source| source.source == source_id::CLICKHOUSE_SENDING_STOPS).unwrap();
+    (named.collect(), source.missing_rows_message().map(|why| why.render()))
+}
+
+/// The client chooses the name of its run, so one of them must not cost the others.
+#[test]
+fn a_stop_with_a_strange_name_of_its_run_still_says_who_it_was() {
+    let good = sending("events", 1, 40);
+    let named = ("events".to_owned(), Some("run-40".to_owned()));
+    for strange in [String::new(), "x".repeat(513), "a\nb".into()] {
+        let row = SendingStopRow { query_id: strange, ..sending("orders", 1, 20) };
+        assert_eq!(who_stopped(vec![good.clone(), row]), (vec![named.clone(), ("orders".into(), None)], None));
+    }
+    // A row that names nobody at all is left out alone, and the source says so.
+    let unusable = SendingStopRow { family: "no number".into(), ..sending("orders", 1, 20) };
+    let (stops, why) = who_stopped(vec![good, unusable]);
+    assert_eq!(stops, [named]);
+    assert!(why.unwrap().starts_with("Culprit couldn't read some entries"));
+}
+
+/// It can be about any table. An older statement may no longer be the one that counts.
+#[test]
+fn nobody_is_blamed_for_a_stop_that_a_later_statement_may_have_ended() {
+    let rows =
+        |not_understood| vec![sending("events", 1, 40), sending("", 0, not_understood), sending("orders", 1, 20)];
+    let named = |table: &str, at: i64| (table.to_owned(), Some(format!("run-{at}")));
+    let (stops, why) = who_stopped(rows(30));
+    assert_eq!(stops, [named("events", 40)], "that of this table is newer");
+    assert!(why.unwrap().starts_with("Culprit couldn't read some entries"));
+    assert!(who_stopped(rows(40)).0.is_empty(), "nobody knows which of the two was the last one");
+    assert_eq!(who_stopped(rows(10)), (vec![named("events", 40), named("orders", 20)], None));
+    let (stops, why) = who_stopped(vec![sending("events", 1, 40), sending("", 0, 10)]);
+    assert_eq!(stops, [named("events", 40)]);
+    assert!(why.is_some(), "it can be the one about the other table");
 }
 
 #[test]
@@ -330,7 +449,7 @@ fn only_a_node_in_trouble_is_asked_who_was_at_work() {
     let (read, _) = node_capture(Sent { refuses, ..busy() }, &budget);
     assert_eq!(stopped(&read), [(0, Some(CollectionStop::RowLimit)), (1, None)]);
     let trouble = read.records.iter().filter_map(|row| row.observation()).find(|row| row.asks_for_work().is_some());
-    let said = crate::health::original::unread_work(trouble.unwrap(), &read.sources);
+    let said = crate::health::original::unread_work(trouble.unwrap(), &[], &read.sources);
     let said: Vec<_> = said.iter().map(culprit_model::i18n::Message::render).collect();
     assert!(said.len() == 1 && said[0].starts_with("The log was too busy to name statements"), "{said:?}");
     let (read, sent) = node_capture(busy(), &CollectionBudget { max_queries: IDENTITY_READS + 2, ..budget.clone() });
