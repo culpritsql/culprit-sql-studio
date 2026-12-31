@@ -16,7 +16,7 @@ use culprit_protocol::AnalyzedHour;
 
 const ORDERS: &str = "SELECT id FROM public.orders WHERE customer_id = $1";
 const STOCK: &str = "SELECT amount FROM public.stock WHERE article_id = $1";
-const NOW: &str = "2020-01-01T11:05:00Z";
+pub(super) const NOW: &str = "2020-01-01T11:05:00Z";
 
 /// Two users run the query of the orders. Nobody ran the last one in this hour.
 fn queries() -> [NativeQueryIdentity; 4] {
@@ -89,17 +89,17 @@ async fn listed_with(counters: &EvidenceCapture, texts: [DefinitionPayload; 4], 
     seal_stream(source, rows, EvidenceFamily::ObjectDefinitions, from, until).await
 }
 
-fn policy() -> ChecksSynthesizer {
+pub(super) fn policy() -> ChecksSynthesizer {
     let pipeline = Arc::new(culprit_core::analysis::Pipeline::builtin());
     let roster = Arc::new(culprit_portable_roster::builtin_roster());
     ChecksSynthesizer::new_in(pipeline, "controlled-busy-hour-1", roster).unwrap()
 }
 
-fn display() -> DerivedDisplayContext {
+pub(super) fn display() -> DerivedDisplayContext {
     DerivedDisplayContext { connection_alias: "orders".into(), environment: None, database_name: None }
 }
 
-fn analyzed(originals: &[&NativeProjection<'_>], earlier: &EarlierPages) -> AnalyzedHour {
+pub(super) fn analyzed(originals: &[&NativeProjection<'_>], earlier: &EarlierPages) -> AnalyzedHour {
     let earlier = EarlierAnalyses { hours: Some(earlier), ..EarlierAnalyses::default() };
     let hours = policy().replay(originals, NOW, &display(), vec![], earlier).unwrap().hours;
     let [hour] = <[_; 1]>::try_from(hours).unwrap();
@@ -107,7 +107,7 @@ fn analyzed(originals: &[&NativeProjection<'_>], earlier: &EarlierPages) -> Anal
 }
 
 /// The three hours before, with a tenth of the work.
-fn calm(page: &HourPage) -> Vec<HourPage> {
+pub(super) fn calm(page: &HourPage) -> Vec<HourPage> {
     let calm = |before| {
         let mut page = HourPage { hour: page.hour.earlier(before), ..page.clone() };
         for value in page.entries.values_mut() {
@@ -121,7 +121,7 @@ fn calm(page: &HourPage) -> Vec<HourPage> {
 }
 
 /// The incident that the hour opens.
-fn opened(counters: &NativeProjection<'_>, hour: &AnalyzedHour, before: Vec<HourPage>) -> DiagnosticEpisode {
+pub(super) fn opened(counters: &NativeProjection<'_>, hour: &AnalyzedHour, before: Vec<HourPage>) -> DiagnosticEpisode {
     let references = (0..counters.records().len()).map(|row| counters.reference(row).unwrap()).collect::<Vec<_>>();
     let rows = references.iter().zip(counters.records());
     let rows = rows.map(|(reference, row)| DiagnosticOriginalRow { reference, record: &row.row().record });
