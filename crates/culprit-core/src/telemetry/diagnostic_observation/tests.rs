@@ -43,6 +43,7 @@ mod investigations;
 mod limits;
 mod log_rate;
 mod long_runs;
+mod one_target;
 mod page_read_once;
 mod page_waiters;
 mod page_writers;

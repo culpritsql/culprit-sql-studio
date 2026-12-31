@@ -31,7 +31,7 @@ use culprit_protocol::ActivityWaitClass;
 use culprit_protocol::activity::{ChainAnswer, ChainMember, MemoryQueue, QueryMemory};
 use culprit_protocol::collector_fleet::MissingIdentity;
 
-fn memory_actor() -> ActivityObservation {
+pub(super) fn memory_actor() -> ActivityObservation {
     let mut row = actor();
     row.blocking_status = ActivityBlockingStatus::Unknown;
     let wait = row.wait.as_mut().unwrap();
