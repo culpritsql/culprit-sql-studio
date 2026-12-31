@@ -184,9 +184,10 @@ fn bounded_filter_context_is_exact_or_explicitly_withheld_and_secrets_never_ente
     assert_eq!(point.properties["replicate_ignore_db"], "");
     assert_eq!(point.properties["withheld_fields"], "replicate_wild_do_table");
     assert!(!point.properties.contains_key("replicate_wild_do_table"));
+    // Logins are shown, also when the source refuses this one. Nothing else of how it logs in is.
+    assert_eq!(point.properties["source_user"], "PRIVATE_LOGIN_CANARY");
     let json = serde_json::to_string(&point).unwrap();
     for private in [
-        "PRIVATE_LOGIN_CANARY",
         "PRIVATE_PASSWORD_CANARY",
         "PRIVATE_KEY_PATH_CANARY",
         "PRIVATE_ERROR_SQL_CANARY",

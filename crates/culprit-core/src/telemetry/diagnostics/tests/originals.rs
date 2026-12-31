@@ -652,7 +652,13 @@ fn a_stopped_default_channel_cannot_borrow_another_replication_channel_receipt()
     let matches = |name: &str| {
         accepts_native_row(
             ProviderIncident::Engine(EngineIncident::Mysql(MysqlDiagnosticIncident::ChannelStopped(
-                MysqlChannelFailure { channel: String::new(), receiver: Some(1236), applier: None },
+                MysqlChannelFailure {
+                    channel: String::new(),
+                    receiver: Some(1236),
+                    applier: None,
+                    refused_login: None,
+                    source_purged: false,
+                },
             ))),
             NativeRecordIdentity::Replication {
                 source: culprit_mysql_knowledge::replication_trends::CHANNEL_SOURCE.into(),
@@ -722,7 +728,9 @@ fn native_incidents_cannot_borrow_a_different_familys_fields() {
     for value in [
         serde_json::json!({"kind":"checksum-failure","at":"2026-03-05T00:00:00Z"}),
         serde_json::json!({"kind":"slot-lost","slot":"ledger","reason":"wal_removed"}),
-        serde_json::json!({"kind":"channel-stopped","channel":"","receiver":1236,"applier":null}),
+        serde_json::json!({
+            "kind":"channel-stopped","channel":"","receiver":1236,"applier":null,"refused_login":null,"source_purged":false
+        }),
         serde_json::json!({"kind":"movement-suspended","group":"g","database":"d","replica":"r","reason":null}),
         serde_json::json!({"kind":"agent-job-failed","job":"aa100000-0000-0000-0000-000000000001","run":"431"}),
         serde_json::json!({"kind":"tserver-memory-limit","node":"yb-1","used":"4310695936","limit":"4294967296"}),

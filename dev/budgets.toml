@@ -81,9 +81,9 @@ approvals-without-numbers = 4
 # - ClickHouse, a query that got slower: whether its own work grew or somebody else held it up.
 # - ClickHouse, a busy node: which queries have the threads. Late merges: which inserts make the parts. A full disk: who
 #   wrote the most. A failure after the query: whose query it was. Late replication: which task or node holds it up.
-# - MySQL, a stopped channel: who wrote on the replica. Write conflicts: which transactions met.
+# - MySQL, write conflicts: which transactions met.
 # - PostgreSQL, the errors of a subscription: whose change was in the way.
-unnamed-culprits = 10
+unnamed-culprits = 9
 
 # Texts that belong to an engine's package but that shared code says, counted once for each package that says them. Such
 # code decides what an engine's sentence means, so it belongs to the engine too. A text that only another engine says lies

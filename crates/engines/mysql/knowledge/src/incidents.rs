@@ -2,15 +2,17 @@
 use culprit_check_kit::{
     declared_incident::{CaseKind, CaseWords, DeclaredCase, IncidentCase},
     incident_limit::{Extent, IncidentLimit},
+    named_parts::Names,
 };
 use culprit_model::i18n::MessageValue;
-use culprit_model::{i18n::Message, message};
+use culprit_model::{derived_diagnosis::DerivedPartKind, i18n::Message, message};
 use std::collections::BTreeMap;
 
 use culprit_model::{MeasurementScope, SharedResourceKind};
 use culprit_model::{NativeIdentity, ids::valid_evidence_key as valid_key, resources::SequenceCapacity};
 use culprit_protocol::{
     CollectionTarget, NativeRecordIdentity, SourcePartition,
+    derived_diagnosis::responsibility::{PartEvidence, PartName},
     diagnostic_revision::{AfterRestart, IncidentRecovery},
     own_incidents::{IncidentDetail, IncidentFamily},
     recipes::{Asks, First, Opener},
@@ -121,7 +123,14 @@ pub struct MysqlChannelFailure {
     pub channel: String,
     pub receiver: Option<u32>,
     pub applier: Option<u32>,
+    /// The login of this server that its source refused.
+    pub refused_login: Option<String>,
+    /// The source had already removed transactions that this server still needs.
+    pub source_purged: bool,
 }
+
+/// Access denied.
+const REFUSED: u32 = 1045;
 
 pub fn channel_failure(data: &impl ChannelMeasurements) -> Option<MysqlChannelFailure> {
     let channel = channel_name(data)?;
@@ -131,6 +140,8 @@ pub fn channel_failure(data: &impl ChannelMeasurements) -> Option<MysqlChannelFa
         channel: channel.to_owned(),
         receiver,
         applier,
+        refused_login: data.property("source_user").filter(|_| receiver == Some(REFUSED)).map(str::to_owned),
+        source_purged: MysqlPurgedGtids::from_channel(data).is_some(),
     })
 }
 
@@ -151,7 +162,19 @@ impl DeclaredCase for MysqlChannelFailure {
         asks: Asks::OwnReport,
         limit: IncidentLimit::Once("the replica gets no more changes"),
         responsible: crate::who::CHANNEL,
-        names: &[],
+        names: &[
+            Names::Part {
+                kind: DerivedPartKind::Login,
+                shown_by: PartEvidence::EngineReported,
+                name: |failure| failure.refused_login.as_deref().map(PartName::new),
+            },
+            // Somebody can also have removed the logs by hand.
+            Names::Part {
+                kind: DerivedPartKind::Setting,
+                shown_by: PartEvidence::Likely,
+                name: |failure| failure.source_purged.then(|| PartName::new("binlog_expire_logs_seconds")),
+            },
+        ],
         // The server is started again, but the source of a channel is as it was.
         over: IncidentRecovery::CompleteScope(AfterRestart::GoesOn),
         shown_by: |failure| failure.names_an_error().then(Extent::default),
@@ -200,6 +223,8 @@ impl MysqlChannelFailure {
             && (self.receiver.is_some() || self.applier.is_some())
             && self.receiver != Some(0)
             && self.applier != Some(0)
+            && self.refused_login.as_ref().is_none_or(|login| self.receiver == Some(REFUSED) && valid_key(login))
+            && (!self.source_purged || MysqlPurgedGtids::for_receiver(&self.channel, self.receiver).is_some())
     }
 }
 
@@ -241,7 +266,7 @@ impl MysqlChannelFailure {
         match (self.receiver, self.applier) {
             (_, Some(1062)) => message!("incident.native.channel.duplicate"),
             (_, Some(1032)) => message!("incident.native.channel.missing"),
-            (Some(1045), _) => message!("incident.native.channel.denied"),
+            (Some(REFUSED), _) => message!("incident.native.channel.denied"),
             _ => message!("incident.native.channel.next"),
         }
     }
@@ -346,6 +371,7 @@ mod tests {
     struct Receiver {
         identity: NativeIdentity,
         state: &'static str,
+        error: u64,
         marker: Option<&'static str>,
         auto_position: u64,
     }
@@ -362,23 +388,40 @@ mod tests {
                 "channel" => Some(""),
                 "io_running" => Some(self.state),
                 "sql_running" => Some("Yes"),
+                "source_user" => Some("repl"),
                 MysqlPurgedGtids::PROPERTY => self.marker,
                 _ => None,
             }
         }
         fn gauge(&self, key: &str, unit: ChannelUnit, native_fields: &[&str]) -> Option<u64> {
             match (key, unit, native_fields) {
-                ("io-error-code", ChannelUnit::Count, ["last_io_errno"]) => Some(1236),
+                ("io-error-code", ChannelUnit::Count, ["last_io_errno"]) => Some(self.error),
                 ("auto-position", ChannelUnit::Count, ["auto_position"]) => Some(self.auto_position),
                 _ => None,
             }
         }
     }
 
+    fn stopped_with(error: u64, marker: Option<&'static str>) -> Receiver {
+        Receiver { identity: NativeIdentity::new("\"\""), state: "No", error, marker, auto_position: 1 }
+    }
+
+    /// Every channel has a login, so only the error says that it had a part.
+    #[test]
+    fn a_failure_has_the_login_only_if_that_was_refused_and_the_purge_only_if_the_server_said_it() {
+        let failure = |error, marker| {
+            let failure = channel_failure(&stopped_with(error, marker)).unwrap();
+            (failure.receiver.unwrap(), failure.refused_login, failure.source_purged)
+        };
+        assert_eq!(failure(1045, None), (1045, Some("repl".into()), false));
+        assert_eq!(failure(2003, None), (2003, None, false));
+        assert_eq!(failure(1236, None), (1236, None, false));
+        assert_eq!(failure(1236, Some(MysqlPurgedGtids::SOURCE_ERROR)), (1236, None, true));
+    }
+
     #[test]
     fn receiver_error_alone_never_establishes_a_first_party_purged_gtid_verdict() {
-        let mut receiver =
-            Receiver { identity: NativeIdentity::new("\"\""), state: "No", marker: None, auto_position: 1 };
+        let mut receiver = stopped_with(1236, None);
         assert_eq!(channel_failure(&receiver).unwrap().receiver, Some(1236));
         assert!(MysqlPurgedGtids::from_channel(&receiver).is_none());
         receiver.marker = Some(MysqlPurgedGtids::SOURCE_ERROR);
@@ -396,9 +439,14 @@ mod tests {
 
     #[test]
     fn a_stopped_channel_has_the_number_of_an_error_and_never_zero() {
-        let names_an_error = |channel: &str, receiver, applier| {
-            MysqlChannelFailure { channel: channel.into(), receiver, applier }.names_an_error()
+        let failure = |channel: &str, receiver, applier| MysqlChannelFailure {
+            channel: channel.into(),
+            receiver,
+            applier,
+            refused_login: None,
+            source_purged: false,
         };
+        let names_an_error = |channel: &str, receiver, applier| failure(channel, receiver, applier).names_an_error();
         // The default channel has an empty name.
         for channel in ["", "east"] {
             for (receiver, applier) in [(Some(1236), None), (None, Some(1062)), (Some(1236), Some(1062))] {
@@ -409,6 +457,15 @@ mod tests {
             }
         }
         assert!(!names_an_error("a\nb", Some(1236), None));
+        // Only an error about it says that a login was refused, or that the source removed something.
+        for (receiver, login, purged) in [(1045, true, false), (1236, false, true), (2003, false, false)] {
+            let named = |refused_login: Option<&str>, source_purged| {
+                let refused_login = refused_login.map(str::to_owned);
+                MysqlChannelFailure { refused_login, source_purged, ..failure("east", Some(receiver), None) }
+                    .names_an_error()
+            };
+            assert_eq!((named(Some("repl"), false), named(None, true)), (login, purged), "{receiver}");
+        }
     }
 
     #[test]

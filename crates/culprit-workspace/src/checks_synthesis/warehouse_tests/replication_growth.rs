@@ -391,6 +391,10 @@ async fn a_stopped_receiver_replays_its_sources_gtid_refusal_and_recovery_option
     let mut without_reason = serde_json::to_value(report).unwrap();
     assert!(without_reason.as_object_mut().unwrap().remove("verdict").is_some());
     generic.report = Some(serde_json::from_value(without_reason).unwrap());
+    let signal = serde_json::to_string(&generic.signal).unwrap();
+    assert!(signal.contains(r#""source_purged":true"#), "the incident itself has the reason too");
+    let signal = signal.replace(r#""source_purged":true"#, r#""source_purged":false"#);
+    generic.signal = serde_json::from_str(&signal).unwrap();
     assert!(generic.report_matches_observation(original.source(), &generic_error));
     // The same generic answer cannot erase a specific verdict present in the sealed source.
     assert!(!generic.report_matches_observation(original.source(), original.records()[0].row()));

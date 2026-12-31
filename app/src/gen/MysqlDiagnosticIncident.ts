@@ -8,7 +8,15 @@ import type { MysqlConnectionRefusalInterval } from "./MysqlConnectionRefusalInt
 import type { MysqlDigestRegression } from "./MysqlDigestRegression";
 import type { ReplicationMemberInterval } from "./ReplicationMemberInterval";
 
-export type MysqlDiagnosticIncident = { "kind": "channel-stopped" } & { channel: string, receiver: number | null, applier: number | null, } | { "kind": "mysql-digest-regression", regression: MysqlDigestRegression, } | { "kind": "connection-refusals", interval: MysqlConnectionRefusalInterval, } | { "kind": "innodb-purge-backlog", crossing: InnodbPurgeBacklog, } | { "kind": "innodb-waits", interval: InnodbWaitInterval, } | { "kind": "replication-member-change", interval: ReplicationMemberInterval, } | { "kind": "auto-increment-boundary" } & { column: string, remaining_steps?: number, } | { "kind": "thread-pool-group-stalled" } & { group: number, run: string | null, running: GroupSessions, } | { "kind": "galera-non-primary" } | { "kind": "galera-disconnected" } | { "kind": "group-member-unreachable" } & { member: GroupMemberName, 
+export type MysqlDiagnosticIncident = { "kind": "channel-stopped" } & { channel: string, receiver: number | null, applier: number | null, 
+/**
+ * The login of this server that its source refused.
+ */
+refused_login: string | null, 
+/**
+ * The source had already removed transactions that this server still needs.
+ */
+source_purged: boolean, } | { "kind": "mysql-digest-regression", regression: MysqlDigestRegression, } | { "kind": "connection-refusals", interval: MysqlConnectionRefusalInterval, } | { "kind": "innodb-purge-backlog", crossing: InnodbPurgeBacklog, } | { "kind": "innodb-waits", interval: InnodbWaitInterval, } | { "kind": "replication-member-change", interval: ReplicationMemberInterval, } | { "kind": "auto-increment-boundary" } & { column: string, remaining_steps?: number, } | { "kind": "thread-pool-group-stalled" } & { group: number, run: string | null, running: GroupSessions, } | { "kind": "galera-non-primary" } | { "kind": "galera-disconnected" } | { "kind": "group-member-unreachable" } & { member: GroupMemberName, 
 /**
  * How many members the group had, with this one.
  */

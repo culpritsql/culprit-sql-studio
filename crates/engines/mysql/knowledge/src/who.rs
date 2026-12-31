@@ -5,7 +5,13 @@ use culprit_model::{
 };
 use culprit_protocol::derived_diagnosis::responsibility::{PartEvidence, Responsibility, Suspect};
 /// Replication stopped. The error can come from a write on either server or from a setting.
-pub const CHANNEL: Responsibility = Responsibility::Unnamed { missing: || message!("who.mysql.channel") };
+pub const CHANNEL: Responsibility = Responsibility::OneOf {
+    who: &[
+        Suspect::Part(DerivedPartKind::Login, PartEvidence::EngineReported),
+        Suspect::Part(DerivedPartKind::Setting, PartEvidence::Likely),
+    ],
+    unknown: || message!("who.mysql.channel"),
+};
 
 /// New connections were refused.
 pub const REFUSED_CONNECTIONS: Responsibility = Responsibility::OneOf {

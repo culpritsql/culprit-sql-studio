@@ -396,6 +396,7 @@ fn a_shared_mysql_channel_names_its_source_and_hides_a_password_in_its_state() {
             ("channel", "REPLICATION-PRIVATE-channel"),
             ("source_host", "REPLICATION-PRIVATE-source.example"),
             ("source_uuid", "REPLICATION-PRIVATE-source-uuid"),
+            ("source_user", "REPLICATION-PRIVATE-login"),
             ("source_log_file", "/REPLICATION-PRIVATE/mysql-bin.000001"),
             ("relay_source_log_file", "/REPLICATION-PRIVATE/mysql-bin.000001"),
             ("relay_log_file", "/REPLICATION-PRIVATE/relay.000002"),

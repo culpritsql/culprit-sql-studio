@@ -127,6 +127,8 @@ pub(crate) const OPTIONAL_PROPERTIES: &[(&str, &[&str])] = &[
     ("sql_running_state", &["replica_sql_running_state", "slave_sql_running_state"]),
     ("sql_state", &["slave_sql_state"]),
     ("source_uuid", &["source_uuid", "master_uuid"]),
+    // Whoever this server logs in as on its source.
+    ("source_user", &["source_user", "master_user"]),
     ("source_log_file", &["source_log_file", "master_log_file"]),
     ("relay_source_log_file", &["relay_source_log_file", "relay_master_log_file"]),
     ("relay_log_file", &["relay_log_file"]),

@@ -203,7 +203,7 @@ fn privacy_and_reference_projection_never_copy_error_sql_gtid_sets_or_claim_an_a
     let mut raw = row(Some("No"), Some("No"), &[("io-error-code", 1045)]);
     sample_mut(&mut raw).measurements.properties.extend([
         ("last_io_error".into(), "PRIVATE_ERROR_SQL_CANARY".into()),
-        ("source_user".into(), "PRIVATE_LOGIN_CANARY".into()),
+        ("source_user".into(), "LOGIN_CANARY".into()),
         ("source_password".into(), "PRIVATE_PASSWORD_CANARY".into()),
         ("retrieved_gtid_set".into(), "PRIVATE_GTID_SET_CANARY".into()),
     ]);
@@ -215,11 +215,11 @@ fn privacy_and_reference_projection_never_copy_error_sql_gtid_sets_or_claim_an_a
     assert!(explanation.session.is_none());
     assert!(explanation.unresolved_session_id.is_none());
     let json = serde_json::to_string(&explanation).unwrap();
-    for canary in
-        ["PRIVATE_ERROR_SQL_CANARY", "PRIVATE_LOGIN_CANARY", "PRIVATE_PASSWORD_CANARY", "PRIVATE_GTID_SET_CANARY"]
-    {
+    for canary in ["PRIVATE_ERROR_SQL_CANARY", "PRIVATE_PASSWORD_CANARY", "PRIVATE_GTID_SET_CANARY"] {
         assert!(!json.contains(canary), "{canary}");
     }
+    // A login is a name, and the channel is shown with the one that it uses.
+    assert_eq!(field(&explanation, "source_user").value.as_deref(), Some("LOGIN_CANARY"));
     assert!(!json.contains("measurements"));
 }
 

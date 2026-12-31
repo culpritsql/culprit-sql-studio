@@ -192,6 +192,7 @@ fn configuration(sample: &NativeSample) -> ReplicationFieldGroup {
         title: t!("view.replication.mysql.group.configuration"),
         fields: vec![
             native("source_uuid", t!("view.replication.mysql.field.source_uuid"), property(sample, "source_uuid")),
+            native("source_user", t!("view.replication.mysql.field.source_user"), property(sample, "source_user")),
             native(
                 "source-server-id",
                 t!("view.replication.mysql.field.source_id"),

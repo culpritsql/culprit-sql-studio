@@ -464,6 +464,7 @@
   "view.replication.mysql.field.source_id": "Native source server ID",
   "view.replication.mysql.field.source_log_file": "Received source log file",
   "view.replication.mysql.field.source_port": "Source port",
+  "view.replication.mysql.field.source_user": "Login on the source",
   "view.replication.mysql.field.source_uuid": "Native source UUID",
   "view.replication.mysql.field.sql_error": "Last recorded applier error code",
   "view.replication.mysql.field.sql_error_time": "Last applier error time (offset not recorded)",
