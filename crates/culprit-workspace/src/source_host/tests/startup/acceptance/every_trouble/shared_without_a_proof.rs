@@ -4,7 +4,6 @@
 const NOT_WRITTEN: &str = "No scripted or real server causes it in a running collector yet.";
 
 pub(super) const SHARED_WITHOUT_A_PROOF: &[(&str, &str, &[&str])] = &[
-    ("postgres", NOT_WRITTEN, &["HeavyStatement"]),
     ("postgres", "Its log is a file, and only an operator knows where that is.", &["LoggedFailure"]),
     ("mysql", NOT_WRITTEN, &["LongRequest", "Deadlock"]),
     ("mariadb", NOT_WRITTEN, &["LongRequest", "ClientWait", "Deadlock"]),
@@ -13,6 +12,5 @@ pub(super) const SHARED_WITHOUT_A_PROOF: &[(&str, &str, &[&str])] = &[
         "A test at a real node opens it and reads who had the row, but doesn't wait for its end.",
         &["LockWait"],
     ),
-    ("yugabyte", NOT_WRITTEN, &["LongRequest", "HeavyStatement"]),
     ("clickhouse", NOT_WRITTEN, &["LongRequest", "HeavyStatement"]),
 ];

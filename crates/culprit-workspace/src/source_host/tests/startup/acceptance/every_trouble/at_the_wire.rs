@@ -34,6 +34,7 @@ macro_rules! each_alone {
 each_alone! {
     postgresql_client_wait: "postgres", "ClientWait", "postgres.activity";
     postgresql_long_request: "postgres", "LongRequest", "postgres.activity";
+    postgresql_heavy_statement: "postgres", "HeavyStatement", "postgres.statement-counters";
     postgresql_transaction_metadata_wait: "postgres", "TransactionMetadataWait", "postgres.activity";
     postgresql_slot_lost: "postgres", "SlotLost", "postgres.replication";
     postgresql_cleanup_horizon: "postgres", "PostgresCleanupHorizon", "postgres.cleanup";
@@ -65,6 +66,8 @@ each_alone! {
     mariadb_galera_disconnected: "mariadb", "GaleraDisconnected", "mariadb.galera";
     mariadb_thread_pool_stalled: "mariadb", "ThreadPoolGroupStalled", "mariadb.thread-pool";
     yugabytedb_client_wait: "yugabyte", "ClientWait", "yugabyte.activity";
+    yugabytedb_long_request: "yugabyte", "LongRequest", "yugabyte.activity";
+    yugabytedb_heavy_statement: "yugabyte", "HeavyStatement", "yugabyte.statement-counters";
     yugabytedb_storage_wait: "yugabyte", "YsqlStorageWait", "yugabyte.operational";
     yugabytedb_held_rows: "yugabyte", "YsqlLockWait", "yugabyte.operational";
     yugabytedb_memory_limit: "yugabyte", "TserverMemoryLimit", "yugabyte.operational";

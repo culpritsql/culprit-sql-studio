@@ -1,16 +1,19 @@
 //! What every server of these tests says about its statements, its settings and its tables. No trouble shows in them.
-use super::database::{DATABASE_OID, Database, Fields, iso, rows, rows_or, some};
+use super::database::{DATABASE_OID, Database, Fields, Release, iso, rows, rows_or, some};
 use culprit_pgwire::scripted_server::Reply;
 use serde_json::json;
-use std::time::Duration;
+use std::{collections::BTreeMap, time::Duration};
 
-/// The columns of `pg_stat_statements` 1.12, which PostgreSQL 18 ships, with the counters of one statement. The files that
-/// create the view: https://github.com/postgres/postgres/tree/REL_18_STABLE/contrib/pg_stat_statements
+/// The one statement that the server has counted.
+pub(super) const QUERY: &str = "6012345678901234567";
+/// The columns of `pg_stat_statements` 1.12, which PostgreSQL 18 ships, with the counters of that statement. Those without a
+/// value depend on the database. The files that create the view:
+/// https://github.com/postgres/postgres/tree/REL_18_STABLE/contrib/pg_stat_statements
 const STATEMENT: &[(&str, &str)] = &[
     ("userid", "16391"),
     ("dbid", ""),
     ("toplevel", "true"),
-    ("queryid", "6012345678901234567"),
+    ("queryid", QUERY),
     ("query", "SELECT o.id FROM orders o WHERE o.customer_id = $1 FOR UPDATE"),
     ("plans", "0"),
     ("total_plan_time", "0"),
@@ -18,13 +21,13 @@ const STATEMENT: &[(&str, &str)] = &[
     ("max_plan_time", "0"),
     ("mean_plan_time", "0"),
     ("stddev_plan_time", "0"),
-    ("calls", "91204"),
-    ("total_exec_time", "45602"),
+    ("calls", ""),
+    ("total_exec_time", ""),
     ("min_exec_time", "0.25"),
     ("max_exec_time", "4.5"),
     ("mean_exec_time", "0.5"),
     ("stddev_exec_time", "0.125"),
-    ("rows", "91204"),
+    ("rows", ""),
     ("shared_blks_hit", "364816"),
     ("shared_blks_read", "310"),
     ("shared_blks_dirtied", "20114"),
@@ -41,7 +44,7 @@ const STATEMENT: &[(&str, &str)] = &[
     ("local_blk_write_time", "0"),
     ("temp_blk_read_time", "0"),
     ("temp_blk_write_time", "0"),
-    ("wal_records", "91204"),
+    ("wal_records", ""),
     ("wal_fpi", "14"),
     ("wal_bytes", "5472240"),
     ("wal_buffers_full", "0"),
@@ -101,12 +104,18 @@ const SETTINGS: &[(&str, &str, Option<&str>, &str)] = &[
 /// Without it, a slot would never lose its log.
 const KEPT_LOG_MB: &str = "1024";
 
+/// The columns of the view in this release, with their values.
+fn columns(release: &Release) -> impl Iterator<Item = (&'static str, &'static str)> {
+    let renamed = release.renamed.iter().copied().collect::<BTreeMap<_, _>>();
+    STATEMENT.iter().filter_map(move |(name, value)| Some((renamed.get(name).copied().unwrap_or(Some(*name))?, *value)))
+}
+
 /// What the read of the database's own facts says about the extension.
-pub(super) fn extension() -> Fields {
-    let columns: Vec<_> = STATEMENT.iter().map(|(name, _)| *name).collect();
+pub(super) fn extension(release: &Release) -> Fields {
+    let columns: Vec<_> = columns(release).map(|(name, _)| name).collect();
     vec![
         ("pgss_max_entries", some(5_000)),
-        ("pgss_version", some("1.12")),
+        ("pgss_version", some(release.extension)),
         ("pgss_schema", some("public")),
         ("pgss_columns", some(json!(columns))),
         ("pgss_info", some("t")),
@@ -131,13 +140,15 @@ pub(super) fn answers(database: &Database, sql: &str, asked_about: &[String]) ->
 /// The one statement, or what the server says about the number of its statements.
 fn statements(database: &Database, sql: &str) -> Reply {
     let since = iso(database.at.lasts_from - Duration::from_secs(30 * 86_400));
-    let known = STATEMENT.iter().map(|(name, value)| {
-        let value = match *name {
+    let known = columns(database.release).map(|(name, value)| {
+        let value = match name {
             "dbid" => some(DATABASE_OID),
             "stats_since" | "minmax_stats_since" => some(&since),
+            "calls" | "rows" | "wal_records" => some(database.calls),
+            "total_exec_time" => some(database.calls / 2),
             _ => some(value),
         };
-        (*name, value)
+        (name, value)
     });
     let own = [
         ("observed_at", some(database.now())),

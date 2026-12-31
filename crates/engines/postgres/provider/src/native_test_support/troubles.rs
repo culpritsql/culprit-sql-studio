@@ -1,6 +1,5 @@
-//! The kinds of incidents that only PostgreSQL has, each with a server that has its trouble. A long request and one that
-//! waits for its client are here too, because PostgreSQL shows their statement and that wait in a way of its own. A test of
-//! the whole collector causes them all.
+//! The kinds of incidents that only PostgreSQL has, each with a server that has its trouble. Those that every engine can
+//! have are here too, as PostgreSQL shows them. A test of the whole collector causes them all.
 use culprit_pgwire::scripted_server::{Reply, Server};
 use culprit_protocol::CollectionSubject;
 use culprit_read::scripted_trouble::{Dialled, Running, Stage, Trouble, UnknownStatements};
@@ -17,6 +16,10 @@ mod tests;
 
 const MINUTE: Duration = Duration::from_secs(60);
 const HOUR: Duration = Duration::from_secs(3_600);
+/// What a statement did in an hour is compared with the three hours before, and three quiet ones end it. The first and the
+/// last of them have to be read in full.
+const ONE_OF_SEVEN_HOURS: [Duration; 3] =
+    [Duration::from_secs(3 * 3_600 + 600), HOUR, Duration::from_secs(3 * 3_600 + 600)];
 /// The scripted server has no certificate.
 const WITHOUT_TLS: (&str, &str) = ("sslmode", "disable");
 /// The only one that happens to a whole server.
@@ -55,6 +58,23 @@ pub fn troubles() -> Vec<Trouble> {
                 if let Some(runs_for) = runs_for.filter(|_| shop.at.stage() != Stage::Over) {
                     shop.sessions.push(shop.active(4_720, runs_for));
                 }
+            })
+        },
+        Trouble {
+            title: "One statement had ",
+            who: &[
+                "This statement is responsible for this work, which the server measured.",
+                "SQL excerpt: SELECT o.id FROM orders o WHERE o.customer_id = ? FOR UPDATE",
+            ],
+            stages: ONE_OF_SEVEN_HOURS,
+            ..trouble("HeavyStatement", "postgres.statement-counters", |shop| {
+                shop.release = &database::RELEASE_16;
+                // It runs more than twice as often for an hour. Then it needs 480 seconds of it, and else 215.
+                let more = (shop.at.now.min(shop.at.over_from) - shop.at.lasts_from).num_seconds().max(0);
+                shop.counts_calls_for(215, (shop.at.now - shop.at.lasts_from).num_seconds() + 30 * 86_400);
+                shop.counts_calls_for(265, more);
+                // A poll meets one of its runs, and each of them is short.
+                shop.sessions.push(shop.active(4_720, Duration::from_millis(1)));
             })
         },
         Trouble {

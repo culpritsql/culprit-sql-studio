@@ -13,7 +13,51 @@ use std::{collections::BTreeMap, time::Duration};
 
 pub(super) const DATABASE: &str = "shop";
 pub(super) const DATABASE_OID: &str = "16384";
-const VERSION: &str = "180000";
+
+/// What differs between the releases that these tests play.
+pub(super) struct Release {
+    version: &'static str,
+    build: &'static str,
+    pub(super) extension: &'static str,
+    /// The columns of `pg_stat_statements` that this one has under another name, or not at all.
+    pub(super) renamed: &'static [(&'static str, Option<&'static str>)],
+    /// The function that tells the last value of a sequence.
+    last_value: &'static str,
+    /// Where that function keeps its lock until the statement ends, the reader first asks how many more the server has room
+    /// for.
+    free_places: Option<u32>,
+}
+
+const CURRENT: Release = Release {
+    version: "180000",
+    build: "PostgreSQL 18.0 on x86_64-pc-linux-gnu, compiled by gcc 13.2.0, 64-bit",
+    extension: "1.12",
+    renamed: &[],
+    last_value: "pg_catalog.pg_get_sequence_data(",
+    free_places: None,
+};
+/// It says how often it evicted statements, but not since when it has counted one.
+/// https://github.com/postgres/postgres/tree/REL_16_STABLE/contrib/pg_stat_statements
+pub(super) const RELEASE_16: Release = Release {
+    version: "160000",
+    build: "PostgreSQL 16.0 on x86_64-pc-linux-gnu, compiled by gcc 12.2.0, 64-bit",
+    extension: "1.10",
+    renamed: &[
+        ("shared_blk_read_time", Some("blk_read_time")),
+        ("shared_blk_write_time", Some("blk_write_time")),
+        ("local_blk_read_time", None),
+        ("local_blk_write_time", None),
+        ("wal_buffers_full", None),
+        ("jit_deform_count", None),
+        ("jit_deform_time", None),
+        ("parallel_workers_to_launch", None),
+        ("parallel_workers_launched", None),
+        ("stats_since", None),
+        ("minmax_stats_since", None),
+    ],
+    last_value: "pg_catalog.pg_sequence_last_value(",
+    free_places: Some(6_388),
+};
 pub(super) const ADDRESS: &str = "10.0.0.4";
 pub(super) const PORT: &str = "5432";
 
@@ -22,6 +66,7 @@ pub(super) type Fields = Vec<(&'static str, Option<String>)>;
 
 /// Everything that its views show at one moment. A trouble changes some of it.
 pub(super) struct Database {
+    pub(super) release: &'static Release,
     pub(super) at: Moment,
     /// Each trouble has a server of its own. What happens to a whole server also concerns every database on it.
     system: String,
@@ -36,6 +81,8 @@ pub(super) struct Database {
     pub(super) holders: Vec<(&'static str, Value)>,
     pub(super) slots: Vec<Value>,
     pub(super) sessions: Vec<Fields>,
+    /// How often the one statement of the server ran. Each time took it half a millisecond.
+    pub(super) calls: i64,
     /// The one of them that has too many subtransactions.
     overflowed: Option<u32>,
     pub(super) jobs: Option<super::jobs::Jobs>,
@@ -104,6 +151,7 @@ impl Database {
             ),
         ];
         Self {
+            release: &CURRENT,
             at,
             system: system_of(kind),
             counters: counters.into(),
@@ -122,9 +170,14 @@ impl Database {
             holders: vec![],
             slots: vec![],
             sessions: vec![],
+            calls: 91_204,
             overflowed: None,
             jobs: None,
         }
+    }
+
+    fn free_places(&self) -> (&'static str, Option<String>) {
+        ("free_places", self.release.free_places.map(|free| free.to_string()))
     }
 
     pub(super) fn now(&self) -> String {
@@ -166,7 +219,7 @@ impl Database {
             "inactive_s": (self.at.now - gone).num_seconds().to_string(), "invalidation_reason": null,
             "failover": "false", "synced": "false",
             "column_availability": columns.map(|name| (name.to_owned(), json!(true))).collect::<serde_json::Map<_, _>>(),
-            "kept": "16777216", "server_version_num": VERSION, "read_database_oid": DATABASE_OID,
+            "kept": "16777216", "server_version_num": self.release.version, "read_database_oid": DATABASE_OID,
             "read_standby": false, "observed_at": self.now(), "full_visibility": true,
         });
         slot.as_object_mut().unwrap().extend(changed.as_object().unwrap().clone());
@@ -221,6 +274,11 @@ impl Database {
         self.overflowed = Some(pid);
     }
 
+    /// The runs of a statement that took this part of every hour for so long, both in seconds.
+    pub(super) fn counts_calls_for(&mut self, part_of_an_hour: i64, seconds: i64) {
+        self.calls += seconds * part_of_an_hour * 2_000 / 3_600;
+    }
+
     /// A session of the database that runs a statement.
     pub(super) fn active(&self, pid: u32, runs_for: Duration) -> Fields {
         let began = iso(self.at.now - runs_for);
@@ -243,7 +301,7 @@ impl Database {
             ("elapsed_ms", elapsed.clone()),
             ("transaction_ms", elapsed.clone()),
             ("idle_ms", elapsed),
-            ("query_id", some("6012345678901234567")),
+            ("query_id", some(catalog::QUERY)),
         ]
     }
 
@@ -273,11 +331,11 @@ impl Database {
                 ("observed_at", some(self.now())),
             ]])
         } else if has("JOIN pg_catalog.pg_class c ON c.oid = s.seqrelid") {
-            let about_all = [("all_rows", some(1)), ("free_places", None), ("shows_locks", some(true))];
+            let about_all = [("all_rows", some(1)), self.free_places(), ("shows_locks", some(true))];
             rows([self.sequence.iter().cloned().chain(about_all).collect::<Fields>()])
-        } else if has("pg_catalog.pg_get_sequence_data(") {
+        } else if has(self.release.last_value) {
             let is_asked = asked_about.first() == self.sequence[0].1.as_ref();
-            let told = vec![self.sequence[0].clone(), ("current_value", some(self.told)), ("free_places", None)];
+            let told = vec![self.sequence[0].clone(), ("current_value", some(self.told)), self.free_places()];
             rows_or(&["sequence_oid", "current_value", "free_places"], is_asked.then_some(told))
         } else if has("NOT o.readable") {
             // Whether something stayed out of the answer because the login may not read it.
@@ -308,20 +366,18 @@ impl Database {
         } else if has("rows_in_scope") {
             self.shows_sessions(self.sums(), |_| true)
         } else if has("AS query_cut") && has("JOIN pg_catalog.pg_stat_activity a ON a.pid=t.pid") {
-            let text = |session: &Fields| {
-                let sql = "SELECT o.id FROM orders o WHERE o.customer_id = 17 FOR UPDATE";
-                vec![
-                    ("pid", session[1].1.clone()),
-                    ("query", some(sql)),
-                    ("query_bytes", some(sql.len())),
-                    ("query_cut", some(false)),
-                ]
-            };
+            let text = |session: &Fields| [("pid", session[1].1.clone())].into_iter().chain(shown_text()).collect();
             // Three values for each session, and its number is the first of them.
             let is_asked = |one: &&Fields| asked_about.iter().step_by(3).any(|pid| Some(pid) == one[1].1.as_ref());
             rows_or(&["pid", "query", "query_bytes", "query_cut"], self.sessions.iter().filter(is_asked).map(text))
         } else if has("FROM sized a") {
-            rows_or(&["observed_at", "query_id", "user_id", "query", "query_bytes", "query_cut"], [])
+            // The text of a statement that a read counts, if a session runs it at the moment.
+            let is_shown = !self.sessions.is_empty() && asked_about.iter().any(|asked| asked == catalog::QUERY);
+            let who =
+                [("observed_at", some(self.now())), ("query_id", some(catalog::QUERY)), ("user_id", some("16391"))];
+            let shown: Fields = who.into_iter().chain(shown_text()).collect();
+            let columns: Vec<_> = shown.iter().map(|(column, _)| *column).collect();
+            rows_or(&columns, is_shown.then_some(shown))
         } else {
             let of_a_job = || super::jobs::answers(self, sql, asked_about);
             return catalog::answers(self, sql, asked_about).or_else(of_a_job);
@@ -335,13 +391,13 @@ impl Database {
             let names = ["pgss_max_entries", "pgss_version", "pgss_schema", "pgss_columns"];
             names.map(|name| (name, None)).into_iter().chain([("pgss_info", some("f"))]).collect()
         } else {
-            catalog::extension()
+            catalog::extension(self.release)
         };
         let own = vec![
-            ("build", some("PostgreSQL 18.0 on x86_64-pc-linux-gnu, compiled by gcc 13.2.0, 64-bit")),
+            ("build", some(self.release.build)),
             ("database_oid", some(DATABASE_OID)),
             ("database", some(DATABASE)),
-            ("version", some(VERSION)),
+            ("version", some(self.release.version)),
             ("block_bytes", some(8192)),
             ("standby", some("f")),
             ("started_at", some(self.started())),
@@ -363,7 +419,7 @@ impl Database {
             match *view {
                 "pg_stat_database" => add(json!({
                     "counter_observed_at": self.now(), "native_postmaster_started_at": self.started(),
-                    "native_server_version_num": VERSION, "native_block_bytes": "8192",
+                    "native_server_version_num": self.release.version, "native_block_bytes": "8192",
                 })),
                 "pg_stat_database_conflicts" | "pg_stat_subscription_stats" => add(json!({
                     "counter_observed_at": self.now(), "in_recovery": false,
@@ -437,6 +493,12 @@ impl Database {
         });
         rows(shown.collect::<Vec<_>>())
     }
+}
+
+/// What a session that runs the one statement shows of it.
+fn shown_text() -> [(&'static str, Option<String>); 3] {
+    let sql = "SELECT o.id FROM orders o WHERE o.customer_id = 17 FOR UPDATE";
+    [("query", some(sql)), ("query_bytes", some(sql.len())), ("query_cut", some(false))]
 }
 
 fn sessions_and_blocks(reset: &str) -> Value {

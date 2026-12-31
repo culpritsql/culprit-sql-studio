@@ -1,5 +1,5 @@
-//! The kinds of incidents that only YugabyteDB has, each with a node that has its trouble. A request that waits for its
-//! client is here too, because YSQL shows that wait in the way of PostgreSQL. A test of the whole collector causes them all.
+//! The kinds of incidents that only YugabyteDB has, each with a node that has its trouble. Those that every engine can have
+//! are here too, as YSQL shows them. A test of the whole collector causes them all.
 //!
 //! The columns are those that the statements name themselves. What stands in them is as the documentation has it, because
 //! no test here has a real cluster.
@@ -14,6 +14,11 @@ use std::{iter, time::Duration};
 
 const SECOND: Duration = Duration::from_secs(1);
 const MINUTE: Duration = Duration::from_secs(60);
+const HOUR: Duration = Duration::from_secs(3_600);
+/// What a statement did in an hour is compared with the three hours before, and three quiet ones end it. The first and the
+/// last of them have to be read in full.
+const ONE_OF_SEVEN_HOURS: [Duration; 3] =
+    [Duration::from_secs(3 * 3_600 + 600), HOUR, Duration::from_secs(3 * 3_600 + 600)];
 const DATABASE: &str = "shop";
 const DATABASE_OID: &str = "16384";
 /// The release that the reads have numbers for, as it names itself to a login. The others differ in statements, not in the
@@ -21,6 +26,9 @@ const DATABASE_OID: &str = "16384";
 const VERSION: &str = "15.12-YB-2026.1.2.0-b0";
 const COMPATIBILITY: &str = "150012";
 const ORDERS_OF_A_CUSTOMER: &str = "6012345678901234567";
+const CLOSES_A_DAY: &str = "7012345678901234567";
+/// What a session that runs the statement shows of it.
+const TEXT: &str = "SELECT o.id FROM orders o WHERE o.customer_id = 4711";
 const GIBIBYTE: u64 = 1 << 30;
 const HARD_LIMIT: u64 = 8 * GIBIBYTE;
 
@@ -70,7 +78,45 @@ pub fn troubles_of(version: &'static str) -> Vec<Trouble> {
                 // Every large result waits for its client. It counts once the request takes too long.
                 let over = node.at.stage() == Stage::Over;
                 let began = node.at.lasts_from - 5 * MINUTE;
-                node.sends_rows_since = Some(began).filter(|began| !over && *began <= node.at.now);
+                node.runs = Some(Runs { began, waits_for: Some(("Client", "ClientWrite")) })
+                    .filter(|request| !over && request.began <= node.at.now);
+            })
+        },
+        Trouble {
+            shown_by: "yugabyte.activity",
+            title: "Long-running request observation",
+            who: &["application orders; user shop_app"],
+            // It can come back within an hour.
+            stages: [6 * MINUTE, 6 * MINUTE, 66 * MINUTE],
+            ..trouble("LongRequest", "3d2d9e10555b4ae2a683a8402505e418", |node| {
+                // Nobody knows how long its statement usually takes. Then five minutes are too long.
+                let over = node.at.stage() == Stage::Over;
+                let began = node.at.lasts_from - 5 * MINUTE;
+                node.runs = Some(Runs { began, waits_for: None }).filter(|run| !over && run.began <= node.at.now);
+            })
+        },
+        Trouble {
+            shown_by: "yugabyte.statement-counters",
+            title: "One statement had ",
+            who: &[
+                "This statement is responsible for this work, which the server measured.",
+                "SQL excerpt: SELECT o.id FROM orders o WHERE o.customer_id = ?",
+            ],
+            stages: ONE_OF_SEVEN_HOURS,
+            ..trouble("HeavyStatement", "3d2d9e10555b4ae2a683a8402505e417", |node| {
+                // It runs more than twice as often for an hour. Then it needs 480 seconds of it, and else 215.
+                let at = node.at;
+                let since_the_start = (at.now - node.started()).num_seconds();
+                let usual = |seconds| Counted::calls_of(seconds, since_the_start);
+                let lasts = (at.now.min(at.over_from) - at.lasts_from).num_seconds().max(0);
+                let orders = usual(215) + Counted::calls_of(265, lasts);
+                // No poll meets the other one, so nobody knows its text. Its ID says that its work isn't the first one's.
+                node.counted = vec![
+                    Counted { statement: ORDERS_OF_A_CUSTOMER, calls: orders },
+                    Counted { statement: CLOSES_A_DAY, calls: usual(600) },
+                ];
+                // A poll meets one of its runs, and each of them is short.
+                node.runs = Some(Runs { began: at.now - SECOND, waits_for: None });
             })
         },
         Trouble {
@@ -180,6 +226,26 @@ fn one_below_the_limit_and_one_beyond(at: &Moment, call: &'static str) -> Vec<Re
     vec![one(1, at.lasts_from - 9 * MINUTE, 29), one(2, at.lasts_from, 90)]
 }
 
+/// The request that a poll finds.
+struct Runs {
+    began: ServerTime,
+    /// The kind of its wait and the wait itself, which every look at it finds.
+    waits_for: Option<(&'static str, &'static str)>,
+}
+
+/// What the node counted of a statement since it started. Each call took a millisecond and brought a row.
+struct Counted {
+    statement: &'static str,
+    calls: i64,
+}
+
+impl Counted {
+    /// The calls in so many seconds of a statement that runs for this part of every hour, also in seconds.
+    fn calls_of(part_of_an_hour: i64, seconds: i64) -> i64 {
+        seconds * part_of_an_hour * 1_000 / 3_600
+    }
+}
+
 const SAMPLE: [&str; 7] = ["at", "query", "component", "kind", "event", "weight", "node"];
 const LONG_WAIT: [&str; 8] = ["node", "request", "query", "session_on", "shown", "process", "first", "last"];
 
@@ -193,8 +259,8 @@ struct Node {
     tracked: u64,
     /// The queries that the server ended, each with the reason that the statement itself reads from the view.
     ended: Vec<(ServerTime, &'static str)>,
-    /// When a request started whose client takes no rows. Every look at it finds the same wait.
-    sends_rows_since: Option<ServerTime>,
+    runs: Option<Runs>,
+    counted: Vec<Counted>,
 }
 
 fn some(value: impl ToString) -> Option<String> {
@@ -203,7 +269,8 @@ fn some(value: impl ToString) -> Option<String> {
 
 impl Node {
     fn healthy(at: Moment, version: &'static str, id: &'static str) -> Self {
-        Self { at, version, id, requests: vec![], tracked: 3 * GIBIBYTE, ended: vec![], sends_rows_since: None }
+        let tracked = 3 * GIBIBYTE;
+        Self { at, version, id, requests: vec![], tracked, ended: vec![], runs: None, counted: vec![] }
     }
 
     /// The answer to one statement, which can name what it asks about. Each is known by a part that no other has.
@@ -265,20 +332,21 @@ impl Node {
             let (start, end) = window();
             rows([vec![("start", epoch(start)), ("end", epoch(end)), ("allowed", some("t"))]])
         } else if has("rows_in_scope") {
-            rows([self.sends_rows_since.map_or_else(|| self.nobody(), |began| self.sends_rows(began))])
+            rows([self.runs.as_ref().map_or_else(|| self.nobody(), |request| self.runs(request))])
         } else if has("pg_catalog.array_position($1::int8[],s.query_id) AS place") {
-            // The session shows its statement, and a poll asks for the text of one that it doesn't know.
-            let text = "SELECT o.id FROM orders o WHERE o.customer_id = 4711";
-            let is_shown = self.sends_rows_since.is_some() && asked_about.iter().any(|one| one == ORDERS_OF_A_CUSTOMER);
-            let shown = [
-                ("observed_at", some(iso(self.at.now))),
-                ("query_id", some(ORDERS_OF_A_CUSTOMER)),
-                ("user_id", some("16391")),
-                ("query", some(text)),
-                ("query_bytes", some(text.len())),
-                ("query_cut", some(false)),
-            ];
-            rows_or(&shown.each_ref().map(|(column, _)| *column), is_shown.then(|| shown.to_vec()))
+            // A session shows its statement, and a read asks for the texts of those that it doesn't know.
+            let is_asked = asked_about.iter().any(|asked| asked == ORDERS_OF_A_CUSTOMER);
+            let shown = self.runs.iter().filter(|_| is_asked).map(|_| {
+                vec![
+                    ("observed_at", some(iso(self.at.now))),
+                    ("query_id", some(ORDERS_OF_A_CUSTOMER)),
+                    ("user_id", some("16391")),
+                    ("query", some(TEXT)),
+                    ("query_bytes", some(TEXT.len())),
+                    ("query_cut", some(false)),
+                ]
+            });
+            rows_or(&["observed_at", "query_id", "user_id", "query", "query_bytes", "query_cut"], shown)
         } else if has(" AS too_many_locks") {
             // Nobody waits for a lock. The statement got its three settings.
             let nobody = [
@@ -302,10 +370,15 @@ impl Node {
             let columns = ["userid", "dbid", "queryid", "query", "calls", "rows", "total_exec_time", "toplevel"];
             rows(columns.map(|column| vec![("attname", some(column))]))
         } else if has("count(*)::text AS statements") {
-            let nothing = ["w0", "w1", "w2", "w3", "w4", "calls", "rows", "total_exec_time"].map(|sum| (sum, None));
-            rows([[("statements", some(0))].into_iter().chain(nothing).collect()])
+            // There are more places than statements, so no amount is the least one with a place.
+            let least = ["w0", "w1", "w2", "w3", "w4"].map(|place| (place, None));
+            // The sum over no statement is NULL, not 0.
+            let all = (!self.counted.is_empty()).then(|| self.counted.iter().map(|one| one.calls).sum::<i64>());
+            let sums = ["calls", "rows", "total_exec_time"].map(|sum| (sum, all.and_then(some)));
+            let statements = [("statements", some(self.counted.len()))];
+            rows([statements.into_iter().chain(least).chain(sums).collect()])
         } else if has("\"pg_stat_statements\"(") {
-            rows_or(&["queryid"], [])
+            rows_or(&["queryid"], self.counted.iter().map(|one| self.counters(one)))
         } else if has("FROM pg_catalog.pg_settings WHERE name=ANY(") {
             settings()
         } else if [
@@ -432,13 +505,37 @@ impl Node {
         rows_or(&["query", "node", "started", "ended", "reason"], shown)
     }
 
+    /// The columns that the node says it has. The settings of its extension are the documented ones.
+    fn counters(&self, counted: &Counted) -> Fields {
+        let calls = || some(counted.calls);
+        vec![
+            ("userid", some("16391")),
+            ("dbid", some(DATABASE_OID)),
+            ("queryid", some(counted.statement)),
+            ("observed_at", some(iso(self.at.now))),
+            ("toplevel", some("t")),
+            ("calls", calls()),
+            ("rows", calls()),
+            ("total_exec_time", calls()),
+            ("temp_blks_read", None),
+            ("temp_blks_written", None),
+            ("temp_blk_read_time", None),
+            ("temp_blk_write_time", None),
+            ("temp_block_bytes", some(8_192)),
+            ("all_reset", some(iso(self.started()))),
+            ("removals", some(0)),
+        ]
+    }
+
     /// What a poll shows of the one request that runs. The names are those that YSQL has from PostgreSQL.
-    fn sends_rows(&self, began: ServerTime) -> Fields {
+    fn runs(&self, request: &Runs) -> Fields {
+        let began = request.began;
         let elapsed = some((self.at.now - began).num_milliseconds());
+        let (kind, wait) = request.waits_for.unzip();
         let mut row = self.nobody();
         let shown = [
             ("pid", some(4_720)),
-            ("backend_start", some(iso(began - 5 * SECOND))),
+            ("backend_start", some(iso(self.at.lasts_from - 10 * HOUR))),
             ("query_start", some(iso(began))),
             ("transaction_start", some(iso(began))),
             ("database_oid", some(DATABASE_OID)),
@@ -448,14 +545,14 @@ impl Node {
             ("application_name", some("orders")),
             ("host", some("10.0.0.7")),
             ("state", some("active")),
-            ("wait_event_type", some("Client")),
-            ("wait_event", some("ClientWrite")),
+            ("wait_event_type", kind.and_then(some)),
+            ("wait_event", wait.and_then(some)),
             ("elapsed_ms", elapsed.clone()),
             ("transaction_ms", elapsed.clone()),
             ("idle_ms", elapsed),
             ("query_id", some(ORDERS_OF_A_CUSTOMER)),
             ("rows_in_scope", some(1)),
-            ("waiting_rows", some(1)),
+            ("waiting_rows", some(u8::from(request.waits_for.is_some()))),
             ("running_rows", some(1)),
         ];
         for (column, value) in shown {
@@ -501,9 +598,12 @@ impl Node {
 /// https://github.com/yugabyte/yugabyte-db/blob/v2025.2.9.1/src/postgres/src/backend/utils/misc/guc.c
 fn instruments(own_node: OwnNode) -> impl Iterator<Item = (&'static str, Option<String>)> {
     let global_views = (own_node == OwnNode::Function).then(|| "f".into());
-    let shown = ["ash_request_ids", "ash_sessions", "metrics", "rpc_metrics"].map(|name| (name, some("t")));
-    let hidden = ["statement_info", "cluster_statements"].map(|name| (name, some("f")));
-    shown.into_iter().chain(hidden).chain([("global_views", global_views), ("statement_schema", some("pg_catalog"))])
+    let shown = ["ash_request_ids", "ash_sessions", "metrics", "rpc_metrics", "statement_info"];
+    let shown = shown.map(|name| (name, some("t")));
+    shown
+        .into_iter()
+        .chain([("cluster_statements", some("f"))])
+        .chain([("global_views", global_views), ("statement_schema", some("pg_catalog"))])
 }
 
 fn settings() -> Reply {
