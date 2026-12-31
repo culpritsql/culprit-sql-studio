@@ -5,7 +5,10 @@ use super::{
     DiagnosticObservationUpdate, DiagnosticOriginalRow, DiagnosticRecoveryProof, DiagnosticSignal, OriginalEvidence,
     Result, TelemetryRecord, invalid,
 };
-use crate::telemetry::{DiagnosticOriginalCondition, DiagnosticReport, recorded_history::CapturedHistory};
+use crate::telemetry::{
+    DiagnosticOriginalCondition, DiagnosticReport, diagnostics::logged_statement, recorded_history::CapturedHistory,
+};
+use culprit_check_kit::own_conditions::LoggedStatement;
 use culprit_checks::following::is_unseen_for_long;
 use culprit_checks::ledger::{
     AfterHour, Ledger, OpenIncident, after_hour, comes_back, is_known_beside, opening, whole_hour,
@@ -57,7 +60,7 @@ impl<'a> HeavyStatementEvidence<'a> {
         recorded: &'a RecordedHour,
     ) -> Result<Self> {
         DiagnosticOriginals::new(source, input, rows)?;
-        let rows = rows_of_each(source.query_history(), rows, recorded, source.measurement_rules())?;
+        let rows = rows_of_each(source, rows, recorded)?;
         let history = CapturedHistory::new(source, recorded.history.clone())?;
         if !recorded.is_valid()
             || !recorded.heavy.iter().all(incident::is_valid)
@@ -309,11 +312,12 @@ fn signal(opened: HeavyStatement, first: &DiagnosticEvidenceRef) -> DiagnosticSi
 
 /// The rows of this history, for each statement of the hour.
 fn rows_of_each<'a>(
-    history: Option<&QueryHistoryDescription>,
+    source: &CollectionDescription,
     rows: &'a [DiagnosticOriginalRow<'a>],
     recorded: &RecordedHour,
-    rules: MeasurementRules,
 ) -> Result<Vec<StatementRows>> {
+    let (history, rules) = (source.query_history(), source.measurement_rules());
+    let engine = source.target.engine();
     let mut statements = HashMap::<&str, Vec<_>>::new();
     for (index, heavy) in recorded.heavy.iter().enumerate() {
         for (place, query) in heavy.queries.iter().enumerate() {
@@ -350,6 +354,11 @@ fn rows_of_each<'a>(
                     let (row, amount) = (row.reference, total(sample, &RuntimeMetricKey::Duration).unwrap_or(0.0));
                     let failed = total(sample, &RuntimeMetricKey::Errors).filter(|runs| *runs > 0.0);
                     let measured = MeasuredRow { place: 0, amount, failed, row, counted: Some(query) };
+                    add(&query.query_id, &query.qualifiers, measured);
+                }
+                let logged = record.operational().and_then(|row| logged_statement(&engine, row));
+                if let Some(LoggedStatement { identity: query, elapsed_ms: amount }) = logged {
+                    let measured = MeasuredRow { place: 0, amount, failed: None, row: row.reference, counted: None };
                     add(&query.query_id, &query.qualifiers, measured);
                 }
             }

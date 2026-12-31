@@ -157,14 +157,14 @@ pub fn hour_of(interval: &TelemetryInterval) -> Option<UtcHour> {
     part_of_hour(interval).map(|part| part.hour)
 }
 
-struct PartOfHour {
-    hour: UtcHour,
-    covered: Covered,
+pub(super) struct PartOfHour {
+    pub hour: UtcHour,
+    pub covered: Covered,
     /// What the interval covers of the next hour.
     next: Option<Covered>,
 }
 
-fn part_of_hour(interval: &TelemetryInterval) -> Option<PartOfHour> {
+pub(super) fn part_of_hour(interval: &TelemetryInterval) -> Option<PartOfHour> {
     const HOUR: i64 = 3_600;
     let from = UtcInstant::parse(&interval.from).ok()?;
     let until = UtcInstant::parse(&interval.until).ok()?;

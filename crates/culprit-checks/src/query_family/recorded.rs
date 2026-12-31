@@ -60,7 +60,12 @@ pub fn families(
     let mut by_hash = BTreeMap::<StatementHash<'_>, Vec<Record<'_, '_>>>::new();
     for (at, query) in queries.iter().enumerate() {
         let Some(identity) = engine.identify(query) else { continue };
-        let text = identity.text.map(text_digest);
+        let text = match (identity.text_key, identity.hash) {
+            (TextKey::IsTheHash, StatementHash::OfTables(hash) | StatementHash::OfText { hash, .. }) => {
+                Some(text_digest(hash))
+            }
+            _ => identity.text.map(text_digest),
+        };
         by_hash.entry(identity.hash).or_default().push(Record { at, query, identity, text });
     }
     let mut recognized = Recognized { families: Vec::new(), ids: vec![None; queries.len()] };

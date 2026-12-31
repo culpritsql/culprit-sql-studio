@@ -12,7 +12,7 @@ use crate::{
 use culprit_check_kit::own_conditions::{OwnCondition, OwnConditions};
 use culprit_check_kit::{
     incident_limit::LoggedFailure,
-    own_conditions::{RecordedMeaning, RecordedRun},
+    own_conditions::{LoggedStatement, RecordedMeaning, RecordedRun},
 };
 use culprit_model::{EngineId, MeasurementScope, Result};
 #[cfg(engine_owns = "conditions")]
@@ -75,6 +75,7 @@ trait ConditionRules: Send + Sync {
     fn names(&self, condition: &EngineCondition, row: &Observation) -> Vec<Named>;
     fn moment(&self, condition: &EngineCondition, row: &Observation) -> Option<Moment>;
     fn logged_at(&self, row: &Observation) -> Option<Moment>;
+    fn logged_statement(&self, row: &Observation) -> Option<LoggedStatement>;
     fn execution_lookup(
         &self,
         condition: &EngineCondition,
@@ -202,6 +203,10 @@ where
         Own::logged_at(&view_of(row))
     }
 
+    fn logged_statement(&self, row: &Observation) -> Option<LoggedStatement> {
+        Own::logged_statement(&view_of(row))
+    }
+
     fn execution_lookup(
         &self,
         condition: &EngineCondition,
@@ -283,6 +288,11 @@ pub(super) fn moment(condition: &EngineCondition, source: &CollectionDescription
 /// When the server wrote this entry of its log.
 pub(super) fn logged_at(source: &CollectionDescription, row: &Observation) -> Option<Moment> {
     rules_of(&source.target.engine())?.logged_at(row)
+}
+
+/// The statement whose runs this row of a report counts.
+pub(crate) fn logged_statement(engine: &EngineId, row: &Observation) -> Option<LoggedStatement> {
+    rules_of(engine)?.logged_statement(row)
 }
 
 /// Whether this selects the record of an execution in this database.

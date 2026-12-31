@@ -68,7 +68,16 @@ pub(crate) fn to_compare(
     let scopes = saved::scope_names(conn)?;
     let mut own = scopes.iter().map(String::as_str).filter(|scope| rules::is_history_of(&database, scope));
     if let Some(from) = source.recorded_from(rows.iter().map(|row| &row.record)) {
-        return rules::read_earlier(&SavedPages(conn), own, UtcHour::containing(&from));
+        let mut earlier = rules::read_earlier(&SavedPages(conn), own, UtcHour::containing(&from))?;
+        if let Some(((log, _), report)) = source.logged_parts().zip(source.observation.snapshot()) {
+            // The report has other numbers beside those of the log, and they have pages of their own.
+            earlier.hours.retain(|page| page.source == log);
+            earlier.older.retain(|hours| hours.source == log);
+            let reported = of_same_source(conn, source, &report.observed_until)?;
+            earlier.hours.extend(reported.hours);
+            earlier.days.extend(reported.days);
+        }
+        return Ok(earlier);
     }
     if let Some(snapshot) = source.observation.snapshot() {
         return of_same_source(conn, source, &snapshot.observed_until);

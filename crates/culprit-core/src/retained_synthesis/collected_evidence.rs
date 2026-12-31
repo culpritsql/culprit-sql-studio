@@ -29,8 +29,8 @@ use culprit_model::{
 };
 use culprit_model::{Result, Roster, derived_diagnosis::runtime::CapturedTotals, error_detail::DeliveryProblem};
 use culprit_protocol::{
-    AnalyzedHour, CollectionTarget, RecordedHour, derived_diagnosis::DerivedFindingScope,
-    synthesis_catalog::coverage::canonical_sources,
+    AnalyzedHour, CollectionTarget, CountedHistory, RecordedHour, derived_diagnosis::DerivedFindingScope,
+    saved_scan::LoggedWork, synthesis_catalog::coverage::canonical_sources,
 };
 
 pub mod catalog_findings;
@@ -309,7 +309,7 @@ fn hour_of(
     let Some(scope) = ledger::scope(&source.target.telemetry_id()?, population)? else { return Ok(None) };
     let read = ledger::ReadInterval {
         scope,
-        source: source.source.clone(),
+        source: recorded.source,
         query_ids: recorded.query_ids,
         recording: recorded.recording,
         ..own::read_of(capture)?
@@ -325,6 +325,23 @@ fn hour_of(
         (recorded.heavy, recorded.finished) = (heavy, finished);
     }
     Ok(Some(AnalyzedHour { page, next, recorded: Some(recorded) }))
+}
+
+/// The hour that a report with the end of a log belongs to. It counts only what no report before it had. `None` if that is
+/// nothing.
+fn hour_of_log(
+    capture: &NativeProjection<'_>,
+    logged: &LoggedWork,
+    earlier: Option<&EarlierPages>,
+    rank: impl Fn(RecordedInterval<'_>) -> Option<RecognizedStatements>,
+) -> Result<Option<AnalyzedHour>> {
+    let source = capture.source();
+    let Some(CountedHistory { population, .. }) = source.counted_history() else { return Ok(None) };
+    let Some((log, _)) = source.logged_parts() else { return Ok(None) };
+    let Some(scope) = ledger::scope(&source.target.telemetry_id()?, &population)? else { return Ok(None) };
+    let new = ledger::not_read_before(logged, earlier, [&scope, log]);
+    let Some(mut found) = new.and_then(rank) else { return Ok(None) };
+    hour_of(capture, &population, (Some(&mut found.ranked), found.without_text.as_ref()), earlier)
 }
 
 fn snapshot(

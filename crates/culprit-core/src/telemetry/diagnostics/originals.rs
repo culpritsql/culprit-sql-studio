@@ -29,7 +29,7 @@ mod classifier;
 pub(in crate::telemetry) use classifier::OriginalCaptureClassifier;
 mod conditions;
 pub use conditions::{EngineCondition, EngineConditionSource};
-pub(crate) use conditions::{logged_failure, recorded_meaning, selects_execution};
+pub(crate) use conditions::{logged_failure, logged_statement, recorded_meaning, selects_execution};
 mod provider;
 pub(crate) use provider::capture_context;
 use provider::{ByRow, shared_extent};

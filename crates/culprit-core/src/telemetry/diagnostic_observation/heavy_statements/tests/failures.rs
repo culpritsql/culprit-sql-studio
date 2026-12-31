@@ -102,7 +102,7 @@ fn the_failures_of_a_counted_statement_have_the_rows_of_its_entries() {
         let mut heavy = failures();
         heavy.queries = queries.iter().map(|id| query(id, ORDERS)).collect();
         let recorded = RecordedHour { heavy: vec![heavy], ..hour.recorded.clone() };
-        rows_of_each(None, &rows, &recorded, Default::default()).unwrap().swap_remove(0).measured
+        rows_of_each(&captures::statement_work().0, &rows, &recorded).unwrap().swap_remove(0).measured
     };
     assert_eq!(found(&["4"]), [hour.rows[1].0.clone()]);
     assert_eq!(

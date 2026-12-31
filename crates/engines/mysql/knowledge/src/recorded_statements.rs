@@ -5,12 +5,15 @@ use culprit_check_kit::recorded_statement::{
     StatementIdentity, TextKey,
 };
 use culprit_model::{NativePlanIdentity, workload::family::RecordedQuery};
-use culprit_protocol::{CountedHistory, CountedSource};
+use culprit_protocol::{CountedHistory, CountedNumbers, CountedSource};
 use std::collections::BTreeMap;
 
 /// The server makes a digest from the text alone, so it's still the same one after a restart.
-pub static HOURS: CountedSource =
-    CountedSource { name: crate::digest_history::MYSQL_DIGEST_CAPTURE, history: CountedHistory::of_server };
+pub static HOURS: CountedSource = CountedSource {
+    name: crate::digest_history::MYSQL_DIGEST_CAPTURE,
+    history: CountedHistory::of_server,
+    numbers: CountedNumbers::SinceReadBefore,
+};
 
 pub struct DigestStatements;
 

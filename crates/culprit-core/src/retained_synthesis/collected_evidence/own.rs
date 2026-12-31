@@ -41,9 +41,10 @@ use culprit_protocol::{
     CollectionTarget, IntervalRecording, ObservedSample, ProjectedFindings, QueryIdGeneration, SourcePartition,
     TelemetryStream,
     saved_scan::{
-        ActiveSamples, CaptureSubject, CopyFact, DatabaseWaits, EarlierCapture, MeasuredRow, MeasuredWorkload,
-        NameShared, OnlyLive, OwnParts, ReadLimits, RowsBySource, SampledUse, SavedCapture, SavedIndexReads, SavedRow,
-        SavedScans, SavedSource, ScanAnswer, ScanCatalog, ScanParts, ScanRead, ScanSources, ScanUse,
+        ActiveSamples, CaptureSubject, CopyFact, DatabaseWaits, EarlierCapture, LoggedWork, MeasuredRow,
+        MeasuredWorkload, NameShared, OnlyLive, OwnParts, ReadLimits, RowsBySource, SampledUse, SavedCapture,
+        SavedIndexReads, SavedRow, SavedScans, SavedSource, ScanAnswer, ScanCatalog, ScanParts, ScanRead, ScanSources,
+        ScanUse,
     },
     synthesis_catalog::coverage::{canonical_sources, delivers as catalog_delivers},
     wait_semantics::{WaitCounterObservation, counters::WaitCounterRead},
@@ -131,6 +132,13 @@ impl<'a> Beside<'a> {
     }
 }
 
+/// What a capture says about hours. The scan has no place for it.
+#[derive(Default)]
+pub struct WorkOfHours {
+    pub samples: Option<SeenSamples>,
+    pub logged: Option<LoggedWork>,
+}
+
 /// An engine's saved captures, without the type of its facts.
 pub trait SavedCaptures: RowRules + MemberRules + CatalogRules {
     /// What the checks do with this kind of capture.
@@ -157,7 +165,9 @@ pub trait SavedCaptures: RowRules + MemberRules + CatalogRules {
         beside: Beside<'_>,
         snapshot: &mut SnapshotDraft,
         measured: &mut OperationalEvidence,
-    ) -> Result<Option<SeenSamples>>;
+    ) -> Result<WorkOfHours>;
+    /// What each statement did, for a report that has it from a log. `None` for every other capture.
+    fn logged_work(&self, original: &NativeProjection<'_>) -> Result<Option<LoggedWork>>;
     /// The facts of a capture that a look back shows as they were recorded. `None` for one that the host sums up.
     fn shown_as_recorded(&self, capture: &EvidenceCapture) -> Result<Option<Vec<EngineFact>>>;
 }
@@ -280,8 +290,12 @@ impl SavedCaptures for SharedCaptures {
         _beside: Beside<'_>,
         _snapshot: &mut SnapshotDraft,
         _measured: &mut OperationalEvidence,
-    ) -> Result<Option<SeenSamples>> {
+    ) -> Result<WorkOfHours> {
         Err(locate_error!(invalid()))
+    }
+
+    fn logged_work(&self, _: &NativeProjection<'_>) -> Result<Option<LoggedWork>> {
+        Ok(None)
     }
 
     fn shown_as_recorded(&self, _: &EvidenceCapture) -> Result<Option<Vec<EngineFact>>> {
@@ -435,7 +449,7 @@ where
         beside: Beside<'_>,
         snapshot: &mut SnapshotDraft,
         measured: &mut OperationalEvidence,
-    ) -> Result<Option<SeenSamples>> {
+    ) -> Result<WorkOfHours> {
         let subject = CaptureSubject::of(&original.source().target).ok_or_else(|| locate_error!(invalid()))?;
         let ScanUse::Read(read) = self.answer(SavedSource::Snapshot(dataset), subject) else {
             return Err(locate_error!(invalid()));
@@ -466,10 +480,11 @@ where
                     complete,
                 };
                 let mut parts = explain(&capture)?;
-                let sampled = parts.sampled.take();
+                let (sampled, logged) = (parts.sampled.take(), parts.logged.take());
                 write_parts(parts, source, &capture.rows, complete, snapshot, measured)?;
                 snapshot.settings = settings;
-                sampled.map(|sampled| add_up_samples(original, beside, &sampled, measured)).transpose()
+                let samples = sampled.map(|sampled| add_up_samples(original, beside, &sampled, measured));
+                Ok(WorkOfHours { samples: samples.transpose()?, logged })
             }
             ScanRead::Facts(explain) => {
                 let source = original.source();
@@ -489,20 +504,38 @@ where
                 };
                 let parts = explain(&capture)?;
                 write_parts(parts, source, &[], complete, snapshot, measured)?;
-                Ok(None)
+                Ok(WorkOfHours::default())
             }
             ScanRead::Waits(explain) => {
                 write_waits(explain, original, snapshot, measured)?;
-                Ok(None)
+                Ok(WorkOfHours::default())
             }
             ScanRead::Copies(explain) => {
                 let copies = |original| copies(original, self.fact, explain);
                 write_copies(copies(original)?, beside.before.map(copies).transpose()?, original, snapshot, measured)?;
-                Ok(None)
+                Ok(WorkOfHours::default())
             }
             // Neither is a snapshot of something. See `write_limits` and `crowds::read`.
             ScanRead::Limits(_) | ScanRead::SharedWaits(_) => Err(locate_error!(invalid())),
         }
+    }
+
+    fn logged_work(&self, original: &NativeProjection<'_>) -> Result<Option<LoggedWork>> {
+        let source = original.source();
+        let kind = source.observation.snapshot().map(|header| SavedSource::Snapshot(header.dataset));
+        let Some((kind, subject)) = kind.zip(CaptureSubject::of(&source.target)) else { return Ok(None) };
+        let ScanUse::Read(ScanRead::Rows(explain)) = self.answer(kind, subject) else { return Ok(None) };
+        let capture = SavedCapture {
+            identity: &original.original().capture,
+            source,
+            scope: self.recorded_scope(source),
+            settings: &[],
+            statements: None,
+            before: None,
+            rows: CapturedRows::<Observation>::verified_points(original)?,
+            complete: original.is_read_complete(),
+        };
+        Ok(explain(&capture)?.logged)
     }
 
     fn shown_as_recorded(&self, capture: &EvidenceCapture) -> Result<Option<Vec<EngineFact>>> {
@@ -612,6 +645,7 @@ where
         about_the_server,
         about_a_check,
         sampled: _, // See `add_up_samples`.
+        logged: _,  // See `hour_of_log`.
     } = parts;
     let (as_read, explained) = match sources {
         ScanSources::AsRead => (true, Vec::new()),

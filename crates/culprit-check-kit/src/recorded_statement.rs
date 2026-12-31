@@ -107,4 +107,7 @@ pub enum TextKey<'q> {
     Missing,
     /// The engine has no such key.
     NotKept,
+    /// The hash is made from the whole text without its values. So two queries with the same hash have the same text, and
+    /// the text of one run can still look different, because it has values.
+    IsTheHash,
 }

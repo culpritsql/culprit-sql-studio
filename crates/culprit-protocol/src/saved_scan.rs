@@ -13,7 +13,7 @@ use crate::{
 };
 use culprit_model::{
     Capability, CaptureIdentity, CheckId, MeasurementScope, NativeQueryIdentity, Result, Source as DeclaredSource,
-    SourceOutcome, UtcInstant,
+    SourceOutcome, TelemetryInterval, UtcInstant,
     catalog::{IndexStat, IndexUsageScope, MissingIndex, Setting, TableStat},
     derived_diagnosis::EvidenceUse,
     finding::FindingCause,
@@ -27,7 +27,11 @@ use culprit_model::{
     resources::{DataIoAccounting, Pressure, Replica, ResourceMetricSample, SequenceCapacity, SpaceUsage},
     wait_resources::{ObservedWaitResource, SharedThing},
     waits::NamedWait,
-    workload::{Workload, family::StatementId, sampled::SampledTime},
+    workload::{
+        Workload,
+        family::{RecordedWork, StatementId},
+        sampled::SampledTime,
+    },
 };
 use std::convert::Infallible;
 
@@ -336,6 +340,8 @@ pub struct ScanParts<Own, Recorded: OwnParts> {
     pub about_a_check: Vec<(&'static str, usize)>,
     /// The host keeps these for the hours to come.
     pub sampled: Option<ActiveSamples>,
+    /// From these the host knows what the statements of the database do in an hour.
+    pub logged: Option<LoggedWork>,
 }
 
 /// Deadlocks that a server counted without saying who took part in them.
@@ -366,6 +372,25 @@ pub struct SampledStatement {
     pub rows: Vec<usize>,
 }
 
+/// What each statement did in the full parts of an hour that a report has from a log.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LoggedWork {
+    /// The report leaves out the ones that did least in the whole time that it read.
+    pub statements: Vec<StatementRow>,
+    /// The oldest first. Each begins where the one before it ends, and none is about two hours.
+    pub parts: Vec<LoggedPart>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct LoggedPart {
+    pub interval: TelemetryInterval,
+    /// Of each listed statement, in their order. One that didn't run has done nothing.
+    pub listed: Vec<RecordedWork>,
+    /// So many others ran, and this is what they did together.
+    pub others: u32,
+    pub work_of_others: RecordedWork,
+}
+
 /// The row that a finding with this cause rests on, by its position in the capture.
 pub type MeasuredRow = (FindingCause, usize);
 
@@ -392,6 +417,7 @@ impl<Own, Recorded: OwnParts> ScanParts<Own, Recorded> {
             about_the_server: Vec::new(),
             about_a_check: Vec::new(),
             sampled: None,
+            logged: None,
         }
     }
 }

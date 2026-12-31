@@ -20,7 +20,8 @@ use culprit_model::{
     workload::{ParallelWorkerCounts, QueryCosts, StatementTemporaryWork},
 };
 use culprit_protocol::{
-    CollectionStop, CountedHistory, CountedSource, NativeRow, StatementCounterSample, StatementDistribution,
+    CollectionStop, CountedHistory, CountedNumbers, CountedSource, NativeRow, StatementCounterSample,
+    StatementDistribution,
 };
 use std::ops::RangeInclusive;
 
@@ -42,6 +43,7 @@ const ENTRY_START: &str = "stats_since";
 pub static HOURS: CountedSource = CountedSource {
     name: crate::paged_capture::POSTGRES_STATEMENT_COUNTERS_SOURCE,
     history: CountedHistory::of_server,
+    numbers: CountedNumbers::SinceReadBefore,
 };
 
 struct MetricSpec {

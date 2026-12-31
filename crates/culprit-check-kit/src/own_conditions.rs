@@ -43,6 +43,13 @@ pub struct MeantStatement {
     pub text: Option<(usize, DefinitionPayload)>,
 }
 
+/// What a report counted of one statement.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LoggedStatement {
+    pub identity: NativeQueryIdentity,
+    pub elapsed_ms: f64,
+}
+
 /// The one run that a trouble happened to, as the server's record of it says.
 pub struct RecordedRun {
     /// The place of the record in its capture.
@@ -176,6 +183,12 @@ pub trait OwnConditions<Source, Row>: OwnRows<Source, Row> {
 
     /// Whether this is such a selection, for an execution in this database.
     fn selects_execution(&self, target: &CollectionTarget) -> bool;
+
+    /// The statement whose runs this row counts. `None` for every other row, and from an engine whose statements are
+    /// counted in a capture of their own.
+    fn logged_statement(_: &RowView<'_, Self, Row>) -> Option<LoggedStatement> {
+        None
+    }
 
     /// The record that such a selection has read. `None` if the capture has none, as always from an engine that keeps no
     /// such records.

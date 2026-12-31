@@ -496,6 +496,25 @@ fn a_statement_without_its_text_is_still_named_by_its_hash_and_its_queries() {
     assert!(unlinked.participants.is_empty() && unlinked.impact.shares.len() == 1);
 }
 
+/// A log of finished queries has the text in the row with the numbers. A row of counters has none, so nothing takes one
+/// from it.
+#[test]
+fn a_statement_can_have_its_text_in_the_row_that_measured_it() {
+    let finding = insert(|_| {});
+    let text = counted("41");
+    let row = text.reference.clone();
+    let logged = of_finding(&finding, &finding.facts, Some(text), Some(row.clone()), &hour(), ANYBODY, &[]).unwrap();
+    assert_eq!(logged.first_whole_sql(), Some(INSERT));
+    let (_, known) = only(&logged);
+    let Some(DerivedHistoryMatch::Recorded { evidence, .. }) = &known.statement().history else { panic!("{known:?}") };
+    assert_eq!(evidence.as_slice(), [row]);
+    let saved = serde_json::to_string(&logged).unwrap();
+    assert_eq!(serde_json::from_str::<DerivedCase>(&saved).unwrap(), logged);
+    let says_it = r#","has_its_text":true"#;
+    assert_eq!(saved.matches(says_it).count(), 1);
+    assert!(serde_json::from_str::<DerivedCase>(&saved.replace(says_it, "")).is_err(), "nothing defines the text");
+}
+
 #[test]
 fn equal_run_counts_are_told_as_a_guess() {
     let half = work(42_092.0, 1_368_334.5, &[]);

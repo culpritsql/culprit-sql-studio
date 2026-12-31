@@ -7,12 +7,16 @@ use culprit_check_kit::recorded_statement::{
     FoundQueries, RecordedName, RecordedPlan, RecordedStatements, SeenRunning, StatementHash, StatementIdentity,
 };
 use culprit_model::{NativePlanIdentity, workload::family::RecordedQuery};
-use culprit_protocol::{CountedHistory, CountedSource};
+use culprit_protocol::{CountedHistory, CountedNumbers, CountedSource};
 
 pub struct QueryIds;
 
 /// Every node counts only what ran on itself, so each one has hours of its own. It keeps its ID when it's restarted.
-static HOURS: CountedSource = CountedSource { name: crate::statements::SOURCE, history: CountedHistory::of_server };
+static HOURS: CountedSource = CountedSource {
+    name: crate::statements::SOURCE,
+    history: CountedHistory::of_server,
+    numbers: CountedNumbers::SinceReadBefore,
+};
 
 impl RecordedStatements for QueryIds {
     fn identify<'q>(&self, recorded: &RecordedQuery<'q>) -> Option<StatementIdentity<'q>> {

@@ -1,13 +1,35 @@
 //! Whose counters a read has.
 use crate::{DiagnosticInputIneligibility, QueryIdGeneration, SourcePartition};
-use culprit_model::derived_diagnosis::CollectedQueryPopulation;
+use culprit_model::{
+    TelemetryInterval, UtcInstant, coverage::StateSourceCoverage, derived_diagnosis::CollectedQueryPopulation,
+};
 
-/// The read of an engine that has what each statement did since the read before, so that its hours can be ranked.
+/// The read of an engine that has what each statement did, so that its hours can be ranked.
 pub struct CountedSource {
     pub name: &'static str,
     /// Whose counters a read of this partition has. Refused if the read can't say which server it was, because then
     /// nobody can add up two of them.
     pub history: fn(&SourcePartition) -> Result<CountedHistory, DiagnosticInputIneligibility>,
+    pub numbers: CountedNumbers,
+}
+
+/// What the numbers of one read are about.
+#[derive(Clone, Copy)]
+pub enum CountedNumbers {
+    /// The server only adds up, so they are what was done since the read before. The rows say when that was.
+    SinceReadBefore,
+    /// The server has a log with each run, and a report reads the end of it beside other things. It has what was done in
+    /// each full part of an hour there. The next report has some of these parts again.
+    InParts(LoggedParts),
+}
+
+#[derive(Clone, Copy)]
+pub struct LoggedParts {
+    /// What the report calls the read of the log. The hours have this name too, because the report has others.
+    pub log: &'static str,
+    /// The parts that the log had for certain, the oldest first. Each begins where the one before it ends, and none is
+    /// about two hours. It gets when the report began, and how far the log was read.
+    pub of_read: fn(&UtcInstant, &StateSourceCoverage) -> Vec<TelemetryInterval>,
 }
 
 /// Two reads with the same answer count the same statements under the same IDs. A restart of the server doesn't change it.

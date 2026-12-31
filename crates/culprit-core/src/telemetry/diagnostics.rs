@@ -39,7 +39,7 @@ pub use originals::{
     diagnostic_original_source_kind, original_revision,
 };
 pub(super) use originals::{OriginalCaptureClassifier, scope as qualified_scope};
-pub(crate) use originals::{capture_context, logged_failure, recorded_meaning, selects_execution};
+pub(crate) use originals::{capture_context, logged_failure, logged_statement, recorded_meaning, selects_execution};
 
 pub use culprit_protocol::DiagnosticRecoveryProof;
 pub use culprit_protocol::MAX_DIAGNOSTIC_INPUTS;

@@ -10,8 +10,8 @@ use crate::evidence::{NativeProjection, NativeRange};
 use culprit_evidence::original_projection::analysis::report_limitations;
 use culprit_evidence::original_projection::finding::OperationalEvidence;
 use culprit_model::derived_diagnosis::CollectedAnalysisLimitation;
-use culprit_model::{SourceId, SourceState, ledger::HourPage, locate_error};
-use culprit_protocol::{derived_diagnosis::DerivedFindingScope, saved_scan::ScanUse};
+use culprit_model::{SourceId, SourceState, locate_error};
+use culprit_protocol::{AnalyzedHour, derived_diagnosis::DerivedFindingScope, saved_scan::ScanUse};
 
 pub struct RetainedOperationalAnalysis {
     pub report: Report,
@@ -19,7 +19,7 @@ pub struct RetainedOperationalAnalysis {
     /// Original positions retain the evidence selected while deriving the measured inputs.
     pub(crate) measured: OperationalEvidence,
     /// For later captures of the same source.
-    pub(crate) hours: Vec<HourPage>,
+    pub(crate) hours: Vec<AnalyzedHour>,
 }
 
 pub fn supports_operational(original: &NativeProjection<'_>) -> bool {
@@ -171,22 +171,27 @@ pub(crate) fn analyze_operational_original_registered(
     let levels = super::own::earlier_levels(original, beside.earlier)?;
     let captures = super::own::captures_of(&engine.owner().id());
     if let Some(header) = source.observation.snapshot() {
-        if let Some(seen) = captures.write(header.dataset, original, beside, &mut snapshot, &mut measured)? {
-            hours = seen.pages;
+        let read = captures.write(header.dataset, original, beside, &mut snapshot, &mut measured)?;
+        if let Some(seen) = read.samples {
+            hours.extend(seen.pages.into_iter().map(AnalyzedHour::from));
             contributions.sampled_hours = Some(seen.unusual);
         }
+        if let Some(logged) = read.logged {
+            hours.extend(super::hour_of_log(original, &logged, beside.earlier, super::ranking(pipeline, engine))?);
+        }
     } else if source.observation.samples().is_some() {
-        hours = write_limits(original, captures, beside, &mut snapshot, &mut measured)?;
+        let pages = write_limits(original, captures, beside, &mut snapshot, &mut measured)?;
+        hours.extend(pages.into_iter().map(AnalyzedHour::from));
     } else if source.observation.activity().is_some() {
         let seen = crowds::read(original, beside, &mut measured)?;
-        hours = seen.pages;
+        hours.extend(seen.pages.into_iter().map(AnalyzedHour::from));
         contributions.repeated_waits = Some(seen.new_hours);
         let complete = original.is_read_complete();
         let outcome = SourceState::Collected.recorded_outcome(SourceId::parse(&source.source)?, complete);
         RetainedCoverage::record(&mut snapshot.sources, outcome);
     } else if source.observation.events().is_some() {
         if let Some(seen) = deadlocks::read(original, beside.earlier, engine, &mut snapshot, &mut measured)? {
-            hours = seen.pages;
+            hours.extend(seen.pages.into_iter().map(AnalyzedHour::from));
             contributions.repeated_deadlocks = Some(seen.repeated);
         }
     } else {

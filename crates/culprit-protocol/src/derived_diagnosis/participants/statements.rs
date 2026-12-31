@@ -7,7 +7,7 @@ use super::{
 use crate::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef,
     activity::{ActivitySession, CodeContent, NativeSessionDetails, PreviousRequest, RequestCode, RequestPoint},
-    derived_diagnosis::validation::{has_its_definition, valid_receipts},
+    derived_diagnosis::validation::{has_its_definition, is_measured, valid_receipts},
 };
 use culprit_model::{
     NativeIdentity, NativePlanIdentity, NativeQueryIdentity, Result,
@@ -369,8 +369,10 @@ impl DerivedStatement {
                     Some(DerivedHistoryMatch::Exact { query: found, evidence, .. }),
                 ) => query == found && has_its_definition(&self.sql, evidence),
                 (Some(DerivedStatementIdentity::Recorded(id)), history) => match history {
-                    Some(DerivedHistoryMatch::Recorded { family, evidence }) => {
-                        *id == family.id && has_its_definition(&self.sql, evidence)
+                    Some(DerivedHistoryMatch::Recorded { family, evidence, has_its_text }) => {
+                        let is_told =
+                            if *has_its_text { is_measured(evidence) } else { has_its_definition(&self.sql, evidence) };
+                        *id == family.id && is_told
                     }
                     _ => false,
                 },
@@ -446,6 +448,10 @@ pub enum DerivedHistoryMatch {
     Recorded {
         family: Box<StatementFamily>,
         evidence: Vec<DiagnosticEvidenceRef>,
+        /// The source writes the text next to the numbers, as a log of finished queries does. So no other row defines it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[ts(as = "Option<bool>", optional)]
+        has_its_text: bool,
     },
 }
 

@@ -5,13 +5,16 @@ use super::{
 use crate::Workload;
 use crate::engines::{RankStatements, RetainedStatements, statement_report};
 use crate::evidence::{NativeProjection, NativeRange};
-use crate::retained_synthesis::{LaterHistory, collected_evidence::ranking};
+use crate::retained_synthesis::{
+    LaterHistory,
+    collected_evidence::{captures_of, ranking},
+};
 use crate::telemetry::SourceObservation;
 use culprit_check_kit::incident_limit::Trouble;
-use culprit_checks::{case, work_share};
+use culprit_checks::{case, ledger::whole_report, work_share};
 use culprit_evidence::original_projection::{
     analysis::AnalysisBudget,
-    finding::FindingEvidence,
+    finding::{FindingEvidence, FindingLinks},
     statements::CounterRoster,
     window::{PreparedPopulation, history::index::HistoryInput},
 };
@@ -21,13 +24,17 @@ use culprit_model::{
     finding::{FindingStatement, QueryRef},
     locate_error,
     plan::{DefinitionPayload, PayloadUnavailable},
-    workload::{family::RecordedInterval, heavy::HeavyStatement, share::RecognizedStatements},
+    workload::{
+        family::{RecordedInterval, StatementFamily},
+        heavy::HeavyStatement,
+        share::{RankedStatements, RecognizedStatements},
+    },
 };
 use culprit_protocol::{
     CountedHistory, CountedStatements, StatementObservation,
     blocking::{SeenWait, SeenWaits},
     derived_diagnosis::{
-        DerivedFindingScope,
+        DefinedQuery, DerivedFindingScope,
         participants::{
             DerivedParticipant, DerivedParticipantStatement as Statement, DerivedStatement, DerivedStatementIdentity,
             DerivedWhen,
@@ -160,9 +167,11 @@ pub(super) fn of_hour(
     let said = work_share::incident::explanation(opened);
     let Some(HourSources { rankings, polls }) = sources else { return Ok(said) };
     let rank = ranking(rankings, engine);
-    let found = match recorded.original.source().query_history() {
-        Some(_) => recorded.in_history(opened, engine, rank)?,
-        None => recorded.in_counters(opened, engine, &rank)?,
+    let source = recorded.original.source();
+    let found = match (source.query_history(), source.logged_parts()) {
+        (Some(_), _) => recorded.in_history(opened, engine, rank)?,
+        (None, Some(_)) => recorded.in_report(opened, engine, rank)?,
+        (None, None) => recorded.in_counters(opened, engine, &rank)?,
     };
     let Some((statement, FindingEvidence { text, measured: Some(measured), .. })) = found else { return Ok(said) };
     let seen = recognized(recorded.original, engine.owner(), polls)?;
@@ -188,6 +197,26 @@ impl Recorded<'_> {
             }
         }
         Ok(None)
+    }
+
+    /// A report has the text of a statement in the row that counts its runs.
+    fn in_report(
+        &self,
+        opened: &HeavyStatement,
+        engine: RetainedAccess<'_>,
+        rank: impl Fn(RecordedInterval<'_>) -> Option<RecognizedStatements>,
+    ) -> Result<Option<(FindingStatement, FindingEvidence)>> {
+        let Some(logged) = captures_of(&engine.owner().id()).logged_work(self.original)? else { return Ok(None) };
+        let Some(found) = whole_report(&logged).and_then(rank) else { return Ok(None) };
+        let Some(statement) = statement_of(&found.ranked, opened) else { return Ok(None) };
+        let is_it = |query: &NativeQueryIdentity| statement.members.iter().any(|member| member.query == *query);
+        let Some(row) = logged.statements.iter().find(|row| is_it(&row.identity)) else { return Ok(None) };
+        let measured = self.original.reference(row.row)?;
+        let (identity, sql) = (row.identity.clone(), row.sql.clone());
+        let text = DefinedQuery { identity, reference: measured.clone(), sql };
+        let links = FindingLinks::first([Ok(measured)])?;
+        let evidence = FindingEvidence { text: Some(text), ..FindingEvidence::of_rows(links) };
+        Ok(Some((work_share::facts_of(&found.ranked, statement), evidence)))
     }
 
     fn in_counters(
@@ -216,10 +245,12 @@ impl Recorded<'_> {
 
 /// The statement of an incident among those of an hour, with its queries.
 fn ranked(workload: &Workload, opened: &HeavyStatement) -> Option<(FindingStatement, Vec<QueryRef>)> {
-    let ranked = workload.contributors.iter().flat_map(|ranked| &ranked.statements);
-    let mut own = ranked.filter(|one| one.members.iter().any(|member| opened.queries.contains(&member.query)));
-    let statement = own.next()?;
+    let statement = statement_of(workload.contributors.as_ref()?, opened)?;
     Some((*work_share::facts(workload, statement)?, work_share::queries_of(workload, &statement.id)))
+}
+
+fn statement_of<'r>(ranked: &'r RankedStatements, opened: &HeavyStatement) -> Option<&'r StatementFamily> {
+    ranked.statements.iter().find(|one| one.members.iter().any(|member| opened.queries.contains(&member.query)))
 }
 
 /// The waits in which the history of this hour knows a statement.

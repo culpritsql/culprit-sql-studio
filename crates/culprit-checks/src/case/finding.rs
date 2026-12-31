@@ -181,9 +181,11 @@ fn measured_statement(
 ) -> Result<DerivedParticipant> {
     let family = &recorded.statement;
     let when = recorded_time(family).unwrap_or_else(|| looked_at.clone());
+    let has_its_text = text.as_ref().is_some_and(|text| text.reference == measured);
     let mut evidence = vec![measured];
     let sql = add_definition(text, &mut evidence);
-    let history = DerivedHistoryMatch::Recorded { family: Box::new(family.clone()), evidence: evidence.clone() };
+    let recorded = Box::new(family.clone());
+    let history = DerivedHistoryMatch::Recorded { family: recorded, evidence: evidence.clone(), has_its_text };
     let statement = DerivedStatement { history: Some(history), ..DerivedStatement::new(sql) };
     let part = if had_the_trouble { QueryPart::HadTheTrouble } else { QueryPart::DidTheWork { basis: family.basis } };
     taking_part(DerivedStatementIdentity::Recorded(family.id.clone()), statement, Some(part), when, evidence)
