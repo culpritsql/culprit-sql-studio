@@ -135,6 +135,8 @@ fn assert_queries(schedule: &str, manifest: &culprit_core::telemetry::Collection
         "mysql.blocking" => sent == REQUIRED_BLOCKING_QUERIES + QUERIES_WITH_VALUES && sent <= limit,
         // Which tables there are, and their rows.
         "mysql.tables" | "mysql.indexes" => sent == CONTEXT + 2 * QUERIES_WITH_VALUES,
+        // MySQL answers one statement about all tables.
+        "mysql.sequences" => [1, 2].map(|asked| CONTEXT + asked * QUERIES_WITH_VALUES).contains(&sent),
         // They leave out what a release doesn't have, and ask in another way if the server refuses the first.
         "mysql.operational" | "mysql.replication" | "mysql.statement-counters" => (CONTEXT + 1..=limit).contains(&sent),
         _ => sent == limit,

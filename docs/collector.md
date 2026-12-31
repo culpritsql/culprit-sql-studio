@@ -1479,6 +1479,7 @@ back between two reads, so its work in between is at least the difference.
 | `mysql.current-request-work` | yes | yes | yes | yes | yes | yes | yes | yes |
 | `mysql.tables` | yes | yes | yes | yes | yes | yes | yes | yes |
 | `mysql.indexes` | yes | yes | yes | yes | yes | yes | yes | yes |
+| `mysql.sequences` | yes | yes | yes | yes | yes | yes | yes | yes |
 
 Earlier versions of MariaDB 10.6, 10.11 and 11.4 don't have `server_uid`, which tells one server from another, so they are
 refused. So are releases older than those in the table.
@@ -1492,6 +1493,7 @@ statements and 20,000 tables. A read that the server had to answer from its disk
 | `mysql.operational` | 5 minutes | 0.8 s | 0.8 s |
 | `mysql.native-failures` | 5 minutes | 0.1 s | 0.1 s |
 | `mysql.replication`, `mysql.settings`, `mysql.deadlock-history` | 5 minutes | 0.01 s | 0.01 s |
+| `mysql.sequences` | 1 hour | 3.3 s | 6.7 s |
 | `mysql.tables` | 6 hours | 2.9 s | 6.6 s |
 | `mysql.indexes` | 6 hours | 2.8 s | 6.2 s |
 
@@ -1507,13 +1509,15 @@ Not every one of these reads was complete, and each one said so:
 - Right after its start, a MariaDB with many tables needs too long for `mysql.tables`: 11.8 gave 5,250 of 10,000 tables, and
   10.11 gave 6,250 of 20,000. There `mysql.indexes` lacked a third of its rows as well. From the third read on, both were
   complete.
+- `mysql.sequences` finds `AUTO_INCREMENT` columns with nearly no numbers left. Right after its start, MariaDB 10.11 gave it
+  the columns of 5,750 of 10,000 tables, and of 7,000 of 20,000. With 20,000 tables, only the fourth read was complete.
+  MariaDB lists the tables by their names, so such a column can come to light a few hours late then. An incident about
+  one that a part of the list lacks stays open.
 - `mysql.native-failures` takes 128 entries of the server's error log. Errors come before warnings and notes, and of each
   error code the newest one comes first. An error stays unseen only behind 128 other codes, or if the server drops it from
   its log within five minutes.
 
-`mysql.sequences`, which finds an `AUTO_INCREMENT` column with nearly no numbers left, isn't in the table yet. It asks about
-all tables at once, and with 20,000 of them MariaDB 10.11 never answered within the 1.5 seconds of a statement.
-`mysql.statement-counters` isn't there yet either. It says what each statement cost, but not which statement it is.
+`mysql.statement-counters` isn't in the table yet. It says what each statement cost, but not which statement it is.
 
 | Read | YugabyteDB 2025.2 | YugabyteDB 2026.1 |
 |---|---|---|

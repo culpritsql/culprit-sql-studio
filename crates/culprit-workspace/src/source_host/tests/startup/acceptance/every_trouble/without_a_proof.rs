@@ -17,12 +17,6 @@ pub(super) const WITHOUT_A_PROOF: &[(EngineId, &str, &[&str])] = &[
     (
         MYSQL,
         NOBODY_ASKS,
-        &[
-            "MysqlDigestRegression",
-            "AutoIncrementBoundary",
-            "ThreadPoolGroupStalled",
-            "GaleraNonPrimary",
-            "GaleraDisconnected",
-        ],
+        &["MysqlDigestRegression", "ThreadPoolGroupStalled", "GaleraNonPrimary", "GaleraDisconnected"],
     ),
 ];

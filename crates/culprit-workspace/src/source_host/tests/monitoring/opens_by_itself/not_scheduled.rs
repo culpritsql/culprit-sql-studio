@@ -16,12 +16,6 @@ pub(in crate::source_host::tests::monitoring) const NOT_SCHEDULED: &[(EngineId, 
         "It doesn't bring the texts of its statements yet, so nobody could read which one it is.",
         &["HeavyStatement", "FailingStatement", "MysqlDigestRegression"],
     ),
-    (
-        MYSQL,
-        "mysql.sequences",
-        "On MariaDB, its one statement about all tables takes too long if there are many.",
-        &["AutoIncrementBoundary"],
-    ),
     (MYSQL, "mariadb.thread-pool", NOT_MEASURED, &["ThreadPoolGroupStalled"]),
     (MYSQL, "mariadb.galera", NOT_MEASURED, &["GaleraNonPrimary", "GaleraDisconnected", "ReplicationMemberChange"]),
     (

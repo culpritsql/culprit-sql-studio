@@ -63,14 +63,14 @@ one-engine-questions = 0
 one-engine-settings = 174
 # Kinds of incidents that no test causes in a running collector with the schedule of a user who configures nothing.
 # `without_a_proof.rs` lists those that only one engine has, each with the reason. A new kind comes with its proof.
-unproven-incidents = 7
+unproven-incidents = 6
 # The same for the kinds that every engine can have, once for each product where a read opens them.
 # `shared_without_a_proof.rs` lists them.
 unproven-shared-incidents = 16
 # Kinds of incidents that no read of the standard schedule opens. `not_scheduled.rs` lists them, each with the read and the
 # reason. A new kind comes with a read that runs by itself. Two of them no read opens at all: a deadlock and a logged
 # failure of YugabyteDB.
-unscheduled-incidents = 20
+unscheduled-incidents = 19
 # Approved reads whose cost nobody can look up. Each engine's `without_numbers.rs` lists its own with the reason. SQL Server
 # has none, because its rows say it themselves, and PostgreSQL has numbers for all. These five belong to MySQL and MariaDB,
 # whose list came later.

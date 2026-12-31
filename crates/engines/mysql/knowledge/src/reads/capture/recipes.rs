@@ -96,7 +96,7 @@ reads! {
     "mysql.triggers", 1, Investigation, [Snapshot(Catalog(Kind::Triggers))], Approved::NONE, CollectionBudget::clone, rights::TRIGGERS, paged::statements::declared;
     "mysql.partitions", 1, Investigation, [Snapshot(Catalog(Kind::Partitions))], Approved::NONE, CollectionBudget::clone, rights::TABLES, paged::statements::declared;
     "mysql.statistics", 2, Investigation, [Snapshot(Catalog(Kind::Statistics))] or [Snapshot(Catalog(Kind::Histograms))], Approved::NONE, CollectionBudget::clone, rights::TABLES, paged::statements::declared;
-    "mysql.sequences", 1, Baseline, [Snapshot(Catalog(Kind::Sequences))], Approved::NONE, paged::sequences_budget, rights::TABLES, paged::statements::declared;
+    "mysql.sequences", 1, Baseline, [Snapshot(Catalog(Kind::Sequences))], Approved::EVERY, paged::sequences_budget, rights::TABLES, paged::statements::declared;
 }
 
 impl ReadDeclaration {

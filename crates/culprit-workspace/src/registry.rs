@@ -295,9 +295,10 @@ mod tests {
             "mssql.tables",
             "mssql.triggers",
             "mysql.indexes",
+            "mysql.sequences",
             "mysql.tables",
             "postgres.indexes",
-            // It was measured with 20,001 rows on every release.
+            // Like MySQL's, it was measured with 20,001 rows.
             "postgres.sequences",
             "postgres.tables",
         ];
@@ -626,6 +627,7 @@ mod mysql_safety_tests {
                 "mysql.native-failures",
                 "mysql.operational",
                 "mysql.replication",
+                "mysql.sequences",
                 "mysql.settings",
                 "mysql.tables",
             ]

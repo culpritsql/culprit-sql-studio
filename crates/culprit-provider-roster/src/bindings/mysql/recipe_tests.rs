@@ -466,6 +466,7 @@ fn guarded_settings_is_a_baseline_without_enabling_statement_definitions() {
             )))),
             RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Tables)),
             RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Indexes)),
+            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Sequences)),
         ]
     );
 }
