@@ -1553,13 +1553,11 @@ Not every one of these reads was complete, and each one said so:
 | Read | YugabyteDB 2025.2 | YugabyteDB 2026.1 |
 |---|---|---|
 | `yugabyte.activity` | yes | yes |
+| `yugabyte.node-work` | yes | yes |
 | `yugabyte.operational` | yes | yes |
 | `yugabyte.statement-counters` | yes | yes |
 | `yugabyte.tables` | yes | yes |
 | `yugabyte.indexes` | yes | yes |
-| `yugabyte.node-work` | no | no |
-
-`yugabyte.node-work` has no numbers yet, so the collector doesn't ask it.
 
 `yugabyte.activity` reads the sessions of one node and asks who waits for whom. It says which node that was. Releases
 before 2026.1 have no function for it (`yb_get_local_tserver_uuid`), so Culprit takes the name from the node's own session

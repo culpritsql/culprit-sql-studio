@@ -121,7 +121,12 @@ pub fn troubles_of(version: &'static str) -> Vec<Trouble> {
         },
         Trouble {
             title: "The storage of node 3d2d9e10555b4ae2a683a8402505e411 is slow, and requests wait for it.",
-            who: &["No reading shows whose work kept the storage of this node busy."],
+            who: &[
+                "nightly-import, batch@10.0.0.9 likely had a part in it: 71% of the calls",
+                "were for query 7012345678901234567.",
+                "Some of them went to the same tablets as those of the request that waited.",
+            ],
+            asks: &["yugabyte.node-work"],
             ..trouble("YsqlStorageWait", "3d2d9e10555b4ae2a683a8402505e411", |node| {
                 node.requests = one_below_the_limit_and_one_beyond(&node.at, "slow-disk");
             })
@@ -158,7 +163,11 @@ pub fn troubles_of(version: &'static str) -> Vec<Trouble> {
         },
         Trouble {
             title: "A backend on 3d2d9e10555b4ae2a683a8402505e414 was killed by SIGKILL at",
-            who: &["YugabyteDB says which statement was ended and how."],
+            who: &[
+                "The process that was killed ran query 6012345678901234567 for orders, app@10.0.0.7",
+                "nightly-import, batch@10.0.0.9 likely had a part in it: in the 30 seconds before",
+            ],
+            asks: &["yugabyte.node-work"],
             ..trouble("YsqlTermination", "3d2d9e10555b4ae2a683a8402505e414", |node| {
                 // One that ended for a reason of its own is nobody's trouble.
                 node.ended = vec![(node.at.lasts_from - 9 * MINUTE, "other"), (node.at.lasts_from, "sigkill")];
