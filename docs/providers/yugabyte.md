@@ -58,6 +58,8 @@ Culprit is tested on every release that its maker still [maintains](https://docs
 ALTER ROLE ALL SET yb_pg_stat_plans_track='all';
 ```
 
+On every release, a node that starts again without its data gets a new name, for example after its disk was replaced. For Culprit it's a new node then, so nothing is compared with the old one.
+
 The [collector guide](../collector.md) lists the reads that a schedule may start on each release.
 
 **Important `yb_pg_stat_plans` privilege guard**: On verified YugabyteDB **2026.1.2.0-b137**, reading `yb_pg_stat_plans` without an **effective** (inherited) `pg_read_all_stats` or superuser privilege crashes that YSQL backend inside `yb_pg_stat_plans_get_all_entries`. Culprit checks effective privileges before touching the plan cache and skips it cleanly when unprivileged.
