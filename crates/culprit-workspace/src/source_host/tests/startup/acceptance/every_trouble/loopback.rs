@@ -3,6 +3,7 @@
 use culprit_model::{Error, ErrorCode, Result};
 use culprit_protocol::connection::{ConnectionEndpoint, ConnectionTransport};
 use std::{
+    collections::{BTreeMap, VecDeque},
     net::{Ipv4Addr, SocketAddr},
     sync::{Arc, Condvar, Mutex},
     time::{Duration, Instant},
@@ -35,7 +36,7 @@ impl ConnectionTransport for Loopback {
     async fn endpoint(&self, _: &str, _: u16) -> Result<ConnectionEndpoint> {
         let relay = self.relay.get_or_try_init(|| Relay::to(self.server)).await;
         let relay = relay.map_err(|error| Error::new(ErrorCode::ConnectionFailed, error.to_string()))?;
-        relay.clock.hold(HeldClock::FOR_AN_ANSWER);
+        relay.clock.dialled();
         Ok(ConnectionEndpoint::new(relay.address))
     }
 }
@@ -53,11 +54,10 @@ impl Relay {
         let held = Arc::clone(&clock);
         let accepts = tokio::spawn(async move {
             while let Ok((client, _)) = listener.accept().await {
-                held.hold(HeldClock::FOR_AN_ANSWER);
-                let clock = Arc::clone(&held);
+                let hold = held.accepted();
                 tokio::spawn(async move {
                     // Either side can leave at any time.
-                    drop(relay(client, server, &clock).await);
+                    drop(relay(client, server, &hold).await);
                 });
             }
         });
@@ -71,27 +71,22 @@ impl Drop for Relay {
     }
 }
 
-async fn relay(client: TcpStream, server: u16, clock: &HeldClock) -> std::io::Result<()> {
+async fn relay(client: TcpStream, server: u16, clock: &Hold) -> std::io::Result<()> {
     let server = TcpStream::connect((Ipv4Addr::LOCALHOST, server)).await?;
     for socket in [&client, &server] {
         socket.set_nodelay(true)?;
     }
     let ((asks, hears), (listens, answers)) = (client.into_split(), server.into_split());
-    let (for_an_answer, for_the_next) = (HeldClock::FOR_AN_ANSWER, HeldClock::FOR_THE_NEXT_QUESTION);
-    tokio::try_join!(pass(asks, answers, clock, for_an_answer), pass(listens, hears, clock, for_the_next)).map(drop)
+    tokio::try_join!(pass(asks, answers, clock, FOR_AN_ANSWER), pass(listens, hears, clock, FOR_THE_NEXT_QUESTION))
+        .map(drop)
 }
 
-/// `hold` is how long the other side may need to say something back.
-async fn pass(
-    mut from: OwnedReadHalf,
-    mut to: OwnedWriteHalf,
-    clock: &HeldClock,
-    hold: Duration,
-) -> std::io::Result<()> {
+/// `time` is how long the other side may need to say something back.
+async fn pass(mut from: OwnedReadHalf, mut to: OwnedWriteHalf, clock: &Hold, time: Duration) -> std::io::Result<()> {
     let mut said = vec![0; 16 * 1024];
     loop {
         let size = from.read(&mut said).await?;
-        clock.hold(hold);
+        clock.hold(time);
         if size == 0 {
             return to.shutdown().await;
         }
@@ -99,34 +94,84 @@ async fn pass(
     }
 }
 
-/// Holds the paused clock of a test for a moment. Tokio moves such a clock on as soon as every task waits, and it doesn't
-/// know that an answer is on its way. The read would then run into its time limit.
+/// In real time, like the next one. So long a busy system may take until the server has the question and the client the
+/// answer. A server that thinks for longer isn't waiting for its system, and the clock may go on.
+const FOR_AN_ANSWER: Duration = Duration::from_millis(50);
+/// Whoever has an answer asks on at once or is done. Each read ends with this wait, so it's short.
+const FOR_THE_NEXT_QUESTION: Duration = Duration::from_millis(5);
+
+/// Holds the paused clock of a test while somebody still needs real time. Tokio moves such a clock on as soon as every
+/// task waits, and it doesn't know that an answer is on its way. The read would then run into its time limit.
 #[derive(Default)]
-struct HeldClock(Arc<(Mutex<Option<Instant>>, Condvar)>);
+struct HeldClock {
+    holds: Mutex<Holds>,
+    changed: Condvar,
+}
+
+/// Until when each one needs the clock to stand still. It goes on after the last of them. With one time for all, a
+/// connection that is done would take away what another one still needs.
+#[derive(Default)]
+struct Holds {
+    /// A new connection doesn't say which of them it comes from, so it takes the place of the oldest.
+    dials: VecDeque<Instant>,
+    connections: BTreeMap<usize, Instant>,
+    accepted: usize,
+    watched: bool,
+}
+
+impl Holds {
+    fn left(&self) -> Option<Duration> {
+        let last = self.dials.iter().chain(self.connections.values()).max()?;
+        last.checked_duration_since(Instant::now())
+    }
+}
+
+/// What one connection says about the clock.
+struct Hold {
+    clock: Arc<HeldClock>,
+    connection: usize,
+}
+
+impl Hold {
+    /// The last call of this connection counts, also if it needs less time than the one before.
+    fn hold(&self, time: Duration) {
+        self.clock.change(|holds| holds.connections.insert(self.connection, Instant::now() + time));
+    }
+}
 
 impl HeldClock {
-    /// In real time, like the next one. So long a busy system may take until the server has the question and the client the
-    /// answer. A server that thinks for longer isn't waiting for its system, and the clock may go on.
-    const FOR_AN_ANSWER: Duration = Duration::from_millis(50);
-    /// Whoever has an answer asks on at once or is done. Each read ends with this wait, so it's short.
-    const FOR_THE_NEXT_QUESTION: Duration = Duration::from_millis(5);
+    fn dialled(self: &Arc<Self>) {
+        self.change(|holds| holds.dials.push_back(Instant::now() + FOR_AN_ANSWER));
+    }
 
-    /// The last call counts, also if it holds the clock for less time than the one before.
-    fn hold(&self, time: Duration) {
-        let (until, changed) = &*self.0;
-        if until.lock().unwrap().replace(Instant::now() + time).is_some() {
-            return changed.notify_one();
+    fn accepted(self: &Arc<Self>) -> Hold {
+        let connection = self.change(|holds| {
+            holds.dials.pop_front();
+            holds.accepted += 1;
+            holds.connections.insert(holds.accepted, Instant::now() + FOR_AN_ANSWER);
+            holds.accepted
+        });
+        Hold { clock: Arc::clone(self), connection }
+    }
+
+    fn change<T>(self: &Arc<Self>, change: impl FnOnce(&mut Holds) -> T) -> T {
+        let mut holds = self.holds.lock().unwrap();
+        let said = change(&mut holds);
+        if std::mem::replace(&mut holds.watched, true) {
+            self.changed.notify_one();
+            return said;
         }
-        let held = Arc::clone(&self.0);
+        let clock = Arc::clone(self);
         // Tokio's clock waits for every blocking task.
         drop(tokio::task::spawn_blocking(move || {
-            let (until, changed) = &*held;
-            let mut held = until.lock().unwrap();
-            while let Some(left) = held.and_then(|until| until.checked_duration_since(Instant::now())) {
-                held = changed.wait_timeout(held, left).unwrap().0;
+            let mut holds = clock.holds.lock().unwrap();
+            while let Some(left) = holds.left() {
+                holds = clock.changed.wait_timeout(holds, left).unwrap().0;
             }
-            *held = None;
+            // All of them are over.
+            *holds = Holds { accepted: holds.accepted, ..Holds::default() };
         }));
+        said
     }
 }
 
@@ -176,6 +221,29 @@ mod tests {
         client.write_u8(1).await.unwrap();
         let at = tokio::time::Instant::now();
         assert_eq!((client.read_u8().await.unwrap(), at.elapsed()), (1, Duration::ZERO));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_connection_that_is_done_leaves_the_others_their_time() {
+        // A failed test waits for this before it ends.
+        const LONG: Duration = Duration::from_secs(10);
+        let clock = Arc::new(HeldClock::default());
+        let left = || clock.holds.lock().unwrap().left();
+        clock.dialled();
+        let (slow, quick) = (clock.accepted(), clock.accepted());
+        slow.hold(LONG);
+        quick.hold(FOR_THE_NEXT_QUESTION);
+        assert!(left() > Some(LONG / 2), "a quick one left the slow one {:?}", left());
+        // Neither does one that only comes.
+        clock.dialled();
+        drop(clock.accepted());
+        assert!(left() > Some(LONG / 2), "a new one left the slow one {:?}", left());
+        // Nobody holds the clock for long once the slow one is done.
+        slow.hold(Duration::ZERO);
+        let done = Instant::now();
+        sleep(LONG).await;
+        assert!(done.elapsed() < Duration::from_secs(2), "the clock stood still for {:?}", done.elapsed());
+        assert_eq!(left(), None);
     }
 
     #[tokio::test(start_paused = true)]
