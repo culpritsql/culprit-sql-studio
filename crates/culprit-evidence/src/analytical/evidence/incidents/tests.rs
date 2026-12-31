@@ -145,3 +145,16 @@ fn discovery_validates_window_page_and_required_lookahead_before_any_native_stor
     assert!(empty.candidates.is_empty() && empty.next.is_none());
     assert_eq!(empty.charged_candidate_rows, 0, "empty candidate search supplies no native population verdict");
 }
+
+#[test]
+fn a_question_about_open_incidents_names_the_databases_of_one_page_and_their_servers_and_a_time() {
+    let ask = |targets: u32, from: &str| {
+        let target = |number: u32| IncidentDatabaseSelector::from_key(&digest(&number.to_be_bytes())).unwrap();
+        let targets = (0..targets).map(target).collect();
+        IncidentCandidateSelection::Open { targets, any_server: false, from: from.into() }.validate()
+    };
+    let (time, page) = ("2020-01-01T12:00:00Z", MAX_WAREHOUSE_FLEET_PAGE_ROWS);
+    assert!(ask(1, time).is_ok() && ask(2 * page, time).is_ok());
+    assert!(ask(0, time).is_err() && ask(2 * page + 1, time).is_err());
+    assert!(ask(1, "yesterday").is_err());
+}

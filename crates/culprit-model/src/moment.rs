@@ -71,3 +71,35 @@ pub struct Happened {
     /// The last time. `None` if the server records no time for it.
     pub last: Option<MomentTime>,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_clock_is_a_time_of_a_length_that_any_server_writes() {
+        let with_spaces = |spaces: usize| format!("2026-10-11T12:00:00.123456789{}UTC", " ".repeat(spaces));
+        assert_eq!(with_spaces(8).len(), MAX_CLOCK_BYTES);
+        assert!(is_clock(&with_spaces(8)) && !is_clock(&with_spaces(9)));
+        assert!(!is_clock("yesterday"));
+        assert!(MomentTime::OfServer("2026-10-11 12:00:00".into()).is_valid());
+        assert!(!MomentTime::OfServer("yesterday".into()).is_valid());
+    }
+
+    #[test]
+    fn two_times_of_one_clock_have_an_order_and_two_clocks_have_none() {
+        let utc = |time: &str| UtcInstant::parse(time).unwrap();
+        let [first, second] = ["2026-10-11T12:00:00Z", "2026-10-11T12:00:01Z"].map(utc);
+        let between =
+            |after: &UtcInstant, until: &UtcInstant| MomentTime::Between { after: after.clone(), until: until.clone() };
+        assert!(between(&first, &second).is_valid());
+        assert!(!between(&second, &first).is_valid() && !between(&first, &first).is_valid());
+
+        let on_server = ["2026-10-11 12:00:00", "2026-10-11 12:00:01"].map(|time| MomentTime::OfServer(time.into()));
+        let in_utc = [first, second].map(MomentTime::Utc);
+        for [one, other] in [&on_server, &in_utc] {
+            assert!(one.is_no_later_than(other) && one.is_no_later_than(one) && !other.is_no_later_than(one));
+        }
+        assert!(!on_server[0].is_no_later_than(&in_utc[1]) && !in_utc[0].is_no_later_than(&on_server[1]));
+    }
+}
