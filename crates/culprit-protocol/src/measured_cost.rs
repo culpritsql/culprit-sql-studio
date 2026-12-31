@@ -74,19 +74,19 @@ pub struct Approved<'a> {
 /// What a script measured on one release, and that release.
 pub type Measured = (Release, Value);
 
-/// The numbers of a release count for the statements that the read sends there. A release without numbers of its own gets
-/// the limits of the nearest measured one, whose statements can be others.
+/// The numbers of a release count for the statements that the read sends there. A release on which nobody has measured this
+/// read gets the limits of the nearest one that has numbers of it, whose statements can be others.
 fn faults(read: &Approved<'_>, measured: &[Measured]) -> Vec<String> {
+    let entry = |file| entries(file).into_iter().find(|(id, _)| *id == read.id).map(|(_, entry)| entry);
+    let measured: Vec<_> = measured.iter().filter_map(|(release, file)| Some((*release, entry(file)?))).collect();
     let releases: Vec<_> = measured.iter().map(|(release, _)| *release).collect();
     let of = |(release, statements): &(Release, String)| {
         let Some(nearest) = nearest_measured(&releases, release.numbers) else {
             return Some(format!("{} was measured on no release", read.id));
         };
-        let file = measured.iter().find_map(|(release, file)| (release == nearest).then_some(file))?;
-        let entry = entries(file).into_iter().find(|(id, _)| *id == read.id).map(|(_, entry)| entry);
-        let statements =
-            if nearest == release { statements } else { entry.as_ref().map_or("", |entry| entry.statements) };
-        fault(read.id, statements, entry.as_ref()).map(|fault| format!("{fault}, on {}", nearest.name))
+        let entry = measured.iter().find_map(|(release, entry)| (release == nearest).then_some(entry))?;
+        let statements = if nearest == release { statements } else { entry.statements };
+        fault(read.id, statements, Some(entry)).map(|fault| format!("{fault}, on {}", nearest.name))
     };
     read.sends.iter().filter_map(of).collect()
 }
@@ -131,6 +131,10 @@ mod tests {
         assert_eq!(of(&measured("now")[..1], &[]), [""; 0], "the second release gets the limits of the first");
         assert_eq!(of(&measured("before")[1..], &[]), changed, "its own numbers have to be about today's statements");
         assert_eq!(of(&[], &[]), ["a was measured on no release"; 2]);
+        let without_it = (FIRST, json!({"reads": {"another read": {}}}));
+        let later = [without_it.clone(), (SECOND, file("now"))];
+        assert_eq!(of(&later, &[]), [""; 0], "the file of the first release has only another read");
+        assert_eq!(of(&[without_it], &[]), ["a was measured on no release"; 2]);
         assert_eq!(of(&measured("before"), &["a"]), [""; 0]);
         assert_eq!(of(&measured("now"), &["a"]).len(), 1, "its numbers are there");
         assert_eq!(of(&measured("now"), &["b"]).len(), 1, "nobody approves it");
