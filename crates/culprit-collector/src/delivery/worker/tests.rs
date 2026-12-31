@@ -706,8 +706,10 @@ async fn when_every_range_fails_the_same_way_none_is_given_up_and_all_arrive_lat
         let failing = health.failing();
         assert_eq!(failing.broken(Stage::Delivery, 2 * HOUR as i64 * 1_000), Some("delivery.test.unplanned"));
         for range in &ranges {
-            let tries = warehouse.sent(&range.range_id).len();
-            assert!((7..=11).contains(&tries), "more often than one alone, and still only now and then: {tries}");
+            // One alone is given up after 23 minutes. How often each of these is tried depends on the order in which they fail.
+            let sent = warehouse.sent(&range.range_id);
+            let goes_on = sent.last().is_some_and(|last| *last >= HOUR as i64 * 1_000);
+            assert!(goes_on && sent.len() <= 11, "tried in the second hour too, and still only now and then: {sent:?}");
         }
         assert_eq!(health.backlog().await.unwrap().quarantined, 0);
         warehouse.strange.lock().unwrap().clear();
