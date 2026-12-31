@@ -82,6 +82,47 @@ fn a_decoder_keeps_its_saved_form_and_names_a_log_that_can_be_followed() {
     }
 }
 
+/// Nobody can say which parts of such a statement are values. Here they stand where the server looked for a name.
+#[tokio::test]
+async fn a_statement_that_the_server_did_not_understand_never_reaches_the_archive() {
+    const FAILED: [(&str, &str); 8] = [
+        ("42601", "SELECT * FROM people WHERE name = 'O'Canary' AND city = 'Cork'"),
+        ("42601", "INSERT INTO people (name, mail) VALUES ('O'Canary', 'canary@example.com')"),
+        ("42601", "UPDATE people SET note = 'it's Canary's own number 555-1234' WHERE id = 7"),
+        ("42703", "SELECT * FROM people WHERE name = \"Canary Smith\""),
+        ("42703", "SELECT * FROM people WHERE name = Canary"),
+        ("42704", "SELECT * FROM people WHERE name = O'Canary'"),
+        ("25P02", "SELECT * FROM people WHERE name = Canary"),
+        ("42P01", "SELECT * FROM people WHERE mail = canary.smith@example.com"),
+    ];
+    let json = |(code, statement): &(&str, &str)| {
+        serde_json::json!({"timestamp": "2026-11-28 02:00:00 UTC", "user": "shop", "error_severity": "ERROR",
+            "state_code": code, "message": "names a canary", "statement": statement, "application_name": "checkout"})
+        .to_string()
+    };
+    let csv = |(code, statement): &(&str, &str)| {
+        let mut fields = [""; 26];
+        (fields[0], fields[1], fields[11], fields[12]) = ("2026-11-28 02:00:00 UTC", "shop", "ERROR", code);
+        (fields[13], fields[19], fields[22]) = ("names a canary", statement, "checkout");
+        fields.map(|field| format!("\"{}\"", field.replace('"', "\"\""))).join(",")
+    };
+    let logs = [("json", FAILED.each_ref().map(json)), ("csv", FAILED.each_ref().map(csv))];
+    for (format, lines) in logs {
+        let mut fixture = Fixture::new();
+        fixture.feed.config.decoder = Decoder::named(&culprit_portable_roster::engine_ids::POSTGRES, format).unwrap();
+        fs::write(fixture.path("server.log"), lines.map(|line| line + "\n").concat()).unwrap();
+        fixture.inventory(&[(0, "server.log", None)]);
+        let mut outbox = fixture.outbox().await;
+        let manifest = fixture.capture(&mut outbox).await.unwrap();
+        let saved = fixture.path("outbox/captures").join(manifest.capture.observation_id).join(&manifest.files[0].file);
+        let rows = fs::read_to_string(saved).unwrap();
+        assert!(!rows.to_lowercase().contains("canary"), "{format}: {rows}");
+        for said in [r#""reason":"not-understood""#, r#""user":"shop""#, r#""application":"checkout""#] {
+            assert_eq!(rows.matches(said).count(), FAILED.len(), "{format}, {said}: {rows}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn rotation_and_restart_resume_exactly_at_complete_records_and_never_export_a_value() {
     let fixture = Fixture::new();

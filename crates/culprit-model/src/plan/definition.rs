@@ -45,6 +45,9 @@ pub enum PayloadUnavailable {
     SeveralStatements,
     /// The session had ended or begun something else before anybody asked for its details, and nobody else's belong here.
     SessionMovedOn,
+    /// The server may have refused it before it knew what each part means, so nobody can say which parts are values. An
+    /// apostrophe that wasn't escaped is enough: in `'O'Brien'` half of the name stands where a table's name could be.
+    NotUnderstood,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]

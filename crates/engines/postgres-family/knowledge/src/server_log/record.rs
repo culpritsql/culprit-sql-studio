@@ -73,7 +73,7 @@ impl LogRecord {
     /// Consume private parser output into the safe export contract. Free-form diagnostics are deliberately omitted,
     /// and retained SQL uses the same redaction boundary as ordinary collected definitions.
     pub fn into_failure<Own: OwnDeadlock>(self) -> Result<LogFailure<Own>> {
-        let statement = statement_payload(self.statement.as_deref(), Own::grammar());
+        let statement = self.statement_payload(Own::grammar());
         // Missing or unparsed native DETAIL retains the deadlock condition without inventing graph participants.
         let deadlock = Some(&self).filter(|record| record.kind == FailureKind::Deadlock).and_then(Own::read);
         let mut observation = LogFailure {
@@ -107,12 +107,38 @@ impl LogRecord {
         }
         Ok(observation)
     }
-}
 
-fn statement_payload(statement: Option<&str>, grammar: &GrammarProfile) -> DefinitionPayload {
-    statement.map_or(DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing }, |statement| {
-        DefinitionPayload::sql_with_grammar(statement, grammar)
-    })
+    fn statement_payload(&self, grammar: &GrammarProfile) -> DefinitionPayload {
+        match &self.statement {
+            None => DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing },
+            Some(_) if !self.is_understood() => {
+                DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotUnderstood }
+            }
+            Some(statement) => DefinitionPayload::sql_with_grammar(statement, grammar),
+        }
+    }
+
+    /// Whether the server knew what each part of the statement means. If it didn't, a value can stand where a name
+    /// should, and the masking leaves names readable: half of `'O'Brien'` after a syntax error, or `Mary` in
+    /// `name = Mary`, which is a column then. Class 42 has the errors of reading a statement and of looking up its
+    /// names, so a code of it hides the statement unless it stands here.
+    /// https://www.postgresql.org/docs/current/errcodes-appendix.html
+    fn is_understood(&self) -> bool {
+        let says = |end: &str| self.message.as_deref().is_some_and(|message| message.ends_with(end));
+        match self.sql_state.as_str() {
+            // The login lacks a right, or there is no such function.
+            "42501" | "42883" => true,
+            // Mostly a table is missing. But without its quotes, `mary.smith@example.com` is a column of the table
+            // `mary`, and the server has one code for both.
+            "42P01" => says("does not exist"),
+            // Somebody changed a table under a prepared statement. A name of four parts, such as `www.shop.example.com`
+            // without its quotes, has the same code.
+            "0A000" => says("cached plan must not change result type"),
+            // The transaction had failed before, or there is no such schema. Nobody looked up the other names.
+            "25P02" | "3F000" => false,
+            code => !code.starts_with("42"),
+        }
+    }
 }
 
 type Fields = BTreeMap<String, Value>;

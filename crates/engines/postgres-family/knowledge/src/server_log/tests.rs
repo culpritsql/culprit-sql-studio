@@ -339,6 +339,44 @@ fn success_and_warning_records_remain_non_failure_context_without_an_absence_cla
     assert!(batch.input_complete(), "only supplied bytes were fully parsed; no history or zero-failure proof");
 }
 
+/// Only the server knows which parts of a statement are values. If it didn't, a value can look like a name.
+#[test]
+fn a_statement_that_the_server_did_not_understand_is_left_out_and_the_failure_says_why() {
+    let failures = [
+        ("42601", "syntax error at or near \"Brien\"", "SELECT * FROM people WHERE name = 'O'Brien'", None),
+        ("42703", "column \"mary\" does not exist", "SELECT * FROM people WHERE name = Mary", None),
+        ("42704", "type \"o\" does not exist", "SELECT * FROM people WHERE name = O'Brien'", None),
+        ("42X99", "a code of the same class that nobody knows does not exist", "SELECT Mary", None),
+        ("25P02", "current transaction is aborted", "SELECT * FROM people WHERE name = Mary", None),
+        ("3F000", "schema \"mary\" does not exist", "SELECT mary.jones(5)", None),
+        ("42P01", "missing FROM-clause entry for table \"mary\"", "SELECT mary.jones@example.com", None),
+        ("42P01", "either of them in another language", "SELECT 7 FROM people", None),
+        ("0A000", "cross-database references are not implemented: a.b.c.d", "SELECT a.b.c.d", None),
+        ("0A000", "cached plan must not change result type", "SELECT 7 FROM people", Some("SELECT ? FROM people")),
+        ("42P01", "relation \"people\" does not exist", "SELECT 7 FROM people", Some("SELECT ? FROM people")),
+        ("42501", "permission denied for table people", "SELECT 7 FROM people", Some("SELECT ? FROM people")),
+        ("42883", "function find(text) does not exist", "SELECT find('Mary')", Some("SELECT find('?')")),
+        ("23505", "duplicate key value", "INSERT INTO people VALUES ('Mary')", Some("INSERT INTO people VALUES ('?')")),
+    ];
+    for (code, message, statement, shown) in failures {
+        let mut value = native(code);
+        (value["message"], value["statement"]) = (json!(message), json!(statement));
+        let files = [(StructuredFormat::Json, value.to_string()), (StructuredFormat::Csv, csv_record(&value))];
+        for (format, file) in files {
+            let (bytes, limits) = (file.as_bytes(), NativeLogLimits::default());
+            let log = SuppliedLog { bytes, limits, complete: true, artifact: "file" };
+            let rows = decode_supplied::<NoDeadlock, ()>(&log, format).rows;
+            let [row] = rows.as_slice() else { panic!("one failure") };
+            let expected = match shown {
+                Some(text) => DefinitionPayload::sql_with_grammar(text, PROFILE.grammar()),
+                None => DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotUnderstood },
+            };
+            assert_eq!(row.statement, expected, "{format:?}: {code}, {message}");
+            assert_eq!((row.client.user.as_deref(), row.database.as_deref()), (Some("app-user"), Some("app")));
+        }
+    }
+}
+
 #[test]
 fn native_csv_layout_is_declared_and_never_inferred_from_a_truncated_newer_record() {
     let value = native("53200");

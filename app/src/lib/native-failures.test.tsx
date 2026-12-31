@@ -224,6 +224,10 @@ test("PostgreSQL metadata preserves unqualified local time and signed identities
   expect(html).not.toContain("Native connection ID");
   expect(html).not.toContain("Native subsystem");
   expect(html).not.toContain("MY-010935");
+  const withheld = structuredClone(native);
+  if (withheld.engine !== "postgres" || withheld.fact.kind !== "log-failures") throw new Error("another fact");
+  withheld.fact.data.observations[0]!.statement = { state: "unavailable", reason: "not-understood" };
+  expect(show(withheld)).toContain("nobody can say which parts are values");
 });
 
 

@@ -4,6 +4,7 @@ import type { LogFailure } from "../../gen/LogFailure";
 import type { NativeFailureBatch } from "../../gen/NativeFailureBatch";
 import type { PostgresLogDeadlock } from "../../gen/PostgresLogDeadlock";
 import { t } from "../../lib/i18n";
+import { whySqlIsMissing } from "../../lib/missing-sql";
 import type { FailureReader } from "../failure-evidence";
 
 function postgresFailuresView(data: NativeFailureBatch<LogFailure<PostgresLogDeadlock>>): NativeFailureViewEvidence {
@@ -37,6 +38,7 @@ function PostgresMetadata({ row }: { row: LogFailure<PostgresLogDeadlock> }) {
       <summary>{t("ui.native_failures.reported_statement")}</summary>
       <pre className="mono" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", maxHeight: "18rem", overflow: "auto" }}>{row.statement.text}</pre>
     </details>}
+    {row.statement.state === "unavailable" && <p className="muted">{whySqlIsMissing(row.statement.reason)}</p>}
   </>;
 }
 
