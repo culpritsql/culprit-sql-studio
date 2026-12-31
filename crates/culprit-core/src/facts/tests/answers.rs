@@ -71,6 +71,40 @@ fn file_references_and_node_observations_do_not_publish_sql_definitions() {
     assert!(node.definition_fields("/fact").is_empty());
 }
 
+/// Who worked on a YugabyteDB node, with a statement whose value nobody has hidden yet.
+fn node_work() -> EngineFact {
+    let node = "aaaaaaaa111122223333bbbbbbbbbbbb";
+    let statement =
+        culprit_model::plan::DefinitionPayload::from_redacted_text("SELECT * FROM orders WHERE id = 4711".into());
+    let worker = json!({
+        "client": {"application": "billing", "user": "batch", "host": "10.2.3.4"}, "database": "shop",
+        "query": {"query_id": "42", "qualifiers": {"node": node}}, "statement": statement,
+        "session": format!("{node}/812"), "started_at": null, "sessions": 1, "amount": "5",
+        "same_tablets": null, "ended": false
+    });
+    let request = json!({
+        "node": node, "from": "2026-03-01T10:00:00Z", "until": "2026-03-01T10:00:30Z",
+        "trouble": {"kind": "killed-process", "query_id": null}
+    });
+    let work = json!({"request": request, "observed_at": "2026-03-01T10:01:00Z", "workers": [worker], "total": "9"});
+    fact("yugabyte", "node-work", work)
+}
+
+#[test]
+fn a_statement_on_a_yugabyte_node_loses_its_values_before_it_is_saved() {
+    let mut work = node_work();
+    work.redact_sample(culprit_yugabyte_portable::PROFILE.grammar());
+    let saved = serde_json::to_string(&work).unwrap();
+    assert!(saved.contains("orders") && saved.contains("billing") && !saved.contains("4711"), "{saved}");
+}
+
+#[test]
+fn a_statement_on_a_yugabyte_node_is_kept_as_a_definition() {
+    let work = node_work();
+    let [statement] = &work.definition_fields("/fact")[..] else { panic!("one statement") };
+    assert!(statement.pointer.ends_with("workers/0/statement"), "{}", statement.pointer);
+}
+
 /// Nobody but the engine knows what its fact holds for. A row without a scope belongs to no database.
 #[test]
 fn a_row_with_a_fact_of_a_file_holds_for_its_database() {
