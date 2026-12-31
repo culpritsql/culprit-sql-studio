@@ -17,10 +17,8 @@ use serde::{Deserialize, Serialize};
 use std::time::Duration;
 use ts_rs::TS;
 
-const OPENED_BY: &[Opener] = &[Opener::Read(
-    "yugabyte.operational",
-    First::Sorted("ORDER BY shown IN ('TableRead','TableWrite','StorageFlush'),"),
-)];
+const OPENED_BY: &[Opener] =
+    &[Opener::Read("yugabyte.operational", First::Sorted("shown IN ('TableRead','TableWrite','StorageFlush'),"))];
 /// The same time as for a lock that a poll sees.
 const LIMIT: IncidentLimit = IncidentLimit::Lasts(Duration::from_millis(BLOCKED_AFTER_MS as u64));
 
