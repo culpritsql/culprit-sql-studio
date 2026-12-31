@@ -49,8 +49,8 @@ struct Session {
     most: Option<std::time::Duration>,
     /// The limit that the server itself has got after the setup of the session.
     server_limit: Option<std::time::Duration>,
-    /// A statement with this text runs out of time.
-    late: Option<&'static str>,
+    /// A statement with one of these texts runs out of time.
+    late: Vec<&'static str>,
     connection: Option<u64>,
     allowance: QueryAllowance,
 }
@@ -67,7 +67,7 @@ impl QueryRead for Session {
     }
     async fn query(&mut self, sql: &str, _: usize) -> Result<Vec<Row>> {
         self.send(sql)?;
-        if self.late.is_none_or(|late| !sql.contains(late)) {
+        if !self.late.iter().any(|late| sql.contains(late)) {
             return Ok(self.answer(sql));
         }
         // Where only this side has the shorter limit, it stops the statement, and the session ends.
@@ -121,7 +121,7 @@ impl Session {
             shortened: vec![],
             most: None,
             server_limit: None,
-            late: None,
+            late: vec![],
             connection: Some(1),
             allowance,
         }
@@ -457,9 +457,9 @@ async fn a_source_that_runs_out_of_time_is_missing_alone() {
         let mut session = Session::new(servers()[0].clone(), limit);
         let mut capture = OperationalCapture::new(HOST.into(), PORT, limit.clone());
         capture.describe(&mut session, Approval::default()).await.unwrap();
-        session.late = Some(text);
+        session.late = vec![text];
         capture.begin(&mut session).await.unwrap_or_else(|error| panic!("{late}: {error:?}"));
-        session.late = None;
+        session.late.clear();
         assert!(capture.take_rows().unwrap().iter().all(|row| row.source != late));
         let read = capture.recheck(&mut session, Approval::default()).await.unwrap();
         assert!(read.unchanged, "without {late}");
@@ -473,6 +473,38 @@ async fn a_source_that_runs_out_of_time_is_missing_alone() {
             assert_eq!(failure, (scope.source() == late).then_some(expected), "{} without {late}", scope.source());
         }
     }
+}
+
+/// The question at the end says whether all of this comes from one node. Without its answer no row would count.
+#[tokio::test]
+async fn after_two_late_sources_the_read_asks_for_no_third_one() {
+    use culprit_protocol::slow_source::{MOST_LATE, until_the_server_ends_it};
+    use std::time::Duration;
+    let limit = &Route::Operational.declared().limit;
+    let mut session = Session::new(servers()[0].clone(), limit);
+    let mut capture = OperationalCapture::new(HOST.into(), PORT, limit.clone());
+    capture.describe(&mut session, Approval::default()).await.unwrap();
+    let before = session.sent.len();
+    session.late = vec!["yb_servers_metrics()", "yb_active_session_history", "yb_terminated_queries"];
+    capture.begin(&mut session).await.unwrap();
+    session.late.clear();
+    assert!(!session.sent[before..].iter().any(|sql| sql.contains("yb_terminated_queries")));
+    capture.take_rows().unwrap();
+    let read = capture.recheck(&mut session, Approval::default()).await.unwrap();
+    assert!(read.unchanged);
+    let reasons: Vec<_> = read
+        .scopes
+        .iter()
+        .map(|scope| match scope {
+            SnapshotScope::Unavailable { failure, .. } => Some(failure.clone()),
+            _ => None,
+        })
+        .collect();
+    let late = |limit: Duration| Some(SourceFailure::not_in_time(limit));
+    let (longest, second) = (Duration::from_millis(limit.statement_timeout_ms.into()), Duration::from_secs(1));
+    assert_eq!(reasons, [late(longest), None, late(second), Some(SourceFailure::after_slow_parts())]);
+    let most = until_the_server_ends_it(longest) + until_the_server_ends_it(second) * (MOST_LATE as u32 - 1);
+    assert!(most < Duration::from_millis(limit.total_timeout_ms.into()), "the last question has time as well");
 }
 
 /// What opens the server's own views and functions, beside those of PostgreSQL.

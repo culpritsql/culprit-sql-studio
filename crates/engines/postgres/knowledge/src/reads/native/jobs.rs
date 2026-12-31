@@ -101,12 +101,14 @@ pub async fn capture_with_objectives<R: QueryRead>(
         objectives: freshness,
         server_started_at: &before.started_at,
     };
-    let aggregates =
-        continuous_aggregates::read(reader, &catalog, places.aggregates, &mut observations, materialization).await;
-    sources.push(
+    sources.push(if slow_source::is_too_slow(&sources) {
+        slow_source::not_asked(TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE)
+    } else {
+        let aggregates =
+            continuous_aggregates::read(reader, &catalog, places.aggregates, &mut observations, materialization).await;
         aggregates
-            .or_else(|error| gap(TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, reader.connection_generation(), error))?,
-    );
+            .or_else(|error| gap(TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, reader.connection_generation(), error))?
+    });
     let completion = local_context::complete(reader, host, port, &before, owner.as_ref()).await?;
     let (final_catalog, final_materialization_catalog) = discovery::read(reader, &database_oid, &before.at).await?;
     if catalog != final_catalog {

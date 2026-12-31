@@ -1305,6 +1305,7 @@ pub struct SourceFailure {
     code: ErrorCode,
     missing_right: Option<MissingRight>,
     time_limit_ms: Option<u32>,
+    stopped: Option<CollectionStop>,
 }
 
 impl SourceFailure {
@@ -1318,6 +1319,12 @@ impl SourceFailure {
     /// The server ended the statement of this one source at its time limit. The session goes on.
     pub fn not_in_time(limit: std::time::Duration) -> Self {
         Self { time_limit_ms: u32::try_from(limit.as_millis()).ok(), ..ErrorCode::Timeout.into() }
+    }
+
+    /// Other sources of the same read took the server so long that nobody asked for this one.
+    pub fn after_slow_parts() -> Self {
+        let stop = CollectionStop::AfterSlowPart;
+        Self { stopped: Some(stop), ..stop.error().code.into() }
     }
 
     /// An error that names its right knows better than the declaration of the source. One that isn't about a right gets
@@ -1346,7 +1353,7 @@ impl SourceFailure {
 impl From<ErrorCode> for SourceFailure {
     fn from(code: ErrorCode) -> Self {
         let missing_right = (code == ErrorCode::PermissionDenied).then_some(MissingRight::NotKnown);
-        Self { code, missing_right, time_limit_ms: None }
+        Self { code, missing_right, time_limit_ms: None, stopped: None }
     }
 }
 
@@ -1555,7 +1562,8 @@ impl StateSourceCoverage {
     /// What the source did deliver stays.
     pub fn failure(&self) -> Option<SourceFailure> {
         let (missing_right, time_limit_ms) = (self.missing_right.clone(), self.time_limit_ms);
-        self.error_code.map(|code| SourceFailure { code, missing_right, time_limit_ms })
+        let stopped = self.stopped.filter(|stop| *stop == CollectionStop::AfterSlowPart);
+        self.error_code.map(|code| SourceFailure { code, missing_right, time_limit_ms, stopped })
     }
 
     pub fn with_failure(mut self, failure: Option<SourceFailure>) -> Self {
@@ -1950,8 +1958,10 @@ impl StateSourceCoverage {
         Self { state, ..Self::observed(source, 0, false) }
     }
     pub fn unavailable(source: String, failure: impl Into<SourceFailure>, stopped: Option<CollectionStop>) -> Self {
+        let failure = failure.into();
+        let stopped = stopped.or(failure.stopped);
         let unread = Self { stopped, ..Self::without_rows(source, SourceState::Unavailable) };
-        unread.with_failure(Some(failure.into()))
+        unread.with_failure(Some(failure))
     }
     pub fn not_applicable(source: String) -> Self {
         Self::without_rows(source, SourceState::NotApplicable)
@@ -2536,6 +2546,19 @@ mod tests {
         assert!(!StateSourceCoverage { state, ..source.clone() }.is_valid());
         assert!(!StateSourceCoverage { error_code: Some(ErrorCode::QueryFailed), ..source.clone() }.is_valid());
         assert!(source.with_failure(None).time_limit_ms.is_none());
+    }
+
+    #[test]
+    fn a_source_that_nobody_asked_for_after_slow_ones_says_so_wherever_its_failure_goes() {
+        let failure = SourceFailure::after_slow_parts();
+        let source = StateSourceCoverage::unavailable("tables".into(), failure.clone(), None);
+        assert!(source.is_valid(), "{source:?}");
+        assert_eq!((source.stopped, source.time_limit_ms), (Some(CollectionStop::AfterSlowPart), None));
+        assert_eq!(source.failure(), Some(failure));
+        // Any other reason to stop belongs to the source itself. Its failure is the same as one without it.
+        let late = SourceFailure::not_in_time(std::time::Duration::from_secs(1));
+        let stopped = StateSourceCoverage::unavailable("tables".into(), late.clone(), Some(CollectionStop::TimedOut));
+        assert_eq!(stopped.failure(), Some(late));
     }
 
     #[test]

@@ -10,8 +10,9 @@ use culprit_pgwire::{
     WireClient,
     rows::{IdleReader, Row},
 };
-use culprit_protocol::read_metrics::ClientReadMetrics;
-use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
+use culprit_protocol::{
+    CollectionBudget, CollectionStop, SourceShutdown, read_metrics::ClientReadMetrics, slow_source,
+};
 use culprit_read::{Connecting, ConnectionStep, ReadBatch, ReadMetricsRecorder, ReaderObservation, SettledSession};
 use response::{ReadOutput, ReadRows};
 use std::{
@@ -258,8 +259,7 @@ impl ReadSession {
     /// then nobody sent a request to stop it that could still arrive late, and the session goes on.
     fn statement_time(&self) -> Result<Duration> {
         let own = Duration::from_millis(self.budget.statement_timeout_ms.into());
-        let until_the_server_ends_it = self.server_limit + self.server_limit / 10;
-        let most = if own < self.server_limit { own } else { until_the_server_ends_it };
+        let most = if own < self.server_limit { own } else { slow_source::until_the_server_ends_it(self.server_limit) };
         Ok(self.remaining_total()?.min(most))
     }
     /// The end of its own time, or of the operation that it belongs to.

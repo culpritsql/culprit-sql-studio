@@ -270,6 +270,16 @@ async fn each_list_that_takes_too_long_leaves_the_others_there() {
             assert_eq!(one.records == 0, one.source == source, "{} without {source}", one.source);
         }
     }
+    // Two late lists leave room for the question whose database this is, and three don't.
+    let mut io = reader_with_aggregates(vec![aggregate(None)], false);
+    (io.replies[3], io.replies[4]) = (Err(out_of_time()), Err(out_of_time()));
+    io.replies.remove(5);
+    let captured = capture(&mut Held { io, ends_with: None }, "fixture.invalid", 9, &LIMIT).await.unwrap();
+    let stops: Vec<_> = captured.sources.iter().map(|one| one.stopped.unwrap()).collect();
+    assert_eq!(stops, [CollectionStop::TimedOut, CollectionStop::TimedOut, CollectionStop::AfterSlowPart]);
+    let each = slow_source::until_the_server_ends_it(Duration::from_millis(LIMIT.statement_timeout_ms.into()));
+    assert!(each * (slow_source::MOST_LATE as u32) < Duration::from_millis(LIMIT.total_timeout_ms.into()));
+
     // Only its own time limit leaves a gap. A server that lost the view, for example, ends the read.
     let mut io = reader();
     io.replies[4] = Err(Error::new(ErrorCode::QueryFailed, "fixture"));

@@ -93,12 +93,18 @@ impl OperationalCapture {
         let mut rows = vec![];
         let connection = reader.connection_generation();
         let mut time_limit = Duration::from_millis(self.budget.statement_timeout_ms.into());
+        let mut late = 0;
         for &kind in Kind::ALL {
+            let source = kind.source();
+            if late == slow_source::MOST_LATE {
+                let failure = SourceFailure::after_slow_parts();
+                self.scopes.push(SnapshotScope::Unavailable { source: source.into(), failure });
+                continue;
+            }
             if !matches!(kind, Kind::Resources) && time_limit > AFTER_THE_NODES {
                 limit_statements(reader, AFTER_THE_NODES).await?;
                 time_limit = AFTER_THE_NODES;
             }
-            let source = kind.source();
             let notices = reader.notices();
             let own_only = kind.needs() == ALL_STATS && meta.probe.statement_role.is_some();
             match operational::read(kind, reader, meta, &self.budget).await {
@@ -135,6 +141,7 @@ impl OperationalCapture {
                     let reason = MissingReason::of(error.clone(), refused_only_this_statement);
                     let goes_on = slow_source::is_same_session(connection, reader.connection_generation());
                     let failure = slow_source::failure(&reason, time_limit, goes_on).ok_or(error)?;
+                    late += 1;
                     self.scopes.push(SnapshotScope::Unavailable { source: source.into(), failure });
                 }
             }
