@@ -12,7 +12,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     derived_diagnosis::responsibility::Responsibility,
-    diagnostic_revision::{AfterRestart, IncidentRecovery},
+    diagnostic_revision::{AfterRestart, IncidentRecovery, TroubleOf},
 };
 
 pub use crate::reads::source_id::CLICKHOUSE_EXECUTION_PRESSURE as CLICKHOUSE_PRESSURE_SOURCE;
@@ -67,6 +67,7 @@ const fn execution(
     next_step: fn() -> Message,
 ) -> ClickHouseKind {
     ClickHouseKind {
+        of: TroubleOf::Database,
         opened_by: crate::questions::OPERATIONAL,
         asks: RECORDED_EXECUTION,
         limit: IncidentLimit::SAME_EVENT,
@@ -74,7 +75,7 @@ const fn execution(
         names: &[],
         over: IncidentRecovery::Listed(after_restart),
         shown_by,
-        words: InClickHouse { title, next_step, severity: Severity::Medium, of_the_node: false, by_the_query },
+        words: InClickHouse { title, next_step, severity: Severity::Medium, by_the_query },
     }
 }
 

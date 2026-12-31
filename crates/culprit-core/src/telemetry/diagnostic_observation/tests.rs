@@ -220,6 +220,7 @@ fn analyze_capture(
         historical_episodes: &[],
         counter_predecessors: &[],
         replication_predecessors: &[],
+        on_this_server: None,
     }
     .analyze(&ActivityPolicy::default(), "2020-01-01T01:00:00Z")
     .map(|diagnosis| diagnosis.update)

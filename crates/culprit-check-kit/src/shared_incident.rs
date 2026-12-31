@@ -10,12 +10,13 @@ use culprit_model::{
 };
 use culprit_protocol::{
     derived_diagnosis::responsibility::Responsibility,
-    diagnostic_revision::IncidentRecovery,
+    diagnostic_revision::{IncidentRecovery, TroubleOf},
     recipes::{SharedTrigger, Trigger},
 };
 
 #[derive(Clone, Copy, Debug)]
 pub struct SharedIncident {
+    pub of: TroubleOf,
     /// Its name. Each engine says in its `questions.rs` what it asks about it.
     pub trigger: SharedTrigger,
     /// From when on it opens an incident. What a healthy database does all day has to stay below it.
@@ -37,8 +38,8 @@ pub enum NameInHistory {
 
 impl SharedIncident {
     pub fn trouble(&self) -> DeclaredTrouble {
-        let Self { trigger, limit, responsible, over, name: _ } = *self;
-        DeclaredTrouble { limit, responsible, trigger: Trigger::Shared(trigger), over }
+        let Self { of, trigger, limit, responsible, over, name: _ } = *self;
+        DeclaredTrouble { of, limit, responsible, trigger: Trigger::Shared(trigger), over }
     }
 
     pub fn title(&self) -> Message {

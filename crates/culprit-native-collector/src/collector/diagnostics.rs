@@ -7,6 +7,7 @@ mod later_history;
 pub(crate) use later_history::compare_later_read;
 mod long_runs;
 mod one_at_a_time;
+mod one_target;
 mod original_history;
 mod planning;
 pub(crate) use planning::continuation_due;
@@ -42,9 +43,10 @@ use culprit_core::telemetry::{
     ActivityFrameEvidence, ActivityRequestFocus, CollectionDescription, CollectionRequest,
     DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticEpisode, DiagnosticFocus, DiagnosticFocusPlan,
     DiagnosticInvestigationEvent, DiagnosticInvestigationIntent, DiagnosticInvestigationOutcome, DiagnosticOriginalRow,
-    DiagnosticRevision, DiagnosticSourceKind, ExportedRecord, FleetInventory, MAX_DIAGNOSTIC_INPUTS, RecipeAdmission,
-    RecipeDescriptor, RecipeSelector, RecordedExecutionFocus, ScheduledCollection, SourceReadFocus, SourceReadQuestion,
-    SourceReadStage, SourceReadStageState, TelemetryRecord, diagnostic_original_source_kind,
+    DiagnosticRevision, DiagnosticSourceKind, ExportedRecord, FleetInventory, FleetSchedule, MAX_DIAGNOSTIC_INPUTS,
+    RecipeAdmission, RecipeDescriptor, RecipeSelector, RecordedExecutionFocus, ScheduledCollection, SourceReadFocus,
+    SourceReadQuestion, SourceReadStage, SourceReadStageState, TelemetryCollection, TelemetryRecord,
+    diagnostic_original_source_kind,
 };
 use culprit_model::error_detail::{CollectionStop, DeliveryProblem, OutboxProblem};
 use culprit_model::locate_error;
@@ -72,9 +74,18 @@ struct DiagnosticAssignment {
     connection: String,
     subject: CollectionSubject,
     policy: ActivityPolicy,
+    /// For each kind of scheduled read, how long it can be silent before it's late.
+    longest_silences: Vec<(TelemetryCollection, Duration)>,
     recipes: Option<Vec<RecipeDescriptor>>,
     /// The fleet's polls leave no gap that a follow-up fits into.
     crowded: bool,
+}
+impl DiagnosticAssignment {
+    /// `None` if nothing here plans such reads. Two schedules can read the same, and the slower one decides.
+    fn longest_silence(&self, input: &DiagnosticInput) -> Option<Duration> {
+        let read = input.source.observation.collection();
+        self.longest_silences.iter().filter(|(planned, _)| *planned == read).map(|(_, silence)| *silence).max()
+    }
 }
 impl DiagnosticPolicies {
     pub fn for_activity(connection: &str, subject: CollectionSubject, policy: ActivityPolicy) -> Result<Self> {
@@ -88,6 +99,7 @@ impl DiagnosticPolicies {
                 connection: connection.into(),
                 subject,
                 policy,
+                longest_silences: Vec::new(),
                 recipes: None,
                 crowded: false,
             }],
@@ -111,11 +123,13 @@ impl DiagnosticPolicies {
                 if activity.is_none() && !observes_originals {
                     return None;
                 }
+                let silence = |schedule: &FleetSchedule| (schedule.collection.collection(), schedule.longest_silence());
                 Some(DiagnosticAssignment {
                     connection: target.connection.clone(),
                     subject: target.subject.clone(),
                     // This policy is consumed only for Activity. Source-native conditions keep their own evidence rules.
                     policy: activity.unwrap_or_default(),
+                    longest_silences: target.schedules.iter().map(silence).collect(),
                     recipes: None,
                     crowded: false,
                 })
@@ -400,7 +414,14 @@ async fn analyze_input(
         }
         Err(Rejected::Failed(error)) => return Err(error),
     };
-    save(outbox, input, analyzed).await
+    let longest_silence = policies.assignment(&input)?.and_then(|assignment| assignment.longest_silence(&input));
+    let news = analyzed.as_ref().ok().map(|diagnosis| one_target::News::of(&input, diagnosis, longest_silence));
+    let news = news.transpose()?.flatten();
+    let turn = save(outbox, input, analyzed).await?;
+    if let (DiagnosticTurn::Committed, Some(news)) = (&turn, news) {
+        news.keep(outbox).await?;
+    }
+    Ok(turn)
 }
 
 /// The outer error is about what the input builds on, the inner one about its own content. None after a cancellation.
@@ -461,15 +482,27 @@ async fn analyze_known(
             return Err(rule_broken!(DeliveryProblem::Integrity.error()));
         }
     }
+    let assignment = policies.assignment(input)?;
     let analyzed = match native_follow_up(outbox, input, policies, recovery, cancellation).await? {
         FollowUp::WaitingForParent => return Ok(None),
         FollowUp::Analyzed(analyzed) => *analyzed,
         FollowUp::Standard => {
             let known = long_runs::earlier_runs(outbox, input).await?;
-            analyze(input, RunLimits::with_earlier_runs(&policies.for_input(input)?, &known), &now(), None)
+            let policy = policies.for_input(input)?;
+            let (limits, at) = (RunLimits::with_earlier_runs(&policy, &known), now());
+            match analyze(input, limits, &at, None) {
+                Ok(diagnosis) => match one_target::on_this_server(outbox, input, &diagnosis).await? {
+                    None => Ok(diagnosis),
+                    others => {
+                        let on_this_server = others.as_ref();
+                        DiagnosticAnalysisInput { on_this_server, ..analysis_of(input, &input.original_rows(), None) }
+                            .analyze(limits, &at)
+                    }
+                },
+                Err(error) => Err(error),
+            }
         }
     };
-    let assignment = policies.assignment(input)?;
     Ok(Some(analyzed.and_then(|mut diagnosis| {
         diagnosis.refusals.extend(planning::qualify_questions(input, assignment, &mut diagnosis.update)?);
         diagnosis.refusals.extend(planning::settle_original_observations(input, &mut diagnosis.update)?);
@@ -817,5 +850,6 @@ fn analysis_of<'a>(
         historical_episodes: &input.historical_episodes,
         counter_predecessors: &input.counter_predecessors,
         replication_predecessors: &input.replication_predecessors,
+        on_this_server: None,
     }
 }

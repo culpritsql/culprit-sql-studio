@@ -188,6 +188,12 @@ pub enum DiagnosticRecoveryProof {
         /// When this read was made, by the clock of the copy that took over.
         observed_at: culprit_model::UtcInstant,
     },
+    /// The trouble isn't over. The incident of another target tells of it from now on, and `goes_on_in` names that one.
+    GoesOnAtTheServer {
+        /// This read still showed the trouble, and the other incident was open by then.
+        capture: DiagnosticCaptureRef,
+        observed_at: culprit_model::UtcInstant,
+    },
 }
 impl DiagnosticRecoveryProof {
     pub fn capture(&self) -> &DiagnosticCaptureRef {
@@ -198,7 +204,8 @@ impl DiagnosticRecoveryProof {
             | Self::QuietHours { capture, .. }
             | Self::HistoryReplaced { capture, .. }
             | Self::ServerRestarted { capture, .. }
-            | Self::AnotherCopyTookOver { capture, .. } => capture,
+            | Self::AnotherCopyTookOver { capture, .. }
+            | Self::GoesOnAtTheServer { capture, .. } => capture,
         }
     }
     /// Whether the trouble ended with the process that it lived in. The header of any read of the new process shows that,
@@ -233,7 +240,8 @@ impl DiagnosticRecoveryProof {
             Self::CompleteScope { .. }
             | Self::HistoryReplaced { .. }
             | Self::ServerRestarted { .. }
-            | Self::AnotherCopyTookOver { .. } => true,
+            | Self::AnotherCopyTookOver { .. }
+            | Self::GoesOnAtTheServer { .. } => true,
             Self::QuietHours { since, until, .. } => since < until,
             Self::ObservedHealthySubject { observation, compared_with, .. } => {
                 observation.is_valid()

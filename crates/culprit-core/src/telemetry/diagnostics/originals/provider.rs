@@ -95,6 +95,7 @@ impl ProviderIncident {
     pub(super) fn declared(&self) -> DeclaredTrouble {
         let native = self.native();
         DeclaredTrouble {
+            of: native.trouble_of(),
             limit: self.incident_limit(),
             responsible: native.responsible(),
             trigger: native.trigger(),

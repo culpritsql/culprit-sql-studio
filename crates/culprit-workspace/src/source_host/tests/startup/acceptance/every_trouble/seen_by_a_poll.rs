@@ -1,6 +1,7 @@
 //! The troubles that a poll of SQL Server shows, each for one database and for a whole server. A person who watches a
 //! server reads as much about each of them as a person who watches one of its databases: above all, who is responsible.
 use super::*;
+use crate::source_host::tests::startup::one_target::{MEMORY, QUIET_POLLS, SERVER, after_polls, opened, works_in};
 use culprit_mssql::{
     activity::reads::{
         held::{current_request_work_fixture::point, worker_starvation::fixture as workers},
@@ -15,6 +16,8 @@ use culprit_mssql_provider::native_test_support::scripted::compilation;
 const WAITS: i64 = 72;
 /// The poll of a whole server.
 const OF_A_SERVER: &str = "mssql.instance-activity";
+/// The other database of the server.
+const NEXT_DOOR: &str = "reports";
 
 /// Two tests for each kind, for one database and for a whole server. So each is right or wrong by itself, and they run
 /// beside each other. A new kind needs one entry here and nothing else.
@@ -46,22 +49,7 @@ macro_rules! each_alone {
 }
 
 each_alone![
-    (request_memory, "RequestMemory", {
-        let mut server = beside_each_other("RESOURCE_SEMAPHORE", "", 0);
-        server.as_polled = |row| {
-            let pages = if session_of(&row) == OURS { Val::Int(8_192) } else { Val::Int(0) };
-            with(&row, &[(RESERVED_PAGES, pages)])
-        };
-        server.scripts = vec![
-            Script { recipe: GENERAL, asks: |_, sql| sql == query_memory::query(), answers: memory_queue },
-            Script {
-                recipe: "mssql.focused-request-memory",
-                asks: |_, sql| sql.contains("resource_grantee_count"),
-                answers: memory_of_both,
-            },
-        ];
-        Caused { server, lasts: A_WAIT, title: "Request memory", who: names_it() }
-    }),
+    (request_memory, "RequestMemory", another_has_the_memory()),
     // Nobody else compiles anything that the server can name, but the history of the database has the largest
     // compilations.
     (compilation_admission, "CompilationAdmission", {
@@ -181,6 +169,24 @@ async fn a_whole_server_is_asked_about_its_trouble_before_the_next_poll() {
     );
 }
 
+/// Session 71 has all the memory for queries.
+fn another_has_the_memory() -> Caused {
+    let mut server = beside_each_other("RESOURCE_SEMAPHORE", "", 0);
+    server.as_polled = |row| {
+        let pages = if session_of(&row) == OURS { Val::Int(8_192) } else { Val::Int(0) };
+        with(&row, &[(RESERVED_PAGES, pages)])
+    };
+    server.scripts = vec![
+        Script { recipe: GENERAL, asks: |_, sql| sql == query_memory::query(), answers: memory_queue },
+        Script {
+            recipe: "mssql.focused-request-memory",
+            asks: |_, sql| sql.contains("resource_grantee_count"),
+            answers: memory_of_both,
+        },
+    ];
+    Caused { server, lasts: A_WAIT, title: "Request memory", who: names_it() }
+}
+
 /// One poll finds both sessions, and they are still there when the collector asks about them.
 fn beside_each_other(wait: &'static str, resource: &'static str, behind: i64) -> Server {
     let mut server = Server::new(SHOP, vec![]);
@@ -196,18 +202,19 @@ fn names_it() -> Vec<String> {
     vec![format!("Session {OURS}")]
 }
 
-/// Both are in the same queue, and only one of them has memory.
+/// Both are in the same queue, and only one of them has memory. A database shows only those that work in it.
 fn memory_queue(server: &Server, _: &[SqlParameter], now: DateTime<Utc>) -> Vec<Reply> {
     let entry = |(session, kibibytes): (i64, i64)| {
-        let request = server.of_the_chain(session, now).unwrap();
-        format!("{session},0,2,0,{kibibytes},{};", words(&request, "request_generation"))
+        let request = server.of_the_chain(session, now)?;
+        Some(format!("{session},0,2,0,{kibibytes},{};", words(&request, "request_generation")))
     };
-    vec![Ok(vec![query_memory::fixture::answer(&[(OURS, 65_536), (WAITS, 0)].map(entry).concat())])]
+    let entries = [(OURS, 65_536), (WAITS, 0)].into_iter().filter_map(entry).collect::<String>();
+    vec![Ok(vec![query_memory::fixture::answer(&entries)])]
 }
 
 fn memory_of_both(server: &Server, _: &[SqlParameter], now: DateTime<Utc>) -> Vec<Reply> {
     let of = |session: i64| {
-        let request = server.of_the_chain(session, now).unwrap();
+        let request = server.of_the_chain(session, now)?;
         let grant = with(&memory::fixture::row(), &columns(&request));
         let asked = value(&request, "request_generation");
         let waits = session == WAITS;
@@ -224,9 +231,9 @@ fn memory_of_both(server: &Server, _: &[SqlParameter], now: DateTime<Utc>) -> Ve
             ("grant_wait_order", when(Val::Int(0))),
             ("grant_is_next_candidate", when(Val::Int(1))),
         ];
-        with(&grant, &changes)
+        Some(with(&grant, &changes))
     };
-    vec![Ok(vec![of(WAITS), of(OURS)])]
+    vec![Ok([WAITS, OURS].into_iter().filter_map(of).collect())]
 }
 
 fn value(row: &NativeRow, name: &str) -> Val {
@@ -241,6 +248,38 @@ fn words(row: &NativeRow, name: &str) -> String {
 fn session_of(row: &NativeRow) -> i64 {
     let Val::Int(session) = value(row, "session_id") else { panic!("nobody has this row") };
     session
+}
+
+/// The poll of the database can't say who has the memory, because that one works in another database of the server.
+#[tokio::test(start_paused = true)]
+async fn memory_that_a_query_of_another_database_has_is_one_incident_of_the_server_that_names_it() {
+    let after_quiet_polls = || {
+        let mut server = another_has_the_memory().server;
+        (server.edition, server.chains[0].seen_by) = (ENTERPRISE, QUIET_POLLS);
+        server
+    };
+    // The server sees it first. Which one tells of it if the database is first, `one_target` proves.
+    let mut shop = after_quiet_polls();
+    shop.chains[0].seen_by += 2;
+    shop.chains[0].members.retain(|member| member.session == WAITS);
+    let mut whole = Server::new(SERVER, vec![]).watched_as_the_server_of(&shop);
+    whole.chains = after_quiet_polls().chains;
+    whole.chains_last = true;
+    whole.as_polled = |row| {
+        let polled = (another_has_the_memory().server.as_polled)(row);
+        let (id, database) = if session_of(&polled) == OURS { (9, NEXT_DOOR) } else { (8, SHOP) };
+        works_in(&polled, id, database)
+    };
+    let collector = after_polls(vec![shop, whole], QUIET_POLLS + 6).await;
+    let delivered = collector.delivered().await;
+    assert_eq!(opened(&delivered), [(SERVER, vec![MEMORY])].into());
+    let last = delivered.incidents.last().unwrap();
+    let participants = string(last, "Participants");
+    for named in [NEXT_DOOR, SHOP] {
+        assert!(participants.contains(named), "{named}: {participants}\n{}", claims(last));
+    }
+    let told = printed(&collector.told_about(SERVER, 1).await);
+    assert!(told.contains(&names_it()[0]), "{told}");
 }
 
 /// The client took its rows before anybody asked about the request, so nobody can learn any more what it ran. The incident

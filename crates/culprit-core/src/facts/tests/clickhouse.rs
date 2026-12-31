@@ -21,7 +21,7 @@ use culprit_model::{
     native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
     time::SourceContinuity,
 };
-use culprit_protocol::{CollectionTarget, SourcePartition, own_rows::Lends};
+use culprit_protocol::{CollectionTarget, SourcePartition, diagnostic_revision::TroubleOf, own_rows::Lends};
 
 fn capture_holds(point: ClickHouseObservation, source: &CollectionDescription) -> bool {
     crate::telemetry::capture_holds(ClickhouseFact::Observation(Box::new(point)).into(), source)
@@ -298,7 +298,7 @@ fn node_warnings_require_consecutive_minutes_on_one_running_node_and_cannot_grad
             )),
         ));
         assert!(
-            matches!(DiagnosticOriginalCondition::from_record(&source,&record),Some(DiagnosticOriginalCondition::Engine(EngineCondition::Clickhouse(ClickhouseCondition::Recorded(ClickHouseOriginalCondition {incident,subject:Some(_)})))) if incident.declared().words.of_the_node)
+            matches!(DiagnosticOriginalCondition::from_record(&source,&record),Some(DiagnosticOriginalCondition::Engine(EngineCondition::Clickhouse(ClickhouseCondition::Recorded(ClickHouseOriginalCondition {incident,subject:Some(_)})))) if incident.declared().of == TroubleOf::Server)
         );
     }
     assert_eq!(source.diagnostic_scope().unwrap().measurement_scope, culprit_model::MeasurementScope::Node);

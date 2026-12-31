@@ -131,6 +131,7 @@ pub fn goes_on_in(case: &CaseLink) -> Message {
     match case.known_by {
         KnownBy::Name => message!("view.case.goes_on.named", time = time),
         KnownBy::Count => message!("view.case.goes_on.counted", time = time),
+        KnownBy::Server => message!("view.case.goes_on.server", time = time),
         KnownBy::Crowd => message!("view.case.goes_on.crowd", time = time, count = MAX_SPOKEN_FOR),
     }
 }

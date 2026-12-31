@@ -8,7 +8,7 @@ use crate::{DiagnosticAnalysisStatus, collector_fleet::DiagnosticAnalysisIssue};
 use crate::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle, DiagnosticRecoveryProof, SourcePartition,
     activity::ActivityRequestFocus,
-    blocking::{CaseLink, SeenQueue},
+    blocking::{CaseLink, KnownBy, SeenQueue},
     diagnostic_scope::DiagnosticScope,
     own_focus::SeenByRead,
 };
@@ -184,6 +184,7 @@ pub trait RevisionSignal: PartialEq + Serialize + super::DiagnosticReferences {
     fn statement(&self) -> Option<&StatementId>;
     /// The kind of trouble, by the name of its trigger. It never says anything about the database.
     fn opened_by(&self) -> &'static str;
+    fn trouble_of(&self) -> super::TroubleOf;
     /// Whether a new incident about this is about the same trouble as one with the other signal.
     fn is_same_trouble(&self, other: &Self) -> bool;
 }
@@ -666,6 +667,11 @@ impl<Source, Signal: RevisionSignal, Report, Stages> EpisodeHistory<Source, Sign
             // The two copies have two clocks. Which read came first, only the collector knows.
             (_, DiagnosticRecoveryProof::AnotherCopyTookOver { capture, .. }) => {
                 lived_in_process() && capture.capture.was_taken_after(&self.latest.capture)
+            }
+            (_, DiagnosticRecoveryProof::GoesOnAtTheServer { observed_at, .. }) => {
+                self.signal.trouble_of() == super::TroubleOf::Server
+                    && self.goes_on_in.as_ref().is_some_and(|other| other.known_by == KnownBy::Server)
+                    && self.last_seen_at <= *observed_at
             }
             (
                 RecoveryBasis::Subject(subject) | RecoveryBasis::Listed(subject),

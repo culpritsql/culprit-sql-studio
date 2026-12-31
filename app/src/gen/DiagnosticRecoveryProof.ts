@@ -40,4 +40,8 @@ capture: DiagnosticCaptureRef,
 /**
  * When this read was made, by the clock of the copy that took over.
  */
-observed_at: UtcInstant, };
+observed_at: UtcInstant, } | { "kind": "goes-on-at-the-server", 
+/**
+ * This read still showed the trouble, and the other incident was open by then.
+ */
+capture: DiagnosticCaptureRef, observed_at: UtcInstant, };

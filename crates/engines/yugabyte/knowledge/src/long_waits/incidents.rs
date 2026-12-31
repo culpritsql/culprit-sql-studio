@@ -10,7 +10,7 @@ use culprit_protocol::{
     NativeRecordIdentity,
     blocking::SampledWait,
     collector_fleet::BLOCKED_AFTER_MS,
-    diagnostic_revision::{AfterRestart, IncidentRecovery},
+    diagnostic_revision::{AfterRestart, IncidentRecovery, TroubleOf},
     recipes::{Asks, First, Opener},
 };
 use serde::{Deserialize, Serialize};
@@ -40,6 +40,7 @@ pub struct HeldRows {
 
 impl DeclaredCase for SlowStorage {
     const KIND: CaseKind<Self> = CaseKind {
+        of: TroubleOf::Server,
         opened_by: OPENED_BY,
         asks: Asks::Reads(&["yugabyte.node-work"]),
         limit: LIMIT,
@@ -59,6 +60,7 @@ impl DeclaredCase for SlowStorage {
 
 impl DeclaredCase for HeldRows {
     const KIND: CaseKind<Self> = CaseKind {
+        of: TroubleOf::Database,
         opened_by: OPENED_BY,
         asks: Asks::OwnReport,
         limit: LIMIT,

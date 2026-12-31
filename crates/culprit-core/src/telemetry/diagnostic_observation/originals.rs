@@ -2,7 +2,7 @@
 use super::{
     Baseline, CollectionDescription, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEpisode,
     DiagnosticObservationUpdate, DiagnosticRecoveryProof, DiagnosticSignal, OriginalEvidence, ReplicationHistoryFrame,
-    Result, TelemetryRecord, invalid,
+    Result, TelemetryRecord, invalid, one_target,
 };
 use crate::telemetry::DiagnosticScope;
 use crate::telemetry::diagnostics::OriginalCaptureClassifier;
@@ -12,7 +12,7 @@ use crate::telemetry::{
     counter_history::{self, Compared},
 };
 use culprit_check_kit::incident_limit::LimitedIncident;
-use culprit_checks::blocking::was_recorded_before;
+use culprit_checks::blocking::{OnThisServer, was_recorded_before};
 use culprit_protocol::DiagnosticOriginals;
 use culprit_protocol::diagnostic_revision::{GroupExtent, OriginalGroups, OriginalState, RevisionEpisode};
 use std::collections::BTreeSet;
@@ -105,6 +105,18 @@ impl DiagnosticOriginalEvidence {
             self.groups.confirm_crowds(|trouble| was_recorded_before(&before.recorded, &scope, trouble, &at));
         }
         self.with_replication_history(previous, predecessors)
+    }
+
+    /// Leaves out what another target of this server has or opens. A history doesn't say when it was read, so nobody can
+    /// say what the others knew by then.
+    pub fn beside(mut self, others: Option<&OnThisServer<DiagnosticEpisode>>) -> Self {
+        if let Some((others, at)) = others.zip(self.groups.observed_at().ok().cloned()) {
+            self.groups.leave_to_others(
+                |signal| one_target::is_elsewhere(others, signal, &at),
+                |signal| one_target::at_the_server(others, signal, &at),
+            );
+        }
+        self
     }
 
     fn with_replication_history(

@@ -26,7 +26,7 @@ use culprit_protocol::{
     activity::{ActivityLock, ActivityWaitClass, NativeSessionDetails},
     blocking::{Contended, LiveShortage},
     derived_diagnosis::responsibility::{Responsibility, Suspect},
-    diagnostic_revision::{AfterRestart, IncidentRecovery},
+    diagnostic_revision::{AfterRestart, IncidentRecovery, TroubleOf},
     diagnostic_scope::DiagnosticScope,
     own_focus::SeenByRead,
     recipes::{Asks, Trigger},
@@ -51,6 +51,7 @@ fn seen_in(row: &Point) -> Vec<RunsShort> {
 impl Trouble for RunsShort {
     fn declared(&self) -> DeclaredTrouble {
         DeclaredTrouble {
+            of: TroubleOf::Server,
             limit: IncidentLimit::Wait(WaitLimit::WAIT),
             responsible: if self.1 == ActivityWaitClass::ExecutionGrant { MEMORY } else { WORKERS },
             trigger: Trigger::Own(("RunsShort", Asks::Reads(&["made-up.holders", "made-up.others"]))),

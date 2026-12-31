@@ -592,7 +592,13 @@ impl Files {
         {
             let proof = revision.episode.recovery.as_ref().ok_or_else(|| rule_broken!())?;
             let episode = &revision.episode;
-            let verified = if proof.is_by_new_process() {
+            let goes_on = matches!(proof, DiagnosticRecoveryProof::GoesOnAtTheServer { .. });
+            let verified = if goes_on {
+                // The trouble isn't over, so nobody may be left without an incident about it.
+                let other = episode.goes_on_in.as_ref().ok_or_else(|| rule_broken!())?;
+                self.journal.with_conn(|conn| stored::is_open_case(conn, &other.id))?
+                    && episode.matches_recovery_header(proof, &current.source, &current.parent, *intent)
+            } else if proof.is_by_new_process() {
                 // The header alone says which process it was. The read can be one of another source than the incident.
                 episode.matches_recovery_header(proof, &current.source, &current.parent, *intent)
             } else if matches!(episode.signal, DiagnosticSignal::OriginalObservation { .. }) {

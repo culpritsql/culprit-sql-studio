@@ -26,7 +26,7 @@ use culprit_protocol::{
     batch_id,
     blocking::{BlockingClassifier, Contended, HeadKind},
     derived_diagnosis::responsibility::PartName,
-    diagnostic_revision::{AfterRestart, IncidentRecovery},
+    diagnostic_revision::{AfterRestart, IncidentRecovery, TroubleOf},
     recipes::{Asks, Trigger},
 };
 
@@ -107,6 +107,7 @@ pub(crate) struct WaitsFor(pub Option<Contended>, pub WaitLimit);
 /// Any wait that counts from this limit on.
 pub(crate) fn made_up_wait(limit: WaitLimit) -> DeclaredTrouble {
     DeclaredTrouble {
+        of: TroubleOf::Server,
         limit: IncidentLimit::Wait(limit),
         responsible: culprit_check_kit::who::WORKERS,
         trigger: Trigger::Own(("MadeUp", Asks::OwnReport)),

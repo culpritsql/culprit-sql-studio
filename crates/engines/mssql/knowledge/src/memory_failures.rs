@@ -19,7 +19,7 @@ use culprit_model::{
 use culprit_protocol::{
     CollectionStop,
     derived_diagnosis::responsibility::{PartEvidence, PartName},
-    diagnostic_revision::{IncidentRecovery, Moment, OldMoment},
+    diagnostic_revision::{IncidentRecovery, Moment, OldMoment, TroubleOf},
     recipes::{Asks, First, Opener},
 };
 use serde::{Deserialize, Serialize, de::IgnoredAny};
@@ -165,6 +165,7 @@ pub struct OutOfMemory;
 impl RecordedCase for OutOfMemory {
     type Seen = MssqlOutOfMemoryObservation;
     const KIND: RecordedKind<Self> = RecordedKind {
+        of: TroubleOf::Server,
         opened_by: &[Opener::Read(
             "mssql.memory-failures",
             First::All("The newest ones that fit are read, and a list that is cut says since when it is complete."),

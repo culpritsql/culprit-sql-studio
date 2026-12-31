@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     DiagnosticCaptureRef, DiagnosticRecoveryProof,
-    blocking::SampledWait,
+    blocking::{CaseLink, SampledWait},
     replication_pressure::{ReplicationPressurePoint, ReplicationPressureTrigger},
 };
 use crate::{
@@ -122,6 +122,8 @@ pub struct GroupReport<'a, Signal, Verdict, Native> {
     pub key: &'a str,
     pub signal: &'a Signal,
     pub opens_a_case: bool,
+    /// The incident of the server that has this trouble. One that is open here goes on in it.
+    pub at_the_server: Option<&'a CaseLink>,
     /// How many new moments it takes, and within which time. `None` if one is enough.
     pub often: Option<Often>,
     pub sampled: &'a [Option<SampledWait>],
@@ -154,6 +156,7 @@ struct Group<Signal, Verdict> {
     left_out: u32,
     verdict: Option<Verdict>,
     opens_a_case: bool,
+    at_the_server: Option<CaseLink>,
     often: Option<Often>,
     /// The source that shows many who wait at once, if the read has all of it.
     crowd_in: Option<String>,
@@ -173,6 +176,7 @@ impl<Signal, Verdict: Copy> Group<Signal, Verdict> {
             left_out: 0,
             verdict: None,
             opens_a_case,
+            at_the_server: None,
             often: None,
             crowd_in: None,
             sampled: Vec::new(),
@@ -297,6 +301,7 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
                 peers: listed.map(|(_, row)| row.reference.clone()).collect(),
                 left_out,
                 opens_a_case: extent.opens_a_case,
+                at_the_server: None,
                 often: extent.often,
                 crowd_in,
                 sampled: extent.sampled,
@@ -436,6 +441,19 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
         }
     }
 
+    /// `is_elsewhere` says whether another target has this trouble, and `at_the_server` finds the open incident of the
+    /// server about it. One that is open here only ends with that one.
+    pub fn leave_to_others(
+        &mut self,
+        is_elsewhere: impl Fn(&Signal) -> bool,
+        at_the_server: impl Fn(&Signal) -> Option<CaseLink>,
+    ) {
+        for group in self.groups.values_mut() {
+            group.opens_a_case &= !is_elsewhere(&group.signal);
+            group.at_the_server = at_the_server(&group.signal);
+        }
+    }
+
     pub fn opens(&self, signal: &Signal, first: &DiagnosticEvidenceRef) -> Result<bool> {
         Ok(self
             .groups
@@ -501,6 +519,7 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
             key,
             signal: &group.signal,
             opens_a_case: group.opens_a_case,
+            at_the_server: group.at_the_server.as_ref(),
             often: group.often,
             sampled: &group.sampled,
             moments: &group.moments,

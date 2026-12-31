@@ -110,6 +110,17 @@ pub fn closed_case<E: DeserializeOwned>(conn: &JournalRead<'_>, incident: &str) 
     saved.flatten().as_deref().map(capture_journal::decode).transpose()
 }
 
+/// Whether this outbox follows an incident that isn't over.
+pub fn is_open_case(conn: &JournalRead<'_>, incident: &str) -> Result<bool> {
+    conn.db()
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM diagnostic_cases WHERE incident=?1 AND episode IS NULL)",
+            [incident],
+            |row| row.get(0),
+        )
+        .map_err(failed_here!())
+}
+
 /// The answers about incidents that were saved since then, the newest first and at most so many: those with this key, and
 /// those that were seen on this server in any of its databases.
 pub fn answers_since<A: DeserializeOwned>(

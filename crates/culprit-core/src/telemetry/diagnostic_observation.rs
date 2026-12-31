@@ -8,9 +8,9 @@ use super::{
 use crate::telemetry::DiagnosticRevision;
 use culprit_check_kit::incident_limit::Trouble;
 use culprit_checks::blocking::{
-    AllAlong, LockCase, RunLimits, Sorted, TwoPolls, client_says_why, earlier_texts, has_most_of, is_long_at_work,
-    is_over, known_limit_ms, long_requests, longest_of_each, running_limit_ms, runs_are_over, short_waits, speak_for,
-    waits_for_lock, watch_pauses, watched, worth_a_case,
+    AllAlong, LockCase, OnThisServer, RunLimits, Sorted, TwoPolls, client_says_why, earlier_texts, has_most_of,
+    is_long_at_work, is_over, known_limit_ms, long_requests, longest_of_each, running_limit_ms, runs_are_over,
+    short_waits, speak_for, waits_for_lock, watch_pauses, watched, worth_a_case,
 };
 use culprit_checks::following::is_unseen_for_long;
 use culprit_model::{ActivityKey, error_detail::CollectionStop, waits::WaitMechanism};
@@ -24,6 +24,7 @@ use culprit_protocol::{
 mod earlier_poll;
 mod heavy_statements;
 mod later_read;
+mod one_target;
 mod originals;
 mod replication_pressure;
 mod waits;
@@ -83,7 +84,18 @@ pub fn observe_diagnostic_activity<'l>(
     limits: impl Into<RunLimits<'l>>,
     analyzed_at: &str,
 ) -> Result<DiagnosticObservationUpdate> {
-    let limits: RunLimits<'_> = limits.into();
+    observe_one_of_several(source, input, rows, previous, (limits.into(), None), analyzed_at)
+}
+
+/// The same where the collector also watches something else on this server.
+pub(crate) fn observe_one_of_several(
+    source: &CollectionDescription,
+    input: &DiagnosticCaptureRef,
+    rows: &[DiagnosticActivityRow<'_>],
+    previous: Option<&DiagnosticCheckpoint>,
+    (limits, on_this_server): (RunLimits<'_>, Option<&OnThisServer<DiagnosticEpisode>>),
+    analyzed_at: &str,
+) -> Result<DiagnosticObservationUpdate> {
     let policy = limits.policy;
     policy.validate()?;
     let frame =
@@ -162,13 +174,26 @@ pub fn observe_diagnostic_activity<'l>(
             of_requests.extend(signals.into_iter().map(|signal| (signal, row)));
         }
         let ongoing: Vec<_> = batch.ongoing().collect();
+        let elsewhere = on_this_server
+            .map(|others| one_target::Elsewhere::new(others, (&frame, &waits), of_requests.clone(), polls, &long));
         cases.extend(waits::of_requests(of_requests, polls, &long, &ongoing));
         let is_open = |case: &waits::Seen<'_>| waits::is_open(case, &ongoing);
         let names = |case: &waits::Seen<'_>, row: &ActivityObservation| match case.wait.contended() {
             Some(contended) => has_most_of(frame.index(), &contended, row),
             None => matches!(case.wait, DiagnosticSignal::LockWait { .. }) && waits.end_with(case.shown_by, row),
         };
-        let Sorted { cases, others } = worth_a_case(cases, is_open, names, sees_all_waits, polls, &mut watch);
+        let Sorted { mut cases, others } = worth_a_case(cases, is_open, names, sees_all_waits, polls, &mut watch);
+        let mut at_the_server = Vec::new();
+        cases.retain(|case| {
+            let Some(elsewhere) = &elsewhere else { return true };
+            let Some(open) = ongoing.iter().copied().find(|episode| episode.signal == case.wait) else {
+                return !elsewhere.has(case, &at);
+            };
+            let other = elsewhere.at_the_server(case, &at);
+            let stays = other.is_none();
+            at_the_server.extend(other.map(|other| (open, other)));
+            stays
+        });
         let owner = culprit_portable_roster::profile_for_id(&source.target.engine());
         let owner = owner.ok_or_else(|| culprit_model::locate_error!(invalid()))?;
         too_short = short_waits(&(&frame).into(), &others, input, &at, owner)?;
@@ -218,6 +243,9 @@ pub fn observe_diagnostic_activity<'l>(
                 let proof = DiagnosticRecoveryProof::CompleteScope { capture: input.clone() };
                 batch.goes_on_in(episode, other, proof);
             }
+        }
+        for (episode, other) in at_the_server {
+            batch.goes_on_at_the_server(episode, other);
         }
         speak_for(&mut watch, &lock_cases, rows.iter().map(|row| row.observation));
     }

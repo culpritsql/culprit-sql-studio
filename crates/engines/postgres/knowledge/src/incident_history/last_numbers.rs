@@ -14,7 +14,7 @@ use culprit_model::{
 use culprit_protocol::{
     NativeRecordIdentity,
     derived_diagnosis::responsibility::Responsibility,
-    diagnostic_revision::{AfterRestart, IncidentRecovery},
+    diagnostic_revision::{AfterRestart, IncidentRecovery, TroubleOf},
     recipes::{Asks, First, Opener},
 };
 use serde::{Deserialize, Serialize};
@@ -34,6 +34,7 @@ pub struct LastNumbers {
 
 impl DeclaredCase for LastNumbers {
     const KIND: CaseKind<Self> = CaseKind {
+        of: TroubleOf::Database,
         opened_by: &[Opener::Read(
             "postgres.sequences",
             First::Sorted("listed.used / nullif(listed.max_value::numeric - listed.min_value::numeric, 0) DESC"),

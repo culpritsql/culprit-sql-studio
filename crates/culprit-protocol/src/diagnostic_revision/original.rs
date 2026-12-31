@@ -264,13 +264,14 @@ impl RecoveryInventory {
                 self.complete.len() == self.declared && observed_at == &self.until && last_seen <= self.from.datetime()
             }
             // The rows of a subject are decided above. Hours come from a history, never from what a source has now. A new
-            // process needs no inventory.
+            // process and the incident of another target need no inventory.
             (
                 DiagnosticRecoveryProof::ObservedHealthySubject { .. }
                 | DiagnosticRecoveryProof::QuietHours { .. }
                 | DiagnosticRecoveryProof::HistoryReplaced { .. }
                 | DiagnosticRecoveryProof::ServerRestarted { .. }
-                | DiagnosticRecoveryProof::AnotherCopyTookOver { .. },
+                | DiagnosticRecoveryProof::AnotherCopyTookOver { .. }
+                | DiagnosticRecoveryProof::GoesOnAtTheServer { .. },
                 _,
             ) => false,
         }

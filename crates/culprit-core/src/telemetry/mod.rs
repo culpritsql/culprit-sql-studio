@@ -170,6 +170,7 @@ pub(crate) use diagnostic_focus::{FocusedAnalysis, FocusedAnalysisInput};
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub use diagnostic_observation::a_second_earlier;
+pub(crate) use diagnostic_observation::observe_one_of_several;
 pub use diagnostic_observation::{
     DiagnosticActivityRow, DiagnosticObservationUpdate, DiagnosticOriginalEvidence, DiagnosticOriginalRow,
     HeavyStatementEvidence, OriginalEvidence, ReplicationHistoryFrame, can_change_incidents,

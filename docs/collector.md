@@ -1430,6 +1430,17 @@ lists up to 1,000 sessions and every other read takes up to 500 rows, or fewer i
 `budget` remains a complete `CollectionBudget`, and tighter values intersect every
 selected source's own limits. It never grants admission.
 
+Watch a server and its databases with one collector. Both targets see the same requests, and one trouble then ends up as
+one incident:
+
+- What happens to a request, such as a lock or a long statement, belongs to its database. If that target doesn't answer,
+  the server opens the incident and keeps it until it's over.
+- What the whole server lacks, such as memory or workers, belongs to the server, and that incident names the database of
+  each request. A database that sees it first opens an incident at once. As soon as the server has its own, the first one
+  ends and names it, and the database opens no other one for as long as the server's is open.
+
+Two collectors don't know of each other, so each of them opens an incident for the same trouble.
+
 The service restores issued measured approvals and checks each selected provider's source-owned validated safety
 policies. Only applicable profiles whose existing native reader enforces the original scope before source work
 are enrolled. A bounded safety policy is distinct from measured native CPU, I/O or grant cost. Unsupported,

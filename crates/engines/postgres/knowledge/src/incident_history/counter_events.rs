@@ -15,7 +15,7 @@ use culprit_model::{
 use culprit_protocol::{
     NativeRecordIdentity,
     derived_diagnosis::responsibility::{PartEvidence, PartName},
-    diagnostic_revision::{AfterRestart, IncidentRecovery, Moment, OldMoment},
+    diagnostic_revision::{AfterRestart, IncidentRecovery, Moment, OldMoment, TroubleOf},
     recipes::{Asks, First, Opener},
 };
 use serde::{Deserialize, Serialize};
@@ -43,6 +43,7 @@ pub struct ChecksumFailure {
 
 impl DeclaredCase for ChecksumFailure {
     const KIND: CaseKind<Self> = CaseKind {
+        of: TroubleOf::Database,
         opened_by: crate::questions::OPERATIONAL,
         asks: Asks::OwnReport,
         limit: IncidentLimit::Once("the data may be damaged"),
@@ -93,6 +94,7 @@ pub struct ArchiveFailure {
 
 impl DeclaredCase for ArchiveFailure {
     const KIND: CaseKind<Self> = CaseKind {
+        of: TroubleOf::Server,
         opened_by: &[Opener::Read("postgres.instance-operational", First::All("The server has one archiver."))],
         asks: Asks::OwnReport,
         limit: IncidentLimit::Once("without its archive the server fills its disk"),

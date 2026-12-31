@@ -14,7 +14,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     derived_diagnosis::explanation::IncidentExplanation,
-    diagnostic_revision::{AfterRestart, IncidentRecovery},
+    diagnostic_revision::{AfterRestart, IncidentRecovery, TroubleOf},
     recipes::{Asks, First, Opener},
 };
 use serde::{Deserialize, Serialize};
@@ -33,6 +33,7 @@ impl RecordedCase for DamagedData {
     /// Its read comes every 15 minutes, not every five as most others do. So the case can open and end that much later than
     /// the server's list changed, and later still if the server was too busy for the read.
     const KIND: RecordedKind<Self> = RecordedKind {
+        of: TroubleOf::Database,
         opened_by: &[Opener::Read(
             <SuspectPages as crate::reads::DeclaredRecipe>::RECIPE.id.name(),
             First::All("One row counts all pages of the database, and names those that failed last."),

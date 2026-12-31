@@ -12,7 +12,7 @@ use culprit_protocol::{
         AfterRestart, DiagnosticInvestigationOutcome, DiagnosticReferences, DiagnosticRevision, EpisodeHistory,
         FocusIntent, HistoryOf, InputPositions, OldMoment, OriginalSpan, PublishedAdmission, PublishedExecution,
         PublishedInvestigation, PublishedLineage, PublishedRevision, RecoveryBasis, ReportOrigin, RevisionEpisode,
-        RevisionEvidence, RevisionReport, RevisionSignal, WithheldPart,
+        RevisionEvidence, RevisionReport, RevisionSignal, TroubleOf, WithheldPart,
     },
     diagnostic_scope::{DiagnosticPeriod, DiagnosticPopulation, DiagnosticScope, DiagnosticSource},
     own_focus::SeenByRead,
@@ -174,6 +174,9 @@ impl RevisionSignal for Waits {
     }
     fn opened_by(&self) -> &'static str {
         "MadeUp"
+    }
+    fn trouble_of(&self) -> TroubleOf {
+        TroubleOf::Database
     }
     fn is_same_trouble(&self, other: &Self) -> bool {
         self == other

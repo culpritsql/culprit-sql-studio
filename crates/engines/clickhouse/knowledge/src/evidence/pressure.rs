@@ -8,7 +8,7 @@ use culprit_check_kit::{
 use culprit_model::{Severity, derived_diagnosis::DerivedPartKind, message};
 use culprit_protocol::{
     derived_diagnosis::responsibility::{PartEvidence, PartName},
-    diagnostic_revision::{AfterRestart, IncidentRecovery},
+    diagnostic_revision::{AfterRestart, IncidentRecovery, TroubleOf},
     recipes::Asks,
 };
 
@@ -73,6 +73,7 @@ const LIMIT: &[Names<ClickHouseObservation>] = &[Names::Part {
 }];
 
 pub const SUSTAINED_CPU: ClickHouseKind = ClickHouseKind {
+    of: TroubleOf::Server,
     opened_by: crate::questions::NODE_HEALTH,
     asks: Asks::OwnReport,
     limit: SUSTAINED,
@@ -84,12 +85,12 @@ pub const SUSTAINED_CPU: ClickHouseKind = ClickHouseKind {
         title: || message!("provider.clickhouse.pressure.cpu.title"),
         next_step: || message!("provider.clickhouse.pressure.cpu.followup"),
         severity: Severity::Medium,
-        of_the_node: true,
         by_the_query: false,
     },
 };
 
 pub const LOW_MEMORY_HEADROOM: ClickHouseKind = ClickHouseKind {
+    of: TroubleOf::Server,
     opened_by: crate::questions::NODE_HEALTH,
     asks: Asks::OwnReport,
     limit: SUSTAINED,
@@ -101,12 +102,12 @@ pub const LOW_MEMORY_HEADROOM: ClickHouseKind = ClickHouseKind {
         title: || message!("provider.clickhouse.pressure.memory.title"),
         next_step: || message!("provider.clickhouse.pressure.memory.followup"),
         severity: Severity::Medium,
-        of_the_node: true,
         by_the_query: false,
     },
 };
 
 pub const GROWING_MERGE_QUEUE: ClickHouseKind = ClickHouseKind {
+    of: TroubleOf::Server,
     opened_by: crate::questions::NODE_HEALTH,
     asks: Asks::OwnReport,
     limit: SUSTAINED,
@@ -118,7 +119,6 @@ pub const GROWING_MERGE_QUEUE: ClickHouseKind = ClickHouseKind {
         title: || message!("provider.clickhouse.pressure.merges.title"),
         next_step: || message!("provider.clickhouse.pressure.merges.followup"),
         severity: Severity::Medium,
-        of_the_node: true,
         by_the_query: false,
     },
 };

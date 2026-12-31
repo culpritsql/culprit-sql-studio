@@ -7,11 +7,13 @@ use culprit_check_kit::{
 use culprit_model::wait_resources::{ObservedWaitResource, WaitResourceKind};
 use culprit_protocol::{
     blocking::Contended,
+    diagnostic_revision::TroubleOf,
     recipes::{Asks, First, Opener},
 };
 use std::borrow::Cow;
 
 pub const PAGE_WAIT: SignalKind<Signal> = SignalKind {
+    of: TroubleOf::Database,
     opened_by: crate::questions::POLLS,
     asks: Asks::Reads(&[
         "mssql.focused-page-wait",
@@ -36,6 +38,7 @@ pub const PAGE_WAIT: SignalKind<Signal> = SignalKind {
 
 /// The poll saw the request. Which task waited for which page comes from the page of tasks.
 pub const PAGE_TASK_WAIT: SignalKind<Signal> = SignalKind {
+    of: TroubleOf::Database,
     opened_by: &[Opener::Read("mssql.page-wait-tasks", First::Picked("ISNULL(w.wait_duration_ms,0)>=@P3"))],
     asks: Asks::Reads(&["mssql.focused-page-task-holders"]),
     limit: IncidentLimit::Wait(WaitLimit::WAIT),

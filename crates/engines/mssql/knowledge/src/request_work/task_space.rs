@@ -17,7 +17,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     CollectionStop,
-    diagnostic_revision::{AfterRestart, IncidentRecovery},
+    diagnostic_revision::{AfterRestart, IncidentRecovery, TroubleOf},
     recipes::{Asks, First, Opener},
 };
 use serde::{Deserialize, Serialize};
@@ -139,6 +139,7 @@ impl RecordedCase for HeldTemporarySpace {
     /// The bytes that a task still holds, if the server measured them.
     type Seen = Option<u64>;
     const KIND: RecordedKind<Self> = RecordedKind {
+        of: TroubleOf::Server,
         opened_by: &[Opener::Read(
             "mssql.task-space",
             First::Picked("su.internal_objects_alloc_page_count-su.internal_objects_dealloc_page_count>=@P2"),

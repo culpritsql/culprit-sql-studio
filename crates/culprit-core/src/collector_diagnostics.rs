@@ -2,7 +2,7 @@
 
 use crate::telemetry::diagnostic_custody::{DiagnosticRoute, diagnostic_route};
 use crate::telemetry::*;
-use culprit_checks::blocking::{EarlierRuns, RunLimits};
+use culprit_checks::blocking::{EarlierRuns, OnThisServer, RunLimits};
 use culprit_model::{
     Result,
     error_detail::{CollectionStop, DeliveryProblem},
@@ -45,6 +45,9 @@ pub struct DiagnosticAnalysisInput<'a> {
     pub historical_episodes: &'a [DiagnosticEpisode],
     pub counter_predecessors: &'a [CounterIncidentFrame],
     pub replication_predecessors: &'a [ReplicationHistoryFrame],
+    /// What else this collector watches on the server that was read. `None` if nothing depends on it, or if the server
+    /// didn't prove which one it is.
+    pub on_this_server: Option<&'a OnThisServer<DiagnosticEpisode>>,
 }
 
 impl DiagnosticAnalysisInput<'_> {
@@ -78,6 +81,7 @@ impl DiagnosticAnalysisInput<'_> {
                     }),
                 )
             }),
+            self.on_this_server,
         ))
     }
 
@@ -93,7 +97,8 @@ impl DiagnosticAnalysisInput<'_> {
         let update = match route {
             DiagnosticRoute::Activity => {
                 let rows = DiagnosticActivityRow::from_originals(self.rows)?;
-                observe_diagnostic_activity(self.source, self.parent, &rows, self.checkpoint, limits, analyzed_at)?
+                let limits = (limits, self.on_this_server);
+                observe_one_of_several(self.source, self.parent, &rows, self.checkpoint, limits, analyzed_at)?
                     .into_commit()
             }
             DiagnosticRoute::Focused(analysis, intent) => analysis.interpret(
@@ -117,7 +122,8 @@ impl DiagnosticAnalysisInput<'_> {
             DiagnosticRoute::Original(_) => {
                 let original = DiagnosticOriginalEvidence::new(self.source, self.parent, self.rows)?
                     .with_history(self.checkpoint, self.replication_predecessors)?
-                    .with_counter_predecessors(self.checkpoint, self.counter_predecessors)?;
+                    .with_counter_predecessors(self.checkpoint, self.counter_predecessors)?
+                    .beside(self.on_this_server);
                 // Only the reads before this one show what a counter says, so its groups are known by now and not earlier.
                 if let Some(history) = self.original_history {
                     history_missing = original.lacks_history(|group| history.contains_key(group))?;

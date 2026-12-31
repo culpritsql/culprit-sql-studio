@@ -3,4 +3,4 @@
 /**
  * Why a request counts as one that waits for the lock of an incident.
  */
-export type KnownBy = "name" | "count" | "crowd";
+export type KnownBy = "name" | "count" | "crowd" | "server";

@@ -718,7 +718,13 @@ pub(super) async fn during_at_most<T>(
         result = &mut run => panic!("the collector stopped: {result:?}"),
         result = tokio::time::timeout(longest, script) => result,
     };
-    let Ok(result) = result else { panic!("the script has no end after {longest:?}; {}", still_queued(config).await) };
+    let Ok(result) = result else {
+        let (queued, incomplete) = (still_queued(config).await, log.incomplete().join("\n"));
+        panic!(
+            "the script has no end after {longest:?}: {before:?} samples, then {:?}; {queued}\n{incomplete}",
+            accepted()
+        );
+    };
     cancellation.cancel();
     run.await.unwrap();
     let after = accepted();

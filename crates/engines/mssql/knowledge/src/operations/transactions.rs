@@ -22,7 +22,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     derived_diagnosis::{participants::DerivedActor, responsibility::SeenSession},
-    diagnostic_revision::{AfterRestart, IncidentRecovery},
+    diagnostic_revision::{AfterRestart, IncidentRecovery, TroubleOf},
     recipes::{Asks, First, Opener},
 };
 use serde::{Deserialize, Serialize};
@@ -135,6 +135,7 @@ pub struct CleanupBoundary {
 impl RecordedCase for CleanupBoundary {
     type Seen = MssqlCleanupHorizon;
     const KIND: RecordedKind<Self> = RecordedKind {
+        of: TroubleOf::Database,
         opened_by: &[Opener::Read(
             "mssql.cleanup",
             First::Picked("h.transaction_id=@confirmed_in AND h.session_id=@confirmed_by"),

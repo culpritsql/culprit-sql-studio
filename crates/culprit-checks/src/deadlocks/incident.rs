@@ -11,7 +11,7 @@ use culprit_model::{
 use culprit_protocol::{
     DiagnosticEvidenceRef,
     derived_diagnosis::explanation::IncidentExplanation,
-    diagnostic_revision::{IncidentRecovery, OldMoment},
+    diagnostic_revision::{IncidentRecovery, OldMoment, TroubleOf},
     recipes::SharedTrigger,
 };
 
@@ -20,6 +20,7 @@ use several::Kinds;
 
 /// The server ended a deadlock. Others take part in each of them, so each one is a case of its own.
 pub const INCIDENT: SharedIncident = SharedIncident {
+    of: TroubleOf::Database,
     trigger: SharedTrigger::Deadlock,
     limit: IncidentLimit::Once("the server ended the work of one of them"),
     responsible: who::DEADLOCK,

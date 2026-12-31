@@ -1,6 +1,6 @@
 //! A replication-pressure episode retains its three source measurements unchanged.
 use crate::derived_diagnosis::responsibility::{Named, Responsibility};
-use crate::diagnostic_revision::{AfterRestart, IncidentRecovery, NativeIncident};
+use crate::diagnostic_revision::{AfterRestart, IncidentRecovery, NativeIncident, TroubleOf};
 use crate::recipes::{Asks, Trigger};
 use crate::{DiagnosticEvidenceRef, NativeRecordIdentity, valid_key};
 use culprit_model::{Counter, NativeIdentity};
@@ -111,6 +111,10 @@ impl<Gauge: ReplicationMeasurement> NativeIncident for ReplicationPressureTrigge
 
     fn recovery_policy(&self) -> IncidentRecovery {
         IncidentRecovery::CompleteScope(AfterRestart::GoesOn)
+    }
+
+    fn trouble_of(&self) -> TroubleOf {
+        TroubleOf::Server
     }
 
     fn happens_to(&self) -> Option<Vec<&str>> {

@@ -20,7 +20,7 @@ use culprit_model::{
 use culprit_protocol::{
     NativeRecordIdentity,
     derived_diagnosis::responsibility::SeenSession,
-    diagnostic_revision::{AfterRestart, IncidentRecovery},
+    diagnostic_revision::{AfterRestart, IncidentRecovery, TroubleOf},
     recipes::{Asks, First, Opener},
 };
 use serde::{Deserialize, Serialize};
@@ -185,6 +185,7 @@ pub struct StalledGroup {
 
 impl DeclaredCase for StalledGroup {
     const KIND: CaseKind<Self> = CaseKind {
+        of: TroubleOf::Server,
         opened_by: &[Opener::Read(
             "mariadb.thread-pool",
             First::Sorted("IS_STALLED AND QUEUE_LENGTH > 0 DESC, QUEUE_LENGTH DESC"),

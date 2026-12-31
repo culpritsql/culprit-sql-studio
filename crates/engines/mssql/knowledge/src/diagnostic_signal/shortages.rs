@@ -16,7 +16,7 @@ use culprit_protocol::{
     ActivityWaitClass,
     activity::{ActivityPoint, CodeIdentity},
     blocking::Contended,
-    diagnostic_revision::{AfterRestart, IncidentRecovery},
+    diagnostic_revision::{AfterRestart, IncidentRecovery, TroubleOf},
     recipes::Asks,
 };
 use serde::{Deserialize, Serialize};
@@ -53,6 +53,7 @@ impl WaitingRequest {
 }
 
 pub const REQUEST_MEMORY: SignalKind<Signal> = SignalKind {
+    of: TroubleOf::Server,
     opened_by: crate::questions::POLLS,
     asks: Asks::Reads(&["mssql.focused-request-memory", "mssql.statement-definitions"]),
     limit: IncidentLimit::Wait(WaitLimit::WAIT),
@@ -73,6 +74,7 @@ pub const REQUEST_MEMORY: SignalKind<Signal> = SignalKind {
 };
 
 pub const COMPILATION_ADMISSION: SignalKind<Signal> = SignalKind {
+    of: TroubleOf::Server,
     opened_by: crate::questions::POLLS,
     asks: Asks::Reads(&[
         "mssql.focused-compiler-admission",
@@ -98,6 +100,7 @@ pub const COMPILATION_ADMISSION: SignalKind<Signal> = SignalKind {
 
 // No poll shows a text, and the other question of these two reads none of whoever has gone on.
 pub const WORKER_STARVATION: SignalKind<Signal> = SignalKind {
+    of: TroubleOf::Server,
     opened_by: crate::questions::POLLS,
     asks: Asks::Reads(&["mssql.worker-starvation", "mssql.blocking"]),
     limit: IncidentLimit::Wait(WaitLimit::WAIT),
@@ -161,6 +164,7 @@ impl LogWriteLimit {
 
 /// An affected request, and no proof that this query caused the limit of the service.
 pub const LOG_RATE_GOVERNANCE: SignalKind<Signal> = SignalKind {
+    of: TroubleOf::Database,
     opened_by: crate::questions::POLLS,
     asks: Asks::Reads(&["mssql.blocking", "mssql.hyperscale-log-components"]),
     limit: IncidentLimit::Wait(WaitLimit::WAIT),

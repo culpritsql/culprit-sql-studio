@@ -106,6 +106,16 @@ impl IncidentRecovery {
     }
 }
 
+/// Whose trouble it is. One collector can watch a server and also each of its databases. Then both polls see the same
+/// request, and this says which of them opens the incident.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TroubleOf {
+    /// It happens to a request, a statement or a table of one database.
+    Database,
+    /// The whole server is in trouble, whatever database the read came from.
+    Server,
+}
+
 pub trait NativeIncident {
     fn is_valid(&self) -> bool;
     /// Whether a row with this identity can show the incident, also a later one.
@@ -114,6 +124,7 @@ pub trait NativeIncident {
     /// this one can. Each engine answers for each of its incidents, because `accepts_identity` also takes later rows.
     fn can_open_from(&self, identity: &NativeRecordIdentity) -> bool;
     fn recovery_policy(&self) -> IncidentRecovery;
+    fn trouble_of(&self) -> TroubleOf;
 
     /// To what it happens, such as the job that failed or the sequence that has no numbers left. The next read that shows it
     /// shows the same trouble, whatever else has changed in it. `None` if nothing of it can change.

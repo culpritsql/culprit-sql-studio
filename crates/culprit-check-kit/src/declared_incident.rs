@@ -15,7 +15,7 @@ use culprit_model::{NativeQueryIdentity, i18n::Message};
 use culprit_protocol::{
     NativeRecordIdentity,
     derived_diagnosis::responsibility::{Named, Responsibility},
-    diagnostic_revision::{IncidentRecovery, Moment},
+    diagnostic_revision::{IncidentRecovery, Moment, TroubleOf},
     own_incidents::{IncidentDetail, OwnIncident},
     recipes::{Asks, CaseReads, Opener},
 };
@@ -24,6 +24,7 @@ use std::marker::PhantomData;
 /// Everything that its engine says about one kind of incident. `Seen` is what the rule looks at. `When` is how the time of
 /// a kind that was over at once is found, and `Infallible` where nothing would look for it.
 pub struct DeclaredIncident<Seen: ?Sized + 'static, Words, When> {
+    pub of: TroubleOf,
     /// What can show it first. A read says which rows it brings if there are more than it may bring.
     pub opened_by: &'static [Opener],
     /// What the collector asks the server about such a case.
@@ -189,6 +190,7 @@ pub trait KnownCase: IncidentCase {
     fn responsible(&self) -> Responsibility;
     fn names(&self) -> Vec<Named>;
     fn over(&self) -> IncidentRecovery;
+    fn trouble_of(&self) -> TroubleOf;
     fn moment(&self, row: Option<&DatedRowOf<Self>>) -> Option<Moment>;
     fn title(&self) -> Message;
     fn next_step(&self) -> Message;
@@ -222,6 +224,10 @@ impl<Case: DeclaredCase> KnownCase for Case {
 
     fn over(&self) -> IncidentRecovery {
         self.recovery().policy()
+    }
+
+    fn trouble_of(&self) -> TroubleOf {
+        Self::KIND.of
     }
 
     fn moment(&self, row: Option<&DatedRowOf<Self>>) -> Option<Moment> {
@@ -333,6 +339,10 @@ macro_rules! own_incidents {
 
             fn recovery_policy(&self) -> ::culprit_protocol::diagnostic_revision::IncidentRecovery {
                 self.known().1.over()
+            }
+
+            fn trouble_of(&self) -> ::culprit_protocol::diagnostic_revision::TroubleOf {
+                self.known().1.trouble_of()
             }
 
             fn happens_to(&self) -> Option<Vec<&str>> {

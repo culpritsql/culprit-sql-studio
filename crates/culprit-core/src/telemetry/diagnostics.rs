@@ -123,6 +123,13 @@ impl DiagnosticEpisode {
         {
             return intent.is_none() && self.can_end_in(source, proof) && self.accepts_recovery_receipt(proof);
         }
+        // Whether the server has the other incident is for the journal to say.
+        if let DiagnosticRecoveryProof::GoesOnAtTheServer { observed_at, .. } = proof {
+            return intent.is_none()
+                && source.target.same_resource(&self.scope.target)
+                && source.looked_at().as_ref() == Some(observed_at)
+                && self.accepts_recovery_receipt(proof);
+        }
         if proof.is_by_new_process() {
             let read = source.diagnostic_scope().ok().zip(source.looked_at());
             let ended = read.and_then(|(scope, at)| {
@@ -154,7 +161,8 @@ impl DiagnosticEpisode {
             | DiagnosticRecoveryProof::QuietHours { .. }
             | DiagnosticRecoveryProof::HistoryReplaced { .. }
             | DiagnosticRecoveryProof::ServerRestarted { .. }
-            | DiagnosticRecoveryProof::AnotherCopyTookOver { .. } => false,
+            | DiagnosticRecoveryProof::AnotherCopyTookOver { .. }
+            | DiagnosticRecoveryProof::GoesOnAtTheServer { .. } => false,
             DiagnosticRecoveryProof::CompleteScope { .. } if source.observation.activity().is_none() => {
                 self.can_end_in_later_read(source)
             }

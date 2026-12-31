@@ -20,7 +20,7 @@ use culprit_model::{
 pub use culprit_mssql_portable::plan::{MssqlExtendedEventKind, MssqlExtendedEventObservation};
 use culprit_protocol::{
     CollectionTarget, DiagnosticInputIneligibility, SourcePartition,
-    diagnostic_revision::{IncidentRecovery, Moment, OldMoment},
+    diagnostic_revision::{IncidentRecovery, Moment, OldMoment, TroubleOf},
     recipes::Asks,
 };
 use serde::{Deserialize, Serialize};
@@ -106,6 +106,7 @@ pub struct LoggedEvent {
 impl RecordedCase for LoggedEvent {
     type Seen = LoggedFailure;
     const KIND: RecordedKind<Self> = RecordedKind {
+        of: TroubleOf::Database,
         opened_by: crate::questions::FAILURES,
         asks: Asks::OwnReport,
         limit: IncidentLimit::Once("only events that count once become this condition"),

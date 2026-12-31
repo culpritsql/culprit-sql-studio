@@ -248,6 +248,8 @@ pub(super) struct Server {
     pub(super) recorded: Option<RecordedReads>,
     /// The trouble that the reports of the standard schedule show.
     pub(super) reports: Option<Reports>,
+    /// The name of its machine, if it isn't the one of every other server here.
+    host: Option<&'static str>,
 }
 
 /// What the server has said to one connection. Several reads ask it at the same moment.
@@ -298,6 +300,7 @@ impl Server {
             watched: CollectionSubject::Database,
             recorded: None,
             reports: None,
+            host: None,
         }
     }
 
@@ -326,6 +329,23 @@ impl Server {
     pub(super) fn watched_as_a_whole(mut self) -> Self {
         assert_ne!(self.edition, AZURE);
         self.watched = recorded_reads::whole_server();
+        self
+    }
+
+    /// The server on which that database is. Both show the same sessions.
+    pub(super) fn watched_as_the_server_of(mut self, database: &Self) -> Self {
+        (self.edition, self.since, self.first_census) = (database.edition, database.since, database.first_census);
+        self.scripts.clone_from(&database.scripts);
+        self.watched_as_a_whole()
+    }
+
+    /// On another machine than all other servers here. Whoever watches the server itself knows it by that name too.
+    pub(super) fn on_machine(mut self, name: &'static str) -> Self {
+        self.host = Some(name);
+        let itself = self.row(&scripted::metadata_of(self.edition), clock::now());
+        if let CollectionSubject::Shared { resource } = &mut self.watched {
+            *resource = culprit_mssql::instance::observation(&itself).unwrap().identity().unwrap().clone();
+        }
         self
     }
 
@@ -409,6 +429,8 @@ impl Server {
             let named = its_name.columns().filter(|(name, _)| ["edition", "major"].contains(name));
             changed.extend(named.map(|(name, value)| (name, value.clone())));
         }
+        let names = self.host.iter().flat_map(|host| ["server_name", "machine_name"].map(|name| (name, text(*host))));
+        changed.extend(names.filter(|(name, _)| has(name)));
         with(row, &changed)
     }
 
@@ -1177,6 +1199,11 @@ impl Collector {
     /// Stops as soon as the collector has this many polls of every database and one sample more.
     pub(super) async fn polls(&self, times: usize) {
         self.process(self.and_one_sample(|servers| servers.values().all(|server| server.censuses >= times))).await;
+    }
+
+    /// The same for one of several.
+    pub(super) async fn polls_of(&self, database: &str, times: usize) {
+        self.process(self.and_one_sample(|servers| servers[database].censuses >= times)).await;
     }
 
     /// The same, and the answers from each of these databases too, by the recipes that bring them. It doesn't wait for an

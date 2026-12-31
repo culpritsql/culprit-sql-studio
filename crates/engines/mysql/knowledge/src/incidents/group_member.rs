@@ -14,7 +14,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     NativeRecordIdentity,
-    diagnostic_revision::{AfterRestart, IncidentRecovery},
+    diagnostic_revision::{AfterRestart, IncidentRecovery, TroubleOf},
     recipes::Asks,
 };
 use serde::{Deserialize, Serialize};
@@ -86,6 +86,7 @@ failed_members!(
 
 impl DeclaredCase for MemberUnreachable {
     const KIND: CaseKind<Self> = CaseKind {
+        of: TroubleOf::Server,
         opened_by: &[crate::questions::GROUP_REPLICATION],
         asks: Asks::OwnReport,
         limit: ONE_LESS,
@@ -103,6 +104,7 @@ impl DeclaredCase for MemberUnreachable {
 
 impl DeclaredCase for MemberError {
     const KIND: CaseKind<Self> = CaseKind {
+        of: TroubleOf::Server,
         opened_by: &[crate::questions::GROUP_REPLICATION],
         asks: Asks::OwnReport,
         limit: ONE_LESS,

@@ -14,7 +14,7 @@ use culprit_model::{
 use culprit_protocol::{
     NativeRecordIdentity,
     derived_diagnosis::responsibility::{PartEvidence, PartName},
-    diagnostic_revision::{AfterRestart, IncidentRecovery},
+    diagnostic_revision::{AfterRestart, IncidentRecovery, TroubleOf},
     recipes::{Asks, First, Opener},
 };
 use serde::{Deserialize, Serialize};
@@ -32,6 +32,7 @@ pub struct SuspendedCopy {
 
 impl DeclaredCase for SuspendedCopy {
     const KIND: CaseKind<Self> = CaseKind {
+        of: TroubleOf::Database,
         opened_by: &[Opener::Read(
             "mssql.replication",
             First::All("It asks for every copy, and refuses a list of more than 1,024."),

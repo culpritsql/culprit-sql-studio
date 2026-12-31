@@ -25,7 +25,7 @@ use culprit_model::{
 use culprit_protocol::{
     CollectionStop, CollectionTarget, DatasetFields, NativeRecordIdentity, SourcePartition, StateSnapshotDescription,
     derived_diagnosis::responsibility::SeenSession,
-    diagnostic_revision::{AfterRestart, IncidentRecovery},
+    diagnostic_revision::{AfterRestart, IncidentRecovery, TroubleOf},
     recipes::{Asks, First, Opener},
 };
 use serde::{Deserialize, Serialize};
@@ -51,6 +51,7 @@ const TOO_LONG: IncidentLimit = IncidentLimit::Decided("how long and how far it 
 
 impl DeclaredCase for PostgresCleanupPin {
     const KIND: CaseKind<Self> = CaseKind {
+        of: TroubleOf::Database,
         opened_by: &[Opener::Read(
             "postgres.cleanup",
             First::Sorted(

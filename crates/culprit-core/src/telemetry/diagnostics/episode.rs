@@ -13,7 +13,7 @@ use culprit_protocol::DiagnosticEvidenceRef;
 use culprit_protocol::NativeRecordIdentity;
 use culprit_protocol::diagnostic_revision::{
     AfterRestart, EpisodeHistory, IncidentRecovery, NativeIncident, OldMoment, OriginalSpan, RecoveryBasis, Recurrence,
-    ReportOrigin, RevisionEpisode, RevisionEvidence, RevisionReport, RevisionSignal,
+    ReportOrigin, RevisionEpisode, RevisionEvidence, RevisionReport, RevisionSignal, TroubleOf,
 };
 use culprit_protocol::own_focus::{AskingIncident, OwnAnswer, SeenByRead};
 
@@ -110,6 +110,10 @@ impl RevisionSignal for DiagnosticSignal {
 
     fn opened_by(&self) -> &'static str {
         self.declared().trigger.name()
+    }
+
+    fn trouble_of(&self) -> TroubleOf {
+        self.declared().of
     }
 
     /// The next request that waits for the same can open the new incident, or the next hour of the same statement.

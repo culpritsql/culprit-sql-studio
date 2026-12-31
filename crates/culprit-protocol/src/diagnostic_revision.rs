@@ -23,7 +23,7 @@ pub use investigations::{
     primary_investigation_progress, question_stage_key, record_investigation_attempt,
 };
 mod incident;
-pub use incident::{AfterRestart, IncidentRecovery, NativeIncident, OldMoment};
+pub use incident::{AfterRestart, IncidentRecovery, NativeIncident, OldMoment, TroubleOf};
 mod original;
 pub use original::{OriginalAcquisition, RecoveryInventory};
 mod report;

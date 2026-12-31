@@ -2093,9 +2093,10 @@ Implemented provider coverage is indexed in [Engine parity](parity.md). The unim
 ### Adding an incident
 
 A kind of incident is one declaration beside its rule. It has the limit, who can be responsible or why nobody can be
-named, which read shows it first and which rows of a long list that read brings, what the collector asks, how a later read
-shows that it's over, and the words. Nothing has a default, so a kind that leaves one of these out doesn't compile. One that
-was over at once, as a failed run, says with that how its time is found.
+named, whether it's the trouble of one database or of the whole server, which read shows it first and which rows of a long
+list that read brings, what the collector asks, how a later read shows that it's over, and the words. Nothing has a default,
+so a kind that leaves one of these out doesn't compile. One that was over at once, as a failed run, says with that how its
+time is found.
 
 An incident of one engine is a [`DeclaredIncident`](../crates/culprit-check-kit/src/declared_incident.rs):
 

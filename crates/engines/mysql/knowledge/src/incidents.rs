@@ -13,7 +13,7 @@ use culprit_model::{NativeIdentity, ids::valid_evidence_key as valid_key, resour
 use culprit_protocol::{
     CollectionTarget, NativeRecordIdentity, SourcePartition,
     derived_diagnosis::responsibility::{PartEvidence, PartName},
-    diagnostic_revision::{AfterRestart, IncidentRecovery},
+    diagnostic_revision::{AfterRestart, IncidentRecovery, TroubleOf},
     own_incidents::{IncidentDetail, IncidentFamily},
     recipes::{Asks, First, Opener},
 };
@@ -158,6 +158,7 @@ pub fn channel_is_running(data: &impl ChannelMeasurements) -> bool {
 
 impl DeclaredCase for MysqlChannelFailure {
     const KIND: CaseKind<Self> = CaseKind {
+        of: TroubleOf::Server,
         opened_by: &[Opener::Read("mysql.replication", First::All("The server shows every channel that it has."))],
         asks: Asks::OwnReport,
         limit: IncidentLimit::Once("the replica gets no more changes"),

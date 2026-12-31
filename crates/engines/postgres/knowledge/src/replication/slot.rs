@@ -16,7 +16,7 @@ use culprit_model::{
 use culprit_protocol::{
     NativeRecordIdentity,
     derived_diagnosis::responsibility::{PartEvidence, PartName},
-    diagnostic_revision::{AfterRestart, IncidentRecovery},
+    diagnostic_revision::{AfterRestart, IncidentRecovery, TroubleOf},
     recipes::{Asks, First, Opener},
 };
 
@@ -60,6 +60,7 @@ pub fn slot_is_usable(source: &str, sample: &NativeReplicationSample) -> bool {
 
 impl DeclaredCase for PostgresSlotLoss {
     const KIND: CaseKind<Self> = CaseKind {
+        of: TroubleOf::Server,
         opened_by: &[Opener::Read(
             "postgres.replication",
             First::Sorted("native_source<>'pg_recovery',coalesce(native_values::jsonb->>'wal_status','')<>'lost'"),

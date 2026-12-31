@@ -13,7 +13,7 @@ use culprit_model::{
 use culprit_protocol::{
     CollectionTarget, NativeRecordIdentity, SourcePartition,
     derived_diagnosis::responsibility::{PartEvidence, PartName},
-    diagnostic_revision::{AfterRestart, IncidentRecovery},
+    diagnostic_revision::{AfterRestart, IncidentRecovery, TroubleOf},
     recipes::{Asks, First, Opener},
 };
 use serde::{Deserialize, Serialize};
@@ -45,6 +45,7 @@ pub struct FullNode {
 
 impl DeclaredCase for FullNode {
     const KIND: CaseKind<Self> = CaseKind {
+        of: TroubleOf::Server,
         opened_by: &[Opener::Read(
             "yugabyte.operational",
             First::Sorted("CASE WHEN (metrics->>'tserver_root_memory_consumption')"),

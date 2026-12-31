@@ -38,7 +38,7 @@ fn is_load_check(sql: &str) -> bool {
     sql.contains("scheduler_population_rows") || sql.contains("sys.dm_db_resource_stats")
 }
 
-fn scripts() -> Vec<Script> {
+pub(super) fn scripts() -> Vec<Script> {
     let work = |before: &str, sql: &str| sql.contains("work_elapsed_ms") && !after_the_counters_of_requests(before);
     vec![
         Script { recipe: GENERAL, asks: work, answers: general },

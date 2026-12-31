@@ -7,7 +7,7 @@ use crate::{
     diagnostic_revision::{
         AfterRestart, DiagnosticInvestigationOutcome, DiagnosticReferences, DiagnosticReport, FocusIntent, HistoryOf,
         NativeAnswer, OldMoment, OriginalSpan, RecoveryBasis, ReportOrigin, RevisionEvidence, RevisionReport,
-        RevisionSignal,
+        RevisionSignal, TroubleOf,
     },
     diagnostic_scope::{DiagnosticPeriod, DiagnosticSource},
     own_focus::SeenByRead,
@@ -295,6 +295,9 @@ impl RevisionSignal for Signal {
     }
     fn opened_by(&self) -> &'static str {
         "MadeUp"
+    }
+    fn trouble_of(&self) -> TroubleOf {
+        TroubleOf::Database
     }
     fn is_same_trouble(&self, other: &Self) -> bool {
         self == other

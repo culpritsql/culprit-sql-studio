@@ -21,7 +21,7 @@ use culprit_model::{
 use culprit_protocol::{
     DiagnosticEvidenceRef, MAX_COUNTER_HISTORY_SPAN, NativeRecordIdentity,
     counter_history::CounterEvidence,
-    diagnostic_revision::{AfterRestart, IncidentRecovery},
+    diagnostic_revision::{AfterRestart, IncidentRecovery, TroubleOf},
     recipes::Asks,
 };
 use serde::{Deserialize, Serialize};
@@ -147,6 +147,7 @@ pub struct GroupMemberLoss {
 
 impl DeclaredCase for GroupMemberLoss {
     const KIND: CaseKind<Self> = CaseKind {
+        of: TroubleOf::Server,
         opened_by: &[crate::questions::GROUP_REPLICATION],
         asks: Asks::Reads(&["mysql.group-member-log"]),
         limit: IncidentLimit::Decided("two lists lack it that are farther apart than a restart takes"),

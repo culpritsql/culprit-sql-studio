@@ -22,8 +22,6 @@ pub struct InClickHouse {
     pub next_step: fn() -> Message,
     /// How bad the finding of the same row is.
     pub severity: Severity,
-    /// The whole node is in trouble, whatever database the read came from.
-    pub of_the_node: bool,
     /// The query itself did what is reported here. In all other cases it failed, got slower or had to wait, and something
     /// else can be the reason.
     pub by_the_query: bool,

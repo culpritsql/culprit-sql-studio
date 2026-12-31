@@ -75,6 +75,7 @@ impl<Signal: DeclaredSignal> Trouble for Signal {
     fn declared(&self) -> DeclaredTrouble {
         let (name, kind) = self.kind();
         DeclaredTrouble {
+            of: kind.of,
             limit: kind.limit,
             responsible: kind.responsible,
             trigger: Trigger::Own((name, kind.asks)),

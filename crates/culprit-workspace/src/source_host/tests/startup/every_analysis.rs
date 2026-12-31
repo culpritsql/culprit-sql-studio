@@ -52,6 +52,9 @@ impl<Log: Accepted> Accepted for WrittenDown<'_, Log> {
     fn accepted(&self, database: &str) -> usize {
         self.log.accepted(database)
     }
+    fn incomplete(&self) -> Vec<String> {
+        self.log.incomplete()
+    }
 }
 
 /// Every event but the analysis of a sample, a read and a delivery.

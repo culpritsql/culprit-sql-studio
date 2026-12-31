@@ -63,11 +63,21 @@ impl ReadLacks {
     /// `None` if the read has everything of this source, or nothing because it failed. A higher limit doesn't help a
     /// login that can't see everything, so the missing right comes first.
     pub fn of_source(coverage: &StateSourceCoverage) -> Option<Self> {
-        let failed = matches!(coverage.state, SourceState::Unavailable | SourceState::NotApplicable);
-        if failed || coverage.fully_observed() {
+        if has_failed(coverage) || coverage.fully_observed() {
             return None;
         }
         Some(coverage.missing_right.clone().map_or(Self::Part, |right| Self::Right { right }))
+    }
+
+    /// Whether the poll shows everybody whose trouble can open an incident. One that was only cut does, because those who
+    /// wait and those who have been at work for long come first in every list.
+    pub fn shows_all_troubles(poll: &ActivitySnapshotDescription) -> bool {
+        !has_failed(&poll.coverage) && matches!(Self::of_poll(poll), None | Some(Self::Limit { .. }))
+    }
+
+    /// The same for a source of a report. Its rows aren't about sessions, so nothing says which of them come first.
+    pub fn shows_all_of(coverage: &StateSourceCoverage) -> bool {
+        !has_failed(coverage) && Self::of_source(coverage).is_none()
     }
 
     /// The reason after `before`. That the next poll took one session more or less is no news.
@@ -77,6 +87,10 @@ impl ReadLacks {
             (_, now) => now,
         }
     }
+}
+
+fn has_failed(coverage: &StateSourceCoverage) -> bool {
+    matches!(coverage.state, SourceState::Unavailable | SourceState::NotApplicable)
 }
 
 /// Since when no read has shown the trouble, although none could show that it's over. The times are the server's.
@@ -149,6 +163,21 @@ mod tests {
         poll.coverage = poll.coverage.with_failure(Some(SourceFailure::missing(&["PROCESS"])));
         let Some(ReadLacks::Right { right }) = ReadLacks::of_poll(&poll) else { panic!("a higher limit doesn't help") };
         assert_eq!(right.names().unwrap().render_text(), "PROCESS");
+    }
+
+    /// On a server with more sessions than a poll takes, every poll is cut. If that counted as no answer, two targets would
+    /// open every incident of such a server twice.
+    #[test]
+    fn a_poll_that_was_only_cut_shows_all_troubles_and_no_other_one_with_a_gap_does() {
+        assert!(ReadLacks::shows_all_troubles(&description(500, true)));
+        let mut poll = description(500, false);
+        assert!(!ReadLacks::shows_all_troubles(&poll) && !ReadLacks::shows_all_of(&poll.coverage));
+        (poll.native_rows, poll.coverage.stopped) = (700, Some(CollectionStop::RowLimit));
+        assert!(ReadLacks::shows_all_troubles(&poll) && !ReadLacks::shows_all_of(&poll.coverage));
+        poll.coverage = poll.coverage.with_failure(Some(SourceFailure::missing(&["PROCESS"])));
+        assert!(!ReadLacks::shows_all_troubles(&poll));
+        poll.coverage = StateSourceCoverage::unavailable("waits".into(), ErrorCode::QueryFailed, None);
+        assert!(!ReadLacks::shows_all_troubles(&poll) && !ReadLacks::shows_all_of(&poll.coverage));
     }
 
     #[test]

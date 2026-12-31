@@ -4,7 +4,7 @@ use crate::who;
 use culprit_check_kit::incident_limit::Extent;
 use culprit_model::{Severity, message};
 use culprit_protocol::{
-    diagnostic_revision::{AfterRestart, IncidentRecovery},
+    diagnostic_revision::{AfterRestart, IncidentRecovery, TroubleOf},
     recipes::Asks,
 };
 
@@ -31,6 +31,7 @@ pub struct ClickHouseWorkerPoolWindow {
 }
 
 pub const GLOBAL_WORKER_QUEUE_DELAY: ClickHouseKind = ClickHouseKind {
+    of: TroubleOf::Server,
     opened_by: crate::questions::NODE_HEALTH,
     asks: Asks::OwnReport,
     limit: SUSTAINED,
@@ -44,7 +45,6 @@ pub const GLOBAL_WORKER_QUEUE_DELAY: ClickHouseKind = ClickHouseKind {
         title: || message!("provider.clickhouse.pressure.worker_queue.title"),
         next_step: || message!("provider.clickhouse.pressure.worker_queue.followup"),
         severity: Severity::Medium,
-        of_the_node: true,
         by_the_query: false,
     },
 };

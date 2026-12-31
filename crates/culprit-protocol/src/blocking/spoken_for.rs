@@ -17,6 +17,8 @@ pub enum KnownBy {
     Count,
     /// So many requests waited for locks that the polls couldn't remember all of them, and this one can be among them.
     Crowd,
+    /// It isn't about a lock: the whole server is short of what this request waits for, and that incident is the server's.
+    Server,
 }
 
 /// The incident of the polls that follows a lock, and what it has to do with one request.

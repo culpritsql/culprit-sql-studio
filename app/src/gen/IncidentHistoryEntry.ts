@@ -8,13 +8,18 @@ import type { IncidentHistoryEvidence } from "./IncidentHistoryEvidence";
 import type { MeasurementScope } from "./MeasurementScope";
 import type { Moments } from "./Moments";
 import type { ReportText } from "./ReportText";
+import type { TroubleOf } from "./TroubleOf";
 import type { UtcInstant } from "./UtcInstant";
 
 export type IncidentHistoryEntry = { controller_version: number, revision_id: string, episode_id: string, 
 /**
  * The existing canonical target ID preserves database/shared identity without exposing endpoints or paths.
  */
-target_id: string, target_scope: MeasurementScope, scope_id: string, source: string, scope: MeasurementScope, scope_label: ReportText, 
+target_id: string, target_scope: MeasurementScope, 
+/**
+ * A server can have an incident about a request in one of its databases. None of the others has that trouble.
+ */
+trouble_of: TroubleOf, scope_id: string, source: string, scope: MeasurementScope, scope_label: ReportText, 
 /**
  * Controller revision order remains an exact decimal; JavaScript numbers cannot replace it.
  */

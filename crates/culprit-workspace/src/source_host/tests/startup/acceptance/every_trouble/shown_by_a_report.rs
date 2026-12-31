@@ -3,7 +3,7 @@
 use super::*;
 use crate::source_host::tests::startup::{
     recorded_reads::{cell, moved},
-    scripted_server::{Reports, local},
+    scripted_server::{Delivered, Reports, local},
 };
 use chrono::TimeDelta;
 use culprit_collector_host::fleet::enrollment::STANDARD_PERIOD_SECONDS;
@@ -471,4 +471,43 @@ impl Reported {
         }
         assert!(problems.is_empty(), "{}", problems.join("\n\n"));
     }
+}
+
+/// Five tasks begin to wait for a worker right after the check before a read, which still finds nobody. A queue that is
+/// already there stops the read instead.
+fn a_queue_after_the_check(sql: &str, rows: Vec<NativeRow>, at: Moment) -> Vec<NativeRow> {
+    let waiting = if at.stage() == Stage::Lasts { 5 } else { 0 };
+    // The database counts everybody in one row, and the server counts them at each scheduler.
+    let column = if sql.contains("@pending") { "unattributed_count" } else { "work_queue_count" };
+    let counts = |row: &NativeRow| cell(row, column).is_some();
+    rows.into_iter().map(|row| if counts(&row) { replace(&row, &[(column, Val::Int(waiting))]) } else { row }).collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_queue_for_workers_that_a_database_and_its_server_report_is_one_incident_of_the_server() {
+    const WHOLE: &str = "server";
+    let (start, each) = (clock::now(), each("WorkerQueue"));
+    let at = move |now| Moment { now, lasts_from: start + each, over_from: start + each * 3 };
+    let watched = |mut server: Server| {
+        let reports: Reports = Box::new(move |sql, rows, now| a_queue_after_the_check(sql, rows, at(now)));
+        server.reports = Some(reports);
+        server.scripts = vec![Script {
+            recipe: "mssql.worker-starvation",
+            asks: |_, sql| sql.contains("worker_row_kind"),
+            answers: |server, _, _| workers::batch(&workers::row(server.edition)).map(Ok).into(),
+        }];
+        server.on_the_standard_schedule()
+    };
+    let mut shop = Server::new(SHOP, vec![]);
+    shop.edition = ENTERPRISE;
+    let whole = Server::new(WHOLE, vec![]).watched_as_the_server_of(&shop);
+    let collector = Collector::new(vec![watched(shop), watched(whole)]).await;
+    let log = Log::with_all_incomplete(|_| true);
+    works_with(&collector, (each * 4).as_secs(), &log).await;
+
+    let queues = |delivered: &Delivered| -> BTreeSet<String> {
+        let queues = delivered.incidents.iter().filter(|row| string(row, "Title").starts_with("Which observed work"));
+        queues.map(|row| string(row, "ConnectionAlias").to_owned()).collect()
+    };
+    assert_eq!(queues(&collector.delivered().await), BTreeSet::from([WHOLE.to_owned()]));
 }

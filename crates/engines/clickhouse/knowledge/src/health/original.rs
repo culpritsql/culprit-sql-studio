@@ -13,7 +13,7 @@ use culprit_model::{
     ids::valid_evidence_key,
     valid_digest,
 };
-use culprit_protocol::{CollectionTarget, SourcePartition, recipes::Trigger};
+use culprit_protocol::{CollectionTarget, SourcePartition, diagnostic_revision::TroubleOf, recipes::Trigger};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -46,6 +46,7 @@ impl ClickHouseOriginalCondition {
     pub fn declared(&self) -> DeclaredTrouble {
         let kind = self.incident.declared();
         DeclaredTrouble {
+            of: kind.of,
             limit: kind.limit,
             responsible: kind.responsible,
             trigger: Trigger::Own(self.incident.own_trigger()),
@@ -62,8 +63,11 @@ impl ClickHouseOriginalCondition {
     }
 
     pub fn fits_measurement(&self, measured: MeasurementScope) -> bool {
-        let of_the_node = self.incident.declared().words.of_the_node;
-        measured == if of_the_node { MeasurementScope::Node } else { MeasurementScope::Database }
+        let of = match self.incident.declared().of {
+            TroubleOf::Server => MeasurementScope::Node,
+            TroubleOf::Database => MeasurementScope::Database,
+        };
+        measured == of
     }
 
     pub fn execution_lookup(

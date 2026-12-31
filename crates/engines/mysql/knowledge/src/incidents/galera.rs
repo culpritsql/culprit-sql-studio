@@ -11,7 +11,7 @@ use culprit_check_kit::{
 use culprit_model::message;
 use culprit_protocol::{
     NativeRecordIdentity,
-    diagnostic_revision::{AfterRestart, IncidentRecovery},
+    diagnostic_revision::{AfterRestart, IncidentRecovery, TroubleOf},
     recipes::Asks,
 };
 
@@ -24,6 +24,7 @@ pub struct NonPrimary;
 
 impl DeclaredCase for NonPrimary {
     const KIND: CaseKind<Self> = CaseKind {
+        of: TroubleOf::Server,
         opened_by: &[crate::questions::GALERA],
         asks: Asks::OwnReport,
         limit: NO_QUERIES,
@@ -44,6 +45,7 @@ pub struct Disconnected;
 
 impl DeclaredCase for Disconnected {
     const KIND: CaseKind<Self> = CaseKind {
+        of: TroubleOf::Server,
         opened_by: &[crate::questions::GALERA],
         asks: Asks::OwnReport,
         limit: NO_QUERIES,

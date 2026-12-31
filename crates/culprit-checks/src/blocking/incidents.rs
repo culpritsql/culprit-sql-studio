@@ -7,7 +7,7 @@ use culprit_check_kit::{
 };
 use culprit_protocol::{
     ActivityCondition,
-    diagnostic_revision::{AfterRestart, IncidentRecovery},
+    diagnostic_revision::{AfterRestart, IncidentRecovery, TroubleOf},
     recipes::SharedTrigger,
 };
 
@@ -20,6 +20,7 @@ const BY_POLICY: IncidentLimit = IncidentLimit::Decided("the request runs or wai
 
 /// Sessions wait behind one that has the lock.
 pub const LOCK_WAIT: SharedIncident = SharedIncident {
+    of: TroubleOf::Database,
     trigger: SharedTrigger::LockWait,
     limit: IncidentLimit::Wait(WaitLimit::WAIT),
     responsible: who::LOCK_HOLDER,
@@ -29,6 +30,7 @@ pub const LOCK_WAIT: SharedIncident = SharedIncident {
 
 /// Something other than a lock blocks a request.
 const BLOCKED: SharedIncident = SharedIncident {
+    of: TroubleOf::Database,
     trigger: SharedTrigger::LockWait,
     limit: BY_POLICY,
     responsible: who::LOCK_HOLDER,
@@ -38,6 +40,7 @@ const BLOCKED: SharedIncident = SharedIncident {
 
 /// A session runs nothing, and others wait for what it still has.
 const IDLE_BLOCKER: SharedIncident = SharedIncident {
+    of: TroubleOf::Database,
     trigger: SharedTrigger::LockWait,
     limit: BY_POLICY,
     responsible: who::LOCK_HOLDER,
@@ -46,6 +49,7 @@ const IDLE_BLOCKER: SharedIncident = SharedIncident {
 };
 
 const LONG_REQUEST: SharedIncident = SharedIncident {
+    of: TroubleOf::Database,
     trigger: SharedTrigger::LongRequest,
     limit: BY_POLICY,
     responsible: who::LONG_REQUEST,
@@ -56,6 +60,7 @@ const LONG_REQUEST: SharedIncident = SharedIncident {
 /// A request has rows that its client doesn't take. The poll says nothing about memory, and only one of the engines
 /// measures it afterwards.
 pub const CLIENT_WAIT: SharedIncident = SharedIncident {
+    of: TroubleOf::Database,
     trigger: SharedTrigger::ClientWait,
     limit: IncidentLimit::Wait(WaitLimit::CLIENT),
     responsible: who::CLIENT,

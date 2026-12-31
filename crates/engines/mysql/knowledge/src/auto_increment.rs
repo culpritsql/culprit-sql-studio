@@ -19,7 +19,7 @@ use culprit_model::{
 use culprit_protocol::{
     NativeRecordIdentity,
     derived_diagnosis::responsibility::Responsibility,
-    diagnostic_revision::{AfterRestart, IncidentRecovery},
+    diagnostic_revision::{AfterRestart, IncidentRecovery, TroubleOf},
     recipes::{Asks, First, Opener},
 };
 use serde::{Deserialize, Serialize};
@@ -92,6 +92,7 @@ pub struct LastNumbers {
 
 impl DeclaredCase for LastNumbers {
     const KIND: CaseKind<Self> = CaseKind {
+        of: TroubleOf::Database,
         // On MariaDB the list comes in parts, by the names of the tables. It ends early only if there are too many of them for
         // one read, and then it says how many it has.
         opened_by: &[Opener::Read(

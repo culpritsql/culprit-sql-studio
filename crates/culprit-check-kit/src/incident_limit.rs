@@ -12,7 +12,7 @@ use culprit_protocol::{
     activity::{ActivityCounters, ActivityProgress},
     blocking::{Contended, SampledWait},
     derived_diagnosis::responsibility::Responsibility,
-    diagnostic_revision::{IncidentRecovery, Often, OldMoment},
+    diagnostic_revision::{IncidentRecovery, Often, OldMoment, TroubleOf},
     recipes::{SharedTrigger, Trigger},
 };
 use std::{borrow::Cow, time::Duration};
@@ -205,6 +205,7 @@ const LOGGED: IncidentRecovery = IncidentRecovery::Moment(OldMoment::ShownElsewh
 impl LoggedFailure {
     /// The log says which statement failed, and why.
     pub const INCIDENT: SharedIncident = SharedIncident {
+        of: TroubleOf::Database,
         trigger: SharedTrigger::LoggedFailure,
         limit: IncidentLimit::Once("only failures that count once become this condition"),
         responsible: crate::who::FAILED_STATEMENT,
@@ -224,6 +225,7 @@ pub struct RepeatedFailure {
 
 impl RepeatedFailure {
     pub const INCIDENT: SharedIncident = SharedIncident {
+        of: TroubleOf::Database,
         trigger: SharedTrigger::LoggedFailure,
         limit: IncidentLimit::SAME_ENTRY,
         responsible: crate::who::FAILED_STATEMENT,
@@ -265,6 +267,7 @@ pub trait LimitedIncident {
 /// What the kind of a trouble says about it, whichever case it is. All of it at once, so none can be forgotten.
 #[derive(Clone, Copy, Debug)]
 pub struct DeclaredTrouble {
+    pub of: TroubleOf,
     /// From when on it opens an incident.
     pub limit: IncidentLimit,
     /// Who or what can be responsible for it, and what shows that.

@@ -14,7 +14,7 @@ use culprit_model::{
 use culprit_protocol::{
     CounterEndpoint, DiagnosticEvidenceRef, NativeRecordIdentity,
     derived_diagnosis::responsibility::{PartEvidence, PartName},
-    diagnostic_revision::{IncidentRecovery, OldMoment},
+    diagnostic_revision::{IncidentRecovery, OldMoment, TroubleOf},
     recipes::Asks,
 };
 use serde::{Deserialize, Serialize};
@@ -114,6 +114,7 @@ pub struct InnodbWaitInterval {
 }
 impl DeclaredCase for InnodbWaitInterval {
     const KIND: CaseKind<Self> = CaseKind {
+        of: TroubleOf::Server,
         opened_by: crate::questions::OPERATIONAL,
         asks: Asks::OwnReport,
         limit: IncidentLimit::COUNTER,

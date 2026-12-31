@@ -255,6 +255,12 @@ where
         self.follow(episode.history().id.clone(), &episode.history().signal, Ok(next));
     }
 
+    /// This input still shows the trouble. The server has an open incident about it by now, which speaks for both.
+    pub fn goes_on_at_the_server(&mut self, episode: &Episode, other: CaseLink) {
+        let (capture, observed_at) = (self.input.clone(), self.at.clone());
+        self.goes_on_in(episode, other, DiagnosticRecoveryProof::GoesOnAtTheServer { capture, observed_at });
+    }
+
     /// This input shows that an incident is about the same as another one, which speaks for both from now on.
     pub fn goes_on_in(&mut self, episode: &Episode, other: CaseLink, proof: DiagnosticRecoveryProof) {
         let mut joined = self.found(episode);
@@ -358,7 +364,8 @@ where
         }
         groups.check_history(self.historical, self.scope)?;
         for group in groups.reports() {
-            let GroupReport { key, signal, opens_a_case, often, sampled, moments, read_back_to, report } = group;
+            let GroupReport { key, signal, opens_a_case, at_the_server, often, sampled, moments, read_back_to, report } =
+                group;
             if signal.is_moment() {
                 let went_well = groups.work(key).map_or(&[][..], |work| &work.went_well);
                 let runs = Runs { failed: moments, went_well };
@@ -366,6 +373,10 @@ where
                 continue;
             }
             let before = self.active.get(key).copied();
+            if let Some((episode, other)) = before.zip(at_the_server) {
+                self.goes_on_at_the_server(episode, other.clone());
+                continue;
+            }
             let watch = self.watch.as_ref().or_else(|| self.watches.of(self.scope));
             let case = watch.and_then(|watch| case_of(watch, sampled));
             let opens = opens_its_own(opens_a_case, case.as_ref());

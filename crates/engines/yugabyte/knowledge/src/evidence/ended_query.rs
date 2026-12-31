@@ -15,7 +15,7 @@ use culprit_model::{
 use culprit_protocol::{
     CollectionTarget, NativeRecordIdentity, SourcePartition,
     derived_diagnosis::responsibility::{PartEvidence, PartName},
-    diagnostic_revision::{IncidentRecovery, Moment, OldMoment},
+    diagnostic_revision::{IncidentRecovery, Moment, OldMoment, TroubleOf},
     recipes::{Asks, First, Opener},
 };
 use culprit_yugabyte_portable::reports::TerminationReason;
@@ -34,6 +34,7 @@ const ENDED_QUERIES: &[Opener] = &[Opener::Read("yugabyte.operational", First::S
 
 impl DeclaredCase for TooLargeFiles {
     const KIND: CaseKind<Self> = CaseKind {
+        of: TroubleOf::Database,
         opened_by: ENDED_QUERIES,
         asks: Asks::OwnReport,
         limit: IncidentLimit::SAME_ENTRY,
@@ -92,6 +93,7 @@ pub struct EndedProcess {
 
 impl DeclaredCase for EndedProcess {
     const KIND: CaseKind<Self> = CaseKind {
+        of: TroubleOf::Server,
         opened_by: ENDED_QUERIES,
         // Only about one that was killed. The other had its own fault.
         asks: Asks::Reads(&["yugabyte.node-work"]),

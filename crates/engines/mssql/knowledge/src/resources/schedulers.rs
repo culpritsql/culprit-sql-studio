@@ -15,7 +15,7 @@ use culprit_model::{
     native_counters::{CounterNature, CounterUnit, NativeCounterSet},
 };
 use culprit_protocol::{
-    diagnostic_revision::{AfterRestart, IncidentRecovery},
+    diagnostic_revision::{AfterRestart, IncidentRecovery, TroubleOf},
     recipes::{Asks, First, Opener},
 };
 #[cfg(any(test, feature = "native-test-support"))]
@@ -113,6 +113,7 @@ impl RecordedCase for WorkerQueue {
     /// How many wait, which the queues of a server and the counters of a scheduler show in different ways.
     type Seen = Extent;
     const KIND: RecordedKind<Self> = RecordedKind {
+        of: TroubleOf::Server,
         opened_by: &[
             Opener::Read("mssql.operational", First::All("The server counts everybody who waits, in one row.")),
             Opener::Read("mssql.shared-operational", EVERY_SCHEDULER),

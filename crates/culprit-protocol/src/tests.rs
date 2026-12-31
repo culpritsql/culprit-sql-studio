@@ -504,6 +504,7 @@ fn export_protocol_declarations() {
     diagnostic_revision::StatementPause::export(&config).unwrap();
     diagnostic_revision::Moment::export(&config).unwrap();
     diagnostic_revision::MomentTime::export(&config).unwrap();
+    diagnostic_revision::TroubleOf::export(&config).unwrap();
     diagnostic_revision::Moments::export(&config).unwrap();
     diagnostic_revision::EarlierMoments::export(&config).unwrap();
     diagnostic_revision::NotFollowed::export(&config).unwrap();

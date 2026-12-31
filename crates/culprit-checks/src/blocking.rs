@@ -15,6 +15,7 @@ mod long_runs;
 pub(crate) mod made_up_engine;
 mod missing_texts;
 mod most_often;
+mod one_target;
 mod output;
 mod participants;
 mod queue;
@@ -43,6 +44,7 @@ pub use long_runs::{
 };
 pub use missing_texts::{about_gaps, about_missing_part, about_poll, about_query_memory, with_missing_parts};
 pub use most_often::hit_most_often;
+pub use one_target::{OnThisServer, OtherTarget};
 pub use output::output_blocking;
 pub(crate) use participants::{around_the_waiter, came_to_every_end};
 pub use queue::metadata_queue;

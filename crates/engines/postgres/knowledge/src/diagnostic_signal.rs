@@ -16,7 +16,7 @@ use culprit_model::{
 use culprit_protocol::{
     activity::{ActivityLock, ActivityPoint, NativeSessionDetails},
     blocking::Contended,
-    diagnostic_revision::{AfterRestart, IncidentRecovery},
+    diagnostic_revision::{AfterRestart, IncidentRecovery, TroubleOf},
     diagnostic_scope::DiagnosticScope,
     own_focus::SeenByRead,
     recipes::{Asks, OwnCase},
@@ -37,6 +37,7 @@ pub enum PostgresDiagnosticSignal {
 }
 
 const TRANSACTION_METADATA_WAIT: SignalKind<PostgresDiagnosticSignal> = SignalKind {
+    of: TroubleOf::Server,
     opened_by: crate::questions::POLL,
     asks: Asks::Reads(&["postgres.transaction-metadata"]),
     // PostgreSQL doesn't measure this wait. So several sessions, or a second poll, have to show that it lasts.

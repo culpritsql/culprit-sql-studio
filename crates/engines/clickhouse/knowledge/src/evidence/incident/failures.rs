@@ -4,7 +4,7 @@ use crate::{questions::RECORDED_EXECUTION, who};
 use culprit_check_kit::incident_limit::{FailureLimit, IncidentLimit};
 use culprit_protocol::{
     derived_diagnosis::responsibility::Responsibility,
-    diagnostic_revision::{AfterRestart, IncidentRecovery},
+    diagnostic_revision::{AfterRestart, IncidentRecovery, TroubleOf},
 };
 
 const fn failure(
@@ -16,6 +16,7 @@ const fn failure(
     next_step: fn() -> Message,
 ) -> ClickHouseKind {
     ClickHouseKind {
+        of: TroubleOf::Database,
         opened_by: crate::questions::OPERATIONAL,
         asks: RECORDED_EXECUTION,
         limit,
@@ -24,7 +25,7 @@ const fn failure(
         names: &[],
         over: IncidentRecovery::Listed(after_restart),
         shown_by,
-        words: InClickHouse { title, next_step, severity: Severity::Medium, of_the_node: false, by_the_query: false },
+        words: InClickHouse { title, next_step, severity: Severity::Medium, by_the_query: false },
     }
 }
 

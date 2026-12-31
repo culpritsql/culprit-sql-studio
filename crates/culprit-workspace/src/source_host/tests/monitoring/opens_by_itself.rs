@@ -11,6 +11,7 @@ use not_scheduled::NOTHING_YET;
 use std::collections::BTreeMap;
 
 mod not_scheduled;
+mod one_target;
 
 /// Every kind that can't open, with the read that would show it first.
 fn unopened(engine: &culprit_model::EngineId) -> BTreeSet<(String, &'static str)> {

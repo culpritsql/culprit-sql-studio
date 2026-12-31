@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use culprit_model::{Counter, ObservationBounds, ids::valid_evidence_key, valid_digest};
 use culprit_protocol::{
     CounterEndpoint, DiagnosticEvidenceRef, NativeRecordIdentity,
-    diagnostic_revision::{IncidentRecovery, OldMoment},
+    diagnostic_revision::{IncidentRecovery, OldMoment, TroubleOf},
     recipes::Asks,
 };
 use serde::{Deserialize, Serialize};
@@ -54,6 +54,7 @@ pub struct PostgresErrorInterval {
 
 impl DeclaredCase for PostgresErrorInterval {
     const KIND: CaseKind<Self> = CaseKind {
+        of: TroubleOf::Database,
         opened_by: crate::questions::OPERATIONAL,
         asks: Asks::OwnReport,
         limit: IncidentLimit::COUNTER,

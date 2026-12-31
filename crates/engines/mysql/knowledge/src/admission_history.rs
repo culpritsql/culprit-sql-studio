@@ -23,7 +23,7 @@ use culprit_model::{
 use culprit_protocol::{
     CounterEndpoint, DiagnosticEvidenceRef, NativeRecordIdentity, StateSnapshotDescription,
     derived_diagnosis::responsibility::PartEvidence,
-    diagnostic_revision::{IncidentRecovery, OldMoment},
+    diagnostic_revision::{IncidentRecovery, OldMoment, TroubleOf},
     recipes::Asks,
 };
 use serde::{Deserialize, Serialize};
@@ -89,6 +89,7 @@ pub struct MysqlConnectionRefusalInterval {
 
 impl DeclaredCase for MysqlConnectionRefusalInterval {
     const KIND: CaseKind<Self> = CaseKind {
+        of: TroubleOf::Server,
         opened_by: crate::questions::OPERATIONAL,
         asks: Asks::OwnReport,
         limit: IncidentLimit::COUNTER,

@@ -332,9 +332,11 @@ impl<'a> StagedDiagnostics<'a> {
             }
             let intent = native_intent(capture)?;
             let is_new_process = proof.is_by_new_process();
+            let goes_on = matches!(proof, DiagnosticRecoveryProof::GoesOnAtTheServer { .. });
             if matches!(episode.signal, DiagnosticSignal::OriginalObservation { .. })
                 && episode.signal.heavy_statement().is_none()
                 && !is_new_process
+                && !goes_on
             {
                 let shown = if let Some(before) = proof.compared_with() {
                     let [before, original] = neighbours(store, capture, before, original_sources).await?;
@@ -355,6 +357,7 @@ impl<'a> StagedDiagnostics<'a> {
             }
             // The header is the whole proof of these.
             if is_new_process
+                || goes_on
                 || matches!(
                     proof,
                     DiagnosticRecoveryProof::QuietHours { .. } | DiagnosticRecoveryProof::HistoryReplaced { .. }

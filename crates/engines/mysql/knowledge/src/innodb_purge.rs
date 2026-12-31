@@ -21,7 +21,7 @@ use culprit_model::{
 use culprit_protocol::{
     CounterEndpoint, DiagnosticEvidenceRef, NativeRecordIdentity,
     derived_diagnosis::responsibility::SeenSession,
-    diagnostic_revision::{AfterRestart, IncidentRecovery},
+    diagnostic_revision::{AfterRestart, IncidentRecovery, TroubleOf},
     recipes::Asks,
 };
 use serde::{Deserialize, Serialize};
@@ -70,6 +70,7 @@ pub struct InnodbPurgeBacklog {
 
 impl DeclaredCase for InnodbPurgeBacklog {
     const KIND: CaseKind<Self> = CaseKind {
+        of: TroubleOf::Server,
         opened_by: crate::questions::OPERATIONAL,
         asks: Asks::OwnReport,
         limit: IncidentLimit::Decided("the limit that the server is configured with"),

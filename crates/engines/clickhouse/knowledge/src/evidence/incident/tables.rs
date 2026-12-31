@@ -6,7 +6,7 @@ use culprit_check_kit::{incident_limit::IncidentLimit, named_parts::Names};
 use culprit_model::derived_diagnosis::DerivedPartKind;
 use culprit_protocol::{
     derived_diagnosis::responsibility::{PartEvidence, PartName},
-    diagnostic_revision::{AfterRestart, IncidentRecovery},
+    diagnostic_revision::{AfterRestart, IncidentRecovery, TroubleOf},
     recipes::Asks,
 };
 use std::time::Duration;
@@ -18,6 +18,7 @@ fn seconds(from: u64, until: u64) -> Option<Duration> {
 }
 
 pub const MUTATION_FAILURE: ClickHouseKind = ClickHouseKind {
+    of: TroubleOf::Database,
     opened_by: crate::questions::OPERATIONAL,
     asks: Asks::OwnReport,
     // The server tries it again by itself.
@@ -41,12 +42,12 @@ pub const MUTATION_FAILURE: ClickHouseKind = ClickHouseKind {
         title: || message!("provider.clickhouse.incident.mutationfailure.title"),
         next_step: || message!("provider.clickhouse.incident.mutationfailure.followup"),
         severity: Severity::Medium,
-        of_the_node: false,
         by_the_query: false,
     },
 };
 
 pub const REPLICA_SESSION_EXPIRED: ClickHouseKind = ClickHouseKind {
+    of: TroubleOf::Database,
     opened_by: crate::questions::OPERATIONAL,
     asks: Asks::OwnReport,
     // After a restart of Keeper, a replica needs a moment for its new session.
@@ -59,12 +60,12 @@ pub const REPLICA_SESSION_EXPIRED: ClickHouseKind = ClickHouseKind {
         title: || message!("provider.clickhouse.incident.replicasessionexpired.title"),
         next_step: || message!("provider.clickhouse.incident.replicasessionexpired.followup"),
         severity: Severity::High,
-        of_the_node: false,
         by_the_query: false,
     },
 };
 
 pub const REPLICA_READ_ONLY: ClickHouseKind = ClickHouseKind {
+    of: TroubleOf::Database,
     opened_by: crate::questions::OPERATIONAL,
     asks: Asks::OwnReport,
     // After a restart of Keeper, a replica needs a moment for its new session.
@@ -77,12 +78,12 @@ pub const REPLICA_READ_ONLY: ClickHouseKind = ClickHouseKind {
         title: || message!("provider.clickhouse.incident.replicareadonly.title"),
         next_step: || message!("provider.clickhouse.incident.replicareadonly.followup"),
         severity: Severity::High,
-        of_the_node: false,
         by_the_query: false,
     },
 };
 
 pub const REPLICA_DELAY: ClickHouseKind = ClickHouseKind {
+    of: TroubleOf::Database,
     opened_by: crate::questions::OPERATIONAL,
     asks: Asks::OwnReport,
     limit: IncidentLimit::Decided("the replica is behind by its own limit"),
@@ -97,7 +98,6 @@ pub const REPLICA_DELAY: ClickHouseKind = ClickHouseKind {
         title: || message!("provider.clickhouse.incident.lag.title"),
         next_step: || message!("provider.clickhouse.incident.lag.followup"),
         severity: Severity::Medium,
-        of_the_node: false,
         by_the_query: false,
     },
 };
@@ -111,6 +111,7 @@ fn replica(row: &ClickHouseObservation, is_in_trouble: fn(&ClickHouseReplica) ->
 }
 
 pub const REPLICATION_RETRY: ClickHouseKind = ClickHouseKind {
+    of: TroubleOf::Database,
     opened_by: crate::questions::OPERATIONAL,
     asks: Asks::OwnReport,
     // The server tries it again by itself.
@@ -127,12 +128,12 @@ pub const REPLICATION_RETRY: ClickHouseKind = ClickHouseKind {
         title: || message!("provider.clickhouse.incident.replicationretry.title"),
         next_step: || message!("provider.clickhouse.incident.replicationretry.followup"),
         severity: Severity::Medium,
-        of_the_node: false,
         by_the_query: false,
     },
 };
 
 pub const DISTRIBUTED_SEND_BLOCKED: ClickHouseKind = ClickHouseKind {
+    of: TroubleOf::Database,
     opened_by: crate::questions::OPERATIONAL,
     asks: Asks::OwnReport,
     limit: IncidentLimit::Once("rows don't reach the other nodes"),
@@ -147,7 +148,6 @@ pub const DISTRIBUTED_SEND_BLOCKED: ClickHouseKind = ClickHouseKind {
         title: || message!("provider.clickhouse.incident.distributed.title"),
         next_step: || message!("provider.clickhouse.incident.distributed.followup"),
         severity: Severity::High,
-        of_the_node: false,
         by_the_query: false,
     },
 };
@@ -156,6 +156,7 @@ pub const DISTRIBUTED_SEND_BLOCKED: ClickHouseKind = ClickHouseKind {
 // can't be asked for.
 
 pub const ASYNC_INSERT_FAILURE: ClickHouseKind = ClickHouseKind {
+    of: TroubleOf::Database,
     opened_by: crate::questions::OPERATIONAL,
     asks: Asks::OwnReport,
     limit: IncidentLimit::SAME_EVENT,
@@ -171,12 +172,12 @@ pub const ASYNC_INSERT_FAILURE: ClickHouseKind = ClickHouseKind {
         title: || message!("provider.clickhouse.incident.asyncinsertfailure.title"),
         next_step: || message!("provider.clickhouse.incident.asyncinsertfailure.followup"),
         severity: Severity::Medium,
-        of_the_node: false,
         by_the_query: false,
     },
 };
 
 pub const MATERIALIZED_VIEW_FAILURE: ClickHouseKind = ClickHouseKind {
+    of: TroubleOf::Database,
     opened_by: crate::questions::OPERATIONAL,
     asks: Asks::OwnReport,
     limit: IncidentLimit::SAME_EVENT,
@@ -191,12 +192,12 @@ pub const MATERIALIZED_VIEW_FAILURE: ClickHouseKind = ClickHouseKind {
         title: || message!("provider.clickhouse.incident.view_failure.title"),
         next_step: || message!("provider.clickhouse.incident.view_failure.followup"),
         severity: Severity::Medium,
-        of_the_node: false,
         by_the_query: false,
     },
 };
 
 pub const SLOW_MATERIALIZED_VIEW: ClickHouseKind = ClickHouseKind {
+    of: TroubleOf::Database,
     opened_by: crate::questions::OPERATIONAL,
     asks: Asks::OwnReport,
     limit: IncidentLimit::SAME_EVENT,
@@ -211,12 +212,12 @@ pub const SLOW_MATERIALIZED_VIEW: ClickHouseKind = ClickHouseKind {
         title: || message!("provider.clickhouse.incident.view_slow.title"),
         next_step: || message!("provider.clickhouse.incident.view_slow.followup"),
         severity: Severity::Medium,
-        of_the_node: false,
         by_the_query: false,
     },
 };
 
 pub const DISTRIBUTED_QUERY_REGRESSION: ClickHouseKind = ClickHouseKind {
+    of: TroubleOf::Database,
     opened_by: crate::questions::OPERATIONAL,
     asks: RECORDED_EXECUTION,
     limit: IncidentLimit::SLOWER,
@@ -231,7 +232,6 @@ pub const DISTRIBUTED_QUERY_REGRESSION: ClickHouseKind = ClickHouseKind {
         title: || message!("provider.clickhouse.incident.regression.title"),
         next_step: || message!("provider.clickhouse.incident.regression.followup"),
         severity: Severity::Medium,
-        of_the_node: false,
         by_the_query: false,
     },
 };

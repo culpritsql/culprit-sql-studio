@@ -119,6 +119,7 @@ pub trait KnownRecord {
 impl<Case: RecordedCase> KnownRecord for Case {
     fn declared(&self, name: &'static str) -> DeclaredTrouble {
         DeclaredTrouble {
+            of: Self::KIND.of,
             limit: Self::KIND.limit,
             responsible: Self::KIND.responsible,
             trigger: Trigger::Own((name, Self::KIND.asks)),

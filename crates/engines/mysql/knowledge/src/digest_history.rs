@@ -14,7 +14,7 @@ use culprit_model::{
 use culprit_protocol::{
     DiagnosticEvidenceRef, NativeRecordIdentity,
     derived_diagnosis::responsibility::StatementPart,
-    diagnostic_revision::{AfterRestart, IncidentRecovery},
+    diagnostic_revision::{AfterRestart, IncidentRecovery, TroubleOf},
     recipes::Asks,
 };
 use serde::{Deserialize, Serialize};
@@ -154,6 +154,7 @@ impl DigestWork {
 
 impl DeclaredCase for MysqlDigestRegression {
     const KIND: CaseKind<Self> = CaseKind {
+        of: TroubleOf::Database,
         opened_by: crate::questions::STATEMENT_COUNTERS,
         asks: Asks::OwnReport,
         limit: IncidentLimit::SLOWER,

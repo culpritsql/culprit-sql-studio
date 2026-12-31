@@ -22,7 +22,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     derived_diagnosis::{explanation::IncidentExplanation, responsibility::Responsibility},
-    diagnostic_revision::{AfterRestart, IncidentRecovery, StatementRecurrence},
+    diagnostic_revision::{AfterRestart, IncidentRecovery, StatementRecurrence, TroubleOf},
     recipes::SharedTrigger,
 };
 
@@ -96,6 +96,7 @@ impl HourIncident {
     /// The hours of a source say themselves when the statement has been quiet for long enough, also after a restart.
     pub fn declared(&self) -> SharedIncident {
         SharedIncident {
+            of: TroubleOf::Database,
             trigger: self.trigger,
             limit: IncidentLimit::Decided(self.why),
             responsible: self.responsible,

@@ -3,7 +3,7 @@ use crate::incident_limit::LimitedIncident;
 use culprit_model::{MeasurementScope, message};
 use culprit_protocol::{
     CollectionTarget, SourcePartition,
-    diagnostic_revision::{AfterRestart, NativeIncident},
+    diagnostic_revision::{AfterRestart, NativeIncident, TroubleOf},
     own_incidents::IncidentFamily,
 };
 use std::convert::Infallible;
@@ -34,6 +34,7 @@ const GAUGE: &[Opener] = &[Opener::Nothing { reason: "nobody reads the gauge" }]
 
 impl DeclaredCase for Tank {
     const KIND: CaseKind<Self> = CaseKind {
+        of: TroubleOf::Server,
         opened_by: GAUGE,
         asks: Asks::OwnReport,
         limit: IncidentLimit::Decided("the tank is empty"),

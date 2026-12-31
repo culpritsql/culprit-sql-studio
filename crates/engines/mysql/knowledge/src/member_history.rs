@@ -15,7 +15,7 @@ use culprit_model::{
 use culprit_protocol::{
     DiagnosticEvidenceRef, NativeRecordIdentity,
     derived_diagnosis::responsibility::{PartEvidence, PartName},
-    diagnostic_revision::{IncidentRecovery, OldMoment},
+    diagnostic_revision::{IncidentRecovery, OldMoment, TroubleOf},
     recipes::Asks,
 };
 use serde::{Deserialize, Serialize};
@@ -243,6 +243,7 @@ const ONLY_COUNTED: IncidentRecovery<HappenedAt<ReplicationMemberInterval>> =
 
 impl DeclaredCase for ReplicationMemberInterval {
     const KIND: CaseKind<Self> = CaseKind {
+        of: TroubleOf::Server,
         opened_by: &[crate::questions::GROUP_REPLICATION, crate::questions::GALERA],
         asks: Asks::OwnReport,
         limit: IncidentLimit::COUNTER,
