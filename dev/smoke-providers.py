@@ -161,7 +161,8 @@ OPTIONAL_NATIVE_MODULES = {
         MSSQL_EMPTY_CATALOG_TEST, MSSQL_SQL2016_TEST, MSSQL_STOP_MEASUREMENT,
     ),
 }
-# The scripted server says that it is an 18, so this compares it with one.
+# Each scripted server plays one of these releases (`SCRIPTED_RELEASES` in the test), so this compares it with a real one.
+POSTGRES_SCRIPTED_RELEASES = ("postgres-16", "postgres-18")
 POSTGRES_SCRIPTED_TEST = "telemetry::native_tests::scripted_rows::a_server_of_the_scripted_version_"
 # These need PostgreSQL 18 or later, which the plain fixture is.
 POSTGRES_NEWEST_TESTS = (
@@ -1427,7 +1428,7 @@ def postgres_pair(kind, name, image, tests, **options):
 def postgres_release(name, image, tests):
     with Database(Fixture(name, image, "postgres", 5432, "culprit_smoke", "postgres")) as database:
         database.sql("CREATE EXTENSION pg_stat_statements;")
-        scripted = [(PROVIDER_ROSTER, POSTGRES_SCRIPTED_TEST)] if name == "postgres-18" else []
+        scripted = [(PROVIDER_ROSTER, POSTGRES_SCRIPTED_TEST)] if name in POSTGRES_SCRIPTED_RELEASES else []
         database.verify(tests or [(WORKSPACE, POSTGRES_RELEASE_TEST), *scripted])
 
 

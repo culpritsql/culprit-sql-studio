@@ -437,6 +437,10 @@ class PostgresReleases(unittest.TestCase):
         self.assertEqual(smoke.fixture_named("postgres").image, image, "the newest one gets every live test")
 
     def test_a_collector_polls_each_release_on_a_server_of_its_own_with_the_statement_counters_installed(self):
+        scripted_rows = "crates/culprit-provider-roster/src/bindings/postgres/telemetry/native_tests/scripted_rows.rs"
+        [listed] = re.findall(r"SCRIPTED_RELEASES: \[u32; \d+\] = \[([\d, ]+)\]", (smoke.ROOT / scripted_rows).read_text(encoding="utf-8"))
+        played = [f"postgres-{release}" for release in listed.split(", ")]
+        self.assertEqual(list(smoke.POSTGRES_SCRIPTED_RELEASES), played)
         for name, image in smoke.POSTGRES_RELEASE_IMAGES.items():
             steps = []
 
@@ -444,8 +448,7 @@ class PostgresReleases(unittest.TestCase):
                 return lambda database, *arguments, **options: steps.append(
                     (step, database.fixture.name, database.fixture.image, arguments, options))
 
-            # The scripted server says that it is an 18.
-            scripted = [(smoke.PROVIDER_ROSTER, smoke.POSTGRES_SCRIPTED_TEST)] if image == "postgres:18.6" else []
+            scripted = [(smoke.PROVIDER_ROSTER, smoke.POSTGRES_SCRIPTED_TEST)] if name in played else []
             with self.subTest(release=name), patch.object(sys, "argv", ["smoke-providers.py", name]), \
                  patch.object(smoke.signal, "signal"), patch.object(smoke.Database, "start", record("start")), \
                  patch.object(smoke.Database, "sql", record("sql")), patch.object(smoke.Database, "test", record("test")), \

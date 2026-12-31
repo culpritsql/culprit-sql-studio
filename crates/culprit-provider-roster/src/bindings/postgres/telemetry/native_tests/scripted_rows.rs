@@ -27,9 +27,15 @@ const JOBS: &str = "postgres.timescale-jobs";
 /// The database of the scripted server. The real one has another number.
 const SCRIPTED_DATABASE: &str = "16384";
 
-/// Runs each read that shows a trouble at the scripted server. Gives its statements with the scripted rows.
-async fn scripted(is_wanted: impl Fn(&Trouble) -> bool) -> BTreeMap<String, Reply> {
-    let mut all = BTreeMap::new();
+/// The releases that the scripted servers play. dev/smoke-providers.py starts a real server of each.
+const SCRIPTED_RELEASES: [u32; 2] = [16, 18];
+
+type Statements = BTreeMap<String, Reply>;
+
+/// Runs each read that shows a trouble at the scripted server. Gives the statements with the scripted rows, by the release
+/// that the server says it is.
+async fn scripted(is_wanted: impl Fn(&Trouble) -> bool) -> BTreeMap<u32, Statements> {
+    let mut all = BTreeMap::<_, Statements>::new();
     for trouble in troubles().into_iter().filter(is_wanted) {
         let lasts_from = Utc::now() - TimeDelta::seconds(200);
         let moment = move || Moment { now: Utc::now(), lasts_from, over_from: lasts_from + TimeDelta::hours(1) };
@@ -58,9 +64,24 @@ async fn scripted(is_wanted: impl Fn(&Trouble) -> bool) -> BTreeMap<String, Repl
             owned_fixture::capture(&server, question, &CancellationToken::new()).await;
         }
         assert!(running.unknown.all().is_empty(), "{}: {:?}", trouble.kind, running.unknown.all());
-        all.extend(running.server.downcast::<Server>().unwrap().answered());
+        let answered = running.server.downcast::<Server>().unwrap().answered();
+        all.entry(release_of(answered.values())).or_default().extend(answered);
     }
     all
+}
+
+/// Each session asks for it first.
+fn release_of<'a>(mut answered: impl Iterator<Item = &'a Reply>) -> u32 {
+    let version = answered.find_map(|reply| {
+        let Reply::Rows(names, rows) = reply else { return None };
+        names.contains(&"build").then_some(())?;
+        rows.first()?[names.iter().position(|name| *name == "version")?].as_deref()
+    });
+    major(version.expect("the server says its version"))
+}
+
+fn major(version: &str) -> u32 {
+    version.parse::<u32>().unwrap() / 10_000
 }
 
 fn sessions_of(poll: &owned_fixture::Captured) -> impl Iterator<Item = &ActivityObservation> {
@@ -121,7 +142,7 @@ fn as_asked(sql: &str, database: &str) -> String {
 }
 
 /// What is wrong with the scripted rows, compared with this database.
-async fn compared(client: &Client, statements: BTreeMap<String, Reply>) -> Vec<String> {
+async fn compared(client: &Client, statements: Statements) -> Vec<String> {
     let database = one(client, "SELECT oid::text FROM pg_catalog.pg_database WHERE datname=current_database()").await;
     let database = database.unwrap();
     let statements = statements.into_iter().map(|(sql, reply)| (as_asked(&sql, &database), reply));
@@ -143,14 +164,15 @@ const CREATES: [&str; 2] = [
 const DROPS: [&str; 2] =
     ["DROP SUBSCRIPTION culprit_scripted_rows", "SELECT pg_catalog.pg_drop_replication_slot('culprit_scripted_rows')"];
 
-/// The scripted server says that it is an 18, and an older one has fewer columns.
+/// Another release has other columns, so each server is only asked what the scripted one of its release answers.
 #[tokio::test]
 #[ignore = "requires the owned loopback PostgreSQL provider fixture"]
 async fn a_server_of_the_scripted_version_has_its_columns_and_fields() {
-    let statements = scripted(|trouble| trouble.shown_by != JOBS).await;
+    let mut scripted = scripted(|trouble| trouble.shown_by != JOBS).await;
+    assert_eq!(scripted.keys().copied().collect::<Vec<_>>(), SCRIPTED_RELEASES);
     let (real, holder) = (client().await, client().await);
     let version = one(&real, "SELECT current_setting('server_version_num')").await.unwrap();
-    assert_eq!(version.parse::<u32>().unwrap() / 10_000, 18);
+    let statements = scripted.remove(&major(&version)).expect("a release that a scripted server plays");
     for sql in CREATES {
         real.batch_execute(&tagged(sql)).await.unwrap();
     }
@@ -168,7 +190,7 @@ async fn a_server_of_the_scripted_version_has_its_columns_and_fields() {
 #[tokio::test]
 #[ignore = "requires the owned loopback PostgreSQL provider fixture"]
 async fn timescaledb_has_the_scripted_columns_of_its_jobs() {
-    let statements = scripted(|trouble| trouble.shown_by == JOBS).await;
+    let statements: Statements = scripted(|trouble| trouble.shown_by == JOBS).await.into_values().flatten().collect();
     let real = client().await;
     let (sql, views) = statements.iter().find(|(sql, _)| sql.contains("AS window_from")).unwrap();
     let Reply::Rows(names, rows) = views else { panic!("no views") };
