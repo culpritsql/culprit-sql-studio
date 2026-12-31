@@ -329,7 +329,7 @@ mod tests {
             .coverage();
             assert!(coverage.is_valid());
             assert_eq!(coverage.fully_observed(), unread.is_none());
-            assert_eq!(coverage.unread_log, unread);
+            assert_eq!(coverage.unread_log.as_deref(), unread.as_ref());
         }
     }
 

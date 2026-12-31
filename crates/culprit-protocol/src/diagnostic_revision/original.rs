@@ -94,7 +94,7 @@ impl RecoveryInventory {
         let lacks = |coverage: &StateSourceCoverage| Some((coverage.source.clone(), ReadLacks::of_source(coverage)?));
         let partial = snapshot.sources.iter().filter_map(lacks).collect();
         let since = |coverage: &StateSourceCoverage| {
-            let since = MomentTime::read_back_to(coverage.unread_log.as_ref()?).transpose()?;
+            let since = MomentTime::read_back_to(coverage.unread_log.as_deref()?).transpose()?;
             Some(since.map(|since| (coverage.source.clone(), since)))
         };
         let read_back_to = snapshot.sources.iter().filter_map(since).collect::<Result<_>>()?;

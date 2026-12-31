@@ -1529,7 +1529,7 @@ pub struct StateSourceCoverage {
     /// Set when the capture doesn't have the whole log.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub unread_log: Option<UnreadLog>,
+    pub unread_log: Option<Box<UnreadLog>>,
     /// Set when sessions wait for a lock and the capture doesn't know since when.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -1778,7 +1778,7 @@ impl StateSourceCoverage {
             self.complete_scope = false;
             self.state = SourceState::Partial;
         }
-        self.unread_log = unread;
+        self.unread_log = unread.map(Box::new);
         self
     }
 
@@ -3005,8 +3005,10 @@ mod tests {
             ..StateSourceCoverage::observed(name.into(), 2, false)
         };
         let kinds = capped("failures", CollectionStop::RowLimit).with_part(Some(SourcePart::FailureKinds(failures)));
-        let entries =
-            StateSourceCoverage { unread_log: Some(log.clone()), ..capped("entries", CollectionStop::ByteLimit) };
+        let entries = StateSourceCoverage {
+            unread_log: Some(Box::new(log.clone())),
+            ..capped("entries", CollectionStop::ByteLimit)
+        };
         let counts = capped("statistics", CollectionStop::RowLimit).with_unread_counts(vec![count.clone()]);
         for (coverage, omission) in [
             (kinds, failures.message("failures")),
