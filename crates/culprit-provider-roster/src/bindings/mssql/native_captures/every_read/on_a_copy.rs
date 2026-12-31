@@ -49,8 +49,9 @@ async fn ask_each(
         let whole = whole.source().unwrap();
         let said: Vec<_> = sources(whole).into_iter().filter_map(|(_, coverage)| coverage).collect();
         println!(
-            "the copy: {told} has {:?}",
-            said.iter().map(|source| (&source.source, source.records)).collect::<Vec<_>>()
+            "the copy: {told} has {:?} after {:.1} s",
+            said.iter().map(|source| (&source.source, source.records)).collect::<Vec<_>>(),
+            asked.seconds
         );
         if FINDS_ROWS_THERE.contains(&id) && said.iter().all(|source| source.records == 0) {
             asked.wrong.push(format!("{told} finds nothing, although this case has something for it"));

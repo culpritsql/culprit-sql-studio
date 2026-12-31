@@ -33,10 +33,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// The live jobs have only a few minutes for everything. SQL Server 2022 has the most to answer: about 40 seconds for both
-/// tests, and on a slow machine nearly a minute. A limit close to that would fail with the machine and not with a read.
-const FOR_THE_STATEMENTS: Duration = Duration::from_secs(40);
-const FOR_THE_READS: Duration = Duration::from_secs(60);
+/// The limits are there to find a statement or a read that hangs. One close to the usual time would fail with the machine.
+/// SQL Server 2022 has the most to answer. Its statements take 20 seconds on a good machine and 40 on a slow one, most of
+/// them for playing the recordings.
+const FOR_THE_STATEMENTS: Duration = Duration::from_secs(80);
+/// The 500 plans that earlier tests leave in the cache take 15 to 20 seconds to read on a good machine, and more than twice
+/// as long on a slow one.
+const FOR_THE_READS: Duration = Duration::from_secs(120);
 /// How many statements the server gets at the same time.
 const AT_ONCE: usize = 4;
 
@@ -351,7 +354,7 @@ async fn every_read_answers_an_administrator_and_tells_a_smaller_login_which_rig
         (held, asked)
     })
     .await;
-    let Asked { reads, needed, mut wrong } = asked;
+    let Asked { reads, needed, mut wrong, .. } = asked;
     wrong.extend(unplayed);
     println!("release {release} answered {reads} reads in {:.1} s", started.elapsed().as_secs_f32());
     for (id, sources, _, why) in NOT_HERE.iter().filter(|(_, _, releases, _)| releases.contains(&release)) {
@@ -366,6 +369,8 @@ async fn every_read_answers_an_administrator_and_tells_a_smaller_login_which_rig
 #[derive(Default)]
 struct Asked {
     reads: usize,
+    /// How long the last of them took. The log says it for each, so it shows which one was slow.
+    seconds: f32,
     /// What is in [`NOT_HERE`] and really isn't here.
     needed: BTreeSet<(&'static str, &'static str)>,
     wrong: Vec<String>,
@@ -426,7 +431,9 @@ impl Asked {
                 return None;
             }
         };
+        let asked_at = Instant::now();
         let answer = Box::pin(administrator.captures.capture_request(request.clone(), cancellation)).await;
+        let seconds = asked_at.elapsed().as_secs_f32();
         if answer.is_err() {
             // Its session can still have a statement, so the next read gets another one.
             *administrator = Administrator::of(administrator.fixture);
@@ -441,10 +448,11 @@ impl Asked {
                 return None;
             }
             (Err(error), _) => {
-                self.wrong.push(format!("{told} has no answer: {error:?}"));
+                self.wrong.push(format!("{told} has no answer after {seconds:.1} s: {error:?}"));
                 return None;
             }
         };
+        self.seconds = seconds;
         self.reads += 1;
         for (source, coverage) in sources(whole.source().unwrap()) {
             let Some(coverage) = coverage else { continue };
@@ -488,7 +496,7 @@ async fn ask_both(
             .filter_map(|(source, coverage)| Some((source, coverage?.records)))
             .filter(|(_, rows)| *rows > 0)
             .collect();
-        println!("release {release}: {told} has {rows:?}");
+        println!("release {release}: {told} has {rows:?} after {:.1} s", asked.seconds);
         let is_new_in_a_later_one =
             || sources(whole).iter().any(|(_, read)| read.is_some_and(|read| read.state == SourceState::NotApplicable));
         match FINDS_ROWS.iter().find(|(read, _)| *read == recipe.id) {
