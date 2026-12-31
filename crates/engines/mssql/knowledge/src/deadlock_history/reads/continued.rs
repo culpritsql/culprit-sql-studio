@@ -167,7 +167,7 @@ pub(super) async fn newest<R: SqlServerSession>(
     window: (DateTime<Utc>, DateTime<Utc>),
     room: Room,
 ) -> EventRead<Newest> {
-    let (from, now) = window;
+    let now = window.1;
     let files = walk::files(io, log).await?;
     let request = Request { log, epoch: "", after: None, window, room };
     let (mut learned, mut walk, mut without_older, mut unread) = Default::default();
@@ -190,8 +190,8 @@ pub(super) async fn newest<R: SqlServerSession>(
             // What the rounds before it brought is still true, and so is what they said about the rest.
             Err(_) => break,
         }
-        let missing = read.missing.filter(|before| *before > from);
-        unread = walk::unread(from_ref(&walker), missing, now, steps.compares());
+        // It's always later than the beginning of the window.
+        unread = walk::unread(from_ref(&walker), read.missing, now, steps.compares());
         let waiting = walker.waits_before();
         let is_behind_them = |it: &&Taken| waiting.is_none_or(|before| it.at >= before);
         let has_enough = read.taken.iter().filter(is_behind_them).count() >= room.deadlocks;

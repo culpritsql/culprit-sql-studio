@@ -892,3 +892,58 @@ fn a_position_is_short_whatever_waits() {
     let bytes = serde_json::to_string(&position).unwrap().len();
     assert!(bytes <= MOST_KEPT_BYTES, "{bytes}");
 }
+
+/// What somebody gets who looks at the last hour, and how long the server worked for it.
+async fn somebody_looks(server: &mut FileServer, deadlocks: usize) -> (Newest, Duration) {
+    let now = server.now;
+    let window = (now - TimeDelta::hours(1), now);
+    let found =
+        newest(server, &Log::usual(PATTERN), window, system_health::room_for_a_person(deadlocks)).await.unwrap();
+    (found, (server.now - now).to_std().unwrap())
+}
+
+/// The server returns one deadlock in 25 ms, and a round has 700 ms for its questions.
+#[tokio::test]
+async fn somebody_who_looks_waits_for_the_newest_deadlocks_and_for_no_older_ones() {
+    let mut polls = Polls::new();
+    polls.server.returning = Duration::from_millis(25);
+    polls.storm(TimeDelta::minutes(5), 400, 1);
+    let (found, took) = somebody_looks(&mut polls.server, 10).await;
+    assert!(found.events.len() >= 10, "{}", found.events.len());
+    assert_eq!(at(&found.events[0].at), at(NOON));
+    // All rounds together would need more than four seconds.
+    assert!(took < Duration::from_millis(2_500), "{took:?} for {} deadlocks", found.events.len());
+}
+
+#[tokio::test]
+async fn somebody_who_wants_more_deadlocks_than_there_is_time_for_waits_for_six_rounds() {
+    let mut polls = Polls::new();
+    polls.server.returning = Duration::from_millis(25);
+    polls.storm(TimeDelta::minutes(30), 2_000, 1);
+    let (found, took) = somebody_looks(&mut polls.server, 5_000).await;
+    let rounds = Duration::from_millis(3_500)..Duration::from_millis(7_000);
+    assert!(rounds.contains(&took), "{took:?} for {} deadlocks", found.events.len());
+    assert!(found.unread.is_some(), "the others are named as missing");
+}
+
+#[tokio::test]
+async fn somebody_who_looks_is_told_since_when_the_files_go_back() {
+    for is_removed in [false, true] {
+        let mut polls = Polls::new();
+        polls.write(&[200]);
+        polls.server.wait(TimeDelta::seconds(1));
+        polls.server.begin_file();
+        polls.write(&[0]);
+        polls.server.wait(TimeDelta::minutes(1));
+        if is_removed {
+            polls.server.remove_the_oldest_file();
+        }
+        let (found, _) = somebody_looks(&mut polls.server, 50).await;
+        assert_eq!(found.events.len(), 2 - usize::from(is_removed));
+        let since = found.unread.map(|unread| match unread {
+            UnreadLog::Before { time } => at(&time),
+            other => panic!("{other:?}"),
+        });
+        assert_eq!(since, is_removed.then_some(at(NOON) + TimeDelta::seconds(1) + SHOWN));
+    }
+}

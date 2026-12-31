@@ -7,6 +7,7 @@ use crate::row::{NativeRow, Val, replace};
 use crate::session::scripted::FakeRead;
 use chrono::TimeDelta;
 use culprit_model::time::canonical_time;
+use culprit_protocol::CollectionSubject;
 use std::time::Duration;
 
 const NOW: &str = "2026-10-11T12:10:00Z";
@@ -301,4 +302,21 @@ async fn one_deadlock_has_one_id_in_every_reader_and_a_value_never_changes_it() 
     let ids = read("8194443284a0").await;
     assert_eq!(ids, std::array::from_fn(|_| ids[0].clone()));
     assert_eq!(ids, read("61a06abd401c").await);
+}
+
+/// A read that goes on where the last one ended takes whatever is new, however long ago the collector planned it. One without
+/// such a place keeps to the time that somebody asked for.
+#[tokio::test]
+async fn only_a_read_that_goes_on_reaches_beyond_the_time_that_it_was_asked_for() {
+    let (instance, _) = crate::instance::read(&mut FileServer::new(NOW)).await.unwrap();
+    let subject = CollectionSubject::Shared { resource: instance.identity };
+    let (from, until) = ("2026-10-11T11:00:00Z", "2026-10-11T11:30:00Z");
+    for (after, ends) in [(None, until), (Some("{}"), "2026-10-11T12:09:50Z")] {
+        let budget = CollectionBudget::ordinary_read();
+        let request = capture::EventRequest::new(&subject, from, until, after, budget).unwrap();
+        let host = "fixture.invalid".to_owned();
+        let mut read = capture::EventRead::new(FileServer::new(NOW), request, host, 1433, None, |_| Ok(0));
+        let history = read.observe().await.unwrap().history;
+        assert_eq!((at(&history.from), at(&history.until)), (at(from), at(ends)), "{after:?}");
+    }
 }
