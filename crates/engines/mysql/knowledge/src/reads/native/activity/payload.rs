@@ -13,11 +13,19 @@ pub fn texts_query(threads: usize) -> Result<String> {
         threads + 1
     ))
 }
-/// The errors of a statement of which the server didn't know what each part means: both syntax errors, as after the
-/// second apostrophe of `'O'Brien'`, and a column that no table has, as `Mary` in `name = Mary`. A value can stand
-/// where a name should then, and the masking leaves names readable. The session goes on after that, with its locks.
+/// The errors of a statement of which the server didn't know what each part means. A value can stand where a name should
+/// then, and the masking leaves names readable. The session goes on after that, with its locks.
 /// https://dev.mysql.com/doc/mysql-errors/8.4/en/server-error-reference.html
-const NOT_UNDERSTOOD: [u64; 3] = [1064, 1149, 1054];
+///
+/// These are all that MySQL 8.4 and 9.7 and MariaDB 10.11 to 12.3 gave for some 40 values without quotes in 19 places of a
+/// statement, and 1149, a syntax error too. A valid statement can also have such a value, as the variable `@mary` or the
+/// alias in `SELECT 7, 40 mary`. Nothing tells that one from a name.
+const NOT_UNDERSTOOD: [u64; 11] = [
+    1064, 1149, // The syntax, as after the second apostrophe of `'O'Brien'`.
+    1054, 1109, 1327, // There is no such column, table or variable: `Mary`, `mary.smith`, `LIMIT Mary`.
+    1305, 1370, // There is no such function, or the login may not use it: `Smith (Mary)`.
+    1136, 1318, 1582, 1583, // Too many values, or a wrong one: `Smith, Mary`.
+];
 /// Whether the server knew what each part of the last statement of a session means. The row has its `MYSQL_ERRNO` as
 /// `error`.
 pub fn is_understood(row: &Rec) -> Result<bool> {
@@ -107,7 +115,19 @@ mod tests {
         assert_eq!(reason(read(Value::Null, bytes(), sql.len() - 1)), PayloadUnavailable::Oversized);
         assert_eq!(reason(read(Value::Null, Value::Null, 100)), PayloadUnavailable::Missing);
         let broken = "SELECT 1 FROM people WHERE name = 'O'Canary'";
-        for (error, sql) in [(1064, broken), (1149, broken), (1054, "SELECT 1 FROM people WHERE name = Canary")] {
+        for (error, sql) in [
+            (1064, broken),
+            (1149, broken),
+            (1054, "SELECT 1 FROM people WHERE name = Canary"),
+            (1109, "SELECT upper(canary.smith)"),
+            (1136, "INSERT INTO people (id, name) VALUES (7, Canary, Mary)"),
+            (1305, "SELECT 1 FROM people WHERE name = Canary (12)"),
+            (1318, "CALL note(Canary, Mary)"),
+            (1327, "SELECT 1 FROM people LIMIT Canary"),
+            (1370, "SELECT 1 FROM people WHERE name = Canary (Mary)"),
+            (1582, "SELECT upper(Canary, Mary)"),
+            (1583, "SELECT upper(Canary Mary)"),
+        ] {
             let failed = ended(error, sql.into(), Value::UInt(sql.len() as u64), 100);
             assert_eq!(reason(failed), PayloadUnavailable::NotUnderstood, "nobody knows what is a value in {sql}");
         }

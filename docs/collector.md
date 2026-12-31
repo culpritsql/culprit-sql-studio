@@ -3585,7 +3585,7 @@ shows the statement without its values. Culprit keeps nothing of the message, it
 because these can repeat a value of a table. A server can refuse a statement before it knows what each part means. Then
 nobody can say which parts are values: in `'O'Brien'`, half of a customer's name stands outside of the apostrophes, and
 a value without quotes looks like the name of a column. So the failure says that instead of showing the statement. This
-goes for all errors of class 42 but a missing right (42501), function (42883) or table (42P01), for a missing schema
+goes for all errors of class 42 but a missing right (42501), operator (42883) or table (42P01), for a missing schema
 (3F000), for a name of four parts (0A000), and for each statement that the server refuses in an aborted transaction
 (25P02). It goes for a supplied log file too.
 

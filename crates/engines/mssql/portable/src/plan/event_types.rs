@@ -52,13 +52,18 @@ impl MssqlExtendedEventKind {
     /// Whether the server knew what each part of the batch means. If it didn't, a value can stand where a name should,
     /// and the masking leaves names readable. The server's own errors of severity 15 are syntax errors, as after the
     /// second apostrophe of `'O'Brien'`. 207 is a column that no table has, as `Mary` in `name = Mary`, and 4104 the
-    /// same with a dot, as in an address without quotes. 8180 follows them if a driver prepares the statement.
+    /// same with a dot, as in an address without quotes. 243 and 4121 miss a type or a function, as in `J.Smith (2)`. With a
+    /// comma, as in `Smith, Mary`, there are too many values: 213, 8101 and 10709 in a table, 8144 in a function. 8180
+    /// follows them if a driver prepares the statement. SQL Server 2017 to 2025 gave no others for some 40 values without
+    /// quotes in 20 places of a batch.
     /// https://learn.microsoft.com/en-us/sql/relational-databases/errors-events/database-engine-error-severities
     pub fn is_batch_understood(&self) -> bool {
         match *self {
             // From this number on, a program made the error up.
             Self::ErrorReported { number: 50_000.., .. } => true,
-            Self::ErrorReported { number, severity, .. } => severity != 15 && !matches!(number, 207 | 4104 | 8180),
+            Self::ErrorReported { number, severity, .. } => {
+                severity != 15 && !matches!(number, 207 | 213 | 243 | 4104 | 4121 | 8101 | 8144 | 8180 | 10709)
+            }
             Self::Attention { .. } | Self::DeadlockReport { .. } => true,
         }
     }

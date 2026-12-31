@@ -132,8 +132,11 @@ impl LogRecord {
     fn is_understood(&self) -> bool {
         let says = |end: &str| self.message.as_deref().is_some_and(|message| message.ends_with(end));
         match self.sql_state.as_str() {
-            // The login lacks a right, or there is no such function.
-            "42501" | "42883" => true,
+            // The login lacks a right.
+            "42501" => true,
+            // Two types don't fit together. But `Smith (2)` without its quotes is a function that doesn't exist, and the
+            // server has one code for both.
+            "42883" => self.message.as_deref().is_some_and(|message| message.starts_with("operator does not exist")),
             // Mostly a table is missing. But without its quotes, `mary.smith@example.com` is a column of the table
             // `mary`, and the server has one code for both.
             "42P01" => says("does not exist"),

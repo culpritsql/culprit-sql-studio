@@ -567,7 +567,9 @@ fn a_statement_that_the_server_did_not_understand_is_left_out_and_the_failure_sa
         ("0A000", "cached plan must not change result type", "SELECT 7 FROM people", Some("SELECT ? FROM people")),
         ("42P01", "relation \"people\" does not exist", "SELECT 7 FROM people", Some("SELECT ? FROM people")),
         ("42501", "permission denied for table people", "SELECT 7 FROM people", Some("SELECT ? FROM people")),
-        ("42883", "function find(text) does not exist", "SELECT find('Mary')", Some("SELECT find('?')")),
+        ("42883", "function canary(integer) does not exist", "SELECT 7 FROM people WHERE name = Canary (2)", None),
+        ("42883", "a missing operator in another language", "SELECT 7 FROM people", None),
+        ("42883", "operator does not exist: integer = text", "SELECT 7 = 'Mary'", Some("SELECT ? = '?'")),
         ("23505", "duplicate key value", "INSERT INTO people VALUES ('Mary')", Some("INSERT INTO people VALUES ('?')")),
     ];
     for (code, message, statement, shown) in failures {
