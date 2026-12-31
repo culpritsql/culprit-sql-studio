@@ -31,8 +31,8 @@ impl OwnDeadlock for NoDeadlock {
     fn read(_: &LogRecord) -> Option<Self> {
         None
     }
-    fn fits(&self, _: &LogFailure<Self>) -> bool {
-        false
+    fn fits(&self, failure: &LogFailure<Self>) -> bool {
+        failure.process_id.is_some()
     }
     fn redact(&mut self) {}
     fn redact_for_sharing(&mut self) {}
@@ -801,6 +801,100 @@ fn malformed_native_id_widths_codes_and_missing_generations_do_not_turn_into_hea
     missing.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing };
     assert!(missing.is_valid(), "missing native context is allowed; there is no fallback identity");
     assert_eq!(missing.kind(), FailureKind::AllocationFailure);
+}
+
+#[test]
+fn one_wrong_field_is_enough_to_refuse_a_failure() {
+    let with = |field: &str, value: Value| {
+        let mut row = serde_json::to_value(observation()).unwrap();
+        row[field] = value;
+        serde_json::from_value::<Failure>(row).unwrap()
+    };
+    let long = |bytes: usize| "x".repeat(bytes);
+    for (field, longest) in [("severity", 128), ("database", 1024), ("session_start", 64), ("backend_type", 128)] {
+        assert!(with(field, json!(long(longest))).is_valid(), "{field}");
+        for wrong in [String::new(), long(longest + 1), "a\0b".into()] {
+            assert!(!with(field, json!(wrong)).is_valid(), "{field}: {wrong:?}");
+        }
+    }
+    assert!(with("database", json!("two\nlines")).is_valid(), "a quoted name can have a line break");
+    for (field, wrong) in [
+        ("severity", "ERROR\n"),
+        ("sql_state", "5320"),
+        ("process_id", "-1"),
+        ("process_id", "539x"),
+        ("leader_process_id", "-1"),
+        ("session_id", ".21b"),
+        ("session_id", "6915c000."),
+        ("session_id", "6915c0000.21b"),
+        ("session_id", "6915C000.21b"),
+        ("session_line_number", "07"),
+        ("session_line_number", "-7"),
+        ("virtual_transaction_id", "native/42"),
+        ("transaction_id", "0838"),
+        ("query_id", "+5"),
+    ] {
+        assert!(!with(field, json!(wrong)).is_valid(), "{field} = {wrong}");
+    }
+    // Nobody knows the zone of these times, so the failure has none in UTC.
+    let at = |timestamp: String| Failure { timestamp, timestamp_utc: None, ..observation() };
+    assert!(at(long(64)).is_valid());
+    for wrong in [String::new(), long(65), "12:00\n".into()] {
+        assert!(!at(wrong.clone()).is_valid(), "{wrong:?}");
+    }
+}
+
+#[test]
+fn a_failure_with_a_wrong_client_statement_or_deadlock_is_refused() {
+    let text = |bytes: usize| {
+        let text = format!("SELECT {}", "x".repeat(bytes - "SELECT ".len()));
+        let sha256 = culprit_model::Digest::sha256(text.as_bytes());
+        let redaction_version = REDACTION_VERSION;
+        let statement = DefinitionPayload::Available {
+            text,
+            sha256,
+            redaction_version,
+            recompile_on_execution: None,
+            is_cut: false,
+        };
+        Failure { statement, ..observation() }
+    };
+    assert!(text(64 * 1024).is_valid());
+    assert!(!text(64 * 1024 + 1).is_valid());
+    let mut other = text(100);
+    let DefinitionPayload::Available { sha256, .. } = &mut other.statement else { unreachable!() };
+    *sha256 = culprit_model::Digest::sha256(b"another text");
+    assert!(!other.is_valid());
+
+    let mut client = serde_json::to_value(observation()).unwrap();
+    client["client"]["user"] = json!("x".repeat(100_000));
+    assert!(!serde_json::from_value::<Failure>(client).unwrap().is_valid());
+
+    let deadlock = |sql_state: &str, process_id: Option<&str>| {
+        let (sql_state, process_id) = (sql_state.into(), process_id.map(str::to_owned));
+        Failure { sql_state, process_id, deadlock: Some(NoDeadlock {}), ..observation() }
+    };
+    assert!(deadlock("40P01", Some("539")).is_valid());
+    assert!(!deadlock("40P01", None).is_valid(), "it doesn't belong to this failure");
+    assert!(!deadlock("53200", Some("539")).is_valid(), "this failure is no deadlock");
+}
+
+#[test]
+fn a_view_says_that_a_time_has_no_zone_only_if_one_has_none() {
+    let said = |times: &[Option<&str>]| {
+        let rows = times.iter().map(|at| Failure { timestamp_utc: at.map(str::to_owned), ..observation() }).collect();
+        let batch = NativeFailureBatch::<Failure> {
+            source: "native-failures".into(),
+            observed_from: "2026-11-13T12:00:00Z".into(),
+            observed_until: "2026-11-13T12:00:02Z".into(),
+            resource: None,
+            observations: rows,
+        };
+        let view = words::view(&batch);
+        (view.limitations)(&batch.observations).len()
+    };
+    let known = Some("2026-11-13T12:00:01.123000000Z");
+    assert_eq!([said(&[]), said(&[known]), said(&[known, None])], [0, 1, 2]);
 }
 
 #[test]

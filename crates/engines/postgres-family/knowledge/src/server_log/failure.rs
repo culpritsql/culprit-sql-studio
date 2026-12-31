@@ -206,16 +206,16 @@ pub fn native_identifier(value: &str, max_bytes: usize) -> bool {
     !value.is_empty() && value.len() <= max_bytes && !value.contains('\0')
 }
 pub fn process_id(value: &str) -> bool {
-    value.len() <= 10 && value.parse::<i32>().is_ok_and(|number| number >= 0 && number.to_string() == value)
+    value.parse::<i32>().is_ok_and(|number| number >= 0 && number.to_string() == value)
 }
 fn positive_line_number(value: &str) -> bool {
-    value.len() <= 19 && value.parse::<i64>().is_ok_and(|number| number > 0 && number.to_string() == value)
+    value.parse::<i64>().is_ok_and(|number| number > 0 && number.to_string() == value)
 }
 fn transaction_id(value: &str) -> bool {
-    value.len() <= 10 && value.parse::<u32>().is_ok_and(|number| number.to_string() == value)
+    value.parse::<u32>().is_ok_and(|number| number.to_string() == value)
 }
 fn query_id(value: &str) -> bool {
-    value.len() <= 20 && value.parse::<i64>().is_ok_and(|number| number.to_string() == value)
+    value.parse::<i64>().is_ok_and(|number| number.to_string() == value)
 }
 fn virtual_transaction_id(value: &str) -> bool {
     value.split_once('/').is_some_and(|(backend, transaction)| transaction_id(backend) && transaction_id(transaction))
