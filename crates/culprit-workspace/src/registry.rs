@@ -629,6 +629,7 @@ mod mysql_safety_tests {
                 "mysql.metadata-lock-context",
                 "mysql.native-failures",
                 "mysql.operational",
+                "mysql.replica-writers",
                 "mysql.replication",
                 "mysql.sequences",
                 "mysql.settings",
