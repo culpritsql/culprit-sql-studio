@@ -67,6 +67,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
                 limited: false,
                 unread: before.unread_tasks(),
                 refusal: None,
+                long_waits_failure: None,
             };
             boxed(|| self.capture_selected_page_wait_targets(population, initial, LookupAdmission::OriginalFocus))
                 .await?
