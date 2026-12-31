@@ -19,6 +19,8 @@ const FIRST_SESSION: i64 = 301;
 /// The server shows the shortage later than all of them.
 const AT_THE_SERVER: usize = QUIET_POLLS + 4;
 const IT_ENDS: usize = AT_THE_SERVER + 6;
+/// Memory can be short again within fifteen minutes, so only then a poll says that it's over.
+const QUIET_AGAIN: usize = IT_ENDS + 20;
 
 fn waits_of(index: usize) -> Wait {
     Wait { session: FIRST_SESSION + index as i64, ..waits_for_memory() }
@@ -140,7 +142,7 @@ async fn a_lock_that_a_database_and_its_server_show_is_told_once_and_resolved_on
 
 #[tokio::test(start_paused = true)]
 async fn a_shortage_of_a_server_is_resolved_once_and_not_in_each_of_its_databases() {
-    let events = runs(a_short_server(), &[AT_THE_SERVER, IT_ENDS - 1, IT_ENDS + 8]).await.concat();
+    let events = runs(a_short_server(), &[AT_THE_SERVER, IT_ENDS - 1, QUIET_AGAIN]).await.concat();
     for database in DATABASES {
         let said = said_of(&events, database);
         assert_eq!(said, [AlertTransition::Triggered, AlertTransition::GoesOn], "{database}: {events:#?}");

@@ -17,7 +17,7 @@ use culprit_evidence::{
 use culprit_model::{Result, derived_diagnosis::AnsweredStatementKind};
 use culprit_native_collector::collector::delivery::object_store::ObjectRecoveryStore;
 use culprit_protocol::{
-    PublishedResourceWindow, WarehouseFleetRequest, WarehouseWindowView,
+    PublishedResourceWindow, WarehouseFleetReport, WarehouseFleetRequest, WarehouseWindowView,
     derived_diagnosis::{
         DerivedAnswer, DerivedAnswerKind, DerivedIncident, ListedStatements, RankedAnswer, RankedStatement,
         participants::DerivedWaitBlocker,
@@ -56,12 +56,17 @@ pub(super) async fn looked_up(
     let window = PublishedResourceWindow { from, until };
     let time = IncidentTime::Window { window: &window, as_of: &as_of };
     let mut found = vec![("by name", service.incident_named(connection, time, budget, &stop).await)];
-    let list = WarehouseFleetRequest { as_of: as_of.clone(), ..Default::default() };
-    let list = service.fleet(&list, EvidenceService::fleet_budget(), &stop).await.unwrap();
+    let list = listed(service).await;
     if let Some(entry) = list.rows.iter().find(|row| row.connection_alias.as_deref() == Some(connection)) {
         found.push(("from the list", service.resource_incident(&entry.selector, time, budget, &stop).await));
     }
     found
+}
+
+/// The list of all databases, as the app, the command line and an assistant get it.
+pub(super) async fn listed(service: &EvidenceService) -> WarehouseFleetReport {
+    let request = WarehouseFleetRequest { as_of: clock::now().to_rfc3339(), ..Default::default() };
+    service.fleet(&request, EvidenceService::fleet_budget(), &CancellationToken::new()).await.unwrap()
 }
 
 /// Every page about the last hours of a connection, in order, from what an archive has.

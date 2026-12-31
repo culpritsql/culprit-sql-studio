@@ -13,6 +13,7 @@ fn report() -> IncidentHistoryReport {
         episode_id: digest(b"episode"),
         target_id: digest(b"target"),
         target_scope: MeasurementScope::Server,
+        trouble_of: culprit_protocol::diagnostic_revision::TroubleOf::Server,
         scope_id: digest(b"scope"),
         source: "private-source-not-projected".into(),
         scope: MeasurementScope::Server,

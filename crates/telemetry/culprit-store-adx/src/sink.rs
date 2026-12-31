@@ -157,6 +157,7 @@ mod tests {
         let fleet_query = FleetResourceQuery {
             selection: WarehouseFleetRequest::default(),
             recovery_store_id: "b".repeat(64),
+            content: PublishedResourceContent::All,
             name: None,
             rules: culprit_evidence::analytical::test_support::reader_rules(),
         };

@@ -121,6 +121,7 @@ pub(crate) fn incident() -> DerivedIncident {
         episode_id: digest(b"episode"),
         target_id: database().telemetry_id().unwrap(),
         target_scope: MeasurementScope::Database,
+        trouble_of: culprit_protocol::diagnostic_revision::TroubleOf::Database,
         scope_id: digest(b"scope"),
         source: "activity".into(),
         scope: MeasurementScope::Database,

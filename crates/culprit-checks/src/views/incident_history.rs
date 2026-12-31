@@ -103,6 +103,7 @@ where
         && episode.id == entry.episode_id
         && episode.scope.target.telemetry_id()? == entry.target_id
         && episode.scope.target.measurement_scope() == entry.target_scope
+        && episode.signal.trouble_of() == entry.trouble_of
         && episode.scope.key()? == entry.scope_id
         && episode.scope.source == entry.source
         && episode.scope.measurement_scope == entry.scope
@@ -280,6 +281,7 @@ fn entry<E: ReportedEpisode>(
         episode_id: episode.id.to_owned(),
         target_id: episode.scope.target.telemetry_id()?,
         target_scope: episode.scope.target.measurement_scope(),
+        trouble_of: episode.signal.trouble_of(),
         scope_id: episode.scope.key()?,
         source: episode.scope.source.clone(),
         scope: episode.scope.measurement_scope,

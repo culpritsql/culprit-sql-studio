@@ -197,6 +197,7 @@ async fn fleet_ranking_decodes_the_physical_json_string_without_changing_the_ver
             .unwrap();
     let reader = EvidenceReader::new(store, Arc::new(ProjectionIndexes::new(Arc::new(Blobs::default()))));
     let mut request = FleetResourceQuery {
+        content: PublishedResourceContent::All,
         name: None,
         selection: culprit_protocol::WarehouseFleetRequest::default(),
         recovery_store_id: request().recovery_store_id,
@@ -366,6 +367,7 @@ async fn a_database_is_looked_up_by_the_name_in_its_newest_analysis() {
     let request = culprit_evidence::analytical::evidence::FleetResourceQuery {
         selection: culprit_protocol::WarehouseFleetRequest::default(),
         recovery_store_id: request().recovery_store_id,
+        content: PublishedResourceContent::All,
         name: Some(name.clone()),
         rules: culprit_evidence::analytical::test_support::reader_rules(),
     };

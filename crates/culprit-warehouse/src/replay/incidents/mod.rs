@@ -555,12 +555,13 @@ impl<'a, D: ArchiveDomain> Assembly<'a, D> {
         };
         let description = capture.source().observation_envelope().diagnosis().ok_or_else(invalid)?;
         let entry = incident.entry();
-        let is_asked_for = incident.database() == Some(selection.selection.database())
+        let is_asked_for = incident.database() == selection.selection.database()
             && match &selection.selection {
                 IncidentCandidateSelection::Around { .. } => true,
                 IncidentCandidateSelection::Episode { episode_id, controller_version, .. } => {
                     entry.episode_id == *episode_id && entry.controller_version == *controller_version
                 }
+                IncidentCandidateSelection::Open { .. } => false,
             };
         if !is_asked_for || !description.contains_capture_for(incident.revision_reference()) {
             self.leave_out(hint);

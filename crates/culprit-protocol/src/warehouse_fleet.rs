@@ -189,6 +189,11 @@ pub struct WarehouseFleetRowFacts {
     #[ts(optional)]
     pub left_out: Option<DerivedLeftOut>,
     pub limitations: Vec<String>,
+    /// The open incidents of the server on which the database runs, in one sentence. The database itself has none about
+    /// them, so the counts above don't include them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub at_the_server: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub telemetry: Option<WarehouseFleetRowTelemetry>,
@@ -198,6 +203,7 @@ impl WarehouseFleetRowFacts {
     pub fn into_row(self) -> WarehouseFleetRow {
         let needs_attention = self.active_incidents > 0
             || self.uncertain_incidents > 0
+            || self.at_the_server.is_some()
             || self.high_findings > 0
             || self.recent_regressions > 0
             || !matches!(self.freshness, WarehouseFleetFreshness::Observed);
@@ -249,6 +255,8 @@ pub enum WarehouseFleetGap {
     NotPublished,
     AcquisitionClockBoundary,
     IncompleteDerivedAnalysis,
+    /// These databases or their servers can have an open incident that the list doesn't show.
+    OpenIncidentsNotRead,
     MoreCandidates,
     /// The answer leaves out so many damaged rows of the archive.
     DamagedRows {
@@ -361,6 +369,7 @@ mod tests {
             }),
             left_out: None,
             limitations: vec![],
+            at_the_server: None,
             telemetry: None,
         };
         let ordinary = facts.clone().into_row();
@@ -374,6 +383,7 @@ mod tests {
         for observed in [
             WarehouseFleetRowFacts { active_incidents: 1, ..facts.clone() },
             WarehouseFleetRowFacts { uncertain_incidents: 1, ..facts.clone() },
+            WarehouseFleetRowFacts { at_the_server: Some("Its server has one".into()), ..facts.clone() },
             WarehouseFleetRowFacts { high_findings: 1, ..facts.clone() },
             WarehouseFleetRowFacts { recent_regressions: 1, ..facts.clone() },
             WarehouseFleetRowFacts { freshness: WarehouseFleetFreshness::Stale, ..facts },

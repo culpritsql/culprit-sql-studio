@@ -29,6 +29,8 @@ mod hidden_start;
 mod investigation_case;
 mod late_rows;
 #[cfg(all(feature = "mssql", debug_assertions))]
+mod listed;
+#[cfg(all(feature = "mssql", debug_assertions))]
 mod live_plan;
 #[cfg(all(feature = "mssql", debug_assertions))]
 mod long_chain;

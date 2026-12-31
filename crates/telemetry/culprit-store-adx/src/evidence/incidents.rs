@@ -3,9 +3,10 @@ use super::{
     AdxReadStore,
     cursor::{self, Key},
 };
-use crate::client::QueryRequest;
+use crate::{client::QueryRequest, query_assets::string};
 use culprit_evidence::analytical::{
     evidence::{IncidentCandidatePosition, IncidentCandidateSelection, IncidentDiscoveryRequest},
+    query_helpers::ended_lifecycles,
     read_store::AnalyticalReadPage,
 };
 use culprit_evidence::delivery::contract::Contract;
@@ -25,10 +26,22 @@ pub(super) async fn read(
     let mut parameters = BTreeMap::from([
         ("pContract".into(), json!(contract.id()?)),
         ("pSchema".into(), json!(contract.schema_digest())),
-        ("pDatabase".into(), json!(request.selection.database().key())),
         ("pRecordedBefore".into(), json!(request.recorded_before)),
     ]);
-    let mut declarations = vec!["pContract:string", "pSchema:string", "pDatabase:string", "pRecordedBefore:datetime"];
+    let mut declarations = vec!["pContract:string", "pSchema:string", "pRecordedBefore:datetime"];
+    let targets = match &request.selection {
+        IncidentCandidateSelection::Around { database, .. } | IncidentCandidateSelection::Episode { database, .. } => {
+            declarations.push("pDatabase:string");
+            parameters.insert("pDatabase".into(), json!(database.key()));
+            "DatabaseSelector == pDatabase".into()
+        }
+        IncidentCandidateSelection::Open { targets, any_server, .. } => {
+            let targets = targets.iter().map(|target| string(target.key())).collect::<Result<Vec<_>>>()?;
+            let any_server = if *any_server { "ResourceKind != 'database' or " } else { "" };
+            format!("({any_server}DatabaseSelector in ({}))", targets.join(", "))
+        }
+    };
+    let mut newest = String::new();
     let selected = match &request.selection {
         IncidentCandidateSelection::Around { from, until, .. } => {
             declarations.extend(["pFrom:datetime", "pUntil:datetime"]);
@@ -40,6 +53,17 @@ pub(super) async fn read(
             parameters
                 .extend([("pEpisode".into(), json!(episode_id)), ("pController".into(), json!(controller_version))]);
             "EpisodeId == pEpisode and ControllerVersion == pController"
+        }
+        IncidentCandidateSelection::Open { from, .. } => {
+            declarations.push("pFrom:datetime");
+            parameters.insert("pFrom".into(), json!(from));
+            // The newest one is chosen by small columns. An analysis can have several revisions of one incident.
+            newest = format!(
+                "let CulpritOpen = {}\n| where ContractId == pContract and SchemaDigest == pSchema and HasDatabaseSelector and {targets}\n| where RecordedAt <= pRecordedBefore and CollectedUntil >= pFrom\n| extend CulpritRevision = tostring(Revision)\n| extend CulpritOrder = strcat(strrep('0', 20 - strlen(CulpritRevision)), CulpritRevision, format_datetime(CollectedUntil, 'yyyyMMddHHmmssfffffff'), RangeId)\n| summarize arg_max(CulpritOrder, CulpritRevision, RangeId, Lifecycle) by EpisodeId, ControllerVersion\n| where Lifecycle !in ({})\n| project CulpritRow = strcat(EpisodeId, ControllerVersion, '/', CulpritRevision, '/', RangeId);\n",
+                schema.table(),
+                ended_lifecycles(string)?,
+            );
+            "strcat(EpisodeId, ControllerVersion, '/', tostring(Revision), '/', RangeId) in (CulpritOpen)"
         }
     };
     let after = if let Some(cursor) = &request.after {
@@ -67,7 +91,7 @@ pub(super) async fn read(
     };
     let columns = schema.columns().iter().map(|column| column.name.as_str()).collect::<Vec<_>>().join(", ");
     let text = format!(
-        "declare query_parameters({});\n{}\n| where ContractId == pContract and SchemaDigest == pSchema and HasDatabaseSelector and DatabaseSelector == pDatabase\n| where RecordedAt <= pRecordedBefore and ({selected})\n{after}| project {}\n| distinct {columns}\n| extend RevisionDigits = strlen(Revision)\n| order by EpisodeId asc, ControllerVersion asc, RevisionDigits asc, Revision asc, RangeId asc, BatchId asc, RowOrdinal asc\n| take {}\n| project-away RevisionDigits",
+        "declare query_parameters({});\n{newest}{}\n| where ContractId == pContract and SchemaDigest == pSchema and HasDatabaseSelector and {targets}\n| where RecordedAt <= pRecordedBefore and ({selected})\n{after}| project {}\n| distinct {columns}\n| extend RevisionDigits = strlen(Revision)\n| order by EpisodeId asc, ControllerVersion asc, RevisionDigits asc, Revision asc, RangeId asc, BatchId asc, RowOrdinal asc\n| take {}\n| project-away RevisionDigits",
         declarations.join(","),
         schema.table(),
         schema.verification_projection(),

@@ -4,7 +4,9 @@ use super::{
     source_rhythm::installed,
     *,
 };
-use crate::adapter_conformance::open_incidents::{Counts, IncidentView, assert_stand, published};
+use crate::adapter_conformance::open_incidents::{
+    Counts, IncidentView, assert_asked_for, assert_stand, at_the_server, published,
+};
 
 #[tokio::test]
 #[ignore = "requires the owned ClickHouse container from dev/smoke-clickhouse.py"]
@@ -21,6 +23,17 @@ async fn the_status_counts_what_goes_on_and_names_what_it_leaves_out() {
     let heads = server.values(heads, BTreeMap::new(), &[("EpisodeId", "String"), ("Lifecycle", "String")]).await;
     let heads = heads.iter().map(|row| [0, 1].map(|cell| row[cell].as_str().unwrap().to_owned()).into());
     assert_stand(&heads.collect::<Vec<_>>());
+    server.send(
+        &format!(
+            "INSERT INTO CulpritIncidentsV1 SELECT P.* REPLACE(repeat('5',64) AS RangeId,'{}' AS EpisodeId,1 AS Revision,'active' AS Lifecycle,'instance' AS ResourceKind,'another server' AS ResourceId,repeat('5',64) AS DatabaseSelector,now64(9) AS RecordedAt,now64(9) AS CollectedUntil) FROM (SELECT * FROM CulpritIncidentsV1 WHERE RangeId='{}') AS P",
+            at_the_server(),
+            installed.template
+        ),
+        &[],
+        60,
+    );
+    let store = culprit_store_clickhouse::evidence::ClickHouseReadStore::new(server.client.clone()).unwrap();
+    assert_asked_for(&store, &installed.contract, &installed.database).await;
     // ClickHouse hands a list on from view to view only up to a size, and searches a long one row by row. An archive
     // with many incidents and a question about many analyses must get an answer all the same.
     fill(&server);

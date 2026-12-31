@@ -99,6 +99,7 @@ pub async fn assert_the_read_begins_with_the_worst(
         let asked = FleetResourceQuery {
             selection: WarehouseFleetRequest { as_of: as_of.clone(), ..Default::default() },
             recovery_store_id: range.store_id().into(),
+            content: PublishedResourceContent::All,
             name: name.clone(),
             rules: rules.clone(),
         };

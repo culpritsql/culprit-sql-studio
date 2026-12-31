@@ -14,6 +14,8 @@ use culprit_protocol::derived_diagnosis::DerivedDiagnosisDescription;
 pub(super) struct Installed {
     /// The range of the analysis.
     pub(super) template: String,
+    pub(super) contract: culprit_evidence::delivery::contract::Contract,
+    pub(super) database: culprit_protocol::CollectionTarget,
     pub(super) description: DerivedDiagnosisDescription,
     pub(super) assets: QueryHelperAssets,
 }
@@ -40,7 +42,8 @@ pub(super) async fn installed(server: &Server) -> Installed {
     for command in &assets.commands {
         server.execute(command);
     }
-    Installed { template: manifest.range_id.clone(), description, assets }
+    let (contract, database) = (manifest.contract.clone(), manifest.source.target.clone());
+    Installed { template: manifest.range_id.clone(), contract, database, description, assets }
 }
 
 /// The copies of one published analysis, with the times and the keys of the reads.
@@ -67,7 +70,7 @@ fn insert(server: &Server, template: &str, counts: &str, reads: &[PublishedRead]
 #[ignore = "requires the owned ClickHouse container from dev/smoke-clickhouse.py"]
 async fn only_a_source_that_is_late_by_its_own_rhythm_raises_the_alarm() {
     let server = Server::new();
-    let Installed { template, description, assets } = installed(&server).await;
+    let Installed { template, description, assets, .. } = installed(&server).await;
     let counts = written_counts(&description);
     let published = published();
     for reads in published.chunks(200) {

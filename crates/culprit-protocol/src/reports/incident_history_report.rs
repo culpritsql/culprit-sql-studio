@@ -56,6 +56,8 @@ pub struct IncidentHistoryEntry {
     /// The existing canonical target ID preserves database/shared identity without exposing endpoints or paths.
     pub target_id: String,
     pub target_scope: MeasurementScope,
+    /// A server can have an incident about a request in one of its databases. None of the others has that trouble.
+    pub trouble_of: crate::diagnostic_revision::TroubleOf,
     pub scope_id: String,
     pub source: String,
     pub scope: MeasurementScope,

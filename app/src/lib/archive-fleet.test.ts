@@ -52,10 +52,11 @@ describe("archive fleet triage", () => {
         shared_group: { member_id: "pool-1", member_kind: "pool", label: "Elastic Pool · commerce-pool" },
       }),
       sampleRow({ resource_id: "4".repeat(64), database_name: "healthy", connection_alias: "healthy-prod" }),
+      sampleRow({ resource_id: "5".repeat(64), database_name: "waiting", at_the_server: "Open on its server", needs_attention: true }),
     ];
 
-    expect(filterFleetRows(rows, "attention", "").map((r) => r.database_name)).toEqual(["orders", "billing", "catalog"]);
-    expect(filterFleetRows(rows, "incidents", "").map((r) => r.database_name)).toEqual(["orders"]);
+    expect(filterFleetRows(rows, "attention", "").map((r) => r.database_name)).toEqual(["orders", "billing", "catalog", "waiting"]);
+    expect(filterFleetRows(rows, "incidents", "").map((r) => r.database_name)).toEqual(["orders", "waiting"]);
     expect(filterFleetRows(rows, "high-findings", "").map((r) => r.database_name)).toEqual(["billing"]);
     expect(filterFleetRows(rows, "collector-health", "").map((r) => r.database_name)).toEqual(["catalog"]);
     expect(filterFleetRows(rows, "all", "commerce-pool").map((r) => r.database_name)).toEqual(["billing", "catalog"]);
@@ -63,7 +64,7 @@ describe("archive fleet triage", () => {
     const grouped = groupFleetRows(rows, true, "Standalone databases");
     expect(grouped.length).toBe(2);
     expect(grouped.find((g) => g.key === "shared:pool-1")?.rows.length).toBe(2);
-    expect(grouped.find((g) => g.key === "standalone")?.rows.length).toBe(2);
+    expect(grouped.find((g) => g.key === "standalone")?.rows.length).toBe(3);
   });
 });
 

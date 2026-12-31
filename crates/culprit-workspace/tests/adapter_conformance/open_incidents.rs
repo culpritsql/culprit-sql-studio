@@ -1,6 +1,18 @@
 //! Which incidents the status counts as open, and what it says about the others. Both stores calculate it from the same
 //! published analyses, which only differ in their times and in what became of the incident.
 use super::arrivals::{Row, Rules, key};
+use culprit_evidence::{
+    analytical::{
+        evidence::{
+            IncidentCandidateCursor, IncidentCandidatePosition, IncidentCandidateSelection, IncidentDiscoveryRequest,
+        },
+        ranked_answers::OPEN_WITHOUT_NEWS_DAYS,
+        read_store::AnalyticalReadStore,
+    },
+    delivery::contract::Contract,
+};
+use culprit_protocol::{CollectionTarget, IncidentDatabaseSelector, TelemetryStream};
+use std::collections::BTreeSet;
 
 const DAY: u32 = 24 * 60;
 
@@ -209,5 +221,86 @@ pub fn assert_stand(heads: &[(String, String)]) {
     for case in cases() {
         let heads = heads.iter().filter(|(episode, _)| *episode == case.episode()).map(|(_, lifecycle)| &**lifecycle);
         assert_eq!(heads.collect::<Vec<_>>(), Vec::from_iter(case.stands), "{}", case.database);
+    }
+}
+
+/// The key of this server is this digit, 64 times.
+pub const SERVER: &str = "5";
+
+/// The incident of a whole server. Its test adds it beside those of the database.
+pub fn at_the_server() -> String {
+    key(&["episode", "a server is in trouble"])
+}
+
+/// What the list of all databases asks for: the newest row that arrived of each incident, if the incident is open in it
+/// and has news. Whether such a row was published and is whole shows when the list reads it.
+pub async fn assert_asked_for(store: &impl AnalyticalReadStore, contract: &Contract, database: &CollectionTarget) {
+    let listed = IncidentDatabaseSelector::of(database).unwrap().unwrap();
+    let another = IncidentDatabaseSelector::from_key(&key(&["another database"])).unwrap();
+    let of_the_database = cases().into_iter().filter_map(|case| {
+        let arrived = case.analyses.iter().filter(|analysis| analysis.rows != Rows::Missing);
+        let newest = arrived.max_by_key(|analysis| (analysis.revision, std::cmp::Reverse(analysis.ago)))?;
+        let is_open = matches!(newest.lifecycle, "active" | "uncertain") && newest.ago <= OPEN_WITHOUT_NEWS_DAYS * DAY;
+        is_open.then(|| (case.episode(), newest.revision.to_string()))
+    });
+    let of_the_server = (at_the_server(), "1".to_owned());
+    let of_both: BTreeSet<_> = of_the_database.chain([of_the_server.clone()]).collect();
+    assert!(of_both.len() > 5, "{of_both:?}");
+    let known: BTreeSet<_> = cases().iter().map(Case::episode).chain([at_the_server()]).collect();
+    let of_the_database = of_both.iter().filter(|incident| **incident != of_the_server).cloned().collect();
+    let server = IncidentDatabaseSelector::from_key(&SERVER.repeat(64)).unwrap();
+    let questions = [
+        (vec![listed.clone()], true, of_both),
+        (vec![listed], false, of_the_database),
+        (vec![another.clone()], true, [of_the_server.clone()].into()),
+        (vec![another, server], false, [of_the_server].into()),
+    ];
+    for (targets, any_server, expected) in questions {
+        let mut found = asked(store, contract, targets, any_server).await;
+        // The archive has incidents of other tests too.
+        found.retain(|(episode, _)| known.contains(episode));
+        assert_eq!(found.len(), expected.len(), "each one once: {found:#?}");
+        assert_eq!(found.into_iter().collect::<BTreeSet<_>>(), expected);
+    }
+}
+
+async fn asked(
+    store: &impl AnalyticalReadStore,
+    contract: &Contract,
+    targets: Vec<IncidentDatabaseSelector>,
+    any_server: bool,
+) -> Vec<(String, String)> {
+    const PAGE: u32 = 3;
+    let now = chrono::Utc::now();
+    let from = now - chrono::Duration::days(OPEN_WITHOUT_NEWS_DAYS.into());
+    let mut request = IncidentDiscoveryRequest {
+        selection: IncidentCandidateSelection::Open { targets, any_server, from: from.to_rfc3339() },
+        recorded_before: (now + chrono::Duration::hours(1)).to_rfc3339(),
+        after: None,
+        page_rows: PAGE,
+    };
+    let mut found = vec![];
+    loop {
+        let page = store.incident_candidates(contract, &request, 1024 * 1024).await.unwrap();
+        let values = |row: &Vec<_>| store.logical_values(TelemetryStream::DerivedIncidents, row).unwrap();
+        let rows: Vec<_> = page.rows.iter().map(values).collect();
+        let text = |row: &serde_json::Map<_, serde_json::Value>, column: &str| {
+            let value = &row[column];
+            value.as_str().map_or_else(|| value.to_string(), str::to_owned)
+        };
+        let shown = &rows[..rows.len().min(PAGE as usize)];
+        found.extend(shown.iter().map(|row| (text(row, "EpisodeId"), text(row, "Revision"))));
+        let Some(last) = shown.last().filter(|_| rows.len() > shown.len()) else { return found };
+        request.after = Some(IncidentCandidateCursor {
+            request_sha256: request.key().unwrap(),
+            position: IncidentCandidatePosition {
+                episode_id: text(last, "EpisodeId"),
+                controller_version: text(last, "ControllerVersion").parse().unwrap(),
+                revision: text(last, "Revision").parse().unwrap(),
+                range_id: text(last, "RangeId"),
+                batch_id: text(last, "BatchId"),
+                row_ordinal: text(last, "RowOrdinal").parse().unwrap(),
+            },
+        });
     }
 }

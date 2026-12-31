@@ -43,7 +43,7 @@ fn hint(number: u64) -> IncidentCandidateHint {
     IncidentCandidateHint::from_values(json!({
         "EpisodeId":digest(b"one native episode"), "ControllerVersion":1, "Revision":number.to_string(),
         "RangeId":digest(b"one derived range"),"BatchId":digest(b"one derived batch"),"RowOrdinal":number,
-        "RevisionId":digest(number.to_string().as_bytes()),"DatabaseSelector":request.selection.database().key(),
+        "RevisionId":digest(number.to_string().as_bytes()),"DatabaseSelector":request.selection.database().unwrap().key(),
         "OriginalReference":original(),"OriginalObservedFrom":"2020-01-01T12:00:01Z","OriginalObservedUntil":"2020-01-01T12:00:02Z",
         "RecordedAt":"2020-01-01T12:20:00Z","OriginalIntervalId":null,"OriginalIntervalFrom":null,"OriginalIntervalUntil":null
     }).as_object().unwrap()).unwrap()
@@ -136,7 +136,7 @@ fn discovery_validates_window_page_and_required_lookahead_before_any_native_stor
     assert!(request.validate_budget(EvidenceReadBudget { max_rows: 3, ..Default::default() }).is_ok());
     let mut malformed = request.clone();
     malformed.selection = IncidentCandidateSelection::Around {
-        database: request.selection.database().clone(),
+        database: request.selection.database().unwrap().clone(),
         from: "2020-01-01T00:00:00Z".into(),
         until: "2020-01-03T00:00:00Z".into(),
     };

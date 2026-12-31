@@ -7,7 +7,8 @@ use super::{
 use crate::replay::{session::SessionUsage, target};
 use culprit_evidence::{
     analytical::evidence::{
-        CollectedEvidenceMetrics, FleetResourceQuery, intact, matches_resource_hint, resource_namespace_id,
+        CollectedEvidenceMetrics, FleetResourceQuery, PublishedResourceContent, intact, matches_resource_hint,
+        resource_namespace_id,
     },
     delivery::recovery::{RecoveryRead as _, reopen},
 };
@@ -119,6 +120,7 @@ async fn databases_called<D: ArchiveDomain>(
                 let mut query = FleetResourceQuery {
                     selection: WarehouseFleetRequest { as_of: as_of.into(), ..Default::default() },
                     recovery_store_id: recovery.id().into(),
+                    content: PublishedResourceContent::All,
                     name: knows.then(|| name.to_owned()),
                     rules: D::current_rules(),
                 };

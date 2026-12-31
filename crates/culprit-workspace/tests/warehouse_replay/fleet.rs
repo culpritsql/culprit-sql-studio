@@ -20,6 +20,7 @@ use culprit_protocol::{
 use std::sync::Arc;
 
 mod manifests;
+mod open_incidents;
 
 fn service(fixture: &ReadOnlyFixture, roster: Roster) -> EvidenceService {
     let transport = fixture.transport();

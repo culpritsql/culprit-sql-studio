@@ -102,6 +102,7 @@ fn an_overview_has_only_databases_and_a_name_also_finds_a_server() {
             selection: WarehouseFleetRequest { as_of: request().selection.as_of, ..Default::default() },
             recovery_store_id: request().recovery_store_id,
             name: name.map(str::to_owned),
+            content: PublishedResourceContent::All,
             rules: request().rules,
         };
         query.hint_from_values(&contract(), row).is_ok()

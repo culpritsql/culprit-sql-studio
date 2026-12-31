@@ -17,6 +17,13 @@ test("a database's badge names only an environment that the archive knows", () =
   expect(badge("qa")).toEqual([]);
 });
 
+test("a row says what its server is short of, as text", () => {
+  const says = "Open on its server pool-1: Memory is full <b>. See the server's incident.";
+  const html = shown(fleetPage(FLEET_REQUEST, [sampleRow({ at_the_server: says, needs_attention: true })]));
+  expect(html).toContain("<div>Open on its server pool-1: Memory is full &lt;b&gt;. See the server's incident.</div>");
+  expect(shown(fleetPage(FLEET_REQUEST, [sampleRow()]))).not.toContain("server");
+});
+
 test("counts and an empty list speak for the page alone when the archive has other pages", () => {
   const cursor = { selection_key: "a".repeat(64), resource_id: "b".repeat(64) };
   const whole = fleetPage(FLEET_REQUEST, []);

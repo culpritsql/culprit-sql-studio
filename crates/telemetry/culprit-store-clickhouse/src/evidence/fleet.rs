@@ -27,6 +27,12 @@ pub(super) async fn read(
     } else {
         ""
     };
+    let content = if let Some(kind) = request.content.observation_kind() {
+        parameters.insert("observation".into(), kind.into());
+        " AND JSONExtractString(SourceDescription,'observation','kind')={observation:String}"
+    } else {
+        ""
+    };
     let after = if let Some(cursor) = &request.selection.after {
         parameters.insert("after_resource".into(), cursor.resource_id.clone());
         " AND ResourceId>{after_resource:String}"
@@ -42,7 +48,7 @@ pub(super) async fn read(
     let targets = if request.name.is_some() { "isNotNull(DatabaseSelector)" } else { "ResourceKind='database'" };
     let columns = schema.column_names();
     let published = format!(
-        "{} WHERE ContractId={{contract:String}} AND SchemaDigest={{schema:String}} AND RecoveryStoreId={{recovery:String}} AND {targets} AND CollectedUntil<=fromUnixTimestamp64Nano({{as_of:Int64}}){window}{after}",
+        "{} WHERE ContractId={{contract:String}} AND SchemaDigest={{schema:String}} AND RecoveryStoreId={{recovery:String}} AND {targets} AND CollectedUntil<=fromUnixTimestamp64Nano({{as_of:Int64}}){window}{content}{after}",
         quote(schema.table())
     );
     // Only the newest one says how a database is called.

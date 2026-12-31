@@ -1221,6 +1221,7 @@ impl SweepWarehouse {
                     }),
                     left_out: None,
                     limitations: vec![],
+                    at_the_server: None,
                     telemetry: None,
                 }
                 .into_row(),

@@ -1987,6 +1987,13 @@ clients on a reusable physical backend. The provider's observation deadline boun
 [Warehouse replay](../crates/culprit-warehouse/src/replay/fleet.rs) collects the row facts.
 [Protocol](../crates/culprit-protocol/src/warehouse_fleet.rs) publishes them with one
 `needs_attention` decision. Consumers use that decision for attention counts, sorting and filtering.
+The newest analysis of a database says how fresh a row is and which findings it has. It doesn't know every open incident,
+because it can be about another read, or come from a readable copy that is fine. So one more question asks for the
+[open incidents](../crates/culprit-warehouse/src/replay/fleet/open_incidents.rs) of the databases on the page and of every
+server. A row counts those of its database, and `at_the_server` names those of the server on which the newest poll saw it.
+Only that poll says on which server a database runs. If the login can't see the server, the row says nothing about it.
+If one answer of the archive can't hold them all, a second question leaves out the other servers. It reads at most four
+answers. If that isn't enough, the report has the gap `open-incidents-not-read` and says so in a sentence.
 `recent_changes` counts observed changes. `recent_regressions` counts the subset supported by evidence of worsening.
 
 The [notification evaluator](../crates/notify/culprit-notify/src/evaluator.rs) requires an installed engine

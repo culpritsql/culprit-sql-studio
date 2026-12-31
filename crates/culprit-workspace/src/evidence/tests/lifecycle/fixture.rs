@@ -200,11 +200,23 @@ impl AnalyticalReadStore for Store {
     }
     async fn incident_candidates(
         &self,
-        _: &culprit_evidence::delivery::contract::Contract,
+        contract: &culprit_evidence::delivery::contract::Contract,
         request: &culprit_evidence::analytical::evidence::IncidentDiscoveryRequest,
         _: usize,
     ) -> Result<AnalyticalReadPage> {
         self.requests.fetch_add(1, Ordering::SeqCst);
+        if let culprit_evidence::analytical::evidence::IncidentCandidateSelection::Open { .. } = request.selection {
+            request.validate()?;
+            let schema = self.catalog.get(TelemetryStream::DerivedIncidents)?;
+            let saved = self.rows.lock().unwrap();
+            let known = saved.values().flatten().filter(|row| row.len() == schema.columns().len());
+            let known = known.map(|row| (row, schema.logical_values(row).unwrap()));
+            return Ok(culprit_evidence::analytical::test_support::incident_candidates(
+                known,
+                &contract.id()?,
+                request,
+            ));
+        }
         self.candidate_requests.lock().unwrap().push(request.clone());
         let rows = self.candidate_pages.lock().unwrap().pop_front().expect("unexpected discovery query");
         Ok(AnalyticalReadPage { response_bytes: serde_json::to_vec(&rows).unwrap().len(), rows })

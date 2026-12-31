@@ -367,6 +367,7 @@ mod tests {
             episode_id: digest(b"episode"),
             target_id: db.telemetry_id().unwrap(),
             target_scope: MeasurementScope::Database,
+            trouble_of: culprit_protocol::diagnostic_revision::TroubleOf::Database,
             scope_id: digest(b"scope"),
             source: "activity".into(),
             scope: MeasurementScope::Database,

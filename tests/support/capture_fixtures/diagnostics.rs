@@ -175,7 +175,7 @@ fn diagnostic_evidence_partition(
     (source, vec![row, TelemetryRecord::DiagnosticCheckpoint(checkpoint)])
 }
 
-fn activity_original(
+pub fn activity_original(
     target: CollectionTarget,
     partition: SourcePartition,
 ) -> (CollectionDescription, ActivityObservation) {

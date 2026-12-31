@@ -74,6 +74,12 @@ pub struct WarehouseTriageReport {
     pub engine: culprit_model::EngineId,
     pub window: PublishedResourceWindow,
     pub active_incidents: u32,
+    /// The open incidents of the server on which the database runs, in one sentence.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at_the_server: Option<String>,
+    /// What the list of databases says about itself, if it couldn't read everything.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub limitations: Vec<String>,
     pub high_findings: u32,
     pub recent_changes: u32,
     pub recent_regressions: u32,
@@ -94,6 +100,8 @@ pub struct TriageEvaluationInput<'a> {
     pub engine: culprit_model::Engine,
     pub window: PublishedResourceWindow,
     pub active_incidents: u32,
+    pub at_the_server: Option<String>,
+    pub limitations: Vec<String>,
     pub high_findings: u32,
     pub recent_changes: u32,
     pub recent_regressions: u32,
@@ -110,6 +118,8 @@ pub fn evaluate_triage_brief(input: TriageEvaluationInput<'_>) -> Result<Warehou
         engine,
         window,
         active_incidents,
+        at_the_server,
+        limitations,
         high_findings,
         recent_changes,
         recent_regressions,
@@ -175,36 +185,35 @@ pub fn evaluate_triage_brief(input: TriageEvaluationInput<'_>) -> Result<Warehou
     };
     let lint_gate = TriageLintGate { status, threshold: fail_on, findings_count: lint_findings.len(), blocking_titles };
 
-    let pr_markdown = render_pr_markdown(alias, database_name, engine, &window, &briefs, &lint_gate, proposed_sql);
-
-    Ok(WarehouseTriageReport {
+    let mut report = WarehouseTriageReport {
         resource_alias: alias.into(),
         database_name: database_name.into(),
         engine: engine.id(),
         window,
         active_incidents,
+        at_the_server,
+        limitations,
         high_findings,
         recent_changes,
         recent_regressions,
         findings: briefs,
         lint_gate,
-        pr_markdown,
-    })
+        pr_markdown: String::new(),
+    };
+    report.pr_markdown = render_pr_markdown(&report, engine, proposed_sql);
+    Ok(report)
 }
 
 fn render_pr_markdown(
-    alias: &str,
-    database_name: &str,
+    report: &WarehouseTriageReport,
     engine: culprit_model::Engine,
-    window: &PublishedResourceWindow,
-    findings: &[TriageFindingBrief],
-    gate: &TriageLintGate,
     proposed_sql: Option<&str>,
 ) -> String {
+    let (window, gate) = (&report.window, &report.lint_gate);
     let mut lines = vec![
-        format!("## Culprit Warehouse Triage: `{alias}` ({})", engine.label()),
+        format!("## Culprit Warehouse Triage: `{}` ({})", report.resource_alias, engine.label()),
         String::new(),
-        format!("- **Database:** `{database_name}`"),
+        format!("- **Database:** `{}`", report.database_name),
         format!("- **Evaluated window:** `{}` → `{}`", window.from, window.until),
         format!(
             "- **Migration `lint-sql` gate (`>= {:?}`):** {}",
@@ -215,9 +224,10 @@ fn render_pr_markdown(
                 TriageGateStatus::NotChecked(reason) => format!("NOT CHECKED. {reason}"),
             }
         ),
-        String::new(),
     ];
-    for f in findings {
+    lines.extend(report.at_the_server.iter().chain(&report.limitations).map(|says| format!("- {says}")));
+    lines.push(String::new());
+    for f in &report.findings {
         lines.push(format!("### `{}` — {}", f.id, f.title));
         lines.push(f.summary.clone());
         if !f.source_locations.is_empty() {
@@ -341,6 +351,7 @@ pub async fn run(ws: &Workspace, args: TriageWarehouseArgs, out: &Out) -> Result
         WarehouseFleetReader::fleet(&service, &fleet_req, &cancellation),
     )
     .await?;
+    let limitations = if fleet_report.discovery_complete { vec![] } else { fleet_report.qualifications.clone() };
     let selected = fleet_report
         .rows
         .iter()
@@ -348,7 +359,10 @@ pub async fn run(ws: &Workspace, args: TriageWarehouseArgs, out: &Out) -> Result
             Some(target) => row.connection_alias.as_deref() == Some(target.as_str()) || &row.database_name == target,
             None => row.needs_attention(),
         })
-        .ok_or_else(|| Error::not_found(t!("agent.triage.nothing_needs_attention")))?;
+        .ok_or_else(|| {
+            let error = Error::not_found(t!("agent.triage.nothing_needs_attention"));
+            if limitations.is_empty() { error } else { error.with_hint(limitations.join(" ")) }
+        })?;
 
     let win_req = WarehouseWindowQuery {
         resource: selected.selector.clone(),
@@ -381,6 +395,8 @@ pub async fn run(ws: &Workspace, args: TriageWarehouseArgs, out: &Out) -> Result
         engine: ws.roster().require(&selected.engine)?,
         window,
         active_incidents: selected.active_incidents,
+        at_the_server: selected.at_the_server.clone(),
+        limitations: limitations.clone(),
         high_findings: selected.high_findings,
         recent_changes: selected.recent_changes,
         recent_regressions: selected.recent_regressions,
@@ -471,6 +487,8 @@ mod tests {
             engine: ws.roster().require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap(),
             window: window.clone(),
             active_incidents: 0,
+            at_the_server: Some("Open on its server pool-1: Memory is full.".into()),
+            limitations: vec!["Some open incidents may be missing here.".into()],
             high_findings: 1,
             recent_changes: 2,
             recent_regressions: 1,
@@ -482,6 +500,8 @@ mod tests {
         .unwrap();
         assert_eq!(finish(&blocked.lint_gate), 3);
         assert!(blocked.pr_markdown.contains("BLOCKED"));
+        let notes = "\n- Open on its server pool-1: Memory is full.\n- Some open incidents may be missing here.\n\n";
+        assert!(blocked.pr_markdown.contains(notes));
         assert_eq!((blocked.recent_changes, blocked.recent_regressions), (2, 1));
         assert!(!blocked.lint_gate.blocking_titles.is_empty());
         assert!(blocked.pr_markdown.contains("app/repositories/order_repo.rs:142"));
@@ -499,6 +519,8 @@ mod tests {
             engine: ws.roster().require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap(),
             window,
             active_incidents: 0,
+            at_the_server: None,
+            limitations: vec![],
             high_findings: 1,
             recent_changes: 1,
             recent_regressions: 0,
@@ -510,6 +532,7 @@ mod tests {
         .unwrap();
         assert_eq!(finish(&passed.lint_gate), 0);
         assert!(passed.pr_markdown.contains("PASSED"));
+        assert!(!passed.pr_markdown.contains("server"), "{}", passed.pr_markdown);
         assert_eq!(serde_json::to_value(&passed.lint_gate).unwrap()["status"], "passed");
         assert_eq!((passed.recent_changes, passed.recent_regressions), (1, 0));
         let _ = std::fs::remove_dir_all(&dir);
@@ -539,6 +562,8 @@ mod tests {
                     until: "2026-11-25T12:00:00Z".into(),
                 },
                 active_incidents: 0,
+                at_the_server: None,
+                limitations: vec![],
                 high_findings: 0,
                 recent_changes: 0,
                 recent_regressions: 0,

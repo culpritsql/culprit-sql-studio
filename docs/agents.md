@@ -57,7 +57,7 @@ If the host delegates a [warehouse](collector.md#tables-and-analytical-reads), t
 | Tool | Purpose |
 |---|---|
 | `resources` | List observed databases, acquisition clocks and source coverage |
-| `fleet_attention` | Find incidents, severe findings, stale collection and recent regressions. `recent_changes` counts all changes. `recent_regressions` counts the subset with evidence of a regression. |
+| `fleet_attention` | Find incidents, severe findings, stale collection and recent regressions. `recent_changes` counts all changes. `recent_regressions` counts the subset with evidence of a regression. `at_the_server` says what the server of a database is short of. |
 | `incident` | Look up incidents around a time for a selected resource |
 | `window` | Read published incidents, findings and changes for a resource and UTC interval, or with `view: "early-warnings"` only what may cause trouble later |
 | `artifacts` | Inspect original evidence references and request bounded chunks with explicit authorization |

@@ -35,9 +35,9 @@ async fn database_time_discovery_is_parameterized_single_query_bounded_and_not_n
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0].row_limit, 3);
     assert_eq!(requests[0].byte_limit, budget().page_bytes as usize);
-    assert!(!requests[0].text.contains(request.selection.database().key()));
+    assert!(!requests[0].text.contains(request.selection.database().unwrap().key()));
     assert!(!requests[0].text.contains("2020-01-01"));
-    assert!(requests[0].parameters["pDatabase"].as_str() == Some(request.selection.database().key()));
+    assert!(requests[0].parameters["pDatabase"].as_str() == Some(request.selection.database().unwrap().key()));
     assert!(requests[0].text.contains("OriginalObservedFrom") && requests[0].text.contains("OriginalIntervalFrom"));
     assert!(!requests[0].text.contains("NativeFirstSeenAt >=") && !requests[0].text.contains("NativeLastSeenAt >="));
 }
@@ -51,7 +51,7 @@ async fn exact_episode_cursor_does_not_narrow_unsigned_revisions_or_reuse_a_fore
     let reader = EvidenceReader::new(store, Arc::new(ProjectionIndexes::new(Arc::new(Blobs::default()))));
     let mut request = request();
     request.selection = IncidentCandidateSelection::Episode {
-        database: request.selection.database().clone(),
+        database: request.selection.database().unwrap().clone(),
         episode_id: digest(b"original episode"),
         controller_version: u32::MAX,
     };

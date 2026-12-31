@@ -20,6 +20,8 @@ pub struct FleetResourceQuery {
     /// Only what its newest analysis calls like this, a database or a whole server. The warehouse knows the name of the
     /// connection, and the database's own name only if the collector may publish it. Without a name only databases.
     pub name: Option<String>,
+    /// Of `All`, the newest analysis counts before anything newer. Of any other kind, the newest one.
+    pub content: PublishedResourceContent,
     /// Those of the reader. Of several analyses of one read, theirs count first.
     pub rules: AnalysisRules,
 }
@@ -28,7 +30,7 @@ impl FleetResourceQuery {
     pub fn key(&self, contract: &Contract) -> Result<String> {
         Ok(digest(
             &serde_json::to_vec(&(
-                "warehouse-fleet-selection-v3",
+                "warehouse-fleet-selection-v4",
                 contract.id()?,
                 &self.recovery_store_id,
                 &self.selection.as_of,
@@ -37,6 +39,7 @@ impl FleetResourceQuery {
                 &self.selection.filter,
                 self.selection.sort,
                 &self.name,
+                self.content,
                 &self.rules,
             ))
             .map_err(|_| locate_error!(invalid()))?,
@@ -85,7 +88,7 @@ impl FleetResourceQuery {
             database: None,
             servers: vec![],
             clock: PublishedResourceClock::Acquisition,
-            content: PublishedResourceContent::All,
+            content: self.content,
             rules: self.rules.clone(),
         };
         let targets = if self.name.is_some() { Targets::Any } else { Targets::Databases };

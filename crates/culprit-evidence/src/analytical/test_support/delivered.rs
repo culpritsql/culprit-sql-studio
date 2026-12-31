@@ -6,8 +6,8 @@ use crate::analytical::{
     catalog::PhysicalCatalog,
     envelope::Envelope,
     evidence::{
-        EvidenceDomain, EvidenceReader, FleetResourceQuery, IncidentCandidateSelection, IncidentDiscoveryRequest,
-        PublishedResourceClock, PublishedResourceQuery, WindowPartsQuery,
+        EvidenceDomain, EvidenceReader, FleetResourceQuery, IncidentDiscoveryRequest, PublishedResourceClock,
+        PublishedResourceQuery, WindowPartsQuery,
     },
     indexes::{ExpectedRow, IndexKey, ProjectionIndexWriter},
     projection, publication,
@@ -232,48 +232,9 @@ impl AnalyticalReadStore for DeliveredRows {
         _: usize,
     ) -> Result<AnalyticalReadPage> {
         request.validate()?;
-        let contract = contract.id()?;
-        let at = |text: &str| parse_utc_instant(text).unwrap();
-        let known = self.incidents.iter().map(|row| {
-            (row, self.catalog.schema(TelemetryStream::DerivedIncidents).unwrap().logical_values(row).unwrap())
-        });
-        let mut found: Vec<_> = known
-            .filter(|(_, values)| {
-                let time = |column: &str| values[column].as_str().map(at);
-                let is_selected = match &request.selection {
-                    IncidentCandidateSelection::Around { from, until, .. } => {
-                        let (from, until) = (at(from), at(until));
-                        let touches = |start: &str, end: &str| {
-                            time(start).zip(time(end)).is_some_and(|(start, end)| start < until && end >= from)
-                        };
-                        touches("OriginalObservedFrom", "OriginalObservedUntil")
-                            || touches("OriginalIntervalFrom", "OriginalIntervalUntil")
-                            || time("RecordedAt").is_some_and(|recorded| recorded >= from && recorded < until)
-                    }
-                    IncidentCandidateSelection::Episode { episode_id, controller_version, .. } => {
-                        values["EpisodeId"] == json!(episode_id)
-                            && values["ControllerVersion"] == json!(controller_version)
-                    }
-                };
-                is_selected
-                    && values["ContractId"] == json!(contract)
-                    && values["DatabaseSelector"] == json!(request.selection.database().key())
-                    && time("RecordedAt").is_some_and(|recorded| recorded <= at(&request.recorded_before))
-                    && request.after.as_ref().is_none_or(|cursor| {
-                        let last = &cursor.position;
-                        let revision = last.revision.to_string();
-                        incident_position(values)
-                            > (
-                                last.episode_id.clone(),
-                                last.controller_version.into(),
-                                (revision.len(), revision),
-                                (last.range_id.clone(), last.batch_id.clone(), last.row_ordinal.into()),
-                            )
-                    })
-            })
-            .collect();
-        found.sort_by_key(|(_, values)| incident_position(values));
-        Ok(page(found.into_iter().take(request.page_rows as usize + 1).map(|(row, _)| row.clone()).collect()))
+        let schema = self.catalog.schema(TelemetryStream::DerivedIncidents)?;
+        let known = self.incidents.iter().map(|row| (row, schema.logical_values(row).unwrap()));
+        Ok(super::incident_candidates(known, &contract.id()?, request))
     }
 }
 
@@ -296,20 +257,6 @@ impl ProjectionCatalog for ContractCatalog {
     fn publication(&self) -> &dyn RowProjection {
         ProjectionCatalog::publication(&self.json)
     }
-}
-
-type IncidentPosition = (String, u64, (usize, String), (String, String, u64));
-
-fn incident_position(values: &Values) -> IncidentPosition {
-    let text = |column: &str| string(values, column).to_owned();
-    let number = |column: &str| values[column].as_u64().unwrap();
-    let revision = text("Revision");
-    (
-        text("EpisodeId"),
-        number("ControllerVersion"),
-        (revision.len(), revision),
-        (text("RangeId"), text("BatchId"), number("RowOrdinal")),
-    )
 }
 
 fn position(values: &Values) -> PublishedResourcePosition {

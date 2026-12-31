@@ -6,6 +6,8 @@ use crate::{
     recipes::Trigger,
 };
 use culprit_model::{NativeQueryIdentity, i18n::Message};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 /// How a trouble is over. The one who declares it also says `When`: how the time of a moment is found. For everybody else
 /// it is `()`.
@@ -108,7 +110,9 @@ impl IncidentRecovery {
 
 /// Whose trouble it is. One collector can watch a server and also each of its databases. Then both polls see the same
 /// request, and this says which of them opens the incident.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[serde(rename_all = "kebab-case")]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub enum TroubleOf {
     /// It happens to a request, a statement or a table of one database.
     Database,

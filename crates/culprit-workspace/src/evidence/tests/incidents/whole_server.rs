@@ -73,7 +73,7 @@ impl Server {
 
     fn was_asked(&self, asked: &[&PublishedResourceSelector]) {
         let requests = self.fixture.store.candidate_requests.lock().unwrap();
-        let requests: Vec<_> = requests.iter().map(|request| request.selection.database()).collect();
+        let requests: Vec<_> = requests.iter().map(|request| request.selection.database().unwrap()).collect();
         assert_eq!(requests, asked.iter().map(|selector| &selector.database).collect::<Vec<_>>());
     }
 }

@@ -371,7 +371,7 @@ pub(super) async fn assert_counting(
 
 /// Which incidents the status and the fleet count as open, and how the newest state of each one is shown.
 pub(super) async fn assert_open_incidents(
-    emulator: &Emulator,
+    emulator: &Arc<Emulator>,
     template: &CommittedRange,
     description: &DerivedDiagnosisDescription,
 ) {
@@ -408,6 +408,15 @@ pub(super) async fn assert_open_incidents(
     let heads = copies.strings(heads, &["EpisodeId", "Lifecycle"]).await;
     let heads = heads.into_iter().map(|row| <[String; 2]>::try_from(row).unwrap().into());
     open_incidents::assert_stand(&heads.collect::<Vec<_>>());
+    copies.append(
+        "CulpritIncidentsV1",
+        "NCase:string,NServer:string",
+        &format!("\"{}\",\"{}\"", open_incidents::at_the_server(), "5".repeat(64)),
+        "RangeId=NServer,EpisodeId=NCase,Revision=todecimal(1),Lifecycle=\"active\",ResourceKind=\"instance\",ResourceId=NServer,HasDatabaseSelector=true,DatabaseSelector=NServer,RecordedAt=now(),CollectedUntil=now()",
+    );
+    let store = culprit_store_adx::evidence::AdxReadStore::new(emulator.clone()).unwrap();
+    let manifest = template.manifest();
+    open_incidents::assert_asked_for(&store, &manifest.contract, &manifest.source.target).await;
 }
 
 /// The shared cases about late sources, the state of a database and the alarm.
