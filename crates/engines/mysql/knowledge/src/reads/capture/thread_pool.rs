@@ -47,6 +47,7 @@ use crate::{
 use culprit_model::{
     Error, ErrorCode, ErrorDetail, NativeIdentity, SourceFailure, StateSourceCoverage,
     coverage::{SourcePart, WhyPartial},
+    error::SourceRefusal,
 };
 use culprit_model::{ObservationBounds, Result, SharedResourceIdentity};
 use culprit_protocol::CollectionStop;
@@ -166,7 +167,7 @@ impl InstanceQuery for ThreadPool {
     }
     fn validate(expected: &SharedResourceIdentity) -> Result<()> {
         if expected.namespace != NativeIdentity::new(MARIADB_SERVER_UID_NAMESPACE) {
-            return Err(Error::new(ErrorCode::Unsupported, culprit_model::message!("collection.unsupported")));
+            return Err(SourceRefusal::NOT_OFFERED.into_error());
         }
         Ok(())
     }

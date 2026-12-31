@@ -1043,12 +1043,12 @@ fn a_question_about_a_lock_is_no_regular_read_and_has_a_limit_of_its_own() {
 }
 
 /// The shared check of all engines only sees that a read has an approval. With one for MySQL alone, the incidents of MariaDB
-/// would never open by themselves, and nobody would notice.
+/// would never open by themselves, and nobody would notice. With one for both, the collector would wait for what one of them
+/// doesn't have.
 #[test]
-fn an_approved_read_that_opens_incidents_covers_every_release_that_has_what_it_asks_for() {
-    for (id, kinds) in &DECLARED_READS.questions.opening_reads() {
-        let read = DECLARED.iter().find(|read| read.id == *id).unwrap_or_else(|| panic!("nobody declares {id}"));
-        for release in Approved::EVERY.known().filter(|_| read.is_guarded()) {
+fn an_approved_read_goes_to_every_release_that_has_what_it_asks_for_and_misses_nothing_on_the_others() {
+    for read in DECLARED.iter().filter(|read| read.is_guarded()) {
+        for release in Approved::EVERY.known() {
             // A release that got something in one of its versions has it.
             let (numbers, version) = release.first_version.rsplit_once('.').unwrap();
             let suffix = version.trim_start_matches(|letter: char| letter.is_ascii_digit());
@@ -1056,12 +1056,16 @@ fn an_approved_read_that_opens_incidents_covers_every_release_that_has_what_it_a
             let server = server::Server { version, is_replica: false, troubles: server::Troubles::None };
             let answer = server.answer(crate::instance::PLATFORM_SQL, server::Moment::default()).unwrap();
             let platform = complete(native::instance::platform(&mut Read::with(vec![Ok(answer)]))).unwrap();
+            let has = |kind| instance_reads(&platform).contains(&kind);
             let is_there = match read.kind {
-                Instance(kind) => instance_reads(&platform).contains(&kind),
+                Instance(kind) => has(kind),
+                ReadKind::GroupMemberLog => has(InstanceRead::GroupReplication) && has(InstanceRead::NativeFailures),
                 _ => true,
             };
-            let is_approved = check_release(read.approved, release.flavor, version).is_ok();
-            assert_eq!(is_approved, is_there, "{id} on {version}, which opens {kinds:?}");
+            let refused = check_release(read.approved, release.flavor, version).err();
+            assert_eq!(refused.is_none(), is_there, "{} on {version}", read.id);
+            let is_missed = refused.is_some_and(|error| !error.diagnostic().unwrap().is_not_offered());
+            assert!(!is_missed, "the collector waits for {} of {version}", read.id);
         }
     }
 }

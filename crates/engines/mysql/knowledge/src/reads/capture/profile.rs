@@ -45,6 +45,8 @@ impl Approved {
     pub const EVERY: Self = Self { mysql: Releases::Since(MYSQL[0]), mariadb: Releases::Since(MARIADB[0]) };
     /// MariaDB has no Group Replication.
     pub const MYSQL: Self = Self { mariadb: Releases::NONE, ..Self::EVERY };
+    /// MySQL has neither Galera nor this thread pool.
+    pub const MARIADB: Self = Self { mysql: Releases::NONE, ..Self::EVERY };
     /// The server lists its error log only since 8.0.22.
     pub const MYSQL_ERROR_LOG: Self = Self { mysql: Releases::Since(release("8.0.22", &[8, 0, 22])), ..Self::MYSQL };
     /// No built-in safety policy covers the read. It needs an approval of its own on every server.
@@ -55,13 +57,21 @@ impl Approved {
     }
 
     pub fn covers(self, flavor: Flavor, version: &str) -> bool {
-        let releases = match flavor {
-            Flavor::Mysql => self.mysql,
-            Flavor::Mariadb => self.mariadb,
-        };
         // Some builds of MariaDB don't have the ID that tells one server from another.
         let has_an_id = flavor == Flavor::Mysql || crate::reads::has_mariadb_uid(version);
-        has_an_id && release_numbers(flavor.product(), version).is_some_and(|numbers| releases.covers(&numbers))
+        has_an_id && release_numbers(flavor.product(), version).is_some_and(|numbers| self.of(flavor).covers(&numbers))
+    }
+
+    fn of(self, flavor: Flavor) -> Releases {
+        match flavor {
+            Flavor::Mysql => self.mysql,
+            Flavor::Mariadb => self.mariadb,
+        }
+    }
+
+    /// Whether only the other product has what the read asks for.
+    fn is_of_the_other(self, flavor: Flavor) -> bool {
+        !self.is_empty() && self.of(flavor) == Releases::NONE
     }
 
     /// The covered ones among the known releases, MySQL's first.
@@ -100,6 +110,9 @@ impl std::fmt::Display for KnownRelease {
 pub fn check_release(approved: Approved, flavor: Flavor, version: &str) -> Result<()> {
     if approved.covers(flavor, version) {
         return Ok(());
+    }
+    if approved.is_of_the_other(flavor) {
+        return Err(SourceRefusal::NOT_OFFERED.into_error());
     }
     let version = without_prefix(flavor, version);
     let version = version.split_once("-MariaDB").map_or(version, |(numbers, _)| numbers);
@@ -170,11 +183,24 @@ mod tests {
             (Approved::EVERY, Flavor::Mysql, "8.0.30-Vitess", "MySQL 8.0.30-Vitess", &every),
             (Approved::EVERY, Flavor::Mariadb, "5.5.5-10.11.6-MariaDB-log", "MariaDB 10.11.6", &every),
             (Approved::MYSQL_ERROR_LOG, Flavor::Mysql, "8.0.21", "MySQL 8.0.21", &error_log),
-            (Approved::MYSQL_ERROR_LOG, Flavor::Mariadb, "11.8.9-MariaDB", "MariaDB 11.8.9", &error_log),
         ] {
             let refused = check_release(approved, flavor, version).unwrap_err();
             let expected = SourceRefusal::unapproved_release(found, known);
             assert_eq!(refused.diagnostic().unwrap().refusal, Some(expected));
         }
+    }
+
+    #[test]
+    fn a_read_that_only_the_other_product_has_is_not_missing_on_a_server() {
+        for (approved, flavor, version) in [
+            (Approved::MYSQL, Flavor::Mariadb, "11.8.9-MariaDB"),
+            (Approved::MYSQL_ERROR_LOG, Flavor::Mariadb, "10.5.29-MariaDB"),
+            (Approved::MARIADB, Flavor::Mysql, "8.4.13"),
+        ] {
+            let refused = check_release(approved, flavor, version).unwrap_err();
+            assert_eq!(refused.diagnostic().unwrap().refusal, Some(SourceRefusal::NOT_OFFERED));
+        }
+        let refused = check_release(Approved::NONE, Flavor::Mariadb, "11.8.9-MariaDB").unwrap_err();
+        assert!(!refused.diagnostic().unwrap().is_not_offered(), "nobody has approved it on any server");
     }
 }
