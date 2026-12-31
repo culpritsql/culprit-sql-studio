@@ -3,15 +3,16 @@
 use culprit_check_kit::{SharedCheck, storage::storage_rows};
 use culprit_model::{
     Capability, MeasurementScope, NativeQueryIdentity, Result, Source as DeclaredSource, SourceOutcome,
-    StateSourceCoverage, coverage::read_outcome, derived_diagnosis::EvidenceUse,
+    StateSourceCoverage, UtcInstant, coverage::read_outcome, derived_diagnosis::EvidenceUse,
 };
 use culprit_protocol::{
     DatasetFields::{self, *},
     own_rows::{Lends, RowSource, StoredRow},
     saved_catalog::NoSavedCatalog,
     saved_scan::{
-        CaptureSubject, ObservedFact, OnlyLive, OwnParts, RowUse, RowsBySource, SavedCapture, SavedIndexReads,
-        SavedScans, SavedSource, ScanAnswer, ScanParts, ScanRead, ScanSources, ScanUse, StatementRow, rows_by_source,
+        CaptureSubject, LoggedWork, ObservedFact, OnlyLive, OwnParts, RowUse, RowsBySource, SavedCapture,
+        SavedIndexReads, SavedScans, SavedSource, ScanAnswer, ScanParts, ScanRead, ScanSources, ScanUse, StatementRow,
+        rows_by_source,
     },
 };
 use std::convert::Infallible;
@@ -20,9 +21,10 @@ use crate::{
     ClickhouseCheck,
     disk_space::measured_disk,
     evidence::{
-        CapturedWorkload, ClickHouseActivityMinute, ClickHouseObservation, ClickHouseQueryResources, ClickhouseFact,
-        SCAN_OBSERVATION_SOURCE,
+        CapturedWorkload, ClickHouseActivityMinute, ClickHouseObservation, ClickHouseQueryFamily,
+        ClickHouseQueryResources, ClickhouseFact, SCAN_OBSERVATION_SOURCE,
     },
+    logged_hours::logged_work,
     own_rows::described,
     reads::{
         DISK_TIMINGS, DeclaredRead, Operational as SystemTables, RecipeKind, WorkloadLog, qualify_operational, recipes,
@@ -173,6 +175,7 @@ fn system_tables<Source: RowSource<Row>, Row: StoredRow + Lends<ClickhouseFact>>
     parts.pressure = ClickHouseActivityMinute::disk_reads(points.iter().filter_map(ClickHouseObservation::activity))?;
     let workload = ClickHouseObservation::project_captured_workload(&points)?;
     parts.workload = workload.map(CapturedWorkload::into_positioned).transpose()?;
+    let (mut families, mut logged) = (Vec::new(), Vec::new());
     for (point, &(row, _)) in points.iter().zip(&capture.rows) {
         let subjects = point.incident_subject().into_iter().chain(measured_disk(point));
         parts.about.extend(subjects.map(|subject| (subject, row)));
@@ -180,9 +183,14 @@ fn system_tables<Source: RowSource<Row>, Row: StoredRow + Lends<ClickhouseFact>>
             let id = family.family.clone();
             let qualifiers = point.identity().qualifiers;
             let identity = NativeQueryIdentity { query_id: id.clone(), qualifiers };
+            // It's another row in each report, and yet the same query.
+            let query = point.query().unwrap_or_else(|| identity.clone());
+            logged.push(StatementRow { id: id.clone(), identity: query, sql: family.sample.clone(), row });
             parts.statements.push(StatementRow { id, identity, sql: family.sample.clone(), row });
+            families.push(family);
         }
     }
+    parts.logged = work_of_hours(capture, &families, logged);
     // Every minute is a part of the average, so a finding about the disks rests on all of them.
     let disks = parts.pressure.iter().flat_map(|pressure| &pressure.files).collect::<Vec<_>>();
     let minutes = points.iter().zip(&capture.rows).filter(|(point, _)| point.activity().is_some());
@@ -195,6 +203,17 @@ fn system_tables<Source: RowSource<Row>, Row: StoredRow + Lends<ClickhouseFact>>
     });
     parts.observed = observed.collect();
     Ok(parts)
+}
+
+/// `None` for a report that didn't read the log.
+fn work_of_hours<Source: RowSource<Row>, Row: StoredRow>(
+    capture: &SavedCapture<'_, ClickhouseFact, Source, Row>,
+    families: &[&ClickHouseQueryFamily],
+    statements: Vec<StatementRow>,
+) -> Option<LoggedWork> {
+    let header = capture.source.operational_header()?;
+    let log = header.sources.iter().find(|read| read.source.as_str() == CLICKHOUSE_QUERY_FAMILIES)?;
+    logged_work(&UtcInstant::parse(&header.observed_from).ok()?, log, families, statements)
 }
 
 /// How the read of the minutes ended, by the name that the checks know their disk timings by.

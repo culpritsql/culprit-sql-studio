@@ -21,8 +21,8 @@ const VERSION: &str = "26.8.36.7";
 pub(super) const NODE: &str = "clickhouse-1";
 const SERVER: &str = "0d0c5c3e-6b1f-4c53-9f0a-6a1f6f0f7a11";
 const DATABASE: &str = "5a7e41a2-2f51-4c43-8a55-0c2d1b7c9e42";
-/// How long the node has run when its trouble begins.
-const UP_BEFORE: Duration = Duration::from_secs(2 * 3_600);
+/// How long the node has run when its trouble begins. That's longer than any proof looks at it before.
+const UP_BEFORE: Duration = Duration::from_secs(24 * 3_600);
 const EVERY: i64 = 30;
 /// Four of the runs in a quarter of an hour. A fifth one would open an incident.
 const NEARLY: i64 = 8;
@@ -42,6 +42,8 @@ pub(super) enum Wrong {
     },
     /// It's slow, and this counter says why.
     Slow(ClickHousePressureEvent),
+    /// It takes more than twice as long while the trouble lasts. Then it needs 480 seconds of an hour, and else 215.
+    Busy,
     /// The whole node is short of this.
     Short(Shortage),
     Tables(OfTables),
@@ -172,6 +174,8 @@ impl Look<'_> {
         let lasted = match self.wrong {
             Wrong::Fails { .. } | Wrong::Short(_) => Duration::from_millis(120),
             Wrong::Slow(_) => Duration::from_millis(1_800),
+            Wrong::Busy if then.at.stage() == Stage::Lasts => Duration::from_millis(4_000),
+            Wrong::Busy => Duration::from_millis(1_790),
             Wrong::Tables(of) => then.lasts(of),
         };
         Run { id: format!("7c9e6679-7425-40de-944b-{number:012x}"), ended, lasted, is_in_trouble }
@@ -238,6 +242,12 @@ fn families(look: &Look) -> Vec<Value> {
     let count = runs.len();
     let failed = runs.iter().filter(|run| look.outcome(run).1 != 0).count();
     let elapsed: u64 = runs.iter().map(Run::ms).sum();
+    let first: i64 = look.asked.value("first_part").parse().unwrap();
+    let in_part = |part: i64| runs.iter().filter(move |run| run.ended.timestamp().div_euclid(300) - first == part);
+    let of_each = |of: fn(&Run) -> u64| [0, 1].map(|part| in_part(part).map(of).sum::<u64>());
+    let ran = of_each(|_| 1);
+    let parts = [ran, of_each(Run::ms), ran.map(|runs| runs * 80_000), [0, 0]].concat();
+    let all_parts = [&parts[..], &ran.map(|runs| runs.min(1))].concat();
     let started = |run: &Run| parameter(run.ended - run.lasted);
     let example = runs.iter().find(|run| look.outcome(run).1 == 0).map(|run| {
         let (started, ended) = run.us();
@@ -253,6 +263,7 @@ fn families(look: &Look) -> Vec<Value> {
         "last_started": started(newest), "stddev_ms": 0.0, "network_send_us": 900 * count,
         "examples": example.into_iter().collect::<Vec<_>>(), "sample_sql": SQL, "sample_complete": 1,
         "population_executions": count, "population_elapsed_ms": elapsed, "population_families": 1,
+        "population_parts": all_parts, "parts": parts,
     })]
 }
 

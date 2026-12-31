@@ -152,7 +152,8 @@ pub fn clickhouse_failure_with_family() -> (CollectionDescription, Vec<Telemetry
         family: "941122".into(),
         from: "2025-01-01T11:46:00Z".into(),
         until: header.observed_from.clone(),
-        population: ClickHousePopulation { executions: 20, elapsed_ms: 14000, families: 5 },
+        population: ClickHousePopulation { executions: 20, elapsed_ms: 14000, families: 5, parts: vec![] },
+        parts: vec![],
         first_seen: "2025-01-01T11:59:00Z".into(),
         last_seen: "2025-01-01T12:00:00Z".into(),
         sample: DefinitionPayload::sql_with_grammar(

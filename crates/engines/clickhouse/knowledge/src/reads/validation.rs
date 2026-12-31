@@ -434,7 +434,8 @@ fn check_populations<'a>(families: impl Iterator<Item = &'a ClickHouseQueryFamil
     let mut seen = BTreeSet::new();
     for family in families {
         let population = (family.from.as_str(), family.until.as_str(), &family.population);
-        if *totals.get_or_insert(population) != population || !seen.insert(family.family.as_str()) {
+        let has_parts = family.parts.len() == family.population.parts.len();
+        if !has_parts || *totals.get_or_insert(population) != population || !seen.insert(family.family.as_str()) {
             return Err(invalid_page());
         }
     }

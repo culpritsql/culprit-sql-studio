@@ -9,7 +9,10 @@ use std::collections::BTreeMap;
 use ts_rs::TS;
 
 use super::{Identity, Window, instant, invalid_response, parse_utc};
-use crate::evidence::*;
+use crate::{
+    evidence::*,
+    logged_hours::{full_parts, population_in_parts, work_in_parts},
+};
 
 #[derive(Deserialize)]
 pub struct ServerVersionRow {
@@ -178,6 +181,9 @@ pub struct FamilyRow {
     pub population_executions: u64,
     pub population_elapsed_ms: u64,
     pub population_families: u64,
+    /// What it did in the full parts of an hour, as [`logged_hours`](crate::logged_hours) reads it.
+    pub parts: Vec<u64>,
+    pub population_parts: Vec<u64>,
     pub max_memory_bytes: u64,
     pub cpu_samples: u64,
     pub total_cpu_us: u64,
@@ -193,6 +199,7 @@ impl FamilyRow {
             executions: self.population_executions,
             elapsed_ms: self.population_elapsed_ms,
             families: self.population_families,
+            parts: vec![],
         }
     }
     pub fn fact(&self, owner: &Identity, window: &Window, sample: DefinitionPayload) -> Result<ClickHouseQueryFamily> {
@@ -219,6 +226,7 @@ impl FamilyRow {
             first_seen: instant(parse_utc(&self.first_started)?),
             last_seen: instant(parse_utc(&self.last_started)?),
             population: self.population(),
+            parts: vec![],
             sample,
             executions: self.executions,
             failures: self.failures,
@@ -316,7 +324,11 @@ pub struct TimelineRow {
 impl FamilyRow {
     pub fn archive(&self, owner: &Identity, window: &Window) -> Result<ClickHouseQueryFamily> {
         // Keep the numeric family without its statement if nobody can save that.
-        self.fact(owner, window, saved_text(&self.sample_sql, self.sample_complete, 1))
+        let mut family = self.fact(owner, window, saved_text(&self.sample_sql, self.sample_complete, 1))?;
+        let parts = full_parts(window).count();
+        family.parts = work_in_parts(&self.parts, parts).ok_or_else(invalid_response)?;
+        family.population.parts = population_in_parts(&self.population_parts, parts).ok_or_else(invalid_response)?;
+        Ok(family)
     }
 }
 

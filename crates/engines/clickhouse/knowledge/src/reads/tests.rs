@@ -155,7 +155,7 @@ fn inventory_and_recipes_are_derived_from_the_same_reads() {
     assert_eq!(
         recipes.iter().map(|recipe| (recipe.id, recipe.version, recipe.budget.max_snapshot_rows)).collect::<Vec<_>>(),
         [
-            ("clickhouse.operational", 5, 2176),
+            ("clickhouse.operational", 6, 2176),
             ("clickhouse.recorded-execution", 5, 273),
             ("clickhouse.activity", 1, MOST_SESSIONS),
             ("clickhouse.current-request-work", 1, 1),
@@ -415,7 +415,8 @@ fn retained_families_require_one_population_and_unique_families() {
         until: FROM.into(),
         first_seen: "2026-01-02T02:04:00.000000Z".into(),
         last_seen: "2026-01-02T02:04:00.000000Z".into(),
-        population: ClickHousePopulation { executions: 2, elapsed_ms: 0, families: 2 },
+        population: ClickHousePopulation { executions: 2, elapsed_ms: 0, families: 2, parts: vec![] },
+        parts: vec![],
         sample: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
         executions: 1,
         failures: 0,
@@ -457,6 +458,8 @@ fn retained_families_require_one_population_and_unique_families() {
     let mut duplicate = workload;
     duplicate.queries.push(duplicate.queries[0].clone());
     assert!(CapturedWorkload { workload: duplicate, resources: Default::default() }.into_positioned().is_err());
+    let without_its_population = ClickHouseQueryFamily { parts: vec![Default::default()], ..other.clone() };
+    assert!(!check(vec![first.clone().into(), without_its_population.into()]));
     let different = ClickHouseQueryFamily {
         population: ClickHousePopulation { executions: 3, ..other.population.clone() },
         ..other

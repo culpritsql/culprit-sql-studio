@@ -60,7 +60,7 @@ pub use plan_comparison::{
 };
 mod validation;
 mod workload;
-pub use workload::{CapturedWorkload, ClickHousePopulation};
+pub use workload::{CapturedWorkload, ClickHouseLoggedWork, ClickHousePopulation, ClickHousePopulationPart};
 mod sharing;
 pub(crate) use incident::table_argument;
 pub use incident::{CLICKHOUSE_INCIDENT_SOURCES, ClickHouseIncident, ClickHouseKind, InClickHouse};
@@ -437,6 +437,10 @@ pub struct ClickHouseQueryFamily {
     pub from: String,
     pub until: String,
     pub population: ClickHousePopulation,
+    /// What it did in the same parts as its population.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<ClickHouseLoggedWork>>", optional)]
+    pub parts: Vec<ClickHouseLoggedWork>,
     pub first_seen: String,
     pub last_seen: String,
     pub sample: DefinitionPayload,

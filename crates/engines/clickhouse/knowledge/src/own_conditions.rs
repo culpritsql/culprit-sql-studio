@@ -12,7 +12,9 @@ use crate::{
 use culprit_check_kit::{
     incident_limit::{DeclaredTrouble, LoggedFailure},
     named_parts::named_by,
-    own_conditions::{ConditionFamily, KnownCondition, OwnCondition, OwnConditions, RecordedMeaning, RecordedRun},
+    own_conditions::{
+        ConditionFamily, KnownCondition, LoggedStatement, OwnCondition, OwnConditions, RecordedMeaning, RecordedRun,
+    },
     own_incidents::{IncidentRead, Recorded},
 };
 use culprit_model::{MeasurementScope, Result, error_detail::DeliveryProblem, i18n::Message, locate_error};
@@ -187,6 +189,12 @@ impl<Source: RowSource<Row>, Row: StoredRow> OwnConditions<Source, Row> for Clic
 
     fn logged_at(_: &RowView<'_, Self, Row>) -> Option<Moment> {
         None
+    }
+
+    fn logged_statement(row: &RowView<'_, Self, Row>) -> Option<LoggedStatement> {
+        let point = observation(row)?;
+        let ClickHouseObservation::QueryFamily(family) = point else { return None };
+        Some(LoggedStatement { identity: point.query()?, elapsed_ms: family.elapsed_ms as f64 })
     }
 
     fn execution_lookup(

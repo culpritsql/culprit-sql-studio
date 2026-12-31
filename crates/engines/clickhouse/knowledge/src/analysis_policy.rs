@@ -12,7 +12,7 @@ pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
     opt_in_checks: &[SharedCheck::ChattyQuery, SharedCheck::NetworkWait, SharedCheck::SlowStorage],
     connection_churn: None,
     statements: StatementPolicy::EMPTY,
-    recorded_statements: None,
+    recorded_statements: Some(&crate::logged_hours::QueryHashes),
     large_value_advice: None,
     large_value_storage: None,
     audit_log: None,

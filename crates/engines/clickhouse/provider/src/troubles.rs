@@ -22,6 +22,10 @@ mod node;
 mod tables;
 
 const MINUTE: Duration = Duration::from_secs(60);
+/// What a statement did in an hour is compared with the three hours before, and three quiet ones end it. The first and the
+/// last of them have to be read in full.
+const ONE_OF_SEVEN_HOURS: [Duration; 3] =
+    [Duration::from_secs(3 * 3_600 + 600), Duration::from_secs(3_600), Duration::from_secs(3 * 3_600 + 600)];
 const OPERATIONAL: &str = "clickhouse.operational";
 /// The log of queries says it in its own row of the run.
 const ONE_RUN: &str = "clickhouse.recorded-execution";
@@ -281,7 +285,13 @@ pub fn troubles() -> Vec<Trouble> {
         asks: &[ONE_RUN],
         ..trouble("DistributedQueryRegression", OPERATIONAL, Wrong::Tables(OfTables::QueryGotSlower))
     };
-    failed.chain(slow).chain(of_the_node).chain(of_tables).chain([slower]).collect()
+    let busy = Trouble {
+        title: "One statement had ",
+        who: &[DID_IT, QUERY],
+        stages: ONE_OF_SEVEN_HOURS,
+        ..trouble("HeavyStatement", OPERATIONAL, Wrong::Busy)
+    };
+    failed.chain(slow).chain(of_the_node).chain(of_tables).chain([slower, busy]).collect()
 }
 
 fn trouble(kind: &'static str, shown_by: &'static str, wrong: Wrong) -> Trouble {

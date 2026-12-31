@@ -687,6 +687,8 @@ fn family() -> FamilyRow {
         population_executions: 2,
         population_elapsed_ms: 60,
         population_families: 1,
+        parts: vec![0; 8],
+        population_parts: vec![0; 10],
         max_memory_bytes: 4096,
         cpu_samples: 2,
         total_cpu_us: 3000,
@@ -698,6 +700,12 @@ fn family() -> FamilyRow {
     }
 }
 
+/// The number of the first five minutes that begin at this time or later.
+fn first_part(since: &str) -> String {
+    let since = parse_utc(since).unwrap().timestamp();
+    ((since + 299) / 300).to_string()
+}
+
 fn family_reply(since: &str, until: &str, limit: &str, rows: Vec<FamilyRow>) -> ExpectedQuery {
     ExpectedQuery::new(
         include_str!("../sql/workload.sql"),
@@ -705,6 +713,7 @@ fn family_reply(since: &str, until: &str, limit: &str, rows: Vec<FamilyRow>) -> 
             ("since", since.into()),
             ("until", until.into()),
             ("row_limit", limit.into()),
+            ("first_part", first_part(since)),
             profile_events(),
             ("endpoint_labels", "frontend".into()),
             ("text_bytes", "4096".into()),
@@ -908,6 +917,32 @@ fn a_busy_log_is_read_from_later_on_and_the_coverage_says_from_when() {
     let whole = list_of_statements(&script, &mut effort).unwrap();
     assert!(whole.unread_log.is_none() && whole.coverage(&QueryFamilies::READ).fully_observed());
     script.assert_drained();
+}
+
+/// From 2:50 to 2:55 it ran once, and from 2:55 to 3:00 twice. The last four minutes aren't a full part yet.
+#[test]
+fn a_report_says_what_a_query_did_in_each_full_part_of_its_time() {
+    let numbers = vec![1, 2, 30, 50, 1_000, 2_000, 0, 1];
+    let of_all = [&numbers[..], &[1, 1]].concat();
+    let row = FamilyRow { parts: numbers, population_parts: of_all, ..family() };
+    let shorter = FamilyRow { parts: vec![1; 7], ..row.clone() };
+    let read = |row| {
+        let script = Script::new([family_reply(FIFTEEN_MINUTES, CLOCK, "129", vec![row])]);
+        list_of_statements(&script, &mut Effort::of(10)).map(|captured| captured.rows)
+    };
+    let rows = read(row).unwrap();
+    let [ClickHouseObservation::QueryFamily(row)] = &rows[..] else { panic!("one statement") };
+    let work = |executions, elapsed_ms, cpu_us, without_profile| ClickHouseLoggedWork {
+        executions,
+        elapsed_ms,
+        cpu_us,
+        without_profile,
+    };
+    let expected = [work(1, 30, 1_000, 0), work(2, 50, 2_000, 1)];
+    assert_eq!(row.parts, expected);
+    let all: Vec<_> = row.population.parts.iter().map(|part| (part.families, part.work)).collect();
+    assert_eq!(all, expected.map(|work| (1, work)));
+    assert!(read(shorter).is_err(), "a number is missing");
 }
 
 /// A slow server would let every further read wait for its whole time limit.

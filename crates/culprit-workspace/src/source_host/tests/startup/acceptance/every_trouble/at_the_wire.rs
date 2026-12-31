@@ -111,6 +111,7 @@ each_alone! {
     clickhouse_materialized_view_failure: "clickhouse", "MaterializedViewFailure", "clickhouse.operational";
     clickhouse_slow_materialized_view: "clickhouse", "SlowMaterializedView", "clickhouse.operational";
     clickhouse_distributed_query_regression: "clickhouse", "DistributedQueryRegression", "clickhouse.operational";
+    clickhouse_heavy_statement: "clickhouse", "HeavyStatement", "clickhouse.operational";
 }
 
 #[test]

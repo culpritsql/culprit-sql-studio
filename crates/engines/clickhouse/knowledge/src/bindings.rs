@@ -28,6 +28,7 @@ fn export_engine_declarations() {
     crate::evidence::ClickHouseFailure::export(&config).unwrap();
     crate::evidence::ClickHouseIncident::export(&config).unwrap();
     crate::evidence::ClickHouseInvestigation::export(&config).unwrap();
+    crate::evidence::ClickHouseLoggedWork::export(&config).unwrap();
     crate::evidence::ClickHouseMerge::export(&config).unwrap();
     crate::evidence::ClickHouseMutation::export(&config).unwrap();
     crate::evidence::ClickHouseNodeMinute::export(&config).unwrap();
@@ -40,6 +41,7 @@ fn export_engine_declarations() {
     crate::evidence::ClickHousePartsMinute::export(&config).unwrap();
     crate::evidence::ClickHousePlanComparison::export(&config).unwrap();
     crate::evidence::ClickHousePopulation::export(&config).unwrap();
+    crate::evidence::ClickHousePopulationPart::export(&config).unwrap();
     crate::evidence::ClickHousePostponement::export(&config).unwrap();
     crate::evidence::ClickHousePressureEvent::export(&config).unwrap();
     crate::evidence::ClickHousePressureMetric::export(&config).unwrap();

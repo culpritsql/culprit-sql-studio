@@ -283,6 +283,25 @@ On MySQL and MariaDB, these hours have limits:
 - The server doesn't record who sent a statement. Culprit leaves out those that read only the server's own tables.
 - Of all waits, the server adds up only the time for locks for each statement.
 
+#### ClickHouse
+
+ClickHouse logs every statement that ends. The report on a database reads the last 15 minutes of that log. It also says
+what each statement did in every full five minutes of them, and Culprit adds up these parts to hours. Two reports can have
+the same part, and it counts once. Then the same rules decide, by the run time. The hours belong to one database on one
+node, and two statements are the same one if only their values differ.
+
+On ClickHouse, these hours have limits:
+
+- A part counts from one minute after its end on, because the server writes its log every 7.5 seconds. If somebody has set
+  `flush_interval_milliseconds` of the `query_log` to more than a minute, statements are missing in the hours.
+- On a busy server a report can only read [the last 5 minutes or the last one](providers/clickhouse.md#limits-and-evidence).
+  They rarely have a full part, so the hour isn't complete. The report says since when it has read the log.
+- If more than 9 minutes are between two reports, there are parts that none of them has. The standard schedule has 5.
+- A statement counts when it ends, and then with all of its time. One that is still running is missing.
+- A report names 128 statements. It knows what all others did together, so the share of a statement is right in any case.
+- Culprit adds up the run time and the processor time for these hours, but no waits.
+- Failures don't count here, because each kind of failure in the log opens an incident of its own.
+
 ### An answer that gets better later
 
 Query Store has an hour only when it is over, and by then an incident of that hour can be over too. When the collector has

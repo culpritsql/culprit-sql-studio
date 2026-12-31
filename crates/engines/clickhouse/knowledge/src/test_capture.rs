@@ -64,6 +64,7 @@ pub(crate) fn family(id: &str, text: &str) -> ClickHouseObservation {
         until: AT.into(),
         population: serde_json::from_value(serde_json::json!({ "executions": 2, "elapsed_ms": 0, "families": 2 }))
             .unwrap(),
+        parts: vec![],
         first_seen: AN_HOUR_BEFORE.into(),
         last_seen: AN_HOUR_BEFORE.into(),
         sample: DefinitionPayload::sql_with_grammar(text, culprit_clickhouse_portable::PROFILE.grammar()),

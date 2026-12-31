@@ -23,7 +23,14 @@ from test_workspace import launcher
 POSTGRES_PORT = 9005
 OTHER_PORTS = [9000, 9004, POSTGRES_PORT]
 IMAGE = "clickhouse/clickhouse-server:26.8"
+# How a text ends that `log_queries_cut_to_length` has cut or left out, as in `query_log.rs`.
+CUT_TEXT = "[(](truncated|removed) [0-9]+ characters[)]$"
 SQL = Path(__file__).resolve().parents[1] / "crates/engines/clickhouse/knowledge/src/reads/sql"
+
+
+def part_of(moment):
+    """The number of the five minutes that this moment is in, as `workload.sql` counts them."""
+    return int(datetime.fromisoformat(moment).replace(tzinfo=timezone.utc).timestamp()) // 300
 
 
 class Server:
@@ -60,8 +67,9 @@ class Server:
 
     def observe(self, source, **params):
         defaults = dict(culprit_id_pattern="^culprit-[0-9a-f]{32}$", endpoint_labels="", since=self.since, until=self.until, row_limit=32, text_bytes=128,
-                        cut_text="[(](truncated|removed) [0-9]+ characters[)]$",
-                        profile_events="UserTimeMicroseconds,SelectedParts", least_failures=5, per_thousand=10)
+                        cut_text=CUT_TEXT,
+                        profile_events="UserTimeMicroseconds,SelectedParts", least_failures=5, per_thousand=10,
+                        first_part=part_of(params.get("since", self.since)))
         sql = (SQL / f"{source}.sql").read_text()
         return self.rows(sql, database="orders", **{f"param_{key}": value for key, value in (defaults | params).items()})
 
@@ -691,6 +699,30 @@ def verify_statement_texts(db):
     return {name: name in whole for name in seen}
 
 
+def verify_work_in_parts(db):
+    """What a report says about each five minutes is what the log says when somebody counts its runs one by one."""
+    first, families = part_of(db.since), db.observe("workload", row_limit=500)
+    runs = db.rows(
+        "SELECT toString(normalized_query_hash) AS family, toUnixTimestamp(event_time) AS second, query_duration_ms AS ms, "
+        "ProfileEvents['UserTimeMicroseconds'] + ProfileEvents['SystemTimeMicroseconds'] AS cpu_us, "
+        "empty(ProfileEvents) AND type != 'ExceptionBeforeStart' AS without_profile FROM system.query_log "
+        f"WHERE event_time_microseconds >= toDateTime64('{db.since}', 6, 'UTC') AND event_time_microseconds < toDateTime64('{db.until}', 6, 'UTC') "
+        "AND type != 'QueryStart' AND is_initial_query AND databases = ['orders'] AND NOT match(query_id, '^culprit-[0-9a-f]{32}$')")
+    counted, everything = {}, [0] * 10
+    for run in runs:
+        part, numbers = int(run["second"]) // 300 - first, counted.setdefault(run["family"], [0] * 10)
+        if part in (0, 1):
+            for of, amount in enumerate((1, run["ms"], run["cpu_us"], run["without_profile"])):
+                numbers[2 * of + part] += int(amount)
+            numbers[8 + part] = 1
+    for numbers in counted.values():
+        everything = [one + other for one, other in zip(everything, numbers)]
+    assert families and everything[0] + everything[1] >= len(families), (everything, families)
+    for row in families:
+        assert [int(number) for number in row["parts"]] == counted[row["family"]][:8], (row, counted[row["family"]])
+        assert [int(number) for number in row["population_parts"]] == everything, (row, everything)
+
+
 def record_investigation_inputs(db):
     db.ask("CREATE TABLE orders.view_input(v String) ENGINE=MergeTree ORDER BY tuple()")
     db.ask("CREATE MATERIALIZED VIEW orders.mv ENGINE=MergeTree ORDER BY n AS SELECT toUInt64(v) AS n FROM orders.view_input")
@@ -752,6 +784,7 @@ def verify(image, provider_test, question_test, cli):
         assert sum(int(q["executions"]) for q in queries if "marker_regression" in q["sample_sql"]) == 1, queries
         assert any(int(q["executions"]) == 2 and "SELECT sum(n)" in q["sample_sql"] for q in queries)
         assert all("/* culprit */" not in q["sample_sql"] for q in queries)
+        verify_work_in_parts(db)
         family = next(row for row in queries if "SELECT sum(n)" in row["sample_sql"])
         assert int(family["latency_samples"]) == 2 and family["p95_ms"] is not None
         assert family["examples"] and all(sample[-1] is None for sample in family["examples"])

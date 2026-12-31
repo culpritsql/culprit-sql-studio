@@ -13,7 +13,10 @@ use super::{
     CapturedRows, DeclaredRead, Effort, FamilyRow, Identity, LogTimeline, Parameters, QueryFamilies, Session,
     TimelineRow, Window, WorkloadLog, decode_response, instant, invalid_response, profile_events, query_rows,
 };
-use crate::evidence::{CapturedWorkload, ClickHouseObservation};
+use crate::{
+    evidence::{CapturedWorkload, ClickHouseObservation},
+    logged_hours::full_parts,
+};
 
 const SAMPLE_BYTES: usize = 4096;
 
@@ -33,6 +36,7 @@ pub const HISTORY_WORDING: HistoryWording = HistoryWording {
 
 fn family_parameters(window: &Window, limit: u32, endpoint_labels: &str) -> Parameters {
     let mut parameters = window.parameters(limit);
+    parameters.push(("first_part", full_parts(window).start.to_string()));
     parameters.extend([profile_events(), ("endpoint_labels", endpoint_labels.to_owned())]);
     parameters.extend(whole_texts());
     parameters

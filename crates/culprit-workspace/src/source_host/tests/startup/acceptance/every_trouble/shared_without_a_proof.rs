@@ -12,5 +12,5 @@ pub(super) const SHARED_WITHOUT_A_PROOF: &[(&str, &str, &[&str])] = &[
         "A test at a real node opens it and reads who had the row, but doesn't wait for its end.",
         &["LockWait"],
     ),
-    ("clickhouse", NOT_WRITTEN, &["LongRequest", "HeavyStatement"]),
+    ("clickhouse", NOT_WRITTEN, &["LongRequest"]),
 ];
