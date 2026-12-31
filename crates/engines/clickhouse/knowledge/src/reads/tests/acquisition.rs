@@ -9,6 +9,8 @@ use std::{
 use culprit_model::{
     coverage::{FailureKindsPart, SourcePart},
     error::DatabaseFailure,
+    identity::FocusedRequestMembership,
+    message,
     period::{Period, PeriodStats},
     t,
 };
@@ -116,6 +118,7 @@ struct Sent {
     /// What the server says about the rights that show every table and column. Without it the answer never comes.
     sees_tables: Option<u8>,
     sees_columns: Option<u8>,
+    replicas: Vec<ClickHouseReplica>,
 }
 
 /// Before 24.12 nobody could ask the server for one right.
@@ -123,7 +126,7 @@ const VERSIONS: [&str; 2] = ["23.8.4.69", "26.8.36.3"];
 
 impl Sent {
     fn on(version: &'static str) -> Self {
-        Self { statements: Default::default(), version, sees_tables: Some(1), sees_columns: Some(1) }
+        Self { statements: Default::default(), version, sees_tables: Some(1), sees_columns: Some(1), replicas: vec![] }
     }
 }
 
@@ -174,6 +177,8 @@ impl Session for Sent {
                 profile: Default::default(),
                 tables: vec!["demo.events".into()],
             }])
+        } else if statement == Replicas::READ.statements[0] {
+            serde_json::json!(self.replicas)
         } else {
             serde_json::json!([])
         };
@@ -283,6 +288,23 @@ fn a_scan_names_the_right_that_shows_every_table_and_the_one_that_shows_every_co
         assert!(lacks.contains(&MissingRight::Named { rights: vec![right.into()] }), "{lacks:?}");
     }
     assert_eq!(closed(None, None), (SourceState::Partial, vec![]), "nobody knows it");
+}
+
+#[test]
+fn a_scan_says_of_a_list_whether_it_has_every_row() {
+    let limit = Replicas::READ.row_limit as usize;
+    let listed = |replicas: usize| {
+        let session = Sent { replicas: vec![replica(0); replicas], ..Sent::on(VERSIONS[1]) };
+        let options = culprit_model::snapshot_options::SnapshotOptions::default();
+        let environment = culprit_model::Environment::Local;
+        let read = complete(super::scan::acquire(&session, "localhost", 8123, environment, "shop", &options)).unwrap();
+        let sources = &read.base().fields().sources;
+        let list = sources.iter().find(|source| source.source.as_str() == Replicas::READ.source.name).unwrap();
+        (list.state, list.reason.clone())
+    };
+    assert_eq!(listed(0), (SourceState::Empty, None));
+    assert_eq!(listed(limit), (SourceState::Collected, None));
+    assert_eq!(listed(limit + 1), (SourceState::Partial, Some(message!("provider.clickhouse.truncated").into())));
 }
 
 #[test]
@@ -429,6 +451,35 @@ fn one_request() -> ActivityFocus {
         scope: ActivityScopeBasis::SessionDatabase,
         statement_identity: Some(request.statement_identity.clone()),
         epoch: Some(epoch),
+    }
+}
+
+#[test]
+fn a_question_about_one_request_counts_it_only_if_it_still_runs() {
+    let asked = one_request();
+    let answered = |processes: Vec<ProcessRow>| {
+        let request = asked.actor.request.as_ref().unwrap();
+        let parameters = vec![
+            ("focused", "1".into()),
+            ("owner", asked.actor.session.id.clone()),
+            ("request", request.id.clone()),
+            ("row_limit", "2".into()),
+        ];
+        let processes = ExpectedQuery::new(Activity::READ.statements[0], parameters, processes);
+        let session = Script::new([identity_reply(fixture()), processes, identity_reply(fixture())]);
+        let selection = CaptureSelection::Activity(Some(Box::new(one_request())));
+        let budget = smallest_capture_budget();
+        let mut reader = CaptureReader::new(|| Ok(session), "localhost".into(), 8123, selection, &budget).unwrap();
+        let Capture::Activity(frame) = complete(reader.observe()).unwrap() else { panic!("an answer about a request") };
+        frame.focused(&asked.actor, asked.statement_identity.as_ref().unwrap()).unwrap()
+    };
+    for (processes, records, membership) in
+        [(vec![process()], 1, FocusedRequestMembership::Observed), (vec![], 0, FocusedRequestMembership::NotObserved)]
+    {
+        let answer = answered(processes);
+        assert_eq!((answer.observations.len(), answer.outcome.membership), (records, membership));
+        let source = CURRENT_REQUEST_WORK.source().into();
+        assert_eq!(answer.coverage, StateSourceCoverage::collected(source, records as u32));
     }
 }
 

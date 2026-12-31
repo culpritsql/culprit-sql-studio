@@ -321,6 +321,48 @@ fn pressure_requires_material_native_work_and_preserves_the_exact_execution_and_
     }
 }
 
+fn finished_run(failure: &ClickHouseFailure) -> ClickHouseExecution {
+    ClickHouseExecution {
+        focus: failure.request(),
+        tables: vec!["private.events_db.events".into(), "unrelated_db.checkout".into()],
+        endpoint: Some("private_endpoint".into()),
+        family: failure.family.clone(),
+        client: Some(ActivityClient {
+            user: Some("shop".into()),
+            application: Some("checkout password=hunter2".into()),
+            host: None,
+        }),
+        statement: Some(DefinitionPayload::for_native_display("SELECT * FROM checkout WHERE id = 41".into())),
+        outcome: "QueryFinish".into(),
+        exception_code: 0,
+        query_duration_ms: 500,
+        read_rows: 13,
+        read_bytes: 4096,
+        written_rows: 0,
+        written_bytes: 0,
+        memory_usage: 512,
+        profile: Default::default(),
+    }
+}
+
+#[test]
+fn a_run_with_one_wrong_part_is_refused_whichever_it_is() {
+    let run = finished_run(&failed_insert());
+    assert!(run.is_valid());
+    let wrong: [fn(&mut ClickHouseExecution); 5] = [
+        |run| run.tables = vec![String::new()],
+        |run| run.endpoint = Some("no label".into()),
+        |run| run.family = "no number".into(),
+        |run| run.outcome = "QueryStart".into(),
+        |run| run.exception_code = 252,
+    ];
+    for (number, spoil) in wrong.into_iter().enumerate() {
+        let mut run = run.clone();
+        spoil(&mut run);
+        assert!(!run.is_valid(), "wrong part {number}");
+    }
+}
+
 #[test]
 fn shared_execution_examples_and_views_keep_their_names_and_hide_an_unknown_exception() {
     use culprit_model::{REDACTED_PLACEHOLDER, redact::HiddenValues};
@@ -328,30 +370,7 @@ fn shared_execution_examples_and_views_keep_their_names_and_hide_an_unknown_exce
     let mut failure = failed_insert();
     failure.database = "private.events_db".into();
     failure.exception_name = "PRIVATE_ENGINE_DETAIL".into();
-    let mut examples = ClickHouseQueryResources {
-        examples: vec![ClickHouseExecution {
-            focus: failure.request(),
-            tables: vec!["private.events_db.events".into(), "unrelated_db.checkout".into()],
-            endpoint: Some("private_endpoint".into()),
-            family: failure.family.clone(),
-            client: Some(ActivityClient {
-                user: Some("shop".into()),
-                application: Some("checkout password=hunter2".into()),
-                host: None,
-            }),
-            statement: Some(DefinitionPayload::for_native_display("SELECT * FROM checkout WHERE id = 41".into())),
-            outcome: "QueryFinish".into(),
-            exception_code: 0,
-            query_duration_ms: 500,
-            read_rows: 13,
-            read_bytes: 4096,
-            written_rows: 0,
-            written_bytes: 0,
-            memory_usage: 512,
-            profile: Default::default(),
-        }],
-        ..Default::default()
-    };
+    let mut examples = ClickHouseQueryResources { examples: vec![finished_run(&failure)], ..Default::default() };
     let mut view = ClickHouseObservation::ViewEvent(ClickHouseViewEvent {
         node: failure.node.clone(),
         database: failure.database.clone(),
