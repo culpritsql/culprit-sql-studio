@@ -73,13 +73,12 @@ impl Place {
                     ClickhouseConditionFamily::Operational => Self::EndedQueries,
                 },
                 DiagnosticSourceKind::Provider(ProviderIncidentSource::Mysql(family)) => match family {
-                    MysqlIncidentFamily::Group => return Some(Self::Group),
+                    MysqlIncidentFamily::Group | MysqlIncidentFamily::Galera => return Some(Self::Group),
                     MysqlIncidentFamily::Channels => Self::DatabaseRead,
                     MysqlIncidentFamily::Allocators
                     | MysqlIncidentFamily::Digests
                     | MysqlIncidentFamily::GlobalStatus
-                    | MysqlIncidentFamily::ThreadPool
-                    | MysqlIncidentFamily::Galera => return None,
+                    | MysqlIncidentFamily::ThreadPool => return None,
                 },
                 DiagnosticSourceKind::Provider(ProviderIncidentSource::Yugabyte(family)) => match family {
                     YugabyteIncidentFamily::Operational => Self::WholeDatabase,

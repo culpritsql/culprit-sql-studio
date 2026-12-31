@@ -532,6 +532,7 @@ def binding_owners():
             MysqlDigestReading MysqlChannelFailure MysqlDiagnosticIncident MysqlIncidentFamily MysqlVerdict MysqlOriginalCondition MysqlDigestRegression
             ReplicationMemberCondition ReplicationMemberCounters ReplicationMemberIdentity ReplicationMemberInterval ReplicationMemberReading
             GroupListRead GroupMemberLoss GroupMemberLog MemberLogAnswer MemberLogEntry MemberLogEvent
+            ConflictLoser ConflictLosers ConflictLosersAnswer ConflictTrace
             ReplicaClientWrites ReplicaWriters ReplicaWritersAnswer
             MysqlQuestion MysqlPrerequisite MysqlAnswer MetadataLockContextAnswer MysqlDataset
             MetadataLockContextDescription MetadataQueueCandidate MysqlMetadataLockAvailability MysqlMetadataLockOrigin MysqlMetadataLockPoint

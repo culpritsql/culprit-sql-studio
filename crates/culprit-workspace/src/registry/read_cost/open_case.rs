@@ -1,11 +1,11 @@
 //! A question about an open case. The script makes the trouble, and the reads that show it first run until the diagnosis
 //! has opened a case and says what to ask about it, as the collector does.
-use super::{Settings, Way, needs_another_release};
+use super::{Settings, Way, needs_another_release, refusal};
 use culprit_collector_host::fleet::enrollment::preferred_period;
 use culprit_core::telemetry::{
     BuiltinCaptureFiles, CollectionRequest, RecipeDescriptor, RecipeSelector, TelemetryCollection, TelemetrySource,
 };
-use culprit_model::{Result, Roster};
+use culprit_model::{Result, Roster, error::SourceRefusal};
 use culprit_native_collector::collector::{
     analytical::test_support::native_capture::{CaseQuestion, OwnedCaptures},
     capture::{CaptureAdmission, SourceFactory},
@@ -85,9 +85,14 @@ pub(super) async fn question<'a>(
                     Err(error) if way == Way::Approved && needs_another_release(Some(&error)) => {
                         way = Way::WithoutApprovalForThisRelease;
                     }
-                    captured => break captured?,
+                    // Another read opens the same case on a product that this server isn't.
+                    Err(error) if matches!(refusal(Some(&error)), Some(SourceRefusal::NotOffered { .. })) => {
+                        break None;
+                    }
+                    captured => break Some(captured?),
                 }
             };
+            let Some(captured) = captured else { continue };
             for incident in captures.open_incidents(CONNECTION, request.subject.clone()).await? {
                 let asked = captured.questions(&incident)?;
                 seen.insert(

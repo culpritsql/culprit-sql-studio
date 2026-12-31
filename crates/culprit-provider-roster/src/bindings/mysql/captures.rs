@@ -38,6 +38,7 @@ use culprit_protocol::{
 };
 
 const MEMBER_LOG: SourceReadQuestion = SourceReadQuestion::Mysql(MysqlQuestion::GroupMemberLog);
+const CONFLICT_LOSERS: SourceReadQuestion = SourceReadQuestion::Mysql(MysqlQuestion::ConflictLosers);
 const REPLICA_WRITERS: SourceReadQuestion = SourceReadQuestion::Mysql(MysqlQuestion::ReplicaWriters);
 
 pub fn prepare_mysql_capture(request: &CollectionRequest) -> Result<(CaptureSelection, CollectionRequest)> {
@@ -71,6 +72,7 @@ fn mysql_read_selector(kind: ReadKind) -> culprit_core::telemetry::RecipeSelecto
         ReadKind::MetadataLocks => SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext).selector(),
         ReadKind::GroupMemberLog => MEMBER_LOG.selector(),
         ReadKind::ReplicaWriters => REPLICA_WRITERS.selector(),
+        ReadKind::ConflictLosers => CONFLICT_LOSERS.selector(),
         ReadKind::CurrentRequestWork => RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork),
         ReadKind::Activity
         | ReadKind::DeadlockHistory
@@ -363,6 +365,13 @@ pub fn bind_mysql_frozen(capture: FrozenCapture, request: &CollectionRequest) ->
             let description = culprit_core::adapter_capture::read_description(focus, MEMBER_LOG, context, coverage)?;
             Ok(FrozenObservation { description, records: vec![instance_record(MysqlFact::GroupMemberLog(log))?] })
         }
+        FrozenCapture::ConflictLosers { owner, found, coverage } => {
+            let context = owner.context();
+            let focus = request.selection.captured_read(&context, None)?;
+            let asked = culprit_core::adapter_capture::read_description;
+            let description = asked(focus, CONFLICT_LOSERS, context, coverage)?;
+            Ok(FrozenObservation { description, records: vec![instance_record(MysqlFact::ConflictLosers(found))?] })
+        }
         FrozenCapture::ReplicaWriters { execution, found, coverage } => {
             let focus = request.selection.captured_read(&execution, None)?;
             let asked = culprit_core::adapter_capture::read_description;
@@ -471,6 +480,8 @@ fn instance_record(fact: FactIn<Observation>) -> Result<TelemetryRecord> {
     Ok(TelemetryRecord::Operational(Observation::engine_sample(source, key, EngineFact::Mysql(fact))))
 }
 
+#[cfg(test)]
+pub(crate) mod conflict_losers_tests;
 #[cfg(test)]
 pub(crate) mod member_log_tests;
 #[cfg(test)]

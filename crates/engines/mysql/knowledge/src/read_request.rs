@@ -3,7 +3,7 @@
 use crate::{
     blocking_capture::BlockingDetail,
     paged_capture::MysqlSnapshotKind,
-    reads::capture::{member_log::MemberLog, profile::Approved, recipes::Server},
+    reads::capture::{conflict_losers::ConflictLosersRead, member_log::MemberLog, profile::Approved, recipes::Server},
     resource_discovery::InstanceRead,
 };
 use culprit_model::{ActivityKey, NativeIdentity, Result, SharedResourceIdentity};
@@ -22,6 +22,7 @@ pub enum ReadKind {
     Jobs,
     Instance(InstanceRead),
     GroupMemberLog,
+    ConflictLosers,
     ReplicaWriters,
     CurrentRequestWork,
     Snapshot(MysqlSnapshotKind),
@@ -85,6 +86,7 @@ pub enum CaptureSelection {
     Jobs,
     Instance { identity: SharedResourceIdentity, read: InstanceRead },
     GroupMemberLog(Box<MemberLog>),
+    ConflictLosers(Box<ConflictLosersRead>),
     ReplicaWriters,
     Paged(MysqlSnapshotKind),
 }
@@ -96,6 +98,7 @@ impl CaptureSelection {
         let server = match self {
             Self::Instance { identity, .. } => identity,
             Self::GroupMemberLog(read) => &read.server,
+            Self::ConflictLosers(read) => &read.server,
             Self::Activity
             | Self::DeadlockHistory { .. }
             | Self::Blocking(_)
@@ -128,6 +131,7 @@ impl CaptureSelection {
             Self::Jobs => ReadKind::Jobs,
             Self::Instance { read, .. } => ReadKind::Instance(*read),
             Self::GroupMemberLog(_) => ReadKind::GroupMemberLog,
+            Self::ConflictLosers(_) => ReadKind::ConflictLosers,
             Self::ReplicaWriters => ReadKind::ReplicaWriters,
             Self::Paged(kind) => ReadKind::Snapshot(*kind),
         }

@@ -59,6 +59,11 @@ where
                 let fits = single.is_some() && *target == execution.target;
                 return Ok((fits && found.is_some_and(|found| found.matches_read(execution))).into());
             }
+            RowsOf::Question(MysqlQuestion::ConflictLosers, Answered { execution, single }) => {
+                let found = row.own.and_then(Self::conflict_losers);
+                let fits = single.is_some() && *target == execution.target;
+                return Ok((fits && found.is_some_and(|found| found.matches_read(execution))).into());
+            }
             // Its answer is activity, which has rows of its own kind.
             RowsOf::Question(MysqlQuestion::MetadataLockContext, _) => return Ok(RowFits::No),
         };

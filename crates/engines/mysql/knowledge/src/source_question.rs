@@ -1,8 +1,10 @@
 //! The follow-up questions that only MySQL has, what justifies each and what it finds.
 use crate::{
     capture_dataset::MysqlCaptureDataset,
+    conflict_losers::{CONFLICT_LOSERS_SOURCE, ConflictLosersAnswer},
     facts::MysqlFact,
     incidents::MysqlChannelFailure,
+    member_history::ReplicationMemberInterval,
     member_log::{MEMBER_LOG_SOURCE, MemberLogAnswer},
     member_loss::GroupMemberLoss,
     metadata_locks::queue::{MetadataQueueCandidate, valid_projection},
@@ -38,11 +40,17 @@ pub enum MysqlQuestion {
     GroupMemberLog,
     /// Which logins have changed rows on a replica whose rows aren't its source's.
     ReplicaWriters,
+    /// Whose changes a group or a cluster gave up.
+    ConflictLosers,
 }
 
 impl<Row, Read, Focus> OwnQuestions for MysqlFact<Row, Read, Focus> {
-    const QUESTIONS: &'static [MysqlQuestion] =
-        &[MysqlQuestion::MetadataLockContext, MysqlQuestion::GroupMemberLog, MysqlQuestion::ReplicaWriters];
+    const QUESTIONS: &'static [MysqlQuestion] = &[
+        MysqlQuestion::MetadataLockContext,
+        MysqlQuestion::GroupMemberLog,
+        MysqlQuestion::ReplicaWriters,
+        MysqlQuestion::ConflictLosers,
+    ];
 
     fn definition(question: MysqlQuestion) -> QuestionDefinition<DatasetFields<MysqlCaptureDataset>> {
         match question {
@@ -86,6 +94,21 @@ impl<Row, Read, Focus> OwnQuestions for MysqlFact<Row, Read, Focus> {
                     without_answer: |why| message!("incident.mysql.replica_writers.without_answer", why = why),
                 },
             }),
+            MysqlQuestion::ConflictLosers => QuestionDefinition::Snapshot(SnapshotQuestion {
+                dataset: DatasetFields::Native(MysqlCaptureDataset::ConflictLosers),
+                rows: SnapshotRows::Restricted,
+                policy: ReadPolicy {
+                    order: 15,
+                    authority: ReadAuthority::LocalOrShared(&[SharedResourceKind::Instance]),
+                    needs_same: SameAs::Run,
+                    source: ReadSource::Selected(CONFLICT_LOSERS_SOURCE),
+                    // The changes are over when somebody counts them, and the server keeps whose they were.
+                    needs_live_episode: false,
+                    prompt: Some(|| message!("incident.mysql.conflict_losers.question")),
+                    missing_right: Some(|| message!("incident.mysql.conflict_losers.missing_right")),
+                    without_answer: |why| message!("incident.mysql.conflict_losers.without_answer", why = why),
+                },
+            }),
         }
     }
 
@@ -113,6 +136,10 @@ pub enum MysqlPrerequisite<Focus> {
     ReplicaDiffers {
         failure: Box<MysqlChannelFailure>,
     },
+    /// A member had to give up changes between two reads.
+    WritesGivenUp {
+        interval: Box<ReplicationMemberInterval>,
+    },
 }
 
 impl<Focus> MysqlPrerequisite<Focus> {
@@ -121,29 +148,25 @@ impl<Focus> MysqlPrerequisite<Focus> {
             Self::ObservedMetadataLockWait { .. } => MysqlQuestion::MetadataLockContext,
             Self::MemberGone { .. } => MysqlQuestion::GroupMemberLog,
             Self::ReplicaDiffers { .. } => MysqlQuestion::ReplicaWriters,
+            Self::WritesGivenUp { .. } => MysqlQuestion::ConflictLosers,
         }
     }
 
     /// The request that waits for the metadata lock.
     pub fn waiting_request(&self) -> Option<&Focus> {
-        match self {
-            Self::ObservedMetadataLockWait { request } => Some(request),
-            Self::MemberGone { .. } | Self::ReplicaDiffers { .. } => None,
-        }
+        if let Self::ObservedMetadataLockWait { request } = self { Some(request) } else { None }
     }
 
     pub fn member_loss(&self) -> Option<&GroupMemberLoss> {
-        match self {
-            Self::MemberGone { loss } => Some(loss),
-            Self::ObservedMetadataLockWait { .. } | Self::ReplicaDiffers { .. } => None,
-        }
+        if let Self::MemberGone { loss } = self { Some(loss) } else { None }
     }
 
     pub fn stopped_channel(&self) -> Option<&MysqlChannelFailure> {
-        match self {
-            Self::ReplicaDiffers { failure } => Some(failure),
-            Self::ObservedMetadataLockWait { .. } | Self::MemberGone { .. } => None,
-        }
+        if let Self::ReplicaDiffers { failure } = self { Some(failure) } else { None }
+    }
+
+    pub fn given_up_writes(&self) -> Option<&ReplicationMemberInterval> {
+        if let Self::WritesGivenUp { interval } = self { Some(interval) } else { None }
     }
 }
 
@@ -232,9 +255,11 @@ culprit_protocol::own_answers! {
         MetadataLockContext(MetadataLockContextAnswer) => MetadataLockContext,
         GroupMemberLog(MemberLogAnswer) => GroupMemberLog,
         ReplicaWriters(ReplicaWritersAnswer) => ReplicaWriters,
+        ConflictLosers(ConflictLosersAnswer) => ConflictLosers,
     }
     {
-        /// They are about a request that waits for a lock, a member of the group and the rows of a replica.
+        /// They are about a request that waits for a lock, a member of the group, the rows of a replica and changes that
+        /// are over.
         fn came_too_late(&self) -> bool {
             false
         }
@@ -248,6 +273,7 @@ culprit_protocol::own_answers! {
                 Self::MetadataLockContext(_) => vec![crate::incident_history::metadata_lock_context()],
                 Self::GroupMemberLog(answer) => vec![answer.words()],
                 Self::ReplicaWriters(answer) => answer.words(),
+                Self::ConflictLosers(answer) => answer.words(),
             }
         }
 
@@ -255,7 +281,7 @@ culprit_protocol::own_answers! {
         fn without_capture(&self) -> Option<Message> {
             match self {
                 Self::MetadataLockContext(_) => Some(crate::incident_history::missing_metadata_lock_context()),
-                Self::GroupMemberLog(_) | Self::ReplicaWriters(_) => None,
+                Self::GroupMemberLog(_) | Self::ReplicaWriters(_) | Self::ConflictLosers(_) => None,
             }
         }
     }

@@ -26,6 +26,7 @@ use tokio_util::sync::CancellationToken;
 
 pub(super) mod archive;
 mod failures;
+pub(super) mod group_conflicts;
 pub(super) mod group_members;
 pub(super) mod log_rates;
 pub(super) mod node_work;

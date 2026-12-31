@@ -374,7 +374,7 @@ class WhatTheScriptPutThere(unittest.TestCase):
 
     def test_a_question_has_to_name_who_has_the_lock_and_who_waits_for_it(self):
         there = lambda read, stage="open_case": [one.least for one in mysql.planted(mysql.SIZES["group"], stage)[read]]
-        self.assertEqual([there(read) for read in (*mysql.QUESTIONS, "mysql.group-member-log")], [[1, 1], [2], [1], [1], [1]])
+        self.assertEqual([there(read) for read in (*mysql.QUESTIONS, mysql.CONFLICTS, "mysql.group-member-log")], [[1, 1], [2], [1], [1], [1], [1]])
         self.assertEqual(there("mysql.group-replication", "quiet"), [3], "all members of the group")
 
     def test_the_session_that_locked_a_table_is_in_the_way_without_a_transaction(self):
@@ -426,6 +426,24 @@ class WhatTheScriptPutThere(unittest.TestCase):
                     self.assertEqual(sum("SET state" in text for text in sent), 20, "the server counts for each login")
             self.assertIn("RESET", sent[-1])
             self.assertEqual(docker.call_args.args[0][:3], ["docker", "rm", "--force"])
+
+    def test_two_members_change_the_same_rows_until_the_question_has_its_answer(self):
+        for size, image, counted in (("group", "mysql:8.4", "ERROR_NUMBER = 3101"), ("cluster", "mariadb:11.8", "statement/sql/commit")):
+            one, sent, asked = server(size, image), [], []
+            one.size = {**one.size, "logins": 12}
+            one.alone = True
+            with patch.object(one, "client", side_effect=lambda text, *options, **_: sent.append((text, options)) or done(out="3\n")):
+                with mysql.WriteConflicts(one, 3307) as conflicts:
+                    asked.append((one.alone, conflicts.fight.is_alive()))
+                self.assertFalse(conflicts.fight.is_alive())
+            self.assertEqual((asked, one.alone), ([(False, True)], True))
+            changes = {options for text, options in sent if text.startswith("START TRANSACTION")}
+            self.assertEqual(changes, {("--force", f"--user=app_{number}", f"--port={port}") for number in range(10) for port in (3306, 3307)})
+            self.assertTrue(any(counted in text for text, _ in sent), size)
+            self.assertEqual(sum(text == "SELECT 1;" for text, _ in sent), 12, "the server counts for each login")
+
+    def test_only_a_server_with_a_second_member_is_asked_who_lost_against_it(self):
+        self.assertEqual([name for name, size in mysql.SIZES.items() if mysql.CONFLICTS in size.get("reads", ())], ["cluster", "group"])
 
     def test_a_server_that_saw_no_deadlock_stops_the_run(self):
         one = server()

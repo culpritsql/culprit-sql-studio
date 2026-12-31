@@ -19,6 +19,7 @@ pub mod capture_dataset;
 pub mod catalog;
 mod check_list;
 pub mod checks;
+pub mod conflict_losers;
 mod connection_churn;
 pub mod connection_clients;
 pub mod connection_limit_words;

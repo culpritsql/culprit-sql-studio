@@ -2,7 +2,9 @@
 //! of its database in the place of a `?`, see `activity::of_database`.
 use super::{Flavor, Server};
 use crate::{
-    activity as sessions, galera as cluster,
+    activity as sessions,
+    conflict_losers::ConflictTrace,
+    galera as cluster,
     grants::SHOW_GRANTS_SQL,
     group_replication as group,
     innodb_transactions::{gaps, lists::InnodbLists},
@@ -170,6 +172,14 @@ pub(super) fn error_log(_: &ReadDeclaration, _: Server<'_>) -> Statements {
 pub(super) fn member_log(_: &ReadDeclaration, _: Server<'_>) -> Statements {
     let mut statements = instance_context(log::CONTEXT_SQL, Flavor::Mysql);
     statements.push(crate::member_log::query());
+    Ok(statements)
+}
+
+pub(super) fn conflict_losers(_: &ReadDeclaration, server: Server<'_>) -> Statements {
+    let mut statements = vec![instance::PLATFORM_SQL.to_owned()];
+    // Without one the read ends there.
+    statements.extend(server.configuration());
+    statements.extend([server.started(), ConflictTrace::of(server.flavor).query().into()]);
     Ok(statements)
 }
 

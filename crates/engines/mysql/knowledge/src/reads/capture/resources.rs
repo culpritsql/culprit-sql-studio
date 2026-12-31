@@ -26,6 +26,6 @@ async fn identify<R: QueryRead>(reader: &mut R) -> Result<(instance::Identity, V
     Ok((identity, reads, platform.observed_at))
 }
 
-fn unsupported() -> Error {
+pub(super) fn unsupported() -> Error {
     Error::new(ErrorCode::Unsupported, message!("collection.unsupported"))
 }

@@ -275,9 +275,12 @@ fn refused(error: &Error) -> Value {
     json!({"message": error.message, "hint": error.hint, "detail": error.detail, "diagnostic": error.diagnostic()})
 }
 
+fn refusal(error: Option<&Error>) -> Option<&SourceRefusal> {
+    error?.diagnostic()?.refusal.as_ref()
+}
+
 fn needs_another_release(error: Option<&Error>) -> bool {
-    let refusal = error.and_then(Error::diagnostic).and_then(|found| found.refusal.as_ref());
-    matches!(refusal, Some(SourceRefusal::UnapprovedRelease { .. }))
+    matches!(refusal(error), Some(SourceRefusal::UnapprovedRelease { .. }))
 }
 
 #[tokio::test]

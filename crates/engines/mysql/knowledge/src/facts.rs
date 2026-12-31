@@ -6,15 +6,17 @@ mod source;
 use culprit_check_kit::incident_limit::{Extent, FailureWeight};
 use culprit_check_kit::sections::failures::RecordedFailure;
 use culprit_model::MeasurementScope;
-use culprit_protocol::StateSnapshotDescription;
 use culprit_protocol::capture_history::RecordedRead;
+use culprit_protocol::{DiagnosticEvidenceRef, StateSnapshotDescription};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
+    conflict_losers::{CONFLICT_LOSERS_SOURCE, ConflictLosers},
     galera::{ClusterHealth, MariadbGaleraMetadata, MariadbGaleraPoint},
     group_replication::{MysqlGroupMember, MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint},
     jobs::{MysqlEventsMetadata, MysqlEventsSnapshot, MysqlScheduledEvent},
+    member_history::{self, ReplicationMemberReading},
     member_log::{GroupMemberLog, MEMBER_LOG_SOURCE},
     metadata_locks::MetadataLockContextDescription,
     native_failures::error_log::{MysqlErrorLogObservation, MysqlErrorLogSnapshot},
@@ -60,6 +62,7 @@ pub enum MysqlFact<Row, Read, Focus> {
     SourceQuestion(MysqlQuestion),
     GroupMemberLog(Box<GroupMemberLog>),
     ReplicaWriters(Box<ReplicaWriters>),
+    ConflictLosers(Box<ConflictLosers>),
     ThreadGroupSession(Box<ThreadGroupSession>),
 }
 
@@ -150,6 +153,7 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
             Self::MariadbGalera(point) => point.source(),
             Self::GroupMemberLog(_) => MEMBER_LOG_SOURCE,
             Self::ReplicaWriters(_) => REPLICA_WRITERS_SOURCE,
+            Self::ConflictLosers(_) => CONFLICT_LOSERS_SOURCE,
             Self::ThreadGroupSession(_) => sessions::SOURCE,
             _ => return Err(crate::invalid()),
         };
@@ -166,6 +170,7 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
             Self::CurrentRequestWork(point) => point.key(),
             Self::GroupMemberLog(log) => log.key(),
             Self::ReplicaWriters(found) => found.key(),
+            Self::ConflictLosers(found) => found.key(),
             Self::ThreadGroupSession(session) => Ok(session.key().into()),
             _ => Err(crate::invalid()),
         }
@@ -183,6 +188,7 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
             | Self::MysqlGroupReplication(_)
             | Self::GroupMemberLog(_)
             | Self::ReplicaWriters(_)
+            | Self::ConflictLosers(_)
             | Self::MariadbGalera(_)
             | Self::SessionMemory(_) => {}
             // What a read was asked. The request in it comes from a row that is already in the archive.
@@ -251,6 +257,22 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
         if let Self::ReplicaWriters(found) = self { Some(found) } else { None }
     }
 
+    pub fn conflict_losers(&self) -> Option<&ConflictLosers> {
+        if let Self::ConflictLosers(found) = self { Some(found) } else { None }
+    }
+
+    /// What a member of a group or a cluster counted, if this row has it.
+    pub fn member_reading(&self, reference: &DiagnosticEvidenceRef) -> Option<ReplicationMemberReading> {
+        match self {
+            Self::MysqlGroupReplication(point) => match point.as_ref() {
+                MysqlGroupReplicationPoint::Statistics(counted) => member_history::group_reading(counted, reference),
+                MysqlGroupReplicationPoint::Member(_) => None,
+            },
+            Self::MariadbGalera(point) => member_history::galera_reading(point, reference),
+            _ => None,
+        }
+    }
+
     pub fn thread_group_session(&self) -> Option<&ThreadGroupSession> {
         if let Self::ThreadGroupSession(session) = self { Some(session) } else { None }
     }
@@ -277,6 +299,7 @@ impl<Row, Read, Focus> culprit_protocol::SamplePayload for MysqlFact<Row, Read, 
             | Self::MariadbGalera(_)
             | Self::GroupMemberLog(_)
             | Self::ReplicaWriters(_)
+            | Self::ConflictLosers(_)
             | Self::ThreadGroupSession(_)
             | Self::SessionMemory(_) => MeasurementScope::Server,
             _ => MeasurementScope::Database,
@@ -293,6 +316,7 @@ impl<Row, Read, Focus> culprit_protocol::SamplePayload for MysqlFact<Row, Read, 
             Self::CurrentRequestWork(point) => point.is_valid(),
             Self::GroupMemberLog(log) => source == MEMBER_LOG_SOURCE && log.is_valid(),
             Self::ReplicaWriters(found) => source == REPLICA_WRITERS_SOURCE && found.is_valid(),
+            Self::ConflictLosers(found) => source == CONFLICT_LOSERS_SOURCE && found.is_valid(),
             Self::ThreadGroupSession(session) => source == sessions::SOURCE && session.is_valid(),
             _ => false,
         }

@@ -1,6 +1,7 @@
 //! The selected native rows and coverage before the host binds a retained snapshot.
 
 use crate::{
+    conflict_losers::ConflictLosers,
     galera::{MariadbGaleraMetadata, MariadbGaleraPoint},
     group_replication::{MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint},
     jobs::EventAcquisition,
@@ -52,6 +53,11 @@ pub enum FrozenCapture {
     MemberLog {
         owner: InstanceCapture,
         log: Box<GroupMemberLog>,
+        coverage: StateSourceCoverage,
+    },
+    ConflictLosers {
+        owner: InstanceCapture,
+        found: Box<ConflictLosers>,
         coverage: StateSourceCoverage,
     },
     ReplicaWriters {

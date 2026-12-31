@@ -34,8 +34,11 @@ pub const STORAGE_ENGINE_WAITS: Responsibility = Responsibility::OneOf {
     unknown: || message!("who.mysql.innodb"),
 };
 
-/// Writes on two members changed the same rows, and one of them was given up.
-pub const WRITE_CONFLICTS: Responsibility = Responsibility::Unnamed { missing: || message!("who.mysql.conflicts") };
+/// Writes on two members changed the same rows, and one of them was given up. No server records whose write won.
+pub const WRITE_CONFLICTS: Responsibility = Responsibility::OneOf {
+    who: &[Suspect::Part(DerivedPartKind::Login, PartEvidence::Likely)],
+    unknown: || message!("who.mysql.conflicts"),
+};
 
 /// The cluster stopped its writes until the slowest member had caught up.
 pub const FLOW_CONTROL: Responsibility = Responsibility::OneOf {

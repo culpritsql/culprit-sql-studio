@@ -245,7 +245,7 @@ impl DeclaredCase for ReplicationMemberInterval {
     const KIND: CaseKind<Self> = CaseKind {
         of: TroubleOf::Server,
         opened_by: &[crate::questions::GROUP_REPLICATION, crate::questions::GALERA],
-        asks: Asks::OwnReport,
+        asks: Asks::Reads(&["mysql.conflict-losers"]),
         limit: IncidentLimit::COUNTER,
         responsible: crate::who::WRITE_CONFLICTS,
         names: &[Names::Part {

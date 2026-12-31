@@ -17,4 +17,5 @@ pub mod thread_pool;
 pub mod profile;
 pub mod resources;
 
+pub mod conflict_losers;
 pub mod database;

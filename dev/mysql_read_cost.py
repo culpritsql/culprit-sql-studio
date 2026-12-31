@@ -49,21 +49,24 @@ OWN_READS = {"mysql": ("mysql.native-failures", "mysql.group-replication"), "mar
 # These need the name of a session or a member, so the collector asks them about an open incident. The script makes the trouble.
 QUESTIONS = ("mysql.blocking", "mysql.metadata-lock-context", "mysql.current-request-work", "mysql.replica-writers")
 GROUP_READS = ("mysql.group-replication", "mysql.group-member-log")
+# Only where several members take writes can one lose against another.
+CONFLICTS = "mysql.conflict-losers"
 # These look into files. All others only ask what the server has in its memory anyway.
 CATALOGS = ("mysql.tables", "mysql.indexes", "mysql.sequences")
 # `digests` are the statements that the server knows apart, and `places` how many it has room for. By default it's 10,000 or fewer. Each
 # table has a column that counts by itself. `log` is the number of lines in the error log. The last two sizes are for what needs other
-# options of the server, and for its reads only. `logins` have changed rows, because the server counts that for each. MariaDB is one member of a Galera cluster there and has a pool of threads, and MySQL is
-# one of three members of a group.
+# options of the server, and for its reads only. MariaDB is one member of a Galera cluster there and has a pool of threads, and MySQL is
+# one of three members of a group. `logins` have changed rows, because the server counts that for each. With 1,000 of them and as many
+# sessions, the question about them reaches its time limit.
 SIZES = {
     "small": dict(tables=100, digests=500, places=10000, sessions=20, others=100, waiting=4, connections=151, channels=2, log=200, memory_gb=4, logins=20, answers=True),
     "medium": dict(tables=2000, digests=9000, places=10000, sessions=200, others=1000, waiting=40, connections=1500, channels=6, log=5000, memory_gb=4, logins=200),
-    "large": dict(tables=10000, digests=45000, places=50000, sessions=1000, others=4000, waiting=200, connections=5500, channels=30, log=30000, memory_gb=8, logins=1000),
+    "large": dict(tables=10000, digests=45000, places=50000, sessions=1000, others=4000, waiting=200, connections=5500, channels=30, log=30000, memory_gb=8, logins=200),
     "sequences": dict(tables=20000, digests=500, places=10000, sessions=20, others=100, waiting=4, connections=151, channels=0, log=200, memory_gb=4, logins=20),
-    "cluster": dict(tables=100, digests=500, places=10000, sessions=1000, waiting=200, connections=1500, channels=0, log=200, memory_gb=8,
-                    groups=128, product="mariadb", reads=OWN_READS["mariadb"], answers=True),
-    "group": dict(tables=100, digests=500, places=10000, sessions=20, waiting=4, connections=151, channels=0, log=30000, memory_gb=4,
-                  members=3, product="mysql", reads=GROUP_READS, answers=True),
+    "cluster": dict(tables=100, digests=500, places=10000, sessions=1000, waiting=200, connections=1500, channels=0, log=200, memory_gb=8, logins=200,
+                    groups=128, product="mariadb", reads=(*OWN_READS["mariadb"], CONFLICTS), answers=True),
+    "group": dict(tables=100, digests=500, places=10000, sessions=20, waiting=4, connections=151, channels=0, log=30000, memory_gb=4, logins=1000,
+                  members=3, product="mysql", reads=(*GROUP_READS, CONFLICTS), answers=True),
 }
 # A request that runs this long opens an incident by itself.
 LONG_REQUEST_SECONDS = 310
@@ -180,6 +183,7 @@ def planted(size, stage, product="mysql"):
         "mysql.current-request-work": [Planted("mysql-current-request-work", asked, "request")],
         # Those with the most rows come first, and the answer says so if it has no room for more.
         "mysql.replica-writers": [Planted("mysql-replica-writers", asked, "login that changed rows", rows_with(None, r'"app_\d+"'), even_if_cut=True)],
+        CONFLICTS: [Planted("mysql-conflict-losers", asked, "login that had to give up a change", rows_with(None, r'"app_\d+"'), even_if_cut=True)],
         "mysql.group-member-log": [Planted("mysql-group-member-log", int(stage == "open_case"), "member that left", rows_with(None, '"removed"'))],
         "mariadb.galera": [Planted("mariadb-galera", int("groups" in size), "member")],
         # A group that takes its work isn't in the list.
@@ -342,6 +346,7 @@ class Server(read_cost.Container):
         self.program = "mariadb" if self.product == "mariadb" else "mysql"
         # Whether nothing but the reads runs, and whether the stage lists statements and locks.
         self.alone, self.listing, self.watching, self.before = False, False, False, {}
+        self.has_to_be_there = None
         # Since when the server's own log has every statement of the latest run, or nothing while it doesn't log.
         self.logging, self.counting_since = False, None
 
@@ -567,12 +572,14 @@ SET GLOBAL innodb_lock_wait_timeout = 1000000;""")
 
     def start_counting(self):
         self.settle()
-        # The numbers of the other logins are in another table, and stay.
+        # The numbers of the other logins are in another table, and stay. Only MariaDB's question about conflicts asks for the ones in this table.
         # The other members of a group don't have the script's own tables.
         self.sql(f"SET sql_log_bin = 0; TRUNCATE performance_schema.events_statements_summary_by_account_by_event_name; TRUNCATE {FILE_WAITS};"
                  + ("FLUSH USER_STATISTICS;" if self.product == "mariadb" else "")
                  + ("TRUNCATE performance_schema.events_statements_history_long;" if self.listing else "")
                  + ("TRUNCATE measuring.seen;" if self.watching else ""))
+        if self.has_to_be_there:
+            self.wait_for(self.has_to_be_there, "the trouble that the read asks about")
         self.before = self.server_counters()
         self.counting_since = self.sql("SELECT NOW(6)", "--skip-column-names").strip()
 
@@ -920,8 +927,10 @@ class Group:
 
 
 class ClusterMember:
-    """A second server of the Galera cluster, on the address of the first one with ports of its own. It takes no copy of the data, because nobody
-    writes any more."""
+    """A second server of the Galera cluster, on the address of the first one with ports of its own. It copies all data first, because without
+    a copy it can't change anything."""
+
+    PORT = 3307
 
     def __init__(self, server):
         self.server, self.name = server, f"{server.name}-member-2"
@@ -932,12 +941,12 @@ class ClusterMember:
 
     def __enter__(self):
         subprocess.run(["docker", "run", "--detach", "--name", self.name, "--network", f"container:{self.server.name}", "--memory", "2g", "-e", "MYSQL_ROOT_PASSWORD",
-                        self.server.image, *self.options(self.server.library), "--port=3307", "--server-id=2", "--wsrep-cluster-address=gcomm://127.0.0.1:4567", "--wsrep-sst-method=skip",
+                        self.server.image, *self.options(self.server.library), f"--port={self.PORT}", "--server-id=2", "--wsrep-cluster-address=gcomm://127.0.0.1:4567", "--wsrep-sst-method=rsync",
                         "--wsrep-node-address=127.0.0.1:5567", "--wsrep-sst-receive-address=127.0.0.1:5444",
                         "--wsrep-provider-options=base_port=5567;gmcast.listen_addr=tcp://127.0.0.1:5567;ist.recv_addr=127.0.0.1:5568"],
                        check=True, stdout=subprocess.DEVNULL, env={**os.environ, "MYSQL_ROOT_PASSWORD": self.server.password})
         try:
-            self.server.wait_for(while_it_runs(self.name, lambda: self.members() == 2), "the second member of the cluster")
+            self.server.wait_for(while_it_runs(self.name, self.has_the_data), "the second member of the cluster")
         except (RuntimeError, TimeoutError):
             self.server.show(["docker", "logs", "--tail", "60", self.name])
             self.__exit__()
@@ -947,12 +956,80 @@ class ClusterMember:
     def members(self):
         return self.server.number("SELECT VARIABLE_VALUE FROM information_schema.GLOBAL_STATUS WHERE VARIABLE_NAME = 'wsrep_cluster_size'")
 
+    def has_the_data(self):
+        return "Synced" in self.server.client("SHOW GLOBAL STATUS LIKE 'wsrep_local_state_comment';", f"--port={self.PORT}").stdout
+
     def leaves(self):
         subprocess.run(["docker", "stop", self.name], check=True, stdout=subprocess.DEVNULL)
         self.server.wait_for(lambda: self.members() == 1, "a cluster with one member again")
 
     def __exit__(self, *_):
         subprocess.run(["docker", "rm", "--force", "--volumes", self.name], check=False, stdout=subprocess.DEVNULL)
+
+
+def let_logins_in(server, sends):
+    """As many logins as the size has. Each connects once and sends what `sends` says for its number, because the server counts for each login."""
+    names = [f"app_{number}" for number in range(server.size["logins"])]
+    server.sql("\n".join(f"CREATE USER '{name}'@'%' IDENTIFIED BY '{server.password}'; GRANT SELECT, UPDATE ON {DATABASE}.* TO '{name}'@'%';" for name in names))
+    with ThreadPoolExecutor(read_cost.PROCESSORS) as sessions:
+        sent = list(sessions.map(lambda place: server.client(sends(place), f"--user={names[place]}"), range(len(names))))
+    if failed := [one.stderr for one in sent if one.returncode]:
+        raise RuntimeError(f"{len(failed)} logins couldn't do their part: {server.redacted(failed[0])}")
+    return names
+
+
+class WriteConflicts:
+    """The same logins change the same rows on two members all the time, so each member has to give up some of their changes. The case only opens
+    with the second list, five minutes after the first one."""
+
+    LOGINS, CHANGES, SECONDS_BETWEEN = 10, 200, 1
+
+    def __init__(self, server, other_port):
+        self.server, self.ports, self.over = server, (3306, other_port), threading.Event()
+
+    def __enter__(self):
+        server = self.server
+        server.sql("CREATE TABLE fought(id INT PRIMARY KEY, changes INT NOT NULL);"
+                   f"INSERT INTO fought VALUES {', '.join(f'({number}, 0)' for number in range(self.LOGINS))};")
+        self.names = let_logins_in(server, lambda _: "SELECT 1;")
+        # What the whole server counts isn't about a read now.
+        self.was_alone, server.alone = server.alone, False
+        server.has_to_be_there = self.is_there
+        self.fight = threading.Thread(target=self.keep_fighting)
+        self.fight.start()
+        try:
+            server.wait_for(self.is_there, "a change that lost against another member")
+        except (RuntimeError, TimeoutError):
+            self.__exit__()
+            raise
+        return self
+
+    def keep_fighting(self):
+        both = [(port, number) for number in range(self.LOGINS) for port in self.ports]
+        with ThreadPoolExecutor(len(both)) as sessions:
+            while not self.over.is_set():
+                list(sessions.map(self.change_a_row, both))
+                self.over.wait(self.SECONDS_BETWEEN)
+
+    def change_a_row(self, who):
+        port, number = who
+        change = f"START TRANSACTION; UPDATE fought SET changes = changes + 1 WHERE id = {number}; COMMIT;\n"
+        # It goes on after an error, as an application that tries again.
+        self.server.client(change * self.CHANGES, "--force", f"--user={self.names[number]}", f"--port={port}")
+
+    def is_there(self):
+        return self.given_up() > 0
+
+    def given_up(self):
+        if self.server.product == "mysql":
+            return self.server.number("SELECT SUM_ERROR_RAISED FROM performance_schema.events_errors_summary_global_by_error WHERE ERROR_NUMBER = 3101")
+        return self.server.number("SELECT COALESCE(SUM(SUM_ERRORS), 0) FROM performance_schema.events_statements_summary_by_account_by_event_name "
+                                  "WHERE EVENT_NAME = 'statement/sql/commit' AND USER LIKE 'app%'")
+
+    def __exit__(self, *_):
+        self.over.set()
+        self.fight.join()
+        self.server.alone, self.server.has_to_be_there = self.was_alone, None
 
 
 class StoppedReplica:
@@ -973,20 +1050,10 @@ class StoppedReplica:
         now = table(said.stdout if said.returncode == 0 else self.source("SHOW MASTER STATUS;"))[0]
         return now["FILE"], int(now["POSITION"])
 
-    def let_logins_change_rows(self):
-        """Each changes a few hundred rows, one after the other in tables of their own, so nobody waits for anybody."""
-        names = [f"app_{number}" for number in range(self.server.size["logins"])]
-        self.server.sql("\n".join(f"CREATE USER '{name}'@'%' IDENTIFIED BY '{self.server.password}'; GRANT SELECT, UPDATE ON {DATABASE}.* TO '{name}'@'%';" for name in names))
-        # The script itself uses the tables with lower numbers.
-        change = lambda place: f"UPDATE t_{31 + place % 70} SET state = 1 - state;" * 20
-        with ThreadPoolExecutor(read_cost.PROCESSORS) as sessions:
-            changed = list(sessions.map(lambda place: self.server.client(change(place), f"--user={names[place]}"), range(len(names))))
-        if failed := [one.stderr for one in changed if one.returncode]:
-            raise RuntimeError(f"{len(failed)} logins couldn't change rows: {self.server.redacted(failed[0])}")
-
     def __enter__(self):
         server = self.server
-        self.let_logins_change_rows()
+        # Each changes a few hundred rows in one of the tables that the script itself doesn't use, so nobody waits for anybody for long.
+        let_logins_in(server, lambda place: f"UPDATE t_{31 + place % 70} SET state = 1 - state;" * 20)
         subprocess.run(["docker", "run", "--detach", "--name", self.name, "--network", f"container:{server.name}", "--memory", "2g", "-e", "MYSQL_ROOT_PASSWORD",
                         "-e", f"MYSQL_DATABASE={DATABASE}", server.image, "--log-bin=source", "--server-id=2", f"--port={self.PORT}", *(["--mysqlx=OFF"] if self.is_mysql else [])],
                        check=True, stdout=subprocess.DEVNULL, env={**os.environ, "MYSQL_ROOT_PASSWORD": server.password})
@@ -1131,12 +1198,16 @@ def measure_group(server, stage, reads, rounds):
     """The list of the members, and what the server logged about one that left."""
     server.begin_again()
     with Group(server) as group:
-        lists = [read for read in reads if read != "mysql.group-member-log"]
+        lists = [read for read in reads if read not in ("mysql.group-member-log", CONFLICTS)]
         if lists:
             stage("quiet", lists, rounds)
             with Watch(server):
                 stage("detail", lists, 1, answers=True)
-        if log := [read for read in reads if read not in lists]:
+        if CONFLICTS in reads:
+            # Only the first member takes writes until now, so nobody could lose.
+            server.sql("SELECT group_replication_switch_to_multi_primary_mode();")
+            measure_conflicts(server, stage, group.port(2), rounds)
+        if log := [read for read in reads if read == "mysql.group-member-log"]:
             server.start_counting()
             with ThreadPoolExecutor(1) as beside:
                 left = beside.submit(group.loses_one)
@@ -1148,12 +1219,23 @@ def measure_group(server, stage, reads, rounds):
                 stage("after_one_left", lists, 1, answers=True)
 
 
-def measure_second_member(server, stage):
+def measure_conflicts(server, stage, other_port, rounds):
+    """Five minutes pass before the case is open, so its answers are kept while they are measured."""
+    with WriteConflicts(server, other_port):
+        stage("open_case", [CONFLICTS], rounds, polls=CASE_POLLS, answers=True, only_answers=False)
+
+
+def measure_second_member(server, stage, reads, rounds):
     """One more server joins the cluster and leaves it again. The numbers of the first one don't change by that, so only its answers count."""
+    list_of_members = [read for read in reads if read == "mariadb.galera"]
     with ClusterMember(server) as second:
-        stage("with_a_second_member", ["mariadb.galera"], 1, answers=True)
+        if list_of_members:
+            stage("with_a_second_member", list_of_members, 1, answers=True)
+        if CONFLICTS in reads:
+            measure_conflicts(server, stage, second.PORT, rounds)
         second.leaves()
-        stage("after_one_left", ["mariadb.galera"], 1, answers=True)
+        if list_of_members:
+            stage("after_one_left", list_of_members, 1, answers=True)
 
 
 def per_call(before, after):
@@ -1203,7 +1285,8 @@ def measure(server, harness, reads, rounds, keep):
     if server.size.get("members"):
         measure_group(server, stage, reads, rounds)
         return {"reads": found, "answers": kept}
-    questions, reads = [read for read in reads if read in QUESTIONS], [read for read in reads if read not in QUESTIONS]
+    in_a_cluster = [read for read in reads if read in ("mariadb.galera", CONFLICTS)] if "groups" in server.size else []
+    questions, reads = [read for read in reads if read in QUESTIONS], [read for read in reads if read not in (*QUESTIONS, CONFLICTS)]
     for read in [read for read in reads if read in CATALOGS]:
         server.begin_again()
         server.list_statements(True)
@@ -1214,26 +1297,30 @@ def measure(server, harness, reads, rounds, keep):
         stage("before", reads, 1, answers=True)
     server.make_troubles()
     server.nobody_costs_nothing()
-    with Sessions(server, "idle", "SELECT SLEEP(86400)", server.size["sessions"]):
-        stage("quiet", reads, rounds)
-        # A replica often takes no writes from others. On MySQL this one refuses an administrator's too, and sets the other as well.
-        server.sql(f"SET GLOBAL {'super_read_only' if server.product == 'mysql' else 'read_only'} = ON;")
-        stage("read_only", reads, 1)
-        server.sql("SET GLOBAL read_only = OFF;")
-        server.alone = False
-        holder, waiting, steady = workload(server)
-        with holder, waiting, steady:
-            before, used, started = server.work(), server.processor_seconds(), time.monotonic()
-            time.sleep(20)
-            busy = 100 * (server.processor_seconds() - used) / (time.monotonic() - started) / read_cost.PROCESSORS
-            between = server.work()
-            stage("beside", reads, rounds)
-            workload_took = {"alone": per_call(before, between), "beside_the_reads": per_call(between, server.work())}
-            with Watch(server):
-                stage("detail", reads, 2, answers=True)
-        table, new_table, in_use, renames = changes_of_tables(server)
-        with table, new_table, in_use, renames:
-            stage("waits_for_a_change", reads, 1)
+    busy, workload_took = None, None
+    # A question about an open case makes its own trouble.
+    if reads:
+        with Sessions(server, "idle", "SELECT SLEEP(86400)", server.size["sessions"]):
+            stage("quiet", reads, rounds)
+            # A replica often takes no writes from others. On MySQL this one refuses an administrator's too, and sets the other as well.
+            server.sql(f"SET GLOBAL {'super_read_only' if server.product == 'mysql' else 'read_only'} = ON;")
+            stage("read_only", reads, 1)
+            server.sql("SET GLOBAL read_only = OFF;")
+            server.alone = False
+            holder, waiting, steady = workload(server)
+            with holder, waiting, steady:
+                before, used, started = server.work(), server.processor_seconds(), time.monotonic()
+                time.sleep(20)
+                busy = round(100 * (server.processor_seconds() - used) / (time.monotonic() - started) / read_cost.PROCESSORS)
+                between = server.work()
+                stage("beside", reads, rounds)
+                workload_took = {"alone": per_call(before, between), "beside_the_reads": per_call(between, server.work())}
+                with Watch(server):
+                    stage("detail", reads, 2, answers=True)
+            table, new_table, in_use, renames = changes_of_tables(server)
+            with table, new_table, in_use, renames:
+                stage("waits_for_a_change", reads, 1)
+    server.alone = False
     if crowded := [read for read in ("mysql.activity", "mysql.operational") if read in reads]:
         crowd = Sessions(server, "idle", f"BEGIN;SELECT changes FROM {DATABASE}.hot WHERE id = 64;SELECT SLEEP(86400)", server.size["sessions"])
         left_open = Statement(server, "START TRANSACTION WITH CONSISTENT SNAPSHOT;\n", name="left open")
@@ -1266,13 +1353,13 @@ def measure(server, harness, reads, rounds, keep):
             stage("stalled", ["mariadb.thread-pool"], 1, answers=True)
     if questions:
         ask_about_cases(server, stage, questions, rounds)
-    if "mariadb.galera" in reads and "groups" in server.size:
-        # The numbers are complete without it.
+    if in_a_cluster:
+        # The numbers of the list are complete without it. If the question about the conflicts has none, the run says so at its end.
         try:
-            measure_second_member(server, stage)
+            measure_second_member(server, stage, in_a_cluster, rounds)
         except (OSError, RuntimeError, TimeoutError, subprocess.CalledProcessError) as error:
             print(f"  no second member of the cluster: {server.redacted(str(error))}", flush=True)
-    return {"answers": kept, "cpu_percent_without_reads": round(busy), "steady_statement_ms": workload_took, "newcomers": newcomers,
+    return {"answers": kept, "cpu_percent_without_reads": busy, "steady_statement_ms": workload_took, "newcomers": newcomers,
             "count_of_own_sessions": own_sessions, "reads": found}
 
 
@@ -1300,14 +1387,15 @@ def main():
     if chosen.record_only:
         result = json.loads(chosen.output.read_text())
     else:
-        reads = chosen.reads or [*READS, *OWN_READS[product], *QUESTIONS, *(GROUP_READS[1:] if product == "mysql" else ())]
+        reads = chosen.reads or [*READS, *OWN_READS[product], *QUESTIONS, CONFLICTS, *(GROUP_READS[1:] if product == "mysql" else ())]
         read_cost.expect_something(reads, planted(SIZES["small"], "quiet", product))
         harness = chosen.harness or read_cost.harness()
         result = {"image": chosen.image, "measured_on": time.strftime("%Y-%m-%d"), "emulated_cpu": False,
                   "budget": read_cost.BUDGET, "sizes": {}}
         for name in sizes:
             size = SIZES[name] | ({"memory_gb": chosen.memory_gb} if chosen.memory_gb else {})
-            some = [read for read in reads if read in size.get("reads", reads) and (read != "mysql.group-member-log" or "members" in size)]
+            alone = "members" not in size and "groups" not in size
+            some = [read for read in reads if read in size.get("reads", reads) and not (alone and read in ("mysql.group-member-log", CONFLICTS))]
             started = time.monotonic()
             with Server(chosen.image, size) as server:
                 result["server"] = server.sql("SELECT VERSION()", "--skip-column-names").strip()

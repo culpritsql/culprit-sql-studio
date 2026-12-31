@@ -151,12 +151,21 @@ fn of_the_server() -> Vec<Trouble> {
         }),
         of_a_whole_server(Trouble {
             title: "Group Replication rolled back at least 10 transactions originating on",
-            who: &["Two members changed the same rows at the same time, and one of the changes was given up."],
+            who: &[
+                "the group has refused a COMMIT of these accounts, because another member had changed the same row first: \
+                 import@10.0.0.7.",
+                "The login import likely had a part in it.",
+            ],
+            asks: &["mysql.conflict-losers"],
             ..trouble("ReplicationMemberChange", "mysql.group-replication", &PRIMARY_PRODUCT)
         }),
         of_a_whole_server(Trouble {
             title: "Galera rejected at least 10 local transactions during certification on",
-            who: &["Two members changed the same rows at the same time, and one of the changes was given up."],
+            who: &[
+                "a COMMIT of these accounts has failed: import@10.0.0.7.",
+                "The login import likely had a part in it.",
+            ],
+            asks: &["mysql.conflict-losers"],
             ..trouble("ReplicationMemberChange", "mariadb.galera", &MARIADB_PRODUCT)
         }),
         of_a_whole_server(Trouble {

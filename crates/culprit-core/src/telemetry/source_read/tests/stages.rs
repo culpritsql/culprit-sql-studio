@@ -50,6 +50,7 @@ fn native_question_policies_preserve_each_saved_position_and_the_activity_source
         NODE_WORK,
         SourceReadQuestion::Postgres(PostgresQuestion::SubscriptionWriters),
         SourceReadQuestion::Mysql(MysqlQuestion::ReplicaWriters),
+        SourceReadQuestion::Mysql(MysqlQuestion::ConflictLosers),
     ];
     let mut declared: Vec<_> = SourceReadQuestion::all().collect();
     declared.sort_by_key(|question| question.policy().order);

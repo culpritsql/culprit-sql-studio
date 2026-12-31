@@ -357,7 +357,11 @@ const ONLY_IN: [(&str, Flavor); 4] = [
 async fn an_open_incident_asks_what_its_engine_declares_for_it() {
     assert_eq!(
         asked_after("mysql.group-replication", false).await,
-        [("GroupMemberGone", "mysql.group-member-log".into())].into()
+        [
+            ("GroupMemberGone", "mysql.group-member-log".into()),
+            ("ReplicationMemberChange", "mysql.conflict-losers".into())
+        ]
+        .into()
     );
     assert_eq!(
         asked_after("mysql.replication", true).await,

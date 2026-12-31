@@ -77,6 +77,7 @@ where
                     MysqlCaptureDataset::Galera
                     | MysqlCaptureDataset::GroupReplication
                     | MysqlCaptureDataset::ThreadPool
+                    | MysqlCaptureDataset::ConflictLosers
                     | MysqlCaptureDataset::GroupMemberLog => ScanUse::NotCollected,
                     MysqlCaptureDataset::SessionMemory | MysqlCaptureDataset::ReplicaWriters => {
                         ScanUse::EvidenceOnly(EvidenceUse::Incidents)
@@ -94,8 +95,10 @@ where
             Native(MysqlCaptureDataset::GroupReplication) => {
                 Some(ScanUse::Read(ScanRead::Facts(group::<_, _, _, _, Row>)))
             }
-            // It answers an incident about a member that its group lacks.
-            Native(MysqlCaptureDataset::GroupMemberLog) => Some(ScanUse::EvidenceOnly(EvidenceUse::Incidents)),
+            // They answer an incident about a member.
+            Native(MysqlCaptureDataset::GroupMemberLog | MysqlCaptureDataset::ConflictLosers) => {
+                Some(ScanUse::EvidenceOnly(EvidenceUse::Incidents))
+            }
             // An incident starts when one of its groups stands still.
             Native(MysqlCaptureDataset::ThreadPool) => Some(ScanUse::EvidenceOnly(EvidenceUse::Incidents)),
             _ => None,

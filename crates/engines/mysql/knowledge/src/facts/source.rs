@@ -189,6 +189,7 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
             | Self::MariadbGalera(_)
             | Self::GroupMemberLog(_)
             | Self::ReplicaWriters(_)
+            | Self::ConflictLosers(_)
             | Self::ThreadGroupSession(_)
             | Self::SessionMemory(_)
             | Self::CurrentRequestWork(_) => false,

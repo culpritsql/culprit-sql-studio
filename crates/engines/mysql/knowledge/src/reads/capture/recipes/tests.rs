@@ -3,6 +3,7 @@ use super::*;
 use crate::{
     activity::SOURCE as ACTIVITY,
     blocking_capture::BlockingCapture,
+    conflict_losers::{ConflictRequest, ConflictTrace},
     frozen_capture::FrozenCapture,
     grants::{self, SHOW_GRANTS_SQL},
     innodb_transactions::{
@@ -298,6 +299,9 @@ impl Session {
                         .with_fields(&[("observed_at", AT.into())]),
                 ]
             }
+            _ if sql == ConflictTrace::of(self.host.flavor()).query() => {
+                vec![named("login", "app").with_fields(&[("host", "10.0.0.7".into())])]
+            }
             replica_writers::LOGINS_SQL => vec![named("login", "import")],
             replica_writers::WHO_MAY_WRITE_SQL => {
                 let may_write = |name: &str| named("variable_name", name).with_fields(&[("value", "OFF".into())]);
@@ -590,6 +594,15 @@ async fn run(read: &ReadDeclaration, session: &mut Session, host: &Host) -> Resu
             database(MemberLog { server, asked }, session, host, &budget).await
         }
         ReadKind::ReplicaWriters => database(ReplicaWritersRead, session, host, &budget).await,
+        ReadKind::ConflictLosers => {
+            let asked = ConflictRequest {
+                trace: ConflictTrace::of(host.flavor()),
+                from: "2019-12-31T23:50:00Z".into(),
+                until: "2019-12-31T23:55:00Z".into(),
+            };
+            let server = identity::resource(host.flavor(), host.member())?;
+            database(ConflictLosersRead { server, asked }, session, host, &budget).await
+        }
         ReadKind::CurrentRequestWork => progress::current_request(session, host, 7, None, &budget).await.map(drop),
         ReadKind::Instance(InstanceRead::NativeFailures) => instance::<NativeFailures>(session, host, &budget).await,
         ReadKind::Instance(InstanceRead::SessionMemory) => instance::<SessionMemory>(session, host, &budget).await,
@@ -750,18 +763,22 @@ fn every_read_sends_exactly_the_statements_of_its_row() {
     }
 }
 
-/// MariaDB counts nothing for its logins until somebody switches it on. The report has to say so, and not that nobody wrote.
+/// MariaDB counts nothing for its logins until somebody switches it on. The report has to say so, and not that nobody did it.
 #[test]
-fn a_replica_that_counts_nothing_for_its_logins_says_what_to_switch_on() {
-    let read = DECLARED.iter().find(|read| matches!(read.kind, ReadKind::ReplicaWriters)).unwrap();
-    for version in ["8.4.6", "11.8.9-MariaDB-ubu2404"] {
-        let host = Host { version, instrumented: false, ..Default::default() };
-        let mut session = Session::within(host, allowed(read));
-        let refused = complete(run(read, &mut session, &host)).unwrap_err();
-        let said = refused.to_string();
-        assert!(said.contains("which logins have changed rows on this server"), "{said}");
-        assert!(said.contains("performance_schema=ON"), "{said}");
-        assert!(!session.sent.iter().any(|sql| sql == replica_writers::LOGINS_SQL), "{version}");
+fn a_server_that_counts_nothing_for_its_logins_says_what_to_switch_on() {
+    for (id, what) in [
+        ("mysql.replica-writers", "which logins have changed rows on this server"),
+        ("mysql.conflict-losers", "whose changes were given up"),
+    ] {
+        let read = DECLARED.iter().find(|read| read.id == id).unwrap();
+        for version in ["8.4.6", "11.8.9-MariaDB-ubu2404"] {
+            let host = Host { version, instrumented: false, ..Default::default() };
+            let mut session = Session::within(host, allowed(read));
+            let said = complete(run(read, &mut session, &host)).unwrap_err().to_string();
+            assert!(said.contains(what) && said.contains("performance_schema=ON"), "{said}");
+            let counted = [replica_writers::LOGINS_SQL, ConflictTrace::of(host.flavor()).query()];
+            assert!(!session.sent.iter().any(|sql| counted.contains(&sql.as_str())), "{id} on {version}");
+        }
     }
 }
 

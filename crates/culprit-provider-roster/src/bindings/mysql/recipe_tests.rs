@@ -1,13 +1,14 @@
 use super::*;
 use crate::mysql::captures::{
-    member_log_tests::member_log_question, own_proof, replica_writers_tests::replica_writers_question,
+    conflict_losers_tests::conflict_losers_question, member_log_tests::member_log_question, own_proof,
+    replica_writers_tests::replica_writers_question,
 };
 use culprit_core::telemetry::SnapshotInput;
 use culprit_core::telemetry::*;
 use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_model::{EngineId, error::ErrorCode};
 use culprit_mysql_knowledge::{
-    capture_dataset::MysqlCaptureDataset as MysqlDataset, reads::capture::recipes::DECLARED,
+    capture_dataset::MysqlCaptureDataset as MysqlDataset, reads::Flavor, reads::capture::recipes::DECLARED,
     source_question::MysqlQuestion,
 };
 use culprit_portable_roster::engine_ids;
@@ -67,6 +68,9 @@ fn foreign_dataset(name: &str) -> SnapshotDataset {
 fn request(recipe: &RecipeDescriptor) -> CollectionRequest {
     if recipe.selector == SourceReadQuestion::Mysql(MysqlQuestion::GroupMemberLog).selector() {
         return CollectionRequest { budget: CollectionBudget::default(), ..member_log_question() };
+    }
+    if recipe.selector == SourceReadQuestion::Mysql(MysqlQuestion::ConflictLosers).selector() {
+        return CollectionRequest { budget: CollectionBudget::default(), ..conflict_losers_question(Flavor::Mysql) };
     }
     if recipe.selector == SourceReadQuestion::Mysql(MysqlQuestion::ReplicaWriters).selector() {
         return CollectionRequest { budget: CollectionBudget::default(), ..replica_writers_question() };
@@ -244,6 +248,9 @@ fn profiles_reuse_native_caps_and_preserve_every_stricter_caller_dimension() {
     assert!(matches!(log.admission, RecipeAdmission::BuiltinSafety(_)));
     assert_eq!((log.budget.max_queries, log.budget.max_snapshot_rows), (24, 16));
     assert_eq!((log.budget.statement_timeout_ms, log.budget.total_timeout_ms), (1000, 5000));
+    let losers = declarations().into_iter().find(|recipe| recipe.id == "mysql.conflict-losers").unwrap();
+    assert_eq!((losers.budget.max_queries, losers.budget.max_snapshot_rows), (18, 8));
+    assert_eq!((losers.budget.statement_timeout_ms, losers.budget.total_timeout_ms), (1000, 5000));
     let writers = declarations().into_iter().find(|recipe| recipe.id == "mysql.replica-writers").unwrap();
     assert_eq!((writers.budget.max_queries, writers.budget.max_snapshot_rows), (20, 8));
     assert_eq!((writers.budget.statement_timeout_ms, writers.budget.total_timeout_ms), (1000, 5000));

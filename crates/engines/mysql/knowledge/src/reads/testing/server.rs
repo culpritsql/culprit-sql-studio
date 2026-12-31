@@ -1,7 +1,9 @@
 //! A server that answers every scheduled read by the text of its statement. It has all troubles that its product can have,
 //! or one of them, or each of them just below its limit.
 use crate::{
-    activity, digest_history, galera, grants, group_replication, instance,
+    activity,
+    conflict_losers::ConflictTrace,
+    digest_history, galera, grants, group_replication, instance,
     lock_capture::{LATEST_INNODB_STATUS_SQL, printed_time_sql, table_queues::test_support as table_queues},
     lost_read, member_log,
     native_failures::error_log,
@@ -195,6 +197,10 @@ impl Server {
             }
             _ if sql == error_log::query() => self.failures(at),
             _ if sql == member_log::query() => self.removals(at),
+            // Two members changed the same rows, and the import was the one that had to give up.
+            _ if sql == ConflictTrace::of(self.flavor()).query() => {
+                vec![Rec::from_values(vec![("login", "import".into()), ("host", "10.0.0.7".into())])]
+            }
             // Somebody wrote to the replica, and so the source's row was there already.
             replica_writers::LOGINS_SQL => vec![Rec::from_values(vec![("login", "import".into())])],
             _ if sql.contains("SHOW GLOBAL ") => self.variables(sql, at),

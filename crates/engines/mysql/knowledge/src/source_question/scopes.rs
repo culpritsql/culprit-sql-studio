@@ -9,9 +9,9 @@ impl<Row, Read, Focus> OwnQuestionScopes for MysqlFact<Row, Read, Focus> {
         match question {
             // This read writes down whose wait it was asked about. The question alone would lose that.
             AskedQuestion::Own(MysqlQuestion::MetadataLockContext) | AskedQuestion::SecondaryRecovery => None,
-            AskedQuestion::Own(own @ (MysqlQuestion::GroupMemberLog | MysqlQuestion::ReplicaWriters)) => {
-                Some(Self::SourceQuestion(own))
-            }
+            AskedQuestion::Own(
+                own @ (MysqlQuestion::GroupMemberLog | MysqlQuestion::ReplicaWriters | MysqlQuestion::ConflictLosers),
+            ) => Some(Self::SourceQuestion(own)),
         }
     }
 
@@ -35,7 +35,8 @@ mod tests {
     #[test]
     fn a_capture_about_a_whole_server_names_its_question() {
         type Fact = MysqlFact<(), (), ()>;
-        for asked in [MysqlQuestion::GroupMemberLog, MysqlQuestion::ReplicaWriters].map(AskedQuestion::Own) {
+        let of_a_server = [MysqlQuestion::GroupMemberLog, MysqlQuestion::ReplicaWriters, MysqlQuestion::ConflictLosers];
+        for asked in of_a_server.map(AskedQuestion::Own) {
             assert_eq!(Fact::scope(asked).unwrap().asked(), Some(asked));
         }
         assert!(Fact::scope(AskedQuestion::Own(MysqlQuestion::MetadataLockContext)).is_none());

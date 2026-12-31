@@ -49,7 +49,9 @@ impl ReadDeclaration {
 impl ReadKind {
     pub fn subject(self) -> RecipeSubject {
         match self {
-            Self::Instance(_) | Self::GroupMemberLog => RecipeSubject::Shared(SharedResourceKind::Instance),
+            Self::Instance(_) | Self::GroupMemberLog | Self::ConflictLosers => {
+                RecipeSubject::Shared(SharedResourceKind::Instance)
+            }
             Self::Activity
             | Self::Blocking
             | Self::MetadataLocks
@@ -74,6 +76,9 @@ impl ReadKind {
             Self::Instance(read) => TelemetryCollection::Snapshot(read.dataset()),
             Self::GroupMemberLog => {
                 TelemetryCollection::Snapshot(DatasetFields::Native(MysqlCaptureDataset::GroupMemberLog.into()))
+            }
+            Self::ConflictLosers => {
+                TelemetryCollection::Snapshot(DatasetFields::Native(MysqlCaptureDataset::ConflictLosers.into()))
             }
             Self::ReplicaWriters => {
                 TelemetryCollection::Snapshot(DatasetFields::Native(MysqlCaptureDataset::ReplicaWriters.into()))

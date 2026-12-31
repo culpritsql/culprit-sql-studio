@@ -1,6 +1,7 @@
 //! What each of MySQL's questions finds, and what an incident says about it.
 use super::{MetadataLockContextAnswer, MysqlAnswer, MysqlPrerequisite, MysqlQuestion};
 use crate::{
+    conflict_losers::{ConflictLosersAnswer, ConflictRequest},
     diagnostic_incident::MysqlDiagnosticIncident,
     facts::MysqlFact,
     incident_history::missing_metadata_lock_context,
@@ -51,6 +52,7 @@ where
             MysqlQuestion::MetadataLockContext => Self::queue_in(read.read).map(MysqlAnswer::from)?,
             MysqlQuestion::GroupMemberLog => Self::member_log_in(read.read).map(MysqlAnswer::from)?,
             MysqlQuestion::ReplicaWriters => Self::replica_writers_in(read.read).map(MysqlAnswer::from)?,
+            MysqlQuestion::ConflictLosers => Self::conflict_losers_in(read.read).map(MysqlAnswer::from)?,
         };
         let is_asked = <Self as OwnAnswers<Host>>::matches_participant(&answer, proof);
         is_asked.then_some(answer).ok_or_else(|| locate_error!(invalid()))
@@ -71,6 +73,9 @@ where
             (MysqlAnswer::ReplicaWriters(_), MysqlPrerequisite::ReplicaDiffers { failure }) => {
                 differs_from_its_source(failure)
             }
+            (MysqlAnswer::ConflictLosers(answer), MysqlPrerequisite::WritesGivenUp { interval }) => {
+                ConflictRequest::about(interval) == Some(answer.found.request())
+            }
             _ => false,
         }
     }
@@ -84,9 +89,14 @@ where
         let matches = match answer {
             MysqlAnswer::MetadataLockContext(answer) => Self::still_says(answer, read, complete)?,
             // Its only row can be out of the archive by now. The answer has kept what it said.
-            MysqlAnswer::GroupMemberLog(_) | MysqlAnswer::ReplicaWriters(_) if read.rows.missing_singleton() => true,
+            MysqlAnswer::GroupMemberLog(_) | MysqlAnswer::ReplicaWriters(_) | MysqlAnswer::ConflictLosers(_)
+                if read.rows.missing_singleton() =>
+            {
+                true
+            }
             MysqlAnswer::GroupMemberLog(answer) => Self::member_log_in(read)? == **answer,
             MysqlAnswer::ReplicaWriters(answer) => Self::replica_writers_in(read)? == **answer,
+            MysqlAnswer::ConflictLosers(answer) => Self::conflict_losers_in(read)? == **answer,
         };
         matches.then_some(()).ok_or_else(|| locate_error!(invalid()))
     }
@@ -142,6 +152,15 @@ where
     {
         let row = read.single_fact::<Self, _>(Self::replica_writers)?;
         ReplicaWritersAnswer::from_row(read.receipts, row)
+    }
+
+    /// Whose changes were given up, from the only row of the read.
+    fn conflict_losers_in<Host>(read: VerifiedRead<'_, Host>) -> Result<ConflictLosersAnswer>
+    where
+        Host: FollowupHost<Fact: Lends<Self>>,
+    {
+        let row = read.single_fact::<Self, _>(Self::conflict_losers)?;
+        ConflictLosersAnswer::from_row(read.receipts, row)
     }
 
     /// Everybody who has a ticket for the table, and what that says about the queue.
@@ -220,6 +239,7 @@ where
             MysqlAnswer::MetadataLockContext(answer) => answer,
             MysqlAnswer::GroupMemberLog(answer) => return Ok(answer.retained_explanation()),
             MysqlAnswer::ReplicaWriters(answer) => return answer.retained_explanation(),
+            MysqlAnswer::ConflictLosers(answer) => return answer.retained_explanation(),
         };
         // The queue and everybody in it come from the same capture. With a part of it, nobody is named.
         if !reopened.read.is_complete() {
