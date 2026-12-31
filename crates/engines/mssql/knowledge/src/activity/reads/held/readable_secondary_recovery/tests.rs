@@ -124,6 +124,29 @@ async fn actual_local_database_recovery_epoch_and_readonly_ag_redo_bind_the_read
     }
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
+/// Somebody approved a question about one run of the server. If the approval or the question is about another run, nobody
+/// looks for the request.
+#[tokio::test]
+async fn a_question_and_its_approval_are_both_about_the_run_that_answers() {
+    let (origin, scope) = native_origin_and_scope().await;
+    let asked = origin.as_origin();
+    let SourcePartition::InstanceLocal { member, .. } = asked.partition else { panic!("a server of its own") };
+    let another = SourcePartition::InstanceLocal { member: member.clone(), epoch: Some("another start".into()) };
+    let of_another_run = RequestOrigin { partition: &another, ..asked }.into_owned();
+    let elsewhere = LocalResourceReadScope::from_context(&NativeReadContext {
+        target: asked.target.clone(),
+        partition: another.clone(),
+        database_writable: Some(false),
+        observed_from: asked.observed_at.into(),
+        observed_until: asked.observed_at.into(),
+    });
+    for question in [(of_another_run, scope), (origin.clone(), elsewhere.unwrap().into())] {
+        let (read, _, reader) = capture_for(question, replies()).await;
+        assert_eq!(CollectionStop::from_error(&read.err().unwrap()), CollectionStop::SourceChanged);
+        assert_eq!(reader.query_count(), 3, "only who the server is");
+    }
+}
+
 /// The poll saw the whole server, so the connection is in a database that takes writes, and the request reads in another
 /// one. Whether that one is a secondary is only in the rows about it.
 #[tokio::test]

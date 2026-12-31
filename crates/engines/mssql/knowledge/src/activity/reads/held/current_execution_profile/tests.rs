@@ -1,9 +1,11 @@
 //! What SQL Server refuses to show costs only that part of the answer about a running plan.
-use super::super::current_execution_profile_fixture::{native_focus, replies};
-use super::super::current_request_work_fixture::{Io, io};
+use super::super::current_execution_profile_fixture::{focus_on, native_focus, replies};
+use super::super::current_request_work_fixture::{Io, io, origin_on};
+use super::super::database_context::fixture::{epoch_fields, row};
 use super::super::{ActivityReader, IdentityDetail, ReadOptions};
 use crate::activity::reads::held::telemetry::{HeldRequest, statements::execution_budget};
-use crate::local_source::HiddenServer;
+use crate::instance::fixture::azure_metadata;
+use crate::local_source::{Context, HiddenServer};
 use crate::request_work::execution_profile::{
     CurrentExecutionProfileEvidence, ExecutionProfileRead, ExecutionTaskContext, MssqlExecutionOperators,
     MssqlExecutionProfiles, MssqlExecutionProfilesUnavailable, MssqlSelectedWorkers, NativeExecutionPoint,
@@ -163,6 +165,37 @@ async fn an_answer_says_that_its_server_hides_the_start() {
     let hidden = HiddenServer::without_its_start(answer.clone());
     let coverage = ExecutionProfileRead { hidden, ..read }.coverage();
     assert_eq!(coverage.hidden_start.unwrap().answer, answer);
+}
+
+/// Such a server's sessions can only be followed by a login that sees all of them, from the start to the end. The role that
+/// shows the start shows the workers too.
+#[tokio::test]
+async fn a_login_that_loses_its_right_during_the_read_gets_no_profile_of_a_server_that_hides_its_start() {
+    let context = |at: &str, sees_all: bool| {
+        let mut says = epoch_fields(false);
+        says.extend([
+            ("observed_at", Val::Text(at.into())),
+            ("updateability", Val::Text("READ_WRITE".into())),
+            ("database_wide", Val::Int(sees_all.into())),
+        ]);
+        Ok(vec![replace(&row(5), &says)])
+    };
+    let starts = || vec![Ok(vec![azure_metadata()]), context("2020-01-01T06:00:00Z", true)];
+    let owner = Context::read(&mut io(starts()), "fixture.invalid", 1433).await.unwrap();
+    let focus = focus_on(origin_on(&owner, None));
+    for sees_all in [true, false] {
+        let mut between = replies();
+        between[WORKERS_BEFORE] = denied();
+        assert!(between.remove(WORKERS_AFTER).is_ok());
+        let between = between.into_iter().skip(REQUEST).take(MODULE - REQUEST);
+        let rows = starts().into_iter().chain(between).chain([context("2020-01-01T06:00:01Z", sees_all)]);
+        let read = reader(io(rows.collect())).read_current_execution_profile(&focus).await;
+        if sees_all {
+            assert!(read.unwrap().coverage().hidden_start.is_some());
+        } else {
+            assert_eq!(CollectionStop::from_error(&read.err().unwrap()), CollectionStop::SourceChanged);
+        }
+    }
 }
 
 #[tokio::test]

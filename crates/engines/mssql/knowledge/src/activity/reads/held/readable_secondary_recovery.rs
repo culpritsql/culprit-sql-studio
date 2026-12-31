@@ -70,13 +70,9 @@ impl<R: SqlServerSession> ActivityReader<R> {
         let has_no_replay = state == RequestState::SameStatement && left.is_none();
         let after = Box::new(Box::pin(before.recheck(&mut self.io, &self.host, self.port)).await?);
         validate_native(&after, &scope)?;
+        // Both have proved their run of the server, and this compares the two and their connections. The place is the one
+        // that `execution` has accepted.
         let context = scope.native_context(&before, &after)?;
-        if !before.same_source(&after)
-            || !execution.accepts_answer(&context, None)
-            || self.io.connection_generation() != before.connection_generation()
-        {
-            return Err(CollectionStop::SourceChanged.error());
-        }
         if let Some(profile) = profile {
             profile.verify_final(&context, self.io.connection_generation())?;
         }

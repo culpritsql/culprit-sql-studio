@@ -642,6 +642,23 @@ async fn changed_database_epoch_and_regressed_native_clock_cannot_qualify_metada
     }
 }
 
+/// A read that finds no page to look up ends earlier, and it needs the same proof.
+#[tokio::test]
+async fn a_clock_that_goes_back_ends_a_read_without_a_page_too() {
+    for (last, is_proved) in [("2020-01-01T06:00:00Z", true), ("2020-01-01T05:59:59Z", false)] {
+        let ends = replace(&context(), &[("observed_at", Val::Text(last.into()))]);
+        let mut reader = reader(vec![
+            Ok(vec![context()]),
+            Ok(vec![page_wait(42, "PAGELATCH_EX", "7:bad:4")]),
+            Ok(vec![details(0, "SELECT 1")]),
+            Ok(vec![ends]),
+        ]);
+        let stopped = reader.capture_page_wait_targets().await.err().map(|error| CollectionStop::from_error(&error));
+        assert_eq!(stopped, (!is_proved).then_some(CollectionStop::SourceChanged), "{last}");
+        assert_eq!(reader.query_count(), 4);
+    }
+}
+
 #[test]
 fn address_and_native_field_decoding_preserve_signed_ids_and_reject_overflow_or_partial_headers() {
     for native in ["0:1:1", "7:0:1", "32768:1:1", "7:1:2147483648", "7:1:1:2", "7:1:-1", "7: 1:2"] {
