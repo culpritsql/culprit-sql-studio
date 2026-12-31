@@ -316,6 +316,20 @@ impl EngineFact {
     pub fn current_request_statement(&self) -> Option<&culprit_model::plan::DefinitionPayload> {
         ask!(request_work, self, |fact| fact.current_request_work().map(|point| &point.statement), None)
     }
+    /// Whether the request works in a database that takes no writes, if the answer about its work says that itself.
+    pub(crate) fn reads_from_a_secondary(&self) -> bool {
+        let role = ask!(
+            request_work,
+            self,
+            |fact| {
+                // In here, because a build without engines needs it nowhere.
+                use culprit_protocol::request_work::RequestWorkEvidence as _;
+                fact.current_request_work().and_then(|work| work.database_writable())
+            },
+            None
+        );
+        role == Some(false)
+    }
     pub(crate) fn is_current_request_work(&self) -> bool {
         self.current_request_statement().is_some()
     }

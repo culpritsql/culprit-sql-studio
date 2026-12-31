@@ -1,5 +1,6 @@
 //! A selected local AG secondary retains redo/blocker endpoints without user-workload execution or a new pool.
 use super::ActivityReader;
+use super::census_scope::CensusScope;
 use super::participants;
 use super::participants::RequestState;
 use crate::local_source::Context;
@@ -9,18 +10,17 @@ use crate::session::SqlServerSession;
 use culprit_model::identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership};
 use culprit_model::{Error, ErrorCode, Result};
 use culprit_protocol::request_work::RequestOrigin;
+use culprit_protocol::source_read::SourceReadExecutionScope;
 use culprit_protocol::text_query::ReadBinding;
-use culprit_protocol::{CollectionStop, LocalResourceReadScope};
+use culprit_protocol::{CollectionStop, NativeReadContext};
 mod declared;
 pub mod redo;
 pub use declared::ReadableSecondaryRecovery;
 
-fn validate_native(owner: &Context) -> Result<()> {
-    if !crate::replication::permits_local_recovery(
-        owner.activity.edition,
-        owner.activity.major,
-        owner.activity.writable,
-    ) {
+fn validate_native(owner: &Context, scope: &CensusScope) -> Result<()> {
+    // On a whole server, each look at the replica says whether the database of the request takes writes.
+    let writable = if scope.is_database() { owner.activity.writable } else { Some(false) };
+    if !crate::replication::permits_local_recovery(owner.activity.edition, owner.activity.major, writable) {
         return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
     }
     owner.require_server()?;
@@ -31,7 +31,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
     pub async fn read_readable_secondary_recovery(
         &mut self,
         original: RequestOrigin<'_>,
-        execution: &LocalResourceReadScope,
+        execution: &SourceReadExecutionScope,
         profile: Option<&dyn ReadBinding>,
     ) -> Result<RecoveryRead> {
         if self.observed {
@@ -41,9 +41,10 @@ impl<R: SqlServerSession> ActivityReader<R> {
         if let Some(profile) = profile {
             profile.ensure_active()?;
         }
+        let scope = CensusScope::of_request(&original)?;
         let before = Box::new(Box::pin(Context::read(&mut self.io, &self.host, self.port)).await?);
-        validate_native(&before)?;
-        let initial = before.completed(&before)?;
+        validate_native(&before, &scope)?;
+        let initial: NativeReadContext = scope.native_context(&before, &before)?;
         if !execution.accepts_answer(&initial, None) || !original.matches_scope(&initial) {
             return Err(CollectionStop::SourceChanged.error());
         }
@@ -53,6 +54,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         let first =
             Box::pin(participants::selected_check(&mut self.io, original.actor, before.activity.writable)).await?;
         let recorded = original.recorded_statement()?;
+        let database = crate::request_work::decode_statement_identity(recorded).ok_or_else(invalid_data)?.database;
         let state = first.selector_state(original.actor, recorded);
         let (left, right, end) = if state == RequestState::SameStatement {
             let left = Box::pin(redo::read(
@@ -80,8 +82,8 @@ impl<R: SqlServerSession> ActivityReader<R> {
             (None, None, None)
         };
         let after = Box::new(Box::pin(before.recheck(&mut self.io, &self.host, self.port)).await?);
-        validate_native(&after)?;
-        let context = before.completed(&after)?;
+        validate_native(&after, &scope)?;
+        let context = scope.native_context(&before, &after)?;
         if !before.same_source(&after)
             || !execution.accepts_answer(&context, None)
             || self.io.connection_generation() != before.connection_generation()

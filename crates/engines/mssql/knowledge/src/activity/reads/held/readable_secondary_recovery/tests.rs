@@ -9,10 +9,13 @@ use crate::row::{NativeRow, Val, lacks, replace};
 use crate::session::{ReadError, ReadResult};
 use culprit_model::{ActivityKey, NativeActivityIdentity};
 use culprit_protocol::request_work::{NativeRequestOrigin, RequestOrigin};
-use culprit_protocol::{CollectionBudget, LocalResourceReadScope, NativeReadContext, SourceShutdown};
+use culprit_protocol::source_read::{ReadAuthority, SourceReadExecutionScope};
+use culprit_protocol::{
+    CollectionBudget, CollectionTarget, LocalResourceReadScope, NativeReadContext, SourcePartition, SourceShutdown,
+};
 use std::sync::atomic::Ordering;
 
-async fn native_origin_and_scope() -> (NativeRequestOrigin, LocalResourceReadScope) {
+async fn owner() -> Context {
     let mut reader = crate::activity::reads::held::current_request_work_fixture::io(vec![
         Ok(vec![metadata()]),
         Ok(vec![epoch(100)]),
@@ -21,7 +24,11 @@ async fn native_origin_and_scope() -> (NativeRequestOrigin, LocalResourceReadSco
             Some("READ_ONLY"),
         )]),
     ]);
-    let owner = Context::read(&mut reader, "fixture.invalid", 1433).await.unwrap();
+    Context::read(&mut reader, "fixture.invalid", 1433).await.unwrap()
+}
+
+async fn native_origin_and_scope() -> (NativeRequestOrigin, SourceReadExecutionScope) {
+    let owner = owner().await;
     let partition = owner.source_partition().unwrap();
     let target: culprit_protocol::CollectionTarget = owner.activity.database.into();
     let context = NativeReadContext {
@@ -51,7 +58,7 @@ async fn native_origin_and_scope() -> (NativeRequestOrigin, LocalResourceReadSco
     }
     .into_owned();
     let scope = LocalResourceReadScope::from_context(&context).unwrap();
-    (origin, scope)
+    (origin, scope.into())
 }
 
 async fn capture(
@@ -90,10 +97,61 @@ async fn actual_local_database_recovery_epoch_and_readonly_ag_redo_bind_the_read
             calls
                 .iter()
                 .filter(|sql| sql.contains("native.command IN"))
-                .all(|sql| sql.contains("native.database_id=DB_ID()") && sql.contains("s.is_user_process=0"))
+                .all(|sql| sql.contains("native.database_id=selected.database_id")
+                    && sql.contains("s.is_user_process=0"))
         );
     }
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+}
+/// The poll saw the whole server, so the connection is in a database that takes writes, and the request reads in another
+/// one. Whether that one is a secondary is only in the rows about it.
+#[tokio::test]
+async fn the_redo_is_looked_at_in_the_database_of_a_request_anywhere_on_a_server() {
+    let owner = owner().await;
+    let SourcePartition::InstanceLocal { member: Some(server), .. } = owner.source_partition().unwrap() else {
+        panic!("a server of its own")
+    };
+    let of_the_server = CensusScope::Instance(Box::new(server.clone())).native_context(&owner, &owner).unwrap();
+    let (of_a_database, _) = native_origin_and_scope().await;
+    let target = CollectionTarget::Shared(server);
+    let origin = RequestOrigin {
+        target: &target,
+        partition: &of_the_server.partition,
+        database_writable: None,
+        ..of_a_database.as_origin()
+    }
+    .into_owned();
+    let scope = SourceReadExecutionScope::under(ReadAuthority::ReadableSecondary, &of_the_server).unwrap();
+    let writes = ("updateability", Val::Text("READ_WRITE".into()));
+    let from_elsewhere = || {
+        let mut scripted = replies();
+        for frame in [2, 13] {
+            let rows = scripted[frame].as_mut().unwrap();
+            rows[0] = replace(&rows[0], &[("database_id", Val::Int(1)), writes.clone()]);
+        }
+        for look in [3, 10] {
+            let rows = scripted[look].as_mut().unwrap();
+            rows[0] = replace(&rows[0], std::slice::from_ref(&writes));
+        }
+        scripted
+    };
+    let (read, _, _) = capture_for((origin.clone(), scope.clone()), from_elsewhere()).await;
+    let read = read.unwrap();
+    let asked = origin.as_origin();
+    assert_eq!((&read.context.target, read.context.database_writable), (asked.target, None));
+    let (before, after) = (read.before.unwrap(), read.after.unwrap());
+    assert_eq!((before.database_id, after.database_id), (7, 7));
+    let session = &asked.actor.session;
+    assert!(
+        before.requests[0].reader_is_native_blocker(session) && after.requests[0].reader_is_native_blocker(session)
+    );
+    for look in [6, 9] {
+        let mut scripted = from_elsewhere();
+        let rows = scripted[look].as_mut().unwrap();
+        rows[0] = replace(&rows[0], std::slice::from_ref(&writes));
+        let (read, _, _) = capture_for((origin.clone(), scope.clone()), scripted).await;
+        assert_eq!(CollectionStop::from_error(&read.err().unwrap()), CollectionStop::SourceChanged, "{look}");
+    }
 }
 /// The view holds the wait as a 32-bit number of milliseconds, which ends after 25 days.
 #[tokio::test]

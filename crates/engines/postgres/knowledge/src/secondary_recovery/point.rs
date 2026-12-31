@@ -210,6 +210,9 @@ impl<Conflicts: RecoveryConflicts, Replay: RecoveryReplay> PostgresRecoveryEndpo
 impl<Conflicts: RecoveryConflicts, Replay: RecoveryReplay> RecoveryEndpoint
     for PostgresRecoveryEndpoint<Conflicts, Replay>
 {
+    /// All databases of a server have the same role, and each poll of one names it.
+    const NAMES_ITS_ROLE: bool = false;
+
     fn observed_at(&self) -> &str {
         &self.observed_at
     }

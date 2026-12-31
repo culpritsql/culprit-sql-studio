@@ -237,6 +237,7 @@ mod tests {
             statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
             work: Box::new(original::MssqlCurrentRequestWork {
                 native_database_id: 5,
+                database_writable: None,
                 checked_until: "2026-11-13T10:00:01Z".into(),
                 elapsed_ms,
                 cpu_ms,

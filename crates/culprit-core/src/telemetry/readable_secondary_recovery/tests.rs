@@ -42,7 +42,7 @@ fn a_reader_that_left_the_replica_is_published_by_reference_and_answers_only_its
             target: request.target.clone(),
             question: SourceReadQuestion::ReadableSecondaryRecovery,
             prerequisite: SourceReadPrerequisite::ObservedReadableSecondaryReader(
-                culprit_protocol::secondary_recovery::SecondaryReader { request: request.clone() },
+                culprit_protocol::secondary_recovery::SecondaryReader { request: request.clone(), seen: None },
             ),
         };
         let (source, record) = recovery_source_read(fact.clone(), &question, |coverage| coverage).unwrap();

@@ -37,7 +37,9 @@ use culprit_protocol::{
     ActivityCondition, ActivityPopulation, ActivitySnapshotDescription, DiagnosticAnalysisStatus, SourceReadHeader,
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
 };
-use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, SourcePartition};
+use culprit_protocol::{
+    CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, SourcePartition,
+};
 
 pub(super) struct Fixture {
     pub(super) basis_source: CollectionDescription,
@@ -84,6 +86,14 @@ fn fixture_with_updateability(database_writable: bool) -> Fixture {
     fixture_with(database_writable, |_| ())
 }
 pub(super) fn fixture_with(database_writable: bool, change: impl FnOnce(&mut ActivityObservation)) -> Fixture {
+    fixture_seen(Some(database_writable), None, change)
+}
+/// The poll of one database names its `role`. That of a whole server names none, and then only the answer about the work
+/// of the request can say whether its database takes writes.
+pub(super) fn fixture_polled(role: Option<bool>, answered: Option<bool>) -> Fixture {
+    fixture_seen(role, answered, |_| ())
+}
+fn fixture_seen(role: Option<bool>, answered: Option<bool>, change: impl FnOnce(&mut ActivityObservation)) -> Fixture {
     let roster = culprit_portable_roster::builtin_roster();
     let mut context = crate::telemetry::native_read_context::tests::read_context();
     context.target =
@@ -91,7 +101,16 @@ pub(super) fn fixture_with(database_writable: bool, change: impl FnOnce(&mut Act
             .into();
     context.observed_from = "2020-01-01T12:00:00Z".into();
     context.observed_until = context.observed_from.clone();
-    context.database_writable = Some(database_writable);
+    context.database_writable = role;
+    let (scope, seen_in, population) = if role.is_some() {
+        let population = ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers;
+        (MeasurementScope::Database, ActivityScopeBasis::RequestDatabase, population)
+    } else {
+        let SourcePartition::InstanceLocal { member: Some(server), .. } = &context.partition else { panic!() };
+        context.target = CollectionTarget::Shared(server.clone());
+        let population = ActivityPopulation::UserSessionsCurrentRequestsAndBlockers;
+        (MeasurementScope::Server, ActivityScopeBasis::InstanceMember, population)
+    };
     let mut actor = crate::telemetry::activity::tests::request("42");
     actor.key = ActivityKey {
         session: NativeActivityIdentity { id: "42".into(), generation: "2020-01-01T10:00:00.0030000".into() },
@@ -100,7 +119,7 @@ pub(super) fn fixture_with(database_writable: bool, change: impl FnOnce(&mut Act
     };
     actor.statement_identity = mssql_request_statement_identity("AABB", 0, -1, 7);
     actor.database = Some("sample".into());
-    actor.scope = ActivityScopeBasis::RequestDatabase;
+    actor.scope = seen_in;
     actor.wait = None;
     actor.idle = false;
     actor.state = "running".into();
@@ -116,9 +135,9 @@ pub(super) fn fixture_with(database_writable: bool, change: impl FnOnce(&mut Act
             observed_from: context.observed_from.clone(),
             observed_until: context.observed_until.clone(),
             epoch: context.partition.native_epoch().map(str::to_owned),
-            database_writable: Some(database_writable),
-            scope: MeasurementScope::Database,
-            population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
+            database_writable: role,
+            scope,
+            population,
             native_rows: 1,
             counted: Default::default(),
             observations: 1,
@@ -139,7 +158,7 @@ pub(super) fn fixture_with(database_writable: bool, change: impl FnOnce(&mut Act
         target: basis_source.target.clone(),
         partition: basis_source.partition.clone(),
         source: basis_source.source.clone(),
-        database_writable: Some(database_writable),
+        database_writable: role,
         epoch: Some(basis_source.partition.native_epoch().unwrap().into()),
         original_observed_at: context.observed_until,
         statement_identity: actor.statement_identity.clone(),
@@ -149,11 +168,12 @@ pub(super) fn fixture_with(database_writable: bool, change: impl FnOnce(&mut Act
         observed_at: "2020-01-01T12:00:01.1Z".into(),
         actor: actor.key.clone(),
         database: "sample".into(),
-        scope: ActivityScopeBasis::RequestDatabase,
+        scope: seen_in,
         statement_identity: request.statement_identity.clone().unwrap(),
         statement: actor.statement.clone(),
         work: Box::new(MssqlCurrentRequestWork {
             native_database_id: 7,
+            database_writable: answered,
             checked_until: "2020-01-01T12:00:01.6Z".into(),
             elapsed_ms: Some(120000),
             cpu_ms: Some(0),
@@ -190,7 +210,7 @@ pub(super) fn fixture_with(database_writable: bool, change: impl FnOnce(&mut Act
             },
             Box::new(FocusedRequestResult {
                 focus: Some(Box::new(request)),
-                database_writable: Some(database_writable),
+                database_writable: role,
                 binding: FocusedRequestBinding::Matched,
                 membership: FocusedRequestMembership::Observed,
             }),

@@ -78,7 +78,7 @@ async fn request() -> CollectionRequest {
         target: original.target.clone(),
         question: SourceReadQuestion::ReadableSecondaryRecovery,
         prerequisite: SourceReadPrerequisite::ObservedReadableSecondaryReader(
-            culprit_protocol::secondary_recovery::SecondaryReader { request: Box::new(original) },
+            culprit_protocol::secondary_recovery::SecondaryReader { request: Box::new(original), seen: None },
         ),
     };
     let execution = SourceReadExecutionScope::from_context(focus.question, &context).unwrap();

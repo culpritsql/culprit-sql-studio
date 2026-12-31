@@ -14,7 +14,7 @@ pub fn ag(at: &str) -> NativeRow {
 pub fn selected(at: &str) -> NativeRow {
     replace(
         &crate::activity::reads::held::current_request_work_fixture::point(at),
-        &[("updateability", Val::Text("READ_ONLY".into()))],
+        &["updateability", "work_updateability"].map(|role| (role, Val::Text("READ_ONLY".into()))),
     )
 }
 
@@ -38,9 +38,10 @@ pub fn redo_row(at: &str) -> NativeRow {
 }
 
 /// A poll of the secondary that finds the request which reads there, and what the redo waits for. Only a primary can be
-/// written to, so the database says here itself what it is.
+/// written to, so the database says here itself what it is. After the poll of a whole server, the answer about the work of
+/// the request says it, so that one is here too.
 pub fn recordings() -> Vec<Answers> {
-    use crate::activity::reads::held::current_request_work_fixture::running;
+    use crate::activity::reads::held::current_request_work_fixture::{self, running};
     const AT: &str = "2020-01-01T06:00:00Z";
     let role = ("updateability", Val::Text("READ_ONLY".into()));
     let plan = replace(&current_request_work_fixture::cache(AT, 4), std::slice::from_ref(&role));

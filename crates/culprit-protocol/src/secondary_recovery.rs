@@ -9,7 +9,10 @@ use crate::source_read::{
     QuestionDefinition, ReadAuthority, ReadPolicy, ReadSource, SameAs, SnapshotQuestion, SnapshotRows,
     SourceReadExecutionScope,
 };
-use crate::{DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity, TelemetryStream};
+use crate::{
+    CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity,
+    TelemetryStream,
+};
 use culprit_model::{
     ActivityKey, NativeActivityIdentity, NativeIdentity, ObservationBounds, Result,
     error_detail::DeliveryProblem,
@@ -58,11 +61,31 @@ impl OwnQuestions for SecondaryRecovery {
     }
 }
 
+/// Whether something seen here can be about a database that takes no writes. The poll of a whole server names no role.
+fn can_be_a_secondary(target: &CollectionTarget, writable: Option<bool>) -> bool {
+    match target {
+        CollectionTarget::Database(_) => writable == Some(false),
+        CollectionTarget::Shared(_) => writable.is_none(),
+        CollectionTarget::ConfiguredConnection(_) => false,
+    }
+}
+
 /// The request that reads from the secondary, as a poll saw it. It justifies the question.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[serde(deny_unknown_fields)]
 pub struct SecondaryReader<Activity> {
     pub request: Box<ActivityRequestFocus<Activity>>,
+    /// The answer that says that its database takes no writes, if the poll looked at a whole server.
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub seen: Option<Box<DiagnosticEvidenceRef>>,
+}
+
+impl<Activity> SecondaryReader<Activity> {
+    /// Whether it's known that the request reads from a secondary: by the poll of its database, or by an answer.
+    pub fn reads_from_a_secondary(&self) -> bool {
+        can_be_a_secondary(&self.request.target, self.request.database_writable)
+            && self.seen.is_some() == self.request.target.database().is_none()
+    }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -108,6 +131,9 @@ pub struct RecoveryRequest<'a> {
 /// Endpoints belong to one engine. The common receipt establishes whether both
 /// endpoints are required and which request, role and clocks they must attest.
 pub trait RecoveryEndpoint: Sized {
+    /// Whether each endpoint says itself which database it's about and that it takes no writes. Without that, nobody can
+    /// ask after the poll of a whole server.
+    const NAMES_ITS_ROLE: bool;
     fn observed_at(&self) -> &str;
     fn accepts<Focus>(window: &RecoveryWindow<'_, Focus>, pair: Option<(&Self, &Self)>) -> bool;
     fn blocking_readers(&self, after: &Self, session: &NativeActivityIdentity) -> Vec<RecoveryReaderEvidence>;
@@ -185,8 +211,9 @@ impl<Focus: RecoveryFocus, Endpoint: RecoveryEndpoint> SecondaryRecoveryPoint<Fo
         let context = &self.context;
         let request = self.focus.original_recovery_request(context)?;
         if !context.has_qualified_local_owner()
-            || context.database_writable != Some(false)
-            || request.database_writable != Some(false)
+            || !can_be_a_secondary(&context.target, context.database_writable)
+            || !can_be_a_secondary(&context.target, request.database_writable)
+            || !(Endpoint::NAMES_ITS_ROLE || context.target.database().is_some())
             || request.key.request.is_none()
             || !self.valid_membership()
         {
@@ -330,8 +357,8 @@ impl ReadableSecondaryRecoveryAnswer {
             &self.basis_context,
             &self.result_context,
         ) && self.basis.stream == TelemetryStream::ActivityObservations
-            && self.basis_context.database_writable == Some(false)
-            && self.result_context.database_writable == Some(false)
+            && can_be_a_secondary(&self.basis_context.target, self.basis_context.database_writable)
+            && can_be_a_secondary(&self.result_context.target, self.result_context.database_writable)
             && supports_engine(self.result_context.target.engine())
             && self.result.admits_operational_singleton(
                 crate::READABLE_SECONDARY_RECOVERY_SOURCE,

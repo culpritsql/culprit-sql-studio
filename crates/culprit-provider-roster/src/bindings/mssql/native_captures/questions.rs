@@ -184,7 +184,9 @@ pub(crate) async fn question(
         _ if asks(SourceReadQuestion::Mssql(MssqlQuestion::StatementDefinitions)) => {
             statement_question(&activity, named)?
         }
-        _ if asks(SourceReadQuestion::ReadableSecondaryRecovery) => readable_secondary(&activity, &context)?,
+        _ if asks(SourceReadQuestion::ReadableSecondaryRecovery) => {
+            Box::pin(readable_secondary(captures, &activity, &context, subject.clone())).await?
+        }
         // The collector asks this about the plan of one request.
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::RetainedPlans)) => {
             Box::pin(followup(captures, &activity, MssqlQuestion::RelationalInputContext)).await?
@@ -425,17 +427,39 @@ pub(crate) async fn compiled_queries(
     Ok(CollectionSelection::SourceRead { focus: Box::new(focus), execution: Box::new(execution) })
 }
 
-/// Whoever reads on a secondary can be in the way of its redo.
-fn readable_secondary(activity: &Captured, context: &NativeReadContext) -> Result<CollectionSelection> {
+/// Whoever reads on a secondary can be in the way of its redo. The poll of a whole server names the role of no database, so
+/// the answer about the work of the request says it there.
+async fn readable_secondary(
+    captures: &mut OwnedCaptures,
+    activity: &Captured,
+    context: &NativeReadContext,
+    subject: CollectionSubject,
+) -> Result<CollectionSelection> {
     let question = SourceReadQuestion::ReadableSecondaryRecovery;
-    let reader = request(activity, |focus| focus.database_writable == Some(false))
-        .map_err(|_| missing("this server has no readable secondary"))?;
+    let no_secondary = |_| missing("this server has no readable secondary");
+    let (reader, seen) = if context.target.database().is_some() {
+        (request(activity, |focus| focus.database_writable == Some(false)).map_err(no_secondary)?, None)
+    } else {
+        let reader = running(activity)?;
+        let asked = CollectionSelection::focused_request_snapshot(SnapshotDataset::CurrentRequestWork, reader.clone());
+        let work = Box::pin(captures.capture_on_subject(asked, subject, &CancellationToken::new())).await?;
+        let is_secondary = work.records.first().is_some_and(|record| {
+            let TelemetryRecord::Operational(row) = &record.record else { return false };
+            let Some(EngineFact::Mssql(fact)) = row.body.engine_fact() else { return false };
+            fact.current_request_work().is_some_and(|point| point.work.database_writable == Some(false))
+        });
+        if !is_secondary {
+            return Err(missing("no request reads from a readable secondary"));
+        }
+        (reader, Some(Box::new(work.reference(0)?)))
+    };
     let focus = SourceReadFocus {
         basis: Box::new(reader.parent.clone()),
         target: reader.target.clone(),
         question,
         prerequisite: SourceReadPrerequisite::ObservedReadableSecondaryReader(SecondaryReader {
             request: Box::new(reader),
+            seen,
         }),
     };
     let execution = SourceReadExecutionScope::from_context(question, context)?;

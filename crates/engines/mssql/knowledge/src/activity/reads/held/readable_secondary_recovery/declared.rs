@@ -13,10 +13,10 @@ use crate::{
         Recipe, Repeats, Shared, Texts, WithoutRights,
     },
     replication::{
-        LAYOUT, availability_sql_for_scope,
+        LAYOUT, local_availability_sql,
         reads::{
             capture::{ALL_AVAILABILITY_COLUMNS, FROM_THE_CATALOG},
-            native::guarded_sql,
+            native::{guarded_sql, guarded_sql_about},
         },
         recovery::MssqlRecoveryEndpoint,
     },
@@ -24,7 +24,7 @@ use crate::{
     rights,
     safety::{Admission, DeclaredSql},
 };
-use culprit_model::{MeasurementScope, Result};
+use culprit_model::{MeasurementScope, Result, SharedResourceKind};
 use culprit_protocol::{
     DatasetFields, READABLE_SECONDARY_RECOVERY_SOURCE, RecipePurpose,
     activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession},
@@ -38,9 +38,9 @@ pub struct ReadableSecondaryRecovery;
 impl DeclaredRecipe for ReadableSecondaryRecovery {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.readable-secondary-recovery"),
-        version: 2,
+        version: 3,
         purpose: RecipePurpose::Investigation,
-        subjects: &[RecipeSubject::Database],
+        subjects: &[RecipeSubject::Database, RecipeSubject::Shared(SharedResourceKind::Instance)],
         editions: &[ENGINE_EDITION_ENTERPRISE],
         rights: rights::BOXED_STATE,
         without_rights: WithoutRights::Refused,
@@ -78,7 +78,7 @@ fn statements() -> Vec<String> {
     vec![
         selected_sql(),
         guarded_sql(LAYOUT),
-        guarded_sql(&availability_sql_for_scope(ALL_AVAILABILITY_COLUMNS, true)),
+        guarded_sql_about(&local_availability_sql(ALL_AVAILABILITY_COLUMNS)),
         redo::SQL.to_owned(),
     ]
 }

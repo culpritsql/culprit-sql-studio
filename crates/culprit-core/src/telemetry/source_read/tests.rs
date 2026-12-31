@@ -47,6 +47,7 @@ mod declared_reads;
 mod log_rates;
 mod query_compilation;
 mod relational_input;
+mod secondary_on_a_server;
 mod shared_answers;
 mod single_source;
 mod starts;

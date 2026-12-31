@@ -9,6 +9,7 @@ use culprit_mssql_knowledge::activity::reads::held::telemetry::recovery::Recover
 use culprit_mssql_knowledge::replication::recovery::RecoveryAnswer;
 use culprit_protocol::{
     CollectionStop, LocalResourceReadScope, MAX_BLOCKING_PARTICIPANTS, request_work::NativeRequestOrigin,
+    source_read::SourceReadExecutionScope,
 };
 use std::sync::atomic::Ordering;
 
@@ -18,7 +19,7 @@ fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     bounded("mssql.readable-secondary-recovery", requested)
 }
 
-async fn origin_and_scope() -> (NativeRequestOrigin, LocalResourceReadScope) {
+async fn origin_and_scope() -> (NativeRequestOrigin, SourceReadExecutionScope) {
     let mut reader = culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::io(vec![
         Ok(vec![metadata()]),
         Ok(vec![epoch(100)]),
@@ -32,14 +33,14 @@ async fn origin_and_scope() -> (NativeRequestOrigin, LocalResourceReadScope) {
 }
 
 /// The request that reads on the secondary, and the database that it reads.
-fn selection_on(owner: &Context) -> (NativeRequestOrigin, LocalResourceReadScope) {
+fn selection_on(owner: &Context) -> (NativeRequestOrigin, SourceReadExecutionScope) {
     let scope = LocalResourceReadScope::from_context(&owner.completed(owner).unwrap()).unwrap();
-    (culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::origin_on(owner, None), scope)
+    (culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::origin_on(owner, None), scope.into())
 }
 
 fn with_io<R: NativeRead + 'static>(
     io: R,
-    selection: (NativeRequestOrigin, LocalResourceReadScope),
+    selection: (NativeRequestOrigin, SourceReadExecutionScope),
     budget: CollectionBudget,
     host: String,
     port: u16,

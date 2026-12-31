@@ -202,6 +202,12 @@ pub trait RequestWorkEvidence {
     const ENGINE: culprit_model::EngineId;
 
     fn point_in(&self, context: &NativeReadContext) -> Option<RequestWorkPoint<'_>>;
+
+    /// Whether the database that the request works in takes writes, if the answer says it. The poll of a whole server
+    /// doesn't know it of any database.
+    fn database_writable(&self) -> Option<bool> {
+        None
+    }
 }
 
 impl<'a> RequestWorkPoint<'a> {

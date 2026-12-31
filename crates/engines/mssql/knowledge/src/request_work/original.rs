@@ -154,6 +154,9 @@ pub struct ShownPlan<'a> {
 #[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct MssqlCurrentRequestWork {
     pub native_database_id: u32,
+    /// Whether that database takes writes. SQL Server names no role for a database that the login can't see.
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub database_writable: Option<bool>,
     pub checked_until: String,
     /// Native signed int milliseconds. A negative value is retained but is not a duration estimate.
     pub elapsed_ms: Option<i32>,
@@ -241,6 +244,10 @@ impl RequestWorkEvidence for MssqlCurrentRequestWorkObservation {
             statement_identity: &self.statement_identity,
             observed_at: &self.observed_at,
         })
+    }
+
+    fn database_writable(&self) -> Option<bool> {
+        self.work.database_writable
     }
 }
 

@@ -64,6 +64,7 @@ pub(in crate::telemetry) fn input() -> CurrentRequestWorkSnapshot {
         ),
         work: Box::new(MssqlCurrentRequestWork {
             native_database_id: 7,
+            database_writable: None,
             checked_until: "2020-01-01T12:00:00.9Z".into(),
             elapsed_ms: Some(-1),
             cpu_ms: Some(3),

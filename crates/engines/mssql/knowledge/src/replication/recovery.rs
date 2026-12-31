@@ -9,6 +9,7 @@ use culprit_protocol::{
     LocalResourceReadScope,
     activity::{ACTIVITY_SESSIONS_SOURCE, ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession},
     request_work::NativeRequestOrigin,
+    source_read::SourceReadExecutionScope,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -116,6 +117,9 @@ pub struct RecoveryCapture {
 }
 
 impl RecoveryEndpoint for MssqlRecoveryEndpoint {
+    /// The row of the replica has the number of the database and the role.
+    const NAMES_ITS_ROLE: bool = true;
+
     fn observed_at(&self) -> &str {
         &self.observed_at
     }
@@ -175,10 +179,11 @@ impl RecoveryEndpoint for MssqlRecoveryEndpoint {
 /// recovery read on the same read-only member and process epoch.
 pub fn recovery_origin<N: RequestSession, L: ActivityLock>(
     focus: &ActivityRequestFocus<RequestPoint<N, L>>,
-    scope: &LocalResourceReadScope,
+    scope: &SourceReadExecutionScope,
 ) -> culprit_model::Result<NativeRequestOrigin> {
     let origin = focus.request_origin();
-    if scope.database_writable != Some(false)
+    // A whole server has no role. A database has to say that it's a copy.
+    if scope.local().is_some_and(|scope| scope.database_writable != Some(false))
         || !origin.matches_execution(scope)
         || origin.target.engine() != crate::ID
         || origin.actor.request.is_none()
@@ -195,6 +200,7 @@ pub fn recovery_origin<N: RequestSession, L: ActivityLock>(
 mod tests {
     use super::*;
     use crate::test_support::page_waits;
+    use culprit_protocol::LocalResourceReadScope;
 
     /// Everybody whom this read shows is named as the one that repeats the changes of the primary, so it has to be true.
     #[test]
@@ -228,6 +234,7 @@ mod tests {
             database_writable: Some(false),
             without_start: None,
         };
+        let recovery_origin = |focus: &_, scope: &LocalResourceReadScope| recovery_origin(focus, &scope.clone().into());
         assert!(recovery_origin(&focus, &scope).is_ok());
         let elsewhere = ActivityRequestFocus { source: "another read".into(), ..focus.clone() };
         assert!(recovery_origin(&elsewhere, &scope).is_err());

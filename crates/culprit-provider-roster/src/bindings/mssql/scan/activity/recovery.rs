@@ -270,7 +270,7 @@ async fn recovery_request(statement: &str) -> CollectionRequest {
         target: focus.target.clone(),
         question: SourceReadQuestion::ReadableSecondaryRecovery,
         prerequisite: SourceReadPrerequisite::ObservedReadableSecondaryReader(
-            culprit_protocol::secondary_recovery::SecondaryReader { request: Box::new(focus) },
+            culprit_protocol::secondary_recovery::SecondaryReader { request: Box::new(focus), seen: None },
         ),
     };
     let execution = SourceReadExecutionScope::from_context(request_focus.question, &context).unwrap();
@@ -409,7 +409,7 @@ async fn recovery_focus_and_execution_validate_mssql_sessions_statement_identity
         let CollectionSelection::SourceRead { focus, execution } = &mut selected.selection else { panic!() };
         let SourceReadExecutionScope::Local(scope) = execution.as_mut() else { panic!() };
         let SourceReadPrerequisite::ObservedReadableSecondaryReader(
-            culprit_protocol::secondary_recovery::SecondaryReader { request },
+            culprit_protocol::secondary_recovery::SecondaryReader { request, .. },
         ) = &mut focus.prerequisite
         else {
             panic!()

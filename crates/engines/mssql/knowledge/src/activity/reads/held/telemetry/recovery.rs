@@ -3,8 +3,8 @@ use super::{ActivityReader, HeldProof, HeldRequest, SqlServerSession};
 use crate::{activity::profile::ActivityBinding, replication::recovery::RecoveryCapture, row::invalid_data};
 use culprit_model::Result;
 use culprit_protocol::{
-    CollectionBudget, LocalResourceReadScope, MAX_BLOCKING_PARTICIPANTS, NativeReadContext,
-    request_work::NativeRequestOrigin, text_query::ReadBinding,
+    CollectionBudget, MAX_BLOCKING_PARTICIPANTS, NativeReadContext, request_work::NativeRequestOrigin,
+    source_read::SourceReadExecutionScope, text_query::ReadBinding,
 };
 use std::sync::Arc;
 const MAX_QUERIES: u32 = 14; // local Context3+3, actor1+1, selected AG layout/row2+2, redo1+1
@@ -25,7 +25,7 @@ pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
 }
 
 pub struct RecoveryRequest {
-    pub selection: (NativeRequestOrigin, LocalResourceReadScope),
+    pub selection: (NativeRequestOrigin, SourceReadExecutionScope),
     pub profile: Option<Arc<dyn ReadBinding>>,
 }
 pub struct RecoveryProof {

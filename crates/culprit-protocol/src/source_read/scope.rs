@@ -20,12 +20,18 @@ pub enum ReadAuthority {
     Node,
     /// There too, or on a whole server or a pool of these kinds, if the original row is about one.
     LocalOrShared(&'static [SharedResourceKind]),
+    /// In the database of the original row, if it takes no writes. On a whole server, whose databases can have different
+    /// roles, the answer has to name the role of the one that it's about.
     ReadableSecondary,
 }
 
 impl ReadAuthority {
     fn covers(self, kind: SharedResourceKind) -> bool {
-        matches!(self, Self::LocalOrShared(kinds) if kinds.contains(&kind))
+        match self {
+            Self::Local | Self::Node => false,
+            Self::LocalOrShared(kinds) => kinds.contains(&kind),
+            Self::ReadableSecondary => kind == SharedResourceKind::Instance,
+        }
     }
 }
 
@@ -80,7 +86,7 @@ impl SourceReadExecutionScope {
     }
 
     /// Where such a question can be asked, if that is where this read ran.
-    pub(super) fn at(authority: ReadAuthority, needs_same: SameAs, context: &NativeReadContext) -> Result<Self> {
+    pub fn at(authority: ReadAuthority, needs_same: SameAs, context: &NativeReadContext) -> Result<Self> {
         match (authority, &context.target) {
             (_, CollectionTarget::Shared(resource)) if authority.covers(resource.kind) => {
                 SharedResourceReadScope::for_question(needs_same, context).map(Self::Shared)

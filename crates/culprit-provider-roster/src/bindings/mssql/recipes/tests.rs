@@ -80,7 +80,7 @@ fn registered_source_versions_include_native_acquisition_policy_revisions() {
             ("mssql.wait-counters", 3),
             ("mssql.instance-wait-counters", 2),
             ("mssql.replication", 5),
-            ("mssql.readable-secondary-recovery", 2),
+            ("mssql.readable-secondary-recovery", 3),
             ("mssql.settings", 9),
             ("mssql.statement-grants", 3),
             ("mssql.index-operations", 4),

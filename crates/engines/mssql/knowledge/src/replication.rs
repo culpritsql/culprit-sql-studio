@@ -70,9 +70,14 @@ pub struct AvailabilityColumns {
 pub fn availability_sql(columns: AvailabilityColumns) -> String {
     availability_sql_for_scope(columns, false)
 }
-pub fn availability_sql_for_scope(columns: AvailabilityColumns, local_only: bool) -> String {
+
+/// The same about the replica of one database on this server, by its number. The connection can be in another one.
+pub fn local_availability_sql(columns: AvailabilityColumns) -> String {
+    availability_sql_for_scope(columns, true)
+}
+fn availability_sql_for_scope(columns: AvailabilityColumns, local_only: bool) -> String {
     let frame = if local_only { "CONVERT(varchar(40),SYSUTCDATETIME(),127)+'Z' AS recovery_observed_at," } else { "" };
-    let local = if local_only { " AND drs.is_local=1" } else { "" };
+    let replicas = if local_only { "@P1 AND drs.is_local=1" } else { "DB_ID()" };
     let lag = if columns.lag { "drs.secondary_lag_seconds" } else { "CAST(NULL AS bigint)" };
     let primary = if columns.primary_role { "CAST(drs.is_primary_replica AS int)" } else { "CAST(NULL AS int)" };
     let distributed = optional_column(columns.distributed, "ag.is_distributed", "bit");
@@ -150,7 +155,7 @@ pub fn availability_sql_for_scope(columns: AvailabilityColumns, local_only: bool
  LEFT JOIN sys.dm_hadr_availability_replica_states ars ON ars.replica_id=drs.replica_id AND ars.group_id=drs.group_id
  LEFT JOIN sys.availability_groups ag ON ag.group_id=drs.group_id
  LEFT JOIN sys.dm_hadr_availability_group_states ags ON ags.group_id=drs.group_id
- WHERE drs.database_id=DB_ID(){local} OPTION(MAXDOP 1)"#
+ WHERE drs.database_id={replicas} OPTION(MAXDOP 1)"#
     )
 }
 fn optional_column(available: bool, expression: &'static str, native_type: &'static str) -> String {

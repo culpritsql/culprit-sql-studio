@@ -36,7 +36,7 @@ impl CaptureBinding for RecoveryRequest {
     const ENVELOPE_BYTES: Option<usize> = None;
 
     fn admit(request: &CollectionRequest) -> Result<Self> {
-        let (focus, scope) = request.selection.local_read(SourceReadQuestion::ReadableSecondaryRecovery)?;
+        let (focus, scope) = request.selection.selected_read(SourceReadQuestion::ReadableSecondaryRecovery)?;
         let origin = recovery_origin(focus.readable_secondary_request().ok_or_else(invalid)?, scope)?;
         Ok(Self { selection: (origin, scope.clone()), profile: None })
     }

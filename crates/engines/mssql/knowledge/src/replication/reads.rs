@@ -20,7 +20,7 @@ pub use fields::{availability_replica, geo_link};
 pub use selection::read_selected;
 
 pub use crate::replication::{AvailabilityColumns, MAX_REPLICAS, availability_sql};
-use crate::replication::{GEO, LAYOUT, availability_sql_for_scope};
+use crate::replication::{GEO, LAYOUT, local_availability_sql};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Selection {
@@ -36,7 +36,7 @@ pub async fn read<R: SqlServerSession>(
     selection: Selection,
     limit: usize,
 ) -> Result<selection::Part> {
-    read_for_scope(reader, edition, selection, limit, false).await.map(|(part, _)| part)
+    read_for_scope(reader, edition, selection, limit, None).await.map(|(part, _)| part)
 }
 
 /// How a row of one kind of replication becomes a sample.
@@ -47,7 +47,7 @@ async fn read_for_scope<R: SqlServerSession>(
     edition: i64,
     selection: Selection,
     limit: usize,
-    local_only: bool,
+    local: Option<u32>,
 ) -> Result<(selection::Part, Option<String>)> {
     let limit = limit.min(MAX_REPLICAS);
     let (sql, decode, hidden): (String, Decode, Option<HiddenRows>) = match selection {
@@ -84,20 +84,24 @@ async fn read_for_scope<R: SqlServerSession>(
                 read_write_routing: boolean(layout, "read_write_routing_column")?,
             };
             (
-                if local_only { availability_sql_for_scope(columns, true) } else { availability_sql(columns) },
+                if local.is_some() { local_availability_sql(columns) } else { availability_sql(columns) },
                 availability_replica,
                 hidden_names(layout)?,
             )
         }
     };
-    let rows = match native::read(reader, &sql, limit + 1).await? {
+    let rows = match local {
+        Some(database) => native::read_about(reader, &sql, database, limit + 1).await?,
+        None => native::read(reader, &sql, limit + 1).await?,
+    };
+    let rows = match rows {
         native::NativeRows::Available(rows) => rows,
         native::NativeRows::Unavailable(error) => return Ok((selection::Part::Unavailable { selection, error }, None)),
     };
     if rows.len() > limit {
         return Err(CollectionStop::RowLimit.error());
     }
-    let at = if local_only {
+    let at = if local.is_some() {
         rows.first().map(|row| crate::row::time(row, "recovery_observed_at")).transpose()?
     } else {
         None
@@ -134,16 +138,16 @@ fn admit(facts: &[OwnedSample]) -> Result<()> {
 pub async fn local_secondary<R: SqlServerSession>(
     reader: &mut R,
     owner: &crate::local_source::Context,
-) -> Result<(AvailabilityReplicaSample, String, Option<HiddenRows>)> {
+    database: u32,
+) -> Result<Option<(AvailabilityReplicaSample, String, Option<HiddenRows>)>> {
     owner.require_run()?;
-    if !crate::replication::permits_local_recovery(
-        owner.activity.edition,
-        owner.activity.major,
-        owner.activity.writable,
-    ) {
+    // The caller knows from the database itself that it takes no writes.
+    let writable = Some(false);
+    if !crate::replication::permits_local_recovery(owner.activity.edition, owner.activity.major, writable) {
         return Err(CollectionStop::SourceUnavailable.error());
     }
-    let (part, at) = read_for_scope(reader, owner.activity.edition, Selection::AvailabilityGroup, 1, true).await?;
+    let (part, at) =
+        read_for_scope(reader, owner.activity.edition, Selection::AvailabilityGroup, 1, Some(database)).await?;
     let (row, hidden) = match part {
         selection::Part::Observed { mut facts, hidden, .. } if facts.len() == 1 => match facts.remove(0) {
             OwnedSample::Availability(row) => (row, hidden),
@@ -152,9 +156,9 @@ pub async fn local_secondary<R: SqlServerSession>(
         selection::Part::Unavailable { error, .. } => return Err(error),
         _ => return Err(CollectionStop::SourceUnavailable.error()),
     };
-    if row.database_id != Some(owner.database_id)
+    if row.database_id != Some(database)
         || !crate::replication::confirms_local_secondary(
-            owner.activity.writable,
+            writable,
             row.is_local,
             row.progress.is_primary,
             row.replica.as_ref().and_then(|replica| replica.role),
