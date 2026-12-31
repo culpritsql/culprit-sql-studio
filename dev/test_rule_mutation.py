@@ -3,6 +3,7 @@ import contextlib
 import io
 import json
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import tomllib
@@ -90,6 +91,11 @@ class Rules(unittest.TestCase):
         for pattern in patterns:
             self.assertTrue(any(Path(package).match(pattern) for package in packages), f"{pattern} finds no package")
 
+    def test_guards_yml_asks_for_each_package_that_the_other_run_leaves_out(self):
+        workflow = (mutation.ROOT / ".github/workflows/guards.yml").read_text(encoding="utf-8")
+        self.assertEqual(tuple(re.findall(r"--package[ =]([\w-]+)", workflow)), mutation.ON_THEIR_OWN)
+        self.assertLessEqual({f"crates/{package}" for package in mutation.ON_THEIR_OWN}, set(mutation.OWNERS))
+
     def test_every_listed_survivor_is_still_a_rule_and_has_a_reason(self):
         listed = tomllib.loads((mutation.ROOT / mutation.SURVIVORS).read_text(encoding="utf-8"))
         today = {change.rule for rules in mutation.candidates(None, None).values() for change in rules}
@@ -134,11 +140,13 @@ class ChangedRules(unittest.TestCase):
                         "commit", "-q", "-m", "rules"], cwd=self.root, check=True)
         return mutation.git("rev-parse", "HEAD").strip()
 
-    def check(self, since=None, state=None, minutes=60):
+    def run_in_a_copy(self, what, *arguments):
         with contextlib.redirect_stdout(io.StringIO()) as output, contextlib.redirect_stderr(io.StringIO()):
             with mutation.workplace(self.root) as tree:
-                failed = mutation.check_changed(tree, since, None, state, minutes)
-        return failed, output.getvalue()
+                return what(tree, *arguments), output.getvalue()
+
+    def check(self, since=None, state=None, minutes=60, packages=None):
+        return self.run_in_a_copy(mutation.check_changed, since, packages, state, minutes)
 
     def allow(self, rule):
         self.list.write_text(f"[[survivor]]\nrule = '''{rule}'''\nreason = \"Only a hint\"\n")
@@ -157,13 +165,17 @@ class ChangedRules(unittest.TestCase):
         self.assertFalse(failed)
         self.assertIn(": Only a hint", output)
 
-    def test_a_reason_goes_when_a_test_notices_the_change(self):
-        self.commit("const TESTED: u32 = 1;\n")
-        self.allow("crates/culprit-checks/src/lib.rs `1` to `4` in `const TESTED: u32 = 1;`")
-        for _ in range(2):
-            failed, output = self.check(state=self.state)
-            self.assertTrue(failed)
-            self.assertIn("A test notices these now", output)
+    def test_what_fails_is_asked_for_again_and_is_no_new_starting_point(self):
+        needless = "crates/culprit-checks/src/lib.rs `1` to `4` in `const TESTED: u32 = 1;`"
+        for rule, reason, said in (("TESTED", needless, "A test notices these now"), ("FREE", "gone", "- .*const FREE")):
+            self.allow(reason)
+            self.commit(f"const {rule}: u32 = 1;\n")
+            self.commit(self.rules.read_text() + "const TESTED_LATER: u32 = 1;\n")
+            for _ in range(2):
+                failed, output = self.check(state=self.state)
+                self.assertTrue(failed)
+                self.assertRegex(output, said)
+                self.assertEqual(json.loads(self.state.read_text())["since"], self.switched_on)
 
     def test_rules_that_changed_before_the_check_was_switched_on_are_not_asked_for(self):
         first = mutation.git("rev-list", "--max-parents=0", "HEAD").strip()
@@ -191,12 +203,13 @@ class ChangedRules(unittest.TestCase):
     def test_a_branch_keeps_its_starting_point_and_goes_on_with_what_is_left(self):
         base = self.commit("const TESTED_A: u32 = 1;\n")
         self.commit("const TESTED_A: u32 = 1;\nconst TESTED_B: u32 = 2;\nconst TESTED_C: u32 = 3;\n")
-        tried = []
-        for _ in range(3):
+        mutation.os.environ["GITHUB_ACTIONS"] = "true"
+        for so_far, tries in ((1, True), (2, True), (2, False)):
             failed, output = self.check(since=base, state=self.state, minutes=0)
             self.assertFalse(failed)
-            tried.append("noticed 1 of 1 rule changes" in output)
-        self.assertEqual(tried, [True, True, False])
+            self.assertIn(f"## culprit-checks: {so_far} of 2 changed rules tried, {2 - so_far} left\n", output)
+            self.assertEqual("::warning title=Not every changed rule is tried::" in output, so_far < 2, "a green run says what is left")
+            self.assertEqual("noticed 1 of 1 rule changes" in output, tries)
         kept = json.loads(self.state.read_text())
         self.assertEqual((kept["since"], len(kept["done"])), (base, 2))
         self.commit(self.rules.read_text() + "const FREE: u32 = 5;\n")
@@ -204,29 +217,17 @@ class ChangedRules(unittest.TestCase):
         self.assertTrue(failed)
         self.assertIn("noticed 0 of 1 rule changes", output)
 
-    def test_a_rule_without_a_test_is_no_new_starting_point(self):
-        self.commit("const TESTED: u32 = 1;\nconst FREE: u32 = 5;\n")
-        self.commit(self.rules.read_text() + "const TESTED_LATER: u32 = 1;\n")
-        for _ in range(2):
-            failed, output = self.check(state=self.state)
-            self.assertTrue(failed)
-            self.assertIn("const FREE", output)
-            self.assertEqual(json.loads(self.state.read_text())["since"], self.switched_on)
-
-    def test_a_slow_package_is_only_asked_for_a_few_rules_and_always_the_same(self):
-        text = "".join(f"const TESTED_{name}: u32 = 1;\n" for name in "ABCDE")
-        head = self.commit(text)
-        with mock.patch.dict(mutation.SAMPLED, {"culprit-checks": 2}):
-            failed, output = self.check(state=self.state)
-            rules = mutation.candidates(self.switched_on, None)["culprit-checks"]
-            asked, others = mutation.fixed_sample("culprit-checks", rules)
-            kept = mutation.fixed_sample("culprit-checks", [asked[1], others[2], asked[0]])
-        self.assertFalse(failed)
-        self.assertIn("noticed 2 of 2 rule changes", output)
-        self.assertEqual(output.count("\n- "), 3, output)
-        self.assertEqual((len(asked), len(others)), (2, 3))
-        self.assertEqual(set(kept[0]), set(asked))
-        self.assertEqual(json.loads(self.state.read_text())["since"], head)
+    def test_a_package_with_a_machine_of_its_own_is_asked_for_there_and_only_there(self):
+        (self.root / "dev/rule_mutation.py").write_text('ON_THEIR_OWN = ("culprit-checks",)\n')
+        self.commit("const FREE: u32 = 5;\n")
+        self.commit("const FREE: u32 = 5;\nconst LATER: u32 = 6;\n")
+        with mock.patch.object(mutation, "ON_THEIR_OWN", ("culprit-checks",)):
+            _, output = self.check()
+            self.assertRegex(output, r"\AEvery rule in this list .*\nThe rules of culprit-checks aren't in this result\.")
+            # Its first list begins where it got the machine, not with all the rules that nobody asked for before.
+            for since, count in ((self.switched_on, 2), (None, 1)):
+                failed, output = self.check(since=since, packages=["culprit-checks"])
+                self.assertEqual((failed, f"{count} of {count} changed rules tried, 0 left" in output), (True, True), output)
 
     def test_two_changes_that_read_the_same_are_both_tried_again(self):
         self.commit("const TESTED: u32 = 1;\nconst TESTED: u32 = 1;\n")
@@ -245,15 +246,10 @@ class ChangedRules(unittest.TestCase):
                          {"const TESTED": "noticed", "const FREE": "passed", "const SIZE": "didn't compile"})
 
     def test_tests_that_do_not_compile_say_what_is_wrong_with_them(self):
-        (self.root / "Cargo.toml").write_text('[workspace]\nmembers = ["crates/culprit-checks"]\nresolver = "3"\n')
-        (self.root / "Cargo.lock").write_text('version = 4\n\n[[package]]\nname = "culprit-checks"\nversion = "0.0.0"\n')
-        self.commit("const TESTED: u32 = 2;\n#[test]\nfn holds() {\n    let limit: String = TESTED;\n}\n")
-        with mock.patch.multiple(mutation, **REAL), contextlib.redirect_stderr(io.StringIO()), mutation.workplace(self.root) as tree:
-            with self.assertRaises(SystemExit) as refused:
-                list(mutation.measure(tree, mutation.candidates(self.switched_on, None), 5))
-        said = refused.exception.code
-        self.assertTrue(said.startswith("error[E0308]: mismatched types\n"), said)
-        self.assertTrue(said.endswith("culprit-checks: its own tests must compile before they can judge a change."), said)
+        said = "   Compiling culprit-checks\nerror[E0308]: mismatched types\n  --> lib.rs:4\n\nCaused by:\n  " + "rustc --extern x " * 999
+        with mock.patch.multiple(mutation, build=REAL["build"], features_of_core=lambda *_: "",
+                                 run_child=lambda *_, **__: subprocess.CompletedProcess([], 101, "", said)):
+            self.assertRaisesRegex(SystemExit, r"\Aerror\[E0308\]: mismatched types\n", mutation.build, self.root, "culprit-checks", 5)
 
     def test_a_file_has_rules_unless_only_tests_compile_it(self):
         for name in ("shipped", "fixture", "recorded", "recorded/part"):
@@ -265,11 +261,9 @@ class ChangedRules(unittest.TestCase):
 
     def test_a_random_sample_only_reports(self):
         self.commit("const FREE: u32 = 5;\nconst TESTED: u32 = 1;\n")
-        with contextlib.redirect_stdout(io.StringIO()) as output, contextlib.redirect_stderr(io.StringIO()):
-            with mutation.workplace(self.root) as tree:
-                self.assertIsNone(mutation.report_sample(tree, ["culprit-checks"], 40, "seed", 60))
-        self.assertIn("noticed 1 of 2 rule changes", output.getvalue())
-        self.assertIn("Tried 2 of 2, picked at random.", output.getvalue())
+        failed, output = self.run_in_a_copy(mutation.report_sample, ["culprit-checks"], 40, "seed", 60)
+        self.assertIsNone(failed)
+        self.assertRegex(output, r"^### .* noticed 1 of 2 rule changes\n\nTried 2 of 2, picked at random\.")
 
 
 FACTS = '''impl EngineFact {
