@@ -150,7 +150,9 @@ SELECT /* culprit fixture */ @job AS job_id;"#,
             query.bind(self.id.clone().ok_or_else(invalid_data)?);
             query.bind(after);
             let rows = self.query(query).await?;
-            if let Some(row) = rows.first() {
+            if let Some(row) = rows.first()
+                && self.is_idle().await?
+            {
                 return Ok((
                     crate::read::integer(row, "instance_id")?,
                     crate::read::signed_integer(row, "run_status")?,
@@ -233,6 +235,17 @@ SELECT /* culprit fixture */ @job AS job_id;"#,
         }
         // No claimed cleanup or deletion while an owned execution has unresolved shutdown.
         Err(CollectionStop::CancellationUnconfirmed.error())
+    }
+    /// Agent writes the history of a run before it is done with the job, and until then it refuses to start the job again.
+    /// Only Agent itself says when it's done.
+    async fn is_idle(&mut self) -> Result<bool> {
+        const IDLE: i64 = 4;
+        let mut query =
+            tiberius::Query::new("EXEC /* culprit fixture */ msdb.dbo.sp_help_job @job_id=@P1,@job_aspect=N'JOB';");
+        query.bind(self.id.clone().ok_or_else(invalid_data)?);
+        let rows = self.query(query).await?;
+        let [job] = rows.as_slice() else { return Err(invalid_data()) };
+        Ok(crate::read::integer(job, "current_execution_status")? == IDLE)
     }
     async fn active(&mut self) -> Result<bool> {
         let mut query = tiberius::Query::new(
