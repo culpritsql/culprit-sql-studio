@@ -7,7 +7,7 @@ const NOBODY_ASKS: &str = "No standard schedule has the read that shows it, beca
                            waits for that.";
 
 pub(super) const WITHOUT_A_PROOF: &[(EngineId, &str, &[&str])] = &[
-    (MSSQL, NOBODY_ASKS, &["LoggedFailure", "ExtendedEvent", "AgentJobFailed"]),
+    (MSSQL, NOBODY_ASKS, &["AgentJobFailed"]),
     (
         MSSQL,
         "Its read is only asked as a question about an old transaction, and Core looks for incidents only in the answers that \

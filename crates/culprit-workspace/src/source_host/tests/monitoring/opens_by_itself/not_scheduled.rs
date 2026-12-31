@@ -39,11 +39,5 @@ pub(super) const NOT_SCHEDULED: &[(EngineId, &str, &str, &[&str])] = &[
         ],
     ),
     (MSSQL, "mssql.agent-jobs", NOT_MEASURED, &["AgentJobFailed"]),
-    (
-        MSSQL,
-        "mssql.database-native-failures",
-        "Only Azure SQL Database answers it, so no server of ours can measure it.",
-        &["LoggedFailure", "ExtendedEvent"],
-    ),
     (YUGABYTE, NOTHING_YET, NO_LOG, &["Deadlock", "LoggedFailure"]),
 ];

@@ -58,7 +58,6 @@ fn is_asked_by_itself(engine: &EngineId, read: &str) -> bool {
 /// read is approved, and not before.
 const NOT_APPROVED: &[&str] = &[
     "mssql.instance-activity",
-    "mssql.database-native-failures",
     "mysql.replication",
     "mysql.statement-counters",
     "mysql.native-failures",

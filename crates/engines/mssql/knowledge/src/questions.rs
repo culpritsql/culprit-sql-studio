@@ -90,7 +90,6 @@ pub const QUESTIONS: Questions = Questions {
                 "mssql.cdc",
                 "mssql.change-feed",
                 "mssql.backup-history",
-                "mssql.database-native-failures",
                 "mssql.statement-grants",
                 "mssql.cached-runtime",
                 "mssql.cached-definitions",

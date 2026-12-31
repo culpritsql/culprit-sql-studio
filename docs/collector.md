@@ -1921,6 +1921,11 @@ share it wait.
   failures at once and beside other work. A read of the failures took up to 600 ms of CPU, on 2019, and a read of the
   deadlocks up to 248 ms, on 2025. If every read cost that much, the failures would need 0.2 percent of one processor with
   twelve reads an hour, and the deadlocks 0.4 percent with 60. Nobody has measured either on a Managed Instance, where both run.
+- The two event sessions of an Azure SQL database were measured in sessions of SQL Server 2022 and 2025, which keep their
+  events in the same way, and never on Azure SQL Database. One read of `culprit_events` took up to 63 ms of CPU and 220 ms
+  in all, and one of `culprit_deadlocks` up to 64 ms and 206 ms. Reading the events wrote no log. The question about the
+  settings of `culprit_events` wrote up to 2,154 bytes and read up to 993 pages in five of 100 reads, probably because SQL
+  Server renewed its statistics about them. Both reads count as using everything, so each of them waits for every shortage.
 - A read that goes out in spite of a shortage doesn't end the wait of the others.
 - The full lock investigation reserves no query memory. On a standalone server it runs while requests wait for memory
   grants, and also while SQL Server reports that its own physical memory is low. It still waits if the whole server or the

@@ -920,6 +920,7 @@ fn standard_builtin_mssql_enrollment_needs_no_operator_receipt_and_never_constru
         "mssql.check-constraints",
         "mssql.cleanup",
         "mssql.columns",
+        "mssql.database-native-failures",
         "mssql.deadlock-history",
         "mssql.foreign-keys",
         "mssql.indexes",
@@ -1023,13 +1024,6 @@ fn standard_builtin_mssql_enrollment_needs_no_operator_receipt_and_never_constru
             "mssql.system-health-deadlocks",
         ]
     );
-    // Nobody has approved this one yet. Without it no error of an Azure SQL database opens an incident, so the collector
-    // names it.
-    let database = config.inventory.targets[0].id.as_str();
-    let id = "mssql.database-native-failures";
-    let mut gaps = with_instance.summary.gaps.iter();
-    let gap = gaps.find(|gap| gap.target == database && gap.recipe_id.as_deref() == Some(id));
-    assert_eq!(gap.map(|gap| gap.reason), Some(MonitoringGapReason::Unqualified), "{id}");
     // The recipe says how late its events can be, so each poll covers that time once more.
     let covered_twice = |target: &str| {
         let targets = &with_instance.inventory.as_ref().unwrap().targets;

@@ -138,8 +138,8 @@ impl DeclaredRecipe for DatabaseNativeFailures {
         cost: Cost::Unmeasured("only Azure SQL Database answers it"),
         repeats: Repeats::AsForEveryEngine,
         on_standby: OnStandby::Answers,
-        builtin_safety: false,
-        measured_profile: false,
+        builtin_safety: true,
+        measured_profile: true,
         sql: DeclaredSql {
             admission: Admission::State(&[Owner::AzureIdentity]),
             statements: |_, _| {

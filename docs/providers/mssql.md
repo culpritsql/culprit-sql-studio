@@ -221,6 +221,9 @@ WITH (
 ALTER EVENT SESSION [culprit_events] ON DATABASE STATE = START;
 ```
 
+Culprit reads it every five minutes. While the database is short of something, for instance while its log is busy, that read
+waits, so the incidents about these errors come later. The session keeps up to 256 events until then.
+
 It keeps the newest 256 events at most, in 1 MB of memory plus 2 MB for its buffers. Culprit reads no session that may keep
 more. The filter leaves out errors that say something about one statement, such as a duplicate key, and harmless messages
 that would push the others out. A report therefore says that a filter can have kept failures out. Deadlocks belong to
