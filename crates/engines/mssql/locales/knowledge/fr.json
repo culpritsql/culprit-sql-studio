@@ -2926,7 +2926,8 @@
       "view.worker_starvation.units": "14fc51691f2d9f7273ddd696c13acf2aabc553a785f9fb03e95348b9d23fafce",
       "view.worker_starvation.verify": "134fec0056dda7028305d4095a62adfc6f38d7124ed11266fc618867dda749f8",
       "view.worker_starvation.without_answer": "e6cd800930e29ac1e9ba7efcc42cc80f56359f065c0201b5d1411345790ad805",
-      "view.worker_starvation.worker_unverified": "4945727eb32a7a083ab746fda8c49a99f78391eaab6018dd26506ffb1281ad6f"
+      "view.worker_starvation.worker_unverified": "4945727eb32a7a083ab746fda8c49a99f78391eaab6018dd26506ffb1281ad6f",
+      "who.mssql.log_rate": "8d156ce350beb02ec13f726a927a26e561f5113b4fa7ca327cc82f8d0163cbf4"
     }
   },
   "check.compilation_policy.impact": "Travail de compilation enregistré",
@@ -5854,5 +5855,6 @@
   "view.worker_starvation.units": "Les tâches, les workers affectés ou réservés, l’utilisation du processeur et le DOP actuel sont des mesures différentes. Les contributions parallèles et préemptives peuvent se chevaucher et ne doivent pas être additionnées.",
   "view.worker_starvation.verify": "Comparez un point ultérieur qualifié des workers et les preuves initiales de rétablissement de l’incident sur le même membre natif et la même génération. Un échantillon de détail calme ou absent ne résout pas à lui seul l’incident précédent.",
   "view.worker_starvation.without_answer": "On ne sait pas ici qui occupait les threads de travail, car la réponse du serveur n’est pas utilisée. {why}",
-  "view.worker_starvation.worker_unverified": "Certaines associations natives tâche/worker manquaient d’identité réciproque, de ticks ou d’état. Ces tâches sont conservées mais ne comptent pas comme workers affectés."
+  "view.worker_starvation.worker_unverified": "Certaines associations natives tâche/worker manquaient d’identité réciproque, de ticks ou d’état. Ces tâches sont conservées mais ne comptent pas comme workers affectés.",
+  "who.mssql.log_rate": "Le service limite la vitesse d’écriture dans le journal des transactions. Les instructions qui ont le plus écrit à ce moment-là ne sont pas confirmées."
 }

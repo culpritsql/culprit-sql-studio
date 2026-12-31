@@ -1,6 +1,7 @@
 {
   "_meta": {
     "source_hashes": {
+      "provider.mssql.activity.server_state": "23cc29727304333441b6b2b6451d4efce7e7852a18846becaa3c32bd2aaaf466",
       "provider.mssql.capability.permission_unknown": "ef07d44d55d7a2a85a45233f5f8837147155ae5d48ee27e6d245a5679867ff35",
       "provider.mssql.capability.query_store_interrupted": "e450497861079f9ca5abff84db2caa5543f550a757cf9dba6b706680edc719e5",
       "provider.mssql.compiler_gateways.unavailable_version": "420f00f161344596647de998a0e75e60335da2b9901901d4c79a23b1bcef7a0a",
@@ -36,6 +37,7 @@
       "provider.mssql.tuning.which_replica": "2317a739620d0793abda8e6548fdf84e4d5eb399565b140c85f4832613f4b7e0"
     }
   },
+  "provider.mssql.activity.server_state": "이 로그인은 서버의 상태를 볼 수 없지만, 이 읽기에는 그것이 필요합니다. 관리자에게 다음을 실행해 달라고 요청하세요: {grant}",
   "provider.mssql.capability.permission_unknown": "SQL Server에서 유효한 {permission} 권한을 확인할 수 없었습니다.",
   "provider.mssql.capability.query_store_interrupted": "{cause, select, timeout {Query Store 옵션을 읽는 동안 제한 시간이 초과되었습니다.} cancelled {Query Store 옵션 읽기가 취소되었습니다.} login {Query Store 옵션을 읽는 동안 SQL Server 인증에 실패했습니다.} other {Query Store 옵션을 읽는 동안 SQL Server를 사용할 수 없었습니다.}}",
   "provider.mssql.compiler_gateways.unavailable_version": "쿼리 컴파일을 기다리는 세션은 SQL Server 2016 이상, Azure SQL Database, Azure SQL Managed Instance에서 읽습니다. 이 서버는 그중 어느 것도 아니거나, 어느 것인지 알려 주지 않습니다.",

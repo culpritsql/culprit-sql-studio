@@ -2926,7 +2926,8 @@
       "view.worker_starvation.units": "14fc51691f2d9f7273ddd696c13acf2aabc553a785f9fb03e95348b9d23fafce",
       "view.worker_starvation.verify": "134fec0056dda7028305d4095a62adfc6f38d7124ed11266fc618867dda749f8",
       "view.worker_starvation.without_answer": "e6cd800930e29ac1e9ba7efcc42cc80f56359f065c0201b5d1411345790ad805",
-      "view.worker_starvation.worker_unverified": "4945727eb32a7a083ab746fda8c49a99f78391eaab6018dd26506ffb1281ad6f"
+      "view.worker_starvation.worker_unverified": "4945727eb32a7a083ab746fda8c49a99f78391eaab6018dd26506ffb1281ad6f",
+      "who.mssql.log_rate": "8d156ce350beb02ec13f726a927a26e561f5113b4fa7ca327cc82f8d0163cbf4"
     }
   },
   "check.compilation_policy.impact": "Trabajo de compilación registrado",
@@ -5854,5 +5855,6 @@
   "view.worker_starvation.units": "Las tareas, los trabajadores asignados, los reservados, el uso de CPU y el DOP actual son medidas distintas. Las contribuciones paralelas y preventivas pueden solaparse y no deben sumarse.",
   "view.worker_starvation.verify": "Compara un punto posterior cualificado de trabajadores y la evidencia original de recuperación del incidente en el mismo miembro y generación nativos. Una muestra de detalle sin actividad o ausente no resuelve por sí sola el incidente anterior.",
   "view.worker_starvation.without_answer": "Aquí no se sabe quién ocupaba los trabajadores, porque la respuesta del servidor no se usa. {why}",
-  "view.worker_starvation.worker_unverified": "Algunas asociaciones nativas de tareas y trabajadores carecían de identidad recíproca, ticks o estado. Estas tareas se conservan, pero no cuentan como trabajadores asignados."
+  "view.worker_starvation.worker_unverified": "Algunas asociaciones nativas de tareas y trabajadores carecían de identidad recíproca, ticks o estado. Estas tareas se conservan, pero no cuentan como trabajadores asignados.",
+  "who.mssql.log_rate": "El servicio limita la velocidad a la que se puede escribir en el registro de transacciones. No está confirmado qué instrucciones escribieron más en ese momento."
 }

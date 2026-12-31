@@ -13,13 +13,17 @@
       "provider.mysql.error.time_limit_hint": "04f0c045454cd1c99f650f061bb668b8b00ed4b02b29cf5fe1d23fd2ddf75846",
       "provider.mysql.locks.left_out": "b05cdce5c6a6b368280f88a214984bb320ab212d29d5fd125885d95d82a8d696",
       "provider.mysql.locks.unnamed": "f55f46f42532e0179254734aef173c4fd7036325c7d0be6e6e7bd4085df71ca2",
+      "provider.mysql.names.counted_apart": "675e7b8eef9511207db7af0fbb2b1f2733caa5bb33b61b5b0777c4d33c0aaea9",
+      "provider.mysql.names.rare_letter": "a9335d57dcc4acf06ace8dd6d3c647ca0beef9bd6e4275ecf362e3c4b7505bf4",
+      "provider.mysql.names.unsaid": "7ce109c73538d0079ff624c37e8108f99a401a86ca6a5fc3685bf1d661d98327",
       "provider.mysql.source.galera": "04f1cb746ea52e318bc621c654e86f836b078f65785b18d3739283088c29081c",
       "provider.mysql.source.group_replication": "5efb9f2d8f0b451c23456b80caaa0b4e32b2bfae3d80185f3de6e3a7dd958bab",
       "provider.mysql.source.own_sessions_idle": "28272d6f39229791bca03f1b22edec04c3e2188fbcdbb4b1d49d77734977cceb",
       "provider.mysql.source.partitions": "55f04705aafe36dd3c683863750c6d73fb865fadbd7b87afac31ee33e410563e",
       "provider.mysql.source.routines": "6e0cdf67163f45017bbe6f7e06bc85fb3920ca487406a2c797efe5bde1ef146e",
       "provider.mysql.source.triggers": "51936fd380f6c8ca4dffd578c0b486e8fa4f1029ddd7af00eb680c2aea77a688",
-      "provider.mysql.wait_sample.instruments_unread": "27c3e40555a031291b380100be850c330a3ee88810c9d4f597235c77f875312f"
+      "provider.mysql.wait_sample.instruments_unread": "27c3e40555a031291b380100be850c330a3ee88810c9d4f597235c77f875312f",
+      "provider.mysql.workload.other_database": "f983ea22182d6c395b0ebf14318daf462558098cc8c248067604e3004976d12e"
     }
   },
   "provider.mysql.change.unknown.settings": "Não foi possível saber se nem quando alguém definiu {settings} para o servidor inteiro",
@@ -34,11 +38,15 @@
   "provider.mysql.error.time_limit_hint": "A instrução atingiu seu limite de tempo, e o servidor a interrompeu.",
   "provider.mysql.locks.left_out": "Tantas sessões esperam uma linha que este servidor não deixaria ninguém alterar uma linha enquanto monta suas listas de transações abertas e dos bloqueios delas. Por isso, o Culprit não as pediu. Não se sabe aqui quem espera uma linha, quem a tem nem desde quando uma transação está aberta.",
   "provider.mysql.locks.unnamed": "Pelo menos uma sessão espera por um bloqueio de linha, e a lista do servidor não diz de quem ele é. Essa sessão é mostrada sem bloqueador.",
+  "provider.mysql.names.counted_apart": "Este servidor MariaDB conta uma instrução uma vez para cada forma como os clientes escrevem o nome do banco de dados, como Shop, shop e SHOP (lower_case_table_names é 2). Por isso, nenhum contador tem o número completo de uma instrução de {database}. As sessões, os bloqueios, as tabelas e o log de consultas lentas dele não são afetados.",
+  "provider.mysql.names.rare_letter": "O nome {database} tem uma letra que este servidor não converte em minúscula em todos os lugares, então as listas dele escrevem o nome de formas diferentes. O Culprit não consegue saber quais linhas pertencem a este banco de dados.",
+  "provider.mysql.names.unsaid": "O servidor não disse se ignora maiúsculas e minúsculas nos nomes (lower_case_table_names). Por isso, o Culprit não consegue saber quais linhas pertencem a {database}.",
   "provider.mysql.source.galera": "Status nativo do nó MariaDB Galera",
   "provider.mysql.source.group_replication": "membros do Group Replication, certificação e filas de transações",
   "provider.mysql.source.own_sessions_idle": "O servidor não mostra a variável com que o Culprit marca suas sessões (performance_schema.user_variables_by_thread). Por isso, só foram contadas as conexões do Culprit que executavam uma instrução, e as ociosas podem contar como conexões das aplicações.",
   "provider.mysql.source.partitions": "partições",
   "provider.mysql.source.routines": "procedimentos e funções",
   "provider.mysql.source.triggers": "triggers",
-  "provider.mysql.wait_sample.instruments_unread": "Não foi possível ler os totais de espera do performance_schema; estes dados vêm de amostrar, uma vez por segundo, o que cada sessão ocupada fazia."
+  "provider.mysql.wait_sample.instruments_unread": "Não foi possível ler os totais de espera do performance_schema; estes dados vêm de amostrar, uma vez por segundo, o que cada sessão ocupada fazia.",
+  "provider.mysql.workload.other_database": "O Culprit pediu as instruções de {database}, e o servidor também enviou uma de {found}. Por isso, o Culprit não usou nenhuma delas, porque os números podem ser do outro banco de dados."
 }

@@ -1,3 +1,8 @@
 {
-  "_meta": {}
+  "_meta": {
+    "source_hashes": {
+      "activity.cli.max_rows": "f7da01dc055af72264c72716ba9fd5c80122a85ea88292f0bdfec8081df8d877"
+    }
+  },
+  "activity.cli.max_rows": "한 번의 읽기가 가져오는 최대 행 수입니다. 생략하면 세션 목록은 {sessions}, 그 밖에는 {rows}입니다."
 }

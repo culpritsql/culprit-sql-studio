@@ -13,13 +13,17 @@
       "provider.mysql.error.time_limit_hint": "04f0c045454cd1c99f650f061bb668b8b00ed4b02b29cf5fe1d23fd2ddf75846",
       "provider.mysql.locks.left_out": "b05cdce5c6a6b368280f88a214984bb320ab212d29d5fd125885d95d82a8d696",
       "provider.mysql.locks.unnamed": "f55f46f42532e0179254734aef173c4fd7036325c7d0be6e6e7bd4085df71ca2",
+      "provider.mysql.names.counted_apart": "675e7b8eef9511207db7af0fbb2b1f2733caa5bb33b61b5b0777c4d33c0aaea9",
+      "provider.mysql.names.rare_letter": "a9335d57dcc4acf06ace8dd6d3c647ca0beef9bd6e4275ecf362e3c4b7505bf4",
+      "provider.mysql.names.unsaid": "7ce109c73538d0079ff624c37e8108f99a401a86ca6a5fc3685bf1d661d98327",
       "provider.mysql.source.galera": "04f1cb746ea52e318bc621c654e86f836b078f65785b18d3739283088c29081c",
       "provider.mysql.source.group_replication": "5efb9f2d8f0b451c23456b80caaa0b4e32b2bfae3d80185f3de6e3a7dd958bab",
       "provider.mysql.source.own_sessions_idle": "28272d6f39229791bca03f1b22edec04c3e2188fbcdbb4b1d49d77734977cceb",
       "provider.mysql.source.partitions": "55f04705aafe36dd3c683863750c6d73fb865fadbd7b87afac31ee33e410563e",
       "provider.mysql.source.routines": "6e0cdf67163f45017bbe6f7e06bc85fb3920ca487406a2c797efe5bde1ef146e",
       "provider.mysql.source.triggers": "51936fd380f6c8ca4dffd578c0b486e8fa4f1029ddd7af00eb680c2aea77a688",
-      "provider.mysql.wait_sample.instruments_unread": "27c3e40555a031291b380100be850c330a3ee88810c9d4f597235c77f875312f"
+      "provider.mysql.wait_sample.instruments_unread": "27c3e40555a031291b380100be850c330a3ee88810c9d4f597235c77f875312f",
+      "provider.mysql.workload.other_database": "f983ea22182d6c395b0ebf14318daf462558098cc8c248067604e3004976d12e"
     }
   },
   "provider.mysql.change.unknown.settings": "无法判断是否有人为整个服务器设置了 {settings}，也无法判断设置的时间",
@@ -34,11 +38,15 @@
   "provider.mysql.error.time_limit_hint": "该语句达到了时间限制，服务器已将其停止。",
   "provider.mysql.locks.left_out": "等待行的会话太多，服务器在生成未结束事务及其锁的列表期间会不允许任何人修改行。因此 Culprit 没有请求这些列表。这里不知道谁在等待行、谁持有它，也不知道事务从何时打开。",
   "provider.mysql.locks.unnamed": "至少有一个会话正在等待行锁，而服务器的列表没有说明锁属于谁。该会话显示时不带阻塞者。",
+  "provider.mysql.names.counted_apart": "此 MariaDB 服务器会按客户端书写数据库名称的每种方式（例如 Shop、shop 和 SHOP）分别统计同一条语句（lower_case_table_names 为 2）。因此没有任何计数器包含 {database} 某条语句的完整数字。其会话、锁、表和慢查询日志不受影响。",
+  "provider.mysql.names.rare_letter": "名称 {database} 中有一个字母，此服务器并非在所有地方都将其转换为小写，因此它的各个列表对该名称的写法不同。Culprit 无法判断哪些行属于此数据库。",
+  "provider.mysql.names.unsaid": "服务器没有说明它是否忽略名称的大小写（lower_case_table_names）。因此 Culprit 无法判断哪些行属于 {database}。",
   "provider.mysql.source.galera": "原生 MariaDB Galera 节点状态",
   "provider.mysql.source.group_replication": "Group Replication 成员、认证及事务队列",
   "provider.mysql.source.own_sessions_idle": "服务器不显示 Culprit 用来标记自身会话的变量（performance_schema.user_variables_by_thread）。因此只统计了正在执行语句的 Culprit 连接，其空闲连接可能被算作应用程序的连接。",
   "provider.mysql.source.partitions": "分区",
   "provider.mysql.source.routines": "存储过程和函数",
   "provider.mysql.source.triggers": "触发器",
-  "provider.mysql.wait_sample.instruments_unread": "无法读取 performance_schema 的等待总计，因此这些数据来自每秒对各忙碌会话正在执行的操作进行一次采样。"
+  "provider.mysql.wait_sample.instruments_unread": "无法读取 performance_schema 的等待总计，因此这些数据来自每秒对各忙碌会话正在执行的操作进行一次采样。",
+  "provider.mysql.workload.other_database": "Culprit 请求的是 {database} 的语句，但服务器还发来了 {found} 的一条语句。因此 Culprit 没有使用其中任何一条，因为它们的数字可能属于另一个数据库。"
 }

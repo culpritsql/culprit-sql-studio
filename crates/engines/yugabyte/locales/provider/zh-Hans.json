@@ -2,9 +2,13 @@
   "_meta": {
     "source_hashes": {
       "model.observation.source.ysql": "acab4e92475c2359267b045ba894b046760c5b6b7abf0167bd86f4462eb9e1fa",
-      "model.workload.source.ysql": "f6b1e005e9bb24fdf5cdff95cd0e765192b351a00e36567999848b62e679f090"
+      "model.workload.source.ysql": "f6b1e005e9bb24fdf5cdff95cd0e765192b351a00e36567999848b62e679f090",
+      "provider.yugabyte.coverage.no_global_views": "2748a20b788733b01f617e714c11f9f639a3679f9913cf6ca30f1985d0ecd637",
+      "provider.yugabyte.switched_off.plans": "7bbf25a362fc5d4a03b16d6aa20fd13d14b44c81879a296352e13ef5c111d4e9"
     }
   },
   "model.observation.source.ysql": "{relation, select, yb_active_session_history {yb_active_session_history} yb_pg_stat_plans {yb_pg_stat_plans} yb_terminated_queries {yb_terminated_queries} other {[redacted]}}（{scope, select, cluster {已配置的集群视图} node {节点 {node}} other {节点身份未知}}）{limited, select, yes {，仅限角色 {role}} other {}}",
-  "model.workload.source.ysql": "YSQL pg_stat_statements {scope, select, cluster {（集群）} node {（节点 {node}）} other {（节点身份未知）}}{limited, select, yes {；仅限角色 {role}} other {}}"
+  "model.workload.source.ysql": "YSQL pg_stat_statements {scope, select, cluster {（集群）} node {（节点 {node}）} other {（节点身份未知）}}{limited, select, yes {；仅限角色 {role}} other {}}",
+  "provider.yugabyte.coverage.no_global_views": "此版本的 YugabyteDB 没有整个集群的视图，因此谁也无法启用它们。",
+  "provider.yugabyte.switched_off.plans": "Culprit 在此处看不到语句使用了哪些计划。服务器只在 {setting} 为 all 或 top 时保留计划，而它现在是 none。管理员可以用以下语句为此后开始的每个会话启用它：{at_once} 每个 YB-TServer 的标志从下次启动起也有同样的效果：{configuration}。Culprit 绝不会自行更改配置。"
 }

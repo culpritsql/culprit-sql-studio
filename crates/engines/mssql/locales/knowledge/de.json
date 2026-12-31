@@ -2927,7 +2927,8 @@
       "view.worker_starvation.units": "14fc51691f2d9f7273ddd696c13acf2aabc553a785f9fb03e95348b9d23fafce",
       "view.worker_starvation.verify": "134fec0056dda7028305d4095a62adfc6f38d7124ed11266fc618867dda749f8",
       "view.worker_starvation.without_answer": "e6cd800930e29ac1e9ba7efcc42cc80f56359f065c0201b5d1411345790ad805",
-      "view.worker_starvation.worker_unverified": "4945727eb32a7a083ab746fda8c49a99f78391eaab6018dd26506ffb1281ad6f"
+      "view.worker_starvation.worker_unverified": "4945727eb32a7a083ab746fda8c49a99f78391eaab6018dd26506ffb1281ad6f",
+      "who.mssql.log_rate": "8d156ce350beb02ec13f726a927a26e561f5113b4fa7ca327cc82f8d0163cbf4"
     }
   },
   "check.audit_log.mssql": "Erstellen Sie ein Server-Audit, das in dauerhaften Speicher schreibt, und in dieser Datenbank eine Audit-Spezifikation mit DATABASE_PERMISSION_CHANGE_GROUP, DATABASE_PRINCIPAL_CHANGE_GROUP und SCHEMA_OBJECT_CHANGE_GROUP. Schalten Sie dann beide ein. In Azure SQL Database schalten Sie stattdessen im Portal das Auditing ein.",
@@ -5856,5 +5857,6 @@
   "view.worker_starvation.units": "Tasks, zugeordnete Worker, reservierte Worker, CPU-Nutzung und aktueller DOP sind unterschiedliche Messgrößen. Parallele und präemptive Beiträge können sich überschneiden und dürfen nicht addiert werden.",
   "view.worker_starvation.verify": "Vergleichen Sie einen späteren qualifizierten Worker-Messpunkt und den ursprünglichen Erholungsnachweis des Vorfalls auf demselben nativen Mitglied und derselben Generation. Eine ruhige oder fehlende Detailstichprobe allein löst den früheren Vorfall nicht auf.",
   "view.worker_starvation.without_answer": "Wer die Worker belegt hat, ist hier nicht bekannt, weil die Antwort des Servers nicht verwendet wird. {why}",
-  "view.worker_starvation.worker_unverified": "Bei einigen nativen Task-Worker-Zuordnungen fehlten gegenseitige Identitäts-, Tick- oder Statusangaben. Diese Tasks bleiben erhalten, zählen aber nicht als zugeordnete Worker."
+  "view.worker_starvation.worker_unverified": "Bei einigen nativen Task-Worker-Zuordnungen fehlten gegenseitige Identitäts-, Tick- oder Statusangaben. Diese Tasks bleiben erhalten, zählen aber nicht als zugeordnete Worker.",
+  "who.mssql.log_rate": "Der Dienst begrenzt, wie schnell in das Transaktionsprotokoll geschrieben werden darf. Welche Anweisungen zu dieser Zeit am meisten geschrieben haben, ist nicht bestätigt."
 }

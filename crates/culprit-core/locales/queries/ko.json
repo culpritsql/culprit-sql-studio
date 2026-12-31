@@ -13,7 +13,8 @@
       "queries.verify.rewritten": "110e011b7b7fabc49651cd5270eed459fc4de540f26ab2dc32f3370a594abffb",
       "queries.verify.running_totals": "b07dc7ead5a21d2e60d4a5860d5e206425854ec86dddf7d75b8a5115ea98a8bf",
       "queries.verify.this_query": "57a6224769b1ffb40ad94fa269d635ea5fd581f2c23c0b73a5fd6fb973e6d201",
-      "queries.verify.what_changed": "672bc59485182455fd4f37d0b8a45cd36c17429ba28d2e266a33b38f9a72d9d4"
+      "queries.verify.what_changed": "672bc59485182455fd4f37d0b8a45cd36c17429ba28d2e266a33b38f9a72d9d4",
+      "query_helpers.operator.alert.incident_note": "8da8296c6d1e4973d394e6158ae8dca90d457356046732512b7565975dd0f764"
     }
   },
   "queries.impact.slow_log_share": "기록된 실행 시간의 {share}",
@@ -28,5 +29,6 @@
   "queries.verify.rewritten": "재작성된 구문은 고유 ID를 가진 새 항목으로 기록되며, 기존 구문은 실행 중지됨으로 표시됩니다.",
   "queries.verify.running_totals": "{source}은(는) 누적 합계를 유지하므로, 이후 스캔에서 확인하는 {queries}의 실행 횟수, 비중 및 평균에는 변경 이전의 모든 실행이 그대로 포함됩니다.",
   "queries.verify.this_query": "이 쿼리",
-  "queries.verify.what_changed": "변경 사항 배포 시점에 스캔하고 하루 이상 지난 뒤 다시 스캔한 다음, 변경 내역(What changed)에서 기준 시점(Since)을 배포 시각으로 두고 두 스캔을 비교하세요(`{command}`). 비교 결과에서 {between}."
+  "queries.verify.what_changed": "변경 사항 배포 시점에 스캔하고 하루 이상 지난 뒤 다시 스캔한 다음, 변경 내역(What changed)에서 기준 시점(Since)을 배포 시각으로 두고 두 스캔을 비교하세요(`{command}`). 비교 결과에서 {between}.",
+  "query_helpers.operator.alert.incident_note": "최근 {minutes}분 안에 인시던트가 웨어하우스에 처음 도착했습니다. 알림은 인시던트의 시각이 아니라 도착 시각을 따르므로, 장애로 늦어진 인시던트는 그때 이미 끝났더라도 도착할 때 통지됩니다. 도착하기 {late}분보다 더 전에 시작되었다면 알림에 두 시각이 모두 나옵니다. 교착 상태나 실패한 작업처럼 한순간에 끝난 일은 도착할 때 {hours}시간보다 오래되었으면 알림을 일으키지 않습니다. 새로운 규칙, 나중의 기록, 같은 인시던트의 두 번째 전달은 알림을 일으키지 않습니다. 가장 심각한 인시던트 {count}개에는 각각 알림이 있고, 알림 하나가 더 있어 나머지의 수를 알려 줍니다. 연결된 대시보드에는 원인, 구문, 영향을 받은 대상, 인시던트가 언제부터 계속되는지가 나옵니다. 알림은 인시던트가 끝났는지와 관계없이 인시던트가 도착하고 {minutes}분 뒤에 끝납니다. 그때 알림 시스템에 “해결됨”이라고 나와도 상황이 끝났다는 뜻은 아닙니다. 인시던트가 언제 끝났는지는 `culprit collect notify`가 알려 줍니다. 인시던트가 서버의 인시던트로 이어지면 그 알림도 끝나고, 서버의 인시던트에는 별도의 알림이 있습니다."
 }

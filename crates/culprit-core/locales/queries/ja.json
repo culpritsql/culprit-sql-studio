@@ -13,7 +13,8 @@
       "queries.verify.rewritten": "110e011b7b7fabc49651cd5270eed459fc4de540f26ab2dc32f3370a594abffb",
       "queries.verify.running_totals": "b07dc7ead5a21d2e60d4a5860d5e206425854ec86dddf7d75b8a5115ea98a8bf",
       "queries.verify.this_query": "57a6224769b1ffb40ad94fa269d635ea5fd581f2c23c0b73a5fd6fb973e6d201",
-      "queries.verify.what_changed": "672bc59485182455fd4f37d0b8a45cd36c17429ba28d2e266a33b38f9a72d9d4"
+      "queries.verify.what_changed": "672bc59485182455fd4f37d0b8a45cd36c17429ba28d2e266a33b38f9a72d9d4",
+      "query_helpers.operator.alert.incident_note": "8da8296c6d1e4973d394e6158ae8dca90d457356046732512b7565975dd0f764"
     }
   },
   "queries.impact.slow_log_share": "記録された実行時間の {share}",
@@ -28,5 +29,6 @@
   "queries.verify.rewritten": "書き換えられたステートメントは独自の ID を持つ新しいエントリとして記録され、元のエントリは実行停止として表示されます。",
   "queries.verify.running_totals": "{source} は累積合計を保持するため、後のスキャンにおける {queries} の実行回数・割合・平均には、変更前のすべての実行も含まれたままになります。",
   "queries.verify.this_query": "このクエリ",
-  "queries.verify.what_changed": "変更のリリース時と、その 1 日以上後にスキャンを実行し、変更履歴で Since をリリース時刻に設定して両者を比較してください（`{command}`）。そこでは、{between}。"
+  "queries.verify.what_changed": "変更のリリース時と、その 1 日以上後にスキャンを実行し、変更履歴で Since をリリース時刻に設定して両者を比較してください（`{command}`）。そこでは、{between}。",
+  "query_helpers.operator.alert.incident_note": "直近 {minutes} 分以内に、インシデントがウェアハウスに初めて到着しました。アラートはインシデントの時刻ではなく到着時刻に基づくため、障害で到着が遅れたものは、その時点でインシデントが終わっていても、到着したときに通知されます。到着の {late} 分より前に始まっていた場合は、アラートに両方の時刻が示されます。デッドロックやジョブの失敗のように一瞬で終わったものは、到着時に {hours} 時間より古ければアラートになりません。新しいルール、後からの記録、同じインシデントの 2 回目の配信では通知されません。最も深刻な {count} 件のインシデントにはそれぞれアラートがあり、もう 1 つのアラートが残りの件数を示します。リンク先のダッシュボードには、原因、ステートメント、影響を受けた相手、インシデントがいつから続いているかが表示されます。アラートは、インシデントが終わったかどうかにかかわらず、到着から {minutes} 分後に終了します。そのときアラートシステムに「解決済み」と表示されても、問題が収まったという意味ではありません。インシデントの終了は `culprit collect notify` が通知します。インシデントがサーバーのインシデントに引き継がれた場合もそのアラートは終了し、サーバーのインシデントには別のアラートがあります。"
 }
