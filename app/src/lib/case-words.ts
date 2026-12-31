@@ -523,6 +523,18 @@ function refusalWords(refusal: Extract<DerivedUnproven, { kind: "refused" }>["re
       return t(refusal.elsewhere ?? "collection.read_refused.not_offered");
     case "hidden-server":
       return hiddenServerWords(refusal.answer);
+    case "unproven-run": {
+      const { answers, asks_again } = refusal;
+      const right = refusal.right === null ? null : name(refusal.right);
+      if (asks_again) {
+        return right === null
+          ? t("collection.read_refused.unproven_run")
+          : t("collection.read_refused.unproven_run_right", { right });
+      }
+      return right === null
+        ? t("collection.read_refused.never_proven_run", { answers })
+        : t("collection.read_refused.never_proven_run_right", { answers, right });
+    }
     case "only-on-primary":
       return t(refusal.words);
   }

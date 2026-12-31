@@ -143,3 +143,52 @@ fn a_server_that_hides_itself_names_the_right_that_shows_it_and_otherwise_what_i
     assert_eq!(error.diagnostic().unwrap().refusal, Some(refusal));
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceUnavailable);
 }
+
+/// The login lacks a right, but not for this read. Whoever takes it for a missing right stops asking for an hour.
+#[test]
+fn an_answer_of_an_unproven_run_is_no_missing_right_and_says_the_same_after_each_report() {
+    let start = UnplacedAnswer::new("sqlserver_start_time", None);
+    let at = |time: &str| UtcInstant::parse(time).unwrap();
+    let refusal =
+        SourceRefusal::unproven_run(&start.clone().needs("##MS_ServerStateReader##"), &at("2026-01-05T10:00:00Z"), 0);
+    let error = refusal.clone().into_error();
+    assert_eq!(
+        (error.code, error.message.as_str()),
+        (
+            ErrorCode::Unsupported,
+            "The server answered, but the login lacks ##MS_ServerStateReader##, so nobody knows whether the server was \
+             restarted after the trouble was last seen. That's why this answer doesn't count. Culprit asks again when it \
+             sees the trouble again."
+        )
+    );
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceUnavailable);
+    let later =
+        SourceRefusal::unproven_run(&start.clone().needs("##MS_ServerStateReader##"), &at("2026-01-05T10:01:00Z"), 1);
+    assert!(refusal != later && later.repeats(&refusal), "only the time and the count are others");
+
+    let unnamed = SourceRefusal::unproven_run(&start, &at("2026-01-05T10:01:00Z"), 1);
+    assert!(!unnamed.repeats(&later));
+    assert!(unnamed.message().render().starts_with("The server answered, but it doesn't say when it was started, so"));
+}
+
+/// Otherwise a server that never proves its run answers the same question after each report, for as long as the trouble lasts.
+#[test]
+fn the_third_answer_that_does_not_count_is_the_last_one_and_says_so() {
+    let start = UnplacedAnswer::new("sqlserver_start_time", None);
+    let at = UtcInstant::parse("2026-01-05T10:00:00Z").unwrap();
+    let after = |before, hidden: &UnplacedAnswer| SourceRefusal::unproven_run(hidden, &at, before);
+    assert_eq!([0, 1, 2].map(|before| after(before, &start).is_final()), [false, false, true]);
+    let named = start.clone().needs("##MS_ServerStateReader##");
+    assert!(!after(2, &named).repeats(&after(1, &named)), "that nobody asks any more is news");
+    assert_eq!(
+        after(2, &named).message().render(),
+        "The server answered 3 times, but the login lacks ##MS_ServerStateReader##, so nobody knows whether the server was \
+         restarted after the trouble was last seen. That's why none of these answers counts. Culprit doesn't ask this \
+         question again in this incident."
+    );
+    assert!(
+        after(2, &start).message().render().starts_with("The server answered 3 times, but it doesn't say when it was")
+    );
+    let missing = SourceRefusal::missing_right(&[DeclaredRight::everywhere("VIEW SERVER STATE")]);
+    assert!(!missing.is_final(), "somebody can grant it");
+}

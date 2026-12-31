@@ -782,6 +782,13 @@ test("gapWords and waitWords cover every DerivedUnproven, SourceRefusal, Collect
     "switched-off": { kind: "switched-off", setting: "track_activities", switch_on: null },
     "not-offered": { kind: "not-offered", elsewhere: null },
     "hidden-server": { kind: "hidden-server", answer: { missing: "ReplicaID", product: "Hyperscale" } },
+    "unproven-run": {
+      kind: "unproven-run",
+      right: "##MS_ServerStateReader##",
+      seen_at: "2026-01-05T10:00:00Z",
+      answers: 1,
+      asks_again: true,
+    },
     "only-on-primary": { kind: "only-on-primary", words: "view.hyperscale_log_components.primary_only" },
   } satisfies Record<SourceRefusal["kind"], SourceRefusal>;
 
@@ -789,6 +796,14 @@ test("gapWords and waitWords cover every DerivedUnproven, SourceRefusal, Collect
     const rendered = gapWords({ reason: { kind: "refused", refusal }, when: [{ kind: "unknown" }] }, multiRole);
     expectResolvedWords(rendered, `refusal:${kind}`);
   }
+  const unproven = refusals["unproven-run"];
+  const ended: SourceRefusal = { ...unproven, answers: 3, asks_again: false };
+  const said = (refusal: SourceRefusal) => gapWords({ reason: { kind: "refused", refusal }, when: [] }, singleRole);
+  expect(said(unproven)).toContain("Culprit asks again when it sees the trouble again.");
+  expect(said(ended)).toContain("The server answered 3 times");
+  expect(said(ended)).toContain("Culprit doesn't ask this question again in this incident.");
+  expect(said({ ...unproven, right: null })).toContain("it doesn't say when it was started");
+  expect(said({ ...ended, right: null })).toContain("it doesn't say when it was started");
   const elsewhere: SourceRefusal = { kind: "not-offered", elsewhere: "provider.mssql.not_offered.waits" };
   expect(gapWords({ reason: { kind: "refused", refusal: elsewhere }, when: [] }, singleRole)).toContain(
     "Add the whole server as a target of the collector",

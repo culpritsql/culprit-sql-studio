@@ -1,6 +1,6 @@
 use super::{DatabaseFailure, FailureClass, UnplacedAnswer};
 use crate::{
-    Error, ErrorCode,
+    Error, ErrorCode, UtcInstant,
     i18n::{CatalogKey, Message, MessageValue, StoredCatalogKey, borrow_catalog_key, store_catalog_key},
 };
 use serde::{Deserialize, Serialize};
@@ -112,6 +112,18 @@ pub enum SourceRefusal {
     },
     /// The read has to know which run of which server answers, and the server doesn't say it. No right would change that.
     HiddenServer { answer: UnplacedAnswer },
+    /// The server answered, but it hides when it was started. So nobody knows whether this is still the run in which the
+    /// trouble was seen, and the answer doesn't count for that trouble. The next one can, once the trouble is seen again.
+    UnprovenRun {
+        /// The right that shows the start. `None` if the server names none.
+        right: Option<String>,
+        /// When the trouble was last seen before the question.
+        seen_at: UtcInstant,
+        /// So many answers to this question didn't count, with this one.
+        answers: u32,
+        /// Whether Culprit asks once more after the trouble is seen again.
+        asks_again: bool,
+    },
     /// Only the writable primary of the database has what the read asks for. Another copy of it never does, until it becomes
     /// the primary itself.
     OnlyOnPrimary {
@@ -185,6 +197,42 @@ impl SourceRefusal {
         }
     }
 
+    /// So many answers to one question may turn out not to count. By then a connection that stays open has been there since
+    /// before the newest report. If none stays open, the next answers wouldn't count either, and each costs the server a read.
+    const MAX_UNPROVEN_ANSWERS: u32 = 3;
+
+    /// For an answer of a server that hides its start, to a question about what was last seen at this time. `before` answers
+    /// to it didn't count either.
+    pub fn unproven_run(hidden: &UnplacedAnswer, seen_at: &UtcInstant, before: u32) -> Self {
+        let answers = before.saturating_add(1);
+        let asks_again = answers < Self::MAX_UNPROVEN_ANSWERS;
+        Self::UnprovenRun { right: hidden.right.clone(), seen_at: seen_at.clone(), answers, asks_again }
+    }
+
+    /// How many answers to the question didn't count so far.
+    pub fn unproven_answers(&self) -> u32 {
+        match self {
+            Self::UnprovenRun { answers, .. } => *answers,
+            _ => 0,
+        }
+    }
+
+    /// Whether Culprit has stopped asking, whatever happens next in this incident.
+    pub fn is_final(&self) -> bool {
+        matches!(self, Self::UnprovenRun { asks_again: false, .. })
+    }
+
+    /// Whether both say the same to a reader.
+    pub fn repeats(&self, earlier: &Self) -> bool {
+        match (self, earlier) {
+            (
+                Self::UnprovenRun { right, seen_at: _, answers: _, asks_again },
+                Self::UnprovenRun { right: before, asks_again: did, .. },
+            ) => (right, asks_again) == (before, did),
+            (now, before) => now == before,
+        }
+    }
+
     /// For a machine: the kind of the refusal, and what would end it in the words of the server.
     pub fn labels(&self) -> (&'static str, String) {
         match self {
@@ -193,6 +241,7 @@ impl SourceRefusal {
             Self::SwitchedOff { setting, .. } => ("switched-off", setting.clone()),
             Self::NotOffered { .. } => ("not-offered", String::new()),
             Self::HiddenServer { answer } => ("hidden-server", answer.missing.clone()),
+            Self::UnprovenRun { right, .. } => ("unproven-run", right.clone().unwrap_or_default()),
             Self::OnlyOnPrimary { .. } => ("only-on-primary", String::new()),
         }
     }
@@ -230,7 +279,8 @@ impl SourceRefusal {
             Self::UnapprovedRelease { .. }
             | Self::MissingRight { .. }
             | Self::NotOffered { .. }
-            | Self::HiddenServer { .. } => true,
+            | Self::HiddenServer { .. }
+            | Self::UnprovenRun { .. } => true,
         }
     }
 
@@ -261,6 +311,17 @@ impl SourceRefusal {
                 words.unwrap_or_else(|| crate::message!("collection.read_refused.not_offered"))
             }
             Self::HiddenServer { answer } => answer.message(),
+            Self::UnprovenRun { right, answers, asks_again, .. } => match (right, asks_again) {
+                (Some(right), false) => {
+                    let right = MessageValue::name(right);
+                    crate::message!("collection.read_refused.never_proven_run_right", right = right, answers = *answers)
+                }
+                (None, false) => crate::message!("collection.read_refused.never_proven_run", answers = *answers),
+                (Some(right), true) => {
+                    crate::message!("collection.read_refused.unproven_run_right", right = MessageValue::name(right))
+                }
+                (None, true) => crate::message!("collection.read_refused.unproven_run"),
+            },
             Self::OnlyOnPrimary { words } => engine_sentence(words, &[])
                 .unwrap_or_else(|| crate::message!("collection.read_refused.only_on_primary")),
         }
@@ -276,7 +337,8 @@ impl SourceRefusal {
             | Self::SwitchedOff { .. }
             | Self::NotOffered { .. }
             | Self::OnlyOnPrimary { .. }
-            | Self::HiddenServer { .. } => Error::new(ErrorCode::Unsupported, self.message()),
+            | Self::HiddenServer { .. }
+            | Self::UnprovenRun { .. } => Error::new(ErrorCode::Unsupported, self.message()),
         };
         error.with_refusal(self)
     }

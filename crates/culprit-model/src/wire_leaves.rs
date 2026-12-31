@@ -46,7 +46,7 @@ fn parse_instant(value: &str) -> Result<DateTime<FixedOffset>> {
 /// A UTC moment. It is equal, sorted and hashed as the moment, whatever its text looks like. The text stays as the
 /// source sent it, so the text and its digest can differ between two equal moments. An identity needs [`Self::canonical`].
 #[derive(Clone, Debug, Deserialize, TS, crate::EngineOwners)]
-#[engine_owners(api = crate)]
+#[engine_owners(api = crate, generic_id)]
 #[serde(try_from = "String")]
 #[ts(type = "string")]
 pub struct UtcInstant {
