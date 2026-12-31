@@ -61,6 +61,10 @@ impl CollectionDescription {
             }
             return Ok(context.clone());
         }
-        self.activity_read_context().or_else(|_| self.snapshot_read_context())
+        let of_rows = self.activity_read_context().or_else(|_| self.snapshot_read_context())?;
+        // Rows about the whole database name no server. The read itself can know which one answered.
+        let answered =
+            self.observation.snapshot_acquisition_context().filter(|_| self.partition == SourcePartition::Target);
+        Ok(answered.cloned().unwrap_or(of_rows))
     }
 }

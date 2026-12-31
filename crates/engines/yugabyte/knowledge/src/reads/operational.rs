@@ -121,6 +121,7 @@ impl OperationalCapture {
         meta.named()?;
         let description = OperationalHeader {
             target: meta.database.clone(),
+            execution: meta.completed_action_context(&meta),
             node: meta.node.clone(),
             observed_from: meta.probe.now.clone(),
         };
@@ -214,10 +215,11 @@ impl OperationalCapture {
         }
         let after = metadata::read(reader, &self.host, self.port).await?;
         approval.complete_read(reader, before, &after)?;
+        let unchanged = before.same_source(&after);
         Ok(SnapshotRecheck {
             settings_context: None,
-            execution: None,
-            unchanged: before.same_source(&after),
+            execution: before.completed_action_context(&after).filter(|_| unchanged).map(Box::new),
+            unchanged,
             observed_until: after.probe.identity.now,
             scopes: std::mem::take(&mut self.scopes),
         })

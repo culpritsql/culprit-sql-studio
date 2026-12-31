@@ -487,6 +487,26 @@ async fn a_history_that_shows_only_the_login_s_own_work_says_so() {
     }
 }
 
+/// An incident can ask the node more, but only the same process. After a restart it has forgotten what it did.
+#[tokio::test]
+async fn the_operational_read_keeps_which_node_answered_and_since_when_it_runs() {
+    let since = |started| probe(&[("started", Some(started))]);
+    for (started, unchanged) in [(BACKEND, true), (REQUEST, false)] {
+        let mut session = Session::new(since(BACKEND), &CollectionBudget::default());
+        let mut capture = OperationalCapture::new(HOST.into(), PORT, CollectionBudget::default());
+        let header = capture.describe(&mut session, Approval::default()).await.unwrap();
+        let node = header.execution.unwrap();
+        assert!(node.names_its_server(false));
+        assert_eq!(node.observed_from, culprit_model::time::canonical_time(&header.observed_from).unwrap());
+        capture.begin(&mut session).await.unwrap();
+        capture.take_rows().unwrap();
+        session.probe = since(started);
+        let check = capture.recheck(&mut session, Approval::default()).await.unwrap();
+        assert_eq!(check.unchanged, unchanged);
+        assert_eq!(check.execution.map(|after| after.partition), unchanged.then_some(node.partition));
+    }
+}
+
 /// A node waits 5 seconds for each other one, and then it says which one hangs. Why a request waited has two seconds, and
 /// everything else has one.
 #[tokio::test]

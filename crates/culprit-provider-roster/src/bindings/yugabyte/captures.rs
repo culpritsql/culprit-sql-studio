@@ -119,15 +119,20 @@ impl PageBinding<BuiltinCaptureFiles, OperationalHeader, culprit_protocol::Snaps
     for YugabyteOperationalBinding
 {
     fn description(&self, header: &OperationalHeader) -> Result<CollectionDescription> {
+        let snapshot = PagedSnapshotDescription {
+            dataset: SnapshotDataset::Operational,
+            observed_from: header.observed_from.clone(),
+            sources: OperationalRead::ALL.iter().map(|kind| kind.source().into()).collect(),
+        };
+        let observation = match &header.execution {
+            Some(execution) => SourceObservation::paged_acquisition(snapshot, execution.clone(), None),
+            None => SourceObservation::paged(snapshot),
+        };
         Ok(CollectionDescription::of_read(
             header.target.clone().into(),
             SourcePartition::Target,
             ysql_operational_source(&header.node),
-            SourceObservation::paged(PagedSnapshotDescription {
-                dataset: SnapshotDataset::Operational,
-                observed_from: header.observed_from.clone(),
-                sources: OperationalRead::ALL.iter().map(|kind| kind.source().into()).collect(),
-            }),
+            observation,
         ))
     }
     fn record(

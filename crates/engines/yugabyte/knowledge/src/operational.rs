@@ -19,7 +19,7 @@ use culprit_model::{
     workload::{family::StatementId, sampled::SampledTime},
 };
 use culprit_protocol::{
-    NativeRow,
+    NativeReadContext, NativeRow,
     saved_scan::{ActiveSamples, SampledStatement},
 };
 use culprit_yugabyte_portable::reports::{MemoryLimit, NodeResource};
@@ -27,6 +27,9 @@ use culprit_yugabyte_portable::reports::{MemoryLimit, NodeResource};
 pub struct OperationalHeader {
     pub target: DatabaseIdentity,
     pub node: String,
+    /// The same node with the start of its process. An incident can ask it more, but only as long as that process runs. `None`
+    /// if the node doesn't say when it started.
+    pub execution: Option<NativeReadContext>,
     pub observed_from: String,
 }
 #[derive(Clone)]
