@@ -33,6 +33,20 @@ fn every_number_belongs_to_a_declared_read_and_says_where_it_was_measured() {
     }
 }
 
+/// Its leader ends a parallel worker with a signal. If that reaches a thread that may not handle it, the server ends all
+/// sessions of the node and starts again, so a read of ours that runs by itself never has one. The number counts the leader.
+/// <https://github.com/yugabyte/yugabyte-db/blob/2025.2/src/yb/yql/pggate/ybc_pggate.cc>
+#[test]
+fn no_measured_read_starts_a_parallel_worker() {
+    for (release, file) in files() {
+        for (id, read) in file["reads"].as_object().unwrap() {
+            for (size, cost) in read["sizes"].as_object().unwrap() {
+                assert_eq!(cost["workers"], 1, "{id} on {}, {size}", release.name);
+            }
+        }
+    }
+}
+
 /// The server refuses such a statement, and only some releases and some logins get to it.
 #[test]
 fn no_statement_orders_its_rows_by_a_constant() {
