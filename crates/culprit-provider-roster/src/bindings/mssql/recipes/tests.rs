@@ -874,8 +874,8 @@ fn local_file_census_registration_keeps_ordinary_bounds_and_unqualified_admissio
     assert_eq!(descriptor.purpose, RecipePurpose::Baseline);
     assert!(matches!(descriptor.admission, RecipeAdmission::BuiltinSafety(_)));
     assert_eq!(descriptor.budget, budgets::bounded("mssql.operational", &CollectionBudget::upper_limits()));
-    assert_eq!(descriptor.version, 15);
-    for max_queries in [1, 7, 21, 22, 64] {
+    assert_eq!(descriptor.version, 16);
+    for max_queries in [1, 7, 23, 24, 64] {
         let request = CollectionRequest {
             subject: CollectionSubject::Database,
             selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
