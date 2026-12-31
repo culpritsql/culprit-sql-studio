@@ -1,6 +1,6 @@
 //! What the scripted servers answer when the driver asks them every read that a schedule can have, and the question about
 //! the run that a trouble leads to.
-use super::{Answers, MINUTE, Scripted, Trouble, troubles};
+use super::{Answers, MINUTE, ONE_RUN, Scripted, Trouble, troubles};
 use crate::{Capture, CaptureSelection, ClickHouseProvider, OperationalCapture};
 use culprit_protocol::{CollectionBudget, CollectionTarget, SourceShutdown, connection::ConnectionSpec};
 use culprit_read::scripted_trouble::{Clock, Moment, Running, ServerTime};
@@ -12,7 +12,7 @@ async fn asks(trouble: Trouble) -> (Vec<String>, Answers) {
     let clock: Clock =
         Arc::new(move || Moment { now: SystemTime::now().into(), lasts_from, over_from: lasts_from + 60 * MINUTE });
     let options = trouble.options.iter().map(|(name, value)| ((*name).to_owned(), value.clone())).collect();
-    let asks = !trouble.asks.is_empty();
+    let asks = trouble.asks.contains(&ONE_RUN);
     let running = (trouble.start)(clock).await;
     let mut wrong = vec![];
     if let Err(error) = reads(&running, options, asks).await {

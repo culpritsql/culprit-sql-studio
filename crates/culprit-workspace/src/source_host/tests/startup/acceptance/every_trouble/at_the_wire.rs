@@ -45,6 +45,8 @@ each_alone! {
     timescaledb_materialization_late: "postgres", "TimescaleMaterializationLate", "postgres.timescale-jobs";
     timescaledb_job_failed: "postgres", "TimescaleJobFailed", "postgres.timescale-jobs";
     mysql_client_wait: "mysql", "ClientWait", "mysql.activity";
+    mysql_long_request: "mysql", "LongRequest", "mysql.activity";
+    mysql_deadlock: "mysql", "Deadlock", "mysql.deadlock-history";
     mysql_channel_stopped: "mysql", "ChannelStopped", "mysql.replication";
     mysql_digest_regression: "mysql", "MysqlDigestRegression", "mysql.statement-counters";
     mysql_heavy_statement: "mysql", "HeavyStatement", "mysql.statement-counters";
@@ -58,6 +60,9 @@ each_alone! {
     mysql_group_member_error: "mysql", "GroupMemberError", "mysql.group-replication";
     mysql_group_member_gone: "mysql", "GroupMemberGone", "mysql.group-replication";
     mysql_group_member_change: "mysql", "ReplicationMemberChange", "mysql.group-replication";
+    mariadb_client_wait: "mariadb", "ClientWait", "mysql.activity";
+    mariadb_long_request: "mariadb", "LongRequest", "mysql.activity";
+    mariadb_deadlock: "mariadb", "Deadlock", "mysql.deadlock-history";
     mariadb_digest_regression: "mariadb", "MysqlDigestRegression", "mysql.statement-counters";
     mariadb_heavy_statement: "mariadb", "HeavyStatement", "mysql.statement-counters";
     mariadb_failing_statement: "mariadb", "FailingStatement", "mysql.statement-counters";
@@ -111,6 +116,7 @@ each_alone! {
     clickhouse_materialized_view_failure: "clickhouse", "MaterializedViewFailure", "clickhouse.operational";
     clickhouse_slow_materialized_view: "clickhouse", "SlowMaterializedView", "clickhouse.operational";
     clickhouse_distributed_query_regression: "clickhouse", "DistributedQueryRegression", "clickhouse.operational";
+    clickhouse_long_request: "clickhouse", "LongRequest", "clickhouse.activity";
     clickhouse_heavy_statement: "clickhouse", "HeavyStatement", "clickhouse.operational";
 }
 

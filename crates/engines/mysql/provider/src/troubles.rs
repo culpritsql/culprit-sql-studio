@@ -82,18 +82,12 @@ fn of_the_statements(product: &ProductDescriptor) -> [Trouble; 3] {
 
 fn of_the_server() -> Vec<Trouble> {
     vec![
-        Trouble {
-            title: "A request waited for its client to take the rows",
-            who: &[
-                "1 request with the application name exporter waited because its client didn't take the rows.",
-                "SELECT `id`, `name` FROM `orders` WHERE `customer_id` = ?",
-                "application exporter; user report; host 10.0.0.7",
-            ],
-            asks: &["mysql.current-request-work"],
-            // Nobody may have seen it for a quarter of an hour.
-            stages: [6 * MINUTE, 6 * MINUTE, 21 * MINUTE],
-            ..trouble("ClientWait", "mysql.activity", &PRIMARY_PRODUCT)
-        },
+        client_wait(&PRIMARY_PRODUCT),
+        client_wait(&MARIADB_PRODUCT),
+        long_request(&PRIMARY_PRODUCT),
+        long_request(&MARIADB_PRODUCT),
+        deadlock(&PRIMARY_PRODUCT),
+        deadlock(&MARIADB_PRODUCT),
         Trouble {
             title: "Channel orders has a stopped applier. Its last SQL error was 1062.",
             who: &["The channel and its error are known. Which change or setting led to the error isn't confirmed."],
@@ -176,6 +170,45 @@ fn of_the_server() -> Vec<Trouble> {
             ..trouble("ThreadPoolGroupStalled", "mariadb.thread-pool", &MARIADB_PRODUCT)
         }),
     ]
+}
+
+fn client_wait(product: &ProductDescriptor) -> Trouble {
+    Trouble {
+        title: "A request waited for its client to take the rows",
+        who: &[
+            "1 request with the application name exporter waited because its client didn't take the rows.",
+            "SELECT `id`, `name` FROM `orders` WHERE `customer_id` = ?",
+            "application exporter; user report; host 10.0.0.7",
+        ],
+        asks: &["mysql.current-request-work"],
+        // Nobody may have seen it for a quarter of an hour.
+        stages: [6 * MINUTE, 6 * MINUTE, 21 * MINUTE],
+        ..trouble("ClientWait", "mysql.activity", product)
+    }
+}
+
+fn long_request(product: &ProductDescriptor) -> Trouble {
+    Trouble {
+        title: "Long-running request observation",
+        who: &["SELECT COUNT(*) FROM `orders` `o` JOIN `orders` `p`", "user report; host 10.0.0.7"],
+        asks: &["mysql.current-request-work"],
+        // It can come back within an hour.
+        stages: [6 * MINUTE, 6 * MINUTE, 66 * MINUTE],
+        ..trouble("LongRequest", "mysql.activity", product)
+    }
+}
+
+fn deadlock(product: &ProductDescriptor) -> Trouble {
+    Trouble {
+        title: "Deadlock",
+        who: &[
+            "UPDATE customers SET state = '?' WHERE id = ?",
+            "UPDATE orders SET state = '?' WHERE id = ?",
+            "web-1",
+            "web-2",
+        ],
+        ..trouble("Deadlock", "mysql.deadlock-history", product)
+    }
 }
 
 /// The product with the one trouble. Each of its others stays just below its limit.

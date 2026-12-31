@@ -285,13 +285,23 @@ pub fn troubles() -> Vec<Trouble> {
         asks: &[ONE_RUN],
         ..trouble("DistributedQueryRegression", OPERATIONAL, Wrong::Tables(OfTables::QueryGotSlower))
     };
+    let running = Trouble {
+        title: "Long-running request observation",
+        who: &["Session shop"],
+        // The process list has its text, and no read asks for it yet.
+        left_out: Some(node::SQL),
+        asks: &["clickhouse.current-request-work"],
+        // It can come back within an hour.
+        stages: [6 * MINUTE, 6 * MINUTE, 66 * MINUTE],
+        ..trouble("LongRequest", "clickhouse.activity", Wrong::Running)
+    };
     let busy = Trouble {
         title: "One statement had ",
         who: &[DID_IT, QUERY],
         stages: ONE_OF_SEVEN_HOURS,
         ..trouble("HeavyStatement", OPERATIONAL, Wrong::Busy)
     };
-    failed.chain(slow).chain(of_the_node).chain(of_tables).chain([slower, busy]).collect()
+    failed.chain(slow).chain(of_the_node).chain(of_tables).chain([slower, busy, running]).collect()
 }
 
 fn trouble(kind: &'static str, shown_by: &'static str, wrong: Wrong) -> Trouble {

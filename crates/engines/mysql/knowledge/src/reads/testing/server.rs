@@ -2,7 +2,7 @@
 //! or one of them, or each of them just below its limit.
 use crate::{
     activity, digest_history, galera, grants, group_replication, instance,
-    lock_capture::{LATEST_INNODB_STATUS_SQL, table_queues::test_support as table_queues},
+    lock_capture::{LATEST_INNODB_STATUS_SQL, printed_time_sql, table_queues::test_support as table_queues},
     lost_read, member_log,
     native_failures::error_log,
     operations,
@@ -19,7 +19,8 @@ use crate::{
 };
 use culprit_model::{UtcInstant, resources::LowSequenceHeadroom};
 
-mod export;
+mod deadlock;
+mod request;
 
 /// How a statement writes the name of the only database.
 const DATABASE: &str = "'shop'";
@@ -39,8 +40,8 @@ const LONG_SESSION: &str = "43";
 const MANY: u64 = culprit_check_kit::incident_limit::NEW_ERRORS;
 /// InnoDB has three such counters, and each is an incident of its own. A server with one trouble only has the first.
 const MORE_INNODB_WAITS: &str = "InnodbWaits of another counter";
-/// A part of each statement that finds nothing. The database has no tables, nobody works in it, and no deadlock has a time.
-const FINDS_NOTHING: [&str; 21] = [
+/// A part of each statement that finds nothing. The database has no tables, and nobody works in it.
+const FINDS_NOTHING: [&str; 20] = [
     "FROM information_schema.TABLES",
     "FROM information_schema.STATISTICS",
     "SHOW WARNINGS",
@@ -51,7 +52,6 @@ const FINDS_NOTHING: [&str; 21] = [
     "FROM performance_schema.events_waits_summary_global_by_event_name",
     "FROM performance_schema.file_summary_by_instance",
     "FROM performance_schema.table_io_waits_summary_by_table",
-    " AS DATETIME) AS printed)",
     // Only a question asks these.
     " AS started_without_offset,",
     "FROM information_schema.COLUMNS",
@@ -209,9 +209,8 @@ impl Server {
                 self.waits_for_clients(at)
             }
             _ if table_queues::is_the_question(sql) => table_queues::nobody(),
-            LATEST_INNODB_STATUS_SQL => {
-                vec![Rec::from_values(vec![("status", "INNODB MONITOR OUTPUT\nTRANSACTIONS\n".into())])]
-            }
+            LATEST_INNODB_STATUS_SQL => vec![self.innodb_status(at)],
+            _ if sql == printed_time_sql() => self.when_printed(at),
             _ if sql == operations::replication_query(self.flavor(), self.version) => vec![self.channel(at)],
             _ if sql.contains(" AS purge_limit") => self.innodb_metrics(at),
             _ if sql.contains(" AS of_busiest_host") => self.clients(at),

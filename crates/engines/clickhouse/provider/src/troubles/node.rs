@@ -1,5 +1,6 @@
 //! What a node with one trouble answers. It gets the same statement twice a minute, and its log of queries has each run.
 use super::{
+    MINUTE,
     http::Statement,
     minutes::{self, Shortage},
     tables::{self, OfTables},
@@ -27,7 +28,7 @@ const EVERY: i64 = 30;
 /// Four of the runs in a quarter of an hour. A fifth one would open an incident.
 const NEARLY: i64 = 8;
 pub(super) const FAMILY: &str = "11400714819323198485";
-const SQL: &str = "SELECT customer_id, sum(total) FROM orders GROUP BY customer_id";
+pub(super) const SQL: &str = "SELECT customer_id, sum(total) FROM orders GROUP BY customer_id";
 /// What ClickHouse 26.8 plans if nothing hides the requests of other logins.
 const EVERYBODY: &str =
     r#"[{"Plan": {"Node Type": "Expression", "Plans": [{"Node Type": "ReadFromSystemOneBlock"}]}}]"#;
@@ -42,6 +43,8 @@ pub(super) enum Wrong {
     },
     /// It's slow, and this counter says why.
     Slow(ClickHousePressureEvent),
+    /// A query has been running for minutes.
+    Running,
     /// It takes more than twice as long while the trouble lasts. Then it needs 480 seconds of an hour, and else 215.
     Busy,
     /// The whole node is short of this.
@@ -65,7 +68,7 @@ const ANSWERS: &[(&str, Answer)] = &[
     (IDENTIFY, session),
     (CHECK_TABLES_SQL, |_| vec![json!({ "result": 1 })]),
     (PROCESS_POLICY_SQL, |_| vec![json!({ "explain": EVERYBODY })]),
-    (sql::<reads::Activity>(), |_| vec![]),
+    (sql::<reads::Activity>(), running),
     (sql::<reads::NodeMinutes>(), minutes::of_the_node),
     (sql::<reads::WorkerPool>(), minutes::of_the_workers),
     (sql::<reads::ActivityMinutes>(), |_| vec![]),
@@ -172,7 +175,7 @@ impl Look<'_> {
             Stage::Over => false,
         };
         let lasted = match self.wrong {
-            Wrong::Fails { .. } | Wrong::Short(_) => Duration::from_millis(120),
+            Wrong::Fails { .. } | Wrong::Short(_) | Wrong::Running => Duration::from_millis(120),
             Wrong::Slow(_) => Duration::from_millis(1_800),
             Wrong::Busy if then.at.stage() == Stage::Lasts => Duration::from_millis(4_000),
             Wrong::Busy => Duration::from_millis(1_790),
@@ -192,6 +195,29 @@ impl Look<'_> {
     fn tables(&self) -> Vec<String> {
         vec![format!("{}.orders", self.database())]
     }
+}
+
+/// The query that has been running for so long, for the poll and for the question about it alone.
+fn running(look: &Look) -> Vec<Value> {
+    const QUERY: &str = "3f1d2a7e-52c4-4b1e-9f0a-51e0c7a9d204";
+    const USER: &str = "shop";
+    // Nobody knows how long it usually takes. Then five minutes are too long.
+    let elapsed = look.at.now - (look.at.lasts_from - 5 * MINUTE);
+    let is_shown = matches!(look.wrong, Wrong::Running)
+        && look.at.stage() != Stage::Over
+        && elapsed.num_microseconds().is_some_and(|elapsed| elapsed > 0)
+        && (look.asked.value("focused") == "0"
+            || (look.asked.value("owner"), look.asked.value("request")) == (USER, QUERY));
+    if !is_shown {
+        return vec![];
+    }
+    let seconds = elapsed.num_seconds();
+    vec![json!({
+        "node": NODE, "user": USER, "query_id": QUERY, "database": look.database(),
+        "elapsed_us": elapsed.num_microseconds(), "read_rows": 1_310_720 * seconds, "read_bytes": 20_971_520 * seconds,
+        "written_rows": 0, "written_bytes": 0, "memory_bytes": 268_435_456, "cpu_us": 3_900_000 * seconds,
+        "slept_us": null, "maintenance": "",
+    })]
 }
 
 fn failures(look: &Look) -> Vec<Value> {
