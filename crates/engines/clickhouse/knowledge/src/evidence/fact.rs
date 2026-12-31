@@ -176,7 +176,30 @@ impl ClickhouseFact {
                         fields.add(Sql, "observation/statement", statement);
                     }
                 }
-                _ => {}
+                // None of these has SQL.
+                ClickHouseObservation::NodeMinute(_)
+                | ClickHouseObservation::NodePressure(_)
+                | ClickHouseObservation::WorkerPoolWindow(_)
+                | ClickHouseObservation::ActivityMinute(_)
+                | ClickHouseObservation::DiskSpace(_)
+                | ClickHouseObservation::PartsMinute(_)
+                | ClickHouseObservation::QuerySample(_)
+                | ClickHouseObservation::ViewEvent(_)
+                | ClickHouseObservation::WorkerExecution(_)
+                | ClickHouseObservation::DistributedRegression(_)
+                | ClickHouseObservation::ExecutionPressure(_)
+                | ClickHouseObservation::Failure(_)
+                | ClickHouseObservation::PlanComparison(_)
+                | ClickHouseObservation::Replica(_)
+                | ClickHouseObservation::ReplicationTask(_)
+                | ClickHouseObservation::DistributedQueue(_)
+                | ClickHouseObservation::AsyncInsert(_)
+                | ClickHouseObservation::PartEvent(_)
+                | ClickHouseObservation::PartRetention(_)
+                | ClickHouseObservation::Parts(_)
+                | ClickHouseObservation::PartLimit(_)
+                | ClickHouseObservation::Merge(_)
+                | ClickHouseObservation::Mutation(_) => {}
             },
             Self::CurrentRequestWork(row) => fields.add(Sql, "statement", &row.statement),
             Self::ClickHouseInvestigationScope { .. } => {}
