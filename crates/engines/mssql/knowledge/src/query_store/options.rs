@@ -127,7 +127,7 @@ fn statement(context_columns: &str, layout_columns: &str, wait_capture: bool, ca
     format!(
         "SELECT /* culprit */ {context_columns}{layout_columns},{fields},\
          {HAS_DEFINITION} AS metadata_visibility \
-         FROM sys.database_query_store_options o"
+         FROM sys.database_query_store_options o OPTION(MAXDOP 1)"
     )
 }
 

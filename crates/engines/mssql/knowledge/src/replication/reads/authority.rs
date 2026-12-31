@@ -195,7 +195,7 @@ pub fn layout_sql() -> String {
  CONVERT(nvarchar(128),DATABASEPROPERTYEX(DB_NAME(),N'Edition')) AS database_edition,
  CONVERT(nvarchar(60),DATABASEPROPERTYEX(DB_NAME(),N'Updateability')) AS updateability,
  CONVERT(varchar(40),SYSUTCDATETIME(),127)+'Z' AS observed_at,
- {hyperscale} AS supported_columns,{local} AS local_state_columns"#
+ {hyperscale} AS supported_columns,{local} AS local_state_columns OPTION(MAXDOP 1)"#
     )
 }
 fn count(object: &str, columns: &[(&str, i64, i64)]) -> String {

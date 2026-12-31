@@ -32,7 +32,7 @@ pub struct Settings;
 impl DeclaredRecipe for Settings {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.settings"),
-        version: 8,
+        version: 9,
         purpose: RecipePurpose::Baseline,
         subjects: &[RecipeSubject::Database],
         editions: &[],

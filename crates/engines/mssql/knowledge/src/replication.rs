@@ -35,7 +35,8 @@ pub const LAYOUT: &str = r#"SELECT CAST(SERVERPROPERTY('IsHadrEnabled') AS int) 
  CASE WHEN EXISTS(SELECT 1 FROM sys.all_columns WHERE object_id=OBJECT_ID(N'sys.availability_groups') AND name=N'required_synchronized_secondaries_to_commit') THEN 1 ELSE 0 END AS required_secondaries_column,
  CASE WHEN EXISTS(SELECT 1 FROM sys.all_columns WHERE object_id=OBJECT_ID(N'sys.availability_groups') AND name=N'sequence_number') THEN 1 ELSE 0 END AS sequence_column,
  CASE WHEN EXISTS(SELECT 1 FROM sys.all_columns WHERE object_id=OBJECT_ID(N'sys.availability_replicas') AND name=N'seeding_mode') THEN 1 ELSE 0 END AS seeding_column,
- CASE WHEN EXISTS(SELECT 1 FROM sys.all_columns WHERE object_id=OBJECT_ID(N'sys.availability_replicas') AND name=N'read_write_routing_url') THEN 1 ELSE 0 END AS read_write_routing_column"#;
+ CASE WHEN EXISTS(SELECT 1 FROM sys.all_columns WHERE object_id=OBJECT_ID(N'sys.availability_replicas') AND name=N'read_write_routing_url') THEN 1 ELSE 0 END AS read_write_routing_column
+ OPTION(MAXDOP 1)"#;
 pub const GEO: &str = r#"SELECT link_guid AS link_id, partner_server, partner_database, role,
  role_desc AS native_role, secondary_allow_connections,
  secondary_allow_connections_desc AS native_secondary_allow_connections,
