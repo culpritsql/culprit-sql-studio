@@ -85,8 +85,11 @@ fn each_trouble_of_a_scripted_server_has_a_test() {
 }
 
 async fn is_told(engine: EngineId, kind: &str, shown_by: &str) {
-    if waits_for_its_approval(&engine, shown_by) || NOT_ANSWERED.contains(&shown_by) {
+    if waits_for_its_approval(&engine, kind, shown_by) {
         return;
+    }
+    if NOT_ANSWERED.contains(&shown_by) {
+        return proves_nothing(kind, &format!("waits for a scripted server that answers {shown_by}"));
     }
     let (_, troubles) = AT_THE_WIRE.iter().find(|(one, _)| *one == engine).unwrap();
     let trouble = troubles().into_iter().find(|trouble| (trouble.kind, trouble.shown_by) == (kind, shown_by));

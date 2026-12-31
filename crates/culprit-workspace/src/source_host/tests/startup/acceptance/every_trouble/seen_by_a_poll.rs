@@ -151,7 +151,7 @@ macro_rules! each_shared_one {
 each_shared_one![(lock_wait, LockWait), (long_request, LongRequest), (client_wait, ClientWait)];
 
 async fn of_a_whole_server(mut caused: Caused) {
-    if waits_for_its_approval(&MSSQL, OF_A_SERVER) {
+    if waits_for_its_approval(&MSSQL, caused.title, OF_A_SERVER) {
         return;
     }
     caused.server.edition = ENTERPRISE;

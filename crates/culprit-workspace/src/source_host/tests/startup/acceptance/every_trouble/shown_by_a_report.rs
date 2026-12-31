@@ -124,14 +124,19 @@ each_alone![
     }),
 ];
 
-/// Whether a read that shows this kind is approved. The others wait for that, and `WITHOUT_A_PROOF` has them.
-fn can_be_seen(kind: &str) -> bool {
+/// The reads that show this kind, each with whether it is approved.
+fn shown_by(kind: &str) -> Vec<(String, bool)> {
     let declared = registry::declared(&MSSQL).unwrap();
     let questions = registry::registration(MSSQL).unwrap().questions();
     let shows = questions.opening_reads();
     let is_shown_by = |read: &str| shows.get(read).is_some_and(|kinds| kinds.contains(kind));
-    let mut reads = declared.recipes.iter().filter(|recipe| is_shown_by(&recipe.id));
-    reads.any(|recipe| !matches!(recipe.admission, RecipeAdmission::Unqualified))
+    let reads = declared.recipes.iter().filter(|recipe| is_shown_by(&recipe.id));
+    reads.map(|recipe| (recipe.id.to_string(), !matches!(recipe.admission, RecipeAdmission::Unqualified))).collect()
+}
+
+/// Whether one of them is approved. The other kinds wait for that, and `WITHOUT_A_PROOF` has them.
+fn can_be_seen(kind: &str) -> bool {
+    shown_by(kind).iter().any(|(_, is_approved)| *is_approved)
 }
 
 /// Some have a proof for each platform.
@@ -278,7 +283,8 @@ impl Reported {
         if !can_be_seen(kind) {
             let waits = WITHOUT_A_PROOF.iter().any(|(engine, _, kinds)| *engine == MSSQL && kinds.contains(&kind));
             assert!(waits, "nobody can see {kind}, and nobody says why");
-            return;
+            let reads: Vec<_> = shown_by(kind).into_iter().map(|(read, _)| read).collect();
+            return proves_nothing(kind, &format!("waits for the approval of {}", reads.join(" or ")));
         }
         let start = clock::now();
         let at = move |now| Moment { now, lasts_from: start + EACH, over_from: start + EACH * (1 + lasts) };

@@ -28,6 +28,7 @@ use culprit_protocol::{
 };
 use culprit_read::scripted_trouble::Trouble;
 use culprit_yugabyte_provider::troubles as yugabyte;
+use std::io::Write as _;
 use without_a_proof::WITHOUT_A_PROOF;
 
 mod at_the_wire;
@@ -68,11 +69,20 @@ const NOT_APPROVED: &[&str] = &[
     "yugabyte.operational",
 ];
 
-/// Whether the test of what this read shows has nothing to do yet.
-fn waits_for_its_approval(engine: &EngineId, read: &str) -> bool {
+/// Whether the test of what this read shows has nothing to do yet. The log then says so.
+fn waits_for_its_approval(engine: &EngineId, kind: &str, read: &str) -> bool {
     let waits = !is_asked_by_itself(engine, read);
     assert_eq!(waits, NOT_APPROVED.contains(&read), "{read} is approved, or nobody says that it waits for that");
+    if waits {
+        proves_nothing(kind, &format!("waits for the approval of {read}"));
+    }
     waits
+}
+
+/// Nobody may take the "ok" of such a test for a proof. A green test keeps what it prints with `eprintln!` to itself, so
+/// this writes past it.
+fn proves_nothing(kind: &str, because: &str) {
+    std::io::stderr().write_all(format!("NO PROOF YET: {kind} {because}\n").as_bytes()).unwrap();
 }
 
 /// A server with the trouble, and what a person reads about it.
@@ -333,18 +343,19 @@ fn what_is_wrong(pages: &[WarehouseWindowReport], title: &str, who: &[String]) -
     problems
 }
 
-/// Those that a user's collector can see.
-fn shared() -> impl Iterator<Item = SharedTrigger> {
-    let is_seen =
-        |trigger: &SharedTrigger| *trigger != SharedTrigger::LoggedFailure || is_asked_by_itself(&MSSQL, FAILURES);
-    SharedTrigger::ALL.iter().copied().filter(is_seen)
+/// Whether a user's collector can see it.
+fn is_seen(trigger: SharedTrigger) -> bool {
+    trigger != SharedTrigger::LoggedFailure || is_asked_by_itself(&MSSQL, FAILURES)
 }
 
 async fn each_is_told(when: fn(&Lasts) -> bool, on: fn(Caused) -> Caused) {
     let mut problems = vec![];
-    for trigger in shared() {
+    for trigger in SharedTrigger::ALL.iter().copied() {
         let caused = on(caused(trigger).await);
         if when(&caused.lasts) {
+            if !is_seen(trigger) && waits_for_its_approval(&MSSQL, Trigger::Shared(trigger).name(), FAILURES) {
+                continue;
+            }
             problems.extend(caused.problems().await.into_iter().map(|problem| format!("{trigger:?}: {problem}")));
         }
     }
@@ -376,7 +387,7 @@ async fn each_trouble_that_shows_after_hours_is_told_the_same_in_such_a_pool() {
 /// The server had no memory for the statement. That counts even once.
 #[tokio::test(start_paused = true)]
 async fn an_error_of_the_server_itself_opens_an_incident_with_its_statement() {
-    if waits_for_its_approval(&MSSQL, FAILURES) {
+    if waits_for_its_approval(&MSSQL, "ExtendedEvent", FAILURES) {
         return;
     }
     let server = with_a_log(|_, _, now| ring_of(1, 701, now));
@@ -407,7 +418,8 @@ fn a_kind_that_only_one_engine_has_is_proven_or_says_why_not() {
     let in_its_own_way = own_way.map(|(engine, trigger)| (engine, Trigger::Shared(trigger).name()));
     let declared: Vec<_> = declared.into_iter().chain(of_all).chain(in_its_own_way).collect();
     let polled = seen_by_a_poll::OWN.iter().map(|(kind, _)| (MSSQL, *kind));
-    let shared = shared().map(|trigger| (MSSQL, Trigger::Shared(trigger).name()));
+    let shared = SharedTrigger::ALL.iter().filter(|trigger| is_seen(**trigger));
+    let shared = shared.map(|trigger| (MSSQL, Trigger::Shared(*trigger).name()));
     let logged = is_asked_by_itself(&MSSQL, FAILURES).then_some((MSSQL, "ExtendedEvent"));
     let left_out = WITHOUT_A_PROOF.iter().flat_map(|(engine, why, kinds)| {
         assert!(!why.is_empty());
