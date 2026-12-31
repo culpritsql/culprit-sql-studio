@@ -21,8 +21,12 @@ async fn sees_the_cluster(client: &tokio_postgres::Client) -> bool {
     has_views
 }
 
-/// This session as Culprit names it: its node, its process and when it began.
+/// This session as Culprit names it: its node, its process and when it began. A release without a function for the node may
+/// show it only in its samples. It takes one a second of the sessions that work then.
 async fn own_session(client: &tokio_postgres::Client) -> [String; 3] {
+    if native::read_probe(client).await.unwrap().node.is_none() {
+        client.simple_query("SELECT pg_sleep(2.2)").await.unwrap();
+    }
     let node = native::read_probe(client).await.unwrap().node.expect("the node shows its name");
     let began = native::timestamp("backend_start");
     let sql = format!("SELECT pid::text,{began} AS started FROM pg_stat_activity WHERE pid=pg_backend_pid()");
