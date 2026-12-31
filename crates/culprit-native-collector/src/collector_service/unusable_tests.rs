@@ -20,7 +20,6 @@ use crate::collector::{
 use culprit_auth::{
     BearerTokenProvider, CredentialProfileRegistry, CredentialResolver, DatabaseTokenProvider, PasswordCredential,
 };
-use culprit_collector_host::fleet::enrollment::CATALOG_PERIOD_SECONDS;
 use culprit_evidence::delivery::object_store::provider::RecoveryProvider;
 use culprit_model::{
     AuthKind, ComponentVersion, EngineId, Error, ErrorCode, Roster, error_detail::CollectionStop, plan::digest,
@@ -366,10 +365,10 @@ fn a_connection_that_breaks_between_two_starts_changes_nothing_for_the_others() 
 async fn a_dead_database_can_be_taken_out_of_the_list() {
     let names = (0..20).map(|number| format!("db{number:02}")).collect::<Vec<_>>();
     let names = names.iter().map(String::as_str).collect::<Vec<_>>();
-    let slowest = |enrollment: &Enrollment| {
-        // The settings, tables and indexes are read every six hours with one database as with twenty.
-        let every = enrollment.summary.automatic.iter().map(|read| read.every_seconds);
-        every.filter(|&every| every < CATALOG_PERIOD_SECONDS).max().unwrap()
+    let periods = |enrollment: &Enrollment| {
+        let reads = enrollment.summary.automatic.iter();
+        let periods = reads.map(|read| ((read.target.clone(), read.recipe_id.clone()), read.every_seconds));
+        periods.collect::<BTreeMap<_, _>>()
     };
     let root = tempfile::tempdir().unwrap();
     let state = root.path().join("fleet");
@@ -378,7 +377,10 @@ async fn a_dead_database_can_be_taken_out_of_the_list() {
 
     let dead = saved_inventory(&state, "alpha").unwrap();
     let after = start(&mut Host::default(), &standard(&names[1..]), dead).unwrap();
-    assert!(slowest(&after) < slowest(&before), "{} and {}", slowest(&after), slowest(&before));
+    // Some reads come once an hour or every six hours, however many databases there are.
+    let (every, had) = (periods(&after), periods(&before));
+    assert!(every.iter().all(|(read, every)| *every <= had[read]), "{every:?} and {had:?}");
+    assert!(every.iter().any(|(read, every)| *every < had[read]), "{every:?} and {had:?}");
     let journal = FleetJournal::open(&state, after.inventory.as_ref().unwrap(), "alpha").await.unwrap();
     let left = journal.left_connections().await.unwrap();
     assert_eq!(left, BTreeMap::from([("db00".into(), "server".into())]));
