@@ -52,6 +52,8 @@ COMPILATION = ("mssql.focused-compiler-admission", "mssql.focused-shared-compile
 MEMORY = ("mssql.focused-request-memory",)
 # It asks for the plans of as many statements as one incident names.
 NAMING, NAMED = "mssql.statement-definitions", 5
+# The image of 2017 has older tools than the others, in a folder of another name.
+SQLCMD = ("sh", "-c", 'exec "$(ls -d /opt/mssql-tools*/bin | tail -n 1)/sqlcmd" "$@"', "sqlcmd")
 # What the server writes down: everything that Culprit's reader sends, and what this script sends again in its place.
 CULPRIT = "(sqlserver.client_app_name = N'culprit' OR sqlserver.client_hostname = N'again')"
 EVENTS = """
@@ -146,7 +148,7 @@ class Server(read_cost.Container):
             login="sa", at="localhost"):
         password = {"sa": self.password, "marker": self.others}[login]
         given = [argument for name, value in (variables or {}).items() for argument in ("-v", f"{name}={value}")]
-        done = subprocess.run(["docker", "exec", "-i", "-e", "SQLCMDPASSWORD", self.name, "/opt/mssql-tools18/bin/sqlcmd", "-C",
+        done = subprocess.run(["docker", "exec", "-i", "-e", "SQLCMDPASSWORD", self.name, *SQLCMD, "-C",
                                "-S", at, "-U", login, "-H", host, "-d", database, "-l", "30", "-y", "0", *(["-I", "-x", "-t", STATEMENT_SECONDS] if exactly else ["-b", *given])],
                               input=text, capture_output=True, text=True, timeout=timeout,
                               env={**os.environ, "SQLCMDPASSWORD": password})
@@ -589,7 +591,7 @@ class Watch:
         self.server, self.sql = server, sql
 
     def __enter__(self):
-        self.process = subprocess.Popen(["docker", "exec", "-i", "-e", "SQLCMDPASSWORD", self.server.name, "/opt/mssql-tools18/bin/sqlcmd", "-C", "-S",
+        self.process = subprocess.Popen(["docker", "exec", "-i", "-e", "SQLCMDPASSWORD", self.server.name, *SQLCMD, "-C", "-S",
                                          "localhost", "-U", "sa", "-d", "measured", "-l", "30", "-y", "0"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
                                         env={**os.environ, "SQLCMDPASSWORD": self.server.password})
         self.process.stdin.write(self.sql)

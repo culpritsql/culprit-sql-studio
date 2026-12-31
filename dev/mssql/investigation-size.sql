@@ -9,14 +9,15 @@ IF OBJECT_ID(N'app.series') IS NULL EXEC (N'CREATE FUNCTION app.series(@from big
   WITH ten AS (SELECT n FROM (VALUES (0),(0),(0),(0),(0),(0),(0),(0),(0),(0)) t(n))
   SELECT TOP (IIF(@to < @from, 0, @to - @from + 1)) CONVERT(int, @from - 1 + ROW_NUMBER() OVER (ORDER BY (SELECT NULL))) AS value
   FROM ten a CROSS JOIN ten b CROSS JOIN ten c CROSS JOIN ten d CROSS JOIN ten e CROSS JOIN ten f');
--- Tables with three indexes each. One in five has rows, so its indexes have pages and counters.
+-- Tables with three indexes each. One in five has rows, so its indexes have pages and counters. SQL Server 2017 takes no included
+-- column in a CREATE TABLE.
 SELECT @n = COUNT(*) FROM sys.tables WHERE schema_id = SCHEMA_ID(N'app') AND name LIKE N'table[_]%';
 WHILE @n < $(tables)
 BEGIN
     SET @n += 1;
     SET @sql = CONCAT(N'CREATE TABLE app.table_', @n, N'(id int IDENTITY PRIMARY KEY, customer int NOT NULL, state tinyint NOT NULL,
       created datetime2 NOT NULL DEFAULT SYSUTCDATETIME(), note varchar(200) NULL,
-      INDEX by_customer(customer, state), INDEX by_created(created) INCLUDE (note));',
+      INDEX by_customer(customer, state)); CREATE INDEX by_created ON app.table_', @n, N'(created) INCLUDE (note);',
       IIF(@n % 5 = 0, CONCAT(N'INSERT app.table_', @n, N'(customer, state, note) SELECT value, value % 5, REPLICATE(''n'', 40) FROM app.series(1, 50);
       UPDATE app.table_', @n, N' SET state = 1 WHERE customer = 7;'), N''));
     EXEC (@sql);
