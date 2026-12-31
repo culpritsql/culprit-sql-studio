@@ -198,6 +198,8 @@ pub(super) struct Server {
     pub(super) as_polled: fn(NativeRow) -> NativeRow,
     pub(super) first_census: Option<DateTime<Utc>>,
     pub(super) censuses: usize,
+    /// When each of them came.
+    pub(super) polled_at: Vec<DateTime<Utc>>,
     /// With it, every census finds requests that have only just begun to wait.
     pub(super) hour: Option<ClosingHour>,
     /// A Query Store that goes on for hours.
@@ -270,6 +272,7 @@ impl Server {
             as_polled: |row| row,
             first_census: None,
             censuses: 0,
+            polled_at: vec![],
             hour: None,
             hours: None,
             started: 100,
@@ -785,6 +788,7 @@ impl Server {
         let rows = rows.map(self.as_polled).map(|row| self.listed(row)).collect();
         self.chained = chained;
         self.censuses += 1;
+        self.polled_at.push(now);
         rows
     }
 

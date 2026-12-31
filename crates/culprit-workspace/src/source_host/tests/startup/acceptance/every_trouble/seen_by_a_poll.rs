@@ -161,6 +161,26 @@ async fn of_a_whole_server(mut caused: Caused) {
     caused.tells_its_incident().await;
 }
 
+/// Most waits are over within seconds. The poll comes every minute, but the operational read that finds the way to a server
+/// comes every five, so the question can't wait for the next one.
+#[tokio::test(start_paused = true)]
+async fn a_whole_server_is_asked_about_its_trouble_before_the_next_poll() {
+    let mut server = polled("SOS_SCHEDULER_YIELD", SLOW_MS);
+    server.edition = ENTERPRISE;
+    server.waits.insert(0, vec![]);
+    let collector = Collector::new(vec![server.watched_as_a_whole().on_the_standard_schedule()]).await;
+    collector.has_the_schedule_of_a_user();
+    works(&collector, 5 * 60).await;
+    let servers = collector.servers.lock().unwrap();
+    let shop = &servers[SHOP];
+    let [_, saw_it, next, ..] = shop.polled_at[..] else { panic!("only {} polls came", shop.polled_at.len()) };
+    let asked = shop.investigated.iter().find(|(recipe, _)| *recipe == GENERAL).map(|(_, at)| *at);
+    assert!(
+        asked.is_some_and(|at| saw_it <= at && at < next),
+        "the poll of {saw_it} saw it, asked at {asked:?}, next poll {next}"
+    );
+}
+
 /// One poll finds both sessions, and they are still there when the collector asks about them.
 fn beside_each_other(wait: &'static str, resource: &'static str, behind: i64) -> Server {
     let mut server = Server::new(SHOP, vec![]);

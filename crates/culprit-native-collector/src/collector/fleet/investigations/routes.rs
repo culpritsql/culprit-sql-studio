@@ -185,11 +185,25 @@ impl RouteBinding {
             ),
             _ => true,
         };
-        failed_by_itself
-            && poll.source.as_ref().is_none_or(|found| {
-                let (bound, found) = (self.source.diagnostic_scope(), found.diagnostic_scope());
-                bound.is_ok_and(|bound| found.is_ok_and(|found| found.same_scope(&bound)))
-            })
+        failed_by_itself && poll.source.as_ref().is_none_or(|found| self.leads_to_the_server_of(found))
+    }
+
+    /// Whether a finished poll of everybody reached the server that the operational read had found. Such a poll doesn't
+    /// know the databases of that server, so it leaves the way as it is.
+    pub fn is_confirmed_by(&self, poll: &WorkResult) -> bool {
+        self.shared_owner.is_some()
+            && poll.event.status == CollectionStatus::Complete
+            && poll.source.as_ref().is_some_and(|found| self.leads_to_the_server_of(found))
+    }
+
+    /// Whether this read reached the same server, and since the same start.
+    fn leads_to_the_server_of(&self, read: &CollectionDescription) -> bool {
+        if self.shared_owner.is_some() {
+            // The operational read found the way, and no poll has its scope.
+            return self.came_before(read).is_some();
+        }
+        let (bound, found) = (self.source.diagnostic_scope(), read.diagnostic_scope());
+        bound.is_ok_and(|bound| found.is_ok_and(|found| found.same_scope(&bound)))
     }
 
     pub fn budget(

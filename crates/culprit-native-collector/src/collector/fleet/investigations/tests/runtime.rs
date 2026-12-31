@@ -882,7 +882,7 @@ async fn unqualified_catalog_or_refused_cost_artifact_never_enrolls_or_opens_a_f
 }
 
 /// Another read of the runtime's only target, and what it came to.
-fn sibling_read(
+pub(super) fn sibling_read(
     runtime: &Runtime,
     collection: ScheduledCollection,
     work: FleetWork,
