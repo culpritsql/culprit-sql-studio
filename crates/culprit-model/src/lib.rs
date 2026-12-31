@@ -82,6 +82,8 @@ pub use redact::REDACTED_PLACEHOLDER;
 #[cfg(not(culprit_browser_catalog))]
 pub mod refinement;
 #[cfg(not(culprit_browser_catalog))]
+pub mod releases;
+#[cfg(not(culprit_browser_catalog))]
 pub mod replication;
 #[cfg(not(culprit_browser_catalog))]
 pub mod request_code;

@@ -63,9 +63,14 @@ pub struct ReadableSecondaryFixture {
     recovery_conflict_confirmed: bool,
 }
 impl ReadableSecondaryFixture {
-    pub async fn run(receipt_case: &'static str, body: for<'a> fn(&'a mut Self) -> LocalBoxFuture<'a, ()>) {
+    /// `release` is the one that both servers have to be.
+    pub async fn run(
+        receipt_case: &'static str,
+        release: i32,
+        body: for<'a> fn(&'a mut Self) -> LocalBoxFuture<'a, ()>,
+    ) {
         let _serial = SERIAL.lock().await;
-        let mut fixture = Box::new(Box::pin(Self::open(receipt_case)).await);
+        let mut fixture = Box::new(Box::pin(Self::open(receipt_case, release)).await);
         let token = fixture.cancellation.clone();
         let completed = case::finish(CASE_TIMEOUT, &token, AssertUnwindSafe(body(&mut fixture)).catch_unwind()).await;
         let cleanup = Box::pin(fixture.cleanup()).await;
@@ -90,7 +95,7 @@ impl ReadableSecondaryFixture {
         assert!(cleanup, "only acknowledged native retirement permits fixture cleanup SQL");
         receipt.unwrap();
     }
-    async fn open(receipt_case: &'static str) -> Self {
+    async fn open(receipt_case: &'static str, release: i32) -> Self {
         let roster = crate::DRIVER.roster();
         let engine = roster.require(&culprit_postgres_knowledge::ID).unwrap();
         assert_eq!(std::env::var("CULPRIT_PG_RECOVERY_FIXTURE").as_deref(), Ok("owned-physical-standby"));
@@ -136,7 +141,7 @@ impl ReadableSecondaryFixture {
         let context = "SELECT pg_catalog.current_setting('server_version_num')::integer AS version,pg_catalog.pg_is_in_recovery() AS recovery,(pg_catalog.pg_control_system()).system_identifier::text AS system,pg_catalog.current_setting('max_connections')::integer AS connections,pg_catalog.current_setting('max_locks_per_transaction')::integer AS locks,pg_catalog.current_setting('max_prepared_transactions')::integer AS prepared";
         let left = primary.one(context, &[]).await.unwrap();
         let right = standby.one(context, &[]).await.unwrap();
-        assert_eq!(left.get::<_, i32>("version") / 10000, 18);
+        assert_eq!(left.get::<_, i32>("version") / 10000, release);
         assert_eq!(left.get::<_, i32>("version"), right.get::<_, i32>("version"));
         assert!(!left.get::<_, bool>("recovery") && right.get::<_, bool>("recovery"));
         assert_eq!(left.get::<_, String>("system"), right.get::<_, String>("system"));

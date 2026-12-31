@@ -164,7 +164,7 @@ impl OutputConsumerFixture {
         let relation = format!("{}.items", self.schema);
         let rows=self.observe("SELECT current_setting('server_version_num')::integer AS version,(SELECT oid::text FROM pg_catalog.pg_database WHERE datname=current_database()) AS database_oid,$1::text::regclass::oid::text AS relation_oid",&[&relation]).await;
         assert_eq!(rows.len(), 1);
-        assert!((180_000..190_000).contains(&rows[0].get::<_, i32>(0)), "explicit PostgreSQL18 acceptance");
+        assert!(rows[0].get::<_, i32>(0) >= 180_000, "it needs what PostgreSQL 18 brought");
         self.database_oid = rows[0].get(1);
         self.relation_oid = rows[0].get(2);
         let marker = format!("culprit_owned_{}", owner());

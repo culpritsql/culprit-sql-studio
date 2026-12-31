@@ -22,7 +22,7 @@ const LOCK: PostgresReplicationError =
 #[tokio::test]
 #[ignore = "requires the owned physical PostgreSQL standby and its native recovery deadline"]
 async fn one_lock_conflict_stays_in_the_captures_and_ten_open_one_incident() {
-    ReadableSecondaryFixture::run("standby-error-interval", |fixture| Box::pin(verify(fixture))).await;
+    ReadableSecondaryFixture::run("standby-error-interval", 19, |fixture| Box::pin(verify(fixture))).await;
 }
 
 async fn verify(fixture: &mut ReadableSecondaryFixture) {

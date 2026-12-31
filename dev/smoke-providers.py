@@ -58,8 +58,9 @@ class Fixture:
     options: tuple[str, ...] = ()
 
 
+NEWEST_POSTGRES = "postgres:19.0"
 FIXTURES = (
-    Fixture("postgres", "postgres:18.6", "postgres", 5432, "culprit_smoke", "postgres",
+    Fixture("postgres", NEWEST_POSTGRES, "postgres", 5432, "culprit_smoke", "postgres",
             options=("-c", "wal_level=logical", "-c", "max_prepared_transactions=16", "-c", "autovacuum=on")),
     Fixture("mysql", "mysql:8.4", "mysql", 3306, "culprit_smoke", "root", "2g"),
     # Oracle has ended MySQL 8.0, but Amazon still maintains Aurora MySQL 3, which reports 8.0.
@@ -90,10 +91,12 @@ REPLICATION_FIXTURES = (
 LOWER_CASE_FIXTURES = tuple(Fixture(f"{server}-lower-case-names", image, "mysql", 3306, "culprit_smoke", "root", memory,
                                     options=("--lower-case-table-names=1",))
                             for server, image, memory in (("mysql", "mysql:8.4", "2g"), ("mariadb", "mariadb:10.11", "1g")))
-POSTGRES_REPLICATION_IMAGES = {"postgres-replication": "postgres:18.6", "postgres-16-replication": "postgres:16"}
-# One server of every release that a scheduled read is approved for (`mod measured` of PostgreSQL's recipes).
+POSTGRES_REPLICATION_IMAGES = {"postgres-replication": NEWEST_POSTGRES, "postgres-16-replication": "postgres:16"}
+# One server of every release that the statements are written for (`RELEASES` in PostgreSQL's recipes).
 POSTGRES_RELEASE_IMAGES = {**{f"postgres-{release}": f"postgres:{release}" for release in range(14, 18)},
-                           "postgres-18": "postgres:18.6"}
+                           "postgres-18": "postgres:18.6", "postgres-19": NEWEST_POSTGRES}
+# Nobody has measured what the question about a standby's recovery costs, so it is approved for this release alone.
+POSTGRES_RECOVERY_IMAGE = POSTGRES_RELEASE_IMAGES["postgres-18"]
 # The releases of SQL Server beside 2022, which every other live test uses. Each gets every read and every command about a
 # plan once.
 MSSQL_RELEASE_IMAGES = {f"mssql-{release}": f"mcr.microsoft.com/mssql/server:{release}-latest" for release in (2017, 2019, 2025)}
@@ -152,9 +155,10 @@ OPTIONAL_NATIVE_MODULES = {
         MSSQL_EMPTY_CATALOG_TEST, MSSQL_SQL2016_TEST, MSSQL_STOP_MEASUREMENT,
     ),
 }
-# These need PostgreSQL 18, which the plain fixture is.
-POSTGRES_18_TESTS = (
-    "telemetry::native_tests::scripted_rows::a_server_of_the_scripted_version_",
+# The scripted server says that it is an 18, so this compares it with one.
+POSTGRES_SCRIPTED_TEST = "telemetry::native_tests::scripted_rows::a_server_of_the_scripted_version_"
+# These need PostgreSQL 18 or later, which the plain fixture is.
+POSTGRES_NEWEST_TESTS = (
     "telemetry::native_tests::maintenance_waits::",
     "telemetry::native_tests::metadata_queue::",
     "telemetry::transaction_metadata::native_tests::",
@@ -764,7 +768,8 @@ SELECT 1;"""
     def install_hypopg_before_start(self):
         """The package may bring a newer minor release of the server along. So it's there before the server first starts,
         and nothing has to restart for it. Only the owned fixture gets packages. A provider never installs extensions."""
-        package = "postgresql-18-hypopg"
+        release = self.fixture.image.removeprefix("postgres:").partition(".")[0]
+        package = f"postgresql-{release}-hypopg"
         self.has_hypopg = True
         setup = (f"dpkg -s {package} >/dev/null 2>&1 || {{ apt-get update && apt-get install -y --no-install-recommends {package}; }}"
                  ' && exec docker-entrypoint.sh "$@"')
@@ -862,14 +867,14 @@ SELECT 1;"""
 
 
 class PostgresOutputConsumerDatabase(Database):
-    """Explicit real ClientWrite plus retained-lock acceptance on the existing disposable PG18 owner."""
+    """Explicit real ClientWrite plus retained-lock acceptance on the plain disposable server."""
     def seed(self):
         # The Rust fixture owns its finite schema/workload. No unrelated catalog or HypoPG setup is required.
         self.prepare_database()
 
     def verify(self, selected_tests=None):
-        if self.fixture.name != "postgres" or self.fixture.image != "postgres:18.6":
-            raise RuntimeError("output-consumer acceptance requires the existing PostgreSQL18 fixture")
+        if self.fixture.name != "postgres" or self.fixture.image != NEWEST_POSTGRES:
+            raise RuntimeError("output-consumer acceptance requires the plain PostgreSQL fixture")
         tests = selected_tests or [("culprit-workspace", POSTGRES_OUTPUT_CONSUMER_TEST)]
         if tests != [("culprit-workspace", POSTGRES_OUTPUT_CONSUMER_TEST)]:
             raise RuntimeError("output-consumer fixture accepts only its explicit native library selector")
@@ -1076,7 +1081,7 @@ def fixture_ssh_program(name):
 
 class SshDatabase(Database):
     def __init__(self):
-        super().__init__(Fixture("ssh", "postgres:18.6", "postgres", 5432, "ssh_fixture", "postgres"))
+        super().__init__(Fixture("ssh", NEWEST_POSTGRES, "postgres", 5432, "ssh_fixture", "postgres"))
         self.directory = tempfile.TemporaryDirectory(prefix="culprit-ssh-")
         self.files = Path(self.directory.name)
         self.ssh = fixture_ssh_program("ssh")
@@ -1326,7 +1331,7 @@ def parts(fixture):
                                   (PROVIDER_ROSTER, "telemetry::native_tests::scripted_rows::timescaledb_"), restart]}
         reads += [(provider, POSTGRES_HYPOTHETICAL_INDEX_TESTS),
                   (PROVIDER_ROSTER, "telemetry::native_tests::jobs::absent::"),
-                  *((PROVIDER_ROSTER, selection) for selection in POSTGRES_18_TESTS)]
+                  *((PROVIDER_ROSTER, selection) for selection in POSTGRES_NEWEST_TESTS)]
         return {"incidents": [(WORKSPACE, selection) for selection in POSTGRES_INCIDENT_TESTS],
                 "counted work": [(WORKSPACE, selection) for selection in POSTGRES_COUNTED_WORK_TESTS],
                 "reads": reads, "restart": [restart]}
@@ -1399,7 +1404,8 @@ def postgres_pair(kind, name, image, tests, **options):
 def postgres_release(name, image, tests):
     with Database(Fixture(name, image, "postgres", 5432, "culprit_smoke", "postgres")) as database:
         database.sql("CREATE EXTENSION pg_stat_statements;")
-        database.verify(tests or [(WORKSPACE, POSTGRES_RELEASE_TEST)])
+        scripted = [(PROVIDER_ROSTER, POSTGRES_SCRIPTED_TEST)] if name == "postgres-18" else []
+        database.verify(tests or [(WORKSPACE, POSTGRES_RELEASE_TEST), *scripted])
 
 
 def postgres_structured_logs(tests):
@@ -1458,6 +1464,7 @@ def images(name):
         return [runpy.run_path(str(ROOT / "dev/smoke-clickhouse-source.py"))["IMAGE"]]
     others = {**POSTGRES_RELEASE_IMAGES, **POSTGRES_REPLICATION_IMAGES, **MSSQL_RELEASE_IMAGES, "mariadb-galera": MARIADB_GALERA_IMAGE,
               "mssql-fulltext": MSSQL_FULL_TEXT_IMAGE, "mssql-replication": SQL_SERVER_AG_IMAGE,
+              "postgres-readable-secondary": POSTGRES_RECOVERY_IMAGE,
               **{name: fixture_named(release).image for name, release in YUGABYTE_CLUSTERS.items()}}
     if name in others:
         return [others[name]]
@@ -1504,11 +1511,11 @@ SPECIAL_FIXTURES = {
     **{name: ("postgres", 2, lambda tests, image=image: postgres_pair(PostgresReplication, "pg-repl", image, tests))
        for name, image in POSTGRES_REPLICATION_IMAGES.items()},
     "postgres-readable-secondary": ("postgres", 2, lambda tests: postgres_pair(
-        PostgresReadableRecovery, "pg-recovery", "postgres:18.6",
+        PostgresReadableRecovery, "pg-recovery", POSTGRES_RECOVERY_IMAGE,
         tests or [(WORKSPACE, "source_host::tests::monitoring::native_tests::readable_secondary::")])),
     # It needs the cancelled queries and nothing that happens before that, so its standby cancels them early.
     "postgres-standby-errors": ("postgres", 2, lambda tests: postgres_pair(
-        PostgresReadableRecovery, "pg-errors", "postgres:18.6",
+        PostgresReadableRecovery, "pg-errors", NEWEST_POSTGRES,
         tests or [(PROVIDER_ROSTER, "telemetry::native_tests::standby_errors::")], delay=5)),
     "postgres-output-consumer": ("postgres", 1, lambda tests: seeded(PostgresOutputConsumerDatabase(fixture_named("postgres")), tests)),
     "postgres-structured-logs": ("postgres", 1, postgres_structured_logs),

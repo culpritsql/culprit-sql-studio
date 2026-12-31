@@ -125,6 +125,6 @@ The fleet collector exports **24 `postgres.*` telemetry recipes** to Azure Data 
 
 ## Verification
 
-Exercised across **PostgreSQL 15–18** (including Amazon RDS and saved PostgreSQL 18.6 fixtures). Reproduce workload, bloat, wraparound, foreign-key and lock-contention scenarios locally with [`dev/postgres/README.md`](../../dev/postgres/README.md).
+Exercised across **PostgreSQL 15–19** (including Amazon RDS and saved PostgreSQL 18.6 fixtures). Reproduce workload, bloat, wraparound, foreign-key and lock-contention scenarios locally with [`dev/postgres/README.md`](../../dev/postgres/README.md).
 
 All declared PostgreSQL sources live in [`culprit-postgres/src/sources.rs`](../../crates/engines/postgres/provider/src/sources.rs). References: [PostgreSQL routine vacuuming & MultiXacts](https://www.postgresql.org/docs/18/routine-vacuuming.html), [`pg_sequences`](https://www.postgresql.org/docs/18/view-pg-sequences.html), and [JSON/CSV structured logging](https://www.postgresql.org/docs/18/runtime-config-logging.html#RUNTIME-CONFIG-LOGGING-JSONLOG).

@@ -7,7 +7,7 @@ Culprit runs one analysis pipeline, workspace model, execution-plan viewer, migr
 | Database | Connection target | Main evidence |
 |---|---|---|
 | [SQL Server](providers/mssql.md) | SQL Server, Azure SQL Database, Managed Instance and Amazon RDS | Query Store intervals, plan cache, DMVs, Showplan XML and Extended Events (`.xel` / XML) |
-| [PostgreSQL](providers/postgres.md) | PostgreSQL 15–18, Amazon RDS, Aurora and Azure Flexible Server | `pg_stat_statements`, catalog and I/O views, `EXPLAIN`, `hypopg` and JSON/CSV logs |
+| [PostgreSQL](providers/postgres.md) | PostgreSQL 15–19, Amazon RDS, Aurora and Azure Flexible Server | `pg_stat_statements`, catalog and I/O views, `EXPLAIN`, `hypopg` and JSON/CSV logs |
 | [TimescaleDB](providers/timescale.md) | PostgreSQL connection; `timescaledb` detected automatically | PostgreSQL sources plus logical hypertable storage, chunk compression and background job views |
 | [YugabyteDB](providers/yugabyte.md) | Dedicated `yugabyte://` / YSQL over DocDB provider | Native YSQL/DocDB RPC counters, `DIST` plans, `yb_pg_stat_plans`, ASH and tablet metadata |
 | [MySQL](providers/mysql.md) | MySQL 5.7–8.4, Amazon RDS, Aurora and Azure Flexible Server | `performance_schema` digests and histograms, `sys`, JSON/tree `EXPLAIN` and slow query log |

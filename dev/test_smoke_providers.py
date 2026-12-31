@@ -284,7 +284,7 @@ class DisposableOwnership(unittest.TestCase):
             image = created.index(database.fixture.image)
             self.assertEqual(created[created.index("--entrypoint") + 1], "bash")
             _, setup, _, *server = created[image + 1:]
-            self.assertRegex(setup, r'apt-get install .* postgresql-18-hypopg; } && exec docker-entrypoint.sh "\$@"$')
+            self.assertRegex(setup, r'apt-get install .* postgresql-19-hypopg; } && exec docker-entrypoint.sh "\$@"$')
             self.assertEqual(server, [*plain.configuration()[1], *database.options])
         self.assertEqual(with_the_package, ["reads", "chosen tests"], "whoever asks for hypothetical indexes")
 
@@ -426,13 +426,15 @@ def fixtures_in_ci():
 class PostgresReleases(unittest.TestCase):
     root = Path(smoke.ROOT)
 
-    def test_every_release_that_a_scheduled_read_is_approved_for_has_a_server_in_ci(self):
+    def test_every_release_that_the_statements_are_written_for_has_a_server_in_ci(self):
         recipes = (self.root / "crates/engines/postgres/knowledge/src/reads/recipes.rs").read_text(encoding="utf-8")
-        measured = re.search(r"pub const EVERY: Releases = &\[([\d, ]+)\];", recipes)[1].split(", ")
-        self.assertEqual(list(smoke.POSTGRES_RELEASE_IMAGES), [f"postgres-{release}" for release in measured])
-        for release, image in zip(measured, smoke.POSTGRES_RELEASE_IMAGES.values(), strict=True):
+        listed = re.search(r"pub const RELEASES: &\[Release\] = &\[(.*?)\];", recipes, re.DOTALL)[1]
+        known = re.findall(r'release\("(\d+)", &\[\1\]\)', listed)
+        self.assertEqual(list(smoke.POSTGRES_RELEASE_IMAGES), [f"postgres-{release}" for release in known])
+        for release, image in zip(known, smoke.POSTGRES_RELEASE_IMAGES.values(), strict=True):
             self.assertEqual(image.removeprefix("postgres:").partition(".")[0], release)
         self.assertLessEqual(set(smoke.POSTGRES_RELEASE_IMAGES), fixtures_in_ci())
+        self.assertEqual(smoke.fixture_named("postgres").image, image, "the newest one gets every live test")
 
     def test_a_collector_polls_each_release_on_a_server_of_its_own_with_the_statement_counters_installed(self):
         for name, image in smoke.POSTGRES_RELEASE_IMAGES.items():
@@ -442,6 +444,8 @@ class PostgresReleases(unittest.TestCase):
                 return lambda database, *arguments, **options: steps.append(
                     (step, database.fixture.name, database.fixture.image, arguments, options))
 
+            # The scripted server says that it is an 18.
+            scripted = [(smoke.PROVIDER_ROSTER, smoke.POSTGRES_SCRIPTED_TEST)] if image == "postgres:18.6" else []
             with self.subTest(release=name), patch.object(sys, "argv", ["smoke-providers.py", name]), \
                  patch.object(smoke.signal, "signal"), patch.object(smoke.Database, "start", record("start")), \
                  patch.object(smoke.Database, "sql", record("sql")), patch.object(smoke.Database, "test", record("test")), \
@@ -450,7 +454,7 @@ class PostgresReleases(unittest.TestCase):
                 self.assertEqual(steps, [
                     ("start", name, image, (), {}),
                     ("sql", name, image, ("CREATE EXTENSION pg_stat_statements;",), {}),
-                    ("test", name, image, ("culprit-workspace", smoke.POSTGRES_RELEASE_TEST), {}),
+                    *(("test", name, image, test, {}) for test in [("culprit-workspace", smoke.POSTGRES_RELEASE_TEST), *scripted]),
                     ("close", name, image, (), {}),
                 ])
                 self.assertIn("Verified 1 disposable", output.getvalue())
@@ -1957,7 +1961,7 @@ class ServerImages(unittest.TestCase):
         return pulls
 
     def test_each_missing_image_is_pulled_once_and_no_server_starts(self):
-        pulls = self.docker({"postgres:18.6"}, {"mysql:8.4": 0, "clickhouse/clickhouse-server:26.8": 1})
+        pulls = self.docker({smoke.NEWEST_POSTGRES}, {"mysql:8.4": 0, "clickhouse/clickhouse-server:26.8": 1})
         with patch.object(smoke, "test_programs") as build, patch.object(smoke, "side_by_side") as servers, \
                 redirect_stdout(io.StringIO()) as output, \
                 patch("sys.argv", ["smoke-providers.py", "--pull", "--parallel", "3", "postgres", "mysql", "mysql-row-owners", "clickhouse-source"]):
@@ -1973,15 +1977,15 @@ class ServerImages(unittest.TestCase):
         arriving = smoke.Images(["mysql", "postgres", "mariadb-11.8", "mysql-row-owners"])
         with redirect_stdout(io.StringIO()):
             self.assertFalse(arriving.here(["mysql:8.4"]))
-            self.assertEqual(pulls, ["mysql:8.4", "postgres:18.6"])
-            ends["postgres:18.6"] = 0
-            self.assertTrue(arriving.here(["postgres:18.6"]))
+            self.assertEqual(pulls, ["mysql:8.4", smoke.NEWEST_POSTGRES])
+            ends[smoke.NEWEST_POSTGRES] = 0
+            self.assertTrue(arriving.here([smoke.NEWEST_POSTGRES]))
             self.assertFalse(arriving.here(["mysql:8.4"]))
-            self.assertEqual(pulls, ["mysql:8.4", "postgres:18.6", "mariadb:11.8"])
+            self.assertEqual(pulls, ["mysql:8.4", smoke.NEWEST_POSTGRES, "mariadb:11.8"])
             # Whoever starts its server now sees what is wrong.
             ends["mysql:8.4"] = 1
             self.assertTrue(arriving.here(["mysql:8.4"]))
-            self.assertFalse(arriving.here(["postgres:18.6", "mariadb:11.8"]))
+            self.assertFalse(arriving.here([smoke.NEWEST_POSTGRES, "mariadb:11.8"]))
 
 
 class CompiledPrograms(unittest.TestCase):

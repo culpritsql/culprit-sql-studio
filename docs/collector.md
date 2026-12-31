@@ -933,7 +933,7 @@ Automatic analysis of these counters needs the SQL of the statements. It takes i
 from the capture of the counters itself, as described below. For a statement without SQL it records the limitations
 missing query definition and unknown statement origin. It does not run application-query findings from counters alone or
 report a healthy empty workload. An Activity capture cannot supply the SQL merely through a matching query ID; original
-source IDs are preserved. Standard schedules the counters of PostgreSQL 14 to 18 every five minutes. It doesn't schedule statement
+source IDs are preserved. Standard schedules the counters of PostgreSQL 14 and later every five minutes. It doesn't schedule statement
 definitions, whose cost PostgreSQL doesn't bound.
 
 One read lists at most 5,000 statements of a database. A record carries up to a hundred of them, so the standard budget of
@@ -1230,7 +1230,7 @@ public-view reader and pure explanation as scan diagnostics. Installed view/colu
 owner visibility, logging and selected run-window limitations survive both stores. State totals remain distinct
 from individual retained runs. Missing history never establishes that no job failed, and a recorded running state
 does not identify the process or query responsible. Current job labels cannot establish historical ownership.
-The collector reads the jobs by itself on the releases that the read is [approved for](#configure-and-validate). Read
+The collector reads the jobs by itself, on [every release](#configure-and-validate) of PostgreSQL. Read
 [Timescale job coverage](providers/timescale.md#background-jobs) for what the login has to see.
 
 The shared job execution projection distinguishes run summaries, steps, retries, error records and last-start
@@ -1403,31 +1403,36 @@ unqualified, retired, conflicting or unavailable profiles remain coverage gaps; 
 cap never promotes one. The same policy applies to every provider, including injected registrations.
 
 The current built-in Standard baselines include Activity and Settings on MySQL 8.4 and MariaDB 11.8, and on the
-releases of PostgreSQL in the table below. On YugabyteDB they include Activity. A read that the collector starts by itself goes only to the releases that it
-was run on: it was complete there, it named the same rows as on the others, and its cost was measured. A server of
-another release is refused, and the refusal names these:
+releases of PostgreSQL in the table below. On YugabyteDB they include Activity.
 
-| Read | PostgreSQL 14 | PostgreSQL 15 | PostgreSQL 16 | PostgreSQL 17 | PostgreSQL 18 |
-|---|---|---|---|---|---|
-| `postgres.readable-secondary-recovery` | no | no | no | no | yes |
-| `postgres.transaction-metadata` | no | no | yes | yes | yes |
-| `postgres.timescale-jobs` | yes | yes | yes | yes | yes |
-| `postgres.activity` | yes | yes | yes | yes | yes |
-| `postgres.current-request-work` | yes | yes | yes | yes | yes |
-| `postgres.blocking` | yes | yes | yes | yes | yes |
-| `postgres.statement-counters` | yes | yes | yes | yes | yes |
-| `postgres.operational` | yes | yes | yes | yes | yes |
-| `postgres.instance-operational` | yes | yes | yes | yes | yes |
-| `postgres.settings` | yes | yes | yes | yes | yes |
-| `postgres.tables` | yes | yes | yes | yes | yes |
-| `postgres.indexes` | yes | yes | yes | yes | yes |
-| `postgres.replication` | yes | yes | yes | yes | yes |
-| `postgres.sequences` | yes | yes | yes | yes | yes |
-| `postgres.cleanup` | yes | yes | yes | yes | yes |
+On PostgreSQL, a read that the collector starts by itself goes to every release, also to one that is newer than Culprit.
+Such a server gets the statements of the newest release in the table and the limits of the nearest one that was measured.
+A read that would cost more than its limits stops. Two kinds of reads leave servers out: those that need something that
+came with a later release, and those whose cost nobody has measured. On the other engines, a read goes only to the
+releases that it was run on: it was complete there, it named the same rows as on the others, and its cost was measured.
+A server that is left out is refused, and the refusal names the releases that the read goes to:
 
-Two reads leave out older releases. `postgres.readable-secondary-recovery` needs `stats_fetch_consistency`, which came
-with PostgreSQL 15, and it hasn't been run on 15 to 17 yet. `postgres.transaction-metadata` needs
-`pg_stat_get_backend_subxact` from PostgreSQL 16.
+| Read | PostgreSQL 14 | PostgreSQL 15 | PostgreSQL 16 | PostgreSQL 17 | PostgreSQL 18 | PostgreSQL 19 |
+|---|---|---|---|---|---|---|
+| `postgres.readable-secondary-recovery` | no | no | no | no | yes | no |
+| `postgres.transaction-metadata` | no | no | yes | yes | yes | yes |
+| `postgres.timescale-jobs` | yes | yes | yes | yes | yes | yes |
+| `postgres.activity` | yes | yes | yes | yes | yes | yes |
+| `postgres.current-request-work` | yes | yes | yes | yes | yes | yes |
+| `postgres.blocking` | yes | yes | yes | yes | yes | yes |
+| `postgres.statement-counters` | yes | yes | yes | yes | yes | yes |
+| `postgres.operational` | yes | yes | yes | yes | yes | yes |
+| `postgres.instance-operational` | yes | yes | yes | yes | yes | yes |
+| `postgres.settings` | yes | yes | yes | yes | yes | yes |
+| `postgres.tables` | yes | yes | yes | yes | yes | yes |
+| `postgres.indexes` | yes | yes | yes | yes | yes | yes |
+| `postgres.replication` | yes | yes | yes | yes | yes | yes |
+| `postgres.sequences` | yes | yes | yes | yes | yes | yes |
+| `postgres.cleanup` | yes | yes | yes | yes | yes | yes |
+
+Three reads leave out releases. Nobody has measured the cost of `postgres.readable-secondary-recovery` yet, so it goes
+only to PostgreSQL 18, where it was run. `postgres.transaction-metadata` needs `pg_stat_get_backend_subxact` from
+PostgreSQL 16. `postgres.statement-counters` needs the columns that `pg_stat_statements` has since PostgreSQL 14.
 
 Those that were measured last cost a server this much, at most. The smallest server had 100 tables and the largest 20,000,
 and a read that the server had to answer from its disk counts too:
@@ -1443,13 +1448,13 @@ and a read that the server had to answer from its disk counts too:
 
 Only `postgres.sequences` needs that much because of the tables, and the collector reads it once an hour.
 `postgres.timescale-jobs` was measured with TimescaleDB 2.19.3 on PostgreSQL 14, 2.28.3 on 15, 2.32.3 on 16 and 18, and
-2.31.0 on 17. The most is PostgreSQL 14 with 300,000 finished runs. With as many, the other releases took 0.5 to 0.65 s,
+2.31.0 on 17. TimescaleDB has no version for PostgreSQL 19 yet. The most is PostgreSQL 14 with 300,000 finished runs. With as many, the other releases took 0.5 to 0.65 s,
 and with 10,000 runs of 50 jobs all of them took 0.15 s or less. The collector reads the jobs every five minutes, so even
 the most is 0.3% of one processor core. A longer period would save little and show a failed job later. On a server without
 TimescaleDB it sends only seven short statements and says that there are no jobs to read.
 
-`postgres.statement-counters` needs version 1.9, 1.10, 1.11 or 1.12 of `pg_stat_statements` with all of its columns.
-PostgreSQL 14 to 18 bring one of these, and an upgraded server that still has an older one of them is read as well.
+`postgres.statement-counters` needs `pg_stat_statements` 1.9 or later with all the columns that Culprit knows of its version.
+PostgreSQL 14 and later bring one, and an upgraded server that still has an older one of them is read as well.
 Versions 1.9 and 1.10 don't say since when the server has counted a statement. It may then have been evicted and come
 back between two reads, so its work in between is at least the difference.
 

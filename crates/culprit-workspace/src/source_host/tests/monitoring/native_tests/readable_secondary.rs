@@ -26,6 +26,8 @@ type ReplicaPoint =
 
 const QUESTION: SourceReadQuestion = SourceReadQuestion::ReadableSecondaryRecovery;
 const ACTIVITY: &str = "postgres.activity";
+/// The only release on which the question about a standby's recovery is approved.
+const MEASURED: i32 = 18;
 /// The operator of this server wants to know about a long request after two seconds, so the test needn't wait for five
 /// minutes. The server's clock counts them, and nobody can move that one on.
 const LONG_AFTER_MS: u32 = 2_000;
@@ -40,13 +42,15 @@ fn polls_until_the_incident() -> usize {
 #[tokio::test]
 #[ignore = "requires the explicit ownedPG18 physical pair and private receipt directory"]
 async fn real_physical_standby_reader_conflict_uses_normal_controller_and_gold_without_inventing_cancelled_sql() {
-    Box::pin(ReadableSecondaryFixture::run("readable-secondary", |fixture| Box::pin(prove(fixture)))).await;
+    Box::pin(ReadableSecondaryFixture::run("readable-secondary", MEASURED, |fixture| Box::pin(prove(fixture)))).await;
 }
 #[tokio::test]
 #[ignore = "requires the explicit ownedPG18 physical pair; short actual endpoint check without an adverse wait"]
 async fn real_physical_standby_endpoint_decodes_actual_union_columns_before_adverse_waits() {
-    Box::pin(ReadableSecondaryFixture::run("readable-secondary-endpoint", |fixture| Box::pin(prove_endpoint(fixture))))
-        .await;
+    Box::pin(ReadableSecondaryFixture::run("readable-secondary-endpoint", MEASURED, |fixture| {
+        Box::pin(prove_endpoint(fixture))
+    }))
+    .await;
 }
 async fn prove_endpoint(fixture: &mut ReadableSecondaryFixture) {
     Box::pin(fixture.prepare()).await;
@@ -384,7 +388,7 @@ fn native_recovery_orchestration_has_bounded_concrete_future_storage() {
     assert!(probe <= 32 * 1024, "actual endpoint probe future is {probe} bytes");
     assert!(output <= 8);
     let (outer, output) =
-        size(|()| ReadableSecondaryFixture::run("readable-secondary", |fixture| Box::pin(prove(fixture))));
+        size(|()| ReadableSecondaryFixture::run("readable-secondary", MEASURED, |fixture| Box::pin(prove(fixture))));
     assert!(outer <= 32 * 1024, "actual fixture outer future is {outer} bytes");
     assert!(output <= 8);
 }

@@ -116,7 +116,10 @@ impl FixtureFailure {
     fn counter(self) -> &'static str {
         match self {
             Self::Apply => "apply_error_count",
-            Self::InitialCopy => "sync_error_count",
+            // From 19 on, tables have a counter of their own.
+            Self::InitialCopy => {
+                "coalesce(to_jsonb(s)->'sync_table_error_count',to_jsonb(s)->'sync_error_count')::bigint"
+            }
         }
     }
 }
@@ -157,7 +160,7 @@ async fn wait_for_error(
 ) -> std::result::Result<(), tokio_postgres::Error> {
     let baseline = i64::try_from(baseline).unwrap();
     let query = format!(
-        "/* culprit */ SELECT {} FROM pg_catalog.pg_stat_subscription_stats WHERE subname=$1",
+        "/* culprit */ SELECT {} FROM pg_catalog.pg_stat_subscription_stats s WHERE s.subname=$1",
         failure.counter()
     );
     loop {

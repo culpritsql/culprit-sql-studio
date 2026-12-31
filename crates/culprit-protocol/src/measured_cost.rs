@@ -4,6 +4,7 @@
 //! The file has one entry for each read: the fingerprint of the statements that were measured, and the worst run at each
 //! size of the server. It holds only numbers. Why a read has none is for its engine to say.
 use crate::declared_read_fingerprint;
+use culprit_model::releases::{Release, nearest_measured};
 use serde_json::Value;
 use std::collections::BTreeSet;
 
@@ -64,22 +65,28 @@ pub fn without_an_origin(file: &Value) -> Vec<&str> {
     reads.iter().filter(|(_, read)| !numbers(read).iter().all(says_it)).map(|(id, _)| id.as_str()).collect()
 }
 
-/// A read, and what it sends to each release that its approval covers: the release and the fingerprint.
+/// A read, and what it sends to each known release that its approval covers: the release and the fingerprint.
 pub struct Approved<'a> {
     pub id: &'a str,
-    pub sends: Vec<(String, String)>,
+    pub sends: Vec<(Release, String)>,
 }
 
 /// What a script measured on one release, and that release.
-pub type Measured = (String, Value);
+pub type Measured = (Release, Value);
 
+/// The numbers of a release count for the statements that the read sends there. A release without numbers of its own gets
+/// the limits of the nearest measured one, whose statements can be others.
 fn faults(read: &Approved<'_>, measured: &[Measured]) -> Vec<String> {
-    let of = |(release, statements): &(String, String)| {
-        let Some((_, file)) = measured.iter().find(|(measured, _)| measured == release) else {
-            return Some(format!("{} has no file for {release}", read.id));
+    let releases: Vec<_> = measured.iter().map(|(release, _)| *release).collect();
+    let of = |(release, statements): &(Release, String)| {
+        let Some(nearest) = nearest_measured(&releases, release.numbers) else {
+            return Some(format!("{} was measured on no release", read.id));
         };
+        let file = measured.iter().find_map(|(release, file)| (release == nearest).then_some(file))?;
         let entry = entries(file).into_iter().find(|(id, _)| *id == read.id).map(|(_, entry)| entry);
-        fault(read.id, statements, entry.as_ref()).map(|fault| format!("{fault}, on {release}"))
+        let statements =
+            if nearest == release { statements } else { entry.as_ref().map_or("", |entry| entry.statements) };
+        fault(read.id, statements, entry.as_ref()).map(|fault| format!("{fault}, on {}", nearest.name))
     };
     read.sends.iter().filter_map(of).collect()
 }
@@ -108,18 +115,22 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    const FIRST: Release = Release { name: "1", numbers: &[1] };
+    const SECOND: Release = Release { name: "2", numbers: &[2] };
+
     #[test]
     fn an_approval_needs_numbers_for_each_of_its_releases_unless_the_list_says_why_not() {
         let file = |statements: &str| json!({"reads": {"a": {"statements": statements, "sizes": {"small": {"answered": true}}}}});
-        let sends =
-            |releases: &[&str]| releases.iter().map(|release| ((*release).to_owned(), "now".to_owned())).collect();
-        let approved = [Approved { id: "a", sends: sends(&["1", "2"]) }];
-        let measured = |second: &str| [("1".to_owned(), file("now")), ("2".to_owned(), file(second))];
+        let sends = |releases: &[Release]| releases.iter().map(|release| (*release, "now".to_owned())).collect();
+        let approved = [Approved { id: "a", sends: sends(&[FIRST, SECOND]) }];
+        let measured = |second: &str| [(FIRST, file("now")), (SECOND, file(second))];
         let of = |measured: &[Measured], listed: &[&str]| mistaken_approvals(&approved, measured, &[("why", listed)]);
         assert_eq!(of(&measured("now"), &[]), [""; 0]);
         let changed = of(&measured("before"), &[]);
         assert!(changed.len() == 1 && changed[0].contains("sends other statements") && changed[0].ends_with("on 2"));
-        assert_eq!(of(&measured("now")[..1], &[]), ["a has no file for 2"]);
+        assert_eq!(of(&measured("now")[..1], &[]), [""; 0], "the second release gets the limits of the first");
+        assert_eq!(of(&measured("before")[1..], &[]), changed, "its own numbers have to be about today's statements");
+        assert_eq!(of(&[], &[]), ["a was measured on no release"; 2]);
         assert_eq!(of(&measured("before"), &["a"]), [""; 0]);
         assert_eq!(of(&measured("now"), &["a"]).len(), 1, "its numbers are there");
         assert_eq!(of(&measured("now"), &["b"]).len(), 1, "nobody approves it");

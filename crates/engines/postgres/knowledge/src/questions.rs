@@ -2,7 +2,7 @@
 use crate::{
     diagnostic_incident::PostgresDiagnosticIncident,
     diagnostic_signal::PostgresDiagnosticSignal,
-    reads::recipes::{REGISTRATIONS, Registration},
+    reads::recipes::{REGISTRATIONS, RELEASES, Registration, version_of},
 };
 use culprit_protocol::recipes::{Asks, CaseReads, First, Opener, Questions, SentByRead, SharedTrigger};
 
@@ -71,7 +71,7 @@ pub const QUESTIONS: Questions = Questions {
     sent: || {
         let sent = |read: &Registration| {
             // Two reads need more than PostgreSQL 14 has. They say so instead of sending anything to it.
-            let releases = (14..=18).filter_map(|major| read.statements(major * 10_000).ok());
+            let releases = RELEASES.iter().filter_map(|release| read.statements(version_of(release)).ok());
             SentByRead { id: read.id, statements: releases.flatten().collect() }
         };
         Ok(REGISTRATIONS.iter().map(sent).collect())

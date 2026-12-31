@@ -4,7 +4,7 @@ use super::*;
 use culprit_model::{
     CaptureIdentity,
     coverage::UnreadAnswer,
-    error::ErrorCode,
+    error::{ErrorCode, SourceRefusal},
     error_detail::CollectionStop,
     plan::{DefinitionPayload, PayloadUnavailable},
     runtime_measurement::{MeasurementValue, RuntimeMetricKey},
@@ -250,7 +250,9 @@ async fn the_sql_that_sessions_have_shown_arrives_as_the_last_record_of_a_read_a
 /// they count an entry.
 #[tokio::test]
 async fn every_approved_release_gives_its_counters_and_an_older_one_no_start_of_an_entry() {
-    for (major, extension) in [("14", "1.9"), ("15", "1.10"), ("16", "1.10"), ("17", "1.11"), ("18", "1.12")] {
+    for (major, extension) in
+        [("14", "1.9"), ("15", "1.10"), ("16", "1.10"), ("17", "1.11"), ("18", "1.12"), ("19", "1.13"), ("20", "1.14")]
+    {
         let request = counter_request();
         let (mut reader, _) = counter_reader(&request, true).await;
         let profile = builtin_profile("postgres.statement-counters", &request);
@@ -260,7 +262,7 @@ async fn every_approved_release_gives_its_counters_and_an_older_one_no_start_of_
         for (at, time) in [(0, FROM), (3, FINAL_METADATA)] {
             replies[at] = Ok(vec![metadata_of(major, extension, true, time, Some("5000"))]);
         }
-        let starts = matches!(major, "17" | "18");
+        let starts = !matches!(major, "14" | "15" | "16");
         if !starts {
             let point = point("10", true);
             let names = ["userid", "dbid", "queryid", "toplevel", "observed_at", "calls", "rows", "total_exec_time"];
@@ -278,6 +280,25 @@ async fn every_approved_release_gives_its_counters_and_an_older_one_no_start_of_
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
 }
+
+#[tokio::test]
+async fn a_release_without_complete_counters_is_named_before_anything_is_read_from_it() {
+    let request = counter_request();
+    let (mut reader, _) = counter_reader(&request, true).await;
+    let profile = builtin_profile("postgres.statement-counters", &request);
+    reader.fixture_io_mut().profile = profile.clone();
+    reader.select_fixture(Recipe::Statements, Some(profile));
+    reader.fixture_io_mut().original.replies[0] = Ok(vec![metadata_of("13", "1.9", true, FROM, Some("5000"))]);
+    let mut source = bound_source(reader, &request).unwrap();
+    let refused = source.describe().await.unwrap_err();
+    let approved = ["14", "15", "16", "17", "18", "19"].map(|major| format!("PostgreSQL {major}"));
+    let refusal = SourceRefusal::unapproved_release("PostgreSQL 13", &approved.each_ref().map(String::as_str));
+    assert_eq!(refused.diagnostic().unwrap().refusal, Some(refusal));
+    assert!(refused.message.contains("PostgreSQL 13"), "{}", refused.message);
+    assert_eq!(source.reader().fixture_io().original.calls.len(), 1, "it asks only for the release");
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+}
+
 #[tokio::test]
 async fn native_entry_bound_not_a_small_database_limit_controls_admission_before_the_srf() {
     for maximum in [None, Some("0"), Some("100001"), Some("2147483647")] {

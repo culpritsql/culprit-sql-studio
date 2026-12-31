@@ -72,10 +72,8 @@ pub async fn capture<R: QueryRead>(
     let opening_generation = reader.connection_generation();
     let before = Box::new(Box::pin(metadata::activity(reader, host, port)).await?);
     check_release(approved.clone()?, before.version)?;
-    if before.version < 160_000 {
-        // The server has no function for this question, so an approval of its own doesn't help.
-        check_release(Some(Route::TransactionMetadata.declared().approved), before.version)?;
-    }
+    // An older server has no function for this question, so an approval of its own doesn't help.
+    check_release(Some(Route::TransactionMetadata.declared().approved), before.version)?;
     if !before.full_visibility {
         return Err(Error::new(ErrorCode::PermissionDenied, culprit_model::t!("collection.invalid_source")));
     }

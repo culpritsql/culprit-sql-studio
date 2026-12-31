@@ -2,7 +2,6 @@
 //! answered all of them, under the policy that a collector in Standard uses.
 use super::*;
 use crate::{postgres::captures::bind_postgres_jobs, searched::is_searched_for_incidents};
-use culprit_model::error::SourceRefusal;
 use culprit_postgres_host::native::capture::JobReader;
 use culprit_postgres_knowledge::{
     instance::decode_instance,
@@ -10,7 +9,7 @@ use culprit_postgres_knowledge::{
 };
 use culprit_postgres_provider::{
     native_test_support::job_rows,
-    recipes::{DECLARED_READS, REGISTRATIONS},
+    recipes::{DECLARED_READS, REGISTRATIONS, Releases},
 };
 use culprit_protocol::RecipePurpose;
 use std::collections::BTreeSet;
@@ -153,38 +152,21 @@ fn io(
     }
 }
 
-fn assert_names_the_release(read: &str, major: u32, approved: &[u32], refused: &Error) {
-    let approved: Vec<_> = approved.iter().map(|major| format!("PostgreSQL {major}")).collect();
-    let approved: Vec<_> = approved.iter().map(String::as_str).collect();
-    let refusal = SourceRefusal::unapproved_release(&format!("PostgreSQL {major}"), &approved);
-    assert_eq!(refused.diagnostic().unwrap().refusal, Some(refusal), "{read}");
-    assert!(refused.message.contains(&format!("PostgreSQL {major}")), "{read}: {}", refused.message);
-}
-
+/// Nobody has measured PostgreSQL 20 yet, and it isn't refused for that.
 #[tokio::test]
-async fn every_release_that_a_scheduled_list_is_approved_for_completes_it_and_another_one_is_named() {
+async fn every_scheduled_list_completes_on_every_release_also_on_one_that_is_newer_than_the_measured_ones() {
     let mut searched = BTreeSet::new();
     for list in LISTS {
         let read = Route::Snapshot(list).declared();
-        assert_eq!(read.approved, [14, 15, 16, 17, 18], "{}", read.id);
+        assert_eq!(read.approved, Releases::Every, "{}", read.id);
         let request = scheduled(read.id);
-        for major in 13..=19 {
+        for major in 14..=20 {
             let profile = builtin_profile(read.id, &request);
             let replies = answers(list, major);
             let sends = replies.len();
             let (io, subject) = (io(numbers(list), replies, &request, &profile), request.subject.clone());
             let reader = PostgresSnapshotReader::from_fixture(io, list, subject, request.budget.clone(), Some(profile));
             let mut source = bound_source(reader, &request).unwrap();
-            if !read.approved.contains(&major) {
-                assert_names_the_release(read.id, major, read.approved, &source.describe().await.unwrap_err());
-                assert_eq!(
-                    source.reader().fixture_io().original.calls.len(),
-                    1,
-                    "{} asks only for the release",
-                    read.id
-                );
-                continue;
-            }
             let label = format!("{} on {major}", read.id);
             let initial = source.describe().await.unwrap_or_else(|error| panic!("{label}: {error:?}"));
             let mut rows = 0;
@@ -222,11 +204,11 @@ async fn every_release_that_a_scheduled_list_is_approved_for_completes_it_and_an
 }
 
 #[tokio::test]
-async fn the_jobs_of_timescale_complete_on_every_release_that_they_are_approved_for_and_another_one_is_named() {
+async fn the_jobs_of_timescale_complete_on_every_release() {
     let read = Route::Jobs.declared();
-    assert_eq!(read.approved, [14, 15, 16, 17, 18]);
+    assert_eq!(read.approved, Releases::Every);
     let request = scheduled(read.id);
-    for major in 13..=19 {
+    for major in 14..=20 {
         let mut replies = job_rows::reader().replies;
         for at in [0, 5] {
             replies[at] = metadata_of(major, job_rows::AT);
@@ -236,11 +218,6 @@ async fn the_jobs_of_timescale_complete_on_every_release_that_they_are_approved_
         let reader = JobReader::from_fixture(io([].into(), replies, &request, &profile), request.budget.clone());
         let reader = reader.approved_for(profile, read.approved);
         let mut source = culprit_read::FrozenSource::bind(Box::new(reader), bind_postgres_jobs, &request).unwrap();
-        if !read.approved.contains(&major) {
-            assert_names_the_release(read.id, major, read.approved, &source.describe().await.unwrap_err());
-            assert_eq!(source.query_count(), 2, "it asks only for the release");
-            continue;
-        }
         let initial = source.describe().await.unwrap_or_else(|error| panic!("{major}: {error:?}"));
         let shown = read_stream(&mut source, TelemetryStream::OperationalSamples).await.unwrap();
         assert_eq!(shown.len(), 2, "one job and its run on {major}");

@@ -68,7 +68,7 @@ fn names_instance(page: Recipe, version: u32) -> bool {
     page == Recipe::InstanceOperational
         || super::names_its_server(page, &Metadata { statements: Some(counters), ..metadata(version) })
         || super::measured_with(page)
-            .is_some_and(|page| Route::Snapshot(page).declared().approved.contains(&(version / 10_000)))
+            .is_some_and(|page| Route::Snapshot(page).declared().approved.covers(&[version / 10_000]))
 }
 
 fn metadata(version: u32) -> Metadata {

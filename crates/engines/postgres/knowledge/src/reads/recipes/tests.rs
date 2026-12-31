@@ -41,7 +41,7 @@ mod measured_cost;
 
 const HOST: &str = "fixture.invalid";
 const PORT: u16 = 9;
-const VERSIONS: [u32; 7] = [120_000, 130_000, 140_000, 150_000, 160_000, 170_000, 180_000];
+const VERSIONS: [u32; 9] = [120_000, 130_000, 140_000, 150_000, 160_000, 170_000, 180_000, 190_000, 200_000];
 
 /// A server's role and two permissions or extension states, which no statement reads at once.
 #[derive(Clone, Copy)]
@@ -565,7 +565,7 @@ async fn every_read_sends_exactly_the_statements_of_its_row() {
                 let unsent: Vec<_> = declared.difference(&sent).collect();
                 assert!(unsent.is_empty(), "{} never sends {version} a statement of its row: {unsent:#?}", read.id);
             }
-            let approved = read.approved.contains(&(version / 10_000));
+            let approved = read.approved.covers(&[version / 10_000]);
             assert!(finished_here || !approved, "{} is approved for {version} and doesn't finish there", read.id);
             finished |= finished_here;
         }
@@ -617,15 +617,22 @@ fn each_capture_keeps_its_queries_and_its_deadline() {
 }
 
 #[test]
-fn only_an_approved_release_is_read_and_another_one_is_named() {
+fn a_read_refuses_only_a_release_that_it_cannot_go_to_and_names_it() {
     assert!(check_release(None, 150_004).is_ok());
-    for version in [160_000, 179_999] {
-        assert!(check_release(Some(&[16, 17]), version).is_ok(), "{version}");
+    for version in [130_000, 180_006, 190_000, 200_001] {
+        assert!(check_release(Some(Releases::Every), version).is_ok(), "{version}");
     }
-    for (version, found) in [(159_999, "PostgreSQL 15"), (180_006, "PostgreSQL 18")] {
-        let refused = check_release(Some(&[16, 17]), version).unwrap_err();
-        let expected = SourceRefusal::unapproved_release(found, &["PostgreSQL 16", "PostgreSQL 17"]);
-        assert_eq!(refused.diagnostic().unwrap().refusal, Some(expected));
+    for version in [160_000, 190_000, 200_001] {
+        assert!(check_release(Some(SINCE_16), version).is_ok(), "{version}");
+    }
+    let since_16 = &["PostgreSQL 16", "PostgreSQL 17", "PostgreSQL 18", "PostgreSQL 19"][..];
+    for (approved, version, found, named) in [
+        (SINCE_16, 159_999, "PostgreSQL 15", since_16),
+        (ONLY_18, 170_006, "PostgreSQL 17", &["PostgreSQL 18"]),
+        (ONLY_18, 190_000, "PostgreSQL 19", &["PostgreSQL 18"]),
+    ] {
+        let refused = check_release(Some(approved), version).unwrap_err();
+        assert_eq!(refused.diagnostic().unwrap().refusal, Some(SourceRefusal::unapproved_release(found, named)));
     }
 }
 
@@ -648,9 +655,23 @@ fn a_row_names_the_right_that_opens_what_its_statements_read() {
 
 #[test]
 fn a_read_without_a_policy_is_approved_for_no_release() {
-    assert_eq!(approved("postgres.transaction-metadata"), &[16, 17, 18]);
+    assert_eq!(approved("postgres.transaction-metadata"), SINCE_16);
     for read in ["postgres.columns", "postgres.unknown"] {
         assert!(approved(read).is_empty(), "{read}");
+    }
+}
+
+/// Nobody has seen the next release yet. Its server gets the statements of the newest one that is known.
+#[test]
+fn a_later_release_gets_the_statements_of_the_newest_known_one() {
+    let newest = version_of(RELEASES.last().unwrap());
+    let sent = |read: &Registration, version: u32| {
+        let statements = read.statements(version).unwrap();
+        // Some rows say which server they come from.
+        statements.iter().map(|sql| sql.replace(&version.to_string(), "its version")).collect::<Vec<_>>()
+    };
+    for read in REGISTRATIONS {
+        assert_eq!(sent(read, newest + 10_000), sent(read, newest), "{}", read.id);
     }
 }
 
@@ -658,14 +679,16 @@ fn a_read_without_a_policy_is_approved_for_no_release() {
 #[test]
 fn the_docs_name_the_releases_that_each_read_is_approved_for() {
     let reads: Vec<_> = REGISTRATIONS.iter().filter(|read| read.is_guarded()).collect();
-    let releases: BTreeSet<u32> = reads.iter().flat_map(|read| read.approved).copied().collect();
     let line = |cells: Vec<String>| format!("| {} |\n", cells.join(" | "));
     let mut table = line(
-        std::iter::once("Read".to_owned()).chain(releases.iter().map(|major| format!("PostgreSQL {major}"))).collect(),
+        std::iter::once("Read".to_owned())
+            .chain(RELEASES.iter().map(|release| format!("PostgreSQL {}", release.name)))
+            .collect(),
     );
-    table.push_str(&format!("|---|{}\n", "---|".repeat(releases.len())));
+    table.push_str(&format!("|---|{}\n", "---|".repeat(RELEASES.len())));
     for read in reads {
-        let approved = releases.iter().map(|major| if read.approved.contains(major) { "yes" } else { "no" }.to_owned());
+        let covers = |release: &Release| if read.approved.covers(release.numbers) { "yes" } else { "no" };
+        let approved = RELEASES.iter().map(|release| covers(release).to_owned());
         table.push_str(&line(std::iter::once(format!("`{}`", read.id)).chain(approved).collect()));
     }
     let docs = include_str!("../../../../../../../docs/collector.md");
