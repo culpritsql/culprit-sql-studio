@@ -54,6 +54,7 @@ pub(crate) fn named_by(case: &impl KnownCase, opening: &DiagnosticEvidenceRef) -
             let part = part.shown_in(opening.clone()).unwrap();
             format!("{:?} {}", part.kind(), part.name())
         }
+        Named::Statement(part) => format!("{part:?}"),
         Named::Session(named) => match named.session.actor {
             DerivedActor::Activity(key) | DerivedActor::Shared { key, .. } => {
                 format!("{:?} {}", named.role, key.session.id)

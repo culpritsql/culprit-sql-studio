@@ -91,6 +91,7 @@ pub(crate) mod tests {
             observed_from: format!("2026-10-11T{at}:00Z"),
             observed_until: format!("2026-10-11T{at}:01Z"),
             available_variables: Vec::new(),
+            node_name: None,
             ready: Some(primary),
             connected: Some(true),
             component_status: Some(if primary { "Primary" } else { "Non-Primary" }.into()),
@@ -108,6 +109,7 @@ pub(crate) mod tests {
             local_commits: None,
             paused_fraction: Some("0.5".into()),
             paused_nanoseconds: Some(Counter::new(paused_seconds * 1_000_000_000)),
+            pauses_sent: None,
         }
     }
 

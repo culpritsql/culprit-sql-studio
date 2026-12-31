@@ -170,6 +170,7 @@ const PART: Record<DerivedPartKind, string> = {
   "service-limit": key("view.case.part.service_limit"),
   application: key("view.case.part.application"),
   login: key("view.case.part.login"),
+  member: key("view.case.part.member"),
 };
 
 // The branches of the message for the whole, as `culprit_checks::work_share` chooses them.

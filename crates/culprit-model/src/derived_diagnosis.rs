@@ -568,6 +568,8 @@ pub enum DerivedPartKind {
     Application,
     /// All connections of this login, where nobody knows their application.
     Login,
+    /// One server of a group that works together, such as a cluster or the replicas of a table.
+    Member,
 }
 
 /// What a session did when it was read.

@@ -1,6 +1,6 @@
 use super::*;
 use crate::diagnostic_incident::MysqlDiagnosticIncident;
-use culprit_check_kit::test_support::unsorted_in;
+use culprit_check_kit::{declared_incident::KnownCase, test_support::unsorted_in};
 use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest};
 use culprit_protocol::{
     REPRESENTATION_VERSION, TelemetryStream, batch_id, derived_diagnosis::responsibility::Named,

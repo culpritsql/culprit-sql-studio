@@ -74,7 +74,7 @@ impl InstanceQuery for Galera {
             Some(Err(error)) => return Err(error),
             Some(Ok(status)) if status.is_empty() => (None, unavailable(ErrorCode::Unsupported)),
             Some(Ok(status)) => {
-                let point = status.point(&from, &until)?;
+                let point = status.point(&from, &until, context.node_name.clone())?;
                 (
                     Some(Box::new(point)),
                     StateSourceCoverage::collected(MARIADB_GALERA_SOURCE.into(), 1)

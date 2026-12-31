@@ -82,8 +82,8 @@ fn a_statement_that_waited_for_locks_gets_the_names_of_those_whom_the_polls_saw_
     assert_eq!(who_held_it_up(&case), ["71", "72"]);
     assert_ne!(case.status, Status::Unestablished);
     assert_eq!(sentences, 1, "how often it was seen waiting");
-    let own = &case.participants.entries[0];
-    assert!(own.actor.is_none() && own.is(Role::Affected));
+    let itself = case.participants.entries.iter().filter(|entry| entry.actor.is_none() && entry.is(Role::Affected));
+    assert_eq!(itself.count(), 1, "the case is still about the statement");
 }
 
 #[test]

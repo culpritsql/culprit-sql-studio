@@ -48,7 +48,8 @@ fn current_queues_and_wide_independent_totals_remain_visible_without_rate_or_cau
         entry.groups[1].fields[3].value.as_deref(),
         Some(format::digits("18446744073709551615".into()).as_str())
     );
-    assert_eq!(entry.groups[1].fields[5].value.as_deref(), Some(format::digits("0.125000".into()).as_str()));
+    assert_eq!(entry.groups[1].fields[5].value.as_deref(), Some("5"), "how often it asked for a pause");
+    assert_eq!(entry.groups[1].fields[6].value.as_deref(), Some(format::digits("0.125000".into()).as_str()));
     assert!(entry.session.is_none());
     assert!(report.original.as_ref().unwrap().context.target.database().is_none());
     assert!(report.limitations.contains(&t!("view.galera.reset")));

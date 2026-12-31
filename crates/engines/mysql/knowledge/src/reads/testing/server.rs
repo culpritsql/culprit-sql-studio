@@ -266,6 +266,7 @@ impl Server {
             ("plugin_status", "ACTIVE".into()),
             ("group_id", GROUP.into()),
             ("wsrep_on", "ON".into()),
+            ("node_name", "db-1".into()),
             ("handling", "pool-of-threads".into()),
             ("groups_configured", "2".into()),
             ("groups_visible", 1u64.into()),

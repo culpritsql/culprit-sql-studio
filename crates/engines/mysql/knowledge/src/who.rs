@@ -31,7 +31,10 @@ pub const STORAGE_ENGINE_WAITS: Responsibility = Responsibility::OneOf {
 pub const WRITE_CONFLICTS: Responsibility = Responsibility::Unnamed { missing: || message!("who.mysql.conflicts") };
 
 /// The cluster stopped its writes until the slowest member had caught up.
-pub const FLOW_CONTROL: Responsibility = Responsibility::Unnamed { missing: || message!("who.mysql.flow_control") };
+pub const FLOW_CONTROL: Responsibility = Responsibility::OneOf {
+    who: &[Suspect::Part(DerivedPartKind::Member, PartEvidence::EngineReported)],
+    unknown: || message!("who.mysql.flow_control"),
+};
 
 /// A group of the thread pool doesn't move on.
 pub const THREAD_POOL: Responsibility = Responsibility::OneOf {

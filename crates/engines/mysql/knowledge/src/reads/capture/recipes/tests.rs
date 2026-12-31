@@ -465,6 +465,7 @@ impl Session {
             ("server_uuid", self.host.member().into()),
             ("server_uid", self.host.member().into()),
             ("wsrep_on", "ON".into()),
+            ("node_name", "db-1".into()),
             ("plugin_status", "ACTIVE".into()),
             ("group_id", group::GROUP.into()),
             ("log_error_services", "log_sink_internal".into()),

@@ -269,6 +269,7 @@ test("caseInShort, claimWords and confidenceWords cover every claim kind, confid
     "service-limit": { kind: "service-limit", proof: { kind: "reached-limit" } },
     application: { kind: "application", proof: { kind: "listed", at: "2030-05-06T07:08:09Z" } },
     login: { kind: "login", proof: { kind: "listed", at: "2030-05-06T07:08:09Z" } },
+    member: { kind: "member", proof: { kind: "engine-reported" } },
   } satisfies Record<DerivedPartKind, { kind: DerivedPartKind; proof: DerivedPartProof }>;
 
   const proofCoverage = {

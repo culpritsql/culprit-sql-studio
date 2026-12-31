@@ -802,6 +802,7 @@ pub fn responsible_part(part: &ResponsiblePart, case: &DerivedParticipants) -> V
         DerivedPartKind::ServiceLimit => message!("view.case.part.service_limit", name = name),
         DerivedPartKind::Application => message!("view.case.part.application", name = name),
         DerivedPartKind::Login => message!("view.case.part.login", name = name),
+        DerivedPartKind::Member => message!("view.case.part.member", name = name),
     }];
     words.extend(part.value().map(|value| message!("view.case.part.value", value = MessageValue::name(value))));
     words.extend(part.used().map(|used| message!("view.case.part.used", used = MessageValue::name(used))));

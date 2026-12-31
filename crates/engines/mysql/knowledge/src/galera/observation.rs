@@ -41,6 +41,9 @@ impl MariadbGaleraMetadata {
     }
 }
 
+/// Culprit asked for all the others first, so a capture without this one was complete when it was written.
+const ASKED_LATER: &str = "wsrep_flow_control_sent";
+
 /// Queue lengths are current write-set gauges. Totals/fraction have independent, unknown reset histories.
 /// SHOW has no row timestamp: the native UTC endpoints bound its read, rather than inventing a point time.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -52,6 +55,10 @@ pub struct MariadbGaleraPoint {
     pub observed_until: String,
     /// A present variable with native NULL differs from an absent/unsupported variable.
     pub available_variables: Vec<String>,
+    /// What its configuration calls the node, which is the name of the host if nobody has given it one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub node_name: Option<String>,
     #[serde(deserialize_with = "Option::deserialize")]
     pub ready: Option<bool>,
     #[serde(deserialize_with = "Option::deserialize")]
@@ -86,6 +93,10 @@ pub struct MariadbGaleraPoint {
     pub paused_fraction: Option<String>,
     #[serde(deserialize_with = "Option::deserialize")]
     pub paused_nanoseconds: Option<Counter>,
+    /// How often this node asked the others to pause. All of them count the pause itself.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub pauses_sent: Option<Counter>,
 }
 impl MariadbGaleraPoint {
     pub fn health(&self) -> super::ClusterHealth {
@@ -111,7 +122,7 @@ impl MariadbGaleraPoint {
                 .iter()
                 .all(|name| MARIADB_GALERA_FIELDS.contains(&name.as_str()) && seen.insert(name))
             && self.values().into_iter().all(|(name, value)| value.is_none() || self.has(name))
-            && [&self.component_status, &self.local_state_comment]
+            && [&self.node_name, &self.component_status, &self.local_state_comment]
                 .into_iter()
                 .flatten()
                 .all(|value| value.len() <= 1024)
@@ -143,7 +154,8 @@ impl MariadbGaleraPoint {
             && coverage.records == 1
             && match coverage.state {
                 SourceState::Collected => {
-                    coverage.complete_scope && self.available_variables.len() == MARIADB_GALERA_FIELDS.len()
+                    coverage.complete_scope
+                        && MARIADB_GALERA_FIELDS.iter().all(|name| self.has(name) || *name == ASKED_LATER)
                 }
                 SourceState::Partial => true,
                 _ => false,
@@ -153,7 +165,7 @@ impl MariadbGaleraPoint {
     pub fn has(&self, name: &str) -> bool {
         self.available_variables.iter().any(|field| field == name)
     }
-    fn values(&self) -> [(&'static str, Option<()>); 17] {
+    fn values(&self) -> [(&'static str, Option<()>); 18] {
         [
             ("wsrep_ready", self.ready.map(|_| ())),
             ("wsrep_connected", self.connected.map(|_| ())),
@@ -172,6 +184,7 @@ impl MariadbGaleraPoint {
             ("wsrep_local_commits", self.local_commits.as_ref().map(|_| ())),
             ("wsrep_flow_control_paused", self.paused_fraction.as_ref().map(|_| ())),
             ("wsrep_flow_control_paused_ns", self.paused_nanoseconds.as_ref().map(|_| ())),
+            ("wsrep_flow_control_sent", self.pauses_sent.as_ref().map(|_| ())),
         ]
     }
     pub fn source(&self) -> &'static str {

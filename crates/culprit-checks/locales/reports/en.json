@@ -416,6 +416,7 @@
   "view.case.part.listed": "A list of the server showed it at {at}.",
   "view.case.part.login": "The login {name} is responsible.",
   "view.case.part.maintenance": "Maintenance is responsible: {name}.",
+  "view.case.part.member": "Server {name} of the group is responsible.",
   "view.case.part.object": "It concerned {object}.",
   "view.case.part.ran_as": "{who} worked for it.",
   "view.case.part.reached_limit": "Its use was measured, and it had reached what it allows.",
