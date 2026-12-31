@@ -51,7 +51,7 @@ fn an_approval_is_that_of_its_own_read_and_of_no_changed_one() {
                     changed.selector = RecipeSelector::Collection(TelemetryCollection::Snapshot(foreign));
                 }
                 "version" => changed.version += 1,
-                _ => changed.recipe_id = "yugabyte.operational".into(),
+                _ => changed.recipe_id = "yugabyte.settings".into(),
             }
             assert!(!verify(&changed).unwrap() && approved_releases(&changed).is_err(), "{} {fault}", recipe.id);
         }

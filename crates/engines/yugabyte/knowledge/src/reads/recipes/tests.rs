@@ -435,7 +435,7 @@ fn a_release_covers_all_builds_of_it_and_a_later_release_is_read_like_the_newest
         let expected = SourceRefusal::unapproved_release(&format!("YugabyteDB {found}"), &["YugabyteDB 2026.1"]);
         assert_eq!(refused.diagnostic().unwrap().refusal, Some(expected));
     }
-    for read in ["yugabyte.operational", "yugabyte.unknown"] {
+    for read in ["yugabyte.settings", "yugabyte.unknown"] {
         assert!(approved(read).is_empty(), "{read}");
     }
 }

@@ -3,9 +3,11 @@ use super::*;
 use crate::family::sql_lint::orders_by_a_constant;
 use culprit_protocol::measured_cost::{Measured, entries, fault, statements_fingerprint, without_an_origin};
 
-/// What was measured on each release. A read can send other statements to each of them. YugabyteDB 2025.2 has no numbers yet,
-/// so it gets the limits of 2026.1.
-const MEASURED: &[(&str, &str)] = &[("2026.1", include_str!("../measured_cost/2026.1.json"))];
+/// What was measured on each release. A read can send other statements to each of them.
+const MEASURED: &[(&str, &str)] = &[
+    ("2025.2", include_str!("../measured_cost/2025.2.json")),
+    ("2026.1", include_str!("../measured_cost/2026.1.json")),
+];
 
 fn known(series: &str) -> &'static Release {
     RELEASES.iter().find(|release| release.name == series).expect("a known release")

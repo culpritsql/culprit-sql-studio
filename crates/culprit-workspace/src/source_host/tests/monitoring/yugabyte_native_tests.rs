@@ -13,8 +13,8 @@ use tokio_postgres::Client;
 
 const CONNECTION: &str = "owned-builtin-yugabyte";
 /// What the built-in approval covers, so it needs nobody's configuration.
-const BASELINES: [&str; 4] =
-    ["yugabyte.activity", "yugabyte.indexes", "yugabyte.statement-counters", "yugabyte.tables"];
+const BASELINES: [&str; 5] =
+    ["yugabyte.activity", "yugabyte.indexes", "yugabyte.operational", "yugabyte.statement-counters", "yugabyte.tables"];
 const TABLE: &str = "public.stock_days";
 const CLOSES_A_DAY: &str = "UPDATE public.stock_days SET closed=closed+1 WHERE id=1";
 

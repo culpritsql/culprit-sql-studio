@@ -1,7 +1,7 @@
 //! The kinds of incidents that no test causes in a running collector yet, with the reason. `dev/budgets.toml` counts them,
 //! and that number only goes down.
 use culprit_model::EngineId;
-use culprit_portable_roster::engine_ids::{MSSQL, MYSQL, YUGABYTE};
+use culprit_portable_roster::engine_ids::{MSSQL, MYSQL};
 
 const NOBODY_ASKS: &str = "No standard schedule has the read that shows it, because nobody has approved its cost yet. The proof is written and \
                            waits for that.";
@@ -31,10 +31,5 @@ pub(super) const WITHOUT_A_PROOF: &[(EngineId, &str, &[&str])] = &[
             "GaleraNonPrimary",
             "GaleraDisconnected",
         ],
-    ),
-    (
-        YUGABYTE,
-        NOBODY_ASKS,
-        &["YsqlStorageWait", "YsqlLockWait", "TserverMemoryLimit", "TempFileLimit", "YsqlTermination"],
     ),
 ];

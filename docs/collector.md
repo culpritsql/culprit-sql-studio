@@ -1483,6 +1483,7 @@ refused. So are releases older than those in the table.
 | Read | YugabyteDB 2025.2 | YugabyteDB 2026.1 |
 |---|---|---|
 | `yugabyte.activity` | yes | yes |
+| `yugabyte.operational` | yes | yes |
 | `yugabyte.statement-counters` | yes | yes |
 | `yugabyte.tables` | yes | yes |
 | `yugabyte.indexes` | yes | yes |
@@ -1503,7 +1504,15 @@ asks the view once more after 1.5 seconds. So such a moment doesn't end an incid
 
 Each node counts its own statements, so `yugabyte.statement-counters` is about the node that answered. Its tables and
 indexes are those of the whole database, and only how often an index was read is about that node. Such a read costs 0.3 to 0.6 seconds of CPU, and most of that is the new session.
-All of this was measured on YugabyteDB 2026.1. Nobody has measured YugabyteDB 2025.2 yet, so it gets the same limits.
+
+Every five minutes, `yugabyte.operational` asks for everything that opens an incident by itself: slow storage, long waits,
+memory at its limit, and statements that the server ended. Beside a busy workload such a read took up to 3.1 seconds on one
+node and 3.8 seconds in a cluster of 18, and up to 0.6 seconds of the node's CPU. Two of its questions go to all nodes. One
+that hangs keeps them waiting for up to five seconds, whatever the limit of a statement says, and the rest of the read stays
+complete meanwhile.
+
+`yugabyte.operational` was measured on YugabyteDB 2025.2 and 2026.1, and the other reads on 2026.1. Both releases get the
+same limits.
 The settings of YugabyteDB aren't in the table, because no saved settings can be compared for it yet.
 
 The question who waits for whom comes last. If it alone runs out of its second, the poll keeps its sessions, says that

@@ -73,7 +73,6 @@ const NOT_APPROVED: &[&str] = &[
     "mysql.sequences",
     "mariadb.galera",
     "mariadb.thread-pool",
-    "yugabyte.operational",
 ];
 
 /// Whether the test of what this read shows has nothing to do yet. The log then says so.

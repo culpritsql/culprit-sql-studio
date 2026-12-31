@@ -10,12 +10,6 @@ const NO_LOG: &str = "Culprit doesn't read the log of a YugabyteDB node.";
 
 pub(super) const NOT_SCHEDULED: &[(EngineId, &str, &str, &[&str])] = &[
     (POSTGRES, "the log file", "Only an operator knows where the files are.", &["LoggedFailure"]),
-    (
-        YUGABYTE,
-        "yugabyte.operational",
-        NOT_MEASURED,
-        &["YsqlStorageWait", "YsqlLockWait", "YsqlTermination", "TserverMemoryLimit", "TempFileLimit"],
-    ),
     (MYSQL, "mysql.replication", NOT_MEASURED, &["ChannelStopped"]),
     (MYSQL, "mysql.statement-counters", NOT_MEASURED, &["HeavyStatement", "FailingStatement", "MysqlDigestRegression"]),
     (MYSQL, "mysql.operational", NOT_MEASURED, &["ConnectionRefusals", "InnodbPurgeBacklog", "InnodbWaits"]),
