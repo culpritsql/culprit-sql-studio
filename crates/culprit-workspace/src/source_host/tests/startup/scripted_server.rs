@@ -485,8 +485,13 @@ impl Server {
         let script = self.scripts.iter().copied().find(|script| (script.asks)(&self.talk.before, sql));
         self.statements.push((sql.into(), parameters.len()));
         if self.refuses.is_some_and(|view| sql.contains(view)) || self.wants_a_role(sql) {
-            // The read ends here, so what its script has left isn't for the next one.
-            self.talk.followup.clear();
+            if sql.contains("sys.dm_exec_query_profiles") {
+                // The question how far a plan is goes on without this answer.
+                self.talk.followup.pop_front();
+            } else {
+                // The read ends here, so what its script has left isn't for the next one.
+                self.talk.followup.clear();
+            }
             return Err(scripted::refusal(culprit_model::ErrorCode::PermissionDenied, 300));
         }
         if self.stalls.take_if(|stalls| stalls(sql, parameters, now)).is_some() {
@@ -562,8 +567,8 @@ impl Server {
         assert_eq!((results, AUTHORITY_CHECKS.iter().all(|check| sql.contains(*check))), (4, true), "{sql}");
         self.talk.followup.clear();
         let [platform, start] = AUTHORITY_CHECKS.map(|check| self.unscripted(check, &[], now));
-        let database = self.row(&scripted::database_context(self.edition), now);
-        Some(vec![platform, start, vec![with(&database, &may_see_pages())], tempdb])
+        let database = self.row(&with(&scripted::database_context(self.edition), &may_see_pages()), now);
+        Some(vec![platform, start, vec![database], tempdb])
     }
 
     /// A server of its own is asked about a request and its page in another order than Azure SQL Database. So the next reply
@@ -690,7 +695,7 @@ impl Server {
             return rows;
         }
         // The wait was over, so this asks only what its page belongs to.
-        if let Some((database, page)) = lone_page(parameters) {
+        if let Some((database, page)) = lone_page(sql, parameters) {
             let owner = if database == TEMPDB { system_table_of_tempdb() } else { vec![] };
             return vec![with(&self.row(&page_targets::header(0, page), now), &owner)];
         }
@@ -711,6 +716,7 @@ impl Server {
             }
             // The question about a page ends with the texts of everybody who waited for it.
             1 if sql == statement_texts::query() => texts(parameters),
+            asked if asked == statement_texts::MAX_TEXTS + 1 => texts_by_handle(parameters),
             1 if self.chains_last && sql.contains("AS checked_session_id") => {
                 let [SqlParameter::Text(asked)] = parameters else { panic!("{parameters:?}") };
                 let number = |row: &str, name: &str| attribute(row, name).unwrap().parse::<i64>().unwrap();
@@ -728,19 +734,12 @@ impl Server {
             // A server of its own is also asked what the blockers run, which only a row that still waits answers.
             3 | 4 if matches!(parameters[2], SqlParameter::Text(_)) => std::mem::take(&mut self.seen),
             // Nobody waits for a page. Whoever may not see the tasks names the requests that were asked about.
-            1 | 3 if !matches!(parameters.get(1), Some(SqlParameter::Integer(_))) => {
-                let rights = [
-                    ("page_info_available", Val::Int(1)),
-                    ("page_permission", Val::Int(1)),
-                    ("task_visibility", Val::Bool(true)),
-                    ("task_space_permission", Val::Int(1)),
-                    ("waits_listed", Val::Bool(true)),
-                ];
-                vec![self.row(&with(&context, &rights), now)]
+            1 | 4 if !matches!(parameters.get(1), Some(SqlParameter::Integer(_))) => {
+                vec![self.row(&with(&context, &may_see_pages()), now)]
             }
-            3 => {
+            4 => {
                 self.page_questions += 1;
-                let [_, SqlParameter::Integer(session), _] = parameters else { panic!("{parameters:?}") };
+                let [_, SqlParameter::Integer(session), _, _] = parameters else { panic!("{parameters:?}") };
                 let last =
                     self.waits.get(self.censuses - 1).into_iter().flatten().find(|wait| wait.session == *session);
                 let alone = last.filter(|wait| wait.ms >= LASTING_MS);
@@ -865,7 +864,7 @@ fn sessions(parameters: &[SqlParameter]) -> Vec<i64> {
 }
 
 /// The database and the number of the page that a question names.
-fn lone_page(parameters: &[SqlParameter]) -> Option<(i64, i64)> {
+fn lone_page(sql: &str, parameters: &[SqlParameter]) -> Option<(i64, i64)> {
     let [SqlParameter::Text(asked)] = parameters else { return None };
     if !sql.contains("sys.dm_db_page_info(") {
         return None;
@@ -930,6 +929,13 @@ fn texts(parameters: &[SqlParameter]) -> Vec<NativeRow> {
     let [SqlParameter::Text(wanted)] = parameters else { panic!("{parameters:?}") };
     let ordinal = |wanted: &str| attribute(wanted, "ordinal").unwrap().parse().unwrap();
     wanted.split("<text ").skip(1).map(|wanted| details(ordinal(wanted), CUSTOMER_TEXT)).collect()
+}
+
+/// The same for a question that has a parameter for each text. The last one names the modules among them.
+fn texts_by_handle(parameters: &[SqlParameter]) -> Vec<NativeRow> {
+    let (_, wanted) = parameters.split_last().unwrap();
+    let wanted = (0..).zip(wanted).filter(|(_, text)| matches!(text, SqlParameter::Text(_)));
+    wanted.map(|(ordinal, _)| details(ordinal, CUSTOMER_TEXT)).collect()
 }
 
 type Servers = Arc<Mutex<BTreeMap<String, Server>>>;

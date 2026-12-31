@@ -3,7 +3,7 @@
 use crate::mssql::telemetry::{EngineFocus, MssqlDiagnosticFocus};
 use culprit_mssql::request_work::page_waits::{PageWaitResolution, capture::PagePopulation};
 
-use super::{Captured, OwnedCaptures, require_readable_capture};
+use super::{Captured, OwnedCaptures, require_readable_capture, smaller_login::SmallerLogin};
 use crate::mssql::assertions::page_holder::{NativeHolderEvidence, identity_receipt, validate_actual_points};
 use crate::mssql::captures::CaptureBinding;
 use crate::mssql::telemetry::*;

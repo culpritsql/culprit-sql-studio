@@ -5,7 +5,7 @@ use crate::{
     test_support::{OwnedSourceFixture, batch, connect},
 };
 use culprit_model::Result;
-use culprit_mssql_knowledge::sql_parameter::SqlParameter;
+use culprit_mssql_knowledge::{sql_parameter::SqlParameter, statement_texts::BEFORE_THE_HANDLE};
 
 /// What a request says of itself while it runs.
 const ITS_OWN: &str = "SELECT /* culprit fixture */ CONVERT(varchar(130),sql_handle,2) AS sql_handle,\
@@ -54,9 +54,14 @@ impl Handles {
         for (at, parameter) in asked.parameters.iter_mut().enumerate() {
             let SqlParameter::Text(text) = parameter else { continue };
             let is_a_plan = sent.sql.contains(&format!("plan_handle=CONVERT(varbinary(64),@P{},", at + 1));
-            *text = match is_handle(text) {
-                true => self.in_the_form_of(text, is_a_plan),
-                false => self.put_into_attributes(text),
+            *text = if is_handle(text) {
+                self.in_the_form_of(text, is_a_plan)
+            } else if let Some(numbers) = numbers_of_a_record(text) {
+                format!("{numbers}{}", self.sql)
+            } else if is_a_list(text) {
+                format!("{}.", self.sql)
+            } else {
+                self.put_into_attributes(text)
             };
         }
         (asked != *sent).then_some(asked)
@@ -82,6 +87,18 @@ impl Handles {
         let prefix = if invented.starts_with("0x") { "0x" } else { "" };
         format!("{prefix}{digits}")
     }
+}
+
+/// What a record has before its handle.
+fn numbers_of_a_record(text: &str) -> Option<&str> {
+    let (numbers, handle) = text.split_at_checked(BEFORE_THE_HANDLE)?;
+    (is_handle(handle) && numbers.bytes().all(|sign| sign == b' ' || sign == b'-' || sign.is_ascii_digit()))
+        .then_some(numbers)
+}
+
+/// Handles with a point behind each.
+fn is_a_list(text: &str) -> bool {
+    text.strip_suffix('.').is_some_and(|handles| handles.split('.').all(is_handle))
 }
 
 /// The recording of one request has short ones, of the same four digits as its rows.
@@ -116,6 +133,9 @@ mod tests {
         for of_a_text in [invented.as_str(), "AB12"] {
             assert_eq!(real.put_into(&asks("", &xml(of_a_text, "CCDD"))), Some(asks("", &xml(sql, plan))));
         }
+        let numbers = format!("{:>1$}", 4_000, BEFORE_THE_HANDLE);
+        let asked = asks("", &[format!("{numbers}{invented}"), format!("{invented}.{invented}.")]);
+        assert_eq!(real.put_into(&asked), Some(asks("", &[format!("{numbers}{sql}"), format!("{sql}.")])));
         assert_eq!(real.put_into(&asks(compares, &["0x0123456789ABCDEF".into()])), None, "the hash of a query");
     }
 }

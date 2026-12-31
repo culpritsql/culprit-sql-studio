@@ -51,6 +51,7 @@ mod state;
 mod table_memory;
 mod task_space;
 mod topology;
+mod without_tempdb;
 mod writers;
 use native_capture::Captured;
 

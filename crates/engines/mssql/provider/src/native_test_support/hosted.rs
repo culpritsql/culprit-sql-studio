@@ -90,20 +90,30 @@ pub async fn a_table(fixture: &OwnedSourceFixture) -> culprit_model::Result<i64>
     crate::read::integer(&row, "number")
 }
 
-/// Whether a statement can be answered at all is another question than how long it takes on a busy machine.
+/// Whether a statement can be answered at all is another question than how long it takes on a busy machine, or how much of
+/// the answer fits into one page.
 fn patient_reader(provider: &crate::MssqlProvider) -> crate::read::ReadSession {
+    let ordinary = culprit_protocol::CollectionBudget::ordinary_read();
     let budget = culprit_protocol::CollectionBudget {
         statement_timeout_ms: 30_000,
         total_timeout_ms: 60_000,
-        ..culprit_protocol::CollectionBudget::ordinary_read()
+        page_bytes: ordinary.total_bytes,
+        ..ordinary
     };
     crate::read::ReadSession::new(provider.pool.clone(), budget)
 }
 
+mod busy_compilers;
+mod busy_memory;
+mod busy_tempdb;
 mod handles;
 mod held_row;
 mod held_statement;
+mod kept_rows;
 pub mod replica_script;
+pub use busy_compilers::{BusyCompilers, CompileLook, SeenRequest};
+pub use busy_memory::BusyMemory;
+pub use busy_tempdb::{FullTempdb, HotPage};
 pub use handles::Handles;
 pub use held_row::{HeldRow, leave_a_failure};
 pub use held_statement::HeldStatement;

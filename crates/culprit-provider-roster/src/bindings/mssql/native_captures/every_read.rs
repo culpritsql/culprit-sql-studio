@@ -10,12 +10,13 @@ use super::{
 };
 use chrono::{TimeDelta, Utc};
 use culprit_model::{
-    Error, ErrorCode, SourceState, StateSourceCoverage,
-    coverage::MissingRight,
-    error::{DatabaseCode, DatabaseFailure, ErrorDetail, FailureClass, SourceRefusal},
+    Error, ErrorCode, SourceState,
+    error::{DatabaseCode, DatabaseFailure, ErrorDetail, FailureClass},
     error_detail::OutboxProblem,
 };
-use culprit_mssql::{activity::session_context::MssqlRequestExecution, rights::Platform, sql_parameter::SqlParameter};
+use culprit_mssql::{
+    activity::session_context::MssqlRequestExecution, sql_parameter::SqlParameter, test_support::recorded::PolledIn,
+};
 use culprit_mssql_provider::{
     capture_recipes::DECLARED,
     native_test_support::{
@@ -74,15 +75,14 @@ const NOT_HERE: [(&str, &[&str], Releases, &str); 3] = [
 ];
 
 /// The reads whose question starts from something that this case doesn't have, and who asks the whole question instead: a
-/// live test, or only the trial of what a read costs. The server still gets the text of each one, in the test of the
-/// statements.
+/// live test. The server still gets the text of each one, in the test of the statements.
 const NOT_ASKED: [(&str, Releases, &str); 13] = [
     ("mssql.columnstore-rowgroups", EVERY, "no table has a columnstore index. The test in rowgroups.rs makes one"),
     ("mssql.focused-compiler-admission", EVERY, "no request waits to compile. The test in shortages.rs has some"),
     (
-        "mssql.focused-request-memory",
+        "mssql.focused-page-task-holders",
         EVERY,
-        "no request has memory for its query. The test in request_memory.rs has one",
+        "no request waits for a page. The tests in holders.rs and without_tempdb.rs have one",
     ),
     ("mssql.focused-page-wait", EVERY, "no request waits for a page. The test in page_wait.rs has one"),
     ("mssql.focused-page-wait-writers", EVERY, "no request waits for a page. The test in writers.rs has one"),
@@ -95,7 +95,7 @@ const NOT_ASKED: [(&str, Releases, &str); 13] = [
     (
         "mssql.focused-shared-tempdb-page-wait",
         EVERY,
-        "no request waits for a page of tempdb. Only the trial of the costs has one",
+        "no request waits for a page of tempdb. The test in without_tempdb.rs has one",
     ),
     ("mssql.full-text-populations", EVERY, "no table has a full-text index. The tests in full_text.rs make one"),
     (HISTORY, EVERY, "Query Store has no hour of yesterday. The test in history.rs has a finished minute"),
@@ -133,7 +133,7 @@ const ASKED_LAST: &str = "mssql.statement-definitions";
 /// A few statements refuse to run in another database than the one that their read was asked about. The counters of an index
 /// end with an error for the number of a database or of a table that isn't there. The first index of a table and its first
 /// part always are.
-fn in_this_database(sent: &Sent, [database, table]: [i64; 2]) -> Sent {
+pub(super) fn in_this_database(sent: &Sent, [database, table]: [i64; 2]) -> Sent {
     let recorded = format!("database_id<>{} THROW", culprit_mssql::reads::RECORDED_DATABASE);
     let mut here = sent.clone();
     here.sql = sent.sql.replace(&recorded, &format!("database_id<>{database} THROW"));
@@ -148,7 +148,7 @@ fn in_this_database(sent: &Sent, [database, table]: [i64; 2]) -> Sent {
 /// A server ends a statement that asks it about a handle of a kind or a length that it never made, and a recording has such
 /// ones. So the statement gets real ones. It also gets those of a text that is gone, because between a poll and a question
 /// about it a plan can leave the cache, and then the rest of the answer must still come.
-fn with_real_handles(sent: Sent, handles: &[Handles]) -> Vec<(Sent, &'static str)> {
+pub(super) fn with_real_handles(sent: Sent, handles: &[Handles]) -> Vec<(Sent, &'static str)> {
     let real: Vec<_> = handles.iter().filter_map(|real| Some((real.put_into(&sent)?, real.of))).collect();
     if real.is_empty() { vec![(sent, "no text")] } else { real }
 }
@@ -337,7 +337,6 @@ fn no_reason_excuses_a_text_that_the_server_refuses() {
 async fn every_read_answers_an_administrator_and_tells_a_smaller_login_which_right_it_lacks() {
     let cancellation = CancellationToken::new();
     let fixture = OwnedSourceFixture::open("culprit-every-read").await.expect("the owned SQL Server");
-    let login = fixture.limited_login().expect("the restricted login of the fixture");
     let [release, _] = release_and_database(&fixture.provider()).await.unwrap();
     let (answered, unplayed) = answered_on(release).await;
     let started = tokio::time::Instant::now();
@@ -505,13 +504,13 @@ async fn ask_both(
         asked.wrong.extend(Box::pin(login.untold(&mut administrator.captures, &recipe, request, whole)).await);
     }
     let all = crate::ProviderReads::lock_waits(&MssqlBinding::bind(fixture.provider())).await;
-    let seen = crate::ProviderReads::lock_waits(&login).await;
+    let seen = crate::ProviderReads::lock_waits(&login.binding).await;
     let locks = match (all, seen) {
         (Err(error), _) if error.code == ErrorCode::Unsupported => return asked,
         (Err(error), _) => format!("has no answer: {error:?}"),
         (Ok(all), _) if all.waits.is_empty() => "has no lock, although somebody waits".into(),
         (_, Ok(seen)) if seen.waits.is_empty() => "hides from the smaller login that somebody waits".into(),
-        (_, Err(error)) if !names_what_to_grant(&error, platform) => {
+        (_, Err(error)) if !login.is_told_what_to_grant(&error) => {
             format!("doesn't say which right is missing: {error:?}")
         }
         _ => return asked,
@@ -532,88 +531,6 @@ fn not_here(id: &str, source: &str, release: i64) -> Option<(&'static str, &'sta
     let (id, sources, ..) =
         NOT_HERE.iter().find(|(read, _, releases, _)| *read == id && releases.contains(&release))?;
     Some((*id, *sources.iter().find(|known| **known == source)?))
-}
-
-/// Workspace puts the declared right into a refusal in the same way.
-async fn ask_as(
-    login: &MssqlBinding,
-    recipe: &RecipeDescriptor,
-    request: &CollectionRequest,
-) -> Result<CollectionDescription> {
-    let rights = DECLARED.iter().find(|read| recipe.id == read.id).unwrap().rights.named;
-    let source = login.telemetry_source(TelemetryRequest::Ordinary(request))?;
-    let mut source = culprit_read::with_declared_rights(source, rights);
-    let answer = capture(source.as_mut(), request).await;
-    assert_eq!(source.close().await, SourceShutdown::Quiescent, "{}", recipe.id);
-    answer.map(|(description, _)| description)
-}
-
-/// What the login gets less than an administrator, wherever nobody is told what to do about it.
-fn untold(whole: &CollectionDescription, answer: &Result<CollectionDescription>, platform: &str) -> Vec<String> {
-    let partial = match answer {
-        Ok(partial) => partial,
-        Err(error) if names_what_to_grant(error, platform) => return Vec::new(),
-        Err(error) => return vec![format!("{error:?}")],
-    };
-    let whole: BTreeMap<_, _> = sources(whole).into_iter().collect();
-    let mut untold = Vec::new();
-    for (source, coverage) in sources(partial) {
-        let Some(coverage) = coverage else { continue };
-        let before = whole.get(source).copied().flatten();
-        let is_less = before.is_none_or(|before| {
-            before.complete_scope && !coverage.complete_scope
-                || before.state != SourceState::Unavailable && coverage.state == SourceState::Unavailable
-        });
-        let told = match &coverage.missing_right {
-            Some(MissingRight::Named { rights }) => says_what_to_grant(rights, platform),
-            Some(MissingRight::NotKnown) => false,
-            None => !is_less,
-        };
-        if !told {
-            untold.push(format!("{source}: {coverage:?}"));
-        }
-    }
-    untold
-}
-
-/// The sources that have no rows for the login and call that complete, although an administrator has some.
-fn without_a_word<'a>(whole: &CollectionDescription, partial: &'a CollectionDescription) -> Vec<&'a str> {
-    let whole: BTreeMap<_, _> = sources(whole).into_iter().collect();
-    let has_rows = |source: &str| whole.get(source).copied().flatten().is_some_and(|whole| whole.records > 0);
-    let is_empty = |partial: &StateSourceCoverage| partial.complete_scope && partial.records == 0;
-    sources(partial)
-        .into_iter()
-        .filter(|(source, partial)| partial.is_some_and(is_empty) && has_rows(source))
-        .map(|(source, _)| source)
-        .collect()
-}
-
-fn names_what_to_grant(error: &Error, platform: &str) -> bool {
-    match error.diagnostic().and_then(|diagnostic| diagnostic.refusal.as_ref()) {
-        Some(SourceRefusal::MissingRight { rights, .. }) => says_what_to_grant(rights, platform),
-        _ => false,
-    }
-}
-
-/// Whether one of them is for this server and the login doesn't have it yet. Its right to the state of its database covers
-/// the two narrower ones that SQL Server 2022 made of it.
-fn says_what_to_grant(rights: &[String], platform: &str) -> bool {
-    let has = |right: &str| {
-        ON_ITS_DATABASE.contains(&right) || right.starts_with("VIEW DATABASE ") && right.ends_with(" STATE")
-    };
-    rights.iter().any(|right| {
-        let (right, platforms) = right.split_once(" (").unwrap_or((right, platform));
-        platforms.contains(platform) && right.split(" + ").any(|right| !has(right))
-    })
-}
-
-#[test]
-fn only_a_right_that_changes_something_on_this_server_helps() {
-    let says = |right: &str| says_what_to_grant(&[right.to_owned()], Platform::Since2022.name());
-    assert!(says("VIEW SERVER PERFORMANCE STATE") && says("VIEW SERVER PERFORMANCE STATE (SQL Server 2022+)"));
-    assert!(says("VIEW DATABASE STATE + VIEW DEFINITION"));
-    assert!(!says("VIEW SERVER STATE (SQL Server 2012-2019)"), "that's the name on an older server");
-    assert!(!says("VIEW DATABASE STATE") && !says("VIEW DATABASE PERFORMANCE STATE"), "it has that one");
 }
 
 /// The one that ended so many hours before the last full hour.

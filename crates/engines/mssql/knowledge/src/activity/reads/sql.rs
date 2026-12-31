@@ -9,6 +9,23 @@ pub use crate::activity::FRAME_CLOCK;
 /// poll or a memory investigation has to show.
 pub const LOOP_JOINS_ONLY: &str = "OPTION(MAXDOP 1, LOOP JOIN)";
 
+/// SQL Server keeps rows for a second look in tempdb, unless the statement forbids it. A question about waits for a page of
+/// tempdb would then wait there itself. The first relation of the statement is read once, and each of the others is asked for
+/// one row after the other.
+pub const NO_SPOOLS: &str = "OPTION(MAXDOP 1,LOOP JOIN,FORCE ORDER,NO_PERFORMANCE_SPOOL)";
+
+/// These reads say who waits for a page of tempdb and who fills it. So they have to answer when nobody gets a page there.
+#[cfg(any(test, feature = "native-test-support"))]
+pub const WITHOUT_TEMPDB: [&str; 7] = [
+    "mssql.page-wait-targets",
+    "mssql.page-wait-tasks",
+    "mssql.shared-tempdb-page-wait-targets",
+    "mssql.focused-page-wait",
+    "mssql.focused-shared-tempdb-page-wait",
+    "mssql.focused-page-task-holders",
+    "mssql.task-space",
+];
+
 /// Context and visibility are identical for the ordinary activity and explicit request-resource profiles.
 pub fn frame_query(rows: &str, identity: IdentityDetail) -> String {
     format!("{FRAME_CLOCK}{}", frame_select_with_context(rows, identity, ""))

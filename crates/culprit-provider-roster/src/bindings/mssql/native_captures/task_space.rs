@@ -85,7 +85,7 @@ async fn native_task_allocations_keep_checked_current_context_without_allocator_
     assert!(
         matches!(&observed.request.as_ref().unwrap().statement, DefinitionPayload::Available { text, .. } if text.contains("WAITFOR") && !text.contains("INSERT"))
     );
-    assert_eq!(recipe.version, 8);
+    assert_eq!(recipe.version, 9);
     assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
     }).await;
 }
