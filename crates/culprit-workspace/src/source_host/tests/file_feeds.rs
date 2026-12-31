@@ -108,13 +108,16 @@ async fn explicit_fleet_capture_needs_only_a_saved_route_and_reopens_the_origina
         )
         .await
         .unwrap();
-    assert_eq!(references.len(), 2);
-    for (reference, error) in references.iter().zip(["40P01", "53200"]) {
+    // The order of the two incidents changes from run to run.
+    let mut errors = Vec::new();
+    for reference in &references {
         assert_eq!(reference.capture, capture);
         let (_, original) = outbox.diagnostic_evidence(reference).await.unwrap();
-        let native: serde_json::Value = serde_json::to_value(original.record).unwrap();
-        assert!(native.to_string().contains(error), "{error}: {native}");
+        let native = serde_json::to_value(original.record).unwrap().to_string();
+        errors.extend(["40P01", "53200"].into_iter().filter(|error| native.contains(error)));
     }
+    errors.sort_unstable();
+    assert_eq!(errors, ["40P01", "53200"]);
 }
 
 #[tokio::test]
