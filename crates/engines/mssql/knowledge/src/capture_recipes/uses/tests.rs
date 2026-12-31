@@ -67,6 +67,7 @@ struct Cost {
     workers: u32,
     physical_reads: u32,
     cold_physical_reads: u32,
+    cpu_ms: u32,
     log_bytes: u32,
     cold_log_bytes: u32,
     grant_kb: u32,
@@ -144,6 +145,7 @@ fn a_row_that_claims_less_than_was_measured_or_was_never_measured_is_named() {
         workers: 1,
         physical_reads: 0,
         cold_physical_reads: 0,
+        cpu_ms: 0,
         log_bytes: 0,
         cold_log_bytes: 0,
         grant_kb: 512,
@@ -209,6 +211,7 @@ fn the_higher_storage_cost_wins_even_when_the_other_run_finds_every_page_in_memo
         workers: 1,
         physical_reads: 0,
         cold_physical_reads: 0,
+        cpu_ms: 0,
         log_bytes: 0,
         cold_log_bytes: 0,
         grant_kb: 0,
@@ -283,6 +286,19 @@ fn only_the_components_of_the_log_rate_state_a_use_that_nobody_can_measure() {
         }
     }
     assert!(!only_reads("DECLARE @held TABLE(id int); INSERT @held SELECT 1") && only_reads("SELECT updated FROM t"));
+}
+
+/// What one read of the files of `system_health` may take of the processor, which is what it needs most: the highest number of SQL
+/// Server 2017 to 2025. A new measurement with a higher one needs a new decision.
+const APPROVED_CPU_MS: [(&str, u32); 2] = [("mssql.native-failures", 600), ("mssql.system-health-deadlocks", 248)];
+
+#[test]
+fn the_reads_of_the_event_files_take_no_more_of_the_processor_than_somebody_approved() {
+    let measured: Measured = serde_json::from_str(MEASURED).unwrap();
+    for (id, approved) in APPROVED_CPU_MS {
+        let most = measured.reads[id].sizes.values().map(|cost| cost.cpu_ms).max().unwrap();
+        assert!(most <= approved, "{id}: {most} ms, and somebody approved {approved}");
+    }
 }
 
 /// The server decides how many workers a statement gets, unless the statement itself says so.

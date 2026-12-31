@@ -389,6 +389,30 @@ async fn the_first_read_after_a_storm_has_the_newest_deadlock() {
     }
 }
 
+/// Somebody measured with `dev/measure_investigations.py` what these questions cost and approved it, so other ones have to be
+/// measured again. Each number is one read, a minute after the one before.
+#[tokio::test]
+async fn the_read_asks_as_often_as_when_its_cost_was_approved() {
+    let mut asked = Vec::new();
+    for (storm, times) in [("none", 0), ("small", 8), ("large", 200)] {
+        let mut polls = Polls::new();
+        polls.poll().await;
+        polls.server.wait(TimeDelta::minutes(5));
+        polls.storm_of_large(times);
+        polls.server.wait(TimeDelta::seconds(1));
+        let mut questions = Vec::new();
+        for _ in 0..5 {
+            let (before, _) = polls.server.so_far();
+            polls.poll().await;
+            questions.push(polls.server.so_far().0 - before);
+            polls.server.wait(TimeDelta::minutes(1));
+        }
+        asked.push((storm, questions));
+    }
+    let measured = [("none", [1, 1, 1, 1, 1]), ("small", [2, 1, 1, 1, 1]), ("large", [8, 5, 7, 6, 4])];
+    assert_eq!(asked, measured.map(|(storm, questions)| (storm, questions.to_vec())));
+}
+
 /// Newer deadlocks keep coming, so those from the beginning of the storm wait read after read until SQL Server removes their
 /// files. Each answer says since when some are unread, and the first one after that says what is gone.
 #[tokio::test]
@@ -573,6 +597,35 @@ async fn a_server_that_lists_no_files_ends_with_a_gap_where_too_many_happened_at
     assert!(more <= 8 && (40..150).contains(&of_the_storm), "{more} more reads, {of_the_storm} deadlocks");
     assert_eq!(polls.told.len(), of_the_storm + 2, "those before and after it");
     assert_eq!(polls.began, Some(storm + SHOWN));
+}
+
+/// Culprit doesn't ask a Managed Instance for its files, and nobody has measured the reads there. `poll` holds the limits for
+/// questions and bytes, and the time has to be the same, too.
+#[tokio::test]
+async fn a_server_that_lists_no_files_is_not_read_for_longer() {
+    for lists_its_files in [true, false] {
+        for now in [NOON, WITHOUT_A_VALUE] {
+            let mut polls = Polls::on(FileServer::new(now));
+            polls.server.lists_its_files = lists_its_files;
+            polls.server.returning = Duration::from_millis(12);
+            polls.poll().await;
+            polls.server.wait(TimeDelta::minutes(5));
+            polls.storm_of_large(200);
+            polls.storm(TimeDelta::seconds(20), 400, 40);
+            polls.server.wait(TimeDelta::seconds(1));
+            for poll in 0..6 {
+                let began = polls.server.now();
+                polls.poll().await;
+                let took = polls.server.now() - began;
+                assert!(
+                    took <= Duration::from_secs(1),
+                    "{lists_its_files} {now}, poll {poll}: {took:?} {}",
+                    polls.trail()
+                );
+                polls.server.wait(TimeDelta::minutes(1));
+            }
+        }
+    }
 }
 
 /// A position has only room for the last few hundred deadlocks. An older one can still be in a time that such a server is

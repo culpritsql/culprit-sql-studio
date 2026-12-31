@@ -1,7 +1,7 @@
 //! Non-flushing Extended Events acquisition for SQL Server `system_health` files and approved Azure SQL Database
 //! `culprit_events` ring buffers. Never queries `sys.dm_xe_session_targets` on server sessions, never touches Azure's
 //! internal `dl` session, and never starts or alters an Extended Events session.
-use crate::capture_recipes::{CaptureLimit, Reader, Selects};
+use crate::capture_recipes::{CaptureLimit, Most::AtMost, Reader, Selects, Uses};
 use crate::database_identity::{self, GovernanceProjection, profile};
 use crate::deadlock_history::reads::database as deadlock_session;
 use crate::event_files::{
@@ -84,11 +84,18 @@ impl DeclaredRecipe for NativeFailures {
         without_rights: WithoutRights::Refused,
         parts: &[],
         limit: CaptureLimit::Source(bounded_budget),
-        cost: Cost::Unmeasured("not measured yet"),
+        // The highest number of SQL Server 2017 to 2025, at any size.
+        cost: Cost::Measured(Uses {
+            workers: AtMost(1),
+            data_reads: AtMost(398),
+            log_writes: AtMost(2_778),
+            memory_grants: AtMost(0),
+            at_high_cpu: None,
+        }),
         repeats: Repeats::AsForEveryEngine,
         on_standby: OnStandby::Answers,
-        builtin_safety: false,
-        measured_profile: false,
+        builtin_safety: true,
+        measured_profile: true,
         sql: DeclaredSql {
             admission: Admission::State(&[Owner::InstanceEpoch]),
             statements: |_, _| {

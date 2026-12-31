@@ -296,6 +296,37 @@ async fn a_failure_that_happens_now_is_in_the_answer_after_two_reads_at_most() {
     }
 }
 
+/// Somebody measured with `dev/measure_investigations.py` what these questions cost and approved it, so other ones have to be
+/// measured again. Each number is one read: the first ones of a new collector, and those after a failure every five minutes.
+#[tokio::test]
+async fn the_read_asks_as_often_as_when_its_cost_was_approved() {
+    let mut asked = Vec::new();
+    for (history, write) in HISTORIES {
+        let mut polls = Polls::of(FileServer::new(NOON));
+        write(&mut polls.server);
+        let mut questions = Vec::new();
+        for _ in 0..5 {
+            let (before, _) = polls.server.so_far();
+            polls.read().await;
+            questions.push(polls.server.so_far().0 - before);
+            polls.server.wait(TimeDelta::minutes(5));
+            let now = polls.server.now;
+            polls.server.write(vec![event(0, now)]);
+            polls.server.wait(TimeDelta::seconds(5));
+        }
+        asked.push((history, questions));
+    }
+    let measured = [
+        ("nothing", [3, 3, 3, 3, 3]),
+        ("many small blocks", [9, 8, 6, 5, 6]),
+        ("flooded", [8, 7, 6, 7, 6]),
+        ("both", [7, 7, 7, 7, 7]),
+        ("three kinds at once", [6, 8, 8, 7, 8]),
+        ("full files", [8, 8, 8, 8, 8]),
+    ];
+    assert_eq!(asked, measured.map(|(history, questions)| (history, questions.to_vec())));
+}
+
 #[tokio::test]
 async fn a_flood_that_goes_on_never_hides_its_newest_failures_for_two_reads() {
     for names in [&[0][..], &[0, 1, 2]] {
@@ -524,6 +555,24 @@ async fn a_server_that_does_not_list_its_files_still_gives_its_newest_failures()
         assert!(polls.reads_until_the_newest().await <= 2);
         polls.server.wait(TimeDelta::minutes(5));
         fail(&mut polls.server, &[0], TimeDelta::minutes(5), 50, 10);
+    }
+}
+
+/// Culprit doesn't ask a Managed Instance for its files, and nobody has measured the reads there. `read` holds the limits for
+/// questions and bytes, and the time has to be the same, too.
+#[tokio::test]
+async fn a_server_that_lists_no_files_is_not_read_for_longer() {
+    for since in [NOON, "2026-10-12T02:00:00Z"] {
+        for (history, write) in HISTORIES {
+            let mut polls = Polls::of(FileServer::new(since));
+            polls.server.lists_its_files = false;
+            write(&mut polls.server);
+            for _ in 0..6 {
+                polls.read().await;
+                polls.server.wait(TimeDelta::minutes(5));
+            }
+            assert!(polls.longest <= Duration::from_secs(1), "{since} {history}: {:?}", polls.longest);
+        }
     }
 }
 

@@ -1917,6 +1917,10 @@ share it wait.
   and the full lock investigation up to 766. Each count includes the source and load checks.
   The collector uses those measurements before starting a read. It defers all three under storage pressure.
   Once a query starts, it can read more pages than the test recorded. These tests do not cover elastic pools.
+- Both reads of the files of `system_health` were measured on SQL Server 2017, 2019, 2022 and 2025, also with thousands of
+  failures at once and beside other work. A read of the failures took up to 600 ms of CPU, on 2019, and a read of the
+  deadlocks up to 248 ms, on 2025. If every read cost that much, the failures would need 0.2 percent of one processor with
+  twelve reads an hour, and the deadlocks 0.4 percent with 60. Nobody has measured either on a Managed Instance, where both run.
 - A read that goes out in spite of a shortage doesn't end the wait of the others.
 - The full lock investigation reserves no query memory. On a standalone server it runs while requests wait for memory
   grants, and also while SQL Server reports that its own physical memory is low. It still waits if the whole server or the

@@ -3,7 +3,7 @@
 use super::continued::{self, DEADLOCK, Newest, Room};
 use super::event_budget;
 use super::native::{Covered, EventRead};
-use crate::capture_recipes::{CaptureLimit, Reader, Selects};
+use crate::capture_recipes::{CaptureLimit, Most::AtMost, Reader, Selects, Uses};
 use crate::event_files::{
     self, LATE_BY_SECONDS, Log,
     walk::{self, BEHIND_THE_LAST_STEP, FIRST_EVENT, events_sql},
@@ -42,7 +42,14 @@ impl DeclaredRecipe for SystemHealthDeadlocks {
         without_rights: WithoutRights::Refused,
         parts: &[],
         limit: CaptureLimit::Source(budget),
-        cost: Cost::Unmeasured("not measured yet"),
+        // The highest number of SQL Server 2017 to 2025, at any size.
+        cost: Cost::Measured(Uses {
+            workers: AtMost(1),
+            data_reads: AtMost(530),
+            log_writes: AtMost(1_520),
+            memory_grants: AtMost(0),
+            at_high_cpu: None,
+        }),
         repeats: Repeats::AsForEveryEngine,
         on_standby: OnStandby::Answers,
         builtin_safety: true,
