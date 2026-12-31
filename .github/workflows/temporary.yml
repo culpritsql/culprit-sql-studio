@@ -1,0 +1,36 @@
+name: All tests with less stack
+on:
+  push:
+    branches: [ci/mysql-stack-guard]
+permissions:
+  contents: read
+  actions: read
+env:
+  CARGO_INCREMENTAL: 0
+  CULPRIT_KEYCHAIN: off
+  RUST_MIN_STACK: 1843200
+  TMPDIR: /dev/shm
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 52931086899 -n test-programs -D "$RUNNER_TEMP" && mkdir "$RUNNER_TEMP/test-programs"
+          tar --zstd -xf "$RUNNER_TEMP/test-programs.tar.zst" -C "$RUNNER_TEMP/test-programs" && rm "$RUNNER_TEMP/test-programs.tar.zst"
+          echo "CULPRIT_TEST_PROGRAMS=$RUNNER_TEMP/test-programs" >> "$GITHUB_ENV"
+      - if: ${{ !cancelled() }}
+        run: python3 -B dev/shared_tests.py run -p culprit-workspace -p culprit-provider-roster -p culprit-mssql-provider -p culprit-mysql-provider -p culprit-postgres-provider -p culprit-yugabyte-provider -p culprit-clickhouse-provider --lib --test all --features culprit-workspace/adapter-conformance,culprit-workspace/notify-all,culprit-workspace/store-adx,culprit-workspace/store-clickhouse,culprit-workspace/recovery-azure,culprit-workspace/recovery-s3,culprit-workspace/mssql-native-tests,culprit-workspace/mysql-native-tests,culprit-workspace/postgres-native-tests,culprit-workspace/yugabyte-native-tests,culprit-workspace/connection-tls-tests,culprit-postgres-provider/native-test-support -- checks_synthesis::explanations::context_tests::execution_profiles::an_incident_that_takes_over_the_live_plan_of_another_request_shows_its_numbers plan_view::workspace_plan_endpoints_project_the_selected_variant_and_execution_state
+      - if: ${{ !cancelled() }}
+        run: python3 -B dev/shared_tests.py run -p culprit-workspace -p culprit-provider-roster -p culprit-mssql-provider -p culprit-mysql-provider -p culprit-postgres-provider -p culprit-yugabyte-provider -p culprit-clickhouse-provider --lib --test all --features culprit-workspace/adapter-conformance,culprit-workspace/notify-all,culprit-workspace/store-adx,culprit-workspace/store-clickhouse,culprit-workspace/recovery-azure,culprit-workspace/recovery-s3,culprit-workspace/mssql-native-tests,culprit-workspace/mysql-native-tests,culprit-workspace/postgres-native-tests,culprit-workspace/yugabyte-native-tests,culprit-workspace/connection-tls-tests,culprit-postgres-provider/native-test-support -- --skip source_host::tests::startup::
+      - if: ${{ !cancelled() }}
+        run: python3 -B dev/shared_tests.py run -p culprit-workspace --lib --features culprit-workspace/adapter-conformance,culprit-workspace/notify-all,culprit-workspace/store-adx,culprit-workspace/store-clickhouse,culprit-workspace/recovery-azure,culprit-workspace/recovery-s3,culprit-workspace/mssql-native-tests,culprit-workspace/mysql-native-tests,culprit-workspace/postgres-native-tests,culprit-workspace/yugabyte-native-tests,culprit-workspace/connection-tls-tests -- source_host::tests::startup:: --skip source_host::tests::startup::acceptance:: --skip source_host::tests::startup::first_minutes:: --skip source_host::tests::startup::a_day::a_pool
+      - if: ${{ !cancelled() }}
+        run: python3 -B dev/shared_tests.py run -p culprit-workspace --lib --features culprit-workspace/adapter-conformance,culprit-workspace/notify-all,culprit-workspace/store-adx,culprit-workspace/store-clickhouse,culprit-workspace/recovery-azure,culprit-workspace/recovery-s3,culprit-workspace/mssql-native-tests,culprit-workspace/mysql-native-tests,culprit-workspace/postgres-native-tests,culprit-workspace/yugabyte-native-tests,culprit-workspace/connection-tls-tests -- source_host::tests::startup::acceptance:: source_host::tests::startup::first_minutes:: source_host::tests::startup::a_day::a_pool --skip source_host::tests::startup::acceptance::every_trouble::
+      - if: ${{ !cancelled() }}
+        run: python3 -B dev/shared_tests.py run -p culprit-workspace --lib --features culprit-workspace/adapter-conformance,culprit-workspace/notify-all,culprit-workspace/store-adx,culprit-workspace/store-clickhouse,culprit-workspace/recovery-azure,culprit-workspace/recovery-s3,culprit-workspace/mssql-native-tests,culprit-workspace/mysql-native-tests,culprit-workspace/postgres-native-tests,culprit-workspace/yugabyte-native-tests,culprit-workspace/connection-tls-tests -- source_host::tests::startup::acceptance::every_trouble::
