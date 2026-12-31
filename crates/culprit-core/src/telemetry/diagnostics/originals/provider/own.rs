@@ -2,15 +2,15 @@
 use super::{EngineIncident, OriginalObservationVerdict, ProviderIncidentSource};
 #[cfg(engine_owns = "incidents")]
 use crate::telemetry::ReplicationFact;
-use crate::{
-    Observation,
-    evidence::NativeProjection,
-    telemetry::{CollectionDescription, TelemetryRecord},
-};
 #[cfg(any(engine_owns = "incidents", engine_owns = "conditions"))]
 use crate::{
+    Observation,
     facts::EngineFact,
     telemetry::{NativeDataset, SnapshotCaptureHeader, SourceObservation},
+};
+use crate::{
+    evidence::NativeProjection,
+    telemetry::{CollectionDescription, TelemetryRecord},
 };
 #[cfg(any(engine_owns = "incidents", engine_owns = "conditions"))]
 use culprit_check_kit::own_incidents::{IncidentRead, Recorded};
