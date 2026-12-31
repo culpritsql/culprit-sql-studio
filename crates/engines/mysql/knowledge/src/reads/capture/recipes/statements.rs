@@ -196,5 +196,6 @@ pub(super) fn galera(_: &ReadDeclaration, _: Server<'_>) -> Statements {
 pub(super) fn thread_pool(_: &ReadDeclaration, _: Server<'_>) -> Statements {
     let mut statements = instance_context(pool::CONFIGURATION_QUERY, Flavor::Mariadb);
     statements.push(pool::GROUPS_QUERY.into());
+    statements.extend([true, false].map(pool::sessions::query));
     Ok(statements)
 }

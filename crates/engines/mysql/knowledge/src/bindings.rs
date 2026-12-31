@@ -50,6 +50,9 @@ fn export_engine_declarations() {
     crate::connection_clients::ConnectionsInUse::export(&config).unwrap();
     crate::connection_clients::MostConnections::export(&config).unwrap();
     crate::innodb_transactions::read_views::PurgeHolder::export(&config).unwrap();
+    crate::thread_pool::sessions::GroupSession::export(&config).unwrap();
+    crate::thread_pool::sessions::GroupSessions::export(&config).unwrap();
+    crate::thread_pool::sessions::ThreadGroupSession::export(&config).unwrap();
     crate::innodb_transactions::read_views::ReadViewHolder::export(&config).unwrap();
     crate::digest_history::MysqlDigestReading::export(&config).unwrap();
     crate::digest_history::MysqlDigestRegression::export(&config).unwrap();

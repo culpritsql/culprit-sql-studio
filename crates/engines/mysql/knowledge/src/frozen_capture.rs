@@ -8,7 +8,7 @@ use crate::{
     native_failures::error_log::MysqlErrorLogSnapshot,
     request_work::MysqlCurrentRequestRead,
     session_memory::SessionMemorySnapshot,
-    thread_pool::MariadbThreadGroup,
+    thread_pool::{MariadbThreadGroup, sessions::ThreadGroupSession},
 };
 use culprit_model::{
     DatabaseIdentity, SharedResourceIdentity, StateSourceCoverage, workload::StatementRuntimeDistribution,
@@ -45,6 +45,8 @@ pub enum FrozenCapture {
         owner: InstanceCapture,
         groups: Vec<MariadbThreadGroup>,
         coverage: StateSourceCoverage,
+        /// Who runs a statement in the groups that stand still. `None` if none does.
+        running: Option<Box<GroupSessionsRead>>,
     },
     MemberLog {
         owner: InstanceCapture,
@@ -66,6 +68,11 @@ pub enum FrozenCapture {
         history: EventHistoryDescription,
         events: Vec<DeadlockEvent>,
     },
+}
+
+pub struct GroupSessionsRead {
+    pub sessions: Vec<ThreadGroupSession>,
+    pub coverage: StateSourceCoverage,
 }
 
 /// The member and process whose original observation produced these rows.

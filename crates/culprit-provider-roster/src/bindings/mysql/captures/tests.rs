@@ -124,7 +124,7 @@ fn thread_pool_admission_preserves_a_cut_list_and_refuses_groups_that_the_read_n
             observed_until: "2020-01-01T00:00:01Z".into(),
         };
         let coverage = StateSourceCoverage::observed(MARIADB_THREAD_POOL_GROUPS.into(), groups.len() as u32, complete);
-        bind_mysql_frozen(FrozenCapture::ThreadPool { owner, groups, coverage }, &request)
+        bind_mysql_frozen(FrozenCapture::ThreadPool { owner, groups, coverage, running: None }, &request)
     };
     let first = MariadbThreadGroup { group: 0, active: 3, standby: 1, queued: 0, stalled: true };
     let second = MariadbThreadGroup { group: 1, ..first };

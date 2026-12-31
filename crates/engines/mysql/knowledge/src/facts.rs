@@ -21,6 +21,7 @@ use crate::{
     request_work::MysqlCurrentRequestWorkObservation,
     session_memory::{SessionMemoryObservation, SessionMemorySnapshot},
     source_question::MysqlQuestion,
+    thread_pool::sessions::{self, ThreadGroupSession},
 };
 
 /// Closed catalog of MySQL and MariaDB facts across live scans, captures, and warehouse storage.
@@ -57,6 +58,7 @@ pub enum MysqlFact<Row, Read, Focus> {
     /// What a read was asked, if the question alone says it.
     SourceQuestion(MysqlQuestion),
     GroupMemberLog(Box<GroupMemberLog>),
+    ThreadGroupSession(Box<ThreadGroupSession>),
 }
 
 #[derive(Serialize)]
@@ -145,6 +147,7 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
             Self::MysqlGroupReplication(point) => point.source(),
             Self::MariadbGalera(point) => point.source(),
             Self::GroupMemberLog(_) => MEMBER_LOG_SOURCE,
+            Self::ThreadGroupSession(_) => sessions::SOURCE,
             _ => return Err(crate::invalid()),
         };
         Ok((source, self.sample_key()?))
@@ -159,6 +162,7 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
             Self::SessionMemory(obs) => obs.key(),
             Self::CurrentRequestWork(point) => point.key(),
             Self::GroupMemberLog(log) => log.key(),
+            Self::ThreadGroupSession(session) => Ok(session.key().into()),
             _ => Err(crate::invalid()),
         }
     }
@@ -167,6 +171,9 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
         match self {
             Self::MysqlErrorLog(obs) => obs.redact(),
             Self::CurrentRequestWork(obs) => obs.redact(culprit_mysql_portable::PROFILE.grammar()),
+            Self::ThreadGroupSession(session) => {
+                session.statement.redact_for_grammar(culprit_mysql_portable::PROFILE.grammar());
+            }
             // Names, addresses of servers, IDs, states, clocks and counts.
             Self::MysqlScheduledEvent(_)
             | Self::MysqlGroupReplication(_)
@@ -212,6 +219,9 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
         if let Some(point) = self.current_request_work() {
             fields.add(culprit_protocol::DefinitionContentKind::Sql, "statement", &point.statement);
         }
+        if let Some(session) = self.thread_group_session() {
+            fields.add(culprit_protocol::DefinitionContentKind::Sql, "statement", &session.statement);
+        }
     }
 
     pub fn cluster_health(&self) -> Option<&ClusterHealth> {
@@ -230,6 +240,10 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
 
     pub fn member_log(&self) -> Option<&GroupMemberLog> {
         if let Self::GroupMemberLog(log) = self { Some(log) } else { None }
+    }
+
+    pub fn thread_group_session(&self) -> Option<&ThreadGroupSession> {
+        if let Self::ThreadGroupSession(session) = self { Some(session) } else { None }
     }
 
     /// One row of a group's list.
@@ -253,6 +267,7 @@ impl<Row, Read, Focus> culprit_protocol::SamplePayload for MysqlFact<Row, Read, 
             | Self::MysqlGroupReplication(_)
             | Self::MariadbGalera(_)
             | Self::GroupMemberLog(_)
+            | Self::ThreadGroupSession(_)
             | Self::SessionMemory(_) => MeasurementScope::Server,
             _ => MeasurementScope::Database,
         }
@@ -267,6 +282,7 @@ impl<Row, Read, Focus> culprit_protocol::SamplePayload for MysqlFact<Row, Read, 
             Self::SessionMemory(obs) => obs.source == source && obs.is_valid(),
             Self::CurrentRequestWork(point) => point.is_valid(),
             Self::GroupMemberLog(log) => source == MEMBER_LOG_SOURCE && log.is_valid(),
+            Self::ThreadGroupSession(session) => source == sessions::SOURCE && session.is_valid(),
             _ => false,
         }
     }

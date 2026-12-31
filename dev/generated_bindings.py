@@ -539,7 +539,7 @@ def binding_owners():
             MysqlReplicationGauge GroupMemberName MysqlGroupMember MysqlGroupReplicationMetadata MysqlGroupReplicationPoint
             MysqlGroupStatistics
             ClusterHealth GroupMember RecentPause MariadbGaleraMetadata MariadbGaleraPoint InnodbPurgeBacklog InnodbPurgeReading
-            InnodbWait InnodbWaitInterval InnodbWaitReading
+            InnodbWait InnodbWaitInterval InnodbWaitReading GroupSession GroupSessions ThreadGroupSession
         """.split()),
         "sqlite-knowledge": frozenset({"BrokenForeignKey.ts", "BrokenForeignKeys.ts", "SqliteDataset.ts",
                                        "SqliteFact.ts", "SqliteFileHealth.ts"}),

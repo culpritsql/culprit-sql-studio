@@ -441,8 +441,13 @@ impl DerivedParticipant {
         self
     }
 
-    /// A session that the row of an incident names.
-    pub fn of_a_row(named: NamedSession, observed_at: &str, row: DiagnosticEvidenceRef) -> Result<Self> {
+    /// A session that the row of an incident names. `text` is what the capture has of its statement.
+    pub fn of_a_row(
+        named: NamedSession,
+        observed_at: &str,
+        row: DiagnosticEvidenceRef,
+        text: Option<DefinitionPayload>,
+    ) -> Result<Self> {
         let NamedSession { role, session } = named;
         let SeenSession { actor, client, state, native_state, database, transaction_age_ms, statement } = session;
         let when = DerivedWhen::look(observed_at);
@@ -455,12 +460,12 @@ impl DerivedParticipant {
                 .map(|age| DerivedTransaction { age_ms: Some(age), ..DerivedTransaction::default() }),
             ..DerivedSighting::new(observed_at, None, row.clone())
         });
-        let Some(SeenStatement { identity, ran }) = statement else { return Ok(participant) };
+        let Some(SeenStatement { identity, ran, row: _ }) = statement else { return Ok(participant) };
         let unread = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
         let statement = DerivedStatement {
             identity: Some(DerivedStatementIdentity::Native(identity)),
             observed_at: Some(observed_at.into()),
-            ..DerivedStatement::new(unread)
+            ..DerivedStatement::new(text.unwrap_or(unread))
         };
         participant.statements.push(match ran {
             WhenItRan::Before => DerivedParticipantStatement::Previous { statement },

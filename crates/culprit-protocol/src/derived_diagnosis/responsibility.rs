@@ -177,6 +177,10 @@ pub struct SeenStatement {
     /// The name that the polls give this one execution.
     pub identity: NativeIdentity,
     pub ran: WhenItRan,
+    /// The key of the row in the same capture that has its text. `None` if the polls have it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub row: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, culprit_model::EngineOwners)]

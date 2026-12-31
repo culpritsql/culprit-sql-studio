@@ -170,8 +170,14 @@
   "incident.innodb.wait.redo.action": "Compare the instance’s redo generation and flush activity during this interval. Large write transactions can fill the log buffer before it flushes.",
   "incident.innodb.wait.verify": "Compare the next two complete readings on this instance under similar write load. An unchanged count records an interval with no further waits.",
   "incident.mariadb.thread_pool.action": "Inspect the captured queue length and available workers. Check active requests on this server for CPU or lock waits before changing the pool size.",
+  "incident.mariadb.thread_pool.action.session": "Look at the statement of session {session} first, because it had run the longest in this group. If nobody needs it any more, an administrator can end it with KILL QUERY {session}. A larger pool only helps if the processors still have room.",
+  "incident.mariadb.thread_pool.nobody": "No session of this group ran a statement any more when Culprit looked. Whoever had its threads can have finished by then.",
+  "incident.mariadb.thread_pool.not_asked": "Culprit only asks who has the threads of the {groups} groups with the longest queues, and this wasn't one of them.",
+  "incident.mariadb.thread_pool.ran": "Session {session} had run its statement for {time}.",
   "incident.mariadb.thread_pool.stalled": "Requests were waiting for MariaDB thread group {group} while a worker exceeded its stall limit",
+  "incident.mariadb.thread_pool.unseen": "Nobody knows which sessions had the threads of this group, because the list of them is missing.",
   "incident.mariadb.thread_pool.verify": "Verify that the same thread group has drained its queue and cleared its stalled flag. Check application request latency over the same period.",
+  "incident.mariadb.thread_pool.why": "MariaDB divides the ID of a session by thread_pool_size, and what is left over is the number of its group. So these sessions had threads of this group.",
   "incident.mysql.connection_refusals": "This instance recorded at least {count} {n, plural, one {connection refusal} other {connection refusals}} at its connection limit between {from} and {until}",
   "incident.mysql.connection_refusals.action": "Compare the application's connection-pool limits and traffic with the server's available connections. Inspect idle sessions and long transactions during the interval before increasing max_connections.",
   "incident.mysql.connection_refusals.before": "The refusals themselves can have come before that moment. If Culprit was refused too, its logins are among them.",
@@ -528,5 +534,5 @@
   "who.mysql.innodb": "InnoDB counts how often it had to wait. It doesn't say which statement made it wait.",
   "who.mysql.member_gone": "Nobody knows yet why the member is missing. It can have crashed, lost its connection or been stopped. The error logs of the servers show it.",
   "who.mysql.old_versions": "The server counts old row versions. Culprit saw no transaction that surely kept most of them.",
-  "who.mysql.thread_pool": "The group is known. The server doesn't say which of its statements keeps the others waiting."
+  "who.mysql.thread_pool": "The group is known. Nobody saw a session that had one of its threads."
 }

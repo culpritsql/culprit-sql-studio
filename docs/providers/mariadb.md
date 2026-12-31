@@ -137,7 +137,9 @@ Two complete captures of the same synced member can explain writes rejected duri
 
 ### Thread-pool admission
 
-Schedule `mariadb.thread-pool` on a discovered MariaDB instance using the Unix thread pool. A stalled worker and waiting requests in the same group open an incident. Later captures show whether it persists. The incident is over when a complete capture no longer has the group, because then its queue is empty and its stall flag is cleared. The original records include active workers, standby workers and queue length. The group summary cannot identify the waiting SQL.
+Schedule `mariadb.thread-pool` on a discovered MariaDB instance using the Unix thread pool. A stalled worker and waiting requests in the same group open an incident. Later captures show whether it persists. The incident is over when a complete capture no longer has the group, because then its queue is empty and its stall flag is cleared. The original records include active workers, standby workers and queue length. MariaDB doesn't show which requests wait in the queue.
+
+If a group stands still, the read also asks who has its threads: `information_schema.PROCESSLIST` has the sessions, and what is left of a session's ID divided by `thread_pool_size` is the number of its group. The incident names up to three sessions for each of the 16 groups with the longest queues, those that have run their statement the longest, with login, application, host and masked SQL. The names of the applications need `performance_schema`; without it the rest is still there. If this question fails, the incident opens all the same and says why the sessions are missing.
 
 The profile keeps only groups with waiting requests or a stalled worker, up to 512 of them. Those that stand still while requests wait come first. If more than 512 groups are in trouble at once, the capture says that it's incomplete, and an incident whose group is missing says that its end can't be seen. Unavailable instrumentation or a saturated listener can leave a coverage gap. This read uses the collector's existing connection settings.
 

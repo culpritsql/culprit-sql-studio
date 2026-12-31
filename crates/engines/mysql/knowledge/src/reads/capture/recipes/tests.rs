@@ -37,7 +37,7 @@ use crate::{
         sources,
         testing::{Read, complete, server},
     },
-    session_memory, workload,
+    session_memory, thread_pool, workload,
 };
 use culprit_model::{Counter, Error, ErrorCode, plan::DefinitionPayload};
 use culprit_protocol::{
@@ -334,6 +334,17 @@ impl Session {
                 let waits_for_a_row = without_list || self.host.left_out || self.host.prepared_owner;
                 vec![if waits_for_a_row { updating() } else { waiter() }]
             }
+            thread_pool::GROUPS_QUERY => vec![Rec::from_values(vec![
+                ("group_id", 1u64.into()),
+                ("active_threads", 1u64.into()),
+                ("standby_threads", 0u64.into()),
+                ("queue_length", 5u64.into()),
+                ("is_stalled", 1u64.into()),
+            ])],
+            _ if sql == thread_pool::sessions::query(true) && self.host.hides_held => {
+                return Err(Error::new(ErrorCode::PermissionDenied, "SELECT command denied"));
+            }
+            _ if [true, false].map(thread_pool::sessions::query).iter().any(|query| query == sql) => vec![],
             _ if clients(true) && self.host.hides_held => {
                 return Err(Error::new(ErrorCode::PermissionDenied, "SELECT command denied"));
             }
@@ -385,7 +396,6 @@ impl Session {
             }
             _ if sql.contains("FROM performance_schema.threads") => vec![waiter()],
             _ if sql.contains("FROM performance_schema.events_statements_histogram_by_digest")
-                || sql == crate::thread_pool::GROUPS_QUERY
                 || sql.contains("performance_schema.replication_group_member")
                 || sql.contains("performance_schema.error_log")
                 || sql == session_memory::EVENT_QUERY =>

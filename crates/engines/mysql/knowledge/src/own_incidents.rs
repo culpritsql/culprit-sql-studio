@@ -10,13 +10,17 @@ use crate::{
         channel_running_from_sample, recorded_allocator,
     },
     replication_trends::{RecordedReplicationMember, ReplicationCaptureScope},
-    thread_pool::{MARIADB_THREAD_POOL_GROUPS, MariadbThreadGroup},
+    thread_pool::{
+        MARIADB_THREAD_POOL_GROUPS, MariadbThreadGroup,
+        sessions::{self, Listed},
+    },
 };
 use culprit_check_kit::{
     incident_limit::Extent,
     own_incidents::{CaptureContext, IncidentRead, IncidentRow, OwnIncidents, Recorded, ReplicaSample},
 };
 use culprit_model::{
+    StateSourceCoverage,
     i18n::Message,
     native_counters::NativeCounterSet,
     resources::{capacity_steps, has_capacity},
@@ -29,6 +33,7 @@ use culprit_protocol::{
 use std::{convert::Infallible, num::NonZeroU16};
 
 type Read<'a, Observed, Of, Focus, Source> = IncidentRead<'a, MysqlFact<Observed, Of, Focus>, Source>;
+type Rows<'a, Observed, Of, Focus, Row> = [Option<RowView<'a, MysqlFact<Observed, Of, Focus>, Row>>];
 
 /// The member of a replication group that the capture was read on.
 fn member_read<'a, Observed, Of, Focus, Source, Row>(
@@ -61,6 +66,25 @@ fn recorded_group<Own, Row: StoredRow>(row: &RowView<'_, Own, Row>) -> Option<Ma
 
 fn group_counters<'a, Own, Row: StoredRow>(row: &RowView<'a, Own, Row>) -> Option<&'a NativeCounterSet> {
     row.plain_counters().filter(|_| row.row.sample().source.as_str() == MARIADB_THREAD_POOL_GROUPS)
+}
+
+/// The groups that stand still, each with those who had its threads.
+fn stalled_groups<Observed, Of, Focus, Row: StoredRow>(
+    run: Option<&str>,
+    sources: &[StateSourceCoverage],
+    rows: &Rows<'_, Observed, Of, Focus, Row>,
+) -> Vec<(usize, MysqlDiagnosticIncident)> {
+    let groups: Vec<_> = rows.iter().map(|row| recorded_group(row.as_ref()?)).collect();
+    let asked = sessions::asked(&groups.iter().flatten().copied().collect::<Vec<_>>());
+    let running = Listed::of(
+        rows.iter().flatten().filter_map(|row| row.own?.thread_group_session()),
+        sources.iter().find(|coverage| coverage.source == sessions::SOURCE),
+    );
+    let stalled = |(place, group): (usize, Option<MariadbThreadGroup>)| {
+        let case = group?.stalled_group(run, running.in_group(group?.group, &asked))?;
+        Some((place, MysqlDiagnosticIncident::ThreadPoolGroupStalled(case)))
+    };
+    groups.into_iter().enumerate().filter_map(stalled).collect()
 }
 
 impl<Observed, Of, Focus, Source, Row> OwnIncidents<Source, Row> for MysqlFact<Observed, Of, Focus>
@@ -96,9 +120,6 @@ where
             (Family::Channels, IncidentRow::Replica { source, sample: ReplicaSample::Shared(point) }) => {
                 channel_failure_from_sample(source, point).map(MysqlDiagnosticIncident::ChannelStopped)
             }
-            (Family::ThreadPool, IncidentRow::Operational(row)) => {
-                recorded_group(row)?.stalled_group().map(MysqlDiagnosticIncident::ThreadPoolGroupStalled)
-            }
             (Family::Allocators, IncidentRow::Operational(row)) => {
                 let Some(SharedBody::Catalog(point)) = row.row.shared_body() else { return None };
                 let (target, _) = read.source.target_partition();
@@ -114,24 +135,31 @@ where
             (Family::Galera | Family::Group, IncidentRow::Operational(row)) => member(read, row)?.failure(),
             // Status counters and statements say something only over several captures.
             (Family::GlobalStatus | Family::Digests, _) => None,
-            (Family::Channels | Family::ThreadPool | Family::Allocators | Family::Galera | Family::Group, _) => None,
+            // Who has the threads of a group is in other rows.
+            (Family::ThreadPool, _) => None,
+            (Family::Channels | Family::Allocators | Family::Galera | Family::Group, _) => None,
         }
     }
 
     fn incidents_of_all(
-        _: Family,
-        _: &IncidentRead<'_, Self, Source>,
-        _: &[Option<RowView<'_, Self, Row>>],
+        family: Family,
+        read: &IncidentRead<'_, Self, Source>,
+        rows: &[Option<RowView<'_, Self, Row>>],
     ) -> Option<Vec<(usize, MysqlDiagnosticIncident)>> {
-        None
+        let Family::ThreadPool = family else { return None };
+        let sources = read.source.operational_header().map_or(&[][..], |snapshot| &snapshot.sources);
+        let (_, partition) = read.source.target_partition();
+        Some(stalled_groups(partition.native_epoch(), sources, rows))
     }
 
     fn still_says(
-        _: &MysqlDiagnosticIncident,
+        incident: &MysqlDiagnosticIncident,
         _: &IncidentRead<'_, Self, Source>,
-        _: &IncidentRow<'_, Self, Row>,
+        row: &IncidentRow<'_, Self, Row>,
     ) -> Option<bool> {
-        None
+        let MysqlDiagnosticIncident::ThreadPoolGroupStalled(case) = incident else { return None };
+        let IncidentRow::Operational(row) = row else { return Some(false) };
+        Some(recorded_group(row).is_some_and(|group| group.stands_still() && group.group == case.group))
     }
 
     fn dated_row<'a>(_: &IncidentRead<'_, Self, Source>, _: &IncidentRow<'a, Self, Row>) -> Option<&'a Infallible> {

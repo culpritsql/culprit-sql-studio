@@ -189,7 +189,7 @@ impl RetentionObservation {
             (Some(query), Some(transaction)) if began_with(transaction, query) => WhenItRan::WholeTransaction,
             (Some(_), _) => WhenItRan::Then,
         };
-        Some(SeenStatement { identity: statement_identity(&session.id, &session.generation, began), ran })
+        Some(SeenStatement { identity: statement_identity(&session.id, &session.generation, began), ran, row: None })
     }
 
     pub fn key(&self) -> Result<String> {

@@ -9,4 +9,8 @@ export type SeenStatement = {
 /**
  * The name that the polls give this one execution.
  */
-identity: NativeIdentity, ran: WhenItRan, };
+identity: NativeIdentity, ran: WhenItRan, 
+/**
+ * The key of the row in the same capture that has its text. `None` if the polls have it.
+ */
+row?: string, };

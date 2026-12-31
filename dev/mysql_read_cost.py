@@ -181,7 +181,8 @@ def planted(size, stage, product="mysql"):
         "mysql.group-member-log": [Planted("mysql-group-member-log", int(stage == "open_case"), "member that left", rows_with(None, '"removed"'))],
         "mariadb.galera": [Planted("mariadb-galera", int("groups" in size), "member")],
         # A group that takes its work isn't in the list.
-        "mariadb.thread-pool": [Planted("information_schema.thread_pool_groups", int(stage == "stalled"), "stalled group", even_if_cut=True)],
+        "mariadb.thread-pool": [Planted("information_schema.thread_pool_groups", int(stage == "stalled"), "stalled group", even_if_cut=True),
+                                Planted("thread-pool-sessions", int(stage == "stalled"), "session that computes in it")],
     }
 
 

@@ -69,6 +69,7 @@ where
                 (MysqlCaptureDataset::RuntimeDistributions, _, Some(SharedBody::RuntimeDistribution(point))) => {
                     accepts_runtime_distribution(target, snapshot, point)
                 }
+                (MysqlCaptureDataset::ThreadPool, Some(Self::ThreadGroupSession(session)), _) => session.is_valid(),
                 (MysqlCaptureDataset::ThreadPool, _, Some(SharedBody::Counters(set))) => {
                     sample.source.as_str() == MARIADB_THREAD_POOL_GROUPS
                         && MariadbThreadGroup::recorded_in(set).is_some()

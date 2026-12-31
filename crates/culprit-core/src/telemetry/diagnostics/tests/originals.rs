@@ -26,8 +26,10 @@ use culprit_mssql::native_failures::extended_events::LoggedEvent;
 use culprit_mssql::replication::suspended::SuspendedCopy;
 use culprit_mysql_knowledge::own_conditions::MysqlOriginalCondition;
 use culprit_mysql_knowledge::{
-    auto_increment, diagnostic_incident::MysqlDiagnosticIncident, incidents::MysqlChannelFailure,
-    thread_pool::StalledGroup,
+    auto_increment,
+    diagnostic_incident::MysqlDiagnosticIncident,
+    incidents::MysqlChannelFailure,
+    thread_pool::{StalledGroup, sessions::GroupSessions},
 };
 use culprit_portable_roster::engine_ids::{CLICKHOUSE, MSSQL, MYSQL, POSTGRES};
 use culprit_postgres_knowledge::own_conditions::PostgresOriginalCondition;
@@ -463,7 +465,11 @@ fn every_kind_of_moment_says_what_shows_an_old_one_and_every_state_what_a_restar
     assert_eq!(moment.after_restart(), None, "it was over before");
     let over = [
         mssql(MssqlOriginalCondition::WorkerQueue),
-        own(EngineIncident::Mysql(MysqlDiagnosticIncident::ThreadPoolGroupStalled(StalledGroup { group: 1 }))),
+        own(EngineIncident::Mysql(MysqlDiagnosticIncident::ThreadPoolGroupStalled(StalledGroup {
+            group: 1,
+            run: None,
+            running: GroupSessions::NotAsked,
+        }))),
         DiagnosticOriginalCondition::Engine(EngineCondition::Clickhouse(ClickhouseCondition::Recorded(
             ClickHouseOriginalCondition { incident: ClickHouseIncident::ReadWriteLockWait, subject: None },
         ))),
@@ -720,7 +726,7 @@ fn native_incidents_cannot_borrow_a_different_familys_fields() {
         serde_json::json!({"kind":"movement-suspended","group":"g","database":"d","replica":"r","reason":null}),
         serde_json::json!({"kind":"agent-job-failed","job":"aa100000-0000-0000-0000-000000000001","run":"431"}),
         serde_json::json!({"kind":"tserver-memory-limit","node":"yb-1","used":"4310695936","limit":"4294967296"}),
-        serde_json::json!({"kind":"thread-pool-group-stalled","group":1}),
+        serde_json::json!({"kind":"thread-pool-group-stalled","group":1,"run":null,"running":{"kind":"not-asked"}}),
     ] {
         let incident: ProviderIncident = serde_json::from_value(value.clone()).unwrap();
         assert_eq!(serde_json::to_value(&incident).unwrap(), value);

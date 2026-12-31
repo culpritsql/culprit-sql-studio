@@ -1,6 +1,6 @@
 use super::*;
 use crate::{incidents::MysqlIncidentFamily, session_memory::tests::observation};
-use culprit_check_kit::own_incidents::{IncidentRead, IncidentRow, OwnIncidents, Recorded};
+use culprit_check_kit::own_incidents::{IncidentRead, OwnIncidents, Recorded};
 use culprit_model::{
     MeasurementScope, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity,
     StateSourceCoverage, native_counters::NativeCounterSet,
@@ -107,7 +107,7 @@ fn a_group_that_stands_still_is_saved_and_opens_its_incident_only_from_the_list_
         let fits = Fact::row_fits(&read, RowsOf::Dataset(read.snapshot.dataset), view()).unwrap();
         assert_eq!(fits, RowFits::from(is_right), "{source}: {:?}", row.counters);
         let of = IncidentRead { source: &read, dataset: read.snapshot.dataset, recorded: Recorded::Nothing };
-        let opened = Fact::incident(MysqlIncidentFamily::ThreadPool, &of, &IncidentRow::Operational(view()));
-        assert_eq!(opened.is_some(), is_right, "{source}: {:?}", row.counters);
+        let opened = Fact::incidents_of_all(MysqlIncidentFamily::ThreadPool, &of, &[Some(view())]).unwrap();
+        assert_eq!(!opened.is_empty(), is_right, "{source}: {:?}", row.counters);
     }
 }

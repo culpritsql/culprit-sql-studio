@@ -33,6 +33,8 @@ const PURGE_LIMIT: u64 = 1_000_000;
 pub const BUSY_APPLICATION: &str = "import";
 /// It keeps the old row versions.
 pub const IDLE_SESSION: &str = "42";
+/// It has a thread of a pool while others wait for one.
+const LONG_SESSION: &str = "43";
 /// So many new ones between two reads are a trouble if the server only counts it.
 const MANY: u64 = culprit_check_kit::incident_limit::NEW_ERRORS;
 /// InnoDB has three such counters, and each is an incident of its own. A server with one trouble only has the first.
@@ -180,6 +182,9 @@ impl Server {
             }
             operations::GROUP_LAYOUT => layout(),
             thread_pool::GROUPS_QUERY => self.thread_groups(at),
+            _ if [true, false].map(thread_pool::sessions::query).iter().any(|query| query == sql) => {
+                vec![self.long_statement(at)]
+            }
             workload::DIGEST_COLUMNS_QUERY => {
                 Self::digest_columns().map(|name| Rec::from_values(vec![("name", name.into())])).collect()
             }
@@ -529,6 +534,24 @@ impl Server {
             ])
         };
         vec![group(1, queued), group(0, 0)]
+    }
+
+    /// It has a thread of the group in which the requests wait.
+    fn long_statement(&self, at: Moment) -> Rec {
+        let seconds = 120 + self.lasts("ThreadPoolGroupStalled", at).unwrap_or(0);
+        Rec::from_values(vec![
+            ("group_id", 1u64.into()),
+            ("session_id", LONG_SESSION.into()),
+            ("login", "report".into()),
+            ("host", "10.0.0.7".into()),
+            ("db", "shop".into()),
+            ("application", "exporter".into()),
+            ("state", "Sending data".into()),
+            ("running_ms", (seconds * 1_000).into()),
+            ("query_id", "7001".into()),
+            ("sql_text", "SELECT SUM(total) FROM orders WHERE customer = 'ada@example.com'".into()),
+            ("is_cut", 0u64.into()),
+        ])
     }
 
     fn digest_columns() -> impl Iterator<Item = String> {

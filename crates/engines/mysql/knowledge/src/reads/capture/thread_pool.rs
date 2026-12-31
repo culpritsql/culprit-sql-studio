@@ -10,12 +10,14 @@ pub fn supported(platform: &instance::Platform) -> bool {
 
 pub fn budget() -> CollectionBudget {
     CollectionBudget {
-        // Seven setup statements, three identity/configuration checks of three statements each, and one group read. That one
-        // has a value to bind, so it counts twice.
-        max_queries: 18,
+        // Seven setup statements, three identity/configuration checks of three statements each, and one group read. If a group
+        // stands still, one more asks who runs in it, and a third one if the login may not read Performance Schema. These
+        // three have values to bind, so each counts twice. If the question about the sessions reaches a limit, the rest needs
+        // another connection with its own setup.
+        max_queries: 22 + SESSION_SETUP_QUERIES,
         max_snapshot_rows: MAX_GROUPS,
         page_rows: MAX_GROUPS,
-        page_bytes: 64 * 1024,
+        page_bytes: sessions::ANSWER_BYTES,
         total_bytes: 512 * 1024,
         statement_timeout_ms: 1000,
         total_timeout_ms: 5000,
@@ -29,17 +31,23 @@ pub fn bounded_budget(request: &CollectionBudget) -> CollectionBudget {
 
 use super::{instance::InstanceQuery, recipes::rights::PROCESS};
 use crate::{
-    frozen_capture::{FrozenCapture, InstanceCapture},
+    frozen_capture::{FrozenCapture, GroupSessionsRead, InstanceCapture},
     reads::{
         native,
-        session::{QueryRead, Value},
+        session::{QueryRead, SESSION_SETUP_QUERIES, Value, missing_reason},
     },
 };
 use crate::{
     galera::MARIADB_SERVER_UID_NAMESPACE,
-    thread_pool::{CONFIGURATION_QUERY, GROUPS_QUERY, MARIADB_THREAD_POOL_GROUPS, MariadbThreadGroup},
+    thread_pool::{
+        CONFIGURATION_QUERY, GROUPS_QUERY, MARIADB_THREAD_POOL_GROUPS, MariadbThreadGroup,
+        sessions::{self, SOURCE, ThreadGroupSession},
+    },
 };
-use culprit_model::{Error, ErrorCode, NativeIdentity, SourceFailure, StateSourceCoverage, coverage::SourcePart};
+use culprit_model::{
+    Error, ErrorCode, ErrorDetail, NativeIdentity, SourceFailure, StateSourceCoverage,
+    coverage::{SourcePart, WhyPartial},
+};
 use culprit_model::{ObservationBounds, Result, SharedResourceIdentity};
 use culprit_protocol::CollectionStop;
 #[derive(PartialEq, Eq)]
@@ -105,6 +113,51 @@ impl Pool {
     }
 }
 
+/// Who runs a statement in the groups that stand still. `room` is how many rows the capture can still take.
+async fn sessions(
+    io: &mut impl QueryRead,
+    groups: &[MariadbThreadGroup],
+    room: usize,
+) -> Result<Option<GroupSessionsRead>> {
+    let Some(asked) = sessions::bound_groups(&sessions::asked(groups)) else { return Ok(None) };
+    let mut answer = Err(native::invalid());
+    for with_application in [true, false] {
+        let values = asked.iter().map(|group| Value::UInt((*group).into())).collect();
+        answer = io.read(&sessions::query(with_application), values, sessions::MOST).await;
+        if !matches!(&answer, Err(error) if local_context::unavailable(error)) {
+            break;
+        }
+    }
+    let rows = match answer {
+        Ok(rows) => rows,
+        Err(error) => {
+            return unanswered(error).map(|coverage| Some(GroupSessionsRead { sessions: vec![], coverage }));
+        }
+    };
+    let mut sessions: Vec<_> = rows.iter().flat_map(ThreadGroupSession::from_native).collect();
+    let is_unclear = sessions.len() < rows.len();
+    let is_cut = sessions.len() > room;
+    sessions.truncate(room);
+    let coverage = StateSourceCoverage::collected(SOURCE.into(), sessions.len() as u32)
+        .with_part(is_cut.then_some(SourcePart::FirstRows { of: None }));
+    let coverage = if is_unclear { coverage.partial_at_least(WhyPartial::NotUnderstood) } else { coverage };
+    Ok(Some(GroupSessionsRead { sessions, coverage }))
+}
+
+/// The groups are whole without their sessions, and they open the incident. So an error only costs this one answer, unless
+/// the connection is lost or nobody waits for the read any more.
+fn unanswered(error: Error) -> Result<StateSourceCoverage> {
+    let stopped = match &error.detail {
+        Some(ErrorDetail::CollectionStopped(stop)) => Some(*stop),
+        _ => None,
+    };
+    let failure = SourceFailure::of(&error, PROCESS);
+    if !local_context::unavailable(&error) && stopped != Some(CollectionStop::ByteLimit) {
+        missing_reason(error)?;
+    }
+    Ok(StateSourceCoverage::unavailable(SOURCE.into(), failure, stopped))
+}
+
 pub struct ThreadPool;
 impl InstanceQuery for ThreadPool {
     type Context = (Pool, String);
@@ -127,6 +180,7 @@ impl InstanceQuery for ThreadPool {
             return Err(CollectionStop::SourceChanged.error());
         }
         let (groups, coverage) = before.capture(reader, u32::try_from(limit).map_err(|_| native::invalid())?).await?;
+        let running = sessions(reader, &groups, limit.saturating_sub(groups.len())).await?;
         // Nobody polls a server by itself, so this read has to say whether its queues are those of another process.
         let coverage = coverage.with_server_start(local_context::started_at(before.member.started_second));
         let (after, until) = Pool::identify(reader).await?;
@@ -140,7 +194,8 @@ impl InstanceQuery for ThreadPool {
             observed_until: until.clone(),
         };
 
-        Ok((FrozenCapture::ThreadPool { owner, groups, coverage }, (before, until)))
+        let running = running.map(Box::new);
+        Ok((FrozenCapture::ThreadPool { owner, groups, coverage, running }, (before, until)))
     }
     async fn verify(reader: &mut impl QueryRead, before: &Self::Context) -> Result<bool> {
         let (before, until) = before;
@@ -157,7 +212,11 @@ mod tests {
         session::Rec,
         testing::{Read, complete},
     };
-    use culprit_model::{MissingRight, SourceState};
+    use crate::thread_pool::sessions::tests::session;
+    use culprit_model::{
+        MissingRight, SourceState,
+        error::{DatabaseCode, DatabaseFailure},
+    };
 
     fn owner(mode: &str, groups: u32, visible: bool) -> Vec<Result<Vec<Rec>>> {
         let mut replies = context_rows("2026-11-13T10:00:00.123456Z");
@@ -186,18 +245,33 @@ mod tests {
 
     /// What the read keeps on such a server, whose groups are `listed`. `None` if it isn't asked for them.
     fn observed(
-        (mode, groups, visible): (&str, u32, bool),
+        server: (&str, u32, bool),
         listed: Option<Result<Vec<Rec>>>,
     ) -> (Vec<MariadbThreadGroup>, StateSourceCoverage) {
+        let is_still = |group: &Rec| group.unsigned("is_stalled").unwrap() == Some(1);
+        let asks = matches!(&listed, Some(Ok(groups)) if groups.iter().any(is_still));
+        let (groups, coverage, _) = observed_with(server, listed, asks.then(|| Ok(vec![])));
+        (groups, coverage)
+    }
+
+    /// `sessions` are the answers to who runs a statement in the groups that stand still.
+    fn observed_with(
+        (mode, groups, visible): (&str, u32, bool),
+        listed: Option<Result<Vec<Rec>>>,
+        sessions: impl IntoIterator<Item = Result<Vec<Rec>>>,
+    ) -> (Vec<MariadbThreadGroup>, StateSourceCoverage, Option<GroupSessionsRead>) {
         let mut replies = owner(mode, groups, visible);
         replies.extend(listed);
+        replies.extend(sessions);
         replies.extend(owner(mode, groups, visible));
         let mut reader = Read::with(replies);
         let limit = budget().max_snapshot_rows as usize;
         let (frame, _) = complete(ThreadPool::observe(&mut reader, &resource(), limit)).unwrap();
         assert!(reader.replies.is_empty(), "the server was asked for everything that it had an answer to");
-        let FrozenCapture::ThreadPool { groups, coverage, .. } = frame else { panic!("a capture of the pool") };
-        (groups, coverage)
+        let FrozenCapture::ThreadPool { groups, coverage, running, .. } = frame else {
+            panic!("a capture of the pool")
+        };
+        (groups, coverage, running.map(|read| *read))
     }
 
     /// So many groups fit into one page of the answer.
@@ -211,7 +285,7 @@ mod tests {
         let (groups, coverage) = observed(POOL, Some(Ok(listed)));
         assert_eq!((groups.len() as u32, coverage.stopped), (MOST, Some(CollectionStop::RowLimit)));
         assert!(!coverage.complete_scope);
-        assert!(groups.iter().all(|group| group.stalled_group().is_some() && group.group > MOST));
+        assert!(groups.iter().all(|group| group.stands_still() && group.group > MOST));
     }
 
     /// The groups that take their work come last, so one of them shows that all behind it do too.
@@ -245,6 +319,68 @@ mod tests {
         let (_, coverage) = observed(one, Some(Err(denied)));
         assert_eq!(coverage.error_code, Some(ErrorCode::PermissionDenied));
         assert_eq!(coverage.missing_right, Some(MissingRight::Named { rights: vec!["PROCESS".into()] }));
+    }
+
+    /// The groups are complete without the sessions, so the end of an incident never waits for them.
+    #[test]
+    fn a_login_without_performance_schema_still_learns_who_has_the_threads_and_a_refusal_names_the_right() {
+        let denied = || Err(Error::new(ErrorCode::PermissionDenied, "denied"));
+        let one = ("pool-of-threads", 4, true);
+        let ask = |answers: Vec<Result<Vec<Rec>>>| {
+            let (groups, coverage, running) = observed_with(one, Some(Ok(vec![group(1)])), answers);
+            assert!(groups.len() == 1 && coverage.fully_observed());
+            running.unwrap()
+        };
+        let found = || Ok(vec![session(5, 90_000, "SELECT 1")]);
+        for answers in [vec![found()], vec![denied(), found()]] {
+            let running = ask(answers);
+            assert!(running.coverage.fully_observed() && running.sessions[0].seen.session == "5");
+        }
+        let refused = ask(vec![denied(), denied()]).coverage;
+        assert_eq!(refused.error_code, Some(ErrorCode::PermissionDenied));
+        assert_eq!(refused.missing_right, Some(MissingRight::Named { rights: vec!["PROCESS".into()] }));
+        let (.., nobody_asked) = observed_with(one, Some(Ok(vec![group_with(1, 0, true)])), []);
+        assert!(nobody_asked.is_none(), "no request waits in the group");
+    }
+
+    /// The groups open the incident, so nothing that goes wrong with the second question may cost them.
+    #[test]
+    fn a_question_about_the_sessions_that_fails_leaves_the_groups_and_says_why() {
+        let one = ("pool-of-threads", 4, true);
+        let database = |code, kind, number: Option<u32>| Error::database(code, kind, number.map(DatabaseCode::Number));
+        let ended = database(ErrorCode::Timeout, DatabaseFailure::Timeout, Some(1969));
+        for (error, code) in [
+            (CollectionStop::TimedOut.error(), ErrorCode::Timeout),
+            (ended, ErrorCode::Timeout),
+            (CollectionStop::ByteLimit.error(), CollectionStop::ByteLimit.error().code),
+        ] {
+            let (groups, coverage, running) = observed_with(one, Some(Ok(vec![group(1)])), [Err(error)]);
+            assert!(groups[0].stands_still() && coverage.fully_observed());
+            let running = running.unwrap();
+            assert!(running.sessions.is_empty() && running.coverage.state == SourceState::Unavailable);
+            assert_eq!(running.coverage.error_code, Some(code));
+        }
+        for error in [
+            database(ErrorCode::ConnectionFailed, DatabaseFailure::Unavailable, None),
+            CollectionStop::CancellationUnconfirmed.error(),
+            CollectionStop::Cancelled.error(),
+        ] {
+            assert!(unanswered(error.clone()).is_err(), "{error:?} ends the whole read");
+        }
+    }
+
+    #[test]
+    fn a_session_that_cannot_be_read_costs_neither_the_groups_nor_the_other_sessions() {
+        let one = ("pool-of-threads", 4, true);
+        let not_logged_in = session(9, 95_000, Value::Null).with_fields(&[("query_id", "0".into())]);
+        let without_a_time = session(13, 0, "SELECT 1").with_fields(&[("running_ms", Value::Null)]);
+        let answer = Ok(vec![not_logged_in, session(5, 90_000, "SELECT 1"), without_a_time]);
+        let (groups, coverage, running) = observed_with(one, Some(Ok(vec![group(1)])), [answer]);
+        assert!(groups[0].stands_still() && coverage.fully_observed());
+        let running = running.unwrap();
+        assert_eq!(running.sessions.iter().map(|row| row.key()).collect::<Vec<_>>(), ["5"]);
+        assert_eq!((running.coverage.state, running.coverage.records), (SourceState::Partial, 1));
+        assert!(running.coverage.missing_rows_message().is_some());
     }
 
     #[test]

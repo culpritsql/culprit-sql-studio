@@ -142,6 +142,12 @@
       "incident.innodb.purge.too_young": "6604f58b81832520e4932dde808c41fa3e25c33cd48f3dad68b1ed7aee83a258",
       "incident.innodb.purge.unproven": "03520b777621c971015df421f1bfd308daabd9f8b10af71f974279288dc744b1",
       "incident.innodb.purge.unseen": "f5acdc3c2150dd0199cf8ac5adcc00d4499146488bec1fa46071df905495caae",
+      "incident.mariadb.thread_pool.action.session": "23f2a411ab2d61a1cfbfbeaeaa69ba9c71373ddeefcf8763bfcc61565f66c95b",
+      "incident.mariadb.thread_pool.nobody": "b12ee9ccb6199ab1c4c08213bb9db7c75c09e5b9fc7424cf66e19f17dde8422d",
+      "incident.mariadb.thread_pool.not_asked": "3ad2826e7c49ef2b1d3c629090ecba90bc048d50a58c11175f7e52e43f41cd68",
+      "incident.mariadb.thread_pool.ran": "5715274f36ee43c80b8cbc899fa28980e5236aecdbe1d4eefce2efc0a6cf391a",
+      "incident.mariadb.thread_pool.unseen": "131850e907d3824edb0c309de79417bae6c59ad2eac3cc61e958b558cd8312a0",
+      "incident.mariadb.thread_pool.why": "c3a9dc823c8d97be8fa9d28b521859c43781caf264f36c99aafc064d48965b1e",
       "incident.mysql.connection_refusals.before": "da1f9ba45a2659a56358d08cea8ffb43d399a171ef1b8d76729ec203c85db343",
       "incident.mysql.connection_refusals.even": "06114659031eb1140d5f3630262092f4d536b8df27007b307bc0567956eddc27",
       "incident.mysql.connection_refusals.in_use": "e65b5b869e3010b884abc24a3120a074ebd4e3712d76399a54e76200ce4f2161",
@@ -464,7 +470,8 @@
       "view.waits.source.slow_log_last": "018cfc4428ddb024a35b2e0a1fd90a624f323921e7bd040fbe768363a94ea324",
       "who.mysql.connections": "ee9bfb1b7518460788dcd09a29775cde8e231a3c541c6f493ca9263d93d87af3",
       "who.mysql.member_gone": "79630bb2c2de6ea7fb4b4c2378a965e83440e53d0aa7486daa048fe4bbd1182c",
-      "who.mysql.old_versions": "702a8a187aee581e3ed4e66b784ab8fb36747f5faab43047717de693363a623b"
+      "who.mysql.old_versions": "702a8a187aee581e3ed4e66b784ab8fb36747f5faab43047717de693363a623b",
+      "who.mysql.thread_pool": "7f132ff2aba2ca8f4b49fb743b537ab7e5e179e0e92560354685cd767191b412"
     }
   },
   "check.cluster_health.fix": "Revisa con el responsable del clúster la pertenencia al clúster, los registros de los nodos y la transferencia de estado. Comprueba la red y la capacidad, y dirige el tráfico solo a los nodos adecuados. No hagas bootstrap de un componente, ni desactives el control de flujo ni fuerces el quórum solo por esta observación.",
@@ -608,6 +615,12 @@
   "incident.innodb.purge.too_young": "Es demasiado reciente para haber retenido la mayoría de las nuevas versiones de filas.",
   "incident.innodb.purge.unproven": "Puede retener versiones antiguas de filas, pero el servidor no muestra si lo hace.",
   "incident.innodb.purge.unseen": "Nadie sabe qué transacción retiene las versiones antiguas de filas porque falta la lista de transacciones.",
+  "incident.mariadb.thread_pool.action.session": "Mire primero la instrucción de la sesión {session}, porque era la que llevaba más tiempo en este grupo. Si ya nadie la necesita, un administrador puede terminarla con KILL QUERY {session}. Un grupo de hilos más grande solo ayuda si los procesadores aún tienen margen.",
+  "incident.mariadb.thread_pool.nobody": "Ninguna sesión de este grupo ejecutaba ya una instrucción cuando Culprit miró. La que tenía sus hilos pudo haber terminado ya.",
+  "incident.mariadb.thread_pool.not_asked": "Culprit solo pregunta quién tiene los hilos de los {groups} grupos con las colas más largas, y este no era uno de ellos.",
+  "incident.mariadb.thread_pool.ran": "La instrucción de la sesión {session} llevaba {time} en ejecución.",
+  "incident.mariadb.thread_pool.unseen": "Nadie sabe qué sesiones tenían los hilos de este grupo porque falta la lista de sesiones.",
+  "incident.mariadb.thread_pool.why": "MariaDB divide el ID de una sesión entre thread_pool_size, y el resto es el número de su grupo. Por eso estas sesiones tenían hilos de este grupo.",
   "incident.mysql.connection_refusals.before": "Los rechazos pueden haber ocurrido antes de ese momento. Si también se rechazó a Culprit, sus intentos están incluidos.",
   "incident.mysql.connection_refusals.even": "Nadie tenía más de la mitad de las conexiones permitidas, así que el límite es demasiado bajo para todos juntos.",
   "incident.mysql.connection_refusals.in_use": "A las {at} estaban en uso {open} de las {allowed} conexiones permitidas.",
@@ -930,5 +943,6 @@
   "view.waits.source.slow_log_last": "Tiempo de bloqueo por instrucción del registro de consultas lentas, {window}",
   "who.mysql.connections": "El servidor cuenta las conexiones que rechazó. Lo que Culprit vio después no muestra quién tenía las demás.",
   "who.mysql.member_gone": "Todavía nadie sabe por qué falta el miembro. Puede haber fallado, haber perdido la conexión o haber sido detenido. Los registros de errores de los servidores lo muestran.",
-  "who.mysql.old_versions": "El servidor cuenta versiones antiguas de filas. Culprit no vio ninguna transacción que con seguridad retuviera la mayoría."
+  "who.mysql.old_versions": "El servidor cuenta versiones antiguas de filas. Culprit no vio ninguna transacción que con seguridad retuviera la mayoría.",
+  "who.mysql.thread_pool": "Se conoce el grupo. Nadie vio una sesión que tuviera uno de sus hilos."
 }

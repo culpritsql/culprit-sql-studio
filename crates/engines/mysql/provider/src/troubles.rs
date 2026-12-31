@@ -147,7 +147,12 @@ pub fn troubles() -> Vec<Trouble> {
         }),
         of_a_whole_server(Trouble {
             title: "Requests were waiting for MariaDB thread group 1 while a worker exceeded its stall limit",
-            who: &["The group is known. The server doesn't say which of its statements keeps the others waiting."],
+            who: &[
+                "One session is known to have contributed.",
+                "Session 43 had run its statement for",
+                "SELECT SUM(total) FROM orders WHERE customer = '?'",
+                "application exporter; user report; host 10.0.0.7",
+            ],
             ..trouble("ThreadPoolGroupStalled", "mariadb.thread-pool", &MARIADB_PRODUCT)
         }),
     ]

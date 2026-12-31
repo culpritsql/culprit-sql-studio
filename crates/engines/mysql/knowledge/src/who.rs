@@ -34,7 +34,10 @@ pub const WRITE_CONFLICTS: Responsibility = Responsibility::Unnamed { missing: |
 pub const FLOW_CONTROL: Responsibility = Responsibility::Unnamed { missing: || message!("who.mysql.flow_control") };
 
 /// A group of the thread pool doesn't move on.
-pub const THREAD_POOL: Responsibility = Responsibility::Unnamed { missing: || message!("who.mysql.thread_pool") };
+pub const THREAD_POOL: Responsibility = Responsibility::OneOf {
+    who: &[Suspect::Session(Role::Contributor)],
+    unknown: || message!("who.mysql.thread_pool"),
+};
 
 /// A member lost the cluster.
 pub const CLUSTER: Responsibility = Responsibility::Nobody { reason: || message!("who.mysql.cluster") };

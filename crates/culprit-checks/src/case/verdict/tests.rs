@@ -548,10 +548,10 @@ fn whoever_the_row_of_an_incident_names_is_responsible_with_the_program_and_the_
             native_state: None,
             database: None,
             transaction_age_ms: Some(Counter::new(1_800_000)),
-            statement: Some(SeenStatement { identity: NativeIdentity::new("last"), ran }),
+            statement: Some(SeenStatement { identity: NativeIdentity::new("last"), ran, row: None }),
         };
         let named = NamedSession { role: Role::Retainer, session };
-        case([DerivedParticipant::of_a_row(named, FIRST, row.clone()).unwrap()]).judge(rule)
+        case([DerivedParticipant::of_a_row(named, FIRST, row.clone(), None).unwrap()]).judge(rule)
     };
     let whole = judged(WhenItRan::WholeTransaction, KEEPS_ROWS);
     assert_eq!(whole.verdict.status, Status::StatementConfirmed);

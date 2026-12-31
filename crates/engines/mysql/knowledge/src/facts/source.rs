@@ -188,6 +188,7 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
             | Self::MysqlGroupReplication(_)
             | Self::MariadbGalera(_)
             | Self::GroupMemberLog(_)
+            | Self::ThreadGroupSession(_)
             | Self::SessionMemory(_)
             | Self::CurrentRequestWork(_) => false,
         }

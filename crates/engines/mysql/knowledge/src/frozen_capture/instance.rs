@@ -1,6 +1,6 @@
 //! Bind the original native population before its per-read metadata is discarded.
 
-use super::InstanceCapture;
+use super::{GroupSessionsRead, InstanceCapture};
 use crate::{
     capture_dataset::MysqlCaptureDataset, invalid, native_failures::error_log::MysqlErrorLogSnapshot, reads::Flavor,
     reads::sources, resource_discovery::InstanceRead, session_memory::SessionMemorySnapshot,
@@ -9,7 +9,7 @@ use crate::{
     galera::{MariadbGaleraMetadata, MariadbGaleraPoint},
     group_replication::{MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint},
     replication_trends::ReplicationCaptureScope,
-    thread_pool::MariadbThreadGroup,
+    thread_pool::{MariadbThreadGroup, sessions},
 };
 use culprit_model::{Result, SharedResourceIdentity, StateSourceCoverage, coverage::SourcePart};
 use culprit_protocol::captured_snapshot::population::SourcePopulation;
@@ -131,13 +131,22 @@ impl<D: From<MysqlCaptureDataset> + PartialEq> InstanceHeader<D> {
         owner: InstanceCapture,
         groups: &[MariadbThreadGroup],
         coverage: StateSourceCoverage,
+        running: Option<&GroupSessionsRead>,
     ) -> Result<Self> {
+        let is_foreign =
+            |read: &GroupSessionsRead| !sessions::matches_population(groups, &read.sessions, &read.coverage);
         if !crate::instance::identifies(Flavor::Mariadb, &owner.member)
             || !MariadbThreadGroup::matches_population(groups, &coverage)
+            || running.is_some_and(is_foreign)
         {
             return Err(invalid());
         }
-        Self::single_source(subject, InstanceRead::ThreadPool, owner.context(), coverage)
+        let (read, context) = (InstanceRead::ThreadPool, owner.context());
+        let rows = groups.len() + running.map_or(0, |read| read.sessions.len());
+        let sources = [coverage].into_iter().chain(running.map(|read| read.coverage.clone())).collect();
+        let at = [context.observed_from, context.observed_until];
+        let snapshot = StateSnapshotDescription::of_rows(read.dataset(), at, rows, sources)?;
+        Self::new(subject, read, context.target, context.partition, snapshot)
     }
 
     fn single_source(

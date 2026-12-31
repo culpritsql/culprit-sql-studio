@@ -1,5 +1,5 @@
 use super::*;
-use culprit_mysql_knowledge::reads::capture::thread_pool::budget;
+use culprit_mysql_knowledge::reads::{capture::thread_pool::budget, session::SESSION_SETUP_QUERIES};
 type Reader<R> = InstanceReader<R, ThreadPool>;
 
 use crate::rows::Value;
@@ -43,17 +43,22 @@ fn reader(replies: Vec<Result<Vec<Rec>>>) -> Reader<Read> {
 async fn frozen_capture_uses_one_group_read_and_verifies_ownership_and_configuration_before_completion() {
     let mut replies = owner("pool-of-threads", 2, true);
     replies.push(Ok(vec![group(1), group(0)]));
+    // Without the right to read Performance Schema the server is asked once more.
+    replies.push(Err(culprit_model::Error::new(culprit_model::ErrorCode::PermissionDenied, "denied")));
+    replies.push(Ok(vec![]));
     replies.extend(owner("pool-of-threads", 2, true));
     replies.extend(owner("pool-of-threads", 3, true));
     let mut reader = reader(replies);
-    let FrozenCapture::ThreadPool { groups, coverage, .. } = reader.observe().await.unwrap() else {
+    let FrozenCapture::ThreadPool { groups, coverage, running, .. } = reader.observe().await.unwrap() else {
         panic!("thread-pool capture")
     };
+    assert!(running.unwrap().coverage.fully_observed());
     assert_eq!(coverage.records, 2);
     assert!(coverage.complete_scope);
     assert_eq!(groups.len(), 2);
     assert!(!reader.verify().await.unwrap());
-    assert_eq!(reader.query_count(), budget().max_queries);
+    // The question reached no limit, so the rest needed no connection of its own.
+    assert_eq!(reader.query_count(), budget().max_queries - SESSION_SETUP_QUERIES);
     assert_eq!(
         reader
             .io

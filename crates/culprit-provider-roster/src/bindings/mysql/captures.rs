@@ -337,10 +337,12 @@ pub fn bind_mysql_frozen(capture: FrozenCapture, request: &CollectionRequest) ->
             let rows = points.into_iter().map(|point| MysqlFact::MysqlGroupReplication(Box::new(point)));
             bind_instance_rows(header, Some(scope), rows)
         }
-        FrozenCapture::ThreadPool { owner, groups, coverage } => {
-            let header = InstanceHeader::thread_pool(&request.subject, owner, &groups, coverage)?;
+        FrozenCapture::ThreadPool { owner, groups, coverage, running } => {
+            let header = InstanceHeader::thread_pool(&request.subject, owner, &groups, coverage, running.as_deref())?;
             let description = instance_description(header, None);
-            let records = groups.into_iter().map(bind_thread_group).collect::<Result<_>>()?;
+            let sessions = running.map(|read| read.sessions).unwrap_or_default().into_iter();
+            let sessions = sessions.map(|row| instance_record(MysqlFact::ThreadGroupSession(Box::new(row))));
+            let records = groups.into_iter().map(bind_thread_group).chain(sessions).collect::<Result<_>>()?;
             Ok(FrozenObservation { description, records })
         }
         FrozenCapture::MemberLog { owner, log, coverage } => {

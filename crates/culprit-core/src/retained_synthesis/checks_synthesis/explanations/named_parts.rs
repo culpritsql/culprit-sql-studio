@@ -1,6 +1,17 @@
 //! Who or what the row that opened an incident names as responsible.
 use super::{DiagnosticEpisode, DiagnosticSignal, Explanation, IncidentExplanations, Result};
+use crate::evidence::NativeProjection;
+use culprit_model::plan::DefinitionPayload;
 use culprit_protocol::derived_diagnosis::{participants::DerivedParticipant, responsibility::Named};
+
+/// The text that another row of the capture has, such as the list of the sessions beside that of the groups.
+fn text_in(original: &NativeProjection<'_>, key: &str) -> Option<DefinitionPayload> {
+    let rows = original.records().iter().filter_map(|one| one.row().record.operational());
+    rows.filter(|row| row.observed_sample().key == key).find_map(|row| {
+        let texts = row.body.engine_fact()?.definition_fields("");
+        texts.first().map(|text| text.payload.clone())
+    })
+}
 
 impl IncidentExplanations<'_> {
     /// `None` if the row names nobody and nothing, or if nobody has it any more. Then the answer before this one still says it.
@@ -17,7 +28,10 @@ impl IncidentExplanations<'_> {
             match one {
                 Named::Part(part) => said.participants.blame(part.shown_in(row)?)?,
                 Named::Session(session) => {
-                    let named = DerivedParticipant::of_a_row(*session, &episode.first_seen_at.canonical(), row)?;
+                    let text =
+                        session.session.statement.as_ref().and_then(|ran| text_in(original, ran.row.as_deref()?));
+                    let at = episode.first_seen_at.canonical();
+                    let named = DerivedParticipant::of_a_row(*session, &at, row, text)?;
                     said.participants.entries.push(named);
                 }
             }

@@ -1,19 +1,25 @@
 //! The groups of MariaDB's worker pool in which requests wait or a thread is stuck.
+pub mod sessions;
+
+use self::sessions::GroupSessions;
 use crate::{
     diagnostic_incident::MysqlDiagnosticIncident, incidents::MysqlIncidentFamily, invalid, reads::NativeEvidenceRow,
 };
 use culprit_check_kit::{
     declared_incident::{CaseKind, CaseWords, DeclaredCase, IncidentCase},
     incident_limit::{Extent, IncidentLimit},
+    named_parts::Names,
 };
 use culprit_model::message;
 use culprit_model::{
     MeasurementScope, NativeIdentity, Result, StateSourceCoverage,
-    i18n::MessageValue,
+    derived_diagnosis::DerivedParticipantRole as Role,
+    i18n::{Message, MessageValue},
     native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
 };
 use culprit_protocol::{
     NativeRecordIdentity,
+    derived_diagnosis::responsibility::SeenSession,
     diagnostic_revision::{AfterRestart, IncidentRecovery},
     recipes::{Asks, First, Opener},
 };
@@ -84,8 +90,15 @@ impl MariadbThreadGroup {
             && groups.iter().all(|row| row.is_listed() && seen.insert(row.group))
     }
 
-    pub fn stalled_group(&self) -> Option<StalledGroup> {
-        (self.stalled && self.queued > 0).then_some(StalledGroup { group: self.group })
+    /// Requests wait in it, and none of its threads takes them.
+    pub fn stands_still(&self) -> bool {
+        self.stalled && self.queued > 0
+    }
+
+    /// `run` is the run of the server in which it was read.
+    pub fn stalled_group(&self, run: Option<&str>, running: GroupSessions) -> Option<StalledGroup> {
+        let run = run.map(Into::into);
+        self.stands_still().then_some(StalledGroup { group: self.group, run, running })
     }
 
     /// How many requests wait in it.
@@ -166,6 +179,8 @@ fn stalled(value: u64) -> Option<bool> {
 #[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct StalledGroup {
     pub group: u32,
+    pub run: Option<String>,
+    pub running: GroupSessions,
 }
 
 impl DeclaredCase for StalledGroup {
@@ -178,7 +193,11 @@ impl DeclaredCase for StalledGroup {
         // The server calls a group stalled only after a while, so one look is enough to see that they wait.
         limit: IncidentLimit::CROWD,
         responsible: crate::who::THREAD_POOL,
-        names: &[],
+        names: &[
+            Names::Session { role: Role::Contributor, session: |case| case.session(0) },
+            Names::Session { role: Role::Contributor, session: |case| case.session(1) },
+            Names::Session { role: Role::Contributor, session: |case| case.session(2) },
+        ],
         over: IncidentRecovery::Listed(AfterRestart::Over),
         // How many wait is in the row of the group, and `OwnIncidents::extent` reads it.
         shown_by: |_| Some(Extent::default()),
@@ -186,7 +205,7 @@ impl DeclaredCase for StalledGroup {
             title: |case| {
                 message!("incident.mariadb.thread_pool.stalled", group = MessageValue::name(&case.group.to_string()))
             },
-            next_step: |_| message!("incident.mariadb.thread_pool.action"),
+            next_step: Self::guidance,
             verify: |_| message!("incident.mariadb.thread_pool.verify"),
         },
     };
@@ -208,8 +227,26 @@ impl IncidentCase for StalledGroup {
         self.accepts_identity(identity)
     }
 
+    /// The row names the group. Others can have its threads by the next read.
     fn happens_to(&self) -> Option<Vec<&str>> {
-        None
+        Some(vec![])
+    }
+
+    fn recorded_details(&self) -> Vec<Message> {
+        self.running.details()
+    }
+}
+
+impl StalledGroup {
+    fn session(&self, place: usize) -> Option<SeenSession> {
+        self.running.at(place, self.run.as_deref())
+    }
+
+    fn guidance(&self) -> Message {
+        match self.running.longest() {
+            Some(session) => message!("incident.mariadb.thread_pool.action.session", session = session.to_owned()),
+            None => message!("incident.mariadb.thread_pool.action"),
+        }
     }
 }
 
@@ -261,10 +298,12 @@ mod tests {
 
     #[test]
     fn only_a_group_that_is_stalled_while_requests_wait_opens_a_case() {
-        assert_eq!(STALLED.stalled_group(), Some(StalledGroup { group: 2 }));
+        let stalled =
+            |group: MariadbThreadGroup| group.stalled_group(None, GroupSessions::NotAsked).map(|case| case.group);
+        assert_eq!(stalled(STALLED), Some(2));
         for other in [MariadbThreadGroup { queued: 0, ..STALLED }, MariadbThreadGroup { stalled: false, ..STALLED }] {
             assert!(other.is_listed(), "it says that the group doesn't work yet: {other:?}");
-            assert_eq!(other.stalled_group(), None, "{other:?}");
+            assert_eq!(stalled(other), None, "{other:?}");
         }
     }
 

@@ -40,7 +40,10 @@ own_incidents! {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{facts::MysqlFact, thread_pool::MariadbThreadGroup};
+    use crate::{
+        facts::MysqlFact,
+        thread_pool::{MariadbThreadGroup, sessions::GroupSessions},
+    };
     use culprit_check_kit::{
         declared_incident::KnownCase as _,
         test_support::{between_two_reads, extents, opens_from_its_limit_on, saved_incidents},
@@ -54,7 +57,8 @@ mod tests {
         // How many wait is in the row of the group and not in the case.
         let groups = [4, 5].map(|queued| {
             let group = MariadbThreadGroup { group: 2, active: 0, standby: 0, queued, stalled: true };
-            ("ThreadPoolGroupStalled", group.stalled_group().unwrap().limit(), group.extent())
+            let case = group.stalled_group(None, GroupSessions::NotAsked).unwrap();
+            ("ThreadPoolGroupStalled", case.limit(), group.extent())
         });
         opens_from_its_limit_on(kinds, extents(&saved).chain(groups));
     }

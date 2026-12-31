@@ -14,7 +14,7 @@ fn session(ran: WhenItRan) -> NamedSession {
         native_state: None,
         database: Some("orders".into()),
         transaction_age_ms: None,
-        statement: Some(SeenStatement { identity: NativeIdentity::new("update orders"), ran }),
+        statement: Some(SeenStatement { identity: NativeIdentity::new("update orders"), ran, row: None }),
     };
     NamedSession { role: Role::Holder, session }
 }
@@ -29,7 +29,8 @@ fn a_statement_is_responsible_only_if_its_transaction_began_with_it() {
         let named = Named::Session(Box::new(session(ran)));
         let by_statement = Suspect::Statement(StatementEvidence::StatementTransaction);
         assert_eq!(named.suspects().contains(&by_statement), is_responsible, "{ran:?}");
-        let shown = DerivedParticipant::of_a_row(session(ran), "2026-10-01T10:00:00Z", evidence("first")).unwrap();
+        let shown =
+            DerivedParticipant::of_a_row(session(ran), "2026-10-01T10:00:00Z", evidence("first"), None).unwrap();
         let [statement] = shown.statements.as_slice() else { panic!("one statement") };
         let blamed = matches!(statement, DerivedParticipantStatement::Responsible { .. });
         assert_eq!(blamed, is_responsible, "{ran:?}");
