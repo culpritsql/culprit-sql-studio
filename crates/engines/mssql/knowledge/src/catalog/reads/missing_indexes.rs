@@ -189,7 +189,7 @@ impl DeclaredRecipe for MissingIndexes {
         without_rights: WithoutRights::ObjectsHidden,
         parts: &[],
         limit: CaptureLimit::Source(limits::catalog),
-        cost: Cost::Unmeasured("not measured yet"),
+        cost: Cost::Unmeasured("measured only on a server without missing indexes, where it has nothing to read"),
         repeats: Repeats::EverySeconds(300),
         on_standby: OnStandby::Answers,
         builtin_safety: true,

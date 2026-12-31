@@ -562,7 +562,6 @@ const STARTED_WITHOUT_NUMBERS: &[&str] = &[
     "mssql.index-operations",
     "mssql.indexes",
     "mssql.missing-indexes",
-    "mssql.objects",
     "mssql.partitions",
     "mssql.query-history",
     "mssql.replication",

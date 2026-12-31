@@ -1,5 +1,5 @@
 use super::MssqlCatalogObject;
-use crate::capture_recipes::{CaptureLimit, limits};
+use crate::capture_recipes::{CaptureLimit, Most::AtMost, Uses, limits};
 use crate::catalog::EDITIONS;
 use crate::catalog::reads::capture::{CatalogRecipe, ObjectsOf, statements};
 use crate::catalog::sql::{CatalogWindow, ObjectSelection, objects};
@@ -30,7 +30,14 @@ impl DeclaredRecipe for Objects {
         without_rights: WithoutRights::ObjectsHidden,
         parts: &[],
         limit: CaptureLimit::List(limits::catalog_list),
-        cost: Cost::Unmeasured("not measured yet"),
+        // The highest number of the measured releases, at any size.
+        cost: Cost::Measured(Uses {
+            workers: AtMost(1),
+            data_reads: AtMost(0),
+            log_writes: AtMost(0),
+            memory_grants: AtMost(0),
+            ..Uses::UNMEASURED
+        }),
         repeats: Repeats::AsForEveryEngine,
         on_standby: OnStandby::Answers,
         builtin_safety: true,

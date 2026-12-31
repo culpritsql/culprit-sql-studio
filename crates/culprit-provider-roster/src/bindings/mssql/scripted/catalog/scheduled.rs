@@ -212,24 +212,38 @@ async fn another_role_or_database_behind_the_rows_never_completes_a_catalog() {
     }
 }
 
+/// A read that nobody approved counts as using everything. The numbers of the list of all objects are approved: it runs on
+/// one worker and asks for no memory, so it goes on while others wait for these.
 #[tokio::test]
 async fn a_busy_server_gets_no_data_query_from_a_scheduled_catalog() {
     for (read, edition) in catalogs() {
-        let (column, value) =
-            if edition == 5 { ("max_worker_percent", Val::Float(95.0)) } else { ("process_physical_low", Val::Int(1)) };
-        for step in [Step::Describe, Step::Read] {
-            let mut script = script(read, edition, rows(read, 1));
-            let first = script
-                .replies
-                .iter()
-                .position(|reply| reply.as_ref().is_ok_and(|rows| rows[0].columns().any(|(name, _)| name == column)));
-            let from = if step == Step::Describe { 0 } else { first.unwrap() + 1 };
-            answers_differently(&mut script.replies[from..], column, value.clone());
-            let mut busy = Scheduled::new(read, script, |_| {});
-            let (at, error) = busy.answer(|_, _, _| {}).await.err().expect("a busy server");
-            assert_eq!((at, CollectionStop::from_error(&error)), (step, CollectionStop::Pressure), "{read:?}");
-            assert_eq!(busy.trace.stream_count(), 0, "{read:?} on {edition}");
-            assert_eq!(busy.source.close().await, SourceShutdown::Quiescent);
+        let (hits_every_read, hits_those_that_need_it) = if edition == 5 {
+            (("avg_cpu_percent", Val::Float(95.0)), ("max_worker_percent", Val::Float(95.0)))
+        } else {
+            (("system_memory_low", Val::Int(1)), ("process_physical_low", Val::Int(1)))
+        };
+        for ((column, value), goes_on) in
+            [(hits_every_read, false), (hits_those_that_need_it, read == DeclaredRead::Objects)]
+        {
+            for step in [Step::Describe, Step::Read] {
+                let mut script = script(read, edition, rows(read, 1));
+                let first = script.replies.iter().position(|reply| {
+                    reply.as_ref().is_ok_and(|rows| rows[0].columns().any(|(name, _)| name == column))
+                });
+                let from = if step == Step::Describe { 0 } else { first.unwrap() + 1 };
+                answers_differently(&mut script.replies[from..], column, value.clone());
+                let mut busy = Scheduled::new(read, script, |_| {});
+                let answer = busy.answer(|_, _, _| {}).await;
+                if goes_on {
+                    assert_eq!(answer.unwrap().records, 1, "{read:?} on {edition} with {column}");
+                } else {
+                    let (at, error) = answer.err().expect("a busy server");
+                    let stopped = CollectionStop::from_error(&error);
+                    assert_eq!((at, stopped), (step, CollectionStop::Pressure), "{read:?} with {column}");
+                    assert_eq!(busy.trace.stream_count(), 0, "{read:?} on {edition}");
+                }
+                assert_eq!(busy.source.close().await, SourceShutdown::Quiescent);
+            }
         }
     }
 }

@@ -2053,7 +2053,7 @@ share it wait.
   server. It stops a read only if the read adds to that resource, and the wait that follows holds up only such reads.
   Every read uses CPU and memory of the server, so these two stop every read that asks for its load. What else a read
   uses was measured on a real server. One that nobody has measured counts as using everything. Among them are the reads of
-  the query history and of the replicas.
+  the query history, of the replicas and of most of the catalog.
 - The measurements come from a standalone server, most of them from SQL Server 2022. They include 300 sessions behind one
   lock. The limits are the same on every release. For the space of each task, the statements of an incident, and the
   memory and the work of one request, they are the most that SQL Server 2017, 2019, 2022 or 2025 needed.
@@ -2084,6 +2084,12 @@ share it wait.
   It reserves 5 MiB of query memory on 2025, so it waits behind others that need some. A read of what cleans up old row
   versions took up to 96 ms, and one of the waits of a server up to 5 ms. These two write no log and reserve no query
   memory.
+- Eleven reads of the catalog were measured in the same way, and only the one of all objects is approved. It took up to
+  363 ms of CPU with 10,000 tables, read no page from disk, wrote no log and reserved no query memory. With as many tables,
+  one read of the tables, columns, statistics or indexes took 3.5 to 8.4 seconds, so these four keep counting as using
+  everything until they cost less. So do the reads of the partitions and of the index operations, which stop at their
+  limit on a large database, and those of the missing indexes, foreign keys, check constraints and triggers, because the
+  measured database had none.
 - The two event sessions of an Azure SQL database were measured in sessions of SQL Server 2022 and 2025, which keep their
   events in the same way, and never on Azure SQL Database. One read of `culprit_events` took up to 63 ms of CPU and 220 ms
   in all, and one of `culprit_deadlocks` up to 64 ms and 206 ms. Reading the events wrote no log. The question about the
