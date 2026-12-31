@@ -244,6 +244,17 @@ class ChangedRules(unittest.TestCase):
         self.assertEqual({change.text.split(":")[0]: outcome for change, outcome in tried},
                          {"const TESTED": "noticed", "const FREE": "passed", "const SIZE": "didn't compile"})
 
+    def test_tests_that_do_not_compile_say_what_is_wrong_with_them(self):
+        (self.root / "Cargo.toml").write_text('[workspace]\nmembers = ["crates/culprit-checks"]\nresolver = "3"\n')
+        (self.root / "Cargo.lock").write_text('version = 4\n\n[[package]]\nname = "culprit-checks"\nversion = "0.0.0"\n')
+        self.commit("const TESTED: u32 = 2;\n#[test]\nfn holds() {\n    let limit: String = TESTED;\n}\n")
+        with mock.patch.multiple(mutation, **REAL), contextlib.redirect_stderr(io.StringIO()), mutation.workplace(self.root) as tree:
+            with self.assertRaises(SystemExit) as refused:
+                list(mutation.measure(tree, mutation.candidates(self.switched_on, None), 5))
+        said = refused.exception.code
+        self.assertTrue(said.startswith("error[E0308]: mismatched types\n"), said)
+        self.assertTrue(said.endswith("culprit-checks: its own tests must compile before they can judge a change."), said)
+
     def test_a_file_has_rules_unless_only_tests_compile_it(self):
         for name in ("shipped", "fixture", "recorded", "recorded/part"):
             (path := self.rules.parent / f"{name}.rs").parent.mkdir(exist_ok=True)

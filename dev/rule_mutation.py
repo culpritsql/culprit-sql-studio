@@ -223,6 +223,12 @@ def features_of_core(tree, package):
                     for feature in core.get(name, ()) if feature)
 
 
+def reason(said):
+    """Why the compiler stopped. It prints that before its own call, which can fill a screen."""
+    error = re.search(r"^error", said, re.M)
+    return said[error.start():][:4000] if error else said[-4000:]
+
+
 def build(tree, package, seconds, again=True):
     """The tests of a package. If they are built again with a change, the compiler keeps what it can use then."""
     # A rule behind a feature that is off isn't compiled, so no test could notice it.
@@ -236,7 +242,7 @@ def build(tree, package, seconds, again=True):
                                 "CARGO_INCREMENTAL": "0", "CARGO_PROFILE_DEV_DEBUG": "0"}
     done = run_child(command, cwd=tree, env=environment, timeout=seconds)
     if done.returncode:
-        sys.exit(f"{done.stderr[-4000:]}\n{package}: its own tests must compile before they can judge a change.")
+        sys.exit(f"{reason(done.stderr)}\n{package}: its own tests must compile before they can judge a change.")
     # Cargo shows the call as a shell would take it: first the variables that it sets, then the compiler.
     call, = re.findall(r"^ +Running `(.* --test .*)`$", done.stderr, re.M)
     words = shlex.split(call)
