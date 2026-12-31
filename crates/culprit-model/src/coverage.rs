@@ -1627,6 +1627,12 @@ pub struct StateSourceCoverage {
     #[ts(optional)]
     pub chosen_by: Option<ChosenBy>,
 }
+
+// Every report of a read has a coverage, and without optimization each function on the way from the read to the queue keeps
+// copies of it on its stack. A thread has 2 MB, and the collector's simulations were at that limit once. So what is rarely
+// set belongs in a box, like `hidden_start`.
+const _: () = assert!(size_of::<StateSourceCoverage>() <= 896, "put what is rarely set into a box");
+
 impl StateSourceCoverage {
     /// Many servers only say for how long they have run, so that two reads would calculate two times that are a little
     /// apart. The start of the second is the same for both.
