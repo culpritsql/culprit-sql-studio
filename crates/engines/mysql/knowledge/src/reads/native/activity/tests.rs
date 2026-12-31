@@ -812,8 +812,10 @@ fn the_name_of_a_database_is_written_as_one_text_into_its_only_place() {
         assert_eq!(crate::activity::of_database(sql, name).unwrap(), expected);
     }
     let twice = format!("{sql} AND db=?");
-    let as_the_server_compares = "SELECT 1 FROM t WHERE db=? AND id=1";
-    for (sql, name) in [("SELECT 1", "shop"), (&twice, "shop"), (as_the_server_compares, "shop"), (sql, "sh\0p")] {
+    let compares_otherwise = ["db=?", "db=CAST(? AS CHAR)", "db<>CAST(? AS BINARY)"];
+    let compares_otherwise = compares_otherwise.map(|names| format!("SELECT 1 FROM t WHERE {names} AND id=1"));
+    let refused = ["SELECT 1", &twice].into_iter().chain(compares_otherwise.iter().map(String::as_str));
+    for (sql, name) in refused.map(|sql| (sql, "shop")).chain([(sql, "sh\0p")]) {
         assert!(crate::activity::of_database(sql, name).is_err(), "{sql} {name:?}");
     }
 }
