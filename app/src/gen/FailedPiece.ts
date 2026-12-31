@@ -2,6 +2,11 @@
 
 export type FailedPiece = { piece: string, 
 /**
+ * The database that it is about, and when its sample was read. None if it is about no sample, or if it is damaged and
+ * doesn't say it.
+ */
+connection: string | null, read_at: string | null, 
+/**
  * The place in the code at which it failed last.
  */
 rule: string, };

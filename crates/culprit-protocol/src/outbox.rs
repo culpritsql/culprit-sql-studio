@@ -176,6 +176,10 @@ pub struct FailedStage {
 #[ts(export)]
 pub struct FailedPiece {
     pub piece: String,
+    /// The database that it is about, and when its sample was read. None if it is about no sample, or if it is damaged and
+    /// doesn't say it.
+    pub connection: Option<String>,
+    pub read_at: Option<String>,
     /// The place in the code at which it failed last.
     pub rule: String,
 }

@@ -219,26 +219,30 @@ impl NativeQueue<'_> {
     }
 
     /// Keeps the input with its reason. After its last try it is finished like one that breaks a rule, so that the later
-    /// ones of its database go on.
-    async fn failed(
-        &mut self,
-        SelectedInput { observation, target }: SelectedInput,
-        connection: Option<&str>,
-        error: &Error,
-    ) -> Result<DiagnosticTurn> {
-        let failed = Failed { group: target.as_deref(), ..Failed::new(Stage::Analysis, &observation) };
-        let failed = connection.map_or(failed, |connection| failed.of(connection));
-        if !self.outbox.records().failed(failed, error).await?.is_given_up() {
+    /// ones of its database go on. If every input fails, it stays unless that can be saved.
+    async fn failed(&mut self, selected: SelectedInput, error: &Error) -> Result<DiagnosticTurn> {
+        let SelectedInput { observation, target } = selected;
+        let from = self.outbox.sample_of(&observation).await.unwrap_or_default();
+        let read_at = from.as_ref().and_then(|from| from.read_at.as_deref());
+        let failed = Failed { group: target.as_deref(), read_at, ..Failed::new(Stage::Analysis, &observation) };
+        let failed = from.as_ref().map_or(failed, |from| failed.of(&from.connection));
+        let records = self.outbox.records().clone();
+        let is_given_up = records.failed(failed, error).await?.is_given_up();
+        if !is_given_up && !records.failing().has_to_test_itself(Stage::Analysis, &observation) {
             return Ok(DiagnosticTurn::Resting);
         }
         let finished = match self.outbox.load_input(&observation).await {
             Ok(input) => save(self.outbox, input, Err(error.clone())).await,
             Err(error) => Err(error),
         };
-        match self.outbox.finish_step(finished).await {
-            Ok(DiagnosticTurn::Committed) => {}
+        let is_saved = match self.outbox.finish_step(finished).await {
+            Ok(DiagnosticTurn::Committed) => true,
             Err(error) if !is_its_own(&error) => return Err(error),
-            _ => self.outbox.discard_input(&observation, error).await?,
+            _ => false,
+        };
+        records.finished_without(failed, error, is_saved).await?;
+        if is_given_up && !is_saved {
+            self.outbox.discard_input(&observation, error).await?;
         }
         Ok(DiagnosticTurn::Resting)
     }
@@ -278,7 +282,7 @@ impl DiagnosticQueue for NativeQueue<'_> {
                     return Ok(Some(input));
                 }
                 // The inputs of the other databases go on.
-                Err((selected, error)) if is_its_own(&error) => _ = self.failed(selected, None, &error).await?,
+                Err((selected, error)) if is_its_own(&error) => _ = self.failed(selected, &error).await?,
                 Err((selected, error)) if waits(&error) => self.outbox.set_aside.push((selected, error)),
                 Err((_, error)) => return Err(error),
             }
@@ -293,7 +297,6 @@ impl DiagnosticQueue for NativeQueue<'_> {
             self.outbox.queue_room().await?.admit_diagnosis()?;
         }
         let observation = input.parent.capture.observation_id.clone();
-        let connection = input.connection.clone();
         let turn = Box::pin(analyze_input(self.outbox, input, self.policies, self.recovery, self.cancellation)).await;
         match self.outbox.finish_step(turn).await {
             Ok(DiagnosticTurn::Committed) => {
@@ -311,7 +314,7 @@ impl DiagnosticQueue for NativeQueue<'_> {
             Err(error) if is_its_own(&error) => {
                 self.outbox.release_original_histories().await?;
                 match self.selected.take() {
-                    Some(selected) => self.failed(selected, Some(&connection), &error).await,
+                    Some(selected) => self.failed(selected, &error).await,
                     None => Err(error),
                 }
             }

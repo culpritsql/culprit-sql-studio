@@ -46,19 +46,28 @@ impl DiagnosticQueue for OneMoves<'_> {
     }
 }
 
-fn target(database: &str) -> CollectionTarget {
+pub(super) fn target(database: &str) -> CollectionTarget {
     let engine = culprit_portable_roster::engine_ids::MSSQL;
     culprit_model::DatabaseIdentity::server(engine, database, "fixture.invalid", 1433, None).into()
 }
 
 pub(super) fn poll(files: &mut Files, template: &CollectionDescription, database: &str) -> String {
+    poll_of(files, template, database, activity("42"))
+}
+
+pub(super) fn poll_of(
+    files: &mut Files,
+    template: &CollectionDescription,
+    database: &str,
+    row: ActivityObservation,
+) -> String {
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_activity(),
         budget: CollectionBudget { page_bytes: 128 * 1024, total_bytes: 4 * 1024 * 1024, ..Default::default() },
     };
     let source = CollectionDescription { target: target(database), ..template.clone() };
-    let row = ActivityObservation { database: Some(database.into()), ..activity("42") };
+    let row = ActivityObservation { database: Some(database.into()), ..row };
     shared::seal(files, request, source, vec![row.into()], None).observation_id
 }
 

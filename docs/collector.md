@@ -4134,8 +4134,14 @@ but the stage. If the collector knows their connections, these have to be three 
 reads fewer. Then nothing is given up, `/ready` answers 503 with `work-broken`, and one try after at most nine minutes
 shows whether it works again. The reads go on. Tries during that time don't count for the piece.
 
+The stage `analysis` also tests itself, because the later samples of a database wait behind the one that failed. After
+four tries the collector ends the sample without findings. If that can be saved, the sample was at fault and not the stage:
+it is given up, and later samples that fail at the same place get their own four tries. If it can't, all samples stay. A
+sample without findings is a gap, not a good one: no incident ends or opens with it.
+
 The log has the event `work-failed` for the first failure of a piece and once more when it is given up, with the stage,
-the piece and the place in the code. `culprit_collector_work_resting{stage}` counts the pieces that are tried again,
+the piece, the place in the code and, for a sample, its connection and when it was read.
+`culprit_collector_work_resting{stage}` counts the pieces that are tried again,
 `culprit_collector_work_given_up_total{stage}` the ones that were given up since the state directory exists, and
 `culprit_collector_work_broken{stage}` is 1 while a stage is broken.
 

@@ -2,8 +2,13 @@
 //! time and is given up in the end, so it costs only itself and the next start doesn't take it first.
 //!
 //! When different pieces of different connections fail for the same reason one after the other, not they are broken but
-//! what works on them. Then nothing is given up, and one try now and then shows whether it works again.
-use crate::{delivery::recovery::unreachable, ending::Ending, service::FailedWork};
+//! what works on them. Then nothing is given up, and one try now and then shows whether it works again. A stage that can
+//! test itself finds out sooner which of the two it is, because the later pieces all wait behind the one that failed.
+use crate::{
+    delivery::recovery::unreachable,
+    ending::Ending,
+    service::{FailedWork, name_text},
+};
 use culprit_evidence::analytical::answer::has_other_columns;
 use culprit_model::{Error, error::FailureClass, error_detail::OutboxProblem, format, t, valid_digest};
 use culprit_protocol::{FailedPiece, FailedStage};
@@ -76,6 +81,14 @@ stages! {
     Health, "health", None;
 }
 
+impl Stage {
+    /// Whether a piece can also be finished without a result, which is saved in the same way as one. If that works, the
+    /// stage does, however many pieces have failed in it.
+    fn can_test_itself(self) -> bool {
+        matches!(self, Self::Analysis)
+    }
+}
+
 const FIRST_PAUSE_MS: i64 = 60_000;
 const LONGEST_PAUSE_MS: i64 = 8 * FIRST_PAUSE_MS;
 /// By then it would have been tried again. So it left its queue by another way, or the clock of this machine was set back.
@@ -143,6 +156,8 @@ pub struct Piece {
     pub connection: Option<String>,
     /// The others of this group build on it, so they wait as well.
     pub group: Option<String>,
+    /// When the sample of this piece was read, if it is about one.
+    pub read_at: Option<String>,
     pub rule: String,
     pub failures: u32,
     failed_at_ms: i64,
@@ -159,6 +174,9 @@ struct Failures {
     tried: u32,
     rests_until_ms: Option<i64>,
     given_up: u64,
+    /// What failed at this place in the code was finished without a result. So the pieces are at fault there, and not the
+    /// stage.
+    of_pieces: Option<String>,
 }
 impl Failures {
     fn begin_anew(&mut self) {
@@ -202,6 +220,8 @@ pub struct Failed<'a> {
     pub stage: Stage,
     pub piece: &'a str,
     pub connection: Option<&'a str>,
+    /// When its sample was read, if it is about one.
+    pub read_at: Option<&'a str>,
     pub group: Option<&'a str>,
     /// Another try can't end differently.
     pub is_final: bool,
@@ -222,6 +242,7 @@ impl<'a> Failed<'a> {
             stage,
             piece,
             connection: None,
+            read_at: None,
             group: None,
             is_final: false,
             is_own_fault: false,
@@ -268,6 +289,8 @@ impl Failing {
     pub fn failed(&mut self, failed: Failed<'_>, error: &Error, now_ms: i64) -> Fate {
         let rule = rule_of(error);
         let failures = self.0.entry(failed.stage).or_default();
+        let is_of_pieces = failures.of_pieces.as_ref() == Some(&rule);
+        let failed = Failed { is_own_fault: failed.is_own_fault || is_of_pieces, ..failed };
         if !failures.is_recent(now_ms) {
             failures.begin_anew();
         }
@@ -283,11 +306,14 @@ impl Failing {
         let before = before.map_or(0, |before| before.failures);
         // What fails while the whole stage is broken says nothing about this piece.
         let tries = if is_broken { before.max(1) } else { before.saturating_add(1) };
-        let is_over = was_over || !is_broken && limit.is_some_and(|limit| tries >= limit);
+        // Another piece showed that. Whether it's still true, this one has to show after its own tries.
+        let is_tested = is_of_pieces && failed.stage.can_test_itself();
+        let is_over = was_over || !is_broken && !is_tested && limit.is_some_and(|limit| tries >= limit);
         failures.pieces.retain(|_, piece| piece.given_up || is_near(piece.failed_at_ms, now_ms));
         let piece = Piece {
             connection: failed.connection.map(str::to_owned),
             group: failed.group.map(str::to_owned),
+            read_at: failed.read_at.map(str::to_owned),
             rule,
             failures: tries,
             failed_at_ms: now_ms,
@@ -313,6 +339,33 @@ impl Failing {
             oldest.map(|id| pieces.remove(&id));
         }
         if is_over { Fate::GivenUp { failures: tries } } else { Fate::Rests { failures: tries, until_ms } }
+    }
+
+    /// Whether whoever works on this piece has to try to finish it without a result, although it isn't given up. That shows
+    /// what is at fault: the stage, or only this piece. Either the whole stage seems to be broken and has had as many tries
+    /// as a piece gets, or this piece has had them itself at a place where others were at fault before.
+    pub fn has_to_test_itself(&self, stage: Stage, piece: &str) -> bool {
+        let (Some(failures), Some(tries)) = (self.0.get(&stage), stage.tries()) else { return false };
+        let is_at_that_place = |piece: &&Piece| failures.of_pieces.as_ref() == Some(&piece.rule);
+        let had_its_tries =
+            failures.pieces.get(piece).filter(is_at_that_place).is_some_and(|piece| piece.failures >= tries);
+        stage.can_test_itself() && (failures.tried >= tries || had_its_tries)
+    }
+
+    /// Somebody tried to finish this piece without a result. If that is saved, the stage works and the piece is given up.
+    /// Otherwise the stage is at fault, and the piece gets its tries again. Returns whether it is given up only now.
+    pub fn finished_without(&mut self, stage: Stage, piece: &str, is_saved: bool) -> bool {
+        let failures = self.0.entry(stage).or_default();
+        let Some(piece) = failures.pieces.get_mut(piece) else { return false };
+        failures.of_pieces = is_saved.then(|| piece.rule.clone());
+        if !is_saved {
+            piece.failures = 1;
+            return false;
+        }
+        let is_news = !std::mem::replace(&mut piece.given_up, true);
+        failures.given_up += u64::from(is_news);
+        failures.begin_anew();
+        is_news
     }
 
     /// This piece is done. Whether that changes anything.
@@ -417,7 +470,10 @@ impl Failing {
 
 /// Every stage, with what failed in it. Each stage is in one of these lists.
 pub fn stages(lists: &[Failing], now_ms: i64) -> Vec<FailedStage> {
-    let example = |(piece, failed): (&str, &Piece)| FailedPiece { piece: piece.into(), rule: failed.rule.clone() };
+    let example = |(piece, failed): (&str, &Piece)| {
+        let Piece { connection, read_at, rule, .. } = failed.clone();
+        FailedPiece { piece: piece.into(), connection, read_at, rule }
+    };
     let of = |&stage: &Stage| {
         let resting = || lists.iter().flat_map(|list| list.resting(stage, now_ms));
         let given_up = || lists.iter().flat_map(|list| list.given_up_today(stage, now_ms));
@@ -435,6 +491,15 @@ pub fn stages(lists: &[Failing], now_ms: i64) -> Vec<FailedStage> {
     Stage::ALL.iter().map(of).collect()
 }
 
+/// A piece has a name that says nothing to a person. So its database and the time of its sample follow, if it has them.
+///
+/// Only a person chose the name of the connection. The piece is an ID or a digest that the collector made, and a rule is
+/// always a place in the code or the name of an error code, so neither can hold what a server or a person wrote.
+fn named(piece: &str, connection: Option<&str>, read_at: Option<&str>) -> String {
+    let more = connection.map(name_text).into_iter().chain(read_at.map(str::to_owned)).collect::<Vec<_>>();
+    if more.is_empty() { piece.to_owned() } else { format!("{piece} ({})", more.join(", ")) }
+}
+
 /// What an operator reads about a stage in which something failed lately.
 pub fn sentence(failed: &FailedStage) -> Option<String> {
     let stage = failed.stage.as_str();
@@ -444,13 +509,13 @@ pub fn sentence(failed: &FailedStage) -> Option<String> {
         }
         return Some(t!("collector.ready.work_broken", stage = stage, rule = rule.as_str()));
     }
-    let FailedPiece { piece, rule } = failed.example.as_ref()?;
+    let FailedPiece { piece, connection, read_at, rule } = failed.example.as_ref()?;
     Some(t!(
         "collector.ready.work_failing",
         stage = stage,
         resting = format::count(f64::from(failed.resting)),
         given_up = format::count(f64::from(failed.given_up_today)),
-        piece = piece.as_str(),
+        piece = named(piece, connection.as_deref(), read_at.as_deref()),
         rule = rule.as_str()
     ))
 }
@@ -458,7 +523,8 @@ pub fn sentence(failed: &FailedStage) -> Option<String> {
 impl FailedWork {
     /// What the log says of a piece when it fails for the first time, and when it's given up.
     pub fn sentence(&self) -> String {
-        let (stage, piece, rule) = (self.stage.word(), self.piece.as_str(), self.rule.as_str());
+        let (stage, rule) = (self.stage.word(), self.rule.as_str());
+        let piece = named(&self.piece, self.connection.as_deref(), self.read_at.as_deref());
         match self.given_up {
             false => t!("outbox.work_failed", stage = stage, piece = piece, rule = rule),
             true if self.out_of_time => t!("outbox.work_out_of_time", stage = stage, piece = piece),

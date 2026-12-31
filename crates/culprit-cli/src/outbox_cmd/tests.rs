@@ -148,7 +148,8 @@ fn the_status_names_every_capture_that_waits_for_an_operator_and_why() {
 #[test]
 fn the_status_says_in_one_line_what_failed_in_each_stage() {
     use culprit_protocol::{FailedPiece, FailedStage};
-    let example = Some(FailedPiece { piece: "a-sample".into(), rule: "test.rule".into() });
+    let example =
+        Some(FailedPiece { piece: "a-sample".into(), connection: None, read_at: None, rule: "test.rule".into() });
     let failed =
         FailedStage { stage: "analysis".into(), resting: 2, given_up_today: 1, given_up: 9, ..Default::default() };
     assert_eq!(failed_work_sentence(&failed), None, "it says nothing without an example");

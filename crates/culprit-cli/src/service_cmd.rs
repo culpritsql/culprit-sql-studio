@@ -550,11 +550,11 @@ impl ServiceReporter for Reporter<'_> {
         Ok(())
     }
     fn work_failed(&self, work: &FailedWork) -> Result<()> {
-        let FailedWork { stage, piece, connection, rule, out_of_time, given_up } = work;
+        let FailedWork { stage, piece, connection, read_at, rule, out_of_time, given_up } = work;
         if self.out.format() == Format::Json {
             return self.out.event(serde_json::json!({
-                "kind":"work-failed","stage":stage,"piece":piece,"connection":connection,"rule":rule,"out_of_time":out_of_time,
-                "given_up":given_up
+                "kind":"work-failed","stage":stage,"piece":piece,"connection":connection,"read_at":read_at,"rule":rule,
+                "out_of_time":out_of_time,"given_up":given_up
             }));
         }
         self.out.warning(&work.sentence());
@@ -1269,6 +1269,7 @@ mod tests {
             stage: Stage::AskedQuestions,
             piece: "question".into(),
             connection: Some("orders".into()),
+            read_at: Some("2026-01-01T00:00:00Z".into()),
             rule: "fixture.rule".into(),
             out_of_time: given_up,
             given_up,
@@ -1279,7 +1280,7 @@ mod tests {
         let expected = [false, true].map(|given_up| {
             serde_json::json!({
                 "kind":"work-failed","stage":"asked-questions","piece":"question","connection":"orders",
-                "rule":"fixture.rule","out_of_time":given_up,"given_up":given_up
+                "read_at":"2026-01-01T00:00:00Z","rule":"fixture.rule","out_of_time":given_up,"given_up":given_up
             })
         });
         assert_eq!(read_events(output), expected);

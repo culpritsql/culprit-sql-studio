@@ -2,7 +2,7 @@
 use crate::{
     delivery::{journal::DeliveryJournal, recovery::EvidenceProblem, worker::DeliveryWorker},
     ending::Ended,
-    failing::{Failed, Fate, Stage, rule_of},
+    failing::{Failed, Stage, rule_of},
 };
 use culprit_model::{CaptureIdentity, DatabaseIdentity, DatabaseLocation, Error, Result};
 use culprit_model::{format, t};
@@ -44,6 +44,8 @@ pub struct FailedWork {
     /// The sample, the hour, the question or the range. For work that comes back anyway, the word of its stage.
     pub piece: String,
     pub connection: Option<String>,
+    /// When its sample was read.
+    pub read_at: Option<String>,
     /// The place in the code that reported the error.
     pub rule: String,
     /// It didn't end within the collector's own limit.
@@ -52,14 +54,15 @@ pub struct FailedWork {
     pub given_up: bool,
 }
 impl FailedWork {
-    pub fn new(failed: Failed<'_>, error: &Error, fate: Fate) -> Self {
+    pub fn new(failed: Failed<'_>, error: &Error, given_up: bool) -> Self {
         Self {
             stage: failed.stage,
             piece: failed.piece.into(),
             connection: failed.connection.map(str::to_owned),
+            read_at: failed.read_at.map(str::to_owned),
             rule: rule_of(error),
             out_of_time: failed.out_of_time,
-            given_up: fate.is_given_up(),
+            given_up,
         }
     }
 }

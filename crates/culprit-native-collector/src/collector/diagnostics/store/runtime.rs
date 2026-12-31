@@ -6,7 +6,7 @@ use crate::collector::{
     diagnostics::Inputs,
     outbox::{
         ChosenInput, DiagnosticCheckpointPage, DiagnosticInput, DiagnosticInputState, DiagnosticUpdate, Files,
-        OriginalHistoryWitness, Outbox, PassedOver, UnusableAnswer,
+        OriginalHistoryWitness, Outbox, PassedOver, SampleOf, UnusableAnswer,
     },
 };
 use culprit_core::{collector_diagnostics::Diagnosis, telemetry::*};
@@ -361,6 +361,11 @@ impl Outbox {
     pub(crate) async fn load_input(&self, observation_id: &str) -> Result<Box<DiagnosticInput>> {
         let id = observation_id.to_owned();
         self.files.run(|| move |files| files.diagnostic_input(&id, DIAGNOSTIC_CONTROLLER_VERSION).map(Box::new)).await
+    }
+
+    pub(crate) async fn sample_of(&self, observation_id: &str) -> Result<Option<SampleOf>> {
+        let id = observation_id.to_owned();
+        self.files.run(|| move |files| files.sample_of(&id)).await
     }
 
     /// Consume only sealed native evidence; this path never creates a native source session.

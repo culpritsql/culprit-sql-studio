@@ -107,11 +107,22 @@ impl ServiceRecords {
             (failing.knows(failed.stage, failed.piece), failing.failed(failed, error, now))
         };
         if !is_known || fate.is_given_up() {
-            let work = FailedWork::new(failed, error, fate);
-            self.untold.send_modify(|untold| untold.extend((untold.len() < MAX_UNTOLD).then_some(work)));
+            self.tell(FailedWork::new(failed, error, fate.is_given_up()));
         }
         self.save(FAILING, self.failing.to_json()).await?;
         Ok(fate)
+    }
+
+    /// Somebody tried to finish it without a result, and `is_saved` says whether that worked.
+    pub(crate) async fn finished_without(&self, failed: Failed<'_>, error: &Error, is_saved: bool) -> Result<()> {
+        if self.failing.lock().finished_without(failed.stage, failed.piece, is_saved) {
+            self.tell(FailedWork::new(failed, error, true));
+        }
+        self.save(FAILING, self.failing.to_json()).await
+    }
+
+    fn tell(&self, work: FailedWork) {
+        self.untold.send_modify(|untold| untold.extend((untold.len() < MAX_UNTOLD).then_some(work)));
     }
 
     pub async fn went_well(&self, stage: Stage, piece: &str) -> Result<()> {

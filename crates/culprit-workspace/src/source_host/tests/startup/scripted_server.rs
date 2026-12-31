@@ -207,6 +207,8 @@ pub(super) struct Server {
     pub(super) lacks: Option<Right>,
     /// The login may not read this view at all.
     pub(super) refuses: Option<&'static str>,
+    /// It accepts no connection from the first of these times to the other one.
+    pub(super) away: Option<(DateTime<Utc>, DateTime<Utc>)>,
     /// The numbers with which this server isn't as idle as the others when a read asks for its load.
     pub(super) load: Vec<(&'static str, Val)>,
     /// When a read asked for it.
@@ -257,6 +259,7 @@ impl Server {
             scripts: vec![],
             lacks: None,
             refuses: None,
+            away: None,
             load: vec![],
             load_checks: vec![],
             work: None,
@@ -413,6 +416,13 @@ impl Server {
         results: usize,
     ) -> std::result::Result<Vec<Vec<NativeRow>>, ScriptError> {
         let now = clock::now();
+        if self.away.is_some_and(|(from, until)| (from..until).contains(&now)) {
+            self.followup.clear();
+            let nobody =
+                culprit_model::Error::new(culprit_model::ErrorCode::ConnectionFailed, "nobody answers at this address");
+            let why = culprit_model::ErrorDetail::CollectionStopped(CollectionStop::NoConnection);
+            return Err(ScriptError::Source(nobody.with_detail(why)));
+        }
         let before = self.statements.last().map_or("", |(sql, _)| sql.as_str());
         let script = self.scripts.iter().copied().find(|script| (script.asks)(before, sql));
         self.statements.push((sql.into(), parameters.len()));

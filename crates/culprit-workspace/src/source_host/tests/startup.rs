@@ -60,6 +60,8 @@ mod short_waits;
 mod slow_history;
 #[cfg(all(feature = "mssql", debug_assertions))]
 mod slow_preparation;
+#[cfg(all(feature = "mssql", debug_assertions))]
+mod source_away;
 mod stopped_catalogs;
 mod troubled_pool;
 mod unfinished_restore;

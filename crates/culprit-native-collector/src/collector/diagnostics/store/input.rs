@@ -3,8 +3,8 @@ use crate::collector::{
     delivery::recovery::too_large,
     diagnostics::Inputs,
     outbox::{
-        ChosenInput, LostDiagnosis, PassedOver, SelectedInput, UnusableAnswer, completed_capture::CompletedCapture,
-        is_missing, queue_room,
+        ChosenInput, LostDiagnosis, PassedOver, SampleOf, SelectedInput, UnusableAnswer,
+        completed_capture::CompletedCapture, is_missing, queue_room,
     },
     synthesis::SynthesisCapture,
 };
@@ -249,6 +249,16 @@ impl CaptureStore {
     /// What this input is a read of. It says that without the rows.
     pub(in crate::collector::diagnostics) fn diagnostic_source(&self, id: &str) -> Result<CollectionDescription> {
         decode(&self.acknowledgement(id)?.source)
+    }
+
+    /// Whose sample this is, for whoever has to look for it. Also of one that can't be loaded.
+    pub(super) fn sample_of(&self, id: &str) -> Result<Option<SampleOf>> {
+        let Some(input) = self.journal.with_conn(|conn| stored::contents(conn, id))? else { return Ok(None) };
+        let source = decode::<CollectionDescription>(&input.source).ok();
+        let window = source.as_ref().and_then(|source| source.observation.envelope().observation_window());
+        let read_at =
+            window.and_then(|(_, until)| culprit_model::UtcInstant::parse(until).ok()).map(|at| at.to_string());
+        Ok(Some(SampleOf { connection: input.connection, read_at }))
     }
 
     pub(crate) fn diagnostic_input(&mut self, id: &str, controller_version: u32) -> Result<DiagnosticInput> {

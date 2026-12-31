@@ -42,6 +42,13 @@ pub(crate) struct SelectedInput {
     pub target: Option<String>,
 }
 
+/// The database that a sample is about, and when it was read.
+#[derive(Debug)]
+pub(crate) struct SampleOf {
+    pub connection: String,
+    pub read_at: Option<String>,
+}
+
 /// What the choice of the next input passes over.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct PassedOver {

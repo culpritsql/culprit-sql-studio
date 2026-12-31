@@ -21,12 +21,12 @@ fn page(number: u32) -> ActivityObservation {
     row
 }
 
-fn database() -> CollectionTarget {
+pub(super) fn database() -> CollectionTarget {
     let engine = culprit_portable_roster::engine_ids::MSSQL;
     culprit_model::DatabaseIdentity::server(engine, "db", "fixture.invalid", 1433, None).into()
 }
 
-fn poll_at(minute: u32, epoch: Option<&str>, coverage: StateSourceCoverage) -> CollectionDescription {
+pub(super) fn poll_at(minute: u32, epoch: Option<&str>, coverage: StateSourceCoverage) -> CollectionDescription {
     let at = |second| polled_at(minute * 60 + second);
     let member = SharedResourceIdentity {
         engine: culprit_portable_roster::engine_ids::MSSQL,
@@ -54,6 +54,16 @@ fn poll_at(minute: u32, epoch: Option<&str>, coverage: StateSourceCoverage) -> C
             coverage,
         }),
     }
+}
+
+/// Seals a poll that saw sessions waiting for these pages.
+pub(super) fn sealed(files: &mut Files, source: CollectionDescription, pages: &[u32]) -> CaptureIdentity {
+    let request = CollectionRequest {
+        subject: CollectionSubject::Database,
+        selection: CollectionSelection::plain_activity(),
+        budget: CollectionBudget { page_bytes: 128 * 1024, total_bytes: 4 * 1024 * 1024, ..Default::default() },
+    };
+    seal(files, request, source, pages.iter().map(|number| page(*number).into()).collect(), None)
 }
 
 struct Collector {
@@ -87,17 +97,11 @@ impl Collector {
         epoch: Option<&str>,
         says: impl Fn(StateSourceCoverage) -> StateSourceCoverage,
     ) -> DiagnosticCheckpoint {
-        let rows: Vec<_> = pages.iter().map(|number| TelemetryRecord::from(page(*number))).collect();
-        let count = u32::try_from(rows.len()).unwrap();
+        let count = u32::try_from(pages.len()).unwrap();
         let source = poll_at(minute, epoch, says(StateSourceCoverage::observed("activity".into(), count, true)));
         let poll = || {
-            let (source, rows) = (source.clone(), rows.clone());
-            let request = CollectionRequest {
-                subject: CollectionSubject::Database,
-                selection: CollectionSelection::plain_activity(),
-                budget: CollectionBudget { page_bytes: 128 * 1024, total_bytes: 4 * 1024 * 1024, ..Default::default() },
-            };
-            move |files: &mut Files| Ok(seal(files, request, source, rows, None))
+            let (source, pages) = (source.clone(), pages.to_vec());
+            move |files: &mut Files| Ok(sealed(files, source, &pages))
         };
         let taken = self.outbox.files.run(poll).await.unwrap();
 

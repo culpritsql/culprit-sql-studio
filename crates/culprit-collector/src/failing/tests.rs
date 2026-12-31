@@ -221,6 +221,78 @@ fn in_a_broken_stage_a_new_piece_goes_first_and_then_the_others_in_turn() {
     assert_eq!(tries, [1, 1, 1], "what failed while the stage was broken doesn't count");
 }
 
+/// The later samples of a database all wait behind the one that fails, so no other piece could show that the stage works.
+#[test]
+fn an_analysis_that_seems_to_be_broken_tests_itself_after_its_tries_and_the_other_stages_never_do() {
+    for (stage, tests) in [(Stage::Analysis, true), (Stage::Archive, false), (Stage::Questions, false)] {
+        let mut failing = Failing::default();
+        let mut now = NOW;
+        for (tried, piece) in (1..).zip(["a", "b", "c", "a", "b", "c"]) {
+            let fate = failing.failed(Failed::new(stage, piece), &damaged(), now);
+            assert!(!fate.is_given_up(), "{stage:?} {tried}: {fate:?}");
+            // The third one shows that the stage is broken, and with it these are its first four tries.
+            assert_eq!(failing.has_to_test_itself(stage, piece), tests && tried == 6, "{stage:?} {tried}");
+            now = failing.0[&stage].rests_until_ms.unwrap_or(now);
+        }
+        assert!(failing.broken(stage, now).is_some());
+    }
+}
+
+/// While the stage seems to be broken, each try comes after its rest. Several at once would count as one.
+fn fail_until(failing: &mut Failing, piece: &str, tries: u32, now: &mut i64) {
+    for tried in 1..=tries {
+        assert!(!failing.has_to_test_itself(Stage::Analysis, piece), "{piece} {tried}");
+        let fate = failing.failed(Failed::new(Stage::Analysis, piece), &damaged(), *now);
+        assert!(!fate.is_given_up(), "{piece} {tried}: {fate:?}");
+        *now = failing.0[&Stage::Analysis].rests_until_ms.unwrap_or(*now);
+    }
+    assert!(failing.has_to_test_itself(Stage::Analysis, piece), "{piece}");
+}
+
+#[test]
+fn a_sample_that_can_end_without_findings_was_at_fault_and_the_next_ones_cost_only_themselves() {
+    let mut failing = Failing::default();
+    for piece in ["a", "b"] {
+        failing.failed(Failed::new(Stage::Analysis, piece), &damaged(), NOW);
+    }
+    let mut now = NOW;
+    fail_until(&mut failing, "c", 4, &mut now);
+    assert!(failing.finished_without(Stage::Analysis, "c", true), "it's news");
+    assert!(!failing.finished_without(Stage::Analysis, "c", true), "and only once");
+    assert_eq!((failing.broken(Stage::Analysis, now), failing.given_up_in_all(Stage::Analysis)), (None, 1));
+    assert!(failing.given_up(Stage::Analysis, "c").is_some() && !failing.stage_waits(Stage::Analysis, now));
+    // The stage isn't blamed any more for what fails there. The first two already had one try.
+    let mut failing: Failing = serde_json::from_str(&serde_json::to_string(&failing).unwrap()).unwrap();
+    for (over, (piece, tries)) in (2..).zip([("a", 3), ("b", 3), ("d", 4), ("e", 4)]) {
+        fail_until(&mut failing, piece, tries, &mut now);
+        assert!(failing.broken(Stage::Analysis, now).is_none());
+        failing.finished_without(Stage::Analysis, piece, true);
+        assert_eq!(failing.given_up_in_all(Stage::Analysis), over);
+    }
+    // Another place in the code says nothing about the pieces.
+    for piece in ["f", "g", "h"] {
+        failing.failed(Failed::new(Stage::Analysis, piece), &other(), now);
+    }
+    assert!(failing.broken(Stage::Analysis, now).is_some());
+}
+
+/// The disk is full or damaged. Then no sample may be lost, whatever an earlier one showed.
+#[test]
+fn a_sample_that_cannot_even_end_without_findings_stays_and_the_stage_is_at_fault() {
+    let mut failing = Failing::default();
+    failing.failed(Failed::new(Stage::Analysis, "bad"), &damaged(), NOW);
+    assert!(failing.finished_without(Stage::Analysis, "bad", true));
+    let mut now = NOW;
+    fail_until(&mut failing, "a", 4, &mut now);
+    assert_eq!(now, NOW, "the stage has no rest, because an earlier piece was at fault");
+    assert!(!failing.finished_without(Stage::Analysis, "a", false));
+    for piece in ["a", "b", "c"] {
+        assert!(!failing.failed(Failed::new(Stage::Analysis, piece), &damaged(), NOW).is_given_up(), "{piece}");
+    }
+    assert!(failing.broken(Stage::Analysis, NOW).is_some());
+    assert_eq!(failing.given_up_in_all(Stage::Analysis), 1);
+}
+
 /// Each success of another piece ends the row, so the stage is broken only for a moment again and again.
 #[test]
 fn three_bad_pieces_among_good_ones_are_given_up_and_the_good_ones_go_on() {
@@ -398,8 +470,8 @@ fn work_without_time_asks_for_a_faster_machine_and_never_for_a_report() {
         let failed = |piece| Failed { out_of_time, ..Failed::new(Stage::Synthesis, piece) };
         let mut failing = Failing::default();
         let first = failing.failed(failed("a"), &damaged(), NOW);
-        let rests = FailedWork::new(failed("a"), &damaged(), first).sentence();
-        let given_up = FailedWork::new(failed("a"), &damaged(), Fate::GivenUp { failures: 6 }).sentence();
+        let rests = FailedWork::new(failed("a"), &damaged(), first.is_given_up()).sentence();
+        let given_up = FailedWork::new(failed("a"), &damaged(), true).sentence();
         failing.failed(failed("b"), &damaged(), NOW);
         failing.failed(failed("c"), &damaged(), NOW);
         // What was saved says the same after a restart.
@@ -414,6 +486,29 @@ fn work_without_time_asks_for_a_faster_machine_and_never_for_a_report() {
         }
         assert!(rests.contains("tried again") && !rests.contains("report"), "{rests}");
     }
+}
+
+/// Somebody wrote an address with its password where the name belongs, and a line break, an escape sequence and a mark that
+/// turns the reading direction around.
+#[test]
+fn a_sentence_shows_the_name_of_a_connection_without_its_password_and_on_one_line() {
+    let name = "orders\n\u{1b}[2J\u{202e} postgres://app:hunter2@db.example/orders";
+    let failed = |piece| {
+        let failed = Failed { read_at: Some("2026-01-01T00:00:00+00:00"), ..Failed::new(Stage::Analysis, piece) };
+        failed.of(name)
+    };
+    let mut failing = Failing::default();
+    failing.failed(failed("a-sample"), &damaged(), NOW);
+    let of_the_stage = stages(&[failing], NOW).into_iter().find(|stage| stage.example.is_some()).unwrap();
+    let in_the_log = [false, true].map(|given_up| FailedWork::new(failed("a-sample"), &damaged(), given_up));
+    for text in [sentence(&of_the_stage).unwrap(), in_the_log[0].sentence(), in_the_log[1].sentence()] {
+        assert!(text.contains(&format!("a-sample ({}, 2026-01-01T00:00:00+00:00)", name_text(name))), "{text}");
+        assert!(text.contains("orders") && text.contains("db.example"), "somebody has to recognize it: {text}");
+        assert!(!text.contains("hunter2") && !text.contains(['\n', '\u{1b}', '\u{202e}']), "{text:?}");
+    }
+    // Whoever reads JSON looks the connection up by its exact name.
+    let connection = of_the_stage.example.and_then(|example| example.connection);
+    assert_eq!((connection.as_deref(), in_the_log[0].connection.as_deref()), (Some(name), Some(name)));
 }
 
 #[test]
