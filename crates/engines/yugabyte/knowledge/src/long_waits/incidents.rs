@@ -41,7 +41,7 @@ pub struct HeldRows {
 impl DeclaredCase for SlowStorage {
     const KIND: CaseKind<Self> = CaseKind {
         opened_by: OPENED_BY,
-        asks: Asks::OwnReport,
+        asks: Asks::Reads(&["yugabyte.node-work"]),
         limit: LIMIT,
         responsible: crate::who::STORAGE_WAIT,
         names: &[],
@@ -128,14 +128,19 @@ impl LongWait {
     /// Otherwise it opens nothing, because healthy work looks the same: a scan of a large table shows one read after the
     /// other, and a statement that calls a function or a trigger for each row shows one change of a row after the other.
     pub fn incident(&self) -> Option<YugabyteDiagnosticIncident> {
+        if let WaitedFor::Row { .. } = self.waited_for {
+            return Some(YugabyteDiagnosticIncident::YsqlLockWait(HeldRows { node: self.node.clone() }));
+        }
+        let node = self.slow_node()?.to_owned();
+        Some(YugabyteDiagnosticIncident::YsqlStorageWait(SlowStorage { node }))
+    }
+
+    /// The node whose storage was slow at that time. It isn't always the one that tells of the wait.
+    pub fn slow_node(&self) -> Option<&str> {
         match &self.waited_for {
-            WaitedFor::Storage { node, .. } | WaitedFor::Unknown { slow_node: Some(node), .. } => {
-                Some(YugabyteDiagnosticIncident::YsqlStorageWait(SlowStorage { node: node.clone() }))
-            }
-            WaitedFor::Row { .. } => {
-                Some(YugabyteDiagnosticIncident::YsqlLockWait(HeldRows { node: self.node.clone() }))
-            }
-            WaitedFor::Unknown { slow_node: None, .. } => None,
+            WaitedFor::Storage { node, .. } => Some(node),
+            WaitedFor::Unknown { slow_node, .. } => slow_node.as_deref(),
+            WaitedFor::Row { .. } => None,
         }
     }
 

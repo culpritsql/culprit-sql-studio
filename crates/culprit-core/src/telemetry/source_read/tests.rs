@@ -18,7 +18,9 @@ use crate::telemetry::{
 };
 use crate::telemetry::{EngineSignal, MssqlDiagnosticSignal, WaitingRequest};
 use culprit_model::plan::digest;
-use culprit_model::{CaptureIdentity, CaptureRevision, NativeIdentity, SourceContinuity, StateSourceCoverage};
+use culprit_model::{
+    CaptureIdentity, CaptureRevision, NativeIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
+};
 use culprit_model::{MeasurementScope, identity::DatabaseIdentity};
 use culprit_model::{
     identity::SessionLifecycle,
@@ -996,8 +998,13 @@ fn no_question_is_answered_by_a_database_that_has_changed_its_role() {
         let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut original.partition else { panic!() };
         database.engine = question.admission_owner().unwrap_or(culprit_portable_roster::engine_ids::MSSQL);
         member.engine = database.engine.clone();
-        let writable = question.policy().authority != ReadAuthority::ReadableSecondary;
+        let authority = question.policy().authority;
+        let writable = authority != ReadAuthority::ReadableSecondary;
         original.database_writable = Some(writable);
+        if authority == ReadAuthority::Node {
+            member.kind = SharedResourceKind::Node;
+            original.database_writable = None;
+        }
         let execution = SourceReadExecutionScope::from_context(question, &original).unwrap();
         assert!(execution.matches_original_context(&original), "{question:?}");
         original.database_writable = Some(!writable);

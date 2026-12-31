@@ -4,7 +4,7 @@ use super::super::Investigations;
 use super::{
     recorded::original_incident,
     runtime::Runtime,
-    source_reads::{group_members, query_history, temporary, workers},
+    source_reads::{group_members, node_work, query_history, temporary, workers},
     support::{Harness, WITHOUT_RECIPES, assert_no_lost_change, boxed},
 };
 use crate::collector::outbox::pass;
@@ -14,6 +14,7 @@ use culprit_model::SharedResourceKind;
 use culprit_mssql::dataset::IncidentFamily;
 use culprit_mysql_knowledge::incidents::MysqlIncidentFamily;
 use culprit_protocol::{CollectionTarget, collector_fleet::DiagnosticAnalysisIssue};
+use culprit_yugabyte_knowledge::diagnostic_incident::YugabyteIncidentFamily;
 use std::time::Duration;
 
 const MINUTE: Duration = Duration::from_secs(60);
@@ -27,6 +28,8 @@ enum Place {
     Hours,
     /// Any other read of a database.
     DatabaseRead,
+    /// What such a read says about the whole database. Only the read itself names the server that answered.
+    WholeDatabase,
     /// The log of the queries that ended.
     EndedQueries,
     Server,
@@ -41,7 +44,8 @@ impl Place {
         Some(match self {
             Self::Poll => Self::Hours,
             Self::Hours => Self::DatabaseRead,
-            Self::DatabaseRead => Self::EndedQueries,
+            Self::DatabaseRead => Self::WholeDatabase,
+            Self::WholeDatabase => Self::EndedQueries,
             Self::EndedQueries => Self::Server,
             Self::Server => Self::Node,
             Self::Node => Self::Pool,
@@ -76,10 +80,11 @@ impl Place {
                     | MysqlIncidentFamily::ThreadPool
                     | MysqlIncidentFamily::Galera => return None,
                 },
+                DiagnosticSourceKind::Provider(ProviderIncidentSource::Yugabyte(family)) => match family {
+                    YugabyteIncidentFamily::Operational => Self::WholeDatabase,
+                },
                 DiagnosticSourceKind::Provider(
-                    ProviderIncidentSource::Mssql(_)
-                    | ProviderIncidentSource::Postgres(_)
-                    | ProviderIncidentSource::Yugabyte(_),
+                    ProviderIncidentSource::Mssql(_) | ProviderIncidentSource::Postgres(_),
                 )
                 | DiagnosticSourceKind::NativeFailures
                 | DiagnosticSourceKind::QueryHistory
@@ -110,6 +115,7 @@ impl Place {
             Self::DatabaseRead => {
                 boxed(|| async { Runtime::from_fixture(temporary::fixture(true, true).await).await }).await
             }
+            Self::WholeDatabase => boxed(|| async { Runtime::from_fixture(node_work::fixture().await).await }).await,
             Self::EndedQueries => boxed(|| async { original_incident().await.0 }).await,
             Self::Server => shared(SharedResourceKind::Instance).await,
             Self::Node => shared(SharedResourceKind::Node).await,

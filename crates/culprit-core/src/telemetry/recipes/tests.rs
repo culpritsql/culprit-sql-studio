@@ -190,13 +190,18 @@ fn every_question_of_every_engine_can_go_to_a_server_that_hides_its_start() {
     for question in SourceReadQuestion::all() {
         let authority = question.policy().authority;
         let of_server = if let ReadAuthority::LocalOrShared(kinds) = authority { kinds } else { &[] };
+        let is_node = authority == ReadAuthority::Node;
         let engines = roster.engines().map(|engine| engine.id()).filter(|engine| question.accepts_engine(engine));
         for (engine, shared) in engines.flat_map(|engine| {
             [None].into_iter().chain(of_server.iter().map(Some)).map(move |kind| (engine.clone(), kind))
         }) {
             let server = SharedResourceIdentity {
                 engine: engine.clone(),
-                kind: shared.copied().unwrap_or(SharedResourceKind::Instance),
+                kind: shared.copied().unwrap_or(if is_node {
+                    SharedResourceKind::Node
+                } else {
+                    SharedResourceKind::Instance
+                }),
                 namespace: NativeIdentity::new("fixture.invalid"),
                 native: NativeIdentity::new("one"),
             };
@@ -214,7 +219,8 @@ fn every_question_of_every_engine_can_go_to_a_server_that_hides_its_start() {
                     },
                     observed_from: "2026-07-12T12:00:00Z".into(),
                     observed_until: "2026-07-12T12:00:01Z".into(),
-                    database_writable: shared.is_none().then_some(authority != ReadAuthority::ReadableSecondary),
+                    database_writable: (shared.is_none() && !is_node)
+                        .then_some(authority != ReadAuthority::ReadableSecondary),
                 };
                 assert!(context.is_valid(), "{question:?}: {context:?}");
                 SourceReadExecutionScope::from_context(question, &context)

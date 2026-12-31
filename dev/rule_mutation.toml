@@ -22,6 +22,10 @@ reason = "It needs a whole request and a whole capture, and only Core has both. 
 rule = '''crates/culprit-protocol/src/activity.rs `50` to `151` in `pub const FIRST_OF_EACH_KIND: usize = 50;`'''
 reason = "Each engine has kinds of its own, and only it knows how many fit into its list. culprit-mssql's a_crowd_of_one_kind_leaves_places_for_the_first_of_the_others notices it"
 
+[[survivor]]
+rule = '''crates/engines/yugabyte/knowledge/src/source_question/answers.rs `==` to `!=` in `let is_same = Self::node_work_in(read)? == **answer;`'''
+reason = "Only Core opens a capture again. culprit-native-collector's source_reads::node_work notices it"
+
 # Answers of an engine that no test of Core notices when they stop, each with the reason. `rule_mutation.py --answers` fails
 # over every other one, and over an entry here that a test notices by now.
 

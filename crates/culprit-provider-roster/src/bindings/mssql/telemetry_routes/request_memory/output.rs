@@ -89,7 +89,7 @@ async fn foreign_execution_stops_before_layout_or_grants_and_a_final_clock_or_me
         panic!("expected source-read selection")
     };
     let SourceReadExecutionScope::Local(scope) = execution.as_mut() else { panic!("expected local execution scope") };
-    scope.database_writable = false;
+    scope.database_writable = Some(false);
     assert!(GrantRequest::prepare(&request).is_err());
 
     let request = output_request().await;

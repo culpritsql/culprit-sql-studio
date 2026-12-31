@@ -3,5 +3,6 @@ import type { MssqlDataset } from "./MssqlDataset";
 import type { MysqlDataset } from "./MysqlDataset";
 import type { PostgresDataset } from "./PostgresDataset";
 import type { SqliteDataset } from "./SqliteDataset";
+import type { YugabyteDataset } from "./YugabyteDataset";
 
-export type NativeDataset = { "mssql": MssqlDataset } | { "postgres": PostgresDataset } | { "mysql": MysqlDataset } | { "sqlite": SqliteDataset };
+export type NativeDataset = { "mssql": MssqlDataset } | { "postgres": PostgresDataset } | { "yugabyte": YugabyteDataset } | { "mysql": MysqlDataset } | { "sqlite": SqliteDataset };

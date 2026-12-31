@@ -2,6 +2,7 @@
 
 use crate::{
     YugabyteCheck,
+    capture_dataset::YugabyteCaptureDataset,
     evidence::{
         YB_SERVERS_METRICS_SOURCE, YB_TERMINATED_QUERIES_SOURCE, YSQL_ASH_SOURCE, YugabyteFact,
         rows::{OwnRow, ended_query},
@@ -44,7 +45,7 @@ where
     type Recorded = Infallible;
     type Catalog = Self;
 
-    fn use_in_scan(source: SavedSource<Infallible>) -> ScanAnswer<Self, Source, Row> {
+    fn use_in_scan(source: SavedSource<YugabyteCaptureDataset>) -> ScanAnswer<Self, Source, Row> {
         match source {
             SavedSource::Activity => ScanUse::EvidenceOnly(EvidenceUse::Incidents),
             SavedSource::QueryHistory | SavedSource::ResourceHistory | SavedSource::DeadlockHistory => {
@@ -63,16 +64,16 @@ where
                 | ReadableSecondaryRecovery
                 | NativeFailures
                 | Jobs => ScanUse::NotCollected,
-                Native(dataset) => match dataset {},
+                Native(YugabyteCaptureDataset::NodeWork) => ScanUse::EvidenceOnly(EvidenceUse::Incidents),
             },
         }
     }
 
-    fn use_for_a_server(_: SavedSource<Infallible>) -> Option<ScanAnswer<Self, Source, Row>> {
+    fn use_for_a_server(_: SavedSource<YugabyteCaptureDataset>) -> Option<ScanAnswer<Self, Source, Row>> {
         None
     }
 
-    fn supplies(source: SavedSource<Infallible>) -> &'static [DeclaredSource] {
+    fn supplies(source: SavedSource<YugabyteCaptureDataset>) -> &'static [DeclaredSource] {
         match source {
             SavedSource::Snapshot(Operational) => &[TERMINATIONS],
             _ => &[],
@@ -92,7 +93,7 @@ where
         })
     }
 
-    fn rows(source: SavedSource<Infallible>, _: CaptureSubject) -> RowsBySource {
+    fn rows(source: SavedSource<YugabyteCaptureDataset>, _: CaptureSubject) -> RowsBySource {
         match source {
             SavedSource::Snapshot(Operational) => {
                 rows_by_source(OperationalRead::ALL.iter().map(|read| read.source()), DECIDED)
@@ -103,7 +104,7 @@ where
 
     /// The CPU and the memory of the nodes, or why nobody knows them. The host sums up the other rows.
     fn shown_as_recorded(
-        dataset: DatasetFields<Infallible>,
+        dataset: DatasetFields<YugabyteCaptureDataset>,
         capture: &SavedCapture<'_, Self, Source, Row>,
     ) -> Result<Option<Vec<Self>>> {
         if !matches!(dataset, Operational) {

@@ -7,7 +7,11 @@ import type { WithoutStart } from "./WithoutStart";
  * A local database/process epoch is sufficient for local resources. It does not become a globally
  * portable database incarnation, a historical Query Store executor or a shared tempdb owner.
  */
-export type LocalResourceReadScope = { target: DatabaseIdentity, partition: SourcePartition, database_writable: boolean, 
+export type LocalResourceReadScope = { target: DatabaseIdentity, partition: SourcePartition, 
+/**
+ * `None` for a node of a cluster in which every node writes. Its engine has to declare that with the question.
+ */
+database_writable: boolean | null, 
 /**
  * Only for a server that hides when it was started.
  */

@@ -121,7 +121,7 @@ pub fn troubles_of(version: &'static str) -> Vec<Trouble> {
         },
         Trouble {
             title: "The storage of node 3d2d9e10555b4ae2a683a8402505e411 is slow, and requests wait for it.",
-            who: &["It doesn't say which other work kept the storage busy."],
+            who: &["No reading shows whose work kept the storage of this node busy."],
             ..trouble("YsqlStorageWait", "3d2d9e10555b4ae2a683a8402505e411", |node| {
                 node.requests = one_below_the_limit_and_one_beyond(&node.at, "slow-disk");
             })
@@ -246,6 +246,37 @@ impl Counted {
     }
 }
 
+/// Who works on the node.
+#[derive(Clone, Copy)]
+struct Client {
+    application: &'static str,
+    login: &'static str,
+    host: &'static str,
+    process: u32,
+    query: &'static str,
+    statement: &'static str,
+}
+
+const IMPORT: Client = Client {
+    application: "nightly-import",
+    login: "batch",
+    host: "10.0.0.9",
+    process: 4_820,
+    query: "7012345678901234567",
+    statement: "INSERT INTO stock SELECT * FROM delivered WHERE delivery = 4711",
+};
+const ORDERS: Client = Client {
+    application: "orders",
+    login: "app",
+    host: "10.0.0.7",
+    process: 4_711,
+    query: ORDERS_OF_A_CUSTOMER,
+    statement: "SELECT o.id FROM orders o WHERE o.customer_id = 4711",
+};
+/// A parallel process of a query. The node writes 0 for its login, and nothing for what it doesn't know.
+const PARALLEL: Client =
+    Client { application: "", login: "", host: "", process: 3_537, query: "6588128542711331986", statement: "" };
+
 const SAMPLE: [&str; 7] = ["at", "query", "component", "kind", "event", "weight", "node"];
 const LONG_WAIT: [&str; 8] = ["node", "request", "query", "session_on", "shown", "process", "first", "last"];
 
@@ -319,6 +350,13 @@ impl Node {
             let (start, end) = window();
             let bounds = vec![("start", epoch(start)), ("end", epoch(end))];
             rows([bounds.into_iter().chain([("all_stats", some("t")), ("sampled_every", some(1_000))]).collect()])
+        } else if has("SELECT DISTINCT ON (pid)") {
+            rows(self.work([(IMPORT, 5 * GIBIBYTE), (ORDERS, GIBIBYTE), (PARALLEL, GIBIBYTE / 16)]))
+        } else if has(" AS same_tablets") {
+            rows(self.work([(IMPORT, 4_260), (ORDERS, 1_500), (PARALLEL, 240)]))
+        } else if has(" AS may_set") {
+            // An optional right, and this node knows by itself who worked on it.
+            rows([vec![("has_view", some("t")), ("is_on", some("f")), ("may_set", some("f"))]])
         } else if has("FROM pg_catalog.yb_active_session_history(") && has(" AS weight") {
             let (start, end) = window();
             self.samples(epoch(start)?.as_str(), epoch(end)?.as_str())
@@ -441,6 +479,39 @@ impl Node {
         let now = self.at.now;
         let looks = (0..=request.waits.as_secs()).map(|second| request.from + Duration::from_secs(second));
         looks.filter(move |at| *at <= now && (from..until).contains(&iso(*at).as_str()))
+    }
+
+    /// Who worked on the node: how many calls its storage got from each of them, or their memory.
+    fn work<const N: usize>(&self, clients: [(Client, u64); N]) -> [Fields; N] {
+        let total: u64 = clients.iter().map(|(_, amount)| amount).sum();
+        clients.map(|(client, amount)| self.worked(client, amount, total))
+    }
+
+    fn worked(&self, client: Client, amount: u64, of: u64) -> Fields {
+        let Client { application, login, host, process, query, statement } = client;
+        let known = |text: &str| some(text).filter(|text| !text.is_empty());
+        let in_the_list = |value: Option<String>| value.filter(|_| !login.is_empty());
+        let killed = !self.ended.is_empty();
+        vec![
+            ("login", known(login)),
+            ("database", some(DATABASE)),
+            ("application", known(application)),
+            ("host", known(host)),
+            ("session_on", some(self.id)),
+            ("process", some(process)),
+            ("started", in_the_list(some(iso(self.started())))),
+            ("query", some(query)),
+            ("database_oid", some(DATABASE_OID)),
+            ("userid", some(if login.is_empty() { "0" } else { "16391" })),
+            ("amount", some(amount)),
+            ("sessions", some(1)),
+            ("same_tablets", (!killed).then(|| (query == IMPORT.query).to_string())),
+            ("ended", some(killed && query == ORDERS.query)),
+            ("total", some(of)),
+            ("statement", known(statement)),
+            ("statement_bytes", in_the_list(some(statement.len()))),
+            ("statement_cut", in_the_list(some(false))),
+        ]
     }
 
     /// The newest first.
@@ -780,7 +851,7 @@ mod tests {
             }
             Route::Operational => whole(provider.read_operational(&budget, approval)).await,
             Route::Snapshot(pages) => whole(provider.read_page_stream(pages, &budget, approval)).await,
-            Route::MaintenanceProgress => panic!("no schedule has {}", declared.id),
+            Route::MaintenanceProgress | Route::NodeWork => panic!("no schedule has {}", declared.id),
         }
     }
 

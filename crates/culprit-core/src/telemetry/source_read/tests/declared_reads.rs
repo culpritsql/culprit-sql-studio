@@ -18,7 +18,7 @@ use culprit_protocol::{
     diagnostic_revision::{RecoveryBasis, RevisionSignal as _},
     recipes::{Questions, SharedTrigger, Trigger},
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// What such an incident looks like, whichever engine it is.
 fn shared(trigger: SharedTrigger, key: &ActivityKey) -> DiagnosticSignal {
@@ -133,7 +133,9 @@ fn an_incident_about_which_an_engine_reads_something_has_a_question() {
         let questions = questions(&engine);
         let CollectionTarget::Database(database) = &mut episode.scope.target else { panic!("a poll of a database") };
         database.engine = engine.clone();
-        let mut shown = BTreeSet::new();
+        // An engine can ask about some incidents of a kind and not about the others, such as about a process that was killed
+        // and not about one that crashed.
+        let mut shown = BTreeMap::new();
         for signal in of_every_kind(&engine, &key) {
             episode.report = matches!(signal, DiagnosticSignal::OriginalObservation { .. }).then(|| {
                 let observation = episode.first.clone();
@@ -148,16 +150,14 @@ fn an_incident_about_which_an_engine_reads_something_has_a_question() {
             });
             episode.signal = signal;
             let trigger = episode.trigger();
-            shown.insert(trigger.name());
-            if !questions.of(trigger).reads().is_empty() {
-                assert!(
-                    asks_something(&episode),
-                    "{engine:?} reads something about {trigger:?}, and nobody asks for it"
-                );
-            }
+            let is_asked = questions.of(trigger).reads().is_empty() || asks_something(&episode);
+            *shown.entry(trigger.name()).or_insert(false) |= is_asked;
         }
+        let unasked: Vec<_> = shown.iter().filter(|(_, is_asked)| !**is_asked).collect();
+        assert!(unasked.is_empty(), "{engine:?} reads something about these, and nobody asks for it: {unasked:?}");
         let all = questions.own.iter().copied().flatten().map(|(name, _)| *name);
-        let without = all.chain(SharedTrigger::ALL.iter().map(|one| one.name())).filter(|name| !shown.contains(name));
+        let without =
+            all.chain(SharedTrigger::ALL.iter().map(|one| one.name())).filter(|name| !shown.contains_key(name));
         assert_eq!(without.collect::<Vec<_>>(), [""; 0], "{engine:?} has no example of these");
     }
 }

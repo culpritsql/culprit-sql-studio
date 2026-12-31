@@ -1060,7 +1060,7 @@ async fn profile_disagrees_with_a_different_execution_role_or_native_epoch_befor
         let CollectionSelection::SourceRead { execution, .. } = &mut request.selection else { panic!() };
         let SourceReadExecutionScope::Local(scope) = execution.as_mut() else { panic!() };
         if change_role {
-            scope.database_writable = !scope.database_writable;
+            scope.database_writable = scope.database_writable.map(|writable| !writable);
         } else {
             let SourcePartition::InstanceLocal { epoch, .. } = &mut scope.partition else { panic!() };
             *epoch = Some(digest(b"another engine start"));

@@ -302,7 +302,7 @@ async fn permission_version_original_owner_and_final_native_role_or_clock_cannot
     let mut foreign = request.clone();
     let CollectionSelection::SourceRead { execution, .. } = &mut foreign.selection else { panic!() };
     let SourceReadExecutionScope::Local(scope) = execution.as_mut() else { panic!() };
-    scope.database_writable = false;
+    scope.database_writable = Some(false);
     let mut source = frozen(scripted(), &foreign);
     assert!(source.describe().await.is_err());
     assert_eq!(source.query_count(), 2);

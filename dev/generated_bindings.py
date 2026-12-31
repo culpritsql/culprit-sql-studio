@@ -450,6 +450,8 @@ def binding_owners():
             DocdbIndex DocdbTable DocdbStatementMetrics StatementRetryCounts YsqlIndexBuildProgress YsqlMaintenanceProgressObservation
             YugabyteDiagnosticIncident YugabyteIncidentFamily YsqlTerminationObservation YugabyteFact
             YugabyteReport YugabyteReportKind
+            YugabyteDataset YugabyteQuestion YugabytePrerequisite YugabyteAnswer
+            NodeTrouble NodeWorkRequest NodeWorker NodeWork NodeWorkAnswer
         """.split()),
         "clickhouse-knowledge": frozenset({"clickhouse-observation-sources.json"} | {name + ".ts" for name in """
             ClickHouseActivityMinute ClickHouseAsyncInsert ClickHouseCountedFailures ClickHouseCurrentRequestWorkObservation

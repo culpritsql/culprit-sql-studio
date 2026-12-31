@@ -94,6 +94,9 @@ pub(super) async fn question<'a>(
                     incident.trigger().name(),
                     format!("{:?}", asked.iter().map(|one| &one.selector).collect::<Vec<_>>()),
                 );
+                if settings.incident.as_deref().is_some_and(|meant| meant != incident.trigger().name()) {
+                    continue;
+                }
                 if let Some(question) = asked.into_iter().find(|question| question.selector == wanted.selector) {
                     return Ok(question);
                 }

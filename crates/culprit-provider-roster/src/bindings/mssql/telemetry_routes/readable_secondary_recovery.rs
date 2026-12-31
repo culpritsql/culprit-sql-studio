@@ -371,7 +371,7 @@ async fn unknown_role_member_or_foreign_execution_scope_is_refused_before_reader
             "member" => original.partition = SourcePartition::Target,
             _ => {
                 let SourceReadExecutionScope::Local(scope) = execution.as_mut() else { panic!() };
-                scope.database_writable = true;
+                scope.database_writable = Some(true);
             }
         }
         let (driver, trace) = scripted::provider("fixture.invalid", 1433, Some(1), vec![]).unwrap();

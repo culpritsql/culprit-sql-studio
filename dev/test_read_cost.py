@@ -338,7 +338,7 @@ class YugabyteDB(unittest.TestCase):
         full = MagicMock(uuid="z", used_and_limit=lambda: [9, 8])
         slow = MagicMock(statements=("41", "42"))
         full.__enter__.return_value, slow.__enter__.return_value = full, slow
-        played = [patch.object(yugabyte, name, MagicMock()) for name in ("Sessions", "WaitsElsewhere", "HangingNode")]
+        played = [patch.object(yugabyte, name, MagicMock()) for name in ("Sessions", "WaitsElsewhere", "HangingNode", "KilledProcess")]
         played += [patch.object(yugabyte, name, MagicMock(return_value=one)) for name, one in (("FullNode", full), ("SlowStorage", slow))]
         played += [patch.object(yugabyte.postgres, "Statement", MagicMock()), patch.object(yugabyte.time, "sleep"),
                    patch.object(yugabyte, "workload", return_value=(MagicMock(), MagicMock(), MagicMock()))]
@@ -365,6 +365,14 @@ class YugabyteDB(unittest.TestCase):
                 found, said = self.stages("program", [run], size)
                 self.assertEqual(sorted(found["yugabyte.activity"]), sorted(stages))
                 self.assertEqual(said.count("what the node says about its waits"), times)
+
+    def test_the_record_of_the_plans_says_for_each_case_how_many_processes_a_question_had(self):
+        run = {"rows": 1, "elapsed_ms": 2, "whole_server": False, "used": {"cpu_ms": 1, "workers": 1}, "faults": [], "seen": {}}
+        found, _ = self.stages("a program", [run], reads=[yugabyte.NODE_WORK])
+        self.assertEqual({stage: len(runs) for stage, runs in found[yugabyte.NODE_WORK].items()}, {yugabyte.KILLED_CASE: 1, yugabyte.SLOW_CASE: 1, "detail": 2})
+        rust = (read_cost.ROOT / "crates/engines/yugabyte/knowledge/src/diagnostic_incident.rs").read_text()
+        for incident in yugabyte.INCIDENTS.values():
+            self.assertRegex(rust, rf"\b{incident}\(", "the program finds the incident by the product's own name for it")
 
     def test_the_two_questions_for_long_waits_are_also_counted_by_themselves(self):
         row = lambda query, took: {"query": query, "calls": 1, "rows": 1, "total_exec_time": took, "total_plan_time": 1, "shared_blks_hit": 0, "shared_blks_read": 0}

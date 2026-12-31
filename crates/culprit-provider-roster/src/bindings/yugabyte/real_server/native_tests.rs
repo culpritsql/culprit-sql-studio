@@ -15,6 +15,8 @@ use culprit_protocol::{
 };
 use culprit_yugabyte_host::native::YugabyteProvider;
 
+#[path = "node_work.rs"]
+mod node_work;
 #[path = "scripted_rows.rs"]
 mod scripted_rows;
 

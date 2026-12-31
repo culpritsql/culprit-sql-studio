@@ -12,6 +12,7 @@ mod leaving;
 use culprit_yugabyte_knowledge::plan_capture as native_plan;
 use culprit_yugabyte_knowledge::reads::{history, probe, trust};
 pub use native_plan::YugabytePlan;
+mod node_work;
 mod paged;
 mod progress;
 mod read;
@@ -264,6 +265,7 @@ impl YugabyteProvider {
 pub use approval::ReadApproval;
 pub use culprit_yugabyte_knowledge::paged_capture::{PageRead, SchemaRead};
 pub use culprit_yugabyte_knowledge::reads::recipes;
+pub use node_work::NodeWorkReader;
 pub use paged::PageReader;
 pub use progress::ProgressReader;
 pub use telemetry::activity::ActivityReader;
@@ -287,6 +289,14 @@ impl YugabyteProvider {
         budget: &culprit_protocol::CollectionBudget,
     ) -> ProgressReader {
         ProgressReader::new(self.connector.clone(), origin, budget)
+    }
+    pub fn read_node_work(
+        &self,
+        request: culprit_yugabyte_knowledge::node_work::NodeWorkRequest,
+        budget: &culprit_protocol::CollectionBudget,
+        approval: ReadApproval,
+    ) -> NodeWorkReader {
+        NodeWorkReader::new(self.connector.clone(), request, budget, approval)
     }
     pub fn read_operational(
         &self,

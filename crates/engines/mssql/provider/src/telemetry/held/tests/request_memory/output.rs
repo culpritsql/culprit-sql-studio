@@ -41,7 +41,7 @@ async fn output_question_reuses_exact_native_memory_rows_queries_scopes_and_orig
 #[tokio::test]
 async fn foreign_execution_stops_before_layout_or_grants_and_a_final_clock_or_member_change_cannot_verify() {
     let mut lookup = output_lookup().await;
-    lookup.execution.as_mut().unwrap().database_writable = false;
+    lookup.execution.as_mut().unwrap().database_writable = Some(false);
     let mut wrong = reader(lookup, replies(vec![output()], true));
     assert!(wrong.observe().await.is_err());
     assert_eq!(wrong.query_count(), 2);

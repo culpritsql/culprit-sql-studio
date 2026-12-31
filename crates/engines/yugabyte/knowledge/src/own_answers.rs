@@ -13,10 +13,11 @@ impl<Host: ShareRows, Focus, Row> RequiredAnswers<Host> for YugabyteFact<Mainten
         Some((None, self.singleton_envelope(|read| &read.source)?))
     }
 
-    fn redact_sample(&mut self, _: &GrammarProfile) {
+    fn redact_sample(&mut self, grammar: &GrammarProfile) {
         match self {
             // Names, IDs, states, clocks and counts.
-            Self::Termination(_) | Self::MaintenanceProgress(_) => {}
+            Self::Termination(_) | Self::MaintenanceProgress(_) | Self::SourceQuestion(_) => {}
+            Self::NodeWork(work) => work.redact(grammar),
             // Whole reads belong to a scan. The archive takes their rows one by one.
             Self::ActivityHistory(_)
             | Self::TerminationHistory(_)
@@ -25,7 +26,11 @@ impl<Host: ShareRows, Focus, Row> RequiredAnswers<Host> for YugabyteFact<Mainten
         }
     }
 
-    fn record_definitions<'a>(&'a self, _: &mut DefinitionFields<'a, '_>) {}
+    fn record_definitions<'a>(&'a self, fields: &mut DefinitionFields<'a, '_>) {
+        if let Self::NodeWork(work) = self {
+            work.record_definitions(fields);
+        }
+    }
 
     fn replaced_parts(&self) -> Result<Vec<ReplacedPart>> {
         Ok(vec![])

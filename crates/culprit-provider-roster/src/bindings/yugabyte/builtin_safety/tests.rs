@@ -8,7 +8,7 @@ use crate::yugabyte::{
 use culprit_core::read_adapter::PageBinding as _;
 use culprit_model::{SharedResourceKind, plan::digest};
 use culprit_pgwire::rows::Row;
-use culprit_protocol::SourcePartition;
+use culprit_protocol::{RecipePurpose, SourcePartition};
 use culprit_yugabyte_knowledge::{
     paged_capture::{PageRead, SchemaRead},
     reads::{
@@ -58,8 +58,10 @@ fn an_approval_is_that_of_its_own_read_and_of_no_changed_one() {
         approved.push(recipe.id.as_str());
     }
     assert_eq!(approved, guarded());
-    let scheduled = recipes.iter().filter(|recipe| recipe.is_approved_baseline());
-    assert_eq!(scheduled.count(), approved.len(), "the schedule asks for each of them");
+    for recipe in recipes.iter().filter(|recipe| approved.contains(&recipe.id.as_str())) {
+        let is_scheduled = recipe.purpose == RecipePurpose::Baseline;
+        assert_eq!(recipe.is_approved_baseline(), is_scheduled, "only an incident asks a question: {}", recipe.id);
+    }
 }
 
 /// What the node says about itself and about our session there.

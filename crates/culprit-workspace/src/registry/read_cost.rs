@@ -50,6 +50,9 @@ struct Settings {
     /// are sent at most. `0` without a trouble.
     #[serde(default)]
     case_polls: usize,
+    /// The incident that the trouble opens. Without it, the first one counts that asks for these reads.
+    #[serde(default)]
+    incident: Option<String>,
 }
 
 impl Settings {

@@ -240,6 +240,13 @@ def bodies(records, kind):
     return [body["data"] for record in records if (body := record["data"].get("body", {})).get("kind") == kind]
 
 
+def with_key(value, key):
+    """Every object in a record that has this key, however deep it is."""
+    if isinstance(value, dict):
+        return ([value] if key in value else []) + [found for inner in value.values() for found in with_key(inner, key)]
+    return [found for inner in value for found in with_key(inner, key)] if isinstance(value, list) else []
+
+
 def guide_sql(guide, found_in=ROOT / "docs/providers"):
     """The SQL that a guide tells its reader to run for the login, block by block. A login with other rights would show what nobody has."""
     setup = (found_in / f"{guide}.md").read_text().partition("\n## Permissions and setup\n")[2].partition("\n## ")[0]

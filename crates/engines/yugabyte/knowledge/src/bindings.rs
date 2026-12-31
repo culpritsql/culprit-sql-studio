@@ -19,4 +19,13 @@ fn export_engine_declarations() {
     crate::maintenance_progress::YsqlMaintenanceProgressObservation::export(&config).unwrap();
     crate::evidence::YsqlTerminationObservation::export(&config).unwrap();
     crate::evidence::YugabyteFact::<()>::export(&config).unwrap();
+    crate::capture_dataset::YugabyteCaptureDataset::export(&config).unwrap();
+    crate::node_work::NodeTrouble::export(&config).unwrap();
+    crate::node_work::NodeWorkRequest::export(&config).unwrap();
+    crate::node_work::NodeWorker::export(&config).unwrap();
+    crate::node_work::NodeWork::export(&config).unwrap();
+    crate::node_work::NodeWorkAnswer::export(&config).unwrap();
+    crate::source_question::YugabyteQuestion::export(&config).unwrap();
+    crate::source_question::YugabytePrerequisite::export(&config).unwrap();
+    crate::source_question::YugabyteAnswer::export(&config).unwrap();
 }

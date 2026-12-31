@@ -1,5 +1,6 @@
 use super::*;
 use crate::{
+    capture_dataset::YugabyteCaptureDataset,
     evidence::YSQL_ASH_SOURCE,
     evidence::ended_query::{EndedProcess, TooLargeFiles},
     evidence::rows::FactIn,
@@ -26,12 +27,15 @@ fn a_capture_that_names_its_server_can_open_the_same_incidents() {
     let source = source(vec![]);
     for recorded in [Recorded::Nothing, Recorded::Acquisition] {
         let read = IncidentRead { source: &source, dataset: DatasetFields::Operational, recorded };
-        let families = <Fact as OwnIncidents<SavedRead<Infallible>, Row>>::families(&read);
+        let families = <Fact as OwnIncidents<SavedRead<YugabyteCaptureDataset>, Row>>::families(&read);
         assert_eq!(families, [Family::Operational]);
     }
 }
 
-fn observe(row: &Row, check: impl FnOnce(&IncidentRead<'_, Fact, SavedRead<Infallible>>, &IncidentRow<'_, Fact, Row>)) {
+fn observe(
+    row: &Row,
+    check: impl FnOnce(&IncidentRead<'_, Fact, SavedRead<YugabyteCaptureDataset>>, &IncidentRow<'_, Fact, Row>),
+) {
     let source = source(vec![StateSourceCoverage::collected(row.source.as_str().into(), 1)]);
     let read = IncidentRead { source: &source, dataset: DatasetFields::Operational, recorded: Recorded::Nothing };
     let view = IncidentRow::Operational(RowView { own: row.lend(), row });

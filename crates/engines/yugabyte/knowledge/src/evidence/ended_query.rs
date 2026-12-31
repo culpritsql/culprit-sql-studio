@@ -93,7 +93,8 @@ pub struct EndedProcess {
 impl DeclaredCase for EndedProcess {
     const KIND: CaseKind<Self> = CaseKind {
         opened_by: ENDED_QUERIES,
-        asks: Asks::OwnReport,
+        // Only about one that was killed. The other had its own fault.
+        asks: Asks::Reads(&["yugabyte.node-work"]),
         limit: IncidentLimit::Once("a process of the server was killed or crashed"),
         responsible: crate::who::ENDED_QUERY,
         names: &[],

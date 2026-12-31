@@ -17,6 +17,7 @@ fn collection(route: Route) -> TelemetryCollection {
     match route {
         Route::Activity => TelemetryCollection::Activity,
         Route::MaintenanceProgress => TelemetryCollection::Snapshot(SnapshotDataset::MaintenanceProgress),
+        Route::NodeWork => TelemetryCollection::Snapshot(captures::NODE_WORK_DATASET),
         Route::Operational => TelemetryCollection::Snapshot(SnapshotDataset::Operational),
         Route::Snapshot(recipe) => TelemetryCollection::Snapshot(recipe.dataset()),
     }
@@ -24,6 +25,7 @@ fn collection(route: Route) -> TelemetryCollection {
 fn selector(route: Route) -> RecipeSelector {
     match route {
         Route::MaintenanceProgress => RecipeSelector::Focused(FocusedRecipeKind::MaintenanceProgress),
+        Route::NodeWork => captures::NODE_WORK.selector(),
         _ => RecipeSelector::Collection(collection(route)),
     }
 }
@@ -45,6 +47,10 @@ fn open_route(
             let origin = captures::yugabyte_progress_origin(request)?;
             let native = Box::new(driver.read_progress(origin.into_owned(), budget));
             Ok(Box::new(FrozenSource::bind(native, captures::bind_yugabyte_progress, request)?))
+        }
+        Route::NodeWork => {
+            let native = driver.read_node_work(captures::node_work_request(request)?, budget, approval);
+            Ok(Box::new(FrozenSource::bind(Box::new(native), captures::bind_yugabyte_node_work, request)?))
         }
         Route::Operational => {
             let native = driver.read_operational(budget, approval);

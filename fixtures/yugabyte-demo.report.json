@@ -2681,7 +2681,7 @@
                   "key": "who.yugabyte.ended",
                   "kind": "catalog"
                 },
-                "text": "YugabyteDB says which statement was ended and how. It doesn't say what else used the memory at that time."
+                "text": "YugabyteDB says which statement was ended and how. No reading shows what else used the memory at that time."
               }
             ]
           },
@@ -2860,7 +2860,7 @@
                   "key": "who.yugabyte.ended",
                   "kind": "catalog"
                 },
-                "text": "YugabyteDB says which statement was ended and how. It doesn't say what else used the memory at that time."
+                "text": "YugabyteDB says which statement was ended and how. No reading shows what else used the memory at that time."
               }
             ]
           },
@@ -3039,7 +3039,7 @@
                   "key": "who.yugabyte.ended",
                   "kind": "catalog"
                 },
-                "text": "YugabyteDB says which statement was ended and how. It doesn't say what else used the memory at that time."
+                "text": "YugabyteDB says which statement was ended and how. No reading shows what else used the memory at that time."
               }
             ]
           },
@@ -3639,7 +3639,7 @@
                   "key": "who.yugabyte.ended",
                   "kind": "catalog"
                 },
-                "text": "YugabyteDB says which statement was ended and how. It doesn't say what else used the memory at that time."
+                "text": "YugabyteDB says which statement was ended and how. No reading shows what else used the memory at that time."
               }
             ]
           },

@@ -83,8 +83,7 @@ approvals-without-numbers = 4
 #   wrote the most. A failure after the query: whose query it was. Late replication: which task or node holds it up.
 # - MySQL, a stopped channel: who wrote on the replica. Write conflicts: which transactions met.
 # - PostgreSQL, the errors of a subscription: whose change was in the way.
-# - YugabyteDB, a wait for storage: what else the tablet does. An ended statement: what else used the memory.
-unnamed-culprits = 12
+unnamed-culprits = 10
 
 # Texts that belong to an engine's package but that shared code says, counted once for each package that says them. Such
 # code decides what an engine's sentence means, so it belongs to the engine too. A text that only another engine says lies

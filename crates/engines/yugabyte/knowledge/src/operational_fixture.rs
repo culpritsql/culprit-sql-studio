@@ -1,4 +1,5 @@
 //! A saved operational capture, shared between the incident and scan readers.
+use crate::capture_dataset::YugabyteCaptureDataset;
 use crate::evidence::{
     YB_SERVERS_METRICS_SOURCE, YB_TERMINATED_QUERIES_SOURCE, YsqlTerminationObservation, YugabyteFact, rows::FactIn,
     ysql_operational_source,
@@ -21,7 +22,7 @@ pub const OTHER: &str = "cccccccc111122223333dddddddddddd";
 pub const FROM: &str = "2026-01-03T00:05:00Z";
 pub const UNTIL: &str = "2026-01-03T00:05:01Z";
 
-pub fn source(sources: Vec<StateSourceCoverage>) -> SavedRead<Infallible> {
+pub fn source(sources: Vec<StateSourceCoverage>) -> SavedRead<YugabyteCaptureDataset> {
     SavedRead {
         target: DatabaseIdentity::server(culprit_yugabyte_portable::ID, "shop", "db.example.test", 5433, None).into(),
         partition: SourcePartition::Target,
@@ -132,7 +133,7 @@ impl SavedRow for Row {
 impl HostRow for Row {
     type Session = Infallible;
     type Lock = Infallible;
-    type Source = SavedRead<Infallible>;
+    type Source = SavedRead<YugabyteCaptureDataset>;
     fn rename(&mut self, key: String) {
         self.key = key;
     }

@@ -13,7 +13,8 @@ use std::future::Future;
 /// Native inputs used by the projection and by this host. Test drivers stay with the provider.
 pub mod native {
     pub use culprit_yugabyte_provider::{
-        ProgressReader, ReadApproval, YugabytePlan, YugabyteProvider, component_version, recipes, safety, sources,
+        NodeWorkReader, ProgressReader, ReadApproval, YugabytePlan, YugabyteProvider, component_version, recipes,
+        safety, sources,
     };
 }
 

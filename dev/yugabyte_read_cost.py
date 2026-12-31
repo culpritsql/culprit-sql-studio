@@ -10,6 +10,7 @@ also takes what the whole node used beyond its usual rate, as `node_cpu_ms`, and
 """
 
 import argparse
+from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
@@ -26,6 +27,9 @@ from read_cost import Planted, names, rows_with
 PACKAGE = "culprit-yugabyte-knowledge"
 RECORDS = read_cost.ROOT / "crates/engines/yugabyte/knowledge/src/reads/recipes/measured_cost"
 HOME = "/home/yugabyte"
+# An incident asks this about a node: who kept its storage busy, or who had its memory when the system killed a process.
+NODE_WORK = "yugabyte.node-work"
+QUESTIONS = (NODE_WORK,)
 READS = ("yugabyte.activity", "yugabyte.statement-counters", "yugabyte.settings", "yugabyte.tables", "yugabyte.indexes", "yugabyte.operational")
 # A table takes about a second here, so there are fewer than on PostgreSQL. An idle session needs about 10 MB. `crowd` has more sessions than
 # an answer has places, and `cluster` more nodes than Culprit asks one by one, which is 16. They are all in one container, so the network
@@ -44,6 +48,10 @@ SLOW, WRITERS = "slow_storage", 2
 # node hangs while they still wait, and in the last one a node uses more memory than it may.
 ELSEWHERE, FAR = "waits_elsewhere", 3
 HANGING, FULL = "a_hanging_node", "a_full_node"
+# In these an incident asks who worked on the node. Each time one client works more than all others.
+SLOW_CASE, KILLED_CASE = "slow_storage_case", "killed_process_case"
+# Both incidents ask the same, and the first one is still open when the second one starts.
+INCIDENTS = {SLOW_CASE: "YsqlStorageWait", KILLED_CASE: "YsqlTermination"}
 LONG_WAITS = "long-request-waits"
 SLOW_CALLS, LONGEST_MS = "requests that wait for slow storage", "ms of slow storage"
 # So long the storage of a node has to be slow before an incident opens. The product says it.
@@ -80,6 +88,22 @@ def is_full(node):
         values = {counter["native_name"]: int(counter["value"]["value"]) for counter in row["counters"]}
         return values.get("tracked", 0) >= values.get("hard_limit", sys.maxsize)
     return lambda records: sum(map(full, counters(records)))
+
+
+def busiest(statement):
+    """Whether the one who did the most ran this statement, and how many others the answer names."""
+    def counted(records):
+        lists = [work["workers"] for record in records for work in read_cost.with_key(record, "workers")]
+        others = [[one for one in workers if not one["ended"]] for workers in lists]
+        if fits := [len(workers) for workers, left in zip(lists, others) if left and left[0]["query"]["query_id"] == statement]:
+            return sum(fits)
+        # Nobody can tell a wrong plant from a wrong answer without this.
+        told = lambda one: f"{one['amount']} of query {one['query']['query_id']} by {one['client']} in {one['sessions']} sessions"
+        when = {f"{request['from']} to {request['until']}" for record in records for work in read_cost.with_key(record, "workers") for request in [work["request"]]}
+        print(f"    query {statement} should be the first from {' and '.join(sorted(when))}, and the answer has: "
+              f"{'; '.join(told(one) for left in others for one in left) or 'nobody'}", flush=True)
+        return 0
+    return counted
 
 
 def slow_storage(row, node=None, statement=None):
@@ -134,6 +158,7 @@ def planted(size, stage, node="node"):
             Planted(LONG_WAITS, int(stage == SLOW), "requests that open an incident about slow storage",
                     lambda records: sum(map(opens_an_incident, counters(records))), even_if_cut=True, most=None if stage in (SLOW, FULL) else 0),
             Planted("yb_terminated_queries", 0 if cold else size["ended"], "ended queries", rows_with(None, '"temp-file-limit"'))],
+        NODE_WORK: [Planted("ysql-node-work", int(stage in INCIDENTS), "clients, and the busiest one first", busiest(size.get("busiest")))],
     }
 
 
@@ -357,6 +382,36 @@ CREATE TABLE app.hot(id int PRIMARY KEY, changes int NOT NULL); INSERT INTO app.
             "long_waits_of_all_nodes_ms": round(sum(took(row) for row in rows if THE_LONG_WAITS in row["query"] and "gv$" in row["query"]))}
 
 
+class KilledProcess:
+    """Two sessions sort many rows in memory and keep them there. The system kills one of them, and the other one had more."""
+
+    def __init__(self, server):
+        # The server gives both one ID if only a value or a name differs.
+        sort = lambda order, width: (f"SET work_mem = '600MB';\nSELECT count(CASE WHEN n = 1 THEN pg_sleep(86400) END) FROM (SELECT n, md5(n::text) || "
+                                     f"repeat('y', {width}) AS note FROM generate_series(1, 1000000) n ORDER BY note {order} OFFSET 0) sorted;")
+        self.server = server
+        self.killed, self.large = Sessions(server, sort("ASC", 40), 1), Sessions(server, sort("DESC", 160), 1)
+
+    def __enter__(self):
+        self.large.__enter__()
+        self.killed.__enter__()
+        # The node looks at the memory of each process once a second, while it works. The answer goes back half a minute, and nobody
+        # else may have worked then.
+        time.sleep(35)
+        (_, self.busiest), (pid, killed) = (self.server.sql(f"SELECT pid, query_id FROM pg_stat_activity WHERE application_name = '{some.name}'").split("|")
+                                            for some in (self.large, self.killed))
+        if self.busiest == killed:
+            raise RuntimeError(f"The server doesn't tell the two sorts apart: {killed}")
+        self.server.inside("kill", "-9", pid, check=True)
+        killed = "SELECT count(*) FROM yb_terminated_queries WHERE termination_reason LIKE '%SIGKILL%'"
+        self.server.wait_for(lambda: self.server.sql(killed) != "0", "the killed process in the list of the node")
+        return self
+
+    def __exit__(self, *_):
+        self.killed.__exit__()
+        self.large.__exit__()
+
+
 class SlowStorage:
     """The storage sleeps before it applies a change. Each session has rows of its own, so none of them waits for another one's transaction."""
 
@@ -500,15 +555,20 @@ def measure(server, harness, reads, rounds, keep):
     now = time.time()
     window = [time.strftime("%Y-%m-%dT%H:%M:00Z", time.gmtime(at)) for at in (now - 3600, now)]
 
-    def stage(name, some, times, **more):
+    def stage(name, some, times, case=None, **more):
+        # Two cases can have details, and both count.
+        about = case or name
+        if not some:
+            return
         if name != "cold":
             server.end_queries()
-        connection = {"engine": "yugabyte", "port": server.port, "database": postgres.DATABASE, "user": READER, "options": {"sslmode": "disable"}}
+        connection = {"engine": "yugabyte", "port": server.port, "database": postgres.DATABASE, "user": READER, "options": {"sslmode": "disable"},
+                      "case_polls": int(about in INCIDENTS), "incident": INCIDENTS.get(about)}
         size = server.size | {"costliest": server.costliest} | more
-        parts = planted(size, name, node)
+        parts = planted(size, about, node)
         sent = read_cost.send(server, harness, connection, some, times, window, parts)
         for read, runs in sent.items():
-            found.setdefault(read, {})[name] = runs
+            found.setdefault(read, {}).setdefault(name, []).extend(runs)
             print(f"{read_cost.told(name, read, runs)}, {max(run['used'].get('node_cpu_ms') or 0 for run in runs)} ms on the node", flush=True)
             said = [tuple(run.get("seen", {}).get(read_cost.named(Planted(LONG_WAITS, 0, what)), 0) for what in (SLOW_CALLS, LONGEST_MS)) for run in runs]
             if any(count for count, _ in said):
@@ -518,6 +578,16 @@ def measure(server, harness, reads, rounds, keep):
             print(server.waits(), flush=True)
         keep(found)
 
+    def ask(case, **more):
+        """The question about a case, and once more for what only the server's own record of the plans knows."""
+        stage(case, questions, rounds, **more)
+        server.details(True)
+        try:
+            stage("detail", questions, 1, case=case, **more)
+        finally:
+            server.details(False)
+
+    questions, reads = [read for read in reads if read in QUESTIONS], [read for read in reads if read not in QUESTIONS]
     for read in reads:
         # After a restart no process has the catalog in its memory, and the storage has none of its files.
         server.restart()
@@ -553,6 +623,8 @@ def measure(server, harness, reads, rounds, keep):
                 stage("detail", reads, 2)
             finally:
                 server.details(False)
+            # 2025.2 ends a session only once it has what it waits for.
+            holder.__exit__()
         with postgres.Statement(server, change_of_a_table(), holds=postgres.ASLEEP):
             stage("waits_for_a_change", reads, 1)
         is_cluster = server.size["nodes"] > 1
@@ -562,15 +634,27 @@ def measure(server, harness, reads, rounds, keep):
                 with HangingNode(server):
                     stage(HANGING, reads, 1)
         print(f"all healthy work is done, and no change was slow:\n{server.waits()}", flush=True)
-        with SlowStorage(server) as slow:
+        if questions:
+            with KilledProcess(server) as killed:
+                ask(KILLED_CASE, busiest=killed.busiest)
+        with ExitStack() as beside:
+            # It has nothing to do with the changes that wait, and most of the calls are its own. The case is about the longest wait, whenever
+            # that was, so the scan has to be there from the first one.
+            scanning = beside.enter_context(healthy_work(server)[1]) if questions else None
+            slow = beside.enter_context(SlowStorage(server))
             stage(SLOW, reads, 1, slow_statements=slow.statements)
+            if questions:
+                # It has parallel processes, and each of them has the name of the client.
+                scan = server.sql(f"SELECT max(query_id) FROM pg_stat_activity WHERE application_name = '{scanning.name}'")
+                ask(SLOW_CASE, busiest=scan)
             print(f"the storage has slept {SLEEPS_MS / 1000:.0f} s before each change since {slow.since}, so these calls are slow:\n{server.waits()}", flush=True)
         if is_cluster:
             with FullNode(server) as full:
                 stage(FULL, reads, 1, full=full.uuid)
                 print("the full node uses {} of {} bytes".format(*full.used_and_limit()), flush=True)
     for read, names in limited.items():
-        found[read][SLOW][-1]["faults"] += read_cost.blind(names, sum(found[read].values(), []))
+        if names:
+            found[read][SLOW][-1]["faults"] += read_cost.blind(names, sum(found[read].values(), []))
     keep(found)
     return {"cpu_percent_without_reads": round(100 * usual / read_cost.PROCESSORS), "cpu_percent_beside": round(busy),
             "steady_statement_ms": workload_took, "reads": found}

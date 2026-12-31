@@ -433,7 +433,7 @@ async fn recovery_focus_and_execution_validate_mssql_sessions_statement_identity
                 focus.question =
                     SourceReadQuestion::Mssql(culprit_mssql_portable::capture::MssqlQuestion::WorkerStarvation)
             }
-            "role" => scope.database_writable = true,
+            "role" => scope.database_writable = Some(true),
             "target" => scope.target.database = "unrelated".into(),
             _ => unreachable!(),
         }

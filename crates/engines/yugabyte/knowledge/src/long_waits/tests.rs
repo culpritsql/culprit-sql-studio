@@ -99,6 +99,26 @@ fn slow_storage_names_its_own_node_also_for_sessions_of_another_one() {
     assert_eq!((waits[0].node.as_str(), waits[0].session_on.as_deref()), (NODE, None));
 }
 
+/// Nobody asks the other node who else worked there, so the incident has to say what helps.
+#[test]
+fn an_incident_about_a_node_that_is_not_asked_says_that_this_node_needs_a_target() {
+    let slow_on = |name: &str| OtherNodes::Asked(vec![on(name, sampled(1, Shown::SlowStorage, 10, 50))]);
+    let there = judged(vec![sampled(1, FLUSH, 10, 51)], slow_on(OTHER));
+    let beside = LongWait {
+        waited_for: WaitedFor::Unknown { why: NotAsked::Rests, waited_ms: 41_000, slow_node: Some(OTHER.into()) },
+        ..there[0].clone()
+    };
+    for wait in [&there[0], &beside] {
+        let said = wait.explanation().render();
+        assert!(said.contains(&format!("Culprit asked node {NODE} here")), "{said}");
+        assert!(said.contains(&format!("Make node {OTHER} a target of the collector too")), "{said}");
+        assert_eq!(crate::node_work::NodeWorkRequest::of_wait(wait), None, "the question would get no answer");
+    }
+    let here = judged(vec![sampled(1, Shown::SlowStorage, 10, 50)], QUIET).remove(0);
+    assert!(!here.explanation().render().contains("a target of the collector"));
+    assert!(crate::node_work::NodeWorkRequest::of_wait(&here).is_some());
+}
+
 /// The server ends each wait after 30 seconds and asks again. Alone, no such call would be long enough.
 #[test]
 fn the_calls_of_a_request_for_a_row_are_added_up() {

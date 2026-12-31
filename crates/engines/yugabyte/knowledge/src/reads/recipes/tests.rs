@@ -8,6 +8,10 @@ use crate::{
         activity::ActivityRow, activity_point::BackendPoint, catalog::withheld_sql, session::statement_limit_sql,
         statement_texts,
     },
+    node_work::{
+        NodeWorkRequest,
+        tests::{killed, slow_storage},
+    },
     own_node::OwnNode,
     paged_capture::PageRead,
     probe::{AshRequests, MAY_ASK_ALL_NODES_SQL, decode_probe},
@@ -189,6 +193,8 @@ impl Session {
             MAY_ASK_ALL_NODES_SQL => {
                 vec![row(&[("has_view", Some("t")), ("is_on", Some("f")), ("may_set", Some("t"))])]
             }
+            // Nobody worked there.
+            _ if sql.contains(" ranked AS (") => vec![],
             _ if sql.contains("rpc_request_id") && !sql.contains("gv$") => vec![long_wait()],
             _ if sql.contains("pg_stat_activity") && !sql.contains("pg_stat_progress") => vec![actor(self.calm)],
             _ if sql.contains("yb_lock_status") => vec![nameless_wait(self.calm)],
@@ -314,6 +320,21 @@ async fn run(route: Route, session: &mut Session, budget: CollectionBudget) -> R
             };
             progress::capture(session, HOST, PORT, origin, &budget).await.map(drop)
         }
+        Route::NodeWork => {
+            let grammar = culprit_yugabyte_portable::PROFILE.grammar();
+            for asked in [slow_storage(NODE), killed(None)] {
+                session.allowance.renew(allowed(&budget));
+                let asked = NodeWorkRequest {
+                    node: NODE.into(),
+                    from: "2020-01-01T05:59:10Z".into(),
+                    until: "2020-01-01T05:59:40Z".into(),
+                    trouble: asked.trouble,
+                };
+                let endpoint = node_work::Endpoint { host: HOST, port: PORT, grammar };
+                node_work::capture(session, &endpoint, &asked, Approval::default()).await?;
+            }
+            Ok(())
+        }
         Route::Operational => {
             let mut capture = OperationalCapture::new(HOST.into(), PORT, budget);
             capture.describe(session, Approval::default()).await?;
@@ -401,9 +422,14 @@ fn a_read_that_nobody_asked_for_has_short_deadlines_and_counted_questions() {
     for read in REGISTRATIONS {
         read.limit.validate().unwrap();
         let limits = (read.limit.statement_timeout_ms, read.limit.total_timeout_ms);
-        if read.is_guarded() || matches!(read.route, Route::MaintenanceProgress | Route::Operational) {
-            let waits_for_nodes = matches!(read.route, Route::Operational);
-            assert_eq!(limits, if waits_for_nodes { (6_000, 10_000) } else { (1_000, 5_000) }, "{}", read.id);
+        if read.is_guarded() || matches!(read.route, Route::MaintenanceProgress | Route::NodeWork | Route::Operational)
+        {
+            let expected = match read.route {
+                Route::Operational => (6_000, 10_000),
+                Route::NodeWork => (1_500, 10_000),
+                _ => (1_000, 5_000),
+            };
+            assert_eq!(limits, expected, "{}", read.id);
             counted.push((read.id, read.limit.max_queries, read.limit.max_snapshot_rows));
         } else {
             assert_eq!(read.limit, CollectionBudget::upper_limits(), "{}", read.id);
@@ -412,6 +438,7 @@ fn a_read_that_nobody_asked_for_has_short_deadlines_and_counted_questions() {
     let expected = [
         ("yugabyte.activity", 7, 1000),
         ("yugabyte.maintenance-progress", 10, 1),
+        ("yugabyte.node-work", 8, 1),
         ("yugabyte.operational", 25, 10_000),
         ("yugabyte.statement-counters", 11, MAX_LISTED),
         ("yugabyte.tables", 8, 10_000),

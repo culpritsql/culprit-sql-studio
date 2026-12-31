@@ -114,6 +114,8 @@ mod idle_blocker;
 #[cfg(test)]
 mod maintenance_progress;
 #[cfg(test)]
+mod node_work_tests;
+#[cfg(test)]
 mod progress_source;
 #[cfg(test)]
 mod real_server;

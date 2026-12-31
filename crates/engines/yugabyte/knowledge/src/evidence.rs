@@ -11,7 +11,11 @@ use culprit_protocol::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::maintenance_progress::YsqlMaintenanceProgressObservation;
+use crate::{
+    maintenance_progress::YsqlMaintenanceProgressObservation,
+    node_work::{NODE_WORK_SOURCE, NodeWork},
+    source_question::YugabyteQuestion,
+};
 use culprit_yugabyte_portable::reports::{
     MemoryLimit, NodeResource, NodeResources, ProcessMemory, QueryTermination, TerminationHistory, TerminationReason,
 };
@@ -225,6 +229,9 @@ pub enum YugabyteFact<Read> {
     TerminationHistory(Box<TerminationHistory>),
     NodeResources(Box<NodeResources>),
     MaintenanceProgressRead(Box<Read>),
+    NodeWork(Box<NodeWork>),
+    /// The capture answers this question.
+    SourceQuestion(YugabyteQuestion),
 }
 
 impl<Read> YugabyteFact<Read> {
@@ -234,6 +241,10 @@ impl<Read> YugabyteFact<Read> {
 
     pub fn node_resources(&self) -> Option<&NodeResources> {
         if let Self::NodeResources(resources) = self { Some(resources) } else { None }
+    }
+
+    pub fn node_work(&self) -> Option<&NodeWork> {
+        if let Self::NodeWork(work) = self { Some(work) } else { None }
     }
 
     /// What this row adds to the trouble that it shows.
@@ -255,7 +266,7 @@ impl<Read> YugabyteFact<Read> {
             }
             Self::NodeResources(_) => Some((crate::DocdbRead::NodeResources.source().name, MeasurementScope::Server)),
             Self::MaintenanceProgressRead(v) => Some((maintenance_source(v), MeasurementScope::Database)),
-            Self::Termination(_) | Self::MaintenanceProgress(_) => None,
+            Self::Termination(_) | Self::MaintenanceProgress(_) | Self::NodeWork(_) | Self::SourceQuestion(_) => None,
         }
     }
 
@@ -275,7 +286,9 @@ impl<Read> YugabyteFact<Read> {
 
     pub fn snapshot_disposition(&self) -> FactShareDisposition {
         match self {
-            Self::Termination(_) | Self::MaintenanceProgress(_) => FactShareDisposition::OutsideSnapshot,
+            Self::Termination(_) | Self::MaintenanceProgress(_) | Self::NodeWork(_) | Self::SourceQuestion(_) => {
+                FactShareDisposition::OutsideSnapshot
+            }
             Self::ActivityHistory(_)
             | Self::TerminationHistory(_)
             | Self::NodeResources(_)
@@ -386,7 +399,11 @@ impl<Read> YugabyteFact<Read> {
                 hide_secrets(&mut history.nodes);
                 hide_secrets(history.events.iter_mut().filter_map(|event| event.node.as_mut()));
             }
-            Self::Termination(_) | Self::MaintenanceProgress(_) | Self::MaintenanceProgressRead(_) => {}
+            Self::Termination(_)
+            | Self::MaintenanceProgress(_)
+            | Self::MaintenanceProgressRead(_)
+            | Self::NodeWork(_)
+            | Self::SourceQuestion(_) => {}
         }
     }
 }
@@ -395,6 +412,7 @@ impl<Read> culprit_protocol::SamplePayload for YugabyteFact<Read> {
     fn sample_scope(&self) -> MeasurementScope {
         match self {
             Self::Termination(point) => point.measurement_scope(),
+            Self::NodeWork(_) => MeasurementScope::Node,
             _ => MeasurementScope::Database,
         }
     }
@@ -403,10 +421,12 @@ impl<Read> culprit_protocol::SamplePayload for YugabyteFact<Read> {
         match self {
             Self::Termination(point) => source == YB_TERMINATED_QUERIES_SOURCE && point.is_valid(),
             Self::MaintenanceProgress(point) => point.is_valid(),
+            Self::NodeWork(work) => source == NODE_WORK_SOURCE && work.is_valid(),
             Self::ActivityHistory(_)
             | Self::TerminationHistory(_)
             | Self::NodeResources(_)
-            | Self::MaintenanceProgressRead(_) => false,
+            | Self::MaintenanceProgressRead(_)
+            | Self::SourceQuestion(_) => false,
         }
     }
 
@@ -414,6 +434,7 @@ impl<Read> culprit_protocol::SamplePayload for YugabyteFact<Read> {
         match self {
             Self::Termination(point) => point.key().is_ok_and(|expected| expected == key),
             Self::MaintenanceProgress(point) => point.key().is_ok_and(|expected| expected == key),
+            Self::NodeWork(work) => work.key().is_ok_and(|expected| expected == key),
             _ => false,
         }
     }
@@ -470,7 +491,8 @@ mod tests {
         use crate::operational_fixture::{NODE, OTHER, source};
         use culprit_protocol::{DatasetFields, source_observation::ReadSays};
         let row = YsqlTerminationObservation::from_local_event(NODE, 13, local_event()).unwrap();
-        let (read, operational) = (source(vec![]), DatasetFields::<std::convert::Infallible>::Operational);
+        let (read, operational) =
+            (source(vec![]), DatasetFields::<crate::capture_dataset::YugabyteCaptureDataset>::Operational);
         let late = "2026-01-02T03:04:04Z";
         for (dataset, node, until, expected) in [
             (&operational, NODE, ENDED, true),

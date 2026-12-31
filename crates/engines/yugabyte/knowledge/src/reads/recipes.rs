@@ -1,6 +1,10 @@
 //! Every bounded YSQL read, in one table. Listing, admission and dispatch use the same row.
 //! It says how far the budget can reach and which statements the read sends.
-use super::{activity, native, operational, paged, progress};
+use super::{
+    activity,
+    native::{self, node_work},
+    operational, paged, progress,
+};
 use crate::family::rights::{ALL_STATS, OPEN, TABLES};
 use crate::{
     paged_capture::{
@@ -69,6 +73,7 @@ fn example(release: &Release) -> Probe {
 pub enum Route {
     Activity,
     MaintenanceProgress,
+    NodeWork,
     Operational,
     Snapshot(PageRead),
 }
@@ -167,6 +172,7 @@ const STATS_AND_CLUSTER: &[DeclaredRight] = &[DeclaredRight::everywhere("pg_read
 reads! {
     "yugabyte.activity", 9, Baseline, [Route::Activity], Releases::Every, activity::LIMIT, STATS_AND_CLUSTER, activity::statements;
     "yugabyte.maintenance-progress", 2, Investigation, [Route::MaintenanceProgress], Releases::NONE, progress::LIMIT, ALL_STATS, progress::statements;
+    "yugabyte.node-work", 1, Investigation, [Route::NodeWork], Releases::NONE, node_work::LIMIT, ALL_STATS, node_work::statements;
     "yugabyte.operational", 5, Baseline, [Route::Operational], Releases::Every, operational::LIMIT, STATS_AND_CLUSTER, operational::statements;
     "yugabyte.statement-counters", 5, Baseline, [Route::Snapshot(Statements)], Releases::Every, paged::STATEMENTS_LIMIT, ALL_STATS, paged::statements;
     "yugabyte.statement-definitions", 1, Investigation, [Route::Snapshot(Definitions)], Releases::NONE, PAGES, ALL_STATS, paged::statements;

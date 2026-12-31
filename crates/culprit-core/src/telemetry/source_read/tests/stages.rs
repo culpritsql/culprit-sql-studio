@@ -16,6 +16,9 @@ use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_protocol::{
     NativeReadContext, SourcePartition, collector_fleet::MissingIdentity, source_read::ReadQuestion,
 };
+use culprit_yugabyte_knowledge::source_question::YugabyteQuestion;
+
+const NODE_WORK: SourceReadQuestion = SourceReadQuestion::Yugabyte(YugabyteQuestion::NodeWork);
 
 fn pending(focus: &SourceReadFocus) -> SourceReadStage {
     SourceReadStage::new(focus.clone(), SourceReadStageState::Pending)
@@ -44,6 +47,7 @@ fn native_question_policies_preserve_each_saved_position_and_the_activity_source
         metadata,
         SourceReadQuestion::Mssql(MssqlQuestion::StatementDefinitions),
         SourceReadQuestion::Mysql(MysqlQuestion::GroupMemberLog),
+        NODE_WORK,
     ];
     let mut declared: Vec<_> = SourceReadQuestion::all().collect();
     declared.sort_by_key(|question| question.policy().order);
@@ -93,6 +97,12 @@ fn a_question_goes_out_without_a_role_only_on_an_engine_whose_servers_have_none(
         }
     }
     assert!(refused >= 2 * 3, "every engine with a role was asked: {refused}");
+    let node = asked(YUGABYTE, SharedResourceKind::Node);
+    let execution = SourceReadExecutionScope::from_context(NODE_WORK, &node).unwrap();
+    assert!(execution.is_valid() && execution.accepts_answer(&node, None), "it's asked");
+    // Nobody else goes out with this one.
+    let postgres = SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata);
+    assert!(!execution.accepts_question(postgres));
 }
 
 #[test]

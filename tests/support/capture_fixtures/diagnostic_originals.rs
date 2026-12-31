@@ -388,7 +388,7 @@ pub fn mssql_database_errors(numbers: &[u32], at: &str) -> (CollectionDescriptio
     (source, records)
 }
 
-const YSQL_NODE: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+pub const YSQL_NODE: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
 /// A request of session 4711 that waited thirty seconds to change a single row. Its calls say why.
 pub fn ysql_long_wait(waited_for: WaitedFor) -> LongWait {

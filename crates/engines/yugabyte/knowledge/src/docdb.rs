@@ -314,7 +314,7 @@ impl Window {
 }
 
 /// What the node that answers has sampled itself. The function goes only through the time that it is asked for.
-const LOCAL_SAMPLES: &str = "pg_catalog.yb_active_session_history(to_timestamp((($1::text[])[1])::float8),to_timestamp((($1::text[])[2])::float8))";
+pub(crate) const LOCAL_SAMPLES: &str = "pg_catalog.yb_active_session_history(to_timestamp((($1::text[])[1])::float8),to_timestamp((($1::text[])[2])::float8))";
 
 /// The samples of all nodes. Only a login that may turn on the global views can ask for them.
 const ALL_SAMPLES: &str = "pg_catalog.\"gv$yb_active_session_history\"";

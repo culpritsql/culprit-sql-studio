@@ -57,6 +57,7 @@ use culprit_protocol::{
     collector_fleet::{ActivityPolicy, DiagnosticAttemptReceipt, IntervalDiscoveryPage, IntervalDiscoveryRequest},
 };
 use culprit_read::{FrozenSource, ObservationReader};
+use culprit_yugabyte_knowledge::source_question::YugabyteQuestion;
 use std::{
     sync::{
         Arc,
@@ -586,6 +587,9 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                             }
                             SourceReadQuestion::Mysql(MysqlQuestion::GroupMemberLog) => {
                                 super::source_reads::group_members::frame(focus, execution)
+                            }
+                            SourceReadQuestion::Yugabyte(YugabyteQuestion::NodeWork) => {
+                                super::source_reads::node_work::frame(focus, execution)
                             }
                             SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors) => {
                                 super::source_reads::temporary::frame(focus, execution)
@@ -1242,7 +1246,8 @@ async fn capture_artifact(outbox: &mut Outbox, frame: Frame) -> (CollectionManif
             ))),
             SourceObservation::Snapshot {
                 snapshot,
-                header: None | Some(SnapshotCaptureHeader::LocalResource { .. }),
+                header:
+                    None | Some(SnapshotCaptureHeader::LocalResource { .. } | SnapshotCaptureHeader::Acquisition { .. }),
                 scope:
                     None
                     | Some(culprit_core::facts::EngineFact::Mssql(

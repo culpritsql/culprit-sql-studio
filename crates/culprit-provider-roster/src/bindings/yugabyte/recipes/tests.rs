@@ -1,5 +1,8 @@
 use super::*;
-use crate::yugabyte::focus_fixture::{foreign_dataset, original_focus};
+use crate::yugabyte::{
+    focus_fixture::{foreign_dataset, original_focus},
+    node_work_tests::node_work_question,
+};
 use culprit_model::{
     error::ErrorCode,
     error_detail::CollectionStop,
@@ -20,6 +23,9 @@ fn driver() -> YugabyteProvider {
     .unwrap()
 }
 fn request(registration: &Registration, budget: CollectionBudget) -> CollectionRequest {
+    if matches!(registration.route, Route::NodeWork) {
+        return CollectionRequest { budget, ..node_work_question() };
+    }
     CollectionRequest {
         subject: CollectionSubject::Database,
         selection: match registration.route {
@@ -104,7 +110,10 @@ fn unsupported_sources_and_shared_subjects_do_not_inherit_postgresql_routes() {
         let mut request = request(registration, CollectionBudget::default());
         request.subject = shared.clone();
         assert!(!accepts(registration, &request));
-        assert_eq!(open(&driver, &request).err().unwrap().code, ErrorCode::Unsupported);
+        // A question names its database, so nobody can ask it about a server.
+        let is_question = matches!(registration.route, Route::NodeWork);
+        let refused = if is_question { ErrorCode::QueryFailed } else { ErrorCode::Unsupported };
+        assert_eq!(open(&driver, &request).err().unwrap().code, refused, "{}", registration.id);
     }
     assert!(
         declarations()
@@ -132,6 +141,11 @@ fn activity_uses_its_existing_native_profile_while_generic_recipes_keep_larger_v
             assert_eq!(bounded.budget.page_rows, 1);
             assert_eq!(bounded.budget.statement_timeout_ms, 1_000);
             assert_eq!(bounded.budget.total_timeout_ms, 5_000);
+        } else if matches!(registration.route, Route::NodeWork) {
+            assert_eq!(bounded.budget.max_queries, 8);
+            assert_eq!(bounded.budget.max_snapshot_rows, 1, "one answer for the whole node");
+            assert_eq!(bounded.budget.statement_timeout_ms, 1_500);
+            assert_eq!(bounded.budget.total_timeout_ms, 10_000);
         } else {
             let has_its_own = registration.is_guarded() || matches!(registration.route, Route::Operational);
             let own = if has_its_own { &registration.limit } else { &maximum };

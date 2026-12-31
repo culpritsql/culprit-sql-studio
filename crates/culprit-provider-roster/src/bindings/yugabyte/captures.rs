@@ -1,9 +1,13 @@
 //! Attach YSQL row identities, settings and QPM counters to the selected host dataset.
 
 use culprit_yugabyte_knowledge::{
+    capture_dataset::YugabyteCaptureDataset,
     evidence::{YugabyteFact, ysql_operational_source},
     family::activity_point::{BackendPoint, bind_backend},
     maintenance_progress::YsqlMaintenanceProgressObservation,
+    node_work::{NODE_WORK_SOURCE, NodeWorkRequest},
+    reads::native::node_work::NodeWorkRead,
+    source_question::YugabyteQuestion,
 };
 
 use culprit_core::{
@@ -111,6 +115,33 @@ pub fn bind_yugabyte_progress(
         captured.into_read(),
     )
     .for_request(request)
+}
+
+pub const NODE_WORK: SourceReadQuestion = SourceReadQuestion::Yugabyte(YugabyteQuestion::NodeWork);
+pub const NODE_WORK_DATASET: SnapshotDataset =
+    SnapshotDataset::Native(NativeDataset::Yugabyte(YugabyteCaptureDataset::NodeWork));
+
+/// Which node the incident asks about.
+pub fn node_work_request(request: &CollectionRequest) -> Result<NodeWorkRequest> {
+    request.validate()?;
+    request.subject.require_database()?;
+    let invalid = || CollectionStop::InvalidPage.error();
+    let CollectionSelection::SourceRead { focus, execution } = &request.selection else { return Err(invalid()) };
+    let SourceReadPrerequisite::Yugabyte(proof) = &focus.prerequisite else { return Err(invalid()) };
+    let is_asked = focus.question == NODE_WORK
+        && execution.accepts_question(focus.question)
+        && execution.matches_target(&focus.target);
+    if is_asked { Ok(proof.node_work().clone()) } else { Err(invalid()) }
+}
+
+pub fn bind_yugabyte_node_work(read: NodeWorkRead, request: &CollectionRequest) -> Result<FrozenObservation> {
+    let NodeWorkRead { context, work, coverage } = read;
+    let focus = request.selection.captured_read(&context, None)?;
+    let description = culprit_core::adapter_capture::read_description(focus, NODE_WORK, context, coverage)?;
+    let key = work.key()?;
+    let fact = YugabyteFact::NodeWork(Box::new(work));
+    let row = culprit_core::adapter_capture::engine_sample(NODE_WORK_SOURCE, key, fact)?;
+    Ok(FrozenObservation { description, records: vec![TelemetryRecord::Operational(row)] })
 }
 
 use culprit_yugabyte_knowledge::operational::{OperationalHeader, OperationalRead, OperationalRow};

@@ -480,6 +480,8 @@ impl LongWait {
             ],
         };
         said.extend(self.session_on.as_ref().map(|on| message!("incident.ysql.wait.session_on", node = on)));
+        let elsewhere = self.slow_node().filter(|node| *node != self.node);
+        said.extend(elsewhere.map(|node| message!("incident.ysql.storage.elsewhere", node = node, asked = &self.node)));
         Message::paragraph(said)
     }
 }

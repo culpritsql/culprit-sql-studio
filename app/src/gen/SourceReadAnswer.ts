@@ -3,5 +3,6 @@ import type { MssqlAnswer } from "./MssqlAnswer";
 import type { MysqlAnswer } from "./MysqlAnswer";
 import type { PostgresAnswer } from "./PostgresAnswer";
 import type { ReadableSecondaryRecoveryAnswer } from "./ReadableSecondaryRecoveryAnswer";
+import type { YugabyteAnswer } from "./YugabyteAnswer";
 
-export type SourceReadAnswer = { "kind": "readable-secondary-recovery", "answer": ReadableSecondaryRecoveryAnswer } | { "kind": "mssql", "answer": MssqlAnswer } | { "kind": "postgres", "answer": PostgresAnswer } | { "kind": "mysql", "answer": MysqlAnswer };
+export type SourceReadAnswer = { "kind": "readable-secondary-recovery", "answer": ReadableSecondaryRecoveryAnswer } | { "kind": "mssql", "answer": MssqlAnswer } | { "kind": "postgres", "answer": PostgresAnswer } | { "kind": "yugabyte", "answer": YugabyteAnswer } | { "kind": "mysql", "answer": MysqlAnswer };

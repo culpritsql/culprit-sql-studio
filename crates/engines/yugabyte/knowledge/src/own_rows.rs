@@ -1,14 +1,15 @@
 //! Which rows a saved capture of YugabyteDB may hold.
 
-use crate::evidence::YugabyteFact;
+use crate::{capture_dataset::YugabyteCaptureDataset, evidence::YugabyteFact, source_question::YugabyteQuestion};
 use culprit_model::Result;
-use culprit_protocol::own_rows::{CatalogEntry, FactOwner, MemberReads, OwnRows, RowFits, RowSource, RowView, RowsOf};
-use std::convert::Infallible;
+use culprit_protocol::own_rows::{
+    Answered, CatalogEntry, FactOwner, MemberReads, OwnRows, RowFits, RowSource, RowView, RowsOf,
+};
 
 impl<Read> FactOwner for YugabyteFact<Read> {
-    type Dataset = Infallible;
-    type Question = Infallible;
-    const MEMBER_READS: Option<MemberReads<Infallible>> = None;
+    type Dataset = YugabyteCaptureDataset;
+    type Question = YugabyteQuestion;
+    const MEMBER_READS: Option<MemberReads<YugabyteCaptureDataset>> = None;
 }
 
 impl<Read, Source: RowSource<Row>, Row> OwnRows<Source, Row> for YugabyteFact<Read> {
@@ -27,7 +28,12 @@ impl<Read, Source: RowSource<Row>, Row> OwnRows<Source, Row> for YugabyteFact<Re
         Ok(false)
     }
 
-    fn row_fits(source: &Source, _: RowsOf<'_, Self>, row: RowView<'_, Self, Row>) -> Result<RowFits> {
+    fn row_fits(source: &Source, rows: RowsOf<'_, Self>, row: RowView<'_, Self, Row>) -> Result<RowFits> {
+        if let RowsOf::Question(YugabyteQuestion::NodeWork, Answered { execution, single }) = rows {
+            let fits = single.is_some() && *source.target_partition().0 == execution.target;
+            let work = row.own.and_then(Self::node_work);
+            return Ok((fits && work.is_some_and(|work| work.matches_read(execution))).into());
+        }
         Ok(row.judge_own(|own| match own {
             Self::Termination(point) => source.state_read().is_some_and(|read| {
                 let (target, partition) = source.target_partition();
@@ -35,6 +41,8 @@ impl<Read, Source: RowSource<Row>, Row> OwnRows<Source, Row> for YugabyteFact<Re
             }),
             // Its host checks a followed request against the request's own receipt.
             Self::MaintenanceProgress(_) => false,
+            // It answers a question, and only that capture may hold it.
+            Self::NodeWork(_) | Self::SourceQuestion(_) => false,
             // Parts of a scan.
             Self::ActivityHistory(_)
             | Self::TerminationHistory(_)
