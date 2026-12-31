@@ -443,7 +443,8 @@ fn the_beginning_of_a_long_statement_stays_the_same_when_it_is_masked_again() {
 #[test]
 fn the_end_of_a_record_is_found_across_the_parts_of_a_file() {
     let mut value = native("53200");
-    value["statement"] = json!("SELECT 'one\nand \"two\"\n'");
+    // An odd number of quotes, because the JSON log doesn't write them twice.
+    value["statement"] = json!("SELECT 'one\nand \"two\"\n19\" wide'");
     for format in [StructuredFormat::Json, StructuredFormat::Csv] {
         let record = if format == StructuredFormat::Json { value.to_string() } else { csv_record(&value) } + "\n";
         let file = format!("{record}{record}");
