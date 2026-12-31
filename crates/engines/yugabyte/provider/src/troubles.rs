@@ -127,6 +127,11 @@ fn in_front_of_a_read() -> String {
     format!("{}; ", culprit_pgwire::rows::decorate(setting, POLICY.statement_suffix))
 }
 
+/// A node that names itself like this release, with its own answer to each statement.
+async fn server(version: &'static str, answers: impl Fn(&str, &[String]) -> Reply + Send + Sync + 'static) -> Server {
+    Server::start_as(Product { version, in_front: Some(in_front_of_a_read()) }, answers).await
+}
+
 /// `changes` makes a healthy node into the one with the trouble, at each look at it.
 fn trouble(version: &'static str, kind: &'static str, node: &'static str, changes: fn(&mut Node)) -> Trouble {
     Trouble {
@@ -144,8 +149,7 @@ fn trouble(version: &'static str, kind: &'static str, node: &'static str, change
             Box::pin(async move {
                 let unknown = UnknownStatements::default();
                 let refused = unknown.clone();
-                let product = Product { version, in_front: Some(in_front_of_a_read()) };
-                let server = Server::start_as(product, move |sql, asked_about| {
+                let server = server(version, move |sql, asked_about| {
                     let mut node = Node::healthy(clock(), version, node);
                     changes(&mut node);
                     node.answers(sql, asked_about).unwrap_or_else(|| {
@@ -551,7 +555,10 @@ mod tests {
         approval::ReadApproval,
         recipes::{REGISTRATIONS, RELEASES, Registration, Route},
     };
-    use culprit_model::Result;
+    use culprit_model::{
+        Result, SourceFailure,
+        coverage::{SourcePart, WhyPartial},
+    };
     use culprit_protocol::{
         CollectionBudget, RecipePurpose, SnapshotScope, SourceShutdown, connection::ConnectionSpec,
     };
@@ -570,16 +577,7 @@ mod tests {
             let over_from = lasts_from + 60 * MINUTE;
             let clock = move || Moment { now: SystemTime::now().into(), lasts_from, over_from };
             let running = (trouble.start)(Arc::new(clock)).await;
-            let provider = YugabyteProvider::new(&ConnectionSpec {
-                host: "127.0.0.1".into(),
-                port: Some(running.port),
-                user: Some("culprit".into()),
-                password: Some("made up".into()),
-                database: Some(DATABASE.into()),
-                options: trouble.options.into_iter().map(|(name, value)| (name.into(), value)).collect(),
-                ..Default::default()
-            });
-            let provider = provider.unwrap();
+            let provider = provider(running.port, trouble.options);
             for declared in REGISTRATIONS.iter().filter(|read| read.purpose == RecipePurpose::Baseline) {
                 match read(&provider, declared).await {
                     Ok(true) => {}
@@ -590,6 +588,79 @@ mod tests {
             wrong.extend(unknown.map(|sql| format!("{} on {version}: no answer to {sql}", trouble.kind)));
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    fn provider(port: u16, options: Vec<(&'static str, String)>) -> YugabyteProvider {
+        let spec = ConnectionSpec {
+            host: "127.0.0.1".into(),
+            port: Some(port),
+            user: Some("culprit".into()),
+            password: Some("made up".into()),
+            database: Some(DATABASE.into()),
+            options: options.into_iter().map(|(name, value)| (name.into(), value)).collect(),
+            ..Default::default()
+        };
+        YugabyteProvider::new(&spec).unwrap()
+    }
+
+    /// While a node waits for the others, it doesn't see that the time of its statement is over. If this side stopped the
+    /// statement meanwhile, the session would be gone, and everything that the read has with it.
+    #[tokio::test]
+    async fn a_question_to_all_nodes_that_ends_long_after_its_limit_costs_only_its_own_answer() {
+        const LIMIT: Duration = Duration::from_millis(300);
+        const RESOURCES: &str = "yb_servers_metrics()";
+        const WAITS: &str = "gv$yb_active_session_history\" WHERE";
+        // If both would be late, only the first one is: after it nobody asks all nodes again.
+        for (late, source) in [
+            (&[RESOURCES][..], "yb_servers_metrics"),
+            (&[WAITS], "long-request-waits"),
+            (&[RESOURCES, WAITS], "yb_servers_metrics"),
+        ] {
+            let lasts_from = ServerTime::from(SystemTime::now()) - 2 * MINUTE;
+            let node = move |sql: &str, asked_about: &[String]| {
+                let at = Moment { now: SystemTime::now().into(), lasts_from, over_from: lasts_from + 60 * MINUTE };
+                // This node has no sample that says why the request waited, so it has to ask the others.
+                let requests = one_below_the_limit_and_one_beyond(&at, "StorageFlush");
+                if late.iter().any(|text| sql.contains(text)) {
+                    Reply::TimeOutAfter(3 * LIMIT)
+                } else if sql.contains(" AS may_set") {
+                    rows([vec![("has_view", some("t")), ("is_on", some("f")), ("may_set", some("t"))]])
+                } else if sql.contains("set_config('yb_enable_global_views'") {
+                    rows([vec![("all_nodes", some("on"))]])
+                } else {
+                    let node = Node { requests, ..Node::healthy(at, VERSION, "3d2d9e10555b4ae2a683a8402505e411") };
+                    node.answers(sql, asked_about).unwrap_or_else(|| panic!("no answer to {sql}"))
+                }
+            };
+            let server = server(VERSION, node).await;
+            let provider = provider(server.port, vec![("sslmode", "disable".into())]);
+            let budget = CollectionBudget {
+                statement_timeout_ms: LIMIT.as_millis() as u32,
+                ..Route::Operational.declared().limit.clone()
+            };
+            let mut read = provider.read_operational(&budget, ReadApproval::default());
+            read.describe().await.unwrap();
+            read.begin().await.unwrap_or_else(|error| panic!("{source} cost the whole read: {error:?}"));
+            read.next_batch().await.unwrap();
+            let end = read.recheck().await.unwrap();
+            assert!(end.unchanged);
+            for scope in end.scopes {
+                match &scope {
+                    SnapshotScope::NotApplicable { .. } => panic!("this node has all of them: {}", scope.source()),
+                    SnapshotScope::Unavailable { failure, .. } => {
+                        assert_eq!((scope.source(), source), ("yb_servers_metrics", "yb_servers_metrics"));
+                        assert_eq!(failure, &SourceFailure::not_in_time(LIMIT));
+                    }
+                    SnapshotScope::Available { part, .. } => {
+                        // After a node that hangs, nobody asks all of them again.
+                        let is_open = scope.source() == "long-request-waits";
+                        let silent = is_open.then_some(SourcePart::Because(WhyPartial::SilentMembers));
+                        assert_eq!(part, &silent, "{} without {source}", scope.source());
+                    }
+                }
+            }
+            assert_eq!(read.close().await, SourceShutdown::Quiescent);
+        }
     }
 
     /// Whether it has everything of one node.

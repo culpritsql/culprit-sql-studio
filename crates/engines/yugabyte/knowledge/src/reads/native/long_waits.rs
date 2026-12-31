@@ -5,6 +5,7 @@ use crate::{
     family::session::refused_only_this_statement,
     long_waits::{NotAsked, OtherNodes, Sampled, long_waits, unexplained},
     probe::{may_ask_all_nodes_sql, show_all_nodes_sql},
+    reads::global,
 };
 use culprit_model::{
     Error, ErrorCode, Result, UtcInstant,
@@ -134,7 +135,7 @@ async fn ask_all_nodes(
         io.query(&show_all_nodes_sql(true), 1).await?;
     }
     let (session, notices) = (io.connection_generation(), io.notices());
-    let answer = io.query_array_rows(&sql, ArrayParameter::Text(params), limits.rows + 1).await;
+    let answer = global::ask(io, &sql, Some(ArrayParameter::Text(params)), limits.rows + 1).await;
     let is_whole = io.notices() == notices;
     let goes_on = slow_source::is_same_session(session, io.connection_generation());
     let others = match answer {

@@ -54,6 +54,10 @@ struct Session {
     most: Option<std::time::Duration>,
     /// The limit that the server itself has got after the setup of the session.
     server_limit: Option<std::time::Duration>,
+    /// When the server can say at the latest that it has ended a statement, if that's later than its limit. Also for each
+    /// statement, in the order of `sent`.
+    answers_after: std::time::Duration,
+    answered_after: Vec<std::time::Duration>,
     /// A statement with one of these texts runs out of time.
     late: Vec<&'static str>,
     connection: Option<u64>,
@@ -72,6 +76,9 @@ impl QueryRead for Session {
     }
     async fn server_version(&mut self) -> Result<Option<String>> {
         Ok(self.probe.text("version"))
+    }
+    fn server_may_answer_after(&mut self, most: std::time::Duration) {
+        self.answers_after = most;
     }
     async fn query(&mut self, sql: &str, _: usize) -> Result<Vec<Row>> {
         self.send(sql)?;
@@ -129,6 +136,8 @@ impl Session {
             answered_at: NOW,
             sent: vec![],
             shortened: vec![],
+            answers_after: std::time::Duration::ZERO,
+            answered_after: vec![],
             most: None,
             server_limit: None,
             late: vec![],
@@ -145,6 +154,7 @@ impl Session {
         self.allowance.charge(1)?;
         self.sent.push(sql.into());
         self.shortened.push(self.most);
+        self.answered_after.push(self.answers_after);
         Ok(())
     }
 
@@ -498,6 +508,10 @@ async fn only_the_questions_to_all_nodes_may_take_longer_than_a_second() {
     let last = statement_limit_sql(std::time::Duration::from_secs(1));
     assert!(two_seconds[..5].iter().all(|sql| sql.contains("yb_active_session_history") || sql.contains("yb_enable")));
     assert_eq!((two_seconds.len(), two_seconds[5]), (6, last.as_str()), "{two_seconds:#?}");
+    // Of the statements around the two questions, each one ends at its own limit.
+    let end_late = session.sent.iter().zip(&session.answered_after).filter(|(_, after)| !after.is_zero());
+    let [resources, waits] = end_late.collect::<Vec<_>>()[..] else { panic!("only the two questions to all nodes") };
+    assert!(resources.0.contains("yb_servers_metrics()") && waits.0.contains("gv$yb_active_session_history\" WHERE"));
 }
 
 /// One that says nothing about its memory, or says it only after two seconds, would cost the question to the samples of all
@@ -591,12 +605,21 @@ async fn after_two_late_sources_the_read_asks_for_no_third_one() {
     }
 }
 
-/// Whichever of them run out of time, the question at the end has time as well.
+/// Whichever of them run out of time, the question at the end has time as well. A collector without a setting of its own
+/// gives each statement 1.5 seconds, and a node that waits for the others can answer long after that.
 #[tokio::test]
 async fn no_choice_of_late_statements_uses_up_the_time_of_the_read() {
+    let own = Route::Operational.declared().limit.clone();
+    let shipped = CollectionBudget { statement_timeout_ms: 1_500, ..own.clone() };
+    for (limit, expected) in [(own, 7_700), (shipped, 6_600)] {
+        assert_eq!(longest_with_late_statements(&limit).await, std::time::Duration::from_millis(expected));
+        assert!(expected < u64::from(limit.total_timeout_ms));
+    }
+}
+
+async fn longest_with_late_statements(limit: &CollectionBudget) -> std::time::Duration {
     use culprit_protocol::slow_source::until_the_server_ends_it;
     use std::time::Duration;
-    let limit = &Route::Operational.declared().limit;
     let longest = Duration::from_millis(limit.statement_timeout_ms.into());
     let texts = [
         "yb_servers_metrics()",
@@ -614,14 +637,15 @@ async fn no_choice_of_late_statements_uses_up_the_time_of_the_read() {
         let before = session.sent.len();
         session.late = texts.iter().enumerate().filter(|(n, _)| choice & 1 << n != 0).map(|(_, text)| *text).collect();
         capture.begin(&mut session).await.unwrap();
-        let sent = session.sent[before..].iter().zip(&session.shortened[before..]);
+        let limits = session.shortened[before..].iter().zip(&session.answered_after[before..]);
+        let sent = session.sent[before..].iter().zip(limits);
         let late = sent.filter(|(sql, _)| session.late.iter().any(|text| sql.contains(text)));
-        let needed: Duration = late.map(|(_, most)| until_the_server_ends_it(most.unwrap_or(longest))).sum();
-        assert!(needed <= Duration::from_millis(7_700), "{:?} need {needed:?}", session.late);
+        let needed: Duration = late
+            .map(|(_, (most, answered_after))| until_the_server_ends_it(most.unwrap_or(longest).max(*answered_after)))
+            .sum();
         most = most.max(needed);
     }
-    assert_eq!(most, Duration::from_millis(7_700), "the texts above are those of the statements");
-    assert!(most < Duration::from_millis(limit.total_timeout_ms.into()));
+    most
 }
 
 /// What opens the server's own views and functions, beside those of PostgreSQL.

@@ -135,6 +135,8 @@ pub struct ReadSession {
     /// After this time the server ends a statement itself. The connection of this session is set up with it, and a read can
     /// lower it later.
     server_limit: Duration,
+    /// It can say as late as this that it has ended one. Only a server that waits for others needs longer than its limit.
+    server_answers_after: Duration,
     time: culprit_read::ReadTime,
     queries: u32,
     /// The connection that is being opened or set up. It stays here if the caller stops waiting for it.
@@ -186,6 +188,7 @@ impl ReadSession {
             active: None,
             time: culprit_read::ReadTime::new(&budget, sessions),
             server_limit: Duration::from_millis(budget.statement_timeout_ms.into()),
+            server_answers_after: Duration::ZERO,
             budget,
             queries: 0,
             connecting: None,
@@ -267,7 +270,11 @@ impl ReadSession {
     /// then nobody sent a request to stop it that could still arrive late, and the session goes on.
     fn statement_time(&self) -> Result<Duration> {
         let own = Duration::from_millis(self.budget.statement_timeout_ms.into());
-        let most = if own < self.server_limit { own } else { slow_source::until_the_server_ends_it(self.server_limit) };
+        let most = if own < self.server_limit {
+            own
+        } else {
+            slow_source::until_the_server_ends_it(self.server_limit.max(self.server_answers_after))
+        };
         Ok(self.remaining_total()?.min(most))
     }
     /// The end of its own time, or of the operation that it belongs to.
@@ -614,6 +621,9 @@ impl QueryRead for ReadSession {
     async fn server_version(&mut self) -> Result<Option<String>> {
         self.initialize().await?;
         Ok(self.login.server_version.clone())
+    }
+    fn server_may_answer_after(&mut self, most: Duration) {
+        self.server_answers_after = most;
     }
     async fn query(&mut self, sql: &str, row_limit: usize) -> Result<Vec<Row>> {
         self.initialize().await?;

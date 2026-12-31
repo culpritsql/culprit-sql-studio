@@ -26,11 +26,9 @@ use culprit_protocol::{
 };
 use std::{convert::Infallible, time::Duration};
 
-/// The node that answers asks every other one for its processor and memory and waits 5 seconds for each of them, for all at
-/// once. Then it says which one didn't answer. With less time, one node that hangs would cost the whole read, just when its
-/// name matters most. The wait costs nothing. Five of the statements are only for a request that waited while nobody here knows
-/// why.
-/// <https://github.com/yugabyte/yugabyte-db/blob/2026.1/src/yb/tserver/pg_client_service.cc>
+/// The node that answers asks every other one for its processor and memory, and after 5 seconds it says which one didn't
+/// answer. With less time a node that hangs costs this answer, just when its name matters most. The wait costs nothing.
+/// Five of the statements are only for a request that waited while nobody here knows why.
 pub(super) const LIMIT: CollectionBudget =
     CollectionBudget { statement_timeout_ms: 6_000, total_timeout_ms: 10_000, max_queries: 25, ..TELEMETRY };
 /// All nodes may have to say why a request waited. Without their answer it only stays open, so this is no longer than twice

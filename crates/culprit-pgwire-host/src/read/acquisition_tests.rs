@@ -505,6 +505,32 @@ async fn many_slow_statements_never_take_longer_than_the_whole_read_may() {
     assert_eq!(reader.statement_time().unwrap(), Duration::from_millis(1_100));
 }
 
+/// A server that waits for others can end a statement long after its limit. This side waits for that only as long as the
+/// read may take, and after two of them there isn't more time than after one.
+#[tokio::test]
+async fn two_statements_that_the_server_ends_late_never_take_longer_than_the_whole_read_may() {
+    use culprit_pgwire::scripted_server::{Reply, Server};
+    const LATE: Duration = Duration::from_secs(2);
+    let server = Server::start(|sql| if sql.contains("slow") { Reply::TimeOutAfter(LATE) } else { Reply::Empty }).await;
+    let budget = CollectionBudget { statement_timeout_ms: 1_000, total_timeout_ms: 3_000, ..Default::default() };
+    let mut reader = ReadSession::new(crate::connect::loopback(server.port), budget);
+    reader.server_may_answer_after(Duration::from_secs(60));
+    assert_eq!(CollectionStop::from_error(&reader.query("slow", 1).await.unwrap_err()), CollectionStop::TimedOut);
+    assert_eq!((reader.connection_generation(), server.stops().len()), (Some(1), 0), "the server ended it");
+    assert!(reader.statement_time().unwrap() <= Duration::from_secs(1), "the first one took two of the three seconds");
+    assert_eq!(CollectionStop::from_error(&reader.query("slow", 1).await.unwrap_err()), CollectionStop::TimedOut);
+    assert_eq!(CollectionStop::from_error(&reader.statement_time().unwrap_err()), CollectionStop::TimedOut);
+    assert_eq!(reader.connection_generation(), None);
+
+    // The next statement has its usual time again.
+    let budget = CollectionBudget { statement_timeout_ms: 1_000, total_timeout_ms: 60_000, ..Default::default() };
+    let mut reader = ReadSession::new(crate::connect::loopback(server.port), budget);
+    reader.server_may_answer_after(Duration::from_secs(5));
+    assert_eq!(reader.statement_time().unwrap(), Duration::from_millis(5_500));
+    reader.server_may_answer_after(Duration::ZERO);
+    assert_eq!(reader.statement_time().unwrap(), Duration::from_millis(1_100));
+}
+
 /// A caller with a deadline of its own drops the read. Its statement was stopped, and only a session that may go on
 /// waits for the end of it.
 #[tokio::test]

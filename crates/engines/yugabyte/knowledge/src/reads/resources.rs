@@ -56,7 +56,7 @@ pub(crate) async fn read_native(session: &mut impl NoticeRead, maximum: usize) -
     // The native function fans out independently of global-view configuration. Project only known scalars;
     // do not transfer the full JSON object, node addresses or free-form RPC errors.
     let sql = resources_sql(maximum as u32);
-    let rows = session.query(&sql, maximum + 1).await.map_err(|error| {
+    let rows = global::ask(session, &sql, None, maximum + 1).await.map_err(|error| {
         if error.code == ErrorCode::PermissionDenied {
             error.with_hint(message!("provider.yugabyte.error.resources_privilege_hint"))
         } else {

@@ -93,6 +93,10 @@ pub trait QueryRead: Send {
     async fn server_version(&mut self) -> Result<Option<String>> {
         Ok(None)
     }
+    /// While the server waits for other servers, it doesn't look at the limit of its statement. So it can say only after this
+    /// time that it has ended one of the next statements, and a session with a clock of its own waits for that. The server's
+    /// limit and the total time of the read stay as they are.
+    fn server_may_answer_after(&mut self, _most: std::time::Duration) {}
     async fn query(&mut self, sql: &str, row_limit: usize) -> Result<Vec<Row>>;
     async fn batch_execute(&mut self, sql: &str) -> Result<()> {
         self.query(sql, culprit_model::limits::MAX_RESULT_ROWS).await.map(|_| ())
