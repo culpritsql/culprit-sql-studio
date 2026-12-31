@@ -46,7 +46,10 @@ async fn the_sessions_of_a_database_with_almost_the_same_name_are_not_shown_and_
 
     let (frame, _) = activity(&provider).await;
     let shown = |id: &String| frame.rows.iter().any(|row| row.key.session.id == *id);
-    assert_eq!(ids.iter().map(shown).collect::<Vec<_>>(), [true, false, false], "{version}");
+    let shown = ids.iter().map(shown).collect::<Vec<_>>();
+    if shown != [true, false, false] {
+        panic!("{version} shows {shown:?} of {ids:?}. {}", what_the_lists_have(&mut admin, &provider, &frame).await);
+    }
     let answer = waiting_clients(&mut admin, &version).await;
     let asked = |id: &String| answer.iter().any(|row| row.get::<u64, _>("id") == id.parse().ok());
     assert_eq!(ids.iter().map(asked).collect::<Vec<_>>(), [true, false, false], "{version}");
@@ -59,6 +62,34 @@ async fn the_sessions_of_a_database_with_almost_the_same_name_are_not_shown_and_
         admin.query_drop(format!("DROP DATABASE `{name}`")).await.unwrap();
     }
     admin.disconnect().await.unwrap();
+}
+
+/// Two runs on MySQL 8.0 missed the session of the chosen database, and none of 170 tries to repeat that did. So the next
+/// one has to say by itself whether the session was gone, whether the server's list lacked it or whether the poll did.
+async fn what_the_lists_have(
+    admin: &mut Conn,
+    provider: &crate::MysqlProvider,
+    frame: &ActivityFrame<MysqlActivityPoint>,
+) -> String {
+    let threads = "SELECT CONCAT_WS('|', NOW(6), t.PROCESSLIST_ID, IFNULL(t.PROCESSLIST_DB,'NULL'),
+        IFNULL(t.PROCESSLIST_COMMAND,'NULL'), IFNULL(t.PROCESSLIST_STATE,'NULL'), t.TYPE, t.THREAD_ID,
+        IFNULL(e.EVENT_ID,'NULL'), IFNULL(e.END_EVENT_ID,'NULL')) FROM performance_schema.threads t
+        LEFT JOIN performance_schema.events_statements_current e ON e.THREAD_ID=t.THREAD_ID WHERE t.PROCESSLIST_ID>0";
+    let processes = "SELECT CONCAT_WS('|', NOW(6), ID, IFNULL(DB,'NULL'), COMMAND, IFNULL(STATE,'NULL'), TIME)
+        FROM information_schema.PROCESSLIST";
+    let threads: Vec<String> = admin.query(threads).await.unwrap();
+    let processes: Vec<String> = admin.query(processes).await.unwrap();
+    let polled = |frame: &ActivityFrame<MysqlActivityPoint>| {
+        let rows = frame.rows.iter().map(|row| format!("{} {:?} {}", row.key.session.id, row.database, row.state));
+        format!("{:#?} with {:?}", rows.collect::<Vec<_>>(), frame.snapshot)
+    };
+    let (again, _) = activity(provider).await;
+    format!(
+        "The poll had {}. After it, performance_schema.threads has {threads:#?}, information_schema.PROCESSLIST has \
+         {processes:#?}, and another poll has {}",
+        polled(frame),
+        polled(&again)
+    )
 }
 
 /// Each of these tables has its own session that lets nobody write. Whoever wants to write waits for only one of them.
