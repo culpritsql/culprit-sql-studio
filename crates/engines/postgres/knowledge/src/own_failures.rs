@@ -1,6 +1,6 @@
 //! The failures in PostgreSQL's server log.
 
-use crate::{facts::PostgresFact, native_failures::log::PostgresLogFailureObservation};
+use crate::{facts::PostgresFact, native_failures::PostgresLogFailureObservation};
 use culprit_model::native_failures::NativeFailureBatch;
 use culprit_protocol::{CollectionTarget, own_failures::OwnFailures};
 

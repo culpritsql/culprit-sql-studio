@@ -5228,34 +5228,35 @@ class SemanticBoundaryTests(InFolder):
             root = Path(temporary)
             (root / "Cargo.toml").write_text("[workspace]\nmembers = []\n")
             owners = BOUNDARIES.CAPTURE_TYPE_OWNERS | BOUNDARIES.MYSQL_PRODUCT_TYPES
-            batches = BOUNDARIES.NATIVE_FAILURE_BATCHES
-            for name in set(owners.values()) | {owner for owner, _ in batches.values()} | {"culprit-core"}:
+            aliases = BOUNDARIES.NATIVE_FAILURE_ALIASES
+            for name in set(owners.values()) | {owner for owner, _, _ in aliases.values()} | {"culprit-core"}:
                 src = root / "crates" / name / "src"
                 src.mkdir(parents=True)
                 (src.parent / "Cargo.toml").write_text(f'[package]\nname = "{name.replace("/", "-")}"\n')
                 (src / "lib.rs").write_text("\n".join(f"pub struct {symbol};" for symbol, owner in
                                                     owners.items() if owner == name))
-            for alias, (owner, event) in batches.items():
+            for alias, (owner, shared, own) in aliases.items():
                 with (root / "crates" / owner / "src/lib.rs").open("a") as out:
-                    out.write(f"\npub type {alias} = culprit_model::native_failures::NativeFailureBatch<{event}>;")
+                    out.write(f"\npub type {alias} = {shared}<{own}>;")
             core = root / "crates/culprit-core/src/lib.rs"
             permitted = 'pub use culprit_protocol::CollectionTarget; #[cfg(test)] mod fixture { struct CaptureRevision; }'
             core.write_text(permitted)
             BOUNDARIES.verify_capture_type_ownership(root, BOUNDARIES.RustSources(root))
-            for alias, (owner, event) in batches.items():
+            for alias, (owner, shared, own) in aliases.items():
                 source = root / "crates" / owner / "src/lib.rs"
                 original = source.read_text()
                 for altered in (
-                    original.replace(f"<{event}>", "<ForeignEvent>"),
+                    original.replace(f"<{own}>", "<Foreign>"),
                     original.replace(f"type {alias}", f"struct {alias}"),
-                    original.replace("culprit_model::native_failures::NativeFailureBatch", "NativeBatchCopy"),
+                    original.replace(shared, "OwnCopy"),
                 ):
                     source.write_text(altered)
                     with self.assertRaisesRegex(RuntimeError, f"{alias} must bind"):
                         BOUNDARIES.verify_capture_type_ownership(root, BOUNDARIES.RustSources(root))
                 source.write_text(original)
             for declaration in (
-                "pub struct NativeFailureBatch<T>(T);", "pub struct PostgresLogFailureObservation;",
+                "pub struct NativeFailureBatch<T>(T);", "pub struct LogFailure<Own>(Own);",
+                "pub struct PostgresLogFailureObservation;",
                 "pub struct MssqlExtendedEventObservation;",
                 "pub enum CollectionTarget {}", "pub type SharedResourceKind = u64;", "pub struct MssqlReplicationScope;",
                 "pub enum MariadbGaleraPoint {}", "pub type ClusterHealth = u64;",

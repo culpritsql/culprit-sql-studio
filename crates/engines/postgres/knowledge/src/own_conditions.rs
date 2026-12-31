@@ -137,7 +137,7 @@ where
 
     fn logged_at(row: &RowView<'_, Self, Row>) -> Option<Moment> {
         let PostgresFact::PostgresLog(entry) = row.own? else { return None };
-        Some(crate::native_failures::moment(entry))
+        Some(crate::family::server_log::words::moment(entry))
     }
 
     fn execution_lookup(

@@ -8,7 +8,7 @@ use crate::facts::{
     PostgresFact,
     rows::{FactIn, OwnRow},
 };
-use crate::native_failures::log::PostgresLogFailuresSnapshot;
+use crate::native_failures::PostgresLogFailuresSnapshot;
 use crate::retention::RetentionCoverage;
 use crate::timescale::jobs::evidence::{
     SchedulerRow, TIMESCALE_JOBS_SOURCE, TimescaleContinuousAggregate, TimescaleJobLastRun, TimescaleJobPoint,

@@ -5,8 +5,8 @@ use super::{
     rows::{FactIn, OwnRow},
 };
 use crate::{
-    native_failures::log::PostgresLogFailuresSnapshot, retention::RetentionSnapshot,
-    settings::cohort::PostgresSettingsRead, timescale::jobs::evidence::TimescaleJobsSnapshot,
+    native_failures::PostgresLogFailuresSnapshot, retention::RetentionSnapshot, settings::cohort::PostgresSettingsRead,
+    timescale::jobs::evidence::TimescaleJobsSnapshot,
 };
 use culprit_model::Result;
 use culprit_protocol::{

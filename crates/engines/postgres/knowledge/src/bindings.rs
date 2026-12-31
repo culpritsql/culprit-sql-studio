@@ -62,10 +62,9 @@ fn export_engine_declarations() {
     crate::maintenance_progress::PostgresIndexBuildProgress::export(&config).unwrap();
     crate::maintenance_progress::PostgresIndexBuildWait::export(&config).unwrap();
     crate::maintenance_progress::PostgresIndexWaitPhase::export(&config).unwrap();
-    crate::native_failures::log::PostgresLogDeadlock::export(&config).unwrap();
-    crate::native_failures::log::PostgresLogDeadlockProcess::export(&config).unwrap();
-    crate::native_failures::log::PostgresLogDeadlockResource::export(&config).unwrap();
-    crate::native_failures::log::PostgresLogFailureObservation::export(&config).unwrap();
+    crate::native_failures::deadlock::PostgresLogDeadlock::export(&config).unwrap();
+    crate::native_failures::deadlock::PostgresLogDeadlockProcess::export(&config).unwrap();
+    crate::native_failures::deadlock::PostgresLogDeadlockResource::export(&config).unwrap();
     crate::maintenance_progress::PostgresMaintenanceProgressObservation::export(&config).unwrap();
     crate::maintenance_progress::PostgresMaintenanceWork::export(&config).unwrap();
     crate::secondary_recovery::PostgresRecoveryConflictKind::export(&config).unwrap();

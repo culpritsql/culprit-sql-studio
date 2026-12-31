@@ -1,4 +1,4 @@
-use super::{InputEnd, NativeLogLimits, NativeLogProblem, ParsedLogBatch, ParsedLogPage, PostgresLogFormat, record};
+use super::{InputEnd, NativeLogLimits, NativeLogProblem, ParsedLogBatch, ParsedLogPage, StructuredFormat, record};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -19,14 +19,8 @@ struct Record {
     bytes: usize,
 }
 impl Record {
-    fn new(format: PostgresLogFormat) -> Self {
-        Self {
-            columns: record::csv_fields(format),
-            fields: vec![],
-            field: String::new(),
-            state: FieldState::Start,
-            bytes: 0,
-        }
+    fn new(format: StructuredFormat) -> Self {
+        Self { columns: format.columns(), fields: vec![], field: String::new(), state: FieldState::Start, bytes: 0 }
     }
     fn push(&mut self, value: char, limit: usize) -> std::result::Result<(), NativeLogProblem> {
         if self.field.len() + value.len_utf8() > limit {
@@ -43,7 +37,7 @@ impl Record {
         self.state = FieldState::Start;
         Ok(())
     }
-    fn finish(mut self) -> std::result::Result<Option<super::PostgresLogRecord>, NativeLogProblem> {
+    fn finish(mut self) -> std::result::Result<Option<super::LogRecord>, NativeLogProblem> {
         if self.state == FieldState::Quoted {
             return Err(NativeLogProblem::MalformedRecord);
         }
@@ -85,7 +79,7 @@ impl Record {
     }
 }
 
-pub(super) fn parse(input: &str, format: PostgresLogFormat, limits: NativeLogLimits, end: InputEnd) -> ParsedLogPage {
+pub(super) fn parse(input: &str, format: StructuredFormat, limits: NativeLogLimits, end: InputEnd) -> ParsedLogPage {
     let mut batch = ParsedLogBatch::new();
     let mut consumed_bytes = 0;
     let mut record = Record::new(format);

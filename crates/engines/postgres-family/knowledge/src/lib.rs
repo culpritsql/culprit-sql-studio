@@ -28,6 +28,7 @@ pub mod request_words;
 pub mod retained_catalog;
 pub mod rights;
 pub mod row_helpers;
+pub mod server_log;
 pub mod session;
 pub mod sql_lint;
 pub mod statement_family;

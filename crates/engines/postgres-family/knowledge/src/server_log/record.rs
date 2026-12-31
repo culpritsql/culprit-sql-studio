@@ -1,16 +1,8 @@
-pub use super::super::log::PostgresFailureKind;
-use super::super::log::{
-    PostgresLogDeadlock, PostgresLogDeadlockProcess, PostgresLogDeadlockResource, PostgresLogFailureObservation,
-};
-use super::NativeLogProblem;
+use super::failure::qualified_timestamp;
+use super::{FailureKind, LogFailure, NativeLogProblem, OwnDeadlock};
 use culprit_model::{
-    ClientName, Deadlock, Digest, GrammarProfile, Result,
+    ClientName, GrammarProfile, Result,
     plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
-    sql::redact_sql_for_grammar,
-};
-use culprit_postgres_portable::{
-    PROFILE,
-    plan::deadlocks::{DeadlockLogContext, parse_deadlock_details},
 };
 use culprit_protocol::CollectionStop;
 use serde_json::Value;
@@ -45,10 +37,6 @@ pub(super) const CSV_FIELDS: [&str; 26] = [
     "query_id",
 ];
 
-pub(super) fn csv_fields(format: super::PostgresLogFormat) -> &'static [&'static str] {
-    if format == super::PostgresLogFormat::Csv13 { &CSV_FIELDS[..24] } else { &CSV_FIELDS }
-}
-
 pub(super) fn known_field(name: &str) -> bool {
     CSV_FIELDS.contains(&name) || matches!(name, "remote_host" | "remote_port")
 }
@@ -56,12 +44,12 @@ pub(super) fn known_field(name: &str) -> bool {
 /// Native/private parser output. A message, its detail and its context can hold values and must not be exported
 /// unchanged; the ingestion adapter owns privacy policy and uses DefinitionPayload::sql for retained SQL.
 #[derive(Clone, Debug, PartialEq)]
-pub struct PostgresLogRecord {
+pub struct LogRecord {
     pub position: u32,
     pub timestamp: String,
     pub timestamp_utc: Option<String>,
     pub sql_state: String,
-    pub kind: PostgresFailureKind,
+    pub kind: FailureKind,
     pub severity: Option<String>,
     pub database: Option<String>,
     pub process_id: Option<String>,
@@ -80,16 +68,15 @@ pub struct PostgresLogRecord {
     pub detail: Option<String>,
     pub context: Option<String>,
     pub statement: Option<String>,
-    /// Missing or unparsed native DETAIL retains the deadlock condition without inventing graph participants.
-    pub deadlock: Option<Deadlock>,
 }
-impl PostgresLogRecord {
+impl LogRecord {
     /// Consume private parser output into the safe export contract. Free-form diagnostics are deliberately omitted,
     /// and retained SQL uses the same redaction boundary as ordinary collected definitions.
-    pub fn into_observation(self) -> Result<PostgresLogFailureObservation> {
-        let grammar = PROFILE.grammar();
-        let statement = statement_payload(self.statement.as_deref(), grammar);
-        let mut observation = PostgresLogFailureObservation {
+    pub fn into_failure<Own: OwnDeadlock>(self) -> Result<LogFailure<Own>> {
+        let statement = statement_payload(self.statement.as_deref(), Own::grammar());
+        // Missing or unparsed native DETAIL retains the deadlock condition without inventing graph participants.
+        let deadlock = Some(&self).filter(|record| record.kind == FailureKind::Deadlock).and_then(Own::read);
+        let mut observation = LogFailure {
             position: self.position,
             timestamp: self.timestamp,
             timestamp_utc: self.timestamp_utc,
@@ -112,7 +99,7 @@ impl PostgresLogRecord {
         if !observation.is_valid() {
             return Err(CollectionStop::InvalidPage.error());
         }
-        observation.deadlock = self.deadlock.and_then(|graph| safe_graph(graph, grammar).ok());
+        observation.deadlock = deadlock;
         if !observation.is_valid() {
             // Graph qualification is separate from the positive native SQLSTATE. Unsupported DETAIL must never
             // discard a valid failure condition, its native context or its separately redacted statement.
@@ -125,38 +112,6 @@ impl PostgresLogRecord {
 fn statement_payload(statement: Option<&str>, grammar: &GrammarProfile) -> DefinitionPayload {
     statement.map_or(DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing }, |statement| {
         DefinitionPayload::sql_with_grammar(statement, grammar)
-    })
-}
-
-fn safe_graph(graph: Deadlock, grammar: &GrammarProfile) -> Result<PostgresLogDeadlock> {
-    let mut resources = Vec::with_capacity(graph.resources.len());
-    for resource in graph.resources {
-        let ([holder], [waiter]) = (resource.holders.as_slice(), resource.waiters.as_slice()) else {
-            return Err(CollectionStop::InvalidPage.error());
-        };
-        resources.push(PostgresLogDeadlockResource {
-            native_id: resource.id,
-            kind: resource.kind,
-            relation: resource.object,
-            holder: holder.process.clone(),
-            waiter: waiter.process.clone(),
-            wait_mode: waiter.mode.clone().ok_or_else(|| CollectionStop::InvalidPage.error())?,
-        });
-    }
-    Ok(PostgresLogDeadlock {
-        id: Digest::parse(&graph.id)?,
-        processes: graph
-            .processes
-            .into_iter()
-            .map(|process| PostgresLogDeadlockProcess {
-                process_id: process.id,
-                victim: process.victim,
-                wait_mode: process.wait_mode,
-                statement: process.statement.as_deref().map(|sql| redact_sql_for_grammar(sql, grammar)),
-            })
-            .collect(),
-        resources,
-        pattern: graph.pattern,
     })
 }
 
@@ -218,7 +173,7 @@ fn host_of(connection_from: &str) -> &str {
     }
 }
 
-pub(super) fn decode(fields: Fields) -> std::result::Result<Option<PostgresLogRecord>, NativeLogProblem> {
+pub(super) fn decode(fields: Fields) -> std::result::Result<Option<LogRecord>, NativeLogProblem> {
     // jsonlog omits the zero-valued successful-completion code. csvlog writes it explicitly.
     if !fields.contains_key("state_code")
         && matches!(fields.get("error_severity").and_then(Value::as_str), Some("DEBUG" | "LOG" | "INFO" | "NOTICE"))
@@ -235,32 +190,16 @@ pub(super) fn decode(fields: Fields) -> std::result::Result<Option<PostgresLogRe
     }
     let timestamp =
         optional_text(&fields, "timestamp")?.ok_or_else(|| NativeLogProblem::InvalidField("timestamp".into()))?;
-    let kind = PostgresFailureKind::from_sql_state(&sql_state);
+    let kind = FailureKind::from_sql_state(&sql_state);
     let process_id = integer(&fields, "pid", IntegerKind::Process)?;
     let detail = optional_text(&fields, "detail")?;
     let context = optional_text(&fields, "context")?;
     let statement = optional_text(&fields, "statement")?;
     let connection_from = optional_text(&fields, "connection_from")?;
     let host = optional_text(&fields, "remote_host")?.or_else(|| Some(host_of(connection_from.as_deref()?).to_owned()));
-    let deadlock = if kind == PostgresFailureKind::Deadlock {
-        detail.as_deref().and_then(|detail| {
-            parse_deadlock_details(
-                detail,
-                DeadlockLogContext {
-                    context: context.as_deref(),
-                    reporter: process_id.as_deref(),
-                    statement: statement.as_deref(),
-                    logged_at: &timestamp,
-                    at: PostgresLogFailureObservation::qualified_timestamp(&timestamp),
-                },
-            )
-        })
-    } else {
-        None
-    };
-    Ok(Some(PostgresLogRecord {
+    Ok(Some(LogRecord {
         position: 0,
-        timestamp_utc: PostgresLogFailureObservation::qualified_timestamp(&timestamp),
+        timestamp_utc: qualified_timestamp(&timestamp),
         timestamp,
         sql_state,
         kind,
@@ -286,6 +225,5 @@ pub(super) fn decode(fields: Fields) -> std::result::Result<Option<PostgresLogRe
         detail,
         context,
         statement,
-        deadlock,
     }))
 }

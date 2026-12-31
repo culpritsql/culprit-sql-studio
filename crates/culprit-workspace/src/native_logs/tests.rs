@@ -7,8 +7,8 @@ use culprit_model::{
     t,
 };
 use culprit_postgres_knowledge::facts::PostgresFact;
-use culprit_postgres_knowledge::native_failures::log::PostgresLogFailuresSnapshot;
-use culprit_postgres_portable::failure_kind::PostgresFailureKind;
+use culprit_postgres_knowledge::family::server_log::FailureKind;
+use culprit_postgres_knowledge::native_failures::PostgresLogFailuresSnapshot;
 use serde_json::{Value, json};
 use std::io::Write;
 
@@ -120,7 +120,7 @@ fn malformed_records_keep_prior_and_later_conditions_with_explicit_source_partia
     assert_eq!(analysis.issues[0].position, 1);
     assert_eq!(analysis.issues[0].problem, NativeLogProblem::MalformedRecord);
     let second = &pg(&analysis).observations[1];
-    assert_eq!(second.kind(), PostgresFailureKind::QueryCanceled);
+    assert_eq!(second.kind(), FailureKind::QueryCanceled);
     assert_eq!(second.process_id.as_deref(), Some("539"));
     assert_eq!(second.session_id.as_deref(), Some("5e0bf100.21b"));
     assert!(pg(&analysis).resource.is_none(), "reused PIDs and native database names do not establish a feed/resource");
@@ -279,7 +279,7 @@ fn declared_csv_native_versions_follow_the_public_analysis_route_without_inferre
         assert!(analysis.is_read_complete());
         assert_eq!(pg(&analysis).observations.len(), 1);
         let row = &pg(&analysis).observations[0];
-        assert_eq!(row.kind(), PostgresFailureKind::AllocationFailure);
+        assert_eq!(row.kind(), FailureKind::AllocationFailure);
         assert_eq!(row.query_id.as_deref(), if length == 26 { Some("-9007199254740993") } else { None });
     }
     let truncated = columns[..24].join(",");

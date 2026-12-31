@@ -60,7 +60,7 @@ impl<'de> Visitor<'de> for NativeFields<'_> {
     type Value = BTreeMap<String, Value>;
 
     fn expecting(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
-        output.write_str("a native PostgreSQL JSON log object")
+        output.write_str("a JSON log object of the server")
     }
 
     fn visit_map<A: MapAccess<'de>>(self, mut input: A) -> std::result::Result<Self::Value, A::Error> {

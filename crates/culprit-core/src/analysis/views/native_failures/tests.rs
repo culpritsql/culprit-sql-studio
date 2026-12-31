@@ -9,7 +9,7 @@ use culprit_mssql_portable::plan::{MssqlExtendedEventKind, MssqlExtendedEventObs
 use culprit_mysql_knowledge::facts::MysqlFact;
 use culprit_mysql_knowledge::native_failures::error_log::{MysqlErrorLogObservation, MysqlErrorLogSnapshot};
 use culprit_postgres_knowledge::facts::PostgresFact;
-use culprit_postgres_knowledge::native_failures::log::{PostgresLogFailureObservation, PostgresLogFailuresSnapshot};
+use culprit_postgres_knowledge::native_failures::{PostgresLogFailureObservation, PostgresLogFailuresSnapshot};
 
 fn row(position: u32, code: Option<&str>) -> MysqlErrorLogObservation {
     MysqlErrorLogObservation {

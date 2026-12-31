@@ -892,7 +892,6 @@ prefixes = [
   "view.jobs.status.",
   "view.jobs.summary.",
   "view.maintenance_progress.wait.",
-  "view.native_failures.postgres.",
   "view.secondary_recovery.postgres.",
   "view.sql_lint.blocking_unique.",
   "view.sql_lint.concurrent_in_tx.",
@@ -1397,6 +1396,7 @@ fragment = "crates/engines/families/postgres-ysql/locales"
 prefixes = [
   "check.invalid_index.",
   "incident.unanswered.postgres_family.",
+  "view.native_failures.postgres.",
   "view.replication.postgres.",
 ]
 keys = [

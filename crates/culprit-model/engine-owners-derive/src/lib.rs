@@ -20,6 +20,7 @@ struct Options {
     source: Option<Path>,
     attachment: Option<Path>,
     fixed: Option<Path>,
+    fixed_of: Option<Path>,
     context: Option<Path>,
     validate: Option<Path>,
 }
@@ -44,6 +45,8 @@ impl Options {
                     &mut options.owner
                 } else if meta.path.is_ident("fixed") {
                     &mut options.fixed
+                } else if meta.path.is_ident("fixed_of") {
+                    &mut options.fixed_of
                 } else if meta.path.is_ident("context") {
                     &mut options.context
                 } else if meta.path.is_ident("validate") {
@@ -88,6 +91,7 @@ fn expand(input: DeriveInput) -> Result<Tokens> {
         || [
             options.owner.is_some(),
             options.fixed.is_some(),
+            options.fixed_of.is_some(),
             options.context.is_some(),
             options.source.is_some(),
             options.attachment.is_some(),
@@ -142,7 +146,10 @@ fn expand(input: DeriveInput) -> Result<Tokens> {
     let validate = options.validate.map(|validate| quote!(#validate(self, __visitor)?;));
     let fixed_owner = options
         .fixed
-        .map(|fixed| quote!(const FIXED_OWNER: ::core::option::Option<#id> = ::core::option::Option::Some(#fixed);));
+        .map(|fixed| quote!(::core::option::Option::Some(#fixed)))
+        // A type parameter that belongs to one engine gives its owner to the whole.
+        .or_else(|| options.fixed_of.map(|part| quote!(<#part as #api::EngineOwners<#id>>::FIXED_OWNER)))
+        .map(|owner| quote!(const FIXED_OWNER: ::core::option::Option<#id> = #owner;));
     let context = options.context.map(|accepts| quote!(__visitor.check_context(#accepts)?;));
     let owner = options
         .owner

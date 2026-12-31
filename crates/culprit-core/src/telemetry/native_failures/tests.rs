@@ -242,7 +242,7 @@ fn every_failure_log_restores_its_own_events_and_masks_them_when_nobody_owns_the
     use culprit_mssql_portable::plan::{MssqlExtendedEventKind, MssqlExtendedEventObservation};
     use culprit_portable_roster::engine_ids;
     use culprit_postgres_knowledge::facts::PostgresFact;
-    use culprit_postgres_knowledge::native_failures::log::PostgresLogFailureObservation;
+    use culprit_postgres_knowledge::native_failures::PostgresLogFailureObservation;
 
     let roster = culprit_portable_roster::builtin_roster();
     let statement = |engine| {
@@ -259,7 +259,7 @@ fn every_failure_log_restores_its_own_events_and_masks_them_when_nobody_owns_the
     let postgres = PostgresLogFailureObservation {
         position: 0,
         timestamp: "2026-11-13 12:00:00 UTC".into(),
-        timestamp_utc: PostgresLogFailureObservation::qualified_timestamp("2026-11-13 12:00:00 UTC"),
+        timestamp_utc: Some("2026-11-13T12:00:00.000000000Z".into()),
         sql_state: "53200".into(),
         severity: Some("ERROR".into()),
         database: Some("shop".into()),
@@ -279,7 +279,7 @@ fn every_failure_log_restores_its_own_events_and_masks_them_when_nobody_owns_the
     let mssql = MssqlExtendedEventObservation {
         position: 0,
         kind: MssqlExtendedEventKind::Attention { native_duration: Some("30000000".into()) },
-        timestamp: Some("2026-11-13T12:00:00Z".into()),
+        timestamp: Some("2026-11-13T12:00:00.000000000Z".into()),
         timestamp_utc: MssqlExtendedEventObservation::qualified_timestamp("2026-11-13T12:00:00Z"),
         event_sequence: None,
         is_told_elsewhere: false,

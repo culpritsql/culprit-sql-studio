@@ -4479,10 +4479,14 @@ def verify_engine_fact_catalogs(root, rust):
 
 
 # Current wire types have one declaration. Core and engine adapters may import the owners' types.
-NATIVE_FAILURE_BATCHES = {
-    "MssqlExtendedEventsSnapshot": ("engines/mssql/knowledge", "MssqlExtendedEventObservation"),
-    "MysqlErrorLogSnapshot": ("engines/mysql/knowledge", "MysqlErrorLogObservation"),
-    "PostgresLogFailuresSnapshot": ("engines/postgres/knowledge", "PostgresLogFailureObservation"),
+# An alias binds a shared type to what its owner puts into it.
+NATIVE_FAILURE_BATCH = "culprit_model::native_failures::NativeFailureBatch"
+NATIVE_FAILURE_ALIASES = {
+    "MssqlExtendedEventsSnapshot": ("engines/mssql/knowledge", NATIVE_FAILURE_BATCH, "MssqlExtendedEventObservation"),
+    "MysqlErrorLogSnapshot": ("engines/mysql/knowledge", NATIVE_FAILURE_BATCH, "MysqlErrorLogObservation"),
+    "PostgresLogFailuresSnapshot": ("engines/postgres/knowledge", NATIVE_FAILURE_BATCH, "PostgresLogFailureObservation"),
+    "PostgresLogFailureObservation": (
+        "engines/postgres/knowledge", "family_knowledge::server_log::LogFailure", "PostgresLogDeadlock"),
 }
 
 
@@ -4505,7 +4509,7 @@ CAPTURE_TYPE_OWNERS = {
     "MysqlErrorLogObservation": "engines/mysql/knowledge",
     "NativeFailureBatch": "culprit-model",
     "MssqlExtendedEventObservation": "engines/mssql/portable",
-    "PostgresLogFailureObservation": "engines/postgres/knowledge",
+    "LogFailure": "engines/postgres-family/knowledge",
     "MariadbGaleraPoint": "engines/mysql/knowledge",
     "MariadbGaleraMetadata": "engines/mysql/knowledge",
     "ClusterHealth": "engines/mysql/knowledge",
@@ -4629,13 +4633,13 @@ def verify_capture_registrations(root, rust):
 
 def verify_capture_type_ownership(root, rust):
     crates = root / "crates"
-    verify_type_declarations(root, rust, crates, CAPTURE_TYPE_OWNERS, NATIVE_FAILURE_BATCHES)
+    verify_type_declarations(root, rust, crates, CAPTURE_TYPE_OWNERS, NATIVE_FAILURE_ALIASES)
     verify_type_declarations(root, rust, crates / "engines/mysql", MYSQL_PRODUCT_TYPES)
 
 
-def verify_type_declarations(root, rust, scope, owners, batches=None):
-    batches = batches or {}
-    owners = owners | {name: owner for name, (owner, _) in batches.items()}
+def verify_type_declarations(root, rust, scope, owners, aliases=None):
+    aliases = aliases or {}
+    owners = owners | {name: owner for name, (owner, _, _) in aliases.items()}
     pattern = re.compile(r"\b(struct|enum|type|union)\s+(?:r#)?(" + "|".join(owners) + r")\b")
     declared = set()
     for path, code in rust.under(root / "crates"):
@@ -4644,18 +4648,17 @@ def verify_type_declarations(root, rust, scope, owners, batches=None):
         for match in pattern.finditer(mask_tokens(code, literals=True)):
             name = match[2]
             owner = owners[name]
-            if name in batches:
-                event = batches[name][1]
-                target = rf"\s*=\s*culprit_model\s*::\s*native_failures\s*::\s*NativeFailureBatch\s*<\s*{event}\s*>\s*;"
+            is_alias = name in aliases
+            if (not path.is_relative_to(root / "crates" / owner / "src") or name in declared
+                    or not is_alias and match[1] not in {"struct", "enum"}):
+                raise RuntimeError(location(path.relative_to(root), code, match.start(),
+                                            f"{name} must be declared once in {owner}"))
+            if is_alias:
+                _, shared, own = aliases[name]
+                target = r"\s*=\s*" + r"\s*::\s*".join(shared.split("::")) + rf"\s*<\s*{own}\s*>\s*;"
                 if match[1] != "type" or not re.match(target, match.string[match.end():]):
                     raise RuntimeError(location(path.relative_to(root), code, match.start(),
-                                                f"{name} must bind the native failure batch to {event}"))
-            elif match[1] not in {"struct", "enum"}:
-                raise RuntimeError(location(path.relative_to(root), code, match.start(),
-                                            f"{name} must be declared once in {owner}"))
-            if not path.is_relative_to(root / "crates" / owner / "src") or name in declared:
-                raise RuntimeError(location(path.relative_to(root), code, match.start(),
-                                            f"{name} must be declared once in {owner}"))
+                                                f"{name} must bind {shared} to {own}"))
             declared.add(name)
     if rust.strict and (missing := owners.keys() - declared):
         raise RuntimeError(f"missing production declarations: {', '.join(sorted(missing))}")

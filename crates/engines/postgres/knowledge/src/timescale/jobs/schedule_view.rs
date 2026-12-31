@@ -145,7 +145,7 @@ impl TimescaleJobRun {
             Some(false) => {
                 let mut explanation = message!("view.jobs.run.failed");
                 if let Some(sql_state) = self.failed_with() {
-                    let (_, native, _) = crate::native_failures::explanation(sql_state, None);
+                    let (_, native, _) = crate::family::server_log::words::explanation(sql_state, None);
                     explanation = Message::append_paragraph(explanation, native.into_message());
                 }
                 (message!("view.jobs.run.failed_title", job = &self.job_id), explanation)

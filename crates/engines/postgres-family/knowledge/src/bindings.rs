@@ -9,4 +9,5 @@ fn export_engine_declarations() {
     let config = Config::from_env().with_out_dir(directory);
     crate::maintenance_command::MaintenanceCommand::export(&config).unwrap();
     crate::activity_point::BackendSample::export(&config).unwrap();
+    crate::server_log::LogFailure::<()>::export(&config).unwrap();
 }

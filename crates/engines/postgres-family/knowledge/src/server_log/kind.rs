@@ -1,13 +1,8 @@
-//! Stable SQLSTATE condition tags also used by readers built without native telemetry.
-
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
+//! What an SQLSTATE means. Both engines of the family use PostgreSQL's codes.
 
 /// The condition reported by SQLSTATE. A native error condition does not identify the memory/resource consumer.
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-pub enum PostgresFailureKind {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FailureKind {
     SequenceLimit,
     SerializationFailure,
     DataCorrupted,
@@ -30,7 +25,7 @@ pub enum PostgresFailureKind {
     TransactionTimeout,
     Unclassified,
 }
-impl PostgresFailureKind {
+impl FailureKind {
     pub fn from_sql_state(code: &str) -> Self {
         match code {
             "2200H" => Self::SequenceLimit,

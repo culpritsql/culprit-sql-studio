@@ -8,8 +8,8 @@ use culprit_model::{
 };
 use culprit_mssql_portable::plan::{MssqlExtendedEventKind, MssqlExtendedEventObservation};
 use culprit_mysql_knowledge::native_failures::error_log::MysqlErrorLogObservation;
-use culprit_postgres_knowledge::native_failures::log::PostgresLogFailureObservation;
-use culprit_postgres_knowledge::native_failures::log::{
+use culprit_postgres_knowledge::native_failures::PostgresLogFailureObservation;
+use culprit_postgres_knowledge::native_failures::deadlock::{
     PostgresLogDeadlock, PostgresLogDeadlockProcess, PostgresLogDeadlockResource,
 };
 use culprit_protocol::CollectionTarget;

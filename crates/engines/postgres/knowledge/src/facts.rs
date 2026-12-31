@@ -21,7 +21,7 @@ use ts_rs::TS;
 use crate::{
     maintenance::FreezeAge,
     maintenance_progress::PostgresMaintenanceProgressObservation,
-    native_failures::log::{PostgresLogFailureObservation, PostgresLogFailuresSnapshot},
+    native_failures::{PostgresLogFailureObservation, PostgresLogFailuresSnapshot},
     request_work::copy::PostgresCopyWorkObservation,
     retention::{RetentionCoverage, RetentionObservation, RetentionSnapshot},
     settings::cohort::PostgresSettingsRead,
@@ -75,7 +75,7 @@ enum PublishedSnapshot<'a, D> {
 impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Actor, Original, Conflicts, Replay> {
     pub fn failure_weight(&self) -> Option<FailureWeight> {
         let Self::PostgresLog(row) = self else { return None };
-        crate::native_failures::incident_weight(row)
+        family_knowledge::server_log::words::incident_weight(row)
     }
 
     pub fn settings_read(&self) -> Option<&PostgresSettingsRead> {
@@ -88,7 +88,7 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Ac
 
     pub fn recorded_failure(&self) -> Option<RecordedFailure<'_>> {
         let Self::PostgresLog(row) = self else { return None };
-        Some(crate::native_failures::recorded_failure(row))
+        Some(family_knowledge::server_log::words::recorded_failure(row))
     }
 
     /// What this row adds to the trouble that it shows.
@@ -200,7 +200,7 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Ac
         &self,
     ) -> Option<culprit_check_kit::sections::failures::FailureView<'_, PostgresLogFailureObservation>> {
         let Self::LogFailures(buffer) = self else { return None };
-        Some(crate::native_failures::view(buffer))
+        Some(family_knowledge::server_log::words::view(buffer))
     }
 
     pub fn maintenance_progress(&self) -> Option<&MaintenanceProgressSnapshot<Focus, Row>> {

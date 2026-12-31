@@ -1,27 +1,49 @@
-//! Acquisition-independent decoding of supplied PostgreSQL structured logs. This module opens no files or
-//! connections and never enables logging. Feed authentication, namespace qualification and history coverage belong
-//! to the caller; parsing a payload cannot establish them.
+//! Decodes the JSON and CSV logs of a server of the family. This module opens no files or connections and never enables
+//! logging. Feed authentication, namespace qualification and history coverage belong to the caller; parsing a payload
+//! cannot establish them.
 //!
 //! Native fields and SQLSTATE meanings:
 //! https://www.postgresql.org/docs/current/runtime-config-logging.html
 //! https://www.postgresql.org/docs/current/errcodes-appendix.html
 
 mod csv;
+mod failure;
 mod json;
+mod kind;
 mod record;
 #[cfg(test)]
 mod tests;
+pub mod words;
 
 pub use culprit_model::plan::{NativeLogIssue, NativeLogLimits, NativeLogProblem};
-pub use record::{PostgresFailureKind, PostgresLogRecord};
+pub use failure::{LogFailure, OwnDeadlock, native_identifier, native_text, process_id};
+pub use kind::FailureKind;
+pub use record::LogRecord;
 
-pub use super::log::{PostgresLogFailureObservation, PostgresLogFormat};
-use culprit_protocol::own_logs::{LogPage, LogRecords, SuppliedLog};
+use culprit_model::error::Result;
+use culprit_protocol::own_logs::{LogPage, LogRecords, PageRows, SuppliedLog};
+
+/// CSV log columns are positional. Require the declared layout instead of inferring a layout from row contents.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StructuredFormat {
+    /// PostgreSQL 15 and later `jsonlog`: one native JSON object per record.
+    Json,
+    /// PostgreSQL 13's documented 24-column `csvlog`, without leader PID and query ID.
+    Csv13,
+    /// PostgreSQL 14 and later's documented 26-column `csvlog`, including leader PID and query ID.
+    Csv,
+}
+impl StructuredFormat {
+    /// The columns of the CSV layout, by the names that the JSON log has for them.
+    pub fn columns(self) -> &'static [&'static str] {
+        if self == Self::Csv13 { &record::CSV_FIELDS[..24] } else { &record::CSV_FIELDS }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ParsedLogBatch {
     /// Native failures retain input order and duplicate rows. Source qualification is required before any dedup.
-    pub records: Vec<PostgresLogRecord>,
+    pub records: Vec<LogRecord>,
     pub issues: Vec<NativeLogIssue>,
     pub records_examined: u32,
     pub non_failure_records: u32,
@@ -37,10 +59,10 @@ impl ParsedLogBatch {
         self.stopped.is_none() && self.issues.is_empty()
     }
     /// A native database name is affected context, not proof of feed/resource ownership or a current session join.
-    pub fn database_context<'a>(&'a self, database: &'a str) -> impl Iterator<Item = &'a PostgresLogRecord> {
+    pub fn database_context<'a>(&'a self, database: &'a str) -> impl Iterator<Item = &'a LogRecord> {
         self.records.iter().filter(move |record| record.database.as_deref() == Some(database))
     }
-    fn accept(&mut self, decoded: std::result::Result<Option<PostgresLogRecord>, NativeLogProblem>) {
+    fn accept(&mut self, decoded: std::result::Result<Option<LogRecord>, NativeLogProblem>) {
         let position = self.records_examined;
         self.records_examined += 1;
         match decoded {
@@ -58,7 +80,7 @@ impl ParsedLogBatch {
 /// Invalid native fields remain issues; valid earlier failures survive a later malformed or bounded record.
 pub fn parse(
     input: &[u8],
-    format: PostgresLogFormat,
+    format: StructuredFormat,
     limits: NativeLogLimits,
 ) -> std::result::Result<ParsedLogBatch, NativeLogProblem> {
     Ok(parse_sealed_page(input, format, limits)?.batch)
@@ -81,7 +103,7 @@ enum InputEnd {
 /// Decode a closed segment, including a final record terminated by EOF.
 pub fn parse_sealed_page(
     input: &[u8],
-    format: PostgresLogFormat,
+    format: StructuredFormat,
     limits: NativeLogLimits,
 ) -> std::result::Result<ParsedLogPage, NativeLogProblem> {
     parse_page(input, format, limits, InputEnd::Sealed)
@@ -90,7 +112,7 @@ pub fn parse_sealed_page(
 /// Decode complete records in a growing file or bounded read. A partial record belongs to the next read.
 pub fn parse_prefix(
     input: &[u8],
-    format: PostgresLogFormat,
+    format: StructuredFormat,
     limits: NativeLogLimits,
 ) -> std::result::Result<ParsedLogPage, NativeLogProblem> {
     parse_page(input, format, limits, InputEnd::Open)
@@ -98,7 +120,7 @@ pub fn parse_prefix(
 
 fn parse_page(
     input: &[u8],
-    format: PostgresLogFormat,
+    format: StructuredFormat,
     limits: NativeLogLimits,
     end: InputEnd,
 ) -> std::result::Result<ParsedLogPage, NativeLogProblem> {
@@ -117,8 +139,8 @@ fn parse_page(
         Err(_) => return Err(NativeLogProblem::InvalidUtf8),
     };
     let mut page = match format {
-        PostgresLogFormat::Json => json::parse(text, limits, end),
-        PostgresLogFormat::Csv13 | PostgresLogFormat::Csv => csv::parse(text, format, limits, end),
+        StructuredFormat::Json => json::parse(text, limits, end),
+        StructuredFormat::Csv13 | StructuredFormat::Csv => csv::parse(text, format, limits, end),
     };
     if invalid_encoding && page.batch.stopped.is_none() {
         page.batch.stopped = Some(NativeLogProblem::InvalidUtf8);
@@ -127,10 +149,10 @@ fn parse_page(
 }
 
 /// Read a supplied structured log. Only a whole file may end without a line break after its last record.
-pub fn decode_supplied<Job>(
+pub fn decode_supplied<Own: OwnDeadlock, Job>(
     log: &SuppliedLog<'_>,
-    format: PostgresLogFormat,
-) -> LogRecords<Vec<PostgresLogFailureObservation>, Job> {
+    format: StructuredFormat,
+) -> LogRecords<Vec<LogFailure<Own>>, Job> {
     let parsed = if log.complete {
         parse(log.bytes, format, log.limits)
     } else {
@@ -142,7 +164,7 @@ pub fn decode_supplied<Job>(
             let mut rows = Vec::new();
             for row in batch.records {
                 let position = row.position;
-                match row.into_observation() {
+                match row.into_failure() {
                     Ok(row) => rows.push(row),
                     Err(_) => issues.push(NativeLogIssue { position, problem: NativeLogProblem::NativeShape }),
                 }
@@ -163,10 +185,10 @@ pub fn decode_supplied<Job>(
 
 /// The failures of a page and the bytes that its records take, up to the first record that can't be read. A record from
 /// before the server's start means that the file is another one.
-pub(crate) fn decode_page(
+fn decode_page<Own: OwnDeadlock>(
     page: &LogPage<'_>,
-    format: PostgresLogFormat,
-) -> culprit_model::error::Result<(Vec<PostgresLogFailureObservation>, usize)> {
+    format: StructuredFormat,
+) -> Result<(Vec<LogFailure<Own>>, usize)> {
     use culprit_model::error_detail::CollectionStop;
 
     let LogPage { bytes, limits, last, epoch } = *page;
@@ -191,7 +213,7 @@ pub(crate) fn decode_page(
             break;
         }
         let position = row.position;
-        let Ok(row) = row.into_observation() else {
+        let Ok(row) = row.into_failure::<Own>() else {
             first_issue = Some(position);
             break;
         };
@@ -211,4 +233,15 @@ pub(crate) fn decode_page(
         None => page.consumed_bytes,
     };
     Ok((observations, consumed))
+}
+
+/// The failures of a page, each under the key of its place in the page.
+pub fn follow<Own: OwnDeadlock, Fact>(
+    page: &LogPage<'_>,
+    format: StructuredFormat,
+    fact: impl Fn(Box<LogFailure<Own>>) -> Fact,
+) -> Result<PageRows<Fact>> {
+    let (rows, bytes) = decode_page(page, format)?;
+    let keyed = |row: LogFailure<Own>| Ok((row.key()?, fact(Box::new(row))));
+    Ok(PageRows { rows: rows.into_iter().map(keyed).collect::<Result<_>>()?, bytes })
 }

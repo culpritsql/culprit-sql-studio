@@ -1,11 +1,13 @@
 use super::*;
+use crate::{family::server_log::words::recorded_failure, native_failures::PostgresLogFailureObservation};
+use culprit_model::Result;
 use culprit_model::{
     error_detail::CollectionStop,
     plan::{DefinitionPayload, NativeLogLimits},
 };
 use culprit_protocol::{
     own_failures::OwnFailures,
-    own_logs::{LogRecords, SuppliedLog},
+    own_logs::{LogPage, LogRecords, PageRows, SuppliedLog},
 };
 
 type Own = PostgresFact<(), (), (), (), (), ()>;
@@ -82,7 +84,7 @@ fn a_followed_log_shows_the_statement_without_its_values_and_who_ran_it() {
         "hint":"h private@example.test","statement":"INSERT INTO people (email) VALUES ('private@example.test')"}"#;
     let page = page("json", &format!("{}\n", record.replace('\n', "")), false, "2026-11-29T12:00:00Z").unwrap();
     let [(_, fact)] = page.rows.as_slice() else { panic!("one failure") };
-    let failed = crate::native_failures::recorded_failure(fact.event().unwrap());
+    let failed = recorded_failure(fact.event().unwrap());
     let DefinitionPayload::Available { text, .. } = failed.statement.unwrap() else { panic!("its statement") };
     assert_eq!(text, "INSERT INTO people (email) VALUES ('?')");
     let client = failed.client.unwrap();
@@ -102,7 +104,7 @@ fn a_record_from_before_the_servers_start_belongs_to_another_file() {
 
 #[test]
 fn the_file_sharing_path_refuses_a_log_owned_by_a_running_instance() {
-    use crate::native_failures::log::PostgresLogFailuresSnapshot;
+    use crate::native_failures::PostgresLogFailuresSnapshot;
 
     let batch = PostgresLogFailuresSnapshot {
         source: SOURCE.into(),

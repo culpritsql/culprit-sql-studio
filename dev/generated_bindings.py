@@ -101,7 +101,6 @@ NATIVE_PLAN = {
     "clickhouse": frozenset({"ClickHouseOperatorShape.ts", "ClickHousePlanFacts.ts"}),
     "postgres": frozenset(name + ".ts" for name in """
         PostgresDataset PostgresQuestion
-        PostgresFailureKind
     """.split()),
 }
 MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
@@ -423,7 +422,7 @@ def binding_owners():
     return {
         "core": frozenset(names),
         "postgres-family-knowledge": frozenset(name + ".ts" for name in """
-            BackendSample MaintenanceCommand
+            BackendSample LogFailure MaintenanceCommand
         """.split()),
         "postgres-knowledge": frozenset(name + ".ts" for name in """
             HypertableChunk HypertableStorage PostgresCleanupPin PostgresFact
@@ -440,7 +439,7 @@ def binding_owners():
             FreezeAge PostgresAnalyzeProgress PostgresClusterProgress PostgresCopyCommand
             PostgresCopyIo PostgresCopyProgress PostgresIndexBuildProgress PostgresIndexBuildWait
             PostgresIndexWaitPhase PostgresLogDeadlock PostgresLogDeadlockProcess
-            PostgresLogDeadlockResource PostgresLogFailureObservation
+            PostgresLogDeadlockResource
             PostgresReplicationGauge PostgresMaintenanceProgressObservation PostgresMaintenanceWork PostgresRecoveryConflictKind PostgresReplicationError PostgresSubscriptionConflict
             PostgresVacuumProgress RecoveryConflictChange RecoveryConflictDeltaGap RetentionCoverage
             RetentionHorizon RetentionObservation RetentionQueryContext RetentionQueryRelationship
