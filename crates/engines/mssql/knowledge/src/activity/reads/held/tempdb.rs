@@ -428,7 +428,10 @@ fn attach_requests(
         row.after_check = after.get(index).map(|check| task_check(check, record));
         let mut current = (*record).clone();
         if row.request_context() == TaskRequestContext::CheckedAtBounds {
-            if matches!(current.current_sql, NativeStatement::Available(_))
+            // A request can begin its statement after the list. The text that was read is then the one around it, so the task
+            // names no statement.
+            if current.facts.statement_identity.is_some()
+                && matches!(current.current_sql, NativeStatement::Available(_))
                 && let (Some(before), Some(after)) = (before.get(index), after.get(index))
                 && let Some((statement, plan)) = after.identities(before)
             {

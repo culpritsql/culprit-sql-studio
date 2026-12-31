@@ -1,5 +1,6 @@
 use super::fixture::{context, reader, replies, task};
 use super::*;
+use crate::activity::reads::held::fixture::{details, without_statement};
 use crate::activity::reads::held::page_targets::fixture::participant;
 use crate::row::{Val, replace};
 use crate::session::scripted::refusal;
@@ -101,6 +102,30 @@ async fn changed_missing_or_recycled_request_checks_keep_native_counts_without_s
         assert!(row.statement_identity.is_none() && row.plan_identity.is_none());
         assert!(!captured.context_complete);
         assert_eq!(row.user_allocated_pages, Some(Counter::new(9_223_372_036_854_775_807)));
+    }
+}
+
+/// The list saw one request before its first statement, or between two. That refused the tasks of every other request too.
+#[tokio::test]
+async fn a_request_that_begins_a_statement_after_the_list_keeps_its_task_and_those_of_the_others() {
+    let other = replace(&task(0), &[("session_id", Val::Int(43)), ("task_session_id", Val::Int(43))]);
+    let listed = without_statement(&task(0));
+    for (before, after) in [(&listed, &listed), (&listed, &task(0)), (&task(0), &task(0))] {
+        let mut sequence = replies(vec![listed.clone(), other.clone()]);
+        let sql = "SELECT value FROM dbo.orders WHERE id=42";
+        sequence[2] = Ok(vec![participant(0, before), participant(1, &other)]);
+        sequence[3] = Ok(vec![details(0, sql), details(1, sql)]);
+        sequence[4] = Ok(vec![participant(0, after), participant(1, &other)]);
+        let captured = reader(sequence).capture_task_space().await.unwrap();
+        assert!(captured.context_complete);
+        let [row, other] = captured.snapshot.observations.as_slice() else { panic!("the tasks of both") };
+        assert_eq!(row.user_allocated_pages, Some(Counter::new(9_223_372_036_854_775_807)));
+        assert_eq!(row.request_context(), TaskRequestContext::CheckedAtBounds);
+        assert!(row.statement_identity.is_none() && row.plan_identity.is_none());
+        let request = row.request.as_ref().unwrap();
+        assert!(!request.statement.is_available());
+        assert!(request.code.as_ref().and_then(|code| code.batch()).is_some_and(DefinitionPayload::is_available));
+        assert!(other.statement_identity.is_some() && other.request.as_ref().unwrap().statement.is_available());
     }
 }
 
