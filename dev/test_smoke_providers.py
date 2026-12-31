@@ -1024,7 +1024,13 @@ class MssqlFailureDiagnostics(unittest.TestCase):
             "RAISERROR(N'culprit_fixture_ag_join:entered',0,1) WITH NOWAIT",
             f"ALTER AVAILABILITY GROUP [{topology.name}] JOIN WITH (CLUSTER_TYPE=NONE)",
             "RAISERROR(N'culprit_fixture_ag_join:joined',0,1) WITH NOWAIT",
-            f"ALTER AVAILABILITY GROUP [{topology.name}] GRANT CREATE ANY DATABASE",
+            "DECLARE @until datetime2=DATEADD(second,15,SYSUTCDATETIME())",
+            f"WHILE 1=1 BEGIN BEGIN TRY ALTER AVAILABILITY GROUP [{topology.name}] GRANT CREATE ANY DATABASE",
+            "BREAK",
+            # Only a group that hasn't started yet is asked again, and not for longer than the deadline of the batch.
+            "END TRY BEGIN CATCH IF ERROR_NUMBER()<>41180 OR SYSUTCDATETIME()>=@until THROW",
+            "WAITFOR DELAY '00:00:00.2'",
+            "END CATCH END",
             "RAISERROR(N'culprit_fixture_ag_join:granted',0,1) WITH NOWAIT",
         ])
 

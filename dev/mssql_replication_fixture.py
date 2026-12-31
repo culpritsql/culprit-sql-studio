@@ -39,6 +39,10 @@ CERTIFICATE_CHUNK_RADIX = 32
 SEEDING_BUDGET = 120
 READINESS_QUERY_BUDGET = 5
 POLL_INTERVAL = 0.2
+# JOIN returns before the replica has started the group. Until then it answers a GRANT with this error: "Attempt to access
+# non-existent or uninitialized availability group".
+GROUP_NOT_STARTED = 41180
+GROUP_START_BUDGET = 15
 DIAGNOSTIC_BUDGET = 30
 DIAGNOSTIC_OPERATION_BUDGET = 5
 PEER_PROBE_BUDGET = 3
@@ -351,7 +355,11 @@ FROM chunks WHERE n*{CERTIFICATE_CHUNK_HEX}<DATALENGTH(@encoded) ORDER BY n;
         self.sql(self.secondary, f"RAISERROR({sql_string(JOIN_PHASE_PREFIX + 'entered')},0,1) WITH NOWAIT; "
                  f"ALTER AVAILABILITY GROUP [{self.name}] JOIN WITH (CLUSTER_TYPE=NONE); "
                  f"RAISERROR({sql_string(JOIN_PHASE_PREFIX + 'joined')},0,1) WITH NOWAIT; "
-                 f"ALTER AVAILABILITY GROUP [{self.name}] GRANT CREATE ANY DATABASE; "
+                 f"DECLARE @until datetime2=DATEADD(second,{GROUP_START_BUDGET},SYSUTCDATETIME()); "
+                 "WHILE 1=1 BEGIN BEGIN TRY "
+                 f"ALTER AVAILABILITY GROUP [{self.name}] GRANT CREATE ANY DATABASE; BREAK; END TRY "
+                 f"BEGIN CATCH IF ERROR_NUMBER()<>{GROUP_NOT_STARTED} OR SYSUTCDATETIME()>=@until THROW; "
+                 f"WAITFOR DELAY '00:00:0{POLL_INTERVAL}'; END CATCH END; "
                  f"RAISERROR({sql_string(JOIN_PHASE_PREFIX + 'granted')},0,1) WITH NOWAIT;")
         print("Adding the owned database to the AG", flush=True)
         self.sql(self.primary, f"ALTER AVAILABILITY GROUP [{self.name}] ADD DATABASE [{self.database_name}];")
