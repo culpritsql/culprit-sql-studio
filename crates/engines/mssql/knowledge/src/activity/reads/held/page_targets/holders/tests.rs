@@ -170,6 +170,18 @@ async fn native_sentinel_missing_owner_and_ambiguous_rows_never_choose_a_represe
     }
 }
 
+/// Its place names the run of the server that it was seen in, and so does the task. If they name two, nobody knows which one
+/// it was.
+#[tokio::test]
+async fn a_task_that_names_two_runs_of_its_server_gets_no_holder() {
+    let of_two_runs = HolderLookup { epoch: Some("another-run".into()), ..holder_lookup().await };
+    let mut native = reader(replies());
+    let error = native.read_page_task_holders(&of_two_runs, native_wire_size).await.err().unwrap();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
+    assert_eq!(native.query_count(), 1);
+    assert_eq!(native.close().await, SourceShutdown::Quiescent);
+}
+
 #[tokio::test]
 async fn original_or_final_owner_context_change_stops_publication_without_another_reader_or_retry() {
     let focus = holder_lookup().await;
@@ -212,22 +224,15 @@ async fn terminal_budget_or_cancel_stops_have_no_followup_native_work_and_keep_c
 
 #[tokio::test]
 async fn unknown_original_scope_and_invalid_locator_are_zero_io_and_budget_clamps_never_widen_callers() {
-    let mut focus = holder_lookup().await;
-    let origin = focus.origin.as_origin();
-    let target_partition = SourcePartition::Target;
-    focus.origin = RequestOrigin {
-        target: origin.target,
-        partition: &target_partition,
-        database_writable: origin.database_writable,
-        observed_at: origin.observed_at,
-        actor: origin.actor,
-        statement_identity: origin.statement_identity,
-        code: origin.code,
-    }
-    .into_owned();
     let mut native = reader(Vec::new());
-    assert!(native.read_page_task_holders(&focus, native_wire_size).await.is_err());
-    assert_eq!(native.query_count(), 0);
+    // Several copies of the database can have the same run of a name, so a run alone doesn't say which server it was.
+    let of_a_run = SourcePartition::InstanceLocal { member: None, epoch: Some("run".into()) };
+    for partition in [SourcePartition::Target, of_a_run] {
+        let mut unplaced = holder_lookup().await;
+        unplaced.origin = RequestOrigin { partition: &partition, ..unplaced.origin.as_origin() }.into_owned();
+        assert!(native.read_page_task_holders(&unplaced, native_wire_size).await.is_err(), "{partition:?}");
+        assert_eq!(native.query_count(), 0, "{partition:?}");
+    }
     let mut bad_locator = holder_lookup().await;
     let origin = bad_locator.origin.as_origin();
     let invalid_identity = culprit_model::NativeIdentity::new("invalid-locator");

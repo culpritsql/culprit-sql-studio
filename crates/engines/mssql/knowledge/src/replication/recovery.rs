@@ -196,6 +196,28 @@ mod tests {
     use super::*;
     use crate::test_support::page_waits;
 
+    /// Everybody whom this read shows is named as the one that repeats the changes of the primary, so it has to be true.
+    #[test]
+    fn only_sql_servers_own_redo_counts_as_redo() {
+        let mut redo = MssqlRedoRequest {
+            session_id: 31,
+            request_id: 0,
+            session_generation_without_offset: "2020-01-01T00:00:00.000".into(),
+            started_without_offset: None,
+            command: "PARALLEL REDO TASK".into(),
+            wait_type: None,
+            wait_ms: None,
+            wait_resource: None,
+            blocking_session_id: None,
+            reader_session: None,
+        };
+        assert!(redo.is_valid());
+        redo.command = "SELECT".into();
+        assert!(!redo.is_valid());
+        (redo.command, redo.session_id) = ("DB STARTUP".into(), 0);
+        assert!(!redo.is_valid(), "no session has this number");
+    }
+
     #[test]
     fn redo_is_looked_up_only_for_a_request_that_was_seen_among_the_sessions_of_a_replica() {
         let mut focus = page_waits::identified_request();

@@ -1,4 +1,6 @@
 use super::*;
+use culprit_model::ErrorCode;
+use culprit_protocol::NativeReadContext;
 
 mod common;
 mod detailed;
@@ -70,4 +72,21 @@ fn native_types_authorize_semantics_and_not_the_counter_suffix() {
     let gauge = profile.fields.iter().find(|field| field.id == "grants_pending").unwrap();
     assert_eq!(gauge.meaning(65_792), (CounterNature::Gauge, CounterUnit::Count));
     assert_eq!(gauge.meaning(272_696_576), (CounterNature::Unknown, CounterUnit::Unknown));
+}
+
+/// The primary and each of its readable copies count for themselves. So a read that doesn't say which one it was belongs to
+/// nobody.
+#[tokio::test]
+async fn the_counters_of_a_database_belong_to_a_server_that_said_whether_it_can_be_written() {
+    let owner = crate::local_source::fixture::local_owner("2020-01-01T00:00:00Z").await;
+    let context = owner.completed(&owner).unwrap();
+    let native = owner.native_identity().unwrap();
+    let source = crate::read_sources::resources::PERFORMANCE_COUNTERS.id;
+    let coverage = [StateSourceCoverage::unavailable(source.into(), ErrorCode::PermissionDenied, None)];
+    let bound = |writable| {
+        let context = NativeReadContext { database_writable: writable, ..context.clone() };
+        DatabaseCounterRead::bind(context, &native, &coverage).is_ok()
+    };
+    assert!(bound(Some(true)) && bound(Some(false)));
+    assert!(!bound(None));
 }

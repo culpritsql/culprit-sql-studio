@@ -113,6 +113,26 @@ fn a_membership_needs_the_guids_of_its_member_a_writable_database_and_a_point_af
     }
 }
 
+/// A readable copy can have another share of the pool than the primary, so its settings need its name.
+#[test]
+fn the_settings_of_a_copy_say_which_copy_it_is() {
+    let instance = culprit_model::SharedResourceIdentity {
+        engine: crate::ID,
+        kind: culprit_model::SharedResourceKind::Instance,
+        namespace: culprit_model::NativeIdentity::new("server"),
+        native: culprit_model::NativeIdentity::new("replica"),
+    };
+    let is_valid = |member: Option<&culprit_model::SharedResourceIdentity>, writable| {
+        let mut read = read();
+        read.partition = SourcePartition::InstanceLocal { member: member.cloned(), epoch: Some("run".into()) };
+        read.database_writable = writable;
+        read.is_valid()
+    };
+    assert!(is_valid(Some(&instance), false));
+    assert!(!is_valid(Some(&instance), true), "the primary is known by its database");
+    assert!(!is_valid(None, false), "nobody knows which copy it was");
+}
+
 fn replace_guid(read: &mut MssqlPoolSettingsMembership, name: &str, value: &str) {
     read.member.qualifiers.insert(name.into(), value.into());
 }

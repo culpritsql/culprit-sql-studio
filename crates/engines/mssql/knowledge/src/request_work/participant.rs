@@ -172,3 +172,22 @@ pub fn waits_for_its_workers<N, L>(request: &RequestPoint<N, L>) -> bool {
 pub(super) fn is_result_output(native: &str) -> bool {
     crate::activity::waits::mechanism(native) == Some(culprit_model::waits::WaitMechanism::ClientResultOutput)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::page_waits;
+
+    /// A session can be connected to this database while its request runs in another one. What it waits for there says nothing
+    /// about this database.
+    #[test]
+    fn only_a_request_of_this_database_waits_here_for_memory_or_for_its_client() {
+        let mut focus = page_waits::identified_request();
+        let wait = focus.original.wait.as_mut().unwrap();
+        (wait.class, wait.native_type, wait.identified_resources) = (None, Some("ASYNC_NETWORK_IO".into()), vec![]);
+        assert!(focus.is_valid() && focus.waits_for_its_client() && focus.is_request_memory_focus());
+        focus.original.scope = ActivityScopeBasis::SessionDatabase;
+        assert!(focus.is_valid());
+        assert!(!focus.waits_for_its_client() && !focus.is_request_memory_focus());
+    }
+}

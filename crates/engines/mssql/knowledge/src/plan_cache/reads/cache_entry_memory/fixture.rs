@@ -24,12 +24,16 @@ pub fn statement_row(start: i64, end: i64) -> NativeRow {
     NativeRow::of(&columns)
 }
 
+/// The only statement of the recorded entry.
+pub fn recorded_statement() -> NativeRow {
+    let text = format!("SELECT '{CUSTOMER_VALUE}'");
+    let text = [("source_text_bytes", Val::Int(text.len() as i64 * 2)), ("text_prefix", Val::Text(text))];
+    replace(&statement_row(0, -1), &text)
+}
+
 /// The grants that name a statement, and the entry that has it.
 pub fn recordings() -> Vec<Answers> {
-    let statement = replace(&statement_row(0, -1), &{
-        let text = format!("SELECT '{CUSTOMER_VALUE}'");
-        [("source_text_bytes", Val::Int(text.len() as i64 * 2)), ("text_prefix", Val::Text(text))]
-    });
+    let statement = recorded_statement();
     let entry = native_rows_of(vec![statement.clone()]);
     let is_entry = |row: &&NativeRow| row.get("size_in_bytes").is_some();
     let bound = entry.iter().find(is_entry).unwrap().clone();

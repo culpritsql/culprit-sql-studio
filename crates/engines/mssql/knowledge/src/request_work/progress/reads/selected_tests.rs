@@ -1,6 +1,7 @@
 use super::*;
 use crate::instance::fixture::{epoch, metadata};
 use crate::local_source::Context;
+use crate::request_work::execution_profile::MAX_EXECUTION_PROFILE_ROWS;
 use crate::request_work::progress::reads::selected::{SelectedProfiles, decode, read};
 use crate::request_work::progress::reads::sql;
 use crate::row::{Val, replace};
@@ -53,7 +54,13 @@ async fn held_profile_read_uses_original_nine_bound_parameters_and_final_guard_e
         Check::decode(&crate::activity::reads::held::current_request_work_fixture::point("2020-01-01T06:00:00.1Z"))
             .unwrap();
     let (_, plan) = original.identities(&original).unwrap();
-    let observed = read(&mut io, &owner, &original, &plan.unwrap(), 16).await.unwrap();
+    let plan = plan.unwrap();
+    // More rows than the answer has room for would be cut without a word, and none would look like a plan without work.
+    for limit in [0, MAX_EXECUTION_PROFILE_ROWS + 1] {
+        assert!(read(&mut io, &owner, &original, &plan, limit).await.is_err(), "{limit}");
+    }
+    assert_eq!(io.inner.calls.len(), 3);
+    let observed = read(&mut io, &owner, &original, &plan, 16).await.unwrap();
     let SelectedProfiles::Observed(observed) = observed else { panic!() };
     assert!(observed.rows.is_empty());
     assert_eq!(io.inner.calls[3].parameters.len(), 9);

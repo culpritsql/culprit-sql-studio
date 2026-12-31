@@ -327,6 +327,19 @@ mod focus_validation_tests {
             .is_ok()
         );
 
+        // A copy that hides its start still says which one it is. Several copies can have been started at one moment, so a
+        // start without a name says nothing.
+        let known_by = |partition: SourcePartition| {
+            let (source, role, epoch) = (ACTIVITY_SESSIONS_SOURCE, Some(false), partition.native_epoch());
+            validate_current_work_focus(true, true, established, source, role, &partition, epoch)
+        };
+        let SourcePartition::InstanceLocal { member, epoch } = qualified.clone() else { unreachable!() };
+        assert!(known_by(SourcePartition::InstanceLocal { member, epoch: None }).is_ok());
+        for epoch in [None, epoch] {
+            let refused = known_by(SourcePartition::InstanceLocal { member: None, epoch }).unwrap_err();
+            assert_eq!(CollectionStop::from_error(&refused), CollectionStop::SourceUnavailable);
+        }
+
         // Stage 1: InvalidPage takes precedence even if stage 2 would also fail.
         for err in [
             validate_current_work_focus(

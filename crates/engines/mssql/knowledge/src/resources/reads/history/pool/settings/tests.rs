@@ -13,6 +13,13 @@ async fn owner() -> Context {
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     owner
 }
+/// The second look proves only what came before it.
+#[tokio::test]
+async fn the_member_is_confirmed_only_by_a_later_look() {
+    let owner = owner().await;
+    assert!(owner.confirmed_by(&owner, BEFORE));
+    assert!(!owner.confirmed_by(&owner, POINT), "the settings came after it");
+}
 fn replies() -> Vec<ReadResult<Vec<NativeRow>>> {
     vec![Ok(settings_layout()), Ok(vec![settings_point(POINT)])]
 }

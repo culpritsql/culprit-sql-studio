@@ -15,7 +15,8 @@ fn login(utc: &str, local: &str, login: &str) -> Option<String> {
 fn a_login_is_a_moment_only_where_the_local_time_is_utc() {
     let known = login("2026-12-30T10:00:00.5Z", "2026-12-30T10:00:00.5010000", "2026-12-30T09:58:07.1230000");
     assert_eq!(known, UtcInstant::parse("2026-12-30T09:58:07.123Z").ok().map(|at| at.as_str().to_owned()));
-    for local in ["2026-12-30T11:00:00.5", "2026-12-30T10:15:00.5", "2026-12-30T09:30:00.5"] {
+    // Two minutes are too long for the time between the two clocks, so one of them is wrong.
+    for local in ["2026-12-30T11:00:00.5", "2026-12-30T10:15:00.5", "2026-12-30T10:02:00.5", "2026-12-30T09:30:00.5"] {
         assert_eq!(login("2026-12-30T10:00:00.5Z", local, "2026-12-30T09:58:07.123"), None, "{local}");
     }
 }

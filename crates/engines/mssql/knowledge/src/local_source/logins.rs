@@ -36,8 +36,7 @@ fn moment(login: &str) -> Option<UtcInstant> {
 
 /// Not every read of the server's authority asks for these columns.
 fn text(row: &NativeRow, column: &str) -> Option<String> {
-    let has_it = row.columns().any(|(name, _)| name == column);
-    has_it.then(|| optional_text(row, column).ok().flatten()).flatten()
+    optional_text(row, column).ok().flatten()
 }
 
 #[cfg(test)]

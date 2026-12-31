@@ -12,7 +12,10 @@ use crate::{
 };
 use culprit_model::{MeasurementScope, plan::digest};
 use culprit_mssql_portable::reports::focus::FocusSourceState;
-use culprit_protocol::{DiagnosticEvidenceRef, activity::ActivityWaitFocus};
+use culprit_protocol::{
+    DiagnosticEvidenceRef, activity::ActivityWaitFocus, collector_fleet::DiagnosticAnalysisIssue,
+    diagnostic_revision::FocusPlan,
+};
 
 type Fact = MssqlFact<MssqlActivityPoint, ActivitySource, ()>;
 type Question = MssqlDiagnosticFocus<MssqlActivityPoint>;
@@ -163,6 +166,31 @@ fn possible_writers_are_read_only_after_the_poll_and_the_page_that_name_them() {
     let mut no_page = read.clone();
     no_page.fact = Fact::ReadableSecondaryRecoveryScope;
     assert!(!shown(&poll, Some(&no_page)));
+}
+
+/// The same question as the host makes it from the page and the poll. After a restart the numbers of the sessions begin again,
+/// so another run of the server says nothing about the one that waits.
+#[test]
+fn who_can_have_written_the_page_is_asked_only_in_the_run_that_saw_the_waiter() {
+    let poll = Poll::new();
+    let (focus, mut read) = writers(&poll);
+    let (source, page) = (read.source.clone(), read.page().clone());
+    let plan = |poll: &Poll| {
+        let poll = frame(&poll.source, &poll.rows, &poll.receipts, poll.complete);
+        PageWaitWriterFocus::plan(&source, &page, &focus.page, &focus.waiter, &poll)
+    };
+    let FocusPlan::Ready(asked) = plan(&poll).unwrap() else { panic!("the poll names a possible writer") };
+    let sessions = asked.candidates.iter().map(|one| one.key.session.id.as_str()).collect::<Vec<_>>();
+    assert_eq!(sessions, ["42", "43"], "the one that waits can have written it as well");
+
+    // It lost the row of the waiter. In the same run that is a gap, and in another one it was never there.
+    let mut cut = poll.clone();
+    cut.complete = false;
+    cut.rows.remove(0);
+    cut.receipts.remove(0);
+    assert!(matches!(plan(&cut).unwrap(), FocusPlan::Unavailable(DiagnosticAnalysisIssue::EvidenceUnavailable)));
+    cut.source.snapshot.epoch = Some("another-run".into());
+    assert!(plan(&cut).is_err());
 }
 
 #[test]

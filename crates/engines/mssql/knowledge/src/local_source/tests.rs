@@ -6,7 +6,7 @@ use crate::row::{NativeRow, Val, replace};
 use crate::session::scripted::FakeRead;
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
-use culprit_model::error::SourceRefusal;
+use culprit_model::{StateSourceCoverage, error::SourceRefusal};
 use culprit_protocol::{CollectionStop, LocalResourceReadScope, SourcePartition, SourceShutdown};
 
 #[tokio::test]
@@ -293,6 +293,85 @@ async fn a_read_of_one_database_asks_only_for_the_proof_that_it_needs() {
         assert!(matches!(&refusal, Some(SourceRefusal::HiddenServer { answer }) if answer.missing == "ReplicaID"));
     }
     assert!(place(says(&[("updateability", Val::Null)])).await.is_err(), "nobody knows whether it is the primary");
+}
+
+/// The samples of a copy are kept beside those of the primary, so somebody has to be able to say whose they are.
+#[tokio::test]
+async fn the_history_of_a_copy_names_whoever_reads_it_as_exactly_as_the_server_does() {
+    let place = async |start: bool, tier: &str, replica: Val| {
+        let says = replace(&row(5), &epoch_fields(start));
+        let copy = [
+            ("updateability", Val::Text("READ_ONLY".into())),
+            ("database_edition", Val::Text(tier.into())),
+            ("replica_id", replica),
+        ];
+        let mut reader = FakeRead::new(vec![Ok(vec![azure_platform()]), Ok(vec![replace(&says, &copy)])]);
+        let context = Context::read(&mut reader, "fixture.invalid", 1433).await.unwrap();
+        context.readable_resource_history_reader().map(|read| read.partition)
+    };
+    let id = || Val::Text("91487244-730d-4b83-8e49-d482241c7288".into());
+    let said = |partition: SourcePartition| {
+        let SourcePartition::InstanceLocal { member, epoch } = partition else { panic!("{partition:?}") };
+        (member.is_some(), epoch.is_some())
+    };
+    assert_eq!(said(place(true, "Hyperscale", id()).await.unwrap()), (true, true), "its samples name the same copy");
+    assert_eq!(said(place(true, "Premium", Val::Null).await.unwrap()), (false, true), "its samples name no copy");
+    assert_eq!(said(place(false, "Premium", Val::Null).await.unwrap()), (true, false), "nothing else says who reads");
+    let refused = place(false, "Hyperscale", Val::Null).await.unwrap_err();
+    let refusal = refused.diagnostic().and_then(|said| said.refusal.clone());
+    assert!(matches!(&refusal, Some(SourceRefusal::HiddenServer { answer }) if answer.missing == "ReplicaID"));
+}
+
+/// A session keeps its number and its login time until its server ends. So whoever follows it needs the same server both times,
+/// and both answers have to hide or show the start alike.
+#[tokio::test]
+async fn sessions_are_the_same_only_on_the_same_server() {
+    let with_right = async |start: bool, physical: &str, right: i64| {
+        let says = replace(&row(5), &epoch_fields(start));
+        let physical = Val::Text(physical.into());
+        let says = replace(&says, &[("physical_incarnation", physical), ("database_wide", Val::Int(right))]);
+        let mut reader = FakeRead::new(vec![Ok(vec![azure_platform()]), Ok(vec![says])]).with_generation(1);
+        Context::read(&mut reader, "fixture.invalid", 1433).await.unwrap()
+    };
+    let answered = async |start: bool, physical: &str| with_right(start, physical, 1).await;
+    let (shown, hidden) = (answered(true, "one").await, answered(false, "one").await);
+    assert!(shown.same_sessions(&answered(true, "one").await));
+    assert!(hidden.same_sessions(&answered(false, "one").await));
+    for (before, after) in [(&hidden, &answered(false, "two").await), (&shown, &answered(true, "two").await)] {
+        assert!(!before.same_sessions(after), "another copy of the database");
+    }
+    assert!(!hidden.same_sessions(&shown) && !shown.same_sessions(&hidden));
+    // The login got or lost the right to see everybody's sessions in between.
+    let sees_only_itself = with_right(false, "one", 0).await;
+    assert!(!hidden.same_sessions(&sees_only_itself) && !sees_only_itself.same_sessions(&hidden));
+}
+
+/// A database has one primary, so nobody has to ask which one it was. Of its copies there can be several.
+#[tokio::test]
+async fn a_copy_has_to_say_which_one_it_is_and_the_primary_does_not() {
+    let answered = async |role: &str| {
+        let says = replace(&row(5), &epoch_fields(false));
+        let hidden = [
+            ("updateability", Val::Text(role.into())),
+            ("database_edition", Val::Text("Hyperscale".into())),
+            ("replica_id", Val::Null),
+        ];
+        let mut reader = FakeRead::new(vec![Ok(vec![azure_platform()]), Ok(vec![replace(&says, &hidden)])]);
+        Context::read(&mut reader, "fixture.invalid", 1433).await.unwrap()
+    };
+    assert!(answered("READ_WRITE").await.require_azure().is_ok());
+    assert!(answered("READ_ONLY").await.require_azure().is_err());
+}
+
+/// Only rows can be from a server that hides its start. Where nothing was read, there is nothing to say about them.
+#[test]
+fn a_source_says_that_the_start_is_hidden_only_if_it_was_read() {
+    let hidden = HiddenServer::without_its_start(UnplacedAnswer::new("sqlserver_start_time", Some("Premium")));
+    let marked = |source: StateSourceCoverage| hidden.mark(source).hidden_start.is_some();
+    assert!(marked(StateSourceCoverage::observed("requests".into(), 3, false)), "a part of the rows");
+    assert!(marked(StateSourceCoverage::observed("requests".into(), 0, true)), "everything, and there was nothing");
+    let refused = StateSourceCoverage::unavailable("requests".into(), culprit_model::ErrorCode::PermissionDenied, None);
+    assert!(!marked(refused));
 }
 
 #[tokio::test]

@@ -19,11 +19,14 @@ use culprit_check_kit::{
 };
 use culprit_model::{
     ActivityScopeBasis::{self, InstanceMember, OtherDatabase, RequestDatabase},
-    NativeIdentity,
+    MeasurementScope, NativeIdentity,
     wait_resources::{ObservedWaitResource, WaitResourceKind},
 };
 use culprit_protocol::{
-    ActivityWaitClass as Class, NativeRecordIdentity, TelemetryStream, blocking::Contended, own_rows::RowView,
+    ActivityPopulation, ActivityWaitClass as Class, NativeRecordIdentity, TelemetryStream,
+    blocking::Contended,
+    diagnostic_scope::{DiagnosticPopulation, DiagnosticScope},
+    own_rows::RowView,
 };
 use serde::Deserialize as _;
 use serde_json::Value;
@@ -185,6 +188,33 @@ fn anybody_who_waits_for_the_same_can_be_asked_about_a_shortage() {
     // The question about a grant also serves a request whose client doesn't fetch its rows. That one lacks no memory.
     assert_eq!(accepted(&opened(memory), None, "ASYNC_NETWORK_IO"), [false, false]);
     assert!(other.is_request_memory_focus());
+}
+
+/// Session numbers begin again when the server starts. So a task of the run before says nothing about the one now.
+#[test]
+fn who_holds_the_page_of_a_task_is_asked_only_in_the_run_that_showed_it() {
+    let (focus, ..) = page_waits::holder();
+    let signal = Signal::from_task(&focus).unwrap();
+    let asked = &focus.participant;
+    let scope = DiagnosticScope::<Source> {
+        target: asked.target.clone(),
+        partition: asked.partition.clone(),
+        source: asked.source.clone(),
+        population: DiagnosticPopulation::Activity {
+            population: ActivityPopulation::UserSessionsCurrentRequestsAndBlockers,
+        },
+        measurement_scope: MeasurementScope::Database,
+        native_epoch: asked.epoch.clone(),
+        only_writer: false,
+        hidden_start: None,
+    };
+    assert!(signal.matches_task(&scope, &focus));
+    for run in [Some("another-run".to_owned()), None] {
+        let restarted = DiagnosticScope { native_epoch: run, ..scope.clone() };
+        assert!(!signal.matches_task(&restarted, &focus), "{:?}", restarted.native_epoch);
+    }
+    let of_another_source = DiagnosticScope { source: "another".into(), ..scope };
+    assert!(!signal.matches_task(&of_another_source, &focus));
 }
 
 #[test]

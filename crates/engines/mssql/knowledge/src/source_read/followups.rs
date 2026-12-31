@@ -67,6 +67,17 @@ fn invalid() -> culprit_model::Error {
     CollectionStop::InvalidPage.error()
 }
 
+/// A question is only about a request that the incident is about, and that says which one it is.
+fn may_ask_about<N: RequestSession, L: ActivityLock>(
+    request: &ActivityRequestFocus<RequestPoint<N, L>>,
+    is_its_incident: bool,
+) -> Result<()> {
+    if !is_its_incident || !request.is_valid() {
+        return Err(locate_error!(invalid()));
+    }
+    Ok(())
+}
+
 impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
     pub(super) fn compilation(&self) -> Option<&MssqlQueryCompilation> {
         if let Self::MssqlQueryCompilation(point) = self { Some(point) } else { None }
@@ -135,9 +146,7 @@ where
             return Ok(None);
         };
         let request = found.request;
-        if !FollowupIncident::<Host>::is_about(incident, request) || !request.is_valid() {
-            return Err(locate_error!(invalid()));
-        }
+        may_ask_about(request, FollowupIncident::<Host>::is_about(incident, request))?;
         reference.validate_export(source, row)?;
         Ok(Some(Nomination {
             basis: request.parent.clone(),
@@ -346,5 +355,22 @@ where
             compiled.identity.query_id == query.query_id
                 || !record.native_identity().is_operational_from(QUERY_COMPILATION.id)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::page_waits::identified_request;
+
+    /// Otherwise a report would show the plan of one request as the reason why another one is slow.
+    #[test]
+    fn an_incident_asks_only_about_its_own_request() {
+        let request = identified_request();
+        assert!(may_ask_about(&request, true).is_ok());
+        assert!(may_ask_about(&request, false).is_err());
+        let mut nameless = request;
+        nameless.original.key.session.id.clear();
+        assert!(may_ask_about(&nameless, true).is_err() && may_ask_about(&nameless, false).is_err());
     }
 }

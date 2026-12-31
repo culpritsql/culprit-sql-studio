@@ -287,13 +287,20 @@ mod tests {
     use crate::{
         activity::reads::IdentityDetail,
         activity::reads::held::database_context::fixture::{epoch_fields, row},
+        capture_recipes::CaptureRead,
         instance::fixture::{epoch, metadata},
         local_source::read_initial,
         replication::reads::fixture::layout,
         resources::reads::history::fixture::instance_pressure_row,
         row::{Val, replace},
         session::scripted::{FakeRead, Pinned},
+        test_support::{
+            played::{Says, Session, opening_of, take},
+            recorded::{OnlyRead, Recorded},
+        },
     };
+    use culprit_model::ErrorCode;
+    use culprit_protocol::SourcePartition;
 
     async fn owner(tier: &str, role: &str, shows_its_start: bool) -> Context {
         let text = |value: &str| Val::Text(value.into());
@@ -344,5 +351,51 @@ mod tests {
         for role in ["READ_WRITE", "READ_ONLY"] {
             assert_eq!(placed("Hyperscale", role, false, true).await, (true, true), "{role}");
         }
+    }
+
+    #[tokio::test]
+    async fn an_answer_has_no_place_if_its_server_does_not_say_at_the_end_who_it_is() {
+        let before = owner("Hyperscale", "READ_WRITE", true).await;
+        let mut after = before.clone();
+        after.qualification_error = Some(ErrorCode::PermissionDenied.into());
+        for is_one_replica in [true, false] {
+            assert!(place(&before, &before, is_one_replica).unwrap().1);
+            assert!(!place(&before, &after, is_one_replica).unwrap().1);
+        }
+    }
+
+    /// The replicas are what one of them sees. Everything else is about the database, whichever copy answers.
+    #[tokio::test]
+    async fn only_what_one_replica_sees_is_kept_under_its_name() {
+        let read = CaptureRead::own::<Replication>();
+        let mut sees_others = [0, 0];
+        for server in Recorded::of(&read) {
+            let taken = take(ReplicationRequest, opening_of(read.limit, &server), &mut Session::new(&server)).await;
+            let ReplicationFrame { context, scope, .. } = taken.unwrap().frame;
+            sees_others[usize::from(scope.is_some())] += 1;
+            if server.product.edition() == 5 {
+                assert_eq!(context.partition == SourcePartition::Target, scope.is_none(), "{:?}", server.product);
+            }
+        }
+        assert!(sees_others.iter().all(|servers| *servers > 0), "{sees_others:?}");
+    }
+
+    /// Nobody can say of which copy they are. That is no reason for a source that wasn't read or that this server doesn't have.
+    #[tokio::test]
+    async fn only_rows_without_a_place_say_that_their_server_hid_itself() {
+        let read = CaptureRead::own::<Replication>();
+        let mut marked = 0;
+        for server in Recorded::of(&read).iter().filter(|server| server.product.edition() == 5) {
+            let copy = server.read_only(OnlyRead::IsACopy).without_replica_id();
+            let hides = epoch_fields(false).into_iter().map(|(column, value)| Says(0..usize::MAX, column, value));
+            let mut io = Session::saying(&copy, hides);
+            let taken = take(ReplicationRequest, opening_of(read.limit, &copy), &mut io).await.unwrap();
+            for source in &taken.frame.sources {
+                let has_rows = source.state == SourceState::Partial;
+                assert_eq!(source.unplaced.is_some(), has_rows, "{:?}: {source:?}", server.product);
+                marked += u32::from(has_rows);
+            }
+        }
+        assert!(marked > 0);
     }
 }

@@ -87,3 +87,45 @@ impl CensusScope {
 fn unsupported() -> Error {
     Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported"))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        activity::reads::held::database_context::fixture::row,
+        instance::fixture::{epoch, metadata},
+        session::{SqlServerSession, scripted::FakeRead},
+    };
+    use culprit_model::NativeIdentity;
+
+    /// The sessions of a whole server are only right if they come from the server that was asked for, over the connection
+    /// that proved it.
+    #[tokio::test]
+    async fn a_list_of_all_sessions_is_from_the_server_and_the_connection_that_were_asked() {
+        let replies = || vec![Ok(vec![metadata()]), Ok(vec![epoch(100)]), Ok(vec![row(3)])];
+        let mut io = FakeRead::new(replies()).with_generation(7);
+        let context = Context::read(&mut io, "fixture.invalid", 1433).await.unwrap();
+        let resource = context.instance.as_ref().unwrap().identity.clone();
+        let of = |resource| CensusScope::from_subject(&CollectionSubject::Shared { resource }).unwrap();
+        assert!(of(resource.clone()).validate_authority(Some(&context), Some(7)).is_ok());
+
+        let refused = |scope: &CensusScope, context: Option<&Context>, generation| {
+            CollectionStop::from_error(&scope.validate_authority(context, generation).unwrap_err())
+        };
+        let another = SharedResourceIdentity { native: NativeIdentity::new("another-server"), ..resource.clone() };
+        assert_eq!(refused(&of(another), Some(&context), Some(7)), CollectionStop::SourceChanged);
+        let asked = of(resource);
+        assert_eq!(refused(&asked, Some(&context), Some(8)), CollectionStop::SourceChanged);
+        assert_eq!(refused(&asked, None, Some(7)), CollectionStop::SourceUnavailable);
+        for unknown in [FakeRead::new(replies()).with_generation(0), FakeRead::new(replies()).without_generation()] {
+            let mut io = unknown;
+            let context = Context::read(&mut io, "fixture.invalid", 1433).await.unwrap();
+            let generation = io.connection_generation();
+            assert_eq!(
+                refused(&asked, Some(&context), generation),
+                CollectionStop::SourceUnavailable,
+                "{generation:?}"
+            );
+        }
+    }
+}

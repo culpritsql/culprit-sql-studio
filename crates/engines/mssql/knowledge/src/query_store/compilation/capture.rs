@@ -287,6 +287,33 @@ pub(crate) mod tests {
         assert_eq!(without_rows(None), QueryIdGeneration::Unknown { refusal: None });
     }
 
+    /// Two databases can have a query with the same number. The compilations of one would make the other look expensive.
+    #[test]
+    fn compilations_count_only_for_the_database_that_they_were_read_from() {
+        let database = |incarnation: Option<&str>| DatabaseIdentity {
+            incarnation: incarnation.map(str::to_owned),
+            ..DatabaseIdentity::server(crate::ID, "shop", "sql.invalid", 1433, None)
+        };
+        let read = |target: Option<DatabaseIdentity>| CompilationSnapshot::<Compiled> {
+            source: QUERY_COMPILATION.id.into(),
+            context: target.map(|target| NativeReadContext {
+                target: target.into(),
+                partition: SourcePartition::Target,
+                observed_from: "2020-01-01T12:00:00Z".into(),
+                observed_until: "2020-01-01T12:00:01Z".into(),
+                database_writable: Some(true),
+            }),
+            observed_from: "2020-01-01T12:00:00Z".into(),
+            observed_until: "2020-01-01T12:00:01Z".into(),
+            observations: vec![],
+        };
+        let of_the_shop = read(Some(database(Some("shop"))));
+        assert!(of_the_shop.matches_database_namespace(&database(Some("shop"))));
+        assert!(!of_the_shop.matches_database_namespace(&database(Some("restored"))));
+        assert!(!of_the_shop.matches_database_namespace(&database(None)), "only its name is known");
+        assert!(!read(None).matches_database_namespace(&database(Some("shop"))), "nobody knows who answered");
+    }
+
     #[test]
     fn only_a_read_that_got_an_answer_is_where_a_later_scan_starts_to_count() {
         let read = CompilationSnapshot {

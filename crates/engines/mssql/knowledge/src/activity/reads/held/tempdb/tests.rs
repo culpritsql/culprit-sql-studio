@@ -283,3 +283,20 @@ async fn a_request_detail_permission_gap_retains_native_counts_but_malformed_evi
     assert!(reader.capture_task_space().await.is_err());
     assert_eq!(reader.query_count(), 3, "malformed proof is not an optional permission gap");
 }
+
+/// The tasks are read once more after them, so the same server has to answer, and later than it gave the rows.
+#[tokio::test]
+async fn the_tasks_count_only_if_their_server_answers_again_after_them() {
+    let another = replace(&context(), &[("physical_incarnation", Val::Text("another".into()))]);
+    for (last, until, counts) in
+        [(context(), None, true), (context(), Some("2100-01-01T00:00:00Z"), false), (another, None, false)]
+    {
+        let mut replies = replies(vec![task(0)]);
+        replies.push(Ok(vec![last]));
+        let mut reader = reader(replies);
+        let captured = reader.capture_task_space().await.unwrap();
+        let until = until.unwrap_or(&captured.snapshot.observed_until);
+        let verified = reader.verify_task_space_context(&captured.context, until).await;
+        assert_eq!(verified.unwrap_or(false), counts, "{until}");
+    }
+}

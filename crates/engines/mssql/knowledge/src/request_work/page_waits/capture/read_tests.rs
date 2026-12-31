@@ -505,3 +505,16 @@ async fn a_request_between_commands_is_never_looked_up_on_another_replica_or_aft
         assert_eq!(between.close().await, SourceShutdown::Quiescent);
     }
 }
+
+/// Its place names the run of the server that it was seen in, and so does the request. If they name two, nobody knows which
+/// one it was.
+#[tokio::test]
+async fn a_request_that_names_two_runs_of_its_server_gets_no_page() {
+    let base = lookup(&page_wait(42, "PAGELATCH_EX", "7:1:4144"));
+    let of_two_runs = lookup_with(&base, None, None, None, None, Some("another-run".into()));
+    let mut owner = reader(vec![Ok(vec![context()])]);
+    let error = owner.read_page_wait_focus(&of_two_runs, None).await.err().unwrap();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
+    assert_eq!(owner.query_count(), 1);
+    assert_eq!(owner.close().await, SourceShutdown::Quiescent);
+}

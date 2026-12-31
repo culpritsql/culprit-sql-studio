@@ -342,6 +342,40 @@ mod tests {
         assert_eq!(hidden.partition(), SourcePartition::Target, "nobody knows whose process it was");
     }
 
+    /// Between the two looks the database can move to another server, or to another tier. Then nobody knows whose waits these
+    /// are.
+    #[test]
+    fn the_waits_of_a_pool_need_the_same_member_before_and_after() {
+        type Change = fn(&mut MssqlPoolCurrentAuthority);
+        let start = || Some(culprit_model::plan::digest(b"start"));
+        let valid = |change: Change| {
+            let mut authority = authority();
+            change(&mut authority);
+            authority.is_valid()
+        };
+        assert!(valid(|_| ()));
+        for (why, change) in [
+            ("another database", (|read| read.after.database_name = "another".into()) as Change),
+            ("another tier", |read| read.after.native_tier = Some("Business Critical".into())),
+            ("nobody knows the database", |read| read.after.database_id = 0),
+            ("the second look came first", |read| read.after.observed_at = "2025-12-31T23:59:59Z".into()),
+        ] {
+            assert!(!valid(change), "{why}");
+        }
+
+        // Each readable copy counts for itself, so it has to say which run of it counted. The primary counts for the pool.
+        let of_a_copy = |writable, process| {
+            let mut authority = authority();
+            authority.process = process;
+            (authority.before.database_writable, authority.after.database_writable) = (writable, writable);
+            authority.is_valid()
+        };
+        assert!(of_a_copy(false, start()) && of_a_copy(true, None));
+        for (writable, process) in [(true, start()), (false, None), (false, Some("no digest".into()))] {
+            assert!(!of_a_copy(writable, process.clone()), "{writable} {process:?}");
+        }
+    }
+
     #[test]
     fn the_waits_of_a_pool_are_taken_only_from_its_own_read() {
         let authority = authority();

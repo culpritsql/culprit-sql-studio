@@ -4,7 +4,9 @@ use crate::{
     agent_jobs,
     replica::{HYPERSCALE_REPLICA, LOGICAL_DATABASE},
     replication::hyperscale::{MSSQL_HYPERSCALE_REPLICAS_SOURCE, MssqlReplicationScope},
-    resources::pool::settings::{MSSQL_POOL_SETTINGS_SOURCE, report::tests::membership},
+    resources::pool::settings::{
+        MSSQL_POOL_SETTING_NAMES, MSSQL_POOL_SETTINGS_SOURCE, MssqlPoolSettingsPoint, report::tests::membership,
+    },
 };
 use culprit_model::{
     DatabaseIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
@@ -124,4 +126,26 @@ fn a_read_of_everything_answers_no_question_about_one_target() {
     let mut without_history = read.clone();
     without_history.snapshot.sources.pop();
     assert!(!answers(&without_history, Selected::Everything));
+}
+
+/// A readable copy that hides when it started has settings of its own time only. So a capture can't say that it has all of
+/// them and at the same time that nobody knows of which run they are.
+#[test]
+fn the_pool_settings_of_a_copy_that_hides_its_start_are_never_the_whole_answer() {
+    let said = |epoch: Option<&str>, is_whole: bool| {
+        let (Own::MssqlPoolSettingsScope { mut membership }, mut read) = pool_settings() else { unreachable!() };
+        let SourcePartition::InstanceLocal { member, .. } = member() else { unreachable!() };
+        let partition = SourcePartition::InstanceLocal { member, epoch: epoch.map(str::to_owned) };
+        (membership.partition, membership.database_writable) = (partition.clone(), false);
+        let point = MssqlPoolSettingsPoint { database_id: 5, observed_at: "2020-01-01T00:00:02Z".into() };
+        membership.point = Some(point);
+        read.partition = partition;
+        read.snapshot.records = MSSQL_POOL_SETTING_NAMES.len() as u32;
+        let source = MSSQL_POOL_SETTINGS_SOURCE.into();
+        read.snapshot.sources = vec![StateSourceCoverage::observed(source, read.snapshot.records, is_whole)];
+        consistent(&Own::MssqlPoolSettingsScope { membership }, &read)
+    };
+    assert!(said(Some("started"), true) && said(Some("started"), false));
+    assert!(said(None, false));
+    assert!(!said(None, true));
 }
