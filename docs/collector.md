@@ -2574,6 +2574,11 @@ start preserves the batch size and the next pending definition.
    not published theirs yet. An interval that leaves the reconciliation window unfinished keeps its
    counters, and its last capture marks every definition that is missing.
 
+An interval of Query Store with more than 10,000 plans stays a gap, because one read of the counters takes no more than
+that. It can also happen with fewer plans, if they need more than the 128 statements of one read. The collector tries
+such an interval three times, goes on with the others and tries it again after a pause, which grows from five minutes to
+an hour. No statement opens an incident from that interval, neither a heavy one nor a failing one.
+
 Query Store can remove a plan or a query while the collector reads an interval. The capture keeps its counters under
 the IDs that they had and marks only that definition as missing.
 
