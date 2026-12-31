@@ -304,6 +304,7 @@ async fn saved_damaged_pages_are_reported_until_somebody_repairs_them() {
                     page_id: *page_id,
                     damage: *damage,
                     last_reported_time_without_offset: "2019-12-30T15:00:00.123".into(),
+                    minutes_ago: Some(2_340),
                 })
                 .collect();
             let saved = suspect_pages::sample(pages, saved.observed_at.clone()).unwrap();

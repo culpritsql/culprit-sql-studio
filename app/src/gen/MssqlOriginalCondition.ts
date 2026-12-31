@@ -11,4 +11,4 @@ error: string,
 /**
  * The mark of its moment, only if each one is a trouble of its own, as a deadlock is.
  */
-only_at?: string, } | { "kind": "mssql-temporary-space" } & { request: ActivityKey, statement_identity: NativeIdentity, } | { "kind": "mssql-out-of-memory" } | { "kind": "mssql-cleanup-boundary" } & { session: NativeActivityIdentity, transaction: NativeActivityIdentity, };
+only_at?: string, } | { "kind": "mssql-temporary-space" } & { request: ActivityKey, statement_identity: NativeIdentity, } | { "kind": "mssql-out-of-memory" } | { "kind": "mssql-cleanup-boundary" } & { session: NativeActivityIdentity, transaction: NativeActivityIdentity, } | { "kind": "mssql-damaged-pages" } & { database: string, };

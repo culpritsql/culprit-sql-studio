@@ -69,8 +69,18 @@ pub struct DatabasePropertyCode {
     pub description: Option<String>,
 }
 impl DatabasePropertyCode {
-    fn is_valid(&self) -> bool {
+    pub(crate) fn is_valid(&self) -> bool {
         self.description.as_deref().is_none_or(valid_native_text)
+    }
+
+    /// How SQL Server notices a page that isn't as it was written.
+    pub(crate) fn page_verify(&self) -> Option<DatabasePropertyState> {
+        match self.code? {
+            0 => Some(DatabasePropertyState::NoVerification),
+            1 => Some(DatabasePropertyState::TornPageDetection),
+            2 => Some(DatabasePropertyState::Checksum),
+            _ => None,
+        }
     }
 }
 
@@ -323,12 +333,7 @@ impl DatabasePropertiesObservation {
                 3 => Some(S::TransitionToOn),
                 _ => None,
             },
-            K::PageVerify => match self.page_verify.code? {
-                0 => Some(S::NoVerification),
-                1 => Some(S::TornPageDetection),
-                2 => Some(S::Checksum),
-                _ => None,
-            },
+            K::PageVerify => self.page_verify.page_verify(),
             K::DelayedDurability => match self.delayed_durability.code? {
                 0 => Some(S::Off),
                 1 => Some(S::Allowed),

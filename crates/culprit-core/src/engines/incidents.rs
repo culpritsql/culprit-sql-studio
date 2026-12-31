@@ -42,10 +42,18 @@ where
     (engine, Own::focused_lock_guidance)
 }
 
+/// The row that an incident is told by, and the one that opened it if that was an earlier one.
+#[derive(Clone, Copy)]
+pub(crate) struct ExplainedRow<'a> {
+    pub original: &'a NativeProjection<'a>,
+    pub position: usize,
+    pub opened: Option<&'a Observation>,
+}
+
 struct IncidentDatasets {
     engine: EngineId,
     validate: fn(NativeDataset, Option<&Observation>) -> Result<()>,
-    explain: fn(NativeDataset, &NativeProjection<'_>, usize, RetainedAccess<'_>) -> Result<Explanation>,
+    explain: fn(NativeDataset, ExplainedRow<'_>, RetainedAccess<'_>) -> Result<Explanation>,
 }
 
 impl IncidentDatasets {
@@ -71,11 +79,11 @@ where
             let own = Option::<Own::Dataset>::from(dataset).ok_or_else(|| locate_error!(invalid()))?;
             Own::validate_incident_row(own, point)
         },
-        explain: |dataset, original, position, access| {
+        explain: |dataset, ExplainedRow { original, position, opened }, access| {
             let own = Option::<Own::Dataset>::from(dataset).ok_or_else(|| locate_error!(invalid()))?;
             let point = original.records().get(position).and_then(|row| row.row().record.operational());
             let receipt = original.reference(position)?;
-            Own::explain_incident_row(own, point, &receipt, |kind| {
+            Own::explain_incident_row(own, point, opened, &receipt, |kind| {
                 let made = operational_reports::explain_original(EngineReportKind::from(kind), original, access)?;
                 Option::<Own::Report>::from(made).ok_or_else(|| locate_error!(invalid()))
             })
@@ -94,12 +102,11 @@ pub(crate) fn validate_dataset(engine: &EngineId, dataset: NativeDataset, point:
 pub(crate) fn explain_dataset(
     engine: RetainedAccess<'_>,
     dataset: NativeDataset,
-    original: &NativeProjection<'_>,
-    position: usize,
+    row: ExplainedRow<'_>,
 ) -> Result<Explanation> {
     culprit_model::record_native_lookup();
     match IncidentDatasets::of(&engine.owner().id()) {
-        Some(own) => (own.explain)(dataset, original, position, engine),
+        Some(own) => (own.explain)(dataset, row, engine),
         None => Ok(Explanation::default()),
     }
 }

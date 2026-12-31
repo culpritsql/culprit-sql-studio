@@ -12,15 +12,22 @@ use culprit_mssql::{
         fixture::details, page_targets::fixture::participant, tempdb::fixture as tasks,
         worker_starvation::fixture as workers,
     },
+    capture_recipes::{CaptureRead, DECLARED},
     memory_failures,
     operations::reads::open_transactions,
     platform::ENGINE_EDITION_MANAGED_INSTANCE,
+    reads::Tried,
     row::replace,
 };
 use culprit_read::scripted_trouble::{Moment, Stage};
 
-/// Each of the three parts of a trouble has at least one report.
-pub(super) const EACH: Duration = Duration::from_secs(STANDARD_PERIOD_SECONDS as u64);
+/// Each of the three parts of a trouble has at least one report. So it lasts as long as the slowest read of this kind waits.
+fn each(kind: &str) -> Duration {
+    let reads = shown_by(kind);
+    let is_one = |read: &&CaptureRead| reads.iter().any(|(id, _)| id == read.id);
+    let waits = DECLARED.iter().filter(is_one).filter_map(|read| Tried::of(read).repeats.seconds());
+    Duration::from_secs(waits.chain([STANDARD_PERIOD_SECONDS]).max().unwrap().into())
+}
 
 pub(super) struct Reported {
     kind: &'static str,
@@ -101,6 +108,35 @@ each_alone![
             },
             title: "Data movement is suspended on local availability replica",
             who: "Maintenance is responsible: SUSPEND_FROM_REDO",
+            lasts: 1,
+            quiet: 1,
+        }
+    }),
+    // At first one page is listed that somebody has restored. Then there is one that is still damaged, although nobody has met
+    // it for three months.
+    (damaged_pages, {
+        let mut server = Server::new(SHOP, vec![]);
+        server.edition = ENTERPRISE;
+        Reported {
+            kind: "DamagedPages",
+            server,
+            shows: |_, rows, at| {
+                let met = (at.lasts_from - TimeDelta::days(90)).format("%Y-%m-%dT%H:%M:%S%.3f").to_string();
+                let page = format!(
+                    r#"[{{"file_id":1,"page_id":118,"event_type":2,"minutes_ago":129600,"last_reported":"{met}"}}]"#
+                );
+                let listed = match at.stage() {
+                    Stage::Lasts => {
+                        [("count", Val::Int(1)), ("last_native_at", text(met)), ("pages", text(page))].to_vec()
+                    }
+                    Stage::BelowTheLimit | Stage::Over => vec![("retained_rows", Val::Int(1))],
+                };
+                let is_it = |row: &NativeRow| cell(row, "table_is_full").is_some();
+                rows.into_iter().map(|row| if is_it(&row) { replace(&row, &listed) } else { row }).collect()
+            },
+            title: "shop has damaged pages",
+            who: "Damaged pages come from the storage, the memory or the operating system. No session and no statement is \
+                  responsible for them.",
             lasts: 1,
             quiet: 1,
         }
@@ -325,15 +361,21 @@ fn its_runs(recorded: &NativeRow, at: Moment) -> Vec<NativeRow> {
 }
 
 impl Reported {
+    /// How long each part of it lasts.
+    pub(super) fn each(&self) -> Duration {
+        each(self.kind)
+    }
+
     /// When it began and when it's over, for a collector that starts now.
     fn moments(&self, start: DateTime<Utc>) -> impl Fn(DateTime<Utc>) -> Moment + use<> {
-        let over_from = start + EACH * (1 + self.lasts);
-        move |now| Moment { now, lasts_from: start + EACH, over_from }
+        let each = self.each();
+        let over_from = start + each * (1 + self.lasts);
+        move |now| Moment { now, lasts_from: start + each, over_from }
     }
 
     /// The collector works until its incident has ended.
     pub(super) async fn collected(self) -> (Collector, Log) {
-        let at = self.moments(clock::now());
+        let (at, each) = (self.moments(clock::now()), self.each());
         let Self { mut server, shows, lasts, quiet, .. } = self;
         let reports: Reports = Box::new(move |sql, rows, now| shows(sql, rows, at(now)));
         server.reports = Some(reports);
@@ -341,7 +383,7 @@ impl Reported {
         collector.has_the_schedule_of_a_user();
         // The poll of a whole server isn't on the schedule yet, but these reports are.
         let log = Log::with_all_incomplete(|_| true);
-        works_with(&collector, (EACH * (1 + lasts + quiet)).as_secs(), &log).await;
+        works_with(&collector, (each * (1 + lasts + quiet)).as_secs(), &log).await;
         (collector, log)
     }
 
@@ -354,7 +396,7 @@ impl Reported {
             return proves_nothing(kind, &format!("waits for the approval of {}", reads.join(" or ")));
         }
         let questions: BTreeSet<_> = self.server.scripts.iter().map(|script| script.recipe).collect();
-        let (title, who, start) = (self.title, self.who, clock::now());
+        let (title, who, each, start) = (self.title, self.who, self.each(), clock::now());
         let at = self.moments(start);
         let (collector, log) = self.collected().await;
 
@@ -381,7 +423,7 @@ impl Reported {
                 .map(|told| format!("it also opened {}", told.title)),
         );
         if let Some(answer) = answers(&pages).into_iter().find(|answer| answer.title.starts_with(title))
-            && answer.seen_from.datetime() < start + EACH
+            && answer.seen_from.datetime() < start + each
         {
             problems.push("it opened before its limit was passed".into());
         }

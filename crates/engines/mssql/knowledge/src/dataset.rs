@@ -220,12 +220,14 @@ pub enum IncidentFamily {
     Cleanup,
     MemoryFailures,
     TaskSpace,
+    DamagedPages,
 }
 
 /// The source owner selects a family. Bind only the locator carried by that family's native row.
 pub enum IncidentSample<'a, Request> {
     TaskSpace(&'a crate::request_work::task_space::TaskSpaceObservation<Request>),
     MemoryFailure(u32),
+    DamagedPages(&'a crate::suspect_pages::SuspectPageSample),
     NoExplanation,
 }
 
@@ -241,6 +243,9 @@ pub fn incident_sample<Row: crate::facts::snapshot::OwnRow>(
         (IncidentFamily::TaskSpace, Some(MssqlFact::TaskSpace(task))) => Some(IncidentSample::TaskSpace(task)),
         (IncidentFamily::MemoryFailures, Some(fact)) => {
             fact.memory_failure_point().map(|failure| IncidentSample::MemoryFailure(failure.position))
+        }
+        (IncidentFamily::DamagedPages, Some(MssqlFact::SuspectPages(sample))) => {
+            Some(IncidentSample::DamagedPages(sample))
         }
         _ => None,
     };
@@ -260,6 +265,7 @@ impl<Row: crate::facts::snapshot::OwnRow> culprit_protocol::own_datasets::OwnInc
     fn explain_incident_row(
         dataset: MssqlDataset,
         point: Option<&Row>,
+        opened: Option<&Row>,
         receipt: &culprit_protocol::DiagnosticEvidenceRef,
         explain_report: impl FnOnce(Self::ReportKind) -> Result<Self::Report>,
     ) -> Result<culprit_protocol::derived_diagnosis::explanation::IncidentExplanation> {
@@ -274,6 +280,14 @@ impl<Row: crate::facts::snapshot::OwnRow> culprit_protocol::own_datasets::OwnInc
                 MssqlReport::MemoryFailures(report) => Ok(memory_failure_incident(*report, position)),
                 _ => Err(broken()),
             },
+            IncidentSample::DamagedPages(sample) => {
+                let opened = opened.map(|opened| incident_sample(Some(dataset), Some(opened))).transpose()?;
+                let opened = opened.and_then(|opened| match opened {
+                    IncidentSample::DamagedPages(opened) => Some(&opened.row),
+                    _ => None,
+                });
+                Ok(crate::damaged_pages::incident::explain(&sample.row, opened))
+            }
             IncidentSample::NoExplanation => Ok(Default::default()),
         }
     }
@@ -303,6 +317,7 @@ impl IncidentFamily {
             DatasetFields::Cleanup => Some(Self::Cleanup),
             DatasetFields::Native(MssqlDataset::MemoryFailures) => Some(Self::MemoryFailures),
             DatasetFields::Native(MssqlDataset::TaskSpace) => Some(Self::TaskSpace),
+            DatasetFields::Native(MssqlDataset::SuspectPages) => Some(Self::DamagedPages),
             _ => None,
         }
     }
@@ -328,7 +343,9 @@ impl IncidentFamily {
             | (Self::WorkerQueues, CollectionTarget::Database(_) | CollectionTarget::Shared(_)) => {
                 MeasurementScope::Server
             }
-            (Self::Cleanup | Self::TaskSpace, CollectionTarget::Database(_)) => MeasurementScope::Database,
+            (Self::Cleanup | Self::TaskSpace | Self::DamagedPages, CollectionTarget::Database(_)) => {
+                MeasurementScope::Database
+            }
             (Self::MemoryFailures, _) => return Err(Issue::SharedOwnershipUnavailable),
             _ => return Err(Issue::DatabaseReadOwnerUnavailable),
         };

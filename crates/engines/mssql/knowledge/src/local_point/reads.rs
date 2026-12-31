@@ -75,7 +75,11 @@ impl DatabasePoint for LocalPoint {
     type Frame = LocalPointFrame;
     type Rows = (NativeIdentity, StateSourceCoverage, Option<LocalPointSample>);
     fn authority(&self) -> DatabaseAuthority {
-        DatabaseAuthority::LocalDatabase
+        match self {
+            // A collector asks every database for them by itself.
+            Self::SuspectPages => DatabaseAuthority::LocalDatabaseOn(SuspectPages::RECIPE.editions),
+            Self::DatabasePerformanceCounters => DatabaseAuthority::LocalDatabase,
+        }
     }
     fn require_owner(&self, owner: &Identity) -> Result<()> {
         require_owner(*self, owner).map(|_| ())
@@ -84,23 +88,21 @@ impl DatabasePoint for LocalPoint {
         let Identity::LocalDatabase(local) = &started.owner else { return Err(invalid_data()) };
         started.owner.admit(io).await?;
         let sample = match *self {
-            LocalPoint::SuspectPages => {
-                suspect_pages(io, local).await.map(|row| (LocalPointSample::SuspectPages(row), true))
-            }
+            LocalPoint::SuspectPages => suspect_pages(io, local).await.map(|point| {
+                let part = point.row.part();
+                (LocalPointSample::SuspectPages(point), part)
+            }),
             LocalPoint::DatabasePerformanceCounters => {
                 let fields = PROFILE.database_field_ids.len();
                 crate::resources::reads::performance::read_current(io, fields, local).await.map(|read| {
-                    let complete = read.native_rows == fields;
-                    (LocalPointSample::DatabasePerformanceCounters(read), complete)
+                    let part = (read.native_rows != fields).then_some(SourcePart::Because(WhyPartial::LeftOut));
+                    (LocalPointSample::DatabasePerformanceCounters(read), part)
                 })
             }
         };
         let source = self.source().into();
         let (coverage, sample) = match sample {
-            Ok((sample, complete)) => {
-                let part = (!complete).then_some(SourcePart::Because(WhyPartial::LeftOut));
-                (StateSourceCoverage::collected(source, 1).with_part(part), Some(sample))
-            }
+            Ok((sample, part)) => (StateSourceCoverage::collected(source, 1).with_part(part), Some(sample)),
             Err(error) => (source_failure(source, error, self.rights())?, None),
         };
         let native_database = local.native_identity()?;

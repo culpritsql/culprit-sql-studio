@@ -117,8 +117,13 @@ impl OperationalRows {
 
     /// What the answer lacks although nothing failed.
     pub fn part(&self) -> Option<SourcePart> {
-        let Self::Sequences { rows, all } = self else { return None };
-        (*all > rows.len() as u64).then_some(SourcePart::Chosen { of: *all, by: ChosenBy::ClosestToEnd })
+        match self {
+            Self::Sequences { rows, all } if *all > rows.len() as u64 => {
+                Some(SourcePart::Chosen { of: *all, by: ChosenBy::ClosestToEnd })
+            }
+            Self::SuspectPages(point) => point.row.part(),
+            Self::Spaces(_) | Self::Files { .. } | Self::Sequences { .. } => None,
+        }
     }
 
     pub fn row_count(&self) -> usize {

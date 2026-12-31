@@ -1,6 +1,6 @@
 //! A report of SQL Server shows a trouble, and the collector asks more about it. This server hides when it was started. So
 //! nobody knows whether it was started again since that report, unless a session shows it that was there before.
-use super::shown_by_a_report::{EACH, TASK_SPACE, a_transaction_stays_open, where_the_start_is_hidden};
+use super::shown_by_a_report::{TASK_SPACE, a_transaction_stays_open, where_the_start_is_hidden};
 use super::*;
 use chrono::TimeDelta;
 
@@ -25,8 +25,8 @@ impl Runs {
     async fn told(self) -> (usize, String) {
         // The report comes 18 seconds after the trouble has begun, and the collector asks 2 seconds later. Both move by a
         // second when the schedule gets another read.
-        let between = clock::now() + EACH + TimeDelta::milliseconds(18_500);
         let mut reported = where_the_start_is_hidden(a_transaction_stays_open());
+        let between = clock::now() + reported.each() + TimeDelta::milliseconds(18_500);
         let runs_on = reported.server.runs_on.as_mut().unwrap();
         runs_on.tier = self.tier;
         runs_on.connected = (self.connected)(between);
@@ -55,7 +55,7 @@ async fn an_answer_over_a_new_connection_does_not_count_for_the_report_before_it
 /// The next report still shows the trouble, and it's younger than the connection.
 #[tokio::test(start_paused = true)]
 async fn an_answer_over_that_connection_counts_for_the_next_report() {
-    let connected = |between| vec![between - EACH, between];
+    let connected = |between| vec![between - a_transaction_stays_open().each(), between];
     let runs = Runs { tier: "GeneralPurpose", reports: 2, connected, restarts: |_| None };
     let (asked, told) = runs.told().await;
     assert_eq!(asked, 2);

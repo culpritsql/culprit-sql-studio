@@ -1,6 +1,7 @@
 //! The troubles that SQL Server's own rows show, without a request of a poll. Each line names the type beside the rule that
 //! declares it.
 use crate::{
+    damaged_pages::incident::DamagedData,
     dataset::IncidentFamily,
     facts::MssqlFact,
     memory_failures::OutOfMemory,
@@ -38,6 +39,8 @@ recorded_troubles! {
         OutOfMemory as OutOfMemory,
         #[serde(rename = "mssql-cleanup-boundary")]
         CleanupBoundary(CleanupBoundary),
+        #[serde(rename = "mssql-damaged-pages")]
+        DamagedPages(DamagedData),
     }
 }
 

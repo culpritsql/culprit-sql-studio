@@ -91,10 +91,12 @@ pub trait OwnIncidentDatasets<Row: crate::own_rows::HostRow>: FactOwner {
     /// Validate that `point` is a well-formed incident row of `dataset`.
     fn validate_incident_row(dataset: Self::Dataset, point: Option<&Row>) -> Result<()>;
 
-    /// Explain `point` using the saved report of one of this engine's report kinds.
+    /// Explain `point` using the saved report of one of this engine's report kinds. `opened` is the row that opened the
+    /// incident, if `point` is a later one and somebody can still read the first.
     fn explain_incident_row(
         dataset: Self::Dataset,
         point: Option<&Row>,
+        opened: Option<&Row>,
         receipt: &crate::DiagnosticEvidenceRef,
         explain_report: impl FnOnce(Self::ReportKind) -> Result<Self::Report>,
     ) -> Result<crate::derived_diagnosis::explanation::IncidentExplanation>;

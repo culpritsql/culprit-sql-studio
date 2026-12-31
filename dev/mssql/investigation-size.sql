@@ -23,6 +23,15 @@ BEGIN
     EXEC (@sql);
 END;
 
+-- Each of those tables has an identity column. These sequences stand beside them.
+SELECT @n = COUNT(*) FROM sys.sequences WHERE schema_id = SCHEMA_ID(N'app');
+WHILE @n < $(tables) / 10
+BEGIN
+    SET @n += 1;
+    SET @sql = CONCAT(N'CREATE SEQUENCE app.sequence_', @n, N' AS int START WITH ', @n, N' CACHE 50;');
+    EXEC (@sql);
+END;
+
 -- One table with many partitions, one with many columnstore row groups.
 IF OBJECT_ID(N'app.partitioned') IS NOT NULL
    AND (SELECT COUNT(*) FROM sys.partitions WHERE object_id = OBJECT_ID(N'app.partitioned') AND index_id = 1) < $(partitions)

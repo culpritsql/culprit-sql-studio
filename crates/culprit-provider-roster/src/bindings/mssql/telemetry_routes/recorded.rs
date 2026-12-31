@@ -501,7 +501,7 @@ const A_COLLECTOR: &str = "a collector";
 const NOT_ON: &[(&str, &[&str], &[i64], &str)] = &[
     (
         SOMEBODY,
-        &["mssql.blocking", "mssql.blocking-statements", "mssql.suspect-pages"],
+        &["mssql.blocking", "mssql.blocking-statements"],
         &[14, 15],
         "nobody has asked an older server than SQL Server 2022 yet",
     ),

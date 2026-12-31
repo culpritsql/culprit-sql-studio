@@ -85,7 +85,6 @@ pub const QUESTIONS: Questions = Questions {
                 "mssql.process-cpu",
                 "mssql.numa-nodes",
                 "mssql.database-performance-counters",
-                "mssql.suspect-pages",
                 "mssql.tuning",
                 "mssql.cdc",
                 "mssql.change-feed",

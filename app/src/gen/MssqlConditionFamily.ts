@@ -3,4 +3,4 @@
 /**
  * The captures in which SQL Server's own records show a trouble.
  */
-export type MssqlConditionFamily = "worker-queues" | "cleanup" | "memory-failures" | "task-space";
+export type MssqlConditionFamily = "worker-queues" | "cleanup" | "memory-failures" | "task-space" | "damaged-pages";

@@ -228,6 +228,8 @@ pub enum DatabaseAuthority {
     /// A database of Azure SQL. The text says where the answer is on another server.
     AzureOnly(CatalogKey<'static>),
     LocalDatabase,
+    /// Like `LocalDatabase`, on a server of these editions. Any other one gets only the question for its edition.
+    LocalDatabaseOn(&'static [i64]),
     /// Like `LocalDatabase`. In Azure SQL Database the read also says which server answers for the database.
     OnItsServer,
     Catalog,
@@ -244,6 +246,9 @@ impl DatabaseAuthority {
             Self::AzureOnly(elsewhere) => {
                 let azure = [crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE];
                 profile::offered_profile(reader, detail, &azure, SourceRefusal::offered_elsewhere(elsewhere)).await?
+            }
+            Self::LocalDatabaseOn(editions) => {
+                profile::offered_profile(reader, detail, editions, SourceRefusal::NOT_OFFERED).await?
             }
             Self::LocalDatabase | Self::OnItsServer | Self::Catalog => {
                 profile::observed_profile(reader, detail).await?

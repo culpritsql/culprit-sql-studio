@@ -216,6 +216,7 @@ fn export_engine_declarations() {
     crate::suspect_pages::SuspectPageRow::export(&config).unwrap();
     crate::suspect_pages::SuspectPagesScope::export(&config).unwrap();
     crate::suspect_pages::PageDamage::export(&config).unwrap();
+    crate::suspect_pages::PagesBeforeDatabase::export(&config).unwrap();
 }
 
 /// `dev/generated_bindings.py` reads their names from this file, so they stand in no list there.

@@ -69,6 +69,10 @@ fn point() -> SuspectPageSample {
             database_writable: Some(true),
             active_rows: Counter::new(0),
             retained_rows: Counter::new(3),
+            table_is_full: false,
+            page_verify: None,
+            last_good_checkdb_without_offset: None,
+            before_database: None,
             last_reported_time_without_offset: None,
             pages: Vec::new(),
         },
@@ -211,7 +215,7 @@ fn retained_custody_preserves_the_typed_payload_and_original_key() {
     let json = serde_json::to_value(&original).unwrap();
     let fact = &json["body"]["data"]["fact"];
     let sample = &fact["data"];
-    assert_eq!(original.key, digest(br#"["shop","7","2020-01-01T00:00:00.5000000Z"]"#));
+    assert_eq!(original.key, digest(br#"["shop","7"]"#));
     assert_eq!(json["body"]["kind"], "engine");
     assert_eq!(fact["kind"], "suspect-pages");
     assert_eq!(sample["source"], culprit_mssql::suspect_pages::SOURCE);

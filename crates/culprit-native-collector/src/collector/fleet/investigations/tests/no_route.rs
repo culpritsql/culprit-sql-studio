@@ -62,7 +62,7 @@ impl Place {
                     IncidentFamily::WorkerQueues | IncidentFamily::Cleanup | IncidentFamily::TaskSpace => {
                         Self::DatabaseRead
                     }
-                    IncidentFamily::MemoryFailures => return None,
+                    IncidentFamily::MemoryFailures | IncidentFamily::DamagedPages => return None,
                 },
                 DiagnosticSourceKind::Engine(EngineConditionSource::Clickhouse(family)) => match family {
                     ClickhouseConditionFamily::Operational => Self::EndedQueries,

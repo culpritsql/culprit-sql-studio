@@ -61,7 +61,7 @@ fn a_saved_trouble_keeps_all_of_its_parts() {
             assert!(!is_valid(&idle), "a session without a request holds it");
         }
     }
-    assert_eq!(parts, 7);
+    assert_eq!(parts, 8);
 }
 
 /// A request of the database, or of the whole instance, in a wait of this class.

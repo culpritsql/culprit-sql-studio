@@ -1992,6 +1992,10 @@ share it wait.
   percent of one processor. The first one after a start read up to 7,372 pages, on 2019, and wrote up to 3,590 bytes of
   log, so the read waits while the server is short of either. It reserves no query memory, so it doesn't wait behind
   others that do. Nobody has measured it on a Managed Instance, where it runs too.
+- The read of the damaged pages was measured beside it, on a server that lists 1,000 of them at most. One read took up to
+  209 ms of CPU, on 2025, which is 0.023 percent of one processor with four reads an hour. The first one after a start read
+  up to 815 pages and wrote up to 2,494 bytes of log. What it says can be 15 minutes old, because that is how often it
+  runs.
 - The two event sessions of an Azure SQL database were measured in sessions of SQL Server 2022 and 2025, which keep their
   events in the same way, and never on Azure SQL Database. One read of `culprit_events` took up to 63 ms of CPU and 220 ms
   in all, and one of `culprit_deadlocks` up to 64 ms and 206 ms. Reading the events wrote no log. The question about the

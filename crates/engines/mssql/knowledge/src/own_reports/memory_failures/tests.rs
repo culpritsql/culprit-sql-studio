@@ -142,7 +142,7 @@ fn an_incident_uses_the_native_position_even_when_the_buffer_was_reordered() {
         let key = point.sample_key().unwrap();
         let receipt = reference(NativeRecordIdentity::Operational { source: SOURCE.into(), key: key.clone() }, 0);
         let row = source.row(key, point);
-        Fact::explain_incident_row(MssqlDataset::MemoryFailures, Some(&row), &receipt, |_| {
+        Fact::explain_incident_row(MssqlDataset::MemoryFailures, Some(&row), None, &receipt, |_| {
             let mut report = read(instance(), Kept::Everything)?;
             report.entries[0].title = "First failure".into();
             report.entries[1].title = "Second failure".into();

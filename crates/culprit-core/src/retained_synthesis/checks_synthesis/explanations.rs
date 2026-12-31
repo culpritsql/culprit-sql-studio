@@ -688,14 +688,18 @@ fn from_report<'a>(
     hour: Option<queries::HourSources<'_>>,
     others: &[DerivedIncident],
 ) -> Result<Explanation> {
-    let SelectedReport { original, position, definitions, .. } = selected;
+    let SelectedReport { original, position, definitions, originals, .. } = selected;
     let engine = RetainedAccess::resolve(roster, original.source().target.engine())?;
     match selected.input {
         ReportInput::Blocking(activity) => blocking_impl(&activity, engine),
         ReportInput::CurrentRequest => current_work(original, position, engine.owner(), engine.roster()),
         ReportInput::Native(report) => selected.explain_native(report, engine),
         ReportInput::Original(observation) => {
-            observation.explain(original, position, engine, Some((episode.signal.declared().responsible, others)))
+            // Whoever can't read the first one any more says so for the opening. Here only the comparison is missing.
+            let first = (episode.first != episode.latest).then(|| originals.resolve(&episode.first).ok()).flatten();
+            let opened = first.flatten().and_then(|(first, at)| first.records()[at].row().record.operational());
+            let incident = OfIncident { responsible: episode.signal.declared().responsible, others, opened };
+            observation.explain(original, position, engine, Some(incident))
         }
         ReportInput::Statement(opened) => {
             let history = episode.scope.population.history().ok_or_else(|| locate_error!(invalid()))?;
@@ -845,6 +849,16 @@ pub fn original_observation_in(
     observation.explain(original, position, RetainedAccess::resolve(roster, source.target.engine())?, None)
 }
 
+/// What a row alone doesn't say about its incident.
+struct OfIncident<'a> {
+    /// Who can be responsible for it.
+    responsible: Responsibility,
+    /// The last answers about others of the same database or server.
+    others: &'a [DerivedIncident],
+    /// The row that opened it, if this is a later one.
+    opened: Option<&'a crate::Observation>,
+}
+
 impl<'a> OriginalObservation<'a> {
     fn select(original: &'a NativeProjection<'a>, position: usize, peers: &[usize]) -> Result<Self> {
         let source = original.source();
@@ -878,13 +892,12 @@ impl<'a> OriginalObservation<'a> {
         Ok(selected)
     }
 
-    /// `incident` has who can be responsible for it, and the last answers about others of the same database or server.
     fn explain(
         self,
         original: &NativeProjection<'_>,
         position: usize,
         engine: RetainedAccess<'_>,
-        incident: Option<(Responsibility, &[DerivedIncident])>,
+        incident: Option<OfIncident<'_>>,
     ) -> Result<Explanation> {
         match self {
             Self::Deadlock(event) => {
@@ -899,12 +912,16 @@ impl<'a> OriginalObservation<'a> {
                 let report = crate::retained_synthesis::collected_resources::native_failures_from_original(original)?;
                 let [first, ..] = failed.as_slice() else { return Err(locate_error!(invalid())) };
                 let said = retained_failures::incident(first, report, engine.owner(), &original.reference(position)?)?;
-                let Some((rule, others)) = incident else { return Ok(said) };
+                let Some(OfIncident { responsible: rule, others, .. }) = incident else { return Ok(said) };
                 let (owner, others) = (engine.owner(), others.iter().map(|other| &other.case.participants));
                 of_failed_runs(said, &failed, owner.grammar(), owner.spec(), rule, others)
             }
             Self::Recorded => recorded(original, position),
-            Self::Native(dataset) => crate::engines::incidents::explain_dataset(engine, dataset, original, position),
+            Self::Native(dataset) => {
+                let opened = incident.and_then(|incident| incident.opened);
+                let row = crate::engines::incidents::ExplainedRow { original, position, opened };
+                crate::engines::incidents::explain_dataset(engine, dataset, row)
+            }
             Self::Unavailable => Ok(Explanation::default()),
         }
     }

@@ -88,7 +88,7 @@ where
                     statement_identity: statement.clone(),
                 }))
             }
-            Family::MemoryFailures | Family::Cleanup => shown_alone(family, row.own?),
+            Family::MemoryFailures | Family::Cleanup | Family::DamagedPages => shown_alone(family, row.own?),
         }
     }
 
@@ -154,7 +154,7 @@ where
                 let queue = parts.first()?.0;
                 is_empty_queue(parts.into_iter().map(|(_, waiting)| waiting)).then_some(queue)
             }
-            Family::Cleanup | Family::MemoryFailures | Family::TaskSpace => None,
+            Family::Cleanup | Family::MemoryFailures | Family::TaskSpace | Family::DamagedPages => None,
         }
     }
 

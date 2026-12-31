@@ -109,6 +109,12 @@ pub(super) fn text(value: impl Into<String>) -> Val {
     Val::Text(value.into())
 }
 
+/// The same GUID for the same text, always. A read that names a database by its GUIDs refuses anything else.
+fn guid(of: &str) -> String {
+    let hex = culprit_model::plan::digest(of.as_bytes());
+    [&hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..32]].join("-")
+}
+
 pub(super) fn with(row: &NativeRow, extra: &[(&str, Val)]) -> NativeRow {
     let mut columns = row.columns().map(|(name, value)| (name, value.clone())).collect::<Vec<_>>();
     columns.retain(|(name, _)| extra.iter().all(|(changed, _)| changed != name));
@@ -340,11 +346,11 @@ impl Server {
                 changed.push((name, text(now.format("%Y-%m-%dT%H:%M:%S%.6fZ").to_string())));
             }
         }
-        let id = |name: &str| text(format!("{name} of {}", self.database));
+        let id = |name: &str| text(guid(&format!("{name} of {}", self.database)));
         let ids = if self.edition == AZURE {
             ["incarnation", "physical_incarnation", "database_file_guid"].map(|name| (name, id(name))).to_vec()
         } else {
-            let fork = ("recovery_fork_guid", text(self.fork));
+            let fork = ("recovery_fork_guid", text(guid(self.fork)));
             let own = [("database_file_guid", id("database_file_guid")), ("database_guid", id("database_guid")), fork];
             // Only Azure SQL Database has these two.
             own.into_iter().chain([("incarnation", Val::Null), ("physical_incarnation", Val::Null)]).collect()

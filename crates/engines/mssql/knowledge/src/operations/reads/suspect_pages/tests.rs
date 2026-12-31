@@ -16,11 +16,19 @@ async fn one_native_aggregate_preserves_all_retained_rows_without_promoting_repa
     assert!(point.row.last_reported_time_without_offset.is_none());
     assert_eq!(io.calls.len(), 1);
     let sql = &io.calls[0].sql;
-    assert_eq!(sql.matches("FROM msdb.dbo.suspect_pages").count(), 2, "the counts, and the pages that were seen last");
+    assert_eq!(
+        sql.matches("FROM msdb.dbo.suspect_pages").count(),
+        3,
+        "the counts, the size of the table, and the pages that were seen last"
+    );
     assert!(sql.contains(&format!("SELECT TOP({}) p.file_id", crate::suspect_pages::MAX_PAGES)));
     assert!(sql.contains("WHERE p.database_id=DB_ID() AND p.event_type IN(1,2,3)"));
     assert!(sql.contains("COUNT_BIG(*) AS retained_rows"));
-    assert_eq!(sql.matches("CASE WHEN event_type IN(1,2,3)").count(), 2);
+    assert_eq!(
+        sql.matches("CASE WHEN event_type IN(1,2,3)").count(),
+        3,
+        "how many are damaged, how many of them are older than the database, and when the last one was met"
+    );
     assert!(sql.contains("WHERE database_id=DB_ID()"));
     assert!(!sql.contains("GROUP BY"));
     assert_eq!(
@@ -29,7 +37,7 @@ async fn one_native_aggregate_preserves_all_retained_rows_without_promoting_repa
         "the reader must dispatch the complete builder batch unchanged"
     );
     assert!(sql.ends_with("END CATCH;"), "the batch must not acquire a trailing SELECT hint");
-    assert_eq!(sql.matches("OPTION(MAXDOP 1)").count(), 2, "both executed SELECT paths own their serial hint");
+    assert_eq!(sql.matches("OPTION(MAXDOP 1)").count(), 3, "every SELECT owns its serial hint");
     assert!(
         sql.contains("WHERE database_id=DB_ID() OPTION(MAXDOP 1)'"),
         "the aggregate hint belongs inside the dynamic SELECT"
@@ -54,14 +62,16 @@ fn damaged_pages_are_named_in_the_order_of_the_server() {
         page_id,
         damage,
         last_reported_time_without_offset: "2019-12-30T15:00:00.123".into(),
+        minutes_ago: Some(2_340),
     };
     assert_eq!(point.row.pages, [page(1, PageDamage::ReadFailed), page(2, PageDamage::BadChecksum)]);
     assert!(decode(&[row(0, 3)]).unwrap().row.pages.is_empty());
     assert_eq!(decode(&[row(25, 25)]).unwrap().row.pages.len(), MAX_PAGES);
 
     let listed = |text: &str| decode(&[replace(&row(1, 1), &[("pages", Val::Text(text.into()))])]);
-    let restored = r#"[{"file_id":1,"page_id":9,"event_type":4,"last_reported":"2019-12-30T15:00:00"}]"#;
-    let elsewhen = r#"[{"file_id":1,"page_id":9,"event_type":2,"last_reported":"yesterday"}]"#;
+    let restored =
+        r#"[{"file_id":1,"page_id":9,"event_type":4,"minutes_ago":1,"last_reported":"2019-12-30T15:00:00"}]"#;
+    let elsewhen = r#"[{"file_id":1,"page_id":9,"event_type":2,"minutes_ago":1,"last_reported":"yesterday"}]"#;
     for wrong in [restored, elsewhen, r#"[{"file_id":1}]"#, "[", "{}"] {
         assert!(listed(wrong).is_err(), "{wrong}");
     }

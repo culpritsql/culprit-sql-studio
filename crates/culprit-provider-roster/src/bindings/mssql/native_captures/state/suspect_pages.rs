@@ -42,6 +42,9 @@ fn validate(
         || point.row.active_rows.get() != 3
         || point.row.retained_rows.get() != 6
         || point.row.last_reported_time_without_offset.as_deref() != Some(active_max)
+        // The fixture dates its damaged pages to the year 2000, and has only just created the database.
+        || point.row.before_database.as_ref().map(|before| before.pages.get()) != Some(3)
+        || point.row.pages.iter().any(|page| page.minutes_ago.is_none_or(|minutes| minutes < 13_000_000))
         || !point.observed_at.as_str().ends_with('Z')
         || point.observed_at.as_str() == active_max
     {

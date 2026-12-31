@@ -50,6 +50,10 @@ fn suspect_pages_read_of(identity: DatabaseIdentity, active: &str, total: &str) 
             database_writable: Some(true),
             active_rows: Counter::parse(active).unwrap(),
             retained_rows: Counter::parse(total).unwrap(),
+            table_is_full: false,
+            page_verify: None,
+            last_good_checkdb_without_offset: None,
+            before_database: None,
             last_reported_time_without_offset: None,
             pages: Vec::new(),
         },
@@ -196,6 +200,7 @@ pub(super) fn unattended() -> SnapshotDraft {
         page_id: 4_711,
         damage: PageDamage::BadChecksum,
         last_reported_time_without_offset: "2019-12-30T15:00:00.123".into(),
+        minutes_ago: Some(2_340),
     });
     scan.native = Some(MssqlSnapshotFacts { suspect_pages: Some(damaged), ..Default::default() }.into());
     scan

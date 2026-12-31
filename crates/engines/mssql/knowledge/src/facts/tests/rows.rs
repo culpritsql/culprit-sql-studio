@@ -174,6 +174,10 @@ fn suspect_pages() -> crate::suspect_pages::SuspectPageSample {
         database_writable: Some(true),
         active_rows: Counter::new(1),
         retained_rows: Counter::new(3),
+        table_is_full: false,
+        page_verify: None,
+        last_good_checkdb_without_offset: None,
+        before_database: None,
         last_reported_time_without_offset: None,
         pages: Vec::new(),
     };

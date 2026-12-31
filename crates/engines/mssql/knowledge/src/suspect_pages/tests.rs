@@ -27,6 +27,10 @@ fn read() -> CapturedRead<SuspectPages> {
                     database_writable: None,
                     active_rows: Counter::new(0),
                     retained_rows: Counter::new(8),
+                    table_is_full: false,
+                    page_verify: None,
+                    last_good_checkdb_without_offset: None,
+                    before_database: None,
                     last_reported_time_without_offset: None,
                     pages: Vec::new(),
                 },
@@ -39,11 +43,15 @@ fn read() -> CapturedRead<SuspectPages> {
 }
 
 #[test]
-fn version_admission_suspect_pages_scans_require_an_instance_and_selection_remains_narrower() {
+fn a_scan_and_a_schedule_read_every_release_of_a_server_of_ones_own() {
     for (edition, major, scan, selected) in [
         (1, 16, false, false),
-        (2, 15, true, false),
+        (2, 10, false, false),
+        (2, 14, true, true),
+        (2, 15, true, true),
         (2, 16, true, true),
+        (2, 17, true, true),
+        (2, 99, true, true),
         (3, 16, true, true),
         (4, 16, true, true),
         (5, 12, false, false),
@@ -63,13 +71,13 @@ fn version_admission_suspect_pages_scans_require_an_instance_and_selection_remai
 fn routes_use_the_original_scan_and_selected_availability() {
     let azure = SqlServerVersion::from_native(5, 16).unwrap();
     let mi = SqlServerVersion::from_native(8, 16).unwrap();
-    let old = SqlServerVersion::from_native(3, 15).unwrap();
+    let old = SqlServerVersion::from_native(3, 14).unwrap();
     assert!(READ.available_on(BOXED_2022, ReadRoute::Scan));
     assert!(READ.available_on(mi, ReadRoute::Scan));
     assert!(READ.available_on(old, ReadRoute::Scan));
     assert!(READ.available_on(BOXED_2022, ReadRoute::Selected));
     assert!(!READ.available_on(mi, ReadRoute::Selected));
-    assert!(!READ.available_on(old, ReadRoute::Selected));
+    assert!(READ.available_on(old, ReadRoute::Selected));
     assert!(!READ.available_on(azure, ReadRoute::Scan));
     assert!(!READ.available_on(azure, ReadRoute::Selected));
     assert_eq!(BUDGET.max_snapshot_rows, 1);
@@ -85,7 +93,7 @@ fn routes_use_the_original_scan_and_selected_availability() {
     let retained = query.find("COUNT_BIG(*) AS retained_rows").unwrap();
     let native_clock = query.find("MAX(CASE WHEN event_type IN(1,2,3) THEN last_update_date END)").unwrap();
     assert!(aggregate < retained && retained < native_clock);
-    assert_eq!(query.matches("FROM msdb.dbo.suspect_pages").count(), 2);
+    assert_eq!(query.matches("FROM msdb.dbo.suspect_pages").count(), 3);
 }
 
 #[test]
@@ -294,4 +302,18 @@ fn a_read_keeps_as_many_rows_as_it_declares() {
     };
     assert_eq!(stopped(READ.max_rows), CollectionStop::TimedOut);
     assert_eq!(stopped(READ.max_rows + 1), CollectionStop::InvalidPage);
+}
+
+/// The table has room for 1,000 pages of all databases. Whoever doesn't hear that it's full takes silence for health.
+#[test]
+fn a_full_table_says_that_the_server_records_no_new_page() {
+    let mut read = read();
+    read.rows[0].row.table_is_full = true;
+    let part = read.rows[0].row.part();
+    let ObservationFrame::Snapshot { sources, .. } = &mut read.description.observation else { unreachable!() };
+    *sources = vec![StateSourceCoverage::collected(SOURCE.into(), 1).with_part(part)];
+    let section = (READ.meaning)(Some(&read), &Coverage::default()).unwrap().unwrap();
+    assert_eq!(section.source_state, SourceState::Partial);
+    let last = section.limitations.last().unwrap().text().to_owned();
+    assert_eq!(last, "suspect_pages has only older entries. The server records no new ones now.");
 }

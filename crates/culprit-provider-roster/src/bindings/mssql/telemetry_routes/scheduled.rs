@@ -143,7 +143,7 @@ async fn a_read_that_the_server_doesnt_have_ends_after_the_question_for_its_edit
             continue;
         }
         let request = request(recipe, CollectionSubject::Database);
-        for edition in [2, 3, 4, 8].into_iter().filter(|edition| !read.editions.contains(edition)) {
+        for edition in [2, 3, 4, 5, 8].into_iter().filter(|edition| !read.editions.contains(edition)) {
             let own = NativeRow::of(&[("edition", Val::Int(edition))]);
             // An address that looks like Azure's proves nothing either.
             let (provider, trace) =
@@ -181,5 +181,8 @@ async fn a_read_that_the_server_doesnt_have_ends_after_the_question_for_its_edit
         assert_eq!(words, expected, "{id}");
     }
     assert!(elsewhere.iter().all(|(id, _)| said.contains_key(id)), "{said:?}");
-    assert!(said.contains_key("mssql.database-native-failures"), "{said:?}");
+    assert!(
+        said.contains_key("mssql.database-native-failures") && said.contains_key("mssql.suspect-pages"),
+        "{said:?}"
+    );
 }

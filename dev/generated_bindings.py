@@ -466,7 +466,7 @@ def binding_owners():
         """.split()}),
         "mssql-knowledge": frozenset(name + ".ts" for name in """
             EndedRun MemoryRequests NamedStatement StatementShare TemporaryShare
-            PageDamage SuspectPage SuspectPageRow SuspectPagesScope
+            PageDamage PagesBeforeDatabase SuspectPage SuspectPageRow SuspectPagesScope
             MssqlRecoveryEndpoint MssqlRedoRequest
             RetainedPlanProvenance
             RequestMemorySnapshot
