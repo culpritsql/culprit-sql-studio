@@ -16,7 +16,8 @@ const SECOND: Duration = Duration::from_secs(1);
 const MINUTE: Duration = Duration::from_secs(60);
 const DATABASE: &str = "shop";
 const DATABASE_OID: &str = "16384";
-/// The release that the reads have numbers for, as it names itself to a login.
+/// The release that the reads have numbers for, as it names itself to a login. The others differ in statements, not in the
+/// way through the collector.
 const VERSION: &str = "15.12-YB-2026.1.2.0-b0";
 const COMPATIBILITY: &str = "150012";
 const ORDERS_OF_A_CUSTOMER: &str = "6012345678901234567";
@@ -46,6 +47,12 @@ const SETTINGS: &[(&str, &str, Option<&str>, &str)] = &[
 type Fields = Vec<(&'static str, Option<String>)>;
 
 pub fn troubles() -> Vec<Trouble> {
+    troubles_of(VERSION)
+}
+
+/// The same from nodes that say to a login that they have this version. Some statements depend on it.
+pub fn troubles_of(version: &'static str) -> Vec<Trouble> {
+    let trouble = |kind, id, changes: fn(&mut Node)| trouble(version, kind, id, changes);
     vec![
         Trouble {
             shown_by: "yugabyte.activity",
@@ -117,7 +124,7 @@ fn in_front_of_a_read() -> String {
 }
 
 /// `changes` makes a healthy node into the one with the trouble, at each look at it.
-fn trouble(kind: &'static str, node: &'static str, changes: fn(&mut Node)) -> Trouble {
+fn trouble(version: &'static str, kind: &'static str, node: &'static str, changes: fn(&mut Node)) -> Trouble {
     Trouble {
         kind,
         shown_by: "yugabyte.operational",
@@ -133,9 +140,9 @@ fn trouble(kind: &'static str, node: &'static str, changes: fn(&mut Node)) -> Tr
             Box::pin(async move {
                 let unknown = UnknownStatements::default();
                 let refused = unknown.clone();
-                let product = Product { version: VERSION, in_front: Some(in_front_of_a_read()) };
+                let product = Product { version, in_front: Some(in_front_of_a_read()) };
                 let server = Server::start_as(product, move |sql, asked_about| {
-                    let mut node = Node::healthy(clock(), node);
+                    let mut node = Node::healthy(clock(), version, node);
                     changes(&mut node);
                     node.answers(sql, asked_about).unwrap_or_else(|| {
                         refused.note(sql);
@@ -163,6 +170,7 @@ const SAMPLE: [&str; 10] =
 /// Everything that the views of a node show at one moment. A trouble changes some of it.
 struct Node {
     at: Moment,
+    version: &'static str,
     id: &'static str,
     requests: Vec<Request>,
     /// The memory that the tablet server has counted, in bytes.
@@ -178,8 +186,8 @@ fn some(value: impl ToString) -> Option<String> {
 }
 
 impl Node {
-    fn healthy(at: Moment, id: &'static str) -> Self {
-        Self { at, id, requests: vec![], tracked: 3 * GIBIBYTE, ended: vec![], sends_rows_since: None }
+    fn healthy(at: Moment, version: &'static str, id: &'static str) -> Self {
+        Self { at, version, id, requests: vec![], tracked: 3 * GIBIBYTE, ended: vec![], sends_rows_since: None }
     }
 
     /// The answer to one statement, which can name what it asks about. Each is known by a part that no other has.
@@ -188,7 +196,7 @@ impl Node {
         // Before the driver binds the list of a statement, it asks which columns there are.
         let bound = |at: usize| asked_about.get(at).map_or("0", String::as_str);
         let window = || (bound(0), bound(1));
-        let own_node = OwnNode::of_login(Some(VERSION));
+        let own_node = OwnNode::of_login(Some(self.version));
         let reply = if has("SET default_transaction_read_only = on") {
             Reply::Empty
         } else if has("SELECT pg_catalog.set_config('statement_timeout', '") {
@@ -200,7 +208,7 @@ impl Node {
             let session = format!(r#"{{"backend":{backend},"recorded_at":"{now}","server":null}}"#);
             rows([vec![("session", some(session)), ("statement_timeout", some("0")), ("sending_timeout", some("0"))]])
         } else if has(" AS rpc_metrics") {
-            rows([self.identity().into_iter().chain(instruments()).collect()])
+            rows([self.identity().into_iter().chain(instruments(own_node)).collect()])
         } else if has(&probe::identity_sql(own_node)) {
             rows([self.identity().into_iter().chain([("node", some(self.id)), ("backend", some(4_100))]).collect()])
         } else if has(&own_node.sql()) {
@@ -306,7 +314,7 @@ impl Node {
 
     fn identity(&self) -> Fields {
         vec![
-            ("version", some(format!("PostgreSQL {VERSION}"))),
+            ("version", some(format!("PostgreSQL {}", self.version))),
             ("compatibility", some(COMPATIBILITY)),
             ("database", some(DATABASE)),
             ("oid", some(DATABASE_OID)),
@@ -442,11 +450,14 @@ impl Node {
     }
 }
 
-/// A node of this release has every one of them, and only an administrator switches the views of a whole cluster on.
-fn instruments() -> impl Iterator<Item = (&'static str, Option<String>)> {
+/// A node of a maintained release has every one of them but the views of a whole cluster. Those came with the function for
+/// the own node, in 2026.1, and only an administrator switches them on.
+/// https://github.com/yugabyte/yugabyte-db/blob/v2025.2.9.1/src/postgres/src/backend/utils/misc/guc.c
+fn instruments(own_node: OwnNode) -> impl Iterator<Item = (&'static str, Option<String>)> {
+    let global_views = (own_node == OwnNode::Function).then(|| "f".into());
     let shown = ["ash_request_ids", "ash_sessions", "metrics", "rpc_metrics"].map(|name| (name, some("t")));
-    let hidden = ["global_views", "statement_info", "cluster_statements"].map(|name| (name, some("f")));
-    shown.into_iter().chain(hidden).chain([("statement_schema", some("pg_catalog"))])
+    let hidden = ["statement_info", "cluster_statements"].map(|name| (name, some("f")));
+    shown.into_iter().chain(hidden).chain([("global_views", global_views), ("statement_schema", some("pg_catalog"))])
 }
 
 fn settings() -> Reply {
@@ -497,7 +508,7 @@ mod tests {
     use crate::{
         YugabyteProvider,
         approval::ReadApproval,
-        recipes::{REGISTRATIONS, Registration, Route},
+        recipes::{MAINTAINED, REGISTRATIONS, Registration, Route},
     };
     use culprit_model::{Result, coverage::SourcePart};
     use culprit_protocol::{
@@ -510,7 +521,10 @@ mod tests {
     #[tokio::test]
     async fn the_driver_gets_an_answer_from_each_node_to_every_read_that_a_schedule_can_have() {
         let mut wrong = vec![];
-        for trouble in troubles() {
+        let versions = MAINTAINED.iter().map(|series| &*format!("15.12-YB-{series}.0.0-b1").leak());
+        for (version, trouble) in
+            versions.flat_map(|version| troubles_of(version).into_iter().map(move |t| (version, t)))
+        {
             let lasts_from = ServerTime::from(SystemTime::now()) - 2 * MINUTE;
             let over_from = lasts_from + 60 * MINUTE;
             let clock = move || Moment { now: SystemTime::now().into(), lasts_from, over_from };
@@ -528,10 +542,11 @@ mod tests {
             for declared in REGISTRATIONS.iter().filter(|read| read.purpose == RecipePurpose::Baseline) {
                 match read(&provider, declared).await {
                     Ok(true) => {}
-                    other => wrong.push(format!("{} asks {}: {other:?}", trouble.kind, declared.id)),
+                    other => wrong.push(format!("{} on {version} asks {}: {other:?}", trouble.kind, declared.id)),
                 }
             }
-            wrong.extend(running.unknown.all().into_iter().map(|sql| format!("{}: no answer to {sql}", trouble.kind)));
+            let unknown = running.unknown.all().into_iter();
+            wrong.extend(unknown.map(|sql| format!("{} on {version}: no answer to {sql}", trouble.kind)));
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
     }
