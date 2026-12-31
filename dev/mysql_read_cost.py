@@ -959,7 +959,7 @@ class StalledGroup:
 
     def __init__(self, server):
         self.server, self.groups = server, server.size["groups"]
-        self.computes = Statement(server, "SELECT BENCHMARK(1000000000000, MD5('x')) AS computes;\n", runs="SELECT BENCHMARK")
+        self.computes = Statement(server, "SELECT BENCHMARK(1000000000000, SHA2('x', 256)) AS computes;\n", runs="SELECT BENCHMARK")
         self.waiting = []
 
     def __enter__(self):
@@ -1032,8 +1032,8 @@ def ask_about_cases(server, stage, reads, rounds):
     """The collector asks these questions while the trouble goes on. One trouble comes after the other, so nobody can answer about the wrong one."""
     holder, waiting, _ = workload(server)
     at_the_table = Sessions(server, "idle", f"SELECT customer FROM {DATABASE}.t_1 WHERE id = 1", 4)
-    # A statement that only sleeps is no long request.
-    long = Statement(server, "SELECT BENCHMARK(1000000000000, MD5('x')) AS runs_for_long;\n", runs="SELECT BENCHMARK")
+    # A statement that only sleeps is no long request. MySQL 9.7 has no `MD5()` by itself.
+    long = Statement(server, "SELECT BENCHMARK(1000000000000, SHA2('x', 256)) AS runs_for_long;\n", runs="SELECT BENCHMARK")
 
     def ask(read, since, wait):
         if read in reads:
