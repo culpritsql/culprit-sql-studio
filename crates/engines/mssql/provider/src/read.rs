@@ -797,6 +797,10 @@ impl SqlServerSession for ReadSession {
     fn queries(&self) -> u32 {
         self.queries()
     }
+    #[cfg(all(feature = "native-test-support", debug_assertions))]
+    fn now(&self) -> std::time::Instant {
+        self.script.as_ref().map_or_else(std::time::Instant::now, |script| script.clock.now())
+    }
     fn connection_generation(&self) -> Option<u64> {
         self.owned_connection_generation()
     }

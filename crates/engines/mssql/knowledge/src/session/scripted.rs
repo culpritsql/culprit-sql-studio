@@ -9,7 +9,7 @@ use culprit_model::{
 };
 use culprit_protocol::recipes::{ReadUse, WhenBusy};
 use culprit_protocol::{CollectionStop, NativeReadContext, SourceShutdown, text_query::ReadBinding};
-use std::collections::VecDeque;
+use std::{collections::VecDeque, time::Instant};
 
 #[cfg(test)]
 mod tests;
@@ -34,6 +34,21 @@ pub fn refused_only_this_statement(error: &ReadError) -> bool {
     let ReadError::Source(error) = error else { return false };
     let answered = error.diagnostic().and_then(|diagnostic| diagnostic.native_code()).is_some();
     answered && !stops_remaining_reads(error)
+}
+
+/// The clock of a server that only says what was written down. It stands still. So a read that goes by the time of its
+/// answers asks for the same on every machine, however busy that is.
+#[derive(Clone, Copy)]
+pub struct StandingClock(Instant);
+impl Default for StandingClock {
+    fn default() -> Self {
+        Self(Instant::now())
+    }
+}
+impl StandingClock {
+    pub fn now(self) -> Instant {
+        self.0
+    }
 }
 
 /// The connection a scripted session holds. It is lost by the same rule as the driver's.
@@ -129,6 +144,7 @@ pub struct FakeRead {
     binding: Option<Box<dyn ReadBinding>>,
     /// The replies that a statement took beside its first one.
     joined: u32,
+    clock: StandingClock,
 }
 impl FakeRead {
     /// How far the script is, counted in its replies. One statement can take several of them: the question which server
@@ -165,6 +181,7 @@ impl FakeRead {
             generation_change_at: None,
             binding: None,
             joined: 0,
+            clock: StandingClock::default(),
         }
     }
     /// The session of a read whose row says this.
@@ -285,6 +302,9 @@ impl SqlServerSession for FakeRead {
     fn queries(&self) -> u32 {
         self.calls.len() as u32 + self.held.checks()
     }
+    fn now(&self) -> Instant {
+        self.clock.now()
+    }
     fn connection_generation(&self) -> Option<u64> {
         let changed = self.generation_change_at.is_some_and(|at| self.position() >= at);
         self.held.generation().map(|value| value + u64::from(changed))
@@ -331,6 +351,9 @@ impl SqlServerSession for &mut FakeRead {
     }
     fn queries(&self) -> u32 {
         <FakeRead as SqlServerSession>::queries(self)
+    }
+    fn now(&self) -> Instant {
+        <FakeRead as SqlServerSession>::now(self)
     }
     fn connection_generation(&self) -> Option<u64> {
         <FakeRead as SqlServerSession>::connection_generation(self)

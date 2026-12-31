@@ -166,6 +166,9 @@ impl<R: NativeRead> SqlServerSession for Stepped<R> {
     fn queries(&self) -> u32 {
         self.session.queries()
     }
+    fn now(&self) -> std::time::Instant {
+        self.session.now()
+    }
     fn connection_generation(&self) -> Option<u64> {
         self.session.connection_generation()
     }

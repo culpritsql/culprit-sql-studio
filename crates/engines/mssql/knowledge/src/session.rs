@@ -255,7 +255,8 @@ pub trait SqlServerSession: Send {
         Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")).into())
     }
     fn queries(&self) -> u32;
-    /// The clock of a read that has to end by itself. A server in a test has its own.
+    /// The clock of a read that has to end by itself. A server in a test has its own, and a session around another one asks
+    /// that one.
     fn now(&self) -> Instant {
         Instant::now()
     }

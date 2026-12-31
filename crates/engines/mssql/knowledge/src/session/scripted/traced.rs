@@ -109,6 +109,9 @@ impl SqlServerSession for TracedRead {
     fn queries(&self) -> u32 {
         self.inner.queries()
     }
+    fn now(&self) -> std::time::Instant {
+        self.inner.now()
+    }
     fn connection_generation(&self) -> Option<u64> {
         let at = self.trace.retire_after.load(Ordering::SeqCst);
         let retired = self.trace.retired.load(Ordering::SeqCst) || (at > 0 && self.inner.position() >= at);

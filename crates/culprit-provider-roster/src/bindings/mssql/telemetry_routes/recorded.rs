@@ -1,6 +1,7 @@
 //! Plays each read of SQL Server's table against the servers that its declaration recorded, opened as the host opens it, and
 //! checks what every read has to keep. So a new read needs no test here.
 mod asked;
+mod busy;
 mod incidents;
 mod parts;
 mod query_store;
@@ -26,6 +27,7 @@ use culprit_mssql::{
     sources,
 };
 use culprit_mssql_provider::{
+    MssqlProvider,
     capture_recipes::{CaptureRead, DECLARED, Reader},
     native_test_support::scripted::recorded::{
         Asked, Lacks, Needed,
@@ -45,6 +47,7 @@ use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     panic::AssertUnwindSafe,
+    sync::Mutex,
 };
 
 /// What one server answered, and what it was asked.
@@ -76,7 +79,15 @@ async fn play(
     (server, opened_by): (&Recorded, OpenedBy),
     lacks: Option<&Lacks>,
 ) -> Played {
-    let (provider, asked) = provider(server, lacks);
+    played_by(provider(server, lacks), read, request, (server, opened_by)).await
+}
+
+async fn played_by(
+    (provider, asked): (MssqlProvider, Arc<Mutex<Asked>>),
+    read: &CaptureRead,
+    request: &CollectionRequest,
+    (server, opened_by): (&Recorded, OpenedBy),
+) -> Played {
     let binding = MssqlBinding::bind(provider);
     let source = match opened_by {
         OpenedBy::Somebody => binding.telemetry_source(TelemetryRequest::Ordinary(request)),

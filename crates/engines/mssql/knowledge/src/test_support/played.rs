@@ -3,12 +3,12 @@ use super::recorded::{Asked, HOST, PORT, Recorded};
 use crate::{
     capture_recipes::CaptureLimit,
     row::{NativeRow, Val, replace},
-    session::{FrozenDeclaration, FrozenRequest, Opening, ReadResult, SqlServerSession},
+    session::{FrozenDeclaration, FrozenRequest, Opening, ReadResult, SqlServerSession, scripted::StandingClock},
     sql_parameter::SqlParameter,
 };
 use culprit_model::Result;
 use culprit_protocol::{CollectionBudget, SourceShutdown, recipes::ReadUse};
-use std::ops::Range;
+use std::{ops::Range, time::Instant};
 
 /// What the server says in these statements, instead of what it recorded.
 #[derive(Clone)]
@@ -27,6 +27,7 @@ pub struct Session<'a> {
     pub without_rows: &'static [&'static str],
     /// Whether a row had one of these columns.
     pub said: bool,
+    pub clock: StandingClock,
 }
 
 impl<'a> Session<'a> {
@@ -39,6 +40,7 @@ impl<'a> Session<'a> {
             says: vec![],
             without_rows: &[],
             said: false,
+            clock: StandingClock::default(),
         }
     }
 
@@ -90,6 +92,10 @@ impl SqlServerSession for Session<'_> {
 
     fn queries(&self) -> u32 {
         self.sent() as u32
+    }
+
+    fn now(&self) -> Instant {
+        self.clock.now()
     }
 
     fn connection_generation(&self) -> Option<u64> {

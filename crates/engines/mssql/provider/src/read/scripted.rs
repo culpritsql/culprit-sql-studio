@@ -8,7 +8,7 @@ use culprit_model::{Environment, Result};
 use culprit_mssql_knowledge::row::NativeRow;
 use culprit_mssql_knowledge::session::{
     SqlServerSession,
-    scripted::{FakeRead, Held, refused_only_this_statement, traced::ReadTrace},
+    scripted::{FakeRead, Held, StandingClock, refused_only_this_statement, traced::ReadTrace},
 };
 use culprit_protocol::{CollectionStop, SourceShutdown, connection::ConnectionSpec};
 use culprit_read::ReadTaskOutcome;
@@ -174,6 +174,7 @@ impl Slot {
             active_generation: None,
             pending: false,
             shutdown: None,
+            clock: StandingClock::default(),
         }
     }
 }
@@ -260,6 +261,7 @@ pub(super) struct Session {
     active_generation: Option<u64>,
     pending: bool,
     shutdown: Option<SourceShutdown>,
+    pub(super) clock: StandingClock,
 }
 
 impl Session {
