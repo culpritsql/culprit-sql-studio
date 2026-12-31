@@ -257,6 +257,8 @@ fn a_shortage_that_a_database_counted_first_goes_on_in_the_incident_of_its_serve
 
     let opened = read_beside(10, waits(), None, Some(&there));
     assert!(opened.revisions.is_empty(), "the server has it already");
+    let opened = read_beside(10, waits(), None, Some(&watched(&[])));
+    assert_eq!(opened.revisions.len(), 1, "the server is watched and has no incident");
 }
 
 #[test]

@@ -129,3 +129,37 @@ fn the_digests_of_a_server_have_the_same_kind_of_hours() {
     let other_capture = CollectionDescription { source: "mysql-operational".into(), ..digests("first start") };
     assert_eq!(other_capture.counted_history(), None);
 }
+
+/// A report of ClickHouse has the last minutes of the log of queries beside its other reads. Only the log says which full
+/// parts of the hour it has.
+#[test]
+fn a_report_with_the_end_of_a_log_has_read_up_to_the_end_of_each_full_part() {
+    use culprit_clickhouse_knowledge::{evidence::CLICKHOUSE_OPERATIONAL_SOURCE, reads::source_id};
+    let engine = culprit_portable_roster::engine_ids::CLICKHOUSE;
+    let unread = StateSourceCoverage::unavailable("parts".into(), culprit_model::ErrorCode::PermissionDenied, None);
+    let log = StateSourceCoverage::collected(source_id::CLICKHOUSE_QUERY_FAMILIES.into(), 2);
+    let database = DatabaseIdentity {
+        incarnation: Some("dc394046-b438-420d-bf2d-dece80b81270".into()),
+        ..DatabaseIdentity::server(engine, "shop", "fixture.invalid", 9440, Some("node-a".into()))
+    };
+    let read_as = |dataset| CollectionDescription {
+        target: database.clone().into(),
+        partition: SourcePartition::Target,
+        source: CLICKHOUSE_OPERATIONAL_SOURCE.into(),
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
+            dataset,
+            observed_from: "2030-05-06T10:12:00Z".into(),
+            observed_until: "2030-05-06T10:12:05Z".into(),
+            records: 2,
+            sources: vec![unread.clone(), log.clone()],
+        }),
+        ..read()
+    };
+    let report = read_as(SnapshotDataset::Operational);
+    let own = CapturedHistory::new(&report, report.counted_history().unwrap().population).unwrap();
+    for (at, expected) in [("10:05:00", true), ("10:10:00", true), ("10:07:00", false), ("10:12:00", false)] {
+        assert_eq!(own.read_until(&time(at)), expected, "{at}");
+    }
+    // Another read under this name has no log.
+    assert_eq!(read_as(SnapshotDataset::NativeFailures).counted_history(), None);
+}

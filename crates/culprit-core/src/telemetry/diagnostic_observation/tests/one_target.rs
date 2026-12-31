@@ -31,13 +31,17 @@ fn incidents_of_the_server(rows: Vec<ActivityObservation>) -> Vec<DiagnosticEpis
     observe(&frame_at(1, 9, rows, true, MSSQL, 1433), None).checkpoint.episodes
 }
 
+fn waits_for_another_page() -> ActivityObservation {
+    let mut row = page_waiter("52", 1_040);
+    row.wait.as_mut().unwrap().identified_resources[0].native = NativeIdentity::new("5:1:100");
+    row
+}
+
 /// The server's incident about a second page speaks for this database, too. That says nothing about the page whose incident
 /// the database already has.
 #[test]
 fn an_open_incident_of_a_request_goes_on_beside_the_same_one_of_the_server() {
-    let mut other_page = page_waiter("52", 1_040);
-    other_page.wait.as_mut().unwrap().identified_resources[0].native = NativeIdentity::new("5:1:100");
-    let both = || vec![actor(), other_page.clone()];
+    let both = || vec![actor(), waits_for_another_page()];
     let of_the_server = incidents_of_the_server(both());
     assert_eq!(of_the_server.len(), 2);
 
@@ -47,6 +51,16 @@ fn an_open_incident_of_a_request_goes_on_beside_the_same_one_of_the_server() {
     let [goes_on] = beside.checkpoint.episodes.as_slice() else { panic!("{:?}", beside.checkpoint.episodes) };
     assert_eq!((&goes_on.id, goes_on.lifecycle), (&before.episodes[0].id, DiagnosticLifecycle::Active));
     assert_eq!(goes_on.seen_waits().unwrap().samples, 2, "this poll counts for it");
+}
+
+/// The server has the incident about one page. The second page is another trouble, although requests wait for both alike.
+#[test]
+fn an_incident_of_the_server_speaks_only_for_its_own_page() {
+    let of_the_server = incidents_of_the_server(vec![actor()]);
+    let [first_page] = of_the_server.as_slice() else { panic!("{of_the_server:?}") };
+    let (_, beside) = second_poll(vec![], vec![actor(), waits_for_another_page()], Some(&of_the_server));
+    let [own] = beside.checkpoint.episodes.as_slice() else { panic!("{:?}", beside.checkpoint.episodes) };
+    assert_ne!(own.signal, first_page.signal);
 }
 
 /// Only the whole server can be short of query memory. As soon as it has an incident about that, the one of the database ends
@@ -59,4 +73,10 @@ fn an_open_incident_about_a_shortage_of_the_server_goes_on_there() {
     let ended = &revision.episode;
     assert_eq!((&ended.id, ended.lifecycle), (&before.episodes[0].id, DiagnosticLifecycle::Resolved));
     assert_eq!(ended.goes_on_in.as_ref().map(|other| &other.id), Some(&of_the_server[0].id));
+
+    // Whoever stores it comes to the same result, and only with the poll that showed it.
+    let proof = ended.recovery.as_ref().unwrap();
+    let (poll, later) = (frame(2, vec![memory_actor()], true), frame(3, vec![memory_actor()], true));
+    assert!(ended.matches_recovery_header(proof, &poll.0, &poll.1, None));
+    assert!(!ended.matches_recovery_header(proof, &later.0, &poll.1, None));
 }
