@@ -21,7 +21,7 @@ use crate::{
 pub const SUMMARY: &str = "performance_schema.events_statements_summary_by_digest";
 /// MySQL 8.0 can expose several slots for one digest when sessions first execute it concurrently.
 /// Only the slot with calls is evidence. Use the same population before ranking, paging or taking a sample.
-pub(crate) const EXECUTED_DIGEST: &str = "SCHEMA_NAME=? AND DIGEST IS NOT NULL AND COUNT_STAR>0";
+pub(crate) const EXECUTED_DIGEST: &str = "SCHEMA_NAME=CAST(? AS BINARY) AND DIGEST IS NOT NULL AND COUNT_STAR>0";
 pub const HISTOGRAM: &str = "performance_schema.events_statements_histogram_by_digest";
 pub const SLOW_LOG: &str = "slow query log";
 pub const MAX_DIGESTS: usize = 128;
@@ -117,7 +117,7 @@ pub fn slow_log_query(upper_bound: bool, max_rows: u32) -> String {
         "/* culprit */ SELECT DATE_FORMAT({utc}, '%Y-%m-%dT%H:%i:%sZ') AS at, UNIX_TIMESTAMP({utc}) AS epoch,
                 {query} AS ms, {lock} AS lock_ms, rows_sent, rows_examined, CONVERT(sql_text USING utf8mb4) AS sql_text
            FROM mysql.slow_log
-          WHERE db = ? AND start_time >= {bound} {until}
+          WHERE db = CAST(? AS BINARY) AND start_time >= {bound} {until}
           ORDER BY start_time DESC LIMIT {limit}",
         utc = server_clock::logged_utc("start_time"),
         query = ms_of("query_time"),
@@ -149,7 +149,7 @@ pub fn sample_history_sql(table: &str, digest_count: usize) -> String {
     let marks = vec!["?"; digest_count].join(", ");
     format!(
         "SELECT DIGEST AS digest, SQL_TEXT AS sql_text FROM performance_schema.{table}
-          WHERE CURRENT_SCHEMA = ? AND DIGEST IN ({marks}) AND SQL_TEXT IS NOT NULL
+          WHERE CURRENT_SCHEMA = CAST(? AS BINARY) AND DIGEST IN ({marks}) AND SQL_TEXT IS NOT NULL
           ORDER BY TIMER_START DESC"
     )
 }
@@ -337,7 +337,7 @@ pub(crate) fn histogram_template(digests: usize, max_bins: usize) -> String {
         "/* culprit */ SELECT DIGEST AS digest, SCHEMA_NAME AS schema_name,
             DATE_FORMAT(UTC_TIMESTAMP(6),'%Y-%m-%dT%H:%i:%s.%fZ') AS observed_at,
             BUCKET_TIMER_LOW AS low_ps, BUCKET_TIMER_HIGH AS high_ps, COUNT_BUCKET AS runs
-         FROM {HISTOGRAM} WHERE SCHEMA_NAME=? AND DIGEST IN ({marks}) AND COUNT_BUCKET>0
+         FROM {HISTOGRAM} WHERE SCHEMA_NAME=CAST(? AS BINARY) AND DIGEST IN ({marks}) AND COUNT_BUCKET>0
          ORDER BY DIGEST, BUCKET_NUMBER LIMIT {}",
         max_bins + 1
     )

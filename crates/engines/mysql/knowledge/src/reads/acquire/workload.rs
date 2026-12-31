@@ -774,7 +774,9 @@ pub(super) mod tests {
         for column in columns.split(',') {
             assert!(counters.contains(column));
         }
-        assert!(counters.ends_with("WHERE SCHEMA_NAME=? AND DIGEST IS NOT NULL AND COUNT_STAR>0 LIMIT 129"));
+        assert!(
+            counters.ends_with("WHERE SCHEMA_NAME=CAST(? AS BINARY) AND DIGEST IS NOT NULL AND COUNT_STAR>0 LIMIT 129")
+        );
         layout.columns.remove("SUM_CREATED_TMP_DISK_TABLES");
         assert_eq!(
             statements::temporary_projection(&layout.columns),

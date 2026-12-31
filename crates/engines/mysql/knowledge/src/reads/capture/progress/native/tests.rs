@@ -49,7 +49,7 @@ fn current_statement_counters_use_the_shared_native_actor_projection_and_preserv
         );
         let (sql, parameters, limit) = &io.queries[0];
         assert!(sql.contains("e.EVENT_ID AS event_id") && sql.contains("e.TIMER_START AS timer_start"));
-        assert!(sql.contains("t.PROCESSLIST_ID=?") && sql.contains("t.PROCESSLIST_DB=?"));
+        assert!(sql.contains("t.PROCESSLIST_ID=?") && sql.contains("t.PROCESSLIST_DB=CAST(? AS BINARY)"));
         assert!(sql.contains("NOT LIKE '%/* culprit:%'"));
         assert!(!sql.contains("ORDER BY") && !sql.contains("GROUP BY"));
         assert_eq!(*limit, 2);

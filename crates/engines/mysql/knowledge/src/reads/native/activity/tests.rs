@@ -803,3 +803,17 @@ fn a_joined_list_names_every_column_that_the_statement_takes_from_it() {
         }
     }
 }
+
+#[test]
+fn the_name_of_a_database_is_written_as_one_text_into_its_only_place() {
+    let sql = "SELECT 1 FROM t WHERE db=CAST(? AS BINARY) AND id=1";
+    for (name, written) in [("shop", "'shop'"), (r"o'brien\", r"'o''brien\\'"), ("why?", "'why?'")] {
+        let expected = format!("SELECT 1 FROM t WHERE db=CAST({written} AS BINARY) AND id=1");
+        assert_eq!(crate::activity::of_database(sql, name).unwrap(), expected);
+    }
+    let twice = format!("{sql} AND db=?");
+    let as_the_server_compares = "SELECT 1 FROM t WHERE db=? AND id=1";
+    for (sql, name) in [("SELECT 1", "shop"), (&twice, "shop"), (as_the_server_compares, "shop"), (sql, "sh\0p")] {
+        assert!(crate::activity::of_database(sql, name).is_err(), "{sql} {name:?}");
+    }
+}

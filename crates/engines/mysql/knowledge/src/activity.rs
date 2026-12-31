@@ -204,21 +204,6 @@ pub fn of_database(statement: &str, database: &str) -> culprit_model::Result<Str
     }
 }
 
-#[cfg(test)]
-#[test]
-fn the_name_of_a_database_is_written_as_one_text_into_its_only_place() {
-    let sql = "SELECT 1 FROM t WHERE db=CAST(? AS BINARY) AND id=1";
-    for (name, written) in [("shop", "'shop'"), (r"o'brien\", r"'o''brien\\'"), ("why?", "'why?'")] {
-        let expected = format!("SELECT 1 FROM t WHERE db=CAST({written} AS BINARY) AND id=1");
-        assert_eq!(of_database(sql, name).unwrap(), expected);
-    }
-    let twice = format!("{sql} AND db=?");
-    let as_the_server_compares = "SELECT 1 FROM t WHERE db=? AND id=1";
-    for (sql, name) in [("SELECT 1", "shop"), (&twice, "shop"), (as_the_server_compares, "shop"), (sql, "sh\0p")] {
-        assert!(of_database(sql, name).is_err(), "{sql} {name:?}");
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
 #[serde(deny_unknown_fields)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
@@ -344,7 +329,7 @@ enum SelectedRows {
 }
 fn selected_query(projection: &str, rows: SelectedRows, limit: usize) -> String {
     let (selection, database, lists) = match rows {
-        SelectedRows::Request => ("t.PROCESSLIST_ID=?".to_owned(), "t.PROCESSLIST_DB=? AND ", None),
+        SelectedRows::Request => ("t.PROCESSLIST_ID=?".to_owned(), "t.PROCESSLIST_DB=CAST(? AS BINARY) AND ", None),
         SelectedRows::Participants(count, lists) => {
             (format!("t.PROCESSLIST_ID IN ({})", vec!["?"; count].join(",")), "", Some(lists))
         }
@@ -529,7 +514,7 @@ pub fn progress_session_query(flavor: crate::reads::Flavor) -> String {
         CASE WHEN OCTET_LENGTH(INFO)<=? THEN INFO ELSE NULL END AS sql_text,
         OCTET_LENGTH(INFO) AS sql_text_bytes,{stage},
         DATE_FORMAT(UTC_TIMESTAMP(6), '%Y-%m-%dT%H:%i:%s.%fZ') AS observed_at
-        FROM information_schema.PROCESSLIST WHERE ID=? AND DB=? AND ID<>CONNECTION_ID()
+        FROM information_schema.PROCESSLIST WHERE ID=? AND DB=CAST(? AS BINARY) AND ID<>CONNECTION_ID()
         AND COMMAND NOT IN ('Daemon','Binlog Dump','Binlog Dump GTID') AND USER<>'system user'
         AND (INFO IS NULL OR (INFO NOT LIKE '%/* culprit */%' AND INFO NOT LIKE '%/* culprit:%')) LIMIT 2"
     )

@@ -45,7 +45,7 @@ pub(in crate::telemetry) fn fixture() -> crate::MysqlProvider {
     crate::MysqlProvider::new(&fixture_spec()).unwrap()
 }
 
-fn fixture_spec() -> ConnectionSpec {
+pub(in crate::telemetry) fn fixture_spec() -> ConnectionSpec {
     ConnectionSpec {
         engine: Some(ID),
         host: "127.0.0.1".into(),
@@ -63,7 +63,7 @@ async fn native_runtime_bins(admin: &mut mysql_async::Conn, digest: &str) -> Vec
         .exec(
             "/* culprit */ SELECT BUCKET_TIMER_LOW,BUCKET_TIMER_HIGH,COUNT_BUCKET
          FROM performance_schema.events_statements_histogram_by_digest
-         WHERE SCHEMA_NAME=? AND DIGEST=? AND COUNT_BUCKET>0 ORDER BY BUCKET_NUMBER LIMIT 513",
+         WHERE SCHEMA_NAME=CAST(? AS BINARY) AND DIGEST=? AND COUNT_BUCKET>0 ORDER BY BUCKET_NUMBER LIMIT 513",
             ("culprit_smoke", digest),
         )
         .await
@@ -109,7 +109,7 @@ async fn runtime_distribution_source_preserves_real_native_populations_without_b
         .exec(
             "/* culprit */ SELECT DIGEST,COUNT_STAR,QUANTILE_95,QUANTILE_99
          FROM performance_schema.events_statements_summary_by_digest
-         WHERE SCHEMA_NAME=? AND DIGEST_TEXT LIKE ? AND DIGEST_TEXT LIKE 'SELECT%' LIMIT 2",
+         WHERE SCHEMA_NAME=CAST(? AS BINARY) AND DIGEST_TEXT LIKE ? AND DIGEST_TEXT LIKE 'SELECT%' LIMIT 2",
             ("culprit_smoke", format!("%{TABLE}%")),
         )
         .await
@@ -164,7 +164,8 @@ async fn runtime_distribution_source_preserves_real_native_populations_without_b
     let after_summary: Option<(u64, Option<u64>, Option<u64>)> = admin
         .exec_first(
             "/* culprit */ SELECT COUNT_STAR,QUANTILE_95,QUANTILE_99
-         FROM performance_schema.events_statements_summary_by_digest WHERE SCHEMA_NAME=? AND DIGEST=?",
+         FROM performance_schema.events_statements_summary_by_digest USE INDEX ()
+         WHERE SCHEMA_NAME=CAST(? AS BINARY) AND DIGEST=?",
             ("culprit_smoke", digest),
         )
         .await
@@ -400,7 +401,9 @@ async fn every_native_snapshot_preserves_membership_counts_scope_and_native_unit
     }
 }
 
-async fn activity(provider: &crate::MysqlProvider) -> (Box<ActivityFrame<MysqlActivityPoint>>, ClientReadMetrics) {
+pub(in crate::telemetry) async fn activity(
+    provider: &crate::MysqlProvider,
+) -> (Box<ActivityFrame<MysqlActivityPoint>>, ClientReadMetrics) {
     let budget = activity::bounded_budget(&CollectionBudget::default());
     let mut reader = frozen_reader(provider, CaptureSelection::Activity, &budget);
     let FrozenCapture::Activity(frame) = read_frozen(&mut reader).await else { panic!("native activity") };
@@ -527,7 +530,7 @@ async fn a_session_that_builds_an_index_is_in_every_poll_once() {
 
 /// Who has a table or the whole server, who else reads the table, who waits first, and the request that Culprit is asked
 /// about. `before` is what the first one in the queue did when nobody stopped it.
-struct LockScene {
+pub(in crate::telemetry) struct LockScene {
     holder: &'static [&'static str],
     bystander: bool,
     before: &'static [&'static str],
@@ -536,7 +539,7 @@ struct LockScene {
 }
 
 impl LockScene {
-    async fn connect(provider: &crate::MysqlProvider) -> mysql_async::Conn {
+    pub(in crate::telemetry) async fn connect(provider: &crate::MysqlProvider) -> mysql_async::Conn {
         use mysql_async::prelude::Queryable;
         let mut session = provider.connector.connect_unconfigured().await.unwrap();
         session.query_drop("USE culprit_smoke").await.unwrap();
@@ -545,7 +548,7 @@ impl LockScene {
 
     /// Whether the server lists its table locks, and what it did before. MariaDB and MySQL 5.7 do it only when somebody
     /// turns it on.
-    async fn list_locks(admin: &mut mysql_async::Conn, on: bool) -> bool {
+    pub(in crate::telemetry) async fn list_locks(admin: &mut mysql_async::Conn, on: bool) -> bool {
         use mysql_async::prelude::Queryable;
         let before: Option<String> = admin.query_first(METADATA_INSTRUMENT_SQL).await.unwrap();
         let wanted = if on { "YES" } else { "NO" };
@@ -555,7 +558,10 @@ impl LockScene {
     }
 
     /// The question about the request, once a poll sees it waiting.
-    async fn asked(provider: &crate::MysqlProvider, id: &str) -> culprit_model::Result<Box<BlockingCapture>> {
+    pub(in crate::telemetry) async fn asked(
+        provider: &crate::MysqlProvider,
+        id: &str,
+    ) -> culprit_model::Result<Box<BlockingCapture>> {
         for _ in 0..100 {
             let (frame, _) = activity(provider).await;
             let waits = |row: &&MysqlActivityPoint| row.key.session.id == id && row.waiting_on_lock == Some(true);

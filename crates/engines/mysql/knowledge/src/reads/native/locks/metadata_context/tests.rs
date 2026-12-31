@@ -86,7 +86,7 @@ fn selected_query_never_joins_an_owner_event_to_current_sql_or_invents_a_pending
     assert_eq!(sql.matches("performance_schema.metadata_locks").count(), 2);
     assert_eq!(sql.matches("events_transactions_current").count(), 1);
     assert!(sql.contains("p.OWNER_THREAD_ID=?"));
-    assert!(sql.contains("p.OBJECT_SCHEMA=?"));
+    assert!(sql.contains("p.OBJECT_SCHEMA=CAST(? AS BINARY)"));
     assert!(sql.contains("LIMIT 64"));
     assert!(!sql.contains("events_statements_history"));
     assert!(!sql.contains("OWNER_EVENT_ID="));

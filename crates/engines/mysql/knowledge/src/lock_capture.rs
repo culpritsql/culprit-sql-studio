@@ -84,15 +84,18 @@ pub(super) const ONLY_REQUESTS_IT: &str = "COALESCE(b.trx_requested_lock_id=w.bl
 pub(crate) const SESSIONS: &str = "(SELECT THREAD_ID,PROCESSLIST_ID,PROCESSLIST_COMMAND,PROCESSLIST_STATE FROM performance_schema.threads WHERE PROCESSLIST_ID>0 LIMIT 100000)";
 
 /// What the lock `b` is on. Nothing if it's the only one of its kind, like the one of `FLUSH TABLES WITH READ LOCK`.
-const OBJECT: &str = "CONCAT_WS('.',NULLIF(b.db,''),NULLIF(b.name,''))";
+///
+/// These lists have the names as [`BINARY`](crate::names). Else whoever has `Stock` or the same table of `Shop` open is in the way of
+/// everybody who waits for `shop.stock`.
+const OBJECT: &str = "CONVERT(CONCAT_WS('.',NULLIF(b.exact_db,''),NULLIF(b.exact_name,'')) USING utf8mb4)";
 
 /// Which tables each session has open, and since which of its events.
-const OPEN_TABLES: &str = "(SELECT OWNER_THREAD_ID AS thread,OBJECT_SCHEMA AS db,OBJECT_NAME AS name,MIN(OWNER_EVENT_ID) AS opened FROM performance_schema.table_handles WHERE OWNER_THREAD_ID>0 GROUP BY OWNER_THREAD_ID,OBJECT_SCHEMA,OBJECT_NAME LIMIT 1000000)";
+const OPEN_TABLES: &str = "(SELECT OWNER_THREAD_ID AS thread,CAST(OBJECT_SCHEMA AS BINARY) AS exact_db,CAST(OBJECT_NAME AS BINARY) AS exact_name,MIN(OWNER_EVENT_ID) AS opened FROM performance_schema.table_handles WHERE OWNER_THREAD_ID>0 GROUP BY thread,exact_db,exact_name LIMIT 1000000)";
 
 /// On which tables each session has a lock without having them open. With 400 sessions that wait for a flushed table, a join
 /// of the two lists took MySQL 5.7 0.3 s, and this one 16 ms.
-const LOCKED_AND_NOT_OPEN: &str = "(SELECT thread,db,name FROM (SELECT OWNER_THREAD_ID AS thread,OBJECT_SCHEMA AS db,OBJECT_NAME AS name,0 AS is_open FROM performance_schema.metadata_locks WHERE OBJECT_TYPE='TABLE' AND LOCK_STATUS='GRANTED'
- UNION ALL SELECT OWNER_THREAD_ID,OBJECT_SCHEMA,OBJECT_NAME,1 FROM performance_schema.table_handles WHERE OWNER_THREAD_ID>0) known GROUP BY thread,db,name HAVING MAX(is_open)=0 LIMIT 1000000)";
+const LOCKED_AND_NOT_OPEN: &str = "(SELECT thread,exact_db,exact_name FROM (SELECT OWNER_THREAD_ID AS thread,CAST(OBJECT_SCHEMA AS BINARY) AS exact_db,CAST(OBJECT_NAME AS BINARY) AS exact_name,0 AS is_open FROM performance_schema.metadata_locks WHERE OBJECT_TYPE='TABLE' AND LOCK_STATUS='GRANTED'
+ UNION ALL SELECT OWNER_THREAD_ID,CAST(OBJECT_SCHEMA AS BINARY),CAST(OBJECT_NAME AS BINARY),1 FROM performance_schema.table_handles WHERE OWNER_THREAD_ID>0) known GROUP BY thread,exact_db,exact_name HAVING MAX(is_open)=0 LIMIT 1000000)";
 
 /// What Culprit calls the wait for a table that somebody flushed.
 const TABLE_FLUSH: &str = "TABLE FLUSH";
@@ -113,7 +116,7 @@ impl Locks {
             requests += &waiting;
             all += &format!(
                 "{waiting}
- UNION ALL SELECT '{TABLE_FLUSH}',db,name,thread,'{OPENED}','GRANTED' FROM {OPEN_TABLES} o"
+ UNION ALL SELECT '{TABLE_FLUSH}',exact_db,exact_name,thread,'{OPENED}','GRANTED' FROM {OPEN_TABLES} o"
             );
         }
         Self { requests: format!("({requests} LIMIT 1000000)"), all: format!("({all} LIMIT 1000000)") }
@@ -135,9 +138,9 @@ fn waiting_for_flushed_tables() -> String {
     );
     format!(
         "
- UNION ALL SELECT '{TABLE_FLUSH}',l.db,l.name,l.thread,'{OPEN}','PENDING' FROM {waiting} w
+ UNION ALL SELECT '{TABLE_FLUSH}',l.exact_db,l.exact_name,l.thread,'{OPEN}','PENDING' FROM {waiting} w
  JOIN {LOCKED_AND_NOT_OPEN} l ON l.thread=w.thread WHERE NOT w.flushes
- UNION ALL SELECT DISTINCT '{TABLE_FLUSH}',o.db,o.name,w.thread,IF(w.every_table AND s.TIMER_START<w.began,'{FLUSH}','{MAYBE_FLUSH}'),'PENDING' FROM {waiting} w
+ UNION ALL SELECT DISTINCT '{TABLE_FLUSH}',o.exact_db,o.exact_name,w.thread,IF(w.every_table AND s.TIMER_START<w.began,'{FLUSH}','{MAYBE_FLUSH}'),'PENDING' FROM {waiting} w
  JOIN {OPEN_TABLES} o ON o.thread<>w.thread JOIN {statements} s ON s.THREAD_ID=o.thread WHERE w.flushes AND (s.TIMER_START<w.began OR o.opened<s.EVENT_ID)"
     )
 }
@@ -150,7 +153,7 @@ fn metadata_locks(listed: Listed, selected: &str) -> String {
         Listed::AtFirst => "",
     };
     format!(
-        "SELECT OBJECT_TYPE AS kind,COALESCE(OBJECT_SCHEMA,'') AS db,CONCAT_WS('.',OBJECT_NAME{column}) AS name,OWNER_THREAD_ID,LOCK_TYPE,LOCK_STATUS FROM performance_schema.metadata_locks{selected}"
+        "SELECT OBJECT_TYPE AS kind,CAST(COALESCE(OBJECT_SCHEMA,'') AS BINARY) AS exact_db,CAST(CONCAT_WS('.',OBJECT_NAME{column}) AS BINARY) AS exact_name,OWNER_THREAD_ID,LOCK_TYPE,LOCK_STATUS FROM performance_schema.metadata_locks{selected}"
     )
 }
 
@@ -165,7 +168,7 @@ fn listed_type(listed: Listed) -> (&'static str, &'static str) {
         Listed::AtFirst => (
             "CASE WHEN b.LOCK_TYPE='' THEN 'SHARED_READ_ONLY' WHEN b.LOCK_TYPE<>'SHARED_READ' OR r.thread IS NULL THEN b.LOCK_TYPE WHEN bt.PROCESSLIST_COMMAND='Sleep' OR s.END_EVENT_ID IS NOT NULL OR r.opened<=s.EVENT_ID THEN 'SHARED_READ_ONLY' WHEN s.THREAD_ID IS NULL THEN 'UNKNOWN' ELSE b.LOCK_TYPE END",
             "
- LEFT JOIN (SELECT OWNER_THREAD_ID AS thread,OBJECT_SCHEMA AS db,OBJECT_NAME AS name,MIN(OWNER_EVENT_ID) AS opened FROM performance_schema.table_handles WHERE EXTERNAL_LOCK='READ EXTERNAL' GROUP BY OWNER_THREAD_ID,OBJECT_SCHEMA,OBJECT_NAME LIMIT 100000) r ON r.thread=b.OWNER_THREAD_ID AND r.db=b.db AND r.name=b.name
+ LEFT JOIN (SELECT OWNER_THREAD_ID AS thread,CAST(OBJECT_SCHEMA AS BINARY) AS exact_db,CAST(OBJECT_NAME AS BINARY) AS exact_name,MIN(OWNER_EVENT_ID) AS opened FROM performance_schema.table_handles WHERE EXTERNAL_LOCK='READ EXTERNAL' GROUP BY thread,exact_db,exact_name LIMIT 100000) r ON r.thread=b.OWNER_THREAD_ID AND r.exact_db=b.exact_db AND r.exact_name=b.exact_name
  LEFT JOIN (SELECT THREAD_ID,EVENT_ID,END_EVENT_ID FROM performance_schema.events_statements_current WHERE NESTING_EVENT_LEVEL=0 LIMIT 100000) s ON s.THREAD_ID=b.OWNER_THREAD_ID",
         ),
     }
@@ -190,7 +193,7 @@ fn in_front_of(flavor: Flavor, listed: Listed, waiters: usize) -> String {
     format!(
         "SELECT DISTINCT wt.PROCESSLIST_ID AS session,bt.PROCESSLIST_ID AS blocking,{request} AS mode,b.kind AS resource,IF(p.LOCK_TYPE IN ('{FLUSH}','{MAYBE_FLUSH}'),NULL,{OBJECT}) AS object,NULL AS index_name,NULL AS native_lock_id,NULL AS native_engine,p.OWNER_THREAD_ID AS requesting_native_thread,b.OWNER_THREAD_ID AS blocking_native_thread,{lock} AS blocker_mode,b.LOCK_STATUS AS blocker_status,bt.PROCESSLIST_STATE AS blocker_state
  FROM (SELECT * FROM {requests} r WHERE OWNER_THREAD_ID IN ({waiters}) LIMIT 100000) p
- JOIN {all} b ON b.kind=p.kind AND b.db=p.db AND b.name=p.name AND b.OWNER_THREAD_ID<>p.OWNER_THREAD_ID
+ JOIN {all} b ON b.kind=p.kind AND b.exact_db=p.exact_db AND b.exact_name=p.exact_name AND b.OWNER_THREAD_ID<>p.OWNER_THREAD_ID
  JOIN {SESSIONS} wt ON wt.THREAD_ID=p.OWNER_THREAD_ID JOIN {SESSIONS} bt ON bt.THREAD_ID=b.OWNER_THREAD_ID{joins}
  HAVING blocker_status='GRANTED' AND {held} OR blocker_status='PENDING' AND {queued}"
     )
@@ -204,8 +207,8 @@ pub fn contested_locks_sql(flavor: Flavor, version: &str) -> String {
     let Locks { requests, all } = Locks::of(flavor, listed);
     format!(
         "SELECT bt.PROCESSLIST_ID AS session,b.OWNER_THREAD_ID AS thread,b.kind AS resource,{OBJECT} AS object,{lock} AS mode,b.LOCK_STATUS AS status
- FROM (SELECT DISTINCT kind,db,name FROM {requests} r LIMIT 1000000) p
- JOIN {all} b ON b.kind=p.kind AND b.db=p.db AND b.name=p.name
+ FROM (SELECT DISTINCT kind,exact_db,exact_name FROM {requests} r LIMIT 1000000) p
+ JOIN {all} b ON b.kind=p.kind AND b.exact_db=p.exact_db AND b.exact_name=p.exact_name
  JOIN {SESSIONS} bt ON bt.THREAD_ID=b.OWNER_THREAD_ID{joins}"
     )
 }

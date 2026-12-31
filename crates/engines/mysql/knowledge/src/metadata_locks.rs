@@ -301,8 +301,8 @@ pub fn ticket_query(limit: u32) -> String {
     // Both supported flavors expose this native layout. No sys TEMPTABLE or per-actor metadata scan.
     format!(
         r#"WITH roots AS (
- SELECT p.OBJECT_TYPE,p.OBJECT_SCHEMA,p.OBJECT_NAME FROM performance_schema.metadata_locks p
- WHERE p.OWNER_THREAD_ID=? AND p.OBJECT_TYPE='TABLE' AND p.OBJECT_SCHEMA=? AND p.LOCK_STATUS='PENDING'
+ SELECT p.OBJECT_TYPE,CAST(p.OBJECT_SCHEMA AS BINARY) AS exact_schema,CAST(p.OBJECT_NAME AS BINARY) AS exact_name FROM performance_schema.metadata_locks p
+ WHERE p.OWNER_THREAD_ID=? AND p.OBJECT_TYPE='TABLE' AND p.OBJECT_SCHEMA=CAST(? AS BINARY) AND p.LOCK_STATUS='PENDING'
 ), tickets AS (
  SELECT m.OBJECT_INSTANCE_BEGIN AS ticket_address,m.OBJECT_TYPE AS object_type,m.OBJECT_SCHEMA AS object_schema,
  m.OBJECT_NAME AS object_name,m.LOCK_TYPE AS lock_type,m.LOCK_DURATION AS lock_duration,m.LOCK_STATUS AS lock_status,
@@ -310,7 +310,7 @@ pub fn ticket_query(limit: u32) -> String {
  tx.EVENT_ID AS transaction_event_id,tx.TIMER_START AS transaction_timer_start,tx.END_EVENT_ID AS transaction_end_event_id,tx.STATE AS transaction_state
  FROM performance_schema.metadata_locks m LEFT JOIN performance_schema.threads t ON t.THREAD_ID=m.OWNER_THREAD_ID
  LEFT JOIN performance_schema.events_transactions_current tx ON tx.THREAD_ID=m.OWNER_THREAD_ID
- WHERE EXISTS(SELECT 1 FROM roots p WHERE m.OBJECT_TYPE=p.OBJECT_TYPE AND m.OBJECT_SCHEMA=p.OBJECT_SCHEMA AND m.OBJECT_NAME=p.OBJECT_NAME)
+ WHERE EXISTS(SELECT 1 FROM roots p WHERE m.OBJECT_TYPE=p.OBJECT_TYPE AND CAST(m.OBJECT_SCHEMA AS BINARY)=p.exact_schema AND CAST(m.OBJECT_NAME AS BINARY)=p.exact_name)
  ORDER BY m.OBJECT_INSTANCE_BEGIN LIMIT {lookahead}
 )
 SELECT 'guard' AS kind,DATE_FORMAT(UTC_TIMESTAMP(6),'%Y-%m-%dT%H:%i:%s.%fZ') AS observed_at,

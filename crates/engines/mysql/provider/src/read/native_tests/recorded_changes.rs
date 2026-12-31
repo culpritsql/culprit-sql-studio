@@ -4,6 +4,8 @@ use crate::connect::Flavor;
 use culprit_model::catalog::CatalogEventKind;
 
 const DATABASE: &str = "culprit_recorded_changes";
+/// A database with almost the same name also changes. MariaDB lists its triggers for both.
+const OTHER: &str = "Culprit_Recorded_Changes";
 const SETTINGS: [(&str, u64); 3] = [("max_connect_errors", 101), ("net_retry_count", 11), ("slow_launch_time", 3)];
 const NOW: &str = "SELECT DATE_FORMAT(UTC_TIMESTAMP(),'%Y-%m-%dT%H:%i:%sZ')";
 /// Most of these times have whole seconds.
@@ -15,15 +17,20 @@ async fn run(admin: &mut Conn, sql: &str) {
 
 /// A table, a routine, a trigger and a setting, and then the next second.
 async fn change(admin: &mut Conn, name: &str, (setting, value): (&str, u64)) {
+    objects(admin, DATABASE, name).await;
+    for sql in [format!("SET GLOBAL {setting}={value}"), NEXT_SECOND.into()] {
+        run(admin, &sql).await;
+    }
+}
+
+async fn objects(admin: &mut Conn, database: &str, name: &str) {
     for sql in [
-        format!("CREATE TABLE {DATABASE}.{name}_table(id INT PRIMARY KEY)"),
-        format!("CREATE PROCEDURE {DATABASE}.{name}_routine() SELECT 1"),
+        format!("CREATE TABLE {database}.{name}_table(id INT PRIMARY KEY)"),
+        format!("CREATE PROCEDURE {database}.{name}_routine() SELECT 1"),
         format!(
-            "CREATE TRIGGER {DATABASE}.{name}_trigger BEFORE INSERT ON {DATABASE}.host
+            "CREATE TRIGGER {database}.{name}_trigger BEFORE INSERT ON {database}.host
              FOR EACH ROW SET NEW.id=NEW.id"
         ),
-        format!("SET GLOBAL {setting}={value}"),
-        NEXT_SECOND.into(),
     ] {
         run(admin, &sql).await;
     }
@@ -40,14 +47,17 @@ async fn changes_after_the_given_time_come_back_and_no_others_with_the_newest_fi
         let value: u64 = admin.query_first(format!("/* culprit */ SELECT @@GLOBAL.{name}")).await.unwrap().unwrap();
         original.push((name, value));
     }
-    run(&mut admin, &format!("DROP DATABASE IF EXISTS {DATABASE}")).await;
-    run(&mut admin, &format!("CREATE DATABASE {DATABASE}")).await;
-    run(&mut admin, &format!("CREATE TABLE {DATABASE}.host(id INT PRIMARY KEY)")).await;
+    for database in [DATABASE, OTHER] {
+        run(&mut admin, &format!("DROP DATABASE IF EXISTS {database}")).await;
+        run(&mut admin, &format!("CREATE DATABASE {database}")).await;
+        run(&mut admin, &format!("CREATE TABLE {database}.host(id INT PRIMARY KEY)")).await;
+    }
 
     change(&mut admin, "earlier", SETTINGS[0]).await;
     let since: String = admin.query_first(format!("/* culprit */ {NOW}")).await.unwrap().unwrap();
     run(&mut admin, NEXT_SECOND).await;
     change(&mut admin, "first", SETTINGS[1]).await;
+    objects(&mut admin, OTHER, "other").await;
     change(&mut admin, "second", SETTINGS[2]).await;
     let until: String = admin.query_first(format!("/* culprit */ {NOW}")).await.unwrap().unwrap();
     let provider = crate::MysqlProvider::new(&connection_spec(Some(DATABASE.into()))).unwrap();
@@ -63,7 +73,9 @@ async fn changes_after_the_given_time_come_back_and_no_others_with_the_newest_fi
     for (name, value) in original {
         run(&mut admin, &format!("SET GLOBAL {name}={value}")).await;
     }
-    run(&mut admin, &format!("DROP DATABASE {DATABASE}")).await;
+    for database in [DATABASE, OTHER] {
+        run(&mut admin, &format!("DROP DATABASE {database}")).await;
+    }
     admin.disconnect().await.unwrap();
 
     let mysql_8 = dates_settings(&connector);
