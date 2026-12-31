@@ -1,13 +1,22 @@
 //! A real SQL Server writes many failures into two files, and the read has to find the newest of them. It counts on how
 //! SQL Server names its files, orders their blocks and compares times, so this runs on every version that is tested.
 use super::*;
-use crate::conn::MsClient;
+use crate::{
+    conn::MsClient,
+    read::{Parameter, ReadResult},
+    value::Rec,
+};
 use chrono::{DateTime, Utc};
 use culprit_model::{coverage::UnreadLog, parse_utc_instant};
 use culprit_mssql_knowledge::{
-    deadlock_history::reads::system_health::fixture::quote, native_failures::reads::fixture::Reads,
+    deadlock_history::reads::system_health::fixture::quote,
+    native_failures::reads::{MAX_EVENT_ROWS, fixture::Reads},
+    session::SqlServerSession,
 };
-use std::{collections::BTreeSet, time::Duration};
+use std::{
+    collections::BTreeSet,
+    time::{Duration, Instant},
+};
 
 /// So many happen after each start of the session, and SQL Server begins a new file each time. A whole flood
 /// can be in one block, and in some hours a read has to go through all of it.
@@ -41,11 +50,17 @@ async fn the_newest_failures_of_a_flood_are_found_and_the_answer_names_what_is_m
                 let mut reads = Reads::new(by_time);
                 for read in 1.. {
                     let answer = Answer::next(&mut reads, fixture, &written).await?;
-                    if answer.listed.last() == written.times.last() && answer.complete > 1 {
+                    let (listed, complete) = (answer.listed == written.newest(), written.complete());
+                    if listed && answer.complete == complete {
                         break;
                     }
                     let most = if answer.by_time { 4 } else { 10 };
-                    assert!(read < most, "{}: the newest failures aren't there after {read} reads", answer.by_time);
+                    assert!(
+                        read < most,
+                        "after {read} reads: by time {}, the newest are listed {listed}, {} of {complete} are complete",
+                        answer.by_time,
+                        answer.complete
+                    );
                 }
             }
 
@@ -115,6 +130,69 @@ impl Written {
         }
         panic!("only {} failures are in the files after a minute", last.times.len());
     }
+
+    /// All that the list has room for.
+    fn newest(&self) -> &[DateTime<Utc>] {
+        &self.times[self.times.len() - MAX_EVENT_ROWS..]
+    }
+
+    /// So many of those an answer can call complete. SQL Server shows whole milliseconds, and a fast one writes more
+    /// failures in one of them than the list has room for. Then nobody can say which of them are missing, so none of that
+    /// millisecond counts.
+    fn complete(&self) -> usize {
+        let left_out = self.times[self.times.len() - MAX_EVENT_ROWS - 1];
+        self.newest().iter().filter(|at| **at > left_out).count()
+    }
+}
+
+/// A question takes about so long on a machine of GitHub, and each event that the function returns for it.
+const QUESTION: Duration = Duration::from_millis(5);
+const EVENT: Duration = Duration::from_micros(30);
+
+/// The real server with a clock that counts work. A read ends by its time, so how many reads it takes would otherwise
+/// say how fast this machine is. Slow servers are played in `native_failures::reads::kept::tests`.
+struct Paced {
+    reader: ReadSession,
+    began: Instant,
+    worked: Duration,
+}
+
+#[async_trait::async_trait]
+impl SqlServerSession for Paced {
+    fn declared_use(&self) -> culprit_protocol::recipes::ReadUse {
+        self.reader.declared_use()
+    }
+
+    fn engine(&self) -> culprit_model::Engine {
+        self.reader.engine()
+    }
+
+    async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, row_limit: usize) -> ReadResult<Vec<Rec>> {
+        // The function returns the events again that the statement skips.
+        let skipped = match parameters.get(3) {
+            Some(Parameter::Integer(done)) if sql.contains("number>@P4") => *done as u32,
+            _ => 0,
+        };
+        let rows = self.reader.query(sql, parameters, row_limit).await;
+        self.worked += QUESTION + EVENT * (skipped + rows.as_ref().map_or(0, Vec::len) as u32);
+        rows
+    }
+
+    fn queries(&self) -> u32 {
+        self.reader.queries()
+    }
+
+    fn now(&self) -> Instant {
+        self.began + self.worked
+    }
+
+    fn connection_generation(&self) -> Option<u64> {
+        self.reader.connection_generation()
+    }
+
+    async fn close(&mut self) -> SourceShutdown {
+        self.reader.close().await
+    }
 }
 
 struct Answer {
@@ -128,7 +206,8 @@ impl Answer {
     /// One read as a collector does it. Whatever its answer calls complete is complete.
     async fn next(reads: &mut Reads, fixture: &owned_fixture::Fixture, written: &Written) -> Result<Self> {
         let now = time(&fixture.native_time().await?)?;
-        let mut reader = ReadSession::new(fixture.admitted.pool.clone(), reads.budget.clone());
+        let reader = ReadSession::new(fixture.admitted.pool.clone(), reads.budget.clone());
+        let mut reader = Paced { reader, began: Instant::now(), worked: Duration::ZERO };
         let answer = reads.next(&mut reader, &format!("{}_*.xel", fixture.file_stem), now).await;
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
         let (listed, unread) = answer?;

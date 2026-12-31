@@ -490,6 +490,49 @@ async fn failures_of_one_moment_and_one_block_come_once_each() {
     }
 }
 
+/// SQL Server shows whole milliseconds, and a fast one writes more failures in one of them than the list has room for. Nobody
+/// can say which of them are missing, so none of that millisecond counts as complete. The newest are listed all the same,
+/// no read asks for the others, and the next failure is complete.
+#[tokio::test]
+async fn a_millisecond_with_more_failures_than_there_is_room_for_is_listed_and_never_called_complete() {
+    for finds in [Finds::ByBits, Finds::ByTime] {
+        for (at_once, complete, with_the_next) in [(127, 127, 128), (128, 128, 1), (129, 0, 1), (155, 0, 1)] {
+            let mut server = FileServer::new(NOON);
+            let last = server.now;
+            server.wait(TimeDelta::seconds(1));
+            // As a machine on which SQL Server wrote 155 failures in a millisecond.
+            (server.finds, server.opening, server.returning) =
+                (finds, Duration::from_millis(5), Duration::from_micros(30));
+            let mut flood =
+                failures_since(0, last - TimeDelta::milliseconds(40), last - TimeDelta::microseconds(9), 3_000);
+            flood.extend((0..at_once).map(|nth| event(0, last + TimeDelta::microseconds(nth))));
+            server.write(flood);
+            let mut polls = Polls::of(server);
+            let counted = |polls: &Polls, batch: &XelEventBatch| {
+                let whole = polls.whole(batch);
+                seen(batch).iter().filter(|(at, _)| whole.contains(at)).count()
+            };
+            for _ in 0..3 {
+                polls.read().await;
+                polls.server.wait(TimeDelta::minutes(5));
+            }
+            let (asked, _) = polls.server.so_far();
+            let batch = polls.read().await;
+            assert_eq!(seen(&batch), polls.newest(), "{at_once} {}", polls.trail());
+            assert_eq!(counted(&polls, &batch), complete, "{at_once}: {:?} {}", batch.unread, polls.trail());
+            let asked = polls.server.so_far().0 - asked;
+            assert_eq!(asked, FAILURES.len(), "it only looks for new ones: {at_once} {}", polls.trail());
+
+            let now = polls.server.now;
+            polls.server.write(vec![event(0, now)]);
+            polls.server.wait(TimeDelta::seconds(1));
+            let batch = polls.read().await;
+            assert_eq!(seen(&batch).last(), Some(&(shown(now), 0)), "{at_once} {}", polls.trail());
+            assert_eq!(counted(&polls, &batch), with_the_next, "{at_once}: {:?} {}", batch.unread, polls.trail());
+        }
+    }
+}
+
 /// A server can find nothing for a value that it doesn't understand, or everything. The first looks like a server where
 /// nothing fails, and the second takes as long as the whole file. So the first read that depends on it asks for one failure
 /// that it knows.
