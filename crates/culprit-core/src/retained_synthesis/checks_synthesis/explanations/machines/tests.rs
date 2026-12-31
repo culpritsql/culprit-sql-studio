@@ -23,9 +23,7 @@ use culprit_model::{
     error_detail::{DeliveryProblem, OutboxProblem},
 };
 use culprit_protocol::{StateSnapshotDescription, derived_diagnosis::DerivedMachines};
-use culprit_yugabyte_knowledge::storage_wait::{
-    YSQL_ASH_SOURCE, YsqlStorageOperation, YsqlStorageRequest, YsqlStorageWaitEvidence,
-};
+use culprit_yugabyte_knowledge::long_waits::{LONG_WAITS_SOURCE, LongWait, WaitedFor, YsqlStorageOperation};
 
 const GB: u64 = 1 << 30;
 const OPENED: [&str; 2] = ["2020-01-01T12:00:00Z", "2020-01-01T12:00:01Z"];
@@ -42,27 +40,27 @@ async fn nodes(sequence: u64, at: [&str; 2], gb: u64) -> EvidenceCapture {
     captured(sequence, node_reading(at, Ok(&[Node(NODE, gb * GB, 0.5)]))).await
 }
 
-/// Three samples show a request in the same storage wait. This read didn't ask the nodes.
+/// A request waited for the slow storage of its node. This read didn't ask the nodes how full they are.
 async fn request_waits() -> EvidenceCapture {
-    let wait = YsqlStorageWaitEvidence {
-        request: YsqlStorageRequest {
-            node: NODE.into(),
-            database_oid: 16384,
-            query_id: "-42".into(),
-            request_id: "12345678-1111-2222-3333-444444444444".into(),
-            operation: YsqlStorageOperation::Write,
-        },
-        samples: ["2020-01-01T11:58:58Z", "2020-01-01T11:59:24Z", "2020-01-01T11:59:28Z"].map(str::to_owned),
-        transaction_conflict: false,
+    let wait = LongWait {
+        node: NODE.into(),
+        database_oid: 16384,
+        query_id: "-42".into(),
+        request_id: "12345678-1111-2222-3333-444444444444".into(),
+        session_on: None,
+        operation: Some(YsqlStorageOperation::Write),
         process: Some(4711),
+        first: "2020-01-01T11:58:58Z".into(),
+        last: "2020-01-01T11:59:28Z".into(),
+        waited_for: WaitedFor::Storage { node: NODE.into(), slow_ms: 30_000 },
     };
     let counters = wait.counters("2020-01-01T11:55:00Z", OPENED[0]).unwrap();
-    let row = TelemetryRecord::Operational(Observation::from_counters(YSQL_ASH_SOURCE, counters).unwrap());
+    let row = TelemetryRecord::Operational(Observation::from_counters(LONG_WAITS_SOURCE, counters).unwrap());
     let (mut source, _) = node_reading(OPENED, Ok(&[]));
     let snapshot = source.observation.snapshot().unwrap().clone();
     source.observation = SourceObservation::plain_snapshot(StateSnapshotDescription {
         records: 1,
-        sources: vec![StateSourceCoverage::observed(YSQL_ASH_SOURCE.into(), 1, false)],
+        sources: vec![StateSourceCoverage::collected(LONG_WAITS_SOURCE.into(), 1)],
         ..snapshot
     });
     captured(1, (source, vec![row])).await

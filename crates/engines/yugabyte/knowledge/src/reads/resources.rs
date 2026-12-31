@@ -140,7 +140,7 @@ pub(crate) fn reading(observed_from: String, observed_until: String, nodes: Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::reads::fixture::{NOW, Reader, row};
+    use crate::reads::fixture::{NOW, Reader, measured, row};
     use culprit_protocol::text_query::Row;
 
     fn ids(nodes: std::ops::RangeInclusive<usize>) -> Vec<String> {
@@ -149,15 +149,6 @@ mod tests {
 
     fn inventory(ids: &[String]) -> culprit_model::Result<Vec<Row>> {
         Ok(ids.iter().map(|id| row(&[("node", Some(id))])).collect())
-    }
-
-    /// What a node says about itself, with so many of its 1,000 bytes in use.
-    fn measured(id: &str, tracked: &str) -> Row {
-        let known = [("cpu_user", "0.1"), ("cpu_system", "0.1"), ("total", "4000"), ("available", "2000")];
-        let memory = [("free", "1000"), ("tracked", tracked), ("hard_limit", "1000"), ("soft_limit", "850")];
-        let named = [("uuid", id), ("status", "OK")];
-        let fields = [&named[..], &known, &memory].concat();
-        row(&fields.iter().map(|(name, value)| (*name, Some(*value))).collect::<Vec<_>>())
     }
 
     /// The cluster has these nodes before and after the question, and these ones answer it.

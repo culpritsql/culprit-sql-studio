@@ -6,7 +6,7 @@ use crate::{
         YB_SERVERS_METRICS_SOURCE, YB_TERMINATED_QUERIES_SOURCE, YsqlTerminationObservation, YugabyteFact, ended_query,
         incidents::{node_at_hard_limit, node_below_hard_limit},
     },
-    storage_wait::{YSQL_ASH_SOURCE, YsqlStorageWaitEvidence},
+    long_waits::{LONG_WAITS_SOURCE, LongWait},
 };
 use culprit_check_kit::{
     incident_limit::Extent,
@@ -20,22 +20,22 @@ use culprit_protocol::{
 };
 use std::convert::Infallible;
 
-fn storage_wait<Read, Source, Row>(
+fn long_wait<Read, Source, Row>(
     read: &IncidentRead<'_, YugabyteFact<Read>, Source>,
     row: &RowView<'_, YugabyteFact<Read>, Row>,
-) -> Option<YsqlStorageWaitEvidence>
+) -> Option<LongWait>
 where
     Source: RowSource<Row>,
     Row: StoredRow,
 {
     let snapshot = read.source.operational_header()?;
     let (target, partition) = read.source.target_partition();
-    YsqlStorageWaitEvidence::from_counters(
+    LongWait::from_counters(
         target,
         partition,
         read.source.source_name(),
         ObservationBounds::new(&snapshot.observed_from, &snapshot.observed_until)?,
-        row.plain_counters().filter(|_| row.row.sample().source.as_str() == YSQL_ASH_SOURCE)?,
+        row.plain_counters().filter(|_| row.row.sample().source.as_str() == LONG_WAITS_SOURCE)?,
     )
 }
 
@@ -59,10 +59,7 @@ impl<Read, Source: RowSource<Row>, Row: StoredRow> OwnIncidents<Source, Row> for
         let snapshot = read.source.operational_header()?;
         let sample = row.row.sample();
         match sample.source.as_str() {
-            YSQL_ASH_SOURCE => {
-                let request = Box::new(storage_wait(read, row)?.request);
-                Some(YugabyteDiagnosticIncident::YsqlStorageWait { request })
-            }
+            LONG_WAITS_SOURCE => long_wait(read, row)?.incident(),
             YB_SERVERS_METRICS_SOURCE => {
                 let Some(SharedBody::Counters(point)) = row.row.shared_body() else { return None };
                 if point.key().ok()? != sample.key {
@@ -141,14 +138,13 @@ impl<Read, Source: RowSource<Row>, Row: StoredRow> OwnIncidents<Source, Row> for
         read: &IncidentRead<'_, Self, Source>,
         row: &IncidentRow<'_, Self, Row>,
     ) -> Option<Message> {
-        let YugabyteDiagnosticIncident::YsqlStorageWait { request } = incident else { return None };
         let IncidentRow::Operational(row) = row else { return None };
-        let evidence = storage_wait(read, row)?;
-        (&evidence.request == request.as_ref()).then(|| evidence.explanation())
+        let wait = long_wait(read, row)?;
+        (wait.incident().as_ref() == Some(incident)).then(|| wait.explanation())
     }
 
     fn extent(read: &IncidentRead<'_, Self, Source>, row: &RowView<'_, Self, Row>) -> Option<Extent> {
-        Some(storage_wait(read, row)?.extent())
+        Some(long_wait(read, row)?.extent())
     }
 
     fn context<'a>(

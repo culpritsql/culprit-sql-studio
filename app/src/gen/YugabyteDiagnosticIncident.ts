@@ -2,9 +2,8 @@
 import type { Counter } from "./Counter";
 import type { TerminationReason } from "./TerminationReason";
 import type { UtcInstant } from "./UtcInstant";
-import type { YsqlStorageRequest } from "./YsqlStorageRequest";
 
-export type YugabyteDiagnosticIncident = { "kind": "ysql-storage-wait", request: YsqlStorageRequest, } | { "kind": "tserver-memory-limit" } & { node: string, 
+export type YugabyteDiagnosticIncident = { "kind": "ysql-storage-wait" } & { node: string, } | { "kind": "ysql-lock-wait" } & { node: string, } | { "kind": "tserver-memory-limit" } & { node: string, 
 /**
  * The bytes that it had taken and those that it may take.
  */

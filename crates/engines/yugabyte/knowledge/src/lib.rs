@@ -15,6 +15,7 @@ pub mod docdb;
 pub mod evidence;
 pub mod evidence_rules;
 pub mod hints;
+pub mod long_waits;
 pub mod maintenance_progress;
 #[cfg(test)]
 mod operational_fixture;
@@ -125,7 +126,6 @@ pub mod index_advice;
 pub mod interactive;
 
 pub mod operational;
-pub mod storage_wait;
 pub mod who;
 
 pub mod scan_sources;

@@ -1,11 +1,9 @@
 //! Native task samples have weights, not elapsed durations. Never mix these with PGSS or exclusive wait timings.
-use crate::probe::AshRequests;
 use crate::reads::{global, probe::Probe};
 use crate::{
     DocdbRead, YugabyteRow,
-    docdb::{NodeId, Population, Visibility, Window, activity_bounds_sql, activity_sql, long_waits_sql},
+    docdb::{NodeId, Population, Visibility, Window, activity_bounds_sql, activity_sql},
     operational::SampledWindow,
-    storage_wait::RequestWaits,
 };
 use culprit_model::{
     Coverage, Error, Result, UtcInstant, format,
@@ -43,30 +41,19 @@ pub async fn read_from(
     options: &SnapshotOptions,
     limit: usize,
 ) -> Result<ActivityHistory> {
-    Ok(read_history(session, probe, options, limit, false).await?.history)
+    Ok(read_samples(session, probe, options, limit).await?.history)
 }
 
 pub(crate) struct AshReading {
     pub history: ActivityHistory,
     pub window: SampledWindow,
-    pub storage_waits: Vec<culprit_model::native_counters::NativeCounterSet>,
 }
 
-pub(crate) async fn read_local_requests(
+pub(crate) async fn read_samples(
     session: &mut impl NoticeRead,
     probe: &Probe,
     options: &SnapshotOptions,
     limit: usize,
-) -> Result<AshReading> {
-    read_history(session, probe, options, limit, true).await
-}
-
-async fn read_history(
-    session: &mut impl NoticeRead,
-    probe: &Probe,
-    options: &SnapshotOptions,
-    limit: usize,
-    include_requests: bool,
 ) -> Result<AshReading> {
     let end = culprit_model::format::epoch_seconds(&probe.now)
         .ok_or_else(|| Error::invalid(culprit_model::message!("provider.yugabyte.error.invalid_ash_time")))?;
@@ -153,22 +140,7 @@ async fn read_history(
         (false, true, Some(oldest)) => Some(format::iso_from_epoch(oldest.epoch_seconds() + 1.0)),
         (false, false, _) => Some(format::iso_from_epoch(start)),
     };
-    let mut partial = partial || truncated;
-    let requests = if include_requests { requests_of(probe) } else { AshRequests::Unknown };
-    let waits = long_waits_sql(local_node.as_ref(), visibility, probe.oid, &bounds, requests, limit as u32);
-    let mut request_waits = RequestWaits::default();
-    if let Some((sql, params)) = waits {
-        let rows = session.query_array_rows(&sql, ArrayParameter::Text(params), limit + 1).await?;
-        partial |= rows.len() > limit;
-        for row in rows.iter().take(limit) {
-            match DocdbRead::ActivityHistory.decode(|name| row.value(name)) {
-                Ok(YugabyteRow::ActivityHistory(sample)) if sample.query.is_some() => {
-                    request_waits.observe(&sample.query.unwrap_or_default().to_string(), &sample);
-                }
-                _ => partial = true,
-            }
-        }
-    }
+    let partial = partial || truncated;
     let (bounds_sql, bounds_params) = activity_bounds_sql(&bounds);
     let window = session
         .query_array_rows(&bounds_sql, ArrayParameter::Text(bounds_params), 2)
@@ -206,7 +178,6 @@ async fn read_history(
     );
     let from = window.string("start");
     let until = window.string("end");
-    let storage_waits = request_waits.observations(probe.node.as_deref().unwrap_or_default(), probe.oid, &from, &until);
     let every_ms = window.value("sampled_every").flatten().and_then(|every| every.parse().ok());
     let sampled = SampledWindow { whole_from, every_ms: every_ms.filter(|&every| every > 0) };
     let history = ActivityHistory {
@@ -225,12 +196,7 @@ async fn read_history(
         },
         events: events.into_values().collect(),
     };
-    Ok(AshReading { history, window: sampled, storage_waits })
-}
-
-/// Only the samples of a known node can be told apart by request, because each node records its own.
-fn requests_of(probe: &Probe) -> AshRequests {
-    if probe.global || probe.node.is_none() { AshRequests::Unknown } else { probe.ash_requests }
+    Ok(AshReading { history, window: sampled })
 }
 
 #[cfg(test)]
@@ -272,14 +238,6 @@ mod tests {
         fn notices(&self) -> u64 {
             0
         }
-    }
-
-    #[test]
-    fn requests_are_followed_only_in_the_samples_of_a_known_node() {
-        let known = Probe { node: Some("b".repeat(32)), ash_requests: AshRequests::WithSession, ..probe_fixture() };
-        assert_eq!(requests_of(&known), AshRequests::WithSession);
-        assert_eq!(requests_of(&Probe { global: true, ..known.clone() }), AshRequests::Unknown);
-        assert_eq!(requests_of(&Probe { node: None, ..known }), AshRequests::Unknown);
     }
 
     fn probe_fixture() -> Probe {
@@ -334,51 +292,12 @@ mod tests {
                 warns_with,
                 ..Reader::default()
             };
-            let reading = read_local_requests(&mut reader, &probe, &options, 1).await.unwrap();
+            let reading = read_samples(&mut reader, &probe, &options, 1).await.unwrap();
             assert_eq!(reading.history.period.partial, warns_with.is_some() || rows > 1);
             assert_eq!(reading.history.period.observations, 1.0);
             assert_eq!(reading.window.every_ms, expected);
             assert_eq!(reading.window.whole_from.is_some(), warns_with.is_none());
         }
-    }
-
-    /// The newest samples of a busy node cover a few seconds. A wait of five seconds was among them only by luck.
-    #[tokio::test]
-    async fn a_request_that_waited_long_is_found_although_the_history_has_no_room_for_its_samples() {
-        use crate::reads::fixture::{NODE, Reader, row};
-        const REQUEST: &str = "12345678-1111-2222-3333-444444444444";
-        let probe = Probe { node: Some(NODE.into()), ash_requests: AshRequests::WithSession, ..probe_fixture() };
-        let options = SnapshotOptions::default().with_window_minutes(1).unwrap();
-        let sample = |at, query, request| {
-            row(&[
-                ("at", Some(at)),
-                ("query", Some(query)),
-                ("node", Some(NODE)),
-                ("component", Some("YSQL")),
-                ("kind", Some("RPCWait")),
-                ("event", Some("TableWrite")),
-                ("weight", Some("1")),
-                ("root_request", request),
-                ("origin_node", Some(NODE)),
-                ("process", Some("4711")),
-            ])
-        };
-        let newest = vec![sample("2026-11-15T09:59:59Z", "7", None); 4];
-        let waited = ["2026-11-15T09:59:01Z", "2026-11-15T09:59:02Z", "2026-11-15T09:59:07Z"];
-        let waits = waited.map(|at| sample(at, "-42", Some(REQUEST))).to_vec();
-        let bounds = row(&[
-            ("start", Some("2026-11-15T09:59:00Z")),
-            ("end", Some("2026-11-15T10:00:00Z")),
-            ("all_stats", Some("t")),
-            ("sampled_every", Some("1000")),
-        ]);
-        let replies = [Ok(newest), Ok(waits), Ok(vec![bounds])];
-        let mut reader = Reader { replies: replies.into(), ..Reader::default() };
-        let reading = read_local_requests(&mut reader, &probe, &options, 3).await.unwrap();
-        assert!(reading.history.period.partial, "the history itself is cut");
-        let [wait] = reading.storage_waits.as_slice() else { panic!("{:?}", reading.storage_waits) };
-        assert_eq!(wait.identity.id.as_str(), REQUEST);
-        assert_eq!(wait.properties["last-sample"], waited[2]);
     }
 
     #[tokio::test]

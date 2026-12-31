@@ -32,5 +32,9 @@ pub(super) const WITHOUT_A_PROOF: &[(EngineId, &str, &[&str])] = &[
             "GaleraDisconnected",
         ],
     ),
-    (YUGABYTE, NOBODY_ASKS, &["YsqlStorageWait", "TserverMemoryLimit", "TempFileLimit", "YsqlTermination"]),
+    (
+        YUGABYTE,
+        NOBODY_ASKS,
+        &["YsqlStorageWait", "YsqlLockWait", "TserverMemoryLimit", "TempFileLimit", "YsqlTermination"],
+    ),
 ];

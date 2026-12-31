@@ -9,7 +9,12 @@ use culprit_protocol::{
     lost_read::{RecordedSessions, SessionJournal},
     text_query::{ArrayParameter, NoticeRead, Row},
 };
-use culprit_yugabyte_knowledge::family::settings::SettingsRead;
+use culprit_yugabyte_knowledge::{
+    docdb::{LongWaits, NodeId, Visibility, Window, long_waits_sql},
+    family::settings::SettingsRead,
+    long_waits::{NotAsked, OtherNodes, Sampled, WaitedFor, YsqlStorageOperation, long_waits},
+    probe::AshRequests,
+};
 use culprit_yugabyte_portable::ID;
 use lost_read::Login::{self, Admin, Limited};
 use std::time::Duration;
@@ -388,6 +393,64 @@ async fn restarted_server_has_ended_a_cut_read() {
     let read = async |port, journal| sleep(login(Limited, port), journal).await;
     let ask = async |port, sessions: &RecordedSessions| login(Limited, port).check_lost_read(sessions).await;
     lost_read::a_restart_ends_a_read(server(), read, ask).await;
+}
+
+/// Recorded on a healthy server of 2026.1.2.0: `FOR i IN .. LOOP UPDATE .. SET changes = 5 WHERE id = ..; COMMIT; END LOOP`.
+/// One letter for what its session did in each second: it works, it commits, or it waits for the row to change. From the
+/// first of these waits to the last one it's 49 seconds.
+const A_LOOP: &str = "CACCACCWACACAAAWCCCAAWWCCWWCAWCCWWAWCCAWCWCWAACAAWAWACAAWCCC";
+
+/// The server looks for the long waits in samples that were recorded, so no test has to wait for them.
+async fn long_waits_in(sessions: &[(&str, &str)]) -> Vec<(YsqlStorageOperation, WaitedFor)> {
+    const SAMPLES: &str = "pg_catalog.yb_active_session_history(to_timestamp((($1::text[])[1])::float8),\
+                           to_timestamp((($1::text[])[2])::float8))";
+    let (begin, minutes) = (1_800_000_000.0, 5.0);
+    let window = Window::from_epoch_seconds(begin, begin + minutes * 60.0).unwrap();
+    let node = NodeId::parse(&"b".repeat(32)).unwrap();
+    let whose = LongWaits::OfThisNode(Some(&node));
+    let (sql, params) =
+        long_waits_sql(&whose, Visibility::AllStatistics, 1, &window, AshRequests::WithSession, 10).unwrap();
+    let seconds: Vec<_> = sessions
+        .iter()
+        .map(|(request, seconds)| {
+            assert!(seconds.bytes().all(|second| b"ACW".contains(&second)));
+            format!(
+                "SELECT to_timestamp({begin}+second) AS sample_time,'{request}'::uuid AS root_request_id,
+                (-42)::bigint AS query_id,'{}'::uuid AS top_level_node_id,4711 AS pid,0::bigint AS rpc_request_id,
+                'YSQL'::text AS wait_event_component,1::oid AS ysql_dbid,CASE substr('{seconds}',second,1)
+                    WHEN 'W' THEN 'TableWrite' WHEN 'C' THEN 'TransactionCommit' ELSE 'OnCpu_Active' END AS wait_event
+                FROM generate_series(1,{}) AS second",
+                node.as_str(),
+                seconds.len()
+            )
+        })
+        .collect();
+    let recorded = sql.replace(SAMPLES, &format!("({}) AS recorded", seconds.join(" UNION ALL ")));
+    assert_ne!(sql, recorded, "the statement reads the history of the server");
+    let mut reader = ReadSession::new(login(Admin, server()), CollectionBudget::default());
+    let rows = reader.query_array_rows(&recorded, ArrayParameter::Text(params), 11).await.unwrap();
+    let here = rows.iter().map(Sampled::decode).collect::<Result<Vec<_>>>().unwrap();
+    assert!(!matches!(reader.close().await, SourceShutdown::Unconfirmed));
+    let waits = long_waits(&node, 1, here, OtherNodes::NotAsked(NotAsked::NotAllowed));
+    waits.into_iter().map(|wait| (wait.operation.unwrap(), wait.waited_for)).collect()
+}
+
+/// The loop changes one row after the other, and each of them quickly. A single change that waits as long is a long wait, and
+/// the report says that nobody knows why.
+#[tokio::test]
+#[ignore = "requires dev/yugabyte and CULPRIT_YSQL_TEST_PORT"]
+async fn live_ysql_quick_changes_one_after_the_other_are_no_long_wait_and_a_single_slow_one_is() {
+    let [quick, slow] = ["00000001-1111-2222-3333-444444444444", "00000002-1111-2222-3333-444444444444"];
+    assert_eq!(long_waits_in(&[(quick, A_LOOP)]).await, []);
+    let held = format!("A{}C", "W".repeat(76));
+    let unknown = |waited_ms| {
+        let why = WaitedFor::Unknown { why: NotAsked::NotAllowed, waited_ms, slow_node: None };
+        (YsqlStorageOperation::Write, why)
+    };
+    assert_eq!(long_waits_in(&[(quick, A_LOOP), (slow, &held)]).await, [unknown(75_000)]);
+    // A loop in which one of the rows was held for a while. Only that time counts, also after the loop goes on.
+    let stops_once = format!("{A_LOOP}A{}A{A_LOOP}", "W".repeat(34));
+    assert_eq!(long_waits_in(&[(slow, &stops_once)]).await, [unknown(33_000)]);
 }
 
 /// The session of a real scan. Instead of one statement it sleeps, longer than a statement may run. The server

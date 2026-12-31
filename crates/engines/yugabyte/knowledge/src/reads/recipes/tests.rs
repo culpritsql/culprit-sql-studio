@@ -10,10 +10,10 @@ use crate::{
     },
     own_node::OwnNode,
     paged_capture::PageRead,
-    probe::{AshRequests, decode_probe},
+    probe::{AshRequests, MAY_ASK_ALL_NODES_SQL, decode_probe},
     reads::{
         approval::Approval,
-        fixture::{BACKEND, NODE, NOW, REQUEST, probe, row},
+        fixture::{BACKEND, NODE, NOW, REQUEST, measured, probe, row},
         fixture_owner,
         operational::OperationalCapture,
         paged::PageCapture,
@@ -44,6 +44,10 @@ struct Session {
     crowded: bool,
     /// Whether nobody waits for anybody.
     calm: bool,
+    /// Whether the node says nothing about its memory when all nodes are asked.
+    silent: bool,
+    /// The clock of the server after all nodes have said how full they are.
+    answered_at: &'static str,
     sent: Vec<String>,
     /// The time that a statement got, if it was less than the budget gives, in the order of `sent`.
     shortened: Vec<Option<std::time::Duration>>,
@@ -121,6 +125,8 @@ impl Session {
             probe,
             crowded: false,
             calm: false,
+            silent: false,
+            answered_at: NOW,
             sent: vec![],
             shortened: vec![],
             most: None,
@@ -153,7 +159,14 @@ impl Session {
             _ if sql == identity_sql(self.own_node()) => vec![named(&self.probe)],
             _ if sql.starts_with("WITH k AS ") => vec![survey(self.crowded)],
             _ if sql.starts_with("SELECT uuid::text AS node FROM pg_catalog.yb_servers()") => one("node", NODE),
-            _ if sql == clock_sql() => one("at", NOW),
+            _ if sql == clock_sql() => {
+                let is_after = self.sent.iter().any(|sql| sql.contains("yb_servers_metrics()"));
+                one("at", if is_after { self.answered_at } else { NOW })
+            }
+            _ if sql.contains("yb_servers_metrics()") && self.silent => {
+                vec![row(&[("uuid", Some(NODE)), ("status", Some("Error"))])]
+            }
+            _ if sql.contains("yb_servers_metrics()") => vec![measured(NODE, "10")],
             _ if sql == withheld_sql() => {
                 vec![row(&["tables", "filtered", "sequences"].map(|kind| (kind, Some("f"))))]
             }
@@ -162,6 +175,11 @@ impl Session {
                 vec![row(&[("start", Some(BACKEND)), ("end", Some(NOW)), ("all_stats", allowed), ("allowed", allowed)])]
             }
             _ if sql == statement_texts::sql() => vec![],
+            // A request waits, and only all nodes together know why.
+            MAY_ASK_ALL_NODES_SQL => {
+                vec![row(&[("has_view", Some("t")), ("is_on", Some("f")), ("may_set", Some("t"))])]
+            }
+            _ if sql.contains("rpc_request_id") && !sql.contains("gv$") => vec![long_wait()],
             _ if sql.contains("pg_stat_activity") && !sql.contains("pg_stat_progress") => vec![actor(self.calm)],
             _ if sql.contains("yb_lock_status") => vec![nameless_wait(self.calm)],
             _ => vec![],
@@ -197,6 +215,19 @@ fn actor(has_just_begun: bool) -> Row {
         ("wait_event", Some("TableWrite")),
         ("elapsed_ms", Some(if has_just_begun { "20" } else { "2000" })),
         ("query_id", Some("5")),
+    ])
+}
+
+fn long_wait() -> Row {
+    row(&[
+        ("node", Some(NODE)),
+        ("request", Some("12345678-1111-2222-3333-444444444444")),
+        ("query", Some("-42")),
+        ("session_on", Some(NODE)),
+        ("shown", Some("StorageFlush")),
+        ("process", Some("42")),
+        ("first", Some("2020-01-01T05:59:00Z")),
+        ("last", Some("2020-01-01T05:59:40Z")),
     ])
 }
 
@@ -371,7 +402,7 @@ fn a_read_that_nobody_asked_for_has_short_deadlines_and_counted_questions() {
     let expected = [
         ("yugabyte.activity", 7, 1000),
         ("yugabyte.maintenance-progress", 10, 1),
-        ("yugabyte.operational", 20, 10_000),
+        ("yugabyte.operational", 25, 10_000),
         ("yugabyte.statement-counters", 11, MAX_LISTED),
         ("yugabyte.tables", 8, 10_000),
         ("yugabyte.indexes", 9, 10_000),
@@ -418,7 +449,9 @@ fn the_docs_name_the_releases_that_each_read_is_approved_for() {
 
 #[tokio::test]
 async fn a_history_that_shows_only_the_login_s_own_work_says_so() {
-    for (server, sees_all) in servers().into_iter().zip([true, true, true, false]) {
+    // The oldest maintained release names the requests of its samples too.
+    let expected = [(true, true), (true, true), (true, false), (false, false)];
+    for (server, (sees_all, names_requests)) in servers().into_iter().zip(expected) {
         let mut session = Session::new(server, &CollectionBudget::default());
         let mut capture = OperationalCapture::new(HOST.into(), PORT, CollectionBudget::default());
         capture.describe(&mut session, Approval::default()).await.unwrap();
@@ -437,14 +470,17 @@ async fn a_history_that_shows_only_the_login_s_own_work_says_so() {
         let expected =
             if sees_all { whole.clone() } else { Some((false, Some(SourceFailure::missing(rights::ALL_STATS)))) };
         assert_eq!(state("yb_active_session_history"), expected);
+        // The old release has samples without the names of their requests, and the last server doesn't say what it has.
+        assert_eq!(state("long-request-waits"), names_requests.then(|| expected.clone()).flatten());
         assert_eq!(state("yb_terminated_queries"), expected);
         assert_eq!(state("pg_stat_database"), whole);
     }
 }
 
-/// A node waits 5 seconds for each other one, and then it says which one hangs.
+/// A node waits 5 seconds for each other one, and then it says which one hangs. Why a request waited has two seconds, and
+/// everything else has one.
 #[tokio::test]
-async fn only_the_question_to_all_nodes_may_take_longer_than_a_second() {
+async fn only_the_questions_to_all_nodes_may_take_longer_than_a_second() {
     let limit = Route::Operational.declared().limit.clone();
     let mut session = Session::new(servers()[0].clone(), &limit);
     run(Route::Operational, &mut session, limit.clone()).await.unwrap();
@@ -452,9 +488,34 @@ async fn only_the_question_to_all_nodes_may_take_longer_than_a_second() {
     assert_eq!(session.shortened[asks_all], None);
     assert!(limit.statement_timeout_ms > 5_000);
     // Before it there are only the questions who the server is and which nodes there are, and after it the shorter limit.
-    let second = Some(std::time::Duration::from_secs(1));
-    let whole_time: Vec<_> = session.sent.iter().zip(&session.shortened).filter(|(_, most)| **most != second).collect();
+    let with = |most: Option<u64>| {
+        let most = most.map(std::time::Duration::from_secs);
+        let sent = session.sent.iter().zip(&session.shortened).filter(|(_, limit)| **limit == most);
+        sent.map(|(sql, _)| sql.as_str()).collect::<Vec<_>>()
+    };
+    let (whole_time, two_seconds) = (with(None), with(Some(2)));
     assert_eq!(whole_time.len(), 9, "{whole_time:#?}");
+    let last = statement_limit_sql(std::time::Duration::from_secs(1));
+    assert!(two_seconds[..5].iter().all(|sql| sql.contains("yb_active_session_history") || sql.contains("yb_enable")));
+    assert_eq!((two_seconds.len(), two_seconds[5]), (6, last.as_str()), "{two_seconds:#?}");
+}
+
+/// One that says nothing about its memory, or says it only after two seconds, would cost the question to the samples of all
+/// nodes its whole time as well.
+#[tokio::test]
+async fn nobody_waits_twice_for_a_node_that_gives_no_answer_or_a_late_one() {
+    let limit = Route::Operational.declared().limit.clone();
+    for (silent, answered_at, expected) in [
+        (false, NOW, true),
+        (true, NOW, false),
+        (false, "2020-01-01T06:00:02.000002Z", true),
+        (false, "2020-01-01T06:00:02.000003Z", false),
+    ] {
+        let mut session = Session { silent, answered_at, ..Session::new(servers()[0].clone(), &limit) };
+        run(Route::Operational, &mut session, limit.clone()).await.unwrap();
+        let asks_all = session.sent.iter().any(|sql| sql.contains("gv$yb_active_session_history"));
+        assert_eq!(asks_all, expected, "silent: {silent}, answered at {answered_at}");
+    }
 }
 
 /// A node with a long history needs more than a second for it. What the other sources say still counts.
@@ -463,8 +524,9 @@ async fn a_source_that_runs_out_of_time_is_missing_alone() {
     let limit = &Route::Operational.declared().limit;
     let sources = [
         ("yb_servers_metrics", "yb_servers_metrics()", 6),
+        ("long-request-waits", "rpc_request_id", 2),
         ("pg_stat_database", "FROM pg_catalog.pg_stat_database", 1),
-        ("yb_active_session_history", "yb_active_session_history", 1),
+        ("yb_active_session_history", "AS weight", 1),
         ("yb_terminated_queries", "yb_terminated_queries", 1),
     ];
     for (late, text, seconds) in sources {
@@ -474,6 +536,9 @@ async fn a_source_that_runs_out_of_time_is_missing_alone() {
         session.late = vec![text];
         capture.begin(&mut session).await.unwrap_or_else(|error| panic!("{late}: {error:?}"));
         session.late.clear();
+        // A node that hangs would also cost the question to the samples of all nodes its whole time.
+        let asks_all = session.sent.iter().any(|sql| sql.contains("gv$yb_active_session_history"));
+        assert_eq!(asks_all, !matches!(late, "yb_servers_metrics" | "long-request-waits"), "without {late}");
         assert!(capture.take_rows().unwrap().iter().all(|row| row.source != late));
         let read = capture.recheck(&mut session, Approval::default()).await.unwrap();
         assert!(read.unchanged, "without {late}");
@@ -492,33 +557,71 @@ async fn a_source_that_runs_out_of_time_is_missing_alone() {
 /// The question at the end says whether all of this comes from one node. Without its answer no row would count.
 #[tokio::test]
 async fn after_two_late_sources_the_read_asks_for_no_third_one() {
-    use culprit_protocol::slow_source::{MOST_LATE, until_the_server_ends_it};
     use std::time::Duration;
     let limit = &Route::Operational.declared().limit;
-    let mut session = Session::new(servers()[0].clone(), limit);
-    let mut capture = OperationalCapture::new(HOST.into(), PORT, limit.clone());
-    capture.describe(&mut session, Approval::default()).await.unwrap();
-    let before = session.sent.len();
-    session.late = vec!["yb_servers_metrics()", "yb_active_session_history", "yb_terminated_queries"];
-    capture.begin(&mut session).await.unwrap();
-    session.late.clear();
-    assert!(!session.sent[before..].iter().any(|sql| sql.contains("yb_terminated_queries")));
-    capture.take_rows().unwrap();
-    let read = capture.recheck(&mut session, Approval::default()).await.unwrap();
-    assert!(read.unchanged);
-    let reasons: Vec<_> = read
-        .scopes
-        .iter()
-        .map(|scope| match scope {
-            SnapshotScope::Unavailable { failure, .. } => Some(failure.clone()),
-            _ => None,
-        })
-        .collect();
     let late = |limit: Duration| Some(SourceFailure::not_in_time(limit));
     let (longest, second) = (Duration::from_millis(limit.statement_timeout_ms.into()), Duration::from_secs(1));
-    assert_eq!(reasons, [late(longest), None, late(second), Some(SourceFailure::after_slow_parts())]);
-    let most = until_the_server_ends_it(longest) + until_the_server_ends_it(second) * (MOST_LATE as u32 - 1);
-    assert!(most < Duration::from_millis(limit.total_timeout_ms.into()), "the last question has time as well");
+    let not_asked = || Some(SourceFailure::after_slow_parts());
+    let database = "FROM pg_catalog.pg_stat_database";
+    for (texts, expected) in [
+        (
+            vec!["yb_servers_metrics()", "yb_active_session_history", database],
+            [late(longest), late(second), not_asked(), not_asked(), not_asked()],
+        ),
+        // Without the answer of all nodes this one still says that a request waited, so the source isn't missing.
+        (vec!["gv$yb_active_session_history\" WHERE", database], [None, None, late(second), not_asked(), not_asked()]),
+    ] {
+        let mut session = Session::new(servers()[0].clone(), limit);
+        let mut capture = OperationalCapture::new(HOST.into(), PORT, limit.clone());
+        capture.describe(&mut session, Approval::default()).await.unwrap();
+        let before = session.sent.len();
+        session.late = texts.clone();
+        capture.begin(&mut session).await.unwrap();
+        session.late.clear();
+        let asked = |text: &str| session.sent[before..].iter().filter(|sql| sql.contains(text)).count();
+        assert_eq!((asked("AS weight"), asked("yb_terminated_queries")), (0, 0), "{texts:?}");
+        capture.take_rows().unwrap();
+        let read = capture.recheck(&mut session, Approval::default()).await.unwrap();
+        assert!(read.unchanged);
+        let reasons = read.scopes.iter().map(|scope| match scope {
+            SnapshotScope::Unavailable { failure, .. } => Some(failure.clone()),
+            _ => None,
+        });
+        assert_eq!(reasons.collect::<Vec<_>>(), expected, "{texts:?}");
+    }
+}
+
+/// Whichever of them run out of time, the question at the end has time as well.
+#[tokio::test]
+async fn no_choice_of_late_statements_uses_up_the_time_of_the_read() {
+    use culprit_protocol::slow_source::until_the_server_ends_it;
+    use std::time::Duration;
+    let limit = &Route::Operational.declared().limit;
+    let longest = Duration::from_millis(limit.statement_timeout_ms.into());
+    let texts = [
+        "yb_servers_metrics()",
+        "AS stretch",
+        "gv$yb_active_session_history\" WHERE",
+        "FROM pg_catalog.pg_stat_database",
+        "AS weight",
+        "yb_terminated_queries",
+    ];
+    let mut most = Duration::ZERO;
+    for choice in 0..1_u32 << texts.len() {
+        let mut session = Session::new(servers()[0].clone(), limit);
+        let mut capture = OperationalCapture::new(HOST.into(), PORT, limit.clone());
+        capture.describe(&mut session, Approval::default()).await.unwrap();
+        let before = session.sent.len();
+        session.late = texts.iter().enumerate().filter(|(n, _)| choice & 1 << n != 0).map(|(_, text)| *text).collect();
+        capture.begin(&mut session).await.unwrap();
+        let sent = session.sent[before..].iter().zip(&session.shortened[before..]);
+        let late = sent.filter(|(sql, _)| session.late.iter().any(|text| sql.contains(text)));
+        let needed: Duration = late.map(|(_, most)| until_the_server_ends_it(most.unwrap_or(longest))).sum();
+        assert!(needed <= Duration::from_millis(7_700), "{:?} need {needed:?}", session.late);
+        most = most.max(needed);
+    }
+    assert_eq!(most, Duration::from_millis(7_700), "the texts above are those of the statements");
+    assert!(most < Duration::from_millis(limit.total_timeout_ms.into()));
 }
 
 /// What opens the server's own views and functions, beside those of PostgreSQL.

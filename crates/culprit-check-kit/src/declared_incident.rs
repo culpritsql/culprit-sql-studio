@@ -84,6 +84,12 @@ pub trait IncidentCase {
     /// To what it happens, so that the next read of it shows the same trouble. `None` if nothing of it can change.
     fn happens_to(&self) -> Option<Vec<&str>>;
 
+    /// The name under which several rows of a read show one incident together. Then the case keeps only what all of them
+    /// have in common. `None` if each row is a case of its own.
+    fn group_namespace(&self) -> Option<&'static str> {
+        None
+    }
+
     /// The statement that it is about.
     fn statement(&self) -> Option<&NativeQueryIdentity> {
         None
@@ -331,6 +337,10 @@ macro_rules! own_incidents {
 
             fn happens_to(&self) -> Option<Vec<&str>> {
                 self.known().1.happens_to()
+            }
+
+            fn group_namespace(&self) -> Option<&'static str> {
+                self.known().1.group_namespace()
             }
 
             fn whole_at(&self) -> Option<u32> {

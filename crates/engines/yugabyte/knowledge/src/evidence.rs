@@ -24,6 +24,7 @@ pub mod scan;
 pub const YSQL_OPERATIONAL_SOURCE_PREFIX: &str = "ysql-operational-";
 pub const YB_TERMINATED_QUERIES_SOURCE: &str = "yb_terminated_queries";
 pub const YB_SERVERS_METRICS_SOURCE: &str = "yb_servers_metrics";
+pub const YSQL_ASH_SOURCE: &str = "yb_active_session_history";
 
 pub fn ysql_operational_source(node: &str) -> String {
     format!("{YSQL_OPERATIONAL_SOURCE_PREFIX}{node}")

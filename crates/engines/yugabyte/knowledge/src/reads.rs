@@ -8,6 +8,8 @@ mod capture_tests;
 pub mod catalog;
 #[cfg(test)]
 mod fixture;
+#[cfg(test)]
+pub(crate) use fixture::row as fixture_row;
 pub mod global;
 pub mod history;
 pub mod index_usage;

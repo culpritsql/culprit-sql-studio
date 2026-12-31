@@ -1,26 +1,37 @@
 //! The transport holds one session through the final operational metadata observation.
 use crate::approval::ReadApproval;
-use culprit_model::Result;
+use culprit_model::{Result, UtcInstant};
 use culprit_pgwire_host::{Connector, NativeRead, ReadSession};
 use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_protocol::{
     CollectionBudget, SnapshotRecheck, SnapshotRecord, SourceShutdown, text_query::MeteredQuery as _,
 };
-use culprit_read::{NativePagedCapture, ReadBatch};
+use culprit_read::{LastRead, NativePagedCapture, ReadBatch};
 use culprit_yugabyte_knowledge::{
     operational::{OperationalHeader, OperationalRow},
     reads::operational::OperationalCapture,
 };
-use std::convert::Infallible;
+use std::{convert::Infallible, sync::Arc};
+
+/// When the other nodes last didn't say why a request waited. Shared by all reads of one provider.
+pub(crate) type LastSilence = LastRead<Option<UtcInstant>>;
+
 pub struct OperationalReader {
     io: ReadSession,
     capture: OperationalCapture,
     approval: ReadApproval,
+    last: LastSilence,
 }
 impl OperationalReader {
-    pub(crate) fn new(connector: Connector, budget: &CollectionBudget, approval: ReadApproval) -> Self {
-        let capture = OperationalCapture::new(connector.host.clone(), connector.port, budget.clone());
-        Self { io: approval.session(connector, budget.clone()), capture, approval }
+    pub(crate) fn new(
+        connector: Connector,
+        budget: &CollectionBudget,
+        approval: ReadApproval,
+        last: LastSilence,
+    ) -> Self {
+        let capture = OperationalCapture::new(connector.host.clone(), connector.port, budget.clone())
+            .after(last.get().and_then(|silent_since| (*silent_since).clone()));
+        Self { io: approval.session(connector, budget.clone()), capture, approval, last }
     }
 }
 #[async_trait::async_trait]
@@ -33,7 +44,9 @@ impl NativePagedCapture for OperationalReader {
         self.capture.describe(&mut self.io, self.approval.rules()).await
     }
     async fn begin(&mut self) -> Result<()> {
-        self.capture.begin(&mut self.io).await
+        self.capture.begin(&mut self.io).await?;
+        self.last.set(Arc::new(self.capture.silent_since().cloned()));
+        Ok(())
     }
     async fn next_batch(&mut self) -> Result<ReadBatch<Self::Row>> {
         Ok(ReadBatch { rows: self.capture.take_rows()?, complete: true })

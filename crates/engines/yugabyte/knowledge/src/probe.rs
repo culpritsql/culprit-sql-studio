@@ -127,6 +127,26 @@ pub fn probe_sql() -> String {
     )
 }
 
+/// Whether there is a view of all nodes' samples, whether this session shows it already, and whether the login may turn it
+/// on. The server writes each refused attempt into its log, so nobody tries without the right.
+pub const MAY_ASK_ALL_NODES_SQL: &str = "SELECT pg_catalog.to_regclass('pg_catalog.\"gv$yb_active_session_history\"') IS NOT NULL AS has_view, \
+    COALESCE(pg_catalog.current_setting('yb_enable_global_views',true),'')='on' AS is_on, \
+    pg_catalog.has_parameter_privilege('yb_enable_global_views','SET') AS may_set";
+/// The first release line whose PostgreSQL has rights for a single setting. Older ones have no view of all nodes' samples.
+const HAS_RIGHTS_FOR_SETTINGS: u32 = 150_000;
+
+pub fn may_ask_all_nodes_sql(compatibility: u32) -> Option<&'static str> {
+    (compatibility >= HAS_RIGHTS_FOR_SETTINGS).then_some(MAY_ASK_ALL_NODES_SQL)
+}
+
+/// For this session alone.
+pub fn show_all_nodes_sql(on: bool) -> String {
+    format!(
+        "SELECT pg_catalog.set_config('yb_enable_global_views','{}',false) AS all_nodes",
+        if on { "on" } else { "off" }
+    )
+}
+
 pub fn actual_plan(statement: &str) -> String {
     crate::family::session::planner::actual(statement, "DIST")
 }

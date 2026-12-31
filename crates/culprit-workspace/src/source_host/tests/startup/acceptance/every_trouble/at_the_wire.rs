@@ -63,6 +63,7 @@ each_alone! {
     mariadb_thread_pool_stalled: MYSQL, "ThreadPoolGroupStalled", "mariadb.thread-pool";
     yugabytedb_client_wait: YUGABYTE, "ClientWait", "yugabyte.activity";
     yugabytedb_storage_wait: YUGABYTE, "YsqlStorageWait", "yugabyte.operational";
+    yugabytedb_held_rows: YUGABYTE, "YsqlLockWait", "yugabyte.operational";
     yugabytedb_memory_limit: YUGABYTE, "TserverMemoryLimit", "yugabyte.operational";
     yugabytedb_temp_file_limit: YUGABYTE, "TempFileLimit", "yugabyte.operational";
     yugabytedb_termination: YUGABYTE, "YsqlTermination", "yugabyte.operational";

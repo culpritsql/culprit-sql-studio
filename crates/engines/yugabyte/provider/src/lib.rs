@@ -74,6 +74,7 @@ pub struct YugabyteProvider {
     environment: Environment,
     last_statements: paged::LastStatements,
     last_blockers: telemetry::activity::LastBlockers,
+    last_silence: telemetry::operational::LastSilence,
     /// What the reads before have learned, wherever the host keeps it.
     seen: LastRead<dyn SeenStatements>,
 }
@@ -99,6 +100,7 @@ impl YugabyteProvider {
             environment: spec.environment,
             last_statements: Default::default(),
             last_blockers: Default::default(),
+            last_silence: Default::default(),
             seen: Default::default(),
         })
     }
@@ -291,7 +293,7 @@ impl YugabyteProvider {
         budget: &culprit_protocol::CollectionBudget,
         approval: ReadApproval,
     ) -> OperationalReader {
-        OperationalReader::new(self.connector.clone(), budget, approval)
+        OperationalReader::new(self.connector.clone(), budget, approval, self.last_silence.clone())
     }
 }
 

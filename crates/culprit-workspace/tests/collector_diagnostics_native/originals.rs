@@ -2,7 +2,8 @@ use super::*;
 use crate::capture_fixtures::clickhouse::clickhouse_repeated_failures;
 use crate::capture_fixtures::diagnostic_originals::DiagnosticOriginalCase as Case;
 use crate::capture_fixtures::diagnostic_originals::{
-    diagnostic_original_evidence, ysql_storage_wait, ysql_storage_wait_row,
+    diagnostic_original_evidence, ysql_held_row_evidence, ysql_long_wait, ysql_long_wait_row,
+    ysql_storage_wait_evidence,
 };
 use culprit_clickhouse_knowledge::evidence::{ClickHouseObservation, ClickhouseFact};
 use culprit_core::ObservationBody;
@@ -29,7 +30,7 @@ use culprit_protocol::{
 };
 use culprit_yugabyte_knowledge::{
     evidence::{YB_TERMINATED_QUERIES_SOURCE, YsqlTerminationObservation, ysql_operational_source},
-    storage_wait::{YsqlStorageOperation, YsqlStorageWaitEvidence},
+    long_waits::{LONG_WAITS_SOURCE, LongWait, NotAsked, WaitedFor, YsqlStorageOperation},
 };
 use tokio_util::sync::CancellationToken;
 
@@ -838,49 +839,93 @@ mod cleanup;
 
 mod thread_pool;
 
+/// The capture that a read of five minutes makes. It ends when they do.
+fn ysql_read(rows: &[TelemetryRecord], until: &str, end: &str) -> CollectionDescription {
+    let (mut source, _) = ysql_storage_wait_evidence();
+    let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
+    (snapshot.observed_from, snapshot.observed_until) = (until.into(), end.into());
+    snapshot.records = rows.len() as u32;
+    snapshot.sources = vec![StateSourceCoverage::collected(LONG_WAITS_SOURCE.into(), snapshot.records)];
+    source
+}
+
+/// The disk was slow until ten seconds after noon. A read looks back five minutes, and there is one every five minutes. So
+/// the incident ends five to ten minutes after the disk is fast again.
 #[test]
-fn repeated_ysql_storage_waits_keep_one_request_episode_and_source_verified_conflict_evidence() {
-    let (source, rows) = crate::capture_fixtures::diagnostic_originals::ysql_storage_wait_evidence();
-    let [TelemetryRecord::Operational(row)] = rows.as_slice() else { panic!() };
+fn slow_storage_is_one_incident_for_its_node_until_five_minutes_show_none() {
+    let (source, rows) = ysql_storage_wait_evidence();
     let first = observe(&source, &rows, None, "ysql-storage");
-    let [episode] = &first.checkpoint.episodes[..] else { panic!("expected an incident for the request") };
+    let [episode] = &first.checkpoint.episodes[..] else { panic!("expected an incident for the node") };
     let DiagnosticSignal::OriginalObservation { condition: DiagnosticOriginalCondition::Provider { incident }, .. } =
         &episode.signal
     else {
         panic!()
     };
-    assert!(incident.original_detail(&source, &rows[0]).unwrap().contains("conflicting transaction"));
-    let without_conflict = YsqlStorageWaitEvidence { transaction_conflict: false, ..ysql_storage_wait() };
-    let repeated = ysql_storage_wait_row(&without_conflict, "2020-01-01T11:55:01Z", "2020-01-01T12:00:01Z");
-    let repeated = [TelemetryRecord::Operational(repeated)];
-    let second = observe(&source, &repeated, Some(&first.checkpoint), "ysql-storage-again");
-    assert_eq!(second.checkpoint.episodes.len(), 1);
-    assert_eq!(second.checkpoint.episodes[0].id, episode.id);
-    assert!(!incident.original_detail(&source, &repeated[0]).unwrap().contains("conflicting transaction"));
-    for change in ["wrong-node", "foreign-window", "coincident-label", "too-short", "duplicate"] {
+    assert!(incident.original_detail(&source, &rows[0]).unwrap().contains("In 30 of the last 300 seconds"));
+
+    let short = |request: &str| LongWait {
+        request_id: request.into(),
+        first: "2020-01-01T12:00:02Z".into(),
+        last: "2020-01-01T12:00:10Z".into(),
+        ..ysql_long_wait(WaitedFor::Storage { node: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".into(), slow_ms: 8_000 })
+    };
+    let others = ["22345678-1111-2222-3333-444444444444", "32345678-1111-2222-3333-444444444444"]
+        .map(|request| ysql_long_wait_row(&short(request), "2020-01-01T12:00:00Z", "2020-01-01T12:05:00Z"));
+    let next = ysql_read(&others, "2020-01-01T12:05:00Z", "2020-01-01T12:05:01Z");
+    assert!(observe(&next, &others, None, "short").revisions.is_empty(), "eight seconds alone open nothing");
+    let second = observe(&next, &others, Some(&first.checkpoint), "ysql-storage-again");
+    let [still] = &second.checkpoint.episodes[..] else { panic!("other requests wait for the same storage") };
+    assert_eq!((&still.id, still.lifecycle), (&episode.id, DiagnosticLifecycle::Active));
+
+    let quiet = ysql_read(&[], "2020-01-01T12:10:00Z", "2020-01-01T12:10:01Z");
+    let third = observe(&quiet, &[], Some(&second.checkpoint), "ysql-storage-over");
+    let [over] = &third.revisions[..] else { panic!("the storage has been fast for five minutes") };
+    assert_eq!((&over.episode.id, over.episode.lifecycle), (&episode.id, DiagnosticLifecycle::Resolved));
+}
+
+/// Several nodes can have a slow disk at the same time, and a wait for a row beside it is another trouble.
+#[test]
+fn each_slow_node_and_the_held_rows_have_an_incident_of_their_own() {
+    let [one, other] = ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"];
+    let slow = |node: &str| WaitedFor::Storage { node: node.into(), slow_ms: 40_000 };
+    let unknown = |slow_node| WaitedFor::Unknown { why: NotAsked::NotAllowed, waited_ms: 40_000, slow_node };
+    let waits =
+        [slow(one), slow(one), slow(other), WaitedFor::Row { waited_ms: 31_000 }, unknown(Some(other.to_owned()))];
+    let row_of = |request: u32, operation, why| {
+        let request_id = format!("{request:08x}-1111-2222-3333-444444444444");
+        let wait = LongWait { request_id, operation: Some(operation), ..ysql_long_wait(why) };
+        ysql_long_wait_row(&wait, "2020-01-01T11:55:00Z", "2020-01-01T12:00:00Z")
+    };
+    let rows: Vec<_> =
+        (1..).zip(waits).map(|(request, why)| row_of(request, YsqlStorageOperation::Write, why)).collect();
+    let opened = |rows: &[TelemetryRecord], id| {
+        observe(&ysql_read(rows, "2020-01-01T12:00:00Z", "2020-01-01T12:00:01Z"), rows, None, id).revisions.len()
+    };
+    assert_eq!(opened(&rows, "ysql-three"), 3);
+    // Healthy work shows each of them for as long: a large scan, a bulk load, and a function or a trigger for each row.
+    for operation in [YsqlStorageOperation::Read, YsqlStorageOperation::Flush, YsqlStorageOperation::Write] {
+        assert_eq!(opened(&[row_of(9, operation, unknown(None))], "ysql-unknown"), 0, "{operation:?}");
+    }
+}
+
+#[test]
+fn a_changed_long_wait_opens_nothing() {
+    let (source, rows) = ysql_storage_wait_evidence();
+    let [TelemetryRecord::Operational(row)] = rows.as_slice() else { panic!() };
+    for (name, value) in [
+        ("node", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
+        ("requested-end", "2020-01-01T13:00:00Z"),
+        ("waited-for", "other"),
+        ("last-sample", "2020-01-01T11:58:58Z"),
+        ("slow-ms", "0"),
+    ] {
         let mut invalid = row.clone();
         let culprit_core::ObservationBody::CounterSet(point) = &mut invalid.body else { panic!() };
-        match change {
-            "wrong-node" => {
-                point.identity.qualifiers.insert("node".into(), "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into());
-            }
-            "foreign-window" => {
-                point.properties.insert("requested-end".into(), "2020-01-01T13:00:00Z".into());
-            }
-            "coincident-label" => {
-                point.properties.insert("coincident-tserver-event".into(), "other".into());
-            }
-            "too-short" => {
-                point.properties.insert("middle-sample".into(), "2020-01-01T11:59:00Z".into());
-                point.properties.insert("last-sample".into(), "2020-01-01T11:59:02Z".into());
-            }
-            _ => {
-                point.properties.insert("middle-sample".into(), point.properties["first-sample"].clone());
-            }
-        }
+        let fields = if name == "node" { &mut point.identity.qualifiers } else { &mut point.properties };
+        assert!(fields.insert(name.into(), value.into()).is_some(), "{name}");
         invalid.key = point.key().unwrap();
         let invalid = TelemetryRecord::Operational(invalid);
-        assert!(DiagnosticOriginalCondition::from_record(&source, &invalid).is_none(), "{change}");
+        assert!(DiagnosticOriginalCondition::from_record(&source, &invalid).is_none(), "{name}");
     }
 }
 
@@ -914,15 +959,15 @@ fn polls_saw(server: &SourcePartition, process: u32, at: &str, known_by: KnownBy
 
 /// The fixture has samples of process 4711 from 11:58:58 to 11:59:28. It writes a single row.
 #[test]
-fn a_sampled_storage_wait_opens_no_second_incident_for_a_wait_that_has_one() {
-    let (source, rows) = crate::capture_fixtures::diagnostic_originals::ysql_storage_wait_evidence();
-    let opened = observe(&source, &rows, None, "storage-alone");
+fn a_sampled_wait_for_a_row_and_the_incident_of_the_polls_are_one_in_both_orders() {
+    let (source, rows) = ysql_held_row_evidence();
+    let opened = observe(&source, &rows, None, "row-alone");
     let [alone] = &opened.checkpoint.episodes[..] else { panic!("without the lock view it is the only sign") };
     assert_eq!(alone.goes_on_in, None);
     let polls_saw = |process, at, known_by| polls_saw(&source.partition, process, at, known_by);
     let after = |watch: PollWatch, rows: &[TelemetryRecord]| {
         let before = DiagnosticCheckpoint { watches: watch.into(), episodes: vec![], ..opened.checkpoint.clone() };
-        observe(&source, rows, Some(&before), "storage-after-a-poll").checkpoint.episodes.len()
+        observe(&source, rows, Some(&before), "row-after-a-poll").checkpoint.episodes.len()
     };
     let between = "2020-01-01T11:59:10Z";
     assert_eq!(after(polls_saw(4711, between, KnownBy::Name), &rows), 0, "the poll named who holds the lock");
@@ -934,10 +979,9 @@ fn a_sampled_storage_wait_opens_no_second_incident_for_a_wait_that_has_one() {
     assert_eq!(after(polls_saw(4712, between, KnownBy::Name), &rows), 1, "another session waited for that lock");
     assert_eq!(after(polls_saw(4711, "2020-01-01T11:58:57Z", KnownBy::Name), &rows), 1, "that wait was over by then");
 
-    let mut reading = ysql_storage_wait();
-    reading.request.operation = YsqlStorageOperation::Read;
-    let read = ysql_storage_wait_row(&reading, "2020-01-01T11:55:00Z", "2020-01-01T12:00:00Z");
-    let read = [TelemetryRecord::Operational(read)];
+    let held = WaitedFor::Row { waited_ms: 30_000 };
+    let reading = LongWait { operation: Some(YsqlStorageOperation::Read), ..ysql_long_wait(held) };
+    let read = [ysql_long_wait_row(&reading, "2020-01-01T11:55:00Z", "2020-01-01T12:00:00Z")];
     assert_eq!(after(polls_saw(4711, between, KnownBy::Name), &read), 0);
     assert_eq!(
         after(polls_saw(4711, between, KnownBy::Count), &read),
@@ -945,14 +989,17 @@ fn a_sampled_storage_wait_opens_no_second_incident_for_a_wait_that_has_one() {
         "a statement that reads has a name in the lock view"
     );
 
+    let (_, slow) = ysql_storage_wait_evidence();
+    assert_eq!(after(polls_saw(4711, between, KnownBy::Name), &slow), 1, "a lock doesn't explain a slow disk");
+
     // The poll came after the samples had opened an incident. That one ends with the name of the other.
     let before =
         DiagnosticCheckpoint { watches: polls_saw(4711, between, KnownBy::Name).into(), ..opened.checkpoint.clone() };
-    let next = observe(&source, &rows, Some(&before), "storage-again");
+    let next = observe(&source, &rows, Some(&before), "row-again");
     let [same] = &next.checkpoint.episodes[..] else { panic!("no second incident") };
     assert_eq!((&same.id, same.goes_on_in.as_ref().map(|case| case.id.clone())), (&alone.id, Some("c".repeat(64))));
     let without = DiagnosticCheckpoint { watches: Default::default(), ..next.checkpoint.clone() };
-    let later = observe(&source, &rows, Some(&without), "storage-once-more");
+    let later = observe(&source, &rows, Some(&without), "row-once-more");
     assert_eq!(later.checkpoint.episodes[0].goes_on_in, same.goes_on_in, "it stays");
 }
 

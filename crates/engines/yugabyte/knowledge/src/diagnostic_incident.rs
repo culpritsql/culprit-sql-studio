@@ -5,7 +5,7 @@ use crate::{
         ended_query::{EndedProcess, TooLargeFiles},
         incidents::FullNode,
     },
-    storage_wait::YsqlStorageRequest,
+    long_waits::{HeldRows, SlowStorage},
 };
 use culprit_check_kit::own_incidents;
 use culprit_model::MeasurementScope;
@@ -19,7 +19,10 @@ own_incidents! {
     #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
     #[engine_owners(api = culprit_model, fixed = culprit_yugabyte_portable::ID)]
     pub enum YugabyteDiagnosticIncident in YugabyteIncidentFamily, explained by Infallible, dated by YsqlTerminationObservation {
-        YsqlStorageWait { request: Box<YsqlStorageRequest> },
+        YsqlStorageWait(SlowStorage),
+        /// The samples show it, and no poll does: the lock view leaves some waits out for a moment, and it needs a right that
+        /// the login may not have. An incident of a poll takes it over.
+        YsqlLockWait(HeldRows),
         TserverMemoryLimit(FullNode),
         /// The limit that somebody chose ended queries of this node. It does what it is there for, so one is no incident.
         TempFileLimit(TooLargeFiles),

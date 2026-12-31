@@ -14,7 +14,7 @@ pub(super) const NOT_SCHEDULED: &[(EngineId, &str, &str, &[&str])] = &[
         YUGABYTE,
         "yugabyte.operational",
         NOT_MEASURED,
-        &["YsqlStorageWait", "YsqlTermination", "TserverMemoryLimit", "TempFileLimit"],
+        &["YsqlStorageWait", "YsqlLockWait", "YsqlTermination", "TserverMemoryLimit", "TempFileLimit"],
     ),
     (MYSQL, "mysql.replication", NOT_MEASURED, &["ChannelStopped"]),
     (MYSQL, "mysql.statement-counters", NOT_MEASURED, &["HeavyStatement", "FailingStatement", "MysqlDigestRegression"]),

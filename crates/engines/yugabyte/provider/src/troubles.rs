@@ -74,13 +74,17 @@ pub fn troubles_of(version: &'static str) -> Vec<Trouble> {
             })
         },
         Trouble {
-            title: "Query 6012345678901234567 was repeatedly sampled waiting for a storage read on node \
-                    3d2d9e10555b4ae2a683a8402505e411.",
+            title: "The storage of node 3d2d9e10555b4ae2a683a8402505e411 is slow, and requests wait for it.",
             who: &["It doesn't say which other work kept the storage busy."],
             ..trouble("YsqlStorageWait", "3d2d9e10555b4ae2a683a8402505e411", |node| {
-                // The limit is half a minute.
-                let one = |number, from, seconds| Request { number, from, waits: seconds * SECOND };
-                node.requests = vec![one(1, node.at.lasts_from - 9 * MINUTE, 29), one(2, node.at.lasts_from, 90)];
+                node.requests = one_below_the_limit_and_one_beyond(&node.at, "slow-disk");
+            })
+        },
+        Trouble {
+            title: "Requests on node 3d2d9e10555b4ae2a683a8402505e416 waited for rows that another transaction holds.",
+            who: &["The samples don't say which transaction that is."],
+            ..trouble("YsqlLockWait", "3d2d9e10555b4ae2a683a8402505e416", |node| {
+                node.requests = one_below_the_limit_and_one_beyond(&node.at, "held-row");
             })
         },
         Trouble {
@@ -156,16 +160,23 @@ fn trouble(version: &'static str, kind: &'static str, node: &'static str, change
     }
 }
 
-/// A request that waits for a table's rows.
+/// A request that stores a change.
 struct Request {
     number: u32,
     from: ServerTime,
     waits: Duration,
+    /// What its call to the storage waits for, as the statement about long waits names it.
+    call: &'static str,
 }
 
-/// The columns of a sample. The last three say which request it was.
-const SAMPLE: [&str; 10] =
-    ["at", "query", "component", "kind", "event", "weight", "node", "root_request", "origin_node", "process"];
+/// The limit is half a minute.
+fn one_below_the_limit_and_one_beyond(at: &Moment, call: &'static str) -> Vec<Request> {
+    let one = |number, from, seconds| Request { number, from, waits: seconds * SECOND, call };
+    vec![one(1, at.lasts_from - 9 * MINUTE, 29), one(2, at.lasts_from, 90)]
+}
+
+const SAMPLE: [&str; 7] = ["at", "query", "component", "kind", "event", "weight", "node"];
+const LONG_WAIT: [&str; 8] = ["node", "request", "query", "session_on", "shown", "process", "first", "last"];
 
 /// Everything that the views of a node show at one moment. A trouble changes some of it.
 struct Node {
@@ -238,9 +249,10 @@ impl Node {
             rows([bounds.into_iter().chain([("all_stats", some("t")), ("sampled_every", some(1_000))]).collect()])
         } else if has("FROM pg_catalog.yb_active_session_history(") && has(" AS weight") {
             let (start, end) = window();
-            // Only the question about long waits asks to which request a sample belongs.
-            let columns = if has(" AS root_request") { &SAMPLE[..] } else { &SAMPLE[..7] };
-            self.samples(columns, epoch(start)?.as_str(), epoch(end)?.as_str())
+            self.samples(epoch(start)?.as_str(), epoch(end)?.as_str())
+        } else if has("FROM pg_catalog.yb_active_session_history") && has("rpc_request_id AS call") {
+            let (start, end) = window();
+            self.long_waits(epoch(start)?.as_str(), epoch(end)?.as_str())
         } else if has("FROM pg_catalog.yb_terminated_queries") {
             let (start, end) = window();
             self.terminations(epoch(start)?.as_str(), epoch(end)?.as_str())
@@ -341,34 +353,63 @@ impl Node {
         ]
     }
 
-    /// One look in a second at each request that waits, the newest first.
-    fn samples(&self, columns: &[&'static str], from: &str, until: &str) -> Reply {
-        let mut shown = vec![];
-        for request in &self.requests {
-            for second in 0..=request.waits.as_secs() {
-                let at = request.from + Duration::from_secs(second);
-                if at <= self.at.now && (from..until).contains(&iso(at).as_str()) {
-                    shown.push((at, request.number));
-                }
-            }
-        }
-        shown.sort_by_key(|sample| std::cmp::Reverse(*sample));
-        let sample = |(at, number): (ServerTime, u32)| {
+    /// The looks at this request, one in a second.
+    fn looks_at<'a>(
+        &self,
+        request: &'a Request,
+        from: &'a str,
+        until: &'a str,
+    ) -> impl Iterator<Item = ServerTime> + 'a {
+        let now = self.at.now;
+        let looks = (0..=request.waits.as_secs()).map(|second| request.from + Duration::from_secs(second));
+        looks.filter(move |at| *at <= now && (from..until).contains(&iso(*at).as_str()))
+    }
+
+    /// The newest first.
+    fn samples(&self, from: &str, until: &str) -> Reply {
+        let mut shown: Vec<_> = self.requests.iter().flat_map(|request| self.looks_at(request, from, until)).collect();
+        shown.sort_by_key(|at| std::cmp::Reverse(*at));
+        let sample = |at: ServerTime| {
             let values = [
                 some(iso(at)),
                 some(ORDERS_OF_A_CUSTOMER),
                 some("YSQL"),
                 some("RPCWait"),
-                some("TableRead"),
+                some("StorageFlush"),
                 some("1"),
                 some(self.id),
-                some(format!("5b6f3c2e-8d14-4a57-9c1e-00000000000{number}")),
-                some(self.id),
-                some(4_710 + number),
             ];
-            columns.iter().copied().zip(values).collect::<Fields>()
+            iter::zip(SAMPLE, values).collect::<Fields>()
         };
-        rows_or(columns, shown.into_iter().map(sample))
+        rows_or(&SAMPLE, shown.into_iter().map(sample))
+    }
+
+    /// The call of each request that waited, and then its session, which shows for as long that it stores its changes.
+    fn long_waits(&self, from: &str, until: &str) -> Reply {
+        let seen = |request| {
+            let looks: Vec<_> = self.looks_at(request, from, until).collect();
+            let (first, last) = (*looks.first()?, *looks.last()?);
+            // The statement leaves out what is shorter.
+            ((last - first).num_seconds() >= 5).then_some((request, first, last))
+        };
+        let seen: Vec<_> = self.requests.iter().filter_map(seen).collect();
+        let line =
+            |(request, first, last): &(&Request, ServerTime, ServerTime), shown: &str, process: Option<String>| {
+                let values = [
+                    some(self.id),
+                    some(format!("5b6f3c2e-8d14-4a57-9c1e-00000000000{}", request.number)),
+                    some(ORDERS_OF_A_CUSTOMER),
+                    some(self.id),
+                    some(shown),
+                    process,
+                    some(iso(*first)),
+                    some(iso(*last)),
+                ];
+                iter::zip(LONG_WAIT, values).collect::<Fields>()
+            };
+        let calls = seen.iter().map(|one| line(one, one.0.call, None));
+        let sessions = seen.iter().map(|one| line(one, "StorageFlush", some(4_710 + one.0.number)));
+        rows_or(&LONG_WAIT, calls.chain(sessions))
     }
 
     fn terminations(&self, from: &str, until: &str) -> Reply {

@@ -448,7 +448,7 @@ def binding_owners():
         """.split()),
         "yugabyte-knowledge": frozenset(name + ".ts" for name in """
             DocdbIndex DocdbTable DocdbStatementMetrics StatementRetryCounts YsqlIndexBuildProgress YsqlMaintenanceProgressObservation
-            YsqlStorageOperation YugabyteDiagnosticIncident YugabyteIncidentFamily YsqlStorageRequest YsqlTerminationObservation YugabyteFact
+            YugabyteDiagnosticIncident YugabyteIncidentFamily YsqlTerminationObservation YugabyteFact
             YugabyteReport YugabyteReportKind
         """.split()),
         "clickhouse-knowledge": frozenset({"clickhouse-observation-sources.json"} | {name + ".ts" for name in """

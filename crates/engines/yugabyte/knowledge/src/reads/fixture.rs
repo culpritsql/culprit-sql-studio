@@ -47,7 +47,7 @@ impl NoticeRead for Reader {
     }
 }
 
-pub(super) fn row(fields: &[(&str, Option<&str>)]) -> Row {
+pub(crate) fn row(fields: &[(&str, Option<&str>)]) -> Row {
     Row::from_fields(fields.iter().map(|(key, value)| ((*key).into(), value.map(str::to_owned))))
 }
 pub(super) fn probe(changes: &[(&str, Option<&str>)]) -> Row {
@@ -69,6 +69,14 @@ pub(super) fn probe(changes: &[(&str, Option<&str>)]) -> Row {
     ]);
     fields.extend(changes.iter().copied());
     row(&fields.into_iter().collect::<Vec<_>>())
+}
+/// What a node says about itself, with so many of its 1,000 bytes in use.
+pub(super) fn measured(id: &str, tracked: &str) -> Row {
+    let known = [("cpu_user", "0.1"), ("cpu_system", "0.1"), ("total", "4000"), ("available", "2000")];
+    let memory = [("free", "1000"), ("tracked", tracked), ("hard_limit", "1000"), ("soft_limit", "850")];
+    let named = [("uuid", id), ("status", "OK")];
+    let fields = [&named[..], &known, &memory].concat();
+    row(&fields.iter().map(|(name, value)| (*name, Some(*value))).collect::<Vec<_>>())
 }
 /// The node's answer to how many statements it has and how much work gets one of them a place.
 pub(super) fn survey(statements: &str) -> Row {

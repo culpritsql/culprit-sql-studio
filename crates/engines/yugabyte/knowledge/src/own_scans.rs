@@ -3,15 +3,15 @@
 use crate::{
     YugabyteCheck,
     evidence::{
-        YB_SERVERS_METRICS_SOURCE, YB_TERMINATED_QUERIES_SOURCE, YugabyteFact,
+        YB_SERVERS_METRICS_SOURCE, YB_TERMINATED_QUERIES_SOURCE, YSQL_ASH_SOURCE, YugabyteFact,
         rows::{OwnRow, ended_query},
         ysql_operational_node,
     },
+    long_waits::LONG_WAITS_SOURCE,
     operational::{OperationalRead, Unsampled, active_samples},
     reads::terminations,
     saved_nodes::SavedNodes,
     scan_sources::{ACTIVITY_HISTORY, TERMINATIONS},
-    storage_wait::YSQL_ASH_SOURCE,
     terminated_queries::subject_key,
 };
 use culprit_check_kit::SharedCheck;
@@ -120,6 +120,7 @@ const DECIDED: &[(&str, RowUse)] = &[
     (YB_SERVERS_METRICS_SOURCE, RowUse::Judged(&[YugabyteCheck::TerminatedQueries.name()])),
     (YB_TERMINATED_QUERIES_SOURCE, RowUse::Judged(&[YugabyteCheck::TerminatedQueries.name()])),
     (YSQL_ASH_SOURCE, RowUse::Judged(&[SharedCheck::SampledShare.name()])),
+    (LONG_WAITS_SOURCE, RowUse::EvidenceOnly(EvidenceUse::Incidents)),
 ];
 
 /// What this node saw in the minutes before the capture.

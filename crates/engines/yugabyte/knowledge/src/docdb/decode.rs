@@ -79,9 +79,6 @@ impl crate::DocdbRead {
                 kind: row.value("kind")?.map(str::to_owned),
                 event: row.text("event")?,
                 weight: row.real("weight")?.filter(|weight| *weight > 0.0).ok_or_else(invalid)?,
-                root_request: (row.0)("root_request").flatten().map(str::to_owned),
-                origin_node: (row.0)("origin_node").flatten().map(NodeId::parse).transpose()?,
-                process: (row.0)("process").flatten().map(|pid| pid.parse().map_err(|_| invalid())).transpose()?,
             }),
             Self::Terminations => YugabyteRow::Terminations(TerminationRow {
                 query: row.number("query")?,

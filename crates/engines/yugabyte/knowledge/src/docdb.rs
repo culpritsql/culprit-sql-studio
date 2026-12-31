@@ -8,8 +8,14 @@ use culprit_yugabyte_portable::reports::TerminationReason;
 
 mod decode;
 
-use crate::own_node::OwnNode;
-use crate::probe::{ALL_STATS, AshRequests, timestamp};
+use crate::{
+    long_waits::{
+        HELD_ROW, LONG_CALL_SECONDS, LONG_ROW_WAIT_SECONDS, SHOWS_ROW, SHOWS_STORAGE, SLOW_STORAGE,
+        YsqlStorageOperation,
+    },
+    own_node::OwnNode,
+    probe::{ALL_STATS, AshRequests, timestamp},
+};
 const MAX_NODES: u32 = 1_000;
 const MAX_ACTIVITY: u32 = 10_000;
 const MAX_HISTORY: u32 = 1_000;
@@ -97,10 +103,6 @@ pub struct ActivityRow {
     pub kind: Option<String>,
     pub event: String,
     pub weight: f64,
-    pub root_request: Option<String>,
-    pub origin_node: Option<NodeId>,
-    /// The number of the process that runs the request.
-    pub process: Option<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]
@@ -314,6 +316,9 @@ impl Window {
 /// What the node that answers has sampled itself. The function goes only through the time that it is asked for.
 const LOCAL_SAMPLES: &str = "pg_catalog.yb_active_session_history(to_timestamp((($1::text[])[1])::float8),to_timestamp((($1::text[])[2])::float8))";
 
+/// The samples of all nodes. Only a login that may turn on the global views can ask for them.
+const ALL_SAMPLES: &str = "pg_catalog.\"gv$yb_active_session_history\"";
+
 fn samples_of(visibility: Visibility) -> String {
     match visibility {
         Visibility::OwnRole(id) => format!("ysql_userid={id}"),
@@ -336,7 +341,7 @@ pub fn activity_sql(
 ) -> (String, Vec<String>) {
     let mut params = vec![window.start.to_string(), window.end.to_string()];
     let (relation, node) = match population {
-        Population::Cluster => ("pg_catalog.\"gv$yb_active_session_history\"", "server_uuid::text"),
+        Population::Cluster => (ALL_SAMPLES, "server_uuid::text"),
         Population::Local(node) => {
             params.push(local_node_param(node));
             (LOCAL_SAMPLES, "(($1::text[])[3])::text")
@@ -355,13 +360,24 @@ pub fn activity_sql(
     (sql, params)
 }
 
-/// The requests that waited for a table for so long that it can be an incident, the longest first. The history has only the
-/// newest samples, and on a busy node those cover a few seconds. Each wait comes with its first two moments and its last
-/// one, and with the same three of those at which it waited for another transaction. That is all that proves it.
+/// Whose samples a question about long waits is for.
+pub enum LongWaits<'a> {
+    /// Those that this node took of its own sessions, and of the calls to its storage from any node.
+    OfThisNode(Option<&'a NodeId>),
+    /// Those that all nodes took of the calls of these requests.
+    OfRequests(&'a [&'a str]),
+}
+
+/// A line for each call that waited long, and one for each time in which a session showed the same wait long enough
+/// without anything else between. The calls come first, because only they say why, and of each the longest ones. The
+/// history has only the newest samples, and on a busy node those cover a few seconds, so the server itself looks for them.
 ///
-/// None on a server whose samples don't say to which request they belong. Binds `[start, end, node]` via `$1::text[]`.
+/// Without "nothing else between", a loop that quickly changes one row after the other would look like one long wait.
+///
+/// None on a server whose samples don't say to which request they belong. Binds `[start, end, node or requests]` via
+/// `$1::text[]`. Those are constants for the server, so each node looks through its own samples and sends only the result.
 pub fn long_waits_sql(
-    node: Option<&NodeId>,
+    whose: &LongWaits<'_>,
     visibility: Visibility,
     database_oid: u32,
     window: &Window,
@@ -373,44 +389,66 @@ pub fn long_waits_sql(
         AshRequests::Named => "NULL::text",
         AshRequests::WithSession => "pid::text",
     };
+    let names = |events: &[&str]| events.iter().map(|event| format!("'{event}'")).collect::<Vec<_>>().join(",");
+    let sessions = names(&YsqlStorageOperation::ALL.map(YsqlStorageOperation::event));
+    let calls = names(&[&SLOW_STORAGE[..], &[HELD_ROW]].concat());
+    let calls = format!("wait_event_component='TServer' AND wait_event IN ({calls})");
+    let (relation, node, picked, bound) = match whose {
+        LongWaits::OfThisNode(node) => (
+            LOCAL_SAMPLES,
+            "(($1::text[])[3])::text",
+            format!("(wait_event_component='YSQL' OR {calls})"),
+            local_node_param(*node),
+        ),
+        LongWaits::OfRequests(requests) => (
+            ALL_SAMPLES,
+            "server_uuid::text",
+            format!("{calls} AND root_request_id=ANY(pg_catalog.string_to_array((($1::text[])[3])::text,',')::uuid[])"),
+            requests.join(","),
+        ),
+    };
     let role = samples_of(visibility);
     let limit = limit.clamp(1, MAX_ACTIVITY) + 1;
-    let seconds = crate::storage_wait::MIN_SAMPLE_SPAN_SECONDS;
-    let sql = format!(
-        "WITH samples AS MATERIALIZED (
-            SELECT DISTINCT sample_time,query_id,root_request_id,top_level_node_id,wait_event_component,wait_event_type,wait_event,
-                {process} AS process
-            FROM {LOCAL_SAMPLES} WHERE ysql_dbid={database_oid} AND sample_time>=to_timestamp((($1::text[])[1])::float8)
-            AND sample_time<to_timestamp((($1::text[])[2])::float8) AND {role} AND query_id NOT BETWEEN 0 AND 12
-            AND (wait_event_component,wait_event_type,wait_event) IN (('YSQL','RPCWait','TableRead'),('YSQL','RPCWait','TableWrite'),
-                ('TServer','Lock','ConflictResolution_WaitOnConflictingTxns'))),
-        waits AS (
-            SELECT query_id,root_request_id,wait_event,max(sample_time)-min(sample_time) AS lasted FROM samples
-            WHERE wait_event_component='YSQL' GROUP BY query_id,root_request_id,wait_event
-            HAVING count(*)>=3 AND max(sample_time)-min(sample_time)>=interval '{seconds} seconds'
-            ORDER BY lasted DESC,root_request_id,wait_event LIMIT {limit}),
-        moments AS (
-            SELECT w.*,s.sample_time,EXISTS(SELECT 1 FROM samples AS c WHERE c.wait_event_component='TServer' AND c.query_id=w.query_id
-                AND c.root_request_id=w.root_request_id AND c.sample_time=s.sample_time) AS conflicts
-            FROM waits AS w JOIN samples AS s USING (query_id,root_request_id,wait_event)),
-        ranked AS (
-            SELECT moments.*,dense_rank() OVER (PARTITION BY query_id,root_request_id,wait_event ORDER BY sample_time) AS nth,
-                dense_rank() OVER (PARTITION BY query_id,root_request_id,wait_event ORDER BY sample_time DESC) AS nth_last,
-                dense_rank() OVER (PARTITION BY query_id,root_request_id,wait_event,conflicts ORDER BY sample_time) AS nth_alike,
-                dense_rank() OVER (PARTITION BY query_id,root_request_id,wait_event,conflicts ORDER BY sample_time DESC) AS nth_alike_last
-            FROM moments),
-        proof AS (
-            SELECT query_id,root_request_id,sample_time,max(lasted) AS lasted FROM ranked
-            WHERE nth<=2 OR nth_last=1 OR conflicts AND (nth_alike<=2 OR nth_alike_last=1)
-            GROUP BY query_id,root_request_id,sample_time)
-        SELECT {} AS at,query_id::text AS query,s.wait_event_component AS component,s.wait_event_type AS kind,s.wait_event AS event,
-            '1' AS weight,(($1::text[])[3])::text AS node,root_request_id::text AS root_request,s.top_level_node_id::text AS origin_node,
-            s.process
-        FROM samples AS s JOIN proof AS p USING (query_id,root_request_id,sample_time)
-        ORDER BY p.lasted DESC,root_request_id,sample_time,s.wait_event LIMIT {limit}",
-        iso("sample_time")
+    let samples = format!(
+        "SELECT sample_time,{node} AS node,root_request_id::text AS request,query_id::text AS query,
+            top_level_node_id::text AS session_on,{process} AS process,wait_event_component AS component,wait_event AS event,
+            rpc_request_id AS call
+        FROM {relation} WHERE ysql_dbid={database_oid} AND sample_time>=to_timestamp((($1::text[])[1])::float8)
+        AND sample_time<to_timestamp((($1::text[])[2])::float8) AND {role} AND query_id NOT BETWEEN 0 AND 12 AND {picked}"
     );
-    Some((sql, vec![window.start.to_string(), window.end.to_string(), local_node_param(node)]))
+    let calls_in = |samples: &str| {
+        format!(
+            "SELECT node,request,query,session_on,shown,NULL::text AS process,min(sample_time) AS first,max(sample_time) AS last
+            FROM (SELECT *,CASE event WHEN '{HELD_ROW}' THEN '{SHOWS_ROW}' ELSE '{SHOWS_STORAGE}' END AS shown FROM {samples}
+                WHERE component='TServer') AS of_calls
+            GROUP BY node,request,query,session_on,shown,call
+            HAVING max(sample_time)-min(sample_time)>=CASE shown WHEN '{SHOWS_ROW}' THEN interval '{LONG_ROW_WAIT_SECONDS} seconds'
+                ELSE interval '{LONG_CALL_SECONDS} seconds' END"
+        )
+    };
+    let long = format!("HAVING max(sample_time)-min(sample_time)>=interval '{LONG_CALL_SECONDS} seconds'");
+    let waits = match whose {
+        LongWaits::OfRequests(_) => calls_in(&format!("({samples}) AS samples")),
+        // The same event has the same difference of its two numbers until another one comes between. Only the few requests
+        // that can have a long wait are sorted for that.
+        LongWaits::OfThisNode(_) => format!(
+            "WITH samples AS ({samples}) {} UNION ALL
+            SELECT node,request,query,session_on,event,process,min(sample_time),max(sample_time)
+            FROM (SELECT *,row_number() OVER (PARTITION BY request,process ORDER BY sample_time,event)
+                    -row_number() OVER (PARTITION BY request,process,event ORDER BY sample_time) AS stretch
+                FROM samples WHERE component='YSQL' AND request IN (SELECT request FROM samples
+                    WHERE component='YSQL' AND event IN ({sessions}) GROUP BY request {long})) AS of_sessions
+            WHERE event IN ({sessions}) GROUP BY node,request,query,session_on,event,process,stretch {long}",
+            calls_in("samples")
+        ),
+    };
+    let sql = format!(
+        "SELECT node,request,query,session_on,shown,process,{} AS first,{} AS last FROM ({waits}) AS waits
+        ORDER BY shown IN ({sessions}),last-first DESC,request,shown,first LIMIT {limit}",
+        iso("first"),
+        iso("last")
+    );
+    Some((sql, vec![window.start.to_string(), window.end.to_string(), bound]))
 }
 
 pub fn termination_permission(visibility: Visibility) -> String {
@@ -516,18 +554,26 @@ mod tests {
         ));
         assert!(local.contains("sample_time<to_timestamp((($1::text[])[2])::float8) AND ysql_userid=8"));
         assert!(local.ends_with("LIMIT 10001"));
-        let waits = |requests| long_waits_sql(None, Visibility::OwnRole(8), 42, &window, requests, 10);
+        let waits =
+            |requests| long_waits_sql(&LongWaits::OfThisNode(None), Visibility::OwnRole(8), 42, &window, requests, 10);
         assert!(waits(AshRequests::Unknown).is_none());
         for (requests, names_the_session) in [(AshRequests::Named, false), (AshRequests::WithSession, true)] {
             let (sql, params) = waits(requests).unwrap();
-            assert!(
-                sql.contains(LOCAL_SAMPLES) && sql.contains("root_request_id") && sql.contains("top_level_node_id")
-            );
-            assert!(
-                sql.contains("ysql_userid=8") && sql.contains(">=interval '5 seconds'") && sql.ends_with("LIMIT 11")
-            );
+            assert!(sql.contains(LOCAL_SAMPLES) && sql.contains("ysql_userid=8") && sql.ends_with("LIMIT 11"));
             assert_eq!((sql.contains("pid::text AS process"), &params), (names_the_session, &local_params));
         }
+        // Every wait of a session, or nobody would notice what lies between two of the same kind.
+        let (here, _) = waits(AshRequests::WithSession).unwrap();
+        assert!(here.contains("(wait_event_component='YSQL' OR wait_event_component='TServer' AND wait_event IN ("));
+        assert!(here.contains("event,process,stretch HAVING max(sample_time)-min(sample_time)>=interval '5 seconds'"));
+        let both = ["12345678-1111-2222-3333-444444444444", "77777777-1111-2222-3333-444444444444"];
+        let of_all = LongWaits::OfRequests(&both);
+        let (sql, params) =
+            long_waits_sql(&of_all, Visibility::OwnRole(8), 42, &window, AshRequests::WithSession, 10).unwrap();
+        assert!(sql.contains(ALL_SAMPLES) && sql.contains("ysql_userid=8") && !sql.contains(both[0]));
+        assert!(!sql.contains("now()") && !sql.contains("clock_timestamp()"), "no node would filter by itself");
+        assert!(!sql.contains("'YSQL'") && !sql.contains("WITH samples"), "only the calls of these requests");
+        assert_eq!(params, [start.to_string(), end.to_string(), both.join(",")]);
         assert_eq!(local_params, [start.to_string(), end.to_string(), "unknown".to_owned()]);
         let (cluster, cluster_params) =
             activity_sql(Population::Cluster, Visibility::AllStatistics, 42, &window, 10_000);
