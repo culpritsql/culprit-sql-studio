@@ -621,7 +621,7 @@ fn verified(unchanged: Result<bool>) -> Result<()> {
 /// The number of bound values, of questions about a lock and the row limit follow the budget and the rows that came before,
 /// and so do the amounts of work that a digest has to pass. A poll writes the name of its database into the text.
 fn shape(sql: &str) -> String {
-    let mut text = sql.replace("='shop'", "=?");
+    let mut text = sql.replace("CAST('shop' AS BINARY)", "CAST(? AS BINARY)");
     // The limit of an answer about one session also stands in the lists inside.
     for before in [">", " LIMIT "] {
         let mut parts = text.split(before);

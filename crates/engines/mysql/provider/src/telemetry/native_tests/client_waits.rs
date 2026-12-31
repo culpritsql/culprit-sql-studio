@@ -12,7 +12,7 @@ use std::time::Duration;
 const LONG: Duration = Duration::from_secs(52);
 const BETWEEN: Duration = Duration::from_secs(10);
 /// Longer than this test.
-const PATIENT: u32 = 600;
+pub(super) const PATIENT: u32 = 600;
 const IMPATIENT: u32 = 5;
 const SIXTEEN: &str =
     "(SELECT 0 UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 UNION ALL SELECT 5
@@ -20,7 +20,12 @@ const SIXTEEN: &str =
     UNION ALL SELECT 12 UNION ALL SELECT 13 UNION ALL SELECT 14 UNION ALL SELECT 15)";
 
 /// The session of a client that asks for 256 MB and waits so long after each row.
-async fn client(opts: &OptsBuilder, name: &str, limit: u32, waits: Duration) -> (String, tokio::task::JoinHandle<()>) {
+pub(super) async fn client(
+    opts: &OptsBuilder,
+    name: &str,
+    limit: u32,
+    waits: Duration,
+) -> (String, tokio::task::JoinHandle<()>) {
     let mut conn = Conn::new(opts.clone()).await.unwrap();
     conn.query_drop(format!("SET SESSION net_write_timeout={limit}")).await.unwrap();
     let id = conn.id().to_string();
@@ -121,13 +126,18 @@ async fn a_client_that_takes_no_rows_is_told_from_a_slow_one_by_the_rows_that_th
     admin.disconnect().await.unwrap();
 }
 
-/// The rows that the poll reads, with the types of their columns. The scripted servers of other tests answer like this.
-async fn print_the_answer(admin: &mut Conn, version: &str) {
+/// The rows of those who wait for their client, as the poll reads them.
+pub(super) async fn waiting_clients(admin: &mut Conn, version: &str) -> Vec<mysql_async::Row> {
     let poll = DECLARED.iter().find(|read| read.id == "mysql.activity").unwrap();
     let statements = poll.statements(Server { flavor: Flavor::of_version(version), version }).unwrap();
     let clients = statements.iter().find(|sql| sql.contains("session_connect_attrs")).unwrap();
     let clients = culprit_mysql_knowledge::activity::of_database(clients, "culprit_smoke").unwrap();
-    let rows: Vec<mysql_async::Row> = admin.query(clients).await.unwrap();
+    admin.query(clients).await.unwrap()
+}
+
+/// They are printed with the types of their columns. The scripted servers of other tests answer like this.
+async fn print_the_answer(admin: &mut Conn, version: &str) {
+    let rows = waiting_clients(admin, version).await;
     assert!(rows.len() >= 2, "{version}: {rows:?}");
     for row in rows {
         for (at, column) in row.columns_ref().iter().enumerate() {

@@ -38,6 +38,7 @@ mod left_behind;
 mod live_plan;
 mod lock_events;
 mod own_sessions;
+mod same_name;
 mod second_look;
 
 pub(in crate::telemetry) fn fixture() -> crate::MysqlProvider {
