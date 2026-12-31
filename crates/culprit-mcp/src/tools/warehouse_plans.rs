@@ -422,7 +422,7 @@ mod tests {
                         ["private-check", "private-check", "other-check"],
                     ),
                     limitations: vec![],
-                    at_the_server: None,
+                    at_the_server: Some("Open on its server pool-1: Memory is full.".into()),
                     telemetry: None,
                 }
                 .into_row(),
@@ -469,6 +469,7 @@ mod tests {
         let fleet_json = body(&fleet_res);
         assert_eq!(fleet_json["rows"][0]["connection_alias"], "orders-prod");
         assert_eq!(fleet_json["rows"][0]["active_incidents"], 1);
+        assert_eq!(fleet_json["rows"][0]["at_the_server"], "Open on its server pool-1: Memory is full.");
         assert_eq!(fleet_json["rows"][0]["input_read_complete"], true);
         assert_eq!(fleet_json["rows"][0]["output_coverage"]["findings"]["state"], "evaluated");
         assert_eq!(fleet_json["rows"][0]["incidents_omitted"], 1);
