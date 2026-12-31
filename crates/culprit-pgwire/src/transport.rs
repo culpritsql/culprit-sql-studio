@@ -107,9 +107,10 @@ impl ObservedSession {
         &self.client
     }
 
-    /// Transfer the client to the caller's owned read loop. The driver keeps the route lease until shutdown.
-    pub fn into_reader(self) -> (Client, Arc<AtomicU64>) {
-        (self.client.raw, self.notices)
+    /// Transfer the client to the caller's owned read loop. The driver keeps the route lease until shutdown. The handle hangs
+    /// up on a server that owes nothing but its readiness.
+    pub fn into_reader(self) -> (Client, Arc<AtomicU64>, tokio::task::AbortHandle) {
+        (self.client.raw, self.notices, self.connection.abort_handle())
     }
 
     #[cfg(any(test, feature = "native-test-support"))]
@@ -193,6 +194,10 @@ impl WireClient {
     }
 }
 
+/// How long a session may take to get ready for its next statement after the server has ended one with an error. Nothing runs
+/// in that time, so nobody asks for a stop. PostgreSQL is ready at once. YugabyteDB first waits until its node knows the
+/// newest catalog, and hears of it once a second: of 12,983 reads the slowest got ready after 1,022 ms.
+pub const READY_AFTER_ERROR: Duration = Duration::from_secs(2);
 /// How often the server is asked to stop what a session runs, until it has.
 const STOP_INTERVAL: Duration = Duration::from_millis(500);
 /// A connection that hangs must leave time to ask once more. A slow TLS handshake still fits.

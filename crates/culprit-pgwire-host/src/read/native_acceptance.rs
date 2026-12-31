@@ -15,9 +15,10 @@ async fn runs_out_of_time(reader: &mut ReadSession, sql: &str, limit: Duration) 
 }
 
 pub async fn timeout_confirmed(connector: &Connector) -> ClientReadMetrics {
-    const LIMIT: Duration = Duration::from_secs(3);
-    // The answer has to come within a tenth of it. Of 31,576 on servers with a lot of work, the latest came after 67 ms.
+    // The error has to come within a tenth of the limit. Of 31,576 on servers with a lot of work, the latest came after 67 ms.
     const SHORTER: Duration = Duration::from_secs(2);
+    // The session may get ready later than that, and it still has to show which of the two limits it has.
+    const LIMIT: Duration = Duration::from_secs(5);
     let mut reader = ReadSession::new(
         connector.clone(),
         CollectionBudget {
@@ -39,7 +40,10 @@ pub async fn timeout_confirmed(connector: &Connector) -> ClientReadMetrics {
     reader.query("SELECT pg_catalog.set_config('statement_timeout', '2s', false)", 1).await.unwrap();
     culprit_protocol::text_query::TimedQuery::server_stops_after(&mut reader, SHORTER);
     let took = runs_out_of_time(&mut reader, "SELECT pg_catalog.pg_sleep(30) AS shorter", SHORTER).await;
-    assert!(took < LIMIT, "the server still has its first limit");
+    assert!(
+        SHORTER + culprit_pgwire::READY_AFTER_ERROR < LIMIT && took < LIMIT,
+        "the server still has its first limit"
+    );
     assert_eq!(reader.connection_generation(), Some(1));
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     let metrics = reader.metrics().unwrap();

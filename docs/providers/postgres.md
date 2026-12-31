@@ -115,7 +115,7 @@ A normal PostgreSQL scan opens up to four sessions at once. The primary session 
 | Normal scan | Read-only sessions use a catalog search path, a 2-second lock timeout and a 20-second statement timeout. A standard result retains up to 10,000 rows and 8 MiB of data. |
 | Interactive observation | The interactive session uses a 10-second statement timeout. |
 | Background telemetry | Each capture uses its recipe’s query, byte and time limits. It disables parallel workers for its session. |
-| Cancellation | The driver retires an interrupted session. It drains the response to `ReadyForQuery` or marks shutdown as unconfirmed, which blocks subsequent background polls. |
+| Cancellation | The driver retires an interrupted session. The server's own answer proves that the statement has ended: its error, or `ReadyForQuery` after the rows. Without one, shutdown is unconfirmed, which blocks subsequent background polls. |
 
 ### Background telemetry (`culprit collect`)
 

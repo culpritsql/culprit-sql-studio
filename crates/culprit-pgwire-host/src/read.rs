@@ -147,6 +147,8 @@ pub struct ReadSession {
     fence: culprit_read::ReadFence,
     metrics: ReadMetricsRecorder,
     notices: Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,
+    /// Hangs up on a server that doesn't get ready.
+    driver: Option<tokio::task::AbortHandle>,
     observation: Option<ReaderObservation<ClientReadMetrics>>,
     connection_work: Option<culprit_read::ReadConnectionRecorder>,
     first_query_attempt: Option<culprit_read::ReadConnectionAttemptRecorder>,
@@ -195,6 +197,7 @@ impl ReadSession {
             fence,
             metrics: ReadMetricsRecorder::with_grammar(grammar),
             notices: None,
+            driver: None,
             observation,
             connection_work,
             first_query_attempt: None,
@@ -356,8 +359,8 @@ impl ReadSession {
                 if let Some(attempt) = &attempt {
                     attempt.acquired(self.connection_generation);
                 }
-                let (client, notices) = session.into_reader();
-                self.notices = Some(notices);
+                let (client, notices, driver) = session.into_reader();
+                (self.notices, self.driver) = (Some(notices), Some(driver));
                 client
             }),
             None => {
@@ -415,6 +418,7 @@ impl ReadSession {
         self.active = Some(tokio::spawn(
             owned::ReadTask {
                 client,
+                driver: self.driver.clone(),
                 connector: self.connector.clone(),
                 request: owned::ReadRequest {
                     before: self.connector.policy().before_each_read.filter(|_| self.initialized),
@@ -423,6 +427,7 @@ impl ReadSession {
                     byte_limit,
                     timeout,
                     server_limit: self.server_limit,
+                    deadline: self.deadline(),
                     dispatch,
                     profile: self.profile.clone(),
                 },

@@ -1362,8 +1362,11 @@ polling omits query text. Definition collection has a separate cadence.
 Catalog export avoids expression deparsing and physical relation-size functions. Unavailable
 definitions remain explicit. The [read session](../crates/culprit-pgwire-host/src/read.rs) owns
 its native client, driver and SSH route through completion or cancellation. A CancelRequest asks
-the server to stop. The original response must reach ReadyForQuery to prove completion. An
-interrupted client is discarded. Unconfirmed shutdown blocks further work on that connector.
+the server to stop. Only the original response proves completion: with the server's error, or
+with ReadyForQuery after its rows. After an error the session has two seconds of its own to get
+ready for the next statement. Nothing runs in that time, so nobody asks for a stop, and a session
+that isn't ready by then is closed. An interrupted client is discarded. Unconfirmed shutdown
+blocks further work on that connector.
 
 The cleanup reader retains native session, transaction, prepared-transaction and slot lifetimes separately.
 `RetentionObservation` names each native horizon and the cleanup classes it protects; current-database data,

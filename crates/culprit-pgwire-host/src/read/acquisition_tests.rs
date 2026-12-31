@@ -326,6 +326,129 @@ async fn a_session_goes_on_after_a_statement_that_the_server_ended_at_its_own_li
     assert_eq!(reader.connection_generation(), None);
 }
 
+/// The error ends the statement, and the session gets ready for the next one later. Nobody stops anything meanwhile.
+#[tokio::test]
+async fn a_session_that_gets_ready_late_after_an_error_goes_on() {
+    use culprit_pgwire::scripted_server::{Reply, Server};
+    const LIMIT: Duration = Duration::from_secs(3);
+    // Longer than the server has for its error.
+    const LATER: Duration = Duration::from_millis(800);
+    let server = Server::start(|sql| match sql {
+        sql if sql.contains("slow") => Reply::ReadyAfter(LATER, Reply::TimeOutAfter(LIMIT).into()),
+        sql if sql.contains("refused") => Reply::ReadyAfter(LATER, Reply::Refuse("42501").into()),
+        _ => Reply::Empty,
+    })
+    .await;
+    let budget = CollectionBudget { statement_timeout_ms: LIMIT.as_millis() as u32, ..Default::default() };
+    for (sql, with_a_list) in [("slow", false), ("refused", false), ("slow $1", true), ("refused $1", true)] {
+        let mut reader = ReadSession::new(crate::connect::loopback(server.port), budget.clone());
+        reader.query("first", 1).await.unwrap();
+        let started = Instant::now();
+        let error = match with_a_list {
+            true => reader.query_array_rows(sql, ArrayParameter::Text(vec![]), 1).await.unwrap_err(),
+            false => reader.query(sql, 1).await.unwrap_err(),
+        };
+        assert!(started.elapsed() >= LATER, "{sql}: the next statement doesn't wait for it");
+        if sql.contains("slow") {
+            assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
+            assert_eq!(error.hint.unwrap(), culprit_model::t!("provider.pgwire.error.at_its_limit_hint"));
+        } else {
+            assert_eq!(error.code, culprit_model::ErrorCode::PermissionDenied);
+        }
+        assert_eq!(reader.connection_generation(), Some(1), "{sql}");
+        assert!(reader.query("next", 1).await.unwrap().is_empty());
+        assert_eq!(reader.connection_generation(), Some(1), "{sql}");
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    }
+    assert_eq!(server.stops(), [""; 0], "nothing ran that somebody could stop");
+}
+
+/// A server whose answer to "refused" is an error, and that never gets ready for the next statement of that session.
+async fn never_ready() -> culprit_pgwire::scripted_server::Server {
+    use culprit_pgwire::scripted_server::{Reply, Server};
+    Server::start(|sql| match sql.contains("refused") {
+        true => Reply::ReadyAfter(Duration::MAX, Reply::Refuse("42501").into()),
+        false => Reply::Empty,
+    })
+    .await
+}
+
+/// It is closed then, and not later than the read may take. That is no statement of which nobody knows whether it runs.
+#[tokio::test]
+async fn a_session_that_never_gets_ready_after_an_error_is_closed_without_a_doubt() {
+    use culprit_pgwire::READY_AFTER_ERROR;
+    let server = never_ready().await;
+    let budget = CollectionBudget { statement_timeout_ms: 1_000, total_timeout_ms: 1_000, ..Default::default() };
+    let mut reader = ReadSession::new(crate::connect::loopback(server.port), budget);
+    reader.query("first", 1).await.unwrap();
+    let started = Instant::now();
+    let error = reader.query("refused", 1).await.unwrap_err();
+    assert!(started.elapsed() < READY_AFTER_ERROR, "it waited beyond the end of the read");
+    assert_eq!(error.code, culprit_model::ErrorCode::PermissionDenied, "what the server said stays");
+    assert_eq!(error.diagnostic().unwrap().locator_in_test(), Some("pgwire.session.not_ready"));
+    assert_eq!(reader.connection_generation(), None);
+    server.left_behind().await;
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+
+    // An application session opens another connection.
+    let connector = crate::connect::loopback(server.port);
+    let mut reader = ReadSession::application(connector, crate::connect::COLLECTOR, ApplicationReadScope::new());
+    let started = Instant::now();
+    reader.query("refused", 1).await.unwrap_err();
+    assert!(started.elapsed() >= READY_AFTER_ERROR);
+    assert!(reader.query("next", 1).await.unwrap().is_empty());
+    assert_eq!(reader.connection_generation(), Some(2));
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    assert_eq!(server.stops(), [""; 0], "nothing ran that somebody could stop");
+}
+
+#[tokio::test]
+async fn nobody_waits_for_a_session_whose_caller_has_left() {
+    use culprit_pgwire::READY_AFTER_ERROR;
+    let server = never_ready().await;
+    let mut reader = ReadSession::new(crate::connect::loopback(server.port), CollectionBudget::default());
+    reader.query("first", 1).await.unwrap();
+    let started = Instant::now();
+    let gives_up = tokio::time::timeout(Duration::from_millis(300), reader.query("refused", 1)).await;
+    assert!(gives_up.is_err(), "the server got ready");
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    server.left_behind().await;
+    assert!(started.elapsed() < READY_AFTER_ERROR, "the session waited although nobody needs it any more");
+    assert_eq!(server.stops(), [""; 0], "nothing ran that somebody could stop");
+}
+
+/// The server's error says that the statement has ended. A connection that breaks afterwards still counts as before.
+#[tokio::test]
+async fn a_connection_that_is_lost_after_an_error_leaves_a_doubt() {
+    use culprit_pgwire::scripted_server::{Reply, Server};
+    let server = Server::start(|sql| match sql.contains("refused") {
+        true => Reply::RefuseAndLeave("57P01"),
+        false => Reply::Empty,
+    })
+    .await;
+    let mut reader = ReadSession::new(crate::connect::loopback(server.port), CollectionBudget::default());
+    let error = reader.query("refused", 1).await.unwrap_err();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
+    assert_eq!(reader.close().await, SourceShutdown::Unconfirmed);
+}
+
+/// Our own stop ends the session anyway. The error proves the end of the statement, so nobody waits for more.
+#[tokio::test]
+async fn a_stopped_statement_has_ended_with_its_error() {
+    use culprit_pgwire::scripted_server::{Reply, Server};
+    let reply = |sql: &str| match sql.contains("slow") {
+        true => Reply::ReadyAfter(Duration::MAX, Reply::RunUntilStopped.into()),
+        false => Reply::Empty,
+    };
+    let server = Server::start(reply).await;
+    let budget = CollectionBudget { statement_timeout_ms: 200, ..Default::default() };
+    let mut reader = ReadSession::new(crate::connect::loopback(server.port), budget);
+    let error = reader.query("slow", 1).await.unwrap_err();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
+    assert_eq!(server.stops(), ["asked"]);
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+}
+
 /// The server refuses a read with a list before it begins to run, for example for a function that it doesn't have.
 #[tokio::test]
 async fn a_session_goes_on_after_a_read_that_the_server_didnt_even_begin() {

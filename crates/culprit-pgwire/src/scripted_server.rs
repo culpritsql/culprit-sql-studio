@@ -42,6 +42,11 @@ pub enum Reply {
     RefuseAfterRow(&'static str),
     /// Ends the statement itself after this time, as it does with a `statement_timeout`.
     TimeOutAfter(std::time::Duration),
+    /// The same answer, but the session is ready for the next statement only this much later. YugabyteDB does that after an
+    /// error, when the catalog has changed on another node.
+    ReadyAfter(std::time::Duration, Box<Reply>),
+    /// An error with this SQLSTATE, and then the connection is gone. A server does that when it ends a session.
+    RefuseAndLeave(&'static str),
     /// An error with this SQLSTATE before the statement begins to run. Only for a read with a list.
     RefuseToPrepare(&'static str),
     LoseConnection,
@@ -69,6 +74,8 @@ struct State {
     /// What the next connection that asks for TLS meets.
     obstacle: Mutex<Option<Reply>>,
     stops: Mutex<Vec<&'static str>>,
+    /// The sessions whose client left while the server wasn't ready for it.
+    left_behind: Mutex<Vec<u32>>,
     log: Mutex<Vec<String>>,
     answered: Mutex<BTreeMap<String, Reply>>,
     changed: Notify,
@@ -146,6 +153,10 @@ impl Server {
 
     pub async fn stop_requested(&self) {
         self.until(|state| !state.stops.lock().unwrap().is_empty()).await;
+    }
+
+    pub async fn left_behind(&self) {
+        self.until(|state| !state.left_behind.lock().unwrap().is_empty()).await;
     }
 
     /// What became of each connection that asked to stop a statement.
@@ -356,11 +367,31 @@ impl Session {
 
     async fn answer(&mut self, sql: &str, bound: &[String], described: bool) -> std::io::Result<()> {
         self.state.log.lock().unwrap().push(format!("{}: {sql}", self.id));
-        let lost = || std::io::Error::from(std::io::ErrorKind::ConnectionAborted);
         let reply = (self.script)(sql, bound);
         if !matches!(reply, Reply::Refuse(_)) {
             self.state.answered.lock().unwrap().insert(sql.to_owned(), reply.clone());
         }
+        let Reply::ReadyAfter(later, reply) = reply else { return self.say(reply, described).await };
+        self.say(*reply, described).await?;
+        tokio::select! {
+            () = tokio::time::sleep(later) => Ok(()),
+            () = self.client_left() => {
+                self.state.left_behind.lock().unwrap().push(self.id);
+                self.state.changed.notify_waiters();
+                Err(std::io::ErrorKind::ConnectionAborted.into())
+            }
+        }
+    }
+
+    /// A message of the client can still lie there unread, so reading wouldn't show it.
+    async fn client_left(&self) {
+        while !self.socket.ready(tokio::io::Interest::READABLE).await.is_ok_and(|ready| ready.is_read_closed()) {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    }
+
+    async fn say(&mut self, reply: Reply, described: bool) -> std::io::Result<()> {
+        let lost = || std::io::Error::from(std::io::ErrorKind::ConnectionAborted);
         match reply {
             Reply::Row(name, value) => {
                 self.row(name, &value, described).await?;
@@ -372,6 +403,10 @@ impl Session {
             }
             Reply::Empty => self.send(b'C', b"SELECT 0\0").await,
             Reply::Refuse(state) | Reply::RefuseToPrepare(state) => self.error(state, "scripted refusal").await,
+            Reply::RefuseAndLeave(state) => {
+                self.error(state, "scripted refusal").await?;
+                Err(lost())
+            }
             Reply::RefuseAfterRow(state) => {
                 self.row("id", "7", described).await?;
                 self.error(state, "scripted refusal").await
