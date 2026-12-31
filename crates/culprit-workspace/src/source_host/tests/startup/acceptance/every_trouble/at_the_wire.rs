@@ -63,6 +63,7 @@ each_alone! {
     mariadb_client_wait: "mariadb", "ClientWait", "mysql.activity";
     mariadb_long_request: "mariadb", "LongRequest", "mysql.activity";
     mariadb_deadlock: "mariadb", "Deadlock", "mysql.deadlock-history";
+    mariadb_channel_stopped: "mariadb", "ChannelStopped", "mysql.replication";
     mariadb_digest_regression: "mariadb", "MysqlDigestRegression", "mysql.statement-counters";
     mariadb_heavy_statement: "mariadb", "HeavyStatement", "mysql.statement-counters";
     mariadb_failing_statement: "mariadb", "FailingStatement", "mysql.statement-counters";

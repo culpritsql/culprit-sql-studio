@@ -325,25 +325,29 @@ impl Server {
         })
     }
 
-    /// A receiver that tries to connect again is no trouble yet.
+    /// A receiver that tries to connect again and fails with another error each time is no trouble yet. In MySQL it is the
+    /// applier that stops. In MariaDB the source refuses the login of the receiver, which goes on trying.
     fn channel(&self, at: Moment) -> Rec {
         const KIND: &str = "ChannelStopped";
+        const RUNS: (&str, u64) = ("Yes", 0);
+        /// So no read gets the error of the one before: they are never seven minutes apart.
+        const EACH_MINUTE: [u64; 7] = [2003, 2013, 2005, 2006, 1040, 1158, 2002];
         let (receiver, applier) = match self.lasts(KIND, at) {
-            Some(_) => ("Yes", "No"),
-            None if self.is_repaired(KIND, at) => ("Yes", "Yes"),
-            None => ("Connecting", "Yes"),
+            Some(_) if self.flavor() == Flavor::Mysql => (RUNS, ("No", 1062)),
+            Some(_) => (("Connecting", 1045), RUNS),
+            None if self.is_repaired(KIND, at) => (RUNS, RUNS),
+            None => (("Connecting", EACH_MINUTE[(at.up / 60 % 7) as usize]), RUNS),
         };
-        let error = |state: &str, code: u64| Value::UInt(if state == "Yes" { 0 } else { code });
-        let codes = [("Last_IO_Errno", error(receiver, 2003)), ("Last_SQL_Errno", error(applier, 1062))];
+        let codes = [("Last_IO_Errno", Value::UInt(receiver.1)), ("Last_SQL_Errno", Value::UInt(applier.1))];
         let channel = if self.flavor() == Flavor::Mysql { "Channel_Name" } else { "Connection_name" };
         // MariaDB has a command with the new name, and its columns kept the old ones.
         let names = match operations::replication_query(self.flavor(), self.version) {
             "SHOW REPLICA STATUS" => {
-                ["Source_Host", "Replica_IO_Running", "Replica_SQL_Running", "Seconds_Behind_Source"]
+                ["Source_Host", "Source_User", "Replica_IO_Running", "Replica_SQL_Running", "Seconds_Behind_Source"]
             }
-            _ => ["Master_Host", "Slave_IO_Running", "Slave_SQL_Running", "Seconds_Behind_Master"],
+            _ => ["Master_Host", "Master_User", "Slave_IO_Running", "Slave_SQL_Running", "Seconds_Behind_Master"],
         };
-        let values = ["source.example.invalid".into(), receiver.into(), applier.into(), Value::Null];
+        let values = ["source.example.invalid".into(), "repl".into(), receiver.0.into(), applier.0.into(), Value::Null];
         let states = [(channel, "orders".into())].into_iter().chain(names.into_iter().zip(values));
         let sizes = [("SQL_Delay", Value::UInt(0)), ("Relay_Log_Space", Value::UInt(42))];
         Rec::from_values(states.chain(sizes).chain(codes).collect())

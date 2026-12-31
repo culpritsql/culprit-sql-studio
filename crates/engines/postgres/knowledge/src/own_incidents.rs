@@ -220,7 +220,7 @@ where
         (same && point.behind_objective()?).then(|| point.freshness_description()).flatten()
     }
 
-    fn extent(_: &IncidentRead<'_, Self, Source>, _: &RowView<'_, Self, Row>) -> Option<Extent> {
+    fn extent(_: &IncidentRead<'_, Self, Source>, _: &IncidentRow<'_, Self, Row>) -> Option<Extent> {
         None
     }
 

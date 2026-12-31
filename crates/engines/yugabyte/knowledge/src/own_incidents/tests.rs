@@ -57,11 +57,10 @@ fn every_incident_keeps_its_saved_form_and_opens_from_its_limit_on() {
     let mut shown: Vec<_> = extents(&saved).collect();
     for (row, extent) in waits.into_iter().chain([(ended, extent)]) {
         observe(&row, |read, view| {
-            let IncidentRow::Operational(own) = view else { unreachable!() };
             let incident = Fact::incident(Family::Operational, read, view).unwrap();
             let was_over = incident.recovery_policy().old_moment().is_some();
             assert_eq!(incident.moment(Fact::dated_row(read, view)).is_some(), was_over);
-            let extent = Fact::extent(read, own).unwrap_or(extent);
+            let extent = Fact::extent(read, view).unwrap_or(extent);
             shown.push((incident.trigger().name(), incident.incident_limit(), extent));
         });
     }

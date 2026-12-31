@@ -93,6 +93,11 @@ fn of_the_server() -> Vec<Trouble> {
             who: &["The channel and its error are known. Which change or setting led to the error isn't confirmed."],
             ..trouble("ChannelStopped", "mysql.replication", &PRIMARY_PRODUCT)
         },
+        Trouble {
+            title: "Channel orders receives no transactions. Its last I/O error was 1045.",
+            who: &["The login repl is responsible."],
+            ..trouble("ChannelStopped", "mysql.replication", &MARIADB_PRODUCT)
+        },
         of_a_whole_server(Trouble {
             title: "Failure in the server’s log",
             who: &[

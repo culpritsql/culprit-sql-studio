@@ -179,7 +179,7 @@ fn observe(
 }
 
 /// The open incidents after each read, every five minutes. A restarted collector knows only what the checkpoint says.
-fn open_after<Read>(
+pub(super) fn open_after<Read>(
     reads: &[Read],
     observe: impl Fn(u32, &Read, Option<&DiagnosticCheckpoint>) -> DiagnosticObservationUpdate,
 ) -> Vec<usize> {

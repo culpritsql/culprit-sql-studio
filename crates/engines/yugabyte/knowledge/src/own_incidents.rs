@@ -143,7 +143,8 @@ impl<Read, Source: RowSource<Row>, Row: StoredRow> OwnIncidents<Source, Row> for
         (wait.incident().as_ref() == Some(incident)).then(|| wait.explanation())
     }
 
-    fn extent(read: &IncidentRead<'_, Self, Source>, row: &RowView<'_, Self, Row>) -> Option<Extent> {
+    fn extent(read: &IncidentRead<'_, Self, Source>, row: &IncidentRow<'_, Self, Row>) -> Option<Extent> {
+        let IncidentRow::Operational(row) = row else { return None };
         Some(long_wait(read, row)?.extent())
     }
 

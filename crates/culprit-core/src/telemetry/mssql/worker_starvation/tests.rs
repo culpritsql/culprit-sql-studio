@@ -3,7 +3,7 @@ use crate::telemetry::{
     SourceObservation, SourceReadExecutionScope, SourceReadQuestion, StateSnapshotDescription, TelemetryRecord,
 };
 use crate::telemetry::{NativeDataset, SnapshotDataset};
-use culprit_check_kit::own_incidents::{IncidentRead, OwnIncidents, Recorded};
+use culprit_check_kit::own_incidents::{IncidentRead, IncidentRow, OwnIncidents, Recorded};
 use culprit_model::Counter;
 use culprit_model::plan::digest;
 use culprit_model::{CaptureIdentity, SourceContinuity, StateSourceCoverage};
@@ -113,7 +113,7 @@ fn waiting_for_a_worker(row: &crate::Observation) -> Option<u64> {
     let source = operational_capture(&owner, SnapshotDataset::Operational, row.source.as_str());
     let read = IncidentRead { source: &source, dataset: DatasetFields::Operational, recorded: Recorded::Nothing };
     let own: Option<&crate::facts::MssqlFact> = row.lend();
-    OwnIncidents::extent(&read, &RowView { own, row })?.count
+    OwnIncidents::extent(&read, &IncidentRow::Operational(RowView { own, row }))?.count
 }
 
 #[test]

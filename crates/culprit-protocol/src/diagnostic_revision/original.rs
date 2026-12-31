@@ -31,6 +31,16 @@ impl OriginalAcquisition {
         matches!(self, Self::Snapshot(inventory) if inventory.complete.contains_key(source))
     }
 
+    /// Where the server lists this row, if the read shows everything that is there. The next read can then confirm it.
+    pub(super) fn whole_source_of<'a>(&self, row: &'a NativeRecordIdentity) -> Option<&'a str> {
+        match row {
+            NativeRecordIdentity::Operational { source, .. } | NativeRecordIdentity::Replication { source, .. } => {
+                self.has_all_of(source).then_some(source)
+            }
+            _ => None,
+        }
+    }
+
     pub(super) fn observe_healthy(&mut self, reference: &DiagnosticEvidenceRef) -> Result<()> {
         let Self::Snapshot(inventory) = self else { return Err(invalid_page()) };
         if inventory.healthy.insert(reference.native_key.clone(), reference.clone()).is_some() {

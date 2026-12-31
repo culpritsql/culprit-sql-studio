@@ -5859,7 +5859,7 @@
   "incident.native.channel.duplicate": "The applier last reported a duplicate key. Compare the conflicting row on the source and replica before retrying the transaction.",
   "incident.native.channel.missing": "The applier last reported a missing record. Compare the expected row on the source and replica and check for data drift.",
   "incident.native.channel.next": "Use the reported thread and error code to identify the failing connection or transaction. Verify both threads run and the applied position advances on this channel.",
-  "incident.native.channel.receiver": "Channel {channel} has a stopped receiver. Its last I/O error was {code}.",
+  "incident.native.channel.receiver": "Channel {channel} receives no transactions. Its last I/O error was {code}.",
   "incident.native.channel.unknown": "The replication error for channel {channel} is unavailable.",
   "incident.native.channel.verify": "Confirm both channel threads are running and the applied position advances.",
   "incident.native.checksum.next": "Use the server log at the recorded time to identify the affected file and block. Check storage health and verify a recovery copy before repairing data.",

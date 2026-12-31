@@ -1243,7 +1243,9 @@ Use `evidence analyze ... --analysis replication` or read `--family replication-
 examined for supported native states before limiting detailed presentation. Original counts and source states stay
 visible when a warehouse read is incomplete or the detail limit is reached. UI details are folded and paged; CLI and
 MCP use the same explanation. A stopped channel without a recorded error does not establish manual intent or
-promotion. Slot guidance uses read-only inspection; Culprit does not offer slot-drop SQL or an arbitrary retention
+promotion. A MySQL or MariaDB receiver that still tries to connect opens an incident if two complete reads in a row show
+the same error, such as a refused login or a source that nobody reaches. One that stopped needs no second read.
+Slot guidance uses read-only inspection; Culprit does not offer slot-drop SQL or an arbitrary retention
 cap. This does not establish an application query responsible for replication delay. Source query shapes still
 require native work-cost and cancellation qualification before automatic production admission.
 

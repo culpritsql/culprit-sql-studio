@@ -152,8 +152,9 @@ pub struct GroupExtent {
     pub often: Option<Often>,
     /// Its time belongs to its name, as with a deadlock. So none that happened before is the same trouble.
     pub is_named_by_its_time: bool,
-    /// Many wait for the same thing at once. That opens a case only if the complete read before showed it too.
-    pub is_crowd: bool,
+    /// Many wait for the same thing at once, or the server still tries again by itself. That opens a case only if the
+    /// complete read before showed it too.
+    pub opens_if_shown_again: bool,
     /// One for each row that is a sample of a wait, `None` if no poll can have seen this wait.
     pub sampled: Vec<Option<SampledWait>>,
 }
@@ -167,7 +168,7 @@ struct Group<Signal, Verdict> {
     opens_a_case: bool,
     at_the_server: Option<CaseLink>,
     often: Option<Often>,
-    /// The source that shows many who wait at once, if the read has all of it.
+    /// The source that shows what the next read has to confirm, if the read has all of it.
     crowd_in: Option<String>,
     sampled: Vec<Option<SampledWait>>,
     moments: Vec<Moment>,
@@ -295,14 +296,8 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
                 }
                 _ => None,
             };
-            let crowd_in = match &first.reference.native_key {
-                NativeRecordIdentity::Operational { source, .. }
-                    if extent.is_crowd && acquisition.has_all_of(source) =>
-                {
-                    Some(source.clone())
-                }
-                _ => None,
-            };
+            let whole = || acquisition.whole_source_of(&first.reference.native_key).map(str::to_owned);
+            let crowd_in = extent.opens_if_shown_again.then(whole).flatten();
             let group = Group {
                 verdict: verdict(&signal, first.record),
                 signal,
@@ -434,7 +429,7 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
         Ok(())
     }
 
-    /// The groups in which many wait at once: the source of each, and its key.
+    /// The groups that the next read has to confirm: the source of each, and its key.
     pub(super) fn crowds(&self) -> impl Iterator<Item = (&str, &str)> {
         self.groups.iter().filter_map(|(key, group)| Some((group.crowd_in.as_deref()?, key.as_str())))
     }
@@ -443,7 +438,7 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
         self.acquisition.has_all_of(source)
     }
 
-    /// `seen_before` says whether the last complete read of the same scope showed this crowd too.
+    /// `seen_before` says whether the last complete read of the same scope showed this group too.
     pub fn confirm_crowds(&mut self, seen_before: impl Fn(&str) -> bool) {
         for (key, group) in &mut self.groups {
             group.opens_a_case |= group.crowd_in.is_some() && seen_before(key);

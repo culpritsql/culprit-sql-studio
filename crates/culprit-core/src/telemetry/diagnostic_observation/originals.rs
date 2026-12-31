@@ -69,7 +69,7 @@ impl DiagnosticOriginalEvidence {
                         opens_a_case: false,
                         often: None,
                         is_named_by_its_time: false,
-                        is_crowd: false,
+                        opens_if_shown_again: false,
                         sampled: vec![],
                     };
                 };
@@ -81,7 +81,7 @@ impl DiagnosticOriginalEvidence {
                     opens_a_case: often.is_some() || limit.is_reached_by(&seen),
                     often,
                     is_named_by_its_time: moment.is_some_and(|moment| condition.is_named_by(&moment)),
-                    is_crowd: limit.is_crowd(&seen),
+                    opens_if_shown_again: limit.opens_if_shown_again(&seen),
                     sampled: seen.sampled,
                 }
             },

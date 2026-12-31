@@ -32,6 +32,8 @@ use culprit_protocol::{DiagnosticEvidenceRef, SourcePartition, TelemetryRange};
 
 mod blocking_statements;
 mod canonical_positions;
+#[cfg(feature = "test-support")]
+mod channels;
 mod client_waits;
 mod compiler_admission;
 mod current_request_work;

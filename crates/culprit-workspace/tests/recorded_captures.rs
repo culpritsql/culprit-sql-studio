@@ -405,6 +405,7 @@ fn named_cases(inputs: &mut Corpus) {
     inputs.cases(
         "replication_evidence",
         [
+            ReplicationCase::MySqlPurgedGtids,
             ReplicationCase::MssqlHyperscale,
             ReplicationCase::MssqlHyperscaleNulls,
             ReplicationCase::MssqlHyperscalePartial,

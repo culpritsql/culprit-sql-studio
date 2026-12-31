@@ -8,6 +8,7 @@ use crate::{
     facts::MssqlFact,
     native_failures::extended_events::LoggedEvent,
     operations::transactions::cleared_boundary,
+    own_incidents::tasks_without_a_worker,
     own_scans::{ScanRow, ScanSource},
     recorded_troubles::{self, RecordedCase},
     request_work::{compiler::focus::CompilerEvidence, task_space::HeldTemporarySpace},
@@ -16,7 +17,7 @@ use crate::{
 use culprit_check_kit::{
     incident_limit::{LoggedFailure, is_empty_queue},
     own_conditions::{ConditionFamily, OwnCondition, OwnConditions, RecordedMeaning},
-    own_incidents::{IncidentRead, OwnIncidents},
+    own_incidents::IncidentRead,
 };
 use culprit_model::{MeasurementScope, Result};
 use culprit_protocol::{
@@ -71,13 +72,12 @@ where
 
     fn condition(
         family: Family,
-        read: &IncidentRead<'_, Self, Source>,
+        _: &IncidentRead<'_, Self, Source>,
         row: &RowView<'_, Self, Row>,
     ) -> Option<MssqlOriginalCondition> {
         match family {
             Family::WorkerQueues => {
-                let waiting = <Self as OwnIncidents<Source, Row>>::extent(read, row)
-                    .and_then(|waiting| (WorkerQueue::KIND.shown_by)(&waiting));
+                let waiting = tasks_without_a_worker(row).and_then(|waiting| (WorkerQueue::KIND.shown_by)(&waiting));
                 waiting.map(|_| MssqlOriginalCondition::WorkerQueue).or_else(|| shown_alone(family, row.own?))
             }
             Family::TaskSpace => {
@@ -149,7 +149,7 @@ where
                 cleared_boundary(&crate::ID, &read.source.operational_header()?.sources, boundaries)
             }
             Family::WorkerQueues => {
-                let part = |row| Some((source(row), <Self as OwnIncidents<Source, Row>>::extent(read, row)?));
+                let part = |row| Some((source(row), tasks_without_a_worker(row)?));
                 let parts: Vec<_> = rows.iter().flatten().filter_map(part).collect();
                 let queue = parts.first()?.0;
                 is_empty_queue(parts.into_iter().map(|(_, waiting)| waiting)).then_some(queue)

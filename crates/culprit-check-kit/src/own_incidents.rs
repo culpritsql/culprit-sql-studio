@@ -132,7 +132,7 @@ pub trait OwnIncidents<Source, Row>: OwnRows<Source, Row> {
     /// How far the trouble goes in a row whose own fact can't say it, because its source decides or because it holds plain
     /// counters. `None` for every other row. For a queue it is also what a row without anybody in it says, and a part that
     /// nobody could count has no number.
-    fn extent(read: &IncidentRead<'_, Self, Source>, row: &RowView<'_, Self, Row>) -> Option<Extent>;
+    fn extent(read: &IncidentRead<'_, Self, Source>, row: &IncidentRow<'_, Self, Row>) -> Option<Extent>;
 
     /// What the other rows of the same capture add to the words about its incidents, such as the step at which a run
     /// failed. `complete` says whether the host has every row. `None` if they add nothing.

@@ -78,7 +78,7 @@ pub(super) trait IncidentRules: Send + Sync {
         source: &CollectionDescription,
         record: &TelemetryRecord,
     ) -> Option<Message>;
-    fn extent(&self, source: &CollectionDescription, row: &Observation) -> Option<Extent>;
+    fn extent(&self, source: &CollectionDescription, record: &TelemetryRecord) -> Option<Extent>;
     fn context<'a>(&self, original: &'a NativeProjection<'a>) -> Option<Box<dyn CaptureContext + 'a>>;
 }
 
@@ -271,8 +271,8 @@ where
         Own::detail(incident, &read_of(source)?, &Self::row(record)?)
     }
 
-    fn extent(&self, source: &CollectionDescription, row: &Observation) -> Option<Extent> {
-        Own::extent(&read_of(source)?, &view_of(row))
+    fn extent(&self, source: &CollectionDescription, record: &TelemetryRecord) -> Option<Extent> {
+        Own::extent(&read_of(source)?, &Self::row(record)?)
     }
 
     fn context<'a>(&self, original: &'a NativeProjection<'a>) -> Option<Box<dyn CaptureContext + 'a>> {

@@ -36,6 +36,21 @@ fn agent_jobs<'a, Request, Read, Row, Source: RowSource<Row>>(
     metadata.original(SchedulerOriginal::of(read.source, read.source.operational_header()?)?)
 }
 
+/// How many tasks wait for a worker, and for how long if the server measures that. A database shows its queue, an instance
+/// the queue of each scheduler. A count under another name is no such queue.
+pub(crate) fn tasks_without_a_worker<Request, Read, Row: StoredRow>(
+    row: &RowView<'_, MssqlFact<Request, Read, Row>, Row>,
+) -> Option<Extent> {
+    let source = row.row.sample().source.as_str();
+    match (row.own, row.row.shared_body()) {
+        (Some(MssqlFact::Queue(queue)), _) if row.row.is_valid() => queue.waiting_for_a_worker(source),
+        (None, Some(SharedBody::Counters(sample))) if source == SCHEDULERS.id && row.row.is_valid() => {
+            waiting_for_a_worker(sample)
+        }
+        _ => None,
+    }
+}
+
 impl<Session, Lock, Source, Row> OwnIncidents<Source, Row> for Fact<Session, Lock, Source, Row>
 where
     Session: RequestSession,
@@ -138,18 +153,9 @@ where
         None
     }
 
-    /// How many tasks wait for a worker, and for how long if the server measures that. A database shows its queue, an
-    /// instance the queue of each scheduler. A count under another name is no such queue.
-    fn extent(_: &IncidentRead<'_, Self, Source>, row: &RowView<'_, Self, Row>) -> Option<Extent> {
-        let source = StoredRow::sample(row.row).source.as_str();
-        let is_valid = || StoredRow::is_valid(row.row);
-        match (row.own, StoredRow::shared_body(row.row)) {
-            (Some(MssqlFact::Queue(queue)), _) if is_valid() => queue.waiting_for_a_worker(source),
-            (None, Some(SharedBody::Counters(sample))) if source == SCHEDULERS.id && is_valid() => {
-                waiting_for_a_worker(sample)
-            }
-            _ => None,
-        }
+    fn extent(_: &IncidentRead<'_, Self, Source>, row: &IncidentRow<'_, Self, Row>) -> Option<Extent> {
+        let IncidentRow::Operational(row) = row else { return None };
+        tasks_without_a_worker(row)
     }
 
     /// The Agent keeps the steps of a run beside the run itself.
@@ -165,3 +171,6 @@ where
         Some(Box::new(agent_jobs(read)?.failed_steps(complete, rows)?))
     }
 }
+
+#[cfg(test)]
+mod tests;

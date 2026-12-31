@@ -134,8 +134,8 @@ const REFUSED: u32 = 1045;
 
 pub fn channel_failure(data: &impl ChannelMeasurements) -> Option<MysqlChannelFailure> {
     let channel = channel_name(data)?;
-    let receiver = stopped_thread(data, "io_running", "io-error-code", "last_io_errno");
     let applier = stopped_thread(data, "sql_running", "sql-error-code", "last_sql_errno");
+    let receiver = stopped_receiver(data).or_else(|| receiver_that_tries_again(data).filter(|_| applier.is_none()));
     (receiver.is_some() || applier.is_some()).then(|| MysqlChannelFailure {
         channel: channel.to_owned(),
         receiver,
@@ -146,10 +146,36 @@ pub fn channel_failure(data: &impl ChannelMeasurements) -> Option<MysqlChannelFa
 }
 
 fn stopped_thread(data: &impl ChannelMeasurements, state: &str, key: &str, field: &str) -> Option<u32> {
-    if !data.property(state)?.eq_ignore_ascii_case("no") {
+    error_in_state(data, (state, "no"), key, field)
+}
+
+fn stopped_receiver(data: &impl ChannelMeasurements) -> Option<u32> {
+    stopped_thread(data, "io_running", "io-error-code", "last_io_errno")
+}
+
+/// A refused login or a source that nobody reaches doesn't stop the receiver. MariaDB's default settings let it try for
+/// weeks, and the replica gets nothing all that time.
+fn receiver_that_tries_again(data: &impl ChannelMeasurements) -> Option<u32> {
+    error_in_state(data, ("io_running", "connecting"), "io-error-code", "last_io_errno")
+}
+
+fn error_in_state(
+    data: &impl ChannelMeasurements,
+    (thread, state): (&str, &str),
+    key: &str,
+    field: &str,
+) -> Option<u32> {
+    if !data.property(thread)?.eq_ignore_ascii_case(state) {
         return None;
     }
     u32::try_from(data.gauge(key, ChannelUnit::Count, &[field])?).ok().filter(|code| *code > 0)
+}
+
+/// The next try works after a short restart of the source, so a receiver that still tries has to fail in two reads.
+pub fn channel_extent(data: &impl ChannelMeasurements) -> Option<Extent> {
+    let failure = channel_failure(data)?;
+    let is_tried_again = failure.receiver.is_some() && receiver_that_tries_again(data).is_some();
+    Some(Extent { is_tried_again, ..Extent::default() })
 }
 
 pub fn channel_is_running(data: &impl ChannelMeasurements) -> bool {
@@ -288,7 +314,7 @@ impl<'a> MysqlPurgedGtids<'a> {
             return None;
         }
         let channel = channel_name(data)?;
-        Self::for_receiver(channel, stopped_thread(data, "io_running", "io-error-code", "last_io_errno"))
+        Self::for_receiver(channel, stopped_receiver(data))
     }
 
     /// The caller has already authenticated the first-party verdict when rendering stored incident detail.
@@ -320,6 +346,13 @@ pub fn channel_failure_from_sample(
     point: &culprit_model::replication::NativeReplicationSample,
 ) -> Option<MysqlChannelFailure> {
     (source == crate::replication_trends::CHANNEL_SOURCE).then(|| channel_failure(&point.measurements)).flatten()
+}
+
+pub fn channel_extent_from_sample(
+    source: &str,
+    point: &culprit_model::replication::NativeReplicationSample,
+) -> Option<Extent> {
+    (source == crate::replication_trends::CHANNEL_SOURCE).then(|| channel_extent(&point.measurements)).flatten()
 }
 
 pub fn channel_running_from_sample(source: &str, point: &culprit_model::replication::NativeReplicationSample) -> bool {
@@ -418,6 +451,18 @@ mod tests {
         assert_eq!(failure(2003, None), (2003, None, false));
         assert_eq!(failure(1236, None), (1236, None, false));
         assert_eq!(failure(1236, Some(MysqlPurgedGtids::SOURCE_ERROR)), (1236, None, true));
+    }
+
+    #[test]
+    fn a_receiver_that_still_tries_needs_a_second_read_and_one_that_gave_up_doesnt() {
+        let needs_another = |state, error| {
+            let seen = channel_extent(&Receiver { state, ..stopped_with(error, None) })?;
+            Some(seen.is_tried_again)
+        };
+        assert_eq!(needs_another("Connecting", 1045), Some(true));
+        assert_eq!(needs_another("No", 1045), Some(false));
+        assert_eq!(needs_another("Connecting", 0), None, "its first try has no result yet");
+        assert_eq!(needs_another("Yes", 1045), None);
     }
 
     #[test]

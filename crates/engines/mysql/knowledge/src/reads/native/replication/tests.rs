@@ -1,5 +1,5 @@
 use super::{Flavor, Rec, channel, query, read};
-use crate::incidents::MysqlPurgedGtids;
+use crate::incidents::{MysqlPurgedGtids, channel_extent_from_sample};
 use crate::reads::session::Value;
 use crate::reads::testing::Read;
 use crate::replication_trends::CHANNEL_SOURCE;
@@ -239,6 +239,13 @@ fn failure_empty_and_duplicate_channels_preserve_the_native_read_result_without_
         assert!(read(&mut reader, Flavor::Mysql, "8.4.11").await.is_err());
         assert_eq!(reader.queries.len(), 1);
     });
+}
+
+#[test]
+fn only_the_list_of_the_channels_says_that_a_receiver_tries_again() {
+    let refused = NativeReplicationSample::new(channel(&mysql("orders"), Flavor::Mysql).unwrap()).unwrap();
+    assert!(channel_extent_from_sample(CHANNEL_SOURCE, &refused).is_some_and(|seen| seen.is_tried_again));
+    assert!(channel_extent_from_sample("another-list", &refused).is_none());
 }
 
 /// A shared copy says everything that a channel reported, so it explains the same failure.

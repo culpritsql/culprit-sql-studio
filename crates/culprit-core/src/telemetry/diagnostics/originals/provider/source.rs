@@ -35,7 +35,7 @@ impl ProviderIncidentSource {
 /// `None` for a row that says it with its own fact.
 pub(in crate::telemetry::diagnostics::originals) fn shared_extent(
     source: &CollectionDescription,
-    row: &crate::Observation,
+    record: &TelemetryRecord,
 ) -> Option<Extent> {
-    own::rules_of(&source.target.engine())?.extent(source, row)
+    own::rules_of(&source.target.engine())?.extent(source, record)
 }

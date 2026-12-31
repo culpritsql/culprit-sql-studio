@@ -66,10 +66,14 @@ impl IncidentLimit {
     /// What holds back the cleanup of old rows.
     pub const HOLDS_CLEANUP_BACK: Self = Self::Lasts(Duration::from_secs(CLEANUP_ATTENTION_AGE_SECONDS));
 
-    /// What nobody measured reaches no limit.
+    /// What nobody measured reaches no limit, and neither does what still needs the next read.
     pub fn is_reached_by(self, seen: &Extent) -> bool {
+        if seen.is_tried_again {
+            return false;
+        }
         match self {
-            // Whether many still wait takes a second read, so that is decided where both are known. See `is_crowd`.
+            // Whether many still wait takes a second read, so that is decided where both are known. See
+            // `opens_if_shown_again`.
             Self::Wait(limit) => limit.is_long(seen.lasts.and_then(milliseconds)),
             Self::Once(_) | Self::Decided(_) => true,
             Self::Repeats(least) => seen.count.is_some_and(|count| count >= least),
@@ -98,10 +102,12 @@ impl IncidentLimit {
         }
     }
 
-    /// So many wait at once that it is worth an incident if the next read shows that too.
-    pub fn is_crowd(self, seen: &Extent) -> bool {
+    /// So many wait at once, or the server itself still tries again. That is worth an incident if the next read shows it
+    /// too.
+    pub fn opens_if_shown_again(self, seen: &Extent) -> bool {
         let waiting = seen.count.map(|count| u32::try_from(count).unwrap_or(u32::MAX));
-        matches!(self, Self::Wait(limit) if waiting.is_some_and(|waiting| limit.is_crowd(waiting)))
+        seen.is_tried_again
+            || matches!(self, Self::Wait(limit) if waiting.is_some_and(|waiting| limit.is_crowd(waiting)))
     }
 }
 
@@ -126,6 +132,8 @@ pub struct Extent {
     pub failures: Option<CountedFailures>,
     pub lasts: Option<Duration>,
     pub bytes: Option<u64>,
+    /// It failed, and the server tries it again by itself. The next try often helps, so one read alone opens nothing.
+    pub is_tried_again: bool,
     /// One for each row that is a sample of a wait. A poll can have seen the same wait, and then its case can speak for
     /// this one. It is `None` if the samples show that no poll can explain it.
     pub sampled: Vec<Option<SampledWait>>,
@@ -166,6 +174,7 @@ impl Extent {
             failures: self.failures.max(other.failures),
             lasts: self.lasts.max(other.lasts),
             bytes: sum(self.bytes, other.bytes),
+            is_tried_again: self.is_tried_again || other.is_tried_again,
             sampled: [self.sampled, other.sampled].concat(),
         }
     }
@@ -458,11 +467,22 @@ mod tests {
     #[test]
     fn five_that_a_read_counts_at_once_are_a_crowd() {
         let wait = IncidentLimit::Wait(WaitLimit::WAIT);
-        assert!(wait.is_crowd(&Extent::times(5)) && !wait.is_crowd(&Extent::times(4)));
+        assert!(wait.opens_if_shown_again(&Extent::times(5)) && !wait.opens_if_shown_again(&Extent::times(4)));
         assert!(!wait.is_reached_by(&Extent::times(5)), "one read doesn't show that it goes on");
-        assert!(!wait.is_crowd(&Extent::default()), "nobody counted them");
-        assert!(!IncidentLimit::Wait(WaitLimit::CLIENT).is_crowd(&Extent::times(500)));
-        assert!(!IncidentLimit::COUNTER.is_crowd(&Extent::times(500)), "nobody waits here");
+        assert!(!wait.opens_if_shown_again(&Extent::default()), "nobody counted them");
+        assert!(!IncidentLimit::Wait(WaitLimit::CLIENT).opens_if_shown_again(&Extent::times(500)));
+        assert!(!IncidentLimit::COUNTER.opens_if_shown_again(&Extent::times(500)), "nobody waits here");
+    }
+
+    #[test]
+    fn what_the_server_tries_again_by_itself_counts_only_if_the_next_read_shows_it_too() {
+        let once = IncidentLimit::Once("one is enough");
+        let failed = Extent::default();
+        assert!(once.is_reached_by(&failed) && !once.opens_if_shown_again(&failed));
+        let again = Extent { is_tried_again: true, ..Extent::default() };
+        for seen in [again.clone(), again.clone().and(failed.clone()), failed.and(again)] {
+            assert!(!once.is_reached_by(&seen) && once.opens_if_shown_again(&seen), "{seen:?}");
+        }
     }
 
     #[test]

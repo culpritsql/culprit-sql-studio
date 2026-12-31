@@ -6,8 +6,8 @@ use crate::{
     diagnostic_incident::MysqlDiagnosticIncident,
     facts::MysqlFact,
     incidents::{
-        MysqlIncidentFamily as Family, MysqlPurgedGtids, MysqlVerdict, channel_failure_from_sample,
-        channel_running_from_sample, recorded_allocator,
+        MysqlIncidentFamily as Family, MysqlPurgedGtids, MysqlVerdict, channel_extent_from_sample,
+        channel_failure_from_sample, channel_running_from_sample, recorded_allocator,
     },
     replication_trends::{RecordedReplicationMember, ReplicationCaptureScope},
     thread_pool::{
@@ -216,8 +216,14 @@ where
         None
     }
 
-    fn extent(_: &IncidentRead<'_, Self, Source>, row: &RowView<'_, Self, Row>) -> Option<Extent> {
-        Some(recorded_group(row)?.extent())
+    fn extent(_: &IncidentRead<'_, Self, Source>, row: &IncidentRow<'_, Self, Row>) -> Option<Extent> {
+        match row {
+            IncidentRow::Operational(row) => Some(recorded_group(row)?.extent()),
+            IncidentRow::Replica { source, sample: ReplicaSample::Shared(point) } => {
+                channel_extent_from_sample(source, point)
+            }
+            IncidentRow::Replica { sample: ReplicaSample::Own(_), .. } => None,
+        }
     }
 
     fn context<'a>(

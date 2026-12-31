@@ -299,7 +299,7 @@ pub fn opens_from_its_limit_on<'a>(
 ) {
     let mut sides = BTreeMap::<&str, [bool; 2]>::new();
     for (kind, limit, extent) in shown {
-        let is_enough = |extent: &Extent| limit.is_reached_by(extent) || limit.is_crowd(extent);
+        let is_enough = |extent: &Extent| limit.is_reached_by(extent) || limit.opens_if_shown_again(extent);
         // Each row of these is one event, and the host adds them up.
         let events = |number| (1..number).fold(extent.clone(), |all, _| all.and(extent.clone()));
         let extents = match limit {
@@ -333,7 +333,7 @@ fn a_quarter_more(extent: Extent) -> Extent {
         failures: extent.failures.map(|all| CountedFailures { failed: more(all.failed), ..all }),
         lasts: extent.lasts.map(|lasts| lasts + lasts / 4),
         bytes: extent.bytes.map(more),
-        sampled: extent.sampled,
+        ..extent
     }
 }
 

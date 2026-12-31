@@ -42,6 +42,18 @@ fn a_listed_state_is_over_if_its_row_says_so_or_a_complete_read_has_no_row_of_it
 }
 
 #[test]
+fn a_later_read_can_confirm_a_row_only_if_this_one_shows_everything_that_its_source_has() {
+    let task = |source: &str| NativeRecordIdentity::Operational { source: source.into(), key: "a".repeat(64) };
+    let channel = |source: &str| NativeRecordIdentity::Replication { source: source.into(), key: "a".repeat(64) };
+    let whole = OriginalAcquisition::Snapshot(read(5, 6));
+    assert_eq!([task("waits"), channel("waits")].map(|row| whole.whole_source_of(&row).is_some()), [true; 2]);
+    assert_eq!([task("jobs"), channel("jobs")].map(|row| whole.whole_source_of(&row).is_some()), [false; 2]);
+    let partial = RecoveryInventory { complete: BTreeMap::new(), ..read(5, 6) };
+    assert_eq!(OriginalAcquisition::Snapshot(partial).whole_source_of(&task("waits")), None);
+    assert_eq!(OriginalAcquisition::Point(Some(at(6))).whole_source_of(&task("waits")), None, "it lists nothing");
+}
+
+#[test]
 fn a_read_that_cannot_tell_ends_no_listed_state() {
     let open = incident(Signal::Listed);
     let mut undecided = read(5, 6);
