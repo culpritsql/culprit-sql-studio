@@ -230,6 +230,34 @@ test("PostgreSQL metadata preserves unqualified local time and signed identities
   expect(show(withheld)).toContain("nobody can say which parts are values");
 });
 
+test("a failure in the log of a YugabyteDB node names who ran the statement and the node as its server", () => {
+  const native: EngineFact = {
+    engine: "yugabyte",
+    fact: {
+      kind: "log-failures",
+      data: {
+        source: "native failures",
+        observed_from: "2026-11-13T10:00:00Z",
+        observed_until: "2026-11-13T10:00:01Z",
+        resource: { engine: "yugabyte", kind: "node", namespace: { id: "yugabyte-tserver-uuid", qualifiers: {} }, native: { id: "0123456789abcdef0123456789abcdef", qualifiers: {} } },
+        observations: [{
+          position: 0, timestamp: "2026-11-13 10:00:00.123 UTC", timestamp_utc: "2026-11-13T10:00:00.123Z",
+          sql_state: "40P01", severity: "ERROR", database: "shop",
+          client: { application: "nightly-import", user: "batch", host: "10.0.0.9" }, process_id: "4820", session_id: "6b36b292.1e0",
+          session_start: "2026-11-13 09:59:00 UTC", session_line_number: "1",
+          virtual_transaction_id: null, transaction_id: null, query_id: null,
+          leader_process_id: null, backend_type: "client backend",
+          statement: { state: "available", text: "UPDATE stock SET amount = <redacted>", sha256: "0".repeat(64), redaction_version: 1 },
+          deadlock: null,
+        }],
+      },
+    },
+  };
+  const html = show(native);
+  for (const shown of ["40P01", "nightly-import", "batch", "10.0.0.9", "4820", "UPDATE stock SET amount = &lt;redacted&gt;"]) expect(html).toContain(shown);
+  expect(html).toContain("Shared hosting-engine context");
+  expect(html).not.toContain("Resource scope not established");
+});
 
 test("incident qualification uses the canonical explanation while native failures remain visible", () => {
   const report = explanation();

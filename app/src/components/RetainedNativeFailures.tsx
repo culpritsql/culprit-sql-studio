@@ -21,6 +21,9 @@ export type NativeFailureViewEvidence = {
 
 export type NativeFailureRowPresentation = { eventTime: ReactNode; metadata: ReactNode };
 
+/** A node of a cluster is a server too. */
+const SERVERS: SharedResourceIdentity["kind"][] = ["instance", "node"];
+
 export function RetainedNativeFailures({
   evidence,
   matchRow,
@@ -32,7 +35,7 @@ export function RetainedNativeFailures({
   report: RetainedFailureReport<DiagnosticSourceKind>;
   importedDeadlocks?: ImportedEventDeadlock[];
 }) {
-  return <ObservationList collapseEntries source={evidence.source} time={<ReadPeriod from={evidence.observed_from} until={evidence.observed_until} />} report={{ ...report, limitations: [...report.limitations, report.incident_input_explanation] }} scope={t(evidence.resource?.kind === "instance" ? "ui.memory_failures.scope.server" : "ui.memory_failures.scope.unqualified")} renderEntry={(entry) => {
+  return <ObservationList collapseEntries source={evidence.source} time={<ReadPeriod from={evidence.observed_from} until={evidence.observed_until} />} report={{ ...report, limitations: [...report.limitations, report.incident_input_explanation] }} scope={t(evidence.resource && SERVERS.includes(evidence.resource.kind) ? "ui.memory_failures.scope.server" : "ui.memory_failures.scope.unqualified")} renderEntry={(entry) => {
     const matched = matchRow(entry.position);
     const deadlocks = importedDeadlocks.filter((graph) => graph.position === entry.position);
     return matched
