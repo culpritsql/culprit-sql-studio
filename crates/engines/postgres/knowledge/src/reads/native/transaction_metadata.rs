@@ -109,10 +109,7 @@ pub async fn capture<R: QueryRead>(
     }
     let completion = Box::pin(local_context::complete(reader, host, port, &before, Some(&owner))).await?;
     let context = completion.context;
-    if !completion.full_visibility
-        || !execution.accepts_answer(&context, None)
-        || reader.connection_generation() != Some(generation)
-    {
+    if !completion.full_visibility {
         return Err(CollectionStop::SourceChanged.error());
     }
     Ok(TransactionRead { context, point })

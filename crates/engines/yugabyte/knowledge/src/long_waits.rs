@@ -398,7 +398,6 @@ impl LongWait {
         if target.engine() != culprit_yugabyte_portable::ID
             || target.database().is_none()
             || *partition != SourcePartition::Target
-            || qualifiers.get("node")? != node
         {
             return None;
         }
@@ -431,7 +430,7 @@ impl LongWait {
             waited_for,
         };
         let (from, until) = (fields.get(FROM)?, fields.get(UNTIL)?);
-        // Whatever else the row says isn't from this rule.
+        // Whatever else the row says isn't from this rule, such as another node than the one that was asked.
         (clock.contains(until) && wait.counters(from, until)?.eq(point)).then_some(wait)
     }
 

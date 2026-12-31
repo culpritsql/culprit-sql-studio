@@ -100,10 +100,7 @@ pub async fn capture<R: QueryRead>(
         (None, None, None)
     };
     let completion = Box::pin(local_context::complete(reader, host, port, &meta, Some(&owner))).await?;
-    if !completion.full_visibility
-        || !execution.accepts_answer(&completion.context, None)
-        || reader.connection_generation() != Some(generation)
-    {
+    if !completion.full_visibility {
         return Err(CollectionStop::SourceChanged.error());
     }
     if let Some(profile) = profile {

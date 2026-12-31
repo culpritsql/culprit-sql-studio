@@ -99,6 +99,17 @@ fn slow_storage_names_its_own_node_also_for_sessions_of_another_one() {
     assert_eq!((waits[0].node.as_str(), waits[0].session_on.as_deref()), (NODE, None));
 }
 
+/// The samples of a request can come from a process of its session and from others that help it.
+#[test]
+fn a_wait_names_its_process_only_if_all_samples_of_the_session_have_the_same() {
+    let process = |second: Option<u32>| {
+        let other = Sampled { process: second, ..sampled(1, FLUSH, 30, 51) };
+        judged(vec![sampled(1, FLUSH, 10, 29), other], QUIET)[0].process
+    };
+    assert_eq!(process(Some(4711)), Some(4711));
+    assert_eq!((process(Some(4712)), process(None)), (None, None));
+}
+
 /// Nobody asks the other node who else worked there, so the incident has to say what helps.
 #[test]
 fn an_incident_about_a_node_that_is_not_asked_says_that_this_node_needs_a_target() {
@@ -233,6 +244,49 @@ fn a_saved_row_says_the_same_wait_again_and_nothing_that_the_rule_would_not_say(
     }
     let wait = judged(rows, QUIET).remove(0);
     assert_eq!(wait.counters("2026-11-28T11:59:59Z", UNTIL), None, "a longer time than a read looks back");
+}
+
+#[test]
+fn a_saved_row_counts_only_for_a_database_of_this_engine() {
+    let wait = judged(vec![sampled(1, Shown::SlowStorage, 0, 40)], QUIET).remove(0);
+    let point = wait.counters(FROM, UNTIL).unwrap();
+    let read_from = |target: CollectionTarget, partition: SourcePartition| {
+        let clock = ObservationBounds::new(FROM, UNTIL).unwrap();
+        LongWait::from_counters(&target, &partition, &crate::evidence::ysql_operational_source(NODE), clock, &point)
+    };
+    let database = |engine| DatabaseIdentity::server(engine, "app", "route.invalid", 5433, None).into();
+    let ours = || database(culprit_yugabyte_portable::ID);
+    assert_eq!(read_from(ours(), SourcePartition::Target), Some(wait));
+    assert_eq!(
+        read_from(database(culprit_model::EngineId::from_static("another-engine")), SourcePartition::Target),
+        None
+    );
+    let whole_node = CollectionTarget::Shared(crate::statements::node_member(NODE).unwrap());
+    assert_eq!(read_from(whole_node, SourcePartition::Target), None);
+    let one_process = SourcePartition::InstanceLocal { member: None, epoch: None };
+    assert_eq!(read_from(ours(), one_process), None);
+}
+
+#[test]
+fn a_wait_that_no_node_can_show_has_no_row() {
+    let wait = judged(vec![from(OTHER, sampled(1, Shown::SlowStorage, 10, 50))], QUIET).remove(0);
+    assert!(wait.counters(FROM, UNTIL).is_some());
+    type Change = fn(&mut LongWait);
+    let changes: [(&str, Change); 8] = [
+        ("a node without an ID", |wait| wait.node = "node-1".into()),
+        ("a session on a node without an ID", |wait| wait.session_on = Some("node-1".into())),
+        ("a session elsewhere that is here", |wait| wait.session_on = Some(NODE.into())),
+        ("no database", |wait| wait.database_oid = 0),
+        ("an ID that YugabyteDB keeps for its own work", |wait| wait.query_id = "7".into()),
+        ("an ID that no server writes so", |wait| wait.query_id = "-042".into()),
+        ("a request without an ID", |wait| wait.request_id = "00000000-0000-0000-0000-000000000000".into()),
+        ("a request in capital letters", |wait| wait.request_id = wait.request_id.replace('0', "A")),
+    ];
+    for (what, change) in changes {
+        let mut other = wait.clone();
+        change(&mut other);
+        assert_eq!(other.counters(FROM, UNTIL), None, "{what}");
+    }
 }
 
 #[test]

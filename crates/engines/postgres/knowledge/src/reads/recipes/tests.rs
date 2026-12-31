@@ -28,7 +28,7 @@ use crate::{
 };
 use culprit_model::{ActivityKey, NativeIdentity, UtcInstant, coverage::UnplacedAnswer, error::SourceRefusal};
 use culprit_protocol::{
-    CollectionSubject, CollectionTarget, LocalResourceReadScope, NativeReadContext, QueryAllowance,
+    CollectionStop, CollectionSubject, CollectionTarget, LocalResourceReadScope, NativeReadContext, QueryAllowance,
     list_parts::Took,
     query_definitions::seen::{SeenStatement, SeenStatements},
     request_work::RequestOrigin,
@@ -570,6 +570,25 @@ async fn every_read_sends_exactly_the_statements_of_its_row() {
             finished |= finished_here;
         }
         assert!(finished, "{} finishes on no server, so its row is not proven", read.id);
+    }
+}
+
+/// The server that answers has to be the one of the question and the one on which the request was seen.
+#[tokio::test]
+async fn a_question_about_a_standby_ends_on_another_server_before_it_looks_for_the_request() {
+    let host = Host::cases(180_000).find(|host| host.standby && host.first && host.second && !host.profiled).unwrap();
+    let here = Seen::on(host).await.unwrap();
+    let mut elsewhere = Seen::on(host).await.unwrap();
+    elsewhere.context.database_writable = Some(true);
+    for (asked, seen, answers) in [(&here, &here, true), (&here, &elsewhere, false), (&elsewhere, &here, false)] {
+        let mut session = Session { host, sent: vec![], allowance: QueryAllowance::of(u32::MAX) };
+        let execution = LocalResourceReadScope::from_context(&asked.context).unwrap();
+        let budget = CollectionBudget::default();
+        let selection = recovery::RecoverySelection { execution: &execution, original: seen.origin(), budget: &budget };
+        let read = Box::pin(recovery::capture(&mut session, HOST, PORT, selection, None, Ok(None))).await;
+        let refused = read.err().map(|error| error.code);
+        assert_eq!(refused, (!answers).then(|| CollectionStop::SourceChanged.error().code));
+        assert_eq!(session.sent.len() > 2, answers, "{:?}", session.sent);
     }
 }
 

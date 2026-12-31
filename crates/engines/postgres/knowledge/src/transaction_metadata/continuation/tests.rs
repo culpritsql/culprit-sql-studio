@@ -12,9 +12,9 @@ use crate::{
         test_support::{context, request::continuation},
     },
 };
-use culprit_model::plan::digest;
+use culprit_model::{DatabaseIdentity, plan::digest};
 use culprit_postgres_portable::PROFILE;
-use culprit_protocol::CollectionBudget;
+use culprit_protocol::{CollectionBudget, SourcePartition};
 
 #[tokio::test]
 async fn a_nomination_needs_both_the_selected_transaction_point_and_its_canonical_record() {
@@ -54,4 +54,16 @@ async fn a_nomination_needs_both_the_selected_transaction_point_and_its_canonica
     let mut foreign = next.previous.clone();
     foreign.payload_sha256 = digest(b"unrelated record").into();
     assert!(!next.nominated_by(&foreign, &read, &point, |_| Ok(())));
+
+    let mut other_role = read.clone();
+    other_role.database_writable = Some(false);
+    let mut other_run = read.clone();
+    if let SourcePartition::InstanceLocal { epoch, .. } = &mut other_run.partition {
+        *epoch = Some("after a restart".into());
+    }
+    let mut other_server = read;
+    other_server.target = DatabaseIdentity::server(crate::ID, "shop", "other.invalid", 5432, None).into();
+    for elsewhere in [other_role, other_run, other_server] {
+        assert!(!next.nominated_by(&next.previous, &elsewhere, &point, |_| Ok(())), "{elsewhere:?}");
+    }
 }

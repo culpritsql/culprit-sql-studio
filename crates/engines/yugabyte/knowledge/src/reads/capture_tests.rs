@@ -508,6 +508,41 @@ async fn a_poll_that_was_cut_off_knows_how_many_run_something_unless_the_node_wa
 }
 
 #[tokio::test]
+async fn a_poll_is_whole_only_if_nothing_says_that_a_session_is_missing() {
+    let session = |state| {
+        row(&[
+            ("observed_at", Some(NOW)),
+            ("pid", Some("7")),
+            ("backend_type", Some("client backend")),
+            ("backend_start", Some(BACKEND)),
+            ("query_start", Some(REQUEST)),
+            ("database_oid", Some("42")),
+            ("database", Some("shop")),
+            ("state", Some(state)),
+        ])
+    };
+    let server = |all_stats| {
+        let who = [("started", Some(STARTED)), ("node", Some(NODE)), ("backend", Some("777"))];
+        Ok(vec![server_row(&[&who[..], &[("all_stats", Some(all_stats))]].concat())])
+    };
+    let left_out = Some(WhyPartial::LeftOut);
+    let missing = Some(CollectionStop::SourceUnavailable);
+    for (what, warns_with, state, all_stats, expected) in [
+        ("nothing is missing", None, "active", "t", (None, None)),
+        ("the node warned", Some(2), "active", "t", (left_out, missing)),
+        ("a session hides its work", None, "disabled", "t", (left_out, missing)),
+        ("the login may not see all", None, "active", "f", (None, missing)),
+    ] {
+        let replies = vec![server(all_stats), Ok(vec![session(state)]), server(all_stats)];
+        let mut reader = Reader { warns_with, ..scripted(replies) };
+        let budget = CollectionBudget::default();
+        let polled = activity::capture(&mut reader, HOST, PORT, &budget, Approval::default()).await.unwrap();
+        let coverage = polled.frame.snapshot.coverage;
+        assert_eq!((coverage.why_partial, coverage.stopped), expected, "{what}");
+    }
+}
+
+#[tokio::test]
 async fn ambiguous_activity_is_never_permission_to_plan() {
     let mut replies = local_probe();
     let observation = row(&[("state", Some("active")), ("query", Some("SELECT 1")), ("own", Some("t"))]);

@@ -50,6 +50,8 @@ struct Session {
     calm: bool,
     /// Whether the node says nothing about its memory when all nodes are asked.
     silent: bool,
+    /// The node warns with its answer to a statement with this text.
+    warns_at: Option<&'static str>,
     /// The clock of the server after all nodes have said how full they are.
     answered_at: &'static str,
     sent: Vec<String>,
@@ -113,7 +115,7 @@ impl TimedQuery for Session {
 }
 impl NoticeRead for Session {
     fn notices(&self) -> u64 {
-        0
+        self.sent.iter().filter(|sql| self.warns_at.is_some_and(|text| sql.contains(text))).count() as u64
     }
 }
 
@@ -137,6 +139,7 @@ impl Session {
             crowded: false,
             calm: false,
             silent: false,
+            warns_at: None,
             answered_at: NOW,
             sent: vec![],
             shortened: vec![],
@@ -576,6 +579,21 @@ async fn nobody_waits_twice_for_a_node_that_gives_no_answer_or_a_late_one() {
         run(Route::Operational, &mut session, limit.clone()).await.unwrap();
         let asks_all = session.sent.iter().any(|sql| sql.contains("gv$yb_active_session_history"));
         assert_eq!(asks_all, expected, "silent: {silent}, answered at {answered_at}");
+    }
+}
+
+#[tokio::test]
+async fn only_the_source_that_the_node_warned_about_is_not_whole() {
+    let limit = &Route::Operational.declared().limit;
+    for warns_at in [None, Some("FROM pg_catalog.pg_stat_database")] {
+        let mut session = Session { warns_at, ..Session::new(servers()[0].clone(), limit) };
+        let mut capture = OperationalCapture::new(HOST.into(), PORT, limit.clone());
+        capture.describe(&mut session, Approval::default()).await.unwrap();
+        capture.begin(&mut session).await.unwrap();
+        capture.take_rows().unwrap();
+        let scopes = capture.recheck(&mut session, Approval::default()).await.unwrap().scopes;
+        let not_whole = scopes.iter().filter(|scope| !scope.is_whole()).map(SnapshotScope::source);
+        assert_eq!(not_whole.collect::<Vec<_>>(), Vec::from_iter(warns_at.map(|_| "pg_stat_database")));
     }
 }
 

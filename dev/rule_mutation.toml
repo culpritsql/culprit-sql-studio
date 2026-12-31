@@ -15,6 +15,14 @@ rule = '''crates/engines/mysql/knowledge/src/read_request/catalog.rs `2` to `7` 
 reason = "It only has to differ from the number before it, and no test knows that one"
 
 [[survivor]]
+rule = '''crates/engines/postgres/knowledge/src/reads/paged/statements.rs `||` to `&&` in `|| super::names_its_server(page, &Metadata { statements: Some(counters), ..metadata(version) })`'''
+reason = "It matters for a read without an approval, and each of these pages has one now. The next one is measured before its approval, and its numbers count only if both send the same statements"
+
+[[survivor]]
+rule = '''crates/engines/yugabyte/knowledge/src/reads/recipes.rs `150_012` to `450037` in `const COMPATIBILITY: u32 = 150_012;`'''
+reason = "Only a server can say this number, and each statement is the same for every number from 150000 on"
+
+[[survivor]]
 rule = '''crates/culprit-protocol/src/source_observation/request_match.rs `&&` to `||` in `&& scope.matches_selection_scope(source, snapshot, &request.subject, Selected::by(input.as_ref()))`'''
 reason = "It needs a whole request and a whole capture, and only Core has both. culprit-core's scoped_response_requires_the_selected_dataset_and_inclusive_row_budget notices it"
 

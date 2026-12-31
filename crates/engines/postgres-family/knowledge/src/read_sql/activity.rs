@@ -617,6 +617,14 @@ mod tests {
     }
 
     #[test]
+    fn a_wait_for_a_page_in_memory_has_the_same_class_before_and_since_19() {
+        for native in ["BufferPin: BufferPin", "Buffer: BufferExclusive"] {
+            assert_eq!(wait_class(native), Some(culprit_model::waits::WaitClass::Latch), "{native}");
+        }
+        assert_eq!(wait_class("Extension: Extension"), None);
+    }
+
+    #[test]
     fn activity_batch_preserves_native_time_coverage_and_actor_identity() {
         let visible = actor(NOW, Some("7"), "active");
         let first = acquire("42", culprit_yugabyte_portable::PROFILE.grammar(), 1, |limit| {
