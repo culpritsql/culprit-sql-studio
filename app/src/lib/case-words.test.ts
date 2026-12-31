@@ -621,6 +621,7 @@ test("statementWords, answeredStatement, memberOfRing and historyWords cover eve
     "statement-reservation": { kind: "statement-reservation" },
     "statement-transaction": { kind: "statement-transaction", basis: lockBases["server-listed"] },
     "whole-transaction": { kind: "whole-transaction" },
+    "asked-for-it": { kind: "asked-for-it" },
   } satisfies Record<DerivedStatementProof["kind"], DerivedStatementProof>;
 
   const innerLocks = {

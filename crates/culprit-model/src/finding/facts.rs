@@ -648,6 +648,8 @@ pub enum QueryPart {
     DidTheWork { basis: crate::workload::family::FamilyBasis },
     /// It failed, or it waited for something that others had. Nothing says that the query is the reason.
     HadTheTrouble,
+    /// The server's log shows that it asked for exactly this, and that nothing has taken it back.
+    AskedForIt,
 }
 
 /// What a statement needed of the storage. `query` is the ID that the report has for it.

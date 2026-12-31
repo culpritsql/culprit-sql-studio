@@ -11726,6 +11726,7 @@
   "view.case.part.setting": "Setting {name} is responsible.",
   "view.case.part.used": "{used} of it was in use.",
   "view.case.part.value": "It was {value} at that time.",
+  "view.case.proof.asked_for_it": "The server's log shows that it asked for exactly this, and that nothing has taken it back since.",
   "view.case.proof.concluded_lock": "The server opened the transaction for this one statement, nothing else ran in it, and that leaves no other holder of the lock. Nobody read the list of locks.",
   "view.case.proof.listed_lock": "The server opened the transaction for this one statement, and its list of locks shows that it had what the others waited for.",
   "view.case.proof.measured_work": "The server measured this statement's own work.",

@@ -236,6 +236,7 @@ fn a_statement_says_what_its_sql_may_be_used_for() {
         DerivedStatementProof::StatementReservation,
         DerivedStatementProof::StatementTransaction { basis: DerivedLockBasis::ServerListed },
         DerivedStatementProof::StatementTransaction { basis: DerivedLockBasis::ConcludedFromTransaction },
+        DerivedStatementProof::AskedForIt,
     ];
     let proofs = all_differ(proofs.map(|proof| Message::from(responsible(proof))));
     let [work, others @ ..] = &proofs[..] else { panic!("{proofs:?}") };

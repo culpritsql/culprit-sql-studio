@@ -44,6 +44,7 @@ pub enum StatementEvidence {
     RunningTask,
     StatementReservation,
     StatementTransaction,
+    AskedForIt,
 }
 
 /// The kinds of [`DerivedPartProof`].
@@ -247,6 +248,7 @@ impl DerivedStatementProof {
             Self::RunningTask => StatementEvidence::RunningTask,
             Self::StatementReservation => StatementEvidence::StatementReservation,
             Self::StatementTransaction { .. } | Self::WholeTransaction => StatementEvidence::StatementTransaction,
+            Self::AskedForIt => StatementEvidence::AskedForIt,
         }
     }
 }

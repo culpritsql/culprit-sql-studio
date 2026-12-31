@@ -141,6 +141,7 @@ const PROOF: Record<Exclude<DerivedStatementProof["kind"], "statement-transactio
   "running-task": key("view.case.proof.running_task"),
   "statement-reservation": key("view.case.proof.statement_reservation"),
   "whole-transaction": key("view.case.proof.whole_transaction"),
+  "asked-for-it": key("view.case.proof.asked_for_it"),
 };
 const LOCK: Record<DerivedLockBasis, string> = {
   "server-listed": key("view.case.proof.listed_lock"),

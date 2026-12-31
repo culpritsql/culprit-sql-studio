@@ -69,7 +69,7 @@ pub enum ShownFor {
 impl DerivedStatementProof {
     pub fn shown_for(&self) -> ShownFor {
         match self {
-            Self::MeasuredWork | Self::RunningTask | Self::WholeTransaction => ShownFor::ThatTime,
+            Self::MeasuredWork | Self::RunningTask | Self::WholeTransaction | Self::AskedForIt => ShownFor::ThatTime,
             Self::StatementReservation => ShownFor::TheRequest,
             Self::StatementTransaction { .. } => ShownFor::TheTransaction,
         }

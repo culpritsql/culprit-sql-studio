@@ -2,7 +2,7 @@ use super::*;
 use crate::derived_diagnosis::{
     CaseVerdict, DerivedCase, DerivedConfidence, DerivedDiagnosisDescription, DerivedImpact, DerivedInputReference,
     ListedRing, ListedStatements,
-    responsibility::{NamedPart, PartEvidence, PartName},
+    responsibility::{NamedPart, PartEvidence, PartName, StatementEvidence},
 };
 use crate::{
     Look, NativeRecordIdentity, TelemetryStream, TransactionWaitOwner,
@@ -515,8 +515,16 @@ fn a_proof_without_a_statement_identity_or_a_receipt_cannot_be_made_or_read() {
     let unknown = vec![DerivedRelation::at(DerivedWhen::Unknown)];
     assert!(prove(native("s"), unknown, vec![receipt("61")]).is_err(), "and this one for none");
     // Only a statement that ran has a task, a request or a transaction.
-    let recorded = DerivedStatementIdentity::QueryHistory(query("41"));
-    assert!(prove(recorded, at_first(), vec![receipt("61")]).is_err());
+    let recorded = || DerivedStatementIdentity::QueryHistory(query("41"));
+    assert!(prove(recorded(), at_first(), vec![receipt("61")]).is_err());
+    // A log names the statements that worked or asked for something by its own numbers.
+    for (proof, kind) in [
+        (DerivedStatementProof::MeasuredWork, StatementEvidence::MeasuredWork),
+        (DerivedStatementProof::AskedForIt, StatementEvidence::AskedForIt),
+    ] {
+        assert_eq!((proof.kind(), proof.shown_for()), (kind, ShownFor::ThatTime));
+        ResponsibleStatement::new(recorded(), statement(), at_first(), proof, vec![receipt("61")]).unwrap();
+    }
     let stored = serde_json::to_value(&good).unwrap();
     assert_eq!(serde_json::from_value::<ResponsibleStatement>(stored.clone()).unwrap(), good);
     // Who has a lock is an answer of the server, and no row has it. So the read with the answer is named.

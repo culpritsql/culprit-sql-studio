@@ -567,6 +567,7 @@ fn proof_message(proof: &DerivedStatementProof) -> Message {
         DerivedStatementProof::RunningTask => message!("view.case.proof.running_task"),
         DerivedStatementProof::StatementReservation => message!("view.case.proof.statement_reservation"),
         DerivedStatementProof::WholeTransaction => message!("view.case.proof.whole_transaction"),
+        DerivedStatementProof::AskedForIt => message!("view.case.proof.asked_for_it"),
         DerivedStatementProof::StatementTransaction { basis: DerivedLockBasis::ServerListed } => {
             message!("view.case.proof.listed_lock")
         }

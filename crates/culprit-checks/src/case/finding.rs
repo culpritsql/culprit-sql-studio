@@ -228,14 +228,17 @@ fn taking_part(
 ) -> Result<DerivedParticipant> {
     let statement = DerivedStatement { identity: Some(identity.clone()), ..statement };
     let supported = |statement, why| supported_at(&when, statement, why);
+    let proven = |statement, proof| -> Result<_> {
+        let relations = vec![DerivedRelation::at(when.clone())];
+        let statement = ResponsibleStatement::new(identity, statement, relations, proof, evidence.clone())?;
+        Ok((Role::Contributor, Statement::Responsible { statement }))
+    };
     let (role, known) = match part {
         Some(QueryPart::HadTheTrouble) => (Role::Affected, Statement::Suffered { statement }),
         Some(QueryPart::DidTheWork { basis: FamilyBasis::VerifiedDefinition }) => {
-            let relations = vec![DerivedRelation::at(when.clone())];
-            let proof = DerivedStatementProof::MeasuredWork;
-            let statement = ResponsibleStatement::new(identity, statement, relations, proof, evidence.clone())?;
-            (Role::Contributor, Statement::Responsible { statement })
+            proven(statement, DerivedStatementProof::MeasuredWork)?
         }
+        Some(QueryPart::AskedForIt) => proven(statement, DerivedStatementProof::AskedForIt)?,
         Some(QueryPart::DidTheWork { basis: FamilyBasis::QueryHashOnly }) => {
             (Role::Contributor, supported(statement, DerivedStatementSupport::MeasuredWork))
         }

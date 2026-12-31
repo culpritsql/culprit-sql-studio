@@ -267,7 +267,7 @@ fn holds(role: Role) -> bool {
 /// Work is no proof of a lock, and a lock is none of work.
 fn proves(proof: &DerivedStatementProof, role: Role) -> bool {
     match proof {
-        DerivedStatementProof::MeasuredWork => role == Role::Contributor,
+        DerivedStatementProof::MeasuredWork | DerivedStatementProof::AskedForIt => role == Role::Contributor,
         DerivedStatementProof::StatementReservation => matches!(role, Role::Contributor | Role::Holder),
         DerivedStatementProof::RunningTask => holds(role),
         DerivedStatementProof::StatementTransaction { .. } => holds(role),

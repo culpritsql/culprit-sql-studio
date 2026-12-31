@@ -277,7 +277,7 @@ fn only_the_end_of_a_chain_confirms_a_statement() {
 #[test]
 fn whoever_waited_is_only_responsible_for_something_that_it_had() {
     let shows_that_it_had_something = |proof: &DerivedStatementProof| match proof {
-        DerivedStatementProof::MeasuredWork => false,
+        DerivedStatementProof::MeasuredWork | DerivedStatementProof::AskedForIt => false,
         DerivedStatementProof::RunningTask
         | DerivedStatementProof::StatementReservation
         | DerivedStatementProof::StatementTransaction { .. }
@@ -285,6 +285,7 @@ fn whoever_waited_is_only_responsible_for_something_that_it_had() {
     };
     for proof in [
         DerivedStatementProof::MeasuredWork,
+        DerivedStatementProof::AskedForIt,
         DerivedStatementProof::WholeTransaction,
         DerivedStatementProof::RunningTask,
         DerivedStatementProof::StatementReservation,

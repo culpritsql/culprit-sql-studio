@@ -192,6 +192,17 @@ fn a_statement_in_a_procedure_names_it_or_says_which_right_shows_its_name() {
     assert!(!neither.contains("It is in") && !neither.contains("shows it"), "{neither}");
 }
 
+#[test]
+fn the_log_of_a_server_can_show_who_asked_for_what_is_wrong() {
+    let identity = NativeQueryIdentity { query_id: "41".into(), qualifiers: Default::default() };
+    let text = Some((0, definition("41").sql));
+    let named = MeantStatement { identity, part: QueryPart::AskedForIt, text };
+    let asked = of_a_record(named, measured(), None, None, DerivedWhen::look("2026-01-02T03:04:05Z")).unwrap();
+    assert_eq!(asked.all_roles().into_iter().collect::<Vec<_>>(), [Role::Contributor]);
+    let [Statement::Responsible { statement }] = &asked.statements[..] else { panic!("{asked:?}") };
+    assert_eq!(statement.proof(), &DerivedStatementProof::AskedForIt);
+}
+
 /// Such a server has no history of its queries. It lists their texts in another read.
 #[test]
 fn a_statement_whose_server_only_counts_is_named_with_the_text_of_another_read() {

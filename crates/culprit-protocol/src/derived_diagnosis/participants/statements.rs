@@ -606,12 +606,18 @@ pub enum DerivedStatementProof {
     StatementTransaction { basis: DerivedLockBasis },
     /// The transaction began with this statement, which still ran. So whatever the transaction keeps, it keeps for it.
     WholeTransaction,
+    /// The server's log shows that it asked for exactly this, and that nothing has taken it back.
+    AskedForIt,
 }
 
 impl DerivedStatementProof {
     fn redact(&mut self) {
         match self {
-            Self::MeasuredWork | Self::RunningTask | Self::StatementReservation | Self::WholeTransaction => {}
+            Self::MeasuredWork
+            | Self::RunningTask
+            | Self::StatementReservation
+            | Self::WholeTransaction
+            | Self::AskedForIt => {}
             Self::StatementTransaction { basis } => public(basis),
         }
     }
@@ -624,7 +630,7 @@ impl DerivedStatementProof {
 
     /// Only a statement that ran has a request, a task, a reservation or a transaction.
     fn fits_identity(&self, identity: &DerivedStatementIdentity) -> bool {
-        matches!(self, Self::MeasuredWork) || matches!(identity, DerivedStatementIdentity::Native(_))
+        matches!(self, Self::MeasuredWork | Self::AskedForIt) || matches!(identity, DerivedStatementIdentity::Native(_))
     }
 }
 
