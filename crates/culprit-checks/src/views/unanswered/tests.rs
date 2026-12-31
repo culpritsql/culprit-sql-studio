@@ -789,3 +789,11 @@ fn the_rows_of_the_poll_say_who_stands_where() {
     let waited = of(IDLE_BLOCKER, 2).victim_summary.unwrap().render();
     assert!(waited.starts_with("2 sessions waited for session 52, directly or behind others."), "{waited}");
 }
+
+/// Otherwise a later answer replaces the cause that the poll already had, or an incident without a cause claims to have one.
+#[test]
+fn only_for_a_slow_client_does_the_poll_already_have_the_cause() {
+    let known = |trigger: &SharedTrigger| poll_has_the_cause(Trigger::Shared(*trigger));
+    let with_cause: Vec<_> = SharedTrigger::ALL.iter().filter(|trigger| known(trigger)).collect();
+    assert_eq!(with_cause, [&SharedTrigger::ClientWait]);
+}

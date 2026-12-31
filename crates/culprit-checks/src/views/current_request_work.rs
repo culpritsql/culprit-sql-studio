@@ -125,3 +125,6 @@ fn limitations(
     limitations.extend(guidance.stages);
     limitations
 }
+
+#[cfg(test)]
+mod tests;
