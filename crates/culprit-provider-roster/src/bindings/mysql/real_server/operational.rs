@@ -57,12 +57,11 @@ impl OwnedServer {
     }
 
     async fn capture(&self, captures: &mut OwnedCaptures, label: &str) -> Box<Captured> {
-        let request = CollectionRequest {
-            subject: CollectionSubject::Database,
-            selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
-            budget: Default::default(),
-        };
-        self.capture_request(captures, label, request).await
+        self.capture_request(captures, label, operational()).await
+    }
+
+    fn reader(&self) -> OperationalSource {
+        OperationalSource(Arc::from(crate::mysql::real_server::provider(&self.specification).unwrap()))
     }
 
     pub(super) async fn capture_request(
@@ -71,20 +70,30 @@ impl OwnedServer {
         label: &str,
         request: CollectionRequest,
     ) -> Box<Captured> {
-        let provider: Arc<dyn Provider> = Arc::from(crate::mysql::real_server::provider(&self.specification).unwrap());
+        Box::pin(self.reader().capture(captures, label, request)).await
+    }
+}
+
+fn operational() -> CollectionRequest {
+    CollectionRequest {
+        subject: CollectionSubject::Database,
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
+        budget: Default::default(),
+    }
+}
+
+#[derive(Clone)]
+struct OperationalSource(Arc<dyn Provider>);
+
+impl OperationalSource {
+    async fn capture(&self, captures: &mut OwnedCaptures, label: &str, request: CollectionRequest) -> Box<Captured> {
         let captured = Box::new(
-            Box::pin(
-                captures.capture(label, request, &CancellationToken::new(), |_| OperationalSource(provider.clone())),
-            )
-            .await
-            .unwrap(),
+            Box::pin(captures.capture(label, request, &CancellationToken::new(), |_| self.clone())).await.unwrap(),
         );
         assert_eq!(captured.manifest.status, CollectionStatus::Complete);
         captured
     }
 }
-
-struct OperationalSource(Arc<dyn Provider>);
 
 #[async_trait::async_trait]
 impl SourceFactory<BuiltinCaptureFiles> for OperationalSource {

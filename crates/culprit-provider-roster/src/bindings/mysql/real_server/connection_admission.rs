@@ -8,6 +8,8 @@ use culprit_mysql_knowledge::{
     own_histories::MysqlChange,
     reads::Flavor,
 };
+use futures_util::FutureExt;
+use std::panic::{AssertUnwindSafe, resume_unwind};
 use support::{Conn, NativeError, Opts, OptsBuilder, Queryable};
 
 const FIXTURE_MAX_CONNECTIONS: u32 = 10;
@@ -28,17 +30,21 @@ async fn operational_interval_explains_logins_refused_at_the_server_connection_l
         forget_the_most(&mut admin).await;
         until_the_counters_have_an_age(&mut admin).await;
         let mut captures = OwnedCaptures::new().unwrap();
-        let before = fixture.capture(&mut captures, "connection-refusals").await;
+        // Two sessions of Culprit are all that still fits later. On a server without TLS its first login makes one more, which
+        // the server counts until it has noticed that nobody is there. So both reads have one provider, as in the collector.
+        let reader = fixture.reader();
+        let before = reader.capture(&mut captures, "connection-refusals", operational()).await;
         let (_, initial): (String, u64) = admin.query_first(REFUSALS).await.unwrap().unwrap();
-        let previous_limit: u32 = admin.query_first("SELECT @@GLOBAL.max_connections").await.unwrap().unwrap();
-        admin.query_drop(format!("SET GLOBAL max_connections={FIXTURE_MAX_CONNECTIONS}")).await.unwrap();
-        let connected = connect(admin.opts(), clients).await;
-        let refused = provoke_refusals(admin.opts()).await;
-        let final_count = after_the_last_is_counted(&mut admin, initial + u64::from(NEW_ERRORS)).await;
-        // The answer comes while the limit still holds, so there has to be room for whoever asks.
-        until_open(&mut admin, 1 + clients.iter().map(|(_, connections)| connections).sum::<usize>()).await;
-        let after = fixture.capture(&mut captures, "connection-refusals").await;
-        admin.query_drop(format!("SET GLOBAL max_connections={previous_limit}")).await.unwrap();
+        let (connected, refused, final_count, after) = with_a_limit(&mut admin, async |admin| {
+            let connected = connect(admin.opts(), clients).await;
+            let refused = provoke_refusals(admin.opts()).await;
+            let final_count = after_the_last_is_counted(admin, initial + u64::from(NEW_ERRORS)).await;
+            // The answer comes while the limit still holds, so there has to be room for whoever asks.
+            until_open(admin, 1 + clients.iter().map(|(_, connections)| connections).sum::<usize>()).await;
+            let after = reader.capture(&mut captures, "connection-refusals", operational()).await;
+            (connected, refused, final_count, after)
+        })
+        .await;
         for connection in connected {
             connection.disconnect().await.unwrap();
         }
@@ -136,6 +142,15 @@ async fn until_open(admin: &mut Conn, expected: usize) {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
     panic!("{open} and not {expected} sessions are open after ten seconds");
+}
+
+/// Afterwards the server lets in as many as before, also if `work` fails: the tests after this one need their connections.
+async fn with_a_limit<T>(admin: &mut Conn, work: impl AsyncFnOnce(&mut Conn) -> T) -> T {
+    let before: u32 = admin.query_first("SELECT @@GLOBAL.max_connections").await.unwrap().unwrap();
+    admin.query_drop(format!("SET GLOBAL max_connections={FIXTURE_MAX_CONNECTIONS}")).await.unwrap();
+    let done = AssertUnwindSafe(work(admin)).catch_unwind().await;
+    admin.query_drop(format!("SET GLOBAL max_connections={before}")).await.unwrap();
+    done.unwrap_or_else(|failure| resume_unwind(failure))
 }
 
 /// The driver of these tests announces the name of the application only once the connection is encrypted, and the server
