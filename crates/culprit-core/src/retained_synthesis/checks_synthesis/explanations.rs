@@ -956,6 +956,7 @@ fn recorded(original: &NativeProjection<'_>, position: usize) -> Result<Explanat
             availability: message!("view.incident_history.evidence.referenced").into(),
         })
     });
+    let shares: Vec<_> = meaning.at_work.iter().filter_map(|run| run.share.clone()).collect();
     let mut participants = named_by_records(original, meaning.at_work)?;
     if let Some(statement) = meaning.statement {
         let when = DerivedWhen::look(original.collected_until());
@@ -964,7 +965,7 @@ fn recorded(original: &NativeProjection<'_>, position: usize) -> Result<Explanat
     Ok(Explanation {
         participants,
         victim_summary: Some(meaning.title),
-        claims: meaning.mechanism.map(|said| (DerivedClaimKind::Observed, said)).into_iter().collect(),
+        claims: meaning.mechanism.into_iter().chain(shares).map(|said| (DerivedClaimKind::Observed, said)).collect(),
         action: Some(meaning.action),
         verify: Some(meaning.verify),
         context_evidence: beside.collect::<Result<_>>()?,
@@ -977,7 +978,7 @@ fn named_by_records(
     original: &NativeProjection<'_>,
     runs: impl IntoIterator<Item = RecordedRun>,
 ) -> Result<DerivedParticipants> {
-    let entries = runs.into_iter().map(|RecordedRun { place, statement, client, started_at, ended_at }| {
+    let entries = runs.into_iter().map(|RecordedRun { place, statement, client, started_at, ended_at, share: _ }| {
         let when = DerivedWhen::measured(&started_at, &ended_at).ok_or_else(|| locate_error!(invalid()))?;
         named_by_a_record(original, place, statement, client, when)
     });

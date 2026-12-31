@@ -167,27 +167,22 @@ pub fn recorded_meaning<'a>(
         let text = text_of(&identity);
         MeantStatement { identity, part: incident.part_of_the_query(None), text }
     });
-    let at_work = most_at_work(point, &others);
-    let shares = at_work.iter().map(|(run, share)| (run.place, share.clone().into()));
     let beside = others.iter().filter_map(|(place, other)| Some((*place, context_label(point, other)?)));
     Some(RecordedMeaning {
         title: (words.title)(),
         mechanism: Some(shared_message(point.summary_message())),
         action: (words.next_step)(),
         verify: shared_message(verification(point)),
-        beside: shares.chain(beside).take(MAX_CONTEXT_REFERENCES).collect(),
+        beside: beside.take(MAX_CONTEXT_REFERENCES).collect(),
         statement,
-        at_work: who_stopped(point, &others).into_iter().chain(at_work.into_iter().map(|(run, _)| run)).collect(),
+        at_work: who_stopped(point, &others).into_iter().chain(most_at_work(point, &others)).collect(),
         limitations: Vec::new(),
     })
 }
 
-/// The statements that had the most of what the node lacks, and how much of all that there was. A statement that ran
-/// before and still runs has a row in the log and one in the list of processes. Both count.
-fn most_at_work(
-    point: &ClickHouseObservation,
-    others: &[(usize, &ClickHouseObservation)],
-) -> Vec<(RecordedRun, Message)> {
+/// The statements that had the most of what the node lacks. A statement that ran before and still runs has a row in the log
+/// and one in the list of processes. Both count.
+fn most_at_work(point: &ClickHouseObservation, others: &[(usize, &ClickHouseObservation)]) -> Vec<RecordedRun> {
     let Some(kind) = point.asks_for_work() else { return Vec::new() };
     let rows = others.iter().filter_map(|(place, other)| Some((*place, *other, other.node_statement()?)));
     let rows = rows.collect::<Vec<_>>();
@@ -205,6 +200,9 @@ fn most_at_work(
         .into_values()
         .filter_map(|rows| {
             let work = rows.iter().map(|(_, _, row)| kind.of(&row.work)).sum::<u64>();
+            if work == 0 || work.saturating_mul(PARTS_OF_ALL_WORK) < all {
+                return None;
+            }
             let (place, other, row) = rows.iter().max_by_key(|(_, _, row)| kind.of(&row.work))?;
             let run = RecordedRun {
                 place: *place,
@@ -216,13 +214,13 @@ fn most_at_work(
                 client: Some(row.client.clone()),
                 started_at: moment(rows.iter().map(|(_, _, row)| row.from_us).min()?)?,
                 ended_at: moment(rows.iter().map(|(_, _, row)| row.until_us).max()?)?,
+                share: Some(kind.message(&row.family, work as f64 / all as f64)),
             };
-            let is_much = work > 0 && work.saturating_mul(PARTS_OF_ALL_WORK) >= all;
-            is_much.then(|| (work, run, kind.message(&row.family, work as f64 / all as f64)))
+            Some((work, run))
         })
         .collect();
-    most.sort_by_key(|(work, ..)| std::cmp::Reverse(*work));
-    most.into_iter().take(MOST_AT_WORK).map(|(_, run, share)| (run, share)).collect()
+    most.sort_by_key(|(work, _)| std::cmp::Reverse(*work));
+    most.into_iter().take(MOST_AT_WORK).map(|(_, run)| run).collect()
 }
 
 fn moment(us: i64) -> Option<String> {
@@ -245,6 +243,7 @@ fn who_stopped(point: &ClickHouseObservation, others: &[(usize, &ClickHouseObser
             client: Some(stop.client.clone()),
             started_at: moment(stop.started_us)?,
             ended_at: moment(stop.ended_us)?,
+            share: None,
         })
     })
 }
@@ -306,6 +305,7 @@ pub fn recorded_run(
         client: run.client.clone(),
         started_at: moment(run.focus.started_us)?,
         ended_at: moment(run.focus.ended_us)?,
+        share: None,
     })
 }
 
@@ -537,7 +537,7 @@ mod tests {
             threads.at_work.iter().map(|run| (run.started_at.as_str(), run.ended_at.as_str())).collect::<Vec<_>>();
         assert_eq!(times[1], ("1970-01-01T00:00:01.000001Z", "1970-01-01T00:00:09.000101Z"));
         let said = |meaning: &RecordedMeaning| {
-            meaning.beside.iter().map(|(_, said)| said.as_str().to_owned()).collect::<Vec<_>>()
+            meaning.at_work.iter().map(|run| run.share.as_ref().unwrap().render()).collect::<Vec<_>>()
         };
         assert_eq!(
             said(&threads),
