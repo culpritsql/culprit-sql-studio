@@ -174,7 +174,7 @@ pub fn instrumented_query(flavor: crate::reads::Flavor, version: &str, limit: u3
         FROM performance_schema.threads t
         {CURRENT_STATEMENT}
         {join}
-        WHERE t.TYPE='FOREGROUND' AND t.PROCESSLIST_ID<>CONNECTION_ID() AND t.PROCESSLIST_DB=?
+        WHERE t.TYPE='FOREGROUND' AND t.PROCESSLIST_ID<>CONNECTION_ID() AND t.PROCESSLIST_DB=CAST(? AS BINARY)
           AND t.PROCESSLIST_COMMAND NOT IN ('Daemon','Binlog Dump','Binlog Dump GTID')
         {window}"
     );
@@ -191,10 +191,15 @@ pub fn instrumented_query(flavor: crate::reads::Flavor, version: &str, limit: u3
 /// As a bound value the name would cost the server a second query, and a schedule lets the poll send only so many each minute.
 /// `DATABASE()` is NULL, because the session of a read hasn't chosen a database. `USE` would be one more query, and it can wait
 /// for a lock.
+///
+/// The statement has to compare the name as `BINARY`, or it's refused. The server's own comparison takes `shop`, `Shop` and
+/// `shóp` for the same name, and they can be three databases. If the server folds the case of names, it lists them folded.
 pub fn of_database(statement: &str, database: &str) -> culprit_model::Result<String> {
     let name = culprit_mysql_portable::quote_string_literal(database)?;
     match statement.split('?').collect::<Vec<_>>()[..] {
-        [before, after] => Ok(format!("{before}{name}{after}")),
+        [before, after] if before.ends_with("=CAST(") && after.starts_with(" AS BINARY)") => {
+            Ok(format!("{before}{name}{after}"))
+        }
         _ => Err(crate::invalid()),
     }
 }
@@ -202,12 +207,14 @@ pub fn of_database(statement: &str, database: &str) -> culprit_model::Result<Str
 #[cfg(test)]
 #[test]
 fn the_name_of_a_database_is_written_as_one_text_into_its_only_place() {
-    let sql = "SELECT 1 FROM t WHERE db=? AND id=1";
+    let sql = "SELECT 1 FROM t WHERE db=CAST(? AS BINARY) AND id=1";
     for (name, written) in [("shop", "'shop'"), (r"o'brien\", r"'o''brien\\'"), ("why?", "'why?'")] {
-        let expected = format!("SELECT 1 FROM t WHERE db={written} AND id=1");
+        let expected = format!("SELECT 1 FROM t WHERE db=CAST({written} AS BINARY) AND id=1");
         assert_eq!(of_database(sql, name).unwrap(), expected);
     }
-    for (sql, name) in [("SELECT 1", "shop"), ("SELECT ?,?", "shop"), (sql, "sh\0p")] {
+    let twice = format!("{sql} AND db=?");
+    let as_the_server_compares = "SELECT 1 FROM t WHERE db=? AND id=1";
+    for (sql, name) in [("SELECT 1", "shop"), (&twice, "shop"), (as_the_server_compares, "shop"), (sql, "sh\0p")] {
         assert!(of_database(sql, name).is_err(), "{sql} {name:?}");
     }
 }

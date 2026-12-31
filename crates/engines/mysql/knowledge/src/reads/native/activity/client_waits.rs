@@ -41,7 +41,7 @@ pub(crate) fn query(applications: bool) -> String {
     format!(
         "/* culprit */ SELECT p.ID AS id,p.STATE AS state,s.EVENT_ID AS event_id,s.ROWS_SENT AS rows_sent,
         {application} AS application
-        FROM (SELECT ID,STATE,TIME FROM information_schema.PROCESSLIST WHERE DB=? AND STATE IN ({states})
+        FROM (SELECT ID,STATE,TIME FROM information_schema.PROCESSLIST WHERE DB=CAST(? AS BINARY) AND STATE IN ({states})
           ORDER BY TIME DESC,ID LIMIT {MOST_SESSIONS}) p
         LEFT JOIN performance_schema.threads t ON t.PROCESSLIST_ID=p.ID
         LEFT JOIN performance_schema.events_statements_current s ON s.THREAD_ID=t.THREAD_ID{clients}

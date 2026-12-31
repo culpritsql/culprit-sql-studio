@@ -38,7 +38,7 @@ fn baseline_keeps_ordinary_sessions_and_short_native_requests_without_owner_or_s
         assert!(idle.open_transactions.is_none());
         assert_eq!(reader.queries.len(), 2);
         let sql = &reader.queries[1].0;
-        let database = "t.PROCESSLIST_DB='shop'";
+        let database = "t.PROCESSLIST_DB=CAST('shop' AS BINARY)";
         assert!(sql.contains(database) && sql.find(database) < sql.rfind("LIMIT"));
         assert!(reader.queries[1].1.is_empty(), "a statement with values costs two queries");
         assert!(reader.queries.iter().all(|(sql, _, _)| !sql.to_lowercase().contains("sql_text")
