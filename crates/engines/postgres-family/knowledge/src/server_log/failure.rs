@@ -174,6 +174,8 @@ impl<Own: OwnDeadlock> LogFailure<Own> {
         public((session_start, session_line_number, virtual_transaction_id, transaction_id, query_id));
         public((leader_process_id, backend_type));
         statement.redact_for_grammar(Own::grammar());
+        // A long one can end in the middle of a text, and the masking then closes it.
+        statement.cut_to(MAX_STATEMENT_BYTES);
         client.hide_secrets();
         if let Some(deadlock) = deadlock {
             deadlock.redact();

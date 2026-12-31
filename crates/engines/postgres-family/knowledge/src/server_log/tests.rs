@@ -398,6 +398,24 @@ fn a_long_text_takes_neither_its_failure_nor_the_records_behind_it_with_it() {
     }
 }
 
+/// Its beginning can end anywhere, also in the middle of a masked text. It is masked again on its way out of the collector.
+#[test]
+fn the_beginning_of_a_long_statement_stays_the_same_when_it_is_masked_again() {
+    for more in 0..14 {
+        let mut value = native("23505");
+        let rows = "(1, 'Mary'), ".repeat(15_000);
+        value["statement"] = json!(format!("INSERT INTO people{} VALUES {rows}(1, 'Mary')", "s".repeat(more)));
+        let record = json_batch(&[value]).records.remove(0);
+        let read = record.into_failure::<NoDeadlock>().unwrap();
+        let mut again = read.clone();
+        again.redact();
+        assert!(read.statement.is_cut() && again.is_valid(), "{more}");
+        let once = again.clone();
+        again.redact();
+        assert_eq!(again, once, "{more}");
+    }
+}
+
 /// The host searches for it part by part.
 #[test]
 fn the_end_of_a_record_is_found_across_the_parts_of_a_file() {
