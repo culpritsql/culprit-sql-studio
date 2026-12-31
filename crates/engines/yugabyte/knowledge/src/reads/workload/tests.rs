@@ -26,6 +26,7 @@ fn probe() -> Probe {
         node: Some(NODE.into()),
         cluster: false,
         global: false,
+        has_global_views: true,
         statements: true,
         statement_schema: Some("public".into()),
         statement_info: true,
@@ -134,7 +135,7 @@ async fn local_single_native_row_reuses_the_existing_four_reads_and_preserves_ex
     assert_eq!(reader.calls.len(), 4);
     assert!(reader.replies.is_empty());
     assert!(
-        reader.calls[0].contains("yb_get_local_tserver_uuid") && reader.calls[3].contains("pg_postmaster_start_time")
+        reader.calls[0].contains(&probe().own_node().text()) && reader.calls[3].contains("pg_postmaster_start_time")
     );
     let query = &result.queries[0];
     assert_eq!(query.id, "-42", "native plan lookups retain their existing ID");
@@ -155,6 +156,54 @@ async fn local_single_native_row_reuses_the_existing_four_reads_and_preserves_ex
     assert_eq!(*read_time_ms, None);
     assert_eq!(*write_time_ms, Some(0.0));
     assert_eq!(result.window_start, None, "temporary work does not manufacture a reset or interval");
+}
+
+/// An empty list of plans has two causes, and only the server knows which. The report names the one that it is.
+#[tokio::test]
+async fn a_report_says_that_the_server_keeps_no_plans_and_not_that_a_statement_had_none() {
+    use crate::reads::history;
+    for (track, kept) in [("none", false), ("all", true)] {
+        let mut reader = reader(statement(&[]));
+        reader.replies.extend([
+            Ok(vec![]),
+            Ok(vec![row(&[("allowed", Some("t"))])]),
+            Ok(vec![row(&[("track", Some(track))])]),
+        ]);
+        let (probe, owner) = (probe(), crate::reads::fixture_owner().spec());
+        let mut coverage = Coverage::default();
+        let mut workload = read(&mut reader, &probe, 5, &mut coverage, owner).await.unwrap();
+        history::collect(&mut reader, &probe, &mut workload, &mut coverage).await;
+        assert!(reader.replies.is_empty(), "{track}");
+        let why = history::not_kept().message();
+        let source = crate::DocdbRead::PlanHistory.source();
+        let outcomes = coverage.outcomes();
+        let outcome = outcomes.iter().find(|outcome| outcome.source == source.name).unwrap();
+        assert_eq!(outcome.state == culprit_model::SourceState::Unavailable, !kept, "{track}");
+        assert_eq!(outcome.reason.as_ref().and_then(|reason| reason.source()) == Some(&why), !kept, "{track}");
+        let said = &workload.queries[0].plan_history.as_ref().unwrap().note;
+        assert_eq!(said.source() == Some(&why), !kept, "{track}");
+    }
+}
+
+/// Then nobody knows which of the two it is, so the report says that the history couldn't be read.
+#[tokio::test]
+async fn an_unanswered_question_about_the_plans_leaves_no_empty_list_without_a_reason() {
+    use crate::reads::history;
+    let mut reader = reader(statement(&[]));
+    let cut = Err(culprit_model::Error::new(culprit_model::ErrorCode::Timeout, "no answer"));
+    reader.replies.extend([Ok(vec![]), Ok(vec![row(&[("allowed", Some("t"))])]), cut]);
+    let (probe, owner) = (probe(), crate::reads::fixture_owner().spec());
+    let mut coverage = Coverage::default();
+    let mut workload = read(&mut reader, &probe, 5, &mut coverage, owner).await.unwrap();
+    history::collect(&mut reader, &probe, &mut workload, &mut coverage).await;
+    assert!(reader.replies.is_empty());
+    let source = crate::DocdbRead::PlanHistory.source();
+    let outcomes = coverage.outcomes();
+    let outcome = outcomes.iter().find(|outcome| outcome.source == source.name).unwrap();
+    assert_eq!(outcome.state, culprit_model::SourceState::Unavailable);
+    assert_ne!(outcome.reason.as_ref().and_then(|reason| reason.source()), Some(&history::not_kept().message()));
+    let unreadable = culprit_model::message!("provider.yugabyte.plan_history.unreadable");
+    assert_eq!(workload.queries[0].plan_history.as_ref().unwrap().note.source(), Some(&unreadable));
 }
 
 #[tokio::test]
@@ -255,7 +304,7 @@ async fn legacy_layout_and_restricted_optional_reset_metadata_keep_qualified_nat
         assert_eq!(reader.calls.len(), 4, "optional reset metadata adds no replacement query");
         for bound in [0, 3] {
             assert!(reader.calls[bound].contains("NULL::text AS reset"));
-            assert!(reader.calls[bound].contains("yb_get_local_tserver_uuid"));
+            assert!(reader.calls[bound].contains(&probe.own_node().text()));
             assert!(reader.calls[bound].contains("pg_postmaster_start_time"));
             assert!(!reader.calls[bound].contains("pg_stat_statements_info"));
         }

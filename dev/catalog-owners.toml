@@ -1344,6 +1344,7 @@ prefixes = [
   "provider.yugabyte.resources.",
   "provider.yugabyte.sessions.",
   "provider.yugabyte.source.",
+  "provider.yugabyte.switched_off.",
   "provider.yugabyte.terminations.",
   "provider.yugabyte.waits.",
 ]

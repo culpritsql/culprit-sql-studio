@@ -52,7 +52,11 @@ pub async fn read(
         coverage.lacking(
             Capability::IndexUsage,
             culprit_model::message!("provider.yugabyte.capability.index_usage.local"),
-            Some(culprit_model::message!("provider.yugabyte.capability.index_usage.global_views")),
+            Some(
+                probe.no_global_views().unwrap_or_else(|| {
+                    culprit_model::message!("provider.yugabyte.capability.index_usage.global_views")
+                }),
+            ),
         );
         return (IndexPopulation::LocalMember, None);
     }

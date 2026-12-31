@@ -7,14 +7,14 @@ use crate::{
     scan::YugabyteWorkload as Workload,
 };
 use culprit_model::{
-    Coverage, Error, Result,
+    Coverage, Error, Result, SourceState, catalog_key,
+    error::{SourceRefusal, SwitchOn},
     i18n::{Message, MessageValue},
     message,
     workload::{PlanHistory, PlanHistoryKind, PlanVariant},
 };
 use culprit_protocol::CollectionStop;
-use culprit_protocol::text_query::ArrayParameter;
-use culprit_protocol::text_query::NoticeRead;
+use culprit_protocol::text_query::{ArrayParameter, NoticeRead, query_one};
 use std::collections::BTreeMap;
 
 /// What a report calls the plans of one node, or of all nodes together.
@@ -84,6 +84,19 @@ pub async fn collect(session: &mut impl NoticeRead, probe: &Probe, workload: &mu
         Err(error) => Err(error),
     };
     let truncated = result.as_ref().is_ok_and(|(_, truncated)| *truncated);
+    let keeps_none = match &result {
+        Ok((rows, _)) if rows.is_empty() => keeps_no_plans(session).await,
+        _ => Ok(false),
+    };
+    if matches!(keeps_none, Ok(true)) {
+        let why = not_kept().message();
+        coverage.recorded(&DocdbRead::PlanHistory.source(), SourceState::Unavailable, why.clone());
+        for history in workload.queries.iter_mut().filter_map(|query| query.plan_history.as_mut()) {
+            history.set_note(why.clone());
+        }
+        return;
+    }
+    let result = keeps_none.and(result);
     let Some(rows) = coverage.read_rows(&DocdbRead::PlanHistory.source(), result.map(|(rows, _)| rows)) else {
         for q in &mut workload.queries {
             if let Some(history) = &mut q.plan_history {
@@ -122,6 +135,26 @@ pub async fn collect(session: &mut impl NoticeRead, probe: &Probe, workload: &mu
             }
         }
     }
+}
+
+pub(super) const TRACKED_SQL: &str = "SELECT pg_catalog.current_setting('yb_pg_stat_plans_track',true) AS track";
+
+/// Why nobody knows the earlier plans here. Releases before 2026.1 start like that.
+pub fn not_kept() -> SourceRefusal {
+    SourceRefusal::switched_off_until(
+        "yb_pg_stat_plans_track",
+        SwitchOn::new(
+            catalog_key!("provider.yugabyte.switched_off.plans"),
+            Some("ALTER ROLE ALL SET yb_pg_stat_plans_track='all';"),
+            "ysql_pg_conf_csv=yb_pg_stat_plans_track=all",
+        ),
+    )
+}
+
+/// The caller has seen no plan. A server that kept some before still has them.
+pub(super) async fn keeps_no_plans(session: &mut impl NoticeRead) -> Result<bool> {
+    let row = query_one(session, TRACKED_SQL).await?;
+    Ok(row.and_then(|row| row.text("track")).as_deref() == Some("none"))
 }
 
 fn project_plan(point: crate::docdb::PlanHistoryRow) -> Option<PlanVariant> {

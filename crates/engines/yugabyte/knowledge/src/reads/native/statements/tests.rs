@@ -20,6 +20,7 @@ fn metadata() -> Metadata {
             node: Some(NODE.into()),
             cluster: false,
             global: false,
+            has_global_views: true,
             statements: true,
             statement_schema: Some("public".into()),
             statement_info: true,

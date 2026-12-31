@@ -118,6 +118,30 @@ async fn a_node_without_a_name_still_lists_the_tables_and_says_why_it_counts_not
     }
 }
 
+/// Releases before 2026.1 start without them, and an empty list alone would say that no statement had a plan.
+#[tokio::test]
+async fn a_server_that_keeps_no_plans_is_named_as_the_reason_for_an_empty_list() {
+    let refusal = crate::reads::history::not_kept();
+    for (track, kept) in [("none", false), ("all", true)] {
+        let mut capture =
+            PageCapture::new(HOST.into(), PORT, fixture_owner(), PageRead::Plans, CollectionBudget::default());
+        let mut replies = context(NODE, STARTED);
+        replies.extend(context(NODE, STARTED));
+        replies.push(Ok(vec![row(&[("track", Some(track))])]));
+        let mut reader = scripted(replies);
+        capture.describe(&mut reader, Approval::default()).await.unwrap();
+        capture.decode(&[], true).unwrap();
+        let ended = capture.recheck(&mut reader, Approval::default()).await.map(drop);
+        assert_eq!(ended.is_ok(), kept, "{track}");
+        let said = ended.err().and_then(|error| error.diagnostic().unwrap().refusal.clone());
+        assert_eq!(said, (!kept).then(|| refusal.clone()), "{track}");
+    }
+    let switch_on = "ALTER ROLE ALL SET yb_pg_stat_plans_track='all';";
+    assert!(refusal.message().render().contains(switch_on));
+    let seed = include_str!("../../../../../../dev/yugabyte/seed.sql");
+    assert!(seed.lines().any(|line| line == switch_on), "the live tests run the advice as it is");
+}
+
 fn member(node: &str, host: &str) -> Row {
     row(&[("node", Some(node)), ("host", Some(host))])
 }

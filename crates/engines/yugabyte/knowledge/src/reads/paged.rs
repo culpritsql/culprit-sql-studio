@@ -1,12 +1,12 @@
 //! YSQL page selection, bounded decoding, and final identity evidence on one admitted source.
 use super::approval::Approval;
-use super::members;
 use super::native::{
     self,
     metadata::{self, Metadata},
     schema, statements as counters,
 };
 use super::recipes::{Registration, Route, TELEMETRY};
+use super::{history, members};
 use crate::{
     catalog_scan::OriginalRelation,
     family::{
@@ -123,6 +123,9 @@ pub(super) fn statements(read: &Registration, server: &Probe) -> Result<Vec<Stri
         statements.push(query(recipe, server, Some(layout), Some(&condition), &read.limit, grammar)?);
     }
     statements.push(query(recipe, server, layout.as_ref(), None, &read.limit, grammar)?);
+    if recipe == Recipe::Plans {
+        statements.push(history::TRACKED_SQL.into());
+    }
     Ok(statements)
 }
 
@@ -342,6 +345,9 @@ impl PageCapture {
         let cut = left_out_rows(self.rows_read, row_limit(self.recipe, &self.budget));
         let unchanged = before.metadata.same_source(&after);
         let hidden = self.hidden(reader).await;
+        if self.recipe == Recipe::Plans && self.rows_read == 0 && history::keeps_no_plans(reader).await? {
+            return Err(history::not_kept().into_error());
+        }
         let complete = reader.notices() == before.notices;
         self.complete = unchanged && complete && !cut;
         // If something else answers at the end, the host drops the read with all its rows.

@@ -228,10 +228,10 @@ fn servers() -> [Row; 4] {
         ("rpc_metrics", Some("on")),
         ("statement_info", Some("t")),
     ];
-    let without_the_function = [("version", Some("PostgreSQL 15.12-YB-2025.2.9.1-b0"))];
+    let older = [("version", Some("PostgreSQL 15.12-YB-2025.2.9.1-b0")), ("global_views", None)];
     [
         probe(&instruments),
-        probe(&[&instruments[..], &without_the_function].concat()),
+        probe(&[&instruments[..], &older].concat()),
         probe(&[schema, ("version", Some("PostgreSQL 11.2-YB-2.20.1.0-b0")), ("compatibility", Some("110002"))]),
         probe(&[schema, ("all_stats", Some("f"))]),
     ]
@@ -394,6 +394,14 @@ fn an_approval_covers_all_builds_of_its_release_and_no_other_one() {
     for read in ["yugabyte.operational", "yugabyte.unknown"] {
         assert!(super::approved(read).is_empty(), "{read}");
     }
+}
+
+/// Nobody measures a read on a release that the live jobs don't start.
+#[test]
+fn a_read_is_approved_only_for_a_release_that_is_still_maintained() {
+    let approved: BTreeSet<_> =
+        REGISTRATIONS.iter().flat_map(|read| read.approved).map(|release| release.series).collect();
+    assert!(approved.is_subset(&MAINTAINED.iter().copied().collect()), "{approved:?}");
 }
 
 /// `docs/collector.md` names the releases of each read, in the same words as the refusal of another one.

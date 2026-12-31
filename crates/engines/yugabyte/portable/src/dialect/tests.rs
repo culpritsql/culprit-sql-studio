@@ -21,7 +21,9 @@ fn indexes_preserve_range_access_and_session_actions_require_node_identity() {
     assert!(!sql.contains("CONCURRENTLY"));
     assert!(dialect.end_session_advice("42").is_none());
     let sql = granted(dialect.end_session_advice("3d2d9e10-555b-4ae2-a683-a8402505e416/42/2026-10-23T21:00:00Z"));
-    assert!(
-        sql.contains("yb_get_local_tserver_uuid") && sql.contains("backend_start") && sql.contains("client backend")
-    );
+    assert!(sql.contains("a.backend_start = ") && sql.contains("a.backend_type = 'client backend'"), "{sql}");
+    assert!(sql.contains("= '3d2d9e10555b4ae2a683a8402505e416')") && sql.ends_with(", true);"), "{sql}");
+    // A cluster can list its nodes by name, and behind the connection manager the port is another one.
+    assert!(sql.contains("'listen_addresses'") && !sql.contains("'port'"), "{sql}");
+    assert!(!sql.contains("yb_get_local_tserver_uuid"), "2025.2 has no such function: {sql}");
 }

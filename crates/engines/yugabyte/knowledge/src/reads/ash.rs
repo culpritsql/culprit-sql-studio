@@ -296,6 +296,7 @@ mod tests {
             node: None,
             cluster: false,
             global: false,
+            has_global_views: true,
             statements: false,
             statement_schema: None,
             statement_info: false,

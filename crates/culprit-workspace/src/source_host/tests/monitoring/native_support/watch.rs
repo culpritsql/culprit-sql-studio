@@ -3,6 +3,7 @@
 
 use super::*;
 use culprit_core::WarehouseWindowReport;
+use culprit_model::error::SourceRefusal;
 use culprit_native_collector::collector::fleet::{FleetJournal, FleetRunner};
 use culprit_protocol::{FleetCollectionEvent, OutboxLimits, collector_fleet::MIN_ACTIVITY_POLL_SECONDS};
 use std::collections::BTreeSet;
@@ -18,8 +19,10 @@ pub(in crate::source_host::tests::monitoring) struct Watch<'a> {
     outbox: Outbox,
     /// Opened once, as a process does it. Work that ends in the background can keep its file a little longer.
     journal: Option<FleetJournal>,
-    /// The sources that this login may not read.
+    /// The sources that this login or this server doesn't let the collector read.
     refused: Vec<&'static str>,
+    /// Why, as the collector says it for each read.
+    refusals: Vec<SourceRefusal>,
     synthesis: synthesis::NativeSynthesis,
     cancellation: &'a CancellationToken,
 }
@@ -33,13 +36,18 @@ impl<'a> Watch<'a> {
         let path = directory.join("outbox");
         let mut outbox = Outbox::create(crate::capture_fixture_roster(), &path, OutboxLimits::default()).unwrap();
         let synthesis = synthesis::NativeSynthesis::install(&mut outbox, &workspace, cancellation).await.unwrap();
-        let (journal, refused) = (None, vec![]);
-        Self { directory, config, workspace, plan, outbox, journal, refused, synthesis, cancellation }
+        let (journal, refused, refusals) = (None, vec![], vec![]);
+        Self { directory, config, workspace, plan, outbox, journal, refused, refusals, synthesis, cancellation }
     }
 
     /// The server refuses this source to the login, and the collector has to say which right is missing.
     pub fn may_not_read(&mut self, source: &'static str) {
         self.refused.push(source);
+    }
+
+    /// Why nothing was read, once for each read.
+    pub fn refusals(&self) -> &[SourceRefusal] {
+        &self.refusals
     }
 
     /// Read this source as often as a collector may, and not only every few minutes.
@@ -93,8 +101,9 @@ impl<'a> Watch<'a> {
             let result = clock::run_without_waiting(&mut runner, self.cancellation, 1, seen).await.unwrap();
             let last = last.expect("a read says how it ended");
             let is_refused = self.refused.contains(&last.schedule.as_str());
-            let names_the_right = last.diagnostic.as_ref().is_some_and(|why| why.refusal.is_some());
-            assert_eq!(names_the_right, is_refused, "{last:?}");
+            let refusal = last.diagnostic.as_ref().and_then(|why| why.refusal.clone());
+            assert_eq!(refusal.is_some(), is_refused, "{last:?}");
+            self.refusals.extend(refusal);
             let expected = if is_refused { (1, 0, 1) } else { (1, 1, 0) };
             assert_eq!((result.attempts, result.complete, result.incomplete), expected, "{last:?}");
             if let Some(meanwhile) = meanwhile.take() {

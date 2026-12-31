@@ -27,6 +27,10 @@ pub struct Release {
 }
 pub type Releases = &'static [Release];
 
+/// The releases that their maker still repairs, from the oldest one on. The live jobs start a server and a cluster of each.
+/// https://docs.yugabyte.com/stable/releases/ybdb-releases/
+pub const MAINTAINED: &[&str] = &["2025.2", "2026.1"];
+
 /// The releases that a read was run on: it was complete there, and its cost was measured. Any other release is refused, and
 /// the refusal names these.
 mod measured {
@@ -68,6 +72,7 @@ fn example(release: &Release) -> Probe {
         node: Some("00000000000000000000000000000001".into()),
         cluster: false,
         global: false,
+        has_global_views: true,
         statements: true,
         statement_schema: Some("public".into()),
         statement_info: true,

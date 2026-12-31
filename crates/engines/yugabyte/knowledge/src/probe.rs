@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use culprit_model::{Capability, Error, ErrorCode, Result, ServerInfo, t};
+use culprit_model::{Capability, Error, ErrorCode, Result, ServerInfo, i18n::Message, message, t};
 use culprit_protocol::{CollectionStop, GenericExplain, NativeRow};
 
 use crate::activity::node_id;
@@ -172,7 +172,10 @@ pub struct Probe {
     pub identity: Identity,
     pub node: Option<String>,
     pub cluster: bool,
+    /// The login has switched on the views of the whole cluster.
     pub global: bool,
+    /// An older release has no such views.
+    pub has_global_views: bool,
     pub statements: bool,
     pub statement_schema: Option<String>,
     pub statement_info: bool,
@@ -198,6 +201,11 @@ impl Probe {
     /// The node that the interactive reads are about, or `None` if they read the whole cluster.
     pub fn only_node(&self) -> Option<OwnNode> {
         (!self.global).then(|| self.own_node())
+    }
+
+    /// What a read of one node adds if nobody can switch on the others.
+    pub fn no_global_views(&self) -> Option<Message> {
+        (!self.has_global_views).then(|| message!("provider.yugabyte.coverage.no_global_views"))
     }
 
     pub fn server(&self) -> ServerInfo {
@@ -267,6 +275,7 @@ pub fn decode_probe(row: &impl NativeRow, node: Option<String>) -> Result<Probe>
         node,
         cluster: global && flag(row, "cluster_statements"),
         global,
+        has_global_views: row.value("global_views").flatten().is_some(),
         statements: statement_schema.is_some(),
         statement_schema,
         statement_info,

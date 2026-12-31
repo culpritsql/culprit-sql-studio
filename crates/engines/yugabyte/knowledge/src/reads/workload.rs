@@ -222,6 +222,9 @@ pub async fn read(
             None => culprit_model::message!("provider.yugabyte.coverage.unknown_node_scope"),
         };
         coverage.note("YSQL scope", scope);
+        if let Some(never) = probe.no_global_views() {
+            coverage.note("YSQL scope", never);
+        }
     }
     if let Some(role) = probe.statement_role {
         coverage.note(
