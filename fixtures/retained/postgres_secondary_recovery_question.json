@@ -196,7 +196,8 @@
               "source": "pg_stat_activity"
             }
           }
-        }
+        },
+        "seen": null
       }
     }
   },

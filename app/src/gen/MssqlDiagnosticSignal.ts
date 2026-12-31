@@ -27,4 +27,8 @@ code?: CodeIdentity | null, limit: LogWriteLimit, } | { "kind": "page-wait", key
 /**
  * The text of a request that had no current statement.
  */
-code?: CodeIdentity | null, resource: ObservedWaitResource, } | { "kind": "page-task-wait", key: ActivityKey, statement_identity: NativeIdentity, parent: DiagnosticEvidenceRef, page: DiagnosticEvidenceRef, task: MssqlPageTaskWait, database_writable: boolean, };
+code?: CodeIdentity | null, resource: ObservedWaitResource, } | { "kind": "page-task-wait", key: ActivityKey, statement_identity: NativeIdentity, parent: DiagnosticEvidenceRef, page: DiagnosticEvidenceRef, task: MssqlPageTaskWait, 
+/**
+ * `None` for a wait that a poll of a whole server saw.
+ */
+database_writable?: boolean, };
