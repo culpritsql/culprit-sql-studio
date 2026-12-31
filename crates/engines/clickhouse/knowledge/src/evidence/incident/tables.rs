@@ -23,7 +23,7 @@ pub const MUTATION_FAILURE: ClickHouseKind = ClickHouseKind {
     asks: Asks::OwnReport,
     // The server tries it again by itself.
     limit: IncidentLimit::STILL_FAILS,
-    responsible: who::MUTATION,
+    responsible: who::BACKGROUND_WORK,
     names: &[Names::Part {
         kind: DerivedPartKind::Maintenance,
         shown_by: PartEvidence::EngineReported,
@@ -87,7 +87,7 @@ pub const REPLICA_DELAY: ClickHouseKind = ClickHouseKind {
     opened_by: crate::questions::OPERATIONAL,
     asks: Asks::OwnReport,
     limit: IncidentLimit::Decided("the replica is behind by its own limit"),
-    responsible: who::REPLICATION,
+    responsible: who::LATE_REPLICA,
     names: &[],
     over: IncidentRecovery::Listed(AfterRestart::GoesOn),
     shown_by: |row| {
@@ -116,8 +116,15 @@ pub const REPLICATION_RETRY: ClickHouseKind = ClickHouseKind {
     asks: Asks::OwnReport,
     // The server tries it again by itself.
     limit: IncidentLimit::STILL_FAILS,
-    responsible: who::REPLICATION,
-    names: &[],
+    responsible: who::BACKGROUND_WORK,
+    names: &[Names::Part {
+        kind: DerivedPartKind::Maintenance,
+        shown_by: PartEvidence::EngineReported,
+        name: |row| {
+            let ClickHouseObservation::ReplicationTask(row) = row else { return None };
+            Some(PartName::new(&row.node_name).on(format!("{}.{}", row.database, row.table)))
+        },
+    }],
     over: IncidentRecovery::Listed(AfterRestart::GoesOn),
     shown_by: |row| {
         let ClickHouseObservation::ReplicationTask(row) = row else { return None };

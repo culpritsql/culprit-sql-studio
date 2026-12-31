@@ -62,8 +62,8 @@ pub struct RecordedRun {
     pub client: Option<ActivityClient>,
     pub started_at: String,
     pub ended_at: String,
-    /// How much it did of all that there was, if the server measured both.
-    pub share: Option<Message>,
+    /// How much of the work it did, if the server measured that.
+    pub measured: Option<Message>,
 }
 
 /// A trouble that a server recorded, with everything that only its engine knows about it.

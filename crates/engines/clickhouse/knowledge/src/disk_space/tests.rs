@@ -1,4 +1,5 @@
 use super::*;
+use crate::evidence::ClickHouseQueryResources;
 use culprit_check_kit::{
     Finding,
     outlook::{EarlierLevel, EarlierLevels},
@@ -38,7 +39,7 @@ fn judged(used_percent: u64, per_day: Option<f64>) -> Vec<Finding> {
         fixture = fixture.with_earlier_levels(earlier);
     }
     let point = disk(used_percent);
-    let found = findings(&fixture, &bind(fixture.origin(), [&point].into_iter()));
+    let found = findings(&fixture, &bind(fixture.origin(), [&point].into_iter(), std::iter::empty()));
     assert!(found.iter().all(|finding| measured_disk(&point).as_deref() == Some(finding.id.subject_key())));
     found
 }
@@ -64,4 +65,23 @@ fn a_disk_that_fills_up_is_reported_weeks_before() {
 
     assert!(judged(60, Some(0.0)).is_empty());
     assert!(judged(60, Some(0.1)).is_empty(), "that takes more than a year");
+}
+
+#[test]
+fn the_statements_that_wrote_the_most_are_named() {
+    let fixture = ScanFixture::shipped(&culprit_clickhouse_portable::PROFILE).admit();
+    let wrote = |bytes_written| ClickHouseQueryResources { bytes_written, ..Default::default() };
+    let logged = [("small", Some(1)), ("reads", Some(0)), ("large", Some(9 << 30)), ("old-report", None)]
+        .into_iter()
+        .chain([("medium", Some(1 << 30)), ("second", Some(1 << 30))])
+        .map(|(id, bytes)| (id, wrote(bytes)))
+        .collect::<Vec<_>>();
+    let statements = logged.iter().map(|(id, resources)| LoggedStatement { id, executions: 1.0, resources });
+    let point = disk(96);
+    let [full] = findings(&fixture, &bind(fixture.origin(), [&point].into_iter(), statements)).try_into().unwrap();
+    assert_eq!(full.queries.iter().map(|query| &*query.id).collect::<Vec<_>>(), ["large", "medium", "second"]);
+    assert!(full.summary.contains("The listed statements wrote the most in this database"), "{}", full.summary);
+
+    let [nobody] = judged(96, None).try_into().unwrap();
+    assert!(nobody.queries.is_empty() && !nobody.summary.contains("listed"), "{}", nobody.summary);
 }

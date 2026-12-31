@@ -29,6 +29,16 @@ use std::convert::Infallible;
 
 pub type ClickhousePrepared<'s> = NothingShared<'s>;
 
+/// The application's statements that the query log knows more about than how often they ran.
+fn logged<'a, 's: 'a>(
+    evidence: &'a dyn OwnEvidence<'s, ClickhouseFact>,
+) -> impl Iterator<Item = LoggedStatement<'s>> + 'a {
+    evidence.scan().application_queries().filter_map(|(position, query)| {
+        let resources = evidence.measured(position)?;
+        Some(LoggedStatement { id: &query.id, executions: query.executions, resources })
+    })
+}
+
 impl OwnChecks for ClickhouseFact {
     type Listed = crate::ClickhouseCheck;
     type Recorded = Infallible;
@@ -47,18 +57,18 @@ impl OwnChecks for ClickhouseFact {
             declaration: &disk_space::DECLARATION,
             place: CheckPlace::After(SharedCheck::TempSpill),
             observed: Some(has_observations),
-            bind: |evidence| Ok(Box::new(disk_space::bind(evidence.origin(), observations(&evidence.facts())))),
+            bind: |evidence| {
+                let (facts, logged) = (evidence.facts(), logged(evidence));
+                Ok(Box::new(disk_space::bind(evidence.origin(), observations(&facts), logged)))
+            },
         },
         OwnCheck {
             declaration: &part_limit::DECLARATION,
             place: CheckPlace::After(SharedCheck::TempSpill),
             observed: Some(has_observations),
             bind: |evidence| {
-                let logged = evidence.scan().application_queries().filter_map(|(position, query)| {
-                    let resources = evidence.measured(position)?;
-                    Some(LoggedStatement { id: &query.id, executions: query.executions, resources })
-                });
-                Ok(Box::new(part_limit::bind(evidence.origin(), observations(&evidence.facts()), logged)))
+                let (facts, logged) = (evidence.facts(), logged(evidence));
+                Ok(Box::new(part_limit::bind(evidence.origin(), observations(&facts), logged)))
             },
         },
     ];

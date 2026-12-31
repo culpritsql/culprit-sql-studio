@@ -396,9 +396,9 @@ async fn disposable_http_source() {
     };
     let seen: Vec<_> = records.iter().map(observed).collect();
     let [Some(ClickHouseObservation::Execution(run))] = seen[..] else { panic!("{records:?}") };
-    // Only the question about this one run says who ran it, and with what text.
+    // Both say who ran it, and only the question about this one run has its text.
     let mut asked = run.clone();
-    assert!(asked.client.take().is_some() && asked.statement.take().is_some());
+    assert!(asked.client.is_some() && asked.statement.take().is_some());
     assert_eq!(asked, *sample);
     reader.finish().await.unwrap();
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);

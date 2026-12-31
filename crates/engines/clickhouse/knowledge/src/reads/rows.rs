@@ -134,6 +134,9 @@ pub struct ExampleRow {
     pub memory_bytes: u64,
     pub profile: std::collections::BTreeMap<String, u64>,
     pub tables: Vec<String>,
+    pub user: String,
+    pub application: String,
+    pub host: String,
     pub endpoint: Option<String>,
 }
 impl ExampleRow {
@@ -149,7 +152,7 @@ impl ExampleRow {
                 ended_us: self.ended_us,
             },
             family: family.into(),
-            client: None,
+            client: Some(logged_client(&self.user, &self.application, &self.host)),
             statement: None,
             outcome: "QueryFinish".into(),
             exception_code: 0,
@@ -192,6 +195,7 @@ pub struct FamilyRow {
     pub p95_ms: Option<f64>,
     pub stddev_ms: f64,
     pub network_send_us: Option<u64>,
+    pub bytes_written: u64,
     pub examples: Vec<ExampleRow>,
 }
 impl FamilyRow {
@@ -217,6 +221,7 @@ impl FamilyRow {
                 p95_ms: self.p95_ms,
                 stddev_ms: self.stddev_ms,
                 network_send_us: self.network_send_us,
+                bytes_written: Some(self.bytes_written),
                 examples: self.examples.iter().map(|e| e.execution(owner, &self.family)).collect(),
             })),
             node: self.node.clone(),
@@ -423,7 +428,8 @@ fn logged_client(user: &str, application: &str, host: &str) -> ActivityClient {
     let named = |name: &str| (!name.is_empty()).then(|| ClientName::from(name));
     // The log has an IPv4 address in the form of IPv6, and only zeros if there was no connection.
     let host = host.strip_prefix("::ffff:").unwrap_or(host);
-    ActivityClient { application: named(application), user: named(user), host: named(host).filter(|_| host != "::") }
+    let is_nowhere = matches!(host, "::" | "0.0.0.0");
+    ActivityClient { application: named(application), user: named(user), host: named(host).filter(|_| !is_nowhere) }
 }
 
 /// Only a whole text is saved. A part of it would look like another query, and in one that ends within a string nobody

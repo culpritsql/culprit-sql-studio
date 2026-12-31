@@ -178,6 +178,18 @@ fn inventory_and_recipes_are_derived_from_the_same_reads() {
     assert_eq!(ordered[17..], [source_id::CLICKHOUSE_SENDING_STOPS, source_id::CLICKHOUSE_QUERY_FAMILIES]);
 }
 
+/// ClickHouse makes up a system table as a whole and in memory, once for each time that a statement names it. The queue
+/// of a replica with 100,000 tasks fits into the memory of a read once and not twice.
+#[test]
+fn a_read_of_a_state_names_each_table_once() {
+    let of_a_state = READS.iter().filter(|read| read.reach == Reach::STATE);
+    for sql in of_a_state.flat_map(|read| read.statements) {
+        let tables = sql.split("FROM system.").skip(1).map(|rest| rest.split_whitespace().next().unwrap());
+        let mut once = BTreeSet::new();
+        assert!(tables.into_iter().all(|table| once.insert(table)), "{sql}");
+    }
+}
+
 #[test]
 fn a_scan_reads_every_source_that_the_health_check_needs() {
     let read: Vec<_> = scan_health_reads().map(|read| read.source.name).collect();
@@ -711,8 +723,10 @@ fn the_record_of_a_run_says_who_ran_it_and_has_its_text_only_if_that_is_whole() 
     let shown = "SELECT count() FROM orders WHERE id IN (?) AND name = ? LIMIT ?";
     assert_eq!(run.statement.unwrap().whole_text(), Some(shown));
 
-    let client = recorded("::", "", (whole, 1, 1)).client.unwrap();
-    assert_eq!((client.application, client.host), (None, None));
+    for nowhere in ["::", "::ffff:0.0.0.0"] {
+        let client = recorded(nowhere, "", (whole, 1, 1)).client.unwrap();
+        assert_eq!((client.application, client.host), (None, None), "{nowhere}");
+    }
 
     use PayloadUnavailable::{Missing, Oversized, RedactionFailed};
     for (text, reason) in [

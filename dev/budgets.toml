@@ -76,9 +76,8 @@ unscheduled-incidents = 3
 approvals-without-numbers = 0
 # Incidents and findings for which somebody is responsible and nothing that Culprit reads says who. A report says what is
 # missing. Each one is work to do, and these are the declarations, with what the server doesn't say or Culprit doesn't ask:
-# - ClickHouse, a full disk: who wrote the most. Late replication: which task or node holds it up.
 # - MySQL, write conflicts: which transactions met.
-unnamed-culprits = 4
+unnamed-culprits = 2
 
 # Texts that belong to an engine's package but that shared code says, counted once for each package that says them. Such
 # code decides what an engine's sentence means, so it belongs to the engine too. A text that only another engine says lies

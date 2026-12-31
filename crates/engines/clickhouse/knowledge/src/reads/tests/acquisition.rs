@@ -12,6 +12,7 @@ use culprit_model::{
     identity::FocusedRequestMembership,
     message,
     period::{Period, PeriodStats},
+    plan::ActivityClient,
     t,
 };
 use culprit_protocol::diagnostic_revision::ReadLacks;
@@ -423,6 +424,20 @@ fn a_statement_about_every_table_says_who_stopped_each_of_them() {
 }
 
 /// It can be about any table. An older statement may no longer be the one that counts.
+#[test]
+fn a_stop_that_somebody_sent_to_another_node_names_no_person_and_no_host() {
+    // What a node logs for `ON CLUSTER` when its own worker runs the statement, as 26.3 and 26.8 wrote it.
+    let row = SendingStopRow {
+        by_user: String::new(),
+        application: String::new(),
+        host: "::ffff:0.0.0.0".into(),
+        ..sending("events", 1, 40)
+    };
+    let Some(ClickHouseObservation::SendingStop(stop)) = row.stop("demo", "events") else { panic!("{row:?}") };
+    assert_eq!(stop.client, ActivityClient::default());
+    assert_eq!(stop.sample.whole_text(), Some("SYSTEM STOP DISTRIBUTED SENDS"));
+}
+
 #[test]
 fn nobody_is_blamed_for_a_stop_that_a_later_statement_may_have_ended() {
     let unread = |at| SendingStopRow { is_read: 0, ..sending("", 0, at) };
@@ -987,6 +1002,7 @@ fn family() -> FamilyRow {
         p95_ms: Some(35.0),
         stddev_ms: 5.0,
         network_send_us: Some(21_500),
+        bytes_written: 0,
         examples: vec![],
     }
 }

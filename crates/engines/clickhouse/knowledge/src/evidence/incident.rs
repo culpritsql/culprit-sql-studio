@@ -179,6 +179,62 @@ pub(crate) fn table_argument(name: &str) -> MessageValue {
     }
 }
 
+impl ClickHouseReplica {
+    /// What it reported. `source` is the replica that its oldest task comes from, if the capture has that task.
+    pub(crate) fn summary_message(&self, source: Option<&str>) -> Message {
+        let node = self.node.as_str();
+        let table = relation_label(&format!("{}.{}", self.database, self.table));
+        let (replica, tasks) = (self.replica_name.as_str(), self.queue_size);
+        let lag = MessageValue::Duration(self.absolute_delay as f64 * 1000.);
+        match source {
+            None => message!(
+                "provider.clickhouse.replica_summary",
+                node = node,
+                table = table,
+                replica = replica,
+                tasks = tasks,
+                lag = lag
+            ),
+            Some(source) if source == replica => message!(
+                "provider.clickhouse.replica_summary_own_work",
+                node = node,
+                table = table,
+                replica = replica,
+                tasks = tasks,
+                lag = lag
+            ),
+            Some(source) => message!(
+                "provider.clickhouse.replica_summary_from",
+                node = node,
+                table = table,
+                replica = replica,
+                tasks = tasks,
+                lag = lag,
+                source = MessageValue::name(source)
+            ),
+        }
+    }
+}
+
+impl ClickHouseReplicationTask {
+    /// The replica that the task comes from. Some kinds of tasks have none.
+    pub(crate) fn source(&self) -> Option<&str> {
+        self.source_replica.as_deref().filter(|source| !source.is_empty())
+    }
+
+    fn summary_message(&self, source: &str) -> Message {
+        message!(
+            "provider.clickhouse.task_summary",
+            node = self.node.as_str(),
+            table = relation_label(&format!("{}.{}", self.database, self.table)),
+            replica = self.replica_name.as_str(),
+            task = self.node_name.as_str(),
+            tries = self.num_tries,
+            source = MessageValue::name(source)
+        )
+    }
+}
+
 fn relation_label(name: &str) -> MessageValue {
     let grammar = culprit_clickhouse_portable::PROFILE.grammar;
     if name
@@ -373,14 +429,10 @@ impl ClickHouseObservation {
                 runs = row.recent_runs
             ),
             Self::ViewEvent(row) => row.summary_message(),
-            Self::Replica(row) => culprit_model::message!(
-                "provider.clickhouse.replica_summary",
-                node = row.node.as_str(),
-                table = relation_label(&format!("{}.{}", row.database, row.table)),
-                replica = row.replica_name.as_str(),
-                tasks = row.queue_size,
-                lag = MessageValue::Duration(row.absolute_delay as f64 * 1000.)
-            ),
+            Self::Replica(row) => row.summary_message(None),
+            Self::ReplicationTask(row) => {
+                row.source().map_or_else(|| self.table_summary(), |source| row.summary_message(source))
+            }
             _ => self.table_summary(),
         }
     }

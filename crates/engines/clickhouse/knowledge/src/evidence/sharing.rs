@@ -129,7 +129,7 @@ impl ClickHouseObservation {
             }
             Self::ReplicationTask(row) => {
                 row.task_type = culprit_model::REDACTED_PLACEHOLDER.into();
-                hide_secrets([&mut row.replica_name]);
+                hide_secrets([&mut row.replica_name].into_iter().chain(&mut row.source_replica));
                 hide_secrets([&mut row.node_name]);
                 (&mut row.node, &mut row.database)
             }

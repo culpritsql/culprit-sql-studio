@@ -210,8 +210,6 @@ const SLOW_RUNS: &[SlowRun] = {
     ]
 };
 
-const UNFINISHED: &str = "The table is known. What keeps ClickHouse from finishing the work stands in its own message.";
-
 type Of<What> = (&'static str, What, &'static str, &'static [&'static str]);
 
 const SHORTAGES: &[Of<Shortage>] = &[
@@ -248,10 +246,26 @@ const OF_TABLES: &[Of<OfTables>] = &[
         "An unfinished mutation recorded a failed part",
         &["Maintenance is responsible: mutation_", "The server itself names it as the reason."],
     ),
-    ("ReplicationRetry", OfTables::ReplicaRetries, "A replication task recorded an exception", &[UNFINISHED]),
+    (
+        "ReplicationRetry",
+        OfTables::ReplicaRetries,
+        "A replication task recorded an exception",
+        &["Maintenance is responsible: queue-0000000042", "The task comes from replica node-2."],
+    ),
     ("ReplicaReadOnly", OfTables::ReplicaIsReadOnly, "A replica reported read-only state", &[NETWORK]),
     ("ReplicaSessionExpired", OfTables::ReplicaLostItsSession, "A replica lost its Keeper session", &[NETWORK]),
-    ("ReplicaDelay", OfTables::ReplicaIsLate, "A replica reported at least five minutes of delay", &[UNFINISHED]),
+    (
+        "ReplicaDelay",
+        OfTables::ReplicaIsLate,
+        "A replica reported at least five minutes of delay",
+        &[
+            "The oldest one comes from this replica itself.",
+            DID_IT,
+            "SQL excerpt: INSERT INTO orders",
+            BY,
+            "counted before compression.",
+        ],
+    ),
     (
         "DistributedSendBlocked",
         OfTables::SendingIsBlocked,

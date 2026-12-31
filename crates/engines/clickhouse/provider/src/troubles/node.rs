@@ -280,10 +280,29 @@ fn families(look: &Look) -> Vec<Value> {
     let parts = [ran, of_each(Run::ms), ran.map(|runs| runs * 80_000), [0, 0]].concat();
     let all_parts = [&parts[..], &ran.map(|runs| runs.min(1))].concat();
     let started = |run: &Run| parameter(run.ended - run.lasted);
+    // A late replica has to merge what its own statement writes.
+    let writes = look.is(OfTables::ReplicaIsLate);
+    let (wrote, sql) = if writes { ([5_000, 655_360], WRITES) } else { ([0, 0], SQL) };
     let example = runs.iter().find(|run| look.outcome(run).1 == 0).map(|run| {
         let (started, ended) = run.us();
         let profile = json!({ "SelectedParts": 6 });
-        json!([run.id, started, ended, run.ms(), 40_960, 655_360, 0, 0, 4_194_304, profile, look.tables(), null])
+        json!([
+            run.id,
+            started,
+            ended,
+            run.ms(),
+            40_960,
+            655_360,
+            wrote[0],
+            wrote[1],
+            4_194_304,
+            profile,
+            look.tables(),
+            CLIENT[0],
+            CLIENT[1],
+            CLIENT[2],
+            null,
+        ])
     });
     vec![json!({
         "node": NODE, "family": FAMILY, "executions": count, "failures": failed, "elapsed_ms": elapsed,
@@ -292,7 +311,7 @@ fn families(look: &Look) -> Vec<Value> {
         "total_cpu_us": 80_000 * count, "latency_samples": count - failed,
         "p95_ms": (count > failed).then(|| newest.ms() as f64), "first_started": started(oldest),
         "last_started": started(newest), "stddev_ms": 0.0, "network_send_us": 900 * count,
-        "examples": example.into_iter().collect::<Vec<_>>(), "sample_sql": SQL, "sample_complete": 1,
+        "bytes_written": wrote[1] * count, "examples": example.into_iter().collect::<Vec<_>>(), "sample_sql": sql, "sample_complete": 1,
         "population_executions": count, "population_elapsed_ms": elapsed, "population_families": 1,
         "population_parts": all_parts, "parts": parts,
     })]

@@ -15,10 +15,25 @@ pub struct ClickHouseQueryResources {
     pub stddev_ms: f64,
     /// Sum over all threads, available only when every request recorded its profile.
     pub network_send_us: Option<u64>,
+    /// Without compression. `None` in a report from before the read counted it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub bytes_written: Option<u64>,
     pub examples: Vec<ClickHouseExecution>,
 }
 
 impl ClickHouseQueryResources {
+    /// A run that wrote to this table and to no other. The log lists the tables that a query read beside the one it wrote to,
+    /// so one table leaves no doubt.
+    pub fn run_that_wrote_to(&self, table: &str) -> Option<&ClickHouseExecution> {
+        self.examples.iter().find(|run| {
+            let mut tables = run.tables.iter().filter(|table| !table.starts_with("_table_function."));
+            // An unusual name is quoted there, and nowhere else.
+            let is_this_one = tables.next().is_some_and(|only| only.replace('`', "") == table);
+            run.written_rows > 0 && is_this_one && tables.next().is_none()
+        })
+    }
+
     pub fn cpu_ms(&self, executions: u64) -> Option<f64> {
         (executions > 0 && self.cpu_samples == executions).then_some(self.total_cpu_us as f64 / 1000.0)
     }

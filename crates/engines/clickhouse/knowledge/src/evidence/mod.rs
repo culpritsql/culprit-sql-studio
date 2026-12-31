@@ -242,6 +242,10 @@ pub struct ClickHouseReplicationTask {
     pub node_name: String,
     #[serde(rename = "type")]
     pub task_type: String,
+    /// The replica that the task comes from. It can be this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub source_replica: Option<String>,
     pub num_tries: u64,
     pub num_postponed: u64,
     pub created_seconds: u64,

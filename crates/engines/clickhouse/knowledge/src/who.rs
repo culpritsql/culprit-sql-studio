@@ -31,7 +31,10 @@ pub const PARTS: Responsibility = Responsibility::OneOf {
 };
 
 /// A disk is nearly full.
-pub const DISK: Responsibility = Responsibility::Unnamed { missing: || message!("who.clickhouse.disk") };
+pub const DISK: Responsibility = Responsibility::OneOf {
+    who: &[Suspect::Statement(StatementEvidence::MeasuredWork), Suspect::Session(Role::Contributor)],
+    unknown: || message!("who.clickhouse.disk"),
+};
 
 /// A query ended with an error.
 pub const FAILED_QUERY: Responsibility = Responsibility::OneOf {
@@ -56,7 +59,10 @@ pub const WAITING_QUERY: Responsibility = Responsibility::OneOf {
 };
 
 /// A replica doesn't keep up.
-pub const REPLICATION: Responsibility = Responsibility::Unnamed { missing: || message!("who.clickhouse.replication") };
+pub const LATE_REPLICA: Responsibility = Responsibility::OneOf {
+    who: &[Suspect::Statement(StatementEvidence::MeasuredWork)],
+    unknown: || message!("who.clickhouse.late_replica"),
+};
 
 /// A distributed table doesn't send its rows any more, because somebody stopped it.
 pub const BLOCKED_SENDS: Responsibility = Responsibility::OneOf {
@@ -64,8 +70,9 @@ pub const BLOCKED_SENDS: Responsibility = Responsibility::OneOf {
     unknown: || message!("who.clickhouse.sends"),
 };
 
-/// The server can't change the rows of a table as somebody asked it to.
-pub const MUTATION: Responsibility = Responsibility::OneOf {
+/// The server can't finish something that it does later by itself: a mutation that somebody asked for, or the work of a
+/// replica.
+pub const BACKGROUND_WORK: Responsibility = Responsibility::OneOf {
     who: &[Suspect::Part(DerivedPartKind::Maintenance, PartEvidence::EngineReported)],
     unknown: || message!("who.clickhouse.replication"),
 };

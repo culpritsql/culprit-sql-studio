@@ -1,8 +1,11 @@
 //! Incident wording from the owner's authenticated native rows.
 use crate::evidence::{
-    ClickHouseIncident, ClickHouseInsertFailures, ClickHouseInvestigation, ClickHouseObservation, OperationalSource,
+    ClickHouseIncident, ClickHouseInsertFailures, ClickHouseInvestigation, ClickHouseObservation, ClickHouseReplica,
+    OperationalSource,
 };
-use crate::reads::source_id::{CLICKHOUSE_NODE_STATEMENTS, CLICKHOUSE_RUNNING_STATEMENTS, CLICKHOUSE_SENDING_STOPS};
+use crate::reads::source_id::{
+    CLICKHOUSE_NODE_STATEMENTS, CLICKHOUSE_REPLICATION_QUEUE, CLICKHOUSE_RUNNING_STATEMENTS, CLICKHOUSE_SENDING_STOPS,
+};
 use chrono::{DateTime, Utc};
 use culprit_check_kit::{
     incident_limit::DeclaredTrouble,
@@ -170,14 +173,84 @@ pub fn recorded_meaning<'a>(
     let beside = others.iter().filter_map(|(place, other)| Some((*place, context_label(point, other)?)));
     Some(RecordedMeaning {
         title: (words.title)(),
-        mechanism: Some(shared_message(point.summary_message())),
+        mechanism: Some(shared_message(match point {
+            ClickHouseObservation::Replica(late) => late.summary_message(source_of(late, &others)),
+            _ => point.summary_message(),
+        })),
         action: (words.next_step)(),
         verify: shared_message(verification(point)),
         beside: beside.take(MAX_CONTEXT_REFERENCES).collect(),
         statement,
-        at_work: who_stopped(point, &others).into_iter().chain(most_at_work(point, &others)).collect(),
+        at_work: writers_of(point, &others)
+            .into_iter()
+            .chain(who_stopped(point, &others))
+            .chain(most_at_work(point, &others))
+            .collect(),
         limitations: Vec::new(),
     })
+}
+
+/// Why nobody knows which replica the oldest task of a late one comes from, if the read of the queue didn't answer.
+pub fn unread_queue(point: &ClickHouseObservation, sources: &[StateSourceCoverage]) -> Option<Message> {
+    let is_late = point.incident() == Some(ClickHouseIncident::ReplicaDelay);
+    let queue = sources.iter().find(|read| is_late && read.source == CLICKHOUSE_REPLICATION_QUEUE)?;
+    if matches!(queue.stopped, Some(CollectionStop::RowLimit | CollectionStop::ByteLimit)) {
+        return Some(culprit_model::message!("provider.clickhouse.queue_too_long"));
+    }
+    queue.failure_message(|_| culprit_model::message!("provider.clickhouse.queue_unread"))
+}
+
+/// The replica that the oldest task of this one comes from. It can be this one. `None` if nobody knows.
+fn source_of<'a>(late: &ClickHouseReplica, others: &[(usize, &'a ClickHouseObservation)]) -> Option<&'a str> {
+    let tasks = others.iter().filter_map(|(_, other)| match other {
+        ClickHouseObservation::ReplicationTask(task)
+            if task.table == late.table && task.replica_name == late.replica_name =>
+        {
+            Some(task)
+        }
+        _ => None,
+    });
+    tasks.min_by_key(|task| (task.created_seconds, &task.node_name))?.source()
+}
+
+/// The statements that wrote the most to a table whose replica is late with its own work. Work that comes from another
+/// replica was written there, so no statement of this node has a part in it.
+fn writers_of(point: &ClickHouseObservation, others: &[(usize, &ClickHouseObservation)]) -> Vec<RecordedRun> {
+    let ClickHouseObservation::Replica(late) = point else { return Vec::new() };
+    let is_late = point.incident() == Some(ClickHouseIncident::ReplicaDelay);
+    if !is_late || source_of(late, others) != Some(&late.replica_name) {
+        return Vec::new();
+    }
+    let table = format!("{}.{}", late.database, late.table);
+    let mut writers: Vec<_> = others
+        .iter()
+        .filter_map(|(place, other)| {
+            let ClickHouseObservation::QueryFamily(family) = other else { return None };
+            let resources = family.resources.as_ref()?;
+            let writer = RecordedRun {
+                place: *place,
+                statement: MeantStatement {
+                    identity: other.query()?,
+                    part: QueryPart::DidTheWork { basis: FamilyBasis::VerifiedDefinition },
+                    text: Some((*place, family.sample.clone())),
+                },
+                client: resources.run_that_wrote_to(&table)?.client.clone(),
+                started_at: family.first_seen.clone(),
+                ended_at: family.last_seen.clone(),
+                measured: resources.bytes_written.map(|bytes| {
+                    let written = MessageValue::Bytes(bytes as f64);
+                    culprit_model::message!(
+                        "provider.clickhouse.context_wrote",
+                        family = family.family.as_str(),
+                        written = written
+                    )
+                }),
+            };
+            Some((resources.bytes_written, writer))
+        })
+        .collect();
+    writers.sort_by_key(|(written, _)| std::cmp::Reverse(*written));
+    writers.into_iter().take(MOST_AT_WORK).map(|(_, writer)| writer).collect()
 }
 
 /// The statements that had the most of what the node lacks. A statement that ran before and still runs has a row in the log
@@ -214,7 +287,7 @@ fn most_at_work(point: &ClickHouseObservation, others: &[(usize, &ClickHouseObse
                 client: Some(row.client.clone()),
                 started_at: moment(rows.iter().map(|(_, _, row)| row.from_us).min()?)?,
                 ended_at: moment(rows.iter().map(|(_, _, row)| row.until_us).max()?)?,
-                share: Some(kind.message(&row.family, work as f64 / all as f64)),
+                measured: Some(kind.message(&row.family, work as f64 / all as f64)),
             };
             Some((work, run))
         })
@@ -243,7 +316,7 @@ fn who_stopped(point: &ClickHouseObservation, others: &[(usize, &ClickHouseObser
             client: Some(stop.client.clone()),
             started_at: moment(stop.started_us)?,
             ended_at: moment(stop.ended_us)?,
-            share: None,
+            measured: None,
         })
     })
 }
@@ -305,7 +378,7 @@ pub fn recorded_run(
         client: run.client.clone(),
         started_at: moment(run.focus.started_us)?,
         ended_at: moment(run.focus.ended_us)?,
-        share: None,
+        measured: None,
     })
 }
 
@@ -408,12 +481,12 @@ mod tests {
         ClickHouseIncident, ClickHouseObservation, ClickHouseOriginalCondition, MeasurementScope, RecordedMeaning,
         RecordedRun, StateSourceCoverage, diagnostic_measurement, recorded_meaning, recorded_run, unread_work,
     };
-    use crate::evidence::{CLICKHOUSE_NODE_SOURCE, CLICKHOUSE_OPERATIONAL_SOURCE};
+    use crate::evidence::{CLICKHOUSE_NODE_SOURCE, CLICKHOUSE_OPERATIONAL_SOURCE, ClickHouseReplicationTask};
     use crate::own_conditions::ClickhouseConditionFamily;
     use crate::reads::source_id::{
         CLICKHOUSE_NODE_STATEMENTS, CLICKHOUSE_RUNNING_STATEMENTS, CLICKHOUSE_SENDING_STOPS,
     };
-    use crate::test_capture::{failed_insert, family, full_disk, node_statement, sending_stop};
+    use crate::test_capture::{failed_insert, family, full_disk, node_statement, sending_stop, task_of, writer};
     use culprit_check_kit::own_conditions::ConditionFamily;
     use culprit_model::{
         DatabaseIdentity, ErrorCode,
@@ -481,6 +554,65 @@ mod tests {
         assert_eq!(view(ClickHouseIncident::SlowMaterializedView, 0, 999_999), QueryPart::HadTheTrouble);
     }
 
+    #[test]
+    fn a_late_replica_names_who_wrote_the_most_only_if_the_work_is_its_own() {
+        let rows = [
+            writer("1", "demo.events", 5),
+            writer("2", "demo.events", 70),
+            writer("3", "demo.others", 900),
+            writer("4", "demo.events", 6),
+            writer("5", "demo.events", 800),
+        ];
+        let named = |source: Option<&str>| {
+            let late: ClickHouseObservation = serde_json::from_value(serde_json::json!({
+                "kind": "replica", "observation": {
+                    "node": "node", "database": "demo", "table": "events", "replica_name": "r1", "is_readonly": 0,
+                    "is_session_expired": 0, "queue_size": 40, "oldest_seconds": 100, "absolute_delay": 400,
+                    "read_seconds": 500,
+                },
+            }))
+            .unwrap();
+            // An older task of another table, and one of another replica of this table, say nothing about this one.
+            let of_another = |spoil: fn(&mut ClickHouseReplicationTask)| {
+                let mut task = task_of(90, Some("another"));
+                let ClickHouseObservation::ReplicationTask(row) = &mut task else { unreachable!() };
+                spoil(row);
+                task
+            };
+            let tasks = [
+                task_of(101, Some("newer")),
+                task_of(100, source),
+                of_another(|task| task.table = "others".into()),
+                of_another(|task| task.replica_name = "r7".into()),
+            ];
+            let rows = rows.iter().cloned().chain(tasks).collect::<Vec<_>>();
+            let meaning = recorded_meaning(&late, rows.iter().enumerate()).unwrap();
+            let read = |mut message: Message| {
+                culprit_model::redact::redact_message_values(&mut message, &|_| "hidden".to_owned());
+                message.render()
+            };
+            let who = meaning.at_work.into_iter().map(|run| {
+                assert_eq!(run.statement.part, QueryPart::DidTheWork { basis: FamilyBasis::VerifiedDefinition });
+                (run.place, run.client.unwrap().user.unwrap().to_string(), read(run.measured.unwrap()))
+            });
+            (who.collect::<Vec<_>>(), read(meaning.mechanism.unwrap()))
+        };
+        let (who, said) = named(Some("r1"));
+        let wrote = |family: &str, bytes: f64| {
+            format!("Statement {family} wrote {}, counted before compression.", culprit_model::format::bytes(bytes))
+        };
+        let most = [(4, "5", 800.0), (1, "2", 70.0), (3, "4", 6.0)];
+        assert_eq!(who, most.map(|(place, family, bytes)| (place, family.to_owned(), wrote(family, bytes))));
+        assert!(said.ends_with("The oldest one comes from this replica itself."), "{said}");
+        let (who, said) = named(Some("r2"));
+        assert_eq!(who, []);
+        assert!(said.ends_with("The oldest one comes from replica r2."), "{said}");
+        for nobody_knows in [None, Some("")] {
+            let (who, said) = named(nobody_knows);
+            assert!(who.is_empty() && said.ends_with("of delay."), "{said}");
+        }
+    }
+
     /// The trouble of a node, and the statements that were at work with it: family, user, threads and new parts. A family
     /// below 100 is from the log, and it still runs with 100 more.
     fn node_in_trouble(point: &ClickHouseObservation, statements: &[(u64, &str, u64, u64)]) -> RecordedMeaning {
@@ -537,7 +669,7 @@ mod tests {
             threads.at_work.iter().map(|run| (run.started_at.as_str(), run.ended_at.as_str())).collect::<Vec<_>>();
         assert_eq!(times[1], ("1970-01-01T00:00:01.000001Z", "1970-01-01T00:00:09.000101Z"));
         let said = |meaning: &RecordedMeaning| {
-            meaning.at_work.iter().map(|run| run.share.as_ref().unwrap().render()).collect::<Vec<_>>()
+            meaning.at_work.iter().map(|run| run.measured.as_ref().unwrap().render()).collect::<Vec<_>>()
         };
         assert_eq!(
             said(&threads),

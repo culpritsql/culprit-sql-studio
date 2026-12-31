@@ -306,6 +306,7 @@ mod tests {
                 database: "shop".into(),
                 table: "orders".into(),
                 replica_name: "private-replica".into(),
+                source_replica: None,
                 node_name: "private-queue-entry".into(),
                 task_type: "PRIVATE_TASK_TYPE".into(),
                 num_tries: 0,
@@ -317,6 +318,7 @@ mod tests {
             };
             let unrelated = ClickHouseObservation::ReplicationTask(ClickHouseReplicationTask {
                 replica_name: "another-replica".into(),
+                source_replica: None,
                 node_name: "unrelated-entry".into(),
                 created_seconds: 11,
                 ..task.clone()

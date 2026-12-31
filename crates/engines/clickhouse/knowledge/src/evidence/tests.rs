@@ -1,5 +1,5 @@
 use super::*;
-use crate::test_capture::{node_statement, sending_stop};
+use crate::test_capture::{node_statement, sending_stop, task_of};
 use culprit_check_kit::incident_limit::Extent;
 use culprit_model::{ClientName, own_facts::ShareOwn};
 
@@ -143,6 +143,7 @@ fn a_mutation_a_replication_task_and_a_distributed_queue_need_both_signs_of_thei
             database: "demo".into(),
             table: "events".into(),
             replica_name: "replica".into(),
+            source_replica: None,
             node_name: "queue-0000000001".into(),
             task_type: "GET_PART".into(),
             num_tries,
@@ -420,6 +421,20 @@ fn a_statement_at_work_ended_in_the_five_minutes_before_the_look_or_while_it_was
     let five_minutes = 5 * 60 * 1_000_000;
     assert_eq!([-five_minutes, 0, 2_000_000].map(fits), [true; 3]);
     assert_eq!([-five_minutes - 1, 2_000_001].map(fits), [false; 2]);
+}
+
+#[test]
+fn a_task_names_the_replica_that_it_comes_from_if_it_has_one() {
+    // As a reader gets it: whatever isn't a name is hidden.
+    let said = |source| {
+        let mut message = task_of(100, source).summary_message();
+        culprit_model::redact::redact_message_values(&mut message, &|_| "hidden".to_owned());
+        message.render()
+    };
+    assert!(said(Some("r2")).ends_with("The task comes from replica r2."), "{}", said(Some("r2")));
+    for none in [None, Some("")] {
+        assert!(said(none).starts_with("Node node recorded this condition for"), "{}", said(none));
+    }
 }
 
 #[test]

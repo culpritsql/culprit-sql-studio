@@ -281,6 +281,34 @@ def record_faults(db):
     raise AssertionError("the test mutation did not record a failed part")
 
 
+# One server is enough for two replicas of a table, each with a table of its own.
+KEEPER = """<keeper_server><tcp_port>9181</tcp_port><server_id>1</server_id>
+<log_storage_path>/var/lib/clickhouse/coordination/log</log_storage_path>
+<snapshot_storage_path>/var/lib/clickhouse/coordination/snapshots</snapshot_storage_path>
+<raft_configuration><server><id>1</id><hostname>localhost</hostname><port>9234</port></server></raft_configuration></keeper_server>
+<zookeeper><node><host>localhost</host><port>9181</port></node></zookeeper>"""
+
+
+def verify_late_replica(image):
+    """The queue of a replica says from which one its tasks come."""
+    with server(image, True, settings_xml=KEEPER) as db:
+        db.since, db.until = db.utc_now(), db.utc_now()
+        db.ask("CREATE DATABASE orders")
+        for name in ("early", "late"):
+            db.ask(f"CREATE TABLE orders.{name}(n UInt64) ENGINE=ReplicatedMergeTree('/tables/orders', '{name}') ORDER BY n")
+        db.ask("SYSTEM STOP FETCHES orders.late")
+        for value in range(3):
+            db.ask(f"INSERT INTO orders.early VALUES ({value})")
+        for _ in range(60):
+            replicas = {row["table"]: row for row in db.observe("replicas")}
+            tasks = [row for row in db.observe("replication_queue") if row["table"] == "late"]
+            if int(replicas["late"]["queue_size"]) >= 3 and tasks:
+                break
+            time.sleep(0.25)
+        assert int(replicas["early"]["queue_size"]) == 0 and tasks and all(row["source_replica"] == "early" and row["replica_name"] == "late" for row in tasks), (replicas, tasks)
+        print(f"{image}: {replicas['late']['queue_size']} tasks of the late replica come from the early one", flush=True)
+
+
 def exactly(started, ended):
     return dict(started_from=started, started_until=started, ended_from=ended, ended_until=ended)
 
@@ -931,6 +959,10 @@ def verify(image, provider_test, question_test, cli):
         family = next(row for row in queries if "SELECT sum(n)" in row["sample_sql"])
         assert int(family["latency_samples"]) == 2 and family["p95_ms"] is not None
         assert family["examples"] and all(sample[-1] is None for sample in family["examples"])
+        assert all(sample[11] == "default" and sample[12] for sample in family["examples"]), family["examples"]
+        writes = [row for row in queries if int(row["bytes_written"])]
+        assert any(sample[6] and "orders.events" in sample[10] for row in writes for sample in row["examples"]), queries
+        assert int(family["bytes_written"]) == 0, family
         labeled = next(row for row in db.observe("workload", endpoint_labels="checkout") if "SELECT sum(n)" in row["sample_sql"])
         assert all(sample[-1] == "checkout" for sample in labeled["examples"])
         for name in ["node_minutes", "activity_minutes", "part_minutes", "part_limits", "disk_space"]:
@@ -1000,7 +1032,8 @@ def verify(image, provider_test, question_test, cli):
             with restarts_on_request(lambda: begin_restart(db.container)) as restarts:
                 verify_lost_read_question(question_test, env | restarts, password,
                                           "native_tests::restarted_server_has_ended_a_cut_read")
-        print(f"{image}: native workload, bounded follow-up, execution spills, materialized view failure, worker chain and distributed regression passed", flush=True)
+    verify_late_replica(image)
+    print(f"{image}: native workload, bounded follow-up, execution spills, materialized view failure, worker chain and distributed regression passed", flush=True)
 
 
 if __name__ == "__main__":

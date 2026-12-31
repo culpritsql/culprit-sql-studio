@@ -74,16 +74,20 @@ pub(super) fn mutations(look: &Look) -> Vec<Value> {
     look.fails_since(OfTables::MutationFails).map(row).into_iter().collect()
 }
 
-/// <https://clickhouse.com/docs/operations/system-tables/replicas>
-pub(super) fn replicas(look: &Look) -> Vec<Value> {
-    let lost_its_session = look.fails_since(OfTables::ReplicaLostItsSession);
-    let read_only = lost_its_session.or(look.fails_since(OfTables::ReplicaIsReadOnly));
-    let late = match look.at.stage() {
+fn late_seconds(look: &Look) -> u64 {
+    match look.at.stage() {
         _ if !look.is(OfTables::ReplicaIsLate) => 0,
         Stage::BelowTheLimit => LATE_SECONDS - 1,
         Stage::Lasts => LATE_SECONDS,
         Stage::Over => 0,
-    };
+    }
+}
+
+/// <https://clickhouse.com/docs/operations/system-tables/replicas>
+pub(super) fn replicas(look: &Look) -> Vec<Value> {
+    let lost_its_session = look.fails_since(OfTables::ReplicaLostItsSession);
+    let read_only = lost_its_session.or(look.fails_since(OfTables::ReplicaIsReadOnly));
+    let late = late_seconds(look);
     vec![json!({
         "node": NODE, "database": look.database(), "table": "orders", "replica_name": NODE,
         "is_readonly": u8::from(read_only.is_some()), "is_session_expired": u8::from(lost_its_session.is_some()),
@@ -95,14 +99,19 @@ pub(super) fn replicas(look: &Look) -> Vec<Value> {
 
 /// <https://clickhouse.com/docs/operations/system-tables/replication_queue>
 pub(super) fn replication_queue(look: &Look) -> Vec<Value> {
-    let row = |created: i64| {
+    let task = |created: i64, kind: &str, source: &str, tries: u64| {
         json!({
             "node": NODE, "database": look.database(), "table": "orders", "replica_name": NODE,
-            "node_name": "queue-0000000042", "type": "GET_PART", "num_tries": 12, "num_postponed": 0,
-            "created_seconds": created, "attempted_seconds": look.seconds(), "has_exception": 1, "postpone_reason": null,
+            "source_replica": source, "node_name": "queue-0000000042", "type": kind, "num_tries": tries,
+            "num_postponed": 0, "created_seconds": created, "attempted_seconds": if tries > 0 { look.seconds() } else { 0 },
+            "has_exception": u8::from(tries > 0), "postpone_reason": null,
         })
     };
-    look.fails_since(OfTables::ReplicaRetries).map(row).into_iter().collect()
+    let retries = look.fails_since(OfTables::ReplicaRetries).map(|created| task(created, "GET_PART", "node-2", 12));
+    // The oldest one is always there, also if nobody has tried it yet.
+    let late = late_seconds(look);
+    let waits = (late > 0).then(|| task(look.seconds() - late as i64, "MERGE_PARTS", NODE, 0));
+    retries.into_iter().chain(waits).collect()
 }
 
 /// <https://clickhouse.com/docs/operations/system-tables/distribution_queue>
