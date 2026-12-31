@@ -134,6 +134,8 @@ pub fn clickhouse_failure_with_family() -> (CollectionDescription, Vec<Telemetry
                     ended_us: 1735732780050000,
                 },
                 family: "941122".into(),
+                client: None,
+                statement: None,
                 outcome: "QueryFinish".into(),
                 exception_code: 0,
                 query_duration_ms: 50,

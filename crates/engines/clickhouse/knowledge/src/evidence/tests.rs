@@ -334,6 +334,12 @@ fn shared_execution_examples_and_views_keep_their_names_and_hide_an_unknown_exce
             tables: vec!["private.events_db.events".into(), "unrelated_db.checkout".into()],
             endpoint: Some("private_endpoint".into()),
             family: failure.family.clone(),
+            client: Some(ActivityClient {
+                user: Some("shop".into()),
+                application: Some("checkout password=hunter2".into()),
+                host: None,
+            }),
+            statement: Some(DefinitionPayload::for_native_display("SELECT * FROM checkout WHERE id = 41".into())),
             outcome: "QueryFinish".into(),
             exception_code: 0,
             query_duration_ms: 500,
@@ -370,6 +376,14 @@ fn shared_execution_examples_and_views_keep_their_names_and_hide_an_unknown_exce
         assert_eq!(example.tables, ["private.events_db.events", "unrelated_db.checkout"]);
         assert_eq!(example.read_rows, 13);
         assert_eq!(example.endpoint.as_deref(), Some("private_endpoint"));
+        let client = example.client.as_ref().unwrap();
+        assert_eq!(client.user.as_deref(), Some("shop"));
+        assert!(!client.application.as_deref().unwrap().contains("hunter2"));
+        let statement = example.statement.as_ref().unwrap().whole_text().unwrap();
+        assert!(
+            statement.starts_with("SELECT * FROM checkout WHERE id = ") && !statement.contains("41"),
+            "{statement}"
+        );
         view.redact_for_sharing(&mut hidden).unwrap();
         assert!(view.is_valid());
         let ClickHouseObservation::ViewEvent(row) = &view else { unreachable!() };

@@ -77,6 +77,7 @@ impl ClickHouseExecution {
             && self.endpoint.as_deref().is_none_or(valid_clickhouse_endpoint)
             && self.focus.is_valid()
             && self.family.parse::<u64>().is_ok()
+            && self.client.as_ref().is_none_or(culprit_model::plan::ActivityClient::is_valid)
             && match self.outcome.as_str() {
                 "QueryFinish" => self.exception_code == 0,
                 "ExceptionBeforeStart" | "ExceptionWhileProcessing" => self.exception_code > 0,

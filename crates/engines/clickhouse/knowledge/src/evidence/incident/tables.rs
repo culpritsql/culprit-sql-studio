@@ -220,7 +220,7 @@ pub const DISTRIBUTED_QUERY_REGRESSION: ClickHouseKind = ClickHouseKind {
     opened_by: crate::questions::OPERATIONAL,
     asks: RECORDED_EXECUTION,
     limit: IncidentLimit::SLOWER,
-    responsible: culprit_check_kit::who::MEASURED_STATEMENT,
+    responsible: culprit_check_kit::who::SLOW_STATEMENT,
     names: &[],
     over: IncidentRecovery::Listed(AfterRestart::GoesOn),
     shown_by: |row| {

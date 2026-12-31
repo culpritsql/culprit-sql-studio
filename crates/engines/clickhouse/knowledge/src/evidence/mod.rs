@@ -4,7 +4,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 use culprit_model::{
     DatabaseIdentity, DatabaseLocation, NativeIdentity, ObservationBounds, Result,
     ids::valid_evidence_key as valid_key,
-    plan::{DefinitionPayload, digest},
+    plan::{ActivityClient, DefinitionPayload, digest},
 };
 use culprit_protocol::CollectionStop;
 use serde::{Deserialize, Serialize};
@@ -376,6 +376,14 @@ pub struct ClickHouseExecution {
     pub endpoint: Option<String>,
     pub focus: ClickHouseRequestIdentity,
     pub family: String,
+    /// Who ran it. Only the answer about this one run says it, and not the example of a family.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub client: Option<ActivityClient>,
+    /// Its text, which only that answer has, too. The server has taken the values out of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub statement: Option<DefinitionPayload>,
     pub outcome: String,
     pub exception_code: u32,
     pub query_duration_ms: u64,

@@ -296,6 +296,8 @@ pub(super) fn answer(original: &Frame, focus: &ClickHouseInvestigation) -> Frame
         endpoint: None,
         focus: failure.request(),
         family: failure.family.clone(),
+        client: None,
+        statement: None,
         outcome: failure.outcome.clone(),
         exception_code: failure.exception_code,
         query_duration_ms: failure.query_duration_ms,

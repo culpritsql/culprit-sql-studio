@@ -4,7 +4,7 @@ use culprit_clickhouse_knowledge::evidence::ClickHousePressureEvent;
 use culprit_protocol::CollectionSubject;
 use culprit_read::scripted_trouble::{Clock, Dialled, Moment, Running, ServerTime, Trouble, UnknownStatements};
 use minutes::Shortage;
-use node::{Look, SQL, Wrong};
+use node::{Look, Wrong};
 use serde_json::Value;
 use std::{
     collections::BTreeMap,
@@ -34,40 +34,100 @@ const NETWORK: &str = "A server couldn't reach another one or Keeper. No query o
 /// What it says for a query that waited.
 const WAITED: &str = "ClickHouse says how long the query waited. It doesn't say which other query had what it needed.";
 const SLOW: &str = "The server measured how long this statement took. It doesn't say what made it slow.";
-/// What it says for a query that did too much itself, as long as the incident has no text of it.
-const NO_STATEMENT: &str = "No row that measured this statement can be shown, so its part in the work isn't confirmed.";
+/// A query that did too much itself, and one that only had the trouble.
+const DID_IT: &str = "This statement is responsible for this work, which the server measured.";
+const HAD_IT: &str = "This statement waited, failed or was slow.";
+const QUERY: &str = "SQL excerpt: SELECT customer_id, sum(total) FROM orders GROUP BY customer_id";
+/// Who ran the query for which the incident opened, as the log of queries says.
+const BY: &str = "application checkout; user shop; host 10.0.0.7";
 
 /// The kind, the number and the name of its error, whether one failure is enough, the title, and who is responsible.
 type Failure = (&'static str, u32, &'static str, bool, &'static str, &'static [&'static str]);
 /// <https://clickhouse.com/docs/operations/system-tables/errors>
 pub(crate) const FAILURES: &[Failure] = &[
-    ("MemoryLimit", 241, "MEMORY_LIMIT_EXCEEDED", false, "Query exceeded its memory limit", &[FAILED]),
-    ("PartsLimit", 252, "TOO_MANY_PARTS", false, "ClickHouse rejected an insert because of part count", &[INSERTS]),
-    ("ConcurrencyLimit", 202, "TOO_MANY_SIMULTANEOUS_QUERIES", false, "ClickHouse refused concurrent work", &[FAILED]),
+    (
+        "MemoryLimit",
+        241,
+        "MEMORY_LIMIT_EXCEEDED",
+        false,
+        "Query exceeded its memory limit",
+        &[FAILED, HAD_IT, QUERY, BY],
+    ),
+    (
+        "PartsLimit",
+        252,
+        "TOO_MANY_PARTS",
+        false,
+        "ClickHouse rejected an insert because of part count",
+        &[INSERTS, HAD_IT, QUERY, BY],
+    ),
+    (
+        "ConcurrencyLimit",
+        202,
+        "TOO_MANY_SIMULTANEOUS_QUERIES",
+        false,
+        "ClickHouse refused concurrent work",
+        &[FAILED, HAD_IT, QUERY, BY],
+    ),
     (
         "TaskSchedulingFailure",
         439,
         "CANNOT_SCHEDULE_TASK",
         false,
         "ClickHouse could not schedule a task for this request",
-        &[FAILED],
+        &[FAILED, HAD_IT, QUERY, BY],
     ),
-    ("DeadlockAvoided", 473, "DEADLOCK_AVOIDED", false, "ClickHouse stopped a request to avoid a deadlock", &[FAILED]),
-    ("Timeout", 159, "TIMEOUT_EXCEEDED", false, "A query reached its execution deadline", &[FAILED]),
-    ("DiskSpace", 243, "NOT_ENOUGH_SPACE", true, "ClickHouse could not reserve disk space", &[FAILED]),
-    ("Keeper", 999, "KEEPER_EXCEPTION", false, "ClickHouse reported a coordination failure", &[NETWORK]),
-    ("RejectedQuery", 60, "UNKNOWN_TABLE", false, "ClickHouse recorded a failed query", &[FAILED]),
-    ("QueryLimit", 158, "TOO_MANY_ROWS", false, "A query exceeded a configured limit", &[FAILED]),
+    (
+        "DeadlockAvoided",
+        473,
+        "DEADLOCK_AVOIDED",
+        false,
+        "ClickHouse stopped a request to avoid a deadlock",
+        &[FAILED, HAD_IT, QUERY, BY],
+    ),
+    ("Timeout", 159, "TIMEOUT_EXCEEDED", false, "A query reached its execution deadline", &[FAILED, HAD_IT, QUERY, BY]),
+    (
+        "DiskSpace",
+        243,
+        "NOT_ENOUGH_SPACE",
+        true,
+        "ClickHouse could not reserve disk space",
+        &[FAILED, HAD_IT, QUERY, BY],
+    ),
+    (
+        "Keeper",
+        999,
+        "KEEPER_EXCEPTION",
+        false,
+        "ClickHouse reported a coordination failure",
+        &[NETWORK, HAD_IT, QUERY, BY],
+    ),
+    ("RejectedQuery", 60, "UNKNOWN_TABLE", false, "ClickHouse recorded a failed query", &[FAILED, HAD_IT, QUERY, BY]),
+    ("QueryLimit", 158, "TOO_MANY_ROWS", false, "A query exceeded a configured limit", &[FAILED, HAD_IT, QUERY, BY]),
     (
         "ReplicaUnavailable",
         369,
         "ALL_REPLICAS_ARE_STALE",
         false,
         "ClickHouse could not select enough eligible replicas",
-        &[NETWORK],
+        &[NETWORK, HAD_IT, QUERY, BY],
     ),
-    ("NetworkFailure", 279, "ALL_CONNECTION_TRIES_FAILED", false, "A query encountered a network failure", &[NETWORK]),
-    ("ReadOnlyWrite", 242, "TABLE_IS_READ_ONLY", false, "ClickHouse refused a write as read-only", &[FAILED]),
+    (
+        "NetworkFailure",
+        279,
+        "ALL_CONNECTION_TRIES_FAILED",
+        false,
+        "A query encountered a network failure",
+        &[NETWORK, HAD_IT, QUERY, BY],
+    ),
+    (
+        "ReadOnlyWrite",
+        242,
+        "TABLE_IS_READ_ONLY",
+        false,
+        "ClickHouse refused a write as read-only",
+        &[FAILED, HAD_IT, QUERY, BY],
+    ),
 ];
 
 /// The kind, the counter of the query that shows it, the title, and who is responsible.
@@ -80,62 +140,67 @@ const SLOW_RUNS: &[SlowRun] = {
             "ExternalSort",
             ExternalSortCompressedBytes,
             "A slow query wrote sort data to temporary storage",
-            &[NO_STATEMENT],
+            &[DID_IT, QUERY, BY],
         ),
         (
             "ExternalAggregation",
             ExternalAggregationCompressedBytes,
             "A slow query wrote aggregation data to temporary storage",
-            &[NO_STATEMENT],
+            &[DID_IT, QUERY, BY],
         ),
         (
             "ExternalJoin",
             ExternalJoinCompressedBytes,
             "A slow query wrote join data to temporary storage",
-            &[NO_STATEMENT],
+            &[DID_IT, QUERY, BY],
         ),
         (
             "ExternalDistinct",
             ExternalDistinctCompressedBytes,
             "A slow query wrote DISTINCT keys to temporary storage",
-            &[NO_STATEMENT],
+            &[DID_IT, QUERY, BY],
         ),
         (
             "ExternalSet",
             ExternalSetCompressedBytes,
             "A slow query wrote an IN set to temporary storage",
-            &[NO_STATEMENT],
+            &[DID_IT, QUERY, BY],
         ),
         (
             "PackedPartWriterSpill",
             ExternalPackedPartWriterCompressedBytes,
             "A slow query wrote buffered part data to temporary storage",
-            &[NO_STATEMENT],
+            &[DID_IT, QUERY, BY],
         ),
         (
             "MemoryOvercommitWait",
             MemoryOvercommitWaitTimeMicroseconds,
             "A slow query waited for memory to be released",
-            &[WAITED],
+            &[WAITED, HAD_IT, QUERY, BY],
         ),
         (
             "WorkerQueueWait",
             GlobalThreadPoolJobWaitTimeMicroseconds,
             "A slow query accumulated worker queue time",
-            &[WAITED],
+            &[WAITED, HAD_IT, QUERY, BY],
         ),
-        ("CpuSlotWait", ConcurrencyControlWaitMicroseconds, "A slow query waited for CPU scheduling slots", &[WAITED]),
+        (
+            "CpuSlotWait",
+            ConcurrencyControlWaitMicroseconds,
+            "A slow query waited for CPU scheduling slots",
+            &[WAITED, HAD_IT, QUERY, BY],
+        ),
         (
             "ThreadPoolLockWait",
             GlobalThreadPoolLockWaitMicroseconds,
             "A slow query waited on internal thread-pool locks",
-            &[WAITED],
+            &[WAITED, HAD_IT, QUERY, BY],
         ),
         (
             "ReadWriteLockWait",
             RWLockReadersWaitMilliseconds,
             "A slow query accumulated internal read/write lock waits",
-            &[WAITED],
+            &[WAITED, HAD_IT, QUERY, BY],
         ),
     ]
 };
@@ -191,15 +256,12 @@ pub fn troubles() -> Vec<Trouble> {
         title,
         who,
         asks: &[ONE_RUN],
-        // The regular report has the text of the family, and nobody brings the two together.
-        left_out: Some(SQL),
         ..trouble(kind, OPERATIONAL, Wrong::Fails { code, name, is_enough })
     });
     let slow = SLOW_RUNS.iter().map(|&(kind, event, title, who)| Trouble {
         title,
         who,
         asks: &[ONE_RUN],
-        left_out: Some(SQL),
         ..trouble(kind, OPERATIONAL, Wrong::Slow(event))
     });
     let of_the_node = SHORTAGES.iter().map(|&(kind, shortage, title, who)| Trouble {
@@ -215,9 +277,8 @@ pub fn troubles() -> Vec<Trouble> {
     });
     let slower = Trouble {
         title: "A distributed query family took longer on the coordinator",
-        who: &[NO_STATEMENT],
+        who: &[SLOW, HAD_IT, QUERY, BY],
         asks: &[ONE_RUN],
-        left_out: Some(SQL),
         ..trouble("DistributedQueryRegression", OPERATIONAL, Wrong::Tables(OfTables::QueryGotSlower))
     };
     failed.chain(slow).chain(of_the_node).chain(of_tables).chain([slower]).collect()

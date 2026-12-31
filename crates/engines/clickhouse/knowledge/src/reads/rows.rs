@@ -1,8 +1,8 @@
 //! Native projections of declared statements and their pure normalization.
 use culprit_model::{
-    Result,
+    ClientName, Result,
     catalog::{ColumnInfo, TableStat},
-    plan::{DefinitionPayload, PayloadUnavailable},
+    plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -145,6 +145,8 @@ impl ExampleRow {
                 ended_us: self.ended_us,
             },
             family: family.into(),
+            client: None,
+            statement: None,
             outcome: "QueryFinish".into(),
             exception_code: 0,
             query_duration_ms: self.elapsed_ms,
@@ -248,6 +250,15 @@ pub struct ExecutionRow {
     pub memory_usage: u64,
     pub profile: BTreeMap<String, u64>,
     pub tables: Vec<String>,
+    pub user: String,
+    /// What the client calls itself.
+    pub application: String,
+    /// Its host, or its address if it didn't say the host.
+    pub host: String,
+    /// Without its values, and nothing if the server can't read it to its end. There it wouldn't know what a value is.
+    pub statement: String,
+    pub statement_complete: u8,
+    pub statement_closed: u8,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_clickhouse_portable::ID)]
@@ -304,16 +315,27 @@ pub struct TimelineRow {
 
 impl FamilyRow {
     pub fn archive(&self, owner: &Identity, window: &Window) -> Result<ClickHouseQueryFamily> {
-        // A truncated token cannot be redacted. Keep the numeric family without its statement.
-        let sample = if self.sample_sql.is_empty() {
-            DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing }
-        } else if self.sample_complete != 1 {
-            DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized }
-        } else {
-            DefinitionPayload::sql_with_grammar(&self.sample_sql, culprit_clickhouse_portable::PROFILE.grammar)
-        };
-        self.fact(owner, window, sample)
+        // Keep the numeric family without its statement if nobody can save that.
+        self.fact(owner, window, saved_text(&self.sample_sql, self.sample_complete, 1))
     }
+}
+
+/// Only a whole text is saved. A part of it would look like another query, and in one that ends within a string nobody
+/// can tell where a value ends.
+fn saved_text(sql: &str, complete: u8, closed: u8) -> DefinitionPayload {
+    let grammar = culprit_clickhouse_portable::PROFILE.grammar;
+    let reason = if complete != 1 {
+        PayloadUnavailable::Oversized
+    } else if closed != 1 {
+        PayloadUnavailable::RedactionFailed
+    } else if sql.is_empty() {
+        PayloadUnavailable::Missing
+    } else if culprit_model::sql::single_statement_for_grammar(sql, grammar).is_err() {
+        PayloadUnavailable::RedactionFailed
+    } else {
+        return DefinitionPayload::sql_with_grammar(sql, grammar);
+    };
+    DefinitionPayload::Unavailable { reason }
 }
 
 /// The scan sends a bounded number of raw live statements to the owner-facing view.
@@ -338,8 +360,20 @@ impl ExecutionRow {
         {
             return Err(culprit_protocol::CollectionStop::SourceChanged.error());
         }
+        let named = |name: &str| (!name.is_empty()).then(|| ClientName::from(name));
+        // The log has an IPv4 address in the form of IPv6, and only zeros if there was no connection.
+        let host = self.host.strip_prefix("::ffff:").unwrap_or(&self.host);
+        let client = ActivityClient {
+            application: named(&self.application),
+            user: named(&self.user),
+            host: named(host).filter(|_| host != "::"),
+        };
+        // The server writes `?..` for a list of values. Culprit can't read two dots as SQL and would show nothing.
+        let statement = self.statement.replace("?..", "?");
         let point = ClickHouseExecution {
             focus: focus.clone(),
+            client: Some(client),
+            statement: Some(saved_text(&statement, self.statement_complete, self.statement_closed)),
             tables: self.tables,
             endpoint: self.endpoint,
             family: self.family,

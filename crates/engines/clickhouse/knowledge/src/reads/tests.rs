@@ -586,6 +586,8 @@ fn the_recorded_request_must_match_its_typed_focus_before_it_is_interpreted() {
         tables: vec![],
         endpoint: None,
         family: "42".into(),
+        client: None,
+        statement: None,
         outcome: "QueryFinish".into(),
         exception_code: 0,
         query_duration_ms: 10,
@@ -613,6 +615,54 @@ fn the_recorded_request_must_match_its_typed_focus_before_it_is_interpreted() {
     read.rows[0].row = other.into();
     read.rows[0].key = identity_key(&read.rows[0].row.identity()).unwrap();
     assert!(!check(&read));
+}
+
+#[test]
+fn the_record_of_a_run_says_who_ran_it_and_has_its_text_only_if_that_is_whole() {
+    let request = ClickHouseRequestIdentity {
+        node: "node".into(),
+        database: "demo".into(),
+        query_id: "query-1".into(),
+        started_us: 1_767_322_900_000_000,
+        ended_us: 1_767_322_900_010_000,
+    };
+    let recorded = |host: &str, application: &str, (statement, complete, closed): (&str, u8, u8)| {
+        let row: ExecutionRow = serde_json::from_value(serde_json::json!({
+            "node": "node", "query_id": "query-1", "started_us": request.started_us, "ended_us": request.ended_us,
+            "endpoint": null, "family": "42", "outcome": "QueryFinish", "exception_code": 0, "exception_name": "OK",
+            "query_duration_ms": 10, "read_rows": 0, "read_bytes": 0, "written_rows": 0, "written_bytes": 0,
+            "memory_usage": 0, "profile": {}, "tables": [], "user": "shop", "application": application, "host": host,
+            "statement": statement, "statement_complete": complete, "statement_closed": closed,
+        }))
+        .unwrap();
+        row.observation(&request).unwrap()
+    };
+    let whole = "SELECT count() FROM orders WHERE id IN (?..) AND name = ? LIMIT ?";
+    let run = recorded("::ffff:10.0.0.7", "checkout", (whole, 1, 1));
+    let client = run.client.unwrap();
+    let said = [client.application, client.user, client.host].map(|name| name.unwrap().to_string());
+    assert_eq!(said, ["checkout", "shop", "10.0.0.7"]);
+    let shown = "SELECT count() FROM orders WHERE id IN (?) AND name = ? LIMIT ?";
+    assert_eq!(run.statement.unwrap().whole_text(), Some(shown));
+
+    let client = recorded("::", "", (whole, 1, 1)).client.unwrap();
+    assert_eq!((client.application, client.host), (None, None));
+
+    use PayloadUnavailable::{Missing, Oversized, RedactionFailed};
+    for (text, reason) in [
+        // The log or the read has only a part of it.
+        (("", 0, 1), Oversized),
+        (("", 0, 0), Oversized),
+        // The server came to a quote or a comment that never ends.
+        (("", 1, 0), RedactionFailed),
+        // It reads what follows a dollar quote without an end as names, and among them is a value.
+        (("SELECT count() FROM orders WHERE name = $tag$private", 1, 1), RedactionFailed),
+        (("SELECT count() FROM orders WHERE name = 'private", 1, 1), RedactionFailed),
+        (("", 1, 1), Missing),
+    ] {
+        let statement = recorded("::1", "checkout", text).statement.unwrap();
+        assert_eq!(statement, DefinitionPayload::Unavailable { reason }, "{text:?}");
+    }
 }
 
 #[test]

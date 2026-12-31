@@ -17,6 +17,14 @@ use crate::evidence::{CapturedWorkload, ClickHouseObservation};
 
 const SAMPLE_BYTES: usize = 4096;
 
+/// How a text ends that `log_queries_cut_to_length` has cut or left out.
+const CUT_TEXT: &str = "[(](truncated|removed) [0-9]+ characters[)]$";
+
+/// The most of one text that a read of the log takes, and which texts aren't whole there.
+pub(super) fn whole_texts() -> [(&'static str, String); 2] {
+    [("text_bytes", SAMPLE_BYTES.to_string()), ("cut_text", CUT_TEXT.into())]
+}
+
 pub const HISTORY_WORDING: HistoryWording = HistoryWording {
     coverage: |share| culprit_model::t!("provider.clickhouse.compare", share = share),
     incomplete: || culprit_model::t!("provider.clickhouse.timeline"),
@@ -25,11 +33,8 @@ pub const HISTORY_WORDING: HistoryWording = HistoryWording {
 
 fn family_parameters(window: &Window, limit: u32, endpoint_labels: &str) -> Parameters {
     let mut parameters = window.parameters(limit);
-    parameters.extend([
-        profile_events(),
-        ("endpoint_labels", endpoint_labels.to_owned()),
-        ("text_bytes", SAMPLE_BYTES.to_string()),
-    ]);
+    parameters.extend([profile_events(), ("endpoint_labels", endpoint_labels.to_owned())]);
+    parameters.extend(whole_texts());
     parameters
 }
 

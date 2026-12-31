@@ -20,20 +20,17 @@ impl<S: Session> CaptureReader<S> {
         }
         let request = &focus.request;
         self.effort.charge()?;
-        let rows: Vec<reads::ExecutionRow> = self
-            .client
-            .rows(
-                reads::RecordedExecution::READ.statements[0],
-                vec![
-                    reads::profile_events(),
-                    ("endpoint_labels", self.client.endpoint_labels().into()),
-                    ("node", request.node.clone()),
-                    ("query_id", request.query_id.clone()),
-                    ("started", parameter(timestamp(request.started_us)?)),
-                    ("ended", parameter(timestamp(request.ended_us)?)),
-                ],
-            )
-            .await?;
+        let mut asked = vec![
+            reads::profile_events(),
+            ("endpoint_labels", self.client.endpoint_labels().into()),
+            ("node", request.node.clone()),
+            ("query_id", request.query_id.clone()),
+            ("started", parameter(timestamp(request.started_us)?)),
+            ("ended", parameter(timestamp(request.ended_us)?)),
+        ];
+        asked.extend(reads::query_log::whole_texts());
+        let rows: Vec<reads::ExecutionRow> =
+            self.client.rows(reads::RecordedExecution::READ.statements[0], asked).await?;
         if rows.len() > 1 {
             return Err(CollectionStop::InvalidPage.error());
         }

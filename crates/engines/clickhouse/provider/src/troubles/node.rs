@@ -27,7 +27,7 @@ const EVERY: i64 = 30;
 /// Four of the runs in a quarter of an hour. A fifth one would open an incident.
 const NEARLY: i64 = 8;
 pub(super) const FAMILY: &str = "11400714819323198485";
-pub(super) const SQL: &str = "SELECT customer_id, sum(total) FROM orders GROUP BY customer_id";
+const SQL: &str = "SELECT customer_id, sum(total) FROM orders GROUP BY customer_id";
 /// What ClickHouse 26.8 plans if nothing hides the requests of other logins.
 const EVERYBODY: &str =
     r#"[{"Plan": {"Node Type": "Expression", "Plans": [{"Node Type": "ReadFromSystemOneBlock"}]}}]"#;
@@ -288,7 +288,8 @@ fn execution(look: &Look) -> Vec<Value> {
         "started_us": started, "ended_us": ended, "query_duration_ms": run.ms(), "read_rows": 40_960,
         "read_bytes": 655_360, "written_rows": 0, "written_bytes": 0, "result_rows": if code == 0 { 100 } else { 0 },
         "memory_usage": 4_194_304, "exception_code": code, "exception_name": name, "endpoint": null,
-        "tables": look.tables(), "profile": profile,
+        "tables": look.tables(), "profile": profile, "user": "shop", "application": "checkout", "host": "::ffff:10.0.0.7",
+        "statement": SQL, "statement_complete": 1, "statement_closed": 1,
     })]
 }
 

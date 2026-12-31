@@ -2,9 +2,13 @@
 use crate::evidence::{
     ClickHouseIncident, ClickHouseInsertFailures, ClickHouseInvestigation, ClickHouseObservation, OperationalSource,
 };
-use culprit_check_kit::{incident_limit::DeclaredTrouble, own_conditions::RecordedMeaning};
+use chrono::{DateTime, Utc};
+use culprit_check_kit::{
+    incident_limit::DeclaredTrouble,
+    own_conditions::{MeantStatement, RecordedMeaning, RecordedRun},
+};
 use culprit_model::{
-    DatabaseIdentity, DatabaseLocation, MeasurementScope, SharedResourceKind,
+    DatabaseIdentity, DatabaseLocation, MeasurementScope, NativeQueryIdentity, SharedResourceKind,
     i18n::{Message, MessageValue, ReportText},
     ids::valid_evidence_key,
     valid_digest,
@@ -134,14 +138,43 @@ pub fn recorded_meaning<'a>(
     point: &ClickHouseObservation,
     others: impl IntoIterator<Item = (usize, &'a ClickHouseObservation)>,
 ) -> Option<RecordedMeaning> {
-    let words = &point.incident()?.declared().words;
-    let beside = others.into_iter().filter_map(|(place, other)| Some((place, context_label(point, other)?)));
+    let incident = point.incident()?;
+    let words = &incident.declared().words;
+    let others = others.into_iter().collect::<Vec<_>>();
+    let text_of = |query: &NativeQueryIdentity| {
+        others.iter().find_map(|(place, other)| match other {
+            ClickHouseObservation::QueryFamily(row) if other.query().as_ref() == Some(query) => {
+                Some((*place, row.sample.clone()))
+            }
+            _ => None,
+        })
+    };
+    let statement = point.query().map(|identity| {
+        let text = text_of(&identity);
+        MeantStatement { identity, part: incident.part_of_the_query(), text }
+    });
+    let beside = others.iter().filter_map(|(place, other)| Some((*place, context_label(point, other)?)));
     Some(RecordedMeaning {
         title: (words.title)(),
         mechanism: Some(shared_message(point.summary_message())),
         action: (words.next_step)(),
         verify: shared_message(verification(point)),
         beside: beside.take(MAX_CONTEXT_REFERENCES).collect(),
+        statement,
+    })
+}
+
+/// What the log says about the one run that an incident of this kind happened to. `None` for every other row.
+pub fn recorded_run(incident: ClickHouseIncident, point: &ClickHouseObservation, place: usize) -> Option<RecordedRun> {
+    let ClickHouseObservation::Execution(run) = point else { return None };
+    let at = |us| DateTime::<Utc>::from_timestamp_micros(us).map(crate::reads::instant);
+    let text = run.statement.clone().map(|text| (place, text));
+    Some(RecordedRun {
+        place,
+        statement: MeantStatement { identity: point.query()?, part: incident.part_of_the_query(), text },
+        client: run.client.clone(),
+        started_at: at(run.focus.started_us)?,
+        ended_at: at(run.focus.ended_us)?,
     })
 }
 
@@ -240,11 +273,15 @@ fn context_message(point: &ClickHouseObservation, context: &ClickHouseObservatio
 
 #[cfg(test)]
 mod tests {
-    use super::{ClickHouseIncident, ClickHouseOriginalCondition, MeasurementScope, diagnostic_measurement};
+    use super::{
+        ClickHouseIncident, ClickHouseObservation, ClickHouseOriginalCondition, MeasurementScope,
+        diagnostic_measurement, recorded_meaning, recorded_run,
+    };
     use crate::evidence::{CLICKHOUSE_NODE_SOURCE, CLICKHOUSE_OPERATIONAL_SOURCE};
     use crate::own_conditions::ClickhouseConditionFamily;
+    use crate::test_capture::{failed_insert, family, full_disk};
     use culprit_check_kit::own_conditions::ConditionFamily;
-    use culprit_model::DatabaseIdentity;
+    use culprit_model::{DatabaseIdentity, finding::QueryPart};
     use culprit_protocol::{CollectionTarget, SourcePartition};
 
     #[test]
@@ -284,5 +321,27 @@ mod tests {
             assert_eq!(kept(MeasurementScope::Database), expected);
             assert!(!kept(MeasurementScope::Node));
         }
+    }
+
+    #[test]
+    fn a_failed_query_has_the_text_that_the_same_capture_has_of_its_family() {
+        let failed = failed_insert();
+        let another_database = |mut row: ClickHouseObservation| {
+            let ClickHouseObservation::QueryFamily(row_of) = &mut row else { unreachable!() };
+            row_of.database = "other".into();
+            row
+        };
+        let insert = "INSERT INTO events SELECT * FROM numbers(10)";
+        let shown = |others: &[ClickHouseObservation]| {
+            let others = others.iter().enumerate().map(|(place, row)| (place + 1, row));
+            let named = recorded_meaning(&failed, others).unwrap().statement.unwrap();
+            assert_eq!((named.identity.query_id.as_str(), named.part), ("7", QueryPart::HadTheTrouble));
+            named.text.map(|(place, text)| (place, text.whole_text().unwrap().to_owned()))
+        };
+        assert_eq!(shown(&[family("8", "SELECT 1"), family("7", insert)]).unwrap().0, 2);
+        assert!(shown(&[family("7", insert)]).unwrap().1.starts_with("INSERT INTO events"));
+        assert_eq!(shown(&[family("8", insert), another_database(family("7", insert))]), None);
+        assert_eq!(full_disk().query(), None, "it isn't about a query");
+        assert!(recorded_run(ClickHouseIncident::PartsLimit, &failed, 0).is_none(), "it isn't the answer about a run");
     }
 }

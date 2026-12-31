@@ -26,6 +26,7 @@ use culprit_core::{SnapshotDraft as Snapshot, telemetry::*};
 use culprit_model::{Capability, SharedResourceIdentity, SharedResourceKind, WorkloadKind};
 use culprit_portable_roster::engine_ids;
 
+mod saved_texts;
 mod searched;
 
 /// What ClickHouse measured about the runs of the statement at this place.
@@ -274,6 +275,7 @@ async fn disposable_http_source() {
     let mut failures = 0;
     let mut saw_redacted_sample = false;
     let mut spill_request = None;
+    let mut saved = Vec::new();
     loop {
         match source.read_page(TelemetryStream::OperationalSamples, cursor.as_deref()).await.unwrap() {
             CollectionRead::Page { records, next_cursor } => {
@@ -320,6 +322,7 @@ async fn disposable_http_source() {
                     {
                         failures += 1;
                     }
+                    saved.push(record);
                 }
                 cursor = next_cursor;
                 if cursor.is_none() {
@@ -333,6 +336,7 @@ async fn disposable_http_source() {
     assert!(saw_redacted_sample);
     assert!(matches!(source.finish().await.unwrap(), SourceCompletion::Verified | SourceCompletion::Snapshot { .. }));
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    saved_texts::verify_saved_texts(&provider, &snapshot, &request, &saved).await;
     let pressure_focus = ClickHouseInvestigation {
         target: snapshot.identity.clone().unwrap(),
         request: spill_request.expect("scheduled baseline must retain the spill execution"),
@@ -382,9 +386,12 @@ async fn disposable_http_source() {
     else {
         panic!()
     };
-    assert!(
-        matches!(records.as_slice(),[TelemetryRecord::Operational(row)] if matches!(&row.body,culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Clickhouse(culprit_clickhouse_knowledge::evidence::ClickhouseFact::Observation(point))) if matches!(point.as_ref(), ClickHouseObservation::Execution(e) if e == sample)))
-    );
+    let seen: Vec<_> = records.iter().map(observed).collect();
+    let [Some(ClickHouseObservation::Execution(run))] = seen[..] else { panic!("{records:?}") };
+    // Only the question about this one run says who ran it, and with what text.
+    let mut asked = run.clone();
+    assert!(asked.client.take().is_some() && asked.statement.take().is_some());
+    assert_eq!(asked, *sample);
     reader.finish().await.unwrap();
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     let failure = crate::clickhouse::snapshot::observations(&snapshot)

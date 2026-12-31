@@ -11,11 +11,11 @@ use culprit_check_kit::{
 use culprit_model::{
     EngineId, Fix, Result, SectionProvenance,
     finding::{
-        Actionability, CatalogObjectRef, Category, Confidence, DashboardSignalSlot, FindingFacts, QueryPart, QueryRef,
-        Subject, SubjectKind,
+        Actionability, CatalogObjectRef, Category, Confidence, DashboardSignalSlot, FindingFacts, QueryRef, Subject,
+        SubjectKind,
     },
     i18n::Message,
-    workload::{Workload, family::FamilyBasis},
+    workload::Workload,
 };
 
 use crate::evidence::{ClickHouseIncident, ClickHouseObservation, ClickHousePartsMinute, ClickHouseReplicationTask};
@@ -120,11 +120,9 @@ fn select_context<P, C, V, W>(
     let super::Case { point, incident, key, observations, failed_elapsed_ms } = group;
     let identity = point.identity();
     let label = |key: &str| identity.qualifiers.get(key).map(String::as_str).unwrap_or_default();
-    let (kind, subject_name) = match point {
-        ClickHouseObservation::Failure(row) => (SubjectKind::Query, row.family.clone()),
-        ClickHouseObservation::DistributedRegression(row) => (SubjectKind::Query, row.family.clone()),
-        ClickHouseObservation::ExecutionPressure(row) => (SubjectKind::Query, row.family.clone()),
-        ClickHouseObservation::ViewEvent(row) => (SubjectKind::Table, row.view_name.clone()),
+    let (kind, subject_name) = match (point.query(), point) {
+        (Some(query), _) => (SubjectKind::Query, query.query_id),
+        (None, ClickHouseObservation::ViewEvent(row)) => (SubjectKind::Table, row.view_name.clone()),
         _ => (SubjectKind::Table, format!("{}.{}", label("database"), label("table"))),
     };
     let query = if kind == SubjectKind::Query {
@@ -192,10 +190,7 @@ pub(crate) fn decision(case: Case) -> Decision<Case> {
         },
         facts: FindingFacts {
             catalog_refs: case.relations(),
-            query_part: case.query.is_some().then(|| match case.incident.declared().words.by_the_query {
-                true => QueryPart::DidTheWork { basis: FamilyBasis::VerifiedDefinition },
-                false => QueryPart::HadTheTrouble,
-            }),
+            query_part: case.query.is_some().then(|| case.incident.part_of_the_query()),
             ..Default::default()
         },
         rate_basis: Default::default(),
@@ -246,6 +241,7 @@ mod tests {
         ClickHouseExecutionPressure, ClickHousePostponement, ClickHousePressureEvent, ClickHouseReplica,
         ClickHouseRequestIdentity,
     };
+    use culprit_model::{finding::QueryPart, workload::family::FamilyBasis};
 
     #[test]
     fn a_counted_failure_says_how_often_it_happened_only_once() {

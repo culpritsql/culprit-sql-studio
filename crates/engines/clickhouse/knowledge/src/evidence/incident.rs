@@ -4,9 +4,11 @@ use super::{execution_pressure, pressure, worker_pool, *};
 use crate::reads::source_id;
 use culprit_check_kit::{declared_incident::DeclaredIncident, incident_limit::Extent};
 use culprit_model::{
-    Severity,
+    NativeQueryIdentity, Severity,
+    finding::QueryPart,
     i18n::{Message, MessageValue},
     message,
+    workload::family::FamilyBasis,
 };
 use culprit_protocol::recipes::{OwnCase, OwnTrigger};
 use std::convert::Infallible;
@@ -99,6 +101,14 @@ clickhouse_incidents! {
 }
 
 impl ClickHouseIncident {
+    /// What the row of this incident says about the query that it names.
+    pub(crate) fn part_of_the_query(self) -> QueryPart {
+        match self.declared().words.by_the_query {
+            true => QueryPart::DidTheWork { basis: FamilyBasis::VerifiedDefinition },
+            false => QueryPart::HadTheTrouble,
+        }
+    }
+
     /// Whether the log of finished queries has the statements that failed or spilled.
     pub fn has_execution_lookup(self) -> bool {
         !self.declared().asks.reads().is_empty()
@@ -195,6 +205,21 @@ impl ClickHouseViewEvent {
 }
 
 impl ClickHouseObservation {
+    /// The family of queries that this row is about. Each capture that has the family names it in the same way.
+    pub(crate) fn query(&self) -> Option<NativeQueryIdentity> {
+        let family = match self {
+            Self::Failure(row) => &row.family,
+            Self::DistributedRegression(row) => &row.family,
+            Self::ExecutionPressure(row) => &row.family,
+            Self::QueryFamily(row) => &row.family,
+            Self::Execution(row) => &row.family,
+            _ => return None,
+        };
+        let mut qualifiers = self.identity().qualifiers;
+        qualifiers.retain(|name, _| ["node", "database"].contains(&name.as_str()));
+        Some(NativeQueryIdentity { query_id: family.clone(), qualifiers })
+    }
+
     pub fn execution_lookup(&self, target: &DatabaseIdentity) -> Option<ClickHouseInvestigation> {
         let (request, table, earlier_request) = match self {
             Self::Failure(failure) => {

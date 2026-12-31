@@ -101,6 +101,7 @@ impl ClickhouseFact {
         match self {
             Self::Observation(point) => match point.as_mut() {
                 ClickHouseObservation::QueryFamily(row) => row.redact_statement(),
+                ClickHouseObservation::Execution(row) => row.redact_statement(),
                 // Names, IDs, states, clocks and counts. An exception has its name without its message.
                 ClickHouseObservation::NodeMinute(_)
                 | ClickHouseObservation::NodePressure(_)
@@ -114,7 +115,6 @@ impl ClickhouseFact {
                 | ClickHouseObservation::DistributedRegression(_)
                 | ClickHouseObservation::ExecutionPressure(_)
                 | ClickHouseObservation::Failure(_)
-                | ClickHouseObservation::Execution(_)
                 | ClickHouseObservation::PlanComparison(_)
                 | ClickHouseObservation::Replica(_)
                 | ClickHouseObservation::ReplicationTask(_)
@@ -169,11 +169,15 @@ impl ClickhouseFact {
     pub fn record_definitions<'a>(&'a self, fields: &mut culprit_protocol::DefinitionFields<'a, '_>) {
         use culprit_protocol::DefinitionContentKind::Sql;
         match self {
-            Self::Observation(point) => {
-                if let ClickHouseObservation::QueryFamily(row) = point.as_ref() {
-                    fields.add(Sql, "observation/sample", &row.sample);
+            Self::Observation(point) => match point.as_ref() {
+                ClickHouseObservation::QueryFamily(row) => fields.add(Sql, "observation/sample", &row.sample),
+                ClickHouseObservation::Execution(row) => {
+                    if let Some(statement) = &row.statement {
+                        fields.add(Sql, "observation/statement", statement);
+                    }
                 }
-            }
+                _ => {}
+            },
             Self::CurrentRequestWork(row) => fields.add(Sql, "statement", &row.statement),
             Self::ClickHouseInvestigationScope { .. } => {}
         }

@@ -51,7 +51,8 @@ SELECT hostName() AS node, toString(normalized_query_hash) AS family, counted.1 
     arrayDistinct(arrayConcat(groupArrayIf(1)(example, is_theirs AND run = shown.3[nth]),
         groupArrayIf(1)(example, is_theirs AND run = shown.4[nth]))) AS examples,
     argMaxIf(substring(query, 1, {text_bytes:UInt32}), event_time_microseconds, is_theirs) AS sample_sql,
-    toUInt8(argMaxIf(length(query), event_time_microseconds, is_theirs) <= {text_bytes:UInt32}) AS sample_complete,
+    toUInt8(argMaxIf(length(query) <= {text_bytes:UInt32} AND NOT match(right(query, 48), {cut_text:String}),
+        event_time_microseconds, is_theirs)) AS sample_complete,
     shown.5.1 AS population_executions, shown.5.2 AS population_elapsed_ms, shown.5.3 AS population_families
 FROM system.query_log
 PREWHERE event_date >= toDate({since:DateTime64(6, 'UTC')}, timezone()) AND event_date <= toDate({until:DateTime64(6, 'UTC')}, timezone())

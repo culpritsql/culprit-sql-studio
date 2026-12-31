@@ -141,7 +141,17 @@ impl ClickHouseExecution {
         for table in &mut self.tables {
             project_relation(table, &self.focus.database);
         }
+        if let Some(client) = &mut self.client {
+            client.hide_secrets();
+        }
+        self.redact_statement();
         self.focus.redact_for_sharing();
+    }
+
+    pub(super) fn redact_statement(&mut self) {
+        if let Some(statement) = &mut self.statement {
+            statement.redact_for_grammar(culprit_clickhouse_portable::PROFILE.grammar);
+        }
     }
 }
 

@@ -3,7 +3,7 @@
 use crate::{
     evidence::{ClickHouseObservation, ClickhouseFact},
     health::original::{
-        ClickHouseOriginalCondition, diagnostic_measurement, recorded_execution_target, recorded_meaning,
+        ClickHouseOriginalCondition, diagnostic_measurement, recorded_execution_target, recorded_meaning, recorded_run,
         repeated_insert_context,
     },
     own_rows::described,
@@ -12,7 +12,7 @@ use crate::{
 use culprit_check_kit::{
     incident_limit::{DeclaredTrouble, LoggedFailure},
     named_parts::named_by,
-    own_conditions::{ConditionFamily, KnownCondition, OwnCondition, OwnConditions, RecordedMeaning},
+    own_conditions::{ConditionFamily, KnownCondition, OwnCondition, OwnConditions, RecordedMeaning, RecordedRun},
     own_incidents::{IncidentRead, Recorded},
 };
 use culprit_model::{MeasurementScope, Result, error_detail::DeliveryProblem, i18n::Message, locate_error};
@@ -201,6 +201,19 @@ impl<Source: RowSource<Row>, Row: StoredRow> OwnConditions<Source, Row> for Clic
 
     fn selects_execution(&self, target: &CollectionTarget) -> bool {
         self.investigation().is_some_and(|focus| focus.matches_target(target))
+    }
+
+    fn recorded_run(
+        condition: &ClickhouseCondition,
+        read: &IncidentRead<'_, Self, Source>,
+        rows: &[Option<RowView<'_, Self, Row>>],
+    ) -> Option<RecordedRun> {
+        let ClickhouseCondition::Recorded(condition) = condition;
+        let Recorded::Scope(asked) = read.recorded else { return None };
+        let description = described(read.source, Some(asked)).ok()?;
+        let points = rows.iter().enumerate();
+        let mut points = points.filter_map(|(place, row)| Some((place, qualified(&description, row.as_ref()?)?)));
+        points.find_map(|(place, point)| recorded_run(condition.incident, point, place))
     }
 }
 

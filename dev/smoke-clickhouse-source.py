@@ -60,6 +60,7 @@ class Server:
 
     def observe(self, source, **params):
         defaults = dict(culprit_id_pattern="^culprit-[0-9a-f]{32}$", endpoint_labels="", since=self.since, until=self.until, row_limit=32, text_bytes=128,
+                        cut_text="[(](truncated|removed) [0-9]+ characters[)]$",
                         profile_events="UserTimeMicroseconds,SelectedParts", least_failures=5, per_thousand=10)
         sql = (SQL / f"{source}.sql").read_text()
         return self.rows(sql, database="orders", **{f"param_{key}": value for key, value in (defaults | params).items()})
@@ -625,6 +626,71 @@ def verify_distributed_regression(db):
                and int(row["earlier_example"][2]) < int(row["boundary_us"]) <= int(row["example"][2]) for row in rows), rows
 
 
+def verify_statement_texts(db):
+    """The page shows the text of a query without its values, and none if the server has only a part of it. Says which of
+    these queries it is whole for."""
+    since = db.utc_now()
+    db.ask("CREATE TABLE orders.notes(v String) ENGINE=MergeTree ORDER BY tuple()")
+    count = lambda name: f"SELECT count() AS {name.replace('-', '_')} FROM orders.events WHERE toString(n) ="
+    cut = {"log_queries_cut_to_length": 170}
+    long = "private-value " * 12
+    whole = {
+        "text-with-a-list": f"{count('text-with-a-list')} 'private-value' AND n IN (1, 2, 3) -- private-value",
+        "text-with-a-heredoc": f"{count('text-with-a-heredoc')} $tag$private-value$tag$",
+        "text-with-an-unnamed-heredoc": f"{count('text-with-an-unnamed-heredoc')} $$private-value$$",
+        "text-with-two-quotes": f"{count('text-with-two-quotes')} 'it''s private'",
+        "text-with-an-escaped-quote": rf"{count('text-with-an-escaped-quote')} 'it\'s private'",
+        "text-with-a-comment": f"{count('text-with-a-comment')} /* private-value */ '7'",
+        # The log keeps such a query without its rows.
+        "text-of-an-insert": "INSERT INTO orders.notes VALUES ('private-value')",
+    }
+    parts = {
+        "cut-in-a-string": (f"{count('cut-in-a-string')} '{long}'", cut),
+        "cut-in-a-heredoc": (f"{count('cut-in-a-heredoc')} $tag${long}$tag$", cut),
+        "cut-behind-a-string": (f"{count('cut-behind-a-string')} 'private-value'" + " OR n = 1" * 12, cut),
+        "left-out-of-the-log": (f"{count('left-out-of-the-log')} 'private-value'", {"log_queries_cut_to_length": 20}),
+    }
+    for name, (query, settings) in ({name: (query, {}) for name, query in whole.items()} | parts).items():
+        db.ask(query, database="orders", query_id=name, **settings)
+    broken = db.refused(f"{count('never-closed')} 'private-value", database="orders", query_id="never-closed")
+    assert "Code: 62" in broken, broken
+    db.write_logs()
+    logged = {row["query_id"]: row for row in db.rows(
+        "SELECT query_id, query, databases, hostName() AS node, normalizeQueryKeepNames(query) AS normalized, "
+        "toString(query_start_time_microseconds, 'UTC') AS started, toString(event_time_microseconds, 'UTC') AS ended "
+        "FROM system.query_log WHERE type != 'QueryStart' AND query_start_time_microseconds >= {since:DateTime64(6, 'UTC')} "
+        "AND query_id IN {names:Array(String)}", param_since=since, param_names=str([*whole, *parts, "never-closed"]))}
+    assert logged.keys() == whole.keys() | parts.keys() | {"never-closed"}, logged
+
+    def shown(name, **params):
+        row = logged[name]
+        return db.observe("execution", node=row["node"], query_id=name, started=row["started"], ended=row["ended"], **params)
+
+    for name, row in logged.items():
+        print(f"{name}: the log has {row['query']!r}; the server alone would say {row['normalized']!r}", flush=True)
+    # Otherwise nothing has shown what happens to a value that the log has a part of.
+    for name in ("cut-in-a-string", "cut-in-a-heredoc", "cut-behind-a-string"):
+        assert "private-value" in logged[name]["query"] and "characters)" in logged[name]["query"], logged[name]
+    # The server can't tell which database such a query is for, so no read about a database has it.
+    assert logged["never-closed"]["databases"] == [] and not shown("never-closed"), logged["never-closed"]
+    seen = {name: shown(name, text_bytes=4096)[0] for name in [*whole, *parts]}
+    for name, row in seen.items():
+        flags = {key: int(row[key]) for key in ("statement_complete", "statement_closed")}
+        print(f"{name}: {flags}, {row['statement']!r}", flush=True)
+        assert "private" not in row["statement"], row
+        assert bool(row["statement"]) == (name in whole) == (flags["statement_complete"] == 1), row
+        assert name not in whole or flags["statement_closed"] == 1, row
+    first = seen["text-with-a-list"]
+    assert first["statement"] == f"{count('text-with-a-list')} ? AND n IN (?..)", first
+    assert first["user"] == "default" and first["host"], first
+    assert int(shown("text-with-a-list", text_bytes=20)[0]["statement_complete"]) == 0
+    # The regular report has the values taken out by Culprit itself, and it says there too which texts aren't whole.
+    families = db.observe("workload", since=since, until=db.utc_now(), text_bytes=4096)
+    cut_short = [row for row in families if "characters)" in row["sample_sql"]]
+    assert len(cut_short) == len(parts) and all(int(row["sample_complete"]) == 0 for row in cut_short), families
+    return {name: name in whole for name in seen}
+
+
 def record_investigation_inputs(db):
     db.ask("CREATE TABLE orders.view_input(v String) ENGINE=MergeTree ORDER BY tuple()")
     db.ask("CREATE MATERIALIZED VIEW orders.mv ENGINE=MergeTree ORDER BY n AS SELECT toUInt64(v) AS n FROM orders.view_input")
@@ -708,6 +774,7 @@ def verify(image, provider_test, question_test, cli):
         assert not db.observe("execution", **(focus | {"query_id": "not-the-request"}))
         actual = db.observe("part_history", table="events", node=rejection["node"])
         assert sum(row["event"] == "NewPart" for row in actual) == 3
+        texts = verify_statement_texts(db)
         counts_join_spills = verify_execution_spills(db)
         if provider_test or cli:
             password = uuid.uuid4().hex
@@ -721,7 +788,8 @@ def verify(image, provider_test, question_test, cli):
             port = published_port(db.container)
             env = os.environ | {"CULPRIT_TEST_CLICKHOUSE_PORT": port, "CULPRIT_TEST_CLICKHOUSE_PASSWORD": password,
                                 "CULPRIT_TEST_CLICKHOUSE_LOGGED_PLANS": str(int(recorded_plans)),
-                                "CULPRIT_TEST_CLICKHOUSE_JOIN_SPILLS": str(int(counts_join_spills))}
+                                "CULPRIT_TEST_CLICKHOUSE_JOIN_SPILLS": str(int(counts_join_spills)),
+                                "CULPRIT_TEST_CLICKHOUSE_TEXTS": json.dumps(texts)}
             if cli:
                 verify_cli(cli,port,password,db)
             if provider_test:
