@@ -509,20 +509,6 @@ const NOT_ON: &[(&str, &[&str], &[i64], &str)] = &[
         "SQL Server 2019 is the first one that says what a page belongs to",
     ),
     (SOMEBODY, &["mssql.readable-secondary-recovery"], &[14, 15, 17], "only a secondary of SQL Server 2022 was asked"),
-    (
-        A_COLLECTOR,
-        &[
-            "mssql.activity",
-            "mssql.cleanup",
-            "mssql.instance-wait-counters",
-            "mssql.operational",
-            "mssql.settings",
-            "mssql.shared-operational",
-            "mssql.system-health-deadlocks",
-        ],
-        &[14, 15, 17],
-        "nobody has measured there yet what the read costs",
-    ),
 ];
 
 /// The live jobs ask a server only what its release answers, so they don't notice that a read refuses the release.

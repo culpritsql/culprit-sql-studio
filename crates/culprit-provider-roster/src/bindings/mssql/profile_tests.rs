@@ -92,9 +92,9 @@ async fn an_activity_poll_of_an_unapproved_release_names_it_and_does_not_look_li
     )
     .unwrap();
     let replies = vec![
-        Ok(vec![replace(&metadata_of(3), &[("major", Val::Text("15".into()))])]),
+        Ok(vec![replace(&metadata_of(3), &[("major", Val::Text("13".into()))])]),
         Ok(vec![instance_epoch(100)]),
-        Ok(vec![replace(&database_context(3), &[("major", Val::Int(15))])]),
+        Ok(vec![replace(&database_context(3), &[("major", Val::Int(13))])]),
     ];
     let (driver, _) = scripted::provider("fixture.invalid", 1433, Some(1), replies).unwrap();
     let provider = MssqlBinding::bind(driver);
@@ -106,7 +106,7 @@ async fn an_activity_poll_of_an_unapproved_release_names_it_and_does_not_look_li
     let Some(SourceRefusal::UnapprovedRelease { found, .. }) = &refused.diagnostic().unwrap().refusal else {
         panic!("{refused:?}")
     };
-    assert_eq!(found, "SQL Server 2019");
+    assert_eq!(found, "SQL Server 2016");
 }
 
 #[tokio::test]

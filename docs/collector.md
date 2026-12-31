@@ -1407,8 +1407,9 @@ they include Activity.
 On PostgreSQL, YugabyteDB, MySQL and MariaDB, a read that the collector starts by itself goes to every release, also to one
 that is newer than Culprit. Such a server gets the statements of the newest release in the table and the limits of the nearest one that was measured.
 A read that would cost more than its limits stops. Two kinds of reads leave servers out: those that need something that
-came with a later release, and those whose cost nobody has measured. On the other engines, a read goes only to the
-releases that it was run on: it was complete there, it named the same rows as on the others, and its cost was measured.
+came with a later release, and those whose cost nobody has measured. SQL Server has its own rule, below the tables. On the
+other engines, a read goes only to the releases that it was run on: it was complete there, it named the same rows as on
+the others, and its cost was measured.
 A server that is left out is refused, and the refusal names the releases that the read goes to:
 
 | Read | PostgreSQL 14 | PostgreSQL 15 | PostgreSQL 16 | PostgreSQL 17 | PostgreSQL 18 | PostgreSQL 19 |
@@ -1554,6 +1555,12 @@ collector says so, and the next one asks again five minutes later.
 `yugabyte.operational` was measured on YugabyteDB 2025.2 and 2026.1, and the other reads on 2026.1. Both releases get the
 same limits.
 The settings of YugabyteDB aren't in the table, because no saved settings can be compared for it yet.
+
+On SQL Server a release counts as a whole. **The collector polls by itself on:** SQL Server 2017 and later, Azure SQL
+Database and Azure SQL Managed Instance. Microsoft no longer maintains the releases before 2017. A newer release has
+the same limits, also if nobody has measured it yet. One question goes to fewer servers: the collector asks who blocks
+whom, with their statements, only on SQL Server 2022 and in Azure. On the other releases it can cost more than its limits.
+An incident there names those whom the poll saw, and says that this release isn't asked for the rest.
 
 The question who waits for whom comes last. If it alone runs out of its second, the poll keeps its sessions, says that
 nobody knows for whom they wait, and the next poll asks again. After two such answers in a row, or if the login lacks the
@@ -1960,12 +1967,16 @@ share it wait.
   A refusal more than 15 minutes after the last wait ended counts as the first one again.
 - Activity polls don't ask for the load. They go on every minute, and a good one ends no wait. On a test server with up
   to 1,000 sessions to show, one took up to 56 ms of CPU, and up to 144 ms the first time. It read nothing from disk,
-  wrote no log and reserved no query memory.
+  wrote no log and reserved no query memory. On SQL Server 2017, one of 15 polls read 24 pages. Polls go on while the disk
+  is busy too, because they find whoever keeps it busy.
 - A limit belongs to one resource: CPU, workers, data reads, writes to the log, memory grants or the memory of the
   server. It stops a read only if the read adds to that resource, and the wait that follows holds up only such reads.
   Every read uses CPU and memory of the server, so these two stop every read that asks for its load. What else a read
-  uses was measured on a real server. One that nobody has measured counts as using everything.
-- The measurements come from SQL Server 2022 on a standalone server. They include 300 sessions behind one lock.
+  uses was measured on a real server. One that nobody has measured counts as using everything. Among them are the reads of
+  the settings, of the operational state and of what cleans up old row versions.
+- The measurements come from a standalone server, most of them from SQL Server 2022. They include 300 sessions behind one
+  lock. The limits are the same on every release. For the space of each task, the statements of an incident, and the
+  memory and the work of one request, they are the most that SQL Server 2017, 2019, 2022 or 2025 needed.
   The first two reads after flushing the caches can load plans and system pages. The receipt records those separately
   from repeated reads. Admission uses the higher observed cost for both physical reads and log writes. In a
   forced cold replay, the participant SQL lookup needed up to 553 pages, the worker investigation up to 704
@@ -2389,8 +2400,6 @@ PostgreSQL. Three things differ:
 
 The operation counters of indexes come in no order, so they are read with one statement and up to 10,000 rows. If there are
 more, no check uses them.
-
-Of the boxed versions, the collector reads these lists only from SQL Server 2022, not from 2025 yet.
 
 ### SQL Server Query Store in Standard mode
 

@@ -178,6 +178,28 @@ async fn a_release_that_nobody_checked_is_refused_by_its_name() {
     assert_eq!(refusal, Some(SourceRefusal::unapproved_release("SQL Server 2019", &releases)));
 }
 
+/// A person can ask on SQL Server 2025 too. A collector doesn't, before anybody agrees to what it costs there.
+#[tokio::test]
+async fn a_built_in_approval_asks_only_where_the_question_costs_what_its_row_says() {
+    use crate::{activity::profile::ActivityReadApproval, session::scripted::Pinned};
+    let approval = ActivityReadApproval::Builtin(std::sync::Arc::new(Pinned) as _);
+    let approved = ["SQL Server 2022", "Azure SQL Database", "Azure SQL Managed Instance"];
+    let of_2025 = SourceRefusal::unapproved_release("SQL Server 2025", &approved);
+    for (server, approval, refused) in [
+        ((2, 16, None), Some(&approval), None),
+        ((2, 17, None), None, None),
+        ((2, 17, None), Some(&approval), Some(of_2025)),
+    ] {
+        let mut current =
+            reader(from_server(server, replies(vec![waiter(), owner()], true, true)), CollectionBudget::default());
+        let lookup = lookup_from(server, waiter()).await;
+        let read = current.capture_focused_blocking_with_profile(&lookup, approval).await;
+        let refusal = read.err().map(|error| error.diagnostic().and_then(|cause| cause.refusal.clone()));
+        assert_eq!(refusal, refused.map(Some), "{server:?}");
+        assert_eq!(current.close().await, SourceShutdown::Quiescent);
+    }
+}
+
 #[tokio::test]
 async fn unknown_original_role_and_foreign_scope_are_not_promoted() {
     let lookup = native_lookup().await;

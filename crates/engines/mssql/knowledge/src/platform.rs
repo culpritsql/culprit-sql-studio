@@ -207,7 +207,7 @@ impl SqlServerVersion {
 
     /// The census shows who waits for whom. This read adds the text and the output of those sessions.
     pub const fn supports_blocking(self) -> bool {
-        self.supports_builtin_census() || self.is_boxed_since(16)
+        self.engine_edition().is_managed() || self.is_boxed_since(16)
     }
 
     /// The product and its release, as a person knows them.
@@ -230,16 +230,7 @@ impl SqlServerVersion {
         };
         format!("SQL Server {release}")
     }
-
-    /// The built-in profile reflects versions qualified against a live server.
-    pub const fn supports_builtin_census(self) -> bool {
-        self.engine_edition().is_boxed() && self.major.get() == 16
-            || self.engine_edition().is_managed() && matches!(self.major.get(), 12..=17)
-    }
 }
-
-/// What [`SqlServerVersion::supports_builtin_census`] accepts, for whoever reads why another release was refused.
-pub const APPROVED_RELEASES: &[&str] = &["SQL Server 2022", "Azure SQL Database", "Azure SQL Managed Instance"];
 
 /// What [`SqlServerVersion::supports_blocking`] accepts, for whoever reads why another release was refused.
 pub const BLOCKING_RELEASES: &[&str] =
@@ -510,25 +501,24 @@ mod tests {
 
     #[test]
     fn native_and_archived_capabilities_keep_the_same_qualified_boundaries() {
-        for (edition, major, catalog, census, table_memory, counters, workers, gateways) in [
-            (3, 10, false, false, false, false, false, false),
-            (3, 11, true, false, false, true, false, false),
-            (3, 12, true, false, true, true, false, false),
-            (3, 13, true, false, true, true, true, true),
-            (3, 16, true, true, true, true, true, true),
-            (4, 17, true, false, true, true, true, true),
-            (5, 11, true, false, true, false, true, true),
-            (5, 12, true, true, true, false, true, true),
-            (8, 12, true, true, true, false, true, true),
-            (8, 15, true, true, true, false, true, true),
-            (8, 16, true, true, true, false, true, true),
-            (8, 18, true, false, true, false, true, true),
-            (6, 16, false, false, false, false, false, false),
-            (73, 16, false, false, false, false, false, false),
+        for (edition, major, catalog, table_memory, counters, workers, gateways) in [
+            (3, 10, false, false, false, false, false),
+            (3, 11, true, false, true, false, false),
+            (3, 12, true, true, true, false, false),
+            (3, 13, true, true, true, true, true),
+            (3, 16, true, true, true, true, true),
+            (4, 17, true, true, true, true, true),
+            (5, 11, true, true, false, true, true),
+            (5, 12, true, true, false, true, true),
+            (8, 12, true, true, false, true, true),
+            (8, 15, true, true, false, true, true),
+            (8, 16, true, true, false, true, true),
+            (8, 18, true, true, false, true, true),
+            (6, 16, false, false, false, false, false),
+            (73, 16, false, false, false, false, false),
         ] {
             let version = SqlServerVersion::from_native(edition, major).unwrap();
             assert_eq!(version.supports_catalog(), catalog, "{version:?}");
-            assert_eq!(version.supports_builtin_census(), census, "{version:?}");
             assert_eq!(version.supports_table_memory(), table_memory, "{version:?}");
             assert_eq!(version.supports_database_performance_counters(), counters, "{version:?}");
             assert_eq!(version.supports_worker_starvation(), workers, "{version:?}");
@@ -575,17 +565,5 @@ mod tests {
         ] {
             assert_eq!(SqlServerVersion::from_native(edition, major).unwrap().product(), name);
         }
-    }
-
-    #[test]
-    fn the_approved_releases_are_the_ones_that_the_refusal_names() {
-        let versions =
-            [2, 3, 4, 5, 6, 8, 11].into_iter().flat_map(|edition| (10..=19).map(move |major| (edition, major)));
-        let approved: std::collections::BTreeSet<_> = versions
-            .map(|(edition, major)| SqlServerVersion::from_native(edition, major).unwrap())
-            .filter(|version| version.supports_builtin_census())
-            .map(SqlServerVersion::product)
-            .collect();
-        assert_eq!(approved, APPROVED_RELEASES.iter().map(|name| (*name).to_owned()).collect());
     }
 }

@@ -4,6 +4,7 @@ use culprit_protocol::CollectionBudget;
 
 mod declared;
 pub mod limits;
+pub mod releases;
 mod uses;
 pub use declared::{CaptureRead, DECLARED, DECLARED_READS, Reader, Selects};
 pub use uses::{Most, Uses};

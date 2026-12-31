@@ -268,7 +268,7 @@ async fn boxed_mi_azure_and_profiled_settings_compose_export_and_safety_acquisit
     assert_eq!(null_src.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(null_src.close().await, SourceShutdown::Quiescent);
 
-    // Profiled Settings via builtin safety emits NativeSettingsContext, blocks retired pages, refuses SQL 15.
+    // Profiled Settings via builtin safety emits NativeSettingsContext, blocks retired pages, refuses SQL Server 2016.
     let admission = builtin_admission(&request, || true);
     let (mut profiled, _) = safety_source(boxed_settings_replies(), &request, &admission, Some(1));
     let description = profiled.describe().await.unwrap();
@@ -293,14 +293,14 @@ async fn boxed_mi_azure_and_profiled_settings_compose_export_and_safety_acquisit
     assert_eq!(retired.query_count(), dispatches, "a buffered page cannot renew the retired socket");
     assert_eq!(retired.close().await, SourceShutdown::Quiescent);
 
-    let mut sql15 = boxed_settings_replies();
-    sql15[1] = Ok(vec![replace(&instance_metadata(), &[("major", Val::Text("15".into()))])]);
-    sql15[3] = Ok(vec![replace(&local_authority(3, "2020-01-01T06:00:00Z", true), &[("major", Val::Int(15))])]);
-    let (mut refused, _) = safety_source(sql15, &request, &admission, Some(1));
+    let mut old = boxed_settings_replies();
+    old[1] = Ok(vec![replace(&instance_metadata(), &[("major", Val::Text("13".into()))])]);
+    old[3] = Ok(vec![replace(&local_authority(3, "2020-01-01T06:00:00Z", true), &[("major", Val::Int(13))])]);
+    let (mut refused, _) = safety_source(old, &request, &admission, Some(1));
     let error = refused.describe().await.unwrap_err();
     let refusal = error.diagnostic().and_then(|diagnostic| diagnostic.refusal.as_ref());
     let Some(SourceRefusal::UnapprovedRelease { found, .. }) = refusal else { panic!("{error:?}") };
-    assert_eq!(found, "SQL Server 2019");
+    assert_eq!(found, "SQL Server 2016");
     assert_eq!(refused.query_count(), 4);
     assert_eq!(refused.close().await, SourceShutdown::Quiescent);
 

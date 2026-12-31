@@ -45,7 +45,7 @@ impl DeclaredRecipe for StatementPlans {
         limit: CaptureLimit::Inclusive(budget),
         cost: Cost::Measured(Uses {
             workers: AtMost(1),
-            data_reads: AtMost(159),
+            data_reads: AtMost(291),
             log_writes: AtMost(0),
             memory_grants: AtMost(0),
             at_high_cpu: None,

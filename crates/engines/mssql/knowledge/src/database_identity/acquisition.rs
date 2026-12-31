@@ -1,12 +1,10 @@
 //! One held native database owner supplies acquisition and pressure admission; each source keeps its data semantics.
 use crate::SqlServerVersion;
+use crate::capture_recipes::releases;
 use crate::local_source::Context;
 use crate::session::{ReadError, SqlServerSession};
 use culprit_model::{Error, ErrorCode, Result};
 use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, QueryIdGeneration};
-
-/// SQL Server 2017. Microsoft repairs no older one, and a release that is newer than this build is read like the others.
-const OLDEST_MAINTAINED: u32 = 14;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Profile {
@@ -21,14 +19,11 @@ impl Profile {
         let server = SqlServerVersion::from_native(edition, major).map_err(|_| unsupported())?;
         let edition = server.engine_edition();
         // The profile only says who the database is and how busy it is. What a release lacks, each read asks the server.
-        if edition.is_azure_database() {
-            Ok(Self::AzureLogical)
-        } else if edition.is_managed_instance() {
-            Ok(Self::ManagedInstance)
-        } else if server.is_boxed_since(OLDEST_MAINTAINED) {
-            Ok(Self::Boxed)
-        } else {
-            Err(unsupported())
+        match releases::is_approved(server) {
+            true if edition.is_azure_database() => Ok(Self::AzureLogical),
+            true if edition.is_managed_instance() => Ok(Self::ManagedInstance),
+            true => Ok(Self::Boxed),
+            false => Err(unsupported()),
         }
     }
 }

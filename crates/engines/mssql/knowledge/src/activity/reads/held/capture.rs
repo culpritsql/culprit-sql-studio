@@ -111,8 +111,10 @@ impl PendingActivityFrame {
         census_scope.validate_authority(before.context.as_ref(), reader.io.connection_generation())?;
         if let Some(profile) = &profile {
             let context = before.context.as_ref().ok_or_else(|| CollectionStop::SourceChanged.error())?;
-            if matches!(projection, MetadataProjection::Census) {
-                profile.check_release(context.activity.edition, context.activity.major)?;
+            let (edition, major) = (context.activity.edition, context.activity.major);
+            match projection {
+                MetadataProjection::Blocking(_) => profile.check_release_to_ask_who_blocks(edition, major)?,
+                _ => profile.check_release(edition, major)?,
             }
             let server = census_scope.native_context(context, context)?;
             let hidden = context.unplaced();

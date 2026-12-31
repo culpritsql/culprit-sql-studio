@@ -29,8 +29,8 @@ use culprit_protocol::{
 /// Its first run reads its views from disk. It writes a little to the log, and nothing once its plans are in the cache.
 const USES: Uses = Uses {
     workers: AtMost(1),
-    data_reads: AtMost(87),
-    log_writes: AtMost(1_646),
+    data_reads: AtMost(142),
+    log_writes: AtMost(2_778),
     memory_grants: AtMost(0),
     at_high_cpu: None,
     at_busy_disk: None,

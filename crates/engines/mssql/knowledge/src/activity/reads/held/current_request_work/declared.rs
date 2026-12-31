@@ -40,7 +40,7 @@ impl DeclaredRecipe for CurrentRequestWork {
         limit: CaptureLimit::Source(request_budget),
         cost: Cost::Measured(Uses {
             workers: AtMost(1),
-            data_reads: AtMost(36),
+            data_reads: AtMost(88),
             log_writes: AtMost(0),
             memory_grants: AtMost(1_440),
             at_high_cpu: Some("it says what keeps the processor busy, from counters in memory"),

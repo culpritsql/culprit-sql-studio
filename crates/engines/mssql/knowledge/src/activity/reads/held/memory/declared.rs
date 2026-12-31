@@ -88,8 +88,8 @@ impl DeclaredRecipe for FocusedRequestMemory {
         limit: CaptureLimit::Source(bounded_budget),
         cost: Cost::Measured(Uses {
             workers: AtMost(1),
-            data_reads: AtMost(40),
-            log_writes: AtMost(0),
+            data_reads: AtMost(112),
+            log_writes: AtMost(2_446),
             memory_grants: AtMost(0),
             at_high_cpu: None,
             at_busy_disk: None,
