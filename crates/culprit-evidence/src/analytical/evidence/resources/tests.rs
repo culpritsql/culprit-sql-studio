@@ -316,4 +316,54 @@ fn a_publication_hint_cannot_turn_an_observation_into_a_diagnosis() {
     let logged = Publication(Observation::StateSnapshot(&logged));
     let of_a_log = |source: &Publication<'_>| PublishedResourceContent::LoggedFailures.accepts_source(source);
     assert_eq!([&original, &derived, &logged].map(of_a_log), [false, false, true]);
+
+    use culprit_model::{
+        StateSourceCoverage,
+        coverage::{UnreadFiles, UnreadLog},
+    };
+    let earlier = UnreadFiles { earlier_run: 1, ..UnreadFiles::default() };
+    let without_zone = UnreadFiles { without_zone: 2, ..earlier };
+    let unusable = Some(UnreadFiles { earlier_run: 0, ..without_zone });
+    for (failures, left_out, found, entries) in [
+        (0, None, false, None),
+        (0, Some(earlier), false, None),
+        (3, None, true, None),
+        (0, Some(without_zone), false, unusable),
+        (3, Some(without_zone), true, unusable),
+    ] {
+        let source = StateSourceCoverage::collected("native-failures".into(), failures);
+        let source = source.with_unread_log(left_out.map(UnreadLog::Files));
+        let read = StateSnapshotDescription {
+            dataset: DatasetFields::NativeFailures,
+            records: failures,
+            sources: vec![source],
+            ..snapshot.clone()
+        };
+        let of_kind = |kind: &str| {
+            let description = json!({"observation": {"kind": kind, "data": {"snapshot": &read}}});
+            json!({"SourceDescription": description}).as_object().unwrap().clone()
+        };
+        let (published, polled) = (of_kind("file-feed"), of_kind("snapshot"));
+        let original = Publication(Observation::StateSnapshot(&read));
+        for (content, is_wanted) in [
+            (PublishedResourceContent::LoggedFailures, true),
+            (PublishedResourceContent::FoundFailures, found),
+            (PublishedResourceContent::UnusableEntries, entries.is_some()),
+        ] {
+            assert_eq!(content.accepts_publication(&published), is_wanted, "{content:?} {left_out:?}");
+            assert_eq!(content.accepts_source(&original), is_wanted, "{content:?} {left_out:?}");
+            assert!(!content.accepts_publication(&polled), "a poll is no log");
+        }
+        let told = PublishedLogRead::of_publication(&published["SourceDescription"]);
+        assert_eq!(told, Some(PublishedLogRead { failures, unusable: entries }));
+        assert_eq!(PublishedLogRead::of_publication(&polled["SourceDescription"]), None);
+    }
+    let broken = json!({"SourceDescription": {"observation": {"kind": "file-feed"}}}).as_object().unwrap().clone();
+    assert!(PublishedResourceContent::LoggedFailures.accepts_publication(&broken));
+    for content in [PublishedResourceContent::FoundFailures, PublishedResourceContent::UnusableEntries] {
+        assert!(
+            !content.accepts_publication(&broken)
+                && !content.accepts_source(&Publication(Observation::StateSnapshot(&snapshot)))
+        );
+    }
 }

@@ -35,6 +35,57 @@ pub fn worst_first(output: &culprit_core::DerivedDiagnosis) -> Vec<Value> {
     answers.iter().map(|answer| json!([answer.kind, answer.case_id, "complete", cases, true, true])).collect()
 }
 
+/// Three reads of the log of one server, as the collector makes them. The first one has a failure, the second one only an
+/// entry whose time has no zone, and the third one both.
+pub fn reads_of_a_log() -> [(CollectionDescription, Vec<TelemetryRecord>); 3] {
+    use culprit_native_collector::collector_service::test_support::file_feed::{Fixture, line_at};
+    let entry = |zone| line_at("53200", &format!("2026-11-28 02:00:00.000 {zone}"));
+    [entry("UTC"), entry("CET"), entry("CET") + &entry("UTC")].map(|log| {
+        let folder = Fixture::in_folder("*.json");
+        std::fs::write(folder.path("log").join("server.json"), log).unwrap();
+        folder.read().unwrap()
+    })
+}
+
+/// Which of the reads of a log a store finds for each question about it, asked on a server that has these three.
+pub async fn assert_a_log_is_found_by_what_it_lacks(reader: &EvidenceReader, reads: [&CommittedRange; 3]) {
+    use PublishedResourceContent::{FoundFailures, LoggedFailures, UnusableEntries};
+    let manifest = reads[0].manifest();
+    let mut asked = PublishedResourceQuery {
+        selection: PublishedResourceRequest {
+            as_of: "2030-01-01T00:00:00Z".into(),
+            window: Some(PublishedResourceWindow {
+                from: "2019-01-01T00:00:00Z".into(),
+                until: "2030-01-01T00:00:00Z".into(),
+            }),
+            after: None,
+            page_rows: 8,
+        },
+        recovery_store_id: reads[0].store_id().into(),
+        database: IncidentDatabaseSelector::of(&manifest.source.target).unwrap(),
+        servers: vec![],
+        clock: PublishedResourceClock::Acquisition,
+        content: LoggedFailures,
+        rules: culprit_evidence::analytical::test_support::reader_rules(),
+    };
+    for (content, expected) in [(LoggedFailures, &[0, 1, 2][..]), (FoundFailures, &[0, 2]), (UnusableEntries, &[1, 2])]
+    {
+        asked.content = content;
+        let page = reader.resource_candidates(&manifest.contract, &asked, EvidenceReadBudget::default()).await.unwrap();
+        assert!(page.damaged.told().is_none(), "{content:?}");
+        let mut found = Vec::new();
+        for hint in &page.candidates {
+            let place = reads.iter().position(|read| read.manifest().range_id == hint.position.range_id).unwrap();
+            let read = hint.log.unwrap();
+            let without_zone = read.unusable.map_or(0, |entries| entries.without_zone);
+            assert_eq!((read.failures, without_zone), [(1, 0), (0, 1), (1, 1)][place]);
+            found.push(place);
+        }
+        found.sort_unstable();
+        assert_eq!(found, expected, "{content:?}");
+    }
+}
+
 /// Which analyses a window's read opens first, asked on a server that has one published analysis. They hold the cases of
 /// its answer view in the same order, and the database is found by the name that a person sees.
 pub async fn assert_the_read_begins_with_the_worst(

@@ -4,6 +4,7 @@ use culprit_model::identity::SharedResourceKind;
 mod query_helpers;
 use culprit_core::evidence::CommittedRange;
 
+use crate::adapter_conformance::store_conformance::{assert_a_log_is_found_by_what_it_lacks, reads_of_a_log};
 use crate::capture_fixtures::Recovery;
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::test_support::Blobs;
@@ -208,6 +209,7 @@ async fn functional_contract_and_canonical_sets() {
     unexpected_members_and_missing_rows(&server, &catalog).await;
     shared_resource_scopes(&server, &catalog).await;
     pool_history(&server, &catalog).await;
+    log_of_a_server(&server, &catalog).await;
     observed_wait_resources(&server, &catalog).await;
     native_compilation_memory(&server, &catalog).await;
 }
@@ -259,6 +261,20 @@ async fn pool_history(server: &Server, catalog: &SchemaCatalog) {
     let description: Value = serde_json::from_str(coverage[0][0].as_str().unwrap()).unwrap();
     assert_eq!(description["observation"], json!({ "kind": "retained-samples", "data": history }));
     assert_eq!(description["observation"]["data"].get("nominal_period_ms"), Some(&Value::Null));
+}
+
+async fn log_of_a_server(server: &Server, catalog: &SchemaCatalog) {
+    let mut reads = Vec::new();
+    for (sequence, (source, rows)) in (1_600..).zip(reads_of_a_log()) {
+        let recovery = Recovery::capture(server.client.destination(), catalog.digest(), source, rows, sequence);
+        let scenario = Scenario::new(server, recovery).await;
+        scenario.complete().await;
+        reads.push(scenario);
+    }
+    let indexes = culprit_evidence::analytical::indexes::ProjectionIndexes::new(reads[0].indexes.clone());
+    let reader = culprit_store_clickhouse::evidence::new(server.client.clone(), Arc::new(indexes)).unwrap();
+    let ranges = std::array::from_fn(|read| &reads[read].range);
+    assert_a_log_is_found_by_what_it_lacks(&reader, ranges).await;
 }
 
 async fn native_compilation_memory(server: &Server, catalog: &SchemaCatalog) {

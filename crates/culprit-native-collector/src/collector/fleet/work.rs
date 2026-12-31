@@ -310,8 +310,11 @@ pub(super) fn completed_for(
     let of_snapshot = |is_named: fn(&&StateSourceCoverage) -> bool| {
         snapshot.map(|snapshot| snapshot.sources.iter().filter(is_named).cloned().collect()).unwrap_or_default()
     };
-    let unavailable_sources =
-        of_snapshot(|source| source.state == culprit_model::SourceState::Unavailable || source.missing_right.is_some());
+    let unavailable_sources = of_snapshot(|source| {
+        source.state == culprit_model::SourceState::Unavailable
+            || source.missing_right.is_some()
+            || source.unusable_entries().is_some()
+    });
     let is_list = snapshot.is_some_and(|snapshot| snapshot.dataset.is_catalog());
     let cut_lists = if is_list { of_snapshot(|source| source.cut_message().is_some()) } else { vec![] };
     let poll = manifest.description.as_ref().and_then(|read| Some((read, &read.observation.activity()?.coverage)));

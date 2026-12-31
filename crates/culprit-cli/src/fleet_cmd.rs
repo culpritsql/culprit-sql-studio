@@ -174,6 +174,7 @@ mod tests {
     use culprit_model::{
         ErrorCode, StateSourceCoverage, UnplacedAnswer,
         coverage::{HiddenStart, SourceFailure},
+        coverage::{UnreadFiles, UnreadLog},
     };
     use culprit_protocol::{CollectionStatus, FleetCollectionEvent, FleetWork, RefusedFollowup, UntrackedSessions};
 
@@ -480,13 +481,18 @@ mod tests {
         let role = SourceFailure::missing(&[DeclaredRight::everywhere("SEE THE LOG")]);
         let hidden = StateSourceCoverage::unavailable("log".into(), role.clone(), None);
         let half = StateSourceCoverage::observed("history".into(), 1, false).with_failure(Some(role));
-        event.unavailable_sources = vec![missing, refused, hidden, half];
+        let left_out = UnreadFiles { without_zone: 2, ..UnreadFiles::default() };
+        let logged = StateSourceCoverage::collected("native-failures".into(), 0)
+            .with_unread_log(Some(UnreadLog::Files(left_out)));
+        event.unavailable_sources = vec![missing, refused, hidden, half, logged];
         let needs = "The login doesn't have the right SEE THE LOG, which this read needs.";
         assert_eq!(
             event_line(&event, Format::Text).unwrap(),
             format!(
-                "{complete}\nlocal-state was unavailable.\ntopology was unavailable. {}\nlog was unavailable. {needs}\n{needs}",
-                answer.message().render()
+                "{complete}\nlocal-state was unavailable.\ntopology was unavailable. {}\nlog was unavailable. {needs}\n{needs}\n{}",
+                answer.message().render(),
+                "The times of 2 entries in the server's log don't say how they relate to UTC, so the entries were left \
+                 out. Culprit can read them if the server writes the times of its log in UTC."
             )
         );
         let json = serde_json::to_value(&event).unwrap();

@@ -7,8 +7,13 @@ use crate::{
     published_resources::field,
 };
 use culprit_model::{
-    LocalizedText, Result, SharedResourceIdentity, UtcInstant, changes::QueryChange,
-    derived_diagnosis::CollectedQueryPopulation, error_detail::DeliveryProblem, format::short_when, i18n::MessageValue,
+    LocalizedText, Result, SharedResourceIdentity, UtcInstant,
+    changes::QueryChange,
+    coverage::UnreadFiles,
+    derived_diagnosis::CollectedQueryPopulation,
+    error_detail::DeliveryProblem,
+    format::short_when,
+    i18n::{Message, MessageValue},
     message,
 };
 use serde::{Deserialize, Serialize};
@@ -223,12 +228,41 @@ pub enum WarehouseWindowGap {
     DamagedRows {
         damaged: DamagedRows,
     },
-    /// Some troubles of this server are only in its log, and nobody read the log in this window.
+    /// Some troubles of this server are only in its log, and this window has nothing of the log.
     LogNotRead {
         server: SharedResourceIdentity,
         only_there: LocalizedText,
+        /// What was in the log, if somebody read it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        left_out: Option<LeftOutEntries>,
+    },
+    /// This window has only a part of what the log of this server says.
+    LogEntriesMissing {
+        server: SharedResourceIdentity,
+        left_out: LeftOutEntries,
     },
 }
+
+/// Entries of a server's log that no read could use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct LeftOutEntries {
+    pub files: UnreadFiles,
+    /// Other reads of this window left out more than these.
+    pub has_more: bool,
+}
+
+impl LeftOutEntries {
+    fn message(&self) -> Message {
+        let entries = self.files.message();
+        match self.has_more {
+            true => Message::append_paragraph(entries, message!("window.reader.more_log_entries")),
+            false => entries,
+        }
+    }
+}
+
 /// A case whose newest answer this page can't show. Whoever reads the page still learns which one it is, and why.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
@@ -461,11 +495,19 @@ impl WarehouseWindowGap {
                 culprit_model::t!("window.reader.index_columns_not_read", n = *indexes, count = count)
             }
             Self::DamagedRows { damaged } => damaged.explanation(),
-            Self::LogNotRead { server, only_there } => {
+            Self::LogNotRead { server, only_there, left_out } => {
+                let why = left_out.iter().map(LeftOutEntries::message).chain([only_there.message()]);
                 culprit_model::t!(
                     "window.reader.log_not_read",
                     server = server.native.id.as_str(),
-                    only_there = only_there.text()
+                    only_there = Message::paragraph(why.collect()).render()
+                )
+            }
+            Self::LogEntriesMissing { server, left_out } => {
+                culprit_model::t!(
+                    "window.reader.log_entries_missing",
+                    server = server.native.id.as_str(),
+                    left_out = left_out.message().render()
                 )
             }
         }

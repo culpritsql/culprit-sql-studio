@@ -3531,6 +3531,9 @@ Assign a shared PostgreSQL instance to a fleet target, give it an explicit snaps
   the failure shows the beginning. An entry that is longer than one read is left out, and the next read goes on behind it.
 - The coverage says what was left out: entries of an earlier run, entries without a time zone, entries that can't be read,
   older files, and the rest of a file that was gone or overwritten before the collector had read it.
+- Entries without a time zone and entries that can't be read stay missing until somebody sets `log_timezone` to `UTC` or
+  corrects `decoder`. So the collector's output says so after each read, and the report about the hours of a database names
+  them. If a read could use no failure at all, the report says that the log wasn't read.
 
 #### A list of the files instead of the folder
 

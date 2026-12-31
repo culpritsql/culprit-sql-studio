@@ -87,6 +87,12 @@ impl Fixture {
         fixture.started_at = UtcInstant::parse(&fixture.epoch).ok();
         fixture
     }
+    /// The same folder, with the log that this server writes in this format.
+    pub fn written_by(mut self, server: &SharedResourceIdentity, format: &str) -> Self {
+        self.feed.config.decoder = Decoder::named(&server.engine, format).unwrap();
+        self.feed.resource = server.clone();
+        self
+    }
     pub fn inventory(&self, segments: &[(u32, &str, Option<u64>)]) {
         let entries = segments.iter().map(|(sequence, file, length)| {
             json!({"sequence": sequence, "file": file, "epoch": self.epoch, "sealed_bytes": length})
@@ -120,7 +126,14 @@ impl Fixture {
     }
     /// Read the next page without reserving or publishing a capture.
     pub fn read(&self) -> Result<(CollectionDescription, Vec<TelemetryRecord>)> {
-        segments::read(&self.feed, None, self.started_at.clone(), &self.request.budget)
+        self.read_after(None)
+    }
+    /// The same from where an earlier read ended.
+    pub fn read_after(
+        &self,
+        previous: Option<FileFeedPosition>,
+    ) -> Result<(CollectionDescription, Vec<TelemetryRecord>)> {
+        segments::read(&self.feed, previous, self.started_at.clone(), &self.request.budget)
     }
     pub async fn outbox(&self) -> Outbox {
         let mut outbox = Outbox::create(

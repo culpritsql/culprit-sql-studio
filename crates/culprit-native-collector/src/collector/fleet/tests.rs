@@ -23,31 +23,43 @@ mod unusable;
 
 #[tokio::test]
 async fn complete_snapshot_operations_keep_unavailable_partial_and_empty_native_coverage_distinct() {
-    use culprit_model::SourceState;
+    use culprit_model::{
+        SourceState,
+        coverage::{UnreadFiles, UnreadLog},
+    };
     let root = tempfile::tempdir().unwrap();
     let inventory = inventory(ScheduledCollection::Snapshot { dataset: SnapshotDataset::Operational });
     let job = job(&inventory);
     let journal = FleetJournal::open(&root.path().join("state"), &inventory, "one").await.unwrap();
     let mut outbox = outbox(&root.path().join("outbox")).await;
     let backend = Backend::new();
-    for (sources, expected) in [
+    let log =
+        |left_out| StateSourceCoverage::collected("native".into(), 0).with_unread_log(Some(UnreadLog::Files(left_out)));
+    let [earlier_run, without_zone, unreadable] = [(3, 0, 0), (3, 2, 0), (0, 0, 1)].map(|(earlier, zone, format)| {
+        log(UnreadFiles { earlier_run: earlier, without_zone: zone, unreadable: format, ..UnreadFiles::default() })
+    });
+    for (sources, expected, is_named) in [
         (
             vec![StateSourceCoverage::unavailable("native".into(), culprit_model::ErrorCode::PermissionDenied, None)],
             SourceState::Unavailable,
+            true,
         ),
-        (vec![StateSourceCoverage::not_applicable("native".into())], SourceState::NotApplicable),
-        (vec![StateSourceCoverage::observed("native".into(), 0, false)], SourceState::Partial),
+        (vec![StateSourceCoverage::not_applicable("native".into())], SourceState::NotApplicable, false),
+        (vec![StateSourceCoverage::observed("native".into(), 0, false)], SourceState::Partial, false),
         (
             vec![
                 StateSourceCoverage::observed("native".into(), 0, false)
                     .with_failure(Some(SourceFailure::missing(&["SEE THE REST"]))),
             ],
             SourceState::Partial,
+            true,
         ),
-        (vec![StateSourceCoverage::collected("native".into(), 0)], SourceState::Empty),
-        (vec![StateSourceCoverage::collected("native".into(), 1)], SourceState::Collected),
+        (vec![earlier_run], SourceState::Partial, false),
+        (vec![without_zone], SourceState::Partial, true),
+        (vec![unreadable], SourceState::Partial, true),
+        (vec![StateSourceCoverage::collected("native".into(), 0)], SourceState::Empty, false),
+        (vec![StateSourceCoverage::collected("native".into(), 1)], SourceState::Collected, false),
     ] {
-        let is_named = expected == SourceState::Unavailable || sources[0].missing_right.is_some();
         let unavailable = if is_named { sources.clone() } else { vec![] };
         *backend.state_sources.lock().unwrap() = Some(sources);
         let result = work::execute(

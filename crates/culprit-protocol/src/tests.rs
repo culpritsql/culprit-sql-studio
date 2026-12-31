@@ -5,7 +5,9 @@ use std::{
 
 use culprit_model::{
     EngineId, EngineOwners, Error, ErrorCode, OwnerVisitor, OwnerWalkError, OwnerWalkResult, UtcInstant,
-    coverage::StateSourceCoverage, identity::DatabaseIdentity, time::SourceContinuity,
+    coverage::{StateSourceCoverage, UnreadFiles, UnreadLog},
+    identity::{DatabaseIdentity, SharedResourceIdentity},
+    time::SourceContinuity,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -649,6 +651,7 @@ fn export_protocol_declarations() {
     WarehouseWindowComparison::export(&config).unwrap();
     WarehouseWindowComparisonQuery::export(&config).unwrap();
     WarehouseWindowGap::export(&config).unwrap();
+    LeftOutEntries::export(&config).unwrap();
     UnreadCase::export(&config).unwrap();
     UnreadReason::export(&config).unwrap();
     WarehouseWindowQuery::export(&config).unwrap();
@@ -1046,4 +1049,55 @@ fn a_recovery_label_shows_names_and_hides_only_what_can_hold_a_password() {
         assert!(!shown(hidden), "{hidden}");
     }
     assert_eq!(RecoveryLabel::from_configured(""), None);
+}
+
+fn unused_entries(earlier_run: u64, without_zone: u64, unreadable: u64) -> UnreadFiles {
+    UnreadFiles { earlier_run, without_zone, unreadable, ..UnreadFiles::default() }
+}
+
+/// The reader of an archive learns it without opening the read.
+#[test]
+fn a_publication_tells_how_many_failures_a_log_had_and_which_entries_were_of_no_use() {
+    use crate::source_observation::PublishedLogRead;
+    let publication = |kind: &str, left_out: Option<UnreadFiles>| {
+        let source = StateSourceCoverage::collected("native-failures".into(), 2);
+        let sources = [source.with_unread_log(left_out.map(UnreadLog::Files))];
+        json!({"observation": {"kind": kind, "data": {"snapshot": {"records": 2, "sources": sources}}}})
+    };
+    for (left_out, unusable) in [
+        (None, None),
+        (Some(unused_entries(3, 0, 0)), None),
+        (Some(unused_entries(3, 4, 5)), Some(unused_entries(0, 4, 5))),
+    ] {
+        let told = PublishedLogRead::of_publication(&publication("file-feed", left_out));
+        assert_eq!(told, Some(PublishedLogRead { failures: 2, unusable }));
+        assert_eq!(PublishedLogRead::of_publication(&publication("snapshot", left_out)), None);
+    }
+}
+
+#[test]
+fn a_window_says_what_it_lacks_of_a_log_and_whether_there_is_more() {
+    let server = SharedResourceIdentity {
+        engine: FIRST,
+        kind: culprit_model::SharedResourceKind::Instance,
+        namespace: culprit_model::NativeIdentity::new("fixture"),
+        native: culprit_model::NativeIdentity::new("orders-primary"),
+    };
+    let only_there = || culprit_model::LocalizedText::engine("Only the log has it.");
+    let unread = |left_out| {
+        WarehouseWindowGap::LogNotRead { server: server.clone(), only_there: only_there(), left_out }.explanation()
+    };
+    let entries = |has_more| LeftOutEntries { files: unused_entries(0, 1, 0), has_more };
+    let why = "The time of 1 entry in the server's log doesn't say how it relates to UTC, so the entry was left out. \
+               Culprit can read them if the server writes the times of its log in UTC.";
+    let more = "There are more such entries in this window.";
+    let nothing = "Culprit didn't read the log of orders-primary in this window.";
+    assert_eq!(unread(None), format!("{nothing} Only the log has it."));
+    assert_eq!(unread(Some(entries(false))), format!("{nothing} {why} Only the log has it."));
+    assert_eq!(unread(Some(entries(true))), format!("{nothing} {why} {more} Only the log has it."));
+    let a_part = WarehouseWindowGap::LogEntriesMissing { server: server.clone(), left_out: entries(false) };
+    assert_eq!(
+        a_part.explanation(),
+        format!("Culprit read the log of orders-primary in this window, but couldn't use all of it. {why}")
+    );
 }

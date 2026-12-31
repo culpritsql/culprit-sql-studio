@@ -53,6 +53,7 @@ fn hint_of(range: &CommittedRange<Domain>) -> PublishedResourceHint {
         manifest_sha256: range.manifest_digest().into(),
         collected_from: manifest.collected_from.clone(),
         collected_until: manifest.collected_until.clone(),
+        log: None,
     }
 }
 

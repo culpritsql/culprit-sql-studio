@@ -8,12 +8,12 @@ use crate::replay::session::SessionUsage;
 use culprit_evidence::{
     analytical::evidence::{
         CollectedEvidenceMetrics, MAX_SERVERS_OF_A_DATABASE, PublishedResourceClock, PublishedResourceContent,
-        PublishedResourceQuery, matches_resource_hint,
+        PublishedResourceQuery, ResourceDiscoveryPage, matches_resource_hint,
     },
     delivery::recovery::{RecoveryRead as _, reopen},
 };
-use culprit_model::{LocalizedText, SharedResourceIdentity};
-use culprit_protocol::SourcePartition;
+use culprit_model::{LocalizedText, SharedResourceIdentity, coverage::UnreadFiles};
+use culprit_protocol::{LeftOutEntries, SourcePartition};
 use std::collections::BTreeMap;
 
 /// Each page after the first one begins with another server or with another start of the same one.
@@ -60,13 +60,14 @@ impl<D: ArchiveDomain> Assembly<'_, D> {
             let Some(only_there) = D::only_in_its_log(&server.engine) else { continue };
             let hours = PublishedResourceWindow { from: window.from.clone(), until: window.until.clone() };
             let selector = IncidentDatabaseSelector::of_shared(&server)?;
-            match self.session.is_log_read(&selector, hours, &window.recorded_before).await {
-                Ok((is_read, mut damaged)) => {
-                    if !is_read && damaged.told().is_none() {
-                        let only_there = LocalizedText::new(only_there);
-                        gaps.push(WarehouseWindowGap::LogNotRead { server, only_there });
-                    }
-                    self.damaged.append(&mut damaged);
+            let only_there = LocalizedText::new(only_there);
+            match self.missing_of_log(&selector, &hours, &window.recorded_before).await {
+                Ok(MissingOfLog::Nothing) => {}
+                Ok(MissingOfLog::Everything { left_out }) => {
+                    gaps.push(WarehouseWindowGap::LogNotRead { server, only_there, left_out });
+                }
+                Ok(MissingOfLog::Entries { left_out }) => {
+                    gaps.push(WarehouseWindowGap::LogEntriesMissing { server, left_out });
                 }
                 // Then nobody knows, and the window says that it reached its limit.
                 Err(error) if self.stops_at(&error) => break,
@@ -75,6 +76,50 @@ impl<D: ArchiveDomain> Assembly<'_, D> {
         }
         Ok(())
     }
+
+    /// A quiet log gives reads without a failure too. So only entries that a read couldn't use show that something is wrong
+    /// with it, and only without any failure in that time was all of it useless.
+    async fn missing_of_log(
+        &mut self,
+        server: &IncidentDatabaseSelector,
+        window: &PublishedResourceWindow,
+        as_of: &str,
+    ) -> Result<MissingOfLog> {
+        use PublishedResourceContent::{FoundFailures, LoggedFailures, UnusableEntries};
+
+        let page_rows = MAX_PUBLISHED_RESOURCE_PAGE_ROWS;
+        let unusable = self.session.reads_of_log(server, window, as_of, UnusableEntries, page_rows).await?;
+        let logs = unusable.candidates.iter().filter_map(|hint| hint.log).collect::<Vec<_>>();
+        let files = logs.iter().filter_map(|log| log.unusable).reduce(UnreadFiles::and);
+        let left_out = files.map(|files| LeftOutEntries { files, has_more: unusable.next.is_some() });
+        let mut damaged = unusable.damaged;
+        let mut has_any = logs.iter().any(|log| log.failures > 0);
+        if !has_any {
+            let others = if left_out.is_some() { FoundFailures } else { LoggedFailures };
+            let mut others = self.session.reads_of_log(server, window, as_of, others, 1).await?;
+            damaged.append(&mut others.damaged);
+            // Of a damaged row nobody knows what the read had.
+            has_any = !others.candidates.is_empty() || damaged.told().is_some();
+        }
+        self.damaged.append(&mut damaged);
+        Ok(match left_out {
+            left_out if !has_any => MissingOfLog::Everything { left_out },
+            Some(left_out) => MissingOfLog::Entries { left_out },
+            None => MissingOfLog::Nothing,
+        })
+    }
+}
+
+/// What a window lacks of the log of a server.
+enum MissingOfLog {
+    Nothing,
+    Entries {
+        left_out: LeftOutEntries,
+    },
+    /// Nobody read the log, or no read could use an entry of it.
+    Everything {
+        left_out: Option<LeftOutEntries>,
+    },
 }
 
 impl<D: ArchiveDomain> EvidenceSession<'_, D> {
@@ -145,27 +190,29 @@ impl<D: ArchiveDomain> EvidenceSession<'_, D> {
         .await
     }
 
-    /// Whether somebody read the log of this server in that time. Nothing of the read itself is shown, so what is published
-    /// about it is enough.
-    async fn is_log_read(
+    /// The reads of a server's log. Nothing that they found is shown, so what is published about them is enough.
+    async fn reads_of_log(
         &mut self,
         server: &IncidentDatabaseSelector,
-        window: PublishedResourceWindow,
+        window: &PublishedResourceWindow,
         as_of: &str,
-    ) -> Result<(bool, DamagedRowSet)> {
+        content: PublishedResourceContent,
+        page_rows: u32,
+    ) -> Result<ResourceDiscoveryPage> {
         let archive = self.archive();
+        let selection =
+            PublishedResourceRequest { as_of: as_of.into(), window: Some(window.clone()), after: None, page_rows };
         self.perform(
             |budget| budget.validate(),
             |service, budget, fence| async move {
                 let (recovery, accounting) = archive.open(budget, &fence).await?;
-                let selection =
-                    PublishedResourceRequest { as_of: as_of.into(), window: Some(window), after: None, page_rows: 1 };
-                let query = reads_of::<D>(recovery.id(), server, PublishedResourceContent::LoggedFailures, selection);
+                let query = reads_of::<D>(recovery.id(), server, content, selection);
                 fence.check()?;
                 let page = service.reader.resource_candidates(&service.contract, &query, budget).await?;
-                let mut usage = SessionUsage { metrics: page.metrics, candidate_rows: page.charged_candidate_rows };
+                let mut usage =
+                    SessionUsage { metrics: page.metrics.clone(), candidate_rows: page.charged_candidate_rows };
                 usage.include_metadata(accounting.work()?.bytes)?;
-                Ok(((!page.candidates.is_empty(), page.damaged), usage))
+                Ok((page, usage))
             },
         )
         .await

@@ -74,8 +74,8 @@ pub struct FleetCollectionEvent {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub native_coverage: Option<SourceState>,
-    /// The sources of a complete capture that couldn't be read, or only in part because the login lacks a right. Each has
-    /// its reason. The others have their rows.
+    /// The sources of a complete capture that couldn't be read, or only in part because the login lacks a right or because
+    /// a server writes its log in a way that Culprit can't use. Each has its reason. The others have their rows.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<StateSourceCoverage>>", optional)]
     pub unavailable_sources: Vec<StateSourceCoverage>,

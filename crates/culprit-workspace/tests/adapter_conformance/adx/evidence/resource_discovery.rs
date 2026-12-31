@@ -162,10 +162,15 @@ async fn early_warnings_are_looked_up_where_they_were_found_last_and_only_if_the
 #[tokio::test]
 async fn window_headers_use_the_existing_kusto_query_with_bound_observation_kind() {
     use culprit_evidence::analytical::evidence::PublishedResourceContent;
-    for (content, expected) in [
-        (PublishedResourceContent::DerivedDiagnosis, "derived-diagnosis"),
-        (PublishedResourceContent::QueryHistory, "query-history"),
-        (PublishedResourceContent::LoggedFailures, "file-feed"),
+    let found = "tolong(parse_json(SourceDescription).observation.data.snapshot.records) > 0";
+    let left_out = "tolong(parse_json(SourceDescription).observation.data.snapshot.sources[0].unread_log.without_zone) > 0 \
+                    or tolong(parse_json(SourceDescription).observation.data.snapshot.sources[0].unread_log.unreadable) > 0\n";
+    for (content, expected, conditions) in [
+        (PublishedResourceContent::DerivedDiagnosis, "derived-diagnosis", &[][..]),
+        (PublishedResourceContent::QueryHistory, "query-history", &[]),
+        (PublishedResourceContent::LoggedFailures, "file-feed", &[]),
+        (PublishedResourceContent::FoundFailures, "file-feed", &[found]),
+        (PublishedResourceContent::UnusableEntries, "file-feed", &[left_out]),
     ] {
         let query = Arc::new(Queries::default());
         let store = Arc::new(AdxReadStore::new(query.clone()).unwrap());
@@ -185,6 +190,8 @@ async fn window_headers_use_the_existing_kusto_query_with_bound_observation_kind
         let calls = query.requests.lock().unwrap();
         assert!(calls[0].text.contains("tostring(parse_json(SourceDescription).observation.kind) == pObservation"));
         assert!(!calls[0].text.contains(expected));
+        let has = |condition: &&&str| calls[0].text.contains(**condition);
+        assert_eq!([found, left_out].iter().filter(has).copied().collect::<Vec<_>>(), conditions);
         assert_eq!(calls[0].parameters["pObservation"], json!(expected));
         assert_eq!(calls[0].row_limit, request.selection.page_rows as usize + 1);
     }

@@ -1280,7 +1280,25 @@ impl UnreadFiles {
         *self == Self::default()
     }
 
-    fn message(&self) -> crate::i18n::Message {
+    /// The entries that the read found and couldn't use, because of how the log is written or how it is read. The next
+    /// read can't use them either, so somebody has to change a setting. `None` if there were none of these.
+    pub fn unusable(&self) -> Option<Self> {
+        let Self { without_zone, unreadable, .. } = *self;
+        (without_zone > 0 || unreadable > 0).then(|| Self { without_zone, unreadable, ..Self::default() })
+    }
+
+    /// What two reads left out.
+    pub fn and(self, other: Self) -> Self {
+        Self {
+            earlier_run: self.earlier_run.saturating_add(other.earlier_run),
+            without_zone: self.without_zone.saturating_add(other.without_zone),
+            unreadable: self.unreadable.saturating_add(other.unreadable),
+            lost: self.lost || other.lost,
+            older_files: self.older_files || other.older_files,
+        }
+    }
+
+    pub fn message(&self) -> crate::i18n::Message {
         let count = |entries: u64| crate::i18n::MessageValue::Count(entries as f64);
         let some = |entries: u64| Some(entries).filter(|entries| *entries > 0).map(count);
         let parts = [
@@ -1883,6 +1901,14 @@ impl StateSourceCoverage {
         }
         self.unread_log = unread.map(Box::new);
         self
+    }
+
+    /// The entries of a server's log that the read couldn't use until somebody changes a setting.
+    pub fn unusable_entries(&self) -> Option<UnreadFiles> {
+        match self.unread_log.as_deref()? {
+            UnreadLog::Files(files) => files.unusable(),
+            UnreadLog::Before { .. } | UnreadLog::BeforeOnTheServersClock { .. } | UnreadLog::Newest { .. } => None,
+        }
     }
 
     /// What `error` says about the answer that kept this source from being read.
@@ -3002,13 +3028,35 @@ mod tests {
         };
         assert_eq!(
             said(UnreadFiles { unreadable: 2, ..UnreadFiles::default() }),
-            "2 entries of the server's log were left out, because they're too long or don't follow the format."
+            "2 entries of the server's log were left out, because they're too long or don't follow the format that the \
+             configuration of the collector names under file_feeds."
         );
         assert_eq!(
             said(UnreadFiles { earlier_run: 1, older_files: true, ..UnreadFiles::default() }),
             "1 entry of the server's log is from before the server's last start, so it was left out. Older files of the \
              server's log were left out."
         );
+    }
+
+    #[test]
+    fn only_entries_that_the_next_read_cannot_use_either_need_a_change() {
+        let passing = UnreadFiles { earlier_run: 4, lost: true, older_files: true, ..UnreadFiles::default() };
+        assert_eq!(passing.unusable(), None);
+        let without_zone = UnreadFiles { without_zone: 2, ..UnreadFiles::default() };
+        let unreadable = UnreadFiles { unreadable: 3, ..UnreadFiles::default() };
+        let both = UnreadFiles { without_zone: 2, unreadable: 3, ..UnreadFiles::default() };
+        assert_eq!(without_zone.and(unreadable), both);
+        assert_eq!(passing.and(both), UnreadFiles { without_zone: 2, unreadable: 3, ..passing });
+        assert_eq!(both.and(passing), passing.and(both));
+        for unusable in [without_zone, unreadable, both] {
+            assert_eq!(unusable.and(passing).unusable(), Some(unusable));
+        }
+        let read = |left_out| StateSourceCoverage::collected("the log".into(), 1).with_unread_log(left_out);
+        assert_eq!(read(Some(UnreadLog::Files(both.and(passing)))).unusable_entries(), Some(both));
+        let older = UnreadLog::Before { time: "2026-10-11T12:00:00Z".into() };
+        for usable in [None, Some(UnreadLog::Files(passing)), Some(older)] {
+            assert_eq!(read(usable).unusable_entries(), None);
+        }
     }
 
     #[test]

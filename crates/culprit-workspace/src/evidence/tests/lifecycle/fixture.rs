@@ -261,10 +261,10 @@ impl AnalyticalReadStore for Store {
             }
             let selected = request.content.accepts_publication(&fields)
                 && fields["RecoveryStoreId"].as_str() == Some(request.recovery_store_id.as_str())
-                && request
-                    .database
-                    .as_ref()
-                    .is_none_or(|database| fields["DatabaseSelector"].as_str() == Some(database.key()))
+                && match &request.database {
+                    Some(database) => fields["DatabaseSelector"].as_str() == Some(database.key()),
+                    None => fields["ResourceKind"].as_str() == Some("database"),
+                }
                 && acquisition.accepts_acquisition(
                     fields["CollectedFrom"].as_str().unwrap(),
                     fields["CollectedUntil"].as_str().unwrap(),

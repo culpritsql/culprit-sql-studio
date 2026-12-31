@@ -5,7 +5,7 @@ use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 use culprit_model::plan::digest;
 use culprit_model::{Result, valid_digest};
-use culprit_protocol::IncidentDatabaseSelector;
+use culprit_protocol::{IncidentDatabaseSelector, source_observation::PublishedLogRead};
 use culprit_protocol::{PublishedResourceCursor, PublishedResourcePosition, PublishedResourceRequest};
 use serde_json::{Map, Value};
 
@@ -44,6 +44,10 @@ pub enum PublishedResourceContent {
     Activity,
     /// The reads of the files of a server's log.
     LoggedFailures,
+    /// Those of them that found a failure.
+    FoundFailures,
+    /// Those of them that found entries that they couldn't use.
+    UnusableEntries,
 }
 impl PublishedResourceContent {
     pub fn observation_kind(self) -> Option<&'static str> {
@@ -52,7 +56,7 @@ impl PublishedResourceContent {
             Self::DerivedDiagnosis | Self::EarlyWarnings => Some("derived-diagnosis"),
             Self::QueryHistory => Some("query-history"),
             Self::Activity => Some("activity"),
-            Self::LoggedFailures => Some("file-feed"),
+            Self::LoggedFailures | Self::FoundFailures | Self::UnusableEntries => Some("file-feed"),
         }
     }
     /// A filter on the publication is only a hint. Enforce it again against the
@@ -65,20 +69,30 @@ impl PublishedResourceContent {
             Self::DerivedDiagnosis | Self::EarlyWarnings => source.observation_envelope().diagnosis().is_some(),
             Self::QueryHistory => matches!(source.observation_envelope(), SourceObservationEnvelope::QueryHistory(_)),
             Self::Activity => matches!(source.observation_envelope(), SourceObservationEnvelope::Activity(_)),
-            Self::LoggedFailures => {
+            Self::LoggedFailures | Self::FoundFailures | Self::UnusableEntries => {
                 matches!(source.observation_envelope(), SourceObservationEnvelope::StateSnapshot(read)
-                if matches!(read.dataset, DatasetFields::NativeFailures))
+                if matches!(read.dataset, DatasetFields::NativeFailures)
+                    && self.accepts_log(Some(PublishedLogRead::of_sources(read.records, &read.sources))))
             }
         }
     }
     pub fn accepts_publication(self, values: &Map<String, Value>) -> bool {
-        self.observation_kind().is_none_or(|kind| {
-            values
-                .get("SourceDescription")
-                .and_then(|source| source.pointer("/observation/kind"))
-                .and_then(Value::as_str)
-                == Some(kind)
-        })
+        let Some(kind) = self.observation_kind() else { return true };
+        let source = values.get("SourceDescription");
+        source.and_then(|source| source.pointer("/observation/kind")).and_then(Value::as_str) == Some(kind)
+            && self.accepts_log(source.and_then(PublishedLogRead::of_publication))
+    }
+    fn accepts_log(self, read: Option<PublishedLogRead>) -> bool {
+        match self {
+            Self::FoundFailures => read.is_some_and(|read| read.failures > 0),
+            Self::UnusableEntries => read.is_some_and(|read| read.unusable.is_some()),
+            Self::All
+            | Self::DerivedDiagnosis
+            | Self::EarlyWarnings
+            | Self::QueryHistory
+            | Self::Activity
+            | Self::LoggedFailures => true,
+        }
     }
 }
 
@@ -190,6 +204,8 @@ pub struct PublishedResourceHint {
     pub manifest_sha256: String,
     pub collected_from: String,
     pub collected_until: String,
+    /// Only of a read of a server's log.
+    pub log: Option<PublishedLogRead>,
 }
 impl PublishedResourceHint {
     pub(super) fn from_values(
@@ -217,6 +233,7 @@ impl PublishedResourceHint {
             manifest_sha256: text(values, "ManifestSha256")?.into(),
             collected_from: text(values, "CollectedFrom")?.into(),
             collected_until: text(values, "CollectedUntil")?.into(),
+            log: values.get("SourceDescription").and_then(PublishedLogRead::of_publication),
         };
         if text(values, "ContractId")? != contract.id()?
             || text(values, "SchemaDigest")? != contract.schema_digest()

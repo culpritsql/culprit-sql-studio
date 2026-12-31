@@ -13,6 +13,11 @@ use culprit_model::{Result, error_detail::DeliveryProblem};
 use serde_json::json;
 use std::collections::BTreeMap;
 
+/// A number that the publication has about a read of a state.
+fn in_snapshot(path: &str) -> String {
+    format!("tolong(parse_json(SourceDescription).observation.data.snapshot.{path})")
+}
+
 pub(super) async fn read(
     store: &AdxReadStore,
     contract: &Contract,
@@ -52,6 +57,14 @@ pub(super) async fn read(
         | PublishedResourceContent::QueryHistory
         | PublishedResourceContent::Activity
         | PublishedResourceContent::LoggedFailures => (String::new(), content),
+        PublishedResourceContent::FoundFailures => {
+            (String::new(), format!("{content}| where {} > 0\n", in_snapshot("records")))
+        }
+        PublishedResourceContent::UnusableEntries => {
+            let [without_zone, unreadable] =
+                ["without_zone", "unreadable"].map(|entries| in_snapshot(&format!("sources[0].unread_log.{entries}")));
+            (String::new(), format!("{content}| where {without_zone} > 0 or {unreadable} > 0\n"))
+        }
     };
     let window = if let Some(window) = &request.selection.window {
         declarations.extend(["pFrom:datetime", "pUntil:datetime"].map(Into::into));
