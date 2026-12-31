@@ -2994,6 +2994,24 @@ mod tests {
     }
 
     #[test]
+    fn what_was_left_out_of_a_servers_files_is_said_part_by_part() {
+        assert!(UnreadFiles::default().is_empty());
+        let said = |files: UnreadFiles| {
+            assert!(!files.is_empty());
+            UnreadLog::Files(files).message("the log").render()
+        };
+        assert_eq!(
+            said(UnreadFiles { unreadable: 2, ..UnreadFiles::default() }),
+            "2 entries of the server's log were left out, because they're too long or don't follow the format."
+        );
+        assert_eq!(
+            said(UnreadFiles { earlier_run: 1, older_files: true, ..UnreadFiles::default() }),
+            "1 entry of the server's log is from before the server's last start, so it was left out. Older files of the \
+             server's log were left out."
+        );
+    }
+
+    #[test]
     fn sessions_stay_complete_when_only_their_blockers_were_not_read() {
         let poll = StateSourceCoverage::collected("sessions".into(), 3);
         let late = UnreadAnswer::because_of(&CollectionStop::TimedOut.error());
