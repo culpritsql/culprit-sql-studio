@@ -324,10 +324,11 @@ fn association(row: &NativeRow, session: &str, request: &str, requested: &str) -
         return Ok(RequestGrantAssociation::InsufficientEvidence);
     }
     // The request asked for its memory before Culprit began to read, and still ran then. So whoever has its number now and
-    // is somebody else signed in later. The start of the request and the time at which it asked don't tell them apart:
-    // SQL Server writes the login time with a delay, also when a connection pool hands the session out again.
+    // is somebody else signed in or began later than that. The time at which it asked doesn't tell them apart: SQL Server
+    // writes the login time with a delay, also when a connection pool hands the session out again, and a request can seem
+    // to have asked a moment before it began.
     if login >= observed
-        || start > requested
+        || start >= observed
         || !grant_sql.eq_ignore_ascii_case(&request_sql)
         || !grant_plan.eq_ignore_ascii_case(&request_plan)
     {

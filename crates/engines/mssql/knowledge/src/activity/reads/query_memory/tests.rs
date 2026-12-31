@@ -149,13 +149,15 @@ async fn only_what_the_poll_saw_gets_a_queue() {
         grant(43, LARGE, 40, STARTED),
         grant(44, SMALL, 48, AT),
         grant(45, LARGE, 56, "2020-01-01T08:00:00.0033333"),
+        // It seems to have asked a moment before its request began.
         grant(46, LARGE, 64, "2020-01-01T07:58:00.3033333"),
     ];
     let gap = give_queues(&mut shown, seen, answer(&entries.concat()).map_err(ReadError::into_error), false).unwrap();
     assert_eq!(memory_of(&shown, 42), [(Some(queue(LARGE)), 0)]);
     assert_eq!(memory_of(&shown, 43), [(Some(queue(LARGE)), 5 * PAGE_BYTES)]);
     assert_eq!(memory_of(&shown, 44), [(Some(queue(SMALL)), 6 * PAGE_BYTES)]);
-    for (session, pages) in [(45, 7), (46, 8), (47, 9)] {
+    assert_eq!(memory_of(&shown, 46), [(Some(queue(LARGE)), 8 * PAGE_BYTES)]);
+    for (session, pages) in [(45, 7), (47, 9)] {
         assert_eq!(memory_of(&shown, session), [(None, pages * PAGE_BYTES)], "{session}");
     }
     let gap = unlisted(gap);

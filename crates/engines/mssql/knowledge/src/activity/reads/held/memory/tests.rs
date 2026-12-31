@@ -347,7 +347,7 @@ async fn queue_fields_keep_exact_zero_large_order_false_and_native_null_without_
 async fn reused_ids_old_handles_and_missing_requests_preserve_unassigned_native_grants() {
     for (changes, expected) in [
         (
-            vec![("request_generation", Val::Text("2020-01-01T07:59:00".into()))],
+            vec![("request_generation", Val::Text("2020-01-01T08:00:00".into()))],
             RequestGrantAssociation::ChangedRequest,
         ),
         (
@@ -382,11 +382,15 @@ async fn reused_ids_old_handles_and_missing_requests_preserve_unassigned_native_
 }
 
 async fn with_login(login: &str) -> NativeExecutionGrant {
+    with(("session_generation", Val::Text(login.into()))).await
+}
+
+async fn with(change: (&'static str, Val)) -> NativeExecutionGrant {
     let mut reader = reader(vec![
         Ok(vec![crate::plan_cache::reads::grants::fixture::platform()]),
         Ok(vec![context()]),
         Ok(columns()),
-        Ok(vec![replace(&row(), &[("session_generation", Val::Text(login.into()))])]),
+        Ok(vec![replace(&row(), &[change])]),
     ]);
     let rows = reader.observe_memory(CensusScope::Database).await.unwrap().into_observations().unwrap();
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
@@ -401,6 +405,16 @@ async fn a_pooled_connection_that_got_its_login_time_after_its_request_asked_for
         let grant = with_login(login).await;
         assert_eq!(grant.request_association, RequestGrantAssociation::GenerationChecked, "{login}");
         assert_eq!(grant.request.unwrap().key.session.generation, login);
+    }
+}
+
+/// It asks for memory at 07:58:01, and the server can write a later start for it.
+#[tokio::test]
+async fn a_request_that_seems_to_have_asked_for_memory_before_it_began_keeps_it() {
+    for start in ["2020-01-01T07:58:01.0033333", "2020-01-01T07:58:01.0166667"] {
+        let grant = with(("request_generation", Val::Text(start.into()))).await;
+        assert_eq!(grant.request_association, RequestGrantAssociation::GenerationChecked, "{start}");
+        assert_eq!(grant.request.unwrap().key.request.unwrap().generation, start);
     }
 }
 

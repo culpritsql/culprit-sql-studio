@@ -86,7 +86,7 @@ async fn opt_in_spec_an_explicit_scan_stages_grants_through_identity_verificatio
 async fn a_scan_of_a_readable_copy_shows_the_memory_of_its_requests() {
     let on_a_copy = |row: NativeRow| replace(&row, &[("updateability", Val::Text("READ_ONLY".into()))]);
     let platform = crate::plan_cache::reads::grants::fixture::platform();
-    let unassigned = replace(&row(), &[("request_generation", Val::Text("2020-01-01T07:59:00".into()))]);
+    let unassigned = replace(&row(), &[("request_generation", Val::Text("2020-01-01T08:00:00".into()))]);
     let owner = || vec![on_a_copy(context())];
     let answers = [vec![platform], owner(), columns(), vec![on_a_copy(unassigned)], owner()];
     let mut reader = reader(answers.map(Ok).into());
@@ -98,7 +98,7 @@ async fn a_scan_of_a_readable_copy_shows_the_memory_of_its_requests() {
 
 #[tokio::test]
 async fn unassigned_grants_remain_visible_as_partial_evidence_without_a_database_measurement() {
-    let unassigned = replace(&row(), &[("request_generation", Val::Text("2020-01-01T07:59:00".into()))]);
+    let unassigned = replace(&row(), &[("request_generation", Val::Text("2020-01-01T08:00:00".into()))]);
     let mut reader = reader(vec![
         Ok(vec![crate::plan_cache::reads::grants::fixture::platform()]),
         Ok(vec![context()]),

@@ -116,12 +116,11 @@ impl Reservations {
     }
 
     /// Takes what the answer says of each query. A query that asked for memory only later isn't one of those that the poll
-    /// saw, and one from before the request started belonged to another request with the same number.
+    /// saw. The answer is newer than the poll, so it has no query of an earlier request with the same number. A query can
+    /// seem to have asked a moment before its request began.
     fn take(&mut self, grants: &[Grant]) {
         for (number, seen) in &mut self.by_request {
-            let is_its_own = |grant: &&Grant| {
-                grant.request == *number && seen.started <= grant.asked_at && grant.asked_at <= self.at
-            };
+            let is_its_own = |grant: &&Grant| grant.request == *number && grant.asked_at <= self.at;
             let own: Vec<_> = grants.iter().filter(is_its_own).collect();
             seen.take(&own);
         }
