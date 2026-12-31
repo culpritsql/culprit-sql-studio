@@ -4,7 +4,7 @@ use super::{authority, native, *};
 use crate::local_source::Context;
 use crate::replication::hyperscale::MssqlHyperscaleReplica;
 use crate::row::{optional_boolean, optional_code, optional_text};
-use culprit_model::{Error, ErrorCode};
+use culprit_model::{Error, ErrorCode, coverage::WhyPartial};
 
 pub const MAX_TOPOLOGY_ROWS: usize = 64;
 const NATIVE_COLUMNS: i64 = 8;
@@ -72,7 +72,14 @@ pub async fn read_with_authority(
     let limited = facts.len() > limit;
     facts.truncate(limit);
     Ok((
-        Part::Observed { selection: Selection::Hyperscale, facts, unread, hidden: None, complete: false, limited },
+        Part::Observed {
+            selection: Selection::Hyperscale,
+            facts,
+            unread,
+            hidden: None,
+            why_partial: Some(WhyPartial::OneReplica),
+            limited,
+        },
         Some(at),
     ))
 }

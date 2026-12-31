@@ -15,7 +15,8 @@ use crate::{
     reads::{Flavor, session::Target},
 };
 use culprit_model::{
-    Error, ErrorCode, ObservationBounds, Result, SourceFailure, StateSourceCoverage, coverage::HiddenRows,
+    Error, ErrorCode, ObservationBounds, Result, SourceFailure, StateSourceCoverage,
+    coverage::{HiddenRows, SourcePart, WhyPartial},
     time::canonical_time,
 };
 use culprit_protocol::{CollectionBudget, CollectionStop, NativeReadContext, SourcePartition};
@@ -168,17 +169,16 @@ pub async fn capture<R: QueryRead>(reader: &mut R, target: Target<'_>, budget: &
                     }
                     events.push(event);
                 }
-                let truncated = events.len() > limit;
-                let mut coverage = StateSourceCoverage::observed(
-                    MYSQL_SCHEDULED_EVENTS_SOURCE.into(),
-                    events.len().min(limit) as u32,
-                    !truncated && events.iter().all(|event| event.understood()),
-                )
-                .without_hidden(hidden);
-                if truncated {
-                    coverage.stopped = Some(CollectionStop::RowLimit)
-                }
-                coverage
+                let part = if events.len() > limit {
+                    Some(SourcePart::FirstRows { of: None })
+                } else {
+                    let understood = events.iter().all(|event| event.understood());
+                    (!understood).then_some(SourcePart::Because(WhyPartial::NotUnderstood))
+                };
+                let count = events.len().min(limit) as u32;
+                StateSourceCoverage::collected(MYSQL_SCHEDULED_EVENTS_SOURCE.into(), count)
+                    .with_part(part)
+                    .without_hidden(hidden)
             }
             Err(error) => unavailable(error)?,
         },

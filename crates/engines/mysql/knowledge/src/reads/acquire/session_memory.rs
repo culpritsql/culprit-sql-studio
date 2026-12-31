@@ -9,6 +9,7 @@ use crate::{
 };
 use culprit_model::{
     Coverage, Error, ErrorCode, NativeIdentity, Result, SharedResourceIdentity, SourceFailure, StateSourceCoverage,
+    coverage::{SourcePart, WhyPartial},
 };
 use culprit_protocol::SettledSession;
 use culprit_protocol::{CollectionBudget, CollectionStop};
@@ -59,13 +60,16 @@ impl Capture {
     }
 
     pub fn source_coverage(&self) -> StateSourceCoverage {
-        let complete = !self.truncated && self.contexts_available && !self.tracking_disabled();
-        StateSourceCoverage::observed(
-            sources::SESSION_MEMORY.name.into(),
-            self.snapshot.observations.len() as u32,
-            complete,
-        )
-        .with_failure(self.context_failure.as_ref().map(|error| SourceFailure::of(error, INSTRUMENTS)))
+        let part = if self.truncated {
+            Some(SourcePart::FirstRows { of: None })
+        } else {
+            let has_all = self.contexts_available && !self.tracking_disabled();
+            (!has_all).then_some(SourcePart::Because(WhyPartial::FilteredLog))
+        };
+        let count = self.snapshot.observations.len() as u32;
+        StateSourceCoverage::collected(sources::SESSION_MEMORY.name.into(), count)
+            .with_part(part)
+            .with_failure(self.context_failure.as_ref().map(|error| SourceFailure::of(error, INSTRUMENTS)))
     }
 }
 

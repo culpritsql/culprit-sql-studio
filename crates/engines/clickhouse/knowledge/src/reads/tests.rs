@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 use culprit_model::{
     EngineId, Error, ErrorCode, MissingRight, Roster, SourceContinuity, SourceOutcome, SourceState,
     StateSourceCoverage, UtcInstant,
+    coverage::SourcePart,
     identity::{ActivityScopeBasis, FocusedRequestBinding},
     plan::{DefinitionPayload, PayloadUnavailable},
 };
@@ -259,8 +260,9 @@ fn coverage_distinguishes_permission_denied_partial_and_completed_zero() {
     let right = MissingRight::Named { rights: vec!["SHOW TABLES + SELECT ON system.replicas".into()] };
     assert_eq!(failure.coverage(source).missing_right, Some(right), "only what this source needs");
     assert!(Availability::settled_failure(culprit_protocol::SourceShutdown::Unconfirmed, &denied, source).is_none());
-    let empty = Availability::Observed { records: 0, complete: true }.coverage(source);
-    let partial = Availability::Observed { records: 0, complete: false }.coverage(source);
+    let empty = Availability::Observed { records: 0, part: None }.coverage(source);
+    let partial =
+        Availability::Observed { records: 0, part: Some(SourcePart::FirstRows { of: None }) }.coverage(source);
     assert_eq!(empty.state, SourceState::Empty);
     assert_eq!(partial.state, SourceState::Partial);
     let outcome = |coverage: StateSourceCoverage| SourceOutcome {
@@ -275,7 +277,7 @@ fn coverage_distinguishes_permission_denied_partial_and_completed_zero() {
     ] {
         assert_eq!(health::operational_dashboard(&[], &[outcome(coverage)], None, "ClickHouse").1.status, expected);
     }
-    let collected = outcome(Availability::Observed { records: 1, complete: true }.coverage(source));
+    let collected = outcome(Availability::Observed { records: 1, part: None }.coverage(source));
     let zero = ClickHouseObservation::Replica(replica(0));
     let (_, tile) = health::operational_dashboard(&[zero], &[collected], None, "ClickHouse");
     assert_eq!(tile.status, TileStatus::Info);

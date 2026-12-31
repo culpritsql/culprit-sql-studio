@@ -1,11 +1,16 @@
 use super::{OperationalFrame, OperationalRequest, Populations, point, pool, reads::*};
 use crate::{
-    activity::reads::held::database_context::fixture::epoch_fields,
+    activity::reads::held::{database_context::fixture::epoch_fields, memory::CurrentRequestMemory},
     capture_recipes::CaptureRead,
-    reads::OwnRead,
+    operations::{queues::QueueKind, reads::cleanup::Cleanup},
+    reads::{DeclaredRecipe, OwnRead},
     resources::log_rates::CONFIGURED_LOG_RATES_SOURCE,
     row::Val,
-    sources::{CONFIGURED_LOG_RATES, DATABASE_PROPERTIES, SUSPECT_PAGES},
+    sources::{
+        COMPILATION_GATEWAYS, CONFIGURED_LOG_RATES, CURRENT_REQUEST_MEMORY, DATABASE_PROPERTIES, SCHEDULERS,
+        SUSPECT_PAGES,
+    },
+    suspect_pages::SuspectPages,
     test_support::{
         played::{Says, Session, opening_of, take},
         recorded::Recorded,
@@ -37,6 +42,30 @@ fn unselected_operational_families_never_collect_suspect_page_history() {
     let local = point::families().into_iter().find(|family| family.source().name == SUSPECT_PAGES.name).unwrap();
     assert!(matches!(local.availability(true), point::Availability::NotApplicable));
     assert!(point::shared_families().iter().all(|family| family.source().name != SUSPECT_PAGES.name));
+}
+
+/// Whoever is sent to another read has to find there what this one doesn't ask for. The tasks that wait for a worker are in the
+/// list of the schedulers, and the requests that wait to be compiled in the list of the gateways.
+#[test]
+fn the_read_that_somebody_is_sent_to_has_what_is_missing_here() {
+    let reads = [
+        (InstanceOperational::RECIPE.id.name(), InstanceOperational::SOURCES),
+        (CurrentRequestMemory::RECIPE.id.name(), CurrentRequestMemory::SOURCES),
+        (SuspectPages::RECIPE.id.name(), SuspectPages::SOURCES),
+        (Cleanup::RECIPE.id.name(), Cleanup::SOURCES),
+    ];
+    for family in point::families() {
+        let there = match family {
+            point::Family::Queue(QueueKind::WorkerTasks) => SCHEDULERS.name,
+            point::Family::Queue(QueueKind::CompilationRequests) => COMPILATION_GATEWAYS.name,
+            point::Family::Queue(QueueKind::MemoryGrants) => CURRENT_REQUEST_MEMORY.name,
+            _ => family.source().name,
+        };
+        let Some(named) = family.read_elsewhere() else { continue };
+        assert!(!family.allowed_locally(), "{there} is asked for here");
+        let sources = reads.iter().find(|(read, _)| *read == named).unwrap().1;
+        assert!(sources.contains(&there), "{named} doesn't ask for {there}");
+    }
 }
 
 /// The last question is whether one server gave all the answers. If it gets no time, no row counts.

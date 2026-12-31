@@ -9,6 +9,7 @@ use crate::session::{FrozenRequest, Opening, SqlServerSession, source_failure};
 use crate::subject::observation::{DatabaseObservation, DatabasePoint, ObservedDatabase, PointCapture};
 use crate::subject::{DatabaseAuthority, Identity};
 use crate::suspect_pages::{READ, SuspectPageSample, SuspectPages};
+use culprit_model::coverage::{SourcePart, WhyPartial};
 use culprit_model::{Error, ErrorCode, NativeIdentity, ObservationBounds};
 use culprit_model::{Result, StateSourceCoverage};
 use culprit_protocol::CollectionStop;
@@ -96,7 +97,10 @@ impl DatabasePoint for LocalPoint {
         };
         let source = self.source().into();
         let (coverage, sample) = match sample {
-            Ok((sample, complete)) => (StateSourceCoverage::observed(source, 1, complete), Some(sample)),
+            Ok((sample, complete)) => {
+                let part = (!complete).then_some(SourcePart::Because(WhyPartial::LeftOut));
+                (StateSourceCoverage::collected(source, 1).with_part(part), Some(sample))
+            }
             Err(error) => (source_failure(source, error, self.rights())?, None),
         };
         let native_database = local.native_identity()?;

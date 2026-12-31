@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 
 use culprit_model::{
     Result, StateSourceCoverage,
-    coverage::{FailureKindsPart, SourcePart, UnreadLog},
+    coverage::{FailureKindsPart, SourcePart, UnreadLog, WhyPartial},
 };
 use serde::de::DeserializeOwned;
 
@@ -15,22 +15,26 @@ use crate::evidence::{ClickHouseNodePressure, ClickHouseObservation, ClickHouseW
 
 pub struct CapturedRows {
     pub rows: Vec<ClickHouseObservation>,
-    pub complete: bool,
-    /// What the server itself says about the rows that aren't here.
+    /// Why these aren't all rows that belong here.
     pub part: Option<SourcePart>,
     /// Set when the log had too much for the whole time. The rows are all that there are since then.
     pub unread_log: Option<UnreadLog>,
 }
 
 impl CapturedRows {
-    pub fn new(rows: Vec<ClickHouseObservation>, complete: bool) -> Self {
-        Self { rows, complete, part: None, unread_log: None }
+    pub fn new(rows: Vec<ClickHouseObservation>, part: Option<SourcePart>) -> Self {
+        Self { rows, part, unread_log: None }
     }
 
     pub(super) fn coverage(&self, read: &Read) -> StateSourceCoverage {
-        let observed = Availability::Observed { records: self.rows.len() as u32, complete: self.complete };
-        observed.coverage(read).with_part(self.part.clone()).with_unread_log(self.unread_log.clone())
+        let observed = Availability::Observed { records: self.rows.len() as u32, part: self.part.clone() };
+        observed.coverage(read).with_unread_log(self.unread_log.clone())
     }
+}
+
+/// A read asks for one row more than it keeps, so it knows when there are others.
+pub(super) fn first_rows(found: usize, kept: usize) -> Option<SourcePart> {
+    (found > kept).then_some(SourcePart::FirstRows { of: None })
 }
 
 /// A row of a health read as the server sends it.
@@ -104,9 +108,9 @@ pub(super) fn decode_health<R: HealthRow>(
     }) {
         return Err(invalid_response());
     }
-    let complete = rows.len() <= limit;
+    let part = part.or_else(|| first_rows(rows.len(), limit));
     rows.truncate(limit);
-    Ok(CapturedRows { part, ..CapturedRows::new(rows, complete) })
+    Ok(CapturedRows::new(rows, part))
 }
 
 impl NodeMinutes {
@@ -120,9 +124,9 @@ impl NodeMinutes {
         let capture = Self::READ.capture_health(session, owner, window, limit, effort).await?;
         let mut rows = ClickHouseNodePressure::latest(&capture.rows, window.end.timestamp(), owner.uptime_s);
         rows.extend(capture.rows);
-        let complete = capture.complete && rows.len() <= limit as usize;
+        let part = capture.part.or_else(|| first_rows(rows.len(), limit as usize));
         rows.truncate(limit as usize);
-        Ok(CapturedRows::new(rows, complete))
+        Ok(CapturedRows::new(rows, part))
     }
 }
 
@@ -137,10 +141,10 @@ impl WorkerPoolRead<'_> {
     pub async fn capture(self, session: &impl Session) -> Result<CapturedRows> {
         let minutes = query_rows::<WorkerPool>(session, WorkerPool::READ.statements[0], self.parameters).await?;
         if minutes.is_empty() {
-            return Ok(CapturedRows::new(vec![], false));
+            return Ok(CapturedRows::new(vec![], Some(SourcePart::Because(WhyPartial::LeftOut))));
         }
         let point = ClickHouseWorkerPoolWindow { node: self.node.into(), until_minute: self.until_minute, minutes };
-        let complete = point.complete();
-        Ok(CapturedRows::new(vec![ClickHouseObservation::WorkerPoolWindow(point)], complete))
+        let part = (!point.complete()).then_some(SourcePart::Because(WhyPartial::LeftOut));
+        Ok(CapturedRows::new(vec![ClickHouseObservation::WorkerPoolWindow(point)], part))
     }
 }

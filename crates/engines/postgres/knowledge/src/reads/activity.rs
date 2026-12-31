@@ -20,7 +20,9 @@ use crate::{
     transaction_metadata::native_wait_class,
 };
 use culprit_model::{
-    ActivityScopeBasis, Error, ErrorCode, MeasurementScope, Result, SourceFailure, StateSourceCoverage, UtcInstant, t,
+    ActivityScopeBasis, Error, ErrorCode, MeasurementScope, Result, SourceFailure, StateSourceCoverage, UtcInstant,
+    coverage::{SourcePart, WhyPartial},
+    t,
 };
 use culprit_protocol::text_query::{QueryRead, ReadBinding};
 use culprit_protocol::{
@@ -84,16 +86,22 @@ pub async fn capture<R: QueryRead>(
     let qualified = context.has_qualified_local_owner();
     let observations: Vec<_> = read.records.into_iter().filter_map(|(_, point)| point).map(as_polled).collect();
     let dates_waits = before.version >= DATED_LOCK_WAITS && read.unread_lock_waits.is_none();
-    let mut coverage =
-        StateSourceCoverage::observed(SOURCE.into(), observations.len() as u32, visible && qualified && !read.limited)
-            .with_unread_lock_waits(read.unread_lock_waits)
-            .with_server_start(UtcInstant::parse(&before.started_at).ok());
+    let part = if read.limited {
+        Some(SourcePart::FirstRows { of: None })
+    } else if !qualified {
+        Some(SourcePart::Because(WhyPartial::UnknownServer))
+    } else {
+        // A login that lacks the right reads that instead.
+        (completion.full_visibility && !visible).then_some(SourcePart::Because(WhyPartial::LeftOut))
+    };
+    let mut coverage = StateSourceCoverage::collected(SOURCE.into(), observations.len() as u32)
+        .with_part(part)
+        .with_unread_lock_waits(read.unread_lock_waits)
+        .with_server_start(UtcInstant::parse(&before.started_at).ok());
     if !completion.full_visibility {
         coverage = coverage.with_failure(Some(SourceFailure::missing(ALL_STATS)));
     }
-    if read.limited {
-        coverage.stopped = Some(CollectionStop::RowLimit);
-    } else if !visible || !qualified {
+    if !read.limited && (!visible || !qualified) {
         coverage.stopped = Some(CollectionStop::SourceUnavailable);
     }
     let snapshot = ActivitySnapshotDescription {

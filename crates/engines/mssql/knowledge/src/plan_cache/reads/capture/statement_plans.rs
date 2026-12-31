@@ -22,7 +22,7 @@ use crate::source_read::{
     MssqlQuestion,
     statement_definitions::{MAX_SELECTED_STATEMENTS, STATEMENT_DEFINITIONS_SOURCE, admits_selection},
 };
-use culprit_model::{Result, serialization::json_size};
+use culprit_model::{Result, coverage::SourcePart, serialization::json_size};
 use culprit_protocol::{CollectionBudget, RecipePurpose, recipes::RecipeSubject};
 
 /// Three questions about the server before and after, two checks of its load, this one, and the session's own settings.
@@ -145,8 +145,8 @@ impl CacheRecipe for StatementPlans {
         let bytes = json_size(found, usize::MAX).map_err(|_| invalid_data())?;
         layout.room.keep_on_page(&mut layout.pages, bytes)
     }
-    fn is_whole(&self, layout: &Self::Layout) -> bool {
-        !layout.room.is_cut_short()
+    fn part(&self, layout: &Self::Layout) -> Option<SourcePart> {
+        layout.room.is_cut_short().then_some(SourcePart::FirstRows { of: None })
     }
 }
 

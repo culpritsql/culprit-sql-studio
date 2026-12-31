@@ -57,7 +57,7 @@ pub async fn acquire<R: QueryRead>(reader: &mut R, platform: Option<Platform>) -
                 return StateSourceCoverage::not_applicable(source);
             }
             let records = observations.iter().filter(|row| row.source == source).count() as u32;
-            StateSourceCoverage::observed(source, records, complete_visibility)
+            StateSourceCoverage::collected(source, records)
                 .with_failure((!complete_visibility).then(|| SourceFailure::missing(ALL_STATS)))
         })
         .collect();

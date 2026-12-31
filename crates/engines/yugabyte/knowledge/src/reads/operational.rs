@@ -12,7 +12,10 @@ use crate::family::{
     session::{limit_statements, refused_only_this_statement, statement_limit_sql},
 };
 use crate::operational::{OperationalHeader, OperationalRead as Kind, OperationalRow};
-use culprit_model::{ErrorCode, Result, SourceFailure};
+use culprit_model::{
+    ErrorCode, Result, SourceFailure,
+    coverage::{SourcePart, WhyPartial},
+};
 use culprit_protocol::{
     CollectionBudget, SnapshotRecheck, SnapshotRecord, SnapshotScope,
     activity::MissingReason,
@@ -109,25 +112,23 @@ impl OperationalCapture {
             let notices = reader.notices();
             let own_only = kind.needs() == ALL_STATS && meta.probe.statement_role.is_some();
             match operational::read(kind, reader, meta, &self.budget).await {
-                Ok((records, complete)) => {
-                    let complete = complete && !own_only && reader.notices() == notices;
-                    rows.extend(records.into_iter().map(|record| SnapshotRecord {
+                Ok((records, has_all)) => {
+                    let lacks_some = !has_all || reader.notices() != notices;
+                    let scope = SnapshotScope::Available {
                         source: source.into(),
-                        record,
-                        complete_scope: complete,
-                    }));
-                    self.scopes.push(SnapshotScope::Available {
-                        source: source.into(),
-                        complete,
                         failure: own_only.then(|| SourceFailure::missing(ALL_STATS)),
                         unread_counts: Vec::new(),
-                        part: None,
+                        part: lacks_some.then_some(SourcePart::Because(WhyPartial::LeftOut)),
                         unread_texts: None,
                         unread_use: None,
                         other_members: None,
                         unproven_right: None,
                         unplaced: None,
-                    });
+                    };
+                    let complete_scope = scope.is_whole();
+                    let record = |record| SnapshotRecord { source: source.into(), record, complete_scope };
+                    rows.extend(records.into_iter().map(record));
+                    self.scopes.push(scope);
                 }
                 Err(error)
                     if matches!(

@@ -3,7 +3,7 @@ use crate::{
     PostgresProvider,
     recipes::{REGISTRATIONS, Registration, Route},
 };
-use culprit_model::{Result, coverage::SourcePart};
+use culprit_model::Result;
 use culprit_protocol::{RecipePurpose, SnapshotScope, SourceShutdown, connection::ConnectionSpec};
 use culprit_read::{
     NativeFrozenCapture, NativePagedCapture,
@@ -76,9 +76,8 @@ async fn whole(mut capture: impl NativePagedCapture) -> Result<bool> {
         capture.begin().await?;
         while !capture.next_batch().await?.complete {}
         let recheck = capture.recheck().await?;
-        let is_whole = |scope: &SnapshotScope| {
-            matches!(scope, SnapshotScope::Available { complete: true, part: None::<SourcePart>, .. })
-        };
+        let is_whole =
+            |scope: &SnapshotScope| scope.is_whole() && matches!(scope, SnapshotScope::Available { part: None, .. });
         Ok(recheck.unchanged && recheck.scopes.iter().all(is_whole))
     };
     let read = read.await;

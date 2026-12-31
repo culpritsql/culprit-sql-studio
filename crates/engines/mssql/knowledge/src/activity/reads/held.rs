@@ -36,7 +36,7 @@ use crate::sql_parameter::SqlParameter;
 
 use crate::activity::MssqlActivityPoint;
 use crate::statement_texts::{StatementText, StatementTexts, WantedText, statement_texts};
-use culprit_model::coverage::{HiddenRows, QueryMemoryGap, UnreadCount};
+use culprit_model::coverage::{HiddenRows, QueryMemoryGap, SourcePart, UnreadCount};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_model::{ActivityKey, Error, ErrorCode, Result, SourceFailure, StateSourceCoverage};
 use culprit_protocol::activity::{
@@ -186,7 +186,7 @@ impl ActivityBaseline {
             frame: ActivityFrame { context: owner.activity.clone(), records: Vec::new() },
             native_rows: 0,
             counted: CountedSessions::default(),
-            coverage: StateSourceCoverage::observed(blocking::SOURCE.into(), 0, false),
+            coverage: blocking::asked_for(0),
             reservations: Reservations::default(),
             left_out: BTreeSet::new(),
             chain: BTreeSet::new(),
@@ -204,10 +204,9 @@ impl ActivityBaseline {
         let unread_counts = crate::row::unread_counts(records.iter().map(|record| &record.unread));
         let frame = ActivityFrame { context, records };
         frame.validate()?;
-        let mut coverage = StateSourceCoverage::observed(
+        let mut coverage = StateSourceCoverage::collected(
             culprit_protocol::activity::ACTIVITY_SESSIONS_SOURCE.into(),
             frame.records.len() as u32,
-            restriction.is_none() && !limited,
         )
         .with_unread_counts(unread_counts);
         if restriction.is_some() {
@@ -215,7 +214,7 @@ impl ActivityBaseline {
             coverage.stopped = Some(CollectionStop::SourceUnavailable);
         }
         if limited {
-            coverage.stopped = Some(CollectionStop::RowLimit);
+            coverage = coverage.with_part(Some(SourcePart::FirstRows { of: None }));
         }
         let (counted, reservations) = (CountedSessions::default(), Reservations::default());
         let (left_out, chain) = (BTreeSet::new(), BTreeSet::new());

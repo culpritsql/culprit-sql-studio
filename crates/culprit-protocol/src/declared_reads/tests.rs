@@ -4,7 +4,8 @@ use super::{
 };
 use crate::{DefinitionContentKind, DefinitionFields};
 use culprit_model::{
-    ErrorCode, MeasurementScope, Result, Source, StateSourceCoverage, catalog_key,
+    ErrorCode, MeasurementScope, Result, Source, SourceState, StateSourceCoverage, catalog_key,
+    coverage::{SourcePart, WhyPartial},
     error::SourceRefusal,
     plan::{DefinitionPayload, PayloadUnavailable},
 };
@@ -316,8 +317,10 @@ fn only_a_copy_that_says_it_can_not_be_written_is_refused_what_only_the_primary_
 
 #[test]
 fn a_copy_has_to_answer_as_its_read_declares() {
-    let answered = |complete, rows: Value| {
-        Answered::new(&[StateSourceCoverage::observed("rules".into(), 1, complete)], rows.as_array().unwrap())
+    let answered = |complete: bool, rows: Value| {
+        let part = (!complete).then_some(SourcePart::Because(WhyPartial::LeftOut));
+        let rules = StateSourceCoverage::collected("rules".into(), 1).with_part(part);
+        Answered::new(&[rules], rows.as_array().unwrap())
     };
     let primary = answered(true, json!([{"writable": true, "rules": [{"name": "a", "ends": null}]}]));
     let as_much = answered(true, json!([{"writable": false, "rules": [{"name": "b", "ends": 1}]}]));
@@ -358,5 +361,27 @@ fn a_copy_has_to_answer_as_its_read_declares() {
         let mut promises = Promises::default();
         promises.on_standby("a read", nothing, Err(primary), Err(copy));
         assert_eq!(promises.broken.is_empty(), expected, "{primary:?} {copy:?}");
+    }
+}
+
+/// A person would take what is there for everything.
+#[test]
+fn a_source_that_lacks_something_has_to_say_why() {
+    let whole = StateSourceCoverage::collected("rules".into(), 1);
+    let silent = StateSourceCoverage { state: SourceState::Partial, complete_scope: false, ..whole.clone() };
+    let explained = StateSourceCoverage::partial("rules".into(), 1, WhyPartial::LeftOut);
+    let row = [json!({"name": "a"})];
+    for (here, there, wrong) in [
+        (&whole, &whole, &[][..]),
+        (&explained, &explained, &[]),
+        (&silent, &silent, &["a read: rules lacks something"; 2]),
+        (&explained, &silent, &["a read: rules lacks something"]),
+        (&silent, &explained, &["a read: rules lacks something"]),
+    ] {
+        let mut promises = Promises::default();
+        let [here, there] = [here, there].map(|source| Answered::new([source], &row));
+        promises.on_standby("a read", OnStandby::Answers, Ok(&here), Ok(&there));
+        let said = promises.broken.iter().zip(wrong).all(|(broken, start)| broken.starts_with(start));
+        assert!(said && promises.broken.len() == wrong.len(), "{:?}", promises.broken);
     }
 }

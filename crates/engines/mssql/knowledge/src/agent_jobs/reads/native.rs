@@ -155,8 +155,7 @@ pub async fn capture<R: SqlServerSession>(
     if metadata.recheck != MssqlAgentMetadataRecheck::Unchanged {
         for source in &mut sources {
             if matches!(source.state, culprit_model::SourceState::Collected | culprit_model::SourceState::Empty) {
-                source.state = culprit_model::SourceState::Partial;
-                source.complete_scope = false;
+                *source = source.clone().with_part(Some(SourcePart::Because(WhyPartial::LeftOut)));
             }
         }
     }
@@ -304,13 +303,11 @@ async fn read_family<R: SqlServerSession>(
             let without_activity = (family == Family::Jobs)
                 .then(|| denied(metadata, [MssqlAgentObject::Activity, MssqlAgentObject::Sessions]))
                 .flatten();
-            let (source, records) = (family.source().into(), values.len() as u32);
-            let coverage = match family {
-                // Agent and its cleanup jobs remove older records, and no catalog view says up to where.
-                Family::History => StateSourceCoverage::partial(source, records, WhyPartial::KeptHistory),
-                _ => StateSourceCoverage::observed(source, records, without_activity.is_none()),
-            };
-            Ok((coverage.with_part(part).with_failure(without_activity), values))
+            // Agent and its cleanup jobs remove older records, and no catalog view says up to where.
+            let old = (family == Family::History).then_some(SourcePart::Because(WhyPartial::KeptHistory));
+            let count = values.len() as u32;
+            let coverage = StateSourceCoverage::collected(family.source().into(), count).with_part(part.or(old));
+            Ok((coverage.with_failure(without_activity), values))
         }
         Err(error) if terminal(&error) => Err(error),
         Err(error) => Ok((
@@ -382,7 +379,8 @@ fn context_coverage(
                 && before.session == after.session
         })
         && metadata.recheck == MssqlAgentMetadataRecheck::Unchanged;
-    StateSourceCoverage::observed(agent_jobs::CONTEXT.into(), count, complete).with_failure(failure)
+    let part = (!complete && failure.is_none()).then_some(SourcePart::Because(WhyPartial::LeftOut));
+    StateSourceCoverage::collected(agent_jobs::CONTEXT.into(), count).with_part(part).with_failure(failure)
 }
 /// The right that the login lacks for the first of these that the server refuses.
 fn denied(metadata: &MssqlAgentJobsMetadata, objects: [MssqlAgentObject; 2]) -> Option<SourceFailure> {

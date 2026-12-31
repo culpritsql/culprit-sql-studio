@@ -6,7 +6,9 @@ use super::{
 use crate::activity::reads::held::blocking::RecordedWork;
 use crate::read_sources::activity::PAGE_WAIT_TARGETS;
 use crate::row::invalid_data;
-use culprit_model::{ActivityKey, Result, SharedResourceIdentity, StateSourceCoverage, locate_error};
+use culprit_model::{
+    ActivityKey, Result, SharedResourceIdentity, StateSourceCoverage, coverage::WhyPartial, locate_error,
+};
 use culprit_protocol::activity::{
     ACTIVITY_SESSIONS_SOURCE, ActivityLock, ActivityWaitFocus, AskedChain, RequestPoint, RequestSession,
 };
@@ -176,9 +178,14 @@ pub struct PagePopulationRead {
     pub focus: Option<PageWaitFocusCheck>,
 }
 
-/// Page reads establish only a point or a selected roster, never the entire population.
-pub(super) fn page_coverage(count: u32) -> StateSourceCoverage {
-    StateSourceCoverage::observed(PAGE_WAIT_TARGETS.id.into(), count, false)
+/// Page reads establish only a point or a selected roster, never the entire population. `usually` says which of the two, if
+/// the read asked for the tasks as well.
+pub(super) fn page_coverage(count: u32, usually: WhyPartial, unread: Option<UnreadTasks>) -> StateSourceCoverage {
+    let why = match unread {
+        Some(UnreadTasks::ManyLockWaits) => WhyPartial::TooCostly,
+        Some(UnreadTasks::RightMissing) | None => usually,
+    };
+    StateSourceCoverage::partial(PAGE_WAIT_TARGETS.id.into(), count, why)
 }
 
 /// A page read never covers a whole server, but it sees every waiting task of the requests that it asks about, unless
@@ -216,7 +223,10 @@ impl PagePopulationRead {
         let alone = usize::from(self.focus.as_ref().is_some_and(|check| check.page.is_some()));
         let count = u32::try_from(snapshot.observations.len() + alone).map_err(|_| invalid_data())?;
         let hidden = self.unread_tasks.and_then(UnreadTasks::failure);
-        let mut coverage = page_coverage(count).with_failure(hidden).with_unread_counts(self.unread_counts.clone());
+        let usually = if self.focus.is_some() { WhyPartial::OnlyAsked } else { WhyPartial::OneMoment };
+        let mut coverage = page_coverage(count, usually, self.unread_tasks)
+            .with_failure(hidden)
+            .with_unread_counts(self.unread_counts.clone());
         coverage.stopped = self.stopped();
         Ok(coverage)
     }

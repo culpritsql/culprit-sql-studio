@@ -6,6 +6,7 @@ use crate::{
 };
 use culprit_model::{
     NativeIdentity, SourceFailure, StatementMaintenance,
+    coverage::{SourcePart, WhyPartial},
     identity::{ActivityKey, ActivityScopeBasis, FocusedRequestBinding, FocusedRequestMembership},
 };
 use culprit_protocol::{
@@ -157,15 +158,19 @@ impl ActivityFrame {
         let observations = rows.len() as u32;
         // Only a poll that has the requests of every login can show that one of them has ended, and only on a server that
         // can be told from the one before a restart. In its first half minute nobody can say when it started.
-        let is_complete = self.epoch.is_some() && self.hidden.is_none() && !self.capped;
+        let part = if self.capped {
+            Some(SourcePart::FirstRows { of: None })
+        } else {
+            self.epoch.is_none().then_some(SourcePart::Because(WhyPartial::UnknownServer))
+        };
+        let not_known = self.hidden == Some(Hidden::NotKnown);
         let hidden = (self.hidden == Some(Hidden::ByPolicy)).then(|| SourceFailure::missing(rights::EVERY_PROCESS));
         let source = CURRENT_REQUEST_WORK.source().into();
-        let mut coverage = StateSourceCoverage::observed(source, observations, is_complete)
+        let coverage = StateSourceCoverage::collected(source, observations)
+            .with_part(part)
             .with_server_start(self.clocks.server_started_at())
+            .with_unproven_right(not_known.then(|| rights::EVERY_PROCESS[0].right))
             .with_failure(hidden);
-        if self.capped {
-            coverage.stopped = Some(CollectionStop::RowLimit);
-        }
         let snapshot = ActivitySnapshotDescription {
             epoch: self.epoch,
             database_writable: self.context.database_writable,
@@ -202,11 +207,7 @@ impl ActivityFrame {
             if sample.is_some() { FocusedRequestMembership::Observed } else { FocusedRequestMembership::NotObserved };
         Ok(FocusedRequestRead {
             context: self.context,
-            coverage: StateSourceCoverage::observed(
-                CURRENT_REQUEST_WORK.source().into(),
-                u32::from(sample.is_some()),
-                true,
-            ),
+            coverage: StateSourceCoverage::collected(CURRENT_REQUEST_WORK.source().into(), u32::from(sample.is_some())),
             outcome: FocusedRequestOutcome { binding, membership },
             observations: sample.into_iter().collect(),
         })

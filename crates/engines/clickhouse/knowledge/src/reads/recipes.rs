@@ -1,4 +1,4 @@
-use culprit_model::{Error, ErrorCode, SourceFailure, StateSourceCoverage, error::DeclaredRight};
+use culprit_model::{Error, ErrorCode, SourceFailure, StateSourceCoverage, coverage::SourcePart, error::DeclaredRight};
 use culprit_protocol::recipes::{DeclaredReads, rights_among};
 use culprit_protocol::scan_sources::{ArchiveSources, OptionalSources, ScanSources};
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown, activity::MOST_SESSIONS};
@@ -131,7 +131,8 @@ pub fn recipes() -> impl ExactSizeIterator<Item = Recipe> {
 pub enum Availability {
     Observed {
         records: u32,
-        complete: bool,
+        /// Why it isn't all that there is.
+        part: Option<SourcePart>,
     },
     /// A limit kept it from being asked, or from answering.
     Skipped(CollectionStop),
@@ -154,14 +155,16 @@ impl Availability {
     pub fn coverage(&self, read: &Read) -> StateSourceCoverage {
         let source = read.source.name.into();
         match self {
-            Self::Observed { records, complete } => StateSourceCoverage::observed(source, *records, *complete),
+            Self::Observed { records, part } => {
+                StateSourceCoverage::collected(source, *records).with_part(part.clone())
+            }
             Self::Skipped(stop) => StateSourceCoverage::unavailable(source, stop.error().code, Some(*stop)),
             Self::Refused(failure) => StateSourceCoverage::unavailable(source, failure.clone(), None),
         }
     }
 
     pub fn is_complete(&self) -> bool {
-        matches!(self, Self::Observed { complete: true, .. })
+        matches!(self, Self::Observed { part: None, .. })
     }
 }
 

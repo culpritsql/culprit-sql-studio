@@ -99,7 +99,6 @@ fn a_source_without_some_of_its_rows_is_partial_and_says_which_column_cost_them(
         let unread = culprit_model::coverage::UnreadCount { column: "executions".into(), rows: 1, rows_left_out };
         let scope = SnapshotScope::Available {
             source: "fixture".into(),
-            complete: true,
             failure: None,
             unread_counts: vec![unread.clone()],
             part: None,
@@ -124,7 +123,6 @@ fn a_source_whose_statements_have_no_sql_is_complete_and_says_why() {
     let unread_texts = Some(UnreadAnswer::Stopped(CollectionStop::StorageFailed));
     let scope = SnapshotScope::Available {
         source: "fixture".into(),
-        complete: true,
         failure: None,
         unread_counts: vec![],
         part: None,
@@ -158,8 +156,8 @@ fn a_source_whose_server_nobody_knows_keeps_its_rows_and_names_the_right_that_sh
     pages.next_page().unwrap();
     let missing = UnplacedAnswer::new("start", None).needs("SEE STATE");
     let mut scope = SnapshotScope::complete("fixture");
-    let SnapshotScope::Available { complete, unplaced, .. } = &mut scope else { panic!() };
-    (*complete, *unplaced) = (false, Some(Box::new(missing.clone())));
+    let SnapshotScope::Available { unplaced, .. } = &mut scope else { panic!() };
+    *unplaced = Some(Box::new(missing.clone()));
     let snapshot = pages.completion(&declaration(), "2026-10-01T10:01:00Z".into(), vec![scope]).unwrap();
     let [source] = snapshot.sources.as_slice() else { panic!("one source") };
     assert!(snapshot.is_valid() && !source.fully_observed());
@@ -212,7 +210,6 @@ fn a_list_that_was_cut_doesnt_claim_to_be_whole_apart_from_its_gone_tables() {
         pages.next_page().unwrap();
         let scope = SnapshotScope::Available {
             source: "fixture".into(),
-            complete: true,
             failure: None,
             unread_counts: vec![],
             part: Some(part),
@@ -331,7 +328,6 @@ fn of_the_sources_of_a_cut_statement_only_the_one_that_lost_a_row_surely_has_mor
     while pages.next_page().is_ok() {}
     let scopes = sources.map(|source| SnapshotScope::Available {
         source,
-        complete: false,
         failure: None,
         unread_counts: Vec::new(),
         part: Some(SourcePart::UnknownRest),

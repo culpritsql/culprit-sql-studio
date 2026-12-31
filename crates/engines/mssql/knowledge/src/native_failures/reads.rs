@@ -276,10 +276,14 @@ impl Room {
 pub struct XelEventBatch {
     pub observations: Vec<MssqlExtendedEventObservation>,
     pub truncated: bool,
-    pub has_row_gap: bool,
-    pub complete_scope: bool,
-    pub is_filtered: bool,
+    pub why_partial: Option<WhyPartial>,
     pub unread: Option<UnreadLog>,
+}
+
+/// Why events can be missing where the log was read. Events that weren't understood are named first, because the setting of
+/// the session is always the same.
+fn why_partial(has_gap: bool, records_all: bool) -> Option<WhyPartial> {
+    if has_gap { Some(WhyPartial::NotUnderstood) } else { (!records_all).then_some(WhyPartial::FilteredLog) }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -399,9 +403,8 @@ impl SystemHealthEventTarget {
         mark_deadlocks(&mut observations, true, true);
         let has_row_gap = kept.has_unreadable();
         let truncated = unread.is_some();
-        let is_filtered = !self.covers_unfiltered_event_set();
-        let complete_scope = !truncated && !has_row_gap && !is_filtered;
-        Ok(XelEventBatch { observations, truncated, has_row_gap, complete_scope, is_filtered, unread })
+        let why_partial = why_partial(has_row_gap, self.covers_unfiltered_event_set());
+        Ok(XelEventBatch { observations, truncated, why_partial, unread })
     }
 }
 
@@ -485,8 +488,7 @@ impl crate::session::FrozenDeclaration for Capture {
                     target: target_resource,
                     observed_from: at,
                     observed_until: target.observed_at().to_owned(),
-                    complete_scope: batch.complete_scope,
-                    is_filtered: batch.is_filtered,
+                    why_partial: batch.why_partial,
                     unread: batch.unread,
                     observations: batch.observations,
                 };
@@ -638,8 +640,9 @@ pub async fn read_database_session<R: SqlServerSession>(
         let history_has_them = matches!(deadlock_session::ConfiguredSession::probe(io).await, Ok(Some(_)));
         mark_deadlocks(&mut observations, history_has_them, has_deadlock_report && !has_event_predicate);
     }
-    let is_filtered = !(has_error_reported && has_attention && has_deadlock_report) || has_event_predicate;
-    let complete_scope = parsed.stopped.is_none() && has_every_event && left_out.is_empty() && !is_filtered;
+    // Without the time of an event nobody can say how far the read went back.
+    let has_gap = parsed.stopped.is_some() || !has_every_event || !left_out.is_empty() && unread.is_none();
+    let records_all = has_error_reported && has_attention && has_deadlock_report && !has_event_predicate;
     let physical = database.physical_incarnation().ok_or_else(invalid_data)?;
     let epoch = digest(
         &serde_json::to_vec(&("mssql-database-events-epoch-v1", physical, DATABASE_SESSION, session_id, &generation))
@@ -652,8 +655,7 @@ pub async fn read_database_session<R: SqlServerSession>(
             observed_from,
             observed_until,
             observations,
-            complete_scope,
-            is_filtered,
+            why_partial: why_partial(has_gap, records_all),
             unread,
         },
         session_id,
@@ -714,10 +716,9 @@ pub async fn collect_staged<R: SqlServerSession>(
     if !snapshot.is_valid() {
         return Err(invalid_data());
     }
-    let read = snapshot.observations.len() as u32;
-    let coverage = StateSourceCoverage::observed(sources::NATIVE_FAILURES.name.into(), read, batch.complete_scope);
-    let filtered = batch.is_filtered.then_some(SourcePart::Because(WhyPartial::FilteredLog));
-    Ok((snapshot, coverage.with_unread_log(batch.unread).with_part(filtered)))
+    let read = StateSourceCoverage::collected(sources::NATIVE_FAILURES.name.into(), snapshot.observations.len() as u32);
+    let read = read.with_part(batch.why_partial.map(SourcePart::Because)).with_unread_log(batch.unread);
+    Ok((snapshot, read))
 }
 
 /// An event of the files, or the beginning of one.

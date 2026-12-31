@@ -49,7 +49,12 @@ impl StatementGrantRead {
         let coverage = match &rows {
             // Hash-selected entries can never exhaust the entire plan cache.
             Some(rows) => {
-                culprit_model::StateSourceCoverage::observed(source, crate::row::narrow::<u32>(rows.len())?, false)
+                let count = crate::row::narrow::<u32>(rows.len())?;
+                culprit_model::StateSourceCoverage::partial(
+                    source,
+                    count,
+                    culprit_model::coverage::WhyPartial::OnlyAsked,
+                )
             }
             None => culprit_model::StateSourceCoverage::not_applicable(source),
         };

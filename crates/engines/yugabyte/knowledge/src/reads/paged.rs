@@ -21,7 +21,7 @@ use crate::{
 use culprit_check_kit::statement_changes::{CounterEpoch, MAX_LISTED, StatementRecord, listed_within};
 use culprit_model::{
     Engine, MeasurementScope, Result,
-    coverage::{HiddenRows, OtherMembers, SourcePart, UnreadAnswer},
+    coverage::{HiddenRows, OtherMembers, SourcePart, UnreadAnswer, WhyPartial},
     error::{DeclaredRight, Held},
 };
 use culprit_protocol::{
@@ -360,10 +360,11 @@ impl PageCapture {
             scopes: vec![
                 SnapshotScope::Available {
                     source: self.recipe.source().into(),
-                    complete,
                     failure: None,
                     unread_counts: Vec::new(),
-                    part: cut.then_some(SourcePart::FirstRows { of: self.all_rows }),
+                    part: cut
+                        .then_some(SourcePart::FirstRows { of: self.all_rows })
+                        .or((!complete).then_some(SourcePart::Because(WhyPartial::LeftOut))),
                     unread_texts: self.unread_texts.clone(),
                     unread_use: None,
                     other_members: self.others.clone(),

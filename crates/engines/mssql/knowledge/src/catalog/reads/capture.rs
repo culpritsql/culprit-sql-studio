@@ -17,7 +17,7 @@ use crate::{
 use culprit_model::{
     Engine, GrammarProfile, Result, SourceFailure, UnplacedAnswer,
     catalog::MAX_CATALOG_EXPRESSION_BYTES,
-    coverage::UnreadCount,
+    coverage::{SourcePart, UnreadCount},
     error::{DeclaredRight, SourceRefusal},
     serialization::json_size,
 };
@@ -262,11 +262,11 @@ impl<D: CatalogRecipe> crate::session::StreamDeclaration for CatalogCapture<D> {
     }
     async fn recheck<S: SqlServerSession>(&self, io: &mut S) -> Result<SnapshotRecheck<Infallible>> {
         let ObservedCatalog { authority, statements, unread_counts, unread_use, .. } = self.original()?;
-        let (is_cut_short, part) = match statements {
-            Statements::List(list) => (false, list.part()),
-            Statements::One(room) => (room.is_cut_short(), None),
+        let part = match statements {
+            Statements::List(list) => list.part(),
+            Statements::One(room) => room.is_cut_short().then_some(SourcePart::FirstRows { of: None }),
         };
-        let (observed_until, execution, complete, visible) = match authority {
+        let (observed_until, execution, visible, shows_usage) = match authority {
             Authority::Azure { owner, observed_from } => {
                 if *owner != owner.recheck(io, &self.host, self.port).await? {
                     return Ok(SnapshotRecheck::changed());
@@ -277,7 +277,7 @@ impl<D: CatalogRecipe> crate::session::StreamDeclaration for CatalogCapture<D> {
                     guard.verify_server(&context, owner.unplaced().as_ref(), io.connection_generation())?;
                 }
                 // How often an index is used is counted by each copy for itself.
-                (at, (!owner.is_writable()).then(|| Box::new(context)), visible, visible)
+                (at, (!owner.is_writable()).then(|| Box::new(context)), visible, true)
             }
             Authority::Local(before) => {
                 let after = before.recheck(io, &self.host, self.port).await?;
@@ -286,12 +286,8 @@ impl<D: CatalogRecipe> crate::session::StreamDeclaration for CatalogCapture<D> {
                 if let Some(guard) = io.read_binding() {
                     guard.verify_final(&context, io.connection_generation())?;
                 }
-                (
-                    context.observed_until.clone(),
-                    Some(Box::new(context)),
-                    before.database_wide() && after.database_wide() && visible,
-                    visible,
-                )
+                let shows_usage = before.database_wide() && after.database_wide();
+                (context.observed_until.clone(), Some(Box::new(context)), visible, shows_usage)
             }
         };
         Ok(SnapshotRecheck {
@@ -301,8 +297,11 @@ impl<D: CatalogRecipe> crate::session::StreamDeclaration for CatalogCapture<D> {
             settings_context: None,
             scopes: vec![SnapshotScope::Available {
                 source: self.source.into(),
-                complete: complete && !is_cut_short,
-                failure: (!visible).then(|| SourceFailure::missing(crate::rights::DEFINITION.named)),
+                failure: match (visible, shows_usage) {
+                    (true, true) => None,
+                    (false, _) => Some(SourceFailure::missing(crate::rights::DEFINITION.named)),
+                    (true, false) => Some(SourceFailure::missing(authority.index_usage_right())),
+                },
                 unread_counts: unread_counts.clone(),
                 part,
                 unread_texts: None,

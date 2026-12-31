@@ -38,11 +38,11 @@ async fn identical_events_of_one_buffer_stay_distinct_and_a_filtered_session_is_
     let attention = MssqlExtendedEventKind::Attention { native_duration: Some("2500000".into()) };
     assert!(whole.observations[..2].iter().all(|event| event.kind == attention));
     assert!(!serde_json::to_string(&whole.observations).unwrap().contains("secret-literal"));
-    assert!(whole.complete_scope && !whole.truncated && !whole.has_row_gap);
+    assert_eq!((whole.why_partial, whole.truncated), (None, false));
 
     let cut = read(&mut server, room(3)).await;
     assert_eq!(cut.observations.len(), 3);
-    assert!(cut.truncated && !cut.complete_scope, "a read that left out an event has only a part");
+    assert!(cut.truncated && cut.unread.is_some(), "a read that left out an event says so");
 
     // Predicated session (default system_health behavior) stays partial even when every returned row is read.
     let mut server = FileServer::new("2026-10-11T12:00:01Z");
@@ -50,7 +50,8 @@ async fn identical_events_of_one_buffer_stay_distinct_and_a_filtered_session_is_
     server.configuration = replace(&sys_health_config(), &[("has_event_predicate", Val::Int(1))]);
     let empty_predicated = read(&mut server, room(10)).await;
     assert!(empty_predicated.observations.is_empty());
-    assert!(!empty_predicated.complete_scope, "filtered system_health must never claim complete absence");
+    let why = Some(WhyPartial::FilteredLog);
+    assert_eq!(empty_predicated.why_partial, why, "filtered system_health must never claim complete absence");
 }
 
 #[tokio::test]
@@ -65,7 +66,11 @@ async fn a_full_answer_keeps_the_newest_failures_and_leaves_out_the_oldest() {
         let batch = read(&mut server, room(limit)).await;
         let expected: Vec<_> = seconds.iter().map(|second| format!("2026-10-11T12:00:0{second}.000Z")).collect();
         assert_eq!(times(&batch), expected, "{limit}");
-        assert_eq!((batch.truncated, batch.complete_scope), (truncated, !truncated), "{limit}");
+        assert_eq!(
+            (batch.truncated, batch.unread.is_some(), batch.why_partial),
+            (truncated, truncated, None),
+            "{limit}"
+        );
     }
 }
 
@@ -120,7 +125,7 @@ async fn many_failures_with_long_statements_leave_out_the_oldest_and_say_since_w
         assert!(bytes <= room.kept_bytes + 1_000, "{character}: {bytes}");
         let oldest = canonical_time(&times(&batch)[0]).unwrap();
         assert_eq!(batch.unread, Some(UnreadLog::Before { time: oldest }));
-        assert!(!batch.complete_scope && !batch.has_row_gap);
+        assert_eq!(batch.why_partial, None, "it has every event since then");
     }
 }
 
@@ -189,7 +194,7 @@ async fn a_failure_whose_statement_is_too_long_stays_in_the_list_without_it() {
             at.map(|at| utc(at).replace(".000000000Z", ".000Z")),
             "{characters}: each one says when it happened"
         );
-        assert!(!batch.has_row_gap && batch.unread.is_none(), "{characters}: none is missing");
+        assert!(batch.why_partial.is_none() && batch.unread.is_none(), "{characters}: none is missing");
         let [_, deadlock, long, newest] = batch.observations.as_slice() else { panic!("{batch:?}") };
         let too_long = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized };
         assert!(matches!(long.kind, MssqlExtendedEventKind::ErrorReported { number: 1222, severity: 16, .. }));
@@ -215,6 +220,21 @@ async fn a_report_says_how_many_deadlocks_it_has_even_if_it_is_too_long() {
     }
 }
 
+/// Something failed, and nobody can say what. Alone, that isn't an empty log.
+#[tokio::test]
+async fn an_event_that_nobody_can_read_is_told_as_a_gap() {
+    let at = [1, 0].map(|seconds| utc_time("2026-10-11T12:00:00Z") - chrono::TimeDelta::seconds(seconds));
+    let broken = || Happened { xml: "<event".into(), ..Happened::error(at[0], 1) };
+    for others in [vec![], vec![Happened::error(at[1], 2)]] {
+        let mut server = FileServer::new("2026-10-11T12:00:01Z");
+        let known = others.len();
+        server.write([vec![broken()], others].concat());
+        let batch = read(&mut server, room(10)).await;
+        assert_eq!((batch.observations.len(), batch.unread), (known, None));
+        assert_eq!(batch.why_partial, Some(WhyPartial::NotUnderstood));
+    }
+}
+
 #[test]
 fn an_event_that_nobody_can_read_is_no_failure() {
     let at = Some("2026-10-11T11:59:59.1000000Z");
@@ -237,7 +257,7 @@ async fn a_long_statement_in_the_ring_of_a_database_costs_no_failure() {
     assert_eq!(times, events.each_ref().map(time));
     let without: Vec<_> = frame.observations.iter().map(|event| event.statement.digest().is_none()).collect();
     assert_eq!(without, [false, true, false]);
-    assert!(frame.complete_scope);
+    assert!(frame.coverage().fully_observed());
 }
 
 /// `mssql.system-health-deadlocks` reads the same files and opens the incident, with both sides.
@@ -313,7 +333,7 @@ async fn the_ring_of_a_database_keeps_its_newest_failures() {
     let expected: Vec<_> = events[200 - MAX_EVENT_ROWS..].iter().map(time).collect();
     assert_eq!(times, expected);
     assert_eq!(frame.unread, Some(UnreadLog::Before { time: canonical_time(&expected[0]).unwrap() }));
-    assert!(!frame.complete_scope);
+    assert!(!frame.coverage().fully_observed());
 
     let xml = text(&events[0], "event_xml").unwrap().repeat(3);
     let xml = format!("<RingBufferTarget truncated=\"0\" eventCount=\"3\" droppedCount=\"0\">{xml}</RingBufferTarget>");
@@ -453,7 +473,7 @@ async fn missing_config_oversized_targets_permissions_and_database_session_guard
     let db_context = database_identity::read_azure(&mut io_db_ok).await.unwrap();
     let captured =
         read_database_session(&mut io_db_ok, &db_context, "azure.fixture.invalid", 1433, room(16)).await.unwrap();
-    assert!(captured.frame.complete_scope);
+    assert!(captured.frame.coverage().fully_observed());
     let mut frame = captured.frame;
     frame.redact_statements(io_db_ok.engine().grammar());
     assert_eq!(frame.observations.len(), 1);

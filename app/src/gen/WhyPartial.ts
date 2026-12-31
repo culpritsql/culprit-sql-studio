@@ -3,4 +3,4 @@
 /**
  * Why a source doesn't show everything although nothing failed.
  */
-export type WhyPartial = "one-moment" | "running-plan" | "only-asked" | "one-replica" | "kept-history" | "filtered-log" | "left-out" | "unknown-database" | "unknown-copies" | "unknown-server" | "requests-gone";
+export type WhyPartial = "one-moment" | "running-plan" | "only-asked" | "one-replica" | "kept-history" | "filtered-log" | "left-out" | "unknown-database" | "unknown-copies" | "unknown-server" | "requests-gone" | "not-understood" | "not-recording" | "perhaps-on-primary" | "too-costly";

@@ -73,6 +73,7 @@ use crate::{
 };
 use culprit_model::{
     Counter, ObservationBounds, Result,
+    coverage::{SourcePart, WhyPartial},
     identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
 };
 use culprit_protocol::{
@@ -222,10 +223,8 @@ impl Observation {
             Detail::Blocking => self.status.is_limited(),
             Detail::MetadataLocks => metadata_context::limited(&self.frame),
         };
-        let mut coverage = StateSourceCoverage::observed(detail.source().into(), count, false);
-        if limited {
-            coverage.stopped = Some(CollectionStop::RowLimit);
-        }
+        let why = if limited { SourcePart::FirstRows { of: None } } else { SourcePart::Because(WhyPartial::OnlyAsked) };
+        let coverage = StateSourceCoverage::collected(detail.source().into(), count).with_part(Some(why));
         let snapshot = ActivitySnapshotDescription {
             epoch: Some(context.partition.native_epoch().ok_or_else(native::invalid)?.to_owned()),
             database_writable: context.database_writable,

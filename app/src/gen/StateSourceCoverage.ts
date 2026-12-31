@@ -102,6 +102,10 @@ unproven_right?: string,
  */
 unknown_rest?: boolean, 
 /**
+ * Another read has these rows, so this one didn't ask for them. It's rare, so it takes little room in every coverage.
+ */
+read_by?: string, 
+/**
  * Set when nothing failed and the source still doesn't show everything.
  */
 why_partial?: WhyPartial, 

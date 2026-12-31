@@ -13,7 +13,7 @@ use crate::session::FrozenRequest;
 use crate::session::Opening;
 use crate::session::{ReadError, SqlServerSession, clock as native_clock};
 use crate::sql_parameter::SqlParameter;
-use culprit_model::coverage::UnreadCount;
+use culprit_model::coverage::{SourcePart, UnreadCount, WhyPartial};
 use culprit_model::time::ObservationBounds;
 use culprit_model::{ErrorCode, Result, SourceFailure, StateSourceCoverage};
 use culprit_protocol::{CollectionBudget, CollectionStop, NativeReadContext};
@@ -224,12 +224,12 @@ impl crate::session::FrozenDeclaration for Capture {
             match result {
                 Ok(Changes { points: rows, limited, unread_counts }) => {
                     // Nothing says whether a readable copy has the change feed's rows, so no rows there prove nothing.
-                    let shows_all = !limited && (!rows.is_empty() || context.activity.writable == Some(true));
-                    let mut coverage = StateSourceCoverage::observed(name.into(), rows.len() as u32, shows_all)
+                    let proves_nothing = rows.is_empty() && context.activity.writable != Some(true);
+                    let part = limited.then_some(SourcePart::FirstRows { of: None });
+                    let part = part.or(proves_nothing.then_some(SourcePart::Because(WhyPartial::PerhapsOnPrimary)));
+                    let coverage = StateSourceCoverage::collected(name.into(), rows.len() as u32)
+                        .with_part(part)
                         .with_unread_counts(unread_counts);
-                    if limited {
-                        coverage.stopped = Some(CollectionStop::RowLimit);
-                    }
                     sources.push(coverage);
                     points.extend(rows.into_iter().enumerate().map(|(index, row)| (row, index as u32 + 1)));
                 }

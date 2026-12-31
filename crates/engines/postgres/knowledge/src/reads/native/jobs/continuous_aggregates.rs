@@ -78,8 +78,7 @@ pub(super) async fn read<R: QueryRead>(
             JobRow::new(JobValue::Aggregate(Box::new(point)))
         })
         .collect::<Result<Vec<_>>>()?;
-    let coverage =
-        StateSourceCoverage::observed(TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE.into(), points.len() as u32, true);
+    let coverage = StateSourceCoverage::collected(TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE.into(), points.len() as u32);
     output.extend(points);
     Ok(coverage.with_part(part))
 }

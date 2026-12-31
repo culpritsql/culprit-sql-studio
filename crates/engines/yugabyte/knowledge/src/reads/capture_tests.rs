@@ -20,7 +20,7 @@ use crate::{
 };
 use culprit_model::{
     Error, ErrorCode, Result,
-    coverage::{OtherMember, OtherMembers, SourcePart, UnreadAnswer},
+    coverage::{OtherMember, OtherMembers, SourcePart, UnreadAnswer, WhyPartial},
     time::canonical_time,
     waits::WaitClass,
 };
@@ -78,7 +78,11 @@ async fn page_header_and_settings_request_share_the_owner_budget_and_native_sour
     reader.notices += 1;
     let check = capture.recheck(&mut reader, Approval::default()).await.unwrap();
     assert!(!check.unchanged);
-    assert!(matches!(check.scopes.as_slice(), [SnapshotScope::Available { complete: false, .. }]));
+    let why = Some(SourcePart::Because(WhyPartial::LeftOut));
+    assert!(
+        matches!(check.scopes.as_slice(), [SnapshotScope::Available { part, .. }] if *part == why),
+        "the server warned"
+    );
     assert!(reader.replies.is_empty());
 }
 
@@ -434,9 +438,8 @@ async fn a_read_of_a_node_brings_the_sql_that_sessions_have_shown_of_its_stateme
             assert!(header.shown(second, &Capture).is_err(), "each node counts for itself");
         }
         let scopes = capture.recheck(&mut reader, Approval::default()).await.unwrap().scopes;
-        let [SnapshotScope::Available { complete: true, unread_texts, .. }] = scopes.as_slice() else {
-            panic!("the counters are worth the same without their SQL")
-        };
+        assert!(scopes[0].is_whole(), "the counters are worth the same without their SQL");
+        let [SnapshotScope::Available { unread_texts, .. }] = scopes.as_slice() else { panic!("one source") };
         let not_stored = UnreadAnswer::Stopped(CollectionStop::StorageFailed);
         assert_eq!(*unread_texts, is_broken.then_some(not_stored));
     }

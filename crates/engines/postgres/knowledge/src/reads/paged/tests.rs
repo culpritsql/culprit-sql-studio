@@ -343,8 +343,8 @@ async fn a_statement_that_left_out_rows_leaves_no_source_complete() {
         let at_the_end = names_itself(recipe, &server).unwrap_or_else(|| Ok(vec![nothing_withheld()]));
         let mut reader = Reader { replies: [at_the_end].into(), ..Reader::default() };
         let told = page.recheck(&mut reader, server.clone()).await.unwrap().scopes.into_iter();
-        let told = told.map(|scope| match scope {
-            SnapshotScope::Available { complete, part, .. } => (complete, part),
+        let told = told.map(|scope| match &scope {
+            SnapshotScope::Available { part, .. } => (scope.is_whole(), part.clone()),
             _ => panic!("the server has all of them"),
         });
         told.collect::<Vec<_>>()
@@ -395,10 +395,10 @@ async fn a_list_that_the_server_shortens_keeps_its_rows_and_names_the_right_that
         let (_, _, page) = request(recipe).describe(&mut reader, server.clone(), None).await.unwrap();
         let mut reader = Reader { replies: [told].into_iter().chain(itself()).collect(), ..Reader::default() };
         let scopes = page.recheck(&mut reader, server.clone()).await.unwrap().scopes;
-        let [SnapshotScope::Available { complete, failure, unproven_right, .. }] = scopes.as_slice() else {
+        let [scope @ SnapshotScope::Available { failure, unproven_right, .. }] = scopes.as_slice() else {
             panic!("it has one list")
         };
-        assert_eq!((*complete, failure.clone(), *unproven_right), expected);
+        assert_eq!((scope.is_whole(), failure.clone(), *unproven_right), expected);
         let asked = reader.calls.iter().filter(|sql| **sql == crate::family::catalog::withheld_sql()).count();
         assert_eq!((asked, reader.calls.len()), (1, 1 + usize::from(itself().is_some())), "one question at the end");
     }
@@ -493,10 +493,10 @@ async fn listed_in(
         }
         statement = page.next_statement(TOOK);
     }
-    let SnapshotScope::Available { part, complete, .. } = page.recheck(io, metadata).await?.scopes.remove(0) else {
-        panic!("the server has it")
-    };
-    assert!(complete, "what it lacks is said in its part");
+    let mut scope = page.recheck(io, metadata).await?.scopes.remove(0);
+    let SnapshotScope::Available { part, .. } = &mut scope else { panic!("the server has it") };
+    let part = part.take();
+    assert!(scope.is_whole(), "what it lacks is said in its part");
     Ok((saved, part))
 }
 

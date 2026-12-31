@@ -110,7 +110,10 @@ impl Capture {
         let source = family.source().name.to_owned();
         let local = matches!(owner, subject::Identity::LocalDatabase(_));
         if local && !family.allowed_locally() {
-            return Ok(StateSourceCoverage::unavailable(source, ErrorCode::Unsupported, None));
+            return Ok(match family.read_elsewhere() {
+                Some(read) => StateSourceCoverage::read_elsewhere(source, read),
+                None => StateSourceCoverage::unavailable(source, ErrorCode::Unsupported, None),
+            });
         }
         match family.availability(visible) {
             point::Availability::NotApplicable => return Ok(StateSourceCoverage::not_applicable(source)),
@@ -276,11 +279,10 @@ impl Populations {
     fn push(&mut self, batch: OperationalBatch) -> Result<StateSourceCoverage> {
         let count = batch.population.record_count();
         self.remaining = self.remaining.checked_sub(count).ok_or_else(|| CollectionStop::RowLimit.error())?;
-        let coverage =
-            StateSourceCoverage::observed(batch.source.into(), crate::row::narrow(count)?, batch.failure.is_none())
-                .with_unread_counts(batch.population.unread_counts().to_vec())
-                .with_part(batch.part.clone())
-                .with_failure(batch.failure.clone());
+        let coverage = StateSourceCoverage::collected(batch.source.into(), crate::row::narrow(count)?)
+            .with_unread_counts(batch.population.unread_counts().to_vec())
+            .with_part(batch.part.clone())
+            .with_failure(batch.failure.clone());
         self.batches.push(batch);
         Ok(coverage)
     }
@@ -362,8 +364,6 @@ impl FrozenDeclaration for Capture {
                 {
                     let hidden = Some(SourceFailure::missing(rights::DEFINITION.named));
                     *outcome = outcome.clone().with_failure(hidden);
-                    outcome.state = culprit_model::SourceState::Partial;
-                    outcome.complete_scope = false;
                 }
             }
         }

@@ -147,8 +147,7 @@ impl PagedRead {
             let (same_digests, lacks) = self.close_digests(reader).await?;
             unchanged &= same_digests;
             for scope in &mut scopes {
-                if let SnapshotScope::Available { complete, part, .. } = scope {
-                    *complete &= !lacks.as_ref().is_some_and(SourcePart::leaves_something_out);
+                if let SnapshotScope::Available { part, .. } = scope {
                     part.clone_from(&lacks);
                 }
             }

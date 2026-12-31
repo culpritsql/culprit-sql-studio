@@ -473,10 +473,9 @@ impl<Actor: TransactionActor> PostgresTransactionMetadata<Actor> {
     }
 
     pub fn coverage(point: Option<&Self>) -> culprit_model::StateSourceCoverage {
-        let mut coverage = culprit_model::StateSourceCoverage::observed(
+        let mut coverage = culprit_model::StateSourceCoverage::collected(
             POSTGRES_TRANSACTION_METADATA_SOURCE.into(),
             u32::from(point.is_some()),
-            true,
         )
         .with_part(point.and_then(Self::why_partial).map(SourcePart::Because));
         if point.is_some_and(|point| point.cache_limited || point.retainer_limited) {

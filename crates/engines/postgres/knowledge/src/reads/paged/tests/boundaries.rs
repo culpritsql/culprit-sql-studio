@@ -98,12 +98,11 @@ async fn a_read_of_the_whole_server_notices_that_another_one_answers_at_its_end(
 #[tokio::test]
 async fn memory_coverage_distinguishes_a_cut_page_from_losing_permission_after_the_read() {
     for (permission, rows, expected_complete) in [(true, 1, true), (true, 2, false), (false, 1, false)] {
-        let SnapshotScope::Available { complete, failure, .. } =
-            memory_coverage(180_000, [true, permission], rows).await
-        else {
+        let scope = memory_coverage(180_000, [true, permission], rows).await;
+        assert_eq!(scope.is_whole(), expected_complete);
+        let SnapshotScope::Available { failure, .. } = scope else {
             panic!("the page was readable when collection began")
         };
-        assert_eq!(complete, expected_complete);
         assert_eq!(failure.map(|reason| reason.code()), (!permission).then_some(ErrorCode::PermissionDenied));
     }
 }

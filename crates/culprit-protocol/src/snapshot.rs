@@ -34,9 +34,9 @@ impl<R> SnapshotRecord<R> {
 
 /// The source owner qualifies coverage after observing the native rows.
 pub enum SnapshotScope {
+    /// The source has answered. What it lacks is in one of these reasons, so nobody can leave something out in silence.
     Available {
         source: String,
-        complete: bool,
         failure: Option<SourceFailure>,
         unread_counts: Vec<UnreadCount>,
         /// Set when the read ended before the source did, or started where an earlier one had ended.
@@ -64,7 +64,6 @@ impl SnapshotScope {
     pub fn complete(source: impl Into<String>) -> Self {
         Self::Available {
             source: source.into(),
-            complete: true,
             failure: None,
             unread_counts: Vec::new(),
             part: None,
@@ -77,11 +76,21 @@ impl SnapshotScope {
     }
     /// The server may have left out rows of this source and said nothing.
     pub fn without_hidden(mut self, hidden: Option<HiddenRows>) -> Self {
-        if let (Self::Available { complete, failure, unproven_right, .. }, Some(hidden)) = (&mut self, hidden) {
-            (*complete, *unproven_right) = (false, hidden.unproven_right());
+        if let (Self::Available { failure, unproven_right, .. }, Some(hidden)) = (&mut self, hidden) {
+            *unproven_right = hidden.unproven_right();
             *failure = failure.take().or_else(|| hidden.failure());
         }
         self
+    }
+    /// Whether every row of the source is there, and it's known which server they are from.
+    pub fn is_whole(&self) -> bool {
+        match self {
+            Self::Available { failure, part, unproven_right, unplaced, .. } => {
+                let lacks_a_part = part.as_ref().is_some_and(SourcePart::leaves_something_out);
+                failure.is_none() && !lacks_a_part && unproven_right.is_none() && unplaced.is_none()
+            }
+            Self::NotApplicable { .. } | Self::Unavailable { .. } => false,
+        }
     }
     pub fn source(&self) -> &str {
         match self {
@@ -341,6 +350,7 @@ pub(crate) fn started_before<'a>(source: &'a StateSourceCoverage, read_at: &str)
 #[cfg(test)]
 mod tests {
     use super::*;
+    use culprit_model::coverage::{ListedTables, WhyPartial};
 
     fn completed() -> StateSnapshotDescription<String> {
         StateSnapshotDescription {
@@ -374,10 +384,40 @@ mod tests {
         }
     }
 
+    /// What lacks nothing is whole, and each reason against that is told. A table that came and went lacks nobody.
+    #[test]
+    fn a_source_is_whole_only_if_nothing_speaks_against_it() {
+        let with = |change: fn(&mut SnapshotScope)| {
+            let mut scope = SnapshotScope::complete("notes");
+            change(&mut scope);
+            scope.is_whole()
+        };
+        macro_rules! set {
+            ($field:ident = $value:expr) => {
+                with(|scope| match scope {
+                    SnapshotScope::Available { $field, .. } => *$field = $value,
+                    _ => panic!("the read has an answer"),
+                })
+            };
+        }
+        assert!(with(|_| ()));
+        assert!(!set!(failure = Some(SourceFailure::missing(&["SEE NOTES"]))));
+        assert!(!set!(unproven_right = Some("SEE NOTES")));
+        assert!(!set!(
+            unplaced = Some(Box::new(UnplacedAnswer { missing: "server".into(), product: None, right: None }))
+        ));
+        assert!(!set!(part = Some(SourcePart::Because(WhyPartial::LeftOut))));
+        assert!(set!(part = Some(SourcePart::Tables(ListedTables::Without { gone: vec!["orders".into()] }))));
+        assert!(!SnapshotScope::NotApplicable { source: "notes".into() }.is_whole());
+        let failure = SourceFailure::missing(&["SEE NOTES"]);
+        assert!(!SnapshotScope::Unavailable { source: "notes".into(), failure }.is_whole());
+    }
+
     #[test]
     fn a_page_whose_server_may_have_left_out_rows_is_not_complete() {
         let said = |scope: SnapshotScope| match scope {
-            SnapshotScope::Available { complete, failure, unproven_right, .. } => (complete, failure, unproven_right),
+            SnapshotScope::Available { .. } if scope.is_whole() => (true, None, None),
+            SnapshotScope::Available { failure, unproven_right, .. } => (false, failure, unproven_right),
             _ => panic!("the read has an answer"),
         };
         let lacks = Some(HiddenRows::Lacks("SEE NOTES"));

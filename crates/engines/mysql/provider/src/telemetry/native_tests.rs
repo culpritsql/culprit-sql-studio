@@ -393,9 +393,12 @@ async fn every_native_snapshot_preserves_membership_counts_scope_and_native_unit
         (Catalog(Kind::Sequences), false),
     ] {
         let (_, description, records) = capture(&provider, dataset).await;
-        assert!(description.scopes.iter().all(|scope| {
-            matches!(scope, SnapshotScope::Available { complete: true, .. } | SnapshotScope::NotApplicable { .. })
-        }));
+        assert!(
+            description
+                .scopes
+                .iter()
+                .all(|scope| { scope.is_whole() || matches!(scope, SnapshotScope::NotApplicable { .. }) })
+        );
         assert!(records.iter().all(|row| row.complete_scope));
         assert!(!rows_required || !records.is_empty());
         for record in records {
@@ -1004,7 +1007,7 @@ async fn scans_and_live_share_the_owned_reader_and_native_catalog_queries() {
 async fn native_settings_use_shared_pages_and_preserve_global_scope_after_session_overrides() {
     let provider = fixture();
     let (_, complete, observations) = capture(&provider, MysqlSnapshotKind::Settings).await;
-    assert!(complete.scopes.iter().all(|scope| matches!(scope, SnapshotScope::Available { complete: true, .. })));
+    assert!(complete.scopes.iter().all(SnapshotScope::is_whole));
     assert!(observations.len() > 2);
     let timeout = observations
         .iter()
@@ -1057,7 +1060,8 @@ fn assert_read_and_found(
     records: &[SnapshotRecord<MysqlSnapshotRow>],
 ) {
     let not_complete = complete.scopes.iter().filter_map(|scope| match scope {
-        SnapshotScope::Available { complete: true, .. } | SnapshotScope::NotApplicable { .. } => None,
+        SnapshotScope::NotApplicable { .. } => None,
+        whole if whole.is_whole() => None,
         SnapshotScope::Available { source, failure, .. } => Some((source.as_str(), failure.as_ref())),
         SnapshotScope::Unavailable { source, failure } => Some((source.as_str(), Some(failure))),
     });

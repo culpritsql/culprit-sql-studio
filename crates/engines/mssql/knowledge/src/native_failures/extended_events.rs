@@ -186,9 +186,8 @@ pub struct ExtendedEventsFrame {
     pub partition: SourcePartition,
     pub observed_from: String,
     pub observed_until: String,
-    pub complete_scope: bool,
-    /// The event session leaves some failures out.
-    pub is_filtered: bool,
+    /// Why events can be missing between the oldest and the newest one.
+    pub why_partial: Option<WhyPartial>,
     pub unread: Option<UnreadLog>,
     pub observations: Vec<MssqlExtendedEventObservation>,
 }
@@ -206,9 +205,9 @@ impl ExtendedEventsFrame {
     /// Failures that weren't read back to the oldest never count as all of them.
     pub fn coverage(&self) -> StateSourceCoverage {
         let source = crate::read_sources::native_failures::NATIVE_FAILURES.id.into();
-        StateSourceCoverage::observed(source, self.observations.len() as u32, self.complete_scope)
+        StateSourceCoverage::collected(source, self.observations.len() as u32)
+            .with_part(self.why_partial.map(SourcePart::Because))
             .with_unread_log(self.unread.clone())
-            .with_part(self.is_filtered.then_some(SourcePart::Because(WhyPartial::FilteredLog)))
     }
 
     pub fn redact_statements(&mut self, grammar: &culprit_model::GrammarProfile) {
@@ -321,8 +320,7 @@ mod tests {
                 partition: SourcePartition::Target,
                 observed_from: "2026-10-11T12:01:00Z".into(),
                 observed_until: "2026-10-11T12:01:01Z".into(),
-                complete_scope: true,
-                is_filtered: false,
+                why_partial: None,
                 unread: unread.clone(),
                 observations: Vec::new(),
             }
@@ -340,8 +338,7 @@ mod tests {
             partition: SourcePartition::Target,
             observed_from: "2026-01-01T00:00:00Z".into(),
             observed_until: "2026-01-01T00:01:00Z".into(),
-            complete_scope: true,
-            is_filtered: false,
+            why_partial: None,
             unread: None,
             observations: vec![],
         };

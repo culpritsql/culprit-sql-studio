@@ -21,7 +21,10 @@ use crate::{
     safety::{Admission, DeclaredSql, Owner, snapshot::under_load},
     session::{FrozenRequest, Opening, ReadError, SqlServerSession, source_failure, stops_remaining_reads},
 };
-use culprit_model::{MeasurementScope, ObservationBounds, Result, StateSourceCoverage};
+use culprit_model::{
+    MeasurementScope, ObservationBounds, Result, StateSourceCoverage,
+    coverage::{SourcePart, WhyPartial},
+};
 use culprit_protocol::{
     CollectionBudget, CollectionStop, DatasetFields, NativeReadContext, RecipePurpose, recipes::RecipeSubject,
     saved_scan::ScanUse,
@@ -200,10 +203,9 @@ impl crate::session::FrozenDeclaration for Capture {
                     .enumerate()
                     .map(|(position, point)| completed.into_original(point, &before.scope, position as u32 + 1))
                     .collect::<Result<Vec<_>>>()?;
-                let mut coverage = StateSourceCoverage::observed(SOURCE.into(), records.len() as u32, false);
-                if overflow {
-                    coverage.stopped = Some(CollectionStop::RowLimit);
-                }
+                let coverage =
+                    StateSourceCoverage::partial(SOURCE.into(), records.len() as u32, WhyPartial::KeptHistory)
+                        .with_part(overflow.then_some(SourcePart::FirstRows { of: None }));
                 (records, coverage)
             }
             Err(error) => (Vec::new(), source_failure(SOURCE.into(), error, crate::rights::BACKUP_HISTORY.named)?),

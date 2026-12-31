@@ -292,10 +292,10 @@ async fn a_paged_table_list_keeps_its_tables_past_a_negative_row_count_and_count
     }
     assert_eq!(counts, [Some(5), None, None]);
     let recheck = source.recheck().await.unwrap();
-    let [culprit_protocol::SnapshotScope::Available { complete: true, unread_counts, .. }] = recheck.scopes.as_slice()
-    else {
+    let [scope @ culprit_protocol::SnapshotScope::Available { unread_counts, .. }] = recheck.scopes.as_slice() else {
         panic!("one readable source")
     };
+    assert!(scope.is_whole());
     let [unread] = unread_counts.as_slice() else { panic!("one column") };
     assert_eq!((unread.column.as_str(), unread.rows, unread.rows_left_out), ("row_count", 2, false));
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
@@ -335,11 +335,10 @@ async fn a_login_without_the_role_on_the_server_gets_every_index_with_its_size_a
         assert!(index.reserved_bytes.is_some());
         assert_eq!(index.usage == MssqlIndexUsage::NotCollected, refuses);
         let recheck = source.recheck().await.unwrap();
-        let [culprit_protocol::SnapshotScope::Available { complete: true, failure: None, unread_use, .. }] =
-            recheck.scopes.as_slice()
-        else {
-            panic!("no index is missing")
+        let [scope @ culprit_protocol::SnapshotScope::Available { unread_use, .. }] = recheck.scopes.as_slice() else {
+            panic!("one readable source")
         };
+        assert!(scope.is_whole(), "no index is missing");
         let role = SourceRefusal::missing_right(&[DeclaredRight::everywhere("##MS_ServerStateReader##")]);
         assert_eq!(*unread_use, refuses.then(|| Box::new(role)));
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
@@ -424,11 +423,11 @@ async fn a_part_is_followed_by_the_next_one_even_if_some_or_all_of_its_rows_were
         assert!(read.iter().map(|id| i64::from(*id)).eq((1..first_left_out).chain([51])));
         assert_eq!(source.io.starts, 4);
         let recheck = source.recheck().await.unwrap();
-        let [culprit_protocol::SnapshotScope::Available { complete: true, unread_counts, .. }] =
-            recheck.scopes.as_slice()
+        let [scope @ culprit_protocol::SnapshotScope::Available { unread_counts, .. }] = recheck.scopes.as_slice()
         else {
             panic!("one readable source")
         };
+        assert!(scope.is_whole());
         let [unread] = unread_counts.as_slice() else { panic!("one column") };
         assert_eq!((unread.rows, unread.rows_left_out), (51 - first_left_out as u32, true));
         assert_eq!(source.close().await, SourceShutdown::Quiescent);

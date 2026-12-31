@@ -171,7 +171,11 @@ impl ExecutionProfileRead {
 
 /// Visibility of a dynamic operator/thread point never attests a whole execution or finished siblings.
 fn observed_coverage() -> culprit_model::StateSourceCoverage {
-    culprit_model::StateSourceCoverage::observed(CURRENT_EXECUTION_PROFILE_SOURCE.into(), 1, false)
+    culprit_model::StateSourceCoverage::partial(
+        CURRENT_EXECUTION_PROFILE_SOURCE.into(),
+        1,
+        culprit_model::coverage::WhyPartial::RunningPlan,
+    )
 }
 pub const MAX_EXECUTION_PROFILE_ROWS: usize = 512;
 /// Presentation only; every native node/thread remains durable in the original point.

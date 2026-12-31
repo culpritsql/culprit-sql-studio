@@ -10,7 +10,7 @@ use culprit_mssql_knowledge::{
     activity::reads::page_server_reads::Availability, query_store::identity::query_id_generation,
     source_read::logical::RecordedQuery,
 };
-use culprit_protocol::{LocalResourceReadScope, SnapshotScope};
+use culprit_protocol::LocalResourceReadScope;
 
 /// Query Store wants the right to see the state of the database. VIEW DEFINITION shows the names of objects, and no column of
 /// this answer has one.
@@ -41,9 +41,8 @@ async fn a_login_that_sees_no_definitions_gets_the_compiles_of_query_store() {
             reader.begin().await.unwrap();
             assert_eq!(reader.next_batch().await.unwrap().rows.len(), 1);
             let scopes = reader.recheck().await.unwrap().scopes;
-            let [SnapshotScope::Available { complete: true, failure: None, .. }] = scopes.as_slice() else {
-                panic!("the whole answer, and no right is missing")
-            };
+            let [scope] = scopes.as_slice() else { panic!("one source") };
+            assert!(scope.is_whole(), "the whole answer, and no right is missing");
         }
     }
 }

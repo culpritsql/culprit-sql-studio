@@ -427,8 +427,8 @@ async fn a_history_that_shows_only_the_login_s_own_work_says_so() {
         let scopes = capture.recheck(&mut session, Approval::default()).await.unwrap().scopes;
         let state = |name: &str| {
             scopes.iter().find_map(|scope| match scope {
-                SnapshotScope::Available { source, complete, failure, .. } if source == name => {
-                    Some((*complete, failure.clone()))
+                SnapshotScope::Available { source, failure, .. } if source == name => {
+                    Some((scope.is_whole(), failure.clone()))
                 }
                 _ => None,
             })

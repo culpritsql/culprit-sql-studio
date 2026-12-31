@@ -13,7 +13,7 @@ use culprit_mssql_knowledge::{
     },
     reads::{DatasetRead, DeclaredRead, Paged, PagedRead},
 };
-use culprit_protocol::{CollectionSubject, SnapshotScope, list_parts::NEW_PART};
+use culprit_protocol::{CollectionSubject, list_parts::NEW_PART};
 use futures_util::FutureExt;
 use std::{
     panic::AssertUnwindSafe,
@@ -155,7 +155,7 @@ async fn whole<R: PagedRead<Header: 'static, Row: 'static>>(
         }
     }
     let scopes = whole.recheck().await.unwrap().scopes;
-    assert!(matches!(scopes.as_slice(), [SnapshotScope::Available { complete: true, part: None, .. }]));
+    assert!(matches!(scopes.as_slice(), [scope] if scope.is_whole()));
     assert_eq!(whole.close().await, SourceShutdown::Quiescent);
     keys
 }

@@ -45,12 +45,21 @@ struct SaidSource {
     error_code: Option<ErrorCode>,
     /// The rows are there, and it says what the server hides about itself.
     is_unplaced: bool,
+    /// It lacks something, and nobody who reads it learns why.
+    is_silent: bool,
 }
 
 impl SaidSource {
     fn new(source: &StateSourceCoverage) -> Self {
         let StateSourceCoverage { source: name, state, error_code, unplaced, .. } = source;
-        Self { source: name.clone(), state: *state, error_code: *error_code, is_unplaced: unplaced.is_some() }
+        let is_silent = source.lacks_rows_without_a_reason();
+        Self {
+            source: name.clone(),
+            state: *state,
+            error_code: *error_code,
+            is_unplaced: unplaced.is_some(),
+            is_silent,
+        }
     }
 
     fn says_as_much_as(&self, other: &Self) -> bool {
@@ -151,6 +160,15 @@ impl Promises {
         primary: Result<&Answered, &Error>,
         copy: Result<&Answered, &Error>,
     ) {
+        for said in [primary, copy].into_iter().flatten() {
+            let silent = said.sources.iter().filter(|source| source.is_silent);
+            self.broken.extend(silent.map(|said| {
+                format!(
+                    "{on}: {} lacks something and doesn't say why. Give it a `SourcePart` with the reason.",
+                    said.source
+                )
+            }));
+        }
         let keeps = match (declared, primary, copy) {
             (OnStandby::Answers, Ok(primary), Ok(copy)) => copy.says_as_much_as(primary),
             (OnStandby::WithoutAPart(_), Ok(primary), Ok(copy)) => !copy.says_as_much_as(primary),

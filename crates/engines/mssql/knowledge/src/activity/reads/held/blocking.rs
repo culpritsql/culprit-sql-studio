@@ -9,7 +9,9 @@ use crate::platform::BLOCKING_RELEASES;
 use crate::session::missing_reason;
 use culprit_model::error::SourceRefusal;
 use culprit_model::identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership};
-use culprit_model::{ActivityKey, NativeActivityIdentity, ObservationBounds, Result, StateSourceCoverage};
+use culprit_model::{
+    ActivityKey, NativeActivityIdentity, ObservationBounds, Result, StateSourceCoverage, coverage::WhyPartial,
+};
 use culprit_protocol::activity::{
     ActivityBlockingStatus, ActivityWaitOwner, AnswerPart, BlockingClosureDescription, BlockingClosureStatus,
     BlockingContextSelection, ChainAnswer, ChainMember, MAX_ACTIVITY_LOCK_RESOURCES, MAX_BLOCKING_DEPTH, MissingPart,
@@ -221,13 +223,17 @@ impl BlockingSelection {
         pending.baseline.frame.records.retain(|row| self.context.keys.contains(&row.facts.key));
         let records = &pending.baseline.frame.records;
         let unread = pending.baseline.coverage.unread_transactions.take().filter(|_| !records.is_empty());
-        pending.baseline.coverage = StateSourceCoverage::observed(SOURCE.into(), records.len() as u32, false)
+        pending.baseline.coverage = asked_for(records.len() as u32)
             .with_unread_counts(crate::row::unread_counts(records.iter().map(|record| &record.unread)))
             .with_unread_transactions(unread);
         if self.context.closure.is_limited() {
             pending.baseline.coverage.stopped = Some(CollectionStop::RowLimit);
         }
     }
+}
+/// The answer to a question about one blocked session. It never claims to have seen everybody.
+pub(super) fn asked_for(records: u32) -> StateSourceCoverage {
+    StateSourceCoverage::partial(SOURCE.into(), records, WhyPartial::OnlyAsked)
 }
 fn require_the_same_source(
     completed: &CompletedActivityFrame,

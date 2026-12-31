@@ -34,7 +34,8 @@ impl HolderRead {
         let mut fields = culprit_protocol::DefinitionFields::new("");
         self.observation.record_definitions(&mut fields);
         let hidden = || self.unread_tasks.and_then(UnreadTasks::failure);
-        let mut coverage = super::capture::page_coverage(1)
+        let asked = culprit_model::coverage::WhyPartial::OnlyAsked;
+        let mut coverage = super::capture::page_coverage(1, asked, self.unread_tasks)
             .with_failure(self.optional_sql_failure.clone().or_else(hidden))
             .with_unread_counts(self.unread_counts.clone());
         coverage.stopped =

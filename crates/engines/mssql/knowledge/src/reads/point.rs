@@ -183,7 +183,7 @@ impl<R: PointRead> DatabasePoint for Rows<R> {
         held.confirm_after(io, &answer)?;
         match answer {
             Ok(Some(Found { rows, unread_counts, gap, unread_log })) => {
-                let coverage = StateSourceCoverage::observed(source, rows.len() as u32, gap.is_none())
+                let coverage = StateSourceCoverage::collected(source, rows.len() as u32)
                     .with_unread_counts(unread_counts)
                     .with_failure(gap)
                     .with_unread_log(unread_log);
@@ -200,8 +200,6 @@ impl<R: PointRead> DatabasePoint for Rows<R> {
             && matches!(coverage.state, SourceState::Empty | SourceState::Collected)
         {
             coverage = coverage.with_failure(Some(SourceFailure::missing(rights::DEFINITION.named)));
-            coverage.state = SourceState::Partial;
-            coverage.complete_scope = false;
         }
         Ok(RowsFrame {
             target: observed.owner.target(),

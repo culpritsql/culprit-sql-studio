@@ -6,7 +6,7 @@ use crate::{
 };
 use culprit_model::{
     Result,
-    coverage::{ListedTables, SourcePart, StateSourceCoverage},
+    coverage::{ListedTables, SourcePart, StateSourceCoverage, WhyPartial},
     error_detail::CollectionStop,
 };
 use culprit_protocol::{
@@ -53,6 +53,7 @@ impl SourceCount {
     }
 
     fn coverage(&self, scope: SnapshotScope) -> Result<StateSourceCoverage> {
+        let is_whole = scope.is_whole();
         match scope {
             SnapshotScope::NotApplicable { source } if self.rows == 0 => {
                 Ok(StateSourceCoverage::not_applicable(source))
@@ -62,7 +63,6 @@ impl SourceCount {
             }
             SnapshotScope::Available {
                 source,
-                complete,
                 failure,
                 unread_counts,
                 part,
@@ -71,15 +71,20 @@ impl SourceCount {
                 other_members,
                 unproven_right,
                 unplaced,
-            } => Ok(StateSourceCoverage::observed(source, self.rows, complete && !self.incomplete_scope)
-                .with_unread_counts(unread_counts)
-                .with_part(self.lacks(part))
-                .with_failure(failure)
-                .with_unread_texts(unread_texts)
-                .with_unread_use(unread_use.map(culprit_model::coverage::UnreadAnswer::Refused))
-                .with_other_members(other_members)
-                .with_unproven_right(unproven_right)
-                .with_unplaced(unplaced.map(|answer| *answer))),
+            } => {
+                // A row can say that others are missing where the end of the read has no reason for it.
+                let unexplained = (is_whole && self.incomplete_scope).then_some(WhyPartial::LeftOut);
+                let part = part.or(unexplained.map(SourcePart::Because));
+                Ok(StateSourceCoverage::collected(source, self.rows)
+                    .with_unread_counts(unread_counts)
+                    .with_part(self.lacks(part))
+                    .with_failure(failure)
+                    .with_unread_texts(unread_texts)
+                    .with_unread_use(unread_use.map(culprit_model::coverage::UnreadAnswer::Refused))
+                    .with_other_members(other_members)
+                    .with_unproven_right(unproven_right)
+                    .with_unplaced(unplaced.map(|answer| *answer)))
+            }
             SnapshotScope::Unavailable { .. } | SnapshotScope::NotApplicable { .. } => Err(invalid_source()),
         }
     }

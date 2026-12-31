@@ -51,7 +51,7 @@ pub async fn acquire(
             coverage.completed(source, capture.rows.len());
             if let Some(missing) = capture.coverage(read).missing_rows_message() {
                 coverage.partial(source, missing);
-            } else if !capture.complete {
+            } else if capture.part.is_some() {
                 coverage.partial(source, message!("provider.clickhouse.truncated"));
             }
             points.extend(capture.rows);

@@ -24,7 +24,7 @@ async fn one_query_asks_for_every_statement_of_the_question() {
     assert_eq!((query.parameters, query.row_limit), (vec![listed::parameter(&layout.asked).unwrap()], 3));
     // The server has removed the plan of the one in the middle. That is an answer, and there is nothing left to ask.
     assert!(keep(&mut layout, 0) && keep(&mut layout, 2));
-    assert!(StatementPlans.is_whole(&layout) && StatementPlans.part(&layout).is_none());
+    assert!(StatementPlans.part(&layout).is_none());
     for refused in [None, Some(named(0)), Some(named(17))] {
         assert!(StatementPlans.layout(&mut reader, &budget, refused.as_ref()).await.is_err());
     }
@@ -35,6 +35,7 @@ async fn a_plan_without_room_leaves_a_gap_and_the_others_stay() {
     let budget = CollectionBudget { max_pages: 2, page_rows: 1, ..budget(&CollectionBudget::default()) };
     let mut reader = FakeRead::new(Vec::new());
     let mut layout = StatementPlans.layout(&mut reader, &budget, Some(&named(2))).await.unwrap().unwrap();
-    assert!(keep(&mut layout, 0) && StatementPlans.is_whole(&layout));
-    assert!(!keep(&mut layout, 1) && !StatementPlans.is_whole(&layout));
+    assert!(keep(&mut layout, 0) && StatementPlans.part(&layout).is_none());
+    assert!(!keep(&mut layout, 1));
+    assert_eq!(StatementPlans.part(&layout), Some(SourcePart::FirstRows { of: None }));
 }

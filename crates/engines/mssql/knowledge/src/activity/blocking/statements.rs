@@ -49,7 +49,7 @@ pub(crate) fn accepts<N: RequestSession, L: ActivityLock>(
 fn coverage(said: &ChainAnswers) -> StateSourceCoverage {
     let refused = said.refused_statements().map(|code| SourceFailure::coded(code, rights::ONE_RUN.named));
     let why = (said.has_gaps() && refused.is_none()).then_some(SourcePart::Because(WhyPartial::LeftOut));
-    StateSourceCoverage::observed(SOURCE.into(), 0, !said.has_gaps()).with_part(why).with_failure(refused)
+    StateSourceCoverage::collected(SOURCE.into(), 0).with_part(why).with_failure(refused)
 }
 
 /// Decide only after the poll has named the whole chain. A client batch on either side is worth saving.

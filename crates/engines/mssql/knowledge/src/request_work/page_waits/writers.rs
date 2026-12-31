@@ -76,7 +76,8 @@ pub struct WriterRead {
 
 impl WriterRead {
     pub fn coverage(&self) -> culprit_model::StateSourceCoverage {
-        super::capture::page_coverage(1).with_unread_counts(self.unread_counts.clone())
+        super::capture::page_coverage(1, culprit_model::coverage::WhyPartial::OnlyAsked, None)
+            .with_unread_counts(self.unread_counts.clone())
     }
 }
 

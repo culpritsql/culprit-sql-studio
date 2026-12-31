@@ -31,6 +31,7 @@ use crate::{
 use culprit_model::Result;
 use culprit_model::{
     ErrorCode, MeasurementScope, NativeIdentity, ObservationBounds, ResetMarker, SourceFailure, StateSourceCoverage,
+    coverage::{SourcePart, WhyPartial},
     workload::StatementRuntimeDistribution,
 };
 use culprit_protocol::CollectionStop;
@@ -131,11 +132,10 @@ impl DatabaseQuery for RuntimeDistributions {
             } else {
                 // Native containers, independent resets and monitoring-session membership are not fully qualified.
                 // A bounded successful read is retained as partial evidence, never complete workload coverage.
-                let mut coverage = StateSourceCoverage::observed(source.into(), count, false);
-                if !selected_complete || histogram_limited || output_truncated {
-                    coverage.stopped = Some(CollectionStop::RowLimit);
-                }
-                coverage
+                let is_cut = !selected_complete || histogram_limited || output_truncated;
+                let recorded = SourcePart::Because(WhyPartial::FilteredLog);
+                let part = if is_cut { SourcePart::FirstRows { of: None } } else { recorded };
+                StateSourceCoverage::collected(source.into(), count).with_part(Some(part))
             });
         }
         let database = before.database.clone();

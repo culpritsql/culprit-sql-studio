@@ -2,7 +2,7 @@
 use super::database_context::Context;
 use super::{ActivityBaseline, ActivityFrame, ActivityReader, database_context};
 use crate::{activity::reads::query_memory::Reservations, rights};
-use culprit_model::{ErrorCode, MeasurementScope, Result, SourceFailure, error::SourceRefusal};
+use culprit_model::{ErrorCode, MeasurementScope, Result, SourceFailure, coverage::WhyPartial, error::SourceRefusal};
 use culprit_protocol::activity::ActivityPopulation;
 use culprit_protocol::{ActivitySnapshotDescription, CollectionStop, NativeReadContext, SourcePartition};
 
@@ -237,8 +237,6 @@ impl PendingActivityFrame {
         let database_wide =
             [&before.context, &after.context].into_iter().flatten().all(|context| context.database_wide);
         if !database_wide || !follows_sessions {
-            baseline.coverage.state = culprit_model::SourceState::Partial;
-            baseline.coverage.complete_scope = false;
             let failure = if database_wide {
                 before.failure.or(after.failure).or_else(|| baseline.coverage.failure())
             } else {
@@ -254,7 +252,7 @@ impl PendingActivityFrame {
             baseline.coverage = baseline.coverage.with_hidden_start(hidden_start);
         } else {
             let unplaced = before.context.as_ref().and_then(Context::unplaced);
-            baseline.coverage = baseline.coverage.with_unplaced(unplaced);
+            baseline.coverage = baseline.coverage.with_unplaced(unplaced).partial_at_least(WhyPartial::UnknownServer);
         }
         let observed_from = before
             .context

@@ -2,7 +2,7 @@
 
 use culprit_model::{
     Counter, EngineId, MeasurementScope, ObservationBounds, OwnerVisitor, OwnerWalkResult, Result, StateSourceCoverage,
-    UtcInstant, locate_error,
+    UtcInstant, coverage::SourcePart, locate_error,
 };
 use culprit_mssql_portable::ID;
 use culprit_protocol::{CollectionStop, NativeReadContext, own_rows::HostRow, saved_report::OwnRead};
@@ -146,11 +146,8 @@ impl ReadRow for MssqlColumnstoreRowgroup {
 
 /// How many row groups a capture had room for, and whether these are all.
 pub fn coverage(records: u32, complete: bool) -> StateSourceCoverage {
-    let mut coverage = StateSourceCoverage::observed(SOURCE.into(), records, complete);
-    if !complete {
-        coverage.stopped = Some(CollectionStop::RowLimit);
-    }
-    coverage
+    let part = (!complete).then_some(SourcePart::FirstRows { of: None });
+    StateSourceCoverage::collected(SOURCE.into(), records).with_part(part)
 }
 
 /// A row group as the server said it, before the end of its capture is known.

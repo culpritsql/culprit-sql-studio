@@ -26,7 +26,12 @@ use crate::row::{NativeRow, RowError, invalid_data};
 use crate::safety::{Admission, DeclaredSql, streams};
 use crate::session::{ReadError, SqlServerSession, StreamQuery, StreamTime};
 use crate::sql_parameter::limit_parameter;
-use culprit_model::{Result, coverage::CostliestPart, derived_diagnosis::EvidenceUse, serialization::json_size};
+use culprit_model::{
+    Result,
+    coverage::{CostliestPart, SourcePart},
+    derived_diagnosis::EvidenceUse,
+    serialization::json_size,
+};
 use culprit_protocol::{
     CollectionBudget, DatasetFields, RecipePurpose, TelemetryStream, recipes::RecipeSubject, saved_scan::ScanUse,
 };
@@ -197,12 +202,10 @@ impl CacheRecipe for CachedDefinitions {
         layout.lists_left = layout.lists_left.saturating_sub(1);
         goes_on
     }
-    fn is_whole(&self, layout: &Self::Layout) -> bool {
+    fn part(&self, layout: &Self::Layout) -> Option<SourcePart> {
         let Ranking { statements, of } = &layout.ranking;
-        layout.asked == statements.len() && statements.len() as u64 == *of && !layout.room.is_cut_short()
-    }
-    fn part(&self, layout: &Self::Layout) -> Option<CostliestPart> {
-        (!self.is_whole(layout)).then_some(CostliestPart { read: layout.kept, of: layout.ranking.of })
+        let has_all = layout.asked == statements.len() && statements.len() as u64 == *of && !layout.room.is_cut_short();
+        (!has_all).then_some(SourcePart::Costliest(CostliestPart { read: layout.kept, of: *of }))
     }
 }
 

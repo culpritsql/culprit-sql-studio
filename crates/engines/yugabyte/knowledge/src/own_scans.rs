@@ -17,8 +17,12 @@ use crate::{
 use culprit_check_kit::SharedCheck;
 use culprit_model::{
     Capability, Error, ErrorCode, LocalizedText, Result, Source as DeclaredSource, SourceOutcome, SourceState,
-    StateSourceCoverage, catalog::IndexUsageScope, coverage::read_outcome, derived_diagnosis::EvidenceUse,
-    error_detail::DeliveryProblem, locate_error, message,
+    StateSourceCoverage,
+    catalog::IndexUsageScope,
+    coverage::{WhyPartial, read_outcome},
+    derived_diagnosis::EvidenceUse,
+    error_detail::DeliveryProblem,
+    locate_error, message,
 };
 use culprit_protocol::{
     DatasetFields::{self, *},
@@ -198,7 +202,8 @@ fn sampled_sessions<Read, Source, Row: SavedRow>(
     let is_all_there = rows.len() == read.records as usize;
     // A scan reads them under another name.
     let read = StateSourceCoverage { source: ACTIVITY_HISTORY.name.into(), ..read.clone() };
-    let mut outcome = read_outcome(&read, rows.len(), capture.complete)?;
+    let rows_read = rows.len();
+    let mut outcome = read_outcome(&read, rows_read, capture.complete)?;
     let answered = !matches!(outcome.state, SourceState::Unavailable | SourceState::NotApplicable);
     // Without the right to see all sessions, a login gets its own samples only. No share can be made from those.
     if !answered || !is_all_there || read.error_code == Some(ErrorCode::PermissionDenied) {
@@ -206,7 +211,9 @@ fn sampled_sessions<Read, Source, Row: SavedRow>(
     }
     match active_samples(rows) {
         Ok(sampled) => parts.sampled = Some(sampled),
-        Err(Unsampled::Gaps) => outcome.state = SourceState::Partial,
+        Err(Unsampled::Gaps) => {
+            outcome = read_outcome(&read.partial_at_least(WhyPartial::LeftOut), rows_read, capture.complete)?;
+        }
         Err(Unsampled::Interval) => {
             outcome.state = SourceState::Partial;
             outcome.reason = Some(LocalizedText::new(message!("provider.yugabyte.coverage.sampling_interval")));

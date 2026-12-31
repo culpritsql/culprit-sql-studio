@@ -188,8 +188,7 @@ async fn read_states<R: QueryRead>(
         let point = decode::state(row, position as u32 + 1)?;
         output.push(JobRow::new(JobValue::State(Box::new(point)))?);
     }
-    let mut coverage =
-        StateSourceCoverage::observed(TIMESCALE_JOBS_SOURCE.into(), count, stats.is_some()).with_part(part);
+    let mut coverage = StateSourceCoverage::collected(TIMESCALE_JOBS_SOURCE.into(), count).with_part(part);
     if stats.is_none() {
         coverage = coverage.with_failure(Some(catalog.failure(TimescaleJobViewKind::Statistics)));
     }
@@ -258,7 +257,7 @@ async fn read_runs<R: QueryRead>(
     let hidden = HiddenRows::of(JOB_RUNS.needs, &[], |_| shown.held());
     if shown == Shown::None {
         // The server would look through the whole history and show nothing of it.
-        return Ok(StateSourceCoverage::observed(TIMESCALE_JOB_RUNS_SOURCE.into(), 0, true).without_hidden(hidden));
+        return Ok(StateSourceCoverage::collected(TIMESCALE_JOB_RUNS_SOURCE.into(), 0).without_hidden(hidden));
     }
     let mut rows = reader.query(&sql::runs(view, &catalog.window, limit + 1)?, limit as usize + 1).await?;
     let part = first_rows(&mut rows, limit);
@@ -267,9 +266,7 @@ async fn read_runs<R: QueryRead>(
         let point = decode::run(row, position as u32 + 1, catalog.procedure_origin())?;
         output.push(JobRow::new(JobValue::Run(Box::new(point)))?);
     }
-    Ok(StateSourceCoverage::observed(TIMESCALE_JOB_RUNS_SOURCE.into(), count, true)
-        .with_part(part)
-        .without_hidden(hidden))
+    Ok(StateSourceCoverage::collected(TIMESCALE_JOB_RUNS_SOURCE.into(), count).with_part(part).without_hidden(hidden))
 }
 fn exhausted(source: &str) -> StateSourceCoverage {
     StateSourceCoverage::unavailable(

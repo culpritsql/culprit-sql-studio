@@ -18,7 +18,7 @@ pub async fn acquire<R: QueryRead>(reader: &mut R, target: DatabaseIdentity) -> 
     let snapshot = DatabaseOutcomes {
         target: target.into(),
         context: ObservationReadContext::collector(from, SystemTime::now())?,
-        source: StateSourceCoverage::observed(SOURCE.into(), 1, true),
+        source: StateSourceCoverage::collected(SOURCE.into(), 1),
         observation: Some(row),
     };
     snapshot.originals().is_valid(true, database_profile).then_some(snapshot).ok_or_else(invalid)

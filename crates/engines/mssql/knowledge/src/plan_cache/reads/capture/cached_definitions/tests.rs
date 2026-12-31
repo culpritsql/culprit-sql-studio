@@ -36,7 +36,10 @@ fn answer(layout: &mut Layout, rows: usize) {
 }
 
 fn part(layout: &Layout) -> Option<(u64, u64)> {
-    CachedDefinitions.part(layout).map(|part| (part.read, part.of))
+    CachedDefinitions.part(layout).map(|part| match part {
+        SourcePart::Costliest(part) => (part.read, part.of),
+        part => panic!("{part:?}"),
+    })
 }
 
 #[tokio::test]

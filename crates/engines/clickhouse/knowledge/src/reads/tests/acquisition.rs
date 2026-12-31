@@ -536,7 +536,7 @@ fn scan_checks_every_row_before_dropping_the_truncation_sentinel() {
     let accepted = Script::new([reply(replica(1))]);
     let captured = complete(Replicas::READ.capture_health(&accepted, &owner, &window, 1, effort)).unwrap();
     assert_eq!(captured.rows, vec![ClickHouseObservation::Replica(baseline)]);
-    assert!(!captured.complete);
+    assert_eq!(captured.part, Some(SourcePart::FirstRows { of: None }));
     accepted.assert_drained();
 }
 
@@ -644,7 +644,7 @@ fn declared_failure_read_binds_its_window_and_interprets_the_native_exception() 
     let mut effort = Effort::of(3);
     let mut read = || complete(Failures::READ.capture_health(&script, &owner, &window, 1, &mut effort)).unwrap();
     let captured = read();
-    assert!(captured.complete && captured.part.is_none());
+    assert_eq!(captured.part, None);
     assert_eq!(captured.rows, [ClickHouseObservation::Failure(failure)]);
     let point = &captured.rows[0];
     assert_eq!(point.incident(), Some(ClickHouseIncident::PartsLimit));
@@ -656,10 +656,10 @@ fn declared_failure_read_binds_its_window_and_interprets_the_native_exception() 
         assert!(summary.contains(name), "{summary}");
     }
     let more_of_the_same = read();
-    assert!(!more_of_the_same.complete && more_of_the_same.part.is_none(), "every kind has its row");
+    assert_eq!(more_of_the_same.part, Some(SourcePart::FirstRows { of: None }), "every kind has its row");
     let more_kinds = read();
     let part = FailureKindsPart { read: 1, of: 9, enough_left_out: 3 };
-    assert_eq!((more_kinds.complete, more_kinds.part), (false, Some(SourcePart::FailureKinds(part))));
+    assert_eq!(more_kinds.part, Some(SourcePart::FailureKinds(part)));
     script.assert_drained();
 }
 
@@ -743,7 +743,7 @@ fn scan_and_retained_workload_share_the_read_with_distinct_sql_custody() {
     assert_eq!(scan.workload.queries[0].trend.as_ref().unwrap().executions, vec![Some(2.0)]);
 
     let retained = complete(QueryFamilies::capture(&script, &owner, &window, 1, effort)).unwrap();
-    assert!(!retained.complete);
+    assert_eq!(retained.part, Some(SourcePart::FirstRows { of: None }));
     let [ClickHouseObservation::QueryFamily(row)] = retained.rows.as_slice() else {
         panic!("one admitted retained family");
     };
@@ -756,7 +756,7 @@ fn scan_and_retained_workload_share_the_read_with_distinct_sql_custody() {
     let DefinitionPayload::Available { text, .. } = &row.sample else { panic!("redacted sample") };
     assert!(!text.contains("private-one"));
     assert!(row.sample.is_valid());
-    let coverage = StateSourceCoverage::observed(QueryFamilies::READ.source.name.into(), 1, retained.complete);
+    let coverage = retained.coverage(&QueryFamilies::READ);
     let replay = saved(
         owner.target("db.example.test", 8443).into(),
         SourcePartition::Target,
@@ -853,7 +853,7 @@ fn worker_pool_read_keeps_empty_windows_partial_and_admits_measured_zeroes() {
             panic!("native worker-pool window admitted");
         };
         let captured = complete(body.capture(&script)).unwrap();
-        assert_eq!(captured.complete, complete_window);
+        assert_eq!(captured.part.is_none(), complete_window);
         if complete_window {
             let [ClickHouseObservation::WorkerPoolWindow(window)] = captured.rows.as_slice() else {
                 panic!("one worker-pool window");

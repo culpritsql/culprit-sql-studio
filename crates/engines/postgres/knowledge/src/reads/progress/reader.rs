@@ -71,7 +71,7 @@ impl NativeProgress {
                     }
                     _ => Some(WhyPartial::OnlyAsked),
                 };
-                StateSourceCoverage::observed(source.into(), records, true).with_part(why.map(SourcePart::Because))
+                StateSourceCoverage::collected(source.into(), records).with_part(why.map(SourcePart::Because))
             }
         };
         let outcome = FocusedRequestOutcome { binding, membership };

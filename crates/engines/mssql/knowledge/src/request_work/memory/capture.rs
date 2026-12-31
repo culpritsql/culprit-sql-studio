@@ -57,10 +57,9 @@ impl GrantRead {
         let records = u32::try_from(self.grants.len()).map_err(|_| CollectionStop::InvalidPage.error())?;
         let part = self.part(records);
         let unlisted = self.choice.as_ref().filter(|_| part.is_some()).and_then(Choice::unlisted);
-        let coverage = culprit_model::StateSourceCoverage::observed(
+        let coverage = culprit_model::StateSourceCoverage::collected(
             culprit_model::Source::CURRENT_REQUEST_MEMORY.name.into(),
             records,
-            self.complete_scope,
         )
         .with_part(self.why_partial().map(SourcePart::Because))
         .with_part(part)

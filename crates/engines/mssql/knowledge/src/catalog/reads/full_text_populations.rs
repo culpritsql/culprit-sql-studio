@@ -29,7 +29,8 @@ use crate::{
     sql_time::native_time,
 };
 use culprit_model::{
-    Error, ErrorCode, Result, SourceFailure, StateSourceCoverage, derived_diagnosis::EvidenceUse, time::canonical_time,
+    Error, ErrorCode, Result, SourceFailure, StateSourceCoverage, coverage::SourcePart, derived_diagnosis::EvidenceUse,
+    time::canonical_time,
 };
 use culprit_protocol::{
     CollectionBudget, CollectionStop, NativeReadContext, RecipePurpose, recipes::RecipeSubject, saved_scan::ScanUse,
@@ -329,7 +330,7 @@ async fn read(
             StateSourceCoverage::unavailable(MSSQL_FULL_TEXT_POPULATIONS_SOURCE.into(), ErrorCode::Unsupported, None)
         }
         (Some(true), Some(true)) => {
-            StateSourceCoverage::observed(MSSQL_FULL_TEXT_POPULATIONS_SOURCE.into(), output.len() as u32, complete)
+            StateSourceCoverage::collected(MSSQL_FULL_TEXT_POPULATIONS_SOURCE.into(), output.len() as u32)
         }
         _ => StateSourceCoverage::unavailable(
             MSSQL_FULL_TEXT_POPULATIONS_SOURCE.into(),
@@ -338,7 +339,7 @@ async fn read(
         ),
     };
     if !complete {
-        coverage.stopped = Some(CollectionStop::RowLimit);
+        coverage = coverage.with_part(Some(SourcePart::FirstRows { of: None }));
     }
     Ok((index, Populations { coverage, rows: output }))
 }

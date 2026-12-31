@@ -507,7 +507,7 @@ async fn empty_and_late_native_responses_preserve_distinct_eof_and_no_final_rech
             let complete = reader.recheck().await.unwrap();
             assert!(complete.unchanged);
             assert_eq!(complete.scopes.len(), 1);
-            assert!(matches!(complete.scopes[0], SnapshotScope::Available { complete: true, .. }));
+            assert!(complete.scopes[0].is_whole());
             assert!(complete.execution.is_some());
             assert_eq!(reader.query_count(), 15);
         }

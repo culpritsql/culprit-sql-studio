@@ -195,7 +195,7 @@ impl TaskSpaceRead {
             return Err(crate::row::invalid_data());
         }
         let count = u32::try_from(snapshot.observations.len()).map_err(|_| crate::row::invalid_data())?;
-        let coverage = culprit_model::StateSourceCoverage::observed(source.into(), count, self.failure.is_none())
+        let coverage = culprit_model::StateSourceCoverage::collected(source.into(), count)
             .with_unread_counts(self.unread_counts.clone())
             .with_part(self.part.clone())
             .with_failure(self.failure.clone());

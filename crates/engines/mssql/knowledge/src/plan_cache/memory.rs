@@ -37,10 +37,10 @@ pub struct CacheEntryFrame {
 impl CacheEntryFrame {
     /// Selected cache objects never attest the whole plan cache population.
     pub fn observed_coverage(records: u32) -> culprit_model::StateSourceCoverage {
-        culprit_model::StateSourceCoverage::observed(
+        culprit_model::StateSourceCoverage::partial(
             crate::read_sources::query_store::CACHE_ENTRY_MEMORY.id.into(),
             records,
-            false,
+            culprit_model::coverage::WhyPartial::OnlyAsked,
         )
     }
 }

@@ -544,7 +544,6 @@ impl PageObservation {
         let observed_until = execution.as_ref().map_or(after.at.clone(), |context| context.observed_until.clone());
         let sources = rows::sources(recipe, before);
         let cut = self.is_cut();
-        let complete_scope = !cut;
         let part = match &self.list {
             Some(list) => list.part(),
             None if self.sequences.is_some() => self.sequences.as_ref().and_then(SequenceRead::part),
@@ -564,7 +563,6 @@ impl PageObservation {
                         return match self.memory_access {
                             native::memory::Access::Available => SnapshotScope::Available {
                                 source,
-                                complete: memory_after == native::memory::Access::Available && !cut,
                                 failure: (memory_after != native::memory::Access::Available)
                                     .then(|| SourceFailure::missing(native::memory::rights(after.version))),
                                 unread_counts: Vec::new(),
@@ -586,7 +584,6 @@ impl PageObservation {
                         || crate::retention::read::scope_complete(&source, before.standby);
                     SnapshotScope::Available {
                         source,
-                        complete: complete_scope && recovery_scope,
                         failure: (!recovery_scope).then(|| ErrorCode::Unsupported.into()),
                         unread_counts: Vec::new(),
                         part: part.clone(),

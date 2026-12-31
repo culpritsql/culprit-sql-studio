@@ -485,7 +485,7 @@ impl Coverage {
 
     /// `source` was read, and this is what its rows lack.
     pub fn lacks(&mut self, source: &Source, rows: usize, part: SourcePart) {
-        let read = StateSourceCoverage::observed(source.name.into(), rows as u32, false).with_part(Some(part));
+        let read = StateSourceCoverage::collected(source.name.into(), rows as u32).with_part(Some(part));
         if let Some(reason) = read.missing_rows_message().or_else(|| read.first_rows_message()) {
             self.partial(source, reason);
         }
@@ -955,6 +955,14 @@ pub enum WhyPartial {
     UnknownServer,
     /// A request ended or went on to its next statement before it was read.
     RequestsGone,
+    /// Culprit doesn't understand every entry.
+    NotUnderstood,
+    /// The entries are from before, and the server records no new ones now.
+    NotRecording,
+    /// A copy of the database has no entries, and nobody knows whether it would show those of its primary.
+    PerhapsOnPrimary,
+    /// Culprit didn't ask for a part, because the server had too much to do for it.
+    TooCostly,
 }
 
 impl WhyPartial {
@@ -971,6 +979,10 @@ impl WhyPartial {
             Self::UnknownCopies => crate::message!("collection.partial.unknown_copies", source = source),
             Self::UnknownServer => crate::message!("collection.partial.unknown_server", source = source),
             Self::RequestsGone => crate::message!("collection.partial.requests_gone", source = source),
+            Self::NotUnderstood => crate::message!("collection.partial.not_understood", source = source),
+            Self::NotRecording => crate::message!("collection.partial.not_recording", source = source),
+            Self::PerhapsOnPrimary => crate::message!("collection.partial.perhaps_on_primary", source = source),
+            Self::TooCostly => crate::message!("collection.partial.too_costly", source = source),
         }
     }
 }
@@ -1579,6 +1591,10 @@ pub struct StateSourceCoverage {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(as = "Option<bool>", optional)]
     pub unknown_rest: bool,
+    /// Another read has these rows, so this one didn't ask for them. It's rare, so it takes little room in every coverage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub read_by: Option<Box<str>>,
     /// Set when nothing failed and the source still doesn't show everything.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -1656,7 +1672,27 @@ impl StateSourceCoverage {
         self.error_code.map(|code| SourceFailure { code, missing_right, time_limit_ms, stopped })
     }
 
+    /// Rows that aren't all, or that nobody can say it of. A source without an answer stays what it is.
+    fn cut_short(&mut self) {
+        if matches!(self.state, SourceState::Collected | SourceState::Empty) {
+            (self.state, self.complete_scope) = (SourceState::Partial, false);
+        }
+    }
+
+    /// The source is partial, and `why` is what it says if nothing else explains that.
+    pub fn partial_at_least(mut self, why: WhyPartial) -> Self {
+        self.cut_short();
+        if self.lacks_rows_without_a_reason() {
+            self.why_partial = Some(why);
+        }
+        self
+    }
+
+    /// With rows and a failure, the source is partial.
     pub fn with_failure(mut self, failure: Option<SourceFailure>) -> Self {
+        if failure.is_some() {
+            self.cut_short();
+        }
         self.time_limit_ms = failure.as_ref().and_then(|failure| failure.time_limit_ms);
         let (code, right) = failure.map(|failure| (failure.code, failure.missing_right)).unzip();
         (self.error_code, self.missing_right) = (code, right.flatten());
@@ -1689,12 +1725,18 @@ impl StateSourceCoverage {
 
     /// See [`HiddenRows::unproven_right`].
     pub fn with_unproven_right(mut self, right: Option<&str>) -> Self {
+        if right.is_some() {
+            self.cut_short();
+        }
         self.unproven_right = right.map(str::to_owned);
         self
     }
 
     /// Every row is there, but nobody knows which run of the server they are from. So the source is partial.
-    pub fn with_unplaced(self, unplaced: Option<UnplacedAnswer>) -> Self {
+    pub fn with_unplaced(mut self, unplaced: Option<UnplacedAnswer>) -> Self {
+        if unplaced.is_some() {
+            self.cut_short();
+        }
         Self { unplaced, ..self }
     }
 
@@ -1703,8 +1745,7 @@ impl StateSourceCoverage {
     pub fn of_unknown_run(mut self, hidden: Option<&UnplacedAnswer>) -> Self {
         let answered = matches!(self.state, SourceState::Collected | SourceState::Empty | SourceState::Partial);
         if let Some(hidden) = hidden.filter(|_| answered) {
-            self.state = SourceState::Partial;
-            self.complete_scope = false;
+            self.cut_short();
             self.unplaced = Some(hidden.clone());
         }
         self
@@ -1775,8 +1816,7 @@ impl StateSourceCoverage {
     /// A log that wasn't read to its beginning can't establish that something didn't happen.
     pub fn with_unread_log(mut self, unread: Option<UnreadLog>) -> Self {
         if unread.is_some() {
-            self.complete_scope = false;
-            self.state = SourceState::Partial;
+            self.cut_short();
         }
         self.unread_log = unread.map(Box::new);
         self
@@ -1791,8 +1831,7 @@ impl StateSourceCoverage {
     /// A part can't establish that the source doesn't have something.
     pub fn with_part(mut self, part: Option<SourcePart>) -> Self {
         if part.as_ref().is_some_and(SourcePart::leaves_something_out) {
-            self.complete_scope = false;
-            self.state = SourceState::Partial;
+            self.cut_short();
         }
         self.unknown_rest = part == Some(SourcePart::UnknownRest);
         self.failure_kinds = match part {
@@ -1853,14 +1892,13 @@ impl StateSourceCoverage {
 
     /// Rows that aren't all, although nothing failed. Nobody may conclude from them that something isn't there.
     pub fn partial(source: String, records: u32, why: WhyPartial) -> Self {
-        Self { why_partial: Some(why), ..Self::observed(source, records, false) }
+        Self::collected(source, records).with_part(Some(SourcePart::Because(why)))
     }
 
     /// A source without some of its rows can't establish absence.
     pub fn with_unread_counts(mut self, counts: Vec<UnreadCount>) -> Self {
         if counts.iter().any(|count| count.rows_left_out) {
-            self.complete_scope = false;
-            self.state = SourceState::Partial;
+            self.cut_short();
         }
         self.unread_counts = counts;
         self
@@ -1875,6 +1913,9 @@ impl StateSourceCoverage {
     pub fn missing_rows_message(&self) -> Option<crate::i18n::Message> {
         let rest = self.unknown_rest.then(|| crate::message!("collection.unknown_rest", source = self.source.as_str()));
         let why_partial = self.why_partial.map(|why| why.message(&self.source));
+        let source = self.source.as_str();
+        let read_by =
+            self.read_by.as_deref().map(|read| crate::message!("collection.read_by", source = source, read = read));
         let costliest = self.costliest.map(|part| part.message(&self.source, self.has_more_than_listed()));
         let failure_kinds = self.failure_kinds.map(|part| part.message(&self.source));
         let tables = self.tables.as_ref().and_then(|tables| tables.message(&self.source));
@@ -1907,6 +1948,7 @@ impl StateSourceCoverage {
         let of_sessions = [waits, blockers, transactions, applications, memory, texts, index_use, unplaced];
         let of_rows = [
             rest,
+            read_by,
             why_partial,
             costliest,
             failure_kinds,
@@ -2003,21 +2045,29 @@ impl StateSourceCoverage {
         SourceId::parse(&self.source)
     }
 
+    /// A source that has everything. What it lacks is added together with its reason.
     pub fn collected(source: String, records: u32) -> Self {
-        Self::observed(source, records, true)
+        let state = if records == 0 { SourceState::Empty } else { SourceState::Collected };
+        Self { records, complete_scope: true, ..Self::without_rows(source, state) }
     }
+
+    /// Only a test may leave out why something is missing.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn observed(source: String, records: u32, complete_scope: bool) -> Self {
+        let mut read = Self::collected(source, records);
+        if !complete_scope {
+            read.cut_short();
+        }
+        read
+    }
+
+    /// Without any rows of the source, for a reason that `state` names.
+    fn without_rows(source: String, state: SourceState) -> Self {
         Self {
             source,
-            state: if !complete_scope {
-                SourceState::Partial
-            } else if records == 0 {
-                SourceState::Empty
-            } else {
-                SourceState::Collected
-            },
-            records,
-            complete_scope,
+            state,
+            records: 0,
+            complete_scope: false,
             error_code: None,
             missing_right: None,
             time_limit_ms: None,
@@ -2039,6 +2089,7 @@ impl StateSourceCoverage {
             unread_use: None,
             unproven_right: None,
             unknown_rest: false,
+            read_by: None,
             why_partial: None,
             server_started_at: None,
             all_rows: None,
@@ -2052,10 +2103,11 @@ impl StateSourceCoverage {
             chosen_by: None,
         }
     }
-    /// Without any rows of the source, for a reason that `state` names.
-    fn without_rows(source: String, state: SourceState) -> Self {
-        Self { state, ..Self::observed(source, 0, false) }
+    /// A source that this read doesn't ask for, because `read` has its rows.
+    pub fn read_elsewhere(source: String, read: &str) -> Self {
+        Self { read_by: Some(read.into()), ..Self::unavailable(source, ErrorCode::Unsupported, None) }
     }
+
     pub fn unavailable(source: String, failure: impl Into<SourceFailure>, stopped: Option<CollectionStop>) -> Self {
         let failure = failure.into();
         let stopped = stopped.or(failure.stopped);
@@ -2079,10 +2131,8 @@ impl StateSourceCoverage {
     /// Whether something is missing without a word about it. People would then take what is there for everything.
     pub fn lacks_rows_without_a_reason(&self) -> bool {
         let is_short = matches!(self.state, SourceState::Partial | SourceState::Unavailable);
-        let has_a_reason = self.stopped.is_some()
-            || self.error_code.is_some()
-            || self.first_rows_message().is_some()
-            || self.missing_rows_message().is_some();
+        let has_a_reason =
+            self.error_code.is_some() || self.first_rows_message().is_some() || self.missing_rows_message().is_some();
         is_short && !has_a_reason
     }
 
@@ -2131,6 +2181,7 @@ impl StateSourceCoverage {
                 .all(|unread| self.records > 0 && unread.is_valid())
             && self.query_memory.as_ref().is_none_or(|gap| self.records > 0 && gap.is_valid())
             && (!(self.unknown_rest || self.why_partial.is_some()) || self.state == SourceState::Partial)
+            && self.read_by.as_ref().is_none_or(|read| self.state == SourceState::Unavailable && !read.is_empty())
             && self.all_rows.is_none_or(|all| self.state == SourceState::Partial && all > self.records.into())
             && (self.chosen_by.is_none() || self.all_rows.is_some())
             && self.tables.as_ref().is_none_or(|tables| {
@@ -2586,6 +2637,10 @@ mod tests {
             (WhyPartial::UnknownCopies, "for which copies of the database"),
             (WhyPartial::UnknownServer, "which server"),
             (WhyPartial::RequestsGone, "ended or went on"),
+            (WhyPartial::NotUnderstood, "couldn't read some entries"),
+            (WhyPartial::NotRecording, "records no new ones"),
+            (WhyPartial::PerhapsOnPrimary, "read it on the primary"),
+            (WhyPartial::TooCostly, "too much work"),
         ];
         for (why, words) in whys {
             for rows in [0, 3] {

@@ -1,7 +1,9 @@
 //! Connection outcomes reuse one native status read and remain provisional until the shared reader settles.
 use crate::scan::ConnectionStatusRead;
 use crate::{grants::Grants, reads::native, reads::session::QueryRead, reads::sources};
-use culprit_model::{Coverage, Error, Result, SnapshotBaseFields, SourceFailure, StateSourceCoverage};
+use culprit_model::{
+    Coverage, Error, Result, SnapshotBaseFields, SourceFailure, StateSourceCoverage, coverage::WhyPartial,
+};
 use culprit_protocol::{CollectionStop, CollectionTarget, ObservationReadContext, SourceShutdown};
 use std::time::SystemTime;
 
@@ -17,10 +19,10 @@ pub(super) async fn read(reader: &mut impl QueryRead, target: CollectionTarget) 
     let (observations, source, error) = match result {
         Ok(rows) => {
             // This scan retains a selected variable family, not the full global-status source inventory.
-            let source = StateSourceCoverage::observed(
+            let source = StateSourceCoverage::partial(
                 native::operational::Kind::Status.source().into(),
                 rows.len() as u32,
-                false,
+                WhyPartial::OnlyAsked,
             );
             (rows, source, None)
         }

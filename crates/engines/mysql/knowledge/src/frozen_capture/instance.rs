@@ -11,11 +11,10 @@ use crate::{
     replication_trends::ReplicationCaptureScope,
     thread_pool::MariadbThreadGroup,
 };
-use culprit_model::{Result, SharedResourceIdentity, StateSourceCoverage};
+use culprit_model::{Result, SharedResourceIdentity, StateSourceCoverage, coverage::SourcePart};
 use culprit_protocol::captured_snapshot::population::SourcePopulation;
 use culprit_protocol::{
-    CollectionStop, CollectionSubject, CollectionTarget, DatasetFields, NativeReadContext, SourcePartition,
-    StateSnapshotDescription,
+    CollectionSubject, CollectionTarget, DatasetFields, NativeReadContext, SourcePartition, StateSnapshotDescription,
 };
 
 /// The host supplies only its dataset union. The native read determines the original
@@ -44,9 +43,9 @@ impl<D: From<MysqlCaptureDataset> + PartialEq> InstanceHeader<D> {
             ..mysql_target(member, &native.observed_from, &native.observed_until)?
         };
         let records = u32::try_from(native.observations.len()).map_err(|_| invalid())?;
-        let mut coverage = StateSourceCoverage::observed(native.source.clone(), records, complete);
         // Nothing but its limit ends this list early.
-        coverage.stopped = (!complete).then_some(CollectionStop::RowLimit);
+        let coverage = StateSourceCoverage::collected(native.source.clone(), records)
+            .with_part((!complete).then_some(SourcePart::FirstRows { of: None }));
         Self::single_source(subject, InstanceRead::NativeFailures, context, coverage)
     }
 

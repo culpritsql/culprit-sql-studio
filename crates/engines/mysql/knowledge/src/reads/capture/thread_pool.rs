@@ -39,7 +39,7 @@ use crate::{
     galera::MARIADB_SERVER_UID_NAMESPACE,
     thread_pool::{CONFIGURATION_QUERY, GROUPS_QUERY, MARIADB_THREAD_POOL_GROUPS, MariadbThreadGroup},
 };
-use culprit_model::{Error, ErrorCode, NativeIdentity, SourceFailure, StateSourceCoverage};
+use culprit_model::{Error, ErrorCode, NativeIdentity, SourceFailure, StateSourceCoverage, coverage::SourcePart};
 use culprit_model::{ObservationBounds, Result, SharedResourceIdentity};
 use culprit_protocol::CollectionStop;
 #[derive(PartialEq, Eq)]
@@ -99,8 +99,8 @@ impl Pool {
         let is_cut = groups.len() > limit as usize;
         groups.truncate(limit as usize);
         groups.sort_by_key(|group| group.group);
-        let mut coverage = StateSourceCoverage::observed(source, groups.len() as u32, !is_cut);
-        coverage.stopped = is_cut.then_some(CollectionStop::RowLimit);
+        let coverage = StateSourceCoverage::collected(source, groups.len() as u32)
+            .with_part(is_cut.then_some(SourcePart::FirstRows { of: None }));
         Ok((groups, coverage))
     }
 }

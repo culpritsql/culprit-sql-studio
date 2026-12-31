@@ -34,7 +34,7 @@ use crate::reads::{
     native::{self, metadata},
     session::{QUERIES_WITH_VALUES, QueryRead, SESSION_SETUP_QUERIES, SameConnection},
 };
-use culprit_model::{MeasurementScope, Result};
+use culprit_model::{MeasurementScope, Result, coverage::WhyPartial};
 use culprit_protocol::{
     CollectionStop,
     activity::{ActivityFrame, ActivityPopulation, ActivitySnapshotDescription},
@@ -72,8 +72,7 @@ pub async fn capture<R: QueryRead>(
     let mut coverage = frame.coverage.with_server_start(started_at);
     let epoch = context.partition.native_epoch().ok_or_else(native::invalid)?.to_owned();
     if !context.partition.is_qualified() {
-        coverage.state = culprit_model::SourceState::Partial;
-        coverage.complete_scope = false;
+        coverage = coverage.partial_at_least(WhyPartial::UnknownServer);
         coverage.stopped.get_or_insert(CollectionStop::SourceUnavailable);
     }
     let snapshot = ActivitySnapshotDescription {

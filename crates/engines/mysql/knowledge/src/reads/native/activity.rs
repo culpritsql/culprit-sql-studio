@@ -17,7 +17,7 @@ use crate::{
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, ClientName, Counter, ErrorCode, NativeActivityIdentity, StateSourceCoverage,
     UtcInstant,
-    coverage::{HiddenRows, UnreadAnswer},
+    coverage::{HiddenRows, SourcePart, UnreadAnswer, WhyPartial},
     plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
     time::canonical_time,
 };
@@ -114,7 +114,7 @@ pub async fn observe<R: QueryRead>(
         // Whoever is missing in the list seems to run. So this poll doesn't show that a wait is over.
         let gap = rows.first().map(ListGap::of).transpose()?.flatten();
         let stopped = gap.map(|gap| match gap {
-            ListGap::Cut { .. } => CollectionStop::RowLimit,
+            ListGap::Cut { .. } => CollectionStop::SourceUnavailable,
             ListGap::LeftOut { .. } => CollectionStop::Pressure,
         });
         UnlistedWaiters { stopped, ..UnlistedWaiters::default() }
@@ -169,14 +169,17 @@ pub async fn observe<R: QueryRead>(
     let too_many = too_many.map(|waiting| TooMany { waiting, may_ask: sees_every_session });
     let limited = rows.len() > limit;
     let complete = sees_every_session && instrumented && fully_represented && !limited && unlisted.stopped.is_none();
+    let part = if limited {
+        Some(SourcePart::FirstRows { of: None })
+    } else if unlisted.stopped == Some(CollectionStop::Pressure) {
+        Some(SourcePart::Because(WhyPartial::TooCostly))
+    } else {
+        (!complete && sees_every_session).then_some(SourcePart::Because(WhyPartial::LeftOut))
+    };
     let mut coverage =
-        StateSourceCoverage::observed(SOURCE.into(), observations.len() as u32, complete).without_hidden(hidden);
-    if limited {
-        coverage.stopped = Some(CollectionStop::RowLimit);
-    } else if unlisted.stopped.is_some() {
-        coverage.stopped = unlisted.stopped;
-    } else if !complete {
-        coverage.stopped = Some(CollectionStop::SourceUnavailable);
+        StateSourceCoverage::collected(SOURCE.into(), observations.len() as u32).with_part(part).without_hidden(hidden);
+    if !limited {
+        coverage.stopped = unlisted.stopped.or((!complete).then_some(CollectionStop::SourceUnavailable));
     }
     let native_rows = native_rows(&rows)?;
     let of_a_kind = |column| -> Result<Option<u32>> { Ok(counted(&rows, column)?.map(|rows| rows.min(native_rows))) };
@@ -240,7 +243,7 @@ async fn unlisted_waiters<R: QueryRead>(
         }
     }
     asked.sort_unstable_by_key(|(elapsed, thread)| (std::cmp::Reverse(*elapsed), *thread));
-    let stopped = (asked.len() > ASKED_AGAIN).then_some(CollectionStop::RowLimit);
+    let stopped = (asked.len() > ASKED_AGAIN).then_some(CollectionStop::SourceUnavailable);
     asked.truncate(ASKED_AGAIN);
     if asked.is_empty() {
         return Ok(UnlistedWaiters { missing: true, ..UnlistedWaiters::default() });

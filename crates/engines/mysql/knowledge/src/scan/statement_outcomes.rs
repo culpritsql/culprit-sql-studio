@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use culprit_model::{
     Counter, DatabaseIdentity, ErrorCode, NativeQueryIdentity, ObservationWindow, Result, SourceFailure,
-    StateSourceCoverage, UtcInstant, message,
+    StateSourceCoverage, UtcInstant, coverage::WhyPartial, message,
 };
 use culprit_protocol::{CollectionBudget, CollectionStop, NativeReadContext, SourcePartition};
 
@@ -112,7 +112,7 @@ impl StatementOutcomeRead {
         if context.as_ref().is_some_and(|context| !context.is_valid()) {
             return Err(invalid());
         }
-        let source = StateSourceCoverage::observed(SUMMARY.into(), points.len() as u32, false);
+        let source = StateSourceCoverage::partial(SUMMARY.into(), points.len() as u32, WhyPartial::FilteredLog);
         Ok(Self { context, source, points })
     }
 

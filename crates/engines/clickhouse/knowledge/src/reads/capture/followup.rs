@@ -1,6 +1,7 @@
 use super::*;
 use crate::reads::{invalid_response, parameter};
 use chrono::{DateTime, TimeDelta, Utc};
+use culprit_model::coverage::{SourcePart, WhyPartial};
 
 fn timestamp(us: i64) -> Result<DateTime<Utc>> {
     DateTime::from_timestamp_micros(us).ok_or_else(invalid_response)
@@ -44,7 +45,7 @@ impl<S: Session> CaptureReader<S> {
         let tables = point.tables.clone();
         let family = point.family.clone();
         let mut out = CapturedSamples::default();
-        out.add(&reads::RecordedExecution::READ, CapturedRows::new(vec![point.into()], true))?;
+        out.add(&reads::RecordedExecution::READ, CapturedRows::new(vec![point.into()], None))?;
         let end = timestamp(request.ended_us)?;
         let earliest_context = end - TimeDelta::microseconds(CLICKHOUSE_PART_CONTEXT_US);
         let start = timestamp(request.started_us)?;
@@ -122,9 +123,11 @@ impl<S: Session> CaptureReader<S> {
         .await
         {
             Ok(Some(comparison)) => {
-                out.add(&declaration, CapturedRows::new(vec![ClickHouseObservation::PlanComparison(comparison)], true))
+                out.add(&declaration, CapturedRows::new(vec![ClickHouseObservation::PlanComparison(comparison)], None))
             }
-            Ok(None) => out.add(&declaration, CapturedRows::new(vec![], false)),
+            Ok(None) => {
+                out.add(&declaration, CapturedRows::new(vec![], Some(SourcePart::Because(WhyPartial::LeftOut))))
+            }
             Err(error) => out.unavailable(&self.client, &declaration, error),
         }
     }
@@ -186,9 +189,10 @@ impl<S: Session> CaptureReader<S> {
         self.effort.charge()?;
         match self.client.rows::<T>(read.declaration.statements[0], read.params).await {
             Ok(mut rows) => {
-                let complete = rows.len() <= read.rows as usize && read.full_window;
+                let asked = (!read.full_window).then_some(SourcePart::Because(WhyPartial::OnlyAsked));
+                let part = reads::health::first_rows(rows.len(), read.rows as usize).or(asked);
                 rows.truncate(read.rows as usize);
-                out.add(&read.declaration, CapturedRows::new(rows.into_iter().map(point).collect(), complete))
+                out.add(&read.declaration, CapturedRows::new(rows.into_iter().map(point).collect(), part))
             }
             Err(error) => out.unavailable(&self.client, &read.declaration, error),
         }

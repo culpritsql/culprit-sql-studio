@@ -117,6 +117,6 @@ async fn a_read_without_enough_time_says_that_newer_failures_can_be_missing() {
         server.opening = std::time::Duration::from_secs(2);
     });
     let frame = polls.read().await;
-    assert!(frame.observations.is_empty() && !frame.complete_scope);
+    assert!(frame.observations.is_empty() && !frame.coverage().fully_observed());
     assert_eq!(frame.unread, Some(UnreadLog::Newest { after: None, before: None, not_by_time: false }));
 }

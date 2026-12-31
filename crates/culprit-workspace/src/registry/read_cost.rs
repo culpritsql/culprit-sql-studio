@@ -13,11 +13,10 @@ use culprit_core::telemetry::{
     RecipeAdmission, RecipeCostScope, RecipeDescriptor, RecipeSelector, SourceCompletion, SourceObservation,
     TelemetryCollection, TelemetrySource,
 };
-use culprit_model::{SourceState, StateSourceCoverage, error::SourceRefusal, plan::digest};
+use culprit_model::{StateSourceCoverage, error::SourceRefusal, plan::digest};
 use culprit_protocol::{
     CollectionBudget, CollectionStop, CollectionSubject, RecipePurpose, ResourceDiscoveryRequest,
-    activity::{BlockingClosureStatus, MissingPart},
-    recipes::RecipeSubject,
+    activity::MissingPart, recipes::RecipeSubject,
 };
 use culprit_provider_roster::{SourceProfileAdmission, TelemetryRequest};
 use serde::Deserialize;
@@ -198,35 +197,14 @@ fn sources(description: &CollectionDescription, completion: Option<SourceComplet
     }
 }
 
-/// How a question about a blocked session ended, and the parts that it says it lacks.
-fn question(description: &CollectionDescription) -> Option<(BlockingClosureStatus, &[MissingPart])> {
+/// The parts that the answer to a question about a blocked session says it lacks.
+fn missing_parts(description: &CollectionDescription) -> Option<&[MissingPart]> {
     let SourceObservation::Activity { header: Some(ActivityCaptureHeader::FocusedBlocking { result }), .. } =
         &description.observation
     else {
         return None;
     };
-    Some((result.closure.status, &result.chain.missing))
-}
-
-/// Whether a source lacks rows and nothing says why.
-///
-/// A question about a blocked session never claims to have seen everybody, so its answer is always a part. If it went to its
-/// end, that mark alone hides nothing: what it lacks stands in its own list. One that was cut or failed has to say so.
-fn lacks_rows_in_silence(source: &StateSourceCoverage, question: Option<BlockingClosureStatus>) -> bool {
-    let is_only_the_mark = question == Some(BlockingClosureStatus::Observed) && source.state == SourceState::Partial;
-    source.lacks_rows_without_a_reason() && !is_only_the_mark
-}
-
-#[test]
-fn only_a_question_that_went_to_its_end_may_be_partial_without_a_word() {
-    let part = StateSourceCoverage::observed("blocking".into(), 3, false);
-    assert!(lacks_rows_in_silence(&part, None));
-    assert!(!lacks_rows_in_silence(&part, Some(BlockingClosureStatus::Observed)));
-    for cut in [BlockingClosureStatus::NotRead, BlockingClosureStatus::LookupLimit] {
-        assert!(lacks_rows_in_silence(&part, Some(cut)), "{cut:?}");
-    }
-    let failed = StateSourceCoverage { state: SourceState::Unavailable, records: 0, ..part };
-    assert!(lacks_rows_in_silence(&failed, Some(BlockingClosureStatus::Observed)));
+    Some(&result.chain.missing)
 }
 
 /// What came back, and the error if there is one. A read that stopped or failed has no cost, so the script has to know it.
@@ -264,9 +242,9 @@ async fn answer(
         if completion == Some(SourceCompletion::Changed) {
             return Err(CollectionStop::SourceChanged.error());
         }
-        let (status, missing) = question(&description).unzip();
+        let missing = missing_parts(&description);
         let sources = sources(&description, completion);
-        let silent = sources.iter().filter(|source| lacks_rows_in_silence(source, status));
+        let silent = sources.iter().filter(|source| source.lacks_rows_without_a_reason());
         let unexplained: Vec<_> = silent.map(|source| source.source.clone()).collect();
         Ok::<_, Error>([
             ("unexplained", json!(unexplained)),

@@ -120,7 +120,14 @@ async fn read(edition: i64, asked: Asked, recorded: usize, state: &str, max_snap
     let complete = match capture.recheck(&mut io).await {
         Err(error) => Err(Some(error.diagnostic().and_then(|cause| cause.refusal.clone()).expect("a setting"))),
         Ok(recheck) => match recheck.scopes.as_slice() {
-            [SnapshotScope::Available { complete, failure: None, .. }] if recheck.unchanged => Ok(*complete),
+            [scope @ SnapshotScope::Available { failure: None, part, .. }] if recheck.unchanged => {
+                let why = match state {
+                    "READ_WRITE" => SourcePart::FirstRows { of: None },
+                    _ => SourcePart::Because(WhyPartial::NotRecording),
+                };
+                assert_eq!(part.as_ref(), (!scope.is_whole()).then_some(&why));
+                Ok(scope.is_whole())
+            }
             [SnapshotScope::Unavailable { failure, .. }] if failure.code() == ErrorCode::Unsupported => Err(None),
             _ => panic!("one source"),
         },
@@ -181,8 +188,9 @@ async fn a_database_in_a_pool_keeps_its_log_components_and_names_the_right_that_
         capture.begin(&mut io).await.unwrap().unwrap();
         assert_eq!(capture.decode(&[native_row()]).unwrap().len(), 1);
         let scope = capture.recheck(&mut io).await.unwrap().scopes.pop().unwrap();
-        let SnapshotScope::Available { complete, failure: None, unplaced, .. } = scope else { panic!("one source") };
-        (complete, unplaced.map(|answer| *answer))
+        let whole = scope.is_whole();
+        let SnapshotScope::Available { failure: None, unplaced, .. } = scope else { panic!("one source") };
+        (whole, unplaced.map(|answer| *answer))
     };
     assert_eq!(read(true).await, (true, None));
     let missing = UnplacedAnswer::new("sqlserver_start_time", Some("Hyperscale")).needs("##MS_ServerStateReader##");
@@ -342,7 +350,8 @@ async fn an_export_of_a_very_old_database_is_kept_without_the_run_of_its_server(
         panic!("a query")
     };
     let after = capture.recheck(&mut io).await.unwrap();
-    assert!(matches!(after.scopes.as_slice(), [SnapshotScope::Available { complete: false, failure: None, .. }]));
+    let why = Some(SourcePart::Because(WhyPartial::UnknownServer));
+    assert!(matches!(after.scopes.as_slice(), [SnapshotScope::Available { part, failure: None, .. }] if *part == why));
 
     let partition = header.partition;
     assert!(matches!(&partition, SourcePartition::InstanceLocal { member: Some(_), epoch: None }), "{partition:?}");

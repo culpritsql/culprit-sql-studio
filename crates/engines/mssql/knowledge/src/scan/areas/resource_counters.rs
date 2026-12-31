@@ -5,7 +5,7 @@ use crate::resources::instance::{INSTANCE_RESOURCES_SOURCE, InstanceResourceRead
 use crate::resources::reads::{memory_clerks, schedulers};
 use crate::session::{SqlServerSession, stops_remaining_reads};
 use crate::sources;
-use culprit_model::coverage::SourcePart;
+use culprit_model::coverage::{SourcePart, WhyPartial};
 use culprit_model::native_counters::NativeCounterSet;
 use culprit_model::{Coverage, StateSourceCoverage};
 use culprit_protocol::ObservationReadContext;
@@ -122,7 +122,8 @@ pub async fn collect_from<R: SqlServerSession>(
         }
         Some(Box::new(InstanceResourceRead {
             context,
-            source: StateSourceCoverage::observed(INSTANCE_RESOURCES_SOURCE.into(), 1, complete),
+            source: StateSourceCoverage::collected(INSTANCE_RESOURCES_SOURCE.into(), 1)
+                .with_part((!complete).then_some(SourcePart::Because(WhyPartial::LeftOut))),
             observation: Some(Box::new(point)),
             read_complete: true,
         }))

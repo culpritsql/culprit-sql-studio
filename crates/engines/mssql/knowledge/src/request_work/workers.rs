@@ -356,13 +356,9 @@ impl<Request: WorkerRequestObservation> MssqlWorkerStarvationPoint<Request> {
             (!self.is_complete_scope() && !self.partly_visible).then_some(SourcePart::Because(WhyPartial::RequestsGone))
         };
         let hidden = self.partly_visible.then(|| SourceFailure::missing(crate::rights::SERVER_STATE.named));
-        culprit_model::StateSourceCoverage::observed(
-            crate::source_read::WORKER_QUEUE_SOURCE.into(),
-            1,
-            hidden.is_none(),
-        )
-        .with_part(part)
-        .with_failure(hidden)
+        culprit_model::StateSourceCoverage::collected(crate::source_read::WORKER_QUEUE_SOURCE.into(), 1)
+            .with_part(part)
+            .with_failure(hidden)
     }
 
     pub fn is_complete_scope(&self) -> bool {

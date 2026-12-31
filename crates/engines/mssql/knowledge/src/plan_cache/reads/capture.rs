@@ -13,8 +13,8 @@ use crate::{
     sql_parameter::{SqlParameter, limit_parameter},
 };
 use culprit_model::{
-    Result,
-    coverage::{CostliestPart, SourcePart, UnreadCount},
+    Result, SourceFailure,
+    coverage::{SourcePart, UnreadCount, WhyPartial},
 };
 use culprit_mssql_portable::reports::statements::Twins;
 use culprit_protocol::{CollectionBudget, CollectionStop, SnapshotRecheck, SnapshotScope, SourcePartition};
@@ -116,12 +116,8 @@ pub trait CacheRecipe: Send + Sync {
     fn advance(&self, _: &mut Self::Layout, _: StreamTime, _: &CollectionBudget) -> bool {
         false
     }
-    /// Whether the capture has everything that it asked for and the source had.
-    fn is_whole(&self, layout: &Self::Layout) -> bool {
-        self.part(layout).is_none()
-    }
-    /// How much of the source the capture has, unless it has all of it.
-    fn part(&self, _: &Self::Layout) -> Option<CostliestPart> {
+    /// Why the capture lacks something that it asked for and the source had.
+    fn part(&self, _: &Self::Layout) -> Option<SourcePart> {
         None
     }
     async fn recheck<R: SqlServerSession>(&self, _: &mut R, _: &Self::Layout) -> Result<()> {
@@ -263,17 +259,18 @@ impl<D: CacheRecipe> crate::session::StreamDeclaration for CacheCapture<D> {
             return Err(CollectionStop::SourceChanged.error());
         }
         let source = D::SOURCE.into();
+        let is_unplaced = !context.partition.is_qualified();
         let scope = match &original.layout {
             None => SnapshotScope::NotApplicable { source },
             Some(layout) => SnapshotScope::Available {
                 source,
-                complete: context.partition.is_qualified()
-                    && before.database_wide
-                    && after.database_wide
-                    && self.recipe.is_whole(layout),
-                failure: None,
+                failure: (!(before.database_wide && after.database_wide))
+                    .then(|| SourceFailure::missing(crate::rights::STATE.named)),
                 unread_counts: original.unread_counts.clone(),
-                part: self.recipe.part(layout).map(SourcePart::Costliest),
+                part: self
+                    .recipe
+                    .part(layout)
+                    .or(is_unplaced.then_some(SourcePart::Because(WhyPartial::UnknownServer))),
                 unread_texts: None,
                 unread_use: None,
                 other_members: None,

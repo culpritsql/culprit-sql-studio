@@ -366,7 +366,7 @@ impl FrozenDeclaration for Capture {
             let coverage = match family.read(io).await {
                 Ok(Some(row)) => {
                     let sees_everybody = row.is_of_everybody(context.database_wide);
-                    let coverage = StateSourceCoverage::observed(source, 1, sees_everybody)
+                    let coverage = StateSourceCoverage::collected(source, 1)
                         .with_part(row.part())
                         .with_failure((!sees_everybody).then(|| SourceFailure::missing(family.source().needs)));
                     records.push(row);

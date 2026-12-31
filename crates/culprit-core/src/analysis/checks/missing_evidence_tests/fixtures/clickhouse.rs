@@ -52,7 +52,7 @@ pub(super) fn with_a_crowded_partition() -> SnapshotDraft {
     let mut effort = Effort::of(1);
     let capture = runtime.block_on(read.capture_health(&answers, &owner, &window, read.row_limit, &mut effort));
     let capture = capture.unwrap();
-    assert!(capture.complete);
+    assert!(capture.part.is_none());
     scan_of(capture.rows)
 }
 

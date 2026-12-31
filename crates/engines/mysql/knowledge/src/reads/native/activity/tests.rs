@@ -372,8 +372,8 @@ fn a_poll_does_without_the_list_while_the_queue_is_long_and_ends_no_wait_by_that
     // What the server answers, why the poll doesn't know everybody who waits, and who waits as far as it knows.
     for (row, stopped, waiting) in [
         (answer(3, 3u64.into()), None, 1),
-        (answer(1_500, Value::Null), Some(CollectionStop::Pressure), 0),
-        (answer(1_500, 1_017u64.into()), Some(CollectionStop::RowLimit), 1),
+        (answer(1_500, Value::Null), Some((CollectionStop::Pressure, WhyPartial::TooCostly)), 0),
+        (answer(1_500, 1_017u64.into()), Some((CollectionStop::SourceUnavailable, WhyPartial::LeftOut)), 1),
         (answer(3, 3u64.into()), None, 1),
     ] {
         crate::reads::testing::complete(async {
@@ -381,7 +381,8 @@ fn a_poll_does_without_the_list_while_the_queue_is_long_and_ends_no_wait_by_that
             let budget = CollectionBudget::default();
             let frame = super::observe(&mut reader, &server, &budget, &mut earlier).await.unwrap();
             assert_eq!(reader.queries.len(), 2, "the statement asks for the length of the queue itself");
-            assert_eq!((frame.coverage.stopped, frame.coverage.complete_scope), (stopped, stopped.is_none()));
+            assert_eq!(frame.coverage.stopped.zip(frame.coverage.why_partial), stopped);
+            assert_eq!(frame.coverage.complete_scope, stopped.is_none());
             assert_eq!(frame.counted.waiting_for_lock, stopped.is_none().then_some(1), "or it counts too few");
             assert_eq!(frame.observations.iter().filter(|row| row.wait.is_some()).count(), waiting);
         });

@@ -276,7 +276,7 @@ impl NativeStreams {
     /// Whether the login sees every row of this source.
     fn shows_every_row(&self, recipe: Recipe) -> bool {
         let of_recipe = |scope: &&SnapshotScope| scope.source() == recipe.source();
-        matches!(self.scopes.iter().find(of_recipe), Some(SnapshotScope::Available { complete: true, .. }))
+        self.scopes.iter().find(of_recipe).is_some_and(SnapshotScope::is_whole)
     }
 
     fn active(&mut self) -> Result<&mut Source> {
@@ -551,7 +551,9 @@ mod tests {
         let last = vec![index_column("orders", "by_day", 3)];
         assert_eq!(saved(&mut streams, last, true), [named("orders", "by_day", 3)]);
         assert!(streams.finish(Ok(()), TOOK, &budget()).unwrap());
-        assert!(matches!(&streams.scopes[..], [SnapshotScope::Available { part: None, complete: true, .. }]));
+        assert!(
+            matches!(&streams.scopes[..], [scope @ SnapshotScope::Available { part: None, .. }] if scope.is_whole())
+        );
     }
 
     #[test]
@@ -816,7 +818,7 @@ mod tests {
     fn the_connections_are_asked_for_without_performance_schema_if_it_is_off_or_refused() {
         let denied = || Error::new(ErrorCode::PermissionDenied, "SELECT command denied for table 'threads'");
         let whole = |streams: &NativeStreams| match &streams.scopes[..] {
-            [SnapshotScope::Available { complete, .. }] => *complete,
+            [scope @ SnapshotScope::Available { .. }] => scope.is_whole(),
             _ => panic!("the list is there"),
         };
         let (mut streams, _) = asked(Flavor::Mysql, "8.4.0", Operational::Clients, true);
@@ -854,7 +856,7 @@ mod tests {
         let text = vec![Rec::from_values(vec![("Status", "LIST OF TRANSACTIONS FOR EACH SESSION:".into())])];
         assert!(streams.active().unwrap().operational(text, &meta, &budget()).unwrap().is_empty());
         assert!(streams.finish(Ok(()), TOOK, &budget()).unwrap());
-        assert!(matches!(&streams.scopes[..], [SnapshotScope::Available { complete: true, .. }]));
+        assert!(matches!(&streams.scopes[..], [scope] if scope.is_whole()));
     }
 
     /// Only a login that may read `performance_schema` learns who holds a table. Any other one still gets its list.

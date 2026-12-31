@@ -324,7 +324,7 @@ mod tests {
         let there = vec![vec![Some("1".to_owned())]];
         let rows = vec![vec![Some("orders".to_owned()), Some("41".to_owned())]];
         let with = captured(vec![clock(), there, rows, clock()]);
-        assert!(matches!(with.scope, SnapshotScope::Available { complete: true, .. }) && with.rows.len() == 1);
+        assert!(with.scope.is_whole() && with.rows.len() == 1);
     }
 
     fn retained(name: &str, value: &str, nature: SettingNature) -> SettingObservation {

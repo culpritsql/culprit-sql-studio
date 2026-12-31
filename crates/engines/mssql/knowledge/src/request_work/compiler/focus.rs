@@ -89,9 +89,8 @@ impl CompilerRead {
         let count = u32::try_from(self.gateways.len() + usize::from(self.waiter.is_some()))
             .map_err(|_| CollectionStop::InvalidPage.error())?;
         let is_gone = self.membership != FocusedRequestMembership::Observed;
-        let mut coverage =
-            StateSourceCoverage::observed(COMPILATION_GATEWAYS.id.into(), count, self.gateway_failure.is_none())
-                .with_part(is_gone.then_some(SourcePart::Because(WhyPartial::RequestsGone)));
+        let mut coverage = StateSourceCoverage::collected(COMPILATION_GATEWAYS.id.into(), count)
+            .with_part(is_gone.then_some(SourcePart::Because(WhyPartial::RequestsGone)));
         if let Some(error) = &self.gateway_failure {
             coverage = coverage.with_failure(Some(SourceFailure::of(error, crate::rights::STATE.named)));
             coverage.stopped = Some(CollectionStop::from_error(error));

@@ -180,7 +180,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
             StateSourceCoverage::unavailable(SOURCE.into(), ErrorCode::Unsupported, None)
         } else {
             let is_gone = observations.is_empty().then_some(SourcePart::Because(WhyPartial::RequestsGone));
-            StateSourceCoverage::observed(SOURCE.into(), observations.len() as u32, true)
+            StateSourceCoverage::collected(SOURCE.into(), observations.len() as u32)
                 .with_part(is_gone)
                 .with_unread_counts(self.unread_of_record())
         };

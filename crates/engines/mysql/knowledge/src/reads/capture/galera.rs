@@ -23,7 +23,10 @@ use crate::{
     reads::{native, session::QueryRead},
 };
 use crate::{galera::MARIADB_GALERA_SOURCE, reads::native::galera};
-use culprit_model::{ErrorCode, SourceFailure, StateSourceCoverage};
+use culprit_model::{
+    ErrorCode, SourceFailure, StateSourceCoverage,
+    coverage::{SourcePart, WhyPartial},
+};
 use culprit_model::{ObservationBounds, Result, SharedResourceIdentity};
 use culprit_protocol::CollectionStop;
 pub struct Galera;
@@ -74,7 +77,8 @@ impl InstanceQuery for Galera {
                 let point = status.point(&from, &until)?;
                 (
                     Some(Box::new(point)),
-                    StateSourceCoverage::observed(MARIADB_GALERA_SOURCE.into(), 1, status.complete()),
+                    StateSourceCoverage::collected(MARIADB_GALERA_SOURCE.into(), 1)
+                        .with_part((!status.complete()).then_some(SourcePart::Because(WhyPartial::LeftOut))),
                 )
             }
         };

@@ -12,7 +12,12 @@ use crate::session::{
     Opening, ReadError, SqlServerSession, StreamHolder, StreamQuery, StreamRequest, clock as native_clock,
 };
 use crate::sql_parameter::limit_parameter;
-use culprit_model::{DatabaseIdentity, Error, ErrorCode, Result, coverage::UnreadCount, error::SourceRefusal, t};
+use culprit_model::{
+    DatabaseIdentity, Error, ErrorCode, Result, SourceFailure,
+    coverage::{SourcePart, UnreadCount, WhyPartial},
+    error::SourceRefusal,
+    t,
+};
 use culprit_protocol::{
     CollectionBudget, CollectionStop, LocalResourceReadScope, QueryIdGeneration, SnapshotRecheck, SnapshotScope,
     SourcePartition,
@@ -211,14 +216,14 @@ impl crate::session::StreamDeclaration for LogicalCapture {
             NativeLayout::LogComponents(_) => true,
         };
         let all_kept = original.most_kept(self.limit).is_none_or(|most| self.rows <= most);
-        let (observed_until, unplaced, complete, execution) = match &original.authority {
+        let (observed_until, unplaced, is_placed, shows_everybody, execution) = match &original.authority {
             Authority::Azure(owner) => {
                 if *owner != owner.recheck(io, &self.host, self.port).await? {
                     return Ok(SnapshotRecheck::changed());
                 }
                 let unplaced = owner.unplaced().map(Box::new);
                 let is_placed = unplaced.is_none();
-                (native_clock(io).await?.0, unplaced, is_placed, None)
+                (native_clock(io).await?.0, unplaced, is_placed, true, None)
             }
             Authority::Server(before) => {
                 let after = before.recheck(io, &self.host, self.port).await?;
@@ -239,10 +244,17 @@ impl crate::session::StreamDeclaration for LogicalCapture {
                 }
                 let is_placed = context.partition.is_qualified();
                 let unplaced = if is_placed { None } else { before.unplaced().map(Box::new) };
-                let complete = is_placed && before.database_wide && after.database_wide;
+                let shows_everybody = before.database_wide && after.database_wide;
                 let at = context.observed_until.clone();
-                (at, unplaced, complete, self.focus.as_ref().map(|_| Box::new(context)))
+                (at, unplaced, is_placed, shows_everybody, self.focus.as_ref().map(|_| Box::new(context)))
             }
+        };
+        let part = if !all_kept {
+            Some(SourcePart::FirstRows { of: None })
+        } else if !recorded {
+            Some(SourcePart::Because(WhyPartial::NotRecording))
+        } else {
+            (!is_placed && unplaced.is_none()).then_some(SourcePart::Because(WhyPartial::UnknownServer))
         };
         let source = self.read.source().into();
         let scope = if self.rows == 0 && !recorded {
@@ -250,10 +262,9 @@ impl crate::session::StreamDeclaration for LogicalCapture {
         } else {
             SnapshotScope::Available {
                 source,
-                complete: complete && recorded && all_kept,
-                failure: None,
+                failure: (!shows_everybody).then(|| SourceFailure::missing(crate::rights::STATE.named)),
                 unread_counts: original.unread_counts.clone(),
-                part: None,
+                part,
                 unread_texts: None,
                 unread_use: None,
                 other_members: None,

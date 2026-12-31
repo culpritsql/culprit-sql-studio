@@ -118,7 +118,7 @@ impl crate::session::FrozenDeclaration for Capture {
                     let count = population.record_count();
                     remaining = remaining.checked_sub(count).ok_or_else(|| CollectionStop::RowLimit.error())?;
                     populations.push(population);
-                    StateSourceCoverage::observed(source, crate::row::narrow::<u32>(count)?, true)
+                    StateSourceCoverage::collected(source, crate::row::narrow::<u32>(count)?)
                 }
                 Err(error) => source_failure(source, error, family.rights())?,
             };

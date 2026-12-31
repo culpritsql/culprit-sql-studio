@@ -176,13 +176,13 @@ impl QueryFamilies {
         let parameters = |window: &Window| family_parameters(window, limit + 1, session.endpoint_labels());
         let (answer, window) = effort.read(session, &Self::READ, wanted, parameters).await?;
         let mut rows = families(&answer, owner)?;
-        let complete = rows.len() <= limit as usize;
+        let part = super::health::first_rows(rows.len(), limit as usize);
         rows.truncate(limit as usize);
         let rows = rows
             .iter()
             .map(|row| row.archive(owner, &window).map(ClickHouseObservation::QueryFamily))
             .collect::<Result<_>>()?;
-        Ok(CapturedRows { unread_log: window.unread_of(wanted), ..CapturedRows::new(rows, complete) })
+        Ok(CapturedRows { unread_log: window.unread_of(wanted), ..CapturedRows::new(rows, part) })
     }
 }
 
