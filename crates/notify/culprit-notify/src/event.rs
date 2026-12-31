@@ -2,7 +2,10 @@ use crate::{AlertCategory, AlertSeverity, AlertTransition, deterministic_dedup_k
 use culprit_model::{
     Environment, GrammarProfile, REDACTED_PLACEHOLDER, Roster,
     derived_diagnosis::{AnsweredStatementKind, DerivedAttributionStatus},
-    format, i18n,
+    format,
+    i18n::{self, Message, MessageKeyword, MessageValue},
+    message,
+    moment::MomentTime,
     sql::{redact_sql_for_grammar, scanner::one_line_template},
     t, without_secrets,
 };
@@ -117,6 +120,15 @@ pub enum IncidentCourse {
     TakesOverMany {
         count: usize,
     },
+    /// It was over at once.
+    Happened {
+        /// Since the last message about the same trouble, or so far if there was none.
+        times: u32,
+        /// There was a message about it before.
+        again: bool,
+        /// `None` if the server records no time for it.
+        last: Option<MomentTime>,
+    },
 }
 /// A short server can be behind the alert of each of its databases.
 const MOST_NAMED: usize = 5;
@@ -135,8 +147,34 @@ impl IncidentCourse {
             Self::GoesOn { at } => Self::GoesOn { at: at.as_deref().map(shown_name) },
             Self::TakesOver { from } => Self::TakesOver { from: from.iter().map(|name| shown_name(name)).collect() },
             Self::TakesOverMany { .. } => self,
+            Self::Happened { times, again, last } => {
+                Self::Happened { times, again, last: last.filter(MomentTime::is_valid) }
+            }
         }
     }
+}
+
+/// `read_at` is when Culprit read of it.
+fn about_moments(times: u32, again: bool, last: Option<&MomentTime>, read_at: &str) -> Message {
+    let time = |at: &str| MessageValue::Timestamp(at.to_owned());
+    let at = |clock, at: &str| {
+        message!("notify.event.happened_at", clock = MessageValue::Keyword(MessageKeyword::new(clock)), at = time(at))
+    };
+    let when = match last {
+        Some(MomentTime::Utc(utc)) => at("utc", utc.as_str()),
+        Some(MomentTime::OfServer(local)) => at("server", local),
+        Some(MomentTime::Between { after, until }) => {
+            message!("notify.event.happened_between", after = time(after.as_str()), until = time(until.as_str()))
+        }
+        None => message!("notify.event.happened_undated", at = time(read_at)),
+    };
+    let how_often = match (again, times) {
+        (true, _) => Some(message!("notify.event.happened_since", times = times)),
+        (false, 0 | 1) => None,
+        (false, _) => Some(message!("notify.event.happened_times", times = times)),
+    };
+    let end = [message!("notify.event.no_all_clear"), message!("notify.event.review_summary")];
+    Message::paragraph([when].into_iter().chain(how_often).chain(end).collect())
 }
 
 /// Untrusted alert fields. Only a sanitized event may enter a delivery route.
@@ -181,7 +219,9 @@ impl RedactedAlertEvent {
         match self.transition {
             AlertTransition::GoesOn => t!("notify.event.badge_goes_on"),
             AlertTransition::Resolved | AlertTransition::AvailabilityRecovered => t!("notify.event.badge_resolved"),
-            AlertTransition::Triggered | AlertTransition::AvailabilityDegraded => self.severity.label().into(),
+            AlertTransition::Triggered | AlertTransition::Happened | AlertTransition::AvailabilityDegraded => {
+                self.severity.label().into()
+            }
         }
     }
 
@@ -249,6 +289,9 @@ impl RedactedAlertEvent {
                 }
                 Some(IncidentCourse::TakesOverMany { count }) => {
                     t!("notify.event.incident_takes_over_many", count = format::count(*count as f64))
+                }
+                Some(IncidentCourse::Happened { times, again, last }) => {
+                    about_moments(*times, *again, last.as_ref(), &self.observed_at).render()
                 }
                 _ => t!("notify.event.review_summary"),
             },

@@ -2013,6 +2013,18 @@ event says "goes on" with the connection of that one. "Has resolved" comes once,
 journal remembers whose alerts an incident took over, so its first alert says so. Rows that go on elsewhere are evaluated
 before the others of their batch. If one batch brings both, only the incident that goes on alerts.
 
+An incident that was over at once, such as a deadlock or a failed job, has one message with the time at which it happened,
+and no all-clear. The event says "happened". Its row has the column `Happened`: the trouble, how often it happened and when
+it did for the last time. The [rule for these messages](../crates/notify/culprit-notify/src/evaluator/moments.rs) goes by
+the trouble and not by the incident, because each deadlock has an incident of its own. Two deadlocks are the same if they
+have the same pattern and the same tables. After a message about a trouble the next one waits for 48 hours and then says how
+often it happened since. The 48 hours count from the message, or else a job that fails every night would be told only once.
+What happened more than 24 hours ago brings no message, and counts if it happens again. A row without the column is from a
+collector before this version. It brings no message and counts for nothing.
+
+A route names the categories it wants. A deadlock has the category `deadlock` and is an incident too, so a route for
+`incident` has all incidents and one for `deadlock` has only the deadlocks. Every route that matches gets the message.
+
 An alert names a statement as its case does. The batch gives its text, its kind and the status of the case, which are
 the columns `Sql`, `SqlKind` and `AttributionStatus` of the [ranked answers](warehouse-queries.md). The sinks print what
 the statement is before its text, because a statement that only waited isn't the cause. If the batch calls a statement
@@ -2020,7 +2032,7 @@ responsible that the status doesn't confirm, the alert says that it may be. A qu
 
 A complete assessment records the latest time it covered for each resource. This lets a restart reject
 older findings even after a resolution removed the last active finding. The
-[notification journal](../crates/notify/culprit-notify/src/store.rs) uses `culprit.notify.v6` for every
+[notification journal](../crates/notify/culprit-notify/src/store.rs) uses `culprit.notify.v7` for every
 write, including an empty history. It requires the assessment map even when empty. An incompatible
 `notify-dedup.json` follows the discard policy for invalid state. The first accepted delivery run
 replaces that state with a warning. A dry run or a rejected update leaves the file unchanged.

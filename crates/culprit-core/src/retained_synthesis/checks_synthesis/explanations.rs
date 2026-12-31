@@ -33,12 +33,13 @@ use culprit_evidence::original_projection::{
 };
 use culprit_model::{
     TelemetryInterval, derived_diagnosis::DerivedClaimKind, i18n::Message, ledger::EarlierPages, locate_error, message,
-    plan::ActivityClient, workload::heavy::HeavyStatement,
+    moment::MomentTrouble, plan::ActivityClient, workload::heavy::HeavyStatement,
 };
 pub use culprit_protocol::derived_diagnosis::explanation::IncidentExplanation as Explanation;
 use culprit_protocol::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle, TelemetryRange,
     activity::ChainRead,
+    capture_digest,
     derived_diagnosis::{
         participants::{DerivedParticipants, DerivedWhen},
         responsibility::Responsibility,
@@ -50,6 +51,15 @@ use culprit_protocol::{
 /// What follow-ups brought back about a chain: the answers for this case, the earliest first, and the texts of a read
 /// before it.
 type Texts<'s, 'r> = (&'s [ChainRead<'r, ActivityObservation>], Option<ChainRead<'r, ActivityObservation>>);
+
+/// What an incident about a deadlock knows of the others like it.
+struct SameDeadlocks {
+    /// The same for all of them.
+    key: String,
+    /// That it is one of a pattern. The finding about the pattern goes on, and this incident is over, so it says how often
+    /// it was until then.
+    came_back: Option<Message>,
+}
 
 mod answer;
 use answer::Answer;
@@ -421,14 +431,17 @@ impl<'a> IncidentExplanations<'a> {
         // Nobody takes part in it, so nothing here can contradict it.
         answer.case.add(machines.said)?;
         answer.observed(hit_most_often);
+        let same = answer.part(CasePart::Pattern, self.same_deadlocks(episode, roster))?.flatten();
+        let (key, came_back) = match same {
+            Some(SameDeadlocks { key, came_back }) => (Some(key), came_back),
+            None => (episode.trouble_key()?, None),
+        };
+        let trouble = key.map(|key| MomentTrouble { key, is_deadlock: episode.signal.is_deadlock() });
         let how_often = match &episode.recurrence {
             Some(Recurrence::Wait(seen)) => culprit_checks::blocking::how_often(seen),
             Some(Recurrence::Statement(returned)) => culprit_checks::work_share::incident::came_back(returned),
             Some(Recurrence::Runs(runs)) => culprit_checks::blocking::how_long(runs),
-            None => {
-                let same = answer.part(CasePart::Pattern, self.same_deadlocks(episode, roster))?;
-                same.flatten().into_iter().collect()
-            }
+            None => came_back.into_iter().collect(),
         };
         let whole_hour = culprit_checks::work_share::incident::whole_hour(&episode.whole_hour);
         let goes_on = episode.goes_on_in.as_ref().map(culprit_checks::blocking::goes_on_in);
@@ -456,7 +469,7 @@ impl<'a> IncidentExplanations<'a> {
         say_what_is_left_open(episode, &mut answer.case);
         let Answer { case, refused } = answer;
         let explained = case.judge(episode.signal.declared().responsible);
-        Ok(Answered { explained, earlier, history, interval, refused })
+        Ok(Answered { explained, earlier, history, interval, trouble, refused })
     }
 
     /// Who ran the statement that the incident is about, and when, as the server's record of that run says.
@@ -476,17 +489,19 @@ impl<'a> IncidentExplanations<'a> {
         named_by_a_record(original, place, statement, client, when).map(Some)
     }
 
-    /// That this deadlock is one of a pattern. The finding about the pattern goes on, and this incident is over, so it says
-    /// how often it was until then.
-    fn same_deadlocks(&self, episode: &DiagnosticEpisode, roster: &Roster) -> Result<Option<Message>> {
-        let is_one = matches!(
-            episode.signal,
-            DiagnosticSignal::OriginalObservation { condition: DiagnosticOriginalCondition::DeadlockEvent, .. }
-        );
-        let Some(hours) = self.hours.filter(|_| is_one) else { return Ok(None) };
+    /// Each deadlock has an incident of its own. `None` for every other incident, and if its record is gone.
+    fn same_deadlocks(&self, episode: &DiagnosticEpisode, roster: &Roster) -> Result<Option<SameDeadlocks>> {
+        if !episode.signal.is_deadlock() {
+            return Ok(None);
+        }
         let Some((original, position)) = self.originals.resolve(&episode.first)? else { return Ok(None) };
         let engine = RetainedAccess::resolve(roster, original.source().target.engine())?;
-        Ok(deadlocks::times_until_row(original, position, engine, &hours.hours)?.sentence())
+        let groups = deadlocks::groups_of_row(original, position, engine)?;
+        let times = self.hours.map(|hours| deadlocks::times_until_row(original, position, engine, &hours.hours));
+        Ok(Some(SameDeadlocks {
+            key: capture_digest(&("same-deadlock-v1", &episode.scope.target.telemetry_id()?, groups))?,
+            came_back: times.transpose()?.and_then(|times| times.sentence()),
+        }))
     }
 
     /// `None` if no read of the history has said more about this incident, or if it's gone.

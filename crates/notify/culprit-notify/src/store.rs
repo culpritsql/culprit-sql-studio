@@ -1,4 +1,8 @@
-use crate::{AlertEvaluator, evaluator::AlertDisclosure};
+use crate::{
+    AlertEvaluator,
+    evaluator::{AlertDisclosure, parse_utc, timestamp},
+};
+use chrono::{DateTime, Utc};
 use culprit_admission::durable_fs;
 use culprit_model::{Error, Result, format, t};
 use serde::{Deserialize, Serialize};
@@ -40,6 +44,45 @@ pub struct TrackedEpisode {
     /// The incident that followed this one while its alert was out. The alert of that one says so.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub goes_on_in: Option<String>,
+}
+
+/// How often the trouble of an incident had happened when a batch showed it last.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SeenMoments {
+    pub times: u32,
+    pub until: String,
+}
+
+impl SeenMoments {
+    pub(crate) fn none(until: DateTime<Utc>) -> Self {
+        Self { times: 0, until: timestamp(until) }
+    }
+}
+
+/// A trouble that was over at once each time. The same one can have an incident for each time.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ToldTrouble {
+    /// `None` as long as each of its times was too old for a message.
+    pub told_at: Option<String>,
+    /// How often it happened after that.
+    pub since: u32,
+    pub until: String,
+}
+
+impl ToldTrouble {
+    pub(crate) fn never(until: DateTime<Utc>) -> Self {
+        Self { told_at: None, since: 0, until: timestamp(until) }
+    }
+
+    pub(crate) fn happened(&mut self, times: u32, until: DateTime<Utc>) -> Result<()> {
+        self.since = self.since.saturating_add(times);
+        if parse_utc(&self.until)? < until {
+            self.until = timestamp(until);
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -96,8 +139,8 @@ fn valid_resource_history<T>(history: &ResourceHistory<T>, valid_record: impl Fn
 mod journal {
     use super::{
         AlertDisclosure, DeduplicationState, EpisodeAlertStatus, IncidentIdentity, PendingRouteDelivery,
-        ResourceHistory, TrackedAvailability, TrackedEpisode, TrackedFinding, episodes, unique, valid_history_key,
-        valid_resource_history,
+        ResourceHistory, SeenMoments, ToldTrouble, TrackedAvailability, TrackedEpisode, TrackedFinding, episodes,
+        unique, valid_history_key, valid_resource_history,
     };
     use crate::evaluator::parse_utc;
     use culprit_model::{Error, Result, t};
@@ -122,6 +165,12 @@ mod journal {
     pub struct State<Event> {
         #[serde(with = "episodes")]
         pub episodes: BTreeMap<IncidentIdentity, TrackedEpisode>,
+        /// The incidents that were over at once.
+        #[serde(with = "episodes")]
+        pub moments: BTreeMap<IncidentIdentity, SeenMoments>,
+        /// By the key of their messages.
+        #[serde(deserialize_with = "unique::flat")]
+        pub troubles: BTreeMap<String, ToldTrouble>,
         #[serde(deserialize_with = "unique::nested")]
         pub findings: ResourceHistory<TrackedFinding>,
         /// A complete assessment still owns its time after its last finding has resolved.
@@ -148,12 +197,19 @@ mod journal {
                     && parse_utc(&episode.first_observed_at).is_ok()
                     && parse_utc(&episode.updated_at).is_ok()
                     && (!episode.delivered || episode.status == EpisodeAlertStatus::Triggered)
-            }) && valid_resource_history(&self.findings, |finding| {
-                valid_history_key(finding.engine.as_str())
-                    && finding.consecutive_windows > 0
-                    && parse_utc(&finding.last_window_until).is_ok()
-                    && (!finding.delivered || finding.alerted)
-            }) && self.assessed_until.keys().all(|key| valid_history_key(key))
+            }) && self.moments.iter().all(|(key, seen)| key.valid() && parse_utc(&seen.until).is_ok())
+                && self.troubles.iter().all(|(key, trouble)| {
+                    valid_history_key(key)
+                        && parse_utc(&trouble.until).is_ok()
+                        && trouble.told_at.as_deref().is_none_or(|told| parse_utc(told).is_ok())
+                })
+                && valid_resource_history(&self.findings, |finding| {
+                    valid_history_key(finding.engine.as_str())
+                        && finding.consecutive_windows > 0
+                        && parse_utc(&finding.last_window_until).is_ok()
+                        && (!finding.delivered || finding.alerted)
+                })
+                && self.assessed_until.keys().all(|key| valid_history_key(key))
                 && valid_resource_history(&self.regressions, |stamp| parse_utc(stamp).is_ok())
                 && self.availability.iter().all(|(key, item)| {
                     valid_history_key(key) && parse_utc(&item.updated_at).is_ok() && (!item.delivered || item.degraded)
@@ -168,12 +224,12 @@ mod journal {
     #[derive(Serialize, Deserialize)]
     #[serde(tag = "format", content = "state", deny_unknown_fields)]
     pub(super) enum Journal<State> {
-        #[serde(rename = "culprit.notify.v6")]
-        V5(State),
+        #[serde(rename = "culprit.notify.v7")]
+        V7(State),
     }
 
     pub(super) fn decode(bytes: &[u8], disclosure: &AlertDisclosure) -> Result<Option<DeduplicationState>> {
-        let Ok(Journal::V5(state)) = serde_json::from_slice::<Journal<State<crate::RedactedAlertEvent>>>(bytes) else {
+        let Ok(Journal::V7(state)) = serde_json::from_slice::<Journal<State<crate::RedactedAlertEvent>>>(bytes) else {
             return Ok(None);
         };
         let mut pending_deliveries = Vec::with_capacity(state.pending_deliveries.len());
@@ -197,6 +253,8 @@ mod journal {
         }
         let state = DeduplicationState {
             episodes: state.episodes,
+            moments: state.moments,
+            troubles: state.troubles,
             findings: state.findings,
             assessed_until: state.assessed_until,
             regressions: state.regressions,
@@ -211,6 +269,8 @@ impl Default for DeduplicationState {
     fn default() -> Self {
         Self {
             episodes: BTreeMap::new(),
+            moments: BTreeMap::new(),
+            troubles: BTreeMap::new(),
             findings: BTreeMap::new(),
             assessed_until: BTreeMap::new(),
             regressions: BTreeMap::new(),
@@ -380,7 +440,7 @@ impl DeduplicationState {
     fn journal_bytes(&self) -> Result<Vec<u8>> {
         self.validate_metadata()?;
         let mut buffer = JournalBuffer::default();
-        serde_json::to_writer_pretty(&mut buffer, &journal::Journal::V5(self))
+        serde_json::to_writer_pretty(&mut buffer, &journal::Journal::V7(self))
             .map_err(|_| Error::internal(t!("notify.store.failed")))?;
         buffer.write_all(b"\n").map_err(|_| Error::internal(t!("notify.store.failed")))?;
         if buffer.size > MAX_STATE_FILE_BYTES {

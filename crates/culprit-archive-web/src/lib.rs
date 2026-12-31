@@ -1922,6 +1922,7 @@ mod tests {
                 },
                 entry,
                 original_interval: None,
+                trouble: None,
                 revision_reference: original,
                 victim_summary: messages.victim_summary.render(),
                 earlier: None,

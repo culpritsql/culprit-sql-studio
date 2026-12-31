@@ -9,16 +9,13 @@ use crate::{
 use chrono::TimeDelta;
 use culprit_model::{
     UtcInstant,
-    coverage::UnreadLog,
     ids::valid_evidence_key,
+    moment::{MAX_CLOCK_BYTES, MomentTime, is_clock},
     time::{Clock, parse_clock},
     valid_digest,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
-
-/// Enough for a time with nanoseconds and an offset.
-const MAX_CLOCK_BYTES: usize = 40;
 
 /// Something that happened once, as the server recorded it.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -30,21 +27,6 @@ pub struct Moment {
     pub at: Option<MomentTime>,
     /// The same one has the same mark in every read, and a later one of the same trouble has a larger one.
     pub mark: String,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(tag = "clock", content = "time", rename_all = "kebab-case", deny_unknown_fields)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub enum MomentTime {
-    Utc(UtcInstant),
-    /// The server only counts it. So it happened between two reads, once or more often.
-    Between {
-        after: UtcInstant,
-        until: UtcInstant,
-    },
-    /// The server doesn't say in which time zone. It can't be compared with any other time.
-    OfServer(String),
 }
 
 /// When the trouble of an incident happened.
@@ -82,38 +64,12 @@ pub struct EarlierMoments {
     pub last: Moment,
 }
 
-impl MomentTime {
-    /// The time before which a read left out entries of a log. There can be older ones.
-    pub(super) fn read_back_to(unread: &UnreadLog) -> culprit_model::Result<Option<Self>> {
-        match unread {
-            UnreadLog::Before { time } => UtcInstant::parse(time).map(|time| Some(Self::Utc(time))),
-            UnreadLog::BeforeOnTheServersClock { time } => Ok(Some(Self::OfServer(time.clone()))),
-            UnreadLog::Newest { before, .. } => {
-                before.as_deref().map(UtcInstant::parse).transpose().map(|time| time.map(Self::Utc))
-            }
-        }
-    }
-
-    /// The times of one log are all on the same clock.
-    fn is_no_later_than(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::Utc(one), Self::Utc(other)) => one <= other,
-            (Self::OfServer(one), Self::OfServer(other)) => one <= other,
-            _ => false,
-        }
-    }
-}
-
 /// So far behind UTC is the last time zone. A local time without its zone can't be later than this many hours after the same
 /// time in UTC.
 const LAST_ZONE_HOURS: i64 = 12;
 
 /// It sorts before every time and every number, so one whose time the server lost hides no later one.
 const NO_TIME: &str = "-";
-
-fn is_clock(time: &str) -> bool {
-    time.len() <= MAX_CLOCK_BYTES && parse_clock(time).is_some()
-}
 
 /// What a server wrote as a time, without the name of its time zone if it has one. Such a name says too little.
 fn read_clock(time: &str) -> Option<&str> {
@@ -205,12 +161,7 @@ impl Moment {
     }
 
     pub fn is_valid(&self) -> bool {
-        valid_evidence_key(&self.mark)
-            && match &self.at {
-                Some(MomentTime::OfServer(time)) => is_clock(time),
-                Some(MomentTime::Between { after, until }) => after < until,
-                Some(MomentTime::Utc(_)) | None => true,
-            }
+        valid_evidence_key(&self.mark) && self.at.as_ref().is_none_or(MomentTime::is_valid)
     }
 }
 

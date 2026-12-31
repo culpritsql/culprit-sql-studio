@@ -241,7 +241,7 @@ fn duplicate_object_keys_discard_the_whole_journal() {
     let mut state = DeduplicationState::default();
     state.findings.insert("shop".into(), [("slow".into(), tracking(true, STAMP))].into());
     state.regressions.insert("shop".into(), [("query".into(), STAMP.into())].into());
-    let shape = serde_json::json!({"format":"culprit.notify.v6","state":state});
+    let shape = serde_json::json!({"format":"culprit.notify.v7","state":state});
     let clean = serde_json::to_string(&shape).unwrap();
     for (key, value) in [
         ("slow", &shape["state"]["findings"]["shop"]["slow"]),
@@ -284,4 +284,25 @@ fn availability_eviction_breaks_equal_instants_by_resource_identity() {
     assert!(!state.availability.contains_key("a"));
     assert!(!state.availability.contains_key("b"));
     assert!(state.availability.contains_key("c"));
+}
+
+#[test]
+fn the_oldest_moments_and_troubles_go_first() {
+    let (old, new) = (STAMP.to_owned(), LATER.to_owned());
+    let identity = |id: String| store::IncidentIdentity {
+        episode_id: id,
+        ..sample_incident("1", "happened", STAMP, STAMP).canonical_storage_key()
+    };
+    let seen = |until: &String| store::SeenMoments { times: 1, until: until.clone() };
+    let told = |until: &String| store::ToldTrouble { told_at: Some(until.clone()), since: 0, until: until.clone() };
+    let mut state = DeduplicationState::default();
+    state.moments.insert(identity("a".into()), seen(&old));
+    state.troubles.insert("a".into(), told(&old));
+    for id in 0..MAX_TRACKED_KEYS {
+        state.moments.insert(identity(id.to_string()), seen(&new));
+        state.troubles.insert(id.to_string(), told(&new));
+    }
+    state.enforce_bounds().unwrap();
+    assert_eq!([state.moments.len(), state.troubles.len()], [MAX_TRACKED_KEYS; 2]);
+    assert!(!state.moments.contains_key(&identity("a".into())) && !state.troubles.contains_key("a"));
 }

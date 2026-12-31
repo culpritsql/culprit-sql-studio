@@ -1,4 +1,4 @@
-use super::{BTreeMap, TrackedEpisode};
+use super::BTreeMap;
 use crate::{AlertCategory, deterministic_dedup_key};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 
@@ -35,14 +35,16 @@ impl IncidentIdentity {
 }
 
 // JSON object keys must be strings. Save the ordered map as (identity, record) pairs instead.
-type Episodes = BTreeMap<IncidentIdentity, TrackedEpisode>;
+type Episodes<T> = BTreeMap<IncidentIdentity, T>;
 
-pub(super) fn serialize<S: Serializer>(episodes: &Episodes, serializer: S) -> Result<S::Ok, S::Error> {
+pub(super) fn serialize<T: Serialize, S: Serializer>(episodes: &Episodes<T>, serializer: S) -> Result<S::Ok, S::Error> {
     serializer.collect_seq(episodes.iter())
 }
 
-pub(super) fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Episodes, D::Error> {
-    let pairs = Vec::<(IncidentIdentity, TrackedEpisode)>::deserialize(deserializer)?;
+pub(super) fn deserialize<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Episodes<T>, D::Error> {
+    let pairs = Vec::<(IncidentIdentity, T)>::deserialize(deserializer)?;
     let mut episodes = Episodes::new();
     for (identity, record) in pairs {
         if episodes.insert(identity, record).is_some() {

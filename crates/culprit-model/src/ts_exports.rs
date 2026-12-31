@@ -50,6 +50,8 @@ fn write_typescript(directory: &std::path::Path) -> Result<(), ts_rs::ExportErro
     crate::workload::family::FollowedAs::export(&config)?;
     crate::workload::family::WorkExtent::export(&config)?;
     crate::ledger::TextRules::export(&config)?;
+    crate::moment::MomentTime::export(&config)?;
+    crate::moment::MomentTrouble::export(&config)?;
     crate::workload::heavy::HeavyMeasure::export(&config)?;
     crate::workload::heavy::HeavyStatement::export(&config)?;
     crate::workload::heavy::HeavyWork::export(&config)?;

@@ -79,11 +79,20 @@ fn group_key(
 }
 
 impl<S: DiagnosticSource, Signal: RevisionSignal, Report, Stages> EpisodeHistory<S, Signal, Report, Stages> {
+    /// The same for every incident of a trouble that was over at once, as far as its signal tells one from another.
+    pub fn trouble_key(&self) -> Result<Option<String>> {
+        self.moments.as_ref().map(|_| self.group_key()).transpose()
+    }
+
     pub fn original_group_key(&self) -> Result<Option<String>> {
         if !matches!(self.signal.original_span(), Some(OriginalSpan::Historical)) {
             return Ok(None);
         }
-        group_key(&self.scope, &self.signal, &self.signal.key()?).map(Some)
+        self.group_key().map(Some)
+    }
+
+    fn group_key(&self) -> Result<String> {
+        group_key(&self.scope, &self.signal, &self.signal.key()?)
     }
 }
 

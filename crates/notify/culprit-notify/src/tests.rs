@@ -52,6 +52,7 @@ mod dispatch;
 mod incident_history;
 mod lifecycle_validation;
 mod limits;
+mod moments;
 mod resource_history;
 
 fn fixture_evaluator() -> AlertEvaluator {
@@ -159,6 +160,7 @@ fn sample_incident(revision: &str, lifecycle: &str, first_obs: &str, obs_until: 
         verification: "Verify blocked sessions drop to zero.".into(),
         goes_on_in: None,
         goes_on_at: None,
+        happened: None,
     }
 }
 
@@ -603,7 +605,7 @@ fn an_unversioned_or_invalid_journal_is_replaced_as_a_whole() {
     store.save(&empty).unwrap();
     let empty_journal = std::fs::read(&path).unwrap();
     let saved: Value = serde_json::from_slice(&empty_journal).unwrap();
-    assert_eq!(saved["format"], "culprit.notify.v6");
+    assert_eq!(saved["format"], "culprit.notify.v7");
     assert_eq!(saved["state"]["assessed_until"], json!({}));
     assert!(!store.load().unwrap().requires_replacement);
     let stamp = "2026-11-25T12:00:00Z";
@@ -637,7 +639,7 @@ fn an_unversioned_or_invalid_journal_is_replaced_as_a_whole() {
     assert_eq!(reloaded.state, state);
     assert!(reloaded.state.findings["res-1"].contains_key("slow-query:shop|orders"));
     let current: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    assert_eq!(current["format"], "culprit.notify.v6");
+    assert_eq!(current["format"], "culprit.notify.v7");
     assert!(current["state"]["pending_deliveries"][0].get("opening_ended").is_none());
     let mut invalid_writer_state = state.clone();
     invalid_writer_state.episodes.values_mut().next().unwrap().updated_at = "yesterday".into();
@@ -708,7 +710,7 @@ fn an_unversioned_or_invalid_journal_is_replaced_as_a_whole() {
         ("/state/pending_deliveries/1/queued_at", json!("2026-11-25T12:00:00−01:00")),
         ("/state/pending_deliveries/1/queued_at", json!(format!("2026-11-25T12:00:00.{}Z", "0".repeat(45)))),
         ("/format", json!("culprit.notify.v5")),
-        ("/format", json!("culprit.notify.v7")),
+        ("/format", json!("culprit.notify.v8")),
         ("/state/episodes/0/0/target_id", json!("bad\nresource")),
         ("/state/episodes/0/0/episode_id", json!("bad\tscope")),
         ("/state/episodes/0/1/first_observed_at", json!("yesterday")),
@@ -767,7 +769,7 @@ fn an_unversioned_or_invalid_journal_is_replaced_as_a_whole() {
         .collect::<serde_json::Map<_, _>>()
         .into();
     invalid.push(serde_json::to_vec(&too_many).unwrap());
-    for required in ["assessed_until", "regressions"] {
+    for required in ["moments", "troubles", "assessed_until", "regressions"] {
         let mut incomplete = current.clone();
         incomplete["state"].as_object_mut().unwrap().remove(required);
         invalid.push(serde_json::to_vec(&incomplete).unwrap());
@@ -1273,9 +1275,11 @@ fn alert_prose_fields_are_withheld_when_engine_is_missing_or_unadmitted() {
     let dir = tempfile::tempdir().unwrap();
     let store = DurableFileDeduplicationStore::open(dir.path(), &fixture_evaluator()).unwrap();
     let forged = serde_json::json!({
-        "format": "culprit.notify.v6",
+        "format": "culprit.notify.v7",
         "state": {
             "episodes": [],
+            "moments": [],
+            "troubles": {},
             "assessed_until": {},
             "findings": {},
             "regressions": {},

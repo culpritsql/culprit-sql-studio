@@ -323,6 +323,7 @@ impl Synthesizer for AffectedSession {
             display: description.display.clone(),
             entry,
             original_interval: None,
+            trouble: None,
             revision_reference: reference,
             victim_summary: messages.victim_summary.render(),
             earlier: None,

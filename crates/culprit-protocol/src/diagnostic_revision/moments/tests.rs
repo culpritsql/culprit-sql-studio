@@ -102,6 +102,10 @@ fn after_two_days_without_it_the_next_time_has_an_incident_of_its_own() {
     assert_eq!((counted(&next), next.moments_are_consistent()), ((2, "14", "15"), true));
     let known = EarlierMoments { id: once.id.clone(), last: run(12) };
     assert_eq!(next.moments_before(), Some(&known), "it says when it had happened before that");
+    // Whoever has told about the one before can tell that it's the same job.
+    let trouble = once.trouble_key().unwrap();
+    assert!(trouble.is_some() && next.trouble_key().unwrap() == trouble);
+    assert_eq!(incident(Signal::Waits).trouble_key().unwrap(), None);
     let changed = |change: &dyn Fn(&mut EarlierMoments)| {
         let mut next = next.clone();
         change(next.moments.as_mut().unwrap().before.as_mut().unwrap());

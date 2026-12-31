@@ -16,6 +16,8 @@ use culprit_model::{
     dialect::grammar::GrammarProfile,
     error_detail::DeliveryProblem,
     i18n::Message,
+    moment::{Happened, MomentTrouble},
+    valid_digest,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -33,6 +35,10 @@ pub struct DerivedIncident {
     pub display: DerivedDisplayContext,
     pub entry: IncidentHistoryEntry,
     pub original_interval: Option<TelemetryInterval>,
+    /// Only one that was over at once has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub trouble: Option<MomentTrouble>,
     pub revision_reference: DiagnosticEvidenceRef,
     pub victim_summary: String,
     pub case: DerivedCase,
@@ -53,6 +59,8 @@ struct DerivedIncidentWire {
     display: DerivedDisplayContext,
     entry: IncidentHistoryEntry,
     original_interval: Option<TelemetryInterval>,
+    #[serde(default)]
+    trouble: Option<MomentTrouble>,
     revision_reference: DiagnosticEvidenceRef,
     victim_summary: String,
     case: DerivedCase,
@@ -72,6 +80,7 @@ impl TryFrom<DerivedIncidentWire> for DerivedIncident {
             display: wire.display,
             entry: wire.entry,
             original_interval: wire.original_interval,
+            trouble: wire.trouble,
             revision_reference: wire.revision_reference,
             victim_summary: wire.victim_summary,
             case: wire.case,
@@ -89,6 +98,12 @@ impl DerivedIncident {
         std::iter::once(&self.revision_reference).chain(self.case.participants.evidence())
     }
 
+    /// How often its trouble happened and when. `None` for one that lasts.
+    pub fn happened(&self) -> Option<Happened> {
+        let (moments, trouble) = self.entry.moments.as_ref().zip(self.trouble.clone())?;
+        Some(Happened { trouble, times: moments.times, last: moments.last.at.clone() })
+    }
+
     pub fn key(&self) -> String {
         self.entry.revision_id.clone()
     }
@@ -101,6 +116,7 @@ impl DerivedIncident {
             && valid_prose(&self.verification)
             && self.has_recorded_wording()
             && self.case.is_valid()
+            && self.trouble.as_ref().is_none_or(|trouble| valid_digest(&trouble.key) && self.entry.moments.is_some())
             && self.original_interval.as_ref().is_none_or(|interval| {
                 label(&interval.native_id)
                     && utc(&interval.from)

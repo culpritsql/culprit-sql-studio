@@ -14,10 +14,10 @@ use culprit_model::{
     Digest, UtcInstant,
     ledger::{EarlierPages, HourPage},
     locate_error,
-    plan::deadlock::Deadlock,
+    plan::deadlock::{Deadlock, DeadlockGroup},
 };
 use culprit_protocol::DeadlockEvent;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Puts them into the snapshot. `earlier` has the hours before, and only with them somebody knows more than this read.
 pub(super) fn read(
@@ -38,6 +38,23 @@ pub(super) fn read(
     };
     snapshot.deadlocks = report;
     Ok(seen)
+}
+
+/// What makes the report of this row the same as another one: which deadlocks it has, however often it has each of them.
+/// Only their patterns and names. A text that isn't a name could be anything of a statement, so it's left out.
+pub(in crate::retained_synthesis) fn groups_of_row(
+    original: &NativeProjection<'_>,
+    position: usize,
+    engine: RetainedAccess<'_>,
+) -> Result<BTreeSet<DeadlockGroup>> {
+    let event = events(original).nth(position).ok_or_else(|| locate_error!(invalid()))??;
+    let owner = engine.owner();
+    let named = |deadlock: &Deadlock| {
+        let mut group = deadlock.group();
+        group.share(owner.grammar());
+        group
+    };
+    Ok(original.source().retained_deadlocks(owner)?.deadlocks(event)?.iter().map(named).collect())
 }
 
 /// How often the deadlock of this report came back in the day until then, and how often this report has it. Of several, it's

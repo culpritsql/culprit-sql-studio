@@ -219,6 +219,9 @@ impl NotificationSink for GitHubIssueSink {
             if event.transition.is_resolution() {
                 let goes_on = event.transition == AlertTransition::GoesOn;
                 issues.close(number, goes_on.then(|| markdown_paragraph(&event.summary)).as_deref()).await?;
+            } else if event.transition == AlertTransition::Happened {
+                // Nobody closes the issue of something that was over at once. The next message about it has to be seen.
+                issues.comment(number, &markdown_paragraph(&event.summary)).await?;
             }
             return Ok(receipt(200, Some(number), None));
         }

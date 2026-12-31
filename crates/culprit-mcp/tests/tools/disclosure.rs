@@ -1167,6 +1167,7 @@ impl SweepWarehouse {
                 },
                 entry,
                 original_interval: None,
+                trouble: None,
                 revision_reference: ref_a.clone(),
                 victim_summary: messages.victim_summary.render(),
                 earlier: None,

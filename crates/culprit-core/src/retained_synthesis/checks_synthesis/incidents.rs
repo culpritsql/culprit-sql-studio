@@ -240,10 +240,11 @@ pub(super) fn project(
         let episode = &revision.episode;
         let own = refused.get(&revision.id).map(|captures| explanations.refusing(captures.clone()));
         let answered = own.as_ref().unwrap_or(explanations).for_replay(replay, episode)?;
-        let Answered { explained: JudgedExplanation { explanation, verdict }, earlier, history, interval, mut refused } =
-            answered;
+        let Answered { explained, earlier, history, interval, trouble, mut refused } = answered;
+        let JudgedExplanation { explanation, verdict } = explained;
         let engine = replay.engine.id();
         let mut incident = explanation.finish(verdict, engine, entry, description, database.clone(), interval)?;
+        incident.trouble = trouble;
         // Which statement comes first is known only now.
         match usable(history.map(|history| history.waits_of(&incident.case)).transpose())? {
             Ok(Some(waits)) if !waits.is_empty() => incident.case.impact.shares = waits,

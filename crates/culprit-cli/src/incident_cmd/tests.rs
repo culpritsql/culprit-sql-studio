@@ -101,6 +101,7 @@ pub(crate) fn incident_report() -> culprit_core::IncidentReadReport {
         display: DerivedDisplayContext { connection_alias: "alias".into(), environment: None, database_name: None },
         entry,
         original_interval: None,
+        trouble: None,
         revision_reference: original,
         victim_summary: messages.victim_summary.render(),
         earlier: None,

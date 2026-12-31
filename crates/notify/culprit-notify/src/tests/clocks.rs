@@ -276,7 +276,7 @@ fn a_complete_assessment_must_be_newer_to_resolve_and_prevents_reopening_on_repl
     let path = dir.path().join("notify-dedup.json");
     let bytes = std::fs::read(&path).unwrap();
     let mut saved: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(saved["format"], "culprit.notify.v6");
+    assert_eq!(saved["format"], "culprit.notify.v7");
     assert_eq!(saved["state"]["assessed_until"]["res-1"], LATER);
     let mut replayed = store.load().unwrap().state;
     saved["format"] = "culprit.notify.v4".into();

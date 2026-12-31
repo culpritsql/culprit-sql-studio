@@ -5,12 +5,13 @@ use super::one_target::{
     QUIET_POLLS, SERVER, SHOP, about_the_trouble, shop, waits_for_a_lock, waits_for_memory, watching, whole_server,
     works_in,
 };
-use super::scripted_server::{ENTERPRISE, Row, Server, Wait, string, with_open_transaction};
+use super::scripted_deadlock::{Party, ScriptedDeadlock};
+use super::scripted_server::{Collector, ENTERPRISE, Row, Server, Wait, string, with_open_transaction};
 use culprit_collector::clock;
 use culprit_mssql::row::{NativeRow, Val};
 use culprit_notify::{
-    AlertBatchInput, AlertEvaluationPolicy, AlertEvaluator, AlertTransition, DeduplicationState, IncidentAlertInput,
-    SanitizedAlertEvent,
+    AlertBatchInput, AlertCategory, AlertEvaluationPolicy, AlertEvaluator, AlertTransition, DeduplicationState,
+    IncidentAlertInput, SanitizedAlertEvent,
 };
 use std::collections::BTreeMap;
 
@@ -96,6 +97,7 @@ fn newest(rows: &[Row]) -> Vec<IncidentAlertInput> {
             verification: String::new(),
             goes_on_at: other.map(|other| string(other, "ConnectionAlias").to_owned()),
             goes_on_in,
+            happened: row["Happened"].as_str().map(|happened| serde_json::from_str(happened).unwrap()),
         }
     };
     heads.values().map(input).collect()
@@ -106,19 +108,23 @@ fn said_of(events: &[SanitizedAlertEvent], connection: &str) -> Vec<AlertTransit
     events.iter().filter(|event| event.resource_alias == connection).map(|event| event.transition).collect()
 }
 
+/// What the notifier says after these polls, with everything that the collector has delivered until then.
+async fn said_after(collector: &Collector, polls: usize, state: &mut DeduplicationState) -> Vec<SanitizedAlertEvent> {
+    collector.polls(polls).await;
+    collector.delivers_the_rest().await;
+    let incidents = newest(&collector.delivered().await.incidents);
+    let evaluated_at = clock::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let batch = AlertBatchInput { evaluated_at, incidents, ..Default::default() };
+    let roster = std::sync::Arc::new(culprit_portable_roster::builtin_roster());
+    AlertEvaluator::new_in(AlertEvaluationPolicy::default(), roster).unwrap().evaluate(&batch, state).unwrap()
+}
+
 /// What each run of the notifier says. The first runs after so many polls, the next after so many.
 async fn runs(servers: Vec<Server>, after: &[usize]) -> Vec<Vec<SanitizedAlertEvent>> {
     let collector = watching(servers).await;
-    let roster = std::sync::Arc::new(culprit_portable_roster::builtin_roster());
-    let evaluator = AlertEvaluator::new_in(AlertEvaluationPolicy::default(), roster).unwrap();
     let (mut state, mut said) = (DeduplicationState::default(), vec![]);
     for polls in after {
-        collector.polls(*polls).await;
-        collector.delivers_the_rest().await;
-        let incidents = newest(&collector.delivered().await.incidents);
-        let evaluated_at = clock::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
-        let batch = AlertBatchInput { evaluated_at, incidents, ..Default::default() };
-        said.push(evaluator.evaluate(&batch, &mut state).unwrap());
+        said.push(said_after(&collector, *polls, &mut state).await);
     }
     said
 }
@@ -152,4 +158,50 @@ async fn a_shortage_of_a_server_is_resolved_once_and_not_in_each_of_its_database
     assert!(taken.summary.contains("goes on with what was reported on mail, shop and stock."), "{taken:?}");
     let goes_on = events.iter().find(|event| event.transition == AlertTransition::GoesOn).unwrap();
     assert!(goes_on.summary.contains("It goes on in the incident of server"), "{goes_on:?}");
+}
+
+/// Each deadlock is an incident of its own. Somebody hears of the first one between the same tables, and at once of another
+/// one between other tables. The statements have another customer each time, and that changes nothing.
+#[tokio::test(start_paused = true)]
+async fn a_deadlock_that_comes_back_is_told_once_and_another_one_at_once() {
+    let mut server = Server::new(SHOP, vec![]);
+    server.deadlocks = Some(vec![]);
+    let collector = watching(vec![server]).await;
+    let party = |session, sql, row| Party { session, hash: "00000000000000D3", sql, sent: None, row };
+    let deadlock = |(object, sql)| ScriptedDeadlock {
+        at: clock::now() + chrono::TimeDelta::seconds(20),
+        object,
+        parties: vec![party(81, sql, "8194443284a0"), party(82, sql, "61a06abd401c")],
+    };
+    let anna = "UPDATE dbo.carts SET pages = 1 WHERE mail = 'anna@example.com'";
+    let ben = "UPDATE dbo.carts SET pages = 1 WHERE mail = 'ben@example.com'";
+    let (mut state, mut said) = (DeduplicationState::default(), vec![]);
+    // What happens before each run of the notifier.
+    for new in [
+        vec![("dbo.carts", anna)],
+        vec![("dbo.carts", ben)],
+        vec![("dbo.carts", anna), ("dbo.stock_days", anna)],
+        vec![("dbo.carts", ben)],
+    ] {
+        let polls = {
+            let mut servers = collector.servers.lock().unwrap();
+            let server = servers.get_mut(SHOP).unwrap();
+            server.deadlocks.as_mut().unwrap().extend(new.into_iter().map(deadlock));
+            server.censuses + 3
+        };
+        let events = said_after(&collector, polls, &mut state).await;
+        assert!(!format!("{events:?} {state:?}").contains("example.com"), "{events:#?}");
+        let is_told = |event: &SanitizedAlertEvent| {
+            (event.category, event.transition) == (AlertCategory::Deadlock, AlertTransition::Happened)
+        };
+        assert!(events.iter().all(is_told), "{events:#?}");
+        said.push(events.len());
+    }
+    assert_eq!(said, [1, 0, 1, 0], "{state:#?}");
+
+    // All of them are incidents, and only the table tells one trouble from the other. A route can pick out deadlocks.
+    let incidents = newest(&collector.delivered().await.incidents);
+    let troubles: std::collections::BTreeSet<_> =
+        incidents.iter().map(|incident| incident.happened.as_ref().unwrap().trouble.key.as_str()).collect();
+    assert_eq!((incidents.len(), troubles.len()), (5, 2), "{incidents:#?}");
 }

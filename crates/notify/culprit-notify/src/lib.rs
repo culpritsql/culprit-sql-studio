@@ -54,6 +54,11 @@ pub enum AlertCategory {
 }
 
 impl AlertCategory {
+    /// A deadlock is an incident too. So a route for incidents has all of them, and one for deadlocks has only these.
+    fn is_part_of(self, named: Self) -> bool {
+        self == named || self == Self::Deadlock && named == Self::Incident
+    }
+
     pub fn slug(self) -> &'static str {
         match self {
             Self::Incident => "incident",
@@ -72,6 +77,8 @@ pub enum AlertTransition {
     Resolved,
     /// Another incident follows the same trouble from here on. This alert closes, and nothing has got better.
     GoesOn,
+    /// It was over at once, so nothing closes this alert.
+    Happened,
     AvailabilityDegraded,
     AvailabilityRecovered,
 }
@@ -275,7 +282,7 @@ fn valid_route_name(name: &str) -> bool {
 
 impl NotificationRoute {
     pub fn matches(&self, event: &SanitizedAlertEvent) -> bool {
-        if !self.categories.contains(&event.category) {
+        if !self.categories.iter().any(|named| event.category.is_part_of(*named)) {
             return false;
         }
         if event.transition.is_resolution() {

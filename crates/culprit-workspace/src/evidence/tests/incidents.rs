@@ -118,6 +118,7 @@ fn incident(
         display: description.display.clone(),
         entry: entry.clone(),
         original_interval: None,
+        trouble: None,
         revision_reference: entry.original.clone().unwrap(),
         victim_summary: entry.title.to_string(),
         earlier: None,

@@ -38,7 +38,8 @@ pub use history::{
     episode_id,
 };
 mod moments;
-pub use moments::{EarlierMoments, Moment, MomentTime, Moments};
+pub use culprit_model::moment::MomentTime;
+pub use moments::{EarlierMoments, Moment, Moments};
 mod not_followed;
 pub use not_followed::{EarlierIncident, HOURS_TO_NAME_THE_EARLIER, NotFollowed};
 mod often;

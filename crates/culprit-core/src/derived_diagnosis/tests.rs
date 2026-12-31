@@ -172,6 +172,7 @@ pub(crate) fn incident() -> DerivedIncident {
         display: display(),
         entry,
         original_interval: None,
+        trouble: None,
         revision_reference: reference,
         victim_summary: messages.victim_summary.render(),
         earlier: None,

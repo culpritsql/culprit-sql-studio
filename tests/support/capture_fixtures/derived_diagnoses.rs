@@ -389,6 +389,7 @@ fn from_history(
         display: display.clone(),
         entry,
         original_interval: None,
+        trouble: None,
         revision_reference,
         victim_summary: messages.victim_summary.render(),
         case: DerivedCase::new(unestablished(Confidence::Low), vec![], participants),

@@ -155,6 +155,7 @@ mod tests {
             display: DerivedDisplayContext { connection_alias: "alias".into(), environment: None, database_name: None },
             entry: history.entries[0].clone(),
             original_interval: None,
+            trouble: None,
             revision_reference: evidence("55"),
             victim_summary: messages.victim_summary.render(),
             earlier: None,

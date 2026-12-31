@@ -263,6 +263,10 @@ impl DiagnosticSignal {
         Self::Engine(signal.into())
     }
 
+    pub(crate) fn is_deadlock(&self) -> bool {
+        matches!(self, Self::OriginalObservation { condition: DiagnosticOriginalCondition::DeadlockEvent, .. })
+    }
+
     pub(crate) fn of_its_engine(&self) -> Option<&EngineSignal> {
         match self {
             Self::Engine(signal) => Some(signal),

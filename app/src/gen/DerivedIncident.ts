@@ -7,6 +7,7 @@ import type { DiagnosticEvidenceRef } from "./DiagnosticEvidenceRef";
 import type { Engine } from "./Engine";
 import type { IncidentDatabaseSelector } from "./IncidentDatabaseSelector";
 import type { IncidentHistoryEntry } from "./IncidentHistoryEntry";
+import type { MomentTrouble } from "./MomentTrouble";
 import type { TelemetryInterval } from "./TelemetryInterval";
 
 export type DerivedIncident = { analysis_id: string, 
@@ -14,7 +15,11 @@ export type DerivedIncident = { analysis_id: string,
  * The engine of the server that it happened on. A reader has only this record, and some of what a client reports
  * means something on one engine only.
  */
-engine: Engine, database: IncidentDatabaseSelector | null, display: DerivedDisplayContext, entry: IncidentHistoryEntry, original_interval: TelemetryInterval | null, revision_reference: DiagnosticEvidenceRef, victim_summary: string, case: DerivedCase, 
+engine: Engine, database: IncidentDatabaseSelector | null, display: DerivedDisplayContext, entry: IncidentHistoryEntry, original_interval: TelemetryInterval | null, 
+/**
+ * Only one that was over at once has it.
+ */
+trouble?: MomentTrouble, revision_reference: DiagnosticEvidenceRef, victim_summary: string, case: DerivedCase, 
 /**
  * Named if a part of the case was seen in originals that this analysis couldn't read any more.
  */

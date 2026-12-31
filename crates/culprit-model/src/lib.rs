@@ -54,6 +54,7 @@ pub mod ledger;
 pub mod limits;
 pub mod live_values;
 pub mod measurement;
+pub mod moment;
 mod named_fields;
 pub mod native_counters;
 pub mod native_failures;

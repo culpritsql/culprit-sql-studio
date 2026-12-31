@@ -352,6 +352,9 @@ Rows whose time of arrival isn't known, such as those from before the upgrade to
 - **An incident that was over in a moment**, such as a deadlock or a failed job, is told once too, unless it happened more
   than 24 hours before it arrived. If it was too old and happens again, it's told then. `SeenFrom` and `SeenUntil` say when
   it happened for the first and for the last time. If the server gives no time in UTC, they say when Culprit read it.
+  `Happened` says how many `times` it happened within this incident and the `last` time as the server gives it. All
+  incidents about the same trouble have the same `trouble.key`, and `trouble.is_deadlock` tells whether it is a deadlock.
+  `culprit collect notify` takes this column as `happened`.
 - **An incident that goes on in another one** isn't over. A shortage of a whole server that a database saw first goes on
   in the incident of its server. `IncidentWindow` and `IncidentHistory` then have the ID of the other incident in
   `GoesOnIn` and its connection in `GoesOnAt`. If both arrive within one window, only the other one is told. If the first

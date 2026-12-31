@@ -95,6 +95,20 @@ async fn an_issue_whose_incident_goes_on_elsewhere_says_so_before_it_closes() {
     assert_eq!(sent(2), json!({ "state": "closed", "state_reason": "not_planned" }));
 }
 
+/// Nobody closes the issue of a deadlock by itself. If it's still open two days later, the next message has to be seen there.
+#[tokio::test]
+async fn an_open_issue_gets_a_comment_when_something_that_was_over_at_once_happens_again() {
+    let marker =
+        GitHubIssueSink::fingerprint_marker(&event("shop", AlertTransition::Happened, AlertSeverity::High).dedup_key);
+    let transport = RecordedTransport::with_replies([
+        reply(200, json!([{ "number": 31, "body": marker, "labels": [{ "name": "culprit" }] }])),
+        reply(201, json!({"id":1})),
+    ]);
+    let receipt = deliver(AlertTransition::Happened, &transport).await.unwrap();
+    assert_eq!(receipt.external_id.as_deref(), Some("31"));
+    assert_requests(&transport, &[(HttpMethod::Get, OPEN_ISSUES), (HttpMethod::Post, "issues/31/comments")]);
+}
+
 async fn deliver(transition: AlertTransition, transport: &dyn NotificationTransport) -> Result<SinkDeliveryReceipt> {
     GitHubIssueSink::new()
         .deliver(

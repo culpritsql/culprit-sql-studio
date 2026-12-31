@@ -3,7 +3,9 @@ use super::{DerivedIncident, Explanation, Result};
 use crate::retained_synthesis::LaterHistory;
 use culprit_checks::case::{CaseExplanation, CasePart, JudgedExplanation};
 use culprit_evidence::original_projection::usable;
-use culprit_model::{Error, TelemetryInterval, derived_diagnosis::DerivedClaimKind, i18n::Message};
+use culprit_model::{
+    Error, TelemetryInterval, derived_diagnosis::DerivedClaimKind, i18n::Message, moment::MomentTrouble,
+};
 
 /// The finished answer, and why some of its parts are missing.
 pub(in crate::retained_synthesis::checks_synthesis) struct Answered<'a> {
@@ -13,6 +15,8 @@ pub(in crate::retained_synthesis::checks_synthesis) struct Answered<'a> {
     pub history: Option<LaterHistory<'a>>,
     /// The hour of a query history that showed the incident last.
     pub interval: Option<TelemetryInterval>,
+    /// Only an incident that was over at once has it.
+    pub trouble: Option<MomentTrouble>,
     pub refused: Vec<Error>,
 }
 
