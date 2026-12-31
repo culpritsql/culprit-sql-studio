@@ -51,7 +51,7 @@ impl<D, Settings, Request, Blocking, Scope, Fact: SampleScope>
                 // something earlier.
                 let begins_later = parse_utc_instant(&history.from).is_ok_and(|begin| begin > from);
                 if begins_later {
-                    return Err(locate_error!(invalid_page(), "telemetry.request.history_window_matches"));
+                    return Err(locate_error!(invalid_page(), "telemetry.request.event_window_begins_in_time"));
                 }
                 return Self::names_its_source(source);
             }
