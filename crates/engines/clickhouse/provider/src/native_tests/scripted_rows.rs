@@ -24,9 +24,9 @@ async fn a_real_server_has_every_column_and_every_error_that_the_scripted_ones_a
     let answers = all_answers().await;
     // Who it is and what it shows, both logs, the statements and the one run.
     assert!(answers.len() >= 8, "only {} statements have a row", answers.len());
-    let plans =
-        "SELECT count() FROM system.columns WHERE database='system' AND table='query_log' AND name='query_plan'";
-    let records_plans = provider.run(plans, 1).await.unwrap().rows != [["0"]];
+    let plans = "SELECT count() > 0 FROM system.columns \
+                 WHERE database='system' AND table='query_log' AND name='query_plan' AND type='JSON'";
+    let records_plans = provider.run(plans, 1).await.unwrap().rows == [[1]];
     let mut wrong = vec![];
     for (sql, (values, rows)) in answers {
         // The driver asks a server for the plans of its queries only if it records them. The scripted one does.
