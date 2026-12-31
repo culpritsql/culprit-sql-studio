@@ -271,6 +271,14 @@ fn reason(gap: ListGap) -> MissingReason {
     }
 }
 
+/// Why the locks were read without the whole list. If the queue isn't clearly short, the server says that it did without the
+/// list, although it can have given it. Whoever stands in front of the request proves that it did.
+fn gap_of_locks(rosters: [&edges::Roster; 2]) -> Option<ListGap> {
+    rosters
+        .into_iter()
+        .find_map(|roster| roster.gap().filter(|gap| !matches!(gap, ListGap::LeftOut { .. }) || roster.lists_nobody()))
+}
+
 /// Why the answer may not name everybody who was in the way. Whoever is missing in InnoDB's list can have a row or wait for
 /// one. It says nothing about the lock of a request that waits for a table.
 fn missing_holder(
@@ -281,7 +289,7 @@ fn missing_holder(
     let missing = unnamed(rosters, looks, focus);
     let lists_nobody = rosters.iter().all(|roster| roster.lists_nobody());
     let waits_for_a_table = looks.iter().any(|look| look.rows.iter().any(waits_for_metadata));
-    let gap = rosters.iter().find_map(|roster| roster.gap());
+    let gap = gap_of_locks(rosters);
     gap.filter(|_| !waits_for_a_table && (missing.is_some() || lists_nobody)).map(reason).or(missing)
 }
 
@@ -358,7 +366,7 @@ async fn observe<R: QueryRead>(
     ordered(&first.at, &end.at)?;
     let request_end = participants::request_state(&end, focus);
     let unnamed = missing_holder([&rosters.before, &rosters.after], [&root, &end], focus);
-    let gap_of_locks = rosters.before.gap().or(rosters.after.gap());
+    let gap_of_locks = gap_of_locks([&rosters.before, &rosters.after]);
     let left_out = rosters.before.left_out().min(rosters.after.left_out());
     let (frame, status) =
         edges::correlate(root, first.clone(), &end, rosters, selection.limited, focus, budget.max_snapshot_rows)?;
