@@ -191,7 +191,7 @@ pub(crate) fn decode_page(
             break;
         }
         let position = row.position;
-        let Ok(row) = row.into_feed_observation() else {
+        let Ok(row) = row.into_observation() else {
             first_issue = Some(position);
             break;
         };

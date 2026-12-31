@@ -143,7 +143,7 @@ fn line_at(code: &str, at: &str) -> String {
     format!(
         "{}\n",
         json!({"timestamp":at,"error_severity":"ERROR","pid":77,"state_code":code,
-        "message":"private-canary","statement":"SELECT payroll_secret FROM hidden_table","detail":"private-canary"})
+        "message":"private-canary","statement":"SELECT pay FROM staff WHERE name='private-canary'","detail":"private-canary"})
     )
 }
 pub fn position(manifest: &CollectionManifest) -> FileFeedPosition {

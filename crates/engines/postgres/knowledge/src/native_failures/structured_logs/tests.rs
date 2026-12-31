@@ -218,15 +218,28 @@ fn csv_quoted_multiline_and_quotes_are_framed_as_one_native_record() {
     let mut value = native("53200");
     value["statement"] = json!("SELECT 'comma, quote\" and\nnewline' FROM items");
     value["detail"] = json!("native detail\r\nsecond line");
-    value["connection_from"] = json!("[2001:db8::1]:54320");
+    value["connection_from"] = json!("2001:db8::1:54320");
     let input = format!("{}\r\n{}\n", csv_record(&value), csv_record(&value));
     let batch = parse(input.as_bytes(), PostgresLogFormat::Csv, NativeLogLimits::default()).unwrap();
     assert!(batch.input_complete());
     assert_eq!(batch.records.len(), 2);
     assert_eq!(batch.records[0].statement.as_deref(), value["statement"].as_str());
     assert_eq!(batch.records[0].detail.as_deref(), Some("native detail\r\nsecond line"));
-    assert_eq!(batch.records[0].connection_from.as_deref(), Some("[2001:db8::1]:54320"));
-    assert_eq!(batch.records[0].client.host, None, "host:port is not guessed into a host identity");
+    assert_eq!(batch.records[0].client.host.as_deref(), Some("2001:db8::1"));
+}
+
+#[test]
+fn both_formats_name_the_host_without_its_port() {
+    for (host, port) in [("app-7.shop.test", ":54320"), ("192.0.2.7", ":1"), ("2001:db8::1", ":54320"), ("[local]", "")]
+    {
+        let mut value = native("53200");
+        value["remote_host"] = json!(host);
+        value["connection_from"] = json!(format!("{host}{port}"));
+        let csv = parse(csv_record(&value).as_bytes(), PostgresLogFormat::Csv, NativeLogLimits::default()).unwrap();
+        for record in [&json_batch(&[value]).records[0], &csv.records[0]] {
+            assert_eq!(record.client.host.as_deref(), Some(host));
+        }
+    }
 }
 
 #[test]
@@ -315,25 +328,6 @@ fn localized_missing_or_partial_graph_does_not_erase_the_native_deadlock_conditi
         assert_eq!(batch.records[0].kind, PostgresFailureKind::Deadlock);
         assert!(batch.records[0].deadlock.is_none());
     }
-}
-
-#[test]
-fn scheduled_projection_retains_the_deadlock_edges_and_omits_all_participant_sql() {
-    let mut value = native("40P01");
-    value["detail"] = json!(DETAIL);
-    value["statement"] = json!("UPDATE private_relation SET secret = 7");
-    let captured = json_batch(&[value]).records.pop().unwrap().into_feed_observation().unwrap();
-    assert!(matches!(
-        captured.statement,
-        culprit_model::plan::DefinitionPayload::Unavailable {
-            reason: culprit_model::plan::PayloadUnavailable::NotCollected
-        }
-    ));
-    let graph = captured.deadlock.unwrap();
-    assert_eq!(graph.resources.len(), 2);
-    assert!(graph.processes.iter().all(|process| process.statement.is_none()));
-    let projected = serde_json::to_string(&graph).unwrap();
-    assert!(!projected.contains("private_relation") && !projected.contains("UPDATE"));
 }
 
 #[test]

@@ -3486,8 +3486,9 @@ it archives that original. A fresh collector volume resumes at the archived boun
 resume, the source mount must present the same filesystem identity for the open segment. Copying that
 segment to a different file causes the collector to stop and retain the checkpoint. Preserve the source
 files until archival if the collector volume may be lost. SQLSTATE, native event time when qualified, and
-validated deadlock edges survive replay. Statement text and free-form messages are omitted from scheduled
-observations.
+validated deadlock edges survive replay. A failure names the login, the application, the host and the database, and it
+shows the statement without its values. Culprit keeps nothing of the message, its detail, its context and its hint,
+because these can repeat a value of a table.
 
 ## Other provider source coverage
 

@@ -1,5 +1,8 @@
 use super::*;
-use culprit_model::{error_detail::CollectionStop, plan::NativeLogLimits};
+use culprit_model::{
+    error_detail::CollectionStop,
+    plan::{DefinitionPayload, NativeLogLimits},
+};
 use culprit_protocol::{
     own_failures::OwnFailures,
     own_logs::{LogRecords, SuppliedLog},
@@ -68,6 +71,25 @@ fn a_page_of_a_log_ends_behind_its_last_whole_record() {
         }
         assert_ne!(ended.rows[0].0, ended.rows[1].0);
     }
+}
+
+/// A value can also stand in the message, its detail, its context and its hint. None of these goes on.
+#[test]
+fn a_followed_log_shows_the_statement_without_its_values_and_who_ran_it() {
+    let record = r#"{"timestamp":"2026-11-29 12:00:00 UTC","error_severity":"ERROR","state_code":"23505","user":"batch",
+        "dbname":"shop","application_name":"nightly-import","remote_host":"192.0.2.7","message":"m private@example.test",
+        "detail":"Key (email)=(private@example.test) already exists.","context":"c private@example.test",
+        "hint":"h private@example.test","statement":"INSERT INTO people (email) VALUES ('private@example.test')"}"#;
+    let page = page("json", &format!("{}\n", record.replace('\n', "")), false, "2026-11-29T12:00:00Z").unwrap();
+    let [(_, fact)] = page.rows.as_slice() else { panic!("one failure") };
+    let failed = crate::native_failures::recorded_failure(fact.event().unwrap());
+    let DefinitionPayload::Available { text, .. } = failed.statement.unwrap() else { panic!("its statement") };
+    assert_eq!(text, "INSERT INTO people (email) VALUES ('?')");
+    let client = failed.client.unwrap();
+    let who = [&client.user, &client.application, &client.host].map(|name| name.as_deref().unwrap());
+    assert_eq!((who, failed.database), (["batch", "nightly-import", "192.0.2.7"], Some("shop")));
+    let saved = serde_json::to_string(fact.event().unwrap()).unwrap();
+    assert!(!saved.contains("private"), "{saved}");
 }
 
 #[test]

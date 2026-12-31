@@ -7,7 +7,7 @@ use crate::collector::{
 use culprit_model::{
     error_detail::CollectionStop,
     identity::{NativeIdentity, SharedResourceIdentity},
-    plan::{DefinitionPayload, PayloadUnavailable, digest},
+    plan::digest,
 };
 use culprit_protocol::{CollectionSubject, FileFeedPosition, SourceWorkState, own_logs::LogPage};
 use std::fs;
@@ -83,7 +83,7 @@ fn a_decoder_keeps_its_saved_form_and_names_a_log_that_can_be_followed() {
 }
 
 #[tokio::test]
-async fn rotation_and_restart_resume_exactly_at_complete_records_and_never_export_sql() {
+async fn rotation_and_restart_resume_exactly_at_complete_records_and_never_export_a_value() {
     let fixture = Fixture::new();
     let first = line("53200");
     let last = line("40001");
@@ -100,8 +100,8 @@ async fn rotation_and_restart_resume_exactly_at_complete_records_and_never_expor
         fixture.path("outbox/captures").join(manifest.capture.observation_id).join(&manifest.files[0].file),
     )
     .unwrap();
-    assert!(data.contains("53200") && data.contains("not-collected"));
-    assert!(!data.contains("payroll_secret") && !data.contains("private-canary"));
+    assert!(data.contains("53200"));
+    assert!(data.contains("SELECT pay FROM staff WHERE name='?'") && !data.contains("private-canary"));
     drop(outbox);
     let mut outbox =
         Outbox::open(crate::collector::capture::test_capture_admission(), &fixture.path("outbox")).unwrap();
@@ -258,10 +258,7 @@ async fn real_postgres_rotation_preserves_each_native_sqlstate_once_per_format()
                     panic!("native PostgreSQL event")
                 };
                 assert!(event.timestamp_utc.is_some());
-                assert!(matches!(
-                    event.statement,
-                    DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }
-                ));
+                assert!(event.statement.is_available());
                 seen.push(event.sql_state.clone());
             }
         }

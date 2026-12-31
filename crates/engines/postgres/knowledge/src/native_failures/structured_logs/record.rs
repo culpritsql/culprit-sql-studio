@@ -74,7 +74,6 @@ pub struct PostgresLogRecord {
     pub leader_process_id: Option<String>,
     pub backend_type: Option<String>,
     pub client: ActivityClient,
-    /// CSV supplies the native client host:port field as one opaque value; it is not parsed as a host identity.
     pub connection_from: Option<String>,
     pub remote_port: Option<String>,
     pub message: Option<String>,
@@ -90,19 +89,6 @@ impl PostgresLogRecord {
     pub fn into_observation(self) -> Result<PostgresLogFailureObservation> {
         let grammar = PROFILE.grammar();
         let statement = statement_payload(self.statement.as_deref(), grammar);
-        self.export(statement, |sql| Some(redact_sql_for_grammar(sql, grammar)))
-    }
-
-    /// The scheduled reader retains native lock edges and SQLSTATE, with SQL omitted at both locations.
-    pub fn into_feed_observation(self) -> Result<PostgresLogFailureObservation> {
-        self.export(DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }, |_| None)
-    }
-
-    fn export(
-        self,
-        statement: DefinitionPayload,
-        redact_statement: impl Fn(&str) -> Option<String>,
-    ) -> Result<PostgresLogFailureObservation> {
         let mut observation = PostgresLogFailureObservation {
             position: self.position,
             timestamp: self.timestamp,
@@ -126,7 +112,7 @@ impl PostgresLogRecord {
         if !observation.is_valid() {
             return Err(CollectionStop::InvalidPage.error());
         }
-        observation.deadlock = self.deadlock.and_then(|graph| safe_graph(graph, redact_statement).ok());
+        observation.deadlock = self.deadlock.and_then(|graph| safe_graph(graph, grammar).ok());
         if !observation.is_valid() {
             // Graph qualification is separate from the positive native SQLSTATE. Unsupported DETAIL must never
             // discard a valid failure condition, its native context or its separately redacted statement.
@@ -142,7 +128,7 @@ fn statement_payload(statement: Option<&str>, grammar: &GrammarProfile) -> Defin
     })
 }
 
-fn safe_graph(graph: Deadlock, redact_statement: impl Fn(&str) -> Option<String>) -> Result<PostgresLogDeadlock> {
+fn safe_graph(graph: Deadlock, grammar: &GrammarProfile) -> Result<PostgresLogDeadlock> {
     let mut resources = Vec::with_capacity(graph.resources.len());
     for resource in graph.resources {
         let ([holder], [waiter]) = (resource.holders.as_slice(), resource.waiters.as_slice()) else {
@@ -166,7 +152,7 @@ fn safe_graph(graph: Deadlock, redact_statement: impl Fn(&str) -> Option<String>
                 process_id: process.id,
                 victim: process.victim,
                 wait_mode: process.wait_mode,
-                statement: process.statement.as_deref().and_then(&redact_statement),
+                statement: process.statement.as_deref().map(|sql| redact_sql_for_grammar(sql, grammar)),
             })
             .collect(),
         resources,
@@ -224,6 +210,14 @@ fn integer(
     }
 }
 
+/// The CSV log has the host and the port in one field. A connection over a socket of the server has no port.
+fn host_of(connection_from: &str) -> &str {
+    match connection_from.rsplit_once(':') {
+        Some((host, port)) if port.parse::<u16>().is_ok() => host,
+        _ => connection_from,
+    }
+}
+
 pub(super) fn decode(fields: Fields) -> std::result::Result<Option<PostgresLogRecord>, NativeLogProblem> {
     // jsonlog omits the zero-valued successful-completion code. csvlog writes it explicitly.
     if !fields.contains_key("state_code")
@@ -246,6 +240,8 @@ pub(super) fn decode(fields: Fields) -> std::result::Result<Option<PostgresLogRe
     let detail = optional_text(&fields, "detail")?;
     let context = optional_text(&fields, "context")?;
     let statement = optional_text(&fields, "statement")?;
+    let connection_from = optional_text(&fields, "connection_from")?;
+    let host = optional_text(&fields, "remote_host")?.or_else(|| Some(host_of(connection_from.as_deref()?).to_owned()));
     let deadlock = if kind == PostgresFailureKind::Deadlock {
         detail.as_deref().and_then(|detail| {
             parse_deadlock_details(
@@ -282,9 +278,9 @@ pub(super) fn decode(fields: Fields) -> std::result::Result<Option<PostgresLogRe
         client: ActivityClient {
             application: optional_text(&fields, "application_name")?.map(ClientName::from),
             user: optional_text(&fields, "user")?.map(ClientName::from),
-            host: optional_text(&fields, "remote_host")?.map(ClientName::from),
+            host: host.map(ClientName::from),
         },
-        connection_from: optional_text(&fields, "connection_from")?,
+        connection_from,
         remote_port: integer(&fields, "remote_port", IntegerKind::Port)?,
         message: optional_text(&fields, "message")?,
         detail,

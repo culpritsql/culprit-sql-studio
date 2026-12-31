@@ -70,7 +70,7 @@ pub fn recorded_failure(row: &log::PostgresLogFailureObservation) -> RecordedFai
         session: row.process_id.as_deref(),
         lock,
         statement: Some(&row.statement),
-        client: None,
+        client: Some(&row.client),
         deadlock: row.deadlock_graph(),
     }
 }
