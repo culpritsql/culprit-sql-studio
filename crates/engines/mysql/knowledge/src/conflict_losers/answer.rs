@@ -84,9 +84,9 @@ impl ConflictLosersAnswer {
 
     fn who(&self) -> Message {
         let ConflictLosers { trace, from, started_at, losers, .. } = &self.found;
-        // Both servers write an account like this.
+        // Both servers write an account like this. As a name, because a stored sentence hides the address in a mere text.
         let accounts: Vec<_> = losers.iter().map(|loser| format!("{}@{}", loser.login, loser.host)).collect();
-        let (accounts, since) = (accounts.join(", "), |at: &String| MessageValue::Timestamp(at.clone()));
+        let (accounts, since) = (MessageValue::names(&accounts), |at: &String| MessageValue::Timestamp(at.clone()));
         match (trace, losers.is_empty()) {
             (ConflictTrace::RefusedByTheGroup, false) => {
                 message!("incident.mysql.conflict_losers.refused", account = accounts, since = since(from))

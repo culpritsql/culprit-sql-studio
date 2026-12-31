@@ -5,7 +5,10 @@ use crate::{
     reads::Flavor,
     source_question::{MysqlAnswer, MysqlPrerequisite},
 };
-use culprit_model::plan::digest;
+use culprit_model::{
+    plan::digest,
+    redact::{redact_message_values, redact_message_with},
+};
 use culprit_protocol::{CollectionTarget, NativeRecordIdentity, SourcePartition, batch_id};
 
 const OBSERVED: &str = "2026-12-26T07:05:02Z";
@@ -72,8 +75,20 @@ fn who_lost_is_likely_and_the_winner_stays_unknown() {
         let likely = |name| (DerivedPartKind::Login, name, DerivedPartProof::Likely);
         assert_eq!(named, [likely("app"), likely("report")], "each login once");
         let [who] = said(flavor, &accounts, SourceState::Collected).try_into().unwrap();
-        assert!(who.contains("app@10.0.0.7, app@10.0.0.8, report@10.0.0.9"), "{who}");
+        assert!(who.contains("app@10.0.0.7, app@10.0.0.8 and report@10.0.0.9"), "{who}");
         assert!(who.ends_with("doesn't record whose change won."), "{who}");
+    }
+}
+
+/// Without its address, nobody finds the client.
+#[test]
+fn a_stored_and_a_shared_report_show_the_whole_account() {
+    for flavor in [Flavor::Mysql, Flavor::Mariadb] {
+        let said = answer_of(flavor, "start", &[("app", "10.0.0.7")], SourceState::Collected).unwrap().words();
+        let (mut stored, mut shared) = (said.clone(), said.clone());
+        stored.iter_mut().for_each(|words| redact_message_values(words, &|_| "?".to_owned()));
+        shared.iter_mut().for_each(|words| redact_message_with(words, &mut |_, _| "?".to_owned()));
+        assert_eq!((stored, shared), (said.clone(), said));
     }
 }
 
