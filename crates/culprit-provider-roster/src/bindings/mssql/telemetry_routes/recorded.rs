@@ -230,12 +230,21 @@ async fn caught<T: Default>(played: impl Future<Output = culprit_model::Result<T
 /// The reads that a SQL Server of this release answers, as the recordings have it, and what is wrong with a recording. The
 /// others are for another product, or this release lacks what they or the reads before them ask for.
 pub(in crate::bindings::mssql) async fn answered_on(major: i64) -> (BTreeSet<&'static str>, Vec<String>) {
+    answers_to(OpenedBy::Somebody, major).await
+}
+
+/// A collector opens only what it schedules by itself.
+async fn answers_to(opened_by: OpenedBy, major: i64) -> (BTreeSet<&'static str>, Vec<String>) {
     let (mut answered, mut wrong) = (BTreeSet::new(), Vec::new());
-    for read in DECLARED {
+    let opens = |read: &&CaptureRead| match opened_by {
+        OpenedBy::Somebody => true,
+        OpenedBy::ACollector => read.builtin_safety && read.purpose == RecipePurpose::Baseline,
+    };
+    for read in DECLARED.iter().filter(opens) {
         for server in Recorded::of_release(read, major) {
             let answer = caught(async {
                 let request = question_of(read, &server, None).await?;
-                play(read, &request, (&server, OpenedBy::Somebody), None).await.answer.map(|_| true)
+                play(read, &request, (&server, opened_by), None).await.answer.map(|_| true)
             });
             match answer.await {
                 Ok(true) => _ = answered.insert(read.id),
@@ -476,6 +485,79 @@ async fn a_text_depends_on_the_columns_that_the_server_itself_has() {
 
 /// The releases of the servers that the live jobs start.
 const LIVE_RELEASES: [i64; 4] = [14, 15, 16, 17];
+
+const SOMEBODY: &str = "somebody";
+const A_COLLECTOR: &str = "a collector";
+
+/// What not every release answers that Microsoft maintains: who asks, the reads, where nobody gets an answer, and why.
+const NOT_ON: &[(&str, &[&str], &[i64], &str)] = &[
+    (
+        SOMEBODY,
+        &[
+            "mssql.blocking",
+            "mssql.blocking-statements",
+            "mssql.current-execution-profile",
+            "mssql.current-request-work",
+            "mssql.database-performance-counters",
+            "mssql.suspect-pages",
+            "mssql.table-memory",
+            "mssql.task-space",
+        ],
+        &[14, 15],
+        "nobody has asked an older server than SQL Server 2022 yet",
+    ),
+    (
+        SOMEBODY,
+        &[
+            "mssql.focused-page-task-holders",
+            "mssql.focused-page-wait-writers",
+            "mssql.focused-shared-tempdb-page-wait",
+            "mssql.shared-tempdb-page-wait-targets",
+        ],
+        &[14],
+        "SQL Server 2019 is the first one that says what a page belongs to",
+    ),
+    (SOMEBODY, &["mssql.readable-secondary-recovery"], &[14, 15, 17], "only a secondary of SQL Server 2022 was asked"),
+    (
+        A_COLLECTOR,
+        &[
+            "mssql.activity",
+            "mssql.cleanup",
+            "mssql.instance-wait-counters",
+            "mssql.operational",
+            "mssql.settings",
+            "mssql.shared-operational",
+            "mssql.system-health-deadlocks",
+        ],
+        &[14, 15, 17],
+        "nobody has measured there yet what the read costs",
+    ),
+];
+
+/// The live jobs ask a server only what its release answers, so they don't notice that a read refuses the release.
+#[tokio::test]
+async fn every_release_answers_what_another_one_answers_or_says_here_why_not() {
+    let mut lacking = BTreeMap::<_, Vec<i64>>::new();
+    for (asks, opened_by) in [(SOMEBODY, OpenedBy::Somebody), (A_COLLECTOR, OpenedBy::ACollector)] {
+        let mut answers = Vec::new();
+        for major in LIVE_RELEASES {
+            let (answered, wrong) = answers_to(opened_by, major).await;
+            assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
+            answers.push((major, answered));
+        }
+        let reads: BTreeSet<_> = answers.iter().flat_map(|(_, answered)| answered.iter().copied()).collect();
+        for read in reads {
+            let without = answers.iter().filter(|(_, answered)| !answered.contains(read)).map(|(major, _)| *major);
+            let without: Vec<_> = without.collect();
+            if !without.is_empty() {
+                lacking.insert((asks, read), without);
+            }
+        }
+    }
+    let named = NOT_ON.iter().flat_map(|(asks, reads, on, _)| reads.iter().map(|read| ((*asks, *read), on.to_vec())));
+    let named: BTreeMap<_, _> = named.collect();
+    assert_eq!(lacking, named);
+}
 
 /// A copy of the database, a snapshot and one that somebody set to read-only have their own sessions, memory and tempdb.
 /// What only the primary has is in the declaration of the read, with the reason.
