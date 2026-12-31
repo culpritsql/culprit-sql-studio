@@ -120,8 +120,7 @@ impl Fixture {
     }
     /// Read the next page without reserving or publishing a capture.
     pub fn read(&self) -> Result<(CollectionDescription, Vec<TelemetryRecord>)> {
-        let limits = limits(&self.request.budget, &self.feed.config.files);
-        segments::read(&self.feed, None, self.started_at.clone(), limits)
+        segments::read(&self.feed, None, self.started_at.clone(), &self.request.budget)
     }
     pub async fn outbox(&self) -> Outbox {
         let mut outbox = Outbox::create(
@@ -149,6 +148,25 @@ pub fn line_at(code: &str, at: &str) -> String {
     let rest = json!({"error_severity":"ERROR","pid":77,"state_code":code,"message":"private-canary",
         "statement":"SELECT pay FROM staff WHERE name='private-canary'","detail":"private-canary"});
     format!("{{\"timestamp\":\"{at}\",{}\n", &rest.to_string()[1..])
+}
+
+/// A failed `INSERT` of about so many bytes.
+pub fn long_line(bytes: usize) -> String {
+    let rows = "('private-canary'),".repeat(bytes / 19);
+    let statement = format!("INSERT INTO staff (name) VALUES {rows}('private-canary')");
+    line("23505").replace("SELECT pay FROM staff WHERE name='private-canary'", &statement)
+}
+
+/// The number of failures, what was left out, and where the next read begins.
+pub fn said(manifest: &CollectionManifest) -> (u64, UnreadFiles, FileFeedPosition) {
+    let snapshot = manifest.description.as_ref().unwrap().observation.snapshot().unwrap();
+    let [coverage] = snapshot.sources.as_slice() else { panic!("one log") };
+    let left_out = match coverage.unread_log.as_deref() {
+        None => UnreadFiles::default(),
+        Some(UnreadLog::Files(files)) => *files,
+        Some(other) => panic!("{other:?}"),
+    };
+    (manifest.files[0].rows.into(), left_out, position(manifest))
 }
 
 pub fn position(manifest: &CollectionManifest) -> FileFeedPosition {

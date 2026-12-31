@@ -5,14 +5,10 @@ use super::{
     *,
 };
 use culprit_model::{
-    UtcInstant,
-    coverage::UnreadFiles,
-    error::Result,
-    error_detail::CollectionStop,
-    identity::SharedResourceIdentity,
-    plan::{NativeLogLimits, digest},
+    UtcInstant, coverage::UnreadFiles, error::Result, error_detail::CollectionStop, identity::SharedResourceIdentity,
+    plan::digest,
 };
-use culprit_protocol::{FileFeedPosition, FileFeedRange, own_logs::LogPage};
+use culprit_protocol::{CollectionBudget, FileFeedPosition, FileFeedRange, own_logs::LogPage};
 use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
@@ -21,6 +17,7 @@ use std::path::Path;
 const MAX_INVENTORY_BYTES: usize = 128 * 1024;
 const MAX_SEGMENTS: usize = 256;
 const ANCHOR_BYTES: u64 = 512;
+const SEARCHED_AT_ONCE: usize = 256 * 1024;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -105,7 +102,7 @@ pub(super) fn read(
     feed: &BoundFeed,
     previous: Option<FileFeedPosition>,
     server_started_at: Option<UtcInstant>,
-    limits: NativeLogLimits,
+    budget: &CollectionBudget,
 ) -> Result<(CollectionDescription, Vec<TelemetryRecord>)> {
     let started = culprit_collector::clock::now();
     let section = match &feed.config.files {
@@ -129,7 +126,7 @@ pub(super) fn read(
             }
         }
     };
-    section.read(feed, previous, limits, started)
+    section.read(feed, previous, budget, started)
 }
 
 /// The next file of the rotation inventory.
@@ -173,9 +170,10 @@ impl Section {
         mut self,
         feed: &BoundFeed,
         previous: Option<FileFeedPosition>,
-        limits: NativeLogLimits,
+        budget: &CollectionBudget,
         started: chrono::DateTime<chrono::Utc>,
     ) -> Result<(CollectionDescription, Vec<TelemetryRecord>)> {
+        let limits = limits(budget, &feed.config.files);
         let file = &mut self.file;
         let length = file.metadata().map_err(unavailable)?.len();
         let resumed = previous.as_ref().filter(|p| p.segment == self.segment);
@@ -195,36 +193,44 @@ impl Section {
         file.read_exact(&mut bytes).map_err(|_| CollectionStop::SourceChanged.error())?;
         let has_more = length - offset > wanted as u64;
         let eof = self.is_closed && !has_more;
-        let page = feed.config.decoder.read(&LogPage {
+        let mut page = feed.config.decoder.read(&LogPage {
             bytes: &bytes,
             limits,
             last: eof,
             epoch: &self.epoch,
             is_vouched_for: self.is_vouched_for,
         })?;
+        let mut end_offset = offset + page.bytes as u64;
         if page.bytes == 0 && !bytes.is_empty() {
-            if has_more && !self.is_vouched_for {
+            let is_in_reach = length - offset <= u64::from(budget.total_bytes);
+            // The entry is longer than a read. It may not hide what the server writes after it.
+            let end = if has_more {
+                end_of_record(file, feed.config.decoder, offset, budget.total_bytes)?
+                    .or((is_in_reach && self.is_closed).then_some(length))
+            } else {
+                None
+            };
+            if let Some(end) = end {
+                end_offset = end;
+                page.left_out.unreadable += 1;
+            } else if is_in_reach {
+                let reason = if eof { CollectionStop::InvalidPage } else { CollectionStop::SourceNotReady };
+                return Err(reason.error());
+            } else if self.is_vouched_for {
+                return Err(CollectionStop::ByteLimit.error());
+            } else {
                 let anchor = anchor(file, offset)?;
                 let (segment, file_id, began) = (self.segment, self.file_id, self.began);
                 let end = FileFeedPosition { segment, file_id, offset, anchor, sealed: true, began };
                 return leave_rest(feed, previous, end, &self.epoch, started, self.left_out);
             }
-            let reason = if has_more {
-                CollectionStop::ByteLimit
-            } else if eof {
-                CollectionStop::InvalidPage
-            } else {
-                CollectionStop::SourceNotReady
-            };
-            return Err(reason.error());
         }
-        let end_offset = offset + page.bytes as u64;
         let sealed = self.is_closed && end_offset == length;
         let end_anchor = anchor(file, end_offset)?;
         // Re-read the exact consumed prefix on the same handle. Copy-truncation or rewriting during decode cannot
         // pair an old observation with a checkpoint fingerprint calculated over replacement bytes.
         file.seek(SeekFrom::Start(offset)).map_err(unavailable)?;
-        let mut verify = vec![0; page.bytes];
+        let mut verify = vec![0; wanted.min((end_offset - offset) as usize)];
         file.read_exact(&mut verify).map_err(|_| CollectionStop::SourceChanged.error())?;
         if let Some(position) = resumed
             && anchor(file, offset)? != position.anchor
@@ -232,7 +238,7 @@ impl Section {
             return Err(CollectionStop::SourceChanged.error());
         }
         let final_length = file.metadata().map_err(unavailable)?.len();
-        if verify != bytes[..page.bytes]
+        if verify != bytes[..verify.len()]
             || resumed.is_some_and(|p| p.sealed && !sealed)
             || final_length < length
             || self.is_closed && final_length != length
@@ -251,6 +257,23 @@ impl Section {
         let range = FileFeedRange { feed_id: feed.id.clone(), previous, end };
         let source = feed.description(range, &self.epoch, started, page.records.len(), left_out)?;
         Ok((source, page.records))
+    }
+}
+
+/// Where the entry ends that begins at `offset`, or `None` if its end isn't `within` so many bytes.
+fn end_of_record(file: &mut File, decoder: Decoder, offset: u64, within: u32) -> Result<Option<u64>> {
+    file.seek(SeekFrom::Start(offset)).map_err(unavailable)?;
+    let mut rest = file.take(within.into());
+    let (mut part, mut before, mut is_quoted) = (vec![0; SEARCHED_AT_ONCE], offset, false);
+    loop {
+        let read = rest.read(&mut part).map_err(unavailable)?;
+        if read == 0 {
+            return Ok(None);
+        }
+        if let Some(end) = decoder.end_of_record()(&part[..read], &mut is_quoted) {
+            return Ok(Some(before + end as u64));
+        }
+        before += read as u64;
     }
 }
 

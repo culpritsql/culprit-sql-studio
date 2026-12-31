@@ -2,7 +2,7 @@
 use super::*;
 use culprit_core::telemetry::EngineCondition;
 use culprit_model::error_detail::CollectionStop;
-use culprit_native_collector::collector_service::test_support::file_feed::{Fixture, line, line_of_today};
+use culprit_native_collector::collector_service::test_support::file_feed::{Fixture, line, line_of_today, long_line};
 use culprit_postgres_knowledge::own_conditions::PostgresOriginalCondition;
 use culprit_protocol::OutboxCaptureState;
 use std::fs;
@@ -43,7 +43,9 @@ async fn explicit_fleet_capture_needs_only_a_saved_route_and_reopens_the_origina
     let enrollment = Enrollment::resolve(&workspace, &config).unwrap();
     let backend = enrollment.backend(&workspace);
     let mut outbox = fixture.outbox().await;
-    fs::write(fixture.path("current.json"), line_of_today("53200")).unwrap();
+    // The first failure has a long statement, which may not hide those behind it.
+    let log = [long_line(200_000), line_of_today("40P01"), line_of_today("53200")];
+    fs::write(fixture.path("current.json"), log.concat()).unwrap();
     fixture.inventory(&[(0, "current.json", None)]);
     let inventory = enrollment.inventory.as_ref().unwrap();
     let journal = FleetJournal::open(&fixture.path("fleet"), inventory, &config.shard).await.unwrap();
@@ -68,7 +70,7 @@ async fn explicit_fleet_capture_needs_only_a_saved_route_and_reopens_the_origina
     let diagnosis = status.entries.iter().find(|e| e.request.collection() == TelemetryCollection::Diagnostics).unwrap();
     let budget = culprit_native_collector::collector::outbox::CompletedCaptureBudget::default();
     let operation = culprit_model::limits::OperationGuard::new(budget.timeout).unwrap();
-    let reference = outbox
+    let references = outbox
         .delivery()
         .with_completed_diagnostics(
             culprit_native_collector::collector::outbox::CompletedCaptureLookup {
@@ -101,16 +103,18 @@ async fn explicit_fleet_capture_needs_only_a_saved_route_and_reopens_the_origina
                         _ => None,
                     })
                     .collect::<Vec<_>>();
-                assert_eq!(references.len(), 1);
-                Ok(references.into_iter().next().unwrap())
+                Ok(references)
             },
         )
         .await
         .unwrap();
-    assert_eq!(reference.capture, capture);
-    let (_, original) = outbox.diagnostic_evidence(&reference).await.unwrap();
-    let native: serde_json::Value = serde_json::to_value(original.record).unwrap();
-    assert!(native.to_string().contains("53200"));
+    assert_eq!(references.len(), 2);
+    for (reference, error) in references.iter().zip(["40P01", "53200"]) {
+        assert_eq!(reference.capture, capture);
+        let (_, original) = outbox.diagnostic_evidence(reference).await.unwrap();
+        let native: serde_json::Value = serde_json::to_value(original.record).unwrap();
+        assert!(native.to_string().contains(error), "{error}: {native}");
+    }
 }
 
 #[tokio::test]

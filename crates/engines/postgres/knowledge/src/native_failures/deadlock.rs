@@ -152,7 +152,8 @@ impl OwnDeadlock for PostgresLogDeadlock {
         let context = DeadlockLogContext {
             context: record.context.as_deref(),
             reporter: record.process_id.as_deref(),
-            statement: record.statement.as_deref(),
+            // The failure has its beginning.
+            statement: record.statement.as_deref().filter(|sql| sql.len() <= MAX_STATEMENT_BYTES),
             logged_at: &record.timestamp,
             at: record.timestamp_utc.clone(),
         };

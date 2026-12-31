@@ -8,9 +8,9 @@ use crate::{JobExecutionIdentity, facts::EngineFact, telemetry::TelemetryRecord}
 #[cfg(engine_answers = "failure_files")]
 use culprit_model::native_failures::NativeFailureBatch;
 use culprit_model::{EngineId, Result};
+use culprit_protocol::own_logs::{EndOfRecord, LogNames, LogPage, LogRecords, SuppliedLog};
 #[cfg(engine_answers = "failure_files")]
 use culprit_protocol::own_logs::{LogFormat, OwnLogs, PageRows};
-use culprit_protocol::own_logs::{LogNames, LogPage, LogRecords, SuppliedLog};
 use std::sync::LazyLock;
 
 #[cfg(test)]
@@ -43,6 +43,7 @@ pub struct LogInput {
 struct Follow {
     next: Box<Next>,
     began: fn(&[u8]) -> Option<&str>,
+    end_of_record: EndOfRecord,
 }
 
 impl LogInput {
@@ -90,6 +91,10 @@ impl FollowedLog {
     pub fn began(self, file: &[u8]) -> Option<&str> {
         (self.follow.began)(file)
     }
+
+    pub fn end_of_record(self) -> EndOfRecord {
+        self.follow.end_of_record
+    }
 }
 
 #[cfg(engine_answers = "failure_files")]
@@ -114,6 +119,7 @@ where
         }),
         follow: format.follow.as_ref().map(|follow| Follow {
             began: follow.began,
+            end_of_record: follow.end_of_record,
             next: Box::new(move |page, source| {
                 let PageRows { rows, bytes, left_out } = (follow.next)(page)?;
                 let record = |(key, own): (String, Own)| {

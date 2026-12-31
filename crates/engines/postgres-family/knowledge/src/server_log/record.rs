@@ -1,5 +1,5 @@
-use super::failure::qualified_timestamp;
-use super::{FailureKind, LogFailure, NativeLogProblem, OwnDeadlock};
+use super::failure::{MAX_STATEMENT_BYTES, qualified_timestamp};
+use super::{FailureKind, LogFailure, NativeLogLimits, NativeLogProblem, OwnDeadlock};
 use culprit_model::{
     ClientName, GrammarProfile, Result,
     plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
@@ -114,7 +114,11 @@ impl LogRecord {
             Some(_) if !self.is_understood() => {
                 DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotUnderstood }
             }
-            Some(statement) => DefinitionPayload::sql_with_grammar(statement, grammar),
+            Some(statement) => {
+                let mut shown = DefinitionPayload::sql_with_grammar(statement, grammar);
+                shown.cut_to(MAX_STATEMENT_BYTES);
+                shown
+            }
         }
     }
 
@@ -142,6 +146,30 @@ impl LogRecord {
 }
 
 type Fields = BTreeMap<String, Value>;
+
+/// These can have any length, because they repeat a statement or a value. The server keeps every other field short.
+const TEXTS: [&str; 5] = ["message", "detail", "hint", "internal_query", "context"];
+
+/// Leave out the longest texts until the record keeps to the limits. So a long text takes neither its failure nor the
+/// records behind it with it.
+fn leave_out_long_texts(fields: &mut Fields, limits: NativeLogLimits) -> std::result::Result<(), NativeLogProblem> {
+    loop {
+        let lengths = fields.iter().map(|(name, value)| (value.as_str().map_or(0, str::len), name));
+        let (longest, name) = lengths.clone().max().ok_or(NativeLogProblem::MalformedRecord)?;
+        let problem = if longest > limits.field_bytes {
+            NativeLogProblem::FieldBytes
+        } else if lengths.map(|(length, _)| length).sum::<usize>() > limits.record_bytes {
+            NativeLogProblem::RecordBytes
+        } else {
+            return Ok(());
+        };
+        let name = name.clone();
+        if !TEXTS.contains(&name.as_str()) {
+            return Err(problem);
+        }
+        fields.remove(&name);
+    }
+}
 
 #[derive(Clone, Copy)]
 enum IntegerKind {
@@ -199,7 +227,10 @@ fn host_of(connection_from: &str) -> &str {
     }
 }
 
-pub(super) fn decode(fields: Fields) -> std::result::Result<Option<LogRecord>, NativeLogProblem> {
+pub(super) fn decode(
+    mut fields: Fields,
+    limits: NativeLogLimits,
+) -> std::result::Result<Option<LogRecord>, NativeLogProblem> {
     // jsonlog omits the zero-valued successful-completion code. csvlog writes it explicitly.
     if !fields.contains_key("state_code")
         && matches!(fields.get("error_severity").and_then(Value::as_str), Some("DEBUG" | "LOG" | "INFO" | "NOTICE"))
@@ -214,13 +245,16 @@ pub(super) fn decode(fields: Fields) -> std::result::Result<Option<LogRecord>, N
     if matches!(&sql_state[..2], "00" | "01" | "02") {
         return Ok(None);
     }
+    // Its beginning is kept, however long it is.
+    let statement = optional_text(&fields, "statement")?;
+    fields.remove("statement");
+    leave_out_long_texts(&mut fields, limits)?;
     let timestamp =
         optional_text(&fields, "timestamp")?.ok_or_else(|| NativeLogProblem::InvalidField("timestamp".into()))?;
     let kind = FailureKind::from_sql_state(&sql_state);
     let process_id = integer(&fields, "pid", IntegerKind::Process)?;
     let detail = optional_text(&fields, "detail")?;
     let context = optional_text(&fields, "context")?;
-    let statement = optional_text(&fields, "statement")?;
     let connection_from = optional_text(&fields, "connection_from")?;
     let host = optional_text(&fields, "remote_host")?.or_else(|| Some(host_of(connection_from.as_deref()?).to_owned()));
     Ok(Some(LogRecord {

@@ -15,7 +15,7 @@ use ts_rs::TS;
 
 const MAX_TIMESTAMP_BYTES: usize = 64;
 const MAX_LABEL_BYTES: usize = 1024;
-const MAX_STATEMENT_BYTES: usize = 64 * 1024;
+pub(super) const MAX_STATEMENT_BYTES: usize = 64 * 1024;
 
 /// What an engine's log says of a deadlock, beside what it says of every failure. It also stands for the engine.
 pub trait OwnDeadlock: EngineOwners<EngineId> + Sized {

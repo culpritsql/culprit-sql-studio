@@ -3513,7 +3513,8 @@ Assign a shared PostgreSQL instance to a fleet target, give it an explicit snaps
 - Entries from before the server's last start are left out, because nobody knows which run wrote them. The collector learns the
   start from its other reads of the same connection: the polls of a database, or the state of the whole server. Until the
   first answer the log waits, so a connection that is only used for the log can't read a folder.
-- One read handles up to 8 MiB of one file, within the budget of the schedule, and an entry can have 256 KiB.
+- One read handles up to 8 MiB of one file, within the budget of the schedule. Of a statement that is longer than 64 KiB
+  the failure shows the beginning. An entry that is longer than one read is left out, and the next read goes on behind it.
 - The coverage says what was left out: entries of an earlier run, entries without a time zone, entries that can't be read,
   older files, and the rest of a file that was gone or overwritten before the collector had read it.
 
@@ -3553,9 +3554,11 @@ segments. The producer owns the inventory and the append-only files. The collect
 that directory. An explicit route used exclusively for files can run with only saved connection metadata.
 
 One scheduled read of an inventory handles one bounded page in one segment. It checks up to 1 MiB of input under the
-configured collection budget, with at most 1,024 examined records and a 64 KiB native record limit. It
+configured collection budget, with at most 1,024 examined records. Of a statement that is longer than 64 KiB the failure
+shows the beginning. A record that is longer than one page is left out, which the coverage says, and the next read goes on
+behind it. Only if its end isn't within the `total_bytes` of the budget does the log stop there. The collector
 rereads the consumed bytes on the same handle before publishing. The inventory is limited to 128 KiB and
-256 listed segments. A partial record waits for more bytes. A malformed record, replacement file, or
+256 listed segments. A partial record waits for more bytes. A malformed record, a replacement file or a
 retention gap leaves the last accepted offset available for retry. The private manifest binds the file
 identity, segment, byte offset and fingerprint to the original capture. The public coverage reports the
 bytes consumed and whether the reader reached the declared sealed end.

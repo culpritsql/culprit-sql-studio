@@ -16,18 +16,13 @@ struct Record {
     fields: Vec<String>,
     field: String,
     state: FieldState,
-    bytes: usize,
 }
 impl Record {
     fn new(format: StructuredFormat) -> Self {
-        Self { columns: format.columns(), fields: vec![], field: String::new(), state: FieldState::Start, bytes: 0 }
+        Self { columns: format.columns(), fields: vec![], field: String::new(), state: FieldState::Start }
     }
-    fn push(&mut self, value: char, limit: usize) -> std::result::Result<(), NativeLogProblem> {
-        if self.field.len() + value.len_utf8() > limit {
-            return Err(NativeLogProblem::FieldBytes);
-        }
-        self.field.push(value);
-        Ok(())
+    fn is_empty(&self) -> bool {
+        self.fields.is_empty() && self.state == FieldState::Start
     }
     fn end_field(&mut self) -> std::result::Result<(), NativeLogProblem> {
         if self.fields.len() >= self.columns.len() {
@@ -37,7 +32,7 @@ impl Record {
         self.state = FieldState::Start;
         Ok(())
     }
-    fn finish(mut self) -> std::result::Result<Option<super::LogRecord>, NativeLogProblem> {
+    fn finish(mut self, limits: NativeLogLimits) -> std::result::Result<Option<super::LogRecord>, NativeLogProblem> {
         if self.state == FieldState::Quoted {
             return Err(NativeLogProblem::MalformedRecord);
         }
@@ -52,24 +47,20 @@ impl Record {
             .zip(self.fields)
             .map(|(key, value)| (key.to_owned(), Value::String(value)))
             .collect();
-        record::decode(fields)
+        record::decode(fields, limits)
     }
-    fn character(&mut self, value: char, limits: NativeLogLimits) -> std::result::Result<(), NativeLogProblem> {
-        self.bytes += value.len_utf8();
-        if self.bytes > limits.record_bytes {
-            return Err(NativeLogProblem::RecordBytes);
-        }
+    fn character(&mut self, value: char) -> std::result::Result<(), NativeLogProblem> {
         match (self.state, value) {
             (FieldState::Start, '"') => self.state = FieldState::Quoted,
             (FieldState::Quoted, '"') => self.state = FieldState::AfterQuote,
             (FieldState::AfterQuote, '"') => {
-                self.push('"', limits.field_bytes)?;
+                self.field.push('"');
                 self.state = FieldState::Quoted;
             }
             (FieldState::Start | FieldState::Unquoted | FieldState::AfterQuote, ',') => self.end_field()?,
             (FieldState::AfterQuote, _) | (FieldState::Unquoted, '"') => return Err(NativeLogProblem::MalformedRecord),
             (state, value) => {
-                self.push(value, limits.field_bytes)?;
+                self.field.push(value);
                 if state == FieldState::Start {
                     self.state = FieldState::Unquoted;
                 }
@@ -101,17 +92,17 @@ pub(super) fn parse(input: &str, format: StructuredFormat, limits: NativeLogLimi
                     }
                 }
             }
-            batch.accept(record.finish());
+            batch.accept(record.finish(limits));
             consumed_bytes = next;
             record = Record::new(format);
-        } else if let Err(problem) = record.character(value, limits) {
+        } else if let Err(problem) = record.character(value) {
             // Quoted fields span lines. A framing error leaves the cursor at the previous boundary.
             batch.stopped = Some(problem);
             break;
         }
     }
-    if end == InputEnd::Sealed && batch.stopped.is_none() && record.bytes > 0 {
-        batch.accept(record.finish());
+    if end == InputEnd::Sealed && batch.stopped.is_none() && !record.is_empty() {
+        batch.accept(record.finish(limits));
         consumed_bytes = input.len();
     }
     ParsedLogPage { batch, consumed_bytes }

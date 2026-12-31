@@ -5,7 +5,7 @@ use culprit_core::{
     supplied_logs::{FollowedLog, PageRecords},
 };
 use culprit_model::{EngineId, Result};
-use culprit_protocol::own_logs::LogPage;
+use culprit_protocol::own_logs::{EndOfRecord, LogPage};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use std::{borrow::Cow, fmt};
 
@@ -36,6 +36,10 @@ impl Decoder {
     /// The time of the first record, from the first bytes of a file.
     pub(super) fn began(self, file: &[u8]) -> Option<&str> {
         self.0.began(file)
+    }
+
+    pub(super) fn end_of_record(self) -> EndOfRecord {
+        self.0.end_of_record()
     }
 
     fn names(self) -> Names<'static> {

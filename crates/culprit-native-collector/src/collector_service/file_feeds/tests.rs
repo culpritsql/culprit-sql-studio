@@ -1,4 +1,4 @@
-use super::fixture::{CurrentRoute, Fixture, Workers, line, position};
+use super::fixture::{CurrentRoute, Fixture, Workers, line, long_line, position, said};
 use super::*;
 use crate::collector::{
     capture::{CollectionAdmissionWindow, ReadAdmission},
@@ -202,6 +202,56 @@ async fn a_decode_error_and_an_identity_change_leave_the_last_accepted_original_
         CollectionStop::SourceChanged
     );
     assert_eq!(outbox.file_feed_position(&fixture.feed.id).await.unwrap(), Some(accepted));
+}
+
+/// A read begins where the last one stopped. So an entry that it can't get over would hide everything behind it for good.
+#[tokio::test]
+async fn an_entry_that_is_longer_than_a_read_is_left_out_and_what_follows_it_is_read() {
+    let left_out = |unreadable| UnreadFiles { unreadable, ..UnreadFiles::default() };
+    for (fixture, file) in [(Fixture::new(), "current.json"), (Fixture::in_folder("*.json"), "log/current.json")] {
+        let read_at_once = limits(&fixture.request.budget, &fixture.feed.config.files).input_bytes;
+        let (long, failure) = (long_line(read_at_once + 1000), line("40P01"));
+        let before = format!("{}{failure}", long_line(read_at_once / 4));
+        fs::write(fixture.path(file), format!("{before}{}", &long[..long.len() - 1])).unwrap();
+        fixture.inventory(&[(0, "current.json", None)]);
+        let mut outbox = fixture.outbox().await;
+        let (rows, unread, end) = said(&fixture.capture(&mut outbox).await.unwrap());
+        assert_eq!((rows, unread, end.offset), (2, left_out(0), before.len() as u64), "{file}");
+        // The server hasn't written all of it.
+        let error = fixture.capture(&mut outbox).await.unwrap_err();
+        assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceNotReady, "{file}");
+        let mut log = fs::OpenOptions::new().append(true).open(fixture.path(file)).unwrap();
+        log.write_all(format!("\n{failure}").as_bytes()).unwrap();
+        let (rows, unread, end) = said(&fixture.capture(&mut outbox).await.unwrap());
+        assert_eq!((rows, unread, end.offset), (0, left_out(1), (before.len() + long.len()) as u64), "{file}");
+        let (rows, unread, _) = said(&fixture.capture(&mut outbox).await.unwrap());
+        assert_eq!((rows, unread), (1, left_out(0)), "{file}");
+    }
+    // The last entry of a file that nobody writes to any more needs no line break.
+    let mut fixture = Fixture::new();
+    let read_at_once = limits(&fixture.request.budget, &fixture.feed.config.files).input_bytes;
+    let long = long_line(read_at_once + 1000);
+    fs::write(fixture.path("last.json"), long.trim_end()).unwrap();
+    fixture.inventory(&[(0, "last.json", Some(long.len() as u64 - 1))]);
+    let mut outbox = fixture.outbox().await;
+    let (rows, unread, end) = said(&fixture.capture(&mut outbox).await.unwrap());
+    assert_eq!((rows, unread, end.sealed), (0, left_out(1), true));
+    // Longer than all that the budget allows. Somebody vouches for this file, so its rest isn't given up.
+    let mut outbox = Outbox::create(
+        crate::collector::capture::test_capture_admission(),
+        &fixture.path("another"),
+        culprit_protocol::OutboxLimits::default(),
+    )
+    .unwrap();
+    outbox.recover().await.unwrap();
+    let budget = &mut fixture.request.budget;
+    for bytes in
+        [&mut budget.total_bytes, &mut budget.page_bytes, &mut budget.max_sql_bytes, &mut budget.max_plan_bytes]
+    {
+        *bytes = 64 * 1024;
+    }
+    let error = fixture.capture(&mut outbox).await.unwrap_err();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::ByteLimit);
 }
 
 #[tokio::test]

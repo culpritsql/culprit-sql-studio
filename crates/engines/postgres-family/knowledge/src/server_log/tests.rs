@@ -1,7 +1,9 @@
 use super::words::{incident_weight, recorded_failure};
 use super::*;
 use culprit_model::{
-    EngineId, GrammarProfile,
+    EngineId, GrammarProfile, Result,
+    coverage::UnreadFiles,
+    error_detail::CollectionStop,
     i18n::Message,
     native_failures::{NativeFailureBatch, NativeFailureEvent},
     plan::{
@@ -9,6 +11,7 @@ use culprit_model::{
         deadlock::Deadlock,
     },
 };
+use culprit_protocol::own_logs::{LogPage, PageRows};
 use culprit_yugabyte_portable::{ID, PRIMARY_PRODUCT, PROFILE};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -38,6 +41,9 @@ impl OwnDeadlock for NoDeadlock {
     }
     fn explanation(&self) -> Message {
         unreachable!("no failure has one")
+    }
+    fn limit() -> Option<Message> {
+        Some(culprit_model::message!("view.native_failures.postgres.deadlock.title"))
     }
 }
 
@@ -335,6 +341,166 @@ fn input_record_field_and_record_count_budgets_fail_without_truncating_native_ev
     }
 }
 
+/// One long statement would otherwise silence its log for good, because the next read begins at the same place.
+#[test]
+fn a_long_text_takes_neither_its_failure_nor_the_records_behind_it_with_it() {
+    let limits = NativeLogLimits::default();
+    let long = |field: &str, bytes: usize| {
+        let mut value = native("23505");
+        let rows = "(1, 'Mary'), ".repeat(bytes / 13);
+        value[field] = json!(format!("INSERT INTO people (id, name) VALUES {rows}(1, 'Mary')"));
+        value
+    };
+    // The second one is long without a single long field.
+    let mut together = long("message", limits.field_bytes - 100);
+    for field in ["detail", "context", "hint"] {
+        together[field] = together["message"].clone();
+    }
+    // The server writes this one for `log_statement` and `log_min_duration_statement`.
+    let mut informs = long("message", 200_000);
+    (informs["error_severity"], informs["state_code"]) = (json!("LOG"), json!("00000"));
+    let deadlock = native("40P01");
+    for long in [long("statement", 200_000), long("detail", 200_000), together, informs] {
+        let is_failure = long["state_code"] == "23505";
+        let has_long_statement = long["statement"].as_str().unwrap().len() > 1000;
+        for format in [StructuredFormat::Json, StructuredFormat::Csv] {
+            for place in 0..3 {
+                let mut values = [&deadlock, &deadlock, &deadlock];
+                values[place] = &long;
+                let written = |value: &&Value| match format {
+                    StructuredFormat::Json => format!("{value}\n"),
+                    _ => format!("{}\n", csv_record(value)),
+                };
+                let file = values.iter().map(written).collect::<String>();
+                let page = parse_prefix(file.as_bytes(), format, limits).unwrap();
+                assert!(page.batch.input_complete(), "{format:?} at {place}: {:?}", page.batch.issues);
+                assert_eq!(page.consumed_bytes, file.len());
+                let rows = page.batch.records.into_iter().map(|row| row.into_failure::<NoDeadlock>().unwrap());
+                let rows = rows.collect::<Vec<_>>();
+                let deadlocks = rows.iter().filter(|row| row.kind() == FailureKind::Deadlock).count();
+                assert_eq!((rows.len(), deadlocks), (2 + usize::from(is_failure), 2));
+                let Some(row) = rows.iter().find(|row| row.kind() != FailureKind::Deadlock) else { continue };
+                assert_eq!((row.client.user.as_deref(), row.database.as_deref()), (Some("app-user"), Some("app")));
+                assert_eq!(row.client.application.as_deref(), Some("shop"), "it stands behind the statement");
+                let DefinitionPayload::Available { text, is_cut, .. } = &row.statement else { panic!("a statement") };
+                assert_eq!(*is_cut, has_long_statement);
+                assert!(text.starts_with(if *is_cut {
+                    "INSERT INTO people (id, name) VALUES (?, '?')"
+                } else {
+                    "SELECT"
+                }));
+                // The part behind the long record is another one, and the server still writes it.
+                let unfinished = parse_prefix(&file.as_bytes()[..file.len() - 1], format, limits).unwrap();
+                assert!(unfinished.batch.input_complete());
+                assert_eq!(unfinished.batch.records_examined, 2);
+            }
+        }
+    }
+}
+
+/// The host searches for it part by part.
+#[test]
+fn the_end_of_a_record_is_found_across_the_parts_of_a_file() {
+    let mut value = native("53200");
+    value["statement"] = json!("SELECT 'one\nand \"two\"\n'");
+    for format in [StructuredFormat::Json, StructuredFormat::Csv] {
+        let record = if format == StructuredFormat::Json { value.to_string() } else { csv_record(&value) } + "\n";
+        let file = format!("{record}{record}");
+        for at in 0..record.len() {
+            let (first, second) = file.as_bytes().split_at(at);
+            let mut is_quoted = false;
+            assert_eq!(format.end_of_record(first, &mut is_quoted), None, "{format:?} at {at}");
+            assert_eq!(format.end_of_record(second, &mut is_quoted), Some(record.len() - at), "{format:?} at {at}");
+        }
+    }
+}
+
+/// The host puts the files of a folder in the order of these times.
+#[test]
+fn a_file_begins_with_the_time_of_its_first_record() {
+    let value = native("53200");
+    let time = "2026-11-13 12:00:01.123 UTC";
+    // The server writes the time first.
+    let json = format!("{{\"timestamp\":\"{time}\",\"pid\":539}}\n");
+    let csv = csv_record(&value);
+    for (format, file) in
+        [(StructuredFormat::Json, &json), (StructuredFormat::Csv, &csv), (StructuredFormat::Csv13, &csv)]
+    {
+        assert_eq!(format.began(file.as_bytes()), Some(time), "{format:?}");
+        assert_eq!(format.began(&file.as_bytes()[1..]), None, "{format:?}");
+        let long = file.replacen(time, &format!("{time}{}", "x".repeat(65)), 1);
+        assert_eq!(format.began(long.as_bytes()), None, "{format:?}");
+    }
+    assert_eq!(StructuredFormat::Json.began(csv.as_bytes()), None);
+    assert_eq!(StructuredFormat::Csv.began(json.as_bytes()), None);
+}
+
+/// Read a page of a server that started at noon.
+fn next(text: &str, records: usize, last: bool, is_vouched_for: bool) -> Result<PageRows<Box<Failure>>> {
+    let limits = NativeLogLimits { records, ..NativeLogLimits::default() };
+    let page = LogPage { bytes: text.as_bytes(), limits, last, epoch: "2026-11-13T12:00:00.900Z", is_vouched_for };
+    follow(&page, StructuredFormat::Json, |row| row)
+}
+
+fn at(time: &str, code: &str) -> String {
+    let mut value = native(code);
+    value["timestamp"] = json!(time);
+    format!("{value}\n")
+}
+
+#[test]
+fn a_file_that_somebody_vouches_for_is_read_up_to_its_first_broken_record() {
+    let vouched = |text: &str, last| next(text, 100, last, true);
+    let stop = |page: Result<PageRows<_>>| CollectionStop::from_error(&page.err().expect("it can't go on"));
+    let (one, broken) = (at("2026-11-13 12:00:00 UTC", "53200"), "{broken}\n");
+    // The server leaves out the fractions of a second, so this is the second in which it started.
+    let page = vouched(&format!("{one}{one}{broken}{one}"), false).unwrap();
+    assert_eq!((page.rows.len(), page.bytes), (2, 2 * one.len()));
+    assert!(page.left_out.is_empty());
+    assert_eq!(stop(vouched(&format!("{broken}{one}"), false)), CollectionStop::InvalidPage);
+    let earlier = at("2026-11-13 11:59:59 UTC", "53200");
+    assert_eq!(stop(vouched(&format!("{one}{earlier}"), false)), CollectionStop::SourceChanged);
+    let without_zone = vouched(&at("2026-11-13 11:00:00", "53200"), false).unwrap();
+    assert_eq!(without_zone.rows.len(), 1, "nobody can say that it's from before");
+    // The server hasn't written the rest of it yet.
+    let page = vouched(&one[..one.len() - 1], false).unwrap();
+    assert_eq!((page.rows.len(), page.bytes), (0, 0));
+    let no_text = LogPage {
+        bytes: b"\xff\xff\n",
+        limits: NativeLogLimits::default(),
+        last: false,
+        epoch: "2026-11-13T12:00:00Z",
+        is_vouched_for: true,
+    };
+    assert_eq!(stop(follow::<NoDeadlock, _>(&no_text, StructuredFormat::Json, |row| row)), CollectionStop::InvalidPage);
+}
+
+#[test]
+fn a_file_that_the_reader_found_gives_every_failure_that_it_can_place() {
+    let found = |text: &str, records, last| next(text, records, last, false).unwrap();
+    let one = at("2026-11-13 12:00:00 UTC", "53200");
+    let (earlier, without_zone) = (at("2026-11-13 11:59:59 UTC", "53200"), at("2026-11-13 13:00:00", "53200"));
+    let page = found(&format!("{earlier}{one}{{broken}}\n{without_zone}{one}"), 100, false);
+    let left_out = UnreadFiles { earlier_run: 1, without_zone: 1, unreadable: 1, ..UnreadFiles::default() };
+    assert_eq!((page.rows.len(), page.left_out), (2, left_out));
+    assert_eq!(page.rows.iter().map(|(_, row)| row.position).collect::<Vec<_>>(), [0, 1]);
+    // The limit is for failures. The next read goes on behind the last of them, also in a file that is closed.
+    let informs = at("2026-11-13 12:00:00 UTC", "00000");
+    let text = format!("{informs}{informs}{informs}{one}{one}{one}");
+    for last in [false, true] {
+        let page = found(&text, 2, last);
+        assert_eq!((page.rows.len(), page.bytes), (2, text.len() - one.len()), "{last}");
+        assert!(page.left_out.is_empty());
+    }
+    // Of a file that nobody writes to any more, nothing is left for a later read.
+    let cut = format!("{one}{}", &one[..20]);
+    let page = found(&cut, 100, false);
+    assert_eq!((page.rows.len(), page.bytes, page.left_out.unreadable), (1, one.len(), 0));
+    let page = found(&cut, 100, true);
+    assert_eq!((page.rows.len(), page.bytes, page.left_out.unreadable), (1, cut.len(), 1));
+    assert_eq!(found(&one, 100, true).left_out.unreadable, 0);
+}
+
 #[test]
 fn success_and_warning_records_remain_non_failure_context_without_an_absence_claim() {
     let batch = json_batch(&[native("00000"), native("01000"), native("02000")]);
@@ -518,6 +684,29 @@ fn a_failure_says_whether_the_statement_did_not_get_a_lock_and_where_it_ran() {
     let failed = recorded_failure(&row);
     let expected = (Some("2026-11-13T12:00:01.123000000Z"), Some("app"), Some("539"));
     assert_eq!((failed.at, failed.database, failed.session), expected);
+}
+
+#[test]
+fn a_report_says_what_the_log_leaves_open_only_if_it_does() {
+    let said = |rows: &[Failure]| {
+        let batch = NativeFailureBatch::<Failure> {
+            source: "native-failures".into(),
+            observed_from: "2026-11-13T12:00:00Z".into(),
+            observed_until: "2026-11-13T12:00:02Z".into(),
+            resource: None,
+            observations: vec![],
+        };
+        (words::view(&batch).limitations)(rows).iter().map(|text| text.to_string()).collect::<Vec<_>>()
+    };
+    let sessions =
+        "YugabyteDB session IDs are quasi-unique. These labels do not identify a current backend or application code.";
+    let clock = "Some native event times have no qualified UTC offset. Their order against UTC evidence is unresolved.";
+    assert!(said(&[]).is_empty());
+    assert_eq!(said(&[observation()]), [sessions]);
+    let without_zone = Failure { timestamp_utc: None, ..observation() };
+    assert_eq!(said(&[observation(), without_zone]), [sessions, clock]);
+    let deadlock = Failure { deadlock: Some(NoDeadlock {}), ..observation() };
+    assert_eq!(said(&[observation(), deadlock]), [sessions, "Native deadlock report"]);
 }
 
 #[test]

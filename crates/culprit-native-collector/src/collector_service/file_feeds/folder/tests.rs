@@ -1,10 +1,10 @@
 use super::super::{
     Assignments, COLLECTION, collection_key,
-    fixture::{Fixture, line, line_at, position},
+    fixture::{Fixture, line, line_at, said},
 };
 use super::*;
 use crate::collector::outbox::Outbox;
-use culprit_core::telemetry::{CollectionManifest, SourceObservation};
+use culprit_core::telemetry::SourceObservation;
 use culprit_model::coverage::UnreadFiles;
 use std::io::Write;
 
@@ -14,18 +14,6 @@ const NONE: UnreadFiles =
 fn append(fixture: &Fixture, name: &str, text: &str) {
     let path = fixture.path("log").join(name);
     fs::OpenOptions::new().create(true).append(true).open(path).unwrap().write_all(text.as_bytes()).unwrap();
-}
-
-/// The number of failures, what was left out, and where the next read begins.
-fn said(manifest: &CollectionManifest) -> (u64, UnreadFiles, FileFeedPosition) {
-    let snapshot = manifest.description.as_ref().unwrap().observation.snapshot().unwrap();
-    let [coverage] = snapshot.sources.as_slice() else { panic!("one log") };
-    let left_out = match coverage.unread_log.as_deref() {
-        None => NONE,
-        Some(culprit_model::coverage::UnreadLog::Files(files)) => *files,
-        Some(other) => panic!("{other:?}"),
-    };
-    (manifest.files[0].rows.into(), left_out, position(manifest))
 }
 
 async fn read(fixture: &Fixture, outbox: &mut Outbox) -> (u64, UnreadFiles, FileFeedPosition) {
@@ -113,7 +101,7 @@ async fn a_file_that_goes_or_is_overwritten_before_its_end_is_said_once() {
 
 /// Nobody knows where such an entry ends, so the rest of its file can't be told from what it holds.
 #[tokio::test]
-async fn an_entry_that_is_longer_than_a_read_ends_its_file() {
+async fn an_entry_that_is_longer_than_the_budget_ends_its_file() {
     let mut fixture = Fixture::in_folder("*.json");
     fixture.request.budget.total_bytes = 64 * 1024;
     fixture.request.budget.page_bytes = 64 * 1024;
@@ -126,6 +114,19 @@ async fn an_entry_that_is_longer_than_a_read_ends_its_file() {
     assert_eq!((rows, left_out, end.offset, end.sealed), (0, UnreadFiles { lost: true, ..NONE }, 0, true));
     append(&fixture, "b.json", &line_at("53300", "2026-11-28 03:00:00.000 UTC"));
     assert_eq!(read(&fixture, &mut outbox).await.0, 1);
+}
+
+#[tokio::test]
+async fn the_log_waits_until_the_server_has_said_when_it_started() {
+    let mut fixture = Fixture::in_folder("*.json");
+    let mut outbox = fixture.outbox().await;
+    append(&fixture, "a.json", &line("53200"));
+    let known = fixture.started_at.take();
+    waits(&fixture, &mut outbox).await;
+    fixture.started_at = known;
+    let manifest = fixture.capture(&mut outbox).await.unwrap();
+    let partition = &manifest.description.as_ref().unwrap().partition;
+    assert_eq!(partition.native_epoch(), fixture.started_at.as_ref().map(|at| at.as_str()));
 }
 
 /// Nobody polls a whole server by itself, so the read of its state has to say it.
@@ -145,19 +146,6 @@ async fn a_read_of_the_servers_state_says_when_it_started_as_a_poll_does() {
     snapshot.sources[0] = snapshot.sources[0].clone().with_server_start(fixture.started_at.clone());
     assignments.heard("route", &answer);
     assert_eq!(known(), fixture.started_at);
-}
-
-#[tokio::test]
-async fn the_log_waits_until_the_server_has_said_when_it_started() {
-    let mut fixture = Fixture::in_folder("*.json");
-    let mut outbox = fixture.outbox().await;
-    append(&fixture, "a.json", &line("53200"));
-    let known = fixture.started_at.take();
-    waits(&fixture, &mut outbox).await;
-    fixture.started_at = known;
-    let manifest = fixture.capture(&mut outbox).await.unwrap();
-    let partition = &manifest.description.as_ref().unwrap().partition;
-    assert_eq!(partition.native_epoch(), fixture.started_at.as_ref().map(|at| at.as_str()));
 }
 
 #[test]

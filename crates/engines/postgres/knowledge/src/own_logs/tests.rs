@@ -95,6 +95,26 @@ fn a_followed_log_shows_the_statement_without_its_values_and_who_ran_it() {
     assert!(!saved.contains("private"), "{saved}");
 }
 
+/// Somebody vouches for one file, and the collector found the other in a folder.
+#[test]
+fn a_page_with_a_long_record_has_its_failure_and_those_behind_it() {
+    let long = "('one row'), ".repeat(20_000);
+    for (option, record) in files() {
+        let long = match option {
+            "json" => record.replacen('{', &format!(r#"{{"statement":"SELECT {long}","#), 1),
+            _ => record.replacen("53200,,", &format!("53200,\"{long}\","), 1),
+        };
+        let text = format!("{long}\n{record}\n");
+        for is_vouched_for in [true, false] {
+            let (bytes, limits) = (text.as_bytes(), NativeLogLimits::default());
+            let page = LogPage { bytes, limits, last: false, epoch: "2026-11-29T12:00:00Z", is_vouched_for };
+            let page = (format(option).follow.as_ref().unwrap().next)(&page).unwrap();
+            assert_eq!((page.rows.len(), page.bytes), (2, text.len()), "{option}");
+            assert!(page.left_out.is_empty(), "{option}");
+        }
+    }
+}
+
 #[test]
 fn a_record_from_before_the_servers_start_belongs_to_another_file() {
     for (option, record) in files() {

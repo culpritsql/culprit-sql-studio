@@ -28,7 +28,12 @@ pub struct Follow<Own> {
     /// The time of the first record, as the file has it. The files of one server come in the order of these times. `None`
     /// for a file that doesn't begin like a log of this format.
     pub began: fn(&[u8]) -> Option<&str>,
+    pub end_of_record: EndOfRecord,
 }
+
+/// Where the record ends to which these bytes belong, whatever is in it. `None` if they aren't its last ones. The flag is
+/// `false` for the first bytes of a record, and stays what it is for the next ones.
+pub type EndOfRecord = fn(&[u8], &mut bool) -> Option<usize>;
 
 /// One format of an engine's log, and how the engine reads it.
 pub struct LogFormat<Own: OwnFailures, Job> {

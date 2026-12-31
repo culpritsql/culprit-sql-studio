@@ -47,13 +47,12 @@ impl StructuredFormat {
         failure::qualified_timestamp(&format!("{} UTC", time.get(..19)?)).map(|_| time)
     }
 
-    /// Where the record at the beginning of `input` ends, whatever is in it.
-    fn end_of_record(self, input: &[u8]) -> Option<usize> {
-        // A line break within quotes belongs to a value of the CSV log, and a quote within them is written twice.
-        let mut is_quoted = false;
+    /// See [`culprit_protocol::own_logs::EndOfRecord`]. A line break within quotes belongs to a value of the CSV log, and a
+    /// quote within them is written twice.
+    pub fn end_of_record(self, input: &[u8], is_quoted: &mut bool) -> Option<usize> {
         let end = input.iter().position(|byte| {
-            is_quoted ^= self != Self::Json && *byte == b'"';
-            *byte == b'\n' && !is_quoted
+            *is_quoted ^= self != Self::Json && *byte == b'"';
+            *byte == b'\n' && !*is_quoted
         });
         end.map(|line_break| line_break + 1)
     }

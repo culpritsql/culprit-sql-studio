@@ -108,10 +108,12 @@ fn read_found<Own: OwnDeadlock>(page: &LogPage<'_>, format: StructuredFormat, st
         }
         match batch.stopped {
             Some(NativeLogProblem::RecordLimit) => {}
-            // This record is too long, or it isn't text. What follows it is still good.
+            // This record isn't text. What follows it is still good.
             Some(_) => {
                 let rest = &bytes[read.bytes..];
-                let Some(end) = format.end_of_record(rest).or_else(|| last.then_some(rest.len())) else { break };
+                let Some(end) = format.end_of_record(rest, &mut false).or_else(|| last.then_some(rest.len())) else {
+                    break;
+                };
                 read.bytes += end;
                 read.left_out.unreadable += 1;
             }

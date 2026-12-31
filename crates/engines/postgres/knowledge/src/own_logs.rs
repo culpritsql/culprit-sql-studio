@@ -26,6 +26,7 @@ where
             follow: Some(Follow {
                 next: |page| follow(page, StructuredFormat::Json, Self::PostgresLog),
                 began: |file| StructuredFormat::Json.began(file),
+                end_of_record: |bytes, is_quoted| StructuredFormat::Json.end_of_record(bytes, is_quoted),
             }),
         },
         LogFormat {
@@ -34,6 +35,7 @@ where
             follow: Some(Follow {
                 next: |page| follow(page, StructuredFormat::Csv13, Self::PostgresLog),
                 began: |file| StructuredFormat::Csv13.began(file),
+                end_of_record: |bytes, is_quoted| StructuredFormat::Csv13.end_of_record(bytes, is_quoted),
             }),
         },
         LogFormat {
@@ -42,6 +44,7 @@ where
             follow: Some(Follow {
                 next: |page| follow(page, StructuredFormat::Csv, Self::PostgresLog),
                 began: |file| StructuredFormat::Csv.began(file),
+                end_of_record: |bytes, is_quoted| StructuredFormat::Csv.end_of_record(bytes, is_quoted),
             }),
         },
     ];

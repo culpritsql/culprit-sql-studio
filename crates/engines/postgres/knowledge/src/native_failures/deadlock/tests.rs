@@ -57,6 +57,19 @@ fn structured_deadlocks_reuse_graph_decoder_and_attach_only_the_separate_native_
     assert_eq!(deadlock.at.as_deref(), Some("2026-11-13T12:00:01.123000000Z"));
 }
 
+/// An application that inserts many rows at once often ends in a deadlock.
+#[test]
+fn a_deadlock_with_a_long_statement_has_its_sessions_and_the_beginning_of_the_statement() {
+    let mut value = native();
+    value["detail"] = json!(DETAIL);
+    value["statement"] = json!(format!("INSERT INTO orders VALUES {}(1)", "(1), ".repeat(30_000)));
+    for failure in [read(&value), read_csv(&value)] {
+        assert_eq!(failure.deadlock_graph().expect("its sessions").processes.len(), 2);
+        assert!(failure.statement.is_cut());
+        assert!(failure.statement.whole_text().is_none());
+    }
+}
+
 #[test]
 fn localized_missing_or_partial_graph_does_not_erase_the_native_deadlock_condition_or_guess_edges_from_sql() {
     for detail in [

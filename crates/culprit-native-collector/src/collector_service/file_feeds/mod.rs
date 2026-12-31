@@ -268,7 +268,7 @@ impl BoundFeed {
         let lease = outbox
             .reserve_saved_connection(connection, request, route, revision, engine, AttemptPurpose::FileFeed)
             .await?;
-        let limits = limits(&request.budget, &self.config.files);
+        let budget = request.budget.clone();
         let window = match admission.start.admit(&request.budget).await {
             Ok(window) => window,
             Err(error) => {
@@ -287,7 +287,7 @@ impl BoundFeed {
                     return Err(CollectionStop::Cancelled.error());
                 }
                 authority.recheck()?;
-                let page = segments::read(&feed, previous, started_at, limits)?;
+                let page = segments::read(&feed, previous, started_at, &budget)?;
                 if tokio::time::Instant::now() >= window.finish_before() {
                     return Err(CollectionStop::TimedOut.error());
                 }

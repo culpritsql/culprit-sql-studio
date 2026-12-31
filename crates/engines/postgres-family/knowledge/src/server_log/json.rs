@@ -14,10 +14,6 @@ pub(super) fn parse(input: &str, limits: NativeLogLimits, end: InputEnd) -> Pars
     let mut batch = ParsedLogBatch::new();
     let mut consumed_bytes = 0;
     for line in input.split_inclusive('\n') {
-        if line.len() > limits.record_bytes {
-            batch.stopped = Some(NativeLogProblem::RecordBytes);
-            break;
-        }
         let record = line.trim();
         if !record.is_empty() && batch.records_examined as usize == limits.records {
             batch.stopped = Some(NativeLogProblem::RecordLimit);
@@ -30,7 +26,7 @@ pub(super) fn parse(input: &str, limits: NativeLogLimits, end: InputEnd) -> Pars
             consumed_bytes += line.len();
             continue;
         }
-        batch.accept(fields(record, limits.field_bytes).and_then(record::decode));
+        batch.accept(fields(record, limits.field_bytes).and_then(|fields| record::decode(fields, limits)));
         consumed_bytes += line.len();
     }
     ParsedLogPage { batch, consumed_bytes }
@@ -83,10 +79,6 @@ impl<'de> Visitor<'de> for NativeFields<'_> {
                 continue;
             }
             let value = input.next_value::<Value>()?;
-            if value.as_str().is_some_and(|value| value.len() > self.field_bytes) {
-                self.problem.set(Some(NativeLogProblem::FieldBytes));
-                return Err(serde::de::Error::custom("bounded native field decoding stopped"));
-            }
             values.insert(key, value);
         }
         Ok(values)
