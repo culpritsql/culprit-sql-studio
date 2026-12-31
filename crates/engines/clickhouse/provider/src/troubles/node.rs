@@ -29,6 +29,8 @@ const EVERY: i64 = 30;
 const NEARLY: i64 = 8;
 pub(super) const FAMILY: &str = "11400714819323198485";
 pub(super) const SQL: &str = "SELECT customer_id, sum(total) FROM orders GROUP BY customer_id";
+pub(super) const WRITES: &str = "INSERT INTO orders SELECT * FROM input('customer_id UInt64, total Decimal(18, 2)')";
+pub(super) const CLIENT: [&str; 3] = ["shop", "checkout", "::ffff:10.0.0.7"];
 /// What ClickHouse 26.8 plans if nothing hides the requests of other logins.
 const EVERYBODY: &str =
     r#"[{"Plan": {"Node Type": "Expression", "Plans": [{"Node Type": "ReadFromSystemOneBlock"}]}}]"#;
@@ -71,6 +73,8 @@ const ANSWERS: &[(&str, Answer)] = &[
     (sql::<reads::Activity>(), running),
     (sql::<reads::NodeMinutes>(), minutes::of_the_node),
     (sql::<reads::WorkerPool>(), minutes::of_the_workers),
+    (sql::<reads::NodeStatements>(), minutes::statements_that_ended),
+    (sql::<reads::RunningStatements>(), minutes::statements_that_run),
     (sql::<reads::ActivityMinutes>(), |_| vec![]),
     (sql::<reads::DiskSpace>(), |_| vec![]),
     (sql::<reads::PartMinutes>(), |_| vec![]),
@@ -335,7 +339,7 @@ fn execution(look: &Look) -> Vec<Value> {
         "started_us": started, "ended_us": ended, "query_duration_ms": run.ms(), "read_rows": 40_960,
         "read_bytes": 655_360, "written_rows": 0, "written_bytes": 0, "result_rows": if code == 0 { 100 } else { 0 },
         "memory_usage": 4_194_304, "exception_code": code, "exception_name": name, "endpoint": null,
-        "tables": look.tables(), "profile": profile, "user": "shop", "application": "checkout", "host": "::ffff:10.0.0.7",
+        "tables": look.tables(), "profile": profile, "user": CLIENT[0], "application": CLIENT[1], "host": CLIENT[2],
         "statement": SQL, "statement_complete": 1, "statement_closed": 1,
     })]
 }

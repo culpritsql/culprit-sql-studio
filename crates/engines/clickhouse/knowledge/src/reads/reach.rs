@@ -85,8 +85,12 @@ impl Effort {
     }
 
     /// Whether one more statement may be sent although `kept` others have to follow it.
+    pub(super) fn has_a_spare(&self, kept: u32) -> bool {
+        self.sent.saturating_add(kept) < self.most
+    }
+
     pub(super) fn charge_a_spare(&mut self, kept: u32) -> bool {
-        self.sent.saturating_add(kept) < self.most && self.charge().is_ok()
+        self.has_a_spare(kept) && self.charge().is_ok()
     }
 
     /// Ask for the longest part of `window` that the read can go over. The answer is complete for the window that comes
@@ -105,7 +109,7 @@ impl Effort {
                 Ok(answer) => return Ok((answer, asked)),
                 Err(error) => error,
             };
-            let may_ask_again = read.reach.is_log && self.sent.saturating_add(self.kept) < self.most;
+            let may_ask_again = read.reach.is_log && self.has_a_spare(self.kept);
             let limit = passed_limit(&error).filter(|_| may_ask_again);
             let shorter = SHORTER_MINUTES.into_iter().map(TimeDelta::minutes).find(|length| *length < asked.length());
             let (Some(limit), Some(shorter)) = (limit, shorter) else { return Err(error) };

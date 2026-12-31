@@ -35,7 +35,7 @@ pub const GLOBAL_WORKER_QUEUE_DELAY: ClickHouseKind = ClickHouseKind {
     opened_by: crate::questions::NODE_HEALTH,
     asks: Asks::OwnReport,
     limit: SUSTAINED,
-    responsible: who::NODE_LOAD,
+    responsible: who::BUSY_WORKERS,
     names: &[],
     over: IncidentRecovery::Listed(AfterRestart::Over),
     shown_by: |row| {

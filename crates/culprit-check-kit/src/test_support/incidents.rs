@@ -34,7 +34,7 @@ where
     for one in &all {
         let kind = one.trigger().name();
         says_what_it_must(kind, one.incident_limit(), &one.responsible());
-        culprits.add(one.trigger(), &one.responsible(), &one.names());
+        culprits.add(one.trigger(), &one.responsible(), &one.names(), &[]);
         titles.add(kind, &one.title());
         says_something(kind, &one.guidance());
         says_something(kind, &one.verification());
@@ -98,7 +98,7 @@ where
         let declared = one.declared();
         let kind = declared.trigger.name();
         says_what_it_must(kind, declared.limit, &declared.responsible);
-        culprits.add(declared.trigger, &declared.responsible, &[]);
+        culprits.add(declared.trigger, &declared.responsible, &[], &[]);
         assert!(!is_only_in_an_incident(declared.over), "one poll shows a {kind}");
     }
     culprits.are_all_named();
@@ -118,8 +118,9 @@ struct ShownCase<Case, Dataset, Row> {
     rows: Vec<Row>,
 }
 
-/// What a row shows: the case, how far it goes, and the parts that the row names as responsible for it.
-pub type Shown<Condition> = (Condition, Extent, Vec<Named>);
+/// What a row shows: the case, how far it goes, the parts that the row names as responsible for it, and whom the other rows
+/// of the same read name.
+pub type Shown<Condition> = (Condition, Extent, Vec<Named>, Vec<Suspect>);
 
 /// The lines of [`saved_incidents`] for what a server's own records show, each with rows. `shown_by` finds the case in a
 /// row, as a capture of that dataset does. `others` are the kinds that no row shows by itself. Every kind opens from its
@@ -145,13 +146,13 @@ pub fn saved_conditions<Condition, Dataset, Row>(
         assert!(!is_only_in_an_incident(declared.over), "one read shows a {kind}");
         titles.add(kind, &saved.title());
         for row in rows {
-            let (case, extent, named) =
+            let (case, extent, named, beside) =
                 shown_by(*dataset, row).unwrap_or_else(|| panic!("a row of {kind} shows nothing"));
             assert_eq!(&case, saved, "what a row of {kind} shows");
-            culprits.add(declared.trigger, &declared.responsible, &named);
+            culprits.add(declared.trigger, &declared.responsible, &named, &beside);
             shown.push((kind, declared.limit, extent));
         }
-        culprits.add(declared.trigger, &declared.responsible, &[]);
+        culprits.add(declared.trigger, &declared.responsible, &[], &[]);
         let others = others.iter().filter(|(other, _)| *other == kind);
         shown.extend(others.map(|(_, extent)| (kind, declared.limit, extent.clone())));
     }
@@ -199,7 +200,7 @@ struct Suspects {
 }
 
 impl<'a> Culprits<'a> {
-    fn add(&mut self, trigger: Trigger, responsible: &Responsibility, names: &[Named]) {
+    fn add(&mut self, trigger: Trigger, responsible: &Responsibility, names: &[Named], beside: &[Suspect]) {
         let (kind, asks) = match trigger {
             Trigger::Own((kind, asks)) => (kind, Some(asks)),
             Trigger::Shared(shared) => (shared.name(), None),
@@ -207,7 +208,7 @@ impl<'a> Culprits<'a> {
         // A kind can hold its cases responsible in several ways, and each has to keep its promise.
         let one = self.0.entry((kind, format!("{:?}", responsible.suspects()))).or_default();
         (one.asks, one.declared) = (asks, responsible.suspects());
-        for suspect in names.iter().flat_map(Named::suspects) {
+        for suspect in names.iter().flat_map(Named::suspects).chain(beside.iter().copied()) {
             assert!(responsible.expects(suspect), "{kind} names somebody whom it doesn't declare: {suspect:?}");
             one.named.push(suspect);
         }
@@ -364,8 +365,7 @@ mod tests {
     fn is_kept(who: &'static [Suspect], asks: Asks, names: Vec<Suspect>) -> bool {
         let responsible = Responsibility::OneOf { who, unknown: || message!("view.case.who.cleanup") };
         let mut culprits = Culprits::default();
-        culprits.add(Trigger::Own(("MadeUp", asks)), &responsible, &[]);
-        culprits.0.values_mut().for_each(|one| one.named.extend(&names));
+        culprits.add(Trigger::Own(("MadeUp", asks)), &responsible, &[], &names);
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| culprits.are_all_named())).is_ok()
     }
 

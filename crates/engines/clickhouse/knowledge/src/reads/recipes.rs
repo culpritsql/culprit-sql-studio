@@ -3,7 +3,7 @@ use culprit_protocol::recipes::{DeclaredReads, rights_among};
 use culprit_protocol::scan_sources::{ArchiveSources, OptionalSources, ScanSources};
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown, activity::MOST_SESSIONS};
 
-use super::{Activity, DeclaredRead, READS, Read, Use, reach::passed_limit, shown};
+use super::{Activity, DeclaredRead, NodeStatements, READS, Read, RunningStatements, Use, reach::passed_limit, shown};
 
 pub(super) mod rights;
 
@@ -49,7 +49,9 @@ impl Recipe {
                 RecipeKind::Operational => health_order(read).is_some() || read.usage == Use::QueryFamilies,
                 RecipeKind::RecordedExecution => read.usage == Use::Recorded,
                 RecipeKind::Activity | RecipeKind::CurrentRequestWork => false,
-                RecipeKind::NodeHealth => matches!(read.usage, Use::NodeHealth | Use::OperationalAndNode(_)),
+                RecipeKind::NodeHealth => {
+                    matches!(read.usage, Use::NodeHealth | Use::OperationalAndNode(_) | Use::NodeTrouble)
+                }
             })
             .collect();
         if self.kind == RecipeKind::Operational {
@@ -118,9 +120,11 @@ pub fn recipes() -> impl ExactSizeIterator<Item = Recipe> {
                 ("clickhouse.current-request-work", 1, rights::PROCESSES)
             }
             RecipeKind::NodeHealth => {
-                budget.max_queries = IDENTITY_READS + 2;
-                budget.max_snapshot_rows = HISTORY_MINUTES + 4;
-                ("clickhouse.node-health", 2, rights::NODE_HEALTH)
+                // In a trouble also the statements that ended and those that run. The log can need a second, shorter try.
+                budget.max_queries = IDENTITY_READS + 5;
+                budget.max_snapshot_rows =
+                    HISTORY_MINUTES + 4 + NodeStatements::READ.row_limit + RunningStatements::READ.row_limit;
+                ("clickhouse.node-health", 3, rights::NODE_HEALTH)
             }
         };
         Recipe { kind, id, version, budget, rights }

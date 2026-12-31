@@ -32,6 +32,10 @@ pub struct RecordedMeaning {
     pub beside: Vec<(usize, ReportText)>,
     /// The statement that it happened to, if the row names one.
     pub statement: Option<MeantStatement>,
+    /// The statements that other rows of the capture show at work on what the trouble is about.
+    pub at_work: Vec<RecordedRun>,
+    /// What the capture couldn't read about whoever is responsible, and why.
+    pub limitations: Vec<Message>,
 }
 
 /// A statement that a server's own record names, and what the capture of that record knows about it.
@@ -50,7 +54,7 @@ pub struct LoggedStatement {
     pub elapsed_ms: f64,
 }
 
-/// The one run that a trouble happened to, as the server's record of it says.
+/// A run, or all runs of a statement in some minutes, as the server's record says.
 pub struct RecordedRun {
     /// The place of the record in its capture.
     pub place: usize,

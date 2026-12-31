@@ -28,6 +28,10 @@ impl CapturedFact {
         Ok(Self { source, key, fact })
     }
 
+    pub(crate) fn observation(&self) -> Option<&ClickHouseObservation> {
+        self.fact.observation()
+    }
+
     pub fn into_parts(self) -> (&'static str, String, ClickhouseFact) {
         (self.source, self.key, self.fact)
     }
@@ -102,6 +106,9 @@ impl ClickhouseFact {
             Self::Observation(point) => match point.as_mut() {
                 ClickHouseObservation::QueryFamily(row) => row.redact_statement(),
                 ClickHouseObservation::Execution(row) => row.redact_statement(),
+                ClickHouseObservation::NodeStatement(row) | ClickHouseObservation::RunningStatement(row) => {
+                    row.redact_statement()
+                }
                 // Names, IDs, states, clocks and counts. An exception has its name without its message.
                 ClickHouseObservation::NodeMinute(_)
                 | ClickHouseObservation::NodePressure(_)
@@ -171,6 +178,9 @@ impl ClickhouseFact {
         match self {
             Self::Observation(point) => match point.as_ref() {
                 ClickHouseObservation::QueryFamily(row) => fields.add(Sql, "observation/sample", &row.sample),
+                ClickHouseObservation::NodeStatement(row) | ClickHouseObservation::RunningStatement(row) => {
+                    fields.add(Sql, "observation/sample", &row.sample)
+                }
                 ClickHouseObservation::Execution(row) => {
                     if let Some(statement) = &row.statement {
                         fields.add(Sql, "observation/statement", statement);

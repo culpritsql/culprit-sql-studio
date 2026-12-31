@@ -666,6 +666,47 @@ def verify_distributed_regression(db):
                and int(row["earlier_example"][2]) < int(row["boundary_us"]) <= int(row["example"][2]) for row in rows), rows
 
 
+def verify_who_was_at_work(db):
+    """A node that is short of workers, or late with its merges, says which statements had the threads and made the parts:
+    the log those that ended, and the list of processes those that still run."""
+    password = uuid.uuid4().hex
+    db.ask("CREATE TABLE orders.small_batches(n UInt64) ENGINE=MergeTree ORDER BY n")
+    db.ask("CREATE TABLE orders.slow_rows(n UInt64) ENGINE=Memory")
+    db.ask("INSERT INTO orders.slow_rows SELECT number FROM numbers(40) "
+           "SETTINGS max_block_size=1,min_insert_block_size_rows=1,min_insert_block_size_bytes=1")
+    jobs = {"night_import": "INSERT ON orders.small_batches", "night_count": "SELECT ON orders.slow_rows"}
+    for user, right in jobs.items():
+        db.ask(f"CREATE USER {user} IDENTIFIED BY '{password}'")
+        db.ask(f"GRANT {right} TO {user}")
+    # Each block of one row takes a tenth of a second.
+    count = "SELECT sum(sleepEachRow(0.1)) FROM orders.slow_rows WHERE n < 25 SETTINGS max_threads=1"
+    at_work = lambda source, since: {row["by_user"]: row for row in db.observe(source, since=since, until=db.utc_now(), row_limit=8, text_bytes=4096)}
+    since = db.utc_now()
+    for value in range(5):
+        db.ask(f"INSERT INTO orders.small_batches VALUES ({value})", user="night_import", password=password, database="orders", async_insert=0)
+    with ThreadPoolExecutor() as workers:
+        counting = workers.submit(db.ask, count, user="night_count", password=password, database="orders")
+        await_fixture_state(db, counting, "SELECT count() FROM system.processes WHERE user='night_count' AND elapsed >= 0.5", "the slow count")
+        running = at_work("running_statements", since)
+        assert counting.result() == "0"
+    row = running["night_count"]
+    assert int(row["runs"]) == 1 and 400 <= int(row["threads_ms"]) <= int(row["all_threads_ms"]) and row["used_database"] == "orders", running
+    assert "night_import" not in running and int(row["from_us"]) < int(row["until_us"]), running
+    db.write_logs()
+    until, ended = db.utc_now(), at_work("node_statements", since)
+    writer, reader = ended["night_import"], ended["night_count"]
+    assert int(writer["runs"]) == int(writer["new_parts"]) == 5 and 5 <= int(writer["all_new_parts"]), ended
+    assert int(reader["runs"]) == 1 and 2_500 <= int(reader["threads_ms"]) <= int(reader["all_threads_ms"]), ended
+    assert reader["family"] == row["family"] and reader["host"] and "?" in reader["statement"] and "25" not in reader["statement"], (row, reader)
+    assert "night_count" not in at_work("running_statements", since), "it has ended"
+    # Of a run that began before, only the part within the time counts.
+    half = db.ask(f"SELECT toString(fromUnixTimestamp64Micro(toInt64({(int(reader['from_us']) + int(reader['until_us'])) // 2}), 'UTC'))")
+    part = int(at_work("node_statements", half)["night_count"]["threads_ms"])
+    assert abs(part * 2 - int(reader["threads_ms"])) <= 2, (part, reader)
+    print(f"At work between {since} and {until}: {writer['new_parts']} parts by {writer['by_user']}, "
+          f"{row['threads_ms']} and later {reader['threads_ms']} ms of threads by {reader['by_user']}", flush=True)
+
+
 def verify_statement_texts(db):
     """The page shows the text of a query without its values, and none if the server has only a part of it. Says which of
     these queries it is whole for."""
@@ -872,6 +913,7 @@ def verify(image, provider_test, question_test, cli):
                                           "native_tests::a_statement_ends_with_its_caller_and_whoever_stays_is_told",
                                           "native_tests::scripted_rows::a_real_server_has_every_column_and_every_error_that_the_scripted_ones_answer_with")
                 report_pressure_read_cost(db)
+        verify_who_was_at_work(db)
         verify_distributed_regression(db)
         verify_cpu_slot_contention(db)
         verify_part_cleanup_observation(db)

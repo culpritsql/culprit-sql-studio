@@ -9,6 +9,8 @@ impl ClickHouseObservation {
                 .qualified("node", &row.node)
                 .qualified("metric", row.metric.key())
                 .qualified("first_minute", row.first_minute.to_string()),
+            Self::NodeStatement(row) => row.identity("clickhouse-node-statement-v1"),
+            Self::RunningStatement(row) => row.identity("clickhouse-running-statement-v1"),
             Self::NodeMinute(row) => NativeIdentity::new("clickhouse-node-minutes-v1")
                 .qualified("node", &row.node)
                 .qualified("database", &row.database)
@@ -148,6 +150,7 @@ impl ClickHouseObservation {
             && match self {
                 Self::NodePressure(row) => row.is_valid(),
                 Self::WorkerPoolWindow(row) => row.is_valid(),
+                Self::NodeStatement(row) | Self::RunningStatement(row) => row.is_valid(),
                 Self::NodeMinute(row) => closed_minute(row.minute) && row.is_valid(),
                 Self::ActivityMinute(row) => closed_minute(row.minute),
                 Self::PartsMinute(row) => {

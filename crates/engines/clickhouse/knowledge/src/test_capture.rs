@@ -101,6 +101,21 @@ pub(crate) fn full_disk() -> ClickHouseObservation {
     })
 }
 
+/// A statement that had so many milliseconds of a node's threads and made so many parts, of what all statements had. With
+/// 100 and more it's one that still runs.
+pub(crate) fn node_statement(number: u64, user: &str, had: [u64; 2], of_all: [u64; 2]) -> ClickHouseObservation {
+    let work =
+        |[threads_ms, new_parts]: [u64; 2]| serde_json::json!({ "threads_ms": threads_ms, "new_parts": new_parts });
+    let kind = if number < 100 { "node-statement" } else { "running-statement" };
+    serde_json::from_value(serde_json::json!({ "kind": kind, "observation": {
+        "node": "node", "database": "demo", "family": (number % 100).to_string(), "client": { "user": user },
+        "from_us": 1_000_000 + number, "until_us": 9_000_000 + number, "runs": 1, "work": work(had),
+        "of_all": work(of_all),
+        "sample": DefinitionPayload::sql_with_grammar("SELECT 1", culprit_clickhouse_portable::PROFILE.grammar()),
+    } }))
+    .unwrap()
+}
+
 pub(crate) fn saved(rows: &[Row]) -> SavedRead<Infallible> {
     let mut sources = std::collections::BTreeMap::new();
     for row in rows {

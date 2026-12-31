@@ -383,6 +383,8 @@ ClickHouse
   system.query_log.timeline query counts and durations over time (system.query_log) · adds detail
   system.asynchronous_metric_log node resource measurements by minute (system.asynchronous_metric_log) · adds detail
   system.metric_log.global-worker-queue global thread pool queue waits (system.metric_log) · adds detail
+  system.query_log.node-statements statements with the most threads and new parts, read while the node is in trouble (system.query_log) · adds detail
+  system.processes.node-statements running statements with the most threads and new parts, read while the node is in trouble (system.processes) · adds detail
   system.metric_log         node activity by minute (system.metric_log) · adds detail
   system.disks              local disk capacity and free space (system.disks) · adds detail
   system.part_log.minutes   data part creation and merges by minute (system.part_log) · adds detail

@@ -137,13 +137,13 @@ fn a_question_about_one_query_fits_between_two_polls() {
 #[test]
 fn inventory_and_recipes_are_derived_from_the_same_reads() {
     let all: Vec<_> = SOURCES.iter().map(|source| source.name).collect();
-    assert_eq!(READS.len(), 29);
+    assert_eq!(READS.len(), 31);
     assert_eq!(all.len(), READS.len() + 1);
     assert_eq!(DISK_TIMINGS.needs, ActivityMinutes::READ.source.needs);
     assert_eq!(all.iter().collect::<BTreeSet<_>>().len(), all.len());
     assert_eq!(&all[..4], ["tables", "columns", "workload", "system.query_log.timeline"]);
     assert_eq!(&all[READS.len() - 1..], ["system.query_log.families", culprit_model::coverage::sources::FILE_LATENCY]);
-    assert_eq!(OBSERVATION_SOURCES.len(), 25);
+    assert_eq!(OBSERVATION_SOURCES.len(), 27);
     assert!(OBSERVATION_SOURCES.iter().all(|(_, source)| all.contains(source)));
     assert!(READS.iter().all(|read| read.source_id().is_ok() && read.budget().validate().is_ok()));
     let recipes: Vec<_> = recipes().collect();
@@ -159,7 +159,7 @@ fn inventory_and_recipes_are_derived_from_the_same_reads() {
             ("clickhouse.recorded-execution", 6, 273),
             ("clickhouse.activity", 1, MOST_SESSIONS),
             ("clickhouse.current-request-work", 1, 1),
-            ("clickhouse.node-health", 2, 19),
+            ("clickhouse.node-health", 3, 35),
         ]
     );
     let ordered: Vec<_> = recipes[0].reads().map(|read| read.source.name).collect();
@@ -192,7 +192,11 @@ fn scan_opt_ins_do_not_switch_to_background_reads() {
     assert_eq!(SCAN_SOURCES.optional, culprit_protocol::scan_sources::OptionalSources::NONE);
     let recipes: Vec<_> = recipes().collect();
     let node: Vec<_> = recipes[4].reads().map(|read| read.source.name).collect();
-    assert_eq!(node, ["system.asynchronous_metric_log", "system.metric_log.global-worker-queue"]);
+    let of_a_trouble = ["system.query_log.node-statements", "system.processes.node-statements"];
+    assert_eq!(
+        node,
+        [&["system.asynchronous_metric_log", "system.metric_log.global-worker-queue"][..], &of_a_trouble].concat()
+    );
     assert_eq!(Tables::READ.target, Target::Database);
     assert_eq!(RecordedExecution::READ.target, Target::RecordedRequest);
 }

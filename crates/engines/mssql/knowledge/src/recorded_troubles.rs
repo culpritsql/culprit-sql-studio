@@ -158,6 +158,8 @@ impl<Case: RecordedCase> KnownRecord for Case {
             action: (words.next_step)(self),
             verify: (words.verify)(self),
             beside: Vec::new(),
+            at_work: Vec::new(),
+            limitations: Vec::new(),
             statement: None,
         })
     }

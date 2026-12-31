@@ -6,8 +6,11 @@ use culprit_model::{
 };
 use culprit_protocol::derived_diagnosis::responsibility::{PartEvidence, Responsibility, StatementEvidence, Suspect};
 
-/// A node is short of something.
-pub const NODE_LOAD: Responsibility = Responsibility::Unnamed { missing: || message!("who.clickhouse.node") };
+/// The jobs of a node waited for its threads.
+pub const BUSY_WORKERS: Responsibility = Responsibility::OneOf {
+    who: &[Suspect::Statement(StatementEvidence::MeasuredWork)],
+    unknown: || message!("who.clickhouse.workers"),
+};
 
 /// A node uses all that its control group gives it.
 pub const NODE_LIMIT: Responsibility = Responsibility::OneOf {
@@ -15,8 +18,11 @@ pub const NODE_LIMIT: Responsibility = Responsibility::OneOf {
     unknown: || message!("who.clickhouse.node"),
 };
 
-/// The merges of a table don't keep up.
-pub const LATE_MERGES: Responsibility = Responsibility::Unnamed { missing: || message!("who.clickhouse.parts") };
+/// The merges of a node don't keep up.
+pub const LATE_MERGES: Responsibility = Responsibility::OneOf {
+    who: &[Suspect::Statement(StatementEvidence::MeasuredWork)],
+    unknown: || message!("who.clickhouse.merges"),
+};
 
 /// A table has too many parts.
 pub const PARTS: Responsibility = Responsibility::OneOf {

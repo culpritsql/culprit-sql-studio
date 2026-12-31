@@ -291,7 +291,7 @@ fn operational_accepts(read: &Read, scope: &ReadScope) -> bool {
         ReadScope::Database => {
             matches!(read.usage, Use::Operational(_) | Use::OperationalAndNode(_) | Use::QueryFamilies)
         }
-        ReadScope::Node => matches!(read.usage, Use::NodeHealth | Use::OperationalAndNode(_)),
+        ReadScope::Node => matches!(read.usage, Use::NodeHealth | Use::OperationalAndNode(_) | Use::NodeTrouble),
         ReadScope::RecordedRequest { .. } => matches!(read.usage, Use::Recorded),
         ReadScope::ProcessList { .. } => false,
     }
@@ -356,6 +356,7 @@ impl NativeRow for ClickHouseObservation {
                 && match self {
                     Self::WorkerPoolWindow(row) => row.fits_capture(from),
                     Self::NodePressure(row) => row.fits_capture(from),
+                    Self::NodeStatement(row) | Self::RunningStatement(row) => row.fits_capture(from, until),
                     Self::NodeMinute(row) => minute_precedes(row.minute, from),
                     _ => false,
                 };
@@ -475,6 +476,7 @@ macro_rules! observation_rows {
 observation_rows! {
     ClickHouseNodeMinute => NodeMinute,
     ClickHouseWorkerPoolWindow => WorkerPoolWindow,
+    ClickHouseNodeStatement => NodeStatement,
     ClickHouseActivityMinute => ActivityMinute,
     ClickHouseDiskSpace => DiskSpace,
     ClickHousePartsMinute => PartsMinute,

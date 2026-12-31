@@ -25,6 +25,11 @@ impl ClickHouseObservation {
         let (node, database) = match self {
             Self::WorkerPoolWindow(row) => return hide_secrets([&mut row.node]),
             Self::NodePressure(row) => (&mut row.node, &mut row.database),
+            Self::NodeStatement(row) | Self::RunningStatement(row) => {
+                row.redact_statement();
+                row.client.hide_secrets();
+                (&mut row.node, &mut row.database)
+            }
             Self::NodeMinute(row) => (&mut row.node, &mut row.database),
             Self::ActivityMinute(row) => (&mut row.node, &mut row.database),
             Self::PartsMinute(row) => (&mut row.node, &mut row.database),

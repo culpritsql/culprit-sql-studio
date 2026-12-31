@@ -210,9 +210,6 @@ const SLOW_RUNS: &[SlowRun] = {
     ]
 };
 
-/// What the counters of a node say about it.
-const NODE: &str = "The counters of the node show this. They don't say which statement or merge used the most.";
-const MERGES: &str = "The table is known. Which inserts made so many parts isn't confirmed.";
 const UNFINISHED: &str = "The table is known. What keeps ClickHouse from finishing the work stands in its own message.";
 
 type Of<What> = (&'static str, What, &'static str, &'static [&'static str]);
@@ -230,8 +227,18 @@ const SHORTAGES: &[Of<Shortage>] = &[
         "Low memory headroom on the shared ClickHouse node",
         &["A limit of the service is responsible: CGroupMemoryTotal.", "95% of it was in use."],
     ),
-    ("GrowingMergeQueue", Shortage::Merges, "The replicated merge queue is growing", &[MERGES]),
-    ("GlobalWorkerQueueDelay", Shortage::Workers, "Jobs waited in the node\u{2019}s global worker queue", &[NODE]),
+    (
+        "GrowingMergeQueue",
+        Shortage::Merges,
+        "The replicated merge queue is growing",
+        &[DID_IT, "SQL excerpt: INSERT INTO orders", BY, "made 75% of all parts"],
+    ),
+    (
+        "GlobalWorkerQueueDelay",
+        Shortage::Workers,
+        "Jobs waited in the node\u{2019}s global worker queue",
+        &[DID_IT, QUERY, BY, "had 50% of the time of all threads"],
+    ),
 ];
 
 const OF_TABLES: &[Of<OfTables>] = &[

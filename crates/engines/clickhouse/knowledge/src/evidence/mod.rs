@@ -47,6 +47,7 @@ pub use worker_pool::{
     ClickHouseWorkerPoolWindow,
 };
 mod incident;
+mod node_work;
 mod performance;
 mod plan_comparison;
 mod storage;
@@ -55,6 +56,8 @@ pub(crate) use health::minute_precedes_capture;
 pub use health::{
     ClickHouseActivityMinute, ClickHouseDiskSpace, ClickHouseNodeMinute, ClickHousePartLimit, ClickHousePartsMinute,
 };
+pub(crate) use node_work::NODE_WORK_MINUTES;
+pub use node_work::{ClickHouseNodeStatement, ClickHouseNodeWork};
 pub use performance::{ClickHouseQueryResources, valid_clickhouse_endpoint};
 pub use plan_comparison::{
     CLICKHOUSE_MAX_PLAN_NODES, CLICKHOUSE_PLAN_COMPARISON_SOURCE, ClickHouseOperatorShape, ClickHousePlanComparison,
@@ -95,6 +98,10 @@ pub enum ClickHouseObservation {
     NodeMinute(ClickHouseNodeMinute),
     NodePressure(ClickHouseNodePressure),
     WorkerPoolWindow(ClickHouseWorkerPoolWindow),
+    /// Its runs have ended.
+    NodeStatement(ClickHouseNodeStatement),
+    /// It still ran.
+    RunningStatement(ClickHouseNodeStatement),
     ActivityMinute(ClickHouseActivityMinute),
     DiskSpace(ClickHouseDiskSpace),
     PartsMinute(ClickHousePartsMinute),
@@ -301,6 +308,8 @@ macro_rules! observation_sources {
 }
 observation_sources! {
     WorkerPoolWindow => CLICKHOUSE_WORKER_POOL_SOURCE,
+    NodeStatement => source_id::CLICKHOUSE_NODE_STATEMENTS,
+    RunningStatement => source_id::CLICKHOUSE_RUNNING_STATEMENTS,
     NodePressure => source_id::CLICKHOUSE_NODE_MINUTES,
     NodeMinute => source_id::CLICKHOUSE_NODE_MINUTES,
     ActivityMinute => source_id::CLICKHOUSE_ACTIVITY_MINUTES,

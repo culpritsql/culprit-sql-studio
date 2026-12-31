@@ -1,8 +1,12 @@
 use super::*;
 use crate::evidence::ClickHouseIncident;
-use crate::test_capture::{Row, failed_insert, family, row, saved};
+use crate::test_capture::{Row, failed_insert, family, node_statement, row, saved};
 use culprit_check_kit::test_support::saved_conditions;
-use culprit_protocol::own_rows::test_support::SavedRead;
+use culprit_model::finding::QueryPart;
+use culprit_protocol::{
+    derived_diagnosis::responsibility::{StatementEvidence, Suspect},
+    own_rows::test_support::SavedRead,
+};
 use std::convert::Infallible;
 
 type Source = SavedRead<Infallible>;
@@ -48,10 +52,17 @@ fn a_case_is_called_what_went_wrong_and_not_what_to_do_about_it() {
 
 #[test]
 fn every_incident_keeps_its_saved_form_and_opens_from_its_limit_on() {
+    let others = [node_statement(1, "etl", [9, 9], [9, 9])];
     let shown_by = |_: Option<()>, row: &ClickHouseObservation| {
         let condition = ClickHouseOriginalCondition::from_observation(row)?;
         let names = named_by(condition.incident.declared().names, row);
-        Some((ClickhouseCondition::Recorded(condition), row.incident_extent(), names))
+        let at_work = recorded_meaning(row, others.iter().enumerate())?.at_work.into_iter();
+        let beside = at_work.filter_map(|run| match run.statement.part {
+            QueryPart::DidTheWork { .. } => Some(Suspect::Statement(StatementEvidence::MeasuredWork)),
+            QueryPart::AskedForIt => Some(Suspect::Statement(StatementEvidence::AskedForIt)),
+            QueryPart::HadTheTrouble => None,
+        });
+        Some((ClickhouseCondition::Recorded(condition), row.incident_extent(), names, beside.collect()))
     };
     saved_conditions(ClickHouseIncident::CASES, include_str!("saved.jsonl"), shown_by, &[]);
 }

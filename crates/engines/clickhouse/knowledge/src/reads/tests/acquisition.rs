@@ -119,6 +119,10 @@ struct Sent {
     sees_tables: Option<u8>,
     sees_columns: Option<u8>,
     replicas: Vec<ClickHouseReplica>,
+    /// Its jobs waited for a worker in each of the last five minutes.
+    has_busy_workers: bool,
+    /// The server refuses these with this error.
+    refuses: Option<(&'static str, u32)>,
 }
 
 /// Before 24.12 nobody could ask the server for one right.
@@ -126,7 +130,15 @@ const VERSIONS: [&str; 2] = ["23.8.4.69", "26.8.36.3"];
 
 impl Sent {
     fn on(version: &'static str) -> Self {
-        Self { statements: Default::default(), version, sees_tables: Some(1), sees_columns: Some(1), replicas: vec![] }
+        Self {
+            statements: Default::default(),
+            version,
+            sees_tables: Some(1),
+            sees_columns: Some(1),
+            replicas: vec![],
+            has_busy_workers: false,
+            refuses: None,
+        }
     }
 }
 
@@ -144,6 +156,9 @@ impl Session for Sent {
 
     async fn query(&self, statement: &'static str, _: Parameters, _: Reach) -> Result<Vec<u8>> {
         self.statements.lock().unwrap().insert(statement);
+        if let Some((_, code)) = self.refuses.filter(|(refused, _)| *refused == statement) {
+            return Err(refusal(code));
+        }
         let rows = if statement == IDENTITY_SQL {
             serde_json::json!([Identity { version: self.version.into(), ..fixture() }])
         } else if [shown::CHECK_TABLES_SQL, shown::CHECK_COLUMNS_SQL].contains(&statement) {
@@ -179,10 +194,46 @@ impl Session for Sent {
             }])
         } else if statement == Replicas::READ.statements[0] {
             serde_json::json!(self.replicas)
+        } else if statement == WorkerPool::READ.statements[0] && self.has_busy_workers {
+            let until = fixture().clock().unwrap().timestamp();
+            let minute = |back: i64| ClickHouseWorkerPoolMinute {
+                minute: until - back * 60,
+                wait_us: 60_000_000,
+                scheduled_jobs: 200,
+                intervals: 58,
+            };
+            serde_json::json!([5, 4, 3, 2, 1].map(minute))
+        } else if statement == NodeStatements::READ.statements[0] {
+            serde_json::json!([at_work(400), NodeStatementRow { family: "8".into(), ..at_work(600) }])
+        } else if statement == RunningStatements::READ.statements[0] {
+            serde_json::json!([at_work(1_000)])
         } else {
             serde_json::json!([])
         };
         Ok(serde_json::to_vec(&serde_json::json!({ "data": rows })).unwrap())
+    }
+}
+
+/// A statement that had so many milliseconds of the 1,000 that all threads had.
+fn at_work(threads_ms: u64) -> NodeStatementRow {
+    let until_us = fixture().clock().unwrap().timestamp_micros();
+    NodeStatementRow {
+        node: "node".into(),
+        family: "7".into(),
+        by_user: "shop".into(),
+        application: "checkout".into(),
+        host: "::ffff:10.0.0.7".into(),
+        used_database: "demo".into(),
+        runs: 3,
+        threads_ms,
+        new_parts: 0,
+        from_us: until_us - 60_000_000,
+        until_us,
+        all_threads_ms: 1_000,
+        all_new_parts: 0,
+        statement: "SELECT * FROM events WHERE id IN (?..)".into(),
+        statement_complete: 1,
+        statement_closed: 1,
     }
 }
 
@@ -222,7 +273,7 @@ fn a_recipe_declares_exactly_the_statements_that_its_captures_send() {
         for (version, selection) in
             VERSIONS.into_iter().flat_map(|version| selections().into_iter().map(move |one| (version, one)))
         {
-            let session = Sent::on(version);
+            let session = Sent { has_busy_workers: true, ..Sent::on(version) };
             let open = || Ok(session.clone());
             let mut reader = CaptureReader::new(open, "localhost".into(), 8123, selection, &recipe.budget).unwrap();
             complete(reader.observe()).unwrap();
@@ -237,6 +288,57 @@ fn a_recipe_declares_exactly_the_statements_that_its_captures_send() {
             if recipe.kind == RecipeKind::RecordedExecution { &[PLAN_AVAILABILITY_SQL][..] } else { &[] };
         assert_eq!(declared.difference(&sent).copied().collect::<Vec<_>>(), only_in_a_scan, "{}", recipe.id);
     }
+}
+
+/// The capture of a node, and which of the two reads about its statements it has sent.
+fn node_capture(session: Sent, budget: &CollectionBudget) -> (OperationalCapture, Vec<&'static str>) {
+    let selection = CaptureSelection::Node(fixture().node_identity());
+    let mut reader = CaptureReader::new(|| Ok(session.clone()), "localhost".into(), 8123, selection, budget).unwrap();
+    let Capture::Operational(read) = complete(reader.observe()).unwrap() else { panic!("operational capture") };
+    assert!(complete(reader.verify()).unwrap(), "both reads leave room for the last look at the server");
+    let sent = session.statements.lock().unwrap();
+    let of_work = [NodeStatements::READ, RunningStatements::READ];
+    let sent = of_work.iter().filter(|read| sent.contains(read.statements[0])).map(|read| read.source.name);
+    (read, sent.collect())
+}
+
+#[test]
+fn only_a_node_in_trouble_is_asked_who_was_at_work() {
+    let budget = recipes().find(|recipe| recipe.kind == RecipeKind::NodeHealth).unwrap().budget;
+    let (quiet, sent) = node_capture(Sent::on(VERSIONS[1]), &budget);
+    assert!(sent.is_empty());
+    assert_eq!(quiet.sources.len(), 2);
+    let busy = || Sent { has_busy_workers: true, ..Sent::on(VERSIONS[1]) };
+    let of_work = [source_id::CLICKHOUSE_NODE_STATEMENTS, source_id::CLICKHOUSE_RUNNING_STATEMENTS];
+    let (read, sent) = node_capture(busy(), &budget);
+    assert_eq!(sent, of_work);
+    let rows = read.records.iter().filter_map(|row| row.observation()?.node_statement());
+    let rows = rows.map(|row| (row.family.as_str(), row.work.threads_ms, row.sample.whole_text().unwrap()));
+    let text = "SELECT * FROM events WHERE id IN (?)";
+    assert_eq!(rows.collect::<Vec<_>>(), [("7", 400, text), ("8", 600, text), ("7", 1_000, text)]);
+
+    // The trouble opens its incident all the same if the server refuses one of them, or if there is no room for it.
+    let stopped = |read: &OperationalCapture| {
+        let of_work = read.sources.iter().filter(|source| of_work.contains(&source.source.as_str()));
+        of_work.map(|source| (source.records, source.stopped)).collect::<Vec<_>>()
+    };
+    let refuses = Some((NodeStatements::READ.statements[0], 159));
+    let (read, _) = node_capture(Sent { refuses, ..busy() }, &budget);
+    assert_eq!(stopped(&read), [(0, Some(CollectionStop::TimedOut)), (1, None)]);
+    // The log has too much for every time that the read asks for, and the incident says so.
+    let refuses = Some((NodeStatements::READ.statements[0], 158));
+    let (read, _) = node_capture(Sent { refuses, ..busy() }, &budget);
+    assert_eq!(stopped(&read), [(0, Some(CollectionStop::RowLimit)), (1, None)]);
+    let trouble = read.records.iter().filter_map(|row| row.observation()).find(|row| row.asks_for_work().is_some());
+    let said = crate::health::original::unread_work(trouble.unwrap(), &read.sources);
+    let said: Vec<_> = said.iter().map(culprit_model::i18n::Message::render).collect();
+    assert!(said.len() == 1 && said[0].starts_with("The log was too busy to name statements"), "{said:?}");
+    let (read, sent) = node_capture(busy(), &CollectionBudget { max_queries: IDENTITY_READS + 2, ..budget.clone() });
+    assert!(sent.is_empty());
+    assert_eq!(stopped(&read), [(0, Some(CollectionStop::QueryLimit)); 2]);
+    let (read, sent) = node_capture(busy(), &CollectionBudget { max_snapshot_rows: 1, ..budget });
+    assert!(sent.is_empty());
+    assert_eq!(stopped(&read), [(0, Some(CollectionStop::QueryLimit)); 2]);
 }
 
 /// Without the right to see them, the server lists no part of a table and says nothing. That isn't a table without parts.

@@ -41,7 +41,7 @@ use culprit_protocol::{
     activity::ChainRead,
     capture_digest,
     derived_diagnosis::{
-        participants::{DerivedParticipants, DerivedWhen},
+        participants::{DerivedParticipant, DerivedParticipants, DerivedWhen},
         responsibility::Responsibility,
     },
     diagnostic_revision::{Recurrence, RevisionEvidence},
@@ -484,9 +484,8 @@ impl<'a> IncidentExplanations<'a> {
         let original = original.projection();
         let records: Vec<_> = original.records().iter().map(|row| &row.row().record).collect();
         let Some(run) = condition.recorded_run(original.source(), &records) else { return Ok(None) };
-        let RecordedRun { place, statement, client, started_at, ended_at } = run;
-        let when = DerivedWhen::measured(&started_at, &ended_at).ok_or_else(|| locate_error!(invalid()))?;
-        named_by_a_record(original, place, statement, client, when).map(Some)
+        let participants = named_by_records(original, [run])?;
+        Ok(Some(Explanation { participants, ..Explanation::default() }))
     }
 
     /// Each deadlock has an incident of its own. `None` for every other incident, and if its record is gone.
@@ -957,18 +956,32 @@ fn recorded(original: &NativeProjection<'_>, position: usize) -> Result<Explanat
             availability: message!("view.incident_history.evidence.referenced").into(),
         })
     });
-    let named = meaning.statement.map(|statement| {
+    let mut participants = named_by_records(original, meaning.at_work)?;
+    if let Some(statement) = meaning.statement {
         let when = DerivedWhen::look(original.collected_until());
-        named_by_a_record(original, position, statement, None, when)
-    });
+        participants.add(named_by_a_record(original, position, statement, None, when)?)?;
+    }
     Ok(Explanation {
+        participants,
         victim_summary: Some(meaning.title),
         claims: meaning.mechanism.map(|said| (DerivedClaimKind::Observed, said)).into_iter().collect(),
         action: Some(meaning.action),
         verify: Some(meaning.verify),
         context_evidence: beside.collect::<Result<_>>()?,
-        ..named.transpose()?.unwrap_or_default()
+        limitations: meaning.limitations,
+        ..Explanation::default()
     })
+}
+
+fn named_by_records(
+    original: &NativeProjection<'_>,
+    runs: impl IntoIterator<Item = RecordedRun>,
+) -> Result<DerivedParticipants> {
+    let entries = runs.into_iter().map(|RecordedRun { place, statement, client, started_at, ended_at }| {
+        let when = DerivedWhen::measured(&started_at, &ended_at).ok_or_else(|| locate_error!(invalid()))?;
+        named_by_a_record(original, place, statement, client, when)
+    });
+    Ok(DerivedParticipants { entries: entries.collect::<Result<_>>()?, ..DerivedParticipants::default() })
 }
 
 /// The statement in the row at `place`, with the link to the row that has its text.
@@ -978,11 +991,9 @@ fn named_by_a_record(
     statement: MeantStatement,
     client: Option<ActivityClient>,
     when: DerivedWhen,
-) -> Result<Explanation> {
+) -> Result<DerivedParticipant> {
     let defined = statement.text.as_ref().map(|(place, _)| original.reference(*place)).transpose()?;
-    let named = of_a_record(statement, original.reference(place)?, defined, client, when)?;
-    let participants = DerivedParticipants { entries: vec![named], ..DerivedParticipants::default() };
-    Ok(Explanation { participants, ..Explanation::default() })
+    of_a_record(statement, original.reference(place)?, defined, client, when)
 }
 
 /// The selected failure and then its peers. They are meaningful only in an original made entirely of failures.

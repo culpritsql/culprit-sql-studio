@@ -2,22 +2,32 @@
 use crate::evidence::{
     ClickHouseIncident, ClickHouseInsertFailures, ClickHouseInvestigation, ClickHouseObservation, OperationalSource,
 };
+use crate::reads::source_id::{CLICKHOUSE_NODE_STATEMENTS, CLICKHOUSE_RUNNING_STATEMENTS};
 use chrono::{DateTime, Utc};
 use culprit_check_kit::{
     incident_limit::DeclaredTrouble,
     own_conditions::{MeantStatement, RecordedMeaning, RecordedRun},
 };
 use culprit_model::{
-    DatabaseIdentity, DatabaseLocation, MeasurementScope, NativeQueryIdentity, SharedResourceKind,
+    DatabaseIdentity, DatabaseLocation, MeasurementScope, NativeQueryIdentity, SharedResourceKind, StateSourceCoverage,
+    coverage::UnreadLog,
+    finding::QueryPart,
     i18n::{Message, MessageValue, ReportText},
     ids::valid_evidence_key,
     valid_digest,
+    workload::family::FamilyBasis,
 };
-use culprit_protocol::{CollectionTarget, SourcePartition, diagnostic_revision::TroubleOf, recipes::Trigger};
+use culprit_protocol::{
+    CollectionStop, CollectionTarget, SourcePartition, diagnostic_revision::TroubleOf, recipes::Trigger,
+};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use ts_rs::TS;
 
 const MAX_CONTEXT_REFERENCES: usize = 6;
+const MOST_AT_WORK: usize = 3;
+/// Nobody is named for less than one of so many parts of all work.
+const PARTS_OF_ALL_WORK: u64 = 10;
 
 /// One positive condition qualified from a sealed native operational record.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
@@ -157,15 +167,94 @@ pub fn recorded_meaning<'a>(
         let text = text_of(&identity);
         MeantStatement { identity, part: incident.part_of_the_query(None), text }
     });
+    let at_work = most_at_work(point, &others);
+    let shares = at_work.iter().map(|(run, share)| (run.place, share.clone().into()));
     let beside = others.iter().filter_map(|(place, other)| Some((*place, context_label(point, other)?)));
     Some(RecordedMeaning {
         title: (words.title)(),
         mechanism: Some(shared_message(point.summary_message())),
         action: (words.next_step)(),
         verify: shared_message(verification(point)),
-        beside: beside.take(MAX_CONTEXT_REFERENCES).collect(),
+        beside: shares.chain(beside).take(MAX_CONTEXT_REFERENCES).collect(),
         statement,
+        at_work: at_work.into_iter().map(|(run, _)| run).collect(),
+        limitations: Vec::new(),
     })
+}
+
+/// The statements that had the most of what the node lacks, and how much of all that there was. A statement that ran
+/// before and still runs has a row in the log and one in the list of processes. Both count.
+fn most_at_work(
+    point: &ClickHouseObservation,
+    others: &[(usize, &ClickHouseObservation)],
+) -> Vec<(RecordedRun, Message)> {
+    let Some(kind) = point.asks_for_work() else { return Vec::new() };
+    let rows = others.iter().filter_map(|(place, other)| Some((*place, *other, other.node_statement()?)));
+    let rows = rows.collect::<Vec<_>>();
+    // Each row has the sum of its own read.
+    let of_reads: BTreeMap<_, _> =
+        rows.iter().map(|(_, other, row)| (other.source_name(), kind.of(&row.of_all))).collect();
+    let all = of_reads.values().sum::<u64>();
+    let mut statements = BTreeMap::<_, Vec<_>>::new();
+    for row in &rows {
+        let (_, _, statement) = row;
+        let user = statement.client.user.as_deref();
+        statements.entry((&statement.family, &statement.database, user)).or_default().push(row);
+    }
+    let mut most: Vec<_> = statements
+        .into_values()
+        .filter_map(|rows| {
+            let work = rows.iter().map(|(_, _, row)| kind.of(&row.work)).sum::<u64>();
+            let (place, other, row) = rows.iter().max_by_key(|(_, _, row)| kind.of(&row.work))?;
+            let run = RecordedRun {
+                place: *place,
+                statement: MeantStatement {
+                    identity: other.query()?,
+                    part: QueryPart::DidTheWork { basis: FamilyBasis::VerifiedDefinition },
+                    text: Some((*place, row.sample.clone())),
+                },
+                client: Some(row.client.clone()),
+                started_at: moment(rows.iter().map(|(_, _, row)| row.from_us).min()?)?,
+                ended_at: moment(rows.iter().map(|(_, _, row)| row.until_us).max()?)?,
+            };
+            let is_much = work > 0 && work.saturating_mul(PARTS_OF_ALL_WORK) >= all;
+            is_much.then(|| (work, run, kind.message(&row.family, work as f64 / all as f64)))
+        })
+        .collect();
+    most.sort_by_key(|(work, ..)| std::cmp::Reverse(*work));
+    most.into_iter().take(MOST_AT_WORK).map(|(_, run, share)| (run, share)).collect()
+}
+
+fn moment(us: i64) -> Option<String> {
+    DateTime::<Utc>::from_timestamp_micros(us).map(crate::reads::instant)
+}
+
+/// Why a read has nothing, or not all, about the statements that this trouble is about.
+pub fn unread_work(point: &ClickHouseObservation, sources: &[StateSourceCoverage]) -> Vec<Message> {
+    if point.asks_for_work().is_none() {
+        return Vec::new();
+    }
+    let of_work = sources
+        .iter()
+        .filter(|read| [CLICKHOUSE_NODE_STATEMENTS, CLICKHOUSE_RUNNING_STATEMENTS].contains(&read.source.as_str()));
+    let unread = of_work.filter_map(|read| {
+        let has_too_much = matches!(read.stopped, Some(CollectionStop::RowLimit | CollectionStop::ByteLimit));
+        if has_too_much && read.source != CLICKHOUSE_RUNNING_STATEMENTS {
+            return Some(culprit_model::message!("provider.clickhouse.work_too_much"));
+        }
+        let source = MessageValue::name(&read.source);
+        let nothing = |_| culprit_model::message!("provider.clickhouse.source_unread", source = source);
+        let since = match read.unread_log.as_deref() {
+            Some(UnreadLog::Before { time }) => Some(time),
+            _ => None,
+        };
+        let shorter = since.map(|time| {
+            let time = MessageValue::Timestamp(time.clone());
+            culprit_model::message!("provider.clickhouse.work_since", time = time)
+        });
+        read.failure_message(nothing).or(shorter).or_else(|| read.missing_rows_message())
+    });
+    unread.collect()
 }
 
 /// What the log says about the one run that somebody asked for because of this kind of incident. `None` for every other row.
@@ -176,7 +265,6 @@ pub fn recorded_run(
     place: usize,
 ) -> Option<RecordedRun> {
     let ClickHouseObservation::Execution(run) = point else { return None };
-    let at = |us| DateTime::<Utc>::from_timestamp_micros(us).map(crate::reads::instant);
     let text = run.statement.clone().map(|text| (place, text));
     Some(RecordedRun {
         place,
@@ -186,8 +274,8 @@ pub fn recorded_run(
             text,
         },
         client: run.client.clone(),
-        started_at: at(run.focus.started_us)?,
-        ended_at: at(run.focus.ended_us)?,
+        started_at: moment(run.focus.started_us)?,
+        ended_at: moment(run.focus.ended_us)?,
     })
 }
 
@@ -287,15 +375,19 @@ fn context_message(point: &ClickHouseObservation, context: &ClickHouseObservatio
 #[cfg(test)]
 mod tests {
     use super::{
-        ClickHouseIncident, ClickHouseObservation, ClickHouseOriginalCondition, MeasurementScope,
-        diagnostic_measurement, recorded_meaning, recorded_run,
+        ClickHouseIncident, ClickHouseObservation, ClickHouseOriginalCondition, MeasurementScope, RecordedMeaning,
+        StateSourceCoverage, diagnostic_measurement, recorded_meaning, recorded_run, unread_work,
     };
     use crate::evidence::{CLICKHOUSE_NODE_SOURCE, CLICKHOUSE_OPERATIONAL_SOURCE};
     use crate::own_conditions::ClickhouseConditionFamily;
-    use crate::test_capture::{failed_insert, family, full_disk};
+    use crate::reads::source_id::{CLICKHOUSE_NODE_STATEMENTS, CLICKHOUSE_RUNNING_STATEMENTS};
+    use crate::test_capture::{failed_insert, family, full_disk, node_statement};
     use culprit_check_kit::own_conditions::ConditionFamily;
-    use culprit_model::{DatabaseIdentity, finding::QueryPart, workload::family::FamilyBasis};
-    use culprit_protocol::{CollectionTarget, SourcePartition};
+    use culprit_model::{
+        DatabaseIdentity, ErrorCode, coverage::UnreadLog, finding::QueryPart, i18n::Message,
+        workload::family::FamilyBasis,
+    };
+    use culprit_protocol::{CollectionStop, CollectionTarget, SourcePartition};
 
     fn target() -> DatabaseIdentity {
         let node = Some("node".into());
@@ -352,6 +444,124 @@ mod tests {
         assert_eq!(view(ClickHouseIncident::MaterializedViewFailure, 6, 9_000_000), QueryPart::HadTheTrouble);
         assert_eq!(view(ClickHouseIncident::SlowMaterializedView, 0, 1_000_000), did_it);
         assert_eq!(view(ClickHouseIncident::SlowMaterializedView, 0, 999_999), QueryPart::HadTheTrouble);
+    }
+
+    /// The trouble of a node, and the statements that were at work with it: family, user, threads and new parts. A family
+    /// below 100 is from the log, and it still runs with 100 more.
+    fn node_in_trouble(point: &ClickHouseObservation, statements: &[(u64, &str, u64, u64)]) -> RecordedMeaning {
+        // From 100 on they still run.
+        let of_all = |still_runs: bool, of: fn(&(u64, &str, u64, u64)) -> u64| {
+            statements.iter().filter(|one| (one.0 >= 100) == still_runs).map(of).sum::<u64>()
+        };
+        let rows = statements.iter().map(|one| {
+            let all = [of_all(one.0 >= 100, |one| one.2), of_all(one.0 >= 100, |one| one.3)];
+            node_statement(one.0, one.1, [one.2, one.3], all)
+        });
+        let rows = rows.collect::<Vec<_>>();
+        assert!(rows.iter().all(ClickHouseObservation::is_valid));
+        recorded_meaning(point, rows.iter().enumerate()).unwrap()
+    }
+
+    fn named(meaning: &RecordedMeaning) -> Vec<(usize, &str, &str)> {
+        let runs = meaning.at_work.iter().map(|run| {
+            assert_eq!(run.statement.part, QueryPart::DidTheWork { basis: FamilyBasis::VerifiedDefinition });
+            let user = run.client.as_ref().unwrap().user.as_deref().unwrap();
+            (run.place, run.statement.identity.query_id.as_str(), user)
+        });
+        runs.collect()
+    }
+
+    fn busy_workers() -> ClickHouseObservation {
+        let minute = |minute: i64| {
+            serde_json::json!({
+                "minute": 1_800_000_000 - minute * 60, "wait_us": 60_000_000, "scheduled_jobs": 200, "intervals": 58,
+            })
+        };
+        let minutes = [5, 4, 3, 2, 1].map(minute);
+        serde_json::from_value(serde_json::json!({ "kind": "worker-pool-window", "observation": {
+            "node": "node", "until_minute": 1_800_000_000, "minutes": minutes,
+        } }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_node_in_trouble_names_the_statements_that_had_the_most_of_what_it_lacks() {
+        let growing: ClickHouseObservation = serde_json::from_value(serde_json::json!({
+            "kind": "node-pressure", "observation": {
+                "node": "node", "database": "demo", "metric": "replicated-merge-queue", "first_minute": 1_800_000_000,
+                "values": [10.0, 12.0, 14.0, 16.0, 18.0],
+            },
+        }))
+        .unwrap();
+        let statements =
+            [(1, "etl", 300, 60), (2, "shop", 90, 30), (3, "app", 10, 10), (101, "etl", 100, 0), (102, "app", 500, 0)];
+        let threads = node_in_trouble(&busy_workers(), &statements);
+        // Two users can send the same statement. What one of them ran before and still runs counts together.
+        assert_eq!(named(&threads), [(4, "2", "app"), (0, "1", "etl")], "the shop had 9% of the threads");
+        let times =
+            threads.at_work.iter().map(|run| (run.started_at.as_str(), run.ended_at.as_str())).collect::<Vec<_>>();
+        assert_eq!(times[1], ("1970-01-01T00:00:01.000001Z", "1970-01-01T00:00:09.000101Z"));
+        let said = |meaning: &RecordedMeaning| {
+            meaning.beside.iter().map(|(_, said)| said.as_str().to_owned()).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            said(&threads),
+            [
+                "Statement 2 had 50% of the time of all threads that worked for statements.",
+                "Statement 1 had 40% of the time of all threads that worked for statements.",
+            ]
+        );
+        let parts = node_in_trouble(&growing, &statements);
+        assert_eq!(named(&parts), [(0, "1", "etl"), (1, "2", "shop"), (2, "3", "app")]);
+        assert_eq!(said(&parts)[0], "Statement 1 made 60% of all parts that statements made on this node.");
+        let many = [1, 2, 3, 4].map(|family| (family, "etl", 25, 0));
+        assert_eq!(node_in_trouble(&busy_workers(), &many).at_work.len(), 3);
+        assert!(node_in_trouble(&growing, &many).at_work.is_empty(), "nobody made a part");
+        assert!(node_in_trouble(&busy_processors(), &statements).at_work.is_empty(), "it isn't about the threads");
+    }
+
+    /// A trouble of the node that no statement is named for.
+    fn busy_processors() -> ClickHouseObservation {
+        serde_json::from_value(serde_json::json!({ "kind": "node-pressure", "observation": {
+            "node": "node", "database": "demo", "metric": "quota-cpu", "first_minute": 1_800_000_000,
+            "values": [0.9, 0.9, 0.9, 0.9, 0.9],
+        } }))
+        .unwrap()
+    }
+
+    const TOO_BUSY: &str =
+        "The log was too busy to name statements that have already ended. It has more than this read may go over.";
+
+    #[test]
+    fn a_node_in_trouble_says_why_it_names_nobody() {
+        let read = |source: &str| StateSourceCoverage::collected(source.into(), 0);
+        let late = StateSourceCoverage::unavailable(
+            CLICKHOUSE_NODE_STATEMENTS.into(),
+            CollectionStop::TimedOut.error().code,
+            Some(CollectionStop::TimedOut),
+        );
+        let said = |point: &ClickHouseObservation, sources: &[StateSourceCoverage]| {
+            unread_work(point, sources).iter().map(Message::render).collect::<Vec<_>>()
+        };
+        let sources = [read("system.metric_log"), late, read(CLICKHOUSE_RUNNING_STATEMENTS)];
+        assert_eq!(said(&busy_workers(), &sources), [CollectionStop::TimedOut.message().render()]);
+        assert!(said(&busy_workers(), &sources[2..]).is_empty(), "it was read, and nobody was there");
+        assert!(said(&busy_processors(), &sources).is_empty());
+        let broken =
+            StateSourceCoverage::unavailable(CLICKHOUSE_RUNNING_STATEMENTS.into(), ErrorCode::QueryFailed, None);
+        let why =
+            "The server gave no answer for system.processes.node-statements. It could have shown who was at work.";
+        assert_eq!(said(&busy_workers(), &[broken]), [why]);
+        for limit in [CollectionStop::RowLimit, CollectionStop::ByteLimit] {
+            let code = limit.error().code;
+            let refused = StateSourceCoverage::unavailable(CLICKHOUSE_NODE_STATEMENTS.into(), code, Some(limit));
+            assert_eq!(said(&busy_workers(), &[refused]), [TOO_BUSY]);
+        }
+        // The statements of the last minute can be others than those of all five.
+        let since = UnreadLog::Before { time: "2026-01-02T03:04:00Z".into() };
+        let minute = read(CLICKHOUSE_NODE_STATEMENTS).with_unread_log(Some(since));
+        let [since] = &said(&busy_workers(), &[minute])[..] else { panic!("one reason") };
+        assert!(since.contains("since 2026-01-02T03:04:00Z") && since.contains("other statements can have"), "{since}");
     }
 
     #[test]

@@ -4,7 +4,7 @@ use crate::{
     evidence::{ClickHouseObservation, ClickhouseFact},
     health::original::{
         ClickHouseOriginalCondition, diagnostic_measurement, recorded_execution_target, recorded_meaning, recorded_run,
-        repeated_insert_context,
+        repeated_insert_context, unread_work,
     },
     own_rows::described,
     reads::{QualifiedOperationalPoint, ReadScope},
@@ -134,7 +134,10 @@ impl<Source: RowSource<Row>, Row: StoredRow> OwnConditions<Source, Row> for Clic
         let mut points = points.filter_map(|(place, row)| Some((place, qualified(&description, row.as_ref()?)?)));
         let others: Vec<_> = points.clone().filter(|(other, _)| *other != place).collect();
         let point = points.find(|(own, _)| *own == place).map(|(_, point)| point);
-        let meaning = point.and_then(|point| recorded_meaning(point, others));
+        let sources = read.source.operational_header().map_or(&[][..], |header| &header.sources);
+        let meaning = point.and_then(|point| {
+            Some(RecordedMeaning { limitations: unread_work(point, sources), ..recorded_meaning(point, others)? })
+        });
         meaning.map(Some).ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))
     }
 

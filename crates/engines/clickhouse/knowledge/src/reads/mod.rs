@@ -9,6 +9,7 @@ mod catalog;
 mod health;
 mod identity;
 mod live;
+mod node_work;
 mod parameters;
 mod query_log;
 mod reach;
@@ -40,8 +41,8 @@ pub use recorded::{
 };
 pub use recorded_plans::sample_examples;
 pub use rows::{
-    ColumnRow, ExampleRow, ExecutionRow, FailureRow, FamilyRow, LiveProcessRow, PlanAvailabilityRow, ProcessRow,
-    ServerVersionRow, TableRow, TerminalPlanRow, TimelineRow,
+    ColumnRow, ExampleRow, ExecutionRow, FailureRow, FamilyRow, LiveProcessRow, NodeStatementRow, PlanAvailabilityRow,
+    ProcessRow, ServerVersionRow, TableRow, TerminalPlanRow, TimelineRow,
 };
 pub use scan::acquire;
 pub use validation::{
@@ -98,6 +99,8 @@ pub enum Use {
     Scan,
     Operational(u8),
     NodeHealth,
+    /// Only while the node is in a trouble that its statements can be named for.
+    NodeTrouble,
     OperationalAndNode(u8),
     QueryFamilies,
     Activity,
@@ -281,6 +284,17 @@ reads! {
     "SELECT ON system.metric_log",
     ClickHouseWorkerPoolMinute => ClickHouseWorkerPoolWindow, Node, NodeHealth, 5, Observation,
     [include_str!("sql/worker_pool_window.sql")];
+    // It goes over the log twice, and both times count. A statement has two rows there, so this is enough for 162,500
+    // statements: five minutes of a node with 540 a second, or its last minute with 2,700 a second. With more it names
+    // nobody. ClickHouse can notice that as late as in the second pass, and then a poll pays for that and the last minute.
+    NodeStatements: CLICKHOUSE_NODE_STATEMENTS, catalog_key!("provider.clickhouse.source.node_statements"), [],
+    "SELECT ON system.query_log",
+    NodeStatementRow => ClickHouseNodeStatement, Node, NodeTrouble, 8, Observation,
+    [include_str!("sql/node_statements.sql")], log(650_000);
+    RunningStatements: CLICKHOUSE_RUNNING_STATEMENTS, catalog_key!("provider.clickhouse.source.running_statements"), [],
+    "SELECT ON system.processes",
+    NodeStatementRow => ClickHouseNodeStatement, Node, NodeTrouble, 8, Observation,
+    [include_str!("sql/running_statements.sql")];
     ActivityMinutes: CLICKHOUSE_ACTIVITY_MINUTES, catalog_key!("provider.clickhouse.source.activity_minutes"), [],
     "SELECT ON system.metric_log",
     ClickHouseActivityMinute => ClickHouseActivityMinute, Database, Operational(1), 128, Observation,

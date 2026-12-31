@@ -1,5 +1,5 @@
 //! What the logs of a node have for each of its last minutes.
-use super::node::{Look, NODE, Wrong};
+use super::node::{CLIENT, FAMILY, Look, NODE, SQL, WRITES, Wrong};
 use culprit_read::scripted_trouble::{Moment, ServerTime, Stage};
 use serde_json::{Value, json};
 
@@ -47,7 +47,33 @@ pub(super) fn of_the_workers(look: &Look) -> Vec<Value> {
     (until - count..until).map(row).collect()
 }
 
+/// The runs that ended had a third of the time of all threads, and made three quarters of all parts.
+pub(super) fn statements_that_ended(look: &Look) -> Vec<Value> {
+    look.statements([200_000, 120], [600_000, 160])
+}
+
+/// Together with those that still run it's half of the time of all threads.
+pub(super) fn statements_that_run(look: &Look) -> Vec<Value> {
+    look.statements([200_000, 0], [200_000, 0])
+}
+
 impl Look<'_> {
+    /// The statement of the shop, and one of somebody else that had too little to be named.
+    fn statements(&self, [threads_ms, new_parts]: [u64; 2], [all_threads_ms, all_new_parts]: [u64; 2]) -> Vec<Value> {
+        let until = self.at.now.timestamp_micros() - 1_000_000;
+        let row = |family: &str, user: &str, threads_ms: u64, new_parts: u64, statement: &str| {
+            json!({
+                "node": NODE, "family": family, "by_user": user, "application": CLIENT[1], "host": CLIENT[2],
+                "used_database": self.database(), "runs": 4, "threads_ms": threads_ms, "new_parts": new_parts,
+                "from_us": until - 120_000_000, "until_us": until, "all_threads_ms": all_threads_ms,
+                "all_new_parts": all_new_parts, "statement": statement, "statement_complete": 1, "statement_closed": 1,
+            })
+        };
+        let sql = if self.is_short_of(Shortage::Merges) { WRITES } else { SQL };
+        let little = row("17", "reports", all_threads_ms / 20, all_new_parts / 20, "SELECT count() FROM customers");
+        vec![row(FAMILY, CLIENT[0], threads_ms, new_parts, sql), little]
+    }
+
     fn stage_at(&self, minute: i64) -> Stage {
         Moment { now: ServerTime::from_timestamp(minute * 60, 0).unwrap(), ..self.at }.stage()
     }

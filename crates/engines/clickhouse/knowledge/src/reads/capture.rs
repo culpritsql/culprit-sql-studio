@@ -9,7 +9,7 @@ use crate::evidence::{
 };
 use crate::reads::{
     self, Availability, CapturedRows, DeclaredRead, Effort, HISTORY_MINUTES, IDENTITY_READS, Identity, QueryFamilies,
-    Read, Session, Window, instant, scan_health_reads, shown,
+    Read, Session, Window, instant, node_work::NodeWorkRow, scan_health_reads, shown,
 };
 use culprit_model::{
     DatabaseIdentity, Error, Result, SharedResourceIdentity, SourceState, StateSourceCoverage, coverage::HiddenRows,

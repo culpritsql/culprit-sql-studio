@@ -332,6 +332,58 @@ impl FamilyRow {
     }
 }
 
+/// All runs of one statement by one user, from the log or from the list of processes.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_clickhouse_portable::ID)]
+pub struct NodeStatementRow {
+    pub node: String,
+    pub family: String,
+    pub by_user: String,
+    pub application: String,
+    pub host: String,
+    pub used_database: String,
+    pub runs: u64,
+    pub threads_ms: u64,
+    pub new_parts: u64,
+    pub from_us: i64,
+    pub until_us: i64,
+    pub all_threads_ms: u64,
+    pub all_new_parts: u64,
+    pub statement: String,
+    pub statement_complete: u8,
+    pub statement_closed: u8,
+}
+
+impl NodeStatementRow {
+    pub fn statement(self) -> Result<ClickHouseNodeStatement> {
+        let row = ClickHouseNodeStatement {
+            node: self.node,
+            database: self.used_database,
+            family: self.family,
+            client: logged_client(&self.by_user, &self.application, &self.host),
+            from_us: self.from_us,
+            until_us: self.until_us,
+            runs: self.runs,
+            work: ClickHouseNodeWork { threads_ms: self.threads_ms, new_parts: self.new_parts },
+            of_all: ClickHouseNodeWork { threads_ms: self.all_threads_ms, new_parts: self.all_new_parts },
+            sample: text_without_values(&self.statement, self.statement_complete, self.statement_closed),
+        };
+        ClickHouseObservation::NodeStatement(row.clone()).is_valid().then_some(row).ok_or_else(invalid_response)
+    }
+}
+
+/// The server writes `?..` for a list of values. Culprit can't read two dots as SQL and would show nothing.
+fn text_without_values(statement: &str, complete: u8, closed: u8) -> DefinitionPayload {
+    saved_text(&statement.replace("?..", "?"), complete, closed)
+}
+
+fn logged_client(user: &str, application: &str, host: &str) -> ActivityClient {
+    let named = |name: &str| (!name.is_empty()).then(|| ClientName::from(name));
+    // The log has an IPv4 address in the form of IPv6, and only zeros if there was no connection.
+    let host = host.strip_prefix("::ffff:").unwrap_or(host);
+    ActivityClient { application: named(application), user: named(user), host: named(host).filter(|_| host != "::") }
+}
+
 /// Only a whole text is saved. A part of it would look like another query, and in one that ends within a string nobody
 /// can tell where a value ends.
 fn saved_text(sql: &str, complete: u8, closed: u8) -> DefinitionPayload {
@@ -375,20 +427,11 @@ impl ExecutionRow {
         if !asked.is_about(&focus) {
             return Err(culprit_protocol::CollectionStop::SourceChanged.error());
         }
-        let named = |name: &str| (!name.is_empty()).then(|| ClientName::from(name));
-        // The log has an IPv4 address in the form of IPv6, and only zeros if there was no connection.
-        let host = self.host.strip_prefix("::ffff:").unwrap_or(&self.host);
-        let client = ActivityClient {
-            application: named(&self.application),
-            user: named(&self.user),
-            host: named(host).filter(|_| host != "::"),
-        };
-        // The server writes `?..` for a list of values. Culprit can't read two dots as SQL and would show nothing.
-        let statement = self.statement.replace("?..", "?");
+        let client = logged_client(&self.user, &self.application, &self.host);
         let point = ClickHouseExecution {
             focus,
             client: Some(client),
-            statement: Some(saved_text(&statement, self.statement_complete, self.statement_closed)),
+            statement: Some(text_without_values(&self.statement, self.statement_complete, self.statement_closed)),
             tables: self.tables,
             endpoint: self.endpoint,
             family: self.family,

@@ -484,7 +484,7 @@ fn every_trouble_in_a_row_keeps_its_saved_form_and_opens_from_its_limit_on() {
         let row = RowView { own: Some(fact), row: &row };
         let condition = Fact::condition(<Fact as OwnConditions<_, Row>>::family(&read)?, &read, &row)?;
         let names = Fact::names(&condition, &row);
-        Some((condition, Fact::extent(&read, &row).unwrap_or_else(|| fact.incident_extent()), names))
+        Some((condition, Fact::extent(&read, &row).unwrap_or_else(|| fact.incident_extent()), names, vec![]))
     };
     saved_conditions(MssqlOriginalCondition::CASES, include_str!("original/saved.jsonl"), shown_by, &others);
 }

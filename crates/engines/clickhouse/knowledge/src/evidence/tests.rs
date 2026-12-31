@@ -1,6 +1,7 @@
 use super::*;
+use crate::test_capture::node_statement;
 use culprit_check_kit::incident_limit::Extent;
-use culprit_model::own_facts::ShareOwn;
+use culprit_model::{ClientName, own_facts::ShareOwn};
 
 fn failed_insert() -> ClickHouseFailure {
     serde_json::from_str(
@@ -368,6 +369,57 @@ fn a_run_that_another_log_names_is_the_one_of_its_id_that_was_there_then() {
     for wrong in [run(at - 1, source.ended_us), run(at, source.ended_us - 1), run(at, source.ended_us + 1)] {
         assert!(!asked.is_about(&wrong), "its own log has both of its times: {wrong:?}");
     }
+}
+
+/// A text whose checksum belongs to another one.
+fn exchanged_text() -> DefinitionPayload {
+    let text = |sql| {
+        serde_json::to_value(DefinitionPayload::sql_with_grammar(sql, culprit_clickhouse_portable::PROFILE.grammar()))
+            .unwrap()
+    };
+    let mut exchanged = text("SELECT 1");
+    exchanged["sha256"] = text("SELECT a FROM b")["sha256"].clone();
+    serde_json::from_value(exchanged).unwrap()
+}
+
+/// A new name is cut, so only a stored one can be longer.
+fn too_long_a_name() -> ActivityClient {
+    serde_json::from_value(serde_json::json!({ "user": "a".repeat(ClientName::MOST_BYTES + 1) })).unwrap()
+}
+
+#[test]
+fn a_statement_at_work_with_one_wrong_part_is_refused_whichever_it_is() {
+    let ClickHouseObservation::NodeStatement(row) = node_statement(1, "etl", [40, 2], [40, 2]) else { unreachable!() };
+    assert!(row.is_valid(), "it had all of the work");
+    let wrong: [fn(&mut ClickHouseNodeStatement); 9] = [
+        |row| row.family = "no number".into(),
+        |row| row.client = too_long_a_name(),
+        |row| row.sample = exchanged_text(),
+        |row| row.from_us = 0,
+        |row| row.until_us = row.from_us - 1,
+        |row| row.runs = 0,
+        |row| row.work.threads_ms += 1,
+        |row| row.work.new_parts += 1,
+        |row| row.of_all = ClickHouseNodeWork::default(),
+    ];
+    for (number, spoil) in wrong.into_iter().enumerate() {
+        let mut row = row.clone();
+        spoil(&mut row);
+        assert!(!row.is_valid(), "wrong part {number}");
+    }
+}
+
+#[test]
+fn a_statement_at_work_ended_in_the_five_minutes_before_the_look_or_while_it_was_taken() {
+    let ClickHouseObservation::NodeStatement(row) = node_statement(1, "etl", [40, 2], [40, 2]) else { unreachable!() };
+    let (from, until) = ("2026-01-02T03:04:00Z", "2026-01-02T03:04:02Z");
+    let from_us = culprit_model::parse_utc_instant(from).unwrap().timestamp_micros();
+    let fits = |after_us: i64| {
+        ClickHouseNodeStatement { until_us: from_us + after_us, ..row.clone() }.fits_capture(from, until)
+    };
+    let five_minutes = 5 * 60 * 1_000_000;
+    assert_eq!([-five_minutes, 0, 2_000_000].map(fits), [true; 3]);
+    assert_eq!([-five_minutes - 1, 2_000_001].map(fits), [false; 2]);
 }
 
 #[test]

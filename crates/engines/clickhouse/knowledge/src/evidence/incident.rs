@@ -238,6 +238,7 @@ impl ClickHouseObservation {
             Self::ExecutionPressure(row) => &row.family,
             Self::QueryFamily(row) => &row.family,
             Self::Execution(row) => &row.family,
+            Self::NodeStatement(row) | Self::RunningStatement(row) => &row.family,
             _ => return None,
         };
         let mut qualifiers = self.identity().qualifiers;
