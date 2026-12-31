@@ -1,5 +1,8 @@
 use super::*;
-use culprit_model::{ComponentVersion, EngineId, NativeIdentity, SharedResourceIdentity};
+use crate::{DiagnosticEvidenceRef, NativeRecordIdentity, REPRESENTATION_VERSION, TelemetryStream, batch_id};
+use culprit_model::{
+    CaptureIdentity, ComponentVersion, EngineId, NativeIdentity, SharedResourceIdentity, plan::digest,
+};
 
 /// What a read of this ship brings. A question names the target that it asks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -41,7 +44,7 @@ impl RecipeSelection for Log {
         true
     }
     fn measured_subject(&self, _: RecipePurpose, (): &()) -> Option<CollectionSubject> {
-        None
+        Some(CollectionSubject::Database)
     }
 }
 
@@ -67,11 +70,44 @@ fn recipe(id: &str, selector: Log, subjects: &[RecipeSubject]) -> Recipe {
     }
 }
 
+fn build() -> ComponentVersion {
+    ComponentVersion { component: "ship".into(), version: Some("1".into()), revision: Some("a".into()) }
+}
+
 /// The same read, with the approval of the build that it comes in.
 fn approved(recipe: Recipe) -> Recipe {
-    let build = ComponentVersion { component: "ship".into(), version: Some("1".into()), revision: None };
-    let policy = BuiltinRecipeSafety::for_recipe(&recipe, "ship.policy".into(), 1, build, "a".repeat(64));
+    let policy = BuiltinRecipeSafety::for_recipe(&recipe, "ship.policy".into(), 1, build(), "a".repeat(64));
     RecipeDescriptor { admission: RecipeAdmission::builtin(Some(policy)), ..recipe }
+}
+
+/// The same read, with a measurement of what it costs on this server.
+fn measured(recipe: Recipe) -> Recipe {
+    let stream = TelemetryStream::OperationalSamples;
+    let evidence = DiagnosticEvidenceRef {
+        origin: Default::default(),
+        batch_id: batch_id("trial", stream).unwrap(),
+        capture: CaptureIdentity { observation_id: "trial".into(), revision: None },
+        manifest_sha256: digest(b"manifest").into(),
+        source_scope_id: digest(b"scope"),
+        stream,
+        native_key: NativeRecordIdentity::Operational { source: "costs".into(), key: "trial".into() },
+        record_id: digest(b"record").into(),
+        payload_sha256: digest(b"payload").into(),
+        representation_version: REPRESENTATION_VERSION,
+        row_ordinal: 0,
+    };
+    let receipt = RecipeCostReceipt {
+        recipe_id: recipe.id.clone(),
+        recipe_version: recipe.version,
+        purpose: recipe.purpose,
+        selector: recipe.selector,
+        scope: (),
+        component: build(),
+        tested_budget: recipe.budget.clone(),
+        evidence,
+        read_metrics: Settled,
+    };
+    RecipeDescriptor { admission: RecipeAdmission::Measured(Box::new(receipt)), ..recipe }
 }
 
 fn shared(kind: SharedResourceKind) -> CollectionSubject {
@@ -125,6 +161,45 @@ fn a_schedule_sends_with_the_approval_of_its_build_only_what_has_one() {
     assert!(baseline.is_valid() && question.is_valid() && both.is_valid());
     assert!(baseline.is_approved_baseline() && both.is_approved_baseline());
     assert!(!question.is_approved_baseline(), "no schedule sends the answer to a question");
+}
+
+/// An approval of the schedule says nothing about how often the question of an incident may ask.
+#[test]
+fn an_incident_asks_only_with_an_approval_for_its_question() {
+    let schedule = recipe("engine", Log::Engine, &[DATABASE]);
+    let question = Recipe { purpose: RecipePurpose::Investigation, ..schedule.clone() };
+    let may_ask =
+        |recipe: &Recipe| RecipeExecutionAdmission::for_scope(recipe, (), &CollectionBudget::default()).is_ok();
+    assert!(!may_ask(&question), "nobody approved it");
+    for admitted in [approved as fn(Recipe) -> Recipe, measured] {
+        let [schedule, question] = [&schedule, &question].map(|recipe| admitted(recipe.clone()));
+        assert!(schedule.is_valid() && question.is_valid());
+        assert!(may_ask(&question));
+        assert!(!may_ask(&schedule));
+        assert!(!may_ask(&Recipe { version: 2, ..question }), "somebody approved the version before it");
+    }
+    let policy = |recipe: &Recipe| match approved(recipe.clone()).admission {
+        RecipeAdmission::BuiltinSafety(policy) => policy,
+        other => panic!("{other:?}"),
+    };
+    assert!(policy(&question).matches_execution_scope(&()));
+    assert!(!policy(&schedule).matches_execution_scope(&()));
+}
+
+#[test]
+fn a_measurement_approves_only_the_read_that_was_measured() {
+    let question = Recipe { purpose: RecipePurpose::Investigation, ..recipe("engine", Log::Engine, &[DATABASE]) };
+    let measured = measured(question);
+    assert!(measured.is_valid());
+    for (another, recipe) in [
+        ("read", Recipe { id: "cargo".into(), ..measured.clone() }),
+        ("version", Recipe { version: 2, ..measured.clone() }),
+        ("purpose", Recipe { purpose: RecipePurpose::Baseline, ..measured.clone() }),
+        ("source", Recipe { selector: Log::Cargo, ..measured.clone() }),
+        ("target", Recipe { subjects: vec![SERVER], ..measured.clone() }),
+    ] {
+        assert!(!recipe.is_valid(), "another {another}");
+    }
 }
 
 #[test]

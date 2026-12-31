@@ -286,6 +286,12 @@ pub struct FreshRead<'a, Host: FollowupHost> {
     pub read: VerifiedRead<'a, Host>,
 }
 
+/// Compares a saved answer with the same one from the rows that can still be read. If they differ, somebody changed one of
+/// them, and neither counts.
+pub fn says_the_same<Answer: PartialEq>(saved: &Answer, read_again: &Answer) -> Result<()> {
+    (saved == read_again).then_some(()).ok_or_else(|| culprit_model::locate_error!(invalid_page()))
+}
+
 /// One row of an answer, as the kind of fact that its question asks for.
 pub type AnswerFact<'a, Kind> = (&'a DiagnosticEvidenceRef, &'a Kind);
 
@@ -546,4 +552,16 @@ macro_rules! own_answers {
             $($rest)*
         }
     };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_saved_answer_counts_only_as_long_as_its_rows_say_the_same() {
+        assert!(says_the_same(&"the import", &"the import").is_ok());
+        let changed = says_the_same(&"the import", &"nobody").unwrap_err();
+        assert_eq!(changed.code, invalid_page().code);
+    }
 }

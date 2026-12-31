@@ -9,7 +9,7 @@ use culprit_protocol::{
     derived_diagnosis::explanation::IncidentExplanation,
     own_cached_statements::StatementRow,
     own_explanations::{ExplainsAnswers, Reopened, ReportHost},
-    own_followups::{FollowupHost, FreshRead, Nomination, OwnAnswers, ShowsIncident, VerifiedRead},
+    own_followups::{FollowupHost, FreshRead, Nomination, OwnAnswers, ShowsIncident, VerifiedRead, says_the_same},
     own_rows::{Lends, StoredRow},
 };
 
@@ -54,8 +54,7 @@ where
         if read.rows.missing_singleton() {
             return Ok(());
         }
-        let is_same = Self::node_work_in(read)? == **answer;
-        is_same.then_some(()).ok_or_else(|| locate_error!(invalid()))
+        says_the_same(&**answer, &Self::node_work_in(read)?)
     }
 
     fn continues(
