@@ -55,6 +55,9 @@ impl DiagnosticEpisode {
             }
             focus => {
                 let mut next = self.clone();
+                if let (DiagnosticFocus::RecordedExecution { .. }, Some(record)) = (focus, event.outcome.captured()) {
+                    next.recorded_run.get_or_insert_with(|| record.clone());
+                }
                 if self.is_state_of(focus) && self.analysis.needs_work() {
                     (next.analysis, next.issue) = primary_investigation_progress(
                         matches!(focus, DiagnosticFocus::RecordedExecution { .. }),

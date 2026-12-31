@@ -47,6 +47,7 @@ pub enum TransitionViolation {
     Queue,
     EarlierIncident,
     HiddenRun,
+    RecordedRun,
     Investigation,
     Told,
 }
@@ -96,6 +97,10 @@ pub struct EpisodeHistory<Source, Signal, Report, Stages> {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub earlier_texts: Option<DiagnosticCaptureRef>,
+    /// The server's record of the one run that this happened to. It says who ran it, and with which text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub recorded_run: Option<DiagnosticCaptureRef>,
     /// That read was moments before, and it has the text of everybody whom a question would name. A question that would
     /// bring only the texts doesn't ask for them again.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -247,6 +252,7 @@ impl<Source: DiagnosticSource, Signal: RevisionSignal, Report, Stages: Default>
             whole_hour: Vec::new(),
             answers: Vec::new(),
             earlier_texts: None,
+            recorded_run: None,
             has_every_text: false,
             can_be_named_later: false,
             goes_on_in: None,
@@ -434,6 +440,7 @@ impl<Source: Clone, Signal: Clone, Report: Clone, Stages> EpisodeHistory<Source,
             whole_hour,
             answers,
             earlier_texts,
+            recorded_run,
             has_every_text,
             can_be_named_later,
             goes_on_in,
@@ -467,6 +474,7 @@ impl<Source: Clone, Signal: Clone, Report: Clone, Stages> EpisodeHistory<Source,
             whole_hour: whole_hour.clone(),
             answers: answers.clone(),
             earlier_texts: earlier_texts.clone(),
+            recorded_run: recorded_run.clone(),
             has_every_text: *has_every_text,
             can_be_named_later: *can_be_named_later,
             goes_on_in: goes_on_in.clone(),
@@ -733,6 +741,10 @@ impl<Source: PartialEq, Signal: PartialEq, Report, Stages> EpisodeHistory<Source
         if self.query_history.is_some() && next.query_history.is_none() {
             return Err(TransitionViolation::QueryHistory);
         }
+        // There is one record of one run, so nothing can take its place.
+        if self.recorded_run.is_some() && self.recorded_run != next.recorded_run {
+            return Err(TransitionViolation::RecordedRun);
+        }
         if self.last_seen_at > next.last_seen_at || self.latest == next.latest && self.last_seen_at != next.last_seen_at
         {
             return Err(TransitionViolation::LastSeen);
@@ -819,6 +831,12 @@ impl<Episode: RevisionEpisode<Intent = Intent>, Intent: FocusIntent<Episode = Ep
         {
             return Err(TransitionViolation::Investigation);
         }
+        // Only the answer to the question about this run brings its record.
+        let record = self.investigation.as_ref().and_then(|event| event.outcome.captured());
+        let known = prior.and_then(|history| history.recorded_run.as_ref());
+        if current.recorded_run.as_ref().is_some_and(|new| known != Some(new) && record != Some(new)) {
+            return Err(TransitionViolation::RecordedRun);
+        }
         let told = prior.map_or_else(Told::first, |prior| prior.told_after(current, self.investigation.as_deref()));
         if current.told != told {
             return Err(TransitionViolation::Told);
@@ -892,6 +910,7 @@ mod tests {
             whole_hour: Vec::new(),
             answers: Vec::new(),
             earlier_texts: None,
+            recorded_run: None,
             can_be_named_later: false,
             has_every_text: false,
             goes_on_in: None,
@@ -984,5 +1003,24 @@ mod tests {
 
         assert_eq!(before.check_successor(&named), Ok(()));
         assert_eq!(named.check_successor(&next(None)), Err(TransitionViolation::QueryHistory));
+    }
+
+    #[test]
+    fn the_record_of_a_run_stays_what_it_was() {
+        let mut before = point();
+        let record = before.first.capture_ref();
+        let next = |before: &EpisodeHistory<Polled, (), (), ()>, recorded_run| EpisodeHistory {
+            revision: before.revision.checked_next().unwrap(),
+            recorded_run,
+            ..before.clone()
+        };
+        assert_eq!(before.check_successor(&next(&before, Some(record.clone()))), Ok(()));
+        before.recorded_run = Some(record.clone());
+        assert_eq!(before.check_successor(&next(&before, Some(record.clone()))), Ok(()));
+        let mut other = record;
+        other.capture.observation_id = "another read".into();
+        for changed in [None, Some(other)] {
+            assert_eq!(before.check_successor(&next(&before, changed)), Err(TransitionViolation::RecordedRun));
+        }
     }
 }

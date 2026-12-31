@@ -3,10 +3,15 @@ use crate::evidence::NativeProjection;
 use crate::facts::EngineFact;
 use crate::retained_synthesis::{LaterHistory, activity, operational_reports::SingleSource};
 use crate::telemetry::{ActivityObservation, EngineDiagnosis, NativeDataset, ProviderIncident, recorded_meaning};
-use culprit_check_kit::{incident_limit::Trouble, own_policies::OwnPolicies, sections::failures::RecordedFailure};
+use culprit_check_kit::{
+    incident_limit::Trouble,
+    own_conditions::{MeantStatement, RecordedRun},
+    own_policies::OwnPolicies,
+    sections::failures::RecordedFailure,
+};
 use culprit_checks::{
     blocking::SeenAt,
-    case::{CaseExplanation, CasePart, Originals, Refusal, of_failed_runs},
+    case::{CaseExplanation, CasePart, Originals, Refusal, of_a_record, of_failed_runs},
     views::retained_failures,
 };
 use culprit_protocol::DeadlockEvent;
@@ -28,13 +33,16 @@ use culprit_evidence::original_projection::{
 };
 use culprit_model::{
     TelemetryInterval, derived_diagnosis::DerivedClaimKind, i18n::Message, ledger::EarlierPages, locate_error, message,
-    workload::heavy::HeavyStatement,
+    plan::ActivityClient, workload::heavy::HeavyStatement,
 };
 pub use culprit_protocol::derived_diagnosis::explanation::IncidentExplanation as Explanation;
 use culprit_protocol::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle, TelemetryRange,
     activity::ChainRead,
-    derived_diagnosis::{participants::DerivedParticipants, responsibility::Responsibility},
+    derived_diagnosis::{
+        participants::{DerivedParticipants, DerivedWhen},
+        responsibility::Responsibility,
+    },
     diagnostic_revision::{Recurrence, RevisionEvidence},
     reports::incident_history_report::IncidentHistoryEvidence,
 };
@@ -363,6 +371,7 @@ impl<'a> IncidentExplanations<'a> {
             selected.map(explain).transpose()
         });
         let unexplained = !answer.add(CasePart::Report, report)?;
+        answer.add(CasePart::Report, self.recorded_run(episode))?;
         source_answers::append(&self.originals, episode, roster, &mut answer)?;
         let seen = answer.part(CasePart::Opening, self.originals.resolve(&episode.first))?.flatten();
         if seen.is_some_and(|(original, _)| original.source().only_can_be_read()) {
@@ -448,6 +457,23 @@ impl<'a> IncidentExplanations<'a> {
         let Answer { case, refused } = answer;
         let explained = case.judge(episode.signal.declared().responsible);
         Ok(Answered { explained, earlier, history, interval, refused })
+    }
+
+    /// Who ran the statement that the incident is about, and when, as the server's record of that run says.
+    fn recorded_run(&self, episode: &DiagnosticEpisode) -> Result<Option<Explanation>> {
+        let DiagnosticSignal::OriginalObservation { condition: DiagnosticOriginalCondition::Engine(condition), .. } =
+            &episode.signal
+        else {
+            return Ok(None);
+        };
+        let Some(capture) = &episode.recorded_run else { return Ok(None) };
+        let Some(original) = self.originals.capture(capture)? else { return Ok(None) };
+        let original = original.projection();
+        let records: Vec<_> = original.records().iter().map(|row| &row.row().record).collect();
+        let Some(run) = condition.recorded_run(original.source(), &records) else { return Ok(None) };
+        let RecordedRun { place, statement, client, started_at, ended_at } = run;
+        let when = DerivedWhen::measured(&started_at, &ended_at).ok_or_else(|| locate_error!(invalid()))?;
+        named_by_a_record(original, place, statement, client, when).map(Some)
     }
 
     /// That this deadlock is one of a pattern. The finding about the pattern goes on, and this incident is over, so it says
@@ -899,14 +925,32 @@ fn recorded(original: &NativeProjection<'_>, position: usize) -> Result<Explanat
             availability: message!("view.incident_history.evidence.referenced").into(),
         })
     });
+    let named = meaning.statement.map(|statement| {
+        let when = DerivedWhen::look(original.collected_until());
+        named_by_a_record(original, position, statement, None, when)
+    });
     Ok(Explanation {
         victim_summary: Some(meaning.title),
         claims: meaning.mechanism.map(|said| (DerivedClaimKind::Observed, said)).into_iter().collect(),
         action: Some(meaning.action),
         verify: Some(meaning.verify),
         context_evidence: beside.collect::<Result<_>>()?,
-        ..Default::default()
+        ..named.transpose()?.unwrap_or_default()
     })
+}
+
+/// The statement in the row at `place`, with the link to the row that has its text.
+fn named_by_a_record(
+    original: &NativeProjection<'_>,
+    place: usize,
+    statement: MeantStatement,
+    client: Option<ActivityClient>,
+    when: DerivedWhen,
+) -> Result<Explanation> {
+    let defined = statement.text.as_ref().map(|(place, _)| original.reference(*place)).transpose()?;
+    let named = of_a_record(statement, original.reference(place)?, defined, client, when)?;
+    let participants = DerivedParticipants { entries: vec![named], ..DerivedParticipants::default() };
+    Ok(Explanation { participants, ..Explanation::default() })
 }
 
 /// The selected failure and then its peers. They are meaningful only in an original made entirely of failures.

@@ -10,14 +10,17 @@ use crate::work_share::{
     incident::{HourIncident, ShownBy},
     room::shorten_until,
 };
-use culprit_check_kit::statement_work::{is_own_work, mostly_waited};
+use culprit_check_kit::{
+    own_conditions::MeantStatement,
+    statement_work::{is_own_work, mostly_waited},
+};
 use culprit_model::{
     NativeQueryIdentity, Result,
     derived_diagnosis::{DerivedClaimKind, DerivedPartKind},
     finding::{Confidence, Finding, FindingFacts, FindingStatement, QueryPart, SubjectKind},
     i18n::MessageValue,
     message,
-    plan::{DefinitionPayload, PayloadUnavailable},
+    plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
     serialization::json_size,
     workload::{
         family::{FamilyBasis, StatementFamily},
@@ -226,6 +229,8 @@ fn recorded_time(family: &StatementFamily) -> Option<DerivedWhen> {
     DerivedWhen::measured(from, until)
 }
 
+const NOT_COLLECTED: DefinitionPayload = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
+
 /// The one query that a check names. Without the row that measured it, nothing proves its part.
 fn found_query(
     text: DefinedQuery,
@@ -240,6 +245,24 @@ fn found_query(
     taking_part(identity, DerivedStatement::new(sql), part, looked_at.clone(), evidence)
 }
 
+/// The statement that a server's own record names. `measured` is the row of that record, and `defined` the one with the
+/// text. The engine says which part the statement had.
+pub fn of_a_record(
+    named: MeantStatement,
+    measured: DiagnosticEvidenceRef,
+    defined: Option<DiagnosticEvidenceRef>,
+    client: Option<ActivityClient>,
+    when: DerivedWhen,
+) -> Result<DerivedParticipant> {
+    let MeantStatement { identity, part, text } = named;
+    let sql = text.map_or(NOT_COLLECTED, |(_, sql)| sql);
+    let evidence = std::iter::once(measured.clone()).chain(defined.filter(|row| *row != measured)).collect();
+    let known_as = DerivedStatementIdentity::StatementCounters(identity);
+    let mut participant = taking_part(known_as, DerivedStatement::new(sql), Some(part), when, evidence)?;
+    participant.client = client.map(|client| client.shown());
+    Ok(participant)
+}
+
 fn known_as(text: &DefinedQuery) -> DerivedStatementIdentity {
     let identity: NativeQueryIdentity = text.identity.clone();
     match text.reference.native_key {
@@ -251,7 +274,7 @@ fn known_as(text: &DefinedQuery) -> DerivedStatementIdentity {
 /// The text goes with the row that defines it.
 fn add_definition(text: Option<DefinedQuery>, evidence: &mut Vec<DiagnosticEvidenceRef>) -> DefinitionPayload {
     let Some(DefinedQuery { reference, sql, .. }) = text else {
-        return DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
+        return NOT_COLLECTED;
     };
     if !evidence.contains(&reference) {
         evidence.push(reference);

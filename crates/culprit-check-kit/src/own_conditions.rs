@@ -8,8 +8,10 @@ use crate::{
     own_incidents::IncidentRead,
 };
 use culprit_model::{
-    MeasurementScope, Result,
+    MeasurementScope, NativeQueryIdentity, Result,
+    finding::QueryPart,
     i18n::{Message, ReportText},
+    plan::{ActivityClient, DefinitionPayload},
 };
 use culprit_protocol::{
     CollectionTarget, DiagnosticInputIneligibility, SourcePartition,
@@ -28,6 +30,27 @@ pub struct RecordedMeaning {
     pub verify: Message,
     /// Other rows of the same capture that belong to it, by their places, and what each one adds.
     pub beside: Vec<(usize, ReportText)>,
+    /// The statement that it happened to, if the row names one.
+    pub statement: Option<MeantStatement>,
+}
+
+/// A statement that a server's own record names, and what the capture of that record knows about it.
+pub struct MeantStatement {
+    pub identity: NativeQueryIdentity,
+    /// Whether it did itself what the record shows, or only had the trouble.
+    pub part: QueryPart,
+    /// Its text and the place of the row that has it. `None` if no row of this capture has it.
+    pub text: Option<(usize, DefinitionPayload)>,
+}
+
+/// The one run that a trouble happened to, as the server's record of it says.
+pub struct RecordedRun {
+    /// The place of the record in its capture.
+    pub place: usize,
+    pub statement: MeantStatement,
+    pub client: Option<ActivityClient>,
+    pub started_at: String,
+    pub ended_at: String,
 }
 
 /// A trouble that a server recorded, with everything that only its engine knows about it.
@@ -153,4 +176,14 @@ pub trait OwnConditions<Source, Row>: OwnRows<Source, Row> {
 
     /// Whether this is such a selection, for an execution in this database.
     fn selects_execution(&self, target: &CollectionTarget) -> bool;
+
+    /// The record that such a selection has read. `None` if the capture has none, as always from an engine that keeps no
+    /// such records.
+    fn recorded_run(
+        _: &Self::Condition,
+        _: &IncidentRead<'_, Self, Source>,
+        _: &[Option<RowView<'_, Self, Row>>],
+    ) -> Option<RecordedRun> {
+        None
+    }
 }

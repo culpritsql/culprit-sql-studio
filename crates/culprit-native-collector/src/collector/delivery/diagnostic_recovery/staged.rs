@@ -731,6 +731,9 @@ fn validate_original_transition(before: &DiagnosticEpisode, current: &Diagnostic
         TransitionViolation::HiddenRun => {
             locate_error!(invalid(), "delivery.staged_diagnostics.original_hidden_run_kept")
         }
+        TransitionViolation::RecordedRun => {
+            locate_error!(invalid(), "delivery.staged_diagnostics.original_recorded_run_kept")
+        }
         TransitionViolation::Investigation => {
             locate_error!(invalid(), "delivery.staged_diagnostics.original_investigation_matches")
         }

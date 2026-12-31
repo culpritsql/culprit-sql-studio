@@ -10,7 +10,10 @@ use crate::{
 };
 #[cfg(engine_owns = "conditions")]
 use culprit_check_kit::own_conditions::{OwnCondition, OwnConditions};
-use culprit_check_kit::{incident_limit::LoggedFailure, own_conditions::RecordedMeaning};
+use culprit_check_kit::{
+    incident_limit::LoggedFailure,
+    own_conditions::{RecordedMeaning, RecordedRun},
+};
 use culprit_model::{EngineId, MeasurementScope, Result};
 #[cfg(engine_owns = "conditions")]
 use culprit_protocol::own_rows::{Lends, RowView};
@@ -79,6 +82,12 @@ trait ConditionRules: Send + Sync {
         row: &Observation,
     ) -> Option<EngineFact>;
     fn selects_execution(&self, selected: &EngineFact, target: &CollectionTarget) -> bool;
+    fn recorded_run(
+        &self,
+        condition: &EngineCondition,
+        source: &CollectionDescription,
+        records: &[&TelemetryRecord],
+    ) -> Option<RecordedRun>;
 }
 
 /// The engines whose records show a trouble. The generated list names them.
@@ -206,6 +215,15 @@ where
     fn selects_execution(&self, selected: &EngineFact, target: &CollectionTarget) -> bool {
         selected.lend().is_some_and(|own: &Own| own.selects_execution(target))
     }
+
+    fn recorded_run(
+        &self,
+        condition: &EngineCondition,
+        source: &CollectionDescription,
+        records: &[&TelemetryRecord],
+    ) -> Option<RecordedRun> {
+        Own::recorded_run(Option::<&Own::Condition>::from(condition)?, &read_of(source)?, &views_of(records))
+    }
 }
 
 /// The operational rows as this engine sees them, and `None` in the place of any other.
@@ -281,6 +299,15 @@ impl EngineCondition {
     /// What a request selects to read that record. `None` if the row names no execution.
     pub(crate) fn execution_lookup(&self, source: &CollectionDescription, row: &Observation) -> Option<EngineFact> {
         rules_of(&source.target.engine())?.execution_lookup(self, source, row)
+    }
+
+    /// The record that such a request has read. `None` if this capture doesn't have it.
+    pub(crate) fn recorded_run(
+        &self,
+        source: &CollectionDescription,
+        records: &[&TelemetryRecord],
+    ) -> Option<RecordedRun> {
+        rules_of(&source.target.engine())?.recorded_run(self, source, records)
     }
 }
 

@@ -61,6 +61,10 @@ answers?: Array<KeptAnswer>,
  */
 earlier_texts?: DiagnosticCaptureRef, 
 /**
+ * The server's record of the one run that this happened to. It says who ran it, and with which text.
+ */
+recorded_run?: DiagnosticCaptureRef, 
+/**
  * That read was moments before, and it has the text of everybody whom a question would name. A question that would
  * bring only the texts doesn't ask for them again.
  */
