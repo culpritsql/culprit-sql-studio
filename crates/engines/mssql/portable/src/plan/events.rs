@@ -181,6 +181,7 @@ pub(super) fn normalize_raw_event(
         }
         _ => return Err(NativeLogProblem::UnsupportedEvent),
     };
+    let statement = statement(&kind, action("sql_text", "sqlserver")?);
     let client = ActivityClient {
         application: action("client_app_name", "sqlserver")?.map(ClientName::from),
         user: action("username", "sqlserver")?.map(ClientName::from),
@@ -199,10 +200,7 @@ pub(super) fn normalize_raw_event(
         database_id: action("database_id", "sqlserver")?.map(str::to_owned),
         database: action("database_name", "sqlserver")?.map(str::to_owned),
         client: (client.application.is_some() || client.user.is_some() || client.host.is_some()).then_some(client),
-        statement: action("sql_text", "sqlserver")?
-            .map_or(DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }, |sql| {
-                DefinitionPayload::sql_with_grammar(sql, &crate::GRAMMAR)
-            }),
+        statement,
     };
     if !row.is_valid() {
         return Err(NativeLogProblem::NativeShape);
@@ -225,6 +223,7 @@ fn parse_event(
     let timestamp = event.attribute("timestamp").map(str::to_owned);
     let timestamp_utc = timestamp.as_deref().and_then(MssqlExtendedEventObservation::qualified_timestamp);
     let (kind, graphs) = native_kind(event, &fields, timestamp_utc.as_deref())?;
+    let statement = statement(&kind, fields.action("sql_text", "sqlserver")?);
     let client = ActivityClient {
         application: fields.action("client_app_name", "sqlserver")?.map(ClientName::from),
         user: fields.action("username", "sqlserver")?.map(ClientName::from),
@@ -243,16 +242,23 @@ fn parse_event(
         database_id: fields.action("database_id", "sqlserver")?.map(str::to_owned),
         database: fields.action("database_name", "sqlserver")?.map(str::to_owned),
         client: (client.application.is_some() || client.user.is_some() || client.host.is_some()).then_some(client),
-        statement: fields
-            .action("sql_text", "sqlserver")?
-            .map_or(DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }, |sql| {
-                DefinitionPayload::sql_with_grammar(sql, &crate::GRAMMAR)
-            }),
+        statement,
     };
     if !row.is_valid() {
         return Err(NativeLogProblem::NativeShape);
     }
     Ok((row, graphs))
+}
+
+/// The batch that was running. It's left out if nobody can say which parts of it are values.
+fn statement(kind: &MssqlExtendedEventKind, batch: Option<&str>) -> DefinitionPayload {
+    match batch {
+        None => DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+        Some(_) if !kind.is_batch_understood() => {
+            DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotUnderstood }
+        }
+        Some(batch) => DefinitionPayload::sql_with_grammar(batch, &crate::GRAMMAR),
+    }
 }
 
 fn native_kind(

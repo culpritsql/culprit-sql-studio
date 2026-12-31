@@ -755,7 +755,7 @@ fn without_long_fields(xml: &str, at: Option<&str>, position: u32) -> Option<Mss
     }
     short.push_str("</event>");
     let mut row = decode_whole_event(&short, at, position)?;
-    if matches!(row.statement, DefinitionPayload::Unavailable { .. }) {
+    if matches!(row.statement, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }) {
         row.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized };
     }
     Some(row)
