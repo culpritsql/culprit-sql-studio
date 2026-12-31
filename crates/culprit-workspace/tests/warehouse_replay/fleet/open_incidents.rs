@@ -1,6 +1,7 @@
 //! Which open incidents the row of a database has, how many questions that takes, and what it says if some are left out.
 use super::*;
 use crate::capture_fixtures::{derived_diagnoses::empty_derived_diagnosis_output, diagnostics::activity_original};
+use culprit_model::identity::{NativeIdentity, SharedResourceIdentity};
 use culprit_protocol::{
     IncidentDatabaseSelector, MAX_WAREHOUSE_FLEET_PAGE_ROWS, SourcePartition, diagnostic_revision::TroubleOf,
 };
@@ -86,6 +87,28 @@ async fn a_whole_page_of_databases_asks_once_for_their_server_and_reads_its_anal
     assert_eq!(fixture.store.incident_queries(), 1);
     assert_eq!(fixture.store.fleet_queries(), 2, "one for the rows, and one for where they ran");
     assert_eq!(fixture.store.row_queries() - read_before, 1, "the manifest of a poll names its server");
+}
+
+#[tokio::test]
+async fn a_database_that_moved_to_another_server_has_nothing_of_the_old_one() {
+    let (source, records, ran_on) = short_of_memory();
+    let SourcePartition::InstanceLocal { member: Some(old), .. } = &ran_on else { panic!("a server") };
+    let new = SharedResourceIdentity { native: NativeIdentity::new("another server"), ..old.clone() };
+    let moved = SourcePartition::InstanceLocal { member: Some(new), epoch: Some("first-start".into()) };
+    let mut fixture =
+        ReadOnlyFixture::capture_at(source, records, 880_100, "2020-01-01T12:05:00Z", "2020-01-01T12:05:05Z").await;
+    for (sequence, name, server) in [(880_101, "stayed", ran_on), (880_102, "moved", moved)] {
+        let mssql = culprit_portable_roster::engine_ids::MSSQL;
+        let database = DatabaseIdentity::server(mssql, name, "pool.example.test", 1433, None);
+        let (poll, request) = activity_original(database.into(), server);
+        let (from, until) = ("2020-01-01T12:10:00Z", "2020-01-01T12:10:01Z");
+        fixture = fixture.append(poll, vec![request.into()], sequence, from, until).await;
+    }
+    let report = list(&fixture).await;
+    let mut shown: Vec<_> =
+        report.rows.iter().map(|row| (row.database_name.as_str(), row.at_the_server.is_some())).collect();
+    shown.sort_unstable();
+    assert_eq!(shown, [("moved", false), ("stayed", true)]);
 }
 
 #[tokio::test]
