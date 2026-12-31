@@ -158,3 +158,24 @@ fn whoever_takes_the_place_of_what_failed_ends_its_incident() {
     partial.complete.clear();
     assert!(!is_over(&partial, &failed), "nobody knows if these are all");
 }
+
+/// Otherwise an incident ends by a row of a list that wasn't read, or by one that was read before its trouble was seen last.
+#[test]
+fn a_healthy_row_proves_the_end_only_with_its_own_time_from_a_read_that_came_later() {
+    let open = incident(Signal::Listed);
+    let healthy = |from, until| {
+        let mut healthy = read(from, until);
+        healthy.healthy.insert(TASK.clone(), evidence("later"));
+        healthy
+    };
+    let after = healthy(5, 6);
+    let proof = proof(&after, &open).unwrap();
+    assert!(after.supports(&open.scope, &open, &proof));
+
+    let not_read = RecoveryInventory { complete: BTreeMap::new(), ..healthy(5, 6) };
+    assert!(!not_read.supports(&open.scope, &open, &proof), "nobody read the list");
+    assert!(!healthy(5, 7).supports(&open.scope, &open, &proof), "the row is of another moment");
+    let mut seen_since = open.clone();
+    seen_since.last_seen_at = at(5);
+    assert!(!healthy(4, 6).supports(&seen_since.scope, &seen_since, &proof), "it could have looked before that");
+}

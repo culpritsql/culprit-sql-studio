@@ -261,3 +261,6 @@ impl Responsibility {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

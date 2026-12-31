@@ -168,3 +168,6 @@ fn validate_snapshot<D: SnapshotAdmission<Row>, Row, Target: SelectionTarget<D, 
     };
     valid.then_some(()).ok_or_else(|| locate_error!(invalid_page()))
 }
+
+#[cfg(test)]
+mod tests;

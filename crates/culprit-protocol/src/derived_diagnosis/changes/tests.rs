@@ -157,3 +157,27 @@ fn a_timeline_change_cannot_claim_a_different_subject_clock_or_source() {
         row.inputs[0].native_key = NativeRecordIdentity::WaitCounter { source: "waits".into(), wait_type: "io".into() }
     });
 }
+
+/// Otherwise the timeline shows that a replica fell behind and nobody can say of which database.
+#[test]
+fn a_change_of_a_replica_names_its_database_and_comes_from_scans() {
+    let mut description = header(CatalogFamily::Indexes);
+    description.change_evaluations = vec![DerivedChangeEvaluation::Replication {
+        previous_input: 1,
+        current_input: 0,
+        observed_after: FIRST.into(),
+        observed_until: LAST.into(),
+    }];
+    let subject = EventTable::new("sales", "orders").object_subject("standby");
+    let change = |database, source| DerivedChange::<()> {
+        analysis_id: description.analysis_id.clone(),
+        display: description.display.clone(),
+        database,
+        change: ChangeEvent::new(EventKind::Replication, source, &subject, LAST, "It fell behind").between(FIRST),
+        inputs: vec![receipt(1), receipt(2)],
+    };
+    let shop = || Some(serde_json::from_value(serde_json::json!(digest(b"db"))).unwrap());
+    assert!(change(shop(), EventSource::Scans).reports_regression(&description));
+    assert!(!change(None, EventSource::Scans).reports_regression(&description), "nobody knows the database");
+    assert!(!change(shop(), EventSource::Database).reports_regression(&description), "only two scans show it");
+}

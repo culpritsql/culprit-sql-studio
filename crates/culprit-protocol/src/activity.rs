@@ -68,6 +68,8 @@ pub use context::{
 mod evidence;
 pub use evidence::ActivityEvidence;
 mod focus;
+#[cfg(test)]
+pub(crate) use focus::tests as focused_requests;
 pub use focus::{
     ActivityFocusSource, ActivityRequestFocus, ActivityWaitFocus, MAX_QUESTION_TEXT_BYTES, OriginalActivity,
     RequestPoint, RequestSession, SnapshotSelectionFocus,

@@ -160,3 +160,6 @@ impl UsualRun {
         self.longest_ms.get() > 0 && self.limit_ms > 0
     }
 }
+
+#[cfg(test)]
+mod tests;

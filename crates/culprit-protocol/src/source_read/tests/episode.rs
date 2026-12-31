@@ -81,9 +81,27 @@ impl ReplicationMeasurement for Never {
         match self {}
     }
 }
-impl ReadAnswer for Never {
+
+/// What the server said, and whether the request was still there when it was asked.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub(crate) struct Answer {
+    capture: DiagnosticCaptureRef,
+    request_was_gone: bool,
+}
+
+impl Answer {
+    pub(crate) fn new(request_was_gone: bool) -> Self {
+        Self { capture: evidence("answer").capture_ref(), request_was_gone }
+    }
+}
+impl DiagnosticReferences for Answer {
+    fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
+        std::iter::empty()
+    }
+}
+impl ReadAnswer for Answer {
     fn capture(&self) -> &DiagnosticCaptureRef {
-        match *self {}
+        &self.capture
     }
 }
 
@@ -122,7 +140,12 @@ pub(crate) struct Asked(Question, DiagnosticEvidenceRef, CollectionTarget);
 
 impl Asked {
     pub(crate) fn new(question: Question) -> Self {
-        Self(question, evidence("first"), database())
+        Self::about(question, "first")
+    }
+
+    /// The same question about the request that this observation shows.
+    pub(crate) fn about(question: Question, observation: &str) -> Self {
+        Self(question, evidence(observation), database())
     }
 }
 impl DiagnosticReferences for Asked {
@@ -153,7 +176,7 @@ impl SelectedRead for Asked {
         match *scope {}
     }
 }
-impl ReadFocus<Never> for Asked {
+impl ReadFocus<Answer> for Asked {
     type Episode = Episode;
     const STAGE_LIMIT: usize = 2;
     fn observation_ordinal(&self) -> ObservationOrdinal {
@@ -162,17 +185,17 @@ impl ReadFocus<Never> for Asked {
     fn stage_key(&self, episode_id: &str) -> Result<String> {
         Ok(format!("{episode_id}/{:?}", self.0))
     }
-    fn follows(&self, _: &SourceReadStages<Self, Never>) -> bool {
+    fn follows(&self, _: &SourceReadStages<Self, Answer>) -> bool {
         true
     }
-    fn accepts_answer(&self, answer: &Never) -> bool {
-        match *answer {}
+    fn accepts_answer(&self, _: &Answer) -> bool {
+        true
     }
-    fn shares_answer(&self, _: &Self, answer: &Never) -> bool {
-        match *answer {}
+    fn shares_answer(&self, asked: &Self, _: &Answer) -> bool {
+        self == asked
     }
-    fn came_too_late(&self, answer: &Never) -> bool {
-        match *answer {}
+    fn came_too_late(&self, answer: &Answer) -> bool {
+        answer.request_was_gone
     }
     fn matches_prerequisite(&self, _: &Episode) -> bool {
         true
@@ -348,7 +371,7 @@ impl RevisionEpisode for Episode {
     type Signal = Signal;
     type Report = Report;
     type Focus = Asked;
-    type Answer = Never;
+    type Answer = Answer;
     fn is_valid(&self) -> bool {
         true
     }
@@ -362,7 +385,7 @@ impl RevisionEpisode for Episode {
         &mut self.0
     }
     fn accepts_read_transition(&self, next: &Self) -> bool {
-        let progress = |episode| ReadProgress::<Asked, Never> { question: EpisodeQuestion::Primary, episode };
+        let progress = |episode| ReadProgress::<Asked, Answer> { question: EpisodeQuestion::Primary, episode };
         progress(self).accepts_transition(&progress(next))
     }
     fn has_reusable_context(&self, _: &Asked) -> bool {

@@ -483,4 +483,4 @@ fn focus_key(focus: &impl Serialize, valid: bool) -> Result<String> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

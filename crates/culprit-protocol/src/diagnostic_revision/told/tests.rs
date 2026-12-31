@@ -9,7 +9,7 @@ use crate::{
         SourceReadStage, SourceReadStageState as State,
         tests::{
             at,
-            episode::{Asked, Episode, Never, Question, Signal, database, evidence},
+            episode::{Answer, Asked, Episode, Question, Signal, database, evidence},
             incident,
         },
     },
@@ -155,7 +155,7 @@ fn restored(history: &History) -> History {
     History { told: kept, ..history.clone() }
 }
 
-fn with_a_followup(state: State<Never>) -> History {
+fn with_a_followup(state: State<Answer>) -> History {
     let mut history = incident(Signal::Waits);
     let stage = SourceReadStage::new(Asked::new(Question::Live), state);
     history.source_reads = SourceReadStages::from_stages(vec![stage]).unwrap();

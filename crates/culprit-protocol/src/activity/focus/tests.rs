@@ -16,7 +16,7 @@ use std::convert::Infallible;
 
 /// What the server calls the plan.
 #[derive(Clone, PartialEq)]
-struct Plan(Option<&'static str>);
+pub(crate) struct Plan(Option<&'static str>);
 
 impl NativeSessionDetails for Plan {
     fn fits_engine(&self, _: &EngineId) -> bool {
@@ -73,7 +73,7 @@ impl RequestSession for Plan {
     }
 }
 
-type Point = RequestPoint<Plan, Infallible>;
+pub(crate) type Point = RequestPoint<Plan, Infallible>;
 type Request = ActivityRequestFocus<Point>;
 
 /// A request that a poll saw at 10:00:00 and that had run for so long by then.
@@ -136,6 +136,23 @@ fn request(database: &str, query: Option<&str>, plan: Option<&'static str>, ran_
         },
         statement_identity: None,
     }
+}
+
+/// A request with a statement, that waits for a lock or for nothing.
+pub(crate) fn named_request(waits_for_a_lock: bool) -> Request {
+    let mut request = request("orders", Some("query"), Some("plan"), Some(60_000));
+    request.statement_identity = Some(NativeIdentity::new("read orders"));
+    request.original.statement_identity = request.statement_identity.clone();
+    request.original.waiting_on_lock = Some(waits_for_a_lock);
+    assert!(request.is_valid());
+    request
+}
+
+/// Otherwise nobody looks for who blocks a request, or the server is asked who blocks one that waits for nobody.
+#[test]
+fn only_a_request_that_waits_for_others_starts_a_chain() {
+    assert!(named_request(true).starts_a_chain());
+    assert!(!named_request(false).starts_a_chain());
 }
 
 const READ_AT: &str = "2026-11-13T09:59:30Z";

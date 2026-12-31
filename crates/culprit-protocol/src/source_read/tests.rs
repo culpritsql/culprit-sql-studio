@@ -13,9 +13,9 @@ use DiagnosticLifecycle::{Active, Happened, NoLongerObserved, Resolved, Uncertai
 use culprit_model::{ErrorCode, MeasurementScope, UtcInstant, error::PressureReading};
 
 pub(crate) mod episode;
-use episode::{Asked, Episode, Never, Question, Report, Signal, database, evidence};
+use episode::{Answer, Asked, Episode, Question, Report, Signal, database, evidence};
 
-type State = SourceReadStageState<Never>;
+type State = SourceReadStageState<Answer>;
 
 pub(crate) fn at(minute: u32) -> UtcInstant {
     UtcInstant::parse(&format!("2026-10-01T10:{minute:02}:00Z")).unwrap()
@@ -289,7 +289,7 @@ fn nothing_is_asked_about_an_unobserved_incident_and_a_part_is_all_that_anybody_
     let owes = |lifecycle, analysis, report: bool, question| {
         let report = report.then(|| Report(evidence("report")));
         let history = HistoryOf::<Episode> { lifecycle, analysis, report, ..incident(Signal::Waits) };
-        ReadProgress::<Asked, Never> { question, episode: &Episode(history) }.has_owed_question()
+        ReadProgress::<Asked, Answer> { question, episode: &Episode(history) }.has_owed_question()
     };
     for question in [EpisodeQuestion::Primary, EpisodeQuestion::Observation] {
         assert!(owes(Active, Status::Partial, true, question));
@@ -316,4 +316,48 @@ fn a_busy_server_is_asked_for_an_hour_after_the_trouble() {
     for (lifecycle, issue) in [(Active, busy()), (Happened, busy()), (Resolved, denied()), (Resolved, Issue::Queued)] {
         assert!(!after(lifecycle, issue.clone(), 24 * 60), "{lifecycle:?} {issue:?}");
     }
+}
+
+/// The questions of an incident with this state.
+fn stages(asked: Vec<(Asked, State)>) -> SourceReadStages<Asked, Answer> {
+    let stages = asked.into_iter().map(|(focus, state)| SourceReadStage::new(focus, state));
+    SourceReadStages::from_stages(stages.collect()).unwrap()
+}
+
+fn answered(request_was_gone: bool) -> State {
+    State::Answered { answer: Box::new(Answer::new(request_was_gone)) }
+}
+
+/// Otherwise the server is asked twice about the same trouble, or an incident stays without an answer because its first
+/// request was too short.
+#[test]
+fn the_next_request_is_asked_about_only_if_the_question_about_the_first_came_too_late() {
+    let first = || Asked::about(Question::Recorded, "first");
+    let next = Asked::about(Question::Recorded, "second");
+    for (state, may_ask) in
+        [(State::Pending, false), (State::Collecting, false), (answered(false), false), (answered(true), true)]
+    {
+        let mut asked = stages(vec![(first(), state.clone())]);
+        assert_eq!(asked.needs_admission(&next, Active), may_ask, "{state:?}");
+        assert_eq!(asked.enroll(SourceReadStage::new(next.clone(), State::Pending), Active).is_ok(), may_ask);
+        assert_eq!((asked.len(), asked.get_focus(&next).is_some()), (1, may_ask), "it takes the place of the first");
+    }
+    let other = Asked::about(Question::Live, "second");
+    assert!(
+        stages(vec![(first(), answered(false))]).needs_admission(&other, Active),
+        "another question has its own place"
+    );
+}
+
+/// Otherwise an incident loses an answer that somebody could read before.
+#[test]
+fn a_question_disappears_only_if_it_came_too_late_and_the_next_request_takes_its_place() {
+    let first =
+        |request_was_gone| stages(vec![(Asked::about(Question::Recorded, "first"), answered(request_was_gone))]);
+    let pending = |question| stages(vec![(Asked::about(question, "second"), State::Pending)]);
+    let becomes = |before: &SourceReadStages<Asked, Answer>, next| before.accepts_transition(&next, Active);
+    assert!(becomes(&first(true), pending(Question::Recorded)));
+    assert!(!becomes(&first(false), pending(Question::Recorded)), "its answer says something");
+    assert!(!becomes(&first(true), pending(Question::Live)), "another question takes no place");
+    assert!(!becomes(&first(true), stages(vec![])), "nobody asks about the next request");
 }
