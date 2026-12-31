@@ -44,7 +44,7 @@ impl From<culprit_model::Error> for NativeReadFailure {
 impl From<tokio_postgres::Error> for NativeReadFailure {
     fn from(error: tokio_postgres::Error) -> Self {
         let sql_state = error.as_db_error().map(|error| error.code().clone());
-        Self { error: crate::connect::map_error(error), sql_state, rows_arrived: false }
+        Self { error: crate::connect::map_read_error(error), sql_state, rows_arrived: false }
     }
 }
 
@@ -66,10 +66,10 @@ impl QueryRead for BorrowedQuery<'_, WireClient> {
         crate::rows::checked_query(self.0, sql, row_limit).await
     }
     async fn batch_execute(&mut self, sql: &str) -> Result<()> {
-        WireClient::batch_execute(self.0, sql).await.map_err(crate::connect::map_error)
+        WireClient::batch_execute(self.0, sql).await.map_err(crate::connect::map_read_error)
     }
     async fn query_array_rows(&mut self, sql: &str, values: ArrayParameter, limit: usize) -> Result<Vec<Row>> {
-        let rows = self.0.query_array(sql, array_value(&values)).await.map_err(crate::connect::map_error)?;
+        let rows = self.0.query_array(sql, array_value(&values)).await.map_err(crate::connect::map_read_error)?;
         response::text_projection(rows, limit).await
     }
 }
@@ -80,14 +80,14 @@ impl QueryRead for BorrowedQuery<'_, Client> {
         crate::rows::checked_query(self.0, sql, row_limit).await
     }
     async fn batch_execute(&mut self, sql: &str) -> Result<()> {
-        Client::batch_execute(self.0, &culprit_pgwire::rows::tagged(sql)).await.map_err(crate::connect::map_error)
+        Client::batch_execute(self.0, &culprit_pgwire::rows::tagged(sql)).await.map_err(crate::connect::map_read_error)
     }
     async fn query_array_rows(&mut self, sql: &str, values: ArrayParameter, limit: usize) -> Result<Vec<Row>> {
         let rows = self
             .0
             .query_raw(culprit_pgwire::rows::tagged(sql).as_str(), [array_value(&values)])
             .await
-            .map_err(crate::connect::map_error)?;
+            .map_err(crate::connect::map_read_error)?;
         response::text_projection(rows, limit).await
     }
 }

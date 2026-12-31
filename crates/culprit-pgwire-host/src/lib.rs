@@ -46,7 +46,8 @@ impl QueryRead for BorrowedRead<'_> {
         values: ArrayParameter,
         limit: usize,
     ) -> culprit_model::Result<Vec<Row>> {
-        let rows = self.0.client().query_array(sql, read::array_value(&values)).await.map_err(connect::map_error)?;
+        let rows =
+            self.0.client().query_array(sql, read::array_value(&values)).await.map_err(connect::map_read_error)?;
         read::response::text_projection(rows, limit).await
     }
 }

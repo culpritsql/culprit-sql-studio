@@ -468,6 +468,26 @@ async fn a_read_is_sent_once_more_only_after_an_error_that_its_engine_names() {
     assert_eq!(asked(YUGABYTE, last, [Refuse("XX000"), row()]).await, (1, error("XX000")));
 }
 
+/// So what asked for it can go on without it.
+#[tokio::test]
+async fn a_function_that_our_own_read_doesnt_find_is_one_that_the_server_doesnt_have() {
+    use culprit_model::ErrorCode::{InvalidInput, Unsupported};
+    use culprit_pgwire::scripted_server::{Reply, Server};
+    for (state, own) in [("42883", Unsupported), ("42703", InvalidInput)] {
+        let server =
+            Server::start(move |sql| if sql.contains("asks") { Reply::Refuse(state) } else { Reply::Empty }).await;
+        let connector = crate::connect::loopback(server.port);
+        let mut reader = ReadSession::new(connector.clone(), CollectionBudget::default());
+        assert_eq!(reader.query("SELECT asks", 1).await.unwrap_err().code, own);
+        let values = ArrayParameter::Text(vec![]);
+        assert_eq!(reader.query_array_rows("SELECT asks, $1", values, 1).await.unwrap_err().code, own);
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+        let session = connector.connect_observed(crate::INTERACTIVE).await.unwrap();
+        let person = crate::executor::run_in_transaction(session.client(), "SELECT asks", 1, false).await;
+        assert_eq!(person.unwrap_err().code, InvalidInput, "a person can correct their statement");
+    }
+}
+
 /// All sessions of an operation share one number of queries. One too many would end the operation with another reason.
 #[tokio::test]
 async fn a_read_without_a_query_left_for_a_second_time_ends_with_its_own_error() {

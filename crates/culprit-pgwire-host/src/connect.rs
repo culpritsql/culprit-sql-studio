@@ -631,6 +631,17 @@ pub fn map_error(error: tokio_postgres::Error) -> Error {
     }
 }
 
+/// The same for a statement that Culprit wrote. A function that isn't there is one that this server doesn't have, and
+/// nobody has to correct anything. In a statement of a person it stays a mistake.
+pub fn map_read_error(error: tokio_postgres::Error) -> Error {
+    let is_missing = sql_state(&error) == Some("42883");
+    let mut mapped = map_error(error);
+    if is_missing {
+        mapped.code = ErrorCode::Unsupported;
+    }
+    mapped
+}
+
 fn sqlstate_class(code: &str) -> DatabaseFailure {
     match code {
         "42501" => DatabaseFailure::Permission,

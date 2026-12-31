@@ -76,7 +76,7 @@ impl<'a> FromSql<'a> for NativeBytes<'a> {
 
 fn native_value_bytes(row: &tokio_postgres::Row) -> Result<usize> {
     (0..row.len()).try_fold(0usize, |sum, index| {
-        let bytes = row.try_get::<_, Option<NativeBytes<'_>>>(index).map_err(crate::connect::map_error)?;
+        let bytes = row.try_get::<_, Option<NativeBytes<'_>>>(index).map_err(crate::connect::map_read_error)?;
         sum.checked_add(bytes.map_or(0, |value| value.0.len())).ok_or_else(|| CollectionStop::ByteLimit.error())
     })
 }
@@ -86,7 +86,7 @@ pub(crate) async fn text_projection(stream: tokio_postgres::RowStream, limit: us
     tokio::pin!(stream);
     let mut budget = culprit_protocol::ReadBudget::new(limit, culprit_model::limits::MAX_RESULT_BYTES);
     let mut retained = Ok(Vec::new());
-    while let Some(row) = stream.try_next().await.map_err(crate::connect::map_error)? {
+    while let Some(row) = stream.try_next().await.map_err(crate::connect::map_read_error)? {
         if let Ok(rows) = &mut retained {
             let item = budget
                 .row_started()
@@ -118,7 +118,7 @@ pub(crate) fn project_text_row(row: &tokio_postgres::Row) -> Result<Row> {
             } else {
                 row.try_get::<_, Option<String>>(index)
             }
-            .map_err(crate::connect::map_error)?;
+            .map_err(crate::connect::map_read_error)?;
             Ok((column.name().to_owned(), value))
         })
         .collect::<Result<Vec<_>>>()?;
