@@ -23,7 +23,7 @@ use crate::session::{
     source_failure,
 };
 use crate::subject::{self, observation::HeldSubject};
-use culprit_model::coverage::{SourcePart, WhyPartial};
+use culprit_model::coverage::WhyPartial;
 use culprit_model::time::canonical_time;
 use culprit_model::{
     ErrorCode, NativeActivityIdentity, Result, SourceFailure, StateSourceCoverage, UtcInstant, error::DeclaredRight,

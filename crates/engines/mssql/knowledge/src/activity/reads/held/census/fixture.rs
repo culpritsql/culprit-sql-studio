@@ -21,7 +21,7 @@ fn recordings_in([of_request, of_transaction]: [i64; 2]) -> Vec<Answers> {
         in_transaction(&runs(43)),
         replace(&in_transaction(&census_row(44, None, "sleeping")), &[("scope_basis", Val::Int(of_transaction))]),
     ];
-    let oldest = [vec![on_version(11)], poll(vec![runs(42)])].concat();
+    let oldest = [vec![on_version(14)], poll(vec![runs(42)])].concat();
     vec![poll(vec![runs(42)]), poll(busy), oldest]
 }
 

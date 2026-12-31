@@ -28,8 +28,9 @@ use culprit_mssql::{
     test_support::recorded::PolledIn,
 };
 use culprit_protocol::{
-    NativeReadContext, NativeRecordIdentity, QueryIdGeneration, SourcePartition, TelemetryStream, activity::AskedChain,
-    batch_id, collector_fleet::DiagnosticAnalysisIssue, secondary_recovery::SecondaryReader,
+    CollectionTarget, NativeReadContext, NativeRecordIdentity, QueryIdGeneration, SourcePartition, TelemetryStream,
+    activity::AskedChain, batch_id, collector_fleet::DiagnosticAnalysisIssue, recipes::RecipeSubject,
+    secondary_recovery::SecondaryReader,
 };
 use serde_json::Value;
 
@@ -521,13 +522,16 @@ async fn followup(
     activity: &Captured,
     question: MssqlQuestion,
 ) -> Result<CollectionSelection> {
-    let mut last = missing("no request runs now");
+    // The reason of each says what the server lacks. The last one alone would only be about somebody else.
+    let mut reasons = Vec::new();
+    // A release that lacks the read before this one refuses it for everybody.
+    let mut code = ErrorCode::InvalidInput;
     for application in [Some("measured parallel"), Some("measured work"), Some("measured pages"), None] {
-        let asked = match request_of(activity, application) {
-            Ok(asked) => asked,
-            Err(_) => continue,
+        let selected = match request_of(activity, application) {
+            Ok(asked) => Box::pin(followup_about(captures, activity, question, asked)).await,
+            Err(error) => Err(error),
         };
-        match Box::pin(followup_about(captures, activity, question, asked)).await {
+        match selected {
             Ok(selection) => return Ok(selection),
             Err(error) => {
                 code = error.code;

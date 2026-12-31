@@ -44,7 +44,7 @@ pub type Answers = Vec<(&'static [&'static str], Vec<NativeRow>)>;
 
 const VERSION: &[&str] = &["the version of SQL Server"];
 
-/// Begins a recording that only SQL Server with this major version gives: 11, 16 or 17. The other recordings belong to every
+/// Begins a recording that only SQL Server with this major version gives: 14, 16 or 17. The other recordings belong to every
 /// admitted server, and there the version is 16.
 pub fn on_version(major: i64) -> (&'static [&'static str], Vec<NativeRow>) {
     (VERSION, vec![NativeRow::of(&[("major", Val::Int(major))])])

@@ -1,6 +1,7 @@
 //! Servers that answer a read as its declaration recorded it. So a new read needs no script of its own.
 use super::elastic_pool;
 use crate::{
+    SqlServerVersion,
     activity::reads::{
         IdentityDetail,
         held::database_context::fixture::epoch_fields,
@@ -66,13 +67,8 @@ pub enum Product {
 }
 
 /// Every release that a recording can be played on.
-const RELEASES: [Product; 5] = [
-    Product::SqlServer2012,
-    Product::SqlServer2017,
-    Product::SqlServer2019,
-    Product::SqlServer,
-    Product::SqlServer2025,
-];
+const RELEASES: [Product; 4] =
+    [Product::SqlServer2017, Product::SqlServer2019, Product::SqlServer, Product::SqlServer2025];
 
 impl Product {
     pub fn of_release(major: i64) -> Self {
@@ -82,9 +78,7 @@ impl Product {
 
     pub const fn edition(self) -> i64 {
         match self {
-            Self::SqlServer | Self::SqlServer2012 | Self::SqlServer2017 | Self::SqlServer2019 | Self::SqlServer2025 => {
-                3
-            }
+            Self::SqlServer | Self::SqlServer2017 | Self::SqlServer2019 | Self::SqlServer2025 => 3,
             Self::AzureDatabase
             | Self::Hyperscale
             | Self::HyperscaleWithoutPageReads
@@ -98,7 +92,6 @@ impl Product {
     const fn page_server_reads(self) -> i64 {
         match self {
             Self::SqlServer
-            | Self::SqlServer2012
             | Self::SqlServer2017
             | Self::SqlServer2019
             | Self::SqlServer2025
@@ -114,12 +107,17 @@ impl Product {
     const fn major(self) -> i64 {
         match self {
             Self::SqlServer => 16,
-            Self::SqlServer2012 => 11,
             Self::SqlServer2017 => 14,
             Self::SqlServer2019 => 15,
             Self::SqlServer2025 => 17,
             _ => 12,
         }
+    }
+
+    /// The release that such a server says it is.
+    pub fn release(self) -> SqlServerVersion {
+        let major = u32::try_from(self.major()).expect("a major version");
+        SqlServerVersion::from_native(self.edition(), major).expect("a release of SQL Server")
     }
 
     /// The server that a recording is about. None if it is about another one than this.
@@ -134,7 +132,8 @@ impl Product {
     pub fn with_the_same(self, right: Permission) -> Self {
         match self {
             Self::SqlServer2025 => Self::SqlServer,
-            Self::SqlServer2017 | Self::SqlServer2019 => Self::SqlServer2012,
+            Self::SqlServer2017 | Self::SqlServer2019 if right == Lacks::DEFINITION => Self::SqlServer,
+            Self::SqlServer2019 => Self::SqlServer2017,
             _ => self,
         }
     }
@@ -143,7 +142,7 @@ impl Product {
     const fn platforms(self) -> &'static [Platform] {
         match self {
             Self::SqlServer | Self::SqlServer2025 => &[Platform::Since2022],
-            Self::SqlServer2012 | Self::SqlServer2017 | Self::SqlServer2019 => &[Platform::Before2022],
+            Self::SqlServer2017 | Self::SqlServer2019 => &[Platform::Before2022],
             Self::ManagedInstance => &[Platform::ManagedInstance],
             Self::AzureDatabase | Self::Hyperscale | Self::HyperscaleWithoutPageReads | Self::HiddenTier => {
                 &[Platform::Azure]

@@ -3,7 +3,7 @@ use super::sql;
 #[cfg(any(test, feature = "native-test-support"))]
 use crate::reads::Answers;
 use crate::{
-    activity::reads::held::participants::participants_sql,
+    activity::reads::held::participants::listed_checks_sql,
     capture_recipes::{CaptureLimit, Most::AtMost, Reader, Selects, Uses},
     dataset::{DatabaseAnalysis, LocalResourceRead, MssqlDataset, PlainSubject, SAMPLES, Unscoped, UnscopedRead},
     local_source::Detail,
@@ -74,8 +74,8 @@ impl DeclaredRecipe for TaskSpace {
 }
 
 fn statements() -> Vec<String> {
-    let mut statements = [projections(sql::observation), projections(sql::with_much_space)].concat();
-    statements.extend([statement_texts::query(), participants_sql()]);
+    let mut statements = [sql::observation, sql::with_much_space].map(projections).concat();
+    statements.extend([statement_texts::query_by_handle(), listed_checks_sql()]);
     statements
 }
 

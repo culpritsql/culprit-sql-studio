@@ -218,7 +218,7 @@ async fn native_grant_probe_reuses_request_generations_exact_counters_and_guarde
 }
 
 #[tokio::test]
-async fn native_nulls_and_version_unavailable_fields_preserve_unknowns_without_inventing_pool_identity() {
+async fn native_nulls_preserve_unknowns_without_inventing_pool_identity() {
     let mut native = row();
     native = replace(
         &native,
@@ -232,11 +232,10 @@ async fn native_nulls_and_version_unavailable_fields_preserve_unknowns_without_i
             ("grant_wait_time_ms", Val::Int(40_000)),
         ],
     );
-    let columns = columns().into_iter().filter(|row| !row.string("name").contains("worker_count")).collect();
     let mut reader = reader(vec![
         Ok(vec![crate::plan_cache::reads::grants::fixture::platform()]),
         Ok(vec![context()]),
-        Ok(columns),
+        Ok(columns()),
         Ok(vec![native]),
     ]);
     let frame = reader.observe_memory(CensusScope::Database).await.unwrap();
@@ -448,13 +447,17 @@ async fn hidden_visibility_or_required_metadata_never_reads_grants_or_reports_em
     let mut denied = reader(vec![Ok(vec![crate::plan_cache::reads::grants::fixture::platform()]), Ok(vec![denied])]);
     assert_eq!(denied.observe_memory(CensusScope::Database).await.err().unwrap().code, ErrorCode::PermissionDenied);
     assert_eq!(denied.query_count(), 2);
-    let mut hidden =
-        reader(vec![Ok(vec![crate::plan_cache::reads::grants::fixture::platform()]), Ok(vec![context()]), Ok(vec![])]);
-    assert_eq!(
-        CollectionStop::from_error(&hidden.observe_memory().await.err().unwrap()),
-        CollectionStop::SourceUnavailable
-    );
-    assert_eq!(hidden.query_count(), 3);
+    let without_a_worker_count =
+        columns().into_iter().filter(|row| row.string("name") != "used_worker_count").collect();
+    for inventory in [vec![], without_a_worker_count] {
+        let platform = vec![crate::plan_cache::reads::grants::fixture::platform()];
+        let mut hidden = reader(vec![Ok(platform), Ok(vec![context()]), Ok(inventory)]);
+        assert_eq!(
+            CollectionStop::from_error(&hidden.observe_memory(CensusScope::Database).await.err().unwrap()),
+            CollectionStop::SourceUnavailable
+        );
+        assert_eq!(hidden.query_count(), 3);
+    }
 }
 
 #[tokio::test]

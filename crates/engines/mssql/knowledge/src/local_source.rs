@@ -476,7 +476,8 @@ async fn read_initial_context<R: SqlServerSession>(
         Err(error) => (None, Some(SourceFailure::of(&error, crate::rights::SERVER_STATE.named))),
     };
     let identity = IdentityDetail::for_native_edition(platform.edition);
-    let mut result = read_projection(reader, Address { host, port }, identity, instance, error, detail).await?;
+    let sql = query(identity, detail);
+    let mut result = read_projection(reader, Address { host, port }, identity, instance, error, &sql).await?;
     if connection_generation != reader.connection_generation() {
         result.0.instance = None;
         result.0.qualification_error = Some(ErrorCode::ConnectionFailed.into());

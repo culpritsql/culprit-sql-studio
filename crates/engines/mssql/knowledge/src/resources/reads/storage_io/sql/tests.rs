@@ -20,31 +20,20 @@ fn outside_literals(sql: &str) -> String {
 }
 
 #[test]
-fn older_sql_server_and_unknown_editions_never_compile_the_new_optional_columns() {
+fn every_file_says_how_long_its_reads_and_writes_waited_in_a_queue_whatever_the_release() {
+    for part in [database(), pool(), tempdb(), cache()] {
+        assert!(part.contains(
+            "vfs.io_stall_queued_read_ms AS queued_read_ms, vfs.io_stall_queued_write_ms AS queued_write_ms"
+        ));
+    }
     let sql = statement(Selection::Database);
-    assert!(sql.contains("TRY_CONVERT(int, SERVERPROPERTY('ProductMajorVersion'))"));
-    assert!(sql.contains("@engine_edition IN (5,8) OR (@engine_edition IN (2,3,4) AND @major >= 12)"));
-    assert!(sql.contains("ELSE N'CAST(NULL AS bigint) AS queued_read_ms, CAST(NULL AS bigint) AS queued_write_ms'"));
+    assert!(!sql.contains("SERVERPROPERTY('Product"), "every release that Culprit supports has these columns");
     let outer = outside_literals(&sql);
-    assert!(!outer.contains("vfs.io_stall_queued"), "SQL Server 2012 must not bind absent native columns");
     assert_eq!(outer.matches("EXEC sys.sp_executesql @statement").count(), 1);
-    assert!(!outer.contains("FROM sys."), "the compatibility decision does not add a metadata query");
-}
-
-#[test]
-fn early_sql_server_2014_uses_the_native_product_version_without_another_query_or_unconditional_projection() {
-    let sql = statement(Selection::Database);
-    let fallback = "DECLARE @major int = COALESCE(\n\
-TRY_CONVERT(int, SERVERPROPERTY('ProductMajorVersion')),\n\
-TRY_CONVERT(int, PARSENAME(CONVERT(nvarchar(128), SERVERPROPERTY('ProductVersion')), 4)));";
-    assert!(sql.contains(fallback), "RTM 2014 needs the four-part native version when ProductMajorVersion is absent");
-    assert_eq!(sql.matches("SERVERPROPERTY('ProductVersion')").count(), 1);
-    assert!(sql.find(fallback).unwrap() < sql.find("DECLARE @queued_counters").unwrap());
-    assert!(sql.contains("(@engine_edition IN (2,3,4) AND @major >= 12)"));
-    assert!(sql.contains("ELSE N'CAST(NULL AS bigint) AS queued_read_ms, CAST(NULL AS bigint) AS queued_write_ms'"));
-    let outer = outside_literals(&sql);
-    assert!(!outer.contains("SELECT"), "both version properties share the bounded native batch declarations");
-    assert_eq!(outer.matches("EXEC sys.sp_executesql @statement").count(), 1);
+    assert!(
+        !outer.contains("FROM sys.") && !outer.contains("SELECT"),
+        "only one of the fixed statements reads anything"
+    );
 }
 
 #[test]

@@ -3,7 +3,7 @@
 use crate::reads::Answers;
 use crate::{
     activity::reads::held::page_targets::{
-        declared::{OBJECTS, mapped_pages},
+        declared::{OBJECTS, mapped_pages, pages_elsewhere, tempdb_pages},
         holders::{bounded_budget, sql},
         participants,
     },

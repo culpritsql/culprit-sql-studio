@@ -55,7 +55,7 @@ impl DeclaredRecipe for CurrentRequestMemory {
         measured_profile: false,
         sql: DeclaredSql {
             admission: Admission::EndpointOrAzure(Detail::Activity),
-            statements: |_, _| Ok(statements()),
+            statements: |_, _| Ok(statements(statement_texts::query_by_handle())),
         },
     };
     #[cfg(any(test, feature = "native-test-support"))]
@@ -100,7 +100,7 @@ impl DeclaredRecipe for FocusedRequestMemory {
         measured_profile: false,
         sql: DeclaredSql {
             admission: Admission::EndpointOrAzure(Detail::Activity),
-            statements: |_, _| Ok(statements()),
+            statements: |_, _| Ok(statements(statement_texts::query())),
         },
     };
     #[cfg(any(test, feature = "native-test-support"))]
@@ -117,7 +117,8 @@ impl DeclaredRecipe for FocusedRequestMemory {
     }
 }
 
-fn statements() -> Vec<String> {
+/// `texts` asks for the statements of the requests.
+fn statements(texts: String) -> Vec<String> {
     let [database, instances @ ..] = fields::Layout::declared_layouts();
     let mut statements = Vec::new();
     for described in [sql::Described::Everybody, sql::Described::Chosen] {
@@ -131,8 +132,8 @@ fn statements() -> Vec<String> {
         fields::inventory_sql(false, false),
         fields::inventory_sql(true, false),
         fields::inventory_sql(true, true),
-        statement_texts::query(),
     ]);
+    statements.push(texts);
     statements
 }
 

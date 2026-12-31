@@ -46,7 +46,7 @@ impl TableMemoryControl<'_> {
         let table = self.table.as_str();
         // Positive nonce admission above owns this new catalog/filegroup/container. No existing filegroup is reused.
         let sql = format!(
-            r#"IF CONVERT(int,SERVERPROPERTY('ProductMajorVersion'))<16 OR ISNULL(CONVERT(int,SERVERPROPERTY('IsXTPSupported')),0)<>1
+            r#"IF CONVERT(int,SERVERPROPERTY('ProductMajorVersion'))<14 OR ISNULL(CONVERT(int,SERVERPROPERTY('IsXTPSupported')),0)<>1
  THROW 51000,'owned XTP environment unsupported',1;
 IF OBJECT_ID(N'dbo.{table}',N'U') IS NOT NULL OR EXISTS(SELECT 1 FROM sys.filegroups WHERE type=N'FX')
  THROW 51000,'owned XTP setup must be fresh',1;

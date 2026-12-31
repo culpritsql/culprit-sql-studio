@@ -19,7 +19,7 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 #[tokio::test]
-#[ignore = "requires a fresh nonce-owned disposable boxed SQL2022+ fixture with XTP; creates one two-row SCHEMA_ONLY table and owned memory filegroup; no cost qualification"]
+#[ignore = "requires a fresh nonce-owned disposable boxed SQL2017+ fixture with XTP; creates one two-row SCHEMA_ONLY table and owned memory filegroup; no cost qualification"]
 async fn owned_selected_table_memory_is_real_factory_data_and_old_object_identity_cannot_attach_after_recreation() {
     let fixture = OwnedSourceFixture::open("culprit").await.unwrap();
     assert!(std::env::var_os("CULPRIT_MSSQL_REPLICATION_EXPECT_ROLE").is_none());
@@ -108,7 +108,7 @@ async fn owned_selected_table_memory_is_real_factory_data_and_old_object_identit
         )
         .unwrap();
     }
-    // SQL2022 cannot remove the last XTP container. The same disposable supervisor destroys this owned artifact.
+    // No release can remove the last XTP container. The same disposable supervisor destroys this owned artifact.
 }
 async fn capture(
     captures: &mut OwnedCaptures,

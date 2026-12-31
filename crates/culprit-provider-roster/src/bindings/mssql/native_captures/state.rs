@@ -83,7 +83,7 @@ async fn owned_boxed_settings_use_the_actual_factory_and_same_native_decoder_thr
 }
 
 #[tokio::test]
-#[ignore = "requires the existing nonce-owned SQL Server16+ fixture; selected counter source cost remains unqualified"]
+#[ignore = "requires the existing nonce-owned SQL Server14+ fixture; selected counter source cost remains unqualified"]
 async fn owned_selected_database_performance_counters_use_the_real_factory_and_sealed_original_outbox() {
     let cancellation = CancellationToken::new();
     let (expired, fixture) = finish_case(

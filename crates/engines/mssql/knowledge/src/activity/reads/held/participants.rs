@@ -1,7 +1,11 @@
 pub mod payloads;
 
-use super::{ActivityFrame, ActivityReader, ActivityRecord, NativeStatement, RequestLocator};
+use super::{
+    ActivityFrame, ActivityReader, ActivityRecord, NativeStatement, RequestLocator, census_scope::CensusScope,
+};
 use crate::activity::FRAME_CLOCK_AGAIN;
+use crate::activity::reads::sql::NO_SPOOLS;
+use crate::numbers_in_a_text::NumbersInAText;
 use crate::request_work::original::REQUEST_PLAN;
 use crate::row::NativeRow;
 use crate::row::{invalid_data, optional_counter, optional_text, text};

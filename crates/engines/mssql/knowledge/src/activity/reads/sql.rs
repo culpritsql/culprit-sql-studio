@@ -65,12 +65,9 @@ pub fn request_frame_select_with_context(rows: &str, identity: IdentityDetail, c
     frame_select_with_context(rows, identity, &with_capability(context_columns))
 }
 
-/// What the statement of a poll may ask for, and not every server has.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct RequestFields {
-    pub page_server_reads: Availability,
-    /// What Query Store calls the running statement.
-    pub statement_names: bool,
+/// The same for a question that has to answer while tempdb has no page to give.
+pub fn request_frame_without_tempdb(rows: &str, identity: IdentityDetail, context_columns: &str) -> String {
+    frame_select(rows, identity, &with_capability(context_columns), NO_SPOOLS)
 }
 
 fn with_capability(context_columns: &str) -> String {
@@ -97,12 +94,12 @@ pub fn request_columns(availability: Availability) -> String {
 /// The second statement of a poll: what the sessions that the third parameter names are doing.
 ///
 /// Each of them finds its request and its blocker by the number, so this costs the same however many others there are.
-pub fn chosen_sessions(identity: IdentityDetail, fields: RequestFields) -> String {
-    request_frame_query(&chosen_rows(fields, "", ""), identity)
+pub fn chosen_sessions(identity: IdentityDetail, page_server_reads: Availability) -> String {
+    request_frame_query(&chosen_rows(page_server_reads, "", ""), identity)
 }
 
 /// The same with columns of another relation. `b` is the session that holds a request up.
-pub fn chosen_rows(fields: RequestFields, extra_columns: &str, extra_relation: &str) -> String {
+pub fn chosen_rows(page_server_reads: Availability, extra_columns: &str, extra_relation: &str) -> String {
     format!(
         r#"SELECT {columns},{session_context}{extra_columns}
  FROM sys.dm_exec_sessions s
@@ -110,8 +107,8 @@ pub fn chosen_rows(fields: RequestFields, extra_columns: &str, extra_relation: &
  LEFT LOOP JOIN sys.dm_exec_sessions b ON b.session_id=r.blocking_session_id{extra_relation}
  WHERE SUBSTRING(@P3,s.session_id,1)='1'
 "#,
-        columns = request_columns(fields.page_server_reads),
-        session_context = super::session_context::columns(fields.statement_names),
+        columns = request_columns(page_server_reads),
+        session_context = super::session_context::columns(),
     )
 }
 

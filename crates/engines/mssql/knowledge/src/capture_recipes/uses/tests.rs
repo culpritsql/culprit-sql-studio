@@ -1,10 +1,13 @@
 use super::*;
 use crate::capture_recipes::{CaptureRead, DECLARED};
+use crate::platform::ENGINE_EDITION_ENTERPRISE;
 use crate::reads::{self, Tried};
 use Most::{AtMost, StatedNone, Unmeasured};
 use culprit_protocol::measured_cost;
 use std::collections::BTreeMap;
 
+/// What `dev/measure_investigations.py` wrote down, for each release by its major version.
+const MEASURED: &str = include_str!("../measured_cost.json");
 /// From here on the check of the load calls the processor busy.
 const HIGH_CPU_PERCENT: u32 = 70;
 /// What the read that explains it may take of it each time.
@@ -14,11 +17,16 @@ const SMALL_FIRST_CPU_MS: u32 = 200;
 
 mod shortages;
 
-const MEASURED: &str = include_str!("../measured_cost.json");
-
-#[derive(serde::Deserialize)]
+/// What was measured on one release of SQL Server.
+#[derive(Clone, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Measured {
     reads: BTreeMap<String, Read>,
+}
+
+/// Every release with numbers, by its major version.
+fn measured() -> BTreeMap<u32, Measured> {
+    serde_json::from_str(MEASURED).unwrap()
 }
 
 /// Only numbers. The row of a read that has none says why.
@@ -123,20 +131,96 @@ fn numbers(id: &str, uses: Uses, worst: impl Fn(fn(&Cost) -> u32) -> Option<u32>
     wrong.map(|(what, wrong)| format!("{id}, {what}: {wrong}")).collect()
 }
 
+/// What is wrong with the rows and all numbers. A row has the same limits on every release, so no number may be higher than
+/// the row says, whatever release it comes from. A row that names a cost needs the numbers of one release at least. The others
+/// have its limits until somebody measures them too.
+fn wrong_anywhere<'a>(
+    reads: impl IntoIterator<Item = &'a CaptureRead> + Clone,
+    measured: &BTreeMap<u32, Measured>,
+) -> Vec<String> {
+    let is_measured = |read: &&CaptureRead| measured.values().any(|release| release.reads.contains_key(read.id));
+    let nowhere = reads.clone().into_iter().filter(|read| read.advertised_on(ENGINE_EDITION_ENTERPRISE));
+    let nowhere = nowhere.filter(|read| !is_measured(read));
+    let nowhere = nowhere.flat_map(|read| wrong(read.id, read.uses, &read.fingerprint(), unmeasured(read), None));
+    nowhere.chain(measured.iter().flat_map(|(major, one)| wrong_on(reads.clone(), *major, one))).collect()
+}
+
+/// What is wrong with the numbers of one release.
+fn wrong_on<'a>(reads: impl IntoIterator<Item = &'a CaptureRead>, major: u32, measured: &Measured) -> Vec<String> {
+    let mut unknown = measured.reads.clone();
+    let mut faults = Vec::new();
+    for read in reads {
+        let own = unknown.remove(read.id);
+        if own.is_some() {
+            faults.extend(wrong(read.id, read.uses, &read.fingerprint(), unmeasured(read), own.as_ref()));
+        }
+        if let (Some(own), Some(_)) = (&own, read.uses.at_high_cpu) {
+            faults.extend(too_dear(&own.at_high_cpu).into_iter().map(|dear| format!("{}: {dear}", read.id)));
+        }
+    }
+    faults.extend(unknown.into_keys().map(|id| format!("{id} isn't declared")));
+    faults.into_iter().map(|fault| format!("SQL Server {major}: {fault}")).collect()
+}
+
 #[test]
 fn every_row_says_what_was_measured_and_nothing_else() {
-    let measured: Measured = serde_json::from_str(MEASURED).unwrap();
-    let rows = DECLARED
-        .iter()
-        .flat_map(|read| wrong(read.id, read.uses, &read.fingerprint(), unmeasured(read), measured.reads.get(read.id)));
-    assert_eq!(rows.collect::<Vec<_>>(), [""; 0], "measure with dev/measure_investigations.py, or say Unmeasured");
-    let unknown = measured.reads.keys().filter(|id| !DECLARED.iter().any(|read| read.id == *id));
-    assert_eq!(unknown.collect::<Vec<_>>(), [""; 0], "numbers of reads that aren't declared");
+    let measured = measured();
+    assert!(!measured.is_empty());
+    let wrong = wrong_anywhere(DECLARED.iter(), &measured);
+    assert_eq!(wrong, [""; 0], "measure with dev/measure_investigations.py, or say Unmeasured");
+}
+
+#[test]
+fn a_row_that_names_a_cost_needs_the_numbers_of_one_release_at_least() {
+    let has_a_cost = |read: &&CaptureRead| unmeasured(read).is_none() && read.advertised_on(ENGINE_EDITION_ENTERPRISE);
+    let missing: Vec<_> = DECLARED.iter().filter(has_a_cost).map(|read| read.id).collect();
+    assert!(missing.contains(&"mssql.activity") && missing.contains(&"mssql.instance-activity"));
+    let expected = missing.iter().map(|id| format!("{id} isn't in measured_cost.json"));
+    assert_eq!(wrong_anywhere(DECLARED.iter(), &BTreeMap::new()), expected.collect::<Vec<_>>());
+
+    let work = DECLARED.iter().find(|read| read.id == WORK).unwrap();
+    let recorded = measured().remove(&16).and_then(|mut measured| measured.reads.remove(WORK)).unwrap();
+    let recorded = Read { statements: work.fingerprint(), ..recorded };
+    let of = |id: &str, read: &Read| Measured { reads: [(id.to_owned(), read.clone())].into() };
+    let [without, with] = [Measured { reads: BTreeMap::new() }, of(WORK, &recorded)];
+    assert_eq!(wrong_anywhere([work], &[(14, without), (15, with)].into()), [""; 0], "2017 has the limits of 2019");
+    let calm = Read { at_high_cpu: vec![], ..recorded.clone() };
+    let never = format!("SQL Server 15: {WORK}: never measured on a busy server");
+    assert_eq!(wrong_on([work], 15, &of(WORK, &calm)), [never]);
+    assert_eq!(wrong_on([], 15, &of("mssql.nobody", &recorded)), ["SQL Server 15: mssql.nobody isn't declared"]);
 }
 
 #[test]
 fn every_number_says_where_and_when_it_was_measured() {
-    assert_eq!(measured_cost::without_an_origin(&serde_json::from_str(MEASURED).unwrap()), [""; 0]);
+    let file: BTreeMap<String, serde_json::Value> = serde_json::from_str(MEASURED).unwrap();
+    for (major, measured) in &file {
+        assert_eq!(measured_cost::without_an_origin(measured), [""; 0], "{major}");
+    }
+}
+
+/// A number under another release than its server's would say something about the wrong one.
+#[test]
+fn every_number_belongs_to_the_release_that_it_stands_under() {
+    let file: BTreeMap<String, serde_json::Value> = serde_json::from_str(MEASURED).unwrap();
+    for (major, measured) in &file {
+        let mut servers = Vec::new();
+        servers_in(measured, &mut servers);
+        assert!(!servers.is_empty());
+        for server in servers {
+            assert_eq!(server.split('.').next(), Some(major.as_str()), "{server}");
+        }
+    }
+}
+
+fn servers_in<'a>(value: &'a serde_json::Value, servers: &mut Vec<&'a str>) {
+    match value {
+        serde_json::Value::Object(fields) => {
+            servers.extend(fields.get("server").and_then(|server| server.as_str()));
+            fields.values().for_each(|value| servers_in(value, servers));
+        }
+        serde_json::Value::Array(values) => values.iter().for_each(|value| servers_in(value, servers)),
+        _ => {}
+    }
 }
 
 #[test]
@@ -320,15 +404,16 @@ fn a_row_with_one_worker_holds_each_of_its_statements_to_it() {
     assert_eq!(free.collect::<Vec<_>>(), [""; 0]);
 }
 
-/// The user decided this for one read, after its cost on a busy server was known. Nothing else passes a busy processor.
+const WORK: &str = "mssql.current-request-work";
+
+/// The user decided this for one read, after its cost on a busy server was known. Nothing else passes a busy processor, and
+/// [`wrong_on`] asks for that cost on every release.
 #[test]
 fn only_the_work_of_the_running_requests_is_asked_for_while_the_processor_is_busy() {
-    let measured: Measured = serde_json::from_str(MEASURED).unwrap();
     let busy: Vec<_> = DECLARED.iter().filter(|read| read.uses.at_high_cpu.is_some()).collect();
-    assert_eq!(busy.iter().map(|read| read.id).collect::<Vec<_>>(), ["mssql.current-request-work"]);
+    assert_eq!(busy.iter().map(|read| read.id).collect::<Vec<_>>(), [WORK]);
     for read in busy {
         assert!(!read.uses.at_high_cpu.unwrap().trim().is_empty());
-        assert_eq!(too_dear(&measured.reads[read.id].at_high_cpu), [""; 0], "{}", read.id);
         // The question asks for no load itself. If it ever does, its own check still stops it.
         assert!(read.uses.added().adds_to(culprit_model::LimitedResource::Cpu));
     }

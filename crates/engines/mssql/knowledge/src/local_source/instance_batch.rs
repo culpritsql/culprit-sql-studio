@@ -1,6 +1,7 @@
 //! Once the edition is known, the instance, its start and the database can be checked in one round trip.
 //! The proof has three separate, single-row results even when a detail shares the same call.
 use super::{Address, Context, Detail, IdentityDetail, instance, observe_context_result, projection, query};
+use crate::activity::FRAME_CLOCK_AGAIN;
 use crate::row::{NativeRow, invalid_data};
 use crate::session::{ReadError, SqlServerSession, results};
 use crate::sql_parameter::SqlParameter;
@@ -8,7 +9,8 @@ use culprit_model::Result;
 use culprit_protocol::CollectionStop;
 
 pub(crate) fn proof(detail: Detail) -> String {
-    format!("{};\n{};\n{}", instance::IDENTITY, instance::EPOCH, query(IdentityDetail::Endpoint, detail))
+    let database = query(IdentityDetail::Endpoint, detail);
+    format!("{};\n{};\n{database}", instance::IDENTITY, instance::EPOCH)
 }
 
 /// The proof uses @P1 for the one database row. The detail's parameters start at @P2.

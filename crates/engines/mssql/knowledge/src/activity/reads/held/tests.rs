@@ -1,6 +1,6 @@
 use super::fixture::{FakeRead, authority, baseline_reader, details, healthy, metadata, reader, replace};
 use super::*;
-use crate::activity::reads::held::rows;
+use crate::activity::reads::{held::rows, page_server_reads::Availability};
 use crate::row::{NativeRow, Val};
 use crate::session::scripted::refusal;
 use culprit_model::SourceState;
@@ -387,7 +387,7 @@ async fn selected_database_reader_keeps_the_existing_native_template_and_fixed_s
     baseline.into_complete().unwrap();
     let [everybody, chosen] = owner.session().calls.as_slice() else { panic!("two statements") };
     assert_eq!(everybody.sql, roster::query(None));
-    assert_eq!(chosen.sql, sql::chosen_sessions(IdentityDetail::Endpoint, sql::RequestFields::COMMON));
+    assert_eq!(chosen.sql, sql::chosen_sessions(IdentityDetail::Endpoint, Availability::Unknown));
     let of_this_database = SqlParameter::Integer(CURRENT_DATABASE_SCOPE);
     assert_eq!((&everybody.parameters[0], &chosen.parameters[1]), (&of_this_database, &of_this_database));
     assert_eq!(CURRENT_DATABASE_SCOPE, 1);
@@ -397,7 +397,7 @@ async fn selected_database_reader_keeps_the_existing_native_template_and_fixed_s
 #[test]
 fn current_activity_frames_keep_current_dmv_filters_and_select_catalog_context_by_original_name() {
     for identity in [IdentityDetail::Endpoint, IdentityDetail::AzureDatabase] {
-        let native = sql::chosen_sessions(identity, sql::RequestFields::COMMON);
+        let native = sql::chosen_sessions(identity, Availability::Unknown);
         assert_eq!(native.matches(crate::database_identity::catalog::BINDING).count(), 1);
         assert!(native.contains("FROM sys.databases WHERE name=@culprit_catalog_current_name) AS compatibility_level"));
         assert!(native.contains("FROM (SELECT @culprit_catalog_current_name AS database_name) d"));

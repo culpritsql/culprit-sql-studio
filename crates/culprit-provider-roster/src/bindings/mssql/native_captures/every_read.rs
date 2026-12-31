@@ -492,13 +492,13 @@ async fn ask_both(
         println!("release {release}: {told} has {rows:?}");
         let is_new_in_a_later_one =
             || sources(whole).iter().any(|(_, read)| read.is_some_and(|read| read.state == SourceState::NotApplicable));
-        match FINDS_ROWS.iter().find(|(read, _)| *read == id) {
+        match FINDS_ROWS.iter().find(|(read, _)| *read == recipe.id) {
             Some((_, releases)) if releases.contains(&release) && rows.is_empty() => {
-                asked.wrong.push(format!("{id} finds nothing, although this case has something for it"));
+                asked.wrong.push(format!("{told} finds nothing, although this case has something for it"));
             }
             // Nobody may take that for a server that has nothing.
             Some((_, releases)) if !releases.contains(&release) && !is_new_in_a_later_one() => {
-                asked.wrong.push(format!("{id} doesn't say that release {release} can't show it: {rows:?}"));
+                asked.wrong.push(format!("{told} doesn't say that release {release} can't show it: {rows:?}"));
             }
             _ => {}
         }

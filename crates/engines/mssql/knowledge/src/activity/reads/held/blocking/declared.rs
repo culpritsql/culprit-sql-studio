@@ -80,13 +80,13 @@ impl DeclaredRecipe for BlockingChain {
     }
 }
 
-/// Only an instance shows the output of its other sessions and its schema locks.
+/// Only an instance shows the output of its other sessions. Azure SQL Database is asked for the schema locks twice in the
+/// same words, and after that for its proof alone.
 fn statements(admission: Admission) -> Vec<String> {
-    let of_an_instance = RequestFields { page_server_reads: Availability::NotApplicable, statement_names: true };
     let mut statements = vec![roster::query(None)];
     statements.extend(chosen_sessions(admission));
     statements.extend([
-        output_context::statement(IdentityDetail::Endpoint, of_an_instance),
+        output_context::statement(IdentityDetail::Endpoint, Availability::NotApplicable),
         metadata_locks::sql::query(),
         metadata_locks::sql::settled(),
         DATABASE.latest(),

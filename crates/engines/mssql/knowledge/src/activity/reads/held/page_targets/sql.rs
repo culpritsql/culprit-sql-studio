@@ -5,6 +5,7 @@
 //! no table, no xml and no sort, and nothing that keeps rows for a second look.
 use super::super::IdentityDetail;
 use super::fields;
+use crate::activity::reads::sql::NO_SPOOLS;
 use crate::activity::waiting_tasks;
 use crate::numbers_in_a_text::{NumbersInAText, is_named};
 use crate::sql_parameter::SqlParameter;
@@ -111,7 +112,8 @@ pub fn focused_observation(
         request = super::super::sql::request_columns(availability),
         scope = super::super::sql::scope_of_request("@P4=0"),
     );
-    super::super::sql::request_frame_query(&rows, identity)
+    let frame = super::super::sql::request_frame_without_tempdb(&rows, identity, "");
+    format!("{}{frame}", super::super::sql::FRAME_CLOCK)
 }
 
 /// The pages of one statement, in one text parameter.

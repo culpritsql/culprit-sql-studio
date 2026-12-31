@@ -76,12 +76,11 @@ pub fn recordings() -> Vec<Answers> {
     let without = |columns: Vec<NativeRow>, part: &str| -> Vec<NativeRow> {
         columns.into_iter().filter(|column| !column.string("name").contains(part)).collect()
     };
-    let oldest = without(columns(), "worker_count");
     let inventories = [
         (None, columns()),
         (Some(16), without(columns(), "resource.")),
-        (Some(11), without(oldest.clone(), "resource.")),
-        (Some(11), oldest),
+        (Some(14), without(columns(), "resource.")),
+        (Some(14), columns()),
         (Some(17), workload_group::fixture::columns(false)),
         (Some(17), workload_group::fixture::columns(true)),
     ];
@@ -92,7 +91,7 @@ pub fn recordings() -> Vec<Answers> {
             recordings.push(version.map(on_version).into_iter().chain(queue_of(requests, &columns, false)).collect());
         }
     }
-    for version in [None, Some(11)] {
+    for version in [None, Some(14)] {
         recordings.push(version.map(on_version).into_iter().chain(queue_of(1, &columns(), true)).collect());
     }
     recordings

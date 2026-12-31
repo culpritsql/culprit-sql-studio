@@ -7,7 +7,18 @@ use super::{
     questions::{TRIES, missing, question, this_server},
     *,
 };
+use crate::mssql::{EngineFact, MssqlFact};
 use culprit_model::error::{DeclaredRight, Error};
+use culprit_mssql::{
+    SqlServerVersion,
+    capture_recipes::releases,
+    platform::ENGINE_EDITION_ENTERPRISE,
+    request_work::{
+        compiler::focus::CompilerEvidence as _, execution_profile::MssqlExecutionProfiles,
+        original::MssqlCurrentRequestPlan, page_waits::busy_page::PageContent,
+    },
+    test_support::recorded::PolledIn,
+};
 use culprit_mssql_provider::{
     capture_recipes::{CaptureRead, DECLARED},
     native_test_support::read,
@@ -17,7 +28,10 @@ use culprit_protocol::{
     connection::{AuthKind, ConnectionSpec},
 };
 use serde_json::{Value, json};
-use std::{collections::BTreeSet, time::Instant};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Instant,
+};
 
 /// What the script passes. Passwords come only through the environment of this process.
 struct Settings(Value);
@@ -29,6 +43,11 @@ impl Settings {
     }
     fn text(&self, name: &str) -> &str {
         self.0[name].as_str().unwrap_or_else(|| panic!("the script passes {name}"))
+    }
+    /// The image is a Developer edition, which calls itself Enterprise.
+    fn release(&self) -> SqlServerVersion {
+        let major = self.0["release"].as_u64().expect("the script passes the major version") as u32;
+        SqlServerVersion::from_native(ENGINE_EDITION_ENTERPRISE, major).unwrap()
     }
     fn provider(&self, login: &str) -> MssqlProvider {
         let password = std::env::var(format!("CULPRIT_COST_{}_PASSWORD", login.to_uppercase())).unwrap();
@@ -78,6 +97,9 @@ async fn every_declared_read_is_sent_through_its_installed_source() {
     let reader = MssqlBinding::bind(settings.provider(login));
     let rounds = settings.0["rounds"].as_u64().unwrap();
     let server = Box::pin(this_server(|| settings.provider("sa"))).await.unwrap();
+    // An older release can be measured too, without an approval.
+    let approves = releases::is_approved(settings.release());
+    let polled = if settings.0["polled"] == "server" { PolledIn::Server } else { PolledIn::Database };
     for recipe in declared().into_iter().filter(|recipe| settings.0["reads"][&recipe.id] == true) {
         let rights = declared_read(&recipe).rights.named;
         for round in 0..rounds {
@@ -107,7 +129,7 @@ async fn every_declared_read_is_sent_through_its_installed_source() {
             let mark = |edge: &str| format!("SELECT /* culprit cost {edge} {} {round} */ 1 AS mark", recipe.id);
             read(&marks, &mark("start")).await.unwrap();
             let started = Instant::now();
-            let mut answer = Box::pin(answer(&reader, &asked, rights)).await;
+            let mut answer = Box::pin(answer(&reader, &asked, rights, approves)).await;
             // The server doesn't count how long a statement waits for a worker.
             answer["elapsed_ms"] = json!(started.elapsed().as_millis() as u64);
             read(&marks, &mark("end")).await.unwrap();
@@ -121,9 +143,14 @@ fn report(id: &str, round: u64, answer: Value) {
 }
 
 /// Workspace adds the declared right to a refusal in the same way.
-async fn answer(provider: &MssqlBinding, request: &CollectionRequest, rights: &'static [DeclaredRight]) -> Value {
+async fn answer(
+    provider: &MssqlBinding,
+    request: &CollectionRequest,
+    rights: &'static [DeclaredRight],
+    approves: bool,
+) -> Value {
     // A read that the collector approved keeps its session after a statement that ran out of time, and asks the rest on it.
-    let approved = blocking::admission(request);
+    let approved = approves.then(|| blocking::admission(request)).flatten();
     let opened = match &approved {
         Some(profile) => TelemetryRequest::Profiled { request, profile },
         None => TelemetryRequest::Ordinary(request),
@@ -132,7 +159,7 @@ async fn answer(provider: &MssqlBinding, request: &CollectionRequest, rights: &'
         Ok(source) => culprit_read::with_declared_rights(source, rights),
         Err(error) => return json!({"error": {"code": error.code, "message": error.message}}),
     };
-    let (mut rows, mut sessions) = (0, Vec::new());
+    let (mut rows, mut found, mut sessions) = (0, BTreeMap::new(), Vec::new());
     let read = async {
         let description = source.describe().await?;
         let mut stopped = None;
@@ -142,6 +169,7 @@ async fn answer(provider: &MssqlBinding, request: &CollectionRequest, rights: &'
                 match source.read_page(*stream, cursor.as_deref()).await? {
                     CollectionRead::Page { records, next_cursor } => {
                         rows += records.len();
+                        records.iter().for_each(|record| count(record, &mut found));
                         sessions.extend(records.into_iter().filter_map(|record| match record {
                             TelemetryRecord::Activity(row) => Some(row),
                             _ => None,
@@ -167,7 +195,7 @@ async fn answer(provider: &MssqlBinding, request: &CollectionRequest, rights: &'
     let queries = source.query_count();
     let metrics = source.read_metrics();
     let shutdown = source.close().await;
-    let mut value = json!({"queries": queries, "metrics": metrics, "rows": rows, "settled": format!("{shutdown:?}")});
+    let mut value = json!({"queries": queries, "metrics": metrics, "rows": rows, "found": found, "settled": format!("{shutdown:?}")});
     match read {
         Ok((description, stopped)) => {
             value["stopped"] = json!(stopped);
@@ -187,6 +215,53 @@ async fn answer(provider: &MssqlBinding, request: &CollectionRequest, rights: &'
         }
     }
     value
+}
+
+/// What a row says about the trouble that the script planted, where the number of rows doesn't say it. Of several numbers of
+/// the same kind the largest counts, and pages are counted by the database that they belong to.
+fn count(record: &TelemetryRecord, found: &mut BTreeMap<String, u64>) {
+    let TelemetryRecord::Operational(row) = record else { return };
+    let mut at_least = |name: &str, number: u64| {
+        let most = found.entry(name.to_owned()).or_default();
+        *most = number.max(*most);
+    };
+    if let Ok(gateway) = row.compiler_gateway_facts() {
+        return at_least("waiting", gateway.waiting_compilers);
+    }
+    let Some(EngineFact::Mssql(fact)) = row.body.engine_fact() else { return };
+    match fact {
+        MssqlFact::CurrentRequestWork(point) => {
+            at_least(
+                "plans",
+                u64::from(!matches!(point.work.current_plan, MssqlCurrentRequestPlan::Unavailable { .. })),
+            );
+        }
+        MssqlFact::MssqlCurrentExecutionProfile(point) => {
+            at_least("tasks", point.workers.points().map_or(0, |(_, after)| after.tasks.len() as u64));
+            if let MssqlExecutionProfiles::Observed { rows, .. } = &point.profiles {
+                at_least("operators", rows.len() as u64);
+            }
+        }
+        MssqlFact::ExecutionGrant(grant) => {
+            let waiting = grant.resource_observation.as_ref().and_then(|memory| memory.waiter_count);
+            at_least("waiting", waiting.map_or(0, |count| count.get()));
+        }
+        MssqlFact::PageWait(wait) => {
+            // The report says the same about the page, also if the wait was over before it was read.
+            let content = match wait.content() {
+                Some(PageContent::FreeSpace { kind, .. }) => format!("{kind:?}").to_lowercase(),
+                Some(PageContent::TemporaryTables(_)) => "system table".to_owned(),
+                Some(PageContent::Table(_)) => "table".to_owned(),
+                Some(PageContent::Unknown) | None => "unknown".to_owned(),
+            };
+            let name = match &wait.observed_address {
+                Some(page) => format!("{content} pages of database {}", page.database_id),
+                None => "pages without an address".to_owned(),
+            };
+            *found.entry(name).or_default() += 1;
+        }
+        _ => {}
+    }
 }
 
 /// The programs of those that hold somebody up and wait for nobody. An incident names them, however long the list is.

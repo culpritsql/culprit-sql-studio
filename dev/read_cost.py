@@ -455,11 +455,13 @@ def faults_beside(reads, result, beside=BESIDE, *, runs=lambda stage: stage):
 
 class Record:
     """The file with the numbers of an engine's reads. Each number says itself where and when it was measured, because a later run measures
-    only some of them again."""
+    only some of them again. Some engines have one file for all releases. Then each release has its own reads in it."""
 
-    def __init__(self, path):
-        self.path = path
-        self.reads = json.loads(path.read_text())["reads"] if path.exists() else {}
+    def __init__(self, path, release=None):
+        self.path, self.release = path, release
+        kept = json.loads(path.read_text()) if path.exists() else {}
+        self.releases = {None: kept} if release is None else kept
+        self.reads = self.releases.setdefault(release, {}).setdefault("reads", {})
 
     def entry(self, read, statements):
         """If a read sends other statements now, its older numbers say nothing about them."""
@@ -468,9 +470,13 @@ class Record:
         return self.reads[read]
 
     def write(self):
-        lines = [f"  {json.dumps(read)}: {json.dumps(self.reads[read])}" for read in sorted(self.reads)]
+        told = lambda reads: '{"reads": {\n' + ",\n".join(f"  {json.dumps(read)}: {json.dumps(reads[read])}" for read in sorted(reads)) + "\n}}"
+        if self.release is None:
+            text = told(self.reads)
+        else:
+            text = "{" + ",\n".join(f'"{release}": {told(self.releases[release]["reads"])}' for release in sorted(self.releases, key=int)) + "}"
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text('{"reads": {\n' + ",\n".join(lines) + "\n}}\n")
+        self.path.write_text(text + "\n")
 
 
 def record(result, path):

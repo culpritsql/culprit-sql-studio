@@ -2,6 +2,7 @@
 use super::*;
 use crate::activity::MssqlActivityPoint;
 use crate::activity::locks::MssqlBlockingSessionPoint;
+use crate::activity::reads::{page_server_reads::Availability, visibility::SERVER_STATE};
 use crate::row::NativeRow;
 use crate::row::{RowError, integer, invalid_data, optional_count, optional_counter, optional_text};
 use crate::sql_time::native_time;
@@ -20,16 +21,20 @@ INSERT @output_sessions SELECT oc.x.value('@id[1]','int'),
 pub fn query(
     focus: &BlockingLookup,
     identity: super::super::IdentityDetail,
-    fields: super::super::sql::RequestFields,
+    page_server_reads: Availability,
 ) -> Result<(String, String)> {
-    Ok((statement(identity, fields), cohort(focus)?))
+    Ok((statement(identity, page_server_reads), cohort(focus)?))
 }
 
-pub(crate) fn statement(identity: super::super::IdentityDetail, fields: super::super::sql::RequestFields) -> String {
+pub(crate) fn statement(identity: super::super::IdentityDetail, page_server_reads: Availability) -> String {
     use crate::activity::{BLOCKING_OUTPUT_COLUMNS, BLOCKING_OUTPUT_CONTEXT, BLOCKING_OUTPUT_RELATION};
-    let rows = super::super::sql::chosen_rows(fields, &format!(",{BLOCKING_OUTPUT_COLUMNS}"), BLOCKING_OUTPUT_RELATION);
+    let rows = super::super::sql::chosen_rows(
+        page_server_reads,
+        &format!(",{BLOCKING_OUTPUT_COLUMNS}"),
+        BLOCKING_OUTPUT_RELATION,
+    );
     format!(
-        "{}DECLARE /* culprit */ @output_cohort xml=CONVERT(xml,@P4), @output_population_visible bit=CASE WHEN HAS_PERMS_BY_NAME(NULL,NULL,'VIEW SERVER PERFORMANCE STATE')=1 THEN 1 ELSE 0 END;\n{}{}",
+        "{}DECLARE /* culprit */ @output_cohort xml=CONVERT(xml,@P4), @output_population_visible bit={SERVER_STATE};\n{}{}",
         super::super::sql::FRAME_CLOCK,
         COHORT_SESSIONS,
         super::super::sql::request_frame_select_with_context(&rows, identity, BLOCKING_OUTPUT_CONTEXT)

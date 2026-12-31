@@ -485,13 +485,16 @@ class SqlServerReleases(unittest.TestCase):
                 server, tests = seeded.call_args.args
                 self.assertEqual((server.fixture.name, server.fixture.image), (name, image))
                 self.assertEqual(tests, [(smoke.WORKSPACE, smoke.MSSQL_INCIDENT_TEST),
-                                         (smoke.PROVIDER_ROSTER, smoke.MSSQL_EVERY_READ_TESTS),
+                                         *((smoke.PROVIDER_ROSTER, "native_captures::" + module)
+                                           for module in ("every_read::", "without_tempdb::", "shortages::")),
                                          ("culprit-mssql-provider", smoke.MSSQL_PLAN_COMMAND_TEST),
                                          ("culprit-mssql-provider", smoke.MSSQL_EVENT_FILES_TEST),
                                          (smoke.PROVIDER_ROSTER, smoke.MSSQL_CATALOG_TESTS),
                                          ("culprit-mssql-provider", smoke.MSSQL_DATABASE_ID_TEST),
                                          ("culprit-mssql-provider", smoke.MSSQL_INDEX_ASKERS_TEST),
-                                         (smoke.PROVIDER_ROSTER, smoke.MSSQL_QUERY_HISTORY_TEST)])
+                                         (smoke.PROVIDER_ROSTER, smoke.MSSQL_DATABASE_COUNTER_TESTS[0]),
+                                         (smoke.PROVIDER_ROSTER, smoke.MSSQL_QUERY_HISTORY_TEST),
+                                         (smoke.PROVIDER_ROSTER, "native_captures::table_memory::")])
                 database.commands = Mock()
                 database.sql("SELECT 1;")
                 tools = "/opt/mssql-tools/bin/sqlcmd" if name == "mssql-2017" else "/opt/mssql-tools18/bin/sqlcmd"

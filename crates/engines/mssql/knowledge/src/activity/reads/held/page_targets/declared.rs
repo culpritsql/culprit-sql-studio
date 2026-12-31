@@ -10,12 +10,12 @@ use super::{
 #[cfg(any(test, feature = "native-test-support"))]
 use crate::reads::Answers;
 use crate::{
-    activity::reads::{IdentityDetail, held::participants::participants_sql, page_server_reads::Availability},
+    activity::reads::held::participants::listed_checks_sql,
     capture_recipes::{CaptureLimit, Reader, Selects},
     catalog::reads::index_operations,
     dataset::{DatabaseAnalysis, MssqlDataset, PlainSubject, SAMPLES, Unscoped},
     focused_recipe::MssqlFocusedRecipeKind,
-    local_source::Detail,
+    local_source::{Detail, instance_batch},
     read_sources::activity::PAGE_WAIT_TARGETS,
     reads::{
         Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, Hidden, Lacking, NestedTexts, OnStandby, OwnRead,

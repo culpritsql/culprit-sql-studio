@@ -1,6 +1,6 @@
 //! The servers that a built-in approval covers. Every release that Microsoft still maintains is one of them, also one that is
-//! newer than this build of Culprit. `measured_cost.json` has the numbers of SQL Server 2022, and a release that nobody has
-//! measured gets the same limits. Only the question about who blocks whom has a shorter list.
+//! newer than this build of Culprit. The limits of a read are the same on all of them: `measured_cost.json` has the numbers of
+//! the measured releases, and the tests of the rows hold the limits against each of them.
 use crate::SqlServerVersion;
 use culprit_model::{
     Result,
@@ -9,7 +9,6 @@ use culprit_model::{
 };
 
 const SQL_SERVER_2017: Release = Release { name: "2017", numbers: &[14] };
-const SQL_SERVER_2022: Release = Release { name: "2022", numbers: &[16] };
 const RELEASES: &[Release] = &[
     SQL_SERVER_2017,
     Release { name: "2019", numbers: &[15] },

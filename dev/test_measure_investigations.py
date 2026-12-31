@@ -6,10 +6,13 @@ import json
 import os
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, patch
 
 import measure_investigations as costs
+
+REPOSITORY = costs.RECORD.read_text()
 
 
 class MeasurementServer(unittest.TestCase):
@@ -189,16 +192,33 @@ class RecordedNumbers(unittest.TestCase):
         self.enterContext(patch.object(costs, "worst", side_effect=lambda stages: {"cpu_ms": stages["quiet"], "answered": stages.get("answered", True)}))
         busy = {"server_cpu_percent": 85, "first_cpu_ms": 9, "cpu_ms": 5}
         self.old = {"cpu_ms": 1} | self.BEFORE
-        self.file.write_text(json.dumps({"reads": {
+        self.file.write_text(json.dumps({"16": {"reads": {
             "asked": {"statements": "a1", "sizes": {"small": self.old, "large": self.old}, "at_high_cpu": [busy | self.BEFORE]},
-            "left_out": {"statements": "b1", "sizes": {"small": self.old}, "at_high_cpu": [busy | self.BEFORE]}}}))
+            "left_out": {"statements": "b1", "sizes": {"small": self.old}, "at_high_cpu": [busy | self.BEFORE]}}}}))
 
-    def reads(self):
-        return json.loads(self.file.read_text())["reads"]
+    def reads(self, release="16"):
+        return json.loads(self.file.read_text())[release]["reads"]
 
-    def record(self, read, stages, **now):
+    def record(self, read, stages, origin=NOW, **now):
         sizes = {"small": {"size": {"memory_gb": 4}, "reads": {read: stages}}}
-        return costs.record(self.NOW | {"statements": self.STATEMENTS | now, "sizes": sizes})
+        with patch.object(costs, "isnt_there", return_value=False):
+            return costs.record(origin | {"statements": self.STATEMENTS | now, "sizes": sizes})
+
+    def test_the_file_in_the_repository_looks_as_the_script_writes_it(self):
+        self.file.write_text(REPOSITORY)
+        record = costs.read_cost.Record(self.file, "16")
+        record.write()
+        self.assertEqual(self.file.read_text(), REPOSITORY)
+
+    def test_another_release_has_numbers_of_its_own_and_only_if_there_are_any(self):
+        before = self.reads()
+        older = self.NOW | {"server": "14.0.3500.1 Developer Edition (64-bit)"}
+        self.record("asked", {"quiet": 2, "answered": False}, older)
+        self.assertEqual(list(json.loads(self.file.read_text())), ["16"], "a release without a number would be approved")
+        self.record("asked", {"quiet": 2}, older)
+        self.assertEqual(self.reads(), before)
+        self.assertEqual(list(json.loads(self.file.read_text())), ["14", "16"])
+        self.assertEqual(self.reads("14")["asked"]["sizes"]["small"]["server"], older["server"])
 
     def test_recording_one_read_leaves_the_origin_of_all_other_numbers(self):
         before = self.reads()
@@ -253,8 +273,8 @@ class NeedlessWaits(unittest.TestCase):
         stages = {"quiet": {**stage, "grants": grants}, "busy": {**stage, "grants": [], "answers": [put_off]}}
         kept = {"asked": {"statements": "a1", "sizes": {"medium": {"grant_kb": recorded or 0}}}}
         with tempfile.TemporaryDirectory() as folder, patch.object(costs, "RECORD", Path(folder) / "measured_cost.json") as file:
-            file.write_text(json.dumps({"reads": kept}))
-            return costs.needless_waits({"statements": {"asked": "a1", "other": "b1"}, "sizes": {"small": {"reads": {"asked": stages}}}})
+            file.write_text(json.dumps({"16": {"reads": kept}}))
+            return costs.needless_waits({"server": "16.0.1", "statements": {"asked": "a1", "other": "b1"}, "sizes": {"small": {"reads": {"asked": stages}}}})
 
     def test_a_read_without_a_grant_never_waits_behind_those_who_want_one(self):
         self.assertEqual(self.found("grant_waiters", []), ["asked"])
@@ -295,8 +315,97 @@ class LoadTexts(unittest.TestCase):
 
     def test_the_loads_of_the_measurement_use_them_only_as_numbers(self):
         size = costs.SIZES["small"]
-        every = [*costs.light(size), *costs.incident(), *costs.schema_locks(), *costs.compilations(), costs.large_grants(), costs.small_grants(), costs.paced(), costs.endless()]
+        every = [*costs.light(size), costs.PARALLEL, *costs.incident(size, "server"), *costs.schema_locks(), *costs.compilations(), costs.large_grants(), costs.small_grants(), costs.paced(), costs.endless()]
         self.assertEqual(costs.Load(None, None, every).sessions, every)
+
+
+class Crowds(unittest.TestCase):
+    """Fewer than a list takes would never make the read ask a second time."""
+    WORKERS_OF_FOUR_PROCESSORS = 512
+
+    def test_the_largest_size_has_more_than_a_list_takes_and_a_worker_for_each(self):
+        size = costs.SIZES["large"]
+        for polled in ("database", "server"):
+            crowd = {name: count for name, count, *_ in [*costs.light(size), costs.PARALLEL, *costs.incident(size, polled)]}
+            # Both the request and its task are in the list.
+            self.assertGreater(2 * crowd["measured pages"], costs.MOST_PAGE_WAITS)
+            self.assertGreater(sum(crowd.values()), costs.MOST_TASKS)
+            self.assertLess(sum(crowd.values()), self.WORKERS_OF_FOUR_PROCESSORS - 100, "somebody would wait for a worker")
+            self.assertEqual("measured elsewhere" in crowd, polled == "server")
+
+    def missed(self, read, *found, polled="server", name="large", server="16.0.1"):
+        size = costs.SIZES[name]
+        answers = [one if "error" in one else {"rows": 1, "found": one} for one in found]
+        return costs.missed({"server": server, "polled": polled, "sizes": {name: {"size": size, "reads": {read: {"busy": {"answers": answers}}}}}})
+
+    def test_a_read_that_missed_the_planted_trouble_is_named(self):
+        pages, waits = "mssql.page-wait-tasks", {"pages of database 2": 8, "pages of database 5": 40, "unknown pages of database 6": 8}
+        self.assertEqual(self.missed(pages, {}, waits), [], "one run that found all of it is enough")
+        self.assertEqual(self.missed(pages, {"pages of database 5": 64}), [], "a list that is cut can leave out a whole database")
+        self.assertEqual(self.missed(pages, {"pages of database 5": 30}), [f"{pages} at large: 30 page waits where at least 40 are planted"])
+        two = {"pages of database 2": 8, "pages of database 5": 16}
+        self.assertEqual(self.missed(pages, two, name="medium"),
+                         [f"{pages} at medium: 24 page waits where at least 16 are planted, 2 databases where at least 3 are planted"])
+        self.assertEqual(self.missed(pages, two, name="medium", polled="database"), [])
+        self.assertEqual(self.missed("mssql.focused-request-memory", {"waiting": 0}),
+                         ["mssql.focused-request-memory at large: 1 rows where at least 1 are planted, 0 waiting where at least 1 are planted"])
+
+    def test_a_read_that_never_answered_missed_it_too_and_one_that_was_not_measured_did_not(self):
+        read = "mssql.current-request-work"
+        self.assertEqual(self.missed(read, {"plans": 1}), [])
+        self.assertEqual(self.missed(read, {"not_asked": "no request runs now"}), [f"{read} at large: 0 plans where at least 1 are planted"])
+        self.assertEqual(costs.missed({"server": "16.0.1", "polled": "server", "sizes": {"large": {"size": costs.SIZES["large"], "reads": {}}}}), [])
+
+    def test_a_read_that_its_own_check_put_off_each_time_is_judged_by_what_it_found_before(self):
+        put_off = {"error": {"pressure": {"metric": "runnable_tasks", "value": 6}}}
+        of = lambda **stages: costs.missed({"server": "16.0.1", "polled": "server", "sizes": {"small": {"size": costs.SIZES["small"], "reads": {costs.NAMING: {
+            name: {"answers": answers} for name, answers in stages.items()}}}}})
+        found, nothing = {"rows": costs.NAMED}, {"rows": 0}
+        self.assertEqual(of(quiet=[found], beside=[found, put_off], busy=[put_off, put_off]), [])
+        missed = [f"{costs.NAMING} at small: 0 rows where at least {costs.NAMED} are planted"]
+        self.assertEqual(of(quiet=[nothing], beside=[nothing], busy=[put_off]), missed)
+        self.assertEqual(of(quiet=[found], busy=[put_off, nothing]), missed, "it answered there and found nothing")
+
+    def test_a_release_that_has_nothing_to_ask_missed_nothing_and_one_other_reason_is_enough_to_look(self):
+        read, wanted = "mssql.page-wait-targets", "mssql.page-wait-targets at large: 0 page waits where at least 1 are planted"
+        unsupported = {"error": {"code": "unsupported", "message": "not on this release"}}
+        refused = {"error": {"code": "permission_denied", "message": "no right"}}
+        self.assertEqual(self.missed(read, unsupported, unsupported), [])
+        self.assertEqual(self.missed(read, unsupported, refused), [wanted])
+        self.assertFalse(costs.isnt_there({"busy": {"answers": [{"not_asked": "no request waits"}]}}), "nobody asked it")
+
+    def test_a_running_plan_counts_its_rows_by_itself_since_sql_server_2019(self):
+        read, tasks = "mssql.current-execution-profile", {"tasks": 4}
+        self.assertEqual(self.missed(read, tasks, server="14.0.3500.1"), [])
+        self.assertEqual(len(self.missed(read, tasks, server="15.0.4400.1")), 1)
+
+    def test_the_parallel_request_runs_before_others_ask_for_all_of_the_query_memory(self):
+        size, order = costs.SIZES["small"], []
+        load = lambda _server, _program, sessions: MagicMock(__enter__=lambda _: order.append([name for name, *_ in sessions]))
+        server = MagicMock()
+        server.wait_for = lambda *wanted: costs.Server.wait_for(server, *wanted)
+        # The request doesn't run yet when the server is asked for the first time.
+        server.sql.side_effect = lambda text, check: order.append(text) or (None if order.count(text) == 1 else "")
+        with patch.object(costs, "Load", load), patch.object(costs.read_cost.time, "sleep"), costs.crowded(server, "program", size, "server"):
+            order.append("measured")
+        first, *waited, then, measured = order
+        self.assertIn("measured parallel", first)
+        self.assertIn("measured grant", then)
+        self.assertEqual((waited, measured), ([costs.RUNS_IN_PARALLEL] * 2, "measured"))
+
+    def test_a_refused_login_reads_which_right_is_missing(self):
+        refused = {"code": "permission_denied", "message": "GRANT VIEW SERVER STATE", "detail": {"collection-stopped": "source-unavailable"}}
+        self.assertEqual(costs.why_not({"error": refused}), "GRANT VIEW SERVER STATE")
+        self.assertEqual(costs.why_not({"error": {**refused, "code": "query_failed"}}), "source-unavailable")
+
+    def test_the_native_test_learns_which_poll_comes_before_each_question(self):
+        server, sent = MagicMock(port=1, password="p", others="o", release=14), []
+        run = lambda *_, env, **__: sent.append(json.loads(env["CULPRIT_INVESTIGATION_COST"])) or SimpleNamespace(returncode=0, stdout="", stderr="")
+        with patch.object(costs, "targets"), patch.object(costs, "window"), patch.object(costs.subprocess, "run", run):
+            costs.targets.return_value, costs.window.return_value = {}, []
+            for polled in ("database", "server"):
+                costs.send(server, "harness", {}, 1, polled=polled)
+        self.assertEqual([(settings["polled"], settings["release"]) for settings in sent], [("database", 14), ("server", 14)])
 
 
 class Memory(unittest.TestCase):

@@ -249,7 +249,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
     ) -> Result<(Vec<ChainAnswer>, Option<MissingReason>)> {
         let mut wanted = Vec::new();
         let asked = ask_for(recorded, &mut wanted, &conflicting_versions(recorded, &[]));
-        let read = statement_texts(&mut self.io, &wanted).await?;
+        let read = texts_by_handle(&mut self.io, &wanted).await?;
         Ok(answers_for(asked, read))
     }
 }

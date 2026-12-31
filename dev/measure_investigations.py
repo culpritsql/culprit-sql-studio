@@ -2,13 +2,17 @@
 """Measure what each SQL Server investigation costs the server, at three sizes, on a disposable server of its own.
 
 usage: python3 -B dev/measure_investigations.py OUTPUT.json [--sizes small,medium,large] [--rounds 5] [--reads ID,...] [--record]
-       [--memory-gb N]
+       [--memory-gb N] [--image IMAGE]
+       ... --polled server --reads ID,...
        ... --states calm,cpu_60,cpu_85,cpu_100,no_free_workers,query_memory_full,log_full --rounds 16 --reads ID,...
 
 The reads go through Culprit's own reader (`investigation_cost.rs` in SQL Server's host package), and the numbers are the server's own:
 an Extended Events session records each statement that Culprit sent. Nothing here judges a number: `--record` writes the worst
-ones to `measured_cost.json`, and the test beside that file holds each approval against them. A read that gave no answer has no cost,
-so nothing is recorded for it.
+ones to `measured_cost.json` under the release of the image, and the test beside that file holds each row against them. A read that
+gave no answer has no cost, so nothing is recorded for it.
+
+With `--polled server` each question is one after the poll of the whole server. Only the reads that also look there can be asked so, and
+their numbers are those of both runs, whichever are worse.
 
 With `--states` the reads are asked during one shortage after the other instead. The result has the lowest and the worst run of each
 state, and how often a read got no answer. The first run of a stage finds no page in memory and is told apart from the others.
@@ -39,12 +43,12 @@ TEST = "bindings::mssql::native_captures::investigation_cost::every_declared_rea
 # is low. The numbers of the other sizes were measured with 4 GB.
 SIZES = {
     "small": dict(tables=100, partitions=10, rowgroups=10, in_memory=5, captured=1, searched=5, jobs=5, outcomes=100, backups=500, suspects=10,
-                  databases=5, pools=2, plans=300, sessions=20, waiting=4, health_mb=1, memory_gb=4),
+                  databases=5, pools=2, plans=300, sessions=20, waiting=4, granting=8, paging=8, health_mb=1, memory_gb=4),
     "medium": dict(tables=2000, partitions=1000, rowgroups=500, in_memory=25, captured=10, searched=50, jobs=50, outcomes=10000, backups=20000,
-                   suspects=100, databases=25, pools=10, plans=5000, sessions=200, waiting=40, health_mb=50, memory_gb=4),
+                   suspects=100, databases=25, pools=10, plans=5000, sessions=200, waiting=40, granting=16, paging=16, health_mb=50, memory_gb=4),
     "large": dict(tables=10000, partitions=10000, rowgroups=5000, in_memory=100, captured=50, searched=300, jobs=500, outcomes=100000,
                   backups=300000, suspects=1000, databases=100, pools=40, plans=30000, sessions=1000, waiting=200,
-                  health_mb=500, memory_gb=12),
+                  granting=64, paging=40, health_mb=500, memory_gb=12),
 }
 RECORD = ROOT / "crates/engines/mssql/knowledge/src/capture_recipes/measured_cost.json"
 COMPILATION = ("mssql.focused-compiler-admission", "mssql.focused-shared-compiler-admission")
@@ -52,6 +56,8 @@ COMPILATION = ("mssql.focused-compiler-admission", "mssql.focused-shared-compile
 MEMORY = ("mssql.focused-request-memory",)
 # It asks for the plans of as many statements as one incident names.
 NAMING, NAMED = "mssql.statement-definitions", 5
+# How many rows the lists of two reads have at most. If there is more, they ask once more for what matters most.
+MOST_PAGE_WAITS, MOST_TASKS = 64, 200
 # The image of 2017 has older tools than the others, in a folder of another name.
 SQLCMD = ("sh", "-c", 'exec "$(ls -d /opt/mssql-tools*/bin | tail -n 1)/sqlcmd" "$@"', "sqlcmd")
 # What the server writes down: everything that Culprit's reader sends, and what this script sends again in its place.
@@ -123,6 +129,7 @@ class Server(read_cost.Container):
         self.secrets.append(self.others)
         self.image = image
         self.tables = set()
+        self.release = None
 
     def begin(self):
         mssql_clock.start_until_right(self.start, self.restart, self.clock_speed)
@@ -335,23 +342,41 @@ def light(size):
     ]
 
 
-def incident():
-    """What makes it an incident: queues for processors, for memory and for one page of the database and of tempdb."""
+def incident(size, polled):
+    """What makes it an incident: queues for processors, for memory and for one page of the database and of tempdb. At the largest size
+    more requests and tasks wait for a page than one list takes, so it is asked a second time. After the poll of a server, some wait for
+    a page of another database, too."""
     hot = ("SET NOCOUNT ON; DECLARE @k int = 0; WHILE @k < 100000 BEGIN SET @k += 1; "
-           "IF @k % 1000 = 1 BEGIN TRAN; UPDATE {} SET changes += 1 WHERE id = @n; IF @k % 1000 = 0 COMMIT; END")
+           "IF @k % 1000 = 1 BEGIN TRAN; UPDATE {} SET changes += 1 WHERE id = @n % 64; IF @k % 1000 = 0 COMMIT; END")
     return [
-        # SQL Server knows the plan of a statement only after its first complete run, so a short one comes first.
-        ("measured parallel", 1, "loop", "EXEC app.parallel_work 1; EXEC app.parallel_work 2147483647"),
-        ("measured grant", 8, "once", "SELECT b.id, l.value FROM app.big b JOIN app.locked l WITH (ROWLOCK) ON l.id = b.grp + 1 "
-                                      "ORDER BY b.filler, b.id OPTION (MIN_GRANT_PERCENT = 100, MAXDOP 1)"),
-        ("measured pages", 8, "loop", hot.format("app.hot")),
+        large_grants(size["granting"]),
+        ("measured pages", size["paging"], "loop", hot.format("app.hot")),
         ("measured tempdb", 8, "loop", hot.format("tempdb.dbo.measured_hot")),
+        *([("measured elsewhere", 8, "loop", hot.format("other_1.dbo.hot"))] if polled == "server" else []),
     ]
 
 
-def large_grants():
+# SQL Server knows the plan of a statement only after its first complete run, so a short one comes first.
+PARALLEL = ("measured parallel", 1, "loop", "EXEC app.parallel_work 1; EXEC app.parallel_work 2147483647")
+RUNS_IN_PARALLEL = """IF NOT EXISTS (SELECT 1 FROM sys.dm_exec_sessions s JOIN sys.dm_exec_query_memory_grants g ON g.session_id = s.session_id
+ JOIN sys.dm_exec_query_stats q ON q.plan_handle = g.plan_handle
+ WHERE s.program_name = N'measured parallel' AND g.grant_time IS NOT NULL AND g.dop > 1 AND q.execution_count > 0) THROW 51000, 'waiting', 1"""
+
+
+@contextmanager
+def crowded(server, program, size, polled):
+    """The server in an incident. The parallel request has its query memory before others ask for all of it. Otherwise it waits in their
+    queue with a single task, and a read that asks about it finds none of its operators."""
+    with Load(server, program, [*light(size), PARALLEL]):
+        server.wait_for(lambda: server.sql(RUNS_IN_PARALLEL, check=False) is not None, "the parallel request")
+        with Load(server, program, incident(size, polled)):
+            yield
+
+
+def large_grants(count=8):
     """So many statements that want as much query memory as one may have that some of them wait."""
-    return incident()[1]
+    return ("measured grant", count, "once", "SELECT b.id, l.value FROM app.big b JOIN app.locked l WITH (ROWLOCK) ON l.id = b.grp + 1 "
+                                             "ORDER BY b.filler, b.id OPTION (MIN_GRANT_PERCENT = 100, MAXDOP 1)")
 
 
 def small_grants():
@@ -520,9 +545,9 @@ def statements(server):
     return found
 
 
-def send(server, harness, reads, rounds, login="sa"):
+def send(server, harness, reads, rounds, login="sa", polled="database"):
     """Run the native test once, and return what each read answered."""
-    settings = {"port": server.port, "database": "measured", "login": login, "rounds": rounds, "budget": BUDGET,
+    settings = {"port": server.port, "database": "measured", "login": login, "polled": polled, "rounds": rounds, "budget": BUDGET, "release": server.release,
                 "reads": reads, "targets": targets(server), "window": window(server),
                 "statements": statements(server) if reads.get(NAMING) else []}
     for _ in range(3):
@@ -681,7 +706,9 @@ def why_not(answer):
     if was_refused(answer):
         return f"put off by {error['pressure']['metric']} {error['pressure']['value']:g}"
     detail = error.get("detail")
-    stop = detail.get("collection-stopped") if isinstance(detail, dict) else None
+    # Only the message of a refused login names the right.
+    refused = error.get("code") == "permission_denied"
+    stop = detail.get("collection-stopped") if isinstance(detail, dict) and not refused else None
     return answer.get("not_asked") or stop or error.get("message") or (str(answer["stopped"]) if answer.get("stopped") else None)
 
 
@@ -691,7 +718,9 @@ def answered(answers):
         return "sent again past its check, so nobody read the answers"
     rows = sorted({answer.get("rows", 0) for answer in answers if not why_not(answer)})
     none = Counter(filter(None, map(why_not, answers)))
+    found = sorted({" and ".join(f"{count} {name}" for name, count in sorted(answer["found"].items())) for answer in answers if answer.get("found")})
     return ", ".join([f"{len(answers) - none.total()} of {len(answers)} runs answered" + (f" with {' or '.join(map(str, rows))} rows" if rows else ""),
+                      *(f"found {one}" for one in found[:3]),
                       *(f"{count} {why}" for why, count in none.items())])
 
 
@@ -731,10 +760,67 @@ def worst(stages):
             "answered": bool(let_in) and not any(answer.get("error") or answer.get("stopped") for answer in let_in)}
 
 
+def planted(size, polled, release):
+    """What an answer has to say at least about the trouble that is there while the server is busy. A read that missed it did less than it
+    does in an incident, so its price counts for nothing. A request has moments in which it doesn't wait, so these are fewer than planted."""
+    a_page, a_compiler = {"page waits": 1}, {"waiting": 1}
+    databases = 3 if polled == "server" else 2
+    # Everybody who waits is in the list with the request and with its task. A list that is cut can leave out a whole database.
+    whole_list = {"databases": databases} if 2 * (size["paging"] + 8 * (databases - 1)) <= MOST_PAGE_WAITS else {}
+    return {
+        "mssql.current-request-work": {"plans": 1},
+        # Before SQL Server 2019 nobody counts the rows of a running plan, unless somebody has switched it on.
+        "mssql.current-execution-profile": {"tasks": 3, **({"operators": 3} if release >= 15 else {})},
+        "mssql.retained-plans": {"rows": 1},
+        NAMING: {"rows": NAMED},
+        "mssql.current-request-memory": {"rows": size["granting"] * 3 // 4, "waiting": 1},
+        "mssql.focused-request-memory": {"rows": 1, "waiting": 1},
+        **dict.fromkeys(COMPILATION, a_compiler),
+        "mssql.page-wait-tasks": {"page waits": size["paging"], **whole_list},
+        **dict.fromkeys(("mssql.page-wait-targets", "mssql.shared-tempdb-page-wait-targets", "mssql.focused-page-wait",
+                         "mssql.focused-shared-tempdb-page-wait"), a_page),
+        "mssql.task-space": {"rows": min(size["waiting"] + size["paging"], MOST_TASKS)},
+    }
+
+
+def said(answer):
+    """What one answer found, in numbers that can be compared with what is planted."""
+    found = answer.get("found") or {}
+    pages = {name: count for name, count in found.items() if "pages" in name}
+    return {"rows": answer.get("rows", 0), **{name: count for name, count in found.items() if name not in pages},
+            "page waits": sum(pages.values()), "databases": len({name.split()[-1] for name in pages})}
+
+
+def isnt_there(stages):
+    """Whether this release has nothing that the read could ask. Then it says so each time, and it has no cost."""
+    asked = [answer for stage in stages.values() for answer in stage["answers"] if "not_asked" not in answer]
+    return bool(asked) and all((answer.get("error") or {}).get("code") == "unsupported" for answer in asked)
+
+
+def missed(result):
+    """The reads of which no run on the busy server found what is planted, with the most that one of them found. A read that its own check
+    stopped there each time is judged by what it found before."""
+    told = []
+    for name, measured in result["sizes"].items():
+        for read, wanted in planted(measured["size"], result["polled"], release_of(result["server"])).items():
+            stages = measured["reads"].get(read, {})
+            if isnt_there(stages):
+                continue
+            answers = stages.get("busy", {}).get("answers", [])
+            if answers and all(map(was_refused, answers)):
+                # Its own check stopped every run, as it should. Then a calmer server has to show that it finds something.
+                answers = [answer for name in ("quiet", "beside") for answer in stages.get(name, {}).get("answers", [])]
+            found = [said(answer) for answer in answers if not why_not(answer)]
+            most = {what: max((one.get(what, 0) for one in found), default=0) for what in wanted}
+            if answers and any(most[what] < least for what, least in wanted.items()):
+                told.append(f"{read} at {name}: " + ", ".join(f"{most[what]} {what} where at least {least} are planted" for what, least in wanted.items()))
+    return told
+
+
 def needless_waits(result):
     """The reads that were put off because others wait for query memory, although no statement of theirs ever reserved any. In a memory
     incident such a read could answer, so its approval says too much. The numbers of an earlier run count for the sizes that this one left out."""
-    kept, found = json.loads(RECORD.read_text())["reads"], []
+    kept, found = read_cost.Record(RECORD, str(release_of(result["server"]))).reads, []
     for read, statements in result["statements"].items():
         measured = {size: of["reads"][read] for size, of in result["sizes"].items() if read in of["reads"]}
         costs = [cost for cost in map(worst, measured.values()) if cost]
@@ -787,14 +873,22 @@ def told(stage):
                            *(answer["not_asked"] for answer in stage["answers"] if "not_asked" in answer)})}
 
 
+def release_of(server):
+    """The major version, as in `16.0.4335.5 Developer Edition (64-bit)`. The recorded numbers are kept for each."""
+    return int(server.partition(".")[0])
+
+
 def record(result):
     """Put the numbers of this run in place of the recorded ones, and keep those of the reads and sizes that it left out.
 
     Returns what wasn't recorded: a read that stops early costs less than one that answers, so such a number would only mislead."""
-    kept, without_answer = read_cost.Record(RECORD), []
+    kept, without_answer = read_cost.Record(RECORD, str(release_of(result["server"]))), []
     for size, measured in result["sizes"].items():
         origin = {name: result[name] for name in ("server", "measured_on", "emulated_cpu")} | {"memory_gb": measured["size"]["memory_gb"]}
         for read, stages in measured["reads"].items():
+            if isnt_there(stages):
+                print(f"{read} isn't there on {result['server']}", flush=True)
+                continue
             cost = worst(stages)
             if cost and not cost["answered"]:
                 without_answer.append(f"{read} at {size}")
@@ -809,7 +903,9 @@ def record(result):
             if busy:
                 entry["at_high_cpu"] = [{"server_cpu_percent": state["cpu_percent"], "first_cpu_ms": round(state["first"]["cpu_ms"]),
                                          "cpu_ms": round(state["worst"]["cpu_ms"]), **origin} for state in busy]
-    kept.write()
+    # A release without any numbers has no place in the file.
+    if kept.reads:
+        kept.write()
     return without_answer
 
 
@@ -869,8 +965,8 @@ class Stages:
     """Sends the reads in one stage after the other. `found` has what each of them cost there, and `keep` gets it after each stage, for a
     run that is stopped."""
 
-    def __init__(self, server, harness, keep):
-        self.server, self.harness, self.keep, self.found, self.sent, self.unread = server, harness, keep, {}, {}, []
+    def __init__(self, server, harness, keep, polled="database"):
+        self.server, self.harness, self.keep, self.polled, self.found, self.sent, self.unread = server, harness, keep, polled, {}, {}, []
 
     def run(self, name, chosen, rounds, *, detail=False, login="sa", past_the_check=False, read_back=True):
         """Send the chosen reads through Culprit, or what they sent before once more, past the check that stops them on a busy server."""
@@ -881,7 +977,7 @@ class Stages:
         file = f"measured_{name}_{secrets.token_hex(3)}"
         server.record(file, detail)
         with server.processors(busy := {}):
-            answers = again(server, {read: self.sent[read] for read in chosen}, rounds) or [] if past_the_check else send(server, self.harness, chosen, rounds, login)
+            answers = again(server, {read: self.sent[read] for read in chosen}, rounds) or [] if past_the_check else send(server, self.harness, chosen, rounds, login, self.polled)
         server.sql("ALTER EVENT SESSION measured ON SERVER STATE = STOP;")
         print(f"  {name}: {server.room()}", flush=True)
         kept = kept_of_each(server)
@@ -919,11 +1015,14 @@ class Stages:
                 if read in self.sent and any(map(was_refused, stages.get(name, {"answers": []})["answers"]))}
 
 
-def measure(server, harness, program, size, reads, rounds, measured_rights, keep):
+def measure(server, harness, program, size, reads, rounds, measured_rights, keep, polled="database"):
     """All stages of one size."""
     ordinary = {read: read not in COMPILATION for read in reads}
     compiling = {read: read in COMPILATION for read in reads}
-    stages = Stages(server, harness, keep)
+    stages = Stages(server, harness, keep, polled)
+    if polled == "server":
+        server.sql("""IF OBJECT_ID(N'other_1.dbo.hot') IS NULL
+BEGIN CREATE TABLE other_1.dbo.hot(id int PRIMARY KEY, changes int NOT NULL); INSERT other_1.dbo.hot SELECT id, changes FROM app.hot; END;""", database="measured")
     with Load(server, program, [("measured idle", size["sessions"], "idle", "SELECT 1")]):
         stages.run("quiet", ordinary, rounds)
         if measured_rights:
@@ -936,7 +1035,7 @@ def measure(server, harness, program, size, reads, rounds, measured_rights, keep
             with Load(server, program, schema_locks()):
                 stages.run("schema_locks", chains, rounds)
                 stages.run("detail_schema_locks", chains, 1, detail=True)
-        with Load(server, program, light(size) + incident()):
+        with crowded(server, program, size, polled):
             before = server.value(WORK)
             time.sleep(30)
             alone, before = work_per_statement(server, before), server.value(WORK)
@@ -1005,6 +1104,7 @@ def main():
     parser.add_argument("--sizes", default="small,medium,large")
     parser.add_argument("--rounds", type=int, default=5)
     parser.add_argument("--reads", help="only these recipes, also the regular reads of a schedule. Without it, every investigation")
+    parser.add_argument("--polled", choices=("database", "server"), default="database", help="what the poll before each question looked at")
     parser.add_argument("--states", type=lambda text: text.split(","), help=f"ask the reads during these shortages instead: {', '.join(STATES)}")
     parser.add_argument("--record", action="store_true", help="write the worst numbers to the file that the approvals are held against")
     parser.add_argument("--image", default=IMAGE)
@@ -1015,6 +1115,8 @@ def main():
     chosen = parser.parse_args()
     if chosen.states and (unknown := set(chosen.states) - set(STATES)):
         parser.error(f"no such state: {', '.join(sorted(unknown))}")
+    if chosen.states and chosen.polled == "server":
+        parser.error("the shortages are measured with the poll of a database")
     resource.setrlimit(resource.RLIMIT_NOFILE, (4096, resource.getrlimit(resource.RLIMIT_NOFILE)[1]))
     harness = chosen.harness or built(["test", "--locked", "-p", "culprit-provider-roster", "--lib", "--no-run"])
     program = chosen.sessions or built(["build", "--locked", "-p", "culprit-mssql-provider", "--example", "mssql_workload"])
@@ -1026,12 +1128,13 @@ def main():
     else:
         reads = [read for kind, read, _ in declared if kind == "INVESTIGATION"]
     sizes = with_memory(chosen.sizes.split(","), chosen.memory_gb, chosen.attach)
-    result = {"measured_on": time.strftime("%Y-%m-%d"), "emulated_cpu": platform.machine() != "x86_64", "budget": BUDGET,
+    result = {"measured_on": time.strftime("%Y-%m-%d"), "emulated_cpu": platform.machine() != "x86_64", "polled": chosen.polled, "budget": BUDGET,
               "statements": {read: statements for _, read, statements in declared}, "sizes": {}}
     for memory_gb, names in groupby(sizes, key=lambda name: sizes[name]["memory_gb"]):
         with Server(chosen.attach, chosen.image, memory_gb) as server:
             server.prepare()
-            result["server"] = server.value("SELECT CONCAT(CONVERT(varchar(40), SERVERPROPERTY('ProductVersion')), ' ', CONVERT(varchar(60), SERVERPROPERTY('Edition')))")
+            result["server"] = said = server.value("SELECT CONCAT(CONVERT(varchar(40), SERVERPROPERTY('ProductVersion')), ' ', CONVERT(varchar(60), SERVERPROPERTY('Edition')))")
+            server.release = release_of(said)
             for name in names:
                 def keep(measured):
                     result["sizes"][name] = {"size": sizes[name], **measured}
@@ -1047,13 +1150,15 @@ def main():
                     states = [state for state in STATES if state == "calm" or state in chosen.states]
                     keep(measure_states(server, harness, program, sizes[name], reads, states, chosen.rounds, keep))
                 else:
-                    keep(measure(server, harness, program, sizes[name], reads, chosen.rounds, name == "small", keep))
+                    keep(measure(server, harness, program, sizes[name], reads, chosen.rounds, name == "small", keep, chosen.polled))
                 print(f"{name}: measured after {time.monotonic() - started:.0f} s", flush=True)
     problems = []
     if chosen.record and (without_answer := record(result)):
         problems.append(f"nothing was recorded for {', '.join(without_answer)}, because not each run that got past its check had an answer, or none got past it")
     if needless := needless_waits(result):
         problems.append(f"{', '.join(needless)} waited behind others for query memory and never reserved any: its approval should say so")
+    if not chosen.states:
+        problems += missed(result)
     if lost := without_the_head(result):
         problems.append("a list of sessions lost the head of a chain, or doesn't say how many it leaves out:\n  " + "\n  ".join(lost))
     if problems:

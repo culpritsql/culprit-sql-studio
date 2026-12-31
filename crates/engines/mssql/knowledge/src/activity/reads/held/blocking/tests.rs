@@ -8,7 +8,7 @@ use crate::activity::reads::held::page_targets::fixture::participant;
 use crate::activity::reads::roster::{self, fixture::position};
 use crate::row::{NativeRow, Val, replace};
 use crate::session::{ReadError, ReadResult};
-use culprit_model::DatabaseIdentity;
+use culprit_model::{DatabaseIdentity, error::SourceRefusal};
 use culprit_protocol::SourceShutdown;
 use culprit_protocol::request_work::RequestOrigin;
 
@@ -149,6 +149,8 @@ const REPLICA: &str = "91487244-730d-4b83-8e49-d482241c7288";
 #[tokio::test]
 async fn every_edition_whose_sessions_are_polled_names_the_blocker() {
     for server in [
+        (3, 14, None),
+        (2, 15, None),
         (3, 16, None),
         (2, 16, None),
         (4, 16, None),
@@ -168,14 +170,22 @@ async fn every_edition_whose_sessions_are_polled_names_the_blocker() {
     }
 }
 
+/// A person can ask on every release. Nobody asks by himself on one that is no longer maintained.
 #[tokio::test]
-async fn a_release_that_nobody_checked_is_refused_by_its_name() {
-    let values = from_server((2, 15, None), replies(vec![waiter()], false, false));
-    let mut current = reader(values, CollectionBudget::default());
-    let error = current.capture_focused_blocking_with_profile(&native_lookup().await, None).await.err().unwrap();
-    let refusal = error.diagnostic().and_then(|cause| cause.refusal.clone());
-    let releases = ["SQL Server 2022", "SQL Server 2025", "Azure SQL Database", "Azure SQL Managed Instance"];
-    assert_eq!(refusal, Some(SourceRefusal::unapproved_release("SQL Server 2019", &releases)));
+async fn a_built_in_approval_refuses_a_release_that_is_no_longer_maintained_by_its_name() {
+    use crate::{activity::profile::ActivityReadApproval, capture_recipes::releases, session::scripted::Pinned};
+    let lookup = lookup_from((2, 13, None), waiter()).await;
+    let approval = ActivityReadApproval::Builtin(std::sync::Arc::new(Pinned) as _);
+    for (approval, refused) in [(None, None), (Some(&approval), Some("SQL Server 2016"))] {
+        let values = from_server((2, 13, None), replies(vec![waiter(), owner()], true, true));
+        let mut current = reader(values, CollectionBudget::default());
+        let read = current.capture_focused_blocking_with_profile(&lookup, approval).await;
+        let refusal = read.err().map(|error| error.diagnostic().and_then(|cause| cause.refusal.clone()));
+        let releases = releases::approved();
+        let releases: Vec<_> = releases.iter().map(String::as_str).collect();
+        assert_eq!(refusal, refused.map(|name| Some(SourceRefusal::unapproved_release(name, &releases))));
+        assert_eq!(current.close().await, SourceShutdown::Quiescent);
+    }
 }
 
 /// A person can ask on SQL Server 2025 too. A collector doesn't, before anybody agrees to what it costs there.

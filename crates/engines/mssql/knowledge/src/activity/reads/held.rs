@@ -296,7 +296,6 @@ impl<R: SqlServerSession> ActivityReader<R> {
             unread: Vec::new(),
             hidden: None,
             request_page_server_read_capability: page_server_reads::Availability::Unknown,
-            statement_names: false,
             census_scope: census_scope::CensusScope::Database,
             asks_for_a_replica: false,
         }
@@ -349,11 +348,11 @@ impl<R: SqlServerSession> ActivityReader<R> {
         self.io.close().await
     }
     pub async fn observe_census_baseline(&mut self) -> Result<ActivityBaseline> {
-        let details = sql::chosen_sessions(self.options.identity, self.request_fields());
+        let details = sql::chosen_sessions(self.options.identity, self.request_page_server_read_capability);
         self.observe_sessions(Some(self.options.identity), &details, None, None).await
     }
     pub async fn observe_baseline(&mut self) -> Result<ActivityBaseline> {
-        let details = sql::chosen_sessions(self.options.identity, self.request_fields());
+        let details = sql::chosen_sessions(self.options.identity, self.request_page_server_read_capability);
         self.observe_sessions(None, &details, None, None).await
     }
     /// Each optional investigation checks the current load on its own verified connection.
@@ -380,11 +379,11 @@ impl<R: SqlServerSession> ActivityReader<R> {
         }
         let asked = super::session_id(&focus.origin.as_origin().actor.session.id, invalid_data)?;
         let asked = Some(SessionNumber::try_from(asked).map_err(|_| invalid_data())?);
-        let (identity, fields) = (self.options.identity, self.request_fields());
+        let (identity, reads) = (self.options.identity, self.request_page_server_read_capability);
         if let blocking::BlockingScope::AzureDatabase = scope {
-            return self.observe_sessions(None, &sql::chosen_sessions(identity, fields), asked, None).await;
+            return self.observe_sessions(None, &sql::chosen_sessions(identity, reads), asked, None).await;
         }
-        let (details, cohort) = blocking::output_context::query(focus, identity, fields)?;
+        let (details, cohort) = blocking::output_context::query(focus, identity, reads)?;
         self.observe_sessions(None, &details, asked, Some(SqlParameter::Text(cohort))).await
     }
 
@@ -502,7 +501,8 @@ impl<R: SqlServerSession> ActivityReader<R> {
             return Ok(ActivityDetailStatus::NotNeeded);
         }
         let connection = self.connection_generation();
-        let failed = self.take_texts(frame, targets).await?;
+        let read = texts_by_handle(&mut self.io, &targets.wanted).await?;
+        let failed = targets.attach(frame, read);
         // A refusal costs only the texts. Whoever needs the same session for the rest checks that there.
         if failed == Some(MissingReason::NotInTime) && !self.still_holds(connection) {
             return Err(CollectionStop::TimedOut.error());
@@ -522,10 +522,6 @@ impl<R: SqlServerSession> ActivityReader<R> {
         max_sql_bytes: u32,
     ) -> Result<Option<MissingReason>> {
         let targets = self.wanted_texts(frame, selected, true, max_sql_bytes)?;
-        self.take_texts(frame, targets).await
-    }
-
-    async fn take_texts(&mut self, frame: &mut ActivityFrame, targets: RowTexts) -> Result<Option<MissingReason>> {
         let read = statement_texts(&mut self.io, &targets.wanted).await?;
         Ok(targets.attach(frame, read))
     }
@@ -594,8 +590,8 @@ impl<R> ActivityReader<R> {
     pub fn map_fixture_session(self, transform: impl FnOnce(R) -> R) -> Self {
         Self { io: transform(self.io), ..self }
     }
-    pub fn fixture_request_fields(&self) -> sql::RequestFields {
-        self.request_fields()
+    pub fn fixture_page_server_reads(&self) -> page_server_reads::Availability {
+        self.request_page_server_read_capability
     }
 }
 

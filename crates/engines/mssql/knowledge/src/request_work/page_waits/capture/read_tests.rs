@@ -225,7 +225,8 @@ async fn what_the_waiters_ran_is_the_last_question_whether_the_wait_goes_on_or_n
         let (capture, check) = native.read_page_wait_focus(&lookup, None).await.unwrap();
         assert_eq!(capture.snapshot.observations.len(), found, "{what}");
         assert_eq!(native.query_count(), queries, "{what}: one query more, whatever the number of waiters");
-        assert_eq!(native.session().calls.last().unwrap().sql, crate::statement_texts::query(), "{what}");
+        let texts = crate::statement_texts::query_by_handle();
+        assert_eq!(native.session().calls.last().unwrap().sql, texts, "{what}");
         let texts = check.texts.unwrap();
         assert!(texts.missing.is_empty(), "{what}");
         let sessions: Vec<_> = texts.answers.iter().map(|answer| answer.key.session.id.as_str()).collect();

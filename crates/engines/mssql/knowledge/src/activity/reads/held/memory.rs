@@ -271,7 +271,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         scope.native_context(initial, &current)
     }
     fn decode_memory_context(&self, row: &NativeRow, identity: IdentityDetail) -> Result<ActivityContext> {
-        if !NATIVE_EDITIONS.contains(&integer(row, "edition")?) || integer(row, "major")? < MIN_NATIVE_MAJOR {
+        if !NATIVE_EDITIONS.contains(&integer(row, "edition")?) {
             return Err(culprit_model::Error::new(
                 culprit_model::ErrorCode::Unsupported,
                 culprit_model::t!("collection.unsupported"),

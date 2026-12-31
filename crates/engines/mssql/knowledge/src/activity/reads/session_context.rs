@@ -28,23 +28,15 @@ const COLUMNS: &str = "1 AS session_context_collected,s.database_id AS session_d
 /// The memory that SQL Server has set aside for the queries of a request, in pages. The first statement of a poll sees it
 /// of everybody at once, so a row gets this column from there.
 pub const RESERVED_PAGES: &str = "request_reserved_pages";
-/// What Query Store calls a running statement. SQL Server 2012 doesn't have these columns.
+/// What Query Store calls a running statement.
 const STATEMENT_NAMES: &str = "CONVERT(varchar(128),r.statement_sql_handle,2) AS request_statement_handle,\
  r.statement_context_id AS request_statement_context";
-const NO_STATEMENT_NAMES: &str = "CAST(NULL AS varchar(128)) AS request_statement_handle,\
- CAST(NULL AS bigint) AS request_statement_context";
-const STATEMENT_NAMES_MIN_MAJOR: u32 = 12;
 
-pub fn has_statement_names(major: u32) -> bool {
-    major >= STATEMENT_NAMES_MIN_MAJOR
-}
-
-pub fn columns(statement_names: bool) -> String {
+pub fn columns() -> String {
     let keeps_plan_handle = MssqlRequestExecution::KEEPS_PLAN_HANDLE_AFTER_MS;
-    let statement_names = if statement_names { STATEMENT_NAMES } else { NO_STATEMENT_NAMES };
     format!(
         "{COLUMNS},CASE WHEN r.total_elapsed_time>={keeps_plan_handle} THEN CONVERT(varchar(128),r.plan_handle,2) END \
-         AS request_plan_handle,{statement_names}"
+         AS request_plan_handle,{STATEMENT_NAMES}"
     )
 }
 

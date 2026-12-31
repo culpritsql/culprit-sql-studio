@@ -104,7 +104,7 @@ POSTGRES_RECOVERY = {"postgres-readable-secondary": (POSTGRES_RELEASE_IMAGES["po
                                                           POSTGRES_RECOVERY_TESTS + "real_physical_standby_endpoint_")
                         for release in ("postgres-15", "postgres-19")}}
 # The releases of SQL Server beside 2022, which every other live test uses. Each gets every read and every command about a
-# plan once.
+# plan once, and what a feature shows that a server has to have in use.
 MSSQL_RELEASE_IMAGES = {f"mssql-{release}": f"mcr.microsoft.com/mssql/server:{release}-latest" for release in (2017, 2019, 2025)}
 MARIADB_GALERA_IMAGE = "mariadb:11.8-ubi"
 MYSQL_CATALOG_DATABASE = "CatalogCaseProof"
@@ -226,13 +226,19 @@ MSSQL_CATALOG_TESTS = MSSQL_NATIVE_CAPTURES + "catalog::"
 MSSQL_DATABASE_ID_TEST = "query_store::native_tests::database_ids::"
 MSSQL_INDEX_ASKERS_TEST = "query_store::native_tests::index_askers::"
 MSSQL_INCIDENT_TEST = "source_host::tests::startup::every_release::"
-# The collector is the first one, before the others leave failures and deadlocks for it to read. The history is the last one,
-# because it gives Query Store of this database an interval of one minute.
-MSSQL_RELEASE_TESTS = ((WORKSPACE, MSSQL_INCIDENT_TEST), (PROVIDER_ROSTER, MSSQL_EVERY_READ_TESTS),
-                       ("culprit-mssql-provider", MSSQL_PLAN_COMMAND_TEST),
-                       ("culprit-mssql-provider", MSSQL_EVENT_FILES_TEST), (PROVIDER_ROSTER, MSSQL_CATALOG_TESTS),
-                       ("culprit-mssql-provider", MSSQL_DATABASE_ID_TEST), ("culprit-mssql-provider", MSSQL_INDEX_ASKERS_TEST),
-                       (PROVIDER_ROSTER, MSSQL_QUERY_HISTORY_TEST))
+# Each release builds its own plans, so each can need a page of tempdb where another doesn't.
+MSSQL_WITHOUT_TEMPDB_TESTS = MSSQL_NATIVE_CAPTURES + "without_tempdb::"
+MSSQL_SHORTAGE_TESTS = MSSQL_NATIVE_CAPTURES + "shortages::"
+MSSQL_TABLE_MEMORY_TEST = MSSQL_NATIVE_CAPTURES + "table_memory::"
+# The collector is the first one, before the others leave failures and deadlocks for it to read. The last two change their
+# database for good: one gives Query Store an interval of one minute, and one adds files for tables in memory.
+MSSQL_RELEASE_TESTS = ((WORKSPACE, MSSQL_INCIDENT_TEST),
+                       *((PROVIDER_ROSTER, tests) for tests in (MSSQL_EVERY_READ_TESTS, MSSQL_WITHOUT_TEMPDB_TESTS, MSSQL_SHORTAGE_TESTS)),
+                       ("culprit-mssql-provider", MSSQL_PLAN_COMMAND_TEST), ("culprit-mssql-provider", MSSQL_EVENT_FILES_TEST),
+                       (PROVIDER_ROSTER, MSSQL_CATALOG_TESTS), ("culprit-mssql-provider", MSSQL_DATABASE_ID_TEST),
+                       ("culprit-mssql-provider", MSSQL_INDEX_ASKERS_TEST),
+                       (PROVIDER_ROSTER, MSSQL_DATABASE_COUNTER_TESTS[0]), (PROVIDER_ROSTER, MSSQL_QUERY_HISTORY_TEST),
+                       (PROVIDER_ROSTER, MSSQL_TABLE_MEMORY_TEST))
 MSSQL_AGENT_TESTS = MSSQL_NATIVE_CAPTURES + "jobs::"
 MSSQL_CDC_TESTS = MSSQL_NATIVE_CAPTURES + "cdc::"
 # Needs the settings of dev/measure_investigations.py, which runs it on a server of its own.

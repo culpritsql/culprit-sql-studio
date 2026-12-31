@@ -2013,10 +2013,11 @@ share it wait.
   group.
 - All other reads and investigations wait 60 seconds, and twice as long after each further refusal, up to 15 minutes.
   A refusal more than 15 minutes after the last wait ended counts as the first one again.
-- Activity polls don't ask for the load. They go on every minute, and a good one ends no wait. On a test server with up
-  to 1,000 sessions to show, one took up to 56 ms of CPU, and up to 144 ms the first time. It read nothing from disk,
-  wrote no log and reserved no query memory. On SQL Server 2017, one of 15 polls read 24 pages. Polls go on while the disk
-  is busy too, because they find whoever keeps it busy.
+- Activity polls don't ask for the load. They go on every minute, and a good one ends no wait. On test servers of SQL
+  Server 2017, 2019, 2022 and 2025 with up to 1,000 sessions to show, one took up to 185 ms of CPU, and up to 362 ms the
+  first time. The answer about a whole server took up to 1.1 seconds, on SQL Server 2025. No poll wrote to the log or
+  reserved query memory. One of them read 24 pages from disk, and all others none. Polls go on while the disk is busy too,
+  because they find whoever keeps it busy.
 - A limit belongs to one resource: CPU, workers, data reads, writes to the log, memory grants or the memory of the
   server. It stops a read only if the read adds to that resource, and the wait that follows holds up only such reads.
   Every read uses CPU and memory of the server, so these two stop every read that asks for its load. What else a read

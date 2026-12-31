@@ -18,7 +18,7 @@ pub(crate) fn projections(build: impl Fn(IdentityDetail, Availability) -> String
 
 /// What those sessions do that a poll or a follow-up chose.
 pub(crate) fn chosen_sessions(admission: Admission) -> Vec<String> {
-    page_requests(admission, |identity, reads| sql::chosen_sessions(identity, request_fields(reads)))
+    page_requests(admission, sql::chosen_sessions)
 }
 
 pub(crate) fn load_and_final_proof(detail: crate::local_source::Detail) -> [String; 3] {
@@ -37,10 +37,6 @@ fn page_servers(admission: Admission) -> &'static [Availability] {
         }
         _ => &[Availability::NotApplicable],
     }
-}
-
-const fn request_fields(page_server_reads: Availability) -> sql::RequestFields {
-    sql::RequestFields { page_server_reads, statement_names: true }
 }
 
 /// Azure SQL Database is asked for the request in the plain form too. The proof around the read names the database.

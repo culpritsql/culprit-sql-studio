@@ -34,7 +34,7 @@ pub(super) async fn final_proof<R: SqlServerSession>(
     let owner = if initial.activity.edition == crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE {
         read_again(reader, initial, detail).await?.0
     } else {
-        crate::local_source::instance_batch::recheck(&mut reader.io, &reader.host, reader.port, detail).await?
+        crate::local_source::instance_batch::recheck(&mut reader.io, &reader.host, reader.port, detail).await?.0
     };
     initial.check_transport(reader.connection_generation())?;
     Ok(owner)

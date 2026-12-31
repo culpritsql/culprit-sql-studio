@@ -437,20 +437,20 @@ fn a_database_has_its_name_from_any_row_that_knows_it() {
 /// that have it.
 #[test]
 fn neither_statement_of_a_poll_or_of_a_lock_wait_asks_for_workspace_memory() {
-    use crate::activity::reads::{held::blocking::output_context, sql};
-    let fields = sql::RequestFields::COMMON;
+    use crate::activity::reads::{held::blocking::output_context, page_server_reads::Availability, sql};
+    let page_server_reads = Availability::Unknown;
     for identity in [IdentityDetail::Endpoint, IdentityDetail::AzureDatabase] {
         for statement in [
             query(Some(identity)),
             query(None),
-            sql::chosen_sessions(identity, fields),
-            output_context::statement(identity, fields),
+            sql::chosen_sessions(identity, page_server_reads),
+            output_context::statement(identity, page_server_reads),
         ] {
             for costly in ["ORDER BY", "GROUP BY", "DISTINCT", "OVER(", "MERGE JOIN", "HASH", " UNION "] {
                 assert!(!statement.contains(costly), "{costly} in {statement}");
             }
         }
-        let details = sql::chosen_sessions(identity, fields);
+        let details = sql::chosen_sessions(identity, page_server_reads);
         assert!(details.contains(sql::LOOP_JOINS_ONLY) && details.contains("SUBSTRING(@P3,s.session_id,1)='1'"));
     }
 }

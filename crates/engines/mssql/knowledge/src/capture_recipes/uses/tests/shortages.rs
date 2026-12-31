@@ -1,6 +1,7 @@
 //! What Culprit asks while a server is short of something, for each resource that a limit measures.
 //!
 //! A question that makes the shortage worse is stopped by the same limit, and then nobody says what causes it.
+use super::WORK;
 use crate::{
     capture_recipes::{CaptureRead, DECLARED},
     platform::{ENGINE_EDITION_AZURE_SQL_DATABASE, ENGINE_EDITION_ENTERPRISE, INSTANCE_RESOURCE_EDITIONS},
@@ -14,7 +15,7 @@ use culprit_model::{
     MeasuredLoad, SharedResourceKind,
 };
 use culprit_protocol::{RecipePurpose, recipes::RecipeSubject};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 const DOCS: &str = include_str!("../../../../../../../../docs/collector.md");
 
@@ -35,8 +36,6 @@ struct Shortage {
     on_azure: Answer,
     on_own_server: Answer,
 }
-
-const WORK: &str = "mssql.current-request-work";
 
 const SHORTAGES: [Shortage; 6] = [
     Shortage { resource: Cpu, says: "CPU", on_azure: By(&[WORK]), on_own_server: By(&[WORK]) },
@@ -100,11 +99,15 @@ fn wrong(shortage: &Shortage, answer: &Answer, edition: i64, is_measured: bool) 
 
 #[test]
 fn cold_costs_gate_data_reads_and_the_full_lock_and_worker_queries_also_wait_for_the_log() {
-    let measured: super::Measured = serde_json::from_str(super::MEASURED).unwrap();
-    for (id, read) in &measured.reads {
-        let from_disk = read.sizes.values().any(|cost| cost.physical_reads.max(cost.cold_physical_reads) > 0);
-        let uses = question(id).uses;
-        assert_eq!(uses.added().waits_for(DataReads), from_disk && uses.at_busy_disk.is_none(), "{id}");
+    let mut from_disk = BTreeMap::new();
+    for (id, read) in super::measured().into_values().flat_map(|measured| measured.reads) {
+        let of_this = read.sizes.values().any(|cost| cost.physical_reads.max(cost.cold_physical_reads) > 0);
+        *from_disk.entry(id).or_insert(false) |= of_this;
+    }
+    for (id, from_disk) in from_disk {
+        let uses = question(&id).uses;
+        let waits = from_disk && uses.at_busy_disk.is_none();
+        assert_eq!(uses.added().waits_for(DataReads), waits, "{id}");
     }
     // Whoever causes one of these shortages is found through these two, so they may not add to it.
     for id in ["mssql.activity", "mssql.instance-activity"] {

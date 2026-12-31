@@ -8,17 +8,17 @@ use culprit_model::{Result, SharedResourceKind, error::SourceRefusal, error_deta
 use culprit_mssql::platform::ENGINE_EDITION_AZURE_SQL_DATABASE;
 use culprit_mssql_provider::{
     MssqlProvider,
-    capture_recipes::{CaptureRead, DECLARED},
-    native_test_support::scripted::recorded::{self, Product, Recorded},
+    capture_recipes::{CaptureRead, DECLARED, releases},
+    native_test_support::scripted::recorded::{self, Recorded},
 };
 use culprit_protocol::{RecipePurpose, SourceDomain, recipes::RecipeSubject};
 use futures_util::FutureExt;
 use state::fixtures;
 use std::panic::AssertUnwindSafe;
 
-/// Nobody approves a read on the oldest server without a person who asks for it.
+/// The built-in approval covers every release that Microsoft maintains. On an older one a person has to ask.
 pub(super) fn is_approved(server: &Recorded) -> bool {
-    server.product != Product::SqlServer2012
+    releases::is_approved(server.product.release())
 }
 
 /// One provider for each kind of server that answers the capture in its own way. Each binds another approval.

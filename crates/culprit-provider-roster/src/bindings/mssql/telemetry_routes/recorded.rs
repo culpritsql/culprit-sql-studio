@@ -32,7 +32,7 @@ use culprit_mssql::{
 };
 use culprit_mssql_provider::{
     MssqlProvider,
-    capture_recipes::{CaptureRead, DECLARED, Reader},
+    capture_recipes::{CaptureRead, DECLARED, Reader, Uses},
     native_test_support::scripted::recorded::{
         Asked, Lacks, Needed,
         OnlyRead::{IsACopy, IsASnapshot, IsSetSo},
@@ -553,17 +553,48 @@ async fn a_text_depends_on_the_columns_that_the_server_itself_has() {
 /// The releases of the servers that the live jobs start.
 const LIVE_RELEASES: [i64; 4] = [14, 15, 16, 17];
 
+/// A collector starts these by itself, and nobody has measured on any release what they cost. A new read can't join them:
+/// it needs its numbers first.
+const STARTED_WITHOUT_NUMBERS: &[&str] = &[
+    "mssql.check-constraints",
+    "mssql.cleanup",
+    "mssql.columns",
+    "mssql.foreign-keys",
+    "mssql.index-operations",
+    "mssql.indexes",
+    "mssql.instance-wait-counters",
+    "mssql.missing-indexes",
+    "mssql.objects",
+    "mssql.operational",
+    "mssql.partitions",
+    "mssql.query-history",
+    "mssql.replication",
+    "mssql.settings",
+    "mssql.statistics",
+    "mssql.tables",
+    "mssql.triggers",
+];
+
+/// Not every read asks the list of the approved releases, so this opens each one as a collector does. The numbers of one
+/// release count for the others too, until they have their own.
+#[tokio::test]
+async fn a_read_that_a_collector_starts_on_a_release_has_numbers_or_is_named_as_one_without() {
+    let mut started = BTreeSet::new();
+    for major in LIVE_RELEASES {
+        let (on_this, wrong) = answers_to(OpenedBy::ACollector, major).await;
+        assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
+        started.extend(on_this);
+    }
+    let has_numbers = |id: &str| DECLARED.iter().any(|read| read.id == id && read.uses != Uses::UNMEASURED);
+    let without: Vec<_> = started.into_iter().filter(|id| !has_numbers(id)).collect();
+    assert_eq!(without, STARTED_WITHOUT_NUMBERS);
+}
+
 const SOMEBODY: &str = "somebody";
 const A_COLLECTOR: &str = "a collector";
 
 /// What not every release answers that Microsoft maintains: who asks, the reads, where nobody gets an answer, and why.
 const NOT_ON: &[(&str, &[&str], &[i64], &str)] = &[
-    (
-        SOMEBODY,
-        &["mssql.blocking", "mssql.blocking-statements"],
-        &[14, 15],
-        "nobody has asked an older server than SQL Server 2022 yet",
-    ),
     (
         SOMEBODY,
         &[

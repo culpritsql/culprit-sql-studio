@@ -2,7 +2,7 @@ use crate::activity::MssqlActivityPoint;
 use crate::activity::reads::held::fixture::{baseline_reader, census_row, reader, reader_of_moments, replace};
 use crate::activity::reads::held::{ActivityRecord, rows, telemetry::participants::census_budget};
 use crate::activity::reads::roster::{self, Roster};
-use crate::activity::reads::{IdentityDetail, sql};
+use crate::activity::reads::{IdentityDetail, page_server_reads::Availability, sql};
 use crate::activity::session_context::{
     MssqlIdleSessionConnection, MssqlRequestExecution, MssqlSessionContext, MssqlSessionTransaction,
 };
@@ -158,7 +158,6 @@ fn an_idle_session_keeps_its_open_transaction_and_has_no_request() {
     assert_eq!(read.transaction.as_ref().map(|open| (open.id.as_str(), open.opened_by_user)), Some(("77", Some(true))));
 }
 
-/// The initial read of the source decides which columns the poll may ask for.
 async fn poll_of(major: i64) -> (String, bool) {
     let version = |row: &NativeRow| replace(row, &[("major", Val::Int(major))]);
     let platform = replace(&crate::instance::fixture::metadata(), &[("major", Val::Text(major.to_string()))]);
@@ -174,15 +173,11 @@ async fn poll_of(major: i64) -> (String, bool) {
 }
 
 #[tokio::test]
-async fn an_old_server_is_never_asked_for_columns_that_it_lacks() {
-    let (query, sampled) = poll_of(11).await;
-    assert!(sampled);
-    assert!(!query.contains("r.statement_sql_handle") && !query.contains("r.statement_context_id"), "{query}");
-    assert!(query.contains("CAST(NULL AS varchar(128)) AS request_statement_handle"));
-    assert!(query.contains("r.transaction_id AS request_transaction_id"));
-    for major in [12, 16] {
+async fn a_poll_asks_every_release_what_query_store_calls_a_running_statement() {
+    for major in [14, 16, 17] {
         let (query, sampled) = poll_of(major).await;
         assert!(sampled);
+        assert!(query.contains("r.transaction_id AS request_transaction_id"));
         assert!(query.contains("CONVERT(varchar(128),r.statement_sql_handle,2) AS request_statement_handle"));
         assert!(query.contains("r.statement_context_id AS request_statement_context"));
     }
@@ -203,12 +198,10 @@ async fn a_reserved_memory_that_can_not_be_right_is_only_missing() {
 /// Without this handle nobody finds the plan of a request that its client gave up on.
 #[test]
 fn a_poll_asks_for_the_plan_handle_of_long_requests_alone() {
-    for statement_names in [true, false] {
-        let columns = crate::activity::reads::session_context::columns(statement_names);
-        let (before, after) = columns.split_once(" END AS request_plan_handle").unwrap();
-        assert!(before.ends_with("CASE WHEN r.total_elapsed_time>=10000 THEN CONVERT(varchar(128),r.plan_handle,2)"));
-        assert!(!after.contains("plan_handle"));
-    }
+    let columns = crate::activity::reads::session_context::columns();
+    let (before, after) = columns.split_once(" END AS request_plan_handle").unwrap();
+    assert!(before.ends_with("CASE WHEN r.total_elapsed_time>=10000 THEN CONVERT(varchar(128),r.plan_handle,2)"));
+    assert!(!after.contains("plan_handle"));
 }
 
 #[test]
@@ -526,7 +519,7 @@ fn current_request_database_context_survives_an_unavailable_sql_locator_and_diff
         assert_eq!(native.session_database_name.as_deref(), Some("session-default"));
         assert_eq!(native.request_database_id.as_deref(), expected);
     }
-    let sql = sql::chosen_sessions(IdentityDetail::Endpoint, sql::RequestFields::COMMON);
+    let sql = sql::chosen_sessions(IdentityDetail::Endpoint, Availability::Unknown);
     assert!(sql.contains("s.database_id AS session_database_id"));
     assert!(sql.contains("CASE WHEN s.database_id>0 THEN DB_NAME(s.database_id) END AS session_database_name"));
     assert!(sql.contains("r.database_id AS request_database_id"));
