@@ -14,10 +14,12 @@ SELECT hostName() AS node, query_id, initial_query_id, toString(type) AS outcome
     if(is_read_to_its_end AND is_whole, normalized, '') AS statement, toUInt8(is_whole) AS statement_complete,
     toUInt8(is_read_to_its_end) AS statement_closed
 FROM system.query_log
-PREWHERE event_date >= toDate({ended:DateTime64(6, 'UTC')}, timezone()) AND event_date <= toDate({ended:DateTime64(6, 'UTC')}, timezone())
-WHERE hostName() = {node:String} AND query_id = {query_id:String}
-    AND query_start_time_microseconds = {started:DateTime64(6, 'UTC')}
-    AND event_time = toDateTime({ended:DateTime64(6, 'UTC')}) AND event_time_microseconds = {ended:DateTime64(6, 'UTC')}
-    AND is_initial_query = 1 AND databases = [currentDatabase()]
+PREWHERE event_date >= toDate({ended_from:DateTime64(6, 'UTC')}, timezone()) AND event_date <= toDate({ended_until:DateTime64(6, 'UTC')}, timezone())
+    AND event_time >= toDateTime({ended_from:DateTime64(6, 'UTC')}) AND event_time <= toDateTime({ended_until:DateTime64(6, 'UTC')})
+    AND query_id = {query_id:String}
+WHERE hostName() = {node:String}
+    AND query_start_time_microseconds >= {started_from:DateTime64(6, 'UTC')} AND query_start_time_microseconds <= {started_until:DateTime64(6, 'UTC')}
+    AND event_time_microseconds >= {ended_from:DateTime64(6, 'UTC')} AND event_time_microseconds <= {ended_until:DateTime64(6, 'UTC')}
+    AND is_initial_query = 1 AND has(databases, currentDatabase())
     AND type IN ('QueryFinish', 'ExceptionWhileProcessing', 'ExceptionBeforeStart') AND NOT match(query_id, {culprit_id_pattern:String}) AND NOT startsWith(query, '/* culprit */')
 LIMIT 2

@@ -33,8 +33,11 @@ pub const FAILED_QUERY: Responsibility = Responsibility::OneOf {
     unknown: || message!("who.clickhouse.failed"),
 };
 
-/// The server failed at work that a query had left to it, and the row of that doesn't name the query's client.
-pub const FAILED_LATER: Responsibility = Responsibility::Unnamed { missing: || message!("who.clickhouse.failed") };
+/// A query was slow, or slower than before.
+pub const SLOW_QUERY: Responsibility = Responsibility::OneOf {
+    who: &[Suspect::Statement(StatementEvidence::MeasuredWork)],
+    unknown: || message!("who.clickhouse.slow"),
+};
 
 /// A query waited for something that others had.
 pub const WAITING_QUERY: Responsibility = Responsibility::OneOf {

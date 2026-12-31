@@ -37,7 +37,8 @@ const INSERTS: &str = "The table is known. Which inserts made so many parts isn'
 const NETWORK: &str = "A server couldn't reach another one or Keeper. No query of this database does that.";
 /// What it says for a query that waited.
 const WAITED: &str = "ClickHouse says how long the query waited. It doesn't say which other query had what it needed.";
-const SLOW: &str = "The server measured how long this statement took. It doesn't say what made it slow.";
+const SLOW: &str =
+    "The log says how long the query took. It doesn't show that the query did this work itself, or what it waited for.";
 /// A query that did too much itself, and one that only had the trouble.
 const DID_IT: &str = "This statement is responsible for this work, which the server measured.";
 const HAD_IT: &str = "This statement waited, failed or was slow.";
@@ -245,13 +246,28 @@ const OF_TABLES: &[Of<OfTables>] = &[
     ("ReplicaSessionExpired", OfTables::ReplicaLostItsSession, "A replica lost its Keeper session", &[NETWORK]),
     ("ReplicaDelay", OfTables::ReplicaIsLate, "A replica reported at least five minutes of delay", &[UNFINISHED]),
     ("DistributedSendBlocked", OfTables::SendingIsBlocked, "A distributed insert queue is blocked", &[UNFINISHED]),
-    ("AsyncInsertFailure", OfTables::InsertsFailLater, "An asynchronous insert failed", &[FAILED]),
-    ("MaterializedViewFailure", OfTables::ViewFails, "A materialized view failed during an insert", &[FAILED]),
+];
+
+/// Another log than the one of queries shows them, and names the run.
+const OF_A_RUN: &[Of<OfTables>] = &[
+    (
+        "DistributedQueryRegression",
+        OfTables::QueryGotSlower,
+        "A distributed query family took longer on the coordinator",
+        &[SLOW, HAD_IT, QUERY, BY],
+    ),
+    ("AsyncInsertFailure", OfTables::InsertsFailLater, "An asynchronous insert failed", &[FAILED, HAD_IT, QUERY, BY]),
+    (
+        "MaterializedViewFailure",
+        OfTables::ViewFails,
+        "A materialized view failed during an insert",
+        &[FAILED, HAD_IT, QUERY, BY],
+    ),
     (
         "SlowMaterializedView",
         OfTables::ViewIsSlow,
         "A materialized view took at least one second to process an insert",
-        &[SLOW],
+        &[DID_IT, QUERY, BY],
     ),
 ];
 
@@ -279,12 +295,12 @@ pub fn troubles() -> Vec<Trouble> {
         who,
         ..trouble(kind, OPERATIONAL, Wrong::Tables(wrong))
     });
-    let slower = Trouble {
-        title: "A distributed query family took longer on the coordinator",
-        who: &[SLOW, HAD_IT, QUERY, BY],
+    let of_a_run = OF_A_RUN.iter().map(|&(kind, wrong, title, who)| Trouble {
+        title,
+        who,
         asks: &[ONE_RUN],
-        ..trouble("DistributedQueryRegression", OPERATIONAL, Wrong::Tables(OfTables::QueryGotSlower))
-    };
+        ..trouble(kind, OPERATIONAL, Wrong::Tables(wrong))
+    });
     let running = Trouble {
         title: "Long-running request observation",
         who: &["Session shop"],
@@ -301,7 +317,7 @@ pub fn troubles() -> Vec<Trouble> {
         stages: ONE_OF_SEVEN_HOURS,
         ..trouble("HeavyStatement", OPERATIONAL, Wrong::Busy)
     };
-    failed.chain(slow).chain(of_the_node).chain(of_tables).chain([slower, busy, running]).collect()
+    failed.chain(slow).chain(of_the_node).chain(of_tables).chain(of_a_run).chain([busy, running]).collect()
 }
 
 fn trouble(kind: &'static str, shown_by: &'static str, wrong: Wrong) -> Trouble {
@@ -322,11 +338,17 @@ fn trouble(kind: &'static str, shown_by: &'static str, wrong: Wrong) -> Trouble 
 }
 
 async fn start(wrong: Wrong, clock: Clock) -> Running {
-    let (unknown, answered) = (UnknownStatements::default(), Answered::default());
+    let (unknown, answered, limits) = (UnknownStatements::default(), Answered::default(), Limits::default());
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
-    let served =
-        Arc::new(Served { wrong, clock, unknown: unknown.clone(), answered: answered.clone(), last: Mutex::default() });
+    let served = Arc::new(Served {
+        wrong,
+        clock,
+        unknown: unknown.clone(),
+        answered: answered.clone(),
+        limits: limits.clone(),
+        last: Mutex::default(),
+    });
     let accepts = tokio::spawn(async move {
         while let Ok((socket, _)) = listener.accept().await {
             let served = Arc::clone(&served);
@@ -340,6 +362,8 @@ async fn start(wrong: Wrong, clock: Clock) -> Running {
         accepts,
         #[cfg(test)]
         answered,
+        #[cfg(test)]
+        limits,
     };
     Running { port, dialled: Dialled::ByItself, unknown, server: Box::new(server) }
 }
@@ -347,12 +371,16 @@ async fn start(wrong: Wrong, clock: Clock) -> Running {
 /// Each statement, with the values that it had the last time, and its answer to them.
 type Answers = BTreeMap<String, (BTreeMap<String, String>, Vec<Value>)>;
 type Answered = Arc<Mutex<Answers>>;
+/// The rows and the bytes that each statement may read, as the client has sent them.
+type Limits = Arc<Mutex<BTreeMap<String, [String; 2]>>>;
 
 /// A server that has a trouble.
 struct Scripted {
     accepts: JoinHandle<()>,
     #[cfg(test)]
     answered: Answered,
+    #[cfg(test)]
+    limits: Limits,
 }
 
 impl Drop for Scripted {
@@ -366,6 +394,7 @@ struct Served {
     clock: Clock,
     unknown: UnknownStatements,
     answered: Answered,
+    limits: Limits,
     last: Mutex<ServerTime>,
 }
 
@@ -376,6 +405,8 @@ impl Served {
             self.unknown.note(&asked.sql);
             return None;
         };
+        let limits = ["max_rows_to_read", "max_bytes_to_read"].map(|name| asked.setting(name).to_owned());
+        self.limits.lock().unwrap().insert(asked.sql.clone(), limits);
         self.answered.lock().unwrap().insert(asked.sql.clone(), (asked.values(), rows.clone()));
         Some(rows)
     }

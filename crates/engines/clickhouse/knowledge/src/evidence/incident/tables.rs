@@ -42,7 +42,7 @@ pub const MUTATION_FAILURE: ClickHouseKind = ClickHouseKind {
         title: || message!("provider.clickhouse.incident.mutationfailure.title"),
         next_step: || message!("provider.clickhouse.incident.mutationfailure.followup"),
         severity: Severity::Medium,
-        by_the_query: false,
+        own_work: ItsOwnWork::No,
     },
 };
 
@@ -60,7 +60,7 @@ pub const REPLICA_SESSION_EXPIRED: ClickHouseKind = ClickHouseKind {
         title: || message!("provider.clickhouse.incident.replicasessionexpired.title"),
         next_step: || message!("provider.clickhouse.incident.replicasessionexpired.followup"),
         severity: Severity::High,
-        by_the_query: false,
+        own_work: ItsOwnWork::No,
     },
 };
 
@@ -78,7 +78,7 @@ pub const REPLICA_READ_ONLY: ClickHouseKind = ClickHouseKind {
         title: || message!("provider.clickhouse.incident.replicareadonly.title"),
         next_step: || message!("provider.clickhouse.incident.replicareadonly.followup"),
         severity: Severity::High,
-        by_the_query: false,
+        own_work: ItsOwnWork::No,
     },
 };
 
@@ -98,7 +98,7 @@ pub const REPLICA_DELAY: ClickHouseKind = ClickHouseKind {
         title: || message!("provider.clickhouse.incident.lag.title"),
         next_step: || message!("provider.clickhouse.incident.lag.followup"),
         severity: Severity::Medium,
-        by_the_query: false,
+        own_work: ItsOwnWork::No,
     },
 };
 
@@ -128,7 +128,7 @@ pub const REPLICATION_RETRY: ClickHouseKind = ClickHouseKind {
         title: || message!("provider.clickhouse.incident.replicationretry.title"),
         next_step: || message!("provider.clickhouse.incident.replicationretry.followup"),
         severity: Severity::Medium,
-        by_the_query: false,
+        own_work: ItsOwnWork::No,
     },
 };
 
@@ -148,7 +148,7 @@ pub const DISTRIBUTED_SEND_BLOCKED: ClickHouseKind = ClickHouseKind {
         title: || message!("provider.clickhouse.incident.distributed.title"),
         next_step: || message!("provider.clickhouse.incident.distributed.followup"),
         severity: Severity::High,
-        by_the_query: false,
+        own_work: ItsOwnWork::No,
     },
 };
 
@@ -158,9 +158,9 @@ pub const DISTRIBUTED_SEND_BLOCKED: ClickHouseKind = ClickHouseKind {
 pub const ASYNC_INSERT_FAILURE: ClickHouseKind = ClickHouseKind {
     of: TroubleOf::Database,
     opened_by: crate::questions::OPERATIONAL,
-    asks: Asks::OwnReport,
+    asks: RECORDED_EXECUTION,
     limit: IncidentLimit::SAME_EVENT,
-    responsible: who::FAILED_LATER,
+    responsible: who::FAILED_QUERY,
     names: &[],
     over: IncidentRecovery::Listed(AfterRestart::GoesOn),
     shown_by: |row| {
@@ -172,16 +172,16 @@ pub const ASYNC_INSERT_FAILURE: ClickHouseKind = ClickHouseKind {
         title: || message!("provider.clickhouse.incident.asyncinsertfailure.title"),
         next_step: || message!("provider.clickhouse.incident.asyncinsertfailure.followup"),
         severity: Severity::Medium,
-        by_the_query: false,
+        own_work: ItsOwnWork::No,
     },
 };
 
 pub const MATERIALIZED_VIEW_FAILURE: ClickHouseKind = ClickHouseKind {
     of: TroubleOf::Database,
     opened_by: crate::questions::OPERATIONAL,
-    asks: Asks::OwnReport,
+    asks: RECORDED_EXECUTION,
     limit: IncidentLimit::SAME_EVENT,
-    responsible: who::FAILED_LATER,
+    responsible: who::FAILED_QUERY,
     names: &[],
     over: IncidentRecovery::Listed(AfterRestart::GoesOn),
     shown_by: |row| {
@@ -192,16 +192,16 @@ pub const MATERIALIZED_VIEW_FAILURE: ClickHouseKind = ClickHouseKind {
         title: || message!("provider.clickhouse.incident.view_failure.title"),
         next_step: || message!("provider.clickhouse.incident.view_failure.followup"),
         severity: Severity::Medium,
-        by_the_query: false,
+        own_work: ItsOwnWork::No,
     },
 };
 
 pub const SLOW_MATERIALIZED_VIEW: ClickHouseKind = ClickHouseKind {
     of: TroubleOf::Database,
     opened_by: crate::questions::OPERATIONAL,
-    asks: Asks::OwnReport,
+    asks: RECORDED_EXECUTION,
     limit: IncidentLimit::SAME_EVENT,
-    responsible: culprit_check_kit::who::SLOW_STATEMENT,
+    responsible: who::SLOW_QUERY,
     names: &[],
     over: IncidentRecovery::Listed(AfterRestart::GoesOn),
     shown_by: |row| {
@@ -212,7 +212,7 @@ pub const SLOW_MATERIALIZED_VIEW: ClickHouseKind = ClickHouseKind {
         title: || message!("provider.clickhouse.incident.view_slow.title"),
         next_step: || message!("provider.clickhouse.incident.view_slow.followup"),
         severity: Severity::Medium,
-        by_the_query: false,
+        own_work: ItsOwnWork::IfItsRunSaysSo,
     },
 };
 
@@ -221,7 +221,7 @@ pub const DISTRIBUTED_QUERY_REGRESSION: ClickHouseKind = ClickHouseKind {
     opened_by: crate::questions::OPERATIONAL,
     asks: RECORDED_EXECUTION,
     limit: IncidentLimit::SLOWER,
-    responsible: culprit_check_kit::who::SLOW_STATEMENT,
+    responsible: who::SLOW_QUERY,
     names: &[],
     over: IncidentRecovery::Listed(AfterRestart::GoesOn),
     shown_by: |row| {
@@ -232,6 +232,6 @@ pub const DISTRIBUTED_QUERY_REGRESSION: ClickHouseKind = ClickHouseKind {
         title: || message!("provider.clickhouse.incident.regression.title"),
         next_step: || message!("provider.clickhouse.incident.regression.followup"),
         severity: Severity::Medium,
-        by_the_query: false,
+        own_work: ItsOwnWork::IfItsRunSaysSo,
     },
 };

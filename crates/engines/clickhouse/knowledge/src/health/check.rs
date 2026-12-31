@@ -190,7 +190,7 @@ pub(crate) fn decision(case: Case) -> Decision<Case> {
         },
         facts: FindingFacts {
             catalog_refs: case.relations(),
-            query_part: case.query.is_some().then(|| case.incident.part_of_the_query()),
+            query_part: case.query.is_some().then(|| case.incident.part_of_the_query(None)),
             ..Default::default()
         },
         rate_basis: Default::default(),

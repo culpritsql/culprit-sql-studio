@@ -45,7 +45,7 @@ pub const GLOBAL_WORKER_QUEUE_DELAY: ClickHouseKind = ClickHouseKind {
         title: || message!("provider.clickhouse.pressure.worker_queue.title"),
         next_step: || message!("provider.clickhouse.pressure.worker_queue.followup"),
         severity: Severity::Medium,
-        by_the_query: false,
+        own_work: ItsOwnWork::No,
     },
 };
 

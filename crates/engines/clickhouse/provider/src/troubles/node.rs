@@ -312,11 +312,21 @@ fn asked_run(look: &Look, [id, started, ended]: [&str; 3]) -> Option<Run> {
     (run.id == look.asked.value(id) && ended - run.lasted == look.time(started)).then_some(run)
 }
 
-/// The one run that somebody asks about.
+/// The one run that somebody asks about. Another log can name it without its times.
 fn execution(look: &Look) -> Vec<Value> {
-    let Some(run) = asked_run(look, ["query_id", "started", "ended"]) else { return vec![] };
+    let [started, ended] = [["started_from", "started_until"], ["ended_from", "ended_until"]]
+        .map(|times| times.map(|name| look.time(name)))
+        .map(|[from, until]| from..=until);
+    let is_asked = |run: &Run| {
+        run.id == look.asked.value("query_id")
+            && started.contains(&(run.ended - run.lasted))
+            && ended.contains(&run.ended)
+    };
+    let mut runs = look.runs_between(*ended.start(), *ended.end() + Duration::from_micros(1));
+    let Some(run) = runs.find(is_asked) else { return vec![] };
     let ((started, ended), (outcome, code, name)) = (run.us(), look.outcome(&run));
-    let mut profile = json!({ "SelectedParts": 6, "UserTimeMicroseconds": 76_000, "SystemTimeMicroseconds": 4_000 });
+    let cpu_us = if look.is(OfTables::ViewIsSlow) { run.ms() * 900 } else { 76_000 };
+    let mut profile = json!({ "SelectedParts": 6, "UserTimeMicroseconds": cpu_us, "SystemTimeMicroseconds": 4_000 });
     if let Wrong::Slow(event) = look.wrong {
         profile[event.native_name()] = event.minimum().into();
     }

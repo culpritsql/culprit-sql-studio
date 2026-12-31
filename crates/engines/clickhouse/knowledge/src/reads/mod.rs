@@ -347,7 +347,8 @@ reads! {
     [include_str!("sql/async_inserts.sql")], log(2_000_000);
     RecordedExecution: CLICKHOUSE_EXECUTION, catalog_key!("provider.clickhouse.source.execution"), [],
     "SELECT ON system.query_log",
-    ExecutionRow => ClickHouseExecution, RecordedRequest, Recorded, 1, Observation, [include_str!("sql/execution.sql")];
+    ExecutionRow => ClickHouseExecution, RecordedRequest, Recorded, 1, Observation,
+    [include_str!("sql/execution.sql")], log(15_000_000);
     QueryMetrics: CLICKHOUSE_QUERY_METRICS, catalog_key!("provider.clickhouse.source.query_metrics"), [],
     "SELECT ON system.query_metric_log",
     ClickHouseQuerySample => ClickHouseQuerySample, RecordedRequest, Recorded, 128, Observation,

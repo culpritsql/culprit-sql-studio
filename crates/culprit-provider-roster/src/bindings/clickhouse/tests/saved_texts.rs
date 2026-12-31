@@ -30,6 +30,7 @@ pub(super) async fn verify_saved_texts(
         let selection = selection_of(Box::new(ClickHouseInvestigation {
             target: snapshot.identity.clone().unwrap(),
             request: run,
+            mentioned: None,
             earlier_request: None,
             table: None,
         }));

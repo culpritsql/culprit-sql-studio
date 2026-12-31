@@ -203,6 +203,7 @@ fn a_recipe_declares_exactly_the_statements_that_its_captures_send() {
         CaptureSelection::Operational(Some(Box::new(ClickHouseInvestigation {
             target: fixture().target("localhost", 8123),
             request: insert(1_767_322_900_000_000),
+            mentioned: None,
             table: table.map(Into::into),
             earlier_request,
         })))
@@ -312,6 +313,7 @@ fn a_followup_that_reads_only_logs_does_not_spend_a_query_on_table_visibility() 
     let selection = CaptureSelection::Operational(Some(Box::new(ClickHouseInvestigation {
         target: fixture().target("localhost", 8123),
         request: insert(1_767_322_900_000_000),
+        mentioned: None,
         table: None,
         earlier_request: None,
     })));

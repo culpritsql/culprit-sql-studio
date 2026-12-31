@@ -18,19 +18,22 @@ impl<S: Session> CaptureReader<S> {
         if target != &focus.target {
             return Err(CollectionStop::SourceChanged.error());
         }
-        let request = &focus.request;
         self.effort.charge()?;
+        let [began, ended] = focus.times();
         let mut asked = vec![
             reads::profile_events(),
             ("endpoint_labels", self.client.endpoint_labels().into()),
-            ("node", request.node.clone()),
-            ("query_id", request.query_id.clone()),
-            ("started", parameter(timestamp(request.started_us)?)),
-            ("ended", parameter(timestamp(request.ended_us)?)),
+            ("node", focus.request.node.clone()),
+            ("query_id", focus.request.query_id.clone()),
+            ("started_from", parameter(timestamp(*began.start())?)),
+            ("started_until", parameter(timestamp(*began.end())?)),
+            ("ended_from", parameter(timestamp(*ended.start())?)),
+            ("ended_until", parameter(timestamp(*ended.end())?)),
         ];
         asked.extend(reads::query_log::whole_texts());
+        let read = reads::RecordedExecution::READ;
         let rows: Vec<reads::ExecutionRow> =
-            self.client.rows(reads::RecordedExecution::READ.statements[0], asked).await?;
+            reads::decode_response(&self.client.query(read.statements[0], asked, read.reach).await?)?;
         if rows.len() > 1 {
             return Err(CollectionStop::InvalidPage.error());
         }
@@ -38,7 +41,8 @@ impl<S: Session> CaptureReader<S> {
             return Err(CollectionStop::RetentionGap.error());
         };
         let exception = row.exception_name.clone();
-        let point = row.observation(request)?;
+        let point = row.observation(focus)?;
+        let request = &point.focus.clone();
         let tables = point.tables.clone();
         let family = point.family.clone();
         let mut out = CapturedSamples::default();

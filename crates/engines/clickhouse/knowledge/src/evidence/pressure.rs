@@ -85,7 +85,7 @@ pub const SUSTAINED_CPU: ClickHouseKind = ClickHouseKind {
         title: || message!("provider.clickhouse.pressure.cpu.title"),
         next_step: || message!("provider.clickhouse.pressure.cpu.followup"),
         severity: Severity::Medium,
-        by_the_query: false,
+        own_work: ItsOwnWork::No,
     },
 };
 
@@ -102,7 +102,7 @@ pub const LOW_MEMORY_HEADROOM: ClickHouseKind = ClickHouseKind {
         title: || message!("provider.clickhouse.pressure.memory.title"),
         next_step: || message!("provider.clickhouse.pressure.memory.followup"),
         severity: Severity::Medium,
-        by_the_query: false,
+        own_work: ItsOwnWork::No,
     },
 };
 
@@ -119,7 +119,7 @@ pub const GROWING_MERGE_QUEUE: ClickHouseKind = ClickHouseKind {
         title: || message!("provider.clickhouse.pressure.merges.title"),
         next_step: || message!("provider.clickhouse.pressure.merges.followup"),
         severity: Severity::Medium,
-        by_the_query: false,
+        own_work: ItsOwnWork::No,
     },
 };
 

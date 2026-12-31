@@ -155,7 +155,7 @@ pub fn recorded_meaning<'a>(
     };
     let statement = point.query().map(|identity| {
         let text = text_of(&identity);
-        MeantStatement { identity, part: incident.part_of_the_query(), text }
+        MeantStatement { identity, part: incident.part_of_the_query(None), text }
     });
     let beside = others.iter().filter_map(|(place, other)| Some((*place, context_label(point, other)?)));
     Some(RecordedMeaning {
@@ -168,14 +168,23 @@ pub fn recorded_meaning<'a>(
     })
 }
 
-/// What the log says about the one run that an incident of this kind happened to. `None` for every other row.
-pub fn recorded_run(incident: ClickHouseIncident, point: &ClickHouseObservation, place: usize) -> Option<RecordedRun> {
+/// What the log says about the one run that somebody asked for because of this kind of incident. `None` for every other row.
+pub fn recorded_run(
+    incident: ClickHouseIncident,
+    asked: &ClickHouseInvestigation,
+    point: &ClickHouseObservation,
+    place: usize,
+) -> Option<RecordedRun> {
     let ClickHouseObservation::Execution(run) = point else { return None };
     let at = |us| DateTime::<Utc>::from_timestamp_micros(us).map(crate::reads::instant);
     let text = run.statement.clone().map(|text| (place, text));
     Some(RecordedRun {
         place,
-        statement: MeantStatement { identity: point.query()?, part: incident.part_of_the_query(), text },
+        statement: MeantStatement {
+            identity: point.query()?,
+            part: incident.part_of_the_query(Some((asked, run))),
+            text,
+        },
         client: run.client.clone(),
         started_at: at(run.focus.started_us)?,
         ended_at: at(run.focus.ended_us)?,
@@ -285,25 +294,64 @@ mod tests {
     use crate::own_conditions::ClickhouseConditionFamily;
     use crate::test_capture::{failed_insert, family, full_disk};
     use culprit_check_kit::own_conditions::ConditionFamily;
-    use culprit_model::{DatabaseIdentity, finding::QueryPart};
+    use culprit_model::{DatabaseIdentity, finding::QueryPart, workload::family::FamilyBasis};
     use culprit_protocol::{CollectionTarget, SourcePartition};
+
+    fn target() -> DatabaseIdentity {
+        let node = Some("node".into());
+        DatabaseIdentity {
+            incarnation: Some("lifetime".into()),
+            ..DatabaseIdentity::server(culprit_clickhouse_portable::ID, "demo", "demo.invalid", 8123, node)
+        }
+    }
 
     #[test]
     fn a_database_original_needs_its_named_family_even_with_an_exact_target() {
-        let target = CollectionTarget::Database(DatabaseIdentity {
-            incarnation: Some("lifetime".into()),
-            ..DatabaseIdentity::server(
-                culprit_clickhouse_portable::ID,
-                "demo",
-                "demo.invalid",
-                8123,
-                Some("node".into()),
-            )
-        });
+        let target = CollectionTarget::Database(target());
         let measure = |source| diagnostic_measurement(&target, &SourcePartition::Target, source);
         assert_eq!(measure(CLICKHOUSE_OPERATIONAL_SOURCE), Some(MeasurementScope::Database));
         assert_eq!(measure(CLICKHOUSE_NODE_SOURCE), None);
         assert_eq!(measure("unrelated-source"), None);
+    }
+
+    /// The part of the query in an incident whose row leads to this run.
+    fn part_of(incident: ClickHouseIncident, row: serde_json::Value, cpu_us: u64) -> QueryPart {
+        let row: ClickHouseObservation = serde_json::from_value(row).unwrap();
+        assert_eq!(row.incident(), Some(incident));
+        let asked = row.execution_lookup(&target()).unwrap();
+        let run = serde_json::from_value(serde_json::json!({ "kind": "execution", "observation": {
+            "focus": asked.request, "family": "7", "outcome": "QueryFinish", "exception_code": 0,
+            "query_duration_ms": 2_000, "read_rows": 0, "read_bytes": 0, "written_rows": 0, "written_bytes": 0,
+            "memory_usage": 0, "profile": { "UserTimeMicroseconds": cpu_us },
+        } }))
+        .unwrap();
+        recorded_run(incident, &asked, &run, 0).unwrap().statement.part
+    }
+
+    #[test]
+    fn a_run_has_a_part_in_the_trouble_only_if_the_server_says_so() {
+        let did_it = QueryPart::DidTheWork { basis: FamilyBasis::VerifiedDefinition };
+        let insert = |status| {
+            let row = serde_json::json!({ "kind": "async-insert", "observation": {
+                "node": "node", "database": "demo", "table": "events", "query_id": "write", "flush_query_id": null,
+                "status": status, "queued_us": 1_000_000, "flushed_us": 2_000_000, "bytes": 42,
+            } });
+            part_of(ClickHouseIncident::AsyncInsertFailure, row, 9_000_000)
+        };
+        assert_eq!(insert("ParsingError"), did_it, "the server can't read what it sent");
+        assert_eq!(insert("FlushError"), QueryPart::HadTheTrouble);
+        let view = |incident, code, cpu_us| {
+            let row = serde_json::json!({ "kind": "view-event", "observation": {
+                "node": "node", "database": "demo", "view_name": "demo.days", "view_target": "demo.totals",
+                "initial_query_id": "write", "ended_us": 1_000_000, "view_duration_ms": 1_500, "exception_code": code,
+                "outcome": if code == 0 { "QueryFinish" } else { "ExceptionWhileProcessing" }, "read_rows": 1,
+                "written_rows": 0,
+            } });
+            part_of(incident, row, cpu_us)
+        };
+        assert_eq!(view(ClickHouseIncident::MaterializedViewFailure, 6, 9_000_000), QueryPart::HadTheTrouble);
+        assert_eq!(view(ClickHouseIncident::SlowMaterializedView, 0, 1_000_000), did_it);
+        assert_eq!(view(ClickHouseIncident::SlowMaterializedView, 0, 999_999), QueryPart::HadTheTrouble);
     }
 
     #[test]
@@ -346,6 +394,8 @@ mod tests {
         assert!(shown(&[family("7", insert)]).unwrap().1.starts_with("INSERT INTO events"));
         assert_eq!(shown(&[family("8", insert), another_database(family("7", insert))]), None);
         assert_eq!(full_disk().query(), None, "it isn't about a query");
-        assert!(recorded_run(ClickHouseIncident::PartsLimit, &failed, 0).is_none(), "it isn't the answer about a run");
+        let asked = failed.execution_lookup(&target()).unwrap();
+        let run = recorded_run(ClickHouseIncident::PartsLimit, &asked, &failed, 0);
+        assert!(run.is_none(), "it isn't the answer about a run");
     }
 }

@@ -426,7 +426,7 @@ fn a_captured_run_is_only_accepted_by_an_episode_that_has_it() {
     let target = episode.scope.target.database().unwrap().clone();
     let (node, database, query_id) = ("node-1".into(), "shop".into(), "the-run".into());
     let request = ClickHouseRequestIdentity { node, database, query_id, started_us: 1, ended_us: 2 };
-    let asked = ClickHouseInvestigation { target, request, table: None, earlier_request: None };
+    let asked = ClickHouseInvestigation { target, request, mentioned: None, table: None, earlier_request: None };
     let lookup = ClickhouseFact::ClickHouseInvestigationScope { focus: Box::new(asked) };
     let (parent, scope) = (episode.latest.clone(), episode.scope.clone());
     let focus = RecordedExecutionFocus { parent, scope, lookup: Box::new(lookup.into()) };

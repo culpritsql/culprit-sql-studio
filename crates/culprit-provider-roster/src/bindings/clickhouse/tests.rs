@@ -104,7 +104,13 @@ fn every_declared_recipe_opens_its_own_read_without_native_work() {
                     started_us: 1735732800000000,
                     ended_us: 1735732802000000,
                 };
-                selection_of(Box::new(ClickHouseInvestigation { target, request, earlier_request: None, table: None }))
+                selection_of(Box::new(ClickHouseInvestigation {
+                    target,
+                    request,
+                    mentioned: None,
+                    earlier_request: None,
+                    table: None,
+                }))
             }
             RecipeKind::CurrentRequestWork => saved.diagnostic_focus().unwrap().activity_selection().unwrap(),
         };
@@ -340,6 +346,7 @@ async fn disposable_http_source() {
     let pressure_focus = ClickHouseInvestigation {
         target: snapshot.identity.clone().unwrap(),
         request: spill_request.expect("scheduled baseline must retain the spill execution"),
+        mentioned: None,
         earlier_request: None,
         table: None,
     };
@@ -374,6 +381,7 @@ async fn disposable_http_source() {
     let selection = selection_of(Box::new(ClickHouseInvestigation {
         target: snapshot.identity.clone().unwrap(),
         request: sample.focus.clone(),
+        mentioned: None,
         earlier_request: None,
         table: None,
     }));
@@ -403,6 +411,7 @@ async fn disposable_http_source() {
     let focus = ClickHouseInvestigation {
         target: snapshot.identity.clone().unwrap(),
         request: failure.request(),
+        mentioned: None,
         earlier_request: None,
         table: Some("events".into()),
     };

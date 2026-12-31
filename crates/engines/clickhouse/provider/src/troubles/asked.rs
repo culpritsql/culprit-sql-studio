@@ -2,24 +2,38 @@
 //! the run that a trouble leads to.
 use super::{Answers, MINUTE, ONE_RUN, Scripted, Trouble, troubles};
 use crate::{Capture, CaptureSelection, ClickHouseProvider, OperationalCapture};
+use culprit_clickhouse_knowledge::reads::{DeclaredRead, READS, Reach, RecordedExecution};
 use culprit_protocol::{CollectionBudget, CollectionTarget, SourceShutdown, connection::ConnectionSpec};
 use culprit_read::scripted_trouble::{Clock, Moment, Running, ServerTime};
 use std::{collections::BTreeMap, mem, sync::Arc, time::SystemTime};
 
-/// In the middle of its trouble. Gives what went wrong, and what the server answered.
-async fn asks(trouble: Trouble) -> (Vec<String>, Answers) {
+/// A server in the middle of its trouble, and how to connect to it.
+async fn started(trouble: Trouble) -> (Running, BTreeMap<String, String>) {
     let lasts_from = ServerTime::from(SystemTime::now()) - 10 * MINUTE;
     let clock: Clock =
         Arc::new(move || Moment { now: SystemTime::now().into(), lasts_from, over_from: lasts_from + 60 * MINUTE });
     let options = trouble.options.iter().map(|(name, value)| ((*name).to_owned(), value.clone())).collect();
+    ((trouble.start)(clock).await, options)
+}
+
+/// What went wrong, and what the server answered.
+async fn asks(trouble: Trouble) -> (Vec<String>, Answers) {
     let asks = trouble.asks.contains(&ONE_RUN);
-    let running = (trouble.start)(clock).await;
+    let (running, options) = started(trouble).await;
     let mut wrong = vec![];
     if let Err(error) = reads(&running, options, asks).await {
         wrong.push(format!("{error:?}"));
     }
     wrong.extend(running.unknown.all().into_iter().map(|sql| format!("no answer to {sql}")));
-    let answered = mem::take(&mut *running.server.downcast_ref::<Scripted>().unwrap().answered.lock().unwrap());
+    let server = running.server.downcast_ref::<Scripted>().unwrap();
+    for (sql, limits) in &*server.limits.lock().unwrap() {
+        let read = READS.iter().find(|read| read.statements.contains(&sql.as_str()));
+        let Reach { rows, bytes, .. } = read.map_or(Reach::STATE, |read| read.reach);
+        if *limits != [rows.to_string(), bytes.to_string()] {
+            wrong.push(format!("may read {limits:?} and not {rows} rows and {bytes} bytes: {sql}"));
+        }
+    }
+    let answered = mem::take(&mut *server.answered.lock().unwrap());
     (wrong, answered)
 }
 
@@ -85,4 +99,15 @@ async fn the_driver_gets_an_answer_from_each_server_to_every_read_that_a_schedul
         wrong.extend(problems.into_iter().map(|problem| format!("{kind}: {problem}")));
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Another log can name a run by one moment only, and then the question goes over many minutes of a busy log. It went out
+/// with the limits of a small table once.
+#[tokio::test]
+async fn the_question_about_one_run_may_go_over_as_much_of_the_log_as_was_measured() {
+    let trouble = troubles().into_iter().find(|trouble| trouble.kind == "AsyncInsertFailure").unwrap();
+    let (running, options) = started(trouble).await;
+    reads(&running, options, true).await.unwrap();
+    let limits = running.server.downcast_ref::<Scripted>().unwrap().limits.lock().unwrap();
+    assert_eq!(limits[RecordedExecution::READ.statements[0]], ["15000000", "805306368"]);
 }

@@ -156,7 +156,7 @@ fn inventory_and_recipes_are_derived_from_the_same_reads() {
         recipes.iter().map(|recipe| (recipe.id, recipe.version, recipe.budget.max_snapshot_rows)).collect::<Vec<_>>(),
         [
             ("clickhouse.operational", 6, 2176),
-            ("clickhouse.recorded-execution", 5, 273),
+            ("clickhouse.recorded-execution", 6, 273),
             ("clickhouse.activity", 1, MOST_SESSIONS),
             ("clickhouse.current-request-work", 1, 1),
             ("clickhouse.node-health", 2, 19),
@@ -571,6 +571,7 @@ fn the_recorded_request_must_match_its_typed_focus_before_it_is_interpreted() {
             started_us: 1_767_322_900_000_000,
             ended_us: 1_767_322_900_010_000,
         },
+        mentioned: None,
         table: None,
         earlier_request: None,
     };
@@ -629,6 +630,13 @@ fn the_record_of_a_run_says_who_ran_it_and_has_its_text_only_if_that_is_whole() 
         started_us: 1_767_322_900_000_000,
         ended_us: 1_767_322_900_010_000,
     };
+    let asked = ClickHouseInvestigation {
+        target: fixture().target("db.example.test", 8443),
+        request: request.clone(),
+        mentioned: None,
+        table: None,
+        earlier_request: None,
+    };
     let recorded = |host: &str, application: &str, (statement, complete, closed): (&str, u8, u8)| {
         let row: ExecutionRow = serde_json::from_value(serde_json::json!({
             "node": "node", "query_id": "query-1", "started_us": request.started_us, "ended_us": request.ended_us,
@@ -638,7 +646,7 @@ fn the_record_of_a_run_says_who_ran_it_and_has_its_text_only_if_that_is_whole() 
             "statement": statement, "statement_complete": complete, "statement_closed": closed,
         }))
         .unwrap();
-        row.observation(&request).unwrap()
+        row.observation(&asked).unwrap()
     };
     let whole = "SELECT count() FROM orders WHERE id IN (?..) AND name = ? LIMIT ?";
     let run = recorded("::ffff:10.0.0.7", "checkout", (whole, 1, 1));

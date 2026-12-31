@@ -61,7 +61,7 @@ pressure_events! {
 const fn execution(
     responsible: Responsibility,
     after_restart: AfterRestart,
-    by_the_query: bool,
+    own_work: ItsOwnWork,
     shown_by: fn(&ClickHouseObservation) -> Option<Extent>,
     title: fn() -> Message,
     next_step: fn() -> Message,
@@ -75,7 +75,7 @@ const fn execution(
         names: &[],
         over: IncidentRecovery::Listed(after_restart),
         shown_by,
-        words: InClickHouse { title, next_step, severity: Severity::Medium, by_the_query },
+        words: InClickHouse { title, next_step, severity: Severity::Medium, own_work },
     }
 }
 
@@ -85,7 +85,14 @@ const fn spilled(
     title: fn() -> Message,
     next_step: fn() -> Message,
 ) -> ClickHouseKind {
-    execution(culprit_check_kit::who::MEASURED_STATEMENT, AfterRestart::GoesOn, true, shown_by, title, next_step)
+    execution(
+        culprit_check_kit::who::MEASURED_STATEMENT,
+        AfterRestart::GoesOn,
+        ItsOwnWork::Yes,
+        shown_by,
+        title,
+        next_step,
+    )
 }
 
 /// What the query waited for ends with the process.
@@ -94,7 +101,7 @@ const fn waited(
     title: fn() -> Message,
     next_step: fn() -> Message,
 ) -> ClickHouseKind {
-    execution(who::WAITING_QUERY, AfterRestart::Over, false, shown_by, title, next_step)
+    execution(who::WAITING_QUERY, AfterRestart::Over, ItsOwnWork::No, shown_by, title, next_step)
 }
 
 pub const EXTERNAL_SORT: ClickHouseKind = spilled(

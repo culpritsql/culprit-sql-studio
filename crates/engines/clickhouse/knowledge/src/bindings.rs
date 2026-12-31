@@ -29,6 +29,7 @@ fn export_engine_declarations() {
     crate::evidence::ClickHouseIncident::export(&config).unwrap();
     crate::evidence::ClickHouseInvestigation::export(&config).unwrap();
     crate::evidence::ClickHouseLoggedWork::export(&config).unwrap();
+    crate::evidence::ClickHouseMention::export(&config).unwrap();
     crate::evidence::ClickHouseMerge::export(&config).unwrap();
     crate::evidence::ClickHouseMutation::export(&config).unwrap();
     crate::evidence::ClickHouseNodeMinute::export(&config).unwrap();

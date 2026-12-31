@@ -25,7 +25,12 @@ const fn failure(
         names: &[],
         over: IncidentRecovery::Listed(after_restart),
         shown_by,
-        words: InClickHouse { title, next_step, severity: Severity::Medium, by_the_query: false },
+        words: InClickHouse {
+            title,
+            next_step,
+            severity: Severity::Medium,
+            own_work: ItsOwnWork::No,
+        },
     }
 }
 

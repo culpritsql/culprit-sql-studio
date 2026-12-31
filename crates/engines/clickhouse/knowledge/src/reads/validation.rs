@@ -367,7 +367,7 @@ impl NativeRow for ClickHouseObservation {
             return false;
         }
         match (&description.scope, self) {
-            (ReadScope::RecordedRequest { focus }, Self::Execution(row)) => focus.request == row.focus,
+            (ReadScope::RecordedRequest { focus }, Self::Execution(row)) => focus.is_about(&row.focus),
             (ReadScope::RecordedRequest { focus }, Self::PlanComparison(row)) => {
                 focus.request == row.recent && focus.earlier_request.as_ref() == Some(&row.earlier)
             }
@@ -382,8 +382,8 @@ impl NativeRow for ClickHouseObservation {
                         .contains(&row.occurred_us)
             }
             (ReadScope::RecordedRequest { focus }, Self::QuerySample(row)) => {
-                focus.request.query_id == row.query_id
-                    && (focus.request.started_us..=focus.request.ended_us).contains(&row.sampled_us)
+                let [began, ended] = focus.times();
+                focus.request.query_id == row.query_id && (*began.start()..=*ended.end()).contains(&row.sampled_us)
             }
             (ReadScope::Database, Self::ExecutionPressure(row)) => {
                 culprit_model::parse_utc_instant(from).is_ok_and(|clock| {

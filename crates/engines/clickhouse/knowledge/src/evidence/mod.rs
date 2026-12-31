@@ -8,6 +8,7 @@ use culprit_model::{
 };
 use culprit_protocol::CollectionStop;
 use serde::{Deserialize, Serialize};
+use std::ops::RangeInclusive;
 use ts_rs::TS;
 
 /// The reads for slow executions and for slower ones look no further back, however much a scan asks for.
@@ -63,7 +64,7 @@ mod workload;
 pub use workload::{CapturedWorkload, ClickHouseLoggedWork, ClickHousePopulation, ClickHousePopulationPart};
 mod sharing;
 pub(crate) use incident::table_argument;
-pub use incident::{CLICKHOUSE_INCIDENT_SOURCES, ClickHouseIncident, ClickHouseKind, InClickHouse};
+pub use incident::{CLICKHOUSE_INCIDENT_SOURCES, ClickHouseIncident, ClickHouseKind, InClickHouse, ItsOwnWork};
 
 /// Additional pressure counters are governed by the same policy that interprets them.
 pub fn clickhouse_profile_events() -> impl Iterator<Item = &'static str> {
@@ -452,6 +453,22 @@ pub struct ClickHouseQueryFamily {
     pub bytes_read: u64,
     pub rows_returned: u64,
 }
+/// What another log than the one of queries says about a run.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_clickhouse_portable::ID)]
+pub enum ClickHouseMention {
+    /// The server did something for it.
+    Ran,
+    /// The server can't read the rows that it sent.
+    SentMalformedRows,
+}
+
+/// Another log can have its entry some time before the run ends, or just after it.
+const LONGEST_AFTER_A_MENTION_US: i64 = 10 * 60 * 1_000_000;
+const LONGEST_BEFORE_A_MENTION_US: i64 = 60 * 1_000_000;
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
@@ -459,6 +476,11 @@ pub struct ClickHouseQueryFamily {
 pub struct ClickHouseInvestigation {
     pub target: DatabaseIdentity,
     pub request: ClickHouseRequestIdentity,
+    /// Set if only another log names the run. Both times of `request` are then the one of its entry, and the log of queries
+    /// says when the run began and ended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub mentioned: Option<ClickHouseMention>,
     /// Part activity is independent context. The source accepts a table only when the original exception named it.
     pub table: Option<String>,
     /// The original coordinator request from the earlier half of a recorded regression.
@@ -483,6 +505,24 @@ impl ClickHouseInvestigation {
                 .earlier_request
                 .as_ref()
                 .is_none_or(|prior| self.table.is_none() && prior.precedes_for_plan_comparison(&self.request))
+    }
+
+    /// When the run that is asked for can have begun, and when it can have ended.
+    pub fn times(&self) -> [RangeInclusive<i64>; 2] {
+        let ClickHouseRequestIdentity { started_us, ended_us, .. } = self.request;
+        if self.mentioned.is_none() {
+            return [started_us..=started_us, ended_us..=ended_us];
+        }
+        let earliest = ended_us.saturating_sub(LONGEST_BEFORE_A_MENTION_US).max(0);
+        [0..=started_us, earliest..=ended_us.saturating_add(LONGEST_AFTER_A_MENTION_US)]
+    }
+
+    pub fn is_about(&self, run: &ClickHouseRequestIdentity) -> bool {
+        let asked = &self.request;
+        let [began, ended] = self.times();
+        (&run.node, &run.database, &run.query_id) == (&asked.node, &asked.database, &asked.query_id)
+            && began.contains(&run.started_us)
+            && ended.contains(&run.ended_us)
     }
 }
 

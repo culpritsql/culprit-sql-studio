@@ -456,7 +456,7 @@ def binding_owners():
             ClickHouseActivityMinute ClickHouseAsyncInsert ClickHouseCountedFailures ClickHouseCurrentRequestWorkObservation
             ClickHouseDiskSpace ClickHouseDistributedQueue ClickHouseDistributedRegression
             ClickHouseExecution ClickHouseExecutionPressure ClickHouseFailure ClickHouseIncident
-            ClickHouseInvestigation ClickHouseLoggedWork ClickHouseMerge ClickHouseMutation ClickHouseNodeMinute
+            ClickHouseInvestigation ClickHouseLoggedWork ClickHouseMention ClickHouseMerge ClickHouseMutation ClickHouseNodeMinute
             ClickHouseNodePressure ClickHouseObservation ClickHousePartEvent ClickHousePartLimit ClickHousePartRetention
             ClickHouseParts ClickHousePartsMinute ClickHousePlanComparison ClickHousePopulation ClickHousePopulationPart
             ClickHousePostponement ClickHousePressureEvent ClickHousePressureMetric

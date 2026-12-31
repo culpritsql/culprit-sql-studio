@@ -1,6 +1,6 @@
 //! The troubles that a row of ClickHouse can show. A positive native verdict may produce a finding and an archived incident.
 //! Queue size alone is context.
-use super::{execution_pressure, pressure, worker_pool, *};
+use super::{async_failures::AsyncInsertStatus, execution_pressure, pressure, worker_pool, *};
 use crate::reads::source_id;
 use culprit_check_kit::{declared_incident::DeclaredIncident, incident_limit::Extent};
 use culprit_model::{
@@ -22,9 +22,17 @@ pub struct InClickHouse {
     pub next_step: fn() -> Message,
     /// How bad the finding of the same row is.
     pub severity: Severity,
-    /// The query itself did what is reported here. In all other cases it failed, got slower or had to wait, and something
-    /// else can be the reason.
-    pub by_the_query: bool,
+    pub own_work: ItsOwnWork,
+}
+
+/// Whether the query itself did what is reported here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ItsOwnWork {
+    Yes,
+    /// It failed or had to wait, and something else can be the reason. Also if it isn't about a query.
+    No,
+    /// It was slow. The record of its run says whether the processor worked on it, or whether it waited for something.
+    IfItsRunSaysSo,
 }
 
 /// Every row says how it is now, so none is about a moment.
@@ -99,12 +107,20 @@ clickhouse_incidents! {
 }
 
 impl ClickHouseIncident {
-    /// What the row of this incident says about the query that it names.
-    pub(crate) fn part_of_the_query(self) -> QueryPart {
-        match self.declared().words.by_the_query {
-            true => QueryPart::DidTheWork { basis: FamilyBasis::VerifiedDefinition },
-            false => QueryPart::HadTheTrouble,
-        }
+    /// What is known about the part of the query in it. The row of the incident comes first, and the record of the run only if
+    /// somebody has asked for it.
+    pub(crate) fn part_of_the_query(
+        self,
+        asked: Option<(&ClickHouseInvestigation, &ClickHouseExecution)>,
+    ) -> QueryPart {
+        let did_it = match self.declared().words.own_work {
+            ItsOwnWork::Yes => true,
+            ItsOwnWork::No => {
+                asked.is_some_and(|(asked, _)| asked.mentioned == Some(ClickHouseMention::SentMalformedRows))
+            }
+            ItsOwnWork::IfItsRunSaysSo => asked.is_some_and(|(_, run)| run.used_the_processor()),
+        };
+        if did_it { QueryPart::DidTheWork { basis: FamilyBasis::VerifiedDefinition } } else { QueryPart::HadTheTrouble }
     }
 
     /// Whether the log of finished queries has the statements that failed or spilled.
@@ -202,6 +218,17 @@ impl ClickHouseViewEvent {
     }
 }
 
+/// The run of this ID that another log has seen at this time.
+fn mention(node: &str, database: &str, query_id: &str, at_us: i64) -> ClickHouseRequestIdentity {
+    ClickHouseRequestIdentity {
+        node: node.into(),
+        database: database.into(),
+        query_id: query_id.into(),
+        started_us: at_us,
+        ended_us: at_us,
+    }
+}
+
 impl ClickHouseObservation {
     /// The family of queries that this row is about. Each capture that has the family names it in the same way.
     pub(crate) fn query(&self) -> Option<NativeQueryIdentity> {
@@ -219,6 +246,7 @@ impl ClickHouseObservation {
     }
 
     pub fn execution_lookup(&self, target: &DatabaseIdentity) -> Option<ClickHouseInvestigation> {
+        let mut mentioned = None;
         let (request, table, earlier_request) = match self {
             Self::Failure(failure) => {
                 let table = match failure.tables.as_slice() {
@@ -231,9 +259,20 @@ impl ClickHouseObservation {
             }
             Self::DistributedRegression(regression) => (regression.request(), None, regression.earlier_request()),
             Self::ExecutionPressure(row) => (row.request.clone(), None, None),
+            Self::AsyncInsert(row) => {
+                mentioned = Some(match row.outcome() {
+                    Some(AsyncInsertStatus::ParsingError) => ClickHouseMention::SentMalformedRows,
+                    _ => ClickHouseMention::Ran,
+                });
+                (mention(&row.node, &row.database, &row.query_id, row.queued_us), None, None)
+            }
+            Self::ViewEvent(row) => {
+                mentioned = Some(ClickHouseMention::Ran);
+                (mention(&row.node, &row.database, &row.initial_query_id, row.ended_us), None, None)
+            }
             _ => return None,
         };
-        let lookup = ClickHouseInvestigation { target: target.clone(), request, table, earlier_request };
+        let lookup = ClickHouseInvestigation { target: target.clone(), request, mentioned, table, earlier_request };
         lookup.is_valid().then_some(lookup)
     }
 

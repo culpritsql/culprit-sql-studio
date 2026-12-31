@@ -57,7 +57,8 @@ fn typed_native_error_families_and_user_cancellation_have_distinct_outcomes() {
         let mut point =
             ClickHouseObservation::Failure(ClickHouseFailure { exception_name: error.into(), ..original.clone() });
         assert_eq!(point.incident(), expected, "{error}");
-        assert!(!expected.is_some_and(|incident| incident.declared().words.by_the_query), "{error}: it only met this");
+        let own_work = expected.map_or(ItsOwnWork::No, |incident| incident.declared().words.own_work);
+        assert_eq!(own_work, ItsOwnWork::No, "{error}: it only met this");
         point.redact_for_sharing(&mut Default::default()).unwrap();
         assert_eq!(point.incident(), expected, "{error}");
         let ClickHouseObservation::Failure(row) = point else { unreachable!() };
@@ -261,14 +262,7 @@ fn pressure_requires_material_native_work_and_preserves_the_exact_execution_and_
     use ClickHousePressureEvent as Event;
     let failure = failed_insert();
     let request = failure.request();
-    let mut target = DatabaseIdentity::server(
-        culprit_clickhouse_portable::ID,
-        &request.database,
-        "example.org",
-        8443,
-        Some(request.node.clone()),
-    );
-    target.incarnation = Some("test-incarnation".into());
+    let target = database(&request);
     let mut subjects = std::collections::BTreeSet::new();
     let cases = [
         (Event::ExternalAggregationCompressedBytes, Incident::ExternalAggregation, 64 << 20),
@@ -296,11 +290,8 @@ fn pressure_requires_material_native_work_and_preserves_the_exact_execution_and_
         };
         let point = ClickHouseObservation::ExecutionPressure(row.clone());
         assert_eq!(point.incident(), Some(incident));
-        assert_eq!(
-            incident.declared().words.by_the_query,
-            value == 64 << 20,
-            "{event:?}: what it wrote, or how it waited"
-        );
+        let expected = if value == 64 << 20 { ItsOwnWork::Yes } else { ItsOwnWork::No };
+        assert_eq!(incident.declared().words.own_work, expected, "{event:?}: what it wrote, or how it waited");
         assert!(incident.has_execution_lookup());
         let lookup = point.execution_lookup(&target).unwrap();
         assert_eq!(lookup.request, request);
@@ -319,6 +310,78 @@ fn pressure_requires_material_native_work_and_preserves_the_exact_execution_and_
         assert_eq!(next.incident_subject(), point.incident_subject());
         assert_ne!(next.identity(), point.identity());
     }
+}
+
+fn database(request: &ClickHouseRequestIdentity) -> DatabaseIdentity {
+    let node = Some(request.node.clone());
+    DatabaseIdentity {
+        incarnation: Some("test-incarnation".into()),
+        ..DatabaseIdentity::server(culprit_clickhouse_portable::ID, &request.database, "example.org", 8443, node)
+    }
+}
+
+/// The log of asynchronous inserts and the one of views have the ID of the query, and one moment of it.
+#[test]
+fn a_run_that_another_log_names_is_the_one_of_its_id_that_was_there_then() {
+    let source = failed_insert();
+    let view = ClickHouseObservation::ViewEvent(ClickHouseViewEvent {
+        node: source.node.clone(),
+        database: source.database.clone(),
+        view_name: "demo.days".into(),
+        view_target: "demo.totals".into(),
+        initial_query_id: source.query_id.clone(),
+        ended_us: source.started_us,
+        view_duration_ms: CLICKHOUSE_SLOW_VIEW_MS,
+        outcome: "QueryFinish".into(),
+        exception_code: 0,
+        read_rows: 100,
+        written_rows: 8,
+    });
+    let at = source.started_us;
+    let run = |started_us, ended_us| ClickHouseRequestIdentity { started_us, ended_us, ..source.request() };
+    let (minute, day) = (60_000_000, 86_400_000_000);
+    for point in [async_insert("FlushError", "orders"), view] {
+        let asked = point.execution_lookup(&database(&source.request())).unwrap();
+        assert_eq!(asked.mentioned, Some(ClickHouseMention::Ran));
+        for right in [run(at, at), run(at - day, at + 10 * minute), run(at - 2 * minute, at - minute)] {
+            assert!(asked.is_about(&right), "{right:?}");
+        }
+        let other = |change: fn(&mut ClickHouseRequestIdentity)| {
+            let mut other = run(at, at);
+            change(&mut other);
+            other
+        };
+        for wrong in [
+            run(at + 1, at + 1),
+            run(at, at + 10 * minute + 1),
+            run(at - 2 * minute, at - minute - 1),
+            other(|run| run.query_id = "read".into()),
+            other(|run| run.node = "node-2".into()),
+            other(|run| run.database = "other".into()),
+        ] {
+            assert!(!asked.is_about(&wrong), "{wrong:?}");
+        }
+    }
+    let asked = ClickHouseObservation::Failure(source.clone()).execution_lookup(&database(&source.request())).unwrap();
+    assert_eq!(asked.mentioned, None);
+    assert!(asked.is_about(&source.request()));
+    for wrong in [run(at - 1, source.ended_us), run(at, source.ended_us - 1), run(at, source.ended_us + 1)] {
+        assert!(!asked.is_about(&wrong), "its own log has both of its times: {wrong:?}");
+    }
+}
+
+#[test]
+fn a_run_did_the_work_itself_if_the_processor_worked_on_it_for_half_of_its_time() {
+    let spent = |user: u64, system: u64| {
+        let profile = [("UserTimeMicroseconds", user), ("SystemTimeMicroseconds", system)];
+        let profile = profile.map(|(event, spent)| (event.to_owned(), spent)).into();
+        ClickHouseExecution { query_duration_ms: 1_000, profile, ..finished_run(&failed_insert()) }
+    };
+    assert!(spent(400_000, 100_000).used_the_processor());
+    assert!(spent(7_000_000, 0).used_the_processor(), "several of its threads worked at once");
+    assert!(!spent(399_999, 100_000).used_the_processor());
+    let nothing = ClickHouseExecution { query_duration_ms: 0, ..spent(0, 0) };
+    assert!(!nothing.used_the_processor());
 }
 
 fn finished_run(failure: &ClickHouseFailure) -> ClickHouseExecution {
@@ -501,18 +564,12 @@ fn a_shared_part_keeps_its_state_and_hides_the_values_in_its_name() {
 #[test]
 fn decoded_clickhouse_tables_keep_one_component_and_refuse_invalid_names_before_projection() {
     let request = failed_insert().request();
-    let mut target = DatabaseIdentity::server(
-        culprit_clickhouse_portable::ID,
-        &request.database,
-        "example.org",
-        8443,
-        Some(request.node.clone()),
-    );
-    target.incarnation = Some("test-incarnation".into());
+    let target = database(&request);
     let scope = |table: &str| ClickhouseFact::ClickHouseInvestigationScope {
         focus: Box::new(ClickHouseInvestigation {
             target: target.clone(),
             request: request.clone(),
+            mentioned: None,
             table: Some(table.into()),
             earlier_request: None,
         }),

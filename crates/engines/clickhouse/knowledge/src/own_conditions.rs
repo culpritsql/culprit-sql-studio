@@ -219,9 +219,10 @@ impl<Source: RowSource<Row>, Row: StoredRow> OwnConditions<Source, Row> for Clic
         let ClickhouseCondition::Recorded(condition) = condition;
         let Recorded::Scope(asked) = read.recorded else { return None };
         let description = described(read.source, Some(asked)).ok()?;
+        let asked = asked.investigation()?;
         let points = rows.iter().enumerate();
         let mut points = points.filter_map(|(place, row)| Some((place, qualified(&description, row.as_ref()?)?)));
-        points.find_map(|(place, point)| recorded_run(condition.incident, point, place))
+        points.find_map(|(place, point)| recorded_run(condition.incident, asked, point, place))
     }
 }
 

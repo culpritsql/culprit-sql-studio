@@ -364,12 +364,15 @@ impl LiveProcessRow {
 }
 
 impl ExecutionRow {
-    pub fn observation(self, focus: &ClickHouseRequestIdentity) -> Result<ClickHouseExecution> {
-        if self.node != focus.node
-            || self.query_id != focus.query_id
-            || self.started_us != focus.started_us
-            || self.ended_us != focus.ended_us
-        {
+    pub fn observation(self, asked: &ClickHouseInvestigation) -> Result<ClickHouseExecution> {
+        let focus = ClickHouseRequestIdentity {
+            node: self.node,
+            database: asked.request.database.clone(),
+            query_id: self.query_id,
+            started_us: self.started_us,
+            ended_us: self.ended_us,
+        };
+        if !asked.is_about(&focus) {
             return Err(culprit_protocol::CollectionStop::SourceChanged.error());
         }
         let named = |name: &str| (!name.is_empty()).then(|| ClientName::from(name));
@@ -383,7 +386,7 @@ impl ExecutionRow {
         // The server writes `?..` for a list of values. Culprit can't read two dots as SQL and would show nothing.
         let statement = self.statement.replace("?..", "?");
         let point = ClickHouseExecution {
-            focus: focus.clone(),
+            focus,
             client: Some(client),
             statement: Some(saved_text(&statement, self.statement_complete, self.statement_closed)),
             tables: self.tables,

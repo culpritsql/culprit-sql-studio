@@ -103,6 +103,7 @@ fn investigation(failure: &ClickHouseFailure) -> (ClickHouseInvestigation, Colle
     let scope = ClickHouseInvestigation {
         target: target.clone(),
         request: failure.request(),
+        mentioned: None,
         table: Some("events".into()),
         earlier_request: None,
     };

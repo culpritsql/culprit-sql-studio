@@ -20,7 +20,7 @@ fn investigation(query_id: &str) -> ClickHouseInvestigation {
         started_us: 1_000_000,
         ended_us: 2_000_000,
     };
-    ClickHouseInvestigation { target, request, table: None, earlier_request: None }
+    ClickHouseInvestigation { target, request, mentioned: None, table: None, earlier_request: None }
 }
 
 fn scope(focus: ClickHouseInvestigation) -> ClickhouseFact {

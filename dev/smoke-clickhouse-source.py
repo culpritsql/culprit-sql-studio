@@ -269,6 +269,8 @@ def record_faults(db):
     assert "TOO_MANY_ROWS" in limited.stderr, limited.stderr
     malformed = db.run("""INSERT INTO orders.async_events SETTINGS async_insert=1,wait_for_async_insert=1 FORMAT JSONEachRow {"n":"not-an-integer"}""", check=False)
     assert malformed.returncode != 0
+    # Nobody waits for this one, so the log of queries says that it went well.
+    db.run("""INSERT INTO orders.async_events SETTINGS async_insert=1,wait_for_async_insert=0 FORMAT JSONEachRow {"n":"not-an-integer"}""", "--query_id=sent-and-left")
     db.ask("CREATE TABLE orders.mutation_test(k UInt64, v String) ENGINE=MergeTree ORDER BY k")
     db.ask("INSERT INTO orders.mutation_test VALUES (1, 'invalid')")
     db.ask("ALTER TABLE orders.mutation_test UPDATE v=toString(toUInt64(v)) WHERE k=1")
@@ -277,6 +279,36 @@ def record_faults(db):
             return
         time.sleep(0.2)
     raise AssertionError("the test mutation did not record a failed part")
+
+
+def exactly(started, ended):
+    return dict(started_from=started, started_until=started, ended_from=ended, ended_until=ended)
+
+
+def verify_named_runs(db, views, stamp):
+    """The logs of views and of asynchronous inserts have the ID of a query and one moment of it. The log of queries has its
+    end up to 10 minutes later, or a little earlier, and says who ran it."""
+    named = [(row["initial_query_id"], row["node"], int(row["ended_us"])) for row in views]
+    late = [row for row in db.observe("async_inserts") if row["status"] in ("ParsingError", "FlushError")]
+    assert {"view-failure", "view-slow"} <= {query_id for query_id, *_ in named} and "sent-and-left" in {row["query_id"] for row in late}, (views, late)
+    for query_id, node, at in named + [(row["query_id"], row["node"], int(row["queued_us"])) for row in late]:
+        around = dict(started_from=stamp(0), started_until=stamp(at), ended_from=stamp(at - 60_000_000), ended_until=stamp(at + 600_000_000))
+        rows = db.observe("execution", node=node, query_id=query_id, text_bytes=4096, **around)
+        assert len(rows) == 1 and rows[0]["user"] and rows[0]["statement"].startswith("INSERT INTO orders."), (query_id, at, rows)
+        print(f"{query_id}: {rows[0]['outcome']} by {rows[0]['user']}, {at - int(rows[0]['started_us'])} us after its start and {int(rows[0]['ended_us']) - at} us before its end", flush=True)
+    # Whoever asks sees the runs that touched its own database, also if they touched another one. The rest is somebody else's.
+    db.ask("CREATE DATABASE elsewhere")
+    db.ask("CREATE TABLE elsewhere.copies(n UInt64) ENGINE=MergeTree ORDER BY n")
+    db.ask("CREATE TABLE orders.copied(n UInt64) ENGINE=MergeTree ORDER BY n")
+    db.ask("CREATE MATERIALIZED VIEW orders.copies TO elsewhere.copies AS SELECT n FROM orders.copied")
+    since = stamp(int(db.ask("SELECT toUnixTimestamp64Micro(now64(6))")) - 60_000_000)
+    db.ask("INSERT INTO elsewhere.copies VALUES (1)", query_id="only-elsewhere")
+    db.ask("INSERT INTO orders.copied VALUES (1)", query_id="here-and-elsewhere")
+    db.write_logs()
+    until, node = db.utc_now(), db.ask("SELECT hostName()")
+    touched = {query_id: db.observe("execution", node=node, query_id=query_id, text_bytes=4096, started_from=since, started_until=until,
+                                    ended_from=since, ended_until=until) for query_id in ("only-elsewhere", "here-and-elsewhere")}
+    assert touched["only-elsewhere"] == [] and len(touched["here-and-elsewhere"]) == 1, touched
 
 
 def left_out_on_23(db, what):
@@ -672,7 +704,7 @@ def verify_statement_texts(db):
 
     def shown(name, **params):
         row = logged[name]
-        return db.observe("execution", node=row["node"], query_id=name, started=row["started"], ended=row["ended"], **params)
+        return db.observe("execution", node=row["node"], query_id=name, **exactly(row["started"], row["ended"]), **params)
 
     for name, row in logged.items():
         print(f"{name}: the log has {row['query']!r}; the server alone would say {row['normalized']!r}", flush=True)
@@ -802,9 +834,10 @@ def verify(image, provider_test, question_test, cli):
             db.observe(source)
         epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
         stamp = lambda value: (epoch + timedelta(microseconds=int(value))).strftime("%Y-%m-%d %H:%M:%S.%f")
-        focus = dict(node=rejection["node"], query_id="refused", started=stamp(rejection["started_us"]), ended=stamp(rejection["ended_us"]))
+        focus = dict(node=rejection["node"], query_id="refused", **exactly(stamp(rejection["started_us"]), stamp(rejection["ended_us"])))
         assert len(db.observe("execution", **focus)) == 1
         assert not db.observe("execution", **(focus | {"query_id": "not-the-request"}))
+        verify_named_runs(db, views, stamp)
         actual = db.observe("part_history", table="events", node=rejection["node"])
         assert sum(row["event"] == "NewPart" for row in actual) == 3
         texts = verify_statement_texts(db)

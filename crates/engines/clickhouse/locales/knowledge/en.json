@@ -170,5 +170,6 @@
   "who.clickhouse.node": "The counters of the node show this. They don't say which statement or merge used the most.",
   "who.clickhouse.parts": "The table is known. Which inserts made so many parts isn't confirmed.",
   "who.clickhouse.replication": "The table is known. What keeps ClickHouse from finishing the work stands in its own message.",
+  "who.clickhouse.slow": "The log says how long the query took. It doesn't show that the query did this work itself, or what it waited for.",
   "who.clickhouse.waiting": "ClickHouse says how long the query waited. It doesn't say which other query had what it needed."
 }
