@@ -615,6 +615,7 @@ mod tests {
             row_limit: usize,
         ) -> Result<Vec<crate::reads::session::Rec>> {
             assert!(sql.ends_with(&format!("LIMIT {row_limit}")), "the SQL limit must fit its owned reader budget");
+            assert_eq!(sql.matches('?').count(), parameters.len(), "a server refuses more or fewer values than places");
             self.sql = sql.into();
             self.parameters = parameters;
             Ok(std::mem::take(&mut self.rows))
@@ -650,6 +651,10 @@ mod tests {
             assert_eq!(runs[0].ms, 12.345);
             assert_eq!(runs[0].lock_ms, None);
             assert!(!truncated);
+
+            let shop = crate::names::stored(crate::reads::Flavor::Mysql, "shop");
+            assert!(read(&mut reader, shop, "2026-11-13T07:00:00Z", None).await.unwrap().is_empty());
+            assert_eq!(reader.parameters, [Value::from("shop"), Value::from("2026-11-13 07:00:00")], "until now");
         });
     }
 
