@@ -62,14 +62,16 @@ async fn live_native_workspace_session_progress_and_cancel() {
     session.client().batch_execute("SET application_name='culprit_native_workspace_test'").await.unwrap();
     let row = query_one(
         session.client(),
-        "SELECT pg_backend_pid()::text AS pid, yb_get_local_tserver_uuid()::text AS node,
+        "SELECT pg_backend_pid()::text AS pid,
         to_char(backend_start AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS started
         FROM pg_stat_activity WHERE pid=pg_backend_pid()",
     )
     .await
     .unwrap()
     .unwrap();
-    let original_id = format!("{}/{}/{}", row.string("node"), row.string("pid"), row.string("started"));
+    let mut reader = culprit_pgwire_host::BorrowedQuery(session.client());
+    let probe = culprit_yugabyte_knowledge::reads::probe::read_from(&mut reader).await.unwrap();
+    let original_id = format!("{}/{}/{}", probe.node.unwrap(), row.string("pid"), row.string("started"));
     let (node, pid, generation) = culprit_yugabyte_portable::session_target(&original_id).unwrap();
     let id = owner.spec().live_session_id(&format!("{node}/{pid}"), &generation);
     let ws = Workspace::create_in(&dir, Arc::new(roster), Arc::new(Memory::default())).unwrap();

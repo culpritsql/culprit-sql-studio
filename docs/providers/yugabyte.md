@@ -46,6 +46,20 @@ SELECT yb_create_global_view('public', 'pg_stat_statements_info');
 SELECT yb_create_global_view('public', 'pg_settings');
 ```
 
+### Releases before 2026.1
+
+Culprit is tested on every release that its maker still [maintains](https://docs.yugabyte.com/stable/releases/ybdb-releases/): 2025.2 and 2026.1. Three things differ on 2025.2:
+
+- It has no views of the whole cluster. Culprit reads the node that you connect to, and says that nobody can switch the others on.
+- It has no function that names the node. Culprit takes the name from the node's own session history or from the entry of `yb_servers()` with the address and port of this server. If neither shows it, Culprit says so and never guesses. With the connection manager and in Kubernetes only the history shows it, so a node that nobody has used for an hour has no name at first.
+- It keeps no plans until an administrator switches that on. This counts for every session that starts afterwards:
+
+```sql
+ALTER ROLE ALL SET yb_pg_stat_plans_track='all';
+```
+
+The [collector guide](../collector.md) lists the reads that a schedule may start on each release.
+
 **Important `yb_pg_stat_plans` privilege guard**: On verified YugabyteDB **2026.1.2.0-b137**, reading `yb_pg_stat_plans` without an **effective** (inherited) `pg_read_all_stats` or superuser privilege crashes that YSQL backend inside `yb_pg_stat_plans_get_all_entries`. Culprit checks effective privileges before touching the plan cache and skips it cleanly when unprivileged.
 
 ## Workload and plans

@@ -1694,7 +1694,7 @@ class FilesInMemory(unittest.TestCase):
 
     def test_the_servers_that_sync_most_keep_their_files_in_memory(self):
         self.assertEqual([fixture.name for fixture in self.fixtures], [
-            "postgres", "mysql", "mysql-8.0", "mariadb-10.6", "mariadb-10.11", "mariadb-11.8", "yugabyte"])
+            "postgres", "mysql", "mysql-8.0", "mariadb-10.6", "mariadb-10.11", "mariadb-11.8", "yugabyte", "yugabyte-2025.2"])
 
     def test_only_the_test_of_a_restart_needs_the_files_of_its_server_on_disk(self):
         for fixture in self.fixtures:
@@ -1731,30 +1731,55 @@ class FilesInMemory(unittest.TestCase):
             self.assertEqual(on_disk.commands.run.call_args.args[0], ["docker", "restart", on_disk.name])
 
 
+class YugabyteReleases(unittest.TestCase):
+    def test_every_release_that_yugabytedb_still_maintains_has_a_server_and_a_cluster_in_ci(self):
+        recipes = Path(smoke.ROOT) / "crates/engines/yugabyte/knowledge/src/reads/recipes.rs"
+        maintained = re.search(r"pub const MAINTAINED: &\[&str\] = &\[(.+)\];", recipes.read_text(encoding="utf-8"))[1]
+        self.assertEqual(sorted(re.findall(r'"([\d.]+)"', maintained)), sorted(smoke.YUGABYTE_RELEASES.values()))
+        self.assertEqual(list(smoke.YUGABYTE_CLUSTERS.values()), list(smoke.YUGABYTE_RELEASES))
+        self.assertLessEqual({*smoke.YUGABYTE_RELEASES, *smoke.YUGABYTE_CLUSTERS}, fixtures_in_ci())
+
+    def test_a_server_of_another_release_ends_the_run(self):
+        oldest = smoke.fixture_named("yugabyte-2025.2")
+        smoke.require_yugabyte_release(oldest, " PostgreSQL 15.12-YB-2025.2.9.1-b0 on x86_64-pc-linux-gnu")
+        with self.assertRaisesRegex(RuntimeError, "another release"):
+            smoke.require_yugabyte_release(oldest, " PostgreSQL 15.12-YB-2026.1.2.0-b0 on x86_64-pc-linux-gnu")
+
+
 class YugabyteSelections(unittest.TestCase):
     def setUp(self):
         self.database = smoke.Database(next(f for f in smoke.FIXTURES if f.name == "yugabyte"))
         self.cluster = smoke.YugabyteCluster()
         self.addCleanup(self.cluster.directory.cleanup)
 
+    def test_the_oldest_release_gets_every_test_of_the_newest_one(self):
+        self.assertEqual(tests_of("yugabyte-2025.2"), tests_of("yugabyte"))
+        with patch.object(smoke, "run_tests"), patch.object(smoke.YugabyteCluster, "start"), \
+                patch.object(smoke.YugabyteCluster, "verify") as verify, redirect_stdout(io.StringIO()):
+            for name in smoke.YUGABYTE_CLUSTERS:
+                group, = smoke.groups(name, None)
+                group.run()
+        self.assertEqual(len(set(map(str, verify.call_args_list))), 1)
+
     def selections(self, fixture, selected=None):
         with patch.object(smoke, "run_tests") as run:
             fixture.verify(selected)
         return [(call.args[1], call.args[2], tuple(call.kwargs["skip"])) for call in run.call_args_list]
 
-    def test_the_cluster_runs_its_module_and_no_other(self):
-        cluster = "real_server::cluster_tests::"
-        self.assertEqual([case[:2] for case in self.selections(self.cluster)], [(smoke.PROVIDER_ROSTER, cluster)])
-        self.assertNotIn((smoke.PROVIDER_ROSTER, cluster), tests_of("yugabyte"))
+    def test_the_cluster_runs_its_modules_and_no_other(self):
+        # The second one changes the cluster for good.
+        modules = [(smoke.PROVIDER_ROSTER, f"real_server::{module}::") for module in ("cluster_tests", "new_server_tests")]
+        self.assertEqual([case[:2] for case in self.selections(self.cluster)], modules)
+        self.assertFalse(set(modules) & set(tests_of("yugabyte")))
 
     def test_a_broad_filter_keeps_each_live_module_on_its_own_fixture(self):
         prefix = "real_server::"
         for fixture, modules in ((self.database, ["native_tests", "database_tests"]),
-                                 (self.cluster, ["cluster_tests"])):
+                                 (self.cluster, ["cluster_tests", "new_server_tests"])):
             with self.subTest(fixture=type(fixture).__name__):
                 [selection] = self.selections(fixture, [(smoke.PROVIDER_ROSTER, prefix)])
                 self.assertEqual(selection[:2], (smoke.PROVIDER_ROSTER, prefix))
-                admitted = [name for name in ("native_tests", "database_tests", "cluster_tests")
+                admitted = [name for name in ("native_tests", "database_tests", "cluster_tests", "new_server_tests")
                             if not any(skip in prefix + name + "::" for skip in selection[2])]
                 self.assertEqual(admitted, modules)
 
@@ -1843,7 +1868,7 @@ class ServerImages(unittest.TestCase):
             pass
 
         for name in [*(fixture.name for fixture in smoke.FIXTURES), *smoke.SPECIAL_FIXTURES]:
-            if name in ("clickhouse-source", "yugabyte-cluster", "postgres-activity-cost"):
+            if name in ("clickhouse-source", "postgres-activity-cost") or name in smoke.YUGABYTE_CLUSTERS:
                 continue  # They have a script and a compose file of their own, and one compiles first.
             started = set()
 

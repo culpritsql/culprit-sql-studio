@@ -182,7 +182,7 @@ CREATE TABLE app.hot(id int PRIMARY KEY, changes int NOT NULL); INSERT INTO app.
  GROUP BY wait_event_component, wait_event_type, wait_event ORDER BY max(lasted) DESC LIMIT 12);""")
 
     def node(self):
-        return self.sql("SELECT replace(yb_get_local_tserver_uuid()::text, '-', '')")
+        return self.sql("SELECT replace(uuid, '-', '') FROM yb_servers()")
 
     def memory_used_mb(self):
         return int(self.inside("cat", "/sys/fs/cgroup/memory.current", check=True).stdout) >> 20

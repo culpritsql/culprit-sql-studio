@@ -1476,8 +1476,11 @@ refused.
 | `yugabyte.tables` | yes |
 | `yugabyte.indexes` | yes |
 
-`yugabyte.activity` reads the sessions of one node and asks who waits for whom. It needs a node that names itself
-(`yb_get_local_tserver_uuid`). A poll that ends on another node, or after a restart, is thrown away. Any node of a
+`yugabyte.activity` reads the sessions of one node and asks who waits for whom. It says which node that was. Releases
+before 2026.1 have no function for it (`yb_get_local_tserver_uuid`), so Culprit takes the name from the node's own session
+history, or from the entry of `yb_servers()` with the address and the port that this server listens on. If neither shows it,
+a poll goes on without the name, and a capture that counts the work of one node is refused, because nobody could tell its
+next answer from another node's. A poll that ends on another node, or after a restart, is thrown away. Any node of a
 primary cluster may be written to, and one of a read replica cluster may not. The poll doesn't know which one it read,
 so its capture says that this isn't known. On a node with two processors a poll took 0.3 to 0.75 seconds of CPU. Most
 of it is the new session, for which YugabyteDB fetches its catalog from the master. A node without a free processor
@@ -3440,7 +3443,7 @@ never used again. This names a server over a restart, and every login may read i
 | Engine | What names the server | When a restart proves nothing |
 |---|---|---|
 | PostgreSQL | the system identifier and the timeline | on a standby, because its primary and the other standbys have the same ones, and on Amazon Aurora |
-| YugabyteDB | the ID of the node's tablet server | on a version without `yb_get_local_tserver_uuid()` |
+| YugabyteDB | the ID of the node's tablet server | before 2026.1, if the node doesn't show its ID after the restart |
 | MySQL | `server_uuid`, from the data directory | on Amazon Aurora, because its instances share one storage and nothing documents that each has a `server_uuid` of its own |
 | MariaDB | `server_uid`, from the network card and the port | on a release without it (before August 2024), and in a container that gets another network card. Docker can do that at every restart unless `--mac-address` is set |
 | ClickHouse | `serverUUID()`, from the data directory | never |

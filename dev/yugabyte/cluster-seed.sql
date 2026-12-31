@@ -17,8 +17,14 @@ END $$;
 GRANT pg_read_all_stats, yb_db_admin TO culprit_cluster_monitor;
 -- INSERT permits an empty, explicitly held COPY for pooled-worker observation; no rows are sent by the test.
 GRANT SELECT, INSERT ON public.cluster_probe TO culprit_cluster_app;
+-- Releases before 2026.1 keep no plans by default. This is what Culprit tells their administrators.
+ALTER ROLE ALL SET yb_pg_stat_plans_track='all';
+-- And they have no views of the whole cluster.
+SELECT count(*) > 0 AS has_global_views FROM pg_settings WHERE name='yb_enable_global_views' \gset
+\if :has_global_views
 ALTER ROLE culprit_cluster_monitor SET yb_enable_global_views=on;
 SELECT yb_create_global_view('public','pg_stat_statements_info')
 WHERE to_regclass('public."gv$pg_stat_statements_info"') IS NULL;
 SELECT yb_create_global_view('public','pg_settings')
 WHERE to_regclass('public."gv$pg_settings"') IS NULL;
+\endif

@@ -1,11 +1,11 @@
 # YugabyteDB development database
 
-Disposable YSQL/DocDB fixture for dedicated provider development. Verified server: **2026.1.2.0-b137**, reporting PostgreSQL compatibility **15.12**. All seed data is synthetic.
+Disposable YSQL/DocDB fixture for dedicated provider development. Verified servers: **2026.1.2.0-b137** and **2025.2.9.1-b3**, both reporting PostgreSQL compatibility **15.12**. All seed data is synthetic.
 
-For the full check, run both disposable fixtures from the repository root. The runner seeds each database, runs its live tests and removes its own containers.
+For the full check, run the disposable fixtures of both releases from the repository root. The runner seeds each database, runs its live tests and removes its own containers.
 
 ```sh
-python3 -B dev/smoke-providers.py yugabyte yugabyte-cluster
+python3 -B dev/smoke-providers.py yugabyte yugabyte-cluster yugabyte-2025.2 yugabyte-2025.2-cluster
 ```
 
 ## Manual single-node checks

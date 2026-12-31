@@ -147,7 +147,7 @@ async fn a_node_that_cannot_be_told_from_another_one_is_not_asked_for_its_sessio
     let unnamed = || server("2026.1.2.0-b0", nobody, STARTED);
     let mut unnamed = poll(unnamed(), unnamed());
     let error = unnamed.run().await.err().expect("a node without a name");
-    assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
+    assert_eq!(error.diagnostic().unwrap().refusal, Some(culprit_yugabyte_knowledge::own_node::hidden()));
     assert_eq!(unnamed.reader.calls.len(), 1);
 
     let old = || server("2025.2.0.0-b0", NODE, STARTED);

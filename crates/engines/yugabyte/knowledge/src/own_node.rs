@@ -38,6 +38,12 @@ const LISTED: &str = "(SELECT CASE WHEN pg_catalog.int8eq(pg_catalog.count(*),1)
      FROM pg_catalog.unnest(pg_catalog.string_to_array(pg_catalog.replace(\
      pg_catalog.current_setting('listen_addresses'),' ',''),',')) AS l(name) WHERE pg_catalog.texteq(l.name,s.host))))";
 
+/// Every way, each NULL if it doesn't know. First what costs least. A node without work for some time still has its older
+/// samples.
+pub fn looked_up() -> [String; 3] {
+    [sampled("10 seconds"), LISTED.to_owned(), sampled("1 hour")]
+}
+
 impl OwnNode {
     /// `release` as `version()` names it, "2025.2.9.1-b0" for example. A name that nobody knows is a newer one.
     pub fn of(release: &str) -> Self {
@@ -62,10 +68,7 @@ impl OwnNode {
     pub fn uuid(self) -> String {
         match self {
             Self::Function => "pg_catalog.yb_get_local_tserver_uuid()".into(),
-            // First what costs least. A node without work for some time still has its older samples.
-            Self::LookedUp => {
-                format!("CAST(COALESCE({},{LISTED},{}) AS pg_catalog.uuid)", sampled("10 seconds"), sampled("1 hour"))
-            }
+            Self::LookedUp => format!("CAST(COALESCE({}) AS pg_catalog.uuid)", looked_up().join(",")),
         }
     }
 

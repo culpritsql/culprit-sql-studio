@@ -68,10 +68,13 @@ FIXTURES = (
       for version in ("10.6", "10.11", "11.8")),
     Fixture("mssql", "mcr.microsoft.com/mssql/server:2022-latest", "mssql", 1433,
             "culprit_smoke", "sa", "4g", "linux/amd64"),
-    # These two digests name the image for both x64 and arm64.
+    # These digests name the image for both x64 and arm64.
     Fixture("timescale", "timescale/timescaledb@sha256:b56a3f51991df1f79d0c1a0841cad5c5fa8058fdd6a3ee6886394a6d4c174538",
             "postgres", 5432, "culprit_timescale", "postgres"),
     Fixture("yugabyte", "yugabytedb/yugabyte@sha256:b6dba322c7340e1a87affd9b4715fa938354b6ab81b0b0833b07f6b5d085e274",
+            "yugabyte", 5433, "culprit_yugabyte", "yugabyte", "2g"),
+    # The oldest release that its maker still maintains. It doesn't name its own node and has no views of the whole cluster.
+    Fixture("yugabyte-2025.2", "yugabytedb/yugabyte@sha256:197b807e08b59bed2137a050477d0b995fbec45330659d9f0e3ee40ab4c12c34",
             "yugabyte", 5433, "culprit_yugabyte", "yugabyte", "2g"),
 )
 
@@ -117,7 +120,11 @@ ENGINES = ("postgres", "mysql", "mssql", "yugabyte")
 # These modules of Workspace are in its integration tests. Every other live test is in a library.
 INTEGRATION_MODULES = ("live_providers::", "services::")
 YUGABYTE_SINGLE_MODULES = ("real_server::native_tests::", "real_server::database_tests::")
-YUGABYTE_CLUSTER_MODULE = "real_server::cluster_tests::"
+# In this order: the last one starts a fourth server, and the cluster isn't the same after that.
+YUGABYTE_CLUSTER_MODULES = ("real_server::cluster_tests::", "real_server::new_server_tests::")
+# Their images have no release in the name, so each server is asked for it.
+YUGABYTE_RELEASES = {"yugabyte": "2026.1", "yugabyte-2025.2": "2025.2"}
+YUGABYTE_CLUSTERS = {"yugabyte-cluster": "yugabyte", "yugabyte-2025.2-cluster": "yugabyte-2025.2"}
 YUGABYTE_MONITORING_TESTS = "source_host::tests::monitoring::yugabyte_native_tests::"
 # Restarts the server. It runs last, because Docker gives the restarted container another port.
 RESTART_TEST = "restarted_server_has_ended_a_cut_read"
@@ -458,12 +465,13 @@ def receipts(engine):
 # busy disk and 4 to 8 s in memory. The sizes are limits and reserve nothing, but
 # YugabyteDB refused to write to a file system of 2 GB.
 FILES_IN_MEMORY = {"yugabyte": ["--tmpfs", "/home/yugabyte/var:rw,mode=1777,size=4g"],
-                   "postgres": ["--tmpfs", "/var/lib/postgresql:rw,mode=1777,size=1g"]}
-MYSQL_FILES_IN_MEMORY = ["--tmpfs", "/var/lib/mysql:rw,mode=1777,size=1g"]
+                   "mysql": ["--tmpfs", "/var/lib/mysql:rw,mode=1777,size=1g"]}
+# Older releases of PostgreSQL keep them in another folder.
+POSTGRES_FILES_IN_MEMORY = ["--tmpfs", "/var/lib/postgresql:rw,mode=1777,size=1g"]
 
 
 def memory_for_files(fixture):
-    return MYSQL_FILES_IN_MEMORY if fixture.engine == "mysql" else FILES_IN_MEMORY.get(fixture.name, [])
+    return POSTGRES_FILES_IN_MEMORY if fixture.name == "postgres" else FILES_IN_MEMORY.get(fixture.engine, [])
 
 
 class Database:
@@ -656,7 +664,7 @@ SELECT 1;"""
             if fixture.engine == "postgres":
                 env = {"PGPASSWORD": self.password, "PGCONNECT_TIMEOUT": str(CONNECT_BUDGET)}
                 args += ["-e", "PGPASSWORD", "-e", "PGCONNECT_TIMEOUT"]
-            host = self.name if fixture.engine == "yugabyte" else "127.0.0.1"
+            host = self.hostname if fixture.engine == "yugabyte" else "127.0.0.1"
             args += [self.name, binary, "-X", "-v", "ON_ERROR_STOP=1", "-U", fixture.user,
                      "-d", database, "-h", host]
             if tuples:
@@ -679,6 +687,8 @@ SELECT 1;"""
 
     def prepare_database(self):
         fixture = self.fixture
+        if fixture.engine == "yugabyte":
+            require_yugabyte_release(fixture, self.sql("SELECT version();", database=self.admin_database())[1])
         if fixture.engine in ("yugabyte", "mssql"):
             self.sql(f"CREATE DATABASE {fixture.database};", database=self.admin_database())
         if fixture.engine == "mssql":
@@ -687,9 +697,9 @@ SELECT 1;"""
     def seed(self):
         self.prepare_database()
         fixture = self.fixture
-        if fixture.name in ("timescale", "yugabyte"):
-            self.sql((ROOT / "dev" / fixture.name / "seed.sql").read_text())
-            self.sql((ROOT / "dev" / fixture.name / "workload.sql").read_text())
+        if folder := "yugabyte" if fixture.engine == "yugabyte" else "timescale" if fixture.name == "timescale" else None:
+            self.sql((ROOT / "dev" / folder / "seed.sql").read_text())
+            self.sql((ROOT / "dev" / folder / "workload.sql").read_text())
         elif fixture.engine == "postgres":
             self.sql("CREATE EXTENSION pg_stat_statements;")
             if self.has_hypopg:
@@ -795,7 +805,7 @@ SELECT 1;"""
         if crate == PROVIDER_ROSTER and self.fixture.engine != "postgres":
             optional = ()
         if self.fixture.engine == "yugabyte" and crate == PROVIDER_ROSTER:
-            skips.append(YUGABYTE_CLUSTER_MODULE)
+            skips += YUGABYTE_CLUSTER_MODULES
         if self.fixture.engine == "mssql" and crate == PROVIDER_ROSTER:
             optional += (MSSQL_SCALAR_GRANT_TEST, MSSQL_REFUSED_CONNECTION, MSSQL_QUERY_HISTORY_TEST,
                          MSSQL_AGENT_TESTS, MSSQL_CDC_TESTS, MSSQL_MARS_CENSUS, MSSQL_INVESTIGATION_COST_TEST,
@@ -1162,8 +1172,14 @@ PidFile /run/culprit-sshd.pid
             self.directory.cleanup()
 
 
+def require_yugabyte_release(fixture, version):
+    if f"-YB-{YUGABYTE_RELEASES[fixture.name]}." not in version:
+        raise RuntimeError(f"{fixture.name} is another release than its name says: {version.strip()}")
+
+
 class YugabyteCluster:
-    def __init__(self):
+    def __init__(self, release="yugabyte"):
+        self.fixture = fixture_named(release)
         self.owner = secrets.token_hex(12)
         self.project = f"culprit-smoke-cluster-{self.owner}"
         self.directory = tempfile.TemporaryDirectory(prefix=self.project + "-")
@@ -1191,8 +1207,11 @@ class YugabyteCluster:
 
     def start(self):
         print(f"Starting owned three-node cluster {self.project}", flush=True)
+        release = {"YUGABYTE_IMAGE": self.fixture.image}
+        if self.fixture.name != "yugabyte":
+            release["YUGABYTE_GLOBAL_VIEW_FLAGS"] = ""
         _, source = self.commands.run(["docker", "compose", "-f", "dev/yugabyte/cluster.compose.yml",
-                                       "config", "--format", "json"])
+                                       "config", "--format", "json"], env=release)
         config = json.loads(source)
         config["name"] = self.project
         for service in config["services"].values():
@@ -1209,6 +1228,8 @@ class YugabyteCluster:
         for index in range(1, 4):
             self.environment[f"CULPRIT_YSQL_CLUSTER_PORT_{index}"] = self.port(f"yb{index}", 5433)
         self.environment["CULPRIT_YSQL_CLUSTER_PORT_POOL"] = self.port("yb3", 5434)
+        self.environment["CULPRIT_YSQL_CLUSTER_PORT_BESIDE"] = self.port("yb1", 5435)
+        require_yugabyte_release(self.fixture, self.sql("SELECT version();", database="yugabyte")[1])
         self.sql("CREATE DATABASE culprit_cluster;", database="yugabyte")
         self.sql((ROOT / "dev/yugabyte/cluster-seed.sql").read_text())
 
@@ -1220,11 +1241,11 @@ class YugabyteCluster:
         return value
 
     def sql(self, sql, *, database="culprit_cluster"):
-        self.commands.run(self.compose("exec", "-T", "yb1", "bin/ysqlsh", "-h", "culprit-yb-cluster-1",
-                                       "-X", "-v", "ON_ERROR_STOP=1", "-U", "yugabyte", "-d", database), input=sql)
+        return self.commands.run(self.compose("exec", "-T", "yb1", "bin/ysqlsh", "-h", "culprit-yb-cluster-1",
+                                              "-X", "-v", "ON_ERROR_STOP=1", "-U", "yugabyte", "-d", database), input=sql)
 
     def verify(self, selected_tests=None):
-        for crate, selection in selected_tests or [(PROVIDER_ROSTER, YUGABYTE_CLUSTER_MODULE)]:
+        for crate, selection in selected_tests or [(PROVIDER_ROSTER, module) for module in YUGABYTE_CLUSTER_MODULES]:
             run_tests(self.commands, crate, selection, self.environment, skip=YUGABYTE_SINGLE_MODULES, engine="yugabyte")
 
     @uninterrupted()
@@ -1404,7 +1425,8 @@ def images(name):
     if name == "clickhouse-source":
         return [runpy.run_path(str(ROOT / "dev/smoke-clickhouse-source.py"))["IMAGE"]]
     others = {**POSTGRES_RELEASE_IMAGES, **POSTGRES_REPLICATION_IMAGES, **MSSQL_RELEASE_IMAGES, "mariadb-galera": MARIADB_GALERA_IMAGE,
-              "mssql-fulltext": MSSQL_FULL_TEXT_IMAGE, "mssql-replication": SQL_SERVER_AG_IMAGE}
+              "mssql-fulltext": MSSQL_FULL_TEXT_IMAGE, "mssql-replication": SQL_SERVER_AG_IMAGE,
+              **{name: fixture_named(release).image for name, release in YUGABYTE_CLUSTERS.items()}}
     if name in others:
         return [others[name]]
     if name in MYSQL_ACCEPTANCE_CASES:
@@ -1486,7 +1508,8 @@ SPECIAL_FIXTURES = {
                                                     tests or [(PROVIDER_ROSTER, AG_REPLICATION_TEST)])),
     "mssql-replication": ("mssql", 8, lambda tests: verified(
         SqlServerReplication(*pair(("mssql-ag-primary", "mssql-ag-secondary"), fixture_named("mssql")), OWNER_LABEL), tests)),
-    "yugabyte-cluster": ("yugabyte", 6, lambda tests: verified(YugabyteCluster(), tests)),
+    **{name: ("yugabyte", 6, lambda tests, release=release: verified(YugabyteCluster(release), tests))
+       for name, release in YUGABYTE_CLUSTERS.items()},
 }
 
 
@@ -1526,7 +1549,7 @@ def main():
         parser.error("--test doesn't go with postgres-activity-cost or clickhouse-source: they choose what they run")
     names = dict.fromkeys(args.fixtures)
     if "all" in names:
-        names = dict.fromkeys([*plain, "yugabyte-cluster", "ssh", *(name for name in names if name != "all")])
+        names = dict.fromkeys([*plain, *YUGABYTE_CLUSTERS, "ssh", *(name for name in names if name != "all")])
     if args.pull:
         return pull(names)
     arriving = Images(names)

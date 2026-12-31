@@ -1,7 +1,9 @@
 name: culprit-yugabyte-cluster
 
+# Another release needs its image here. One before 2026.1 also needs YUGABYTE_GLOBAL_VIEW_FLAGS empty: it has no views of the
+# whole cluster, and doesn't start with a flag that it doesn't know.
 x-node: &node
-  image: yugabytedb/yugabyte@sha256:b6dba322c7340e1a87affd9b4715fa938354b6ab81b0b0833b07f6b5d085e274
+  image: ${YUGABYTE_IMAGE:-yugabytedb/yugabyte@sha256:b6dba322c7340e1a87affd9b4715fa938354b6ab81b0b0833b07f6b5d085e274}
   cpus: 2
   mem_limit: 2g
   labels:
@@ -54,7 +56,8 @@ services:
   yb1:
     <<: *node
     hostname: culprit-yb-cluster-1
-    ports: ["127.0.0.1:55436:5433"]
+    # A test starts another server beside the one on 5433.
+    ports: ["127.0.0.1:55436:5433", "127.0.0.1:55440:5435"]
     command:
       - bin/yugabyted
       - start
@@ -63,7 +66,7 @@ services:
       - --callhome=false
       - --ui=false
       - --ysql_port=5433
-      - --tserver_flags=memory_limit_hard_bytes=1073741824,remote_pg_query_execution_rpc_timeout_ms=1000
+      - --tserver_flags=memory_limit_hard_bytes=1073741824${YUGABYTE_GLOBAL_VIEW_FLAGS-,remote_pg_query_execution_rpc_timeout_ms=1000}
       - --master_flags=memory_limit_hard_bytes=268435456
   yb2:
     <<: *node
@@ -81,7 +84,7 @@ services:
       - --callhome=false
       - --ui=false
       - --ysql_port=5433
-      - --tserver_flags=memory_limit_hard_bytes=1073741824,remote_pg_query_execution_rpc_timeout_ms=1000
+      - --tserver_flags=memory_limit_hard_bytes=1073741824${YUGABYTE_GLOBAL_VIEW_FLAGS-,remote_pg_query_execution_rpc_timeout_ms=1000}
       - --master_flags=memory_limit_hard_bytes=268435456
   yb3:
     <<: *node
@@ -99,5 +102,5 @@ services:
       - --callhome=false
       - --ui=false
       - --ysql_port=5433
-      - --tserver_flags=memory_limit_hard_bytes=1073741824,remote_pg_query_execution_rpc_timeout_ms=1000,enable_ysql_conn_mgr=true,ysql_conn_mgr_port=5434
+      - --tserver_flags=memory_limit_hard_bytes=1073741824${YUGABYTE_GLOBAL_VIEW_FLAGS-,remote_pg_query_execution_rpc_timeout_ms=1000},enable_ysql_conn_mgr=true,ysql_conn_mgr_port=5434
       - --master_flags=memory_limit_hard_bytes=268435456
