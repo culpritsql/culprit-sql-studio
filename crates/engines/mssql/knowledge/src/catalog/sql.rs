@@ -520,9 +520,12 @@ INSERT @groups SELECT TOP (@every) mig.index_group_handle,mig.index_handle FROM 
 }
 pub(crate) use database_missing_index_groups;
 
+/// SQL Server 2019 is the first one with this view. An older one answers with a row that names nothing.
 pub const MISSING_INDEX_QUERIES_SQL: &str = concat!(
     database_missing_index_groups!(),
-    "SELECT TOP (@P1) q.group_handle, CONVERT(varchar(20), q.query_hash, 1) AS query_hash
+    "IF OBJECT_ID(N'sys.dm_db_missing_index_group_stats_query') IS NULL
+ SELECT CAST(NULL AS int) AS group_handle,CAST(NULL AS varchar(20)) AS query_hash
+ELSE SELECT TOP (@P1) q.group_handle, CONVERT(varchar(20), q.query_hash, 1) AS query_hash
 FROM sys.dm_db_missing_index_group_stats_query q JOIN @groups mig ON mig.group_handle=q.group_handle
 OPTION(FORCE ORDER,LOOP JOIN,MAXDOP 1)"
 );

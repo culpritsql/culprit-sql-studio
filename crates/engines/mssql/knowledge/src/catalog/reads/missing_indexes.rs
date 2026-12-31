@@ -1,10 +1,11 @@
 //! Database-scoped recommendations and optional query associations share strict native decoding.
 use crate::catalog::missing_indexes::MssqlMissingIndexSnapshot;
 use crate::row::{
-    NativeRow, RowError, count, decode_rows, invalid_data, optional_text, required_nonnegative_number, text,
+    NativeRow, RowError, count, decode_rows, invalid_data, optional_integer, optional_text,
+    required_nonnegative_number, text,
 };
 use culprit_model::catalog::MissingIndex;
-use culprit_model::{Error, Result, coverage::UnreadCount};
+use culprit_model::{Error, ErrorCode, Result, coverage::UnreadCount};
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::CollectionStop;
 
@@ -136,6 +137,12 @@ pub async fn read_for_database(
         Err(error) if crate::session::stops_remaining_reads(&error) => return Err(error),
         Err(error) => return Ok(NativeRecommendations { indexes, unread_counts, query_link_failure: Some(error) }),
     };
+    if let [row] = &links[..]
+        && optional_integer(row, "group_handle")?.is_none()
+    {
+        let unsupported = Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported"));
+        return Ok(NativeRecommendations { indexes, unread_counts, query_link_failure: Some(unsupported) });
+    }
     let mut hashes = vec![Vec::new(); indexes.len()];
     for row in links {
         let group: u32 = crate::row::code(&row, "group_handle")?;

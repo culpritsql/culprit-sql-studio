@@ -83,6 +83,15 @@ async fn optional_association_failures_are_explicit_and_uncertain_native_work_fa
         assert_eq!(reader.calls.len(), 2);
     }
 }
+/// SQL Server 2017 suggests an index and can't say for which query.
+#[tokio::test]
+async fn a_server_that_does_not_know_the_queries_keeps_its_suggestions_and_says_so() {
+    let nothing = Rec::of(&[("group_handle", Val::Null), ("query_hash", Val::Null)]);
+    let mut reader = FakeRead::new(vec![Ok(vec![row()]), Ok(vec![nothing])]);
+    let read = read(&mut reader, 10).await.unwrap();
+    assert_eq!((read.indexes.len(), &read.indexes[0].query_hashes), (1, &None));
+    assert_eq!(read.query_link_failure.unwrap().code, ErrorCode::Unsupported);
+}
 #[tokio::test]
 async fn raw_advice_keeps_native_identity_exact_counters_and_unknown_associations() {
     let row = replace(&row(), &[("user_seeks", Val::Int(9_007_199_254_740_993))]);

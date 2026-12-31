@@ -321,9 +321,9 @@ async fn foreign_rows_late_errors_and_a_caller_that_cannot_pay_final_proof_never
 async fn unsupported_boxed_profile_cannot_borrow_managed_or_azure_catalog_admission() {
     let mut data = replies(DeclaredRead::Tables, 3, authority(3, true, FROM), authority(3, true, UNTIL));
     let Ok(platform) = &mut data[1] else { panic!() };
-    platform[0] = replace(&platform[0], &[("major", Val::Text("17".into()))]);
+    platform[0] = replace(&platform[0], &[("major", Val::Text("13".into()))]);
     let Ok(before) = &mut data[3] else { panic!() };
-    before[0] = replace(&before[0], &[("major", Val::Int(17))]);
+    before[0] = replace(&before[0], &[("major", Val::Int(13))]);
     let script = StreamScript { replies: data, generation: Some(1), ..Default::default() };
     let (mut source, trace) = source(DeclaredRead::Tables, script, CollectionBudget::default());
     assert_eq!(source.describe().await.unwrap_err().code, culprit_model::error::ErrorCode::Unsupported);

@@ -233,7 +233,7 @@ finding and one incident. If two statements can have the hash, nobody knows whos
 the hour counts for neither of them.
 
 Hours are only compared if their query IDs mean the same queries, and an incident only goes on for as long as they do.
-On Azure SQL Database, the database's own ID says that. On SQL Server 2022, Culprit uses `database_guid` and
+On Azure SQL Database, the database's own ID says that. On every other SQL Server, Culprit uses `database_guid` and
 `recovery_fork_guid` from `sys.database_recovery_status`, which every login that can connect sees. Both stay as they are
 when the server restarts and when the database is renamed, taken offline or attached again. After a restore, the
 comparison starts again, because query 3 may be another one by then. The findings of each hour stay in any case.

@@ -62,15 +62,15 @@ async fn unsupported_platforms_and_missing_native_authority_stop_before_pressure
         assert_eq!(reader.calls.len(), 1, "unsupported platform never reaches instance/database authority");
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
-    let mut rows = initial(3, replace(&authority(3), &[("major", Val::Int(17))]));
+    let mut rows = initial(3, replace(&authority(3), &[("major", Val::Int(13))]));
     let Ok(metadata) = &mut rows[0] else { panic!() };
-    metadata[0] = replace(&metadata[0], &[("major", Val::Text("17".into()))]);
+    metadata[0] = replace(&metadata[0], &[("major", Val::Text("13".into()))]);
     let mut reader = FakeRead::new(rows);
     assert_eq!(
         DatabaseAcquisition::read(&mut reader, "fixture.invalid", 1433).await.err().unwrap().code,
         ErrorCode::Unsupported
     );
-    assert_eq!(reader.calls.len(), 3, "a known future server is not this accepted SQL2022 compatibility profile");
+    assert_eq!(reader.calls.len(), 3, "its maker no longer maintains this release");
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 /// The history belongs to the database, so its primary needs no more than the database's own ID and one connection. A copy
