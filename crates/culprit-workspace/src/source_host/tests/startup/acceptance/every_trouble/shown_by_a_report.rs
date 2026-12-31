@@ -15,6 +15,7 @@ use culprit_mssql::{
     capture_recipes::{CaptureRead, DECLARED},
     memory_failures,
     operations::reads::open_transactions,
+    plan_cache::reads::{cached_statements::fixture::with_role, statement_plans},
     platform::ENGINE_EDITION_MANAGED_INSTANCE,
     reads::Tried,
     row::replace,
@@ -153,6 +154,11 @@ each_alone![
     (temporary_space, {
         let mut server = Server::new(SHOP, vec![]);
         server.edition = ENTERPRISE;
+        server.scripts = vec![Script {
+            recipe: "mssql.statement-definitions",
+            asks: |_, sql| sql.contains("b.ordinal AS place"),
+            answers: |_, _, _| vec![Ok(vec![with_role(&statement_plans::fixture::row(0), true)])],
+        }];
         Reported {
             kind: "TemporarySpace",
             server,
