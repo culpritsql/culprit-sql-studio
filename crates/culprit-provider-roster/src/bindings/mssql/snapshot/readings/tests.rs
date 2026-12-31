@@ -52,7 +52,7 @@ fn a_rejected_storage_read_cannot_leave_live_charts_without_their_originals() {
                 },
                 SettledOperation {
                     source: &SEQUENCE_CAPACITY,
-                    result: Ok(OperationalRows::Sequences(vec![sequence.clone()])),
+                    result: Ok(OperationalRows::Sequences { rows: vec![sequence.clone()], all: 1 }),
                 },
             ],
             suspect_pages: None,

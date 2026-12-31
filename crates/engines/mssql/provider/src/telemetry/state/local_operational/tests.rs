@@ -16,11 +16,11 @@ const UNTIL: &str = "2020-01-01T06:02:01Z";
 const FINAL: &str = "2020-01-01T06:03:00Z";
 const FILE_ADMISSION: usize = 7;
 const FILE_READ: usize = 8;
-const CLOSING_CLOCK: usize = 15;
-const FINAL_PLATFORM: usize = 16;
-const FINAL_EPOCH: usize = 17;
-const FINAL_AUTHORITY: usize = 18;
-const READER_QUERIES: u32 = 19;
+const CLOSING_CLOCK: usize = 17;
+const FINAL_PLATFORM: usize = 18;
+const FINAL_EPOCH: usize = 19;
+const FINAL_AUTHORITY: usize = 20;
+const READER_QUERIES: u32 = 21;
 mod families;
 
 fn budget() -> CollectionBudget {
@@ -38,17 +38,33 @@ fn authority(edition: i64, at: &str, writable: bool) -> Rec {
 fn platform(edition: i64) -> Rec {
     metadata_of(edition)
 }
+/// The properties of the database and its clock. With an `error` the server gave only the clock.
+fn properties(edition: i64, error: i64) -> Rec {
+    let (name, id) = (Val::Text("shop".into()), Val::Int(7));
+    let values = [
+        ("property_error_number", Val::Int(error)),
+        ("database_name", name.clone()),
+        ("selected_database", name),
+        ("selected_database_id", id.clone()),
+        ("catalog_database_id", id.clone()),
+        ("local_role_catalog_id", id),
+        ("native_engine_edition", Val::Int(edition)),
+    ];
+    replace(&super::super::tests::property_clock(true, FROM), &values)
+}
 fn replies(edition: i64, writable: bool) -> Vec<ReadResult<Vec<Rec>>> {
     vec![
         Ok(vec![Rec::of(&[("edition", Val::Int(edition)), ("configured_log_rate_capability", Val::Int(0))])]),
         Ok(vec![platform(edition)]),
         Ok(vec![epoch(100)]),
         Ok(vec![authority(edition, "2020-01-01T06:00:00Z", writable)]),
-        Ok(vec![super::super::tests::clock(true, FROM)]),
+        Ok(vec![properties(edition, 208)]),
         Ok(vec![replace(&instance_pressure_row(), &[("observed_at", Val::Text(FROM.into()))])]),
         unsupported_family(),
         Ok(vec![replace(&instance_pressure_row(), &[("observed_at", Val::Text(FROM.into()))])]),
         Ok(files("shop", 7)),
+        Ok(vec![replace(&instance_pressure_row(), &[("observed_at", Val::Text(FROM.into()))])]),
+        unsupported_family(),
         Ok(vec![replace(&instance_pressure_row(), &[("observed_at", Val::Text(FROM.into()))])]),
         unsupported_family(),
         Ok(vec![replace(&instance_pressure_row(), &[("observed_at", Val::Text(FROM.into()))])]),
@@ -332,8 +348,10 @@ async fn cancellation_during_file_read_keeps_original_close_ownership() {
 #[tokio::test]
 async fn public_file_metadata_does_not_borrow_view_definition_or_foreign_engine_authority() {
     let mut rows = replies(3, true);
-    rows[4] = Ok(vec![super::super::tests::clock(false, FROM)]);
+    rows[4] = Ok(vec![replace(&properties(3, 208), &[("metadata_visibility", Val::Int(0))])]);
     rows[CLOSING_CLOCK] = Ok(vec![super::super::tests::clock(false, UNTIL)]);
+    // Sequences need the right that this login lacks, so nobody asks for them.
+    rows.drain(FILE_READ + 1..=FILE_READ + 2);
     let mut source = file_source(rows, &budget());
     let frame = source.observe().await.unwrap();
     assert_eq!((coverage(&frame).state, coverage(&frame).complete_scope), (SourceState::Collected, true));

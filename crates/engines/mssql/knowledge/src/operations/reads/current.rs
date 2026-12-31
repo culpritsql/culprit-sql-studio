@@ -109,11 +109,8 @@ impl Capture {
     ) -> Result<StateSourceCoverage> {
         let source = family.source().name.to_owned();
         let local = matches!(owner, subject::Identity::LocalDatabase(_));
-        if local && !family.allowed_locally() {
-            return Ok(match family.read_elsewhere() {
-                Some(read) => StateSourceCoverage::read_elsewhere(source, read),
-                None => StateSourceCoverage::unavailable(source, ErrorCode::Unsupported, None),
-            });
+        if local && let Some(read) = family.read_elsewhere() {
+            return Ok(StateSourceCoverage::read_elsewhere(source, read));
         }
         match family.availability(visible) {
             point::Availability::NotApplicable => return Ok(StateSourceCoverage::not_applicable(source)),
@@ -148,8 +145,12 @@ impl Capture {
         owner: &subject::Identity,
         rows: &mut Populations,
     ) -> Result<(String, bool, Option<StateSourceCoverage>)> {
-        if let subject::Identity::DatabaseOnServer(owner) = owner {
-            let read = crate::catalog::reads::database_properties::read(io).await?;
+        let held = HeldSubject::new(owner, self.profile.as_ref());
+        if let subject::Identity::DatabaseOnServer(owner) | subject::Identity::LocalDatabase(owner) = owner {
+            held.check(io)?;
+            let read = crate::catalog::reads::database_properties::read(io).await;
+            held.confirm_after(io, &read)?;
+            let read = read?;
             if owner.activity.database.database != read.database {
                 return Err(CollectionStop::SourceChanged.error());
             }
@@ -166,10 +167,8 @@ impl Capture {
             };
             return Ok((canonical_time(&read.observed_at)?, read.metadata_visible, Some(coverage)));
         }
-        let (at, visible) = HeldSubject::new(owner, self.profile.as_ref()).clock(io).await?;
-        let missing = matches!(owner, subject::Identity::LocalDatabase(_))
-            .then(|| StateSourceCoverage::unavailable(DATABASE_PROPERTIES_SOURCE.into(), ErrorCode::Unsupported, None));
-        Ok((at, visible, missing))
+        let (at, visible) = held.clock(io).await?;
+        Ok((at, visible, None))
     }
     async fn capture_pool(
         &mut self,

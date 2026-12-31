@@ -99,8 +99,6 @@ const DEFINED_ON_THE_SERVER: Permission = Permission::Server(View::Definition);
 pub const EVERY_OBJECT: &str = DEFINED.name();
 /// Objects and columns of the database.
 pub const DEFINITION: Rights = rights![Right::everywhere(DEFINED).to_every_row(DEFINED)];
-/// The same for a part of an answer that only Azure SQL Database gives.
-pub const DEFINITION_ON_AZURE: Rights = rights![Right::on(DEFINED, &[Platform::Azure])];
 /// The same for what belongs to the server and not to one database.
 pub const EVERY_OBJECT_OF_THE_SERVER: &str = DEFINED_ON_THE_SERVER.name();
 /// The audits of the server and their specifications. Azure SQL Database keeps its setting outside the database.

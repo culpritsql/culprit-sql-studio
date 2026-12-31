@@ -5,17 +5,21 @@ use culprit_model::measurement::CounterUnit;
 use culprit_mssql_knowledge::cleanup::capture::CleanupRow;
 use culprit_mssql_knowledge::operations::reads::fixture::space_row;
 
+const PROPERTIES: usize = 4;
 const LOG_READ: usize = 6;
-const IO_READ: usize = 10;
-const VERSION_READ: usize = 12;
-const PVS_LAYOUT: usize = 14;
-const PVS_ADR: usize = 15;
-const PVS_READ: usize = 16;
-const FULL_READER_QUERIES: u32 = 21;
+const SEQUENCES_READ: usize = 10;
+const IO_READ: usize = 12;
+const VERSION_READ: usize = 14;
+const PVS_LAYOUT: usize = 16;
+const PVS_ADR: usize = 17;
+const PVS_READ: usize = 18;
+const FULL_READER_QUERIES: u32 = 23;
 const FULL_TOTAL_QUERIES: u32 = FULL_READER_QUERIES + 1;
-const OPERATIONAL_SOURCES: [&str; 5] = [
+const OPERATIONAL_SOURCES: [&str; 7] = [
+    crate::sources::DATABASE_PROPERTIES.name,
     crate::sources::LOG_CAPACITY.name,
     crate::sources::FILE_CAPACITY.name,
+    crate::sources::SEQUENCE_CAPACITY.name,
     crate::sources::FILE_LATENCY.name,
     crate::sources::VERSION_STORE.name,
     crate::sources::PERSISTENT_VERSION_STORE.name,
@@ -40,7 +44,9 @@ fn version_row() -> Rec {
 }
 pub(super) fn full_replies(edition: i64, writable: bool) -> Vec<ReadResult<Vec<Rec>>> {
     let mut rows = replies(edition, writable);
+    rows[PROPERTIES] = Ok(vec![properties(edition, 0)]);
     rows[LOG_READ] = Ok(vec![log_row()]);
+    rows[SEQUENCES_READ] = Ok(vec![super::super::super::tests::sequence_row()]);
     rows[IO_READ] = Ok(io_rows(edition));
     rows[VERSION_READ] = Ok(vec![version_row()]);
     rows[PVS_LAYOUT] =
@@ -85,7 +91,7 @@ async fn boxed_and_mi_log_io_and_version_families_share_the_existing_native_read
                 );
             }
         }
-        assert_eq!(record_count(&frame), 8);
+        assert_eq!(record_count(&frame), 10);
         for batch in &frame.batches {
             if let OperationalPopulation::Files(files) = &batch.population {
                 for file in files {
@@ -278,7 +284,7 @@ async fn foreign_log_or_file_database_and_shared_io_never_cross_the_local_origin
 
 #[tokio::test]
 async fn each_added_native_phase_keeps_first_error_retirement_and_no_later_dispatch() {
-    for ordinal in [LOG_READ, IO_READ, VERSION_READ, PVS_LAYOUT, PVS_ADR, PVS_READ] {
+    for ordinal in [PROPERTIES, LOG_READ, SEQUENCES_READ, IO_READ, VERSION_READ, PVS_LAYOUT, PVS_ADR, PVS_READ] {
         for (stop, changed) in [
             (CollectionStop::Cancelled, false),
             (CollectionStop::TimedOut, false),
@@ -327,7 +333,7 @@ async fn exact_total_includes_setup_and_stricter_caller_cannot_receive_a_verifie
     assert!(source.verify().await.is_err());
     assert_eq!(source.query_count(), calls);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    for ordinal in [LOG_READ, IO_READ, VERSION_READ, PVS_READ] {
+    for ordinal in [PROPERTIES, LOG_READ, SEQUENCES_READ, IO_READ, VERSION_READ, PVS_READ] {
         let mut source = file_source(full_replies(3, true), &full_budget());
         source.trace.pause_on_query(ordinal + 1);
         let mut task = Box::pin(source.observe());
@@ -344,14 +350,33 @@ async fn exact_total_includes_setup_and_stricter_caller_cannot_receive_a_verifie
     }
 }
 
+/// A login that may not see the objects of a database has to know that a sequence can be near its end. The server itself only
+/// leaves the row out.
+#[tokio::test]
+async fn a_login_without_the_right_to_the_objects_hears_that_sequences_are_missing() {
+    let mut replies = full_replies(3, true);
+    let blind = [("metadata_visibility", Val::Int(0))];
+    replies[PROPERTIES] = Ok(vec![replace(&properties(3, 0), &blind)]);
+    replies.drain(SEQUENCES_READ - 1..=SEQUENCES_READ);
+    let mut source = file_source(replies, &full_budget());
+    let frame = source.observe().await.unwrap();
+    let sequences = source_state(&frame, crate::sources::SEQUENCE_CAPACITY.name);
+    assert_eq!((sequences.state, sequences.error_code), (SourceState::Unavailable, Some(ErrorCode::PermissionDenied)));
+    let right = sequences.missing_rows_message().map(|text| text.render()).unwrap_or_default();
+    assert!(right.contains("VIEW DEFINITION") || right.contains("VIEW ANY DEFINITION"), "{right}");
+    for name in [crate::sources::DATABASE_PROPERTIES.name, crate::sources::FILE_LATENCY.name] {
+        assert_eq!(source_state(&frame, name).state, SourceState::Collected, "{name}");
+    }
+    assert!(source.trace.calls().iter().all(|call| !call.sql.contains("sys.sequences")));
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+}
+
 #[test]
 fn local_operational_admits_only_its_native_families_within_the_caller_budget() {
-    let admitted = point::families()
-        .into_iter()
-        .filter(|family| point::Family::allowed_locally(*family))
-        .map(|family| family.source().name)
-        .collect::<Vec<_>>();
-    assert_eq!(admitted, OPERATIONAL_SOURCES);
+    let families = point::families().into_iter().filter(|family| family.read_elsewhere().is_none());
+    let admitted =
+        std::iter::once(crate::sources::DATABASE_PROPERTIES.name).chain(families.map(|family| family.source().name));
+    assert_eq!(admitted.collect::<Vec<_>>(), OPERATIONAL_SOURCES);
     let limits = native_budget(&CollectionSubject::Database, &CollectionBudget::upper_limits());
     for max_queries in [1, 7, FULL_TOTAL_QUERIES - 1, FULL_TOTAL_QUERIES, limits.max_queries] {
         let mut caller = native_budget(&CollectionSubject::Database, &full_budget());

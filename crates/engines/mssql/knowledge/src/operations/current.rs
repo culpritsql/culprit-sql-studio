@@ -85,7 +85,7 @@ impl OperationalBatch {
                         spaces
                     }
                     OperationalRows::Spaces(spaces) => spaces,
-                    OperationalRows::Sequences(_) => return Ok(()),
+                    OperationalRows::Sequences { .. } => return Ok(()),
                     OperationalRows::SuspectPages(_) => return Err(crate::row::invalid_data()),
                 };
                 if !spaces.iter().all(|row| {

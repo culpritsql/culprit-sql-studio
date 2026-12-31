@@ -58,11 +58,11 @@ pub fn shared_families() -> Vec<Family> {
     ]
 }
 impl Family {
-    /// How many of the `free` rows this source may take. The counters leave half of them to the list after them. No other
-    /// source is as long as what is free, or it has no part of its rows.
+    /// How many of the `free` rows this source may take. The counters and the sequences leave half of them to the lists after
+    /// them. No other source is as long as what is free, or it has no part of its rows.
     pub fn share(self, free: usize) -> usize {
         match self {
-            Self::PerformanceCounters => free.div_ceil(2),
+            Self::PerformanceCounters | Self::Operation(native::Kind::Sequences) => free.div_ceil(2),
             _ => free,
         }
     }
@@ -152,7 +152,11 @@ impl Family {
                 let part = row.part();
                 return Ok(Some(OperationalBatch::new(source, Population::Cleanup(Box::new(row)), part)));
             }
-            Self::Operation(kind) => Population::Storage(Box::new(native::read(reader, kind, limit).await?)),
+            Self::Operation(kind) => {
+                let rows = native::read(reader, kind, limit).await?;
+                let part = rows.part();
+                return Ok(Some(OperationalBatch::new(source, Population::Storage(Box::new(rows)), part)));
+            }
             Self::FileIo => Population::Files(
                 resources::storage_io::read(reader, resources::storage_io::Selection::Database, limit).await?,
             ),

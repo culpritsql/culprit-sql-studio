@@ -62,7 +62,6 @@ fn the_read_that_somebody_is_sent_to_has_what_is_missing_here() {
             _ => family.source().name,
         };
         let Some(named) = family.read_elsewhere() else { continue };
-        assert!(!family.allowed_locally(), "{there} is asked for here");
         let sources = reads.iter().find(|(read, _)| *read == named).unwrap().1;
         assert!(sources.contains(&there), "{named} doesn't ask for {there}");
     }

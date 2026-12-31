@@ -53,6 +53,7 @@ pub fn sequence_row() -> NativeRow {
         ("min_value", Val::Text("1".into())),
         ("max_value", Val::Text("9223372036854775807".into())),
         ("cycles", Val::Int(0)),
+        (crate::catalog::sql::ALL_SEQUENCES, Val::Int(1)),
     ])
 }
 

@@ -212,7 +212,7 @@ async fn bounded_operational_pages_retain_units_exact_sequence_values_and_unknow
         .iter()
         .find_map(|batch| match &batch.population {
             OperationalPopulation::Storage(rows) => match rows.as_ref() {
-                OperationalRows::Sequences(rows) => Some(&rows[0].capacity),
+                OperationalRows::Sequences { rows, .. } => Some(&rows[0].capacity),
                 _ => None,
             },
             _ => None,

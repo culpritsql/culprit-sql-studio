@@ -24,16 +24,15 @@ pub struct DatabaseOperational;
 impl DeclaredRecipe for DatabaseOperational {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.operational"),
-        version: 15,
+        version: 16,
         purpose: RecipePurpose::Baseline,
         subjects: &[RecipeSubject::Database],
         editions: crate::platform::CATALOG_EDITIONS,
         rights: rights::STATE,
         without_rights: WithoutRights::Refused,
-        // Only Azure SQL Database is asked for its sequences here.
         parts: &[
             PartWithRights {
-                rights: rights::DEFINITION_ON_AZURE,
+                rights: rights::DEFINITION,
                 hides: &[],
                 lacks: &[Lacking::RowsOf(sources::SEQUENCE_CAPACITY.name)],
             },

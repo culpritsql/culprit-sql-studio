@@ -281,7 +281,25 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
     );
     let now = chrono::Utc::now();
     batch(&mut application,"CREATE SEQUENCE dbo.culprit_sequence AS bigint START WITH 9007199254740993 INCREMENT BY 1;SELECT NEXT VALUE FOR dbo.culprit_sequence;").await;
+    for (name, how) in [
+        ("culprit_nearly_used", "START WITH 2147480000 INCREMENT BY 1"),
+        ("culprit_counts_down", "START WITH -2147483000 INCREMENT BY -1"),
+        ("culprit_starts_over", "START WITH 2147480000 INCREMENT BY 1 CYCLE"),
+    ] {
+        batch(&mut application, &format!("CREATE SEQUENCE dbo.{name} AS int {how};SELECT NEXT VALUE FOR dbo.{name};"))
+            .await;
+    }
     let mut operations = crate::read::ReadSession::new(pool.clone(), CollectionBudget::default());
+    let sequences = crate::operations::native::Kind::Sequences;
+    let first = crate::operations::native::read(&mut operations, sequences, 2).await.unwrap();
+    let OperationalRows::Sequences { rows, all } = &first else { panic!() };
+    let first = rows.iter().map(|row| row.capacity.name.as_str()).collect::<Vec<_>>();
+    assert_eq!(first, ["dbo.culprit_counts_down", "dbo.culprit_nearly_used"], "the closest to their end come first");
+    assert!(*all >= 4, "the server counts also those that it doesn't show: {all}");
+    let every = crate::operations::native::read(&mut operations, sequences, 10_000).await.unwrap();
+    let OperationalRows::Sequences { rows, all: of_all } = &every else { panic!() };
+    assert_eq!((of_all, rows.len() as u64), (all, *all));
+    assert!(rows.last().unwrap().capacity.cycles, "one that starts over has no end");
     for kind in crate::operations::native::Kind::SCAN {
         let facts = crate::operations::native::read(&mut operations, kind, 10_000).await.unwrap();
         match &facts {
@@ -294,7 +312,7 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
                 );
                 assert!(files.iter().all(|file| file.is_valid() && file.key().is_ok()));
             }
-            OperationalRows::Sequences(rows) => {
+            OperationalRows::Sequences { rows, .. } => {
                 assert!(rows.iter().all(|row| {
                     culprit_model::ids::valid_evidence_key(&row.key)
                         && row.capacity.name.len() <= 2048

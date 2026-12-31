@@ -19,7 +19,7 @@ use culprit_protocol::CollectionStop;
 
 impl point::Family {
     /// Which read has a source that the read of one database on a server of its own doesn't ask for. The whole server
-    /// shares the queues, so to ask for them in each database would only repeat the answer.
+    /// shares the queues, so to ask for them in each database would only repeat the answer. `None` if it asks for the source.
     pub fn read_elsewhere(self) -> Option<&'static str> {
         Some(match self {
             Self::Operation(native::Kind::SuspectPages) => SuspectPages::RECIPE.id.name(),
@@ -31,16 +31,6 @@ impl point::Family {
             _ => return None,
         })
     }
-
-    /// What the read of one database asks for on a server of its own.
-    pub fn allowed_locally(self) -> bool {
-        matches!(
-            self,
-            Self::Operation(native::Kind::Log | native::Kind::Filegroups)
-                | Self::FileIo
-                | Self::Cleanup(CleanupFamily::Tempdb | CleanupFamily::Persistent)
-        )
-    }
 }
 pub(super) fn validate(
     owner: &subject::Identity,
@@ -48,7 +38,7 @@ pub(super) fn validate(
     result: &Result<Option<OperationalBatch>>,
 ) -> Result<()> {
     let subject::Identity::LocalDatabase(owner) = owner else { return Err(invalid_data()) };
-    if !family.allowed_locally() {
+    if family.read_elsewhere().is_some() {
         return Err(invalid_data());
     }
     let Ok(Some(batch)) = result else { return Ok(()) };
@@ -69,6 +59,10 @@ pub(super) fn validate(
         (point::Family::Operation(native::Kind::Log), OperationalPopulation::Storage(rows)) => {
             let OperationalRows::Spaces(rows) = rows.as_ref() else { return Err(invalid_data()) };
             rows.iter().all(|row| same_space(row, StoragePopulation::DatabaseTransactionLog))
+        }
+        // The names of a sequence don't include its database. It's the one of the connection, which is checked around the read.
+        (point::Family::Operation(native::Kind::Sequences), OperationalPopulation::Storage(rows)) => {
+            matches!(rows.as_ref(), OperationalRows::Sequences { .. })
         }
         (point::Family::FileIo, OperationalPopulation::Files(files)) => files.iter().all(|file| {
             file.scope == FileScope::Database
