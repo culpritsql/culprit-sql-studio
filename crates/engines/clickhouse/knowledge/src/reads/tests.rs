@@ -622,6 +622,44 @@ fn the_recorded_request_must_match_its_typed_focus_before_it_is_interpreted() {
 }
 
 #[test]
+fn a_sample_belongs_to_its_run_only_while_that_could_run() {
+    let focus = |mentioned| ClickHouseInvestigation {
+        target: fixture().target("db.example.test", 8443),
+        request: ClickHouseRequestIdentity {
+            node: "node".into(),
+            database: "demo".into(),
+            query_id: "query-1".into(),
+            started_us: 1_767_322_900_000_000,
+            ended_us: 1_767_322_900_010_000,
+        },
+        mentioned,
+        table: None,
+        earlier_request: None,
+    };
+    let fits = |mentioned: Option<ClickHouseMention>, query_id: &str, after_us: i64| {
+        let focus = focus(mentioned);
+        let sample = ClickHouseObservation::QuerySample(ClickHouseQuerySample {
+            node: "node".into(),
+            database: "demo".into(),
+            query_id: query_id.into(),
+            sampled_us: focus.request.started_us + after_us,
+            memory_usage: 1,
+            peak_memory_usage: 1,
+            sort_spills: 0,
+            aggregation_spills: 0,
+        });
+        let mut read = database_capture(sample.clone());
+        read.description.scope = ReadScope::RecordedRequest { focus: Box::new(focus) };
+        operational_point_fits(&read.description, &sample)
+    };
+    assert_eq!([-1, 0, 10_000, 10_001].map(|after| fits(None, "query-1", after)), [false, true, true, false]);
+    assert!(!fits(None, "query-2", 0));
+    // Another record names the run without its times, so it can have begun long before.
+    assert!(fits(Some(ClickHouseMention::Ran), "query-1", -60_000_000));
+    assert!(!fits(Some(ClickHouseMention::Ran), "query-2", -60_000_000));
+}
+
+#[test]
 fn the_record_of_a_run_says_who_ran_it_and_has_its_text_only_if_that_is_whole() {
     let request = ClickHouseRequestIdentity {
         node: "node".into(),

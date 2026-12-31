@@ -74,6 +74,15 @@ fn a_masked_copy_names_the_missing_right_and_the_releases() {
     }
 }
 
+/// Whoever knows the first one has to hear of the second.
+#[test]
+fn only_the_same_refusal_says_the_same_again() {
+    let process = SourceRefusal::missing_right(&[DeclaredRight::everywhere("PROCESS")]);
+    let select = SourceRefusal::missing_right(&[DeclaredRight::everywhere("SELECT")]);
+    assert!(process.repeats(&process.clone()));
+    assert!(!process.repeats(&select) && !process.repeats(&SourceRefusal::switched_off("PROCESS")));
+}
+
 #[test]
 fn a_right_with_another_name_on_each_platform_is_told_with_these_platforms() {
     let rights = [
