@@ -36,8 +36,6 @@ use crate::{
         native,
         session::{QueryRead, SESSION_SETUP_QUERIES, Value, missing_reason},
     },
-};
-use crate::{
     thread_pool::{
         CONFIGURATION_QUERY, GROUPS_QUERY, MARIADB_THREAD_POOL_GROUPS, MariadbThreadGroup,
         sessions::{self, SOURCE, ThreadGroupSession},
