@@ -1,8 +1,9 @@
 //! Every kind of trouble is caused once while the collector runs, and a person reads who is responsible, or that nobody
 //! knows it.
 //!
-//! What every engine can have is caused here. A new kind doesn't compile until [`caused`] has it. For the kinds that only
-//! one engine has, a scripted server answers as if it had the trouble, or [`WITHOUT_A_PROOF`] says why there is none.
+//! What every engine can have is caused here at SQL Server. A new kind doesn't compile until [`caused`] has it. On the
+//! other products, and for the kinds that only one engine has, a scripted server answers as if it had the trouble, or a list
+//! says why there is no proof: [`WITHOUT_A_PROOF`] and, for each product, [`shared_without_a_proof`].
 //!
 //! Each proof has the schedule of a user who configures nothing. A kind whose read nobody asks then isn't proven.
 use super::*;
@@ -37,7 +38,11 @@ use without_a_proof::WITHOUT_A_PROOF;
 
 mod at_the_wire;
 mod loopback;
+#[cfg(all(feature = "mysql-native-tests", feature = "postgres-native-tests"))]
+mod on_each_product;
 mod seen_by_a_poll;
+#[cfg(all(feature = "mysql-native-tests", feature = "postgres-native-tests"))]
+mod shared_without_a_proof;
 mod shown_by_a_report;
 mod without_a_proof;
 
@@ -410,22 +415,7 @@ fn a_kind_that_only_one_engine_has_is_proven_or_says_why_not() {
     };
     let roster = culprit_portable_roster::builtin_roster();
     let declared: Vec<_> = roster.engines().flat_map(|engine| own(engine.id())).collect();
-    let of_all = SharedTrigger::ALL.iter().map(|trigger| (MSSQL, Trigger::Shared(*trigger).name()));
-    // Another read than elsewhere brings its statement, or the poll says less about it.
-    let own_way = [
-        (POSTGRES, SharedTrigger::LongRequest),
-        (POSTGRES, SharedTrigger::ClientWait),
-        (YUGABYTE, SharedTrigger::ClientWait),
-        (MYSQL, SharedTrigger::ClientWait),
-        (MYSQL, SharedTrigger::HeavyStatement),
-        (MYSQL, SharedTrigger::FailingStatement),
-        (MYSQL, SharedTrigger::LoggedFailure),
-    ];
-    let in_its_own_way = own_way.map(|(engine, trigger)| (engine, Trigger::Shared(trigger).name()));
-    let declared: Vec<_> = declared.into_iter().chain(of_all).chain(in_its_own_way).collect();
     let polled = seen_by_a_poll::OWN.iter().map(|(kind, _)| (MSSQL, *kind));
-    let shared = SharedTrigger::ALL.iter().filter(|trigger| is_seen(**trigger));
-    let shared = shared.map(|trigger| (MSSQL, Trigger::Shared(*trigger).name()));
     let logged = is_asked_by_itself(&MSSQL, FAILURES).then_some((MSSQL, "ExtendedEvent"));
     let left_out = WITHOUT_A_PROOF.iter().flat_map(|(engine, why, kinds)| {
         assert!(!why.is_empty());
@@ -434,10 +424,11 @@ fn a_kind_that_only_one_engine_has_is_proven_or_says_why_not() {
     let caused = AT_THE_WIRE.iter().flat_map(|(engine, troubles)| {
         // MySQL and MariaDB have some of them both.
         let kinds: BTreeSet<_> = at_the_wire::asked(engine, troubles()).map(|trouble| trouble.kind).collect();
-        kinds.into_iter().map(|kind| (engine.clone(), kind))
+        let own = kinds.into_iter().filter(|kind| !SharedTrigger::NAMES.contains(kind));
+        own.map(|kind| (engine.clone(), kind))
     });
     let reported = shown_by_a_report::kinds().into_iter().map(|kind| (MSSQL, kind));
-    let mut known: Vec<_> = polled.chain(reported).chain(shared).chain(logged).chain(caused).chain(left_out).collect();
+    let mut known: Vec<_> = polled.chain(reported).chain(logged).chain(caused).chain(left_out).collect();
     for kind in &declared {
         let at = known.iter().position(|one| one == kind);
         known.swap_remove(at.unwrap_or_else(|| panic!("no test causes {kind:?} in a running collector")));

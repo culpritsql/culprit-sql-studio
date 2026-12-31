@@ -135,6 +135,7 @@ async fn server(version: &'static str, answers: impl Fn(&str, &[String]) -> Repl
 /// `changes` makes a healthy node into the one with the trouble, at each look at it.
 fn trouble(version: &'static str, kind: &'static str, node: &'static str, changes: fn(&mut Node)) -> Trouble {
     Trouble {
+        product: culprit_yugabyte_portable::PRIMARY_PRODUCT.id,
         kind,
         shown_by: "yugabyte.operational",
         subject: CollectionSubject::Database,

@@ -23,7 +23,7 @@ use culprit_model::{CreateIndexGrammar, MaintenanceGrammar, WaitPolicyPeriod, pr
 use culprit_model::{i18n::Message, message};
 use culprit_postgres_family_portable as family;
 
-pub(crate) static PRODUCTS: &[ProductDescriptor] = &[ProductDescriptor {
+pub const PRIMARY_PRODUCT: ProductDescriptor = ProductDescriptor {
     id: "yugabyte",
     label: "YugabyteDB",
     plan_format: key!("core.engines.yugabyte.plan_format"),
@@ -35,7 +35,8 @@ pub(crate) static PRODUCTS: &[ProductDescriptor] = &[ProductDescriptor {
     histogram: None,
     slow_log_table_lock_time_counts_run: false,
     has_userstat_index_counters: false,
-}];
+};
+pub(crate) static PRODUCTS: &[ProductDescriptor] = &[PRIMARY_PRODUCT];
 
 const SYSTEM_DATABASES: &[&str] = &[];
 const READ_UNIT: ReadUnit = ReadUnit::Pages;
@@ -541,7 +542,7 @@ pub static PROFILE: Profile = Profile {
 pub static PLAN_POLICY: PlanPolicy = PlanPolicy {
     id: &crate::ID,
     plan: &PLAN,
-    label: PRODUCTS[0].label,
+    label: PRIMARY_PRODUCT.label,
     native_plan_extension: PLAN.native_plan_extension,
     preserves_generated_index_name_case: PRESERVES_INDEX_NAME_CASE,
     requires_sharding_for_index_catalog: REQUIRES_SHARDING_FOR_INDEX_CATALOG,

@@ -97,8 +97,7 @@ async fn read(provider: &MysqlProvider, declared: &ReadDeclaration, server: &Sha
 async fn the_driver_gets_an_answer_from_each_server_to_every_read_that_a_schedule_can_have() {
     let mut wrong = vec![];
     for trouble in super::troubles() {
-        let version = if trouble.shown_by.starts_with("mariadb.") { super::MARIADB } else { super::MYSQL };
-        let server = super::server(trouble.kind, version);
+        let server = super::server(trouble.kind, super::version_of(trouble.product));
         let running = (trouble.start)(in_the_trouble()).await;
         let options = trouble.options.into_iter().map(|(name, value)| (name.into(), value)).collect();
         let found = asks(&running, &server, options, Some(trouble.shown_by)).await;

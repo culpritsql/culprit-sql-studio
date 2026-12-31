@@ -47,8 +47,10 @@ impl Moment {
 /// Says at each look what time it is at the server.
 pub type Clock = Arc<dyn Fn() -> Moment + Send + Sync>;
 
-/// A kind of incident that only one engine has, and the server that has its trouble.
+/// A kind of incident, and a server of one product that has its trouble.
 pub struct Trouble {
+    /// As the profile of its engine names it.
+    pub product: &'static str,
     /// As the engine declares it.
     pub kind: &'static str,
     /// The recipe of the read that shows it.

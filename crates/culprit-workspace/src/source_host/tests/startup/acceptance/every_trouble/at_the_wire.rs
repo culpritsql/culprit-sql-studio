@@ -1,4 +1,4 @@
-//! The troubles that only one engine has, each at a server that speaks the engine's own protocol. So the engine's driver
+//! The troubles of one product, each at a server that speaks the engine's own protocol. So the engine's driver
 //! and its whole reader run, and only the server is made up. The engine's package says what the server answers. Nothing
 //! here knows an engine.
 use super::loopback::Loopback;
@@ -19,112 +19,113 @@ pub(super) fn asked(engine: &EngineId, troubles: Vec<Trouble>) -> impl Iterator<
 
 /// One test for each kind. So each is right or wrong by itself, and they run beside each other.
 macro_rules! each_alone {
-    ($($test:ident: $engine:ident, $kind:literal, $shown_by:literal;)+) => {
+    ($($test:ident: $product:literal, $kind:literal, $shown_by:literal;)+) => {
         $(
             #[tokio::test(start_paused = true)]
             async fn $test() {
-                is_told($engine, $kind, $shown_by).await;
+                is_told($product, $kind, $shown_by).await;
             }
         )+
 
-        const TESTED: &[(EngineId, &str, &str)] = &[$(($engine, $kind, $shown_by)),+];
+        const TESTED: &[(&str, &str, &str)] = &[$(($product, $kind, $shown_by)),+];
     };
 }
 
 each_alone! {
-    postgresql_client_wait: POSTGRES, "ClientWait", "postgres.activity";
-    postgresql_long_request: POSTGRES, "LongRequest", "postgres.activity";
-    postgresql_transaction_metadata_wait: POSTGRES, "TransactionMetadataWait", "postgres.activity";
-    postgresql_slot_lost: POSTGRES, "SlotLost", "postgres.replication";
-    postgresql_cleanup_horizon: POSTGRES, "PostgresCleanupHorizon", "postgres.cleanup";
-    postgresql_replication_errors: POSTGRES, "PostgresReplicationErrors", "postgres.operational";
-    postgresql_checksum_failure: POSTGRES, "ChecksumFailure", "postgres.operational";
-    postgresql_sequence_boundary: POSTGRES, "SequenceBoundary", "postgres.sequences";
-    postgresql_archive_failure: POSTGRES, "ArchiveFailure", "postgres.instance-operational";
-    timescaledb_materialization_late: POSTGRES, "TimescaleMaterializationLate", "postgres.timescale-jobs";
-    timescaledb_job_failed: POSTGRES, "TimescaleJobFailed", "postgres.timescale-jobs";
-    mysql_client_wait: MYSQL, "ClientWait", "mysql.activity";
-    mysql_channel_stopped: MYSQL, "ChannelStopped", "mysql.replication";
-    mysql_digest_regression: MYSQL, "MysqlDigestRegression", "mysql.statement-counters";
-    mysql_heavy_statement: MYSQL, "HeavyStatement", "mysql.statement-counters";
-    mysql_failing_statement: MYSQL, "FailingStatement", "mysql.statement-counters";
-    mysql_logged_failure: MYSQL, "LoggedFailure", "mysql.native-failures";
-    mysql_connection_refusals: MYSQL, "ConnectionRefusals", "mysql.operational";
-    mysql_purge_backlog: MYSQL, "InnodbPurgeBacklog", "mysql.operational";
-    mysql_innodb_waits: MYSQL, "InnodbWaits", "mysql.operational";
-    mysql_auto_increment_boundary: MYSQL, "AutoIncrementBoundary", "mysql.sequences";
-    mysql_group_member_unreachable: MYSQL, "GroupMemberUnreachable", "mysql.group-replication";
-    mysql_group_member_error: MYSQL, "GroupMemberError", "mysql.group-replication";
-    mysql_group_member_gone: MYSQL, "GroupMemberGone", "mysql.group-replication";
-    mysql_group_member_change: MYSQL, "ReplicationMemberChange", "mysql.group-replication";
-    mariadb_galera_member_change: MYSQL, "ReplicationMemberChange", "mariadb.galera";
-    mariadb_galera_non_primary: MYSQL, "GaleraNonPrimary", "mariadb.galera";
-    mariadb_galera_disconnected: MYSQL, "GaleraDisconnected", "mariadb.galera";
-    mariadb_thread_pool_stalled: MYSQL, "ThreadPoolGroupStalled", "mariadb.thread-pool";
-    yugabytedb_client_wait: YUGABYTE, "ClientWait", "yugabyte.activity";
-    yugabytedb_storage_wait: YUGABYTE, "YsqlStorageWait", "yugabyte.operational";
-    yugabytedb_held_rows: YUGABYTE, "YsqlLockWait", "yugabyte.operational";
-    yugabytedb_memory_limit: YUGABYTE, "TserverMemoryLimit", "yugabyte.operational";
-    yugabytedb_temp_file_limit: YUGABYTE, "TempFileLimit", "yugabyte.operational";
-    yugabytedb_termination: YUGABYTE, "YsqlTermination", "yugabyte.operational";
-    clickhouse_memory_limit: CLICKHOUSE, "MemoryLimit", "clickhouse.operational";
-    clickhouse_parts_limit: CLICKHOUSE, "PartsLimit", "clickhouse.operational";
-    clickhouse_concurrency_limit: CLICKHOUSE, "ConcurrencyLimit", "clickhouse.operational";
-    clickhouse_task_scheduling_failure: CLICKHOUSE, "TaskSchedulingFailure", "clickhouse.operational";
-    clickhouse_deadlock_avoided: CLICKHOUSE, "DeadlockAvoided", "clickhouse.operational";
-    clickhouse_timeout: CLICKHOUSE, "Timeout", "clickhouse.operational";
-    clickhouse_disk_space: CLICKHOUSE, "DiskSpace", "clickhouse.operational";
-    clickhouse_keeper: CLICKHOUSE, "Keeper", "clickhouse.operational";
-    clickhouse_rejected_query: CLICKHOUSE, "RejectedQuery", "clickhouse.operational";
-    clickhouse_query_limit: CLICKHOUSE, "QueryLimit", "clickhouse.operational";
-    clickhouse_replica_unavailable: CLICKHOUSE, "ReplicaUnavailable", "clickhouse.operational";
-    clickhouse_network_failure: CLICKHOUSE, "NetworkFailure", "clickhouse.operational";
-    clickhouse_read_only_write: CLICKHOUSE, "ReadOnlyWrite", "clickhouse.operational";
-    clickhouse_external_sort: CLICKHOUSE, "ExternalSort", "clickhouse.operational";
-    clickhouse_external_aggregation: CLICKHOUSE, "ExternalAggregation", "clickhouse.operational";
-    clickhouse_external_join: CLICKHOUSE, "ExternalJoin", "clickhouse.operational";
-    clickhouse_external_distinct: CLICKHOUSE, "ExternalDistinct", "clickhouse.operational";
-    clickhouse_external_set: CLICKHOUSE, "ExternalSet", "clickhouse.operational";
-    clickhouse_packed_part_writer_spill: CLICKHOUSE, "PackedPartWriterSpill", "clickhouse.operational";
-    clickhouse_memory_overcommit_wait: CLICKHOUSE, "MemoryOvercommitWait", "clickhouse.operational";
-    clickhouse_worker_queue_wait: CLICKHOUSE, "WorkerQueueWait", "clickhouse.operational";
-    clickhouse_cpu_slot_wait: CLICKHOUSE, "CpuSlotWait", "clickhouse.operational";
-    clickhouse_thread_pool_lock_wait: CLICKHOUSE, "ThreadPoolLockWait", "clickhouse.operational";
-    clickhouse_read_write_lock_wait: CLICKHOUSE, "ReadWriteLockWait", "clickhouse.operational";
-    clickhouse_sustained_cpu: CLICKHOUSE, "SustainedCpu", "clickhouse.node-health";
-    clickhouse_low_memory_headroom: CLICKHOUSE, "LowMemoryHeadroom", "clickhouse.node-health";
-    clickhouse_growing_merge_queue: CLICKHOUSE, "GrowingMergeQueue", "clickhouse.node-health";
-    clickhouse_global_worker_queue_delay: CLICKHOUSE, "GlobalWorkerQueueDelay", "clickhouse.node-health";
-    clickhouse_mutation_failure: CLICKHOUSE, "MutationFailure", "clickhouse.operational";
-    clickhouse_replication_retry: CLICKHOUSE, "ReplicationRetry", "clickhouse.operational";
-    clickhouse_replica_read_only: CLICKHOUSE, "ReplicaReadOnly", "clickhouse.operational";
-    clickhouse_replica_session_expired: CLICKHOUSE, "ReplicaSessionExpired", "clickhouse.operational";
-    clickhouse_replica_delay: CLICKHOUSE, "ReplicaDelay", "clickhouse.operational";
-    clickhouse_distributed_send_blocked: CLICKHOUSE, "DistributedSendBlocked", "clickhouse.operational";
-    clickhouse_async_insert_failure: CLICKHOUSE, "AsyncInsertFailure", "clickhouse.operational";
-    clickhouse_materialized_view_failure: CLICKHOUSE, "MaterializedViewFailure", "clickhouse.operational";
-    clickhouse_slow_materialized_view: CLICKHOUSE, "SlowMaterializedView", "clickhouse.operational";
-    clickhouse_distributed_query_regression: CLICKHOUSE, "DistributedQueryRegression", "clickhouse.operational";
+    postgresql_client_wait: "postgres", "ClientWait", "postgres.activity";
+    postgresql_long_request: "postgres", "LongRequest", "postgres.activity";
+    postgresql_transaction_metadata_wait: "postgres", "TransactionMetadataWait", "postgres.activity";
+    postgresql_slot_lost: "postgres", "SlotLost", "postgres.replication";
+    postgresql_cleanup_horizon: "postgres", "PostgresCleanupHorizon", "postgres.cleanup";
+    postgresql_replication_errors: "postgres", "PostgresReplicationErrors", "postgres.operational";
+    postgresql_checksum_failure: "postgres", "ChecksumFailure", "postgres.operational";
+    postgresql_sequence_boundary: "postgres", "SequenceBoundary", "postgres.sequences";
+    postgresql_archive_failure: "postgres", "ArchiveFailure", "postgres.instance-operational";
+    timescaledb_materialization_late: "postgres", "TimescaleMaterializationLate", "postgres.timescale-jobs";
+    timescaledb_job_failed: "postgres", "TimescaleJobFailed", "postgres.timescale-jobs";
+    mysql_client_wait: "mysql", "ClientWait", "mysql.activity";
+    mysql_channel_stopped: "mysql", "ChannelStopped", "mysql.replication";
+    mysql_digest_regression: "mysql", "MysqlDigestRegression", "mysql.statement-counters";
+    mysql_heavy_statement: "mysql", "HeavyStatement", "mysql.statement-counters";
+    mysql_failing_statement: "mysql", "FailingStatement", "mysql.statement-counters";
+    mysql_logged_failure: "mysql", "LoggedFailure", "mysql.native-failures";
+    mysql_connection_refusals: "mysql", "ConnectionRefusals", "mysql.operational";
+    mysql_purge_backlog: "mysql", "InnodbPurgeBacklog", "mysql.operational";
+    mysql_innodb_waits: "mysql", "InnodbWaits", "mysql.operational";
+    mysql_auto_increment_boundary: "mysql", "AutoIncrementBoundary", "mysql.sequences";
+    mysql_group_member_unreachable: "mysql", "GroupMemberUnreachable", "mysql.group-replication";
+    mysql_group_member_error: "mysql", "GroupMemberError", "mysql.group-replication";
+    mysql_group_member_gone: "mysql", "GroupMemberGone", "mysql.group-replication";
+    mysql_group_member_change: "mysql", "ReplicationMemberChange", "mysql.group-replication";
+    mariadb_galera_member_change: "mariadb", "ReplicationMemberChange", "mariadb.galera";
+    mariadb_galera_non_primary: "mariadb", "GaleraNonPrimary", "mariadb.galera";
+    mariadb_galera_disconnected: "mariadb", "GaleraDisconnected", "mariadb.galera";
+    mariadb_thread_pool_stalled: "mariadb", "ThreadPoolGroupStalled", "mariadb.thread-pool";
+    yugabytedb_client_wait: "yugabyte", "ClientWait", "yugabyte.activity";
+    yugabytedb_storage_wait: "yugabyte", "YsqlStorageWait", "yugabyte.operational";
+    yugabytedb_held_rows: "yugabyte", "YsqlLockWait", "yugabyte.operational";
+    yugabytedb_memory_limit: "yugabyte", "TserverMemoryLimit", "yugabyte.operational";
+    yugabytedb_temp_file_limit: "yugabyte", "TempFileLimit", "yugabyte.operational";
+    yugabytedb_termination: "yugabyte", "YsqlTermination", "yugabyte.operational";
+    clickhouse_memory_limit: "clickhouse", "MemoryLimit", "clickhouse.operational";
+    clickhouse_parts_limit: "clickhouse", "PartsLimit", "clickhouse.operational";
+    clickhouse_concurrency_limit: "clickhouse", "ConcurrencyLimit", "clickhouse.operational";
+    clickhouse_task_scheduling_failure: "clickhouse", "TaskSchedulingFailure", "clickhouse.operational";
+    clickhouse_deadlock_avoided: "clickhouse", "DeadlockAvoided", "clickhouse.operational";
+    clickhouse_timeout: "clickhouse", "Timeout", "clickhouse.operational";
+    clickhouse_disk_space: "clickhouse", "DiskSpace", "clickhouse.operational";
+    clickhouse_keeper: "clickhouse", "Keeper", "clickhouse.operational";
+    clickhouse_rejected_query: "clickhouse", "RejectedQuery", "clickhouse.operational";
+    clickhouse_query_limit: "clickhouse", "QueryLimit", "clickhouse.operational";
+    clickhouse_replica_unavailable: "clickhouse", "ReplicaUnavailable", "clickhouse.operational";
+    clickhouse_network_failure: "clickhouse", "NetworkFailure", "clickhouse.operational";
+    clickhouse_read_only_write: "clickhouse", "ReadOnlyWrite", "clickhouse.operational";
+    clickhouse_external_sort: "clickhouse", "ExternalSort", "clickhouse.operational";
+    clickhouse_external_aggregation: "clickhouse", "ExternalAggregation", "clickhouse.operational";
+    clickhouse_external_join: "clickhouse", "ExternalJoin", "clickhouse.operational";
+    clickhouse_external_distinct: "clickhouse", "ExternalDistinct", "clickhouse.operational";
+    clickhouse_external_set: "clickhouse", "ExternalSet", "clickhouse.operational";
+    clickhouse_packed_part_writer_spill: "clickhouse", "PackedPartWriterSpill", "clickhouse.operational";
+    clickhouse_memory_overcommit_wait: "clickhouse", "MemoryOvercommitWait", "clickhouse.operational";
+    clickhouse_worker_queue_wait: "clickhouse", "WorkerQueueWait", "clickhouse.operational";
+    clickhouse_cpu_slot_wait: "clickhouse", "CpuSlotWait", "clickhouse.operational";
+    clickhouse_thread_pool_lock_wait: "clickhouse", "ThreadPoolLockWait", "clickhouse.operational";
+    clickhouse_read_write_lock_wait: "clickhouse", "ReadWriteLockWait", "clickhouse.operational";
+    clickhouse_sustained_cpu: "clickhouse", "SustainedCpu", "clickhouse.node-health";
+    clickhouse_low_memory_headroom: "clickhouse", "LowMemoryHeadroom", "clickhouse.node-health";
+    clickhouse_growing_merge_queue: "clickhouse", "GrowingMergeQueue", "clickhouse.node-health";
+    clickhouse_global_worker_queue_delay: "clickhouse", "GlobalWorkerQueueDelay", "clickhouse.node-health";
+    clickhouse_mutation_failure: "clickhouse", "MutationFailure", "clickhouse.operational";
+    clickhouse_replication_retry: "clickhouse", "ReplicationRetry", "clickhouse.operational";
+    clickhouse_replica_read_only: "clickhouse", "ReplicaReadOnly", "clickhouse.operational";
+    clickhouse_replica_session_expired: "clickhouse", "ReplicaSessionExpired", "clickhouse.operational";
+    clickhouse_replica_delay: "clickhouse", "ReplicaDelay", "clickhouse.operational";
+    clickhouse_distributed_send_blocked: "clickhouse", "DistributedSendBlocked", "clickhouse.operational";
+    clickhouse_async_insert_failure: "clickhouse", "AsyncInsertFailure", "clickhouse.operational";
+    clickhouse_materialized_view_failure: "clickhouse", "MaterializedViewFailure", "clickhouse.operational";
+    clickhouse_slow_materialized_view: "clickhouse", "SlowMaterializedView", "clickhouse.operational";
+    clickhouse_distributed_query_regression: "clickhouse", "DistributedQueryRegression", "clickhouse.operational";
 }
 
 #[test]
 fn each_trouble_of_a_scripted_server_has_a_test() {
-    let caused = AT_THE_WIRE.iter().flat_map(|(engine, troubles)| {
-        troubles().into_iter().map(move |trouble| (engine.clone(), trouble.kind, trouble.shown_by))
-    });
+    let caused = AT_THE_WIRE.iter().flat_map(|(_, troubles)| troubles());
+    let caused = caused.map(|trouble| (trouble.product, trouble.kind, trouble.shown_by));
     let (mut caused, mut tested) = (caused.collect::<Vec<_>>(), TESTED.to_vec());
     caused.sort();
     tested.sort();
     assert_eq!(tested, caused);
 }
 
-async fn is_told(engine: EngineId, kind: &str, shown_by: &str) {
-    if waits_for_its_approval(&engine, kind, shown_by) {
+async fn is_told(product: &str, kind: &str, shown_by: &str) {
+    let mut troubles =
+        AT_THE_WIRE.iter().flat_map(|(engine, troubles)| troubles().into_iter().map(move |it| (engine, it)));
+    let is_it = |it: &Trouble| (it.product, it.kind, it.shown_by) == (product, kind, shown_by);
+    let (engine, trouble) = troubles.find(|(_, trouble)| is_it(trouble)).unwrap();
+    if waits_for_its_approval(engine, kind, shown_by) {
         return;
     }
-    let (_, troubles) = AT_THE_WIRE.iter().find(|(one, _)| *one == engine).unwrap();
-    let trouble = troubles().into_iter().find(|trouble| (trouble.kind, trouble.shown_by) == (kind, shown_by));
-    let problems = problems_of(&engine, trouble.unwrap()).await;
+    let problems = problems_of(engine, trouble).await;
     assert!(problems.is_empty(), "{}", problems.join("\n\n"));
 }
 
@@ -132,13 +133,14 @@ async fn is_told(engine: EngineId, kind: &str, shown_by: &str) {
 const BEFORE_THE_HOUR: i64 = 10;
 
 async fn problems_of(engine: &EngineId, trouble: Trouble) -> Vec<String> {
-    let Trouble { kind, shown_by, subject, options, title, who, left_out, asks, stages, start: starts } = trouble;
+    let Trouble { product, kind, shown_by, subject, options, title, who, left_out, asks, stages, start: starts } =
+        trouble;
     // What a statement does is judged by the hours of the clock, so the time of day of a test may not matter.
     let start = shard::minutes_before_an_hour_ends(BEFORE_THE_HOUR).await - TimeDelta::minutes(BEFORE_THE_HOUR);
     let [nearly, lasts, _] = stages;
     let (lasts_from, over_from) = (start + nearly, start + nearly + lasts);
     let server = starts(Arc::new(move || Moment { now: clock::now(), lasts_from, over_from })).await;
-    let connection = connection(kind, shown_by);
+    let connection = connection(product, kind, shown_by);
     let (unknown, hours) = (server.unknown.clone(), (stages.iter().sum::<Duration>().as_secs() / 3_600) as i64 + 1);
     let told = Told { connection, shown_by, subject, title, who, left_out, asks, unknown, hours };
     let own = told.connection.as_str();
@@ -173,9 +175,9 @@ async fn problems_of(engine: &EngineId, trouble: Trouble) -> Vec<String> {
     problems
 }
 
-/// Two products of one engine can have the same kind of trouble, each seen by a read of its own.
-fn connection(kind: &str, shown_by: &str) -> String {
-    format!("{kind}-{}", shown_by.replace('.', "-"))
+/// Two products of one engine can have the same kind of trouble, and two reads of one product can show it.
+fn connection(product: &str, kind: &str, shown_by: &str) -> String {
+    format!("{product}-{kind}-{}", shown_by.replace('.', "-"))
 }
 
 /// No such host exists, so nothing leaves this machine.

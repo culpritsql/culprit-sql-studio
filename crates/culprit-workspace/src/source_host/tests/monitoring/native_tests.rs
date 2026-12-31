@@ -67,7 +67,7 @@ async fn normal_builtin_pg_enrollment_automatically_explains_one_native_lock_inc
 
 #[tokio::test]
 #[ignore = "requires the nonce-owned PostgreSQL18 fixture and explicit private safety receipt directory"]
-async fn normal_builtin_pg_incident_resolves_at_the_real_default_cadence_and_retains_the_original_answer() {
+pub(super) async fn normal_builtin_pg_incident_resolves_at_the_real_default_cadence_and_retains_the_original_answer() {
     MaintenanceFixture::run_automatic(AutomaticCase::DefaultCadenceRecovery, |fixture| Box::pin(prove(fixture, true)))
         .await;
 }

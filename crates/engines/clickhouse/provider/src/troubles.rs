@@ -224,6 +224,7 @@ pub fn troubles() -> Vec<Trouble> {
 
 fn trouble(kind: &'static str, shown_by: &'static str, wrong: Wrong) -> Trouble {
     Trouble {
+        product: culprit_clickhouse_portable::PRIMARY_PRODUCT.id,
         kind,
         shown_by,
         subject: CollectionSubject::Database,

@@ -219,6 +219,7 @@ fn options(of_its_own: &[(&'static str, &str)]) -> Vec<(&'static str, String)> {
 /// `changes` makes a healthy server into the one with the trouble, at each look at it.
 fn trouble(kind: &'static str, shown_by: &'static str, changes: fn(&mut Database)) -> Trouble {
     Trouble {
+        product: culprit_postgres_portable::PRIMARY_PRODUCT.id,
         kind,
         shown_by,
         subject: CollectionSubject::Database,

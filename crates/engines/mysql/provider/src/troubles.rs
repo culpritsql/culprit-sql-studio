@@ -4,7 +4,7 @@ use crate::{
     read::AUTOCOMMIT,
     scripted_wire::{self, Wire},
 };
-use culprit_model::SharedResourceIdentity;
+use culprit_model::{SharedResourceIdentity, products::ProductDescriptor};
 use culprit_mysql_knowledge::{
     instance,
     reads::{
@@ -12,6 +12,7 @@ use culprit_mysql_knowledge::{
         testing::server::{Moment, Server, Troubles},
     },
 };
+use culprit_mysql_portable::{MARIADB_PRODUCT, PRIMARY_PRODUCT};
 use culprit_protocol::CollectionSubject;
 use culprit_read::scripted_trouble::{self, Clock, Dialled, Running, Trouble, UnknownStatements};
 use std::{
@@ -53,29 +54,29 @@ pub fn troubles() -> Vec<Trouble> {
             asks: &["mysql.current-request-work"],
             // Nobody may have seen it for a quarter of an hour.
             stages: [6 * MINUTE, 6 * MINUTE, 21 * MINUTE],
-            ..trouble("ClientWait", "mysql.activity", MYSQL)
+            ..trouble("ClientWait", "mysql.activity", &PRIMARY_PRODUCT)
         },
         Trouble {
             title: "Channel orders has a stopped applier. Its last SQL error was 1062.",
             who: &["The channel and its error are known. Which change or setting led to the error isn't confirmed."],
-            ..trouble("ChannelStopped", "mysql.replication", MYSQL)
+            ..trouble("ChannelStopped", "mysql.replication", &PRIMARY_PRODUCT)
         },
         Trouble {
             title: "Query digest 123456789abcdef0123456789abcdef0 recorded 40 ms per call, up from 1 ms",
             who: &["SELECT `name` FROM `orders` WHERE `id` = ?"],
-            ..trouble("MysqlDigestRegression", "mysql.statement-counters", MYSQL)
+            ..trouble("MysqlDigestRegression", "mysql.statement-counters", &PRIMARY_PRODUCT)
         },
         Trouble {
             title: "One statement had ",
             who: &["This statement is responsible.\n\nUPDATE `orders` SET `state` = ? WHERE `id` = ?"],
             stages: ONE_OF_SEVEN_HOURS,
-            ..trouble("HeavyStatement", "mysql.statement-counters", MYSQL)
+            ..trouble("HeavyStatement", "mysql.statement-counters", &PRIMARY_PRODUCT)
         },
         Trouble {
             title: "One statement failed in ",
             who: &["This statement waited, failed or was slow.\n\nINSERT INTO `orders` ( `id` , `name` ) VALUES (...)"],
             stages: ONE_OF_SEVEN_HOURS,
-            ..trouble("FailingStatement", "mysql.statement-counters", MYSQL)
+            ..trouble("FailingStatement", "mysql.statement-counters", &PRIMARY_PRODUCT)
         },
         of_a_whole_server(Trouble {
             title: "Failure in the server’s log",
@@ -83,70 +84,70 @@ pub fn troubles() -> Vec<Trouble> {
                 "MY-010584",
                 "The error says what failed. It doesn't say whether the statement, its values or something else",
             ],
-            ..trouble("LoggedFailure", "mysql.native-failures", MYSQL)
+            ..trouble("LoggedFailure", "mysql.native-failures", &PRIMARY_PRODUCT)
         }),
         Trouble {
             title: "This instance recorded at least 10 connection refusals at its connection limit between",
             who: &["The application import is responsible."],
-            ..trouble("ConnectionRefusals", "mysql.operational", MYSQL)
+            ..trouble("ConnectionRefusals", "mysql.operational", &PRIMARY_PRODUCT)
         },
         Trouble {
             title: "InnoDB undo history grew from 1000000 to 1000001 committed undo logs between",
             who: &["Session 42 keeps the server from cleaning up."],
-            ..trouble("InnodbPurgeBacklog", "mysql.operational", MYSQL)
+            ..trouble("InnodbPurgeBacklog", "mysql.operational", &PRIMARY_PRODUCT)
         },
         Trouble {
             title: "InnoDB waited for redo-log buffer space 10 times between",
             who: &["Setting innodb_log_buffer_size is responsible."],
-            ..trouble("InnodbWaits", "mysql.operational", MYSQL)
+            ..trouble("InnodbWaits", "mysql.operational", &PRIMARY_PRODUCT)
         },
         Trouble {
             title: "At the captured increment, only 10000 steps remain from the next AUTO_INCREMENT value for shop.orders.id",
             who: &["shop.orders.id"],
             // The collector reads them once an hour.
             stages: [65 * MINUTE; 3],
-            ..trouble("AutoIncrementBoundary", "mysql.sequences", MYSQL)
+            ..trouble("AutoIncrementBoundary", "mysql.sequences", &PRIMARY_PRODUCT)
         },
         of_a_whole_server(Trouble {
             title: "The observing server could not reach Group Replication member db-1:3306.",
             who: &["A member lost its connection to the others."],
-            ..trouble("GroupMemberUnreachable", "mysql.group-replication", MYSQL)
+            ..trouble("GroupMemberUnreachable", "mysql.group-replication", &PRIMARY_PRODUCT)
         }),
         of_a_whole_server(Trouble {
             title: "The group membership view lists member db-0:3306 in ERROR.",
             who: &["A member lost its connection to the others."],
-            ..trouble("GroupMemberError", "mysql.group-replication", MYSQL)
+            ..trouble("GroupMemberError", "mysql.group-replication", &PRIMARY_PRODUCT)
         }),
         of_a_whole_server(Trouble {
             title: "Member db-2:3306 has been missing from its group since a time between",
             who: &["Nobody knows yet why the member is missing.", "The group took db-2:3306 out at"],
             asks: &["mysql.group-member-log"],
-            ..trouble("GroupMemberGone", "mysql.group-replication", MYSQL)
+            ..trouble("GroupMemberGone", "mysql.group-replication", &PRIMARY_PRODUCT)
         }),
         of_a_whole_server(Trouble {
             title: "Group Replication rolled back at least 10 transactions originating on",
             who: &["Two members changed the same rows at the same time, and one of the changes was given up."],
-            ..trouble("ReplicationMemberChange", "mysql.group-replication", MYSQL)
+            ..trouble("ReplicationMemberChange", "mysql.group-replication", &PRIMARY_PRODUCT)
         }),
         of_a_whole_server(Trouble {
             title: "Galera rejected at least 10 local transactions during certification on",
             who: &["Two members changed the same rows at the same time, and one of the changes was given up."],
-            ..trouble("ReplicationMemberChange", "mariadb.galera", MARIADB)
+            ..trouble("ReplicationMemberChange", "mariadb.galera", &MARIADB_PRODUCT)
         }),
         of_a_whole_server(Trouble {
             title: "The Galera member reported a non-primary component.",
             who: &["A member lost its connection to the others."],
-            ..trouble("GaleraNonPrimary", "mariadb.galera", MARIADB)
+            ..trouble("GaleraNonPrimary", "mariadb.galera", &MARIADB_PRODUCT)
         }),
         of_a_whole_server(Trouble {
             title: "The Galera member lost its connection to the cluster.",
             who: &["A member lost its connection to the others."],
-            ..trouble("GaleraDisconnected", "mariadb.galera", MARIADB)
+            ..trouble("GaleraDisconnected", "mariadb.galera", &MARIADB_PRODUCT)
         }),
         of_a_whole_server(Trouble {
             title: "Requests were waiting for MariaDB thread group 1 while a worker exceeded its stall limit",
             who: &["The group is known. The server doesn't say which of its statements keeps the others waiting."],
-            ..trouble("ThreadPoolGroupStalled", "mariadb.thread-pool", MARIADB)
+            ..trouble("ThreadPoolGroupStalled", "mariadb.thread-pool", &MARIADB_PRODUCT)
         }),
     ]
 }
@@ -157,8 +158,7 @@ fn server(kind: &'static str, version: &'static str) -> Server {
 }
 
 fn of_a_whole_server(trouble: Trouble) -> Trouble {
-    let version = if trouble.shown_by.starts_with("mariadb.") { MARIADB } else { MYSQL };
-    let resource = resource(&server(trouble.kind, version));
+    let resource = resource(&server(trouble.kind, version_of(trouble.product)));
     Trouble { subject: CollectionSubject::Shared { resource }, ..trouble }
 }
 
@@ -166,8 +166,14 @@ fn resource(server: &Server) -> SharedResourceIdentity {
     instance::decode_member(server.flavor(), &server.member()).unwrap()
 }
 
-fn trouble(kind: &'static str, shown_by: &'static str, version: &'static str) -> Trouble {
+fn version_of(product: &str) -> &'static str {
+    if product == MARIADB_PRODUCT.id { MARIADB } else { MYSQL }
+}
+
+fn trouble(kind: &'static str, shown_by: &'static str, product: &ProductDescriptor) -> Trouble {
+    let version = version_of(product.id);
     Trouble {
+        product: product.id,
         kind,
         shown_by,
         subject: CollectionSubject::Database,

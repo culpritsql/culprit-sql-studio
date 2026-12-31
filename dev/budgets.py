@@ -59,6 +59,7 @@ ROSTER = "app/src/gen/engines.json"
 ONE_ENGINE_PARTS = {"Query Store", "DocDB", "InnoDB"}
 SECRET = "crates/culprit-model/src/secret.rs"
 UNPROVEN = "crates/culprit-workspace/src/source_host/tests/startup/acceptance/every_trouble/without_a_proof.rs"
+UNPROVEN_SHARED = "crates/culprit-workspace/src/source_host/tests/startup/acceptance/every_trouble/shared_without_a_proof.rs"
 UNSCHEDULED = "crates/culprit-workspace/src/source_host/tests/monitoring/opens_by_itself/not_scheduled.rs"
 # The methods of `Secret`, also ones added later. All but `is_empty` hand out or copy what it holds.
 OPENS = re.compile(r"\bfn\s+(?!is_empty\b)(\w+)[^;{(]*\(\s*(?:&\s*)?(?:mut\s+)?self\b")
@@ -378,7 +379,8 @@ COUNTS = {"approvals-without-numbers": listed("crates/engines/*/knowledge/src/**
           "name-lookups": said(NAME_LOOKUP, "crates/culprit-workspace", "crates/culprit-native-collector"), "neutral-names": neutral_names,
           "one-engine-code": one_engine_code, "one-engine-questions": one_engine_questions, "one-engine-settings": one_engine_settings,
           "secret-openings": secret_openings, "unnamed-culprits": said(re.compile(r"\bUnnamed\s*\{\s*missing:\s*\|\|"), "crates"),
-          "unproven-incidents": listed(UNPROVEN), "unscheduled-incidents": listed(UNSCHEDULED)}
+          "unproven-incidents": listed(UNPROVEN), "unproven-shared-incidents": listed(UNPROVEN_SHARED),
+          "unscheduled-incidents": listed(UNSCHEDULED)}
 
 
 def flat(counts):

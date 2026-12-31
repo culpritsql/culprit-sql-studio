@@ -133,7 +133,8 @@ async fn normal_builtin_mysql_row_lock_names_the_idle_session_with_its_transacti
 }
 #[tokio::test]
 #[ignore = "requires nonce-owned MySQL8.4/MariaDB11.8 supervisor and private safety receipts"]
-async fn normal_builtin_mysql_incident_resolves_at_the_real_default_cadence_and_retains_the_original_answer() {
+pub(super) async fn normal_builtin_mysql_incident_resolves_at_the_real_default_cadence_and_retains_the_original_answer()
+{
     BlockingFixture::run_default_cadence_recovery(|fixture| {
         Box::pin(prove(fixture, Completion::DefaultCadenceRecovery))
     })

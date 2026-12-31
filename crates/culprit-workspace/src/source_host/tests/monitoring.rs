@@ -1383,6 +1383,9 @@ fn standard_builtin_pg_profile_selectors_enroll_every_approved_baseline_of_a_dat
     );
 }
 
+/// Only a build that has the tests of these servers can name them.
+#[cfg(all(feature = "mysql-native-tests", feature = "postgres-native-tests"))]
+pub(super) mod at_a_real_server;
 #[cfg(feature = "mysql-native-tests")]
 mod mysql_native_tests;
 #[cfg(any(feature = "postgres-native-tests", feature = "mysql-native-tests", feature = "yugabyte-native-tests"))]
