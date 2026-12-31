@@ -10,6 +10,9 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+#[cfg(test)]
+mod tests;
+
 /// Native identity and disclosure policy for a retained event. The row owns its
 /// event clock. A batch supplies only its independent acquisition bounds.
 pub trait NativeFailureEvent: crate::EngineOwners<crate::EngineId> {
