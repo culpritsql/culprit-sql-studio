@@ -11,6 +11,10 @@ use culprit_mssql::request_work::page_waits::{
 };
 use culprit_protocol::{ActivityWaitOwner, CollectionTarget, SourcePartition};
 
+/// Any page can lie in the first file of tempdb: its allocation maps, and those of a table.
+const FIRST_FILE: [PageWaitTargetKind; 4] =
+    [PageWaitTargetKind::Pfs, PageWaitTargetKind::Gam, PageWaitTargetKind::Sgam, PageWaitTargetKind::IndexLeaf];
+
 fn shared_observation() -> PageWaitObservation {
     fixtures::shared_observation().map_request(bind_point)
 }
@@ -172,9 +176,9 @@ fn a_shared_page_wait_names_the_instance_it_was_read_from() {
 }
 
 #[test]
-fn a_tempdb_primary_epoch_maps_only_native_intrinsic_pages_without_a_file_guid_or_header_version() {
+fn a_tempdb_primary_epoch_maps_pages_without_a_file_guid_or_header_version() {
     let roster = culprit_portable_roster::builtin_roster();
-    for kind in [PageWaitTargetKind::Pfs, PageWaitTargetKind::Gam, PageWaitTargetKind::Sgam] {
+    for kind in FIRST_FILE {
         for header_version in [None, Some(1)] {
             let mut row = primary_file_observation(kind);
             row.target.as_mut().unwrap().header.header_version = header_version;
@@ -185,7 +189,7 @@ fn a_tempdb_primary_epoch_maps_only_native_intrinsic_pages_without_a_file_guid_o
             assert_eq!(target.file.id, "1");
             assert!(!target.file.qualifiers.contains_key("file_guid"));
             assert!(!target.file.qualifiers.contains_key("create_lsn"));
-            assert!(target.object.is_none());
+            assert_eq!(target.object.is_some(), kind == PageWaitTargetKind::IndexLeaf);
             assert!(
                 row.request
                     .wait
@@ -240,10 +244,7 @@ fn a_shared_primary_file_witness_keeps_its_facts() {
     let roster = culprit_portable_roster::builtin_roster();
     let mut original = super::demo_snapshot();
     let mut pages = snapshot();
-    pages.observations = [PageWaitTargetKind::Pfs, PageWaitTargetKind::Gam, PageWaitTargetKind::Sgam]
-        .into_iter()
-        .map(primary_file_observation)
-        .collect();
+    pages.observations = FIRST_FILE.into_iter().map(primary_file_observation).collect();
     super::attach_page_waits(&mut original, &mut pages);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     let public = culprit_mssql::facts::scan::page_waits(&shared).unwrap();

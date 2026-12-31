@@ -245,13 +245,14 @@ pub fn shared_observation() -> NativePageWait {
     row
 }
 
-/// A wait on one of the allocation maps at the start of tempdb's first file.
+/// A wait on a page of tempdb's first file: one of the allocation maps at its start, or a page of a table's index.
 pub fn primary_file_observation(kind: PageWaitTargetKind) -> NativePageWait {
     let (page_id, page_type) = match kind {
         PageWaitTargetKind::Pfs => (1, 11),
         PageWaitTargetKind::Gam => (2, 8),
         PageWaitTargetKind::Sgam => (3, 9),
-        _ => panic!("a primary-file witness is limited to intrinsic allocation maps"),
+        PageWaitTargetKind::IndexLeaf => (42, 2),
+        _ => panic!("no test needs another kind"),
     };
     let mut row = shared_observation();
     row.resource.native.id = format!("2:1:{page_id}");
@@ -259,6 +260,10 @@ pub fn primary_file_observation(kind: PageWaitTargetKind) -> NativePageWait {
     row.observed_address.as_mut().unwrap().page_id = page_id;
     let target = row.target.as_mut().unwrap();
     target.identity_basis = PageTargetIdentityBasis::LocalTempdbPrimaryFileEpoch;
+    if kind == PageWaitTargetKind::IndexLeaf {
+        let MappedPageTarget { header, object, .. } = self::target();
+        (target.header, target.object) = (PageHeaderFacts { database_id: 2, ..header }, object);
+    }
     target.header.page_id = page_id;
     target.header.page_type = Some(page_type);
     target.header.header_version = None;

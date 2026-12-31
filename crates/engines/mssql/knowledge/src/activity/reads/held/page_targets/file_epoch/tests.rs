@@ -1,12 +1,12 @@
 use super::*;
 use crate::activity::reads::held::page_targets::context;
-use crate::activity::reads::held::page_targets::fixture::{boxed_context, page_wait, participant};
+use crate::activity::reads::held::page_targets::fixture::{boxed_context, header, page_wait, participant};
 use crate::activity::reads::held::page_targets::shared_tempdb::fixture::{
     replies_about_a_server, resource, tempdb, tempdb_header,
 };
 use crate::activity::reads::held::{ActivityReader, IdentityDetail, ReadOptions, page_targets};
 use crate::instance::fixture::{epoch, metadata};
-use crate::request_work::page_waits::{MappedPageIdentity, PageWaitResolution};
+use crate::request_work::page_waits::{MappedPageIdentity, PageWaitResolution, PageWaitTargetKind};
 use crate::row::{Val, replace};
 use crate::session::scripted::FakeRead;
 use crate::session::{ReadResult, SqlServerSession};
@@ -112,33 +112,53 @@ async fn qualified_primary_maps_keep_null_file_facts_and_their_explicit_lifetime
     }
 }
 
+/// Page 360 of the first file is one of a table's index, as `tempdb` has them.
+fn page_of_a_table() -> NativeRow {
+    replace(
+        &header(0, 360),
+        &[
+            ("target_database_id", Val::Int(2)),
+            ("database_id", Val::Int(2)),
+            ("file_guid", Val::Null),
+            ("file_create_lsn", Val::Null),
+        ],
+    )
+}
+
+/// Nobody can remove the first file while the server runs, whatever a page in it is used for.
 #[tokio::test]
-async fn missing_guids_do_not_acquire_a_primary_lifetime_from_another_file_role_or_unknown_layout() {
+async fn every_kind_of_page_in_the_first_file_keeps_the_lifetime_of_the_server() {
     let context = authority(Some(7)).await;
-    for change in [
-        "file",
-        "app",
-        "iam",
-        "heap",
-        "leaf",
-        "unknown-layout",
-        "object",
-        "native-object",
-        "creation-lsn",
-        "offline",
-        "log",
-        "missing-state",
+    for (change, changes) in [
+        ("iam", vec![("page_type", Val::Int(10))]),
+        ("heap", vec![("page_type", Val::Int(1)), ("index_id", Val::Int(0))]),
+        ("leaf", vec![("page_type", Val::Int(2)), ("page_level", Val::Int(0)), ("index_id", Val::Int(1))]),
+        ("unknown-layout", vec![("page_header_version", Val::Int(999))]),
+        ("object", vec![("catalog_object_id", Val::Int(123))]),
+        ("native-object", vec![("object_id", Val::Int(123))]),
     ] {
+        let header = witnessed(&context, &replace(&primary_header(1, 11), &changes));
+        assert!(header.same_mapping(&header), "{change}");
+        let target = page_targets::mapped_target(&context, &header).unwrap();
+        assert_eq!(target.identity_basis, PageTargetIdentityBasis::LocalTempdbPrimaryFileEpoch, "{change}");
+        assert!(target.is_valid(), "{change}");
+    }
+    let table = witnessed(&context, &page_of_a_table());
+    let target = page_targets::mapped_target(&context, &table).unwrap();
+    assert_eq!(target.identity_basis, PageTargetIdentityBasis::LocalTempdbPrimaryFileEpoch);
+    assert_eq!(target.kind, PageWaitTargetKind::IndexLeaf);
+    let object = target.object.unwrap();
+    assert_eq!((&*object.schema, &*object.name, object.index_name.as_deref()), ("dbo", "orders", Some("PK_orders")));
+}
+
+#[tokio::test]
+async fn missing_guids_do_not_acquire_a_primary_lifetime_from_another_file_or_role() {
+    let context = authority(Some(7)).await;
+    for change in ["file", "app", "creation-lsn", "offline", "log", "missing-state"] {
         let mut row = primary_header(1, 11);
         let changes = match change {
             "file" => vec![("target_file_id", Val::Int(2)), ("file_id", Val::Int(2))],
             "app" => vec![("target_database_id", Val::Int(7)), ("database_id", Val::Int(7))],
-            "iam" => vec![("page_type", Val::Int(10))],
-            "heap" => vec![("page_type", Val::Int(1)), ("index_id", Val::Int(0))],
-            "leaf" => vec![("page_type", Val::Int(2)), ("page_level", Val::Int(0)), ("index_id", Val::Int(1))],
-            "unknown-layout" => vec![("page_header_version", Val::Int(999))],
-            "object" => vec![("catalog_object_id", Val::Int(123))],
-            "native-object" => vec![("object_id", Val::Int(123))],
             "creation-lsn" => vec![("file_create_lsn", Val::Text("0".into()))],
             "offline" => vec![("file_state", Val::Int(6))],
             "log" => vec![("file_type", Val::Int(1))],
@@ -179,15 +199,19 @@ async fn runtime_guid_and_primary_lifetime_cannot_substitute_for_each_other_at_m
 }
 
 fn capture_replies() -> Vec<ReadResult<Vec<NativeRow>>> {
+    replies_about("2:1:1", [&primary_header(1, 11); 2])
+}
+/// Somebody waits for this page, and the server shows its header twice.
+fn replies_about(page: &str, headers: [&NativeRow; 2]) -> Vec<ReadResult<Vec<NativeRow>>> {
     let mut scripted = replies_about_a_server();
     let on_a_server = [("edition", Val::Int(3)), ("major", Val::Int(16)), ("scope_basis", Val::Int(6))];
-    let wait = replace(&page_wait(42, "PAGELATCH_EX", "2:1:1"), &on_a_server);
+    let wait = replace(&page_wait(42, "PAGELATCH_EX", page), &on_a_server);
     scripted[4] = Ok(vec![wait.clone()]);
     for index in [5, 9] {
         scripted[index] = Ok(vec![participant(0, &wait)]);
     }
-    for index in [6, 8] {
-        scripted[index] = Ok(vec![primary_header(1, 11)]);
+    for (index, header) in [6, 8].into_iter().zip(headers) {
+        scripted[index] = Ok(vec![header.clone()]);
     }
     scripted.extend([
         Ok(vec![metadata()]),
@@ -212,6 +236,34 @@ async fn shared_capture_and_final_file_verification_use_the_same_null_preserving
     assert_eq!(reader.query_count(), 12);
     let asked = &reader.session().native.calls.last().unwrap().parameters;
     assert_eq!(asked[1], SqlParameter::Text("    1".into()), "the file of the page");
+}
+
+/// Everybody wants a page of one table in the first file of `tempdb`. The answer names the table only if the page still
+/// belongs to it when the server shows it again.
+#[tokio::test]
+async fn a_wait_for_a_table_in_the_first_file_names_it_as_long_as_the_page_stays_its_own() {
+    let resource = resource().await;
+    let page = page_of_a_table();
+    let of_another = [("object_id", Val::Int(9007200)), ("catalog_object_id", Val::Int(9007200))];
+    for (later, expected) in [
+        (page.clone(), Some("orders")),
+        (replace(&page, &of_another), None),
+        (replace(&page, &[("partition_id", Val::Int(5))]), None),
+        (replace(&page, &[("page_type", Val::Int(10))]), None),
+    ] {
+        let mut reader = reader(replies_about("2:1:360", [&page, &later]), Some(7), None);
+        let captured = reader.capture_shared_tempdb_page_wait_targets(&resource).await.unwrap();
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+        let row = &captured.snapshot.observations[0];
+        let table = row.target.as_ref().map(|target| target.object.as_ref().unwrap().name.as_str());
+        assert_eq!(table, expected);
+        let resolution = if expected.is_some() {
+            PageWaitResolution::ObservedAtBothBounds
+        } else {
+            PageWaitResolution::ChangedMetadata
+        };
+        assert_eq!(row.resolution, resolution);
+    }
 }
 
 #[tokio::test]

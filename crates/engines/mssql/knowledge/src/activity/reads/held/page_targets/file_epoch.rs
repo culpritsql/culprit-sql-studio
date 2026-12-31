@@ -1,10 +1,10 @@
-//! One qualified native file witness. A primary tempdb map can inherit its verified process/database lifetime;
-//! this does not manufacture a file GUID, a page generation, an allocating statement or a latch owner.
+//! One qualified native file witness. SQL Server shows no GUID for the first file of tempdb. Nobody can remove that file while
+//! the server runs, so every page in it can inherit the verified lifetime of the process and of tempdb. Whether a page still
+//! belongs to the same table is another question, and `same_mapping` answers it as for every other file.
+//! This does not manufacture a file GUID, a page generation, an allocating statement or a latch owner.
 use super::context::LookupContext;
 use super::rows::{Catalog, HeaderRecord, PageAddress};
-use crate::request_work::page_waits::{
-    MSSQL_TEMPDB_PRIMARY_FILE_KIND, PageTargetIdentityBasis, PageWaitTargetKind, classify_sql_server_page_header,
-};
+use crate::request_work::page_waits::{MSSQL_TEMPDB_PRIMARY_FILE_KIND, PageTargetIdentityBasis};
 use crate::row::NativeRow;
 use crate::row::{optional_integer, optional_text};
 use culprit_model::{NativeIdentity, Result};
@@ -64,12 +64,6 @@ impl FileEpoch {
                 || observed.created_lsn.is_some()
                 || record.address.database != 2
                 || record.address.file != 1
-                || !matches!(
-                    classify_sql_server_page_header(&super::header_facts(record).ok()?),
-                    PageWaitTargetKind::Pfs | PageWaitTargetKind::Gam | PageWaitTargetKind::Sgam
-                )
-                || record.catalog.object_id.is_some()
-                || record.header.object_id.is_some()
                 || !shared.read_context().ok()?.has_qualified_local_owner()
             {
                 return None;

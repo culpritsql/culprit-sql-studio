@@ -398,7 +398,7 @@ impl MappedPageIdentity for MappedPageTarget {
             && self.file.is_valid()
             && matches_identities(&self.scope, &self.database, &self.file)
             && match self.identity_basis {
-                PageTargetIdentityBasis::LocalTempdbPrimaryFileEpoch => has_tempdb_primary_allocation_identity(self),
+                PageTargetIdentityBasis::LocalTempdbPrimaryFileEpoch => is_in_the_first_file_of_tempdb(self),
                 _ => !self.file.qualifiers.get("kind").is_some_and(|kind| kind == MSSQL_TEMPDB_PRIMARY_FILE_KIND),
             }
             && valid_header(&self.header)
@@ -476,7 +476,8 @@ fn names_a_table(object: &PageWaitObject) -> bool {
         && object.index_name.as_deref().is_none_or(identifier)
 }
 
-fn has_tempdb_primary_allocation_identity(target: &MappedPageTarget) -> bool {
+/// SQL Server shows no GUID for that file, so the running server and its tempdb stand for it. Any kind of page can be in it.
+fn is_in_the_first_file_of_tempdb(target: &MappedPageTarget) -> bool {
     let PageTargetScope::SharedResource { context } = &target.scope else { return false };
     let CollectionTarget::Shared(resource) = &context.target else { return false };
     let SourcePartition::InstanceLocal { epoch: Some(epoch), .. } = &context.partition else { return false };
@@ -495,9 +496,6 @@ fn has_tempdb_primary_allocation_identity(target: &MappedPageTarget) -> bool {
         && ["file_guid", "create_lsn", "drop_lsn"].iter().all(|key| !target.file.qualifiers.contains_key(*key))
         && target.header.database_id == 2
         && target.header.file_id == 1
-        && target.header.object_id.is_none()
-        && target.object.is_none()
-        && matches!(target.kind, PageWaitTargetKind::Pfs | PageWaitTargetKind::Gam | PageWaitTargetKind::Sgam)
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]

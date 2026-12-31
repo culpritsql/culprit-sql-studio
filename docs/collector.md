@@ -893,13 +893,14 @@ requires its authenticated original participant, a separately captured shared ow
 The captured waiter population remains partial; an empty result cannot establish that the whole instance had no
 tempdb contention.
 
-On a qualified boxed SQL Server, PFS/GAM/SGAM maps in tempdb's primary data file can use an explicit process-lifetime
-identity when the runtime file GUID and creation LSN are unavailable. The reader verifies the same native member,
-process, connection and tempdb generation, with online data-file observations through the final check. This is a
-bounded inference from the primary file's non-removability and tempdb's startup lifetime; it preserves missing file
-GUID/LSN values. Application-database files, secondary tempdb files and ordinary object pages retain the GUID guard.
-It establishes neither continuous page allocation nor a latch holder or cause. Managed variants and production
-overhead need separate qualification. See Microsoft's [primary-file rules](https://learn.microsoft.com/en-us/sql/relational-databases/system-catalog-views/sys-master-files-transact-sql?view=sql-server-ver17),
+SQL Server shows no GUID and no creation LSN for tempdb's first data file. Nobody can remove that file while the server
+runs, and tempdb is created again at each start. So on SQL Server 2019 and later, which say what a page belongs to, every
+page in it is identified by the running server instead, also one of a table. The reader verifies the same native member, process, connection and tempdb
+generation, and that the file is an online data file through the final check. It leaves the missing GUID and LSN empty.
+Whether the page still belongs to the same table is compared at both looks, as in every other file. All other files,
+those of an application's database and the further ones of tempdb, still need their GUID. This says neither that the page
+belonged to the same table in between nor who holds the latch or why. Managed variants and production overhead need
+separate qualification. See Microsoft's [primary-file rules](https://learn.microsoft.com/en-us/sql/relational-databases/system-catalog-views/sys-master-files-transact-sql?view=sql-server-ver17),
 [file removal restriction](https://learn.microsoft.com/en-us/sql/relational-databases/databases/database-properties-files-page?view=sql-server-ver17)
 and [tempdb lifecycle](https://learn.microsoft.com/en-us/sql/relational-databases/databases/tempdb-database?view=sql-server-ver17).
 

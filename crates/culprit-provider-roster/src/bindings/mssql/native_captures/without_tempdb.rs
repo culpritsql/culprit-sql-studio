@@ -124,7 +124,7 @@ async fn what_they_keep(fixture: &OwnedSourceFixture, statements: &[Sent]) -> Ve
 
 /// Sixteen sessions want the same page, and every read answers each time. One of the looks finds somebody who waits, names the
 /// table of the page, and the question about that one request answers too. Who holds the page is also asked where the server
-/// doesn't say what a page belongs to.
+/// doesn't say what a page belongs to. The page is in the first file of tempdb, and then in another one.
 #[tokio::test]
 #[ignore = "requires the owned SQL Server of the live jobs"]
 async fn who_waits_for_a_hot_page_of_tempdb_is_named_while_everybody_wants_it() {
@@ -137,64 +137,79 @@ async fn who_waits_for_a_hot_page_of_tempdb_is_named_while_everybody_wants_it() 
     for id in ABOUT_EVERYBODY.into_iter().filter(|id| can_ask(id, release)) {
         questions.push((id, about_everybody(&mut captures, id, &server).await));
     }
-    let hot = HotPage::prepare(&fixture).await.unwrap();
-    let mut wrong = Vec::new();
-    let mut named = BTreeSet::new();
-    let mut slowest = BTreeMap::new();
-    for look in 0..LOOKS {
-        for (id, request) in &questions {
-            let asked = Instant::now();
-            let answer = Box::pin(captures.capture_request(request.clone(), &CancellationToken::new())).await;
-            let took = asked.elapsed().as_millis();
-            slowest.entry(*id).and_modify(|most: &mut u128| *most = took.max(*most)).or_insert(took);
-            match answer {
-                Ok(answer) => {
-                    wrong.extend(whole(&answer).err().map(|why| format!("look {look}: {id}: {why}")));
-                    named.extend(waiters_of_the_hot_page(&answer).map(|_| *id));
-                    named.extend(writers_with_a_table(&answer).map(|_| *id));
-                }
-                Err(error) => {
-                    wrong.push(format!("look {look}: {id} has no answer: {error:?}"));
-                    captures = OwnedCaptures::new(fixture.provider()).unwrap();
+    // SQL Server says less about the first file of tempdb than about the others.
+    for is_in_the_first_file in [true, false] {
+        let Some(hot) = HotPage::prepare(&fixture, is_in_the_first_file).await.unwrap() else {
+            println!("release {release}: tempdb has only one file");
+            continue;
+        };
+        let file = if is_in_the_first_file { "the first file" } else { "another file" };
+        let mut wrong = Vec::new();
+        let mut named = BTreeSet::new();
+        let mut slowest = BTreeMap::new();
+        for look in 0..LOOKS {
+            for (id, request) in &questions {
+                let asked = Instant::now();
+                let answer = Box::pin(captures.capture_request(request.clone(), &CancellationToken::new())).await;
+                let took = asked.elapsed().as_millis();
+                slowest.entry(*id).and_modify(|most: &mut u128| *most = took.max(*most)).or_insert(took);
+                match answer {
+                    Ok(answer) => {
+                        wrong.extend(whole(&answer).err().map(|why| format!("look {look}: {id}: {why}")));
+                        named.extend(waiters_of_the_hot_page(&answer, is_in_the_first_file).map(|_| *id));
+                        named.extend(writers_with_a_table(&answer).map(|_| *id));
+                    }
+                    Err(error) => {
+                        wrong.push(format!("look {look}: {id} has no answer: {error:?}"));
+                        captures = OwnedCaptures::new(fixture.provider()).unwrap();
+                    }
                 }
             }
         }
-    }
-    let mut focused = Vec::new();
-    for polled in [PolledIn::Database, PolledIn::Server] {
-        if release >= NAMES_PAGES {
-            focused.push((polled, one_waiter(&fixture, &server, polled).await));
+        let mut focused = Vec::new();
+        for polled in [PolledIn::Database, PolledIn::Server] {
+            if release >= NAMES_PAGES {
+                focused.push((polled, one_waiter(&fixture, &server, polled, is_in_the_first_file).await));
+            }
         }
-    }
-    let mut held = Vec::new();
-    for polled in [PolledIn::Database, PolledIn::Server] {
-        held.push((polled, holder_of_a_page(&fixture, &server, polled).await));
-    }
-    hot.end().await;
-    println!("release {release}: {} s, the slowest answers took {slowest:?} ms", started.elapsed().as_secs());
-    assert!(wrong.is_empty(), "{wrong:#?}");
-    for (polled, found) in focused {
-        assert!(found.unwrap() > 0, "the question about one request found its page after the poll of a {polled:?}");
-    }
-    for (polled, answer) in held {
-        let answer =
-            answer.unwrap_or_else(|error| panic!("who holds a page after the poll of a {polled:?}: {error:?}"));
-        println!("after the poll of a {polled:?}: {:?}, {:?}", answer.before.holder.relation, answer.target_state);
-        let expected = match polled {
-            PolledIn::Database => MeasurementScope::Database,
-            PolledIn::Server => MeasurementScope::Server,
-        };
-        assert_eq!(answer.measured_in(), expected);
-        assert!(answer.final_target.is_none(), "nobody can compare what a page of tempdb belongs to");
-    }
-    assert!(named.contains("mssql.task-space"), "nobody of those who have a table: {named:?}");
-    if release >= NAMES_PAGES {
-        assert!(named.contains("mssql.shared-tempdb-page-wait-targets"), "nobody who waits: {named:?}");
+        let mut held = Vec::new();
+        for polled in [PolledIn::Database, PolledIn::Server] {
+            held.push((polled, holder_of_a_page(&fixture, &server, polled).await));
+        }
+        hot.end().await;
+        let seconds = started.elapsed().as_secs();
+        println!("release {release}, {file}: {seconds} s so far, the slowest answers took {slowest:?} ms");
+        assert!(wrong.is_empty(), "{file}: {wrong:#?}");
+        for (polled, found) in focused {
+            let found = found.unwrap_or_else(|error| panic!("{file}, after the poll of a {polled:?}: {error:?}"));
+            assert!(found > 0, "the question about one request found its page after the poll of a {polled:?}");
+        }
+        for (polled, answer) in held {
+            let answer =
+                answer.unwrap_or_else(|error| panic!("who holds a page after the poll of a {polled:?}: {error:?}"));
+            println!("after the poll of a {polled:?}: {:?}, {:?}", answer.before.holder.relation, answer.target_state);
+            let expected = match polled {
+                PolledIn::Database => MeasurementScope::Database,
+                PolledIn::Server => MeasurementScope::Server,
+            };
+            assert_eq!(answer.measured_in(), expected);
+            assert!(answer.final_target.is_none(), "nobody can compare what a page of tempdb belongs to");
+        }
+        assert!(named.contains("mssql.task-space"), "nobody of those who have a table: {named:?}");
+        if release >= NAMES_PAGES {
+            let id = "mssql.shared-tempdb-page-wait-targets";
+            assert!(named.contains(id), "nobody who waits for a page in {file}: {named:?}");
+        }
     }
 }
 
 /// The question that an incident asks about one request, from the poll that saw it to the answer.
-async fn one_waiter(fixture: &OwnedSourceFixture, server: &ThisServer, polled: PolledIn) -> Result<usize> {
+async fn one_waiter(
+    fixture: &OwnedSourceFixture,
+    server: &ThisServer,
+    polled: PolledIn,
+    is_in_the_first_file: bool,
+) -> Result<usize> {
     let recipe = declared("mssql.focused-shared-tempdb-page-wait");
     let mut last = culprit_model::Error::invalid("never tried");
     let mut others = Vec::new();
@@ -212,7 +227,7 @@ async fn one_waiter(fixture: &OwnedSourceFixture, server: &ThisServer, polled: P
         let request = CollectionRequest { subject, selection, budget: as_a_collector_grants(&recipe) };
         let answer = Box::pin(captures.capture_request(request, &CancellationToken::new())).await?;
         whole(&answer).map_err(culprit_model::Error::invalid)?;
-        let found = waiters_of_the_hot_page(&answer).count();
+        let found = waiters_of_the_hot_page(&answer, is_in_the_first_file).count();
         if found > 0 {
             println!("after the poll of a {polled:?}, these answers came too late: {others:#?}");
             return Ok(found);
@@ -326,9 +341,14 @@ fn writers_with_a_table(answer: &Captured) -> impl Iterator<Item = &TaskSpaceObs
     })
 }
 
-fn waiters_of_the_hot_page(answer: &Captured) -> impl Iterator<Item = &PageWaitObservation> {
-    facts(answer).filter_map(|body| body.page_wait()).filter(|page| {
-        let object = page.target.as_ref().and_then(|target| target.object.as_ref());
-        object.is_some_and(|object| object.name == HotPage::TABLE)
+fn waiters_of_the_hot_page(
+    answer: &Captured,
+    is_in_the_first_file: bool,
+) -> impl Iterator<Item = &PageWaitObservation> {
+    facts(answer).filter_map(|body| body.page_wait()).filter(move |page| {
+        page.target.as_ref().is_some_and(|target| {
+            let is_its_table = target.object.as_ref().is_some_and(|object| object.name == HotPage::TABLE);
+            is_its_table && (target.header.file_id == 1) == is_in_the_first_file
+        })
     })
 }

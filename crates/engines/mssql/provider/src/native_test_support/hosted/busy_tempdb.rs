@@ -119,23 +119,32 @@ impl HotPage {
     pub const WRITER: &str = "culprit-wants-a-hot-page";
     pub const TABLE: &str = "culprit_hot_page";
     const WRITERS: usize = 16;
+    /// The server fills all files of tempdb at about the same pace. So many rows have pages in each of eight files.
+    const ROWS: usize = 50_000;
 
-    pub async fn prepare(fixture: &OwnedSourceFixture) -> Result<Self> {
+    /// `None` if tempdb has no other file than the first one. SQL Server shows a GUID for each of those, and none for the first.
+    pub async fn prepare(fixture: &OwnedSourceFixture, is_in_the_first_file: bool) -> Result<Option<Self>> {
+        const FILES: &str = "SELECT COUNT_BIG(*) AS files FROM tempdb.sys.database_files WHERE type=0";
         let login = |application| fixture.connection_config(fixture.database(), application);
         let mut admin = connect(&login("culprit-hot-page"), SessionKind::User).await?;
+        let files = integer(&query_one(&mut admin, FILES).await.map_err(map_error)?, "files")?;
+        if !is_in_the_first_file && files == 1 {
+            admin.close().await.map_err(map_error)?;
+            return Ok(None);
+        }
         batch(&mut admin, START).await;
         let table = format!("tempdb.dbo.{}", Self::TABLE);
-        let rows = (0..Self::WRITERS).map(|id| format!("({id},0)")).collect::<Vec<_>>().join(",");
         batch(
             &mut admin,
             &format!(
-                "DROP TABLE IF EXISTS {table}; CREATE TABLE {table}(id int NOT NULL PRIMARY KEY,changes bigint NOT NULL); \
-                 INSERT {table} VALUES{rows}"
+                "DROP TABLE IF EXISTS {table}; \
+                 CREATE TABLE {table}(id int IDENTITY NOT NULL PRIMARY KEY,changes bigint NOT NULL)"
             ),
         )
         .await;
+        let first_row = Self::first_row_of_a_page(&mut admin, &table, is_in_the_first_file).await?;
         let mut hot = Self { admin, writers: Vec::new() };
-        for id in 0..Self::WRITERS {
+        for id in (first_row..).take(Self::WRITERS) {
             let mut writer = connect(&login(Self::WRITER), SessionKind::User).await?;
             let writes = format!(
                 "SET NOCOUNT ON; SELECT TOP(1000) a.name INTO #own FROM sys.all_columns a;
@@ -148,7 +157,34 @@ WHILE EXISTS(SELECT 1 FROM {GOES_ON} WITH(NOLOCK)) UPDATE {table} SET changes+=1
         }
         let at_work = format!("s.program_name=N'{}'", Self::WRITER);
         until_requests(&mut hot.admin, &at_work, Self::WRITERS as i64).await?;
-        Ok(hot)
+        Ok(Some(hot))
+    }
+
+    /// Where the rows of the writers begin: they are next to each other in one page of that file. After somebody filled tempdb,
+    /// SQL Server gives the pages back one file after the other, and that takes some seconds. Until then, a file has none.
+    async fn first_row_of_a_page(admin: &mut MsClient, table: &str, is_in_the_first_file: bool) -> Result<i64> {
+        // The place of a row is its page in four bytes, its file in two and its slot in two, each beginning with the lowest.
+        let file = if is_in_the_first_file { "=0x0100" } else { "<>0x0100" };
+        let page = format!(
+            "SELECT ISNULL(MIN(first),0) AS first FROM (SELECT MIN(CONVERT(bigint,id)) AS first \
+             FROM (SELECT id,SUBSTRING(%%physloc%%,1,6) AS page FROM {table}) r \
+             WHERE SUBSTRING(page,5,2){file} GROUP BY page HAVING COUNT_BIG(*)>={}) pages",
+            Self::WRITERS
+        );
+        let more = format!(
+            "INSERT {table}(changes) SELECT TOP({}) 0 FROM sys.all_columns a CROSS JOIN sys.all_columns b OPTION(MAXDOP 1)",
+            Self::ROWS
+        );
+        let deadline = Instant::now() + LONGEST;
+        while Instant::now() < deadline {
+            batch(admin, &more).await;
+            let first = integer(&query_one(admin, &page).await.map_err(map_error)?, "first")?;
+            if first > 0 {
+                return Ok(first);
+            }
+            sleep(Duration::from_millis(250)).await;
+        }
+        Err(Error::new(ErrorCode::InvalidInput, "the table got no page in that file of tempdb"))
     }
 
     pub async fn end(mut self) {

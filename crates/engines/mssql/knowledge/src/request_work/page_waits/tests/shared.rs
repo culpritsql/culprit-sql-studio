@@ -72,9 +72,6 @@ fn primary_file_identity_requires_each_native_qualifier_even_after_content_rebin
         "header-database",
         "header-file",
         "header-kind",
-        "unclassified",
-        "object",
-        "native-object",
         "version",
     ] {
         let mut row = primary_file_observation(PageWaitTargetKind::Pfs);
@@ -108,18 +105,28 @@ fn primary_file_identity_requires_each_native_qualifier_even_after_content_rebin
             }
             "header-database" => target.header.database_id = 5,
             "header-file" => target.header.file_id = 2,
-            "header-kind" => {
-                target.kind = PageWaitTargetKind::Iam;
-                target.header.page_type = Some(10);
-            }
-            "unclassified" => target.kind = PageWaitTargetKind::Unclassified,
-            "object" => target.object = observation().target.unwrap().object,
-            "native-object" => target.header.object_id = Some("128".into()),
+            "header-kind" => target.header.page_type = Some(10),
             _ => target.header.header_version = Some(2),
         }
         bind_target(target);
         assert!(!target.is_valid(), "{change}");
     }
+}
+
+/// SQL Server shows no GUID for that file, whatever a page in it belongs to.
+#[test]
+fn every_kind_of_page_in_the_first_file_can_be_a_target() {
+    for kind in
+        [PageWaitTargetKind::Pfs, PageWaitTargetKind::Gam, PageWaitTargetKind::Sgam, PageWaitTargetKind::IndexLeaf]
+    {
+        let row = primary_file_observation(kind);
+        assert!(row.is_valid(), "{kind:?}");
+        let table = row.target.unwrap().object.map(|object| object.name);
+        assert_eq!(table.as_deref(), (kind == PageWaitTargetKind::IndexLeaf).then_some("orders"));
+    }
+    let mut unknown = primary_file_observation(PageWaitTargetKind::Pfs);
+    unknown.target.as_mut().unwrap().kind = PageWaitTargetKind::Unclassified;
+    assert!(unknown.is_valid());
 }
 
 #[test]
