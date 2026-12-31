@@ -13,8 +13,13 @@ use tokio::{
 };
 
 const TABLES: usize = 59;
-/// So many sessions of each kind.
-const OF_EACH: usize = 4;
+/// So many sessions of each kind. SQL Server lets as many of them go on as it has processors, and those of the live jobs have
+/// up to four. All others wait, so there has to be somebody left at every moment.
+const OF_EACH: usize = 8;
+/// The case is ready when so many wait in each of so many looks in a row. One look with one of them says nothing about the
+/// next moment.
+const WAITING: usize = 3;
+const LOOKS_IN_A_ROW: usize = 5;
 const WAITS: &str = "RESOURCE_SEMAPHORE_QUERY_COMPILE";
 /// The machines of the live jobs have two to four processors, and all sessions want one.
 const LONGEST: Duration = Duration::from_secs(60);
@@ -50,6 +55,13 @@ impl SeenRequest {
 pub struct CompileLook {
     pub requests: Vec<SeenRequest>,
     pub gateways: BTreeMap<String, [i64; 2]>,
+}
+
+impl CompileLook {
+    /// How many of the case wait for memory to compile.
+    pub fn waiting(&self) -> usize {
+        self.requests.iter().filter(|request| request.waits_to_compile()).count()
+    }
 }
 
 impl BusyCompilers {
@@ -127,10 +139,14 @@ END"
             }
         }));
         let deadline = Instant::now() + LONGEST;
-        while !busy.look().await?.requests.iter().any(SeenRequest::waits_to_compile) {
+        let mut in_a_row = 0;
+        while in_a_row < LOOKS_IN_A_ROW {
+            let look = busy.look().await?;
+            in_a_row = if look.waiting() >= WAITING { in_a_row + 1 } else { 0 };
             if Instant::now() > deadline {
                 busy.end().await;
-                return Err(Error::new(ErrorCode::InvalidInput, "nobody waits for memory to compile"));
+                let message = format!("too few wait for memory to compile: {look:?}");
+                return Err(Error::new(ErrorCode::InvalidInput, message));
             }
             sleep(Duration::from_millis(50)).await;
         }

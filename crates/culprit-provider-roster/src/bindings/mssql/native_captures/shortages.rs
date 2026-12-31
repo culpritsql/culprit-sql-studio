@@ -35,23 +35,18 @@ const LOOKS: usize = 20;
 #[ignore = "requires the owned SQL Server of the live jobs and its restricted login"]
 async fn who_waits_to_compile_is_found_with_the_gateway_that_lets_nobody_in() {
     let fixture = OwnedSourceFixture::open("culprit-compile-memory").await.expect("the owned SQL Server");
-    let mut looks = Vec::new();
     in_a_shortage(&fixture, async |server, login| {
         let mut busy = BusyCompilers::prepare(&fixture).await.unwrap();
         for _ in 0..LOOKS {
-            looks.push(busy.look().await.unwrap());
+            show(&busy.look().await.unwrap());
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        let waiting = async || {
-            let look = busy.look().await?;
-            Ok(look.requests.iter().filter(|request| request.waits_to_compile()).count() as i64)
-        };
+        let waiting = async || Ok(busy.look().await?.waiting() as i64);
         let answers = all_asked(&fixture, server, login, &ABOUT_COMPILERS, waiting, waits_at_a_gateway).await;
         busy.end().await;
         answers
     })
     .await;
-    looks.iter().for_each(show);
 }
 
 /// Each question finds its query while that still waits, with how many wait for the same memory.
@@ -122,13 +117,19 @@ async fn one_waiter(
 ) -> Result<(usize, Vec<String>)> {
     let recipe = crate::mssql::recipes::declarations().into_iter().find(|recipe| recipe.id == id).unwrap();
     let mut last = culprit_model::Error::invalid("never tried");
+    // How many of the scene waited before and after each poll that saw none of them.
+    let mut unseen = Vec::new();
     for tries in 1..=TRIES * 3 {
         let mut captures = OwnedCaptures::new(fixture.provider())?;
+        let before = waiting().await?;
         let found = Box::pin(question(&mut captures, &recipe, Some(server), polled, &Value::Null)).await;
         let (subject, selection) = match found {
             Ok(question) => question,
             Err(error) => {
-                last = error;
+                unseen.push([before, waiting().await?]);
+                last = culprit_model::Error::invalid(format!(
+                    "{error:?}. So many waited before and after each poll that saw none of them: {unseen:?}"
+                ));
                 continue;
             }
         };

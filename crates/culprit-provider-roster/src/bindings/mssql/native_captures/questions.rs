@@ -29,10 +29,14 @@ use culprit_mssql::{
 };
 use culprit_protocol::{
     CollectionTarget, NativeReadContext, NativeRecordIdentity, QueryIdGeneration, SourcePartition, TelemetryStream,
-    activity::AskedChain, batch_id, collector_fleet::DiagnosticAnalysisIssue, recipes::RecipeSubject,
+    activity::{AskedChain, RequestWork},
+    batch_id,
+    collector_fleet::DiagnosticAnalysisIssue,
+    recipes::RecipeSubject,
     secondary_recovery::SecondaryReader,
 };
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 pub(crate) fn missing(what: &str) -> Error {
     Error::invalid(what)
@@ -320,7 +324,16 @@ fn request_on_any_run(
             return Ok(focus);
         }
     }
-    Err(missing("no request is in this state now"))
+    let mut seen = BTreeMap::<_, usize>::new();
+    for record in &activity.records {
+        let TelemetryRecord::Activity(row) = &record.record else { continue };
+        let waits_for = row.wait.as_ref().and_then(|wait| wait.native_type.as_deref()).unwrap_or("nothing");
+        let has_a_name = row.work() != RequestWork::Unnamed;
+        *seen.entry((waits_for, has_a_name, format!("{:?}", row.scope))).or_default() += 1;
+    }
+    Err(missing(&format!(
+        "no request is in this state now. What each one waits for, whether its work has a name, its place, and how many: {seen:?}"
+    )))
 }
 
 /// The request with the most work behind it: the parallel one, if there is one.
