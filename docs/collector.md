@@ -949,11 +949,10 @@ the most expensive ones by time and the top 20 each by calls, blocks, WAL and te
 the others did, so a share of the time always refers to everything that ran. A statement that doesn't run shows up only
 every two hours. With 5,000 statements and a read every five minutes, the captures of a database add up to 83 to 87 MB a
 day before compression. The report takes the work since the read before from this one capture. That work is exact unless
-the server may have lost a part of it: it evicted statements, it started a statement again, or it doesn't record since
-when it has counted one, which is so before version 1.11 of the extension. Then the report says that the work is at
-least this much. After a reset of all counters or a restart of the server there is no earlier read to compare with, so
-the next read lists all statements again. It also does if a full list didn't get to its end. The collector remembers
-only IDs and numbers between two reads, never texts, in at most 8 MB for each database.
+the server may have lost a part of it: it evicted statements, or somebody reset one of them. Then the report says that the
+work is at least this much. After a reset of all counters or a restart of the server there is no earlier read to compare
+with, so the next read lists all statements again. It also does if a full list didn't get to its end. The collector
+remembers only IDs and numbers between two reads, never texts, in at most 8 MB for each database.
 YugabyteDB does the same from the releases on that are based on PostgreSQL 15. Each node counts only what ran on itself,
 so a read is compared only with an earlier one of the same node. If the address of the connection leads to another node,
 that read lists all statements again. So does every read of an older node, which doesn't say since when it counts.
@@ -1463,8 +1462,10 @@ measured on PostgreSQL 18.7 while each of these troubles was there, on servers w
 
 `postgres.statement-counters` needs `pg_stat_statements` 1.9 or later with all the columns that Culprit knows of its version.
 PostgreSQL 14 and later bring one, and an upgraded server that still has an older one of them is read as well.
-Versions 1.9 and 1.10 don't say since when the server has counted a statement. It may then have been evicted and come
-back between two reads, so its work in between is at least the difference.
+Versions 1.9 and 1.10 don't say since when the server has counted a statement. But they say how often the server evicted
+statements. If that number hasn't changed between two reads, a statement that is in both has counted on, one that is only
+in the later one is new, and the work of both is exact. Otherwise a statement may have been evicted and come back, so its
+work is at least the difference.
 
 | Read | MySQL 8.0 | MySQL 8.4 | MySQL 9.7 | MariaDB 10.6 from 10.6.19 | MariaDB 10.11 from 10.11.9 | MariaDB 11.4 from 11.4.3 | MariaDB 11.8 | MariaDB 12.3 |
 |---|---|---|---|---|---|---|---|---|

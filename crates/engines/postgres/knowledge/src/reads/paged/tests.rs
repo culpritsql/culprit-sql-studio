@@ -311,6 +311,9 @@ async fn a_reset_a_restart_or_a_broken_full_list_brings_every_statement_again_ri
 
     let (listed, compared, _) = read(&server, Some(&first), soon, soon, "1").await;
     assert_eq!((listed, compared), (2, false), "after a reset");
+    // When one process crashes, the server starts its shared memory anew, and says nothing about it in its own start.
+    let (listed, compared, _) = read(&server, Some(&first), soon, "2020-01-02T00:03:00Z", "50").await;
+    assert_eq!((listed, compared), (2, false), "after a crash, although the statement has a higher number than before");
     let restarted = Metadata { started_at: "2020-01-02T00:03:00Z".into(), ..server.clone() };
     let (listed, compared, _) = read(&restarted, Some(&first), soon, RESET, "8").await;
     assert_eq!((listed, compared), (2, false), "after a restart, which keeps the counters");

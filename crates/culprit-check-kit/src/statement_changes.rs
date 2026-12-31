@@ -188,7 +188,22 @@ pub fn removed_since(before: Option<Counter>, now: Option<Counter>) -> bool {
     before.zip(now).is_none_or(|(before, now)| before != now)
 }
 
-/// How the totals of a statement in one read continue the ones of the read before.
+/// Whether a sum over all statements is smaller than before, so that some of them have lost their numbers. Only whole
+/// numbers show it, because a sum of fractions also depends on the order of the statements.
+pub fn a_sum_fell(before: &[StatementCounter], now: &[StatementCounter]) -> bool {
+    now.iter().any(|now| {
+        let before = before.iter().find(|before| (&before.key, before.unit) == (&now.key, now.unit));
+        let both = before.and_then(|before| before.total.integer().zip(now.total.integer()));
+        both.is_some_and(|(before, now)| now < before)
+    })
+}
+
+/// How the totals of a statement in one read continue the ones of the read before. Both reads are of the same run of the
+/// server and since the same reset of all counters, otherwise nobody compares them.
+///
+/// Somebody can also reset a single statement by hand, which neither the reset of all counters nor the number of removals
+/// shows. Mostly one of its counters falls, or a sum over all statements. If neither does, because it was new or did more
+/// until the next read than ever before, then its work looks smaller than it was.
 pub fn earlier_reading<'a>(
     earlier: &'a EarlierTotals,
     sample: &StatementCounterSample,
@@ -196,14 +211,13 @@ pub fn earlier_reading<'a>(
 ) -> EarlierReading<'a> {
     match earlier {
         EarlierTotals::Counted { reset, totals } => match (reset, &sample.reset) {
-            (ResetMarker::Unknown, _) | (_, ResetMarker::Unknown) => EarlierReading::StartNotRecorded(totals),
+            (ResetMarker::Unknown, _) | (_, ResetMarker::Unknown) => {
+                EarlierReading::StartNotRecorded { earlier: totals, removed_since }
+            }
             (before, now) if before == now => EarlierReading::Continued(totals),
             _ => EarlierReading::Restarted,
         },
-        // Without a recorded start, the server can have started the entry more than once.
-        EarlierTotals::Absent => {
-            EarlierReading::NoEntry { removed_since: removed_since || sample.reset == ResetMarker::Unknown }
-        }
+        EarlierTotals::Absent => EarlierReading::NoEntry { removed_since },
         EarlierTotals::NotListed => EarlierReading::Unknown,
     }
 }
@@ -243,6 +257,13 @@ impl<Statement: Eq + Hash> LeftOut<Statement> {
         add(&mut together, &growth.totals)?;
         self.of_each.insert(statement, now.numbers(&together));
         Ok(())
+    }
+
+    /// One of these can have been reset, so they did at least as much as they show.
+    fn lost_some(&mut self) {
+        if self.sum.statements > 0 {
+            self.sum.extent = WorkExtent::AtLeast;
+        }
     }
 
     fn with_highest<Entry: Copy + Eq + Hash>(&self, now: &StatementMemory<Entry>) -> Result<UnlistedStatements> {
@@ -341,6 +362,7 @@ impl<Engine: CountedStatements> StatementRead<Engine> {
             self.start(epoch, first.observed_at.clone());
         }
         let now = self.now.as_mut().ok_or_else(|| CollectionStop::InvalidPage.error())?;
+        // Whether a sum fell is only known after the last row.
         let removed =
             self.before.as_ref().is_some_and(|before| removed_since(before.epoch.removals, now.epoch.removals));
         let (mut every, mut compared) = (vec![], vec![]);
@@ -442,6 +464,9 @@ impl<Engine: CountedStatements> StatementRead<Engine> {
         let changed = std::mem::take(&mut self.changed).into_iter().map(|changed| (changed.sample, changed.earlier));
         let blocks = StatementCounterBlock::pack_changes(changed.collect());
         let read = u32::try_from(now.statements.len()).map_err(|_| invalid())?;
+        if self.before.as_ref().is_some_and(|before| a_sum_fell(&before.totals, &now.totals)) {
+            [&mut self.unlisted, &mut self.nested].into_iter().for_each(LeftOut::lost_some);
+        }
         let since = match &self.before {
             Some(before) => Some(StatementsSince {
                 observed_at: before.observed_at.clone(),

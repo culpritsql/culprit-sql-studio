@@ -524,7 +524,8 @@ fn work_that_the_server_may_have_lost_is_at_least_that_much() {
         listed[0].0.reset = ResetMarker::At(since.into());
     };
     assert_eq!(extent(restarted), (WorkExtent::AtLeast, 2));
-    let silent: Edit = |listed, _| {
+    // Before version 1.11 of the extension, only the number of evictions says whether a statement has counted on.
+    fn silent(listed: &mut [(StatementCounterSample, EarlierTotals); 2]) {
         for (sample, earlier) in listed {
             sample.identity.qualifiers.remove("stats_since");
             sample.reset = ResetMarker::Unknown;
@@ -532,8 +533,23 @@ fn work_that_the_server_may_have_lost_is_at_least_that_much() {
                 *reset = ResetMarker::Unknown;
             }
         }
+    }
+    assert_eq!(extent(|listed, _| silent(listed)), (WorkExtent::Exact, 2));
+    let evicted: Edit = |listed, all| {
+        silent(listed);
+        all.removals = Some(Counter::new(5));
     };
-    assert_eq!(extent(silent), (WorkExtent::AtLeast, 2), "before version 1.11 of the extension");
+    assert_eq!(extent(evicted), (WorkExtent::AtLeast, 2));
+    let untold: Edit = |listed, all| {
+        silent(listed);
+        all.removals = None;
+    };
+    assert_eq!(extent(untold), (WorkExtent::AtLeast, 2), "a login that may not see the number");
+    let one_was_reset: Edit = |listed, all| {
+        silent(listed);
+        all.totals = work(799);
+    };
+    assert_eq!(extent(one_was_reset), (WorkExtent::AtLeast, 2), "a sum over all statements can't fall by itself");
 }
 
 #[test]

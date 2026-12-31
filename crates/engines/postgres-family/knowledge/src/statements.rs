@@ -39,7 +39,8 @@ pub fn epoch_columns(profile: &Profile, extension_schema: &str) -> Result<[Strin
     ])
 }
 
-/// What a row of such a read says about the counters of all statements.
+/// What a row of such a read says about the counters of all statements. A crash sets both numbers anew, although the
+/// server keeps its own start. `pg_stat_statements_reset` for one statement, user or database changes neither of them.
 pub fn counter_epoch(row: &impl NativeRow) -> Result<CounterEpoch> {
     Ok(CounterEpoch { reset: reset_marker(row, ALL_RESET)?, removals: integer(row, REMOVALS)? })
 }
