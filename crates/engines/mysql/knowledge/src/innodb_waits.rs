@@ -265,7 +265,48 @@ impl InnodbWaitReading {
 
 #[cfg(test)]
 mod tests {
-    use super::InnodbWait;
+    use super::*;
+    use crate::connection_clients::tests::reference;
+    use culprit_check_kit::named_parts::named_by;
+    use culprit_model::{MeasurementScope, native_counters::NativeCounterSet};
+    use culprit_protocol::derived_diagnosis::responsibility::{Named, NamedPart};
+
+    /// A free page or a lock can be missing for other reasons than a setting that is too small.
+    #[test]
+    fn only_a_wait_for_the_log_buffer_names_a_setting() {
+        let named = |wait: InnodbWait| {
+            let set = NativeCounterSet {
+                identity: NativeIdentity::new(wait.metric()),
+                scope: MeasurementScope::Server,
+                counters: vec![],
+                ratios: vec![],
+                ratio_gaps: vec![],
+                properties: BTreeMap::new(),
+            };
+            let read = |observed_at: &str, value| InnodbWaitReading {
+                observed_at: observed_at.into(),
+                value: Counter::new(value),
+                reference: reference(INNODB_METRICS, &set),
+            };
+            let interval = InnodbWaitInterval {
+                wait,
+                member: "member".into(),
+                enabled_at: "2026-12-31T03:00:00Z".into(),
+                reset_at: None,
+                before: read("2026-12-31T04:00:00Z", 1),
+                after: read("2026-12-31T04:05:00Z", 2),
+            };
+            named_by(InnodbWaitInterval::KIND.names, &interval)
+        };
+        let setting = NamedPart {
+            kind: DerivedPartKind::Setting,
+            shown_by: PartEvidence::EngineReported,
+            name: PartName::new("innodb_log_buffer_size"),
+        };
+        assert_eq!(named(InnodbWait::RedoLogBuffer), [Named::Part(setting)]);
+        assert_eq!(named(InnodbWait::FreeBufferPage), []);
+        assert_eq!(named(InnodbWait::LockTimeout), []);
+    }
 
     #[test]
     fn timeout_intervals_require_the_counter_definition_of_the_reporting_product() {
