@@ -172,7 +172,8 @@ pub fn recorded_failure(row: &MssqlExtendedEventObservation) -> RecordedFailure<
     RecordedFailure {
         position: row.position,
         at: row.timestamp_utc.as_deref(),
-        database: row.database.as_deref(),
+        // The server's own monitor writes a deadlock report, and only its graph says which databases took part.
+        database: row.database.as_deref().filter(|_| !row.is_deadlock_graph()),
         session: row.session_id.as_deref(),
         lock,
         statement: Some(&row.statement),
@@ -406,6 +407,24 @@ mod tests {
         );
         assert_eq!([2627, 3960, 701].map(|number| lock(error(number))), [None; 3]);
         assert_eq!(lock(MssqlExtendedEventKind::Attention { native_duration: None }), None, "the client gave up");
+    }
+
+    /// The report comes from the server's own monitor. Its database isn't one of those in the deadlock.
+    #[test]
+    fn a_deadlock_report_names_no_database_and_an_error_names_its_own() {
+        let error = MssqlExtendedEventKind::ErrorReported {
+            number: 1105,
+            severity: 17,
+            state: 2,
+            intercepted: None,
+            user_defined: None,
+        };
+        for (kind, database) in
+            [(error, Some("context-only")), (MssqlExtendedEventKind::DeadlockReport { graphs: 1 }, None)]
+        {
+            let row = MssqlExtendedEventObservation { kind, ..event_row() };
+            assert_eq!(recorded_failure(&row).database, database, "{:?}", row.kind);
+        }
     }
 
     #[test]
