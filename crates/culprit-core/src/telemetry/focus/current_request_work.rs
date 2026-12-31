@@ -65,7 +65,7 @@ impl DiagnosticEpisode {
             Err(part) => return Ok(part.into()),
         };
         // Without a start the question goes out only if the poll said that the server hides it.
-        let hides_its_start = focus.epoch.is_none() && focus.partition.hidden_part() == Some(MissingIdentity::Epoch);
+        let hides_its_start = focus.partition.hidden_part() == Some(MissingIdentity::Epoch);
         if let Some(part) = focus.partition.missing_part().filter(|_| !hides_its_start) {
             return Ok(part.into());
         }
