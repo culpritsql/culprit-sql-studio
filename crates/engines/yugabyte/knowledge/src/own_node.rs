@@ -96,6 +96,11 @@ impl OwnNode {
     }
 }
 
+/// Where to read this view: on the node that answers, or on every node of the cluster at once.
+pub(crate) fn view(name: &str, every_node: bool) -> String {
+    if every_node { format!("pg_catalog.\"gv${name}\"") } else { format!("pg_catalog.{name}") }
+}
+
 /// Whether these are the names of two nodes. One without a name can be any of them.
 pub fn are_two(one: &str, other: &str) -> bool {
     one != other && one != UNNAMED && other != UNNAMED

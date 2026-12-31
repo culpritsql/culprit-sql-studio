@@ -1,5 +1,10 @@
 //! Settled interactive reads from native YSQL sessions.
-use crate::{maintenance_progress::decode_index_work, own_node::OwnNode, plan_capture::YugabytePlan, probe::timestamp};
+use crate::{
+    maintenance_progress::decode_index_work,
+    own_node::{OwnNode, view},
+    plan_capture::YugabytePlan,
+    probe::timestamp,
+};
 use culprit_model::{
     Engine, format,
     i18n::{Message, ReportText},
@@ -197,10 +202,6 @@ pub fn copy_step(
 }
 
 /// `None` stands for the whole cluster, in every statement here.
-fn activity_relation(own: Option<OwnNode>) -> &'static str {
-    if own.is_none() { "pg_catalog.\"gv$pg_stat_activity\"" } else { "pg_catalog.pg_stat_activity" }
-}
-
 fn node_guard(own: Option<OwnNode>, param_index: usize) -> String {
     let Some(own) = own else {
         // Keep the native UUID column bare so the global FDW prunes unrelated nodes during planning.
@@ -211,7 +212,7 @@ fn node_guard(own: Option<OwnNode>, param_index: usize) -> String {
 
 /// Bound `$1::text[]` carries `[backend_start, node]`.
 pub fn progress_activity_sql(own: Option<OwnNode>, database_oid: u32, pid: i32) -> String {
-    let relation = activity_relation(own);
+    let relation = view("pg_stat_activity", own.is_none());
     let guard = node_guard(own, 2);
     format!(
         "SELECT a.state::text AS state,a.query::text AS query,a.backend_type::text AS backend_type,\
@@ -226,10 +227,8 @@ pub fn progress_activity_sql(own: Option<OwnNode>, database_oid: u32, pid: i32) 
 
 /// Bound `$1::text[]` carries `[backend_start, query_start, node]`.
 pub fn progress_phase_sql(command: ProgressCommand, own: Option<OwnNode>, database_oid: u32, pid: i32) -> String {
-    let relation = activity_relation(own);
-    let view = command.view();
     let global = own.is_none();
-    let command_relation = if global { format!("pg_catalog.\"gv${view}\"") } else { format!("pg_catalog.{view}") };
+    let (relation, command_relation) = (view("pg_stat_activity", global), view(command.view(), global));
     let guard = if global { " AND server_uuid=(($1::text[])[3])::uuid" } else { "" };
     let activity_guard = node_guard(own, 3);
     format!(
