@@ -341,3 +341,6 @@ fn validate_reference_shape<'a, Row: ActivityFrameEntry + 'a>(
     }
     Ok(references)
 }
+
+#[cfg(test)]
+mod tests;

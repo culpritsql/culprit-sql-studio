@@ -436,3 +436,36 @@ fn rows_that_the_database_keeps_need_its_id_or_a_server_that_names_itself() {
     let at = |from, until| read(SourcePartition::Target, from, until);
     assert!(!at("02", "03").matches_earlier_scope(&at("00", "01")));
 }
+
+/// Several databases can wait in the same queues. Their incidents become one only if both reads name the same run of the same
+/// server. A database without that would take the trouble of another one for its own.
+#[test]
+fn a_process_is_shared_only_if_one_run_of_a_server_of_this_engine_is_named() {
+    let database = CollectionTarget::Database(DatabaseIdentity::server(ENGINE, "app", "first.invalid", 1000, None));
+    let run_of = |member: Option<SharedResourceIdentity>, epoch: Option<&str>| SourcePartition::InstanceLocal {
+        member,
+        epoch: epoch.map(str::to_owned),
+    };
+    let instance = || resource(SharedResourceKind::Instance, "machine");
+    let pool = || resource(SharedResourceKind::Pool, "server");
+    let run = Some("started");
+    for member in [instance(), pool()] {
+        assert!(run_of(Some(member.clone()), run).is_a_process_of(&database), "{:?}", member.kind);
+        let itself = CollectionTarget::Shared(member.clone());
+        assert!(!run_of(Some(member), run).is_a_process_of(&itself), "a server doesn't share itself");
+    }
+    let foreign = SharedResourceIdentity { engine: OTHER_ENGINE, ..instance() };
+    let mut nameless = instance();
+    nameless.native = NativeIdentity::new("");
+    for (partition, why) in [
+        (SourcePartition::Target, "it names nothing"),
+        (run_of(None, run), "it names no server"),
+        (run_of(Some(instance()), None), "it doesn't say which run"),
+        (run_of(Some(instance()), Some("")), "it doesn't say which run"),
+        (run_of(Some(nameless), run), "the server has no name"),
+        (run_of(Some(foreign), run), "another engine"),
+        (run_of(Some(resource(SharedResourceKind::Node, "cluster")), run), "a node has a copy, and not a part"),
+    ] {
+        assert!(!partition.is_a_process_of(&database), "{why}");
+    }
+}

@@ -453,6 +453,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::CollectionStop;
     use crate::collector_fleet::ActivityPolicy;
+    use culprit_model::coverage::{HiddenStart, UnplacedAnswer};
 
     #[test]
     fn activity_frame_requires_a_current_clock_and_complete_native_population() {
@@ -515,6 +516,21 @@ pub(crate) mod tests {
         assert!(unqualified.is_valid(), "positive native actors can remain unowned");
         unqualified.coverage = StateSourceCoverage::collected("activity".into(), 1);
         assert!(!unqualified.is_valid(), "an unknown epoch cannot authorize absence");
+    }
+
+    /// A login without the right to see the start still gets the whole list. A poll with both would have two answers.
+    #[test]
+    fn a_whole_poll_says_when_its_server_started_or_that_the_server_hides_it() {
+        let answer = UnplacedAnswer::new("started_at", None).needs("SEE THE START");
+        let known = description(2, true);
+        let mut hidden = ActivitySnapshotDescription { epoch: None, ..known.clone() };
+        assert!(known.is_valid() && !hidden.is_valid(), "nobody says which run of the server has these sessions");
+        hidden.coverage.hidden_start = Some(Box::new(HiddenStart { answer, ran_since: None }));
+        assert!(hidden.is_valid());
+        assert!(
+            !ActivitySnapshotDescription { epoch: known.epoch, ..hidden }.is_valid(),
+            "it can't be hidden and known"
+        );
     }
 
     #[test]

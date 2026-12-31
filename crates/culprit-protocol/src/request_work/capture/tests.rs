@@ -1,10 +1,12 @@
 use super::*;
 use crate::{NativeRecordIdentity, SourcePartition, TelemetryStream, custody::EvidenceOrigin};
-use FocusedRequestBinding::{Matched, ParticipantChanged};
+use FocusedRequestBinding::{Independent, Matched, ParticipantChanged};
 use FocusedRequestMembership::{NotObserved, Observed};
 use culprit_model::{
     CaptureIdentity, DatabaseIdentity, EngineId, NativeActivityIdentity, SharedResourceIdentity, SharedResourceKind,
 };
+
+use std::convert::Infallible;
 
 const FROM: &str = "2020-01-01T06:00:00Z";
 const UNTIL: &str = "2020-01-01T06:00:01Z";
@@ -107,4 +109,31 @@ fn a_request_is_found_only_by_a_whole_read_that_saw_it_with_the_same_statement()
         membership: Observed,
     };
     assert!(result.found(&damaged).is_err());
+}
+
+/// A list of all requests is only whole if somebody knows whose it is. What was cut off can be shown from any server.
+#[test]
+fn a_list_of_requests_is_whole_only_from_a_server_that_names_itself_and_its_run() {
+    let read = |epoch: Option<&str>, complete, writable| {
+        let member = SharedResourceIdentity {
+            engine: EngineId::from_static("made-up"),
+            kind: SharedResourceKind::Node,
+            namespace: NativeIdentity::new("cluster"),
+            native: NativeIdentity::new("one"),
+        };
+        let partition = SourcePartition::InstanceLocal { member: Some(member), epoch: epoch.map(str::to_owned) };
+        let snapshot = snapshot(1, complete);
+        let context = snapshot.read_context(&asked().target, &partition, Some(writable));
+        let result = FocusedRequestResult::<RequestPoint<Infallible, Infallible>> {
+            focus: None,
+            database_writable: Some(true),
+            binding: Independent,
+            membership: Observed,
+        };
+        result.accepts_read(&context, &snapshot.sources[0])
+    };
+    assert!(read(Some("started"), true, true));
+    assert!(!read(None, true, true), "nobody knows from which run of the server the list is");
+    assert!(read(None, false, true) && read(Some("started"), false, true));
+    assert!(!read(Some("started"), true, false), "another copy of the database answered");
 }

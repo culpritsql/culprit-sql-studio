@@ -190,3 +190,29 @@ fn the_next_run_is_asked_only_about_what_outlives_the_one_before() {
     assert!(disk.can_ask_who_waits(&next, poll) && !disk.can_ask_who_waits(&other, poll));
     assert!(!disk.can_ask_who_waits(&next, "another poll"), "the new run hasn't shown it yet");
 }
+
+/// The question goes to the run that showed the trouble last. Without it, an incident about a full disk asks nothing more
+/// after a restart, and its page stays as it was before.
+#[test]
+fn an_incident_asks_about_a_request_of_its_own_poll_and_of_the_next_run_if_it_goes_on_there() {
+    let shown_by = |scope: &DiagnosticScope<Never>, row: &DiagnosticEvidenceRef, minute| ActivityRequestFocus {
+        parent: row.clone(),
+        target: scope.target.clone(),
+        partition: scope.partition.clone(),
+        database_writable: Some(true),
+        source: scope.source.clone(),
+        epoch: scope.native_epoch.clone(),
+        original_observed_at: at(minute).as_str().into(),
+        original: (),
+        statement_identity: None,
+    };
+    let next = run(Some("one"), "next run");
+    for (signal, goes_on) in [(Signal::Waits, false), (Signal::Listed, true)] {
+        let open = seen_until(signal, 5);
+        assert!(open.matches_request_source(&shown_by(&open.scope, &open.latest, 5)), "{signal:?}: its own poll");
+        let mut row = open.latest.clone();
+        row.source_scope_id = next.receipt_scope_id().unwrap();
+        let after = HistoryOf::<Episode> { latest: row.clone(), ..open.clone() };
+        assert_eq!(after.matches_request_source(&shown_by(&next, &row, 5)), goes_on, "{signal:?}: the next run's");
+    }
+}

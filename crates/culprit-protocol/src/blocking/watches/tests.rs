@@ -1,6 +1,10 @@
 use super::*;
 use crate::blocking::{EndedCase, ShortWaits, WaitCrowd, WatchMark};
-use culprit_model::{Counter, DatabaseIdentity, EngineId, NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+use crate::{ActivityPopulation, diagnostic_scope::DiagnosticPopulation};
+use culprit_model::{
+    Counter, DatabaseIdentity, EngineId, MeasurementScope, NativeIdentity, SharedResourceIdentity, SharedResourceKind,
+    coverage::{HiddenStart, UnplacedAnswer},
+};
 
 const ENGINE: EngineId = EngineId::from_static("fixture-first");
 
@@ -136,4 +140,76 @@ fn a_checkpoint_has_one_memory_for_each_server_of_its_own_engine() {
     assert!(!PollWatches::from(one).is_valid_for(&elsewhere.into()));
     let never_polled = poll(SourcePartition::Target, 0, 0);
     assert!(!PollWatches::from(never_polled).is_valid_for(&target()));
+}
+
+/// The scope of a poll says the same as the poll itself, and the next poll looks for the last one with its scope.
+#[test]
+fn a_poll_that_hides_the_start_finds_what_the_last_one_left_by_its_scope() {
+    let SourcePartition::InstanceLocal { member, .. } = server("one", "") else { unreachable!() };
+    let answer = UnplacedAnswer::new("started_at", None).needs("SEE THE START");
+    let scope = |hidden_start| DiagnosticScope::<()> {
+        target: target(),
+        partition: SourcePartition::InstanceLocal { member: member.clone(), epoch: None },
+        source: "activity".into(),
+        population: DiagnosticPopulation::Activity { population: ActivityPopulation::ClientBackends },
+        measurement_scope: MeasurementScope::Server,
+        native_epoch: None,
+        only_writer: false,
+        hidden_start,
+    };
+    let watches = PollWatches::from(poll(server("one", "first"), 0, 7));
+    let hides = scope(Some(Box::new(HiddenStart { answer, ran_since: None })));
+    assert_eq!(watches.of(&hides).map(|watch| watch.reached.polls), Some(7), "the waits go on without a second alarm");
+    assert_eq!(watches.of(&scope(None)), None, "nobody said that its sessions can be followed");
+}
+
+/// The job of last night began at the same time, or an hour off when the clocks changed in between.
+#[test]
+fn a_nightly_job_is_known_the_next_night_and_not_two_nights_later() {
+    const DAY: i64 = 24 * 60;
+    let [asleep, busy] = [server("asleep", "first"), server("busy", "first")];
+    for (minutes, known) in [(DAY, true), (DAY + 45, true), (2 * DAY, false)] {
+        let mut watches = PollWatches::from(poll(asleep.clone(), 0, 1));
+        assert!(!watches.keep(poll(busy.clone(), minutes, 1)));
+        assert_eq!(polls_of(&watches, &asleep).is_some(), known, "after {minutes} minutes");
+    }
+}
+
+/// Copies that come and go get a new name each time. A checkpoint holds what they left, and it's written with each poll.
+#[test]
+fn a_hundred_servers_do_not_all_stay_in_one_checkpoint() {
+    let of = |number: i64| server(&number.to_string(), "first");
+    let mut watches = PollWatches::default();
+    for number in 0..100 {
+        watches.keep(poll(of(number), number / 10, 1));
+    }
+    let left = |numbers: std::ops::Range<i64>| numbers.filter(|&number| polls_of(&watches, &of(number)).is_some());
+    assert_eq!(left(50..100).count(), 50, "a database with fifty copies loses none of them");
+    assert_eq!(left(0..30).count(), 0);
+}
+
+/// Somebody reads that a server was forgotten and that the next waits on it can look new. That's only right about one that
+/// is still polled, and a server that was switched off half an hour ago isn't.
+#[test]
+fn only_a_server_that_was_polled_minutes_ago_is_named_as_forgotten() {
+    let of = |number: usize| server(&number.to_string(), "first");
+    for (silent, forgot) in [(5, true), (30, false)] {
+        let mut watches = PollWatches::default();
+        assert!(!(0..MAX_WATCHES).any(|number| watches.keep(poll(of(number), 0, 1))));
+        assert_eq!(watches.keep(poll(of(MAX_WATCHES), silent, 1)), forgot, "silent for {silent} minutes");
+    }
+}
+
+/// The collector keeps half a megabyte free for it. More would push incidents out of the checkpoint.
+#[test]
+fn what_all_servers_leave_together_takes_less_than_half_a_megabyte() {
+    let mut watches = PollWatches::default();
+    for number in 0..60 {
+        let mut watch = poll(server(&number.to_string(), "first"), 0, 1);
+        let crowd = WaitCrowd { trouble: "x".repeat(16 * 1024), at: watch.at.clone() };
+        watch.short.crowds.push(crowd);
+        watches.keep(watch);
+    }
+    let bytes = serde_json::to_vec(&watches).unwrap().len();
+    assert!((256 * 1024..512 * 1024).contains(&bytes), "{bytes} bytes");
 }

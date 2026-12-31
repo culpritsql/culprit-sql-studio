@@ -135,3 +135,42 @@ impl<Source: RecipeDiagnostic> RecipeCostScope<Source> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::diagnostic_scope::DiagnosticPeriod;
+    use culprit_model::{EngineId, NativeIdentity, SharedResourceKind};
+
+    #[derive(Clone, PartialEq, Serialize)]
+    struct Waits;
+    impl DiagnosticSource for Waits {
+        fn period(&self) -> DiagnosticPeriod {
+            DiagnosticPeriod::Current
+        }
+    }
+    impl RecipeDiagnostic for Waits {
+        type Selector = ();
+        fn recorded_selector(_: &DiagnosticScope<Self>) -> Option<()> {
+            None
+        }
+    }
+
+    /// Otherwise the cost of a read on one server decides whether another one may be asked.
+    #[test]
+    fn a_question_to_a_server_needs_its_name_and_the_run_that_it_is_in() {
+        let server = SharedResourceIdentity {
+            engine: EngineId::from_static("fixture"),
+            kind: SharedResourceKind::Instance,
+            namespace: NativeIdentity::new("deployment"),
+            native: NativeIdentity::new("one"),
+        };
+        let asked = |member: Option<&SharedResourceIdentity>, epoch: Option<&str>| {
+            let partition = SourcePartition::InstanceLocal { member: member.cloned(), epoch: epoch.map(str::to_owned) };
+            RecipeCostScope::<Waits>::SharedResource { target: server.clone(), partition, source: "waits".into() }
+        };
+        assert!(asked(Some(&server), Some("started")).names_its_server());
+        assert!(!asked(Some(&server), None).names_its_server());
+        assert!(!asked(None, Some("started")).names_its_server());
+    }
+}

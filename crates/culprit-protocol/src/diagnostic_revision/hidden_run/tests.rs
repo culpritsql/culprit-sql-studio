@@ -10,7 +10,10 @@ use crate::{
         incident,
     },
 };
-use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind, coverage::HiddenStart};
+use culprit_model::{
+    ActivityKey, NativeActivityIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind,
+    coverage::HiddenStart,
+};
 
 const RIGHT: &str = "SEE THE START";
 
@@ -281,4 +284,73 @@ fn a_question_takes_the_run_of_its_own_poll() {
         assert_eq!(unknown, hidden(None), "a proof about another time isn't one for this poll");
         assert!(known.is_valid() && unknown.is_valid());
     }
+}
+
+/// A session doesn't outlive its server. So its own row proves that the server ran through, and the row of somebody else
+/// who waits for the same thing doesn't.
+#[test]
+fn only_the_row_of_the_same_session_leaves_no_restart_open() {
+    let row_of = |session: &str| {
+        let session = NativeActivityIdentity { id: session.into(), generation: "logged in".into() };
+        let key = ActivityKey { session, request: None, transaction: None };
+        DiagnosticEvidenceRef { native_key: NativeRecordIdentity::Activity(key), ..evidence("read 8") }
+    };
+    for (next, open) in [("51", None), ("52", Some((at(5), at(8))))] {
+        let mut incident = opened_in(hidden(None));
+        incident.0.latest = row_of("51");
+        incident.0.goes_on_at(&hidden(None), &at(8), &row_of(next));
+        assert_eq!(gap(&incident), open, "session {next}");
+    }
+}
+
+/// Its next poll may have asked another server, on which nobody waits.
+#[test]
+fn a_poll_without_the_run_ends_an_incident_only_if_the_server_said_that_it_hides_it() {
+    let ended = |opened: &DiagnosticScope<Never>, then: &DiagnosticScope<Never>| {
+        let mut incident = opened_in(opened.clone()).0;
+        let own = opened.receipt_scope_id().unwrap();
+        incident.first.source_scope_id.clone_from(&own);
+        incident.latest.source_scope_id.clone_from(&own);
+        incident.find_in(then);
+        let healthy = DiagnosticEvidenceRef { source_scope_id: own, ..evidence("healthy") };
+        incident.accepts_recovery(&DiagnosticRecoveryProof::CompleteScope { capture: healthy.capture_ref() })
+    };
+    let silent = scope("one", None);
+    assert!(!ended(&silent, &silent));
+    assert!(ended(&silent, &hidden(None)), "a later poll says what the first one left out");
+    assert!(ended(&hidden(None), &hidden(None)) && ended(&scope("one", Some("run")), &silent));
+}
+
+/// Two servers of a pool can have the same start time. Without a name, the session of the next poll can be on the other one.
+#[test]
+fn the_sessions_of_a_server_without_a_name_cannot_be_followed() {
+    let unnamed = DiagnosticScope {
+        partition: SourcePartition::InstanceLocal { member: None, epoch: Some("run".into()) },
+        ..scope("one", Some("run"))
+    };
+    assert!(unnamed.is_valid() && !unnamed.follows_sessions());
+    let of_no_run = DiagnosticScope { partition: SourcePartition::Target, ..scope("one", None) };
+    assert!(of_no_run.is_valid() && !of_no_run.follows_sessions());
+
+    // So a poll that shows nobody any more ends nothing there.
+    let mut poll = crate::activity::tests::description(0, true);
+    poll.coverage.source.clone_from(&unnamed.source);
+    let ends = |scope: &DiagnosticScope<Never>| scope.can_resolve_activity(&poll);
+    assert!(ends(&scope("one", Some("run"))) && ends(&hidden(None)));
+    assert!(!ends(&unnamed) && !ends(&of_no_run));
+    assert!(!ends(&DiagnosticScope { source: "others".into(), ..hidden(None) }));
+}
+
+#[test]
+fn a_request_belongs_to_an_incident_only_with_the_same_server_and_the_same_run() {
+    let scope_of = |member, run| scope(member, Some(run));
+    let asks = |poll: &DiagnosticScope<Never>| scope_of("one", "run").matches_participant(&request(poll, 6));
+    assert!(asks(&scope_of("one", "run")));
+    assert!(!asks(&scope_of("two", "run")) && !asks(&scope_of("one", "next run")));
+    assert!(!asks(&DiagnosticScope { source: "others".into(), ..scope_of("one", "run") }));
+
+    // An engine with one name for all of its servers has only the run to tell two of them apart.
+    let nameless = |run| DiagnosticScope { partition: SourcePartition::Target, ..scope_of("one", run) };
+    assert!(nameless("run").matches_participant(&request(&nameless("run"), 6)));
+    assert!(!nameless("run").matches_participant(&request(&nameless("next run"), 6)));
 }

@@ -5,13 +5,17 @@ use crate::{
     custody::{EvidenceOrigin, REPRESENTATION_VERSION},
 };
 use culprit_model::{
-    ActivityKey, Counter, DatabaseIdentity, NativeActivityIdentity,
-    identity::{CaptureIdentity, SessionLifecycle},
+    ActivityKey, Counter, DatabaseIdentity, NativeActivityIdentity, SharedResourceIdentity, SharedResourceKind,
+    SourceContinuity,
+    coverage::{HiddenStart, StateSourceCoverage, UnplacedAnswer},
+    identity::{CaptureIdentity, CaptureRevision, SessionLifecycle},
     plan::PayloadUnavailable,
+    test_support::profile::{self, PROFILE},
 };
 use std::convert::Infallible;
 
 /// What the server calls the plan.
+#[derive(Clone, PartialEq)]
 struct Plan(Option<&'static str>);
 
 impl NativeSessionDetails for Plan {
@@ -20,6 +24,9 @@ impl NativeSessionDetails for Plan {
     }
     fn is_valid_in<Host>(&self, _: &ActivitySessionContext<Host>, _: &ActivityKey, _: bool) -> bool {
         true
+    }
+    fn has_established_generation(&self, key: &ActivityKey) -> bool {
+        !key.session.generation.is_empty()
     }
     fn open_transaction(&self) -> Option<&str> {
         None
@@ -53,18 +60,33 @@ impl NativeSessionDetails for Plan {
     fn hide_for_sharing(&mut self) {}
 }
 
-type Request = ActivityRequestFocus<RequestPoint<Plan, Infallible>>;
+/// This engine names a statement or nothing.
+impl RequestSession for Plan {
+    fn profile_for_engine(engine: &EngineId) -> Option<&'static Profile> {
+        (*engine == profile::ID).then_some(&PROFILE)
+    }
+    fn waits_between_statements(_: &EngineId) -> bool {
+        false
+    }
+    fn reads_one_as_a_chain(_: &EngineId) -> bool {
+        false
+    }
+}
+
+type Point = RequestPoint<Plan, Infallible>;
+type Request = ActivityRequestFocus<Point>;
 
 /// A request that a poll saw at 10:00:00 and that had run for so long by then.
 fn request(database: &str, query: Option<&str>, plan: Option<&'static str>, ran_ms: Option<u64>) -> Request {
     let named = |id: &str| NativeActivityIdentity { id: id.into(), generation: "first".into() };
     let key = ActivityKey { session: named("42"), request: Some(named("0")), transaction: None };
-    let engine = EngineId::from_static("fixture");
+    let engine = profile::ID;
+    let revision = CaptureRevision { outbox_id: "box".into(), owner_epoch: "1".into(), sequence: "1".into() };
     Request {
         parent: DiagnosticEvidenceRef {
             origin: EvidenceOrigin::Capture,
             batch_id: batch_id("poll", TelemetryStream::ActivityObservations).unwrap(),
-            capture: CaptureIdentity { observation_id: "poll".into(), revision: None },
+            capture: CaptureIdentity { observation_id: "poll".into(), revision: Some(revision) },
             manifest_sha256: digest(b"manifest").into(),
             source_scope_id: digest(b"scope"),
             stream: TelemetryStream::ActivityObservations,
@@ -102,7 +124,7 @@ fn request(database: &str, query: Option<&str>, plan: Option<&'static str>, ran_
             elapsed_ms: ran_ms.map(Counter::new),
             transaction_age_ms: None,
             session_counters: ActivityCounters::default(),
-            request_counters: None,
+            request_counters: Some(ActivityCounters::default()),
             wait: None,
             query_hash: query.map(str::to_owned),
             statement_identity: None,
@@ -156,15 +178,8 @@ fn a_request_that_began_after_the_read_was_not_seen_by_it() {
 
 #[test]
 fn a_native_wait_belongs_to_named_work_on_the_request_database_and_instance_only() {
-    use culprit_model::identity::{SharedResourceIdentity, SharedResourceKind};
     let mut focus = request("orders", Some("hash"), None, Some(50));
-    let member = Some(SharedResourceIdentity {
-        engine: focus.target.engine(),
-        kind: SharedResourceKind::Instance,
-        namespace: NativeIdentity::new("deployment"),
-        native: NativeIdentity::new("first"),
-    });
-    focus.partition = SourcePartition::InstanceLocal { member, epoch: focus.epoch.clone() };
+    focus.partition = server("first", focus.epoch.as_deref());
     focus.original.wait = Some(crate::activity::ActivityWait {
         class: None,
         identified_resources: vec![],
@@ -182,4 +197,144 @@ fn a_native_wait_belongs_to_named_work_on_the_request_database_and_instance_only
     focus.original.scope = ActivityScopeBasis::RequestDatabase;
     focus.partition = SourcePartition::Target;
     assert_eq!(focus.named_local_wait_type(), None);
+}
+
+fn server(name: &str, epoch: Option<&str>) -> SourcePartition {
+    let member = SharedResourceIdentity {
+        engine: profile::ID,
+        kind: SharedResourceKind::Instance,
+        namespace: NativeIdentity::new("deployment"),
+        native: NativeIdentity::new(name),
+    };
+    SourcePartition::InstanceLocal { member: Some(member), epoch: epoch.map(str::to_owned) }
+}
+
+/// The poll that showed the request, as its capture has it.
+struct Poll {
+    target: CollectionTarget,
+    partition: SourcePartition,
+    snapshot: ActivitySnapshotDescription,
+}
+
+impl crate::source_observation::CollectionSource for Poll {
+    type Observation = ActivitySnapshotDescription;
+    fn observation(&self) -> &Self::Observation {
+        &self.snapshot
+    }
+    fn source_name(&self) -> &str {
+        "activity"
+    }
+    fn continuity(&self) -> &SourceContinuity {
+        &SourceContinuity::Unverified
+    }
+    fn target_partition(&self) -> (&CollectionTarget, &SourcePartition) {
+        (&self.target, &self.partition)
+    }
+    fn partition_is_consistent(&self) -> bool {
+        true
+    }
+}
+
+impl ActivityFocusSource for Poll {
+    fn activity_snapshot(&self) -> Option<&ActivitySnapshotDescription> {
+        Some(&self.snapshot)
+    }
+    fn original_activity(&self) -> Option<OriginalActivity<'_>> {
+        Some(OriginalActivity { source: "activity", scope_id: digest(b"scope"), snapshot: &self.snapshot })
+    }
+}
+
+/// A whole poll of this server at 10:00:00. Without the start of the run, the server hides it.
+fn poll(partition: SourcePartition, epoch: Option<&str>) -> Poll {
+    let answer = UnplacedAnswer::new("started_at", None).needs("SEE THE START");
+    let mut snapshot = crate::activity::tests::description(1, true);
+    snapshot.epoch = epoch.map(str::to_owned);
+    snapshot.database_writable = Some(true);
+    snapshot.observed_from = "2026-11-13T10:00:00Z".into();
+    snapshot.at = snapshot.observed_from.clone();
+    snapshot.observed_until = "2026-11-13T10:00:01Z".into();
+    snapshot.coverage.hidden_start = epoch.is_none().then(|| Box::new(HiddenStart { answer, ran_since: None }));
+    assert!(snapshot.is_valid());
+    Poll { target: request("orders", None, None, None).target, partition, snapshot }
+}
+
+/// What a question about this poll's request takes along.
+fn asked(poll: &Poll) -> std::result::Result<Request, MissingIdentity> {
+    let mut row = request("orders", Some("query"), Some("plan"), Some(60_000));
+    row.original.statement_identity = Some(NativeIdentity::new("read orders"));
+    ActivityRequestFocus::from_original(poll, &row.original, &row.parent).unwrap()
+}
+
+/// The server says once when it was started, or it hides that, or an engine has one name for all of its servers.
+fn known_servers() -> [Poll; 3] {
+    [
+        poll(server("one", Some("started")), Some("started")),
+        poll(server("one", None), None),
+        poll(SourcePartition::Target, Some("started")),
+    ]
+}
+
+#[test]
+fn a_question_about_a_request_starts_from_each_poll_that_knows_its_server_or_says_that_it_hides_its_start() {
+    for poll in known_servers() {
+        let question = asked(&poll).unwrap_or_else(|missing| panic!("{:?}: {missing:?}", poll.partition));
+        assert!(question.is_valid());
+        assert_eq!((&question.partition, &question.epoch), (&poll.partition, &poll.snapshot.epoch));
+    }
+    // Nobody knows whether the next read asks the same run. The reader is told what's missing.
+    let mut silent = poll(server("one", None), None);
+    silent.snapshot.coverage = StateSourceCoverage::observed("activity".into(), 1, false);
+    assert_eq!(asked(&silent).err(), Some(MissingIdentity::Epoch));
+    let mut unnamed = poll(SourcePartition::InstanceLocal { member: None, epoch: None }, Some("started"));
+    assert_eq!(asked(&unnamed).err(), Some(MissingIdentity::Member));
+    unnamed.partition = server("one", None);
+    assert_eq!(asked(&unnamed).err(), Some(MissingIdentity::Epoch));
+}
+
+/// Otherwise the answer is about somebody who got the same session number after a restart.
+#[test]
+fn a_question_belongs_only_to_the_poll_of_the_same_run_that_showed_its_request() {
+    let is_from = |question: &Request, poll: &Poll| {
+        let row = Point { statement_identity: question.statement_identity.clone(), ..request_row() };
+        question.matches_parent(poll, &row, &question.parent)
+    };
+    for poll in known_servers() {
+        assert!(is_from(&asked(&poll).unwrap(), &poll), "{:?}", poll.partition);
+    }
+    let question = asked(&poll(SourcePartition::Target, Some("started"))).unwrap();
+    assert!(!is_from(&question, &poll(SourcePartition::Target, Some("started again"))));
+
+    // The poll has the same run as the question: none that anybody knows. It must also say that the server hides it.
+    let hidden = asked(&poll(server("one", None), None)).unwrap();
+    let mut silent = poll(server("one", None), None);
+    silent.snapshot.coverage = StateSourceCoverage::observed("activity".into(), 1, false);
+    assert!(silent.snapshot.is_valid() && !is_from(&hidden, &silent));
+}
+
+fn request_row() -> Point {
+    request("orders", Some("query"), Some("plan"), Some(60_000)).original
+}
+
+#[test]
+fn a_question_names_one_request_of_one_run_of_its_server() {
+    let valid = || asked(&poll(server("one", Some("started")), Some("started"))).unwrap();
+    let changed = |change: fn(&mut Request)| {
+        let mut question = valid();
+        change(&mut question);
+        question.is_valid()
+    };
+    assert!(changed(|_| ()));
+    let of_another_session = |question: &mut Request| {
+        let NativeRecordIdentity::Activity(key) = &mut question.parent.native_key else { unreachable!() };
+        key.session.id = "43".into();
+    };
+    assert!(!changed(of_another_session), "its row is another session's");
+    assert!(!changed(|question| question.epoch = Some("started again".into())), "another run than its server's");
+    let of_an_unknown_server = |question: &mut Request| {
+        question.partition = SourcePartition::InstanceLocal { member: None, epoch: question.epoch.clone() };
+    };
+    assert!(!changed(of_an_unknown_server), "a run, and nobody knows of which server");
+    assert!(!changed(|question| question.epoch = None), "no run, though its server names it");
+    let of_nobody = |question: &mut Request| (question.partition, question.epoch) = (SourcePartition::Target, None);
+    assert!(!changed(of_nobody), "no run and no server");
 }
