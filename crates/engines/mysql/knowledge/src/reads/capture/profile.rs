@@ -5,6 +5,7 @@ use culprit_model::{
     error::SourceRefusal,
     releases::{Release, Releases},
 };
+use culprit_mysql_portable::version::release_numbers;
 use culprit_protocol::NativeReadContext;
 
 pub trait CaptureProfile: Sync {
@@ -60,7 +61,7 @@ impl Approved {
         };
         // Some builds of MariaDB don't have the ID that tells one server from another.
         let has_an_id = flavor == Flavor::Mysql || crate::reads::has_mariadb_uid(version);
-        has_an_id && numbers(flavor, version).is_some_and(|numbers| releases.covers(&numbers))
+        has_an_id && release_numbers(flavor.product(), version).is_some_and(|numbers| releases.covers(&numbers))
     }
 
     /// The covered ones among the known releases, MySQL's first.
@@ -95,17 +96,6 @@ impl std::fmt::Display for KnownRelease {
     }
 }
 
-/// The three numbers of a version. `None` if the product doesn't write one like this.
-fn numbers(flavor: Flavor, version: &str) -> Option<[u32; 3]> {
-    let version = without_prefix(flavor, version);
-    let numeric = match flavor {
-        Flavor::Mysql => version,
-        Flavor::Mariadb => version.split_once("-MariaDB")?.0,
-    };
-    let numbers: Vec<u32> = numeric.split('.').map(str::parse).collect::<std::result::Result<_, _>>().ok()?;
-    numbers.try_into().ok()
-}
-
 /// Refuses a server that a read of the schedule can't go to, with the known releases that it can go to.
 pub fn check_release(approved: Approved, flavor: Flavor, version: &str) -> Result<()> {
     if approved.covers(flavor, version) {
@@ -134,8 +124,13 @@ mod tests {
             (Flavor::Mysql, "8.3.0"),
             (Flavor::Mysql, "9.7.0"),
             (Flavor::Mysql, "99.0.0"),
+            (Flavor::Mysql, "8.0.46-0ubuntu0.24.04.3"),
+            (Flavor::Mysql, "8.0.36-28"),
+            (Flavor::Mysql, "8.0.36-commercial"),
             (Flavor::Mariadb, "10.6.24-MariaDB-ubu2204"),
             (Flavor::Mariadb, "11.4.9-MariaDB"),
+            (Flavor::Mariadb, "10.11.13-MariaDB-0ubuntu0.24.04.1"),
+            (Flavor::Mariadb, "10.6.27-23-MariaDB-enterprise-log"),
             (Flavor::Mariadb, "5.5.5-11.8.3-MariaDB"),
             (Flavor::Mariadb, "99.0.0-MariaDB"),
         ] {
@@ -143,11 +138,13 @@ mod tests {
         }
         for (flavor, version) in [
             (Flavor::Mysql, "5.7.44"),
-            (Flavor::Mysql, "8.4.1-1"),
+            (Flavor::Mysql, "5.7.44-log"),
+            (Flavor::Mysql, "8.0.11-TiDB-v7.5.0"),
             (Flavor::Mysql, "8.4"),
             (Flavor::Mysql, ""),
             (Flavor::Mariadb, "10.5.29-MariaDB"),
-            (Flavor::Mariadb, "10.11.8-MariaDB"),
+            // It has no `server_uid` yet.
+            (Flavor::Mariadb, "10.11.8-MariaDB-0ubuntu0.24.04.1"),
             (Flavor::Mariadb, "11.8.9"),
         ] {
             assert!(check_release(Approved::EVERY, flavor, version).is_err(), "{version}");
@@ -170,6 +167,7 @@ mod tests {
         let error_log = ["MySQL 8.0 from 8.0.22", "MySQL 8.4", "MySQL 9.7"];
         for (approved, flavor, version, found, known) in [
             (Approved::EVERY, Flavor::Mysql, "5.7.44", "MySQL 5.7.44", &every[..]),
+            (Approved::EVERY, Flavor::Mysql, "8.0.30-Vitess", "MySQL 8.0.30-Vitess", &every),
             (Approved::EVERY, Flavor::Mariadb, "5.5.5-10.11.6-MariaDB-log", "MariaDB 10.11.6", &every),
             (Approved::MYSQL_ERROR_LOG, Flavor::Mysql, "8.0.21", "MySQL 8.0.21", &error_log),
             (Approved::MYSQL_ERROR_LOG, Flavor::Mariadb, "11.8.9-MariaDB", "MariaDB 11.8.9", &error_log),

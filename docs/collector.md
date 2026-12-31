@@ -1410,7 +1410,9 @@ A read that would cost more than its limits stops. Two kinds of reads leave serv
 came with a later release, and those whose cost nobody has measured. SQL Server has its own rule, below the tables. On the
 other engines, a read goes only to the releases that it was run on: it was complete there, it named the same rows as on
 the others, and its cost was measured.
-A server that is left out is refused, and the refusal names the releases that the read goes to:
+A server that is left out is refused, and the refusal names the releases that the read goes to. What the maker of a build
+adds to the version changes nothing: `8.0.46-0ubuntu0.24.04.3`, Percona's `8.0.36-28` and `8.0.36-commercial` are MySQL 8.0.
+A database that only calls itself MySQL, such as TiDB, Vitess, OceanBase or MatrixOne, is refused:
 
 | Read | PostgreSQL 14 | PostgreSQL 15 | PostgreSQL 16 | PostgreSQL 17 | PostgreSQL 18 | PostgreSQL 19 |
 |---|---|---|---|---|---|---|
