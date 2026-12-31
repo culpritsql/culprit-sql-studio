@@ -616,6 +616,8 @@ mod mysql_safety_tests {
         assert_eq!(
             admitted,
             [
+                "mariadb.galera",
+                "mariadb.thread-pool",
                 "mysql.activity",
                 "mysql.blocking",
                 "mysql.current-request-work",

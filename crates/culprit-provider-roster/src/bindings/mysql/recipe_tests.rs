@@ -388,10 +388,9 @@ fn current_request_work_requires_its_database_subject_and_exact_source_statement
 }
 
 #[test]
-fn galera_is_a_shared_baseline_with_one_original_point_and_waits_for_its_numbers() {
+fn galera_is_an_approved_baseline_of_an_instance_with_one_original_point() {
     let recipe = declarations().into_iter().find(|recipe| recipe.id == "mariadb.galera").unwrap();
-    assert_eq!(recipe.purpose, RecipePurpose::Baseline);
-    assert_eq!(recipe.admission, RecipeAdmission::Unqualified);
+    assert!(recipe.is_approved_baseline());
     assert_eq!(recipe.subjects, [RecipeSubject::Shared(SharedResourceKind::Instance)]);
     assert_eq!((recipe.budget.max_queries, recipe.budget.max_snapshot_rows), (17, 1));
     for wrong in [
@@ -456,6 +455,12 @@ fn guarded_settings_is_a_baseline_without_enabling_statement_definitions() {
             RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::NativeFailures)),
             RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mysql(
                 MysqlDataset::GroupReplication,
+            )))),
+            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mysql(
+                MysqlDataset::Galera,
+            )))),
+            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mysql(
+                MysqlDataset::ThreadPool,
             )))),
             RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Tables)),
             RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Indexes)),

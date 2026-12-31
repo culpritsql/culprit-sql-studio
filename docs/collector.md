@@ -1481,6 +1481,8 @@ work is at least the difference.
 | `mysql.native-failures` | from 8.0.22 | yes | yes | no | no | no | no | no |
 | `mysql.group-replication` | yes | yes | yes | no | no | no | no | no |
 | `mysql.group-member-log` | from 8.0.22 | yes | yes | no | no | no | no | no |
+| `mariadb.galera` | no | no | no | yes | yes | yes | yes | yes |
+| `mariadb.thread-pool` | no | no | no | yes | yes | yes | yes | yes |
 | `mysql.current-request-work` | yes | yes | yes | yes | yes | yes | yes | yes |
 | `mysql.tables` | yes | yes | yes | yes | yes | yes | yes | yes |
 | `mysql.indexes` | yes | yes | yes | yes | yes | yes | yes | yes |
@@ -1500,13 +1502,17 @@ statements and 20,000 tables. A read that the server had to answer from its disk
 | `mysql.native-failures` | 5 minutes | 0.1 s | 0.1 s |
 | `mysql.replication`, `mysql.settings`, `mysql.deadlock-history` | 5 minutes | 0.02 s | 0.02 s |
 | `mysql.group-replication`, with three members | 5 minutes | 0.01 s | 0.02 s |
+| `mariadb.galera`, with two nodes | 1 minute | 0.01 s | 0.01 s |
+| `mariadb.thread-pool`, with 128 groups and 1,000 sessions | 1 minute | 0.01 s | 0.01 s |
 | `mysql.sequences` | 1 hour | 3.3 s | 6.7 s |
 | `mysql.tables` | 6 hours | 2.9 s | 6.6 s |
 | `mysql.indexes` | 6 hours | 2.8 s | 6.2 s |
 
 These are numbers of MySQL 8.0 and 8.4 and MariaDB 10.11 with 100 to 20,000 tables, and of MariaDB 11.8 with 100 to 10,000.
-`mysql.statement-counters` was measured on MySQL 8.4 and MariaDB 10.11 with 500 to 45,000 kinds of statements. The other
-releases get the limits of the nearest measured one of the same product.
+`mysql.statement-counters` was measured on MySQL 8.4 and MariaDB 10.11 with 500 to 45,000 kinds of statements, and
+`mariadb.galera` and `mariadb.thread-pool` on MariaDB 10.11 and 11.8. These two wrote nothing to the server's log in the
+rounds where nothing else ran; it wasn't counted beside other work. The other releases get the limits of the nearest
+measured one of the same product.
 Culprit's tests send every read to a server of each release in the table except MariaDB 11.4. Nobody has run or measured
 them on that one or on Aurora MySQL 3.
 

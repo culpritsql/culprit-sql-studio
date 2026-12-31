@@ -124,7 +124,7 @@ Background `culprit collect` shares the owned MySQL-family wire reader with Mari
 
 ### Galera cluster observations (`mariadb.galera`)
 
-Ordinary scans capture a lightweight 5-variable Galera readiness and flow-control summary (`wsrep_*`), treating `Donor/Desynced` state as operational context rather than an automatic outage. On MariaDB nodes with a native `server_uid`, the collector reads more with its recipe `mariadb.galera`:
+Ordinary scans capture a lightweight 5-variable Galera readiness and flow-control summary (`wsrep_*`), treating `Donor/Desynced` state as operational context rather than an automatic outage. On MariaDB nodes with a native `server_uid`, the collector reads more once a minute with its recipe `mariadb.galera`:
 
 | `wsrep` metric group | Captured meaning and boundaries |
 |---|---|
@@ -133,11 +133,11 @@ Ordinary scans capture a lightweight 5-variable Galera readiness and flow-contro
 | Flow-control fraction | `wsrep_flow_control_paused` covers the interval since the last `FLUSH STATUS` (Culprit never runs `FLUSH STATUS` and excludes read-relative min/max/avg variables) |
 | Safety ceiling | Shared-instance scope; capped at 17 SQL statements total (including 3-point context verification), 17 allowlisted variables (`<= 32 KiB`), 1s statement timeout and 5s total budget ([Galera status reference](https://mariadb.com/docs/galera-cluster/reference/galera-cluster-status-variables)) |
 
-Two complete captures of the same synced member can explain writes rejected during certification and local transactions aborted by the applier. One transaction can contribute to both counts, so the incident shows them separately. Flow control has its own incident when the node records at least one new second paused and the increase covers at least 20% of the interval between the earliest and latest capture times. Both readings carry the member identity and original timestamps. Locating the member that requested the pause requires additional evidence.
+Two complete captures of the same synced member can explain writes rejected during certification and local transactions aborted by the applier. One transaction can contribute to both counts, so the incident shows them separately. Flow control has its own incident when the node records at least one new second paused and the increase covers at least 20% of the interval between the earliest and latest capture times. Both readings carry the member identity and original timestamps. Each member also counts how often it asked for a pause. So the incident of the member that asked names it, and that of any other says that it wasn't the one.
 
 ### Thread-pool admission
 
-Schedule `mariadb.thread-pool` on a discovered MariaDB instance using the Unix thread pool. A stalled worker and waiting requests in the same group open an incident. Later captures show whether it persists. The incident is over when a complete capture no longer has the group, because then its queue is empty and its stall flag is cleared. The original records include active workers, standby workers and queue length. MariaDB doesn't show which requests wait in the queue.
+On a server that uses the thread pool of MariaDB for Unix, the collector reads its groups once a minute with its recipe `mariadb.thread-pool`. A stalled worker and waiting requests in the same group open an incident. Later captures show whether it persists. The incident is over when a complete capture no longer has the group, because then its queue is empty and its stall flag is cleared. The original records include active workers, standby workers and queue length. MariaDB doesn't show which requests wait in the queue.
 
 If a group stands still, the read also asks who has its threads: `information_schema.PROCESSLIST` has the sessions, and what is left of a session's ID divided by `thread_pool_size` is the number of its group. The incident names up to three sessions for each of the 16 groups with the longest queues, those that have run their statement the longest, with login, application, host and masked SQL. The names of the applications need `performance_schema`; without it the rest is still there. If this question fails, the incident opens all the same and says why the sessions are missing.
 

@@ -81,8 +81,8 @@ reads! {
     "mysql.session-memory", 1, Investigation, [Instance(InstanceRead::SessionMemory)], Approved::NONE, SessionMemory::budget, rights::INSTRUMENTS, statements::session_memory;
     "mysql.group-replication", 2, Baseline, [Instance(InstanceRead::GroupReplication)], Approved::MYSQL, GroupReplication::budget, rights::INSTRUMENTS, statements::group_replication;
     "mysql.group-member-log", 1, Investigation, [ReadKind::GroupMemberLog], Approved::MYSQL_ERROR_LOG, MemberLog::budget, rights::INSTRUMENTS, statements::member_log;
-    "mariadb.galera", 1, Baseline, [Instance(InstanceRead::Galera)], Approved::NONE, Galera::budget, rights::OPEN, statements::galera;
-    "mariadb.thread-pool", 2, Baseline, [Instance(InstanceRead::ThreadPool)], Approved::NONE, ThreadPool::budget, rights::PROCESS, statements::thread_pool;
+    "mariadb.galera", 1, Baseline, [Instance(InstanceRead::Galera)], Approved::MARIADB, Galera::budget, rights::OPEN, statements::galera;
+    "mariadb.thread-pool", 2, Baseline, [Instance(InstanceRead::ThreadPool)], Approved::MARIADB, ThreadPool::budget, rights::PROCESS, statements::thread_pool;
     "mysql.jobs", 1, Investigation, [ReadKind::Jobs], Approved::NONE, ScheduledEvents::budget, rights::EVENTS, statements::jobs;
     "mysql.current-request-work", 3, Investigation, [ReadKind::CurrentRequestWork], Approved::EVERY, progress::bounded_budget, rights::INSTRUMENTS, statements::current_request;
     "mysql.statement-definitions", 3, Investigation, [Snapshot(StatementDefinitions)], Approved::NONE, CollectionBudget::clone, rights::INSTRUMENTS, paged::statements::declared;
