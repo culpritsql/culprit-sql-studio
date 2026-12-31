@@ -20,6 +20,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     CounterEndpoint, DiagnosticEvidenceRef, NativeRecordIdentity,
+    derived_diagnosis::responsibility::SeenSession,
     diagnostic_revision::{AfterRestart, IncidentRecovery},
     recipes::Asks,
 };
@@ -73,7 +74,7 @@ impl DeclaredCase for InnodbPurgeBacklog {
         asks: Asks::OwnReport,
         limit: IncidentLimit::Decided("the limit that the server is configured with"),
         responsible: crate::who::OLD_VERSIONS,
-        names: &[Names::Session { role: Role::Retainer, session: |crossing| crossing.holder.seen_session() }],
+        names: &[Names::Session { role: Role::Retainer, session: Self::session }],
         // The old versions stay on the disk.
         over: IncidentRecovery::Compared(AfterRestart::GoesOn),
         shown_by: |crossing| crossing.exceeded_limit().then(Extent::default),
@@ -107,6 +108,11 @@ impl IncidentCase for InnodbPurgeBacklog {
 }
 
 impl InnodbPurgeBacklog {
+    /// The counter began in this run of the server, so its time names the run.
+    fn session(&self) -> Option<SeenSession> {
+        self.holder.seen_session(&self.after.enabled_at)
+    }
+
     pub fn exceeded_limit(&self) -> bool {
         let (before, after) = (&self.before, &self.after);
         if !before.is_valid()

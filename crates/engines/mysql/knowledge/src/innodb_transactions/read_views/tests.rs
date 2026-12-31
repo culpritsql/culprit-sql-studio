@@ -40,8 +40,12 @@ fn said(holder: &PurgeHolder) -> String {
     said_and_saved(holder.details())
 }
 
+const RUN: &str = "2020-01-01T00:00:00Z";
+
 fn blamed(holder: &PurgeHolder) -> Option<String> {
-    let DerivedActor::WaitOwner(ActivityWaitOwner::Session { id, .. }) = holder.seen_session()?.actor else { panic!() };
+    let DerivedActor::WaitOwner(ActivityWaitOwner::Session { id, .. }) = holder.seen_session(RUN)?.actor else {
+        panic!()
+    };
     assert_eq!(holder.session(), Some(&*id));
     Some(id)
 }
@@ -52,7 +56,7 @@ fn a_sleeping_session_with_a_view_is_responsible_if_it_was_there_for_most_of_the
     let found = holder(&[transaction("42", 1, 151u64)], None);
     assert_eq!(blamed(&found), Some("42".into()));
     assert!(said(&found).starts_with("Session 42 has had a transaction open since"), "{}", said(&found));
-    let session = found.seen_session().unwrap();
+    let session = found.seen_session(RUN).unwrap();
     let client = session.client.unwrap();
     let names = [client.application, client.user, client.host].map(|name| name.unwrap().to_string());
     assert_eq!(names, ["nightly", "report", "10.0.0.7"]);

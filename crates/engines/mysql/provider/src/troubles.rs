@@ -94,7 +94,7 @@ pub fn troubles() -> Vec<Trouble> {
         },
         Trouble {
             title: "InnoDB undo history grew from 1000000 to 1000001 committed undo logs between",
-            who: &["Session 42 keeps the server from cleaning up."],
+            who: &["Session 42 keeps the server from cleaning up.", "Who is responsible is known."],
             ..trouble("InnodbPurgeBacklog", "mysql.operational", &PRIMARY_PRODUCT)
         },
         Trouble {

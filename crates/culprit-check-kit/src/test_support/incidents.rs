@@ -211,6 +211,11 @@ impl<'a> Culprits<'a> {
             assert!(responsible.expects(suspect), "{kind} names somebody whom it doesn't declare: {suspect:?}");
             one.named.push(suspect);
         }
+        for named in names {
+            let Named::Session(named) = named else { continue };
+            // A report would show the session and say beside it that nobody knows who was responsible.
+            assert!(named.session.actor.is_identified(), "{kind} names {:?}, which isn't enough", named.session.actor);
+        }
     }
 
     fn are_all_named(self) {

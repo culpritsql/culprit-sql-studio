@@ -250,11 +250,13 @@ impl PurgeHolder {
         }
     }
 
-    /// The session that surely keeps the old versions.
-    pub fn seen_session(&self) -> Option<SeenSession> {
+    /// The session that surely keeps the old versions. `run` names the run of the server, which gives each number only
+    /// once in it.
+    pub fn seen_session(&self, run: &str) -> Option<SeenSession> {
         let Self::Holds { holder } = self else { return None };
+        let owner = ActivityWaitOwner::Session { id: holder.session.clone(), generation: Some(run.into()) };
         Some(SeenSession {
-            actor: DerivedActor::WaitOwner(ActivityWaitOwner::Session { id: holder.session.clone(), generation: None }),
+            actor: DerivedActor::WaitOwner(owner),
             client: Some(ActivityClient {
                 application: holder.application.clone(),
                 user: holder.login.clone(),
