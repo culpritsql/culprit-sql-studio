@@ -232,7 +232,7 @@ fn a_statement_asks_each_list_for_the_name_that_this_list_has() {
         for (setting, database, folded) in
             [(0, "Shop", "shop"), (0, "ẞtore", "ẞtore"), (1, "shop", "shop"), (1, "lädchen", "lädchen")]
         {
-            let spelling = Spelling::of(&said(Some(setting), folded), database);
+            let spelling = Spelling::of(&said(Some(setting), folded), database, flavor);
             assert_eq!(lists(flavor, database, &spelling), [ok(database), ok(database), ok(database)], "{setting}");
         }
         for (database, folded) in [
@@ -245,7 +245,7 @@ fn a_statement_asks_each_list_for_the_name_that_this_list_has() {
             // Letter by letter: the last sigma isn't the one for the end of a word.
             ("ΟΔΟΣ", "οδοσ"),
         ] {
-            let spelling = Spelling::of(&said(Some(2), folded), database);
+            let spelling = Spelling::of(&said(Some(2), folded), database, flavor);
             let [sessions, statements, routines] = lists(flavor, database, &spelling);
             assert_eq!(sessions, ok(folded), "{database}");
             match flavor {
@@ -268,20 +268,56 @@ fn a_name_with_a_letter_that_the_server_cannot_fold_everywhere_is_said_to_be_unk
     for letter in ["Ƞ", "ẞ", "Ꭰ", "Ა", "Ⰰ", "Ⲁ", "Ᲊ"] {
         let database = format!("{letter}tore");
         for setting in [1, 2] {
-            let spelling = Spelling::of(&said(Some(setting), &database), &database);
+            let spelling = Spelling::of(&said(Some(setting), &database), &database, Flavor::Mariadb);
             assert_eq!(spelling, Spelling::RareLetter, "{database} {setting}");
             for reason in lists(Flavor::Mariadb, &database, &spelling) {
                 assert!(reason.unwrap_err().contains("doesn't turn into lower case everywhere"), "{database}");
             }
         }
         let small = database.to_lowercase();
-        assert_eq!(Spelling::of(&said(Some(1), &small), &small), Spelling::Stored, "{small} is the same in every list");
+        let spelling = Spelling::of(&said(Some(1), &small), &small, Flavor::Mariadb);
+        assert_eq!(spelling, Spelling::Stored, "{small} is the same in every list");
     }
     for silent in [said(None, "shop"), said(Some(3), "shop"), Rec::from_values(vec![])] {
-        let spelling = Spelling::of(&silent, "shop");
+        let spelling = Spelling::of(&silent, "shop", Flavor::Mysql);
         assert_eq!(spelling, Spelling::Unsaid);
         let [sessions, ..] = lists(Flavor::Mysql, "shop", &spelling);
         assert!(sessions.unwrap_err().contains("didn't say whether it ignores the case of names"));
+    }
+}
+
+/// The servers' `UPPER()` gave the second name of each. With the first three, a client on MariaDB can also write `Ƞtore`,
+/// `CAFÉ_Ȼ` or `Βtore`, and its session is then listed under a name that `LOWER()` doesn't turn into the one of the database.
+#[test]
+fn a_name_that_mariadb_also_opens_under_one_that_its_lists_keep_is_said_to_be_unknown() {
+    for (database, raised, opens_twice) in [
+        ("ƞtore", "ƞTORE", true),
+        ("Café_ȼ", "CAFÉ_ȼ", true),
+        ("ϐtore", "ΒTORE", true),
+        // The server knows the capital of this one.
+        ("ӂtore", "ӁTORE", false),
+        ("ΒΙΒΛΙΟ", "ΒΙΒΛΙΟ", false),
+        // The capitals of these have another folder, or there is none.
+        ("მაღაზია", "მაღაზია", false),
+        ("ꭰ", "ꭰ", false),
+        ("straße_1", "STRAßE_1", false),
+        ("店", "店", false),
+    ] {
+        let small = database.to_lowercase();
+        let spelling = |flavor, setting: u64, raised: Option<&str>| {
+            let raised = raised.map_or(Value::Null, Value::from);
+            let folded = small.as_str().into();
+            let said = vec![("names_case", setting.into()), ("folded_name", folded), ("raised_name", raised)];
+            Spelling::of(&Rec::from_values(said), database, flavor)
+        };
+        let unless_twice = |known| if opens_twice { Spelling::RareLetter } else { known };
+        let folded = || Spelling::Folded(small.clone());
+        assert_eq!(spelling(Flavor::Mariadb, 2, Some(raised)), unless_twice(folded()), "{database}");
+        assert_eq!(spelling(Flavor::Mariadb, 1, Some(raised)), unless_twice(Spelling::Stored), "{database}");
+        // This disk tells the two folders apart.
+        assert_eq!(spelling(Flavor::Mariadb, 1, None), Spelling::Stored, "{database}");
+        // MySQL refuses the other name.
+        assert_eq!(spelling(Flavor::Mysql, 2, Some(raised)), folded(), "{database}");
     }
 }
 

@@ -234,6 +234,7 @@ impl Server {
             ("database_name", "shop".into()),
             ("names_case", 0u64.into()),
             ("folded_name", "shop".into()),
+            ("raised_name", Value::Null),
             ("server_id", 1u64.into()),
             ("server_name", "db-1".into()),
             ("connection_id", 90u64.into()),

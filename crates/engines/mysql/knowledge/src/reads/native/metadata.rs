@@ -232,7 +232,7 @@ pub async fn connection_context<R: QueryRead>(reader: &mut R, target: Target<'_>
     let flavor = Flavor::of_version(&version);
     Ok(ConnectionContext {
         database: DatabaseIdentity::server(crate::ID, &database_name, target.host, target.port, None),
-        spelling: Spelling::of(&row, &database_name),
+        spelling: Spelling::of(&row, &database_name, flavor),
         database_name,
         server_id: integer(&row, "server_id")?,
         server_name: text(&row, "server_name")?,

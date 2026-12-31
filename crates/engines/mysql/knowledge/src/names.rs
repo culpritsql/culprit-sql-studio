@@ -13,15 +13,18 @@
 //!
 //! A server can also ignore the case of names. Then most of its lists have `shop` for the database `Shop`, see [`Names`].
 use crate::{
-    catalog::RESOLVE_SCHEMA,
+    catalog::{RESOLVE_SCHEMA, innodb_schema_path},
     reads::{Flavor, NativeEvidenceRow, session::Rec},
 };
 use culprit_model::{Error, ErrorCode, Result, i18n::Message, message};
 use std::collections::HashMap;
 
 /// What the first statement of a connection reads about its database, `FROM` [`database`].
+///
+/// The name in capitals is only for a server whose disk ignores case, see [`has_another_name`].
 pub(crate) const COLUMNS: &str =
-    "n.database_name,@@lower_case_table_names AS names_case,LOWER(n.database_name) AS folded_name";
+    "n.database_name,@@lower_case_table_names AS names_case,LOWER(n.database_name) AS folded_name,
+     IF(@@lower_case_file_system,UPPER(n.database_name),NULL) AS raised_name";
 
 /// The database with the name that the catalog has for it. Bind the name that somebody gave Culprit.
 pub(crate) fn database() -> String {
@@ -44,11 +47,14 @@ pub enum Spelling {
 
 impl Spelling {
     /// `row` has the [`COLUMNS`].
-    pub(crate) fn of(row: &impl NativeEvidenceRow, database: &str) -> Self {
+    pub(crate) fn of(row: &impl NativeEvidenceRow, database: &str, flavor: Flavor) -> Self {
         let setting = row.unsigned("names_case").ok().flatten();
-        let folded = row.native_text("folded_name").ok().flatten();
+        let [folded, raised] = ["folded_name", "raised_name"].map(|name| row.native_text(name).ok().flatten());
+        let has_another_name =
+            flavor == Flavor::Mariadb && raised.is_some_and(|raised| has_another_name(database, &raised));
         match (setting, folded) {
             (Some(0), _) => Self::Stored,
+            (Some(1 | 2), Some(_)) if has_another_name => Self::RareLetter,
             (Some(1 | 2), Some(folded)) if folded != fold(database) => Self::RareLetter,
             (Some(1), Some(_)) => Self::Stored,
             (Some(2), Some(folded)) => Self::Folded(folded),
@@ -71,6 +77,22 @@ fn fold(name: &str) -> String {
         }
     }
     folded
+}
+
+/// Whether MariaDB also opens the database under a name that its lists don't turn into this one. `raised` is what its
+/// `UPPER()` gives.
+///
+/// It opens whatever leads to the folder of the database. In the name of that folder `ƞ` is `@ra` and `Ƞ` is `@Ra`, so on a
+/// disk that ignores case both lead there. But `LOWER()` leaves 16 such capitals as they are, and turns `Β` into `β` and
+/// not into `ϐ`, whose capital it is too. A client that wrote the capital is then in a list under a name that nobody asked
+/// for. MySQL refuses the other name.
+fn has_another_name(database: &str, raised: &str) -> bool {
+    let folder = |letter: &str| innodb_schema_path(letter).map(|code| code.to_ascii_lowercase());
+    database.chars().zip(raised.chars()).any(|(letter, raised)| {
+        let (letter, raised, capital) = (letter.to_string(), raised.to_string(), letter.to_uppercase().to_string());
+        let comes_back = raised == capital && fold(&capital) == fold(&letter);
+        !comes_back && folder(&letter) == folder(&capital)
+    })
 }
 
 /// The names of one database and of its tables in the lists of its server.

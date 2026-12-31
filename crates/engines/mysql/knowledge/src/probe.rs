@@ -338,7 +338,7 @@ pub fn decode_probe(
         userstat,
         version,
         comment,
-        spelling: Spelling::of(row, &database),
+        spelling: Spelling::of(row, &database, flavor),
         database,
         size_bytes,
         started_at,

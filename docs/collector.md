@@ -2906,7 +2906,9 @@ in lower case, and Culprit finds the database however somebody writes it. The va
 case, like a Mac's. There the catalog keeps `Shop`, and Culprit also finds its sessions, locks and counters, which the server
 lists as `shop`. MariaDB then counts a statement once for each way in which clients write the name of the database, so Culprit
 says that it has no statement counters there. For a name with one of a few hundred rare letters, like `ẞ` or a Cherokee one,
-the lists of such a server don't agree with each other, and Culprit says that it can't tell which rows belong to it.
+the lists of such a server don't agree with each other, and Culprit says that it can't tell which rows belong to it. It says
+the same on MariaDB, also with 1, if the disk ignores case and the name has one of 17 letters like `ƞ`: a client that writes
+`Ƞ` reaches the same database, and its session is listed under that other name.
 
 A row cap can retain a positive prefix with partial coverage. Hidden rows, missing source authority and unknown
 generations cannot become a complete empty observation. A fully read, sealed capture can still declare partial
