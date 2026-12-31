@@ -146,7 +146,8 @@ async fn a_server_of_its_own_has_no_log_components() {
     let budget = CollectionBudget::default();
     let mut capture = LogicalCapture::new(read, &budget, None, HOST.into(), PORT, SnapshotPurpose::Dataset);
     let mut io = FakeRead::new(vec![Ok(one("edition", Val::Int(ENTERPRISE)))]);
-    assert_eq!(capture.describe(&mut io).await.err().unwrap().code, ErrorCode::Unsupported);
+    let error = capture.describe(&mut io).await.err().unwrap();
+    assert!(error.diagnostic().is_some_and(|diagnostic| diagnostic.is_not_offered()), "{error:?}");
     assert_eq!(io.queries(), 1);
 }
 

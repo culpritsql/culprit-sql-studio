@@ -12,7 +12,7 @@ use crate::session::{
     Opening, ReadError, SqlServerSession, StreamHolder, StreamQuery, StreamRequest, clock as native_clock,
 };
 use crate::sql_parameter::limit_parameter;
-use culprit_model::{DatabaseIdentity, Error, ErrorCode, Result, coverage::UnreadCount, t};
+use culprit_model::{DatabaseIdentity, Error, ErrorCode, Result, coverage::UnreadCount, error::SourceRefusal, t};
 use culprit_protocol::{
     CollectionBudget, CollectionStop, LocalResourceReadScope, QueryIdGeneration, SnapshotRecheck, SnapshotScope,
     SourcePartition,
@@ -103,7 +103,10 @@ impl LogicalCapture {
         let edition = profile::observed_profile(io, GovernanceProjection::Identity).await?.edition;
         let azure = edition == crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE;
         let measured = self.purpose == SnapshotPurpose::NativeCostMeasurement;
-        if !azure && (measured || self.read == LogicalRead::HyperscaleLogComponents) {
+        if !azure && self.read == LogicalRead::HyperscaleLogComponents {
+            return Err(SourceRefusal::NOT_OFFERED.into_error());
+        }
+        if !azure && measured {
             return Err(Error::new(ErrorCode::Unsupported, t!("collection.azure_sql_only")));
         }
         let one_server = self.needs_one_server();
