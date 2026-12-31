@@ -83,6 +83,10 @@ fn it_is_asked_again_less_and_less_often() {
     let asks_after: Vec<_> =
         (1..=17).filter(|samples| focus.continuation_due(&after_samples(&seen.0, *samples), 0)).collect();
     assert_eq!(asks_after, [1, 2, 4, 8, 16]);
+
+    // It has a request to ask about now, and that can be over soon. So it no longer waits for one of these polls.
+    let asked = seen.0.enroll_source_read(focus.clone()).unwrap();
+    assert!((1..=17).all(|samples| focus.continuation_due(&after_samples(&asked, samples), 0)));
 }
 
 #[test]

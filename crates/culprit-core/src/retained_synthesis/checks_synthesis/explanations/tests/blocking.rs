@@ -288,6 +288,24 @@ async fn an_incident_without_the_texts_keeps_its_chain_and_says_what_is_missing(
     assert!(!said.limitations.iter().any(|limit| limit.render().contains("SQL of these")), "nothing is missing");
 }
 
+/// The session went on to something else before its own statement could be read. Somebody who waits for a lock was asked
+/// about those in front, so a question that came too late says nothing about the waiting session's own statement.
+#[tokio::test]
+async fn only_a_request_that_was_asked_for_its_own_statement_had_moved_on() {
+    let named = poll(false, false).await;
+    let long_running = |key| activity(ActivityCondition::LongRunning)(key);
+    let lock_wait = |key| DiagnosticSignal::LockWait { key, head: None };
+    let reason = |said: Explanation| match &said.participants.get("61").unwrap().statements[0].statement().sql {
+        DefinitionPayload::Unavailable { reason } => *reason,
+        shown => panic!("{shown:?}"),
+    };
+    let (too_late, queued) = (Some(DiagnosticAnalysisIssue::NativeContextGone), Some(DiagnosticAnalysisIssue::Queued));
+    let moved_on = PayloadUnavailable::SessionMovedOn;
+    assert_eq!(reason(explained(&named, 0, long_running, too_late.clone())), moved_on);
+    assert_ne!(reason(explained(&named, 0, long_running, queued)), moved_on);
+    assert_ne!(reason(explained(&named, 0, lock_wait, too_late)), moved_on);
+}
+
 /// A read of the texts with one answer about the request that it was asked for.
 async fn read_of_texts(answer: impl FnOnce(&mut ActivityObservation) -> ChainAnswer) -> EvidenceCapture {
     let (mut source, _, rows) = crate::telemetry::blocking_fixture(true);

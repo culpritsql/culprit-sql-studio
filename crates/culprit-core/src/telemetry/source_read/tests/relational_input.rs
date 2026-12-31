@@ -1,10 +1,10 @@
 use crate::telemetry::{
-    ActivityRequestFocus, CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticCheckpoint,
-    DiagnosticEpisode, DiagnosticFocusPlan, DiagnosticOriginalRow, DiagnosticReport, DiagnosticRevision,
-    DiagnosticSignal, ExportedRecord, FocusedRequestResult, ObjectDefinitionFact, ObjectDefinitionRecord,
-    SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourceReadAnswer, SourceReadExecutionScope,
-    SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, SourceReadStageState, StateSnapshotDescription,
-    analyze_diagnostic_current_request_work,
+    ActivityObservation, ActivityRequestFocus, CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION,
+    DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticFocusPlan, DiagnosticOriginalRow, DiagnosticReport,
+    DiagnosticRevision, DiagnosticSignal, ExportedRecord, FocusedRequestResult, ObjectDefinitionFact,
+    ObjectDefinitionRecord, SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourceReadAnswer,
+    SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, SourceReadStageState,
+    StateSnapshotDescription, analyze_diagnostic_current_request_work,
 };
 use crate::telemetry::{MssqlAnswer, MssqlPrerequisite, TelemetryRecord};
 use culprit_model::Counter;
@@ -39,16 +39,16 @@ use culprit_protocol::{
 };
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, SourcePartition};
 
-struct Fixture {
-    basis_source: CollectionDescription,
-    basis: ExportedRecord,
-    work_source: CollectionDescription,
-    work: ExportedRecord,
-    work_ref: DiagnosticEvidenceRef,
+pub(super) struct Fixture {
+    pub(super) basis_source: CollectionDescription,
+    pub(super) basis: ExportedRecord,
+    pub(super) work_source: CollectionDescription,
+    pub(super) work: ExportedRecord,
+    pub(super) work_ref: DiagnosticEvidenceRef,
     focus: SourceReadFocus,
-    episode: DiagnosticEpisode,
+    pub(super) episode: DiagnosticEpisode,
 }
-fn capture(id: &str, sequence: &str) -> CaptureIdentity {
+pub(super) fn capture(id: &str, sequence: &str) -> CaptureIdentity {
     CaptureIdentity {
         observation_id: id.into(),
         revision: Some(CaptureRevision {
@@ -81,6 +81,9 @@ fn fixture() -> Fixture {
     fixture_with_updateability(true)
 }
 fn fixture_with_updateability(database_writable: bool) -> Fixture {
+    fixture_with(database_writable, |_| ())
+}
+pub(super) fn fixture_with(database_writable: bool, change: impl FnOnce(&mut ActivityObservation)) -> Fixture {
     let roster = culprit_portable_roster::builtin_roster();
     let mut context = crate::telemetry::native_read_context::tests::read_context();
     context.target =
@@ -102,6 +105,7 @@ fn fixture_with_updateability(database_writable: bool) -> Fixture {
     actor.idle = false;
     actor.state = "running".into();
     actor.elapsed_ms = Some(Counter::new(420_000));
+    change(&mut actor);
     let basis_source = CollectionDescription {
         target: context.target.clone(),
         partition: context.partition.clone(),
