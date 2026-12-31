@@ -40,11 +40,11 @@ pub async fn capture(
     let (node, pid) = validate_origin(focus)?;
     let notices = reader.notices();
     let before = metadata::read(reader, host, port).await?;
-    if node != before.node {
+    if node != before.named()?.node {
         // A local progress view cannot authenticate a remote gv$ participant using this node's process epoch.
         return Err(CollectionStop::SourceUnavailable.error());
     }
-    let initial = before.completed_action_context(&before).ok_or_else(native::invalid)?;
+    let initial = before.named()?.completed_action_context(&before).ok_or_else(native::invalid)?;
     validate_source(focus, &initial)?;
     let first = actor(reader, &before, pid, budget).await?;
     let binding = if !focus.matches_scope(&initial) {
@@ -60,7 +60,7 @@ pub async fn capture(
     let mut membership = FocusedRequestMembership::NotObserved;
     let mut unavailable = None;
     if first.as_ref().is_some_and(|row| matches_actor(row, focus)) {
-        match index::read(reader, before.probe.oid, node, focus.actor).await {
+        match index::read(reader, before.probe.own_node(), before.probe.oid, node, focus.actor).await {
             Ok(Some(point)) => {
                 observations.push(point);
                 membership = FocusedRequestMembership::Observed;

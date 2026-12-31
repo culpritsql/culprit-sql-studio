@@ -136,6 +136,7 @@ fn poll(rows: Vec<BackendPoint>) -> Polled {
             rows,
         },
         node: NODE.into(),
+        own_node: OwnNode::Function,
         compatibility: 150_012,
     }
 }
@@ -417,8 +418,8 @@ fn the_blocker_of_a_statement_without_a_transaction_is_concluded_only_if_nothing
 
 #[test]
 fn a_blocker_without_a_session_says_why_none_is_shown() {
-    let unseen = |node: &str, complete: bool| {
-        let mut poll = poll(vec![waiter()]);
+    let unseen_by = |own: &str, node: &str, complete: bool| {
+        let mut poll = Polled { node: own.into(), ..poll(vec![waiter()]) };
         let mut coverage = StateSourceCoverage::observed(format!("ysql-activity-{NODE}"), 1, complete);
         coverage.stopped = (!complete).then_some(CollectionStop::SourceUnavailable);
         poll.frame.snapshot.coverage = coverage;
@@ -427,9 +428,11 @@ fn a_blocker_without_a_session_says_why_none_is_shown() {
         assert_eq!(told.waits(2).1, transaction_alone(HOLDER));
         told.row(2).session_context.unseen_owners.get(HOLDER).cloned()
     };
+    let unseen = |node: &str, complete: bool| unseen_by(NODE, node, complete);
     assert_eq!(unseen(OTHER_NODE, true), Some(DerivedUnseen::OnNode { node: OTHER_NODE.into() }));
     assert_eq!(unseen(NODE, true), Some(DerivedUnseen::NoSessionShowsIt));
     assert_eq!(unseen(NODE, false), None, "the poll can have left it out");
+    assert_eq!(unseen_by(UNNAMED, NODE, true), None, "this can be the node that the poll read");
     let nowhere = changed(&wait(Some(WAITER), HOLDER, "1", NODE), "blocker_node", "");
     let told = ask(vec![waiter()], vec![Ok(vec![nowhere])]);
     assert!(told.row(2).session_context.unseen_owners.is_empty(), "the view didn't say where it is");

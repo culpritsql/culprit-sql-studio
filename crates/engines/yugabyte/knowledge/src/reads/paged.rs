@@ -87,6 +87,11 @@ fn counts_index_reads(recipe: Recipe) -> bool {
     matches!(recipe, Recipe::Schema(schema::Kind::Indexes))
 }
 
+/// Whatever a node counts or is set to. The definitions are those of the whole database, whichever node lists them.
+fn is_about_one_node(recipe: Recipe) -> bool {
+    !matches!(recipe, Recipe::Schema(schema::Kind::Tables | schema::Kind::Catalog(_)))
+}
+
 /// The rights without which the node leaves something out of a list and says nothing.
 fn needs_of(recipe: Recipe) -> &'static [DeclaredRight] {
     match recipe {
@@ -230,6 +235,9 @@ impl PageCapture {
         approval.ensure_active()?;
         let meta = metadata::read(reader, &self.host, self.port).await?;
         approval.admit(reader, &meta)?;
+        if is_about_one_node(self.recipe) {
+            meta.named()?;
+        }
         let layout = if counts_statements(self.recipe) {
             Some(counters::Layout::read(reader, &meta, self.owner.spec()).await?)
         } else {

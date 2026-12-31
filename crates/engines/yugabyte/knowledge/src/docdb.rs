@@ -8,6 +8,7 @@ use culprit_yugabyte_portable::reports::TerminationReason;
 
 mod decode;
 
+use crate::own_node::OwnNode;
 use crate::probe::{ALL_STATS, AshRequests, timestamp};
 const MAX_NODES: u32 = 1_000;
 const MAX_ACTIVITY: u32 = 10_000;
@@ -171,7 +172,7 @@ fn iso(expression: &str) -> String {
 /// even when no statement reset relation exists.
 pub enum StatementEpochSource<'a> {
     Global { schema: &'a str, relation: &'a str },
-    Local { info_schema: Option<&'a str> },
+    Local { node: OwnNode, info_schema: Option<&'a str> },
 }
 
 pub fn statement_epochs_sql(source: StatementEpochSource<'_>) -> Result<String> {
@@ -182,7 +183,7 @@ pub fn statement_epochs_sql(source: StatementEpochSource<'_>) -> Result<String> 
             iso("stats_reset"),
             crate::family::QuotedRelation::qualified(profile, schema, relation)?
         )),
-        StatementEpochSource::Local { info_schema } => {
+        StatementEpochSource::Local { node, info_schema } => {
             let (reset, relation) = match info_schema {
                 None => ("NULL::text".into(), String::new()),
                 Some(schema) => (
@@ -194,7 +195,8 @@ pub fn statement_epochs_sql(source: StatementEpochSource<'_>) -> Result<String> 
                 ),
             };
             Ok(format!(
-                "SELECT {reset} AS reset,pg_catalog.replace(yb_get_local_tserver_uuid()::text,'-','') AS node,{} AS started{relation}",
+                "SELECT {reset} AS reset,{} AS node,{} AS started{relation}",
+                node.text(),
                 iso("pg_catalog.pg_postmaster_start_time()")
             ))
         }
@@ -550,7 +552,8 @@ mod tests {
         assert!(global.contains(r#"FROM "stats views"."#));
         assert!(global.contains("gv$pg_stat_statements_info") && global.contains("server_uuid::text"));
         assert!(!global.contains("pg_postmaster_start_time"));
-        let local = statement_epochs_sql(StatementEpochSource::Local { info_schema: None }).unwrap();
+        let local =
+            statement_epochs_sql(StatementEpochSource::Local { node: OwnNode::Function, info_schema: None }).unwrap();
         assert!(local.contains("NULL::text AS reset"));
         assert!(local.contains("pg_catalog.pg_postmaster_start_time()") && local.contains(" AS started"));
         assert!(!local.contains("pg_stat_statements_info"));

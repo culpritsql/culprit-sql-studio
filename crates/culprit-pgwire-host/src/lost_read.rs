@@ -4,7 +4,7 @@ use culprit_model::{
     Error, Result,
     error::{DatabaseFailure, FailureClass},
 };
-use culprit_pgwire::rows::SimpleQuery;
+use culprit_pgwire::{Login, rows::SimpleQuery};
 use culprit_protocol::{
     CollectionStop,
     lost_read::{ReadCheck, RecordedSession, RecordedSessions, SessionJournal},
@@ -24,20 +24,19 @@ impl Connector {
         self.sessions.keep_in(journal);
     }
 
-    /// Write down who the session is, after it got its settings and before its first read. `login` is the process ID that
-    /// the login was answered with.
-    pub(crate) async fn write_down(&self, client: &impl SimpleQuery, login: Option<i32>) -> Result<()> {
+    /// Write down who the session is, after it got its settings and before its first read.
+    pub(crate) async fn write_down(&self, client: &impl SimpleQuery, login: &Login) -> Result<()> {
         let Some(journal) = self.sessions.journal() else { return Ok(()) };
         journal.opened(self.name_of(client, login).await?).await
     }
 
     /// `None` if the server doesn't say who the session is. It can still be read on, but nobody can ask about it later.
-    async fn name_of(&self, client: &impl SimpleQuery, login: Option<i32>) -> Result<Option<RecordedSession>> {
+    async fn name_of(&self, client: &impl SimpleQuery, login: &Login) -> Result<Option<RecordedSession>> {
         let policy = &self.policy().lost_read;
         let refused = self.refused_names.load(Ordering::Relaxed);
-        for (index, sql) in (policy.identify)().iter().enumerate().skip(refused) {
+        for (index, sql) in (policy.identify)(login.server_version.as_deref()).iter().enumerate().skip(refused) {
             match tokio::time::timeout(NAME_TIMEOUT, query_one(client, sql)).await {
-                Ok(Ok(row)) => return Ok(row.and_then(|row| (policy.session)(&row, login))),
+                Ok(Ok(row)) => return Ok(row.and_then(|row| (policy.session)(&row, login.process))),
                 Ok(Err(error)) if error.diagnostic().is_some_and(|diagnostic| diagnostic.native_code().is_some()) => {
                     if refused_for_good(&error) {
                         self.refused_names.fetch_max(index + 1, Ordering::Relaxed);

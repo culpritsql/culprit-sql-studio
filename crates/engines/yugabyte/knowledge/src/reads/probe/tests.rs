@@ -23,8 +23,8 @@ fn context() -> Row {
 fn context_with_info(info: Option<&str>) -> Row {
     Row::from_fields(
         [
-            ("version", Some("PostgreSQL 15.2-YB-2025.2.0.0-b0".into())),
-            ("compatibility", Some("150002".into())),
+            ("version", Some("PostgreSQL 15.12-YB-2026.1.2.0-b0".into())),
+            ("compatibility", Some("150012".into())),
             ("database", Some("shop".into())),
             ("oid", Some("42".into())),
             ("now", Some("2020-01-01T06:00:00Z".into())),

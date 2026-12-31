@@ -35,7 +35,7 @@ pub(super) const LIMIT: CollectionBudget =
 
 pub(super) fn statements(read: &Registration, server: &Probe) -> Result<Vec<String>> {
     let poll = crate::activity::selected_query(server.compatibility, read.limit.max_snapshot_rows as usize + 1);
-    let mut statements = vec![poll, lock_waits::lock_waits_sql(), lock_waits::samples_sql()];
+    let mut statements = vec![poll, lock_waits::lock_waits_sql(), lock_waits::samples_sql(server.own_node())];
     if statement_texts::sessions_name_statements(server.compatibility) {
         statements.push(statement_texts::sql());
     }
@@ -111,5 +111,6 @@ pub async fn capture<R: NoticeRead>(
         return Err(CollectionStop::SourceChanged.error());
     }
     let frame = ActivityFrame { context, snapshot, rows: observations };
-    Ok(Polled { frame, node: before.node, compatibility: before.probe.compatibility })
+    let server = &before.probe;
+    Ok(Polled { frame, own_node: server.own_node(), compatibility: server.compatibility, node: before.node })
 }

@@ -14,6 +14,8 @@ const TEXT: u32 = 25;
 const TEXT_LIST: u32 = 1009;
 const CANCEL_REQUEST: u32 = 80_877_102;
 const TLS_REQUEST: u32 = 80_877_103;
+/// What the server says to every login.
+pub const VERSION: &str = "17.2";
 
 /// How the server treats one statement.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -195,6 +197,7 @@ impl Session {
             return Ok(());
         }
         self.send(b'R', &0u32.to_be_bytes()).await?;
+        self.send(b'S', format!("server_version\0{VERSION}\0").as_bytes()).await?;
         self.send(b'K', &[self.id.to_be_bytes(), 7u32.to_be_bytes()].concat()).await?;
         self.ready().await?;
         let mut prepared = String::new();

@@ -7,6 +7,7 @@ use culprit_protocol::{CollectionStop, GenericExplain, NativeRow};
 
 use crate::activity::node_id;
 use crate::family::generic_explain_mode;
+use crate::own_node::OwnNode;
 
 pub const ALL_STATS: &str = "(EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolsuper) OR pg_has_role(current_user,'pg_read_all_stats','USAGE'))";
 
@@ -32,9 +33,6 @@ const STATEMENT_INFO: &str = "EXISTS(
       AND pg_catalog.has_table_privilege(c.oid,'SELECT')
       AND pg_catalog.has_function_privilege(p.oid,'EXECUTE'))";
 
-pub const LOCAL_NODE_SQL: &str = "SELECT yb_get_local_tserver_uuid()::text AS node";
-/// Names this node over a restart, for a lost read. A node keeps its ID, and it runs one YSQL server at a time.
-pub const SAME_SERVER: &str = "CAST(pg_catalog.yb_get_local_tserver_uuid() AS pg_catalog.text)";
 /// Two servers don't start in the same microsecond, and a node has another start after a restart.
 pub fn started_sql() -> String {
     format!("SELECT {} AS started", timestamp("pg_postmaster_start_time()"))
@@ -104,10 +102,11 @@ fn identity_columns() -> String {
 /// All that a poll of the sessions has to know about its server, in one question. The probe also asks which views and
 /// extensions there are. In a new session, and a poll always has a new one, that costs more than the poll itself, because
 /// each catalog is read for the first time.
-pub fn identity_sql() -> String {
+pub fn identity_sql(node: OwnNode) -> String {
     format!(
-        "SELECT {}, yb_get_local_tserver_uuid()::text AS node, pg_catalog.pg_backend_pid()::text AS backend",
-        identity_columns()
+        "SELECT {}, {}::text AS node, pg_catalog.pg_backend_pid()::text AS backend",
+        identity_columns(),
+        node.measured()
     )
 }
 
@@ -161,6 +160,12 @@ pub struct Identity {
     pub statement_role: Option<u32>,
 }
 
+impl Identity {
+    pub fn own_node(&self) -> OwnNode {
+        OwnNode::of(&self.version)
+    }
+}
+
 /// The server, and which of the instruments that Culprit reads it has.
 #[derive(Clone)]
 pub struct Probe {
@@ -190,6 +195,11 @@ impl std::ops::Deref for Probe {
 }
 
 impl Probe {
+    /// The node that the interactive reads are about, or `None` if they read the whole cluster.
+    pub fn only_node(&self) -> Option<OwnNode> {
+        (!self.global).then(|| self.own_node())
+    }
+
     pub fn server(&self) -> ServerInfo {
         ServerInfo {
             engine: culprit_yugabyte_portable::ID,

@@ -99,6 +99,25 @@ async fn a_list_of_tables_says_which_node_it_asked_and_belongs_to_the_whole_data
     }
 }
 
+/// An older release doesn't always show it. The tables are the same on every node, and what a node counts is not.
+#[tokio::test]
+async fn a_node_without_a_name_still_lists_the_tables_and_says_why_it_counts_nothing() {
+    let nameless = || {
+        let mut replies = context(NODE, STARTED);
+        replies[1] = Ok(vec![row(&[("node", None)])]);
+        scripted([replies, { context(NODE, STARTED) }].into_iter().flatten().collect())
+    };
+    let of = |read| PageCapture::new(HOST.into(), PORT, fixture_owner(), read, CollectionBudget::default());
+    let mut reader = nameless();
+    let mut tables = of(PageRead::Schema(SchemaRead::Tables));
+    assert!(tables.describe(&mut reader, Approval::default()).await.unwrap().execution().is_none());
+    assert!(tables.recheck(&mut reader, Approval::default()).await.unwrap().unchanged, "it has shown its name by now");
+    for read in [PageRead::Statements, PageRead::Plans, PageRead::Schema(SchemaRead::Indexes)] {
+        let refused = of(read).describe(&mut nameless(), Approval::default()).await.err().unwrap();
+        assert_eq!(refused.diagnostic().unwrap().refusal, Some(crate::own_node::hidden()), "{}", read.source());
+    }
+}
+
 fn member(node: &str, host: &str) -> Row {
     row(&[("node", Some(node)), ("host", Some(host))])
 }

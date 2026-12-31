@@ -10,6 +10,7 @@ use culprit_yugabyte_knowledge::{
         hypopg, lost_read,
         session::{self, planner},
     },
+    own_node::OwnNode,
     probe,
 };
 pub(crate) static POLICY: WirePolicy = WirePolicy {
@@ -41,9 +42,16 @@ pub(crate) static POLICY: WirePolicy = WirePolicy {
         withheld: crate::trust::withheld,
     },
     lost_read: LostReadPolicy {
-        identify: || [lost_read::identify(Some(probe::SAME_SERVER)), lost_read::identify(None)],
+        identify: |version| {
+            [lost_read::identify(Some(&OwnNode::of_login(version).same_server())), lost_read::identify(None)]
+        },
         session: lost_read::session,
-        ask: |reader, sessions| Box::pin(lost_read::ask(reader, sessions, probe::SAME_SERVER)),
+        ask: |reader, sessions| {
+            Box::pin(async move {
+                let node = OwnNode::of_login(reader.server_version().await?.as_deref());
+                lost_read::ask(reader, sessions, &node.same_server()).await
+            })
+        },
     },
 };
 

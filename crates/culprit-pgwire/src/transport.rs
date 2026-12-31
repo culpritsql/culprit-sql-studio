@@ -19,6 +19,7 @@ pub async fn connect(
     lease: impl Send + 'static,
 ) -> Result<ObservedSession, tokio_postgres::Error> {
     let (raw, mut connection) = config.connect(tls.clone()).await?;
+    let server_version = connection.parameter("server_version").map(str::to_owned);
     let notices = Arc::new(AtomicU64::new(0));
     let observed = notices.clone();
     let driver_fence = fence.clone();
@@ -39,7 +40,7 @@ pub async fn connect(
         }
     });
     let stop = StopRequest { token: raw.cancel_token(), tls };
-    Ok(ObservedSession { client: WireClient { raw, suffix }, notices, connection, fence, stop })
+    Ok(ObservedSession { client: WireClient { raw, suffix }, notices, connection, fence, stop, server_version })
 }
 
 /// Send one request to stop. It has no answer, and one that arrives before the statement does is ignored.
@@ -80,6 +81,15 @@ pub struct ObservedSession {
     connection: tokio::task::JoinHandle<()>,
     fence: ReadFence,
     stop: StopRequest,
+    server_version: Option<String>,
+}
+
+/// What the server says to every login, before the first statement.
+#[derive(Clone, Debug, Default)]
+pub struct Login {
+    pub process: Option<i32>,
+    /// In the words of the server, "17.2" for example.
+    pub server_version: Option<String>,
 }
 
 impl ObservedSession {
@@ -110,16 +120,17 @@ impl ObservedSession {
         fence: ReadFence,
     ) -> Self {
         let stop = StopRequest { token: client.cancel_token(), tls: crate::wire_fixture::tls() };
-        Self { client: WireClient { raw: client, suffix }, notices: Default::default(), connection, fence, stop }
+        let client = WireClient { raw: client, suffix };
+        Self { client, notices: Default::default(), connection, fence, stop, server_version: None }
     }
 
     pub fn notices(&self) -> u64 {
         self.notices.load(Ordering::SeqCst)
     }
 
-    /// The process ID that the login answered with.
-    pub async fn login_process(&self) -> Option<i32> {
-        crate::login::process(&self.stop.token).await
+    pub async fn login(&self) -> Login {
+        let process = crate::login::process(&self.stop.token).await;
+        Login { process, server_version: self.server_version.clone() }
     }
 }
 

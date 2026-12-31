@@ -424,6 +424,19 @@ async fn only_an_engine_that_asks_for_it_gets_a_statement_in_front_of_each_read_
     }
 }
 
+#[tokio::test]
+async fn the_version_is_known_from_the_login_without_a_statement() {
+    use culprit_pgwire::scripted_server::{Reply, Server, VERSION};
+    let server = Server::start(|_| Reply::Empty).await;
+    let mut reader = ReadSession::new(crate::connect::loopback(server.port), CollectionBudget::default());
+    assert_eq!(reader.server_version().await.unwrap().as_deref(), Some(VERSION));
+    let setup_only = culprit_protocol::text_query::SESSION_SETUP_QUERIES;
+    let setup = reader.queries;
+    reader.query("SELECT rows", 1).await.unwrap();
+    assert_eq!((setup, reader.queries), (setup_only, setup_only + 1));
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+}
+
 /// How often the server got a read whose answers are these, and what the caller got.
 async fn asked(
     engine: culprit_model::EngineId,

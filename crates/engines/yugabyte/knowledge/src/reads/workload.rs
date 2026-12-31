@@ -48,6 +48,7 @@ async fn epochs(session: &mut impl NoticeRead, probe: &Probe, coverage: &mut Cov
         StatementEpochSource::Global { schema, relation }
     } else {
         StatementEpochSource::Local {
+            node: probe.own_node(),
             info_schema: probe.statement_info.then(|| probe.statement_schema.as_deref().unwrap_or("pg_catalog")),
         }
     };

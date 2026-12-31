@@ -24,6 +24,7 @@ pub mod own_checks;
 mod own_commits;
 mod own_incidents;
 mod own_machines;
+pub mod own_node;
 pub mod own_policies;
 pub mod own_reports;
 pub mod own_rows;

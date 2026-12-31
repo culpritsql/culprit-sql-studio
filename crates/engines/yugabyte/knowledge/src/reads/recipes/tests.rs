@@ -8,6 +8,7 @@ use crate::{
         activity::ActivityRow, activity_point::BackendPoint, catalog::withheld_sql, session::statement_limit_sql,
         statement_texts,
     },
+    own_node::OwnNode,
     paged_capture::PageRead,
     probe::{AshRequests, decode_probe},
     reads::{
@@ -64,6 +65,9 @@ fn allowed(budget: &CollectionBudget) -> u32 {
 impl QueryRead for Session {
     fn connection_generation(&self) -> Option<u64> {
         self.connection
+    }
+    async fn server_version(&mut self) -> Result<Option<String>> {
+        Ok(self.probe.text("version"))
     }
     async fn query(&mut self, sql: &str, _: usize) -> Result<Vec<Row>> {
         self.send(sql)?;
@@ -127,6 +131,10 @@ impl Session {
         }
     }
 
+    fn own_node(&self) -> OwnNode {
+        OwnNode::of_login(self.probe.text("version").as_deref())
+    }
+
     fn send(&mut self, sql: &str) -> Result<()> {
         self.allowance.charge(1)?;
         self.sent.push(sql.into());
@@ -137,12 +145,12 @@ impl Session {
     fn answer(&self, sql: &str) -> Vec<Row> {
         let one = |name, value| vec![row(&[(name, Some(value))])];
         match sql {
-            LOCAL_NODE_SQL => one("node", NODE),
             BACKEND_PID_SQL => one("backend", "777"),
             TRUSTED_EXTENSION_FUNCTION_SQL => one("trusted", "t"),
             RELATION_COLUMNS_SQL => known_columns().iter().map(|name| row(&[("attname", Some(name))])).collect(),
             _ if sql == probe_sql() => vec![self.probe.clone()],
-            _ if sql == identity_sql() => vec![named(&self.probe)],
+            _ if sql == self.own_node().sql() => one("node", NODE),
+            _ if sql == identity_sql(self.own_node()) => vec![named(&self.probe)],
             _ if sql.starts_with("WITH k AS ") => vec![survey(self.crowded)],
             _ if sql.starts_with("SELECT uuid::text AS node FROM pg_catalog.yb_servers()") => one("node", NODE),
             _ if sql == clock_sql() => one("at", NOW),
@@ -208,18 +216,22 @@ fn nameless_wait(is_over: bool) -> Row {
     ])
 }
 
-/// A current server, an old one without the newer instruments, and a login that sees only its own work.
-fn servers() -> [Row; 3] {
+/// A current server, the oldest release that is still maintained, an old one without the newer instruments, and a login that
+/// sees only its own work.
+fn servers() -> [Row; 4] {
     let schema = ("statement_schema", Some("public"));
+    let instruments = [
+        schema,
+        ("ash_request_ids", Some("t")),
+        ("ash_sessions", Some("t")),
+        ("metrics", Some("on")),
+        ("rpc_metrics", Some("on")),
+        ("statement_info", Some("t")),
+    ];
+    let without_the_function = [("version", Some("PostgreSQL 15.12-YB-2025.2.9.1-b0"))];
     [
-        probe(&[
-            schema,
-            ("ash_request_ids", Some("t")),
-            ("ash_sessions", Some("t")),
-            ("metrics", Some("on")),
-            ("rpc_metrics", Some("on")),
-            ("statement_info", Some("t")),
-        ]),
+        probe(&instruments),
+        probe(&[&instruments[..], &without_the_function].concat()),
         probe(&[schema, ("version", Some("PostgreSQL 11.2-YB-2.20.1.0-b0")), ("compatibility", Some("110002"))]),
         probe(&[schema, ("all_stats", Some("f"))]),
     ]
@@ -404,7 +416,7 @@ fn the_docs_name_the_releases_that_each_read_is_approved_for() {
 
 #[tokio::test]
 async fn a_history_that_shows_only_the_login_s_own_work_says_so() {
-    for (server, sees_all) in servers().into_iter().zip([true, true, false]) {
+    for (server, sees_all) in servers().into_iter().zip([true, true, true, false]) {
         let mut session = Session::new(server, &CollectionBudget::default());
         let mut capture = OperationalCapture::new(HOST.into(), PORT, CollectionBudget::default());
         capture.describe(&mut session, Approval::default()).await.unwrap();
@@ -522,9 +534,14 @@ fn a_row_names_the_right_that_opens_what_its_statements_read() {
     for read in REGISTRATIONS {
         let own: BTreeSet<_> = read.rights.iter().flat_map(|right| right.right.split(" + ")).collect();
         let probes = servers().map(|server| decode_probe(&server, Some(NODE.into())).unwrap());
-        let mut sent: Vec<_> = probes.iter().filter_map(|probe| read.statements(probe).ok()).flatten().collect();
-        // It asks which views the server has and reads none of them.
-        sent.retain(|sql| *sql != probe_sql() && *sql != identity_sql());
+        let mut sent = vec![];
+        for probe in &probes {
+            let node = probe.own_node();
+            let mut statements = read.statements(probe).unwrap_or_default();
+            // It asks which views the server has and reads none of them. Every login may ask which node this is.
+            statements.retain(|sql| *sql != probe_sql() && *sql != identity_sql(node) && *sql != node.sql());
+            sent.extend(statements.iter().map(|sql| sql.replace(&node.uuid(), "")));
+        }
         let of_family = sent.iter().flat_map(|sql| rights::of_statement(sql).unwrap()).flatten();
         let of_server = OWN.iter().filter(|(name, _)| sent.iter().any(|sql| sql.contains(name)));
         let needed: BTreeSet<_> =

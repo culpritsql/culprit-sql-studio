@@ -8,6 +8,7 @@ use super::lock_waits::{LockWaits, MAX_ASKED, Sample, Wait, read_lock_waits, rea
 use crate::{
     activity::session_id,
     family::{activity_point::BackendPoint, statement_texts},
+    own_node::{OwnNode, UNNAMED, are_two},
 };
 use culprit_check_kit::incident_limit::WaitLimit;
 use culprit_model::{
@@ -51,6 +52,7 @@ const WRITE: &str = "RPCWait: TableWrite";
 pub struct Polled {
     pub frame: ActivityFrame<BackendPoint>,
     pub(super) node: String,
+    pub(super) own_node: OwnNode,
     pub(super) compatibility: u32,
 }
 
@@ -267,7 +269,7 @@ impl Polled {
             return Ok(Answer { locks, samples: vec![], unread });
         }
         let (samples, unread) = if self.needs_history(&locks) {
-            match read_samples(reader).await {
+            match read_samples(reader, self.own_node).await {
                 Ok(Some(samples)) => (samples, None),
                 Ok(None) => (vec![], Some(UnreadAnswer::Stopped(CollectionStop::RowLimit))),
                 Err(error) => (vec![], Some(UnreadAnswer::because_of(&error))),
@@ -356,8 +358,8 @@ impl Polled {
                 }));
                 let why = match &wait.blocker_node {
                     _ if sessions.contains_key(blocker) => None,
-                    Some(node) if *node != self.node => Some(DerivedUnseen::OnNode { node: node.clone() }),
-                    Some(_) if sees_everybody => Some(DerivedUnseen::NoSessionShowsIt),
+                    Some(node) if are_two(&self.node, node) => Some(DerivedUnseen::OnNode { node: node.clone() }),
+                    Some(_) if sees_everybody && self.node != UNNAMED => Some(DerivedUnseen::NoSessionShowsIt),
                     _ => None,
                 };
                 row.session_context.unseen_owners.extend(why.map(|why| (blocker.clone(), why)));
@@ -474,7 +476,7 @@ impl<'a> Counts<'a> {
         let rows = &poll.frame.rows;
         // Only a transaction that runs something can wait.
         let is_idle = |own: &String| rows.iter().any(|row| row.idle && transaction(row) == Some(own));
-        let is_elsewhere = |wait: &Wait| wait.blocker_node.as_ref().is_some_and(|node| *node != poll.node);
+        let is_elsewhere = |wait: &Wait| wait.blocker_node.as_deref().is_some_and(|node| are_two(&poll.node, node));
         let is_known = |wait: &Wait| sessions.contains_key(&wait.blocker) || is_elsewhere(wait);
         Self {
             locks,

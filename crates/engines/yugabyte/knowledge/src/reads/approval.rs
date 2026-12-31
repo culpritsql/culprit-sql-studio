@@ -33,7 +33,8 @@ impl Approval<'_> {
     ) -> Result<()> {
         check_release(self.releases, &server.probe.borrow().version)?;
         let Some(guard) = self.guard else { return Ok(()) };
-        let node = server.completed_action_context(server).ok_or_else(|| CollectionStop::SourceChanged.error())?;
+        let node =
+            server.named()?.completed_action_context(server).ok_or_else(|| CollectionStop::SourceChanged.error())?;
         guard.bind_native(&node, reader.connection_generation())
     }
 

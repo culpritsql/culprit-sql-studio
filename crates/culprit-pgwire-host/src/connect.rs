@@ -24,7 +24,7 @@ pub trait WireObserver: ReaderObserver<ClientReadMetrics> {
 }
 
 use culprit_pgwire::{
-    ObservedSession, Outcome, SettledClient, WireClient,
+    Login, ObservedSession, Outcome, SettledClient, WireClient,
     tls::{TlsFailure, Verification},
 };
 use tokio_postgres::Client;
@@ -275,9 +275,9 @@ impl Connector {
         // The server ends a statement at its own limit, and its answer explains more than ours would.
         let deadline = tokio::time::Instant::now() + work + SERVER_LIMIT_GRACE;
         let session = self.dial().await?;
-        let login = session.login_process().await;
+        let login = session.login().await;
         let wire = SettledClient::from_observed(session);
-        let setup = self.set_up(wire.client(), login, limits);
+        let setup = self.set_up(wire.client(), &login, limits);
         if let Err(refused) = wire.within(deadline, setup).await.value() {
             return Err(wire.finish(refused).await.unwrap_err());
         }
@@ -294,12 +294,12 @@ impl Connector {
     #[cfg(any(test, feature = "native-test-support"))]
     pub async fn connect_observed(&self, limits: SessionLimits) -> Result<ObservedSession> {
         let session = self.dial().await?;
-        self.set_up(session.client(), session.login_process().await, limits).await?;
+        self.set_up(session.client(), &session.login().await, limits).await?;
         Ok(session)
     }
 
     /// Give a session its settings, so that it can say which limit it has, and write it down before its first read.
-    async fn set_up(&self, client: &WireClient, login: Option<i32>, limits: SessionLimits) -> Result<()> {
+    async fn set_up(&self, client: &WireClient, login: &Login, limits: SessionLimits) -> Result<()> {
         client.batch_execute(&self.policy.with_own_setting(session_setup(limits))).await.map_err(map_error)?;
         self.write_down(client, login).await
     }

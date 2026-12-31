@@ -7,7 +7,7 @@ use crate::{
         PageRead::{self, Definitions, Plans, Schema, Statements},
         SchemaRead::{Catalog, Indexes, Settings, Tables},
     },
-    probe::{AshRequests, BACKEND_PID_SQL, Identity, LOCAL_NODE_SQL, Probe, identity_sql, probe_sql},
+    probe::{AshRequests, BACKEND_PID_SQL, Identity, Probe, identity_sql, probe_sql},
 };
 use culprit_model::{Result, error::DeclaredRight};
 use culprit_protocol::{
@@ -105,8 +105,8 @@ impl Registration {
     /// Each capture identifies the server and its own connection before and after it reads. A poll does it more cheaply.
     pub fn statements(&self, server: &Probe) -> Result<Vec<String>> {
         let mut statements = match self.route {
-            Route::Activity => vec![identity_sql()],
-            _ => vec![probe_sql(), LOCAL_NODE_SQL.into(), BACKEND_PID_SQL.into()],
+            Route::Activity => vec![identity_sql(server.own_node())],
+            _ => vec![probe_sql(), server.own_node().sql(), BACKEND_PID_SQL.into()],
         };
         statements.extend((self.statements)(self, server)?);
         Ok(statements)

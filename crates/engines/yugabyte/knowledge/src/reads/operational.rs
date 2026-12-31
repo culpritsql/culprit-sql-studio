@@ -76,6 +76,7 @@ impl OperationalCapture {
         approval.ensure_active()?;
         let meta = metadata::read(reader, &self.host, self.port).await?;
         approval.admit(reader, &meta)?;
+        meta.named()?;
         let description = OperationalHeader {
             target: meta.database.clone(),
             node: meta.node.clone(),

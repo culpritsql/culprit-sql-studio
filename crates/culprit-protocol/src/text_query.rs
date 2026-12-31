@@ -88,6 +88,11 @@ pub trait QueryRead: Send {
     fn connection_ended(&self) -> bool {
         false
     }
+    /// What the server called its version when this session logged in, in its own words. It costs no statement, but it opens
+    /// the session. `None` if a session doesn't keep it.
+    async fn server_version(&mut self) -> Result<Option<String>> {
+        Ok(None)
+    }
     async fn query(&mut self, sql: &str, row_limit: usize) -> Result<Vec<Row>>;
     async fn batch_execute(&mut self, sql: &str) -> Result<()> {
         self.query(sql, culprit_model::limits::MAX_RESULT_ROWS).await.map(|_| ())

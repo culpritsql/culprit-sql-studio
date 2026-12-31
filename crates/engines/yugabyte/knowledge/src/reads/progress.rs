@@ -28,7 +28,7 @@ pub(super) fn statements(_: &Registration, server: &probe::Probe) -> Result<Vec<
         request: Some(clock("statement".into())),
         transaction: None,
     };
-    Ok(vec![crate::activity::target_query(1), index::sql(server.oid, node, &actor)?.0])
+    Ok(vec![crate::activity::target_query(1), index::sql(server.own_node(), server.oid, node, &actor)?.0])
 }
 
 /// Reject a malformed session key before the provider starts acquiring a reader.
@@ -56,13 +56,13 @@ impl<'a> Request<'a> {
         let notices = session.notices();
         let activity = session
             .query_array_rows(
-                &progress_activity_sql(p.global, p.oid, pid),
+                &progress_activity_sql(p.only_node(), p.oid, pid),
                 ArrayParameter::Text(vec![started.clone(), node.clone()]),
                 2,
             )
             .await
             .and_then(optional_row)?;
-        let database = p.oid;
+        let (database, own_node, only_node) = (p.oid, p.own_node(), p.only_node());
         let mut progress = YsqlProgress { session: id.into(), taken_at: p.identity.now, ..Default::default() };
         progress.note = Some(message!("provider.yugabyte.progress.note").into());
         let Some(row) = activity else {
@@ -114,10 +114,10 @@ impl<'a> Request<'a> {
                     request: Some(NativeActivityIdentity { id: "statement".into(), generation: query_start.clone() }),
                     transaction: None,
                 };
-                let (query, params) = index::sql(database, &node, &actor)?;
+                let (query, params) = index::sql(own_node, database, &node, &actor)?;
                 session.query_array_rows(&query, ArrayParameter::Text(params), 2).await.and_then(optional_row)
             } else {
-                let phase_sql = progress_phase_sql(command, p.global, database, pid);
+                let phase_sql = progress_phase_sql(command, only_node, database, pid);
                 session
                     .query_array_rows(&phase_sql, ArrayParameter::Text(vec![started, query_start, node]), 2)
                     .await

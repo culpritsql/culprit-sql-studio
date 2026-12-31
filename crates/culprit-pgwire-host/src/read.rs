@@ -7,7 +7,7 @@ pub use application::ApplicationReadScope;
 use culprit_driver_stream::{RowOutput, next_stream_batch, session::StreamingCursor};
 use culprit_model::Result;
 use culprit_pgwire::{
-    WireClient,
+    Login, WireClient,
     rows::{IdleReader, Row},
 };
 use culprit_protocol::{
@@ -151,8 +151,8 @@ pub struct ReadSession {
     connection_work: Option<culprit_read::ReadConnectionRecorder>,
     first_query_attempt: Option<culprit_read::ReadConnectionAttemptRecorder>,
     connection_generation: u64,
-    /// The process ID that the last login was answered with.
-    login: Option<i32>,
+    /// What the server said to the last login.
+    login: Login,
     /// Why this session couldn't connect. Every later read gets the same answer, without another login.
     refused: Option<culprit_model::Error>,
     /// Whether it opens another connection after a statement that has stopped.
@@ -199,7 +199,7 @@ impl ReadSession {
             connection_work,
             first_query_attempt: None,
             connection_generation: 0,
-            login: None,
+            login: Login::default(),
             refused: None,
             continues: false,
             may_be_in_a_block: false,
@@ -291,7 +291,7 @@ impl ReadSession {
                 return Err(CollectionStop::Cancelled.error());
             }
             self.connecting = Some(connecting);
-            let written = self.time.limit(limit, self.connector.write_down(&session, self.login)).await;
+            let written = self.time.limit(limit, self.connector.write_down(&session, &self.login)).await;
             self.connecting = None;
             let Some(written) = written else {
                 self.fence.mark_uncertain();
@@ -344,7 +344,7 @@ impl ReadSession {
         self.observe_work();
         let dial = async {
             let session = self.connector.dial().await?;
-            let login = session.login_process().await;
+            let login = session.login().await;
             Ok((session, login))
         };
         let result = self.time.limit(timeout, dial).await;
@@ -605,6 +605,10 @@ impl QueryRead for ReadSession {
     }
     fn connection_ended(&self) -> bool {
         self.connection_generation != 0 && self.client.is_none() && self.active.is_none()
+    }
+    async fn server_version(&mut self) -> Result<Option<String>> {
+        self.initialize().await?;
+        Ok(self.login.server_version.clone())
     }
     async fn query(&mut self, sql: &str, row_limit: usize) -> Result<Vec<Row>> {
         self.initialize().await?;

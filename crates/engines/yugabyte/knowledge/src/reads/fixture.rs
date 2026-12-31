@@ -15,12 +15,18 @@ pub(super) struct Reader {
     pub warns_with: Option<usize>,
     pub replies: VecDeque<Result<Vec<Row>>>,
     pub calls: Vec<String>,
+    /// What the server said to the login.
+    pub login: Option<String>,
     pub replace_after: Option<usize>,
 }
 #[async_trait::async_trait]
 impl QueryRead for Reader {
     fn connection_generation(&self) -> Option<u64> {
         self.replace_after.map(|call| if self.calls.len() >= call { 2 } else { 1 })
+    }
+
+    async fn server_version(&mut self) -> Result<Option<String>> {
+        Ok(self.login.clone())
     }
 
     async fn query(&mut self, sql: &str, _: usize) -> Result<Vec<Row>> {
@@ -46,8 +52,8 @@ pub(super) fn row(fields: &[(&str, Option<&str>)]) -> Row {
 }
 pub(super) fn probe(changes: &[(&str, Option<&str>)]) -> Row {
     let mut fields = std::collections::BTreeMap::from([
-        ("version", Some("PostgreSQL 15.2-YB-2025.2.0.0-b0")),
-        ("compatibility", Some("150002")),
+        ("version", Some("PostgreSQL 15.12-YB-2026.1.2.0-b0")),
+        ("compatibility", Some("150012")),
         ("database", Some("shop")),
         ("oid", Some("42")),
         ("now", Some(NOW)),
