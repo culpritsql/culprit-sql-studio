@@ -6,7 +6,8 @@ use culprit_core::telemetry::{
 };
 use culprit_model::{DatabaseIdentity, EngineId, MeasurementScope};
 use culprit_protocol::{ActivityPopulation, recipes::Opener};
-use not_scheduled::{NOT_SCHEDULED, NOTHING_YET};
+pub(super) use not_scheduled::NOT_SCHEDULED;
+use not_scheduled::NOTHING_YET;
 use std::collections::BTreeMap;
 
 mod not_scheduled;

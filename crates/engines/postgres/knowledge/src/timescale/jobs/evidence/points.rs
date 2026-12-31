@@ -269,9 +269,8 @@ impl TimescaleJobRun {
     pub fn completed_successfully(&self) -> Option<bool> {
         self.finished_at.as_ref().and(self.succeeded)
     }
-    pub fn failure_kind(&self) -> Option<PostgresFailureKind> {
-        (self.completed_successfully() == Some(false))
-            .then(|| self.sql_state.as_deref().map(PostgresFailureKind::from_sql_state))
-            .flatten()
+    /// The server's code for the error that ended this run.
+    pub fn failed_with(&self) -> Option<&str> {
+        self.sql_state.as_deref().filter(|_| self.completed_successfully() == Some(false))
     }
 }

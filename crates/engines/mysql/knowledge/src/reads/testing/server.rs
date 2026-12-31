@@ -400,7 +400,8 @@ impl Server {
             ("id", 421u64.into()),
             ("session_id", IDLE_SESSION.into()),
             ("surely", 1u64.into()),
-            ("seconds", (90 + seconds).into()),
+            // The old versions pile up behind it for a while before they pass the limit.
+            ("seconds", (20 * 60 + seconds).into()),
             ("idle", 1u64.into()),
             ("login", "report".into()),
             ("host", "10.0.0.8".into()),
@@ -604,7 +605,8 @@ impl Digest {
             Self::Steady | Self::Slower => {
                 let calls = counted(at.up, runs_between_reads);
                 let slow = match self {
-                    Self::Slower => counted(at.after(SECONDS_APART), runs_between_reads),
+                    // The slow runs of five minutes come together, so no read sees only some of them.
+                    Self::Slower => at.after(SECONDS_APART) / SECONDS_APART * runs_between_reads,
                     _ => 0,
                 };
                 Counted { calls, milliseconds: calls - slow + slow * 40, errors: 0 }

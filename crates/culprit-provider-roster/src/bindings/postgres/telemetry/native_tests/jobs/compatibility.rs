@@ -93,7 +93,7 @@ async fn limited_history_permission_uses_the_real_owner_filtered_error_view_with
     assert!(visible[0].finished_at.is_some());
     assert!(visible[0].native_run_id.is_none());
     assert!(visible[0].succeeded.is_none(), "job_errors membership is not a native succeeded=false field");
-    assert!(visible[0].failure_kind().is_none());
+    assert!(visible[0].failed_with().is_none());
     assert_eq!(visible[0].procedure.as_ref().unwrap().origin, TimescaleJobProcedureOrigin::Stored);
     assert!(
         runs(read, &fixture.jobs["admin"]).is_empty(),

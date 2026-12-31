@@ -15,7 +15,6 @@ use culprit_postgres_knowledge::timescale::jobs::evidence::{
     TimescaleJobTimestamp, TimescaleJobViewCapability, TimescaleJobViewKind, TimescaleJobViewState,
     TimescaleJobsMetadata, TimescaleJobsSnapshot, TimescaleReportedJobProcedure, TimescaleReportedJobState,
 };
-use culprit_postgres_portable::failure_kind::PostgresFailureKind;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition};
 mod continuous_aggregates;
 
@@ -123,13 +122,13 @@ fn row(run: TimescaleJobRun) -> crate::Observation {
 fn unfinished_runs_and_null_pids_never_become_native_failure_or_worker_proof() {
     let original = run();
     assert!(original.is_valid());
-    assert_eq!(original.failure_kind(), None);
+    assert_eq!(original.failed_with(), None);
     let mut completed = original.clone();
     completed.finished_at = Some("2020-01-02T11:01:00Z".into());
     completed.succeeded = Some(false);
-    assert_eq!(completed.failure_kind(), Some(PostgresFailureKind::AllocationFailure));
+    assert_eq!(completed.failed_with(), Some("53200"));
     completed.succeeded = Some(true);
-    assert_eq!(completed.failure_kind(), None);
+    assert_eq!(completed.failed_with(), None);
     let row = row(original);
     let snapshot = timescale_jobs_from_source(&source(std::slice::from_ref(&row)), vec![row]).unwrap();
     assert!(snapshot.is_valid());

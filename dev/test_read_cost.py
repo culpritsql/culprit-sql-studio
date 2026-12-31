@@ -779,6 +779,11 @@ class TheRecord(unittest.TestCase):
         self.assertFalse(read_cost.worst(stages | {"beside": [run(answered=False)]})["answered"])
         self.assertIsNone(read_cost.worst({"cold": [run()]}))
 
+    def test_a_number_says_in_which_stage_an_answer_was_not_whole(self):
+        ended = lambda state: run() | {"sources": [{"source": "tables", "state": state}]}
+        self.assertEqual(read_cost.worst({"cold": [ended("unavailable")], "quiet": [ended("collected"), run()]})["incomplete_in"], {"cold": ["tables unavailable"]})
+        self.assertNotIn("incomplete_in", read_cost.worst({"quiet": [ended("collected")], "waits_for_a_change": [ended("partial")]}))
+
     def result(self, statements, *, answered=True, size="small"):
         return {"server": "18.6", "measured_on": "2026-12-30", "emulated_cpu": False, "statements": {"a": statements},
                 "sizes": {size: {"size": {"memory_gb": 4}, "reads": {"a": {"quiet": [run(answered)]}}}}}

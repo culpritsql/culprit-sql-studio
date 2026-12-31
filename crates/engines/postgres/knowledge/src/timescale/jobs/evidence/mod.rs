@@ -7,7 +7,7 @@ use culprit_model::{
     Counter, Error, NativeIdentity, ObservationBounds, Result, SourceState, StateSourceCoverage, plan::digest,
     time::canonical_time, valid_digest,
 };
-use culprit_postgres_portable::{ID, failure_kind::PostgresFailureKind};
+use culprit_postgres_portable::ID;
 use culprit_protocol::{CollectionStop, SourcePartition, own_rows::StoredRow};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;

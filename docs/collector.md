@@ -1470,7 +1470,10 @@ back between two reads, so its work in between is at least the difference.
 | `mysql.blocking` | yes | yes | yes | yes | yes | yes | yes | yes |
 | `mysql.metadata-lock-context` | yes | yes | yes | yes | yes | yes | yes | yes |
 | `mysql.deadlock-history` | yes | yes | yes | yes | yes | yes | yes | yes |
+| `mysql.operational` | yes | yes | yes | yes | yes | yes | yes | yes |
+| `mysql.replication` | yes | yes | yes | yes | yes | yes | yes | yes |
 | `mysql.settings` | yes | yes | yes | yes | yes | yes | yes | yes |
+| `mysql.native-failures` | from 8.0.22 | yes | yes | no | no | no | no | no |
 | `mysql.group-replication` | yes | yes | yes | no | no | no | no | no |
 | `mysql.group-member-log` | from 8.0.22 | yes | yes | no | no | no | no | no |
 | `mysql.current-request-work` | yes | yes | yes | yes | yes | yes | yes | yes |
@@ -1479,6 +1482,38 @@ back between two reads, so its work in between is at least the difference.
 
 Earlier versions of MariaDB 10.6, 10.11 and 11.4 don't have `server_uid`, which tells one server from another, so they are
 refused. So are releases older than those in the table.
+
+This is the most that these reads cost a server that was measured, with up to 1,000 busy sessions, 45,000 kinds of
+statements and 20,000 tables. A read that the server had to answer from its disk counts too:
+
+| Read | How often | Processor time | Time in all |
+|---|---|---|---|
+| `mysql.activity` | 1 minute | 0.05 s | 0.05 s |
+| `mysql.operational` | 5 minutes | 0.8 s | 0.8 s |
+| `mysql.native-failures` | 5 minutes | 0.1 s | 0.1 s |
+| `mysql.replication`, `mysql.settings`, `mysql.deadlock-history` | 5 minutes | 0.01 s | 0.01 s |
+| `mysql.tables` | 6 hours | 2.9 s | 6.6 s |
+| `mysql.indexes` | 6 hours | 2.8 s | 6.2 s |
+
+These are numbers of MariaDB 10.11 with 100 to 20,000 tables, MariaDB 11.8 with 100 to 10,000, MySQL 8.0 with 10,000 and
+20,000, and MySQL 8.4 with 100 and 2,000. The other releases get the limits of the nearest measured one of the same product.
+Culprit's tests send every read to a server of each release in the table except MariaDB 11.4. Nobody has run or measured
+them on that one or on Aurora MySQL 3.
+
+Not every one of these reads was complete, and each one said so:
+
+- `mysql.activity` lists up to 1,000 sessions, and `mysql.operational` the 4,000 files and the 4,000 tables with the most
+  work.
+- Right after its start, a MariaDB with many tables needs too long for `mysql.tables`: 11.8 gave 5,250 of 10,000 tables, and
+  10.11 gave 6,250 of 20,000. There `mysql.indexes` lacked a third of its rows as well. From the third read on, both were
+  complete.
+- `mysql.native-failures` takes 128 entries of the server's error log. Errors come before warnings and notes, and of each
+  error code the newest one comes first. An error stays unseen only behind 128 other codes, or if the server drops it from
+  its log within five minutes.
+
+`mysql.sequences`, which finds an `AUTO_INCREMENT` column with nearly no numbers left, isn't in the table yet. It asks about
+all tables at once, and with 20,000 of them MariaDB 10.11 never answered within the 1.5 seconds of a statement.
+`mysql.statement-counters` isn't there yet either. It says what each statement cost, but not which statement it is.
 
 | Read | YugabyteDB 2025.2 | YugabyteDB 2026.1 |
 |---|---|---|

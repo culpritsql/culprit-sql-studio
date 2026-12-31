@@ -63,18 +63,18 @@ one-engine-questions = 0
 one-engine-settings = 174
 # Kinds of incidents that no test causes in a running collector with the schedule of a user who configures nothing.
 # `without_a_proof.rs` lists those that only one engine has, each with the reason. A new kind comes with its proof.
-unproven-incidents = 11
+unproven-incidents = 7
 # The same for the kinds that every engine can have, once for each product where a read opens them.
 # `shared_without_a_proof.rs` lists them.
-unproven-shared-incidents = 17
+unproven-shared-incidents = 16
 # Kinds of incidents that no read of the standard schedule opens. `not_scheduled.rs` lists them, each with the read and the
 # reason. A new kind comes with a read that runs by itself. Two of them no read opens at all: a deadlock and a logged
 # failure of YugabyteDB.
-unscheduled-incidents = 25
+unscheduled-incidents = 20
 # Approved reads whose cost nobody can look up. Each engine's `without_numbers.rs` lists its own with the reason. SQL Server
-# has none, because its rows say it themselves, and PostgreSQL has numbers for all. These ten belong to MySQL and MariaDB,
+# has none, because its rows say it themselves, and PostgreSQL has numbers for all. These five belong to MySQL and MariaDB,
 # whose list came later.
-approvals-without-numbers = 10
+approvals-without-numbers = 5
 # Incidents and findings for which somebody is responsible and nothing that Culprit reads says who. A report says what is
 # missing. Each one is work to do, and these are the declarations, with what the server doesn't say or Culprit doesn't ask:
 # - All engines, slow storage: which statements kept it busy.

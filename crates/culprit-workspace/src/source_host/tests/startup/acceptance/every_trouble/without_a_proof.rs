@@ -18,11 +18,7 @@ pub(super) const WITHOUT_A_PROOF: &[(EngineId, &str, &[&str])] = &[
         MYSQL,
         NOBODY_ASKS,
         &[
-            "ChannelStopped",
             "MysqlDigestRegression",
-            "ConnectionRefusals",
-            "InnodbPurgeBacklog",
-            "InnodbWaits",
             "AutoIncrementBoundary",
             "ThreadPoolGroupStalled",
             "GaleraNonPrimary",

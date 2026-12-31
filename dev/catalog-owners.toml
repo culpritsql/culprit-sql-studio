@@ -647,6 +647,7 @@ prefixes = [
   "view.mysql_events.",
   "view.native_failures.cause.resources.",
   "view.native_failures.cause.sort.",
+  "view.native_failures.mysql.",
   "view.replication.mysql.",
   "view.session_memory.",
   "view.sql_lint.create_index.mysql.",

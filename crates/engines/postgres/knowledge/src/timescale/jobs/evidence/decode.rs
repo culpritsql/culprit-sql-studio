@@ -134,7 +134,7 @@ mod tests {
         let point = run(&row, 1, TimescaleJobProcedureOrigin::Stored).unwrap();
         assert_eq!(point.native_run_id, None);
         assert_eq!(point.succeeded, None);
-        assert_eq!(point.failure_kind(), None, "a condition without an outcome is not a failed run");
+        assert_eq!(point.failed_with(), None, "a condition without an outcome is not a failed run");
         let retained: TimescaleJobRun = serde_json::from_slice(&serde_json::to_vec(&point).unwrap()).unwrap();
         assert_eq!(retained, point);
         row.0.remove("native_run_id");

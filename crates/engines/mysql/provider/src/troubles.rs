@@ -38,8 +38,9 @@ const HOUR: Duration = Duration::from_secs(3_600);
 /// last of them have to be read in full.
 const ONE_OF_SEVEN_HOURS: [Duration; 3] =
     [Duration::from_secs(3 * 3_600 + 600), HOUR, Duration::from_secs(3 * 3_600 + 600)];
-/// How long a server has run when its trouble begins.
-const UP_BEFORE: u64 = 7_300;
+/// How long a server has run when its trouble begins. That's longer than any time before a trouble, so that it already runs
+/// when the collector starts.
+const UP_BEFORE: u64 = 4 * 3_600;
 const SYNTAX_ERROR: u16 = 1064;
 
 pub fn troubles() -> Vec<Trouble> {

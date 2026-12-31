@@ -73,10 +73,10 @@ reads! {
     "mysql.metadata-lock-context", 5, Investigation, [ReadKind::MetadataLocks], Approved::EVERY, blocking::metadata_budget, rights::EVERY_SESSION, statements::metadata_locks;
     "mysql.deadlock-history", 3, Baseline, [ReadKind::DeadlockHistory], Approved::EVERY, DeadlockHistory::budget, rights::PROCESS, statements::deadlocks;
     "mysql.statement-counters", 3, Baseline, [Snapshot(StatementCounters)], Approved::NONE, paged::ordinary_budget, rights::INSTRUMENTS, paged::statements::declared;
-    "mysql.operational", 7, Baseline, [Snapshot(Operational)], Approved::NONE, paged::ordinary_budget, rights::COUNTERS, paged::statements::declared;
-    "mysql.replication", 2, Baseline, [Snapshot(Replication)], Approved::NONE, paged::ordinary_budget, rights::REPLICATION, paged::statements::declared;
+    "mysql.operational", 7, Baseline, [Snapshot(Operational)], Approved::EVERY, paged::ordinary_budget, rights::COUNTERS, paged::statements::declared;
+    "mysql.replication", 2, Baseline, [Snapshot(Replication)], Approved::EVERY, paged::ordinary_budget, rights::REPLICATION, paged::statements::declared;
     "mysql.settings", 2, Baseline, [Snapshot(Settings)], Approved::EVERY, settings_profile::bounded_budget, rights::OPEN, paged::statements::declared;
-    "mysql.native-failures", 1, Baseline, [Instance(InstanceRead::NativeFailures)], Approved::NONE, NativeFailures::budget, rights::INSTRUMENTS, statements::error_log;
+    "mysql.native-failures", 1, Baseline, [Instance(InstanceRead::NativeFailures)], Approved::MYSQL_ERROR_LOG, NativeFailures::budget, rights::INSTRUMENTS, statements::error_log;
     "mysql.runtime-distributions", 1, Investigation, [ReadKind::RuntimeDistributions], Approved::NONE, RuntimeDistributions::budget, rights::INSTRUMENTS, statements::runtime_distributions;
     "mysql.session-memory", 1, Investigation, [Instance(InstanceRead::SessionMemory)], Approved::NONE, SessionMemory::budget, rights::INSTRUMENTS, statements::session_memory;
     "mysql.group-replication", 2, Baseline, [Instance(InstanceRead::GroupReplication)], Approved::MYSQL, GroupReplication::budget, rights::INSTRUMENTS, statements::group_replication;

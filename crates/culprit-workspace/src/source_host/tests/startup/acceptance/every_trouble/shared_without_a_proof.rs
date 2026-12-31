@@ -8,7 +8,7 @@ pub(super) const SHARED_WITHOUT_A_PROOF: &[(&str, &str, &[&str])] = &[
     ("postgres", NOT_WRITTEN, &["HeavyStatement"]),
     ("postgres", "Its log is a file, and only an operator knows where that is.", &["LoggedFailure"]),
     ("mysql", NOT_WRITTEN, &["LongRequest", "Deadlock"]),
-    ("mysql", NOBODY_ASKS, &["LoggedFailure", "HeavyStatement", "FailingStatement"]),
+    ("mysql", NOBODY_ASKS, &["HeavyStatement", "FailingStatement"]),
     ("mariadb", NOT_WRITTEN, &["LongRequest", "ClientWait", "Deadlock"]),
     (
         "mariadb",

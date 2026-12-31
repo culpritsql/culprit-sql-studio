@@ -1,11 +1,14 @@
 //! Same normal enrollment/controller/Gold path, supplied by nonce-owned native MySQL/MariaDB actors.
 
-use super::native_support::{
-    archive, clock, configured_workspace, default_period, history,
-    idle_holder::{IdleHolder, KnownOfHolder},
-    synthesis, told,
+use super::{
+    native_support::{
+        archive, clock, configured_workspace, default_period, history,
+        idle_holder::{IdleHolder, KnownOfHolder},
+        synthesis, told,
+    },
+    opens_by_itself::NOT_SCHEDULED,
+    *,
 };
-use super::*;
 use culprit_check_kit::incident_limit::WaitLimit;
 use culprit_model::{
     Counter,
@@ -43,7 +46,6 @@ enum Completion {
     RowLock,
     DefaultCadenceRecovery,
 }
-const FIRST_CAPTURES: usize = BASELINES.len() + 1;
 impl Completion {
     /// InnoDB dates a row wait. ALTER TABLE may work before waiting, so it takes a second sighting.
     fn trigger_poll(self) -> usize {
@@ -56,11 +58,29 @@ impl Completion {
     /// Activity and deadlock history are both due again after a minute, in either order.
     fn most_captures(self) -> usize {
         let recovery = usize::from(self == Self::DefaultCadenceRecovery);
-        FIRST_CAPTURES + 2 * (self.trigger_poll() - 1 + recovery)
+        first_captures() + 2 * (self.trigger_poll() - 1 + recovery)
     }
 }
-const BASELINES: [&str; 5] =
-    ["mysql.activity", "mysql.deadlock-history", "mysql.indexes", "mysql.settings", "mysql.tables"];
+/// What the standard schedule reads from one database: each read that is declared for it, except those that are listed with
+/// the reason why nobody has approved them yet. So a read that drops out of the schedule is missed here.
+fn baselines() -> BTreeSet<String> {
+    let mysql = crate::registry::registration(culprit_mysql_knowledge::ID).unwrap();
+    let waits =
+        |id: &str| NOT_SCHEDULED.iter().any(|(engine, read, ..)| *engine == culprit_mysql_knowledge::ID && *read == id);
+    let declared = mysql.telemetry_recipes().iter();
+    let scheduled = declared.filter(|recipe| recipe.is_scheduled_for(&CollectionSubject::Database));
+    scheduled.map(|recipe| recipe.id.clone()).filter(|id| !waits(id)).collect()
+}
+/// Each of them once, and the one question about the wait.
+fn first_captures() -> usize {
+    baselines().len() + 1
+}
+/// Each of them has had one turn, and nothing else has.
+fn assert_each_read_once<'a>(read: impl IntoIterator<Item = &'a str>) {
+    let mut read: Vec<_> = read.into_iter().map(str::to_owned).collect();
+    read.sort_unstable();
+    assert_eq!(read, Vec::from_iter(baselines()));
+}
 /// Only the other urgent poll may run between the triggering sample and its one question.
 fn assert_prompt_question<'a>(schedules: impl Iterator<Item = &'a str>) {
     let read = schedules.collect::<Vec<_>>();
@@ -76,11 +96,9 @@ fn assert_prompt_question<'a>(schedules: impl Iterator<Item = &'a str>) {
 }
 /// Every background source gets one turn. Only the two one-minute polls may repeat.
 fn assert_baselines<'a>(schedules: impl Iterator<Item = &'a str>, completion: Completion) {
-    let mut baselines = schedules.filter(|id| *id != "mysql.blocking");
-    let mut initial: Vec<_> = baselines.by_ref().take(BASELINES.len()).collect();
-    initial.sort_unstable();
-    assert_eq!(initial, BASELINES);
-    let mut repeated: Vec<_> = baselines.collect();
+    let mut read = schedules.filter(|id| *id != "mysql.blocking");
+    assert_each_read_once(read.by_ref().take(baselines().len()));
+    let mut repeated: Vec<_> = read.collect();
     repeated.sort_unstable();
     if completion == Completion::RowLock {
         assert!(repeated.is_empty(), "{repeated:?}");
@@ -117,6 +135,8 @@ fn assert_queries(schedule: &str, manifest: &culprit_core::telemetry::Collection
         "mysql.blocking" => sent == REQUIRED_BLOCKING_QUERIES + QUERIES_WITH_VALUES && sent <= limit,
         // Which tables there are, and their rows.
         "mysql.tables" | "mysql.indexes" => sent == CONTEXT + 2 * QUERIES_WITH_VALUES,
+        // They leave out what a release doesn't have, and ask in another way if the server refuses the first.
+        "mysql.operational" | "mysql.replication" | "mysql.statement-counters" => (CONTEXT + 1..=limit).contains(&sent),
         _ => sent == limit,
     };
     assert!(is_expected, "{schedule}: {sent}");
@@ -146,9 +166,7 @@ fn configured(
 ) -> (CollectorConfig, Workspace, Enrollment) {
     let (config, workspace) = configured_workspace(source, "CULPRIT_SMOKE_PASSWORD", directory, CONNECTION);
     let plan = Enrollment::resolve(&workspace, &config).unwrap();
-    let mut selected = plan.summary.automatic.iter().map(|source| source.recipe_id.as_str()).collect::<Vec<_>>();
-    selected.sort_unstable();
-    assert_eq!(selected, BASELINES, "the actual normal production catalog, without filtering a sibling baseline");
+    assert_each_read_once(plan.summary.automatic.iter().map(|source| source.recipe_id.as_str()));
     assert!(!plan.summary.gaps.iter().any(|gap| gap.recipe_id.as_deref() == Some("mysql.activity")));
     let schedule = plan.inventory.as_ref().unwrap().targets[0]
         .schedules
@@ -271,7 +289,7 @@ async fn prove(fixture: &mut BlockingFixture, completion: Completion) {
     // Settings baseline then pays the same scheduler/cooldown without holding an unrelated native lock for it.
     {
         let mut runner = FleetRunner::new(&backend, inventory, &config.shard, &journal, &mut outbox).unwrap();
-        while events.len() < FIRST_CAPTURES {
+        while events.len() < first_captures() {
             Box::pin(step(&mut runner, &fixture.cancellation, &mut events, completion)).await;
         }
     }

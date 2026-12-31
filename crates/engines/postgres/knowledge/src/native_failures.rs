@@ -86,11 +86,8 @@ pub fn limitations(has_rows: bool, missing_qualified_time: bool) -> Vec<ReportTe
     limitations
 }
 
-pub fn explanation(
-    kind: PostgresFailureKind,
-    pattern: Option<DeadlockPattern>,
-) -> (ReportText, ReportText, ReportText) {
-    match kind {
+pub fn explanation(sql_state: &str, pattern: Option<DeadlockPattern>) -> (ReportText, ReportText, ReportText) {
+    match PostgresFailureKind::from_sql_state(sql_state) {
         PostgresFailureKind::SequenceLimit => (
             ReportText::from(message!("view.native_failures.postgres.sequence.title")),
             ReportText::from(message!("view.native_failures.postgres.sequence.explanation")),
@@ -197,7 +194,7 @@ pub fn explanation(
             ReportText::from(message!("view.native_failures.postgres.transaction_timeout.explanation")),
             ReportText::from(message!("view.native_failures.postgres.transaction_timeout.investigation")),
         ),
-        PostgresFailureKind::Unclassified => culprit_check_kit::sections::unclassified_failure_texts(),
+        PostgresFailureKind::Unclassified => culprit_check_kit::sections::unclassified_failure_texts(Some(sql_state)),
     }
 }
 
@@ -205,6 +202,8 @@ pub(crate) fn view(batch: &log::PostgresLogFailuresSnapshot) -> FailureView<'_, 
     FailureView {
         batch,
         limitations: |rows| limitations(!rows.is_empty(), rows.iter().any(|row| row.timestamp_utc.is_none())),
-        explain: |row| entry(row.position, explanation(row.kind(), row.deadlock.as_ref().map(|graph| graph.pattern))),
+        explain: |row| {
+            entry(row.position, explanation(&row.sql_state, row.deadlock.as_ref().map(|graph| graph.pattern)))
+        },
     }
 }

@@ -86,8 +86,8 @@ fn exact_native_codes_select_the_documented_cases_without_message_priority_or_cl
         (Some("MY-010935"), t!("view.native_failures.cause.allocation.title")),
         (Some("MY-010934"), t!("view.native_failures.cause.resources.title")),
         (Some("MY-013131"), t!("view.native_failures.cause.sort.title")),
-        (Some("1037"), t!("view.native_failures.cause.unknown.title")),
-        (Some("MY-999999"), t!("view.native_failures.cause.unknown.title")),
+        (Some("1037"), t!("view.native_failures.cause.unknown.code_title", code = "1037")),
+        (Some("MY-999999"), t!("view.native_failures.cause.unknown.code_title", code = "MY-999999")),
         (None, t!("view.native_failures.cause.unknown.title")),
     ];
     for (code, title) in cases {
@@ -194,7 +194,7 @@ fn postgres_native_conditions_select_specific_explanations_without_cancellation_
         ("57P05", t!("view.native_failures.postgres.idle_session.title")),
         ("25P03", t!("view.native_failures.postgres.idle_transaction.title")),
         ("25P04", t!("view.native_failures.postgres.transaction_timeout.title")),
-        ("P0001", t!("view.native_failures.cause.unknown.title")),
+        ("P0001", t!("view.native_failures.cause.unknown.code_title", code = "P0001")),
     ] {
         let evidence = postgres_evidence(vec![postgres_row(3, code)]);
         let report = explain(&evidence, Some(&source(&evidence, SourceState::Collected))).unwrap();

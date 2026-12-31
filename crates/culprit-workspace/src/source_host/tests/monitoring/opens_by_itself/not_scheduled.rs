@@ -8,13 +8,20 @@ const NOT_MEASURED: &str = "Nobody has measured what it costs.";
 pub(super) const NOTHING_YET: &str = "nothing yet";
 const NO_LOG: &str = "Culprit doesn't read the log of a YugabyteDB node.";
 
-pub(super) const NOT_SCHEDULED: &[(EngineId, &str, &str, &[&str])] = &[
+pub(in crate::source_host::tests::monitoring) const NOT_SCHEDULED: &[(EngineId, &str, &str, &[&str])] = &[
     (POSTGRES, "the log file", "Only an operator knows where the files are.", &["LoggedFailure"]),
-    (MYSQL, "mysql.replication", NOT_MEASURED, &["ChannelStopped"]),
-    (MYSQL, "mysql.statement-counters", NOT_MEASURED, &["HeavyStatement", "FailingStatement", "MysqlDigestRegression"]),
-    (MYSQL, "mysql.operational", NOT_MEASURED, &["ConnectionRefusals", "InnodbPurgeBacklog", "InnodbWaits"]),
-    (MYSQL, "mysql.native-failures", NOT_MEASURED, &["LoggedFailure"]),
-    (MYSQL, "mysql.sequences", NOT_MEASURED, &["AutoIncrementBoundary"]),
+    (
+        MYSQL,
+        "mysql.statement-counters",
+        "It doesn't bring the texts of its statements yet, so nobody could read which one it is.",
+        &["HeavyStatement", "FailingStatement", "MysqlDigestRegression"],
+    ),
+    (
+        MYSQL,
+        "mysql.sequences",
+        "On MariaDB, its one statement about all tables takes too long if there are many.",
+        &["AutoIncrementBoundary"],
+    ),
     (MYSQL, "mariadb.thread-pool", NOT_MEASURED, &["ThreadPoolGroupStalled"]),
     (MYSQL, "mariadb.galera", NOT_MEASURED, &["GaleraNonPrimary", "GaleraDisconnected", "ReplicationMemberChange"]),
     (

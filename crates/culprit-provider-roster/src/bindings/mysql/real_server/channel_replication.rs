@@ -24,17 +24,6 @@ pub(super) mod capture;
 mod fixture;
 mod streaming;
 
-#[test]
-fn empirical_replication_conformance_does_not_promote_the_recipe_cost_qualification() {
-    let recipe = crate::mysql::recipe_catalog()
-        .into_iter()
-        .find(|recipe| {
-            recipe.selector == RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Replication))
-        })
-        .expect("native SHOW recipe");
-    assert_eq!(recipe.admission, RecipeAdmission::Unqualified);
-}
-
 #[tokio::test]
 #[ignore = "requires nonce-owned MySQL/MariaDB channels and minimal monitor; run through the smoke supervisor"]
 async fn minimal_monitor_captures_multiple_real_channels_with_native_clocks_and_strict_receipts() {

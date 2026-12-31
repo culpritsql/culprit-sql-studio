@@ -20,7 +20,7 @@ async fn installed_columns_and_exact_native_facts_survive_one_bounded_owner_with
     assert_eq!(state.initial_start, Some(TimescaleJobTimestamp::NegativeInfinity));
     assert_eq!(state.next_start, Some(TimescaleJobTimestamp::PositiveInfinity));
     let TimescaleJobPoint::Run(run) = captured.observations[1].scheduler_point().unwrap().2 else { panic!() };
-    assert_eq!(run.failure_kind(), None);
+    assert_eq!(run.failed_with(), None);
     assert_eq!(run.procedure.as_ref().unwrap().origin, TimescaleJobProcedureOrigin::StoredOrCurrent);
     for sql in &io.calls[3..5] {
         assert!(!sql.contains("err_message"));

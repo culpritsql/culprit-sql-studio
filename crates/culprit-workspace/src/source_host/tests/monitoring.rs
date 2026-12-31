@@ -1197,17 +1197,18 @@ fn without_configured_budget(
     (config, workspace)
 }
 
-/// The incident about a member that its group lacks needs these lists, and nobody would schedule them by hand.
+/// The incidents about an error in its log and about a member that its group lacks need these reads, and nobody would
+/// schedule them by hand.
 #[cfg(feature = "mysql")]
 #[test]
-fn a_mysql_server_in_the_inventory_lists_its_group_every_five_minutes_without_a_schedule_of_its_own() {
+fn a_mysql_server_in_the_inventory_gives_its_errors_and_its_group_every_five_minutes_without_a_schedule_of_its_own() {
     let root = tempfile::tempdir().unwrap();
     let registration = crate::registry::registration(engine_ids::MYSQL).unwrap();
     let server = RecipeSubject::Shared(SharedResourceKind::Instance);
     let (config, workspace) = without_configured_budget(root.path(), registration, &[server]);
     let plan = Enrollment::resolve(&workspace, &config).unwrap();
     let reads = plan.summary.automatic.iter().map(|read| (read.recipe_id.as_str(), read.every_seconds));
-    assert_eq!(reads.collect::<Vec<_>>(), [("mysql.group-replication", 300)]);
+    assert_eq!(reads.collect::<Vec<_>>(), [("mysql.native-failures", 300), ("mysql.group-replication", 300)]);
 }
 
 /// Its own limit can allow a read far more, for a configuration that asks for it. SQL Server's query history has 100,000.

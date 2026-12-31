@@ -623,6 +623,9 @@ mod mysql_safety_tests {
                 "mysql.group-replication",
                 "mysql.indexes",
                 "mysql.metadata-lock-context",
+                "mysql.native-failures",
+                "mysql.operational",
+                "mysql.replication",
                 "mysql.settings",
                 "mysql.tables",
             ]

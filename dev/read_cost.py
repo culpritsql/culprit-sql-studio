@@ -411,6 +411,9 @@ def worst(stages, cold=("cold",), details=("detail",), beside=BESIDE):
             cost[f"cold_{field}"] = most(field, runs(cold))
     # Whoever needs such a lock as well waits for the read.
     strong = sorted({mode for run in detailed for mode in run["used"].get("strong_locks", ())})
+    # A list that ends early cost less than a whole one, so the number says in which stage that was.
+    if parts := {name: missing for name in stages if name not in beside and (missing := incomplete(runs([name])))}:
+        cost["incomplete_in"] = parts
     return cost | {"strong_locks": strong, "rows": max(run.get("rows", 0) for run in timed), "elapsed_ms": max(run["elapsed_ms"] for run in timed),
                    "answered": not any(map(why_not, timed + runs(cold) + detailed))}
 
