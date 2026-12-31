@@ -1652,7 +1652,7 @@ class FilesInMemory(unittest.TestCase):
 
     def test_the_servers_that_sync_most_keep_their_files_in_memory(self):
         self.assertEqual([fixture.name for fixture in self.fixtures], [
-            "postgres", "mysql", "mysql-8.0", "mysql-5.7", "mariadb-10.6", "mariadb-10.11", "mariadb-11.8", "yugabyte"])
+            "postgres", "mysql", "mysql-8.0", "mariadb-10.6", "mariadb-10.11", "mariadb-11.8", "yugabyte"])
 
     def test_only_the_test_of_a_restart_needs_the_files_of_its_server_on_disk(self):
         for fixture in self.fixtures:
@@ -2134,7 +2134,7 @@ class MySqlNativeAcceptance(unittest.TestCase):
 
     def test_other_versions_and_cross_policy_or_unrelated_selectors_refuse_before_receipts_or_test(self):
         for policy in (smoke.MYSQL_AUTOMATIC_BLOCKING, smoke.MYSQL_AUTOMATIC_ROW_LOCK, smoke.MYSQL_ROW_OWNERS, smoke.MYSQL_AUTOMATIC_RECOVERY, smoke.MYSQL_METADATA_CONTEXT, smoke.MYSQL_SETTINGS, smoke.MYSQL_SETTINGS_HEALTHY):
-            old = self.database("mysql-5.7", policy)
+            old = self.database("mysql-8.0", policy)
             with patch.object(old, "receipt_environment") as receipts, patch.object(old, "test") as execute:
                 with self.assertRaisesRegex(RuntimeError, "exactly MySQL8.4"):
                     old.verify()

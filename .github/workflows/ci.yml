@@ -380,7 +380,7 @@ jobs:
           # need a server of their own are spread over the jobs. mssql-scalar-grant and mssql-worker-starvation want quick
           # answers from a full server, so they come when the groups that compute most have ended.
           - servers: MySQL and SQL Servers of their own
-            fixtures: "--parallel 7 mysql mysql-8.0 mysql-5.7 mysql-row-owners mssql-empty-catalog mysql-moving-replication mysql-replication mssql-fresh-server mysql-automatic-row-lock mysql-settings mssql-hadr mysql-metadata-context mysql-automatic-recovery mysql-automatic-blocking mysql-group-replication mysql-settings-healthy mysql-no-performance-schema mssql-2017"
+            fixtures: "--parallel 7 mysql mysql-8.0 mysql-row-owners mssql-empty-catalog mysql-moving-replication mysql-replication mssql-fresh-server mysql-automatic-row-lock mysql-settings mssql-hadr mysql-metadata-context mysql-automatic-recovery mysql-automatic-blocking mysql-group-replication mysql-settings-healthy mysql-no-performance-schema mssql-2017"
             receipts: native-feature-server-cost-receipts
             agent: true
           - servers: MariaDB and small SQL Servers

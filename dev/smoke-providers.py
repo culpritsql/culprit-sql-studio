@@ -62,9 +62,8 @@ FIXTURES = (
     Fixture("postgres", "postgres:18.6", "postgres", 5432, "culprit_smoke", "postgres",
             options=("-c", "wal_level=logical", "-c", "max_prepared_transactions=16", "-c", "autovacuum=on")),
     Fixture("mysql", "mysql:8.4", "mysql", 3306, "culprit_smoke", "root", "2g"),
+    # Oracle has ended MySQL 8.0, but Amazon still maintains Aurora MySQL 3, which reports 8.0.
     Fixture("mysql-8.0", "mysql:8.0", "mysql", 3306, "culprit_smoke", "root", "2g"),
-    Fixture("mysql-5.7", "mysql:5.7", "mysql", 3306, "culprit_smoke", "root", "2g", "linux/amd64",
-            ("--master-info-repository=TABLE", "--relay-log-info-repository=TABLE")),
     *(Fixture(f"mariadb-{version}", f"mariadb:{version}", "mysql", 3306, "culprit_smoke", "root")
       for version in ("10.6", "10.11", "11.8")),
     Fixture("mssql", "mcr.microsoft.com/mssql/server:2022-latest", "mssql", 1433,
@@ -716,8 +715,8 @@ SELECT 1;"""
         _, mode = self.sql("SELECT @@lower_case_table_names;", tuples=True)
         if mode.strip() == "0":
             # The quoted table has an actual statistics key distinct from the native leaf's key.
-            legacy_separator = self.fixture.name.startswith("mariadb") or self.fixture.name == "mysql-5.7"
-            opposite = "PartCatalog#p#EaSt#sp#Hot-Part" if legacy_separator else "PartCatalog#P#east#SP#hot-part"
+            is_mariadb = self.fixture.name.startswith("mariadb")
+            opposite = "PartCatalog#p#EaSt#sp#Hot-Part" if is_mariadb else "PartCatalog#P#east#SP#hot-part"
             self.sql(f"CREATE TABLE `{opposite}` (id INT PRIMARY KEY) "
                      "ENGINE=InnoDB STATS_PERSISTENT=1 STATS_AUTO_RECALC=0; "
                      f"INSERT INTO `{opposite}` VALUES (1); ANALYZE TABLE `{opposite}`;",
@@ -1261,9 +1260,7 @@ def parts(fixture):
     """All tests of a fixture. Each part gets a server of its own, so that the parts can run at the same time."""
     provider = provider_of(fixture)
     restart = (provider, RESTART_TEST)
-    live = [(WORKSPACE, "live_providers::live_registered_provider")]
-    if fixture.name != "mysql-5.7":
-        live.append((WORKSPACE, "live_providers::live_measured_plan_"))
+    live = [(WORKSPACE, "live_providers::live_registered_provider"), (WORKSPACE, "live_providers::live_measured_plan_")]
     if fixture.engine != "mssql":
         live.append((WORKSPACE, "live_providers::native_telemetry_"))
     if fixture.engine == "postgres":
