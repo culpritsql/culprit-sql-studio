@@ -78,7 +78,7 @@ fn read(sessions: &[ThreadGroupSession]) -> (CollectionDescription, Vec<Telemetr
     (source, rows.map(TelemetryRecord::Operational).collect())
 }
 
-fn incident(opened: &NativeProjection<'_>) -> DiagnosticEpisode {
+pub(super) fn incident(opened: &NativeProjection<'_>) -> DiagnosticEpisode {
     let references: Vec<_> = (0..opened.records().len()).map(|at| opened.reference(at).unwrap()).collect();
     let rows = opened.records().iter().zip(&references);
     let rows: Vec<_> =

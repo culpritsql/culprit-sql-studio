@@ -38,10 +38,6 @@ reason = "Only Core has an incident that goes on after an answer. culprit-native
 rule = '''crates/culprit-model/src/moment.rs `24` to `73` in `pub const NEWS_HOURS: u32 = 24;`'''
 reason = "The alerts and the stores ask for it, and this package only names it. culprit-notify's tests::moments::an_old_incident_counts_for_nothing_however_often_a_batch_shows_it notices it"
 
-[[survivor]]
-rule = '''crates/culprit-core/src/retained_synthesis/checks_synthesis/explanations.rs `.is_none()` to `.is_some()` in `if original.source().target.database().is_none()`'''
-reason = "Only a store has an incident together with its original. culprit-workspace's postgresql_logged_failure reads there in which database the statement failed"
-
 # Answers of an engine that no test of Core notices when they stop, each with the reason. `rule_mutation.py --answers` fails
 # over every other one, and over an entry here that a test notices by now.
 

@@ -309,11 +309,10 @@ fn the_levels_of_the_writable_copy_go_on_after_a_failover_and_each_readable_copy
     assert_ne!(newest("member-a"), newest("member-b"));
 }
 
-#[test]
-fn a_file_feed_cannot_gain_an_engine_scope_or_hide_its_range_at_partition_admission() {
-    use crate::{facts::EngineFact, telemetry::SnapshotCaptureHeader};
+/// Three bytes of a log.
+fn followed_log() -> CollectionDescription {
+    use crate::telemetry::SnapshotCaptureHeader;
     use culprit_model::plan::digest;
-    use culprit_postgres_knowledge::facts::PostgresFact;
     use culprit_protocol::{CollectionTarget, FileFeedPosition, FileFeedRange};
 
     let resource = SharedResourceIdentity {
@@ -334,7 +333,7 @@ fn a_file_feed_cannot_gain_an_engine_scope_or_hide_its_range_at_partition_admiss
             began: None,
         },
     };
-    let mut source = CollectionDescription {
+    CollectionDescription {
         target: CollectionTarget::Shared(resource.clone()),
         source: range.source_id(),
         partition: SourcePartition::InstanceLocal { member: Some(resource), epoch: Some("native-start".into()) },
@@ -350,7 +349,15 @@ fn a_file_feed_cannot_gain_an_engine_scope_or_hide_its_range_at_partition_admiss
             header: Some(SnapshotCaptureHeader::FileFeed(Box::new(range))),
             scope: None,
         },
-    };
+    }
+}
+
+#[test]
+fn a_file_feed_cannot_gain_an_engine_scope_or_hide_its_range_at_partition_admission() {
+    use crate::facts::EngineFact;
+    use culprit_postgres_knowledge::facts::PostgresFact;
+
+    let mut source = followed_log();
     assert!(source.partition_is_consistent());
     assert!(source.captured_range().is_ok());
     let SourceObservation::Snapshot { scope, .. } = &mut source.observation else { unreachable!() };
@@ -360,6 +367,21 @@ fn a_file_feed_cannot_gain_an_engine_scope_or_hide_its_range_at_partition_admiss
         assert!(!invalid.partition_is_consistent());
         assert!(invalid.captured_range().is_err());
     }
+}
+
+#[test]
+fn a_read_of_a_followed_log_ends_after_it_began_and_has_no_more_records_than_bytes() {
+    let read = |observed_until: &str, records| {
+        let mut source = followed_log();
+        let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
+        snapshot.observed_until = observed_until.into();
+        snapshot.records = records;
+        snapshot.sources = vec![StateSourceCoverage::collected("native-failures".into(), records)];
+        source.observation.covers_request()
+    };
+    assert!(read("2026-11-28T01:00:01Z", 3));
+    assert!(!read("2026-11-28T00:59:59Z", 3));
+    assert!(!read("2026-11-28T01:00:01Z", 4));
 }
 
 #[test]

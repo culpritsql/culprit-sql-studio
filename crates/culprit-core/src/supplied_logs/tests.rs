@@ -1,5 +1,6 @@
 use super::{FollowedLog, LogEvidence, LogInput, inputs};
-use culprit_model::plan::NativeLogLimits;
+use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind, plan::NativeLogLimits};
+use culprit_portable_roster::engine_ids::{POSTGRES, YUGABYTE};
 use culprit_protocol::own_logs::{LogPage, SuppliedLog};
 use std::collections::BTreeSet;
 
@@ -47,5 +48,21 @@ fn every_log_that_can_be_followed_reads_a_page_without_a_record() {
         let read = log.read(&page, "native-failures").unwrap();
         assert_eq!((read.records.len(), read.bytes), (0, 0), "{} {}", log.engine(), log.option());
         assert!(read.left_out.is_empty() && log.began(b"").is_none());
+    }
+}
+
+#[test]
+fn a_log_belongs_to_a_server_of_the_engine_and_of_the_kind_that_writes_it() {
+    let writers =
+        [("json", POSTGRES, SharedResourceKind::Instance), ("yugabyte-json", YUGABYTE, SharedResourceKind::Node)];
+    for (option, engine, kind) in writers {
+        let log = FollowedLog::all().find(|log| log.option() == option).unwrap();
+        for asked in [POSTGRES, YUGABYTE] {
+            for other in [SharedResourceKind::Instance, SharedResourceKind::Node, SharedResourceKind::Cluster] {
+                let (namespace, native) = (NativeIdentity::new("fixture-server"), NativeIdentity::new("fixture"));
+                let server = SharedResourceIdentity { engine: asked.clone(), kind: other, namespace, native };
+                assert_eq!(log.is_written_by(&server), asked == engine && other == kind, "{option} {server:?}");
+            }
+        }
     }
 }

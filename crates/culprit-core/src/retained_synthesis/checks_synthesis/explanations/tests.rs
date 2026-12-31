@@ -16,6 +16,7 @@ use culprit_protocol::{
 mod blocking;
 mod broken_parts;
 mod log_rate;
+mod logged_failure;
 mod slower_statement;
 mod thread_pool;
 
