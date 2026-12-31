@@ -451,13 +451,20 @@ def run_tests(commands, crate, selection, environment, *, skip=(), engine=None):
 
 
 @contextmanager
-def receipts(engine):
-    """A directory for what the tests of this engine write down. It's gone after them, unless somebody named one to keep."""
-    variable = RECEIPT_DIRECTORIES.get(engine)
-    if variable is None or variable in os.environ:
+def receipts(fixture, chosen):
+    """A directory for what the tests of this server write down. It's gone after them, unless somebody named one to keep.
+    Each server has its own in that one: several run in one job, they write the same names, and no test writes over a file.
+    `chosen` is the environment of a test that already has a directory."""
+    variable = RECEIPT_DIRECTORIES.get(fixture.engine)
+    if variable is None or variable in chosen:
         yield {}
         return
-    with tempfile.TemporaryDirectory(prefix=f"culprit-{engine}-receipts-") as directory:
+    if variable in os.environ:
+        directory = Path(os.environ[variable]) / fixture.name
+        directory.mkdir(mode=0o700, exist_ok=True)
+        yield {variable: str(directory)}
+        return
+    with tempfile.TemporaryDirectory(prefix=f"culprit-{fixture.engine}-receipts-") as directory:
         yield {variable: directory}
 
 
@@ -817,9 +824,10 @@ SELECT 1;"""
         if self.fixture.engine == "mssql" and crate == WORKSPACE:
             optional += (AG_SECONDARY_TEST,)
         skips += [module for module in optional if module not in selection]
-        with receipts(self.fixture.engine) as kept, \
+        environment = environment or {}
+        with receipts(self.fixture, environment) as kept, \
                 restarts_on_request(self.begin_restart) if RESTART_TEST in selection else nullcontext({}) as restarts:
-            passed = run_tests(self.commands, crate, selection, self.test_environment() | kept | restarts | (environment or {}),
+            passed = run_tests(self.commands, crate, selection, self.test_environment() | kept | restarts | environment,
                                skip=skips, engine=self.fixture.engine)
         if not passed:
             # Without its server every later test fails too, and none of them says why.

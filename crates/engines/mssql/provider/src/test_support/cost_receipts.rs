@@ -20,10 +20,12 @@ pub fn save_cost_receipt(directory: &Path, name: &str, value: &serde_json::Value
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let mut output = options.open(path).map_err(|_| crate::read::invalid_data())?;
-    let bytes = serde_json::to_vec_pretty(value).map_err(|_| crate::read::invalid_data())?;
+    // Whoever reads the log of a job sees that the server isn't at fault.
+    let failed = |why: String| culprit_model::Error::invalid(format!("the receipt {name} can't be written: {why}"));
+    let mut output = options.open(path).map_err(|error| failed(error.to_string()))?;
+    let bytes = serde_json::to_vec_pretty(value).map_err(|error| failed(error.to_string()))?;
     if bytes.len() > MAX_RECEIPT_BYTES {
-        return Err(crate::read::invalid_data());
+        return Err(failed(format!("it has {} bytes", bytes.len())));
     }
-    output.write_all(&bytes).and_then(|_| output.sync_all()).map_err(|_| crate::read::invalid_data())
+    output.write_all(&bytes).and_then(|_| output.sync_all()).map_err(|error| failed(error.to_string()))
 }

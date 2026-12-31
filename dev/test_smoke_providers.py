@@ -385,6 +385,39 @@ class PostgresOutputConsumerAcceptance(unittest.TestCase):
         self.assertEqual(commands.run.call_args.args[0][0], "culprit-workspace/lib")
 
 
+class Receipts(unittest.TestCase):
+    """What the tests of a server write down."""
+    VARIABLE = "CULPRIT_NATIVE_COST_RECEIPT_DIR"
+
+    def environments(self, *servers, chosen=None):
+        """What the tests of each server get, in one job that keeps the files."""
+        with patch.object(smoke, "run_tests", return_value=True) as execute:
+            for name in servers:
+                database = smoke.Database(smoke.fixture_named("mssql", name=name))
+                database.port = "1433"
+                database.test(smoke.PROVIDER_ROSTER, smoke.MSSQL_MONITORING_LOGIN_TEST, environment=chosen)
+        return [call.args[3].get(self.VARIABLE) for call in execute.call_args_list]
+
+    def test_two_servers_of_one_job_never_write_the_same_file(self):
+        with tempfile.TemporaryDirectory() as kept, patch.dict(os.environ, {self.VARIABLE: kept}):
+            first, second, again = map(Path, self.environments("mssql-2017", "mssql-2025", "mssql-2017"))
+            self.assertEqual((first.parent, second.parent, again), (Path(kept), Path(kept), first))
+            self.assertNotEqual(first, second)
+            for directory in (first, second):
+                self.assertEqual(directory.stat().st_mode & 0o777, 0o700)
+
+    def test_a_directory_that_a_test_already_has_stays(self):
+        with tempfile.TemporaryDirectory() as kept, patch.dict(os.environ, {self.VARIABLE: kept}):
+            self.assertEqual(self.environments("mssql-2017", chosen={self.VARIABLE: "/its/own"}), ["/its/own"])
+            self.assertEqual(list(Path(kept).iterdir()), [])
+
+    def test_nothing_stays_if_nobody_named_a_directory(self):
+        with patch.dict(os.environ):
+            os.environ.pop(self.VARIABLE, None)
+            [directory] = self.environments("mssql-2017")
+        self.assertFalse(Path(directory).exists())
+
+
 def fixtures_in_ci():
     workflow = (Path(smoke.ROOT) / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     return {name for names in re.findall(r'fixtures: "([^"]*)"', workflow) for name in names.split()}
