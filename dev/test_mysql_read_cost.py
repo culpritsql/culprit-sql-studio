@@ -4,8 +4,10 @@ database or Docker."""
 from pathlib import Path
 import subprocess
 import tempfile
+import threading
+import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import mysql_read_cost as mysql
 import read_cost
@@ -247,9 +249,26 @@ class WhatTheScriptPutThere(unittest.TestCase):
         greeting = lambda kind, version, number: bytes([80, 0, 0, 0, kind]) + version + b"\0" + number.to_bytes(4, "little") + b"salt\0"
         self.assertEqual(mysql.session_number(greeting(10, b"8.4.13", 70_000)), 70_000)
         self.assertEqual(mysql.session_number(greeting(10, b"5.5.5-11.8.9-MariaDB", 256)), 256)
-        for refused in (b"", greeting(255, b"\x10\x04Too many connections", 1)):
-            with self.assertRaisesRegex(ValueError, "didn't greet"):
+        for refused, said in ((b"", "nothing"), (greeting(255, b"\x10\x04Too many connections", 1), "Too many connections")):
+            with self.assertRaisesRegex(ValueError, f"didn't greet a new connection, it said {said}"):
                 mysql.session_number(refused)
+
+    def test_those_who_connect_and_leave_never_need_all_ports_of_a_machine(self):
+        """Linux gives 28,232 ports to those who connect, and keeps each for a minute after its connection has ended."""
+        others = mysql.Newcomers(server())
+        others.server.port = 3306
+        connection = MagicMock()
+        connection.__enter__.return_value.recv.return_value = bytes([80, 0, 0, 0, 10]) + b"8.4.13\0" + bytes(4)
+        with patch.object(mysql.socket, "create_connection", return_value=connection), patch.object(others, "is_there", return_value=False):
+            began = time.monotonic()
+            thread = threading.Thread(target=others.come_and_go)
+            thread.start()
+            time.sleep(0.2)
+            others.ended.set()
+            thread.join()
+            seconds = time.monotonic() - began
+        self.assertGreater(len(others.gone), 1)
+        self.assertLess((len(others.gone) - 1) / seconds * 60, 28_232 / 2)
 
     def test_others_who_connect_and_leave_are_timed_and_a_failure_is_no_number(self):
         others = mysql.Newcomers(server())

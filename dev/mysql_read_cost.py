@@ -87,6 +87,10 @@ STOPPED_CLIENTS = 25
 STOPPED_SECONDS = 52
 # Enough polls that somebody else connects while the server lists its sessions, and as long without a poll.
 POLLS_BESIDE_OTHERS, SECONDS_WITHOUT_POLLS = 20, 10
+# Somebody new comes at most this often. A connection that ended keeps its port for a minute, and a Linux machine has 28,232 of them. Without a
+# pause all were taken after half a minute, and Docker closed each new connection before it reached the server. From half of them on, looking
+# for a free port already took longer than the server's greeting.
+SECONDS_BETWEEN_NEWCOMERS = 0.005
 # What MySQL and MariaDB call it while a statement sends its rows.
 SENDS_ROWS = ("Sending to client", "Writing to net")
 # The server may keep so many old row versions. It only looks for whoever keeps them when there are more.
@@ -762,6 +766,7 @@ class Newcomers:
                     if time.monotonic() - left > 60:
                         raise TimeoutError("a session is still there a minute after its client has left")
                 self.gone.append(1000 * (time.monotonic() - left))
+                self.ended.wait(max(0, began + SECONDS_BETWEEN_NEWCOMERS - time.monotonic()))
         except (OSError, RuntimeError, ValueError) as error:
             self.failed = error
 
@@ -787,7 +792,7 @@ class Newcomers:
 def session_number(greeting):
     """The server says it right behind its version, before anybody logs in."""
     if len(greeting) < 5 or greeting[4] != 10:
-        raise ValueError("the server didn't greet a new connection")
+        raise ValueError(f"the server didn't greet a new connection, it said {greeting[7:].decode(errors='replace') or 'nothing'}")
     behind = greeting.index(0, 5) + 1
     return int.from_bytes(greeting[behind:behind + 4], "little")
 
