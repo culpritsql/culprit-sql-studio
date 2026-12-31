@@ -64,8 +64,9 @@ pub(in crate::reads) fn statements(read: &Registration, version: u32) -> Result<
 
 /// Whether the read asks which server it is on. Some do it only on a release that the safety policy covers.
 fn names_instance(page: Recipe, version: u32) -> bool {
+    let counters = StatementCatalog { max_entries: Some(1), ..shipped_catalog(version) };
     page == Recipe::InstanceOperational
-        || super::always_names_its_server(page)
+        || super::names_its_server(page, &Metadata { statements: Some(counters), ..metadata(version) })
         || super::measured_with(page)
             .is_some_and(|page| Route::Snapshot(page).declared().approved.contains(&(version / 10_000)))
 }

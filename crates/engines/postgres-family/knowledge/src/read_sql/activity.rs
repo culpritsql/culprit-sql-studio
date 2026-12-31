@@ -343,7 +343,8 @@ pub fn wait_class(native_type: &str) -> Option<culprit_model::waits::WaitClass> 
         if upper.contains("WAL") { Some(WaitClass::Log) } else { Some(WaitClass::Io) }
     } else if upper.starts_with("LWLOCK:") {
         if upper.contains("WAL") { Some(WaitClass::Log) } else { Some(WaitClass::Latch) }
-    } else if upper.starts_with("BUFFERPIN:") {
+    } else if upper.starts_with("BUFFERPIN:") || upper.starts_with("BUFFER:") {
+        // PostgreSQL 19 has one type for all waits for a page in memory. Until 18 most of them were lightweight locks.
         Some(WaitClass::Latch)
     } else if upper.starts_with("CLIENT:") {
         Some(WaitClass::Network)

@@ -622,7 +622,9 @@ pub fn is_public_progress_wait(wait: &str) -> bool {
     };
     match kind {
         "Lock" => PUBLIC_LOCK_EVENTS.contains(&event),
-        "Activity" | "BufferPin" | "Client" | "IO" | "IPC" | "LWLock" | "Timeout" => is_pascal_wait_event(event),
+        "Activity" | "Buffer" | "BufferPin" | "Client" | "IO" | "IPC" | "LWLock" | "Timeout" => {
+            is_pascal_wait_event(event)
+        }
         _ => false,
     }
 }

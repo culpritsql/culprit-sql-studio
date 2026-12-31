@@ -75,7 +75,7 @@ impl WaitClass {
             "io" | "buffer io" | "other disk io" | "disk" => Self::Io,
             "rows" | "table io" => Self::Rows,
             "lock" => Self::Lock,
-            "latch" | "buffer latch" | "lwlock" | "bufferpin" => Self::Latch,
+            "latch" | "buffer latch" | "lwlock" | "buffer" | "bufferpin" => Self::Latch,
             "log" | "tran log io" | "wal" => Self::Log,
             "log-governance" | "log governance" | "log rate governor" => Self::LogGovernance,
             "network" | "network io" | "client" => Self::Network,

@@ -11,6 +11,17 @@ pub use frame::{PostgresErrorReadings, PostgresErrorRow};
 pub use interval::{PostgresErrorInterval, PostgresErrorReading};
 pub use sample::ReplicationErrorSample;
 
+/// This release counts the failed first copies of tables and those of sequences apart. An older one has only the tables.
+pub const SYNC_ERRORS_APART: u32 = 190_000;
+
+/// How often a first copy failed, for this row of `pg_stat_subscription_stats`.
+pub fn sync_errors_sql(version: u32, row: &str) -> String {
+    if version < SYNC_ERRORS_APART {
+        return format!("{row}.sync_error_count");
+    }
+    format!("({row}.sync_table_error_count+{row}.sync_seq_error_count)")
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case", tag = "kind")]
 #[derive(culprit_model::EngineOwners)]
@@ -58,6 +69,7 @@ pub enum PostgresSubscriptionConflict {
     UpdateOriginDiffers,
     UpdateExists,
     UpdateMissing,
+    UpdateDeleted,
     DeleteOriginDiffers,
     DeleteMissing,
     MultipleUnique,
@@ -69,6 +81,7 @@ impl PostgresSubscriptionConflict {
         Self::UpdateOriginDiffers,
         Self::UpdateExists,
         Self::UpdateMissing,
+        Self::UpdateDeleted,
         Self::DeleteOriginDiffers,
         Self::DeleteMissing,
         Self::MultipleUnique,
@@ -79,6 +92,8 @@ impl PostgresSubscriptionConflict {
             Self::UpdateOriginDiffers => "confl_update_origin_differs",
             Self::UpdateExists => "confl_update_exists",
             Self::UpdateMissing => "confl_update_missing",
+            // From PostgreSQL 19 on.
+            Self::UpdateDeleted => "confl_update_deleted",
             Self::DeleteOriginDiffers => "confl_delete_origin_differs",
             Self::DeleteMissing => "confl_delete_missing",
             Self::MultipleUnique => "confl_multiple_unique_conflicts",
@@ -93,6 +108,7 @@ impl PostgresSubscriptionConflict {
             Self::UpdateOriginDiffers => message!("incident.pg_subscription.conflict.update_origin_differs"),
             Self::UpdateExists => message!("incident.pg_subscription.conflict.update_exists"),
             Self::UpdateMissing => message!("incident.pg_subscription.conflict.update_missing"),
+            Self::UpdateDeleted => message!("incident.pg_subscription.conflict.update_deleted"),
             Self::DeleteOriginDiffers => message!("incident.pg_subscription.conflict.delete_origin_differs"),
             Self::DeleteMissing => message!("incident.pg_subscription.conflict.delete_missing"),
             Self::MultipleUnique => message!("incident.pg_subscription.conflict.multiple_unique_conflicts"),

@@ -245,16 +245,12 @@ fn native_buffer_and_redo_synchronization_waits_keep_their_instrument_class() {
         assert_eq!(mysql.wait_rules.class(name), expected);
         assert_eq!(mysql_wait_category(name), category);
     }
-    assert_eq!(
-        crate::own_policies(&culprit_portable_roster::engine_ids::POSTGRES).wait_rules.class("BufferPin: BufferPin"),
-        Some(WaitClass::Latch)
-    );
-    assert_eq!(
-        crate::own_policies(&culprit_portable_roster::engine_ids::POSTGRES)
-            .wait_rules
-            .commit_stage("BufferPin: BufferPin"),
-        None
-    );
+    // PostgreSQL 19 has a type of its own for what was `LWLock: BufferContent` and `BufferPin: BufferPin` before.
+    let postgres = crate::own_policies(&culprit_portable_roster::engine_ids::POSTGRES);
+    for wait in ["BufferPin: BufferPin", "LWLock: BufferContent", "Buffer: BufferCleanup", "Buffer: BufferExclusive"] {
+        assert_eq!(postgres.wait_rules.class(wait), Some(WaitClass::Latch), "{wait}");
+        assert_eq!(postgres.wait_rules.commit_stage(wait), None, "{wait}");
+    }
 }
 
 #[test]

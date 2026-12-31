@@ -351,10 +351,10 @@ verify: Compare two scans over a stated interval: new errors or waits should sto
 
 id: operational-errors:subscription-sync:sub_items
 title: Logical replication synchronization errors: 5 recorded in the source's history
-summary: sub_items: initial table synchronization failed. A retained error count does not establish that the table is still unsynchronized. Its statistics period is unknown. No comparable counter interval inside the requested period establishes new failures; this is historical information.
+summary: sub_items: the first synchronization of a table or sequence failed. A retained error count does not establish that it is still unsynchronized. Its statistics period is unknown. No comparable counter interval inside the requested period establishes new failures; this is historical information.
 impact: Historical counter
 metric: Source total
-fix: Inspect subscription relation states and the worker's server-log error. Repair permissions, schema or capacity as indicated, then verify affected tables finish synchronization.
+fix: Inspect subscription relation states and the worker's server-log error. Repair permissions, schema or capacity as indicated, then verify that the affected tables and sequences finish synchronization.
 verify: Compare two scans over a stated interval: new errors or waits should stop increasing, and the relevant worker/archive or application operations should succeed. Lifetime totals need not return to zero.
 
 id: operational-errors:standby-conflicts:demo

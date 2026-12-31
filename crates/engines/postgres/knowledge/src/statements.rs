@@ -240,12 +240,14 @@ pub fn catalog(meta: &Metadata) -> Result<&StatementCatalog> {
         .ok_or_else(|| Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")))
 }
 
+const LATER: u32 = u32::MAX;
 /// The columns of `pg_stat_statements` and the versions 1.x of the extension that have them. A profile admits only a view
-/// with all columns of its version, so an incomplete installation never counts as measured.
-/// PostgreSQL 14 brings version 1.9, 15 and 16 bring 1.10, 17 brings 1.11 and 18 brings 1.12.
+/// with all columns of its version, so an incomplete installation never counts as measured. A version that came after the
+/// last one here counts as that one, so a new release of the server is read if it still has all of these columns.
+/// PostgreSQL 15 and 16 bring version 1.10, 17 brings 1.11, 18 brings 1.12 and 19 brings 1.13.
 const GUARDED_COLUMNS: &[(RangeInclusive<u32>, &[&str])] = &[
     (
-        9..=12,
+        9..=LATER,
         &[
             "userid",
             "dbid",
@@ -282,7 +284,7 @@ const GUARDED_COLUMNS: &[(RangeInclusive<u32>, &[&str])] = &[
     ),
     (9..=10, &["blk_read_time", "blk_write_time"]),
     (
-        10..=12,
+        10..=LATER,
         &[
             "temp_blk_read_time",
             "temp_blk_write_time",
@@ -297,7 +299,7 @@ const GUARDED_COLUMNS: &[(RangeInclusive<u32>, &[&str])] = &[
         ],
     ),
     (
-        11..=12,
+        11..=LATER,
         &[
             "shared_blk_read_time",
             "shared_blk_write_time",
@@ -309,10 +311,11 @@ const GUARDED_COLUMNS: &[(RangeInclusive<u32>, &[&str])] = &[
             "minmax_stats_since",
         ],
     ),
-    (12..=12, &["wal_buffers_full", "parallel_workers_to_launch", "parallel_workers_launched"]),
+    (12..=LATER, &["wal_buffers_full", "parallel_workers_to_launch", "parallel_workers_launched"]),
+    (13..=LATER, &["generic_plan_calls", "custom_plan_calls"]),
 ];
 
-/// The columns that this version of the extension has. None for a version that isn't in the list.
+/// The columns that this version of the extension has. None for one before the first in the list.
 pub fn guarded_columns(extension: &str) -> Option<Vec<&'static str>> {
     let minor = extension.strip_prefix("1.")?.parse::<u32>().ok()?;
     let columns: Vec<_> = GUARDED_COLUMNS
@@ -569,7 +572,8 @@ pub(crate) fn shipped_catalog(version: u32) -> StatementCatalog {
         14 => "1.9",
         15 | 16 => "1.10",
         17 => "1.11",
-        _ => "1.12",
+        18 => "1.12",
+        _ => "1.13",
     };
     let (old, oldest) = (version < 140_000, version < 130_000);
     let known = guarded_columns(if old { "1.9" } else { extension }).into_iter().flatten();

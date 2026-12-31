@@ -1,5 +1,5 @@
 //! Native operation counters retain the database scope and clocks of their own sources.
-use crate::{family::iso_micros as iso, maintenance::ArchiveCounters};
+use crate::{family::iso_micros as iso, maintenance::ArchiveCounters, replication_errors::sync_errors_sql};
 use culprit_model::{
     Counter, Result, UtcInstant,
     resources::{FileScope, OperationalCounter, OperationalCounterKind as Kind},
@@ -18,9 +18,13 @@ pub fn archive_query() -> String {
 }
 pub fn subscription_query(version: u32) -> Option<String> {
     (version >= 150_000).then(|| {
-        format!("SELECT sub.subname, st.apply_error_count::float8 AS apply_errors, st.sync_error_count::float8 AS sync_errors, {} AS since
+        format!(
+            "SELECT sub.subname, st.apply_error_count::float8 AS apply_errors, {}::float8 AS sync_errors, {} AS since
  FROM pg_stat_subscription_stats st JOIN pg_subscription sub ON sub.oid = st.subid
- WHERE sub.subdbid = (SELECT oid FROM pg_database WHERE datname = current_database())", iso("st.stats_reset"))
+ WHERE sub.subdbid = (SELECT oid FROM pg_database WHERE datname = current_database())",
+            sync_errors_sql(version, "st"),
+            iso("st.stats_reset")
+        )
     })
 }
 pub fn standby_conflicts_query() -> String {

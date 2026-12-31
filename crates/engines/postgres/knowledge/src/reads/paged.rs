@@ -123,7 +123,7 @@ const CONTEXT_QUERIES: u32 = 5;
 /// The tables or the indexes of a database, in parts if there are many. A database with more than this keeps the first
 /// ones by number, and the capture says how many tables there are.
 ///
-/// On PostgreSQL 14 to 18, 2,000 tables with 6,000 indexes cost up to 0.15 s of CPU for the tables and 0.2 s for the
+/// On PostgreSQL 15 to 18, 2,000 tables with 6,000 indexes cost up to 0.15 s of CPU for the tables and 0.2 s for the
 /// indexes.
 pub(super) const CATALOG_LIMIT: CollectionBudget = CollectionBudget {
     page_rows: 250,
@@ -186,6 +186,14 @@ fn measured_with(page: Recipe) -> Option<Recipe> {
 /// was measured before the approval holds after it.
 fn always_names_its_server(page: Recipe) -> bool {
     matches!(page, Recipe::Operational | Recipe::Replication | Recipe::Sequences | Recipe::Cleanup)
+}
+
+/// Whether a read without an approval names the server that answered. The counters of the statements do it on every release
+/// whose view is known completely, also on one that no approval covers.
+fn names_its_server(page: Recipe, meta: &Metadata) -> bool {
+    always_names_its_server(page)
+        || matches!(page, Recipe::Statements | Recipe::Definitions)
+            && native::statements::validate_guarded_counters(meta, MAX_NATIVE_ENTRIES).is_ok()
 }
 
 /// How many rows of the server a read takes. Only statements share a record with others.
@@ -253,10 +261,7 @@ impl PageRequest {
     }
 
     fn brackets_owner(&self, meta: &Metadata) -> bool {
-        self.budget.max_queries >= OWNER_BRACKETED_SNAPSHOT_QUERIES
-            && (always_names_its_server(self.recipe)
-                || matches!(self.recipe, Recipe::Statements | Recipe::Definitions)
-                    && native::statements::validate_guarded_counters(meta, MAX_NATIVE_ENTRIES).is_ok())
+        self.budget.max_queries >= OWNER_BRACKETED_SNAPSHOT_QUERIES && names_its_server(self.recipe, meta)
     }
 
     async fn acquire(
