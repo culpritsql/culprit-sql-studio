@@ -6,6 +6,7 @@ use crate::{
     read::ReadSession,
     scripted_tds::{DONE, batch, login, reply},
 };
+use culprit_model::statement_end::LeftBehind;
 use culprit_protocol::{CollectionBudget, SourceShutdown};
 use std::sync::atomic::{AtomicU32, Ordering};
 use tokio::{io::AsyncReadExt, net::TcpListener};
@@ -24,7 +25,9 @@ fn pool(listener: &TcpListener) -> Arc<Pool> {
 /// The error of a read of a collector or of a statement that a person started.
 async fn stopped(pool: &Arc<Pool>, person: bool) -> Error {
     if person {
-        return until_settled(pool, LIMIT, |_, _| Box::pin(std::future::pending::<Answer<()>>())).await.unwrap_err();
+        return until_settled(pool, LIMIT, LeftBehind::OnlyRead, |_, _| Box::pin(std::future::pending::<Answer<()>>()))
+            .await
+            .unwrap_err();
     }
     let budget = CollectionBudget { total_timeout_ms: LIMIT.as_millis() as u32, ..Default::default() };
     let mut reader = ReadSession::new(pool.clone(), budget);
@@ -70,7 +73,9 @@ async fn a_person_who_leaves_during_the_login_leaves_nothing_behind() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let pool = pool(&listener);
     for asks in [false, true] {
-        let read = until_settled(&pool, 100 * LIMIT, |_, _| Box::pin(std::future::pending::<Answer<()>>()));
+        let read = until_settled(&pool, 100 * LIMIT, LeftBehind::OnlyRead, |_, _| {
+            Box::pin(std::future::pending::<Answer<()>>())
+        });
         if asks {
             let stopped = culprit_read::stoppable(tokio::time::sleep(LIMIT), read);
             let answer = tokio::time::timeout(Duration::from_secs(5), stopped).await.unwrap();

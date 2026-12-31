@@ -337,17 +337,19 @@ async fn live_ysql_statement_of_a_person_is_told_as_it_ended_although_the_server
         alters,
     );
     let (limit, preview) = (culprit_model::limits::QUERY_TIMEOUT, culprit_model::limits::PREVIEW_TIMEOUT);
-    let ours = |stop: CollectionStop| shown_error(&stop.error());
+    // The answer "cancelled" can come after the storage has written a row, so nothing is said to be proven.
+    let check = "The change may have been made, all of it or a part. Check that before you run it again.";
+    let by_the_person = format!("The statement was stopped before it had finished. {check}");
+    let by_us = format!("The statement was still running after 30.0 s, so Culprit stopped it. {check}");
     // The server itself ends the read at its limit, and a request to stop looks the same there.
-    let servers = format!(
-        "Database operation failed: Other failure (code 57014) {}",
-        culprit_model::t!("provider.pgwire.error.timeout_hint")
-    );
+    let by_the_server = "The statement was still running after 5.0 s, so the server stopped it (code 57014). \
+                         Use a more selective query, or try again."
+        .to_owned();
     // Our own stop comes one second after the server's limit, also when the server is in the second run by then.
     for (told, stop, words, longest) in [
-        (&stopped, CollectionStop::Cancelled, ours(CollectionStop::Cancelled), Duration::from_secs(15)),
-        (&late, CollectionStop::TimedOut, ours(CollectionStop::TimedOut), limit + Duration::from_secs(5)),
-        (&read, CollectionStop::TimedOut, servers, preview + Duration::from_secs(3)),
+        (&stopped, CollectionStop::Cancelled, by_the_person, Duration::from_secs(15)),
+        (&late, CollectionStop::TimedOut, by_us, limit + Duration::from_secs(5)),
+        (&read, CollectionStop::TimedOut, by_the_server, preview + Duration::from_secs(3)),
     ] {
         assert_eq!((told.stop, told.rows, &told.words), (Some(stop), 0, &words));
         assert!(told.took < longest, "{stop:?} after {:?}", told.took);

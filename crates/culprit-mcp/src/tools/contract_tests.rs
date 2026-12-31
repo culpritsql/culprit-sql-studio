@@ -10,6 +10,7 @@ use culprit_model::{
 };
 use culprit_workspace::{AuditOutcome, NewConnection};
 use rmcp::model::{CallToolResult, JsonObject};
+use std::time::Duration;
 
 #[path = "../../../../tests/support/disclosure_event.rs"]
 mod disclosure_event;

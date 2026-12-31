@@ -1,7 +1,7 @@
 //! PostgreSQL's and YugabyteDB's side of the interruption suite. They speak the same protocol.
-use super::{ENGINE, Provider};
+use super::{ENGINE, Provider, STOPPED_CHANGE};
 use crate::interruptions::{Behavior, Engine, Event, TABLE, interruptions};
-use culprit_model::{Result, interactive::ExplainMode};
+use culprit_model::{Result, interactive::ExplainMode, statement_end::LeftBehind};
 use culprit_pgwire::scripted_server::{Reply, Server};
 use culprit_protocol::{SourceShutdown, connection::ConnectionSpec};
 
@@ -52,6 +52,10 @@ impl Engine for Scripted {
         Call::Explain(ExplainMode::Estimated),
         Call::Explain(ExplainMode::Analyze),
     ];
+
+    fn leaves(call: Call) -> LeftBehind {
+        if matches!(call, Call::Execute) { STOPPED_CHANGE } else { LeftBehind::OnlyRead }
+    }
 
     async fn start(behavior: Behavior) -> Self {
         let server = Server::start(script(behavior)).await;

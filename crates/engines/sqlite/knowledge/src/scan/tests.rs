@@ -1,5 +1,6 @@
 use super::*;
 use crate::catalog::{IndexKey, ObjectKind};
+use culprit_model::error::DatabaseCode;
 
 fn index(origin: IndexOrigin, without_rowid: bool, bytes: Option<f64>) -> IndexStat {
     let key = IndexKey { ordinal: 0, column: Some("code".into()), column_id: 0, descending: false, collation: None };
@@ -17,10 +18,10 @@ fn index(origin: IndexOrigin, without_rowid: bool, bytes: Option<f64>) -> IndexS
 #[test]
 fn a_whole_file_that_took_too_long_is_told_apart_from_a_failed_read() {
     let why = |error: Error| whole_file_stopped(&error).render();
-    assert_eq!(
-        why(Error::new(ErrorCode::Timeout, "")),
-        "reading every page stopped (the sqlite statement was cancelled or reached its execution deadline)"
-    );
+    assert_eq!(why(Error::new(ErrorCode::Timeout, "")), "reading every page took longer than its time limit");
+    let locked = Error::database(ErrorCode::Timeout, DatabaseFailure::Contention, Some(DatabaseCode::Number(5)));
+    let locked = why(locked);
+    assert!(locked.starts_with("reading every page stopped (") && locked.contains("(code 5)"), "{locked}");
     assert_eq!(why(Error::new(ErrorCode::QueryFailed, "disk error")), "reading every page stopped (disk error)");
 }
 

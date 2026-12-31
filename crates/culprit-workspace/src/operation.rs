@@ -4,7 +4,7 @@
 use culprit_model::{
     error::Result,
     error_detail::CollectionStop,
-    limits::{QUERY_TIMEOUT, SETTLEMENT_ALLOWANCE, timeout_error},
+    limits::{QUERY_TIMEOUT, SETTLEMENT_ALLOWANCE},
 };
 use culprit_read::Unanswered;
 use std::{future::Future, sync::Arc, time::Duration};
@@ -73,21 +73,38 @@ async fn run_blocking<T: Send + 'static>(
 // Each of the next four takes a whole read. If it stayed in their futures, every function that waits for one of them would
 // carry copies of all its state on the stack. So the read moves to the heap when they are called, not when they run.
 
-/// A statement whose provider stops it at `limit`. The provider is dropped only when its proof of that is overdue.
+/// A statement of a person, whose provider stops it at `limit`. The provider is dropped only when its proof of that is
+/// overdue. Then nobody knows whether the statement still runs, and that is what the person has to read.
 pub(crate) fn statement<T>(
     limit: Duration,
     future: impl Future<Output = Result<T>>,
 ) -> impl Future<Output = Result<T>> {
-    within(limit + SETTLEMENT_ALLOWANCE, future)
+    let unproven = CollectionStop::CancellationUnconfirmed;
+    or_without_answer(ended_by(limit + SETTLEMENT_ALLOWANCE, unproven, future), unproven)
 }
 
 pub(crate) fn within<T>(timeout: Duration, future: impl Future<Output = Result<T>>) -> impl Future<Output = Result<T>> {
-    let future = Box::pin(future);
-    while_wanted(async move { tokio::time::timeout(timeout, future).await.map_err(|_| timeout_error())? })
+    while_wanted(ended_by(timeout, CollectionStop::TimedOut, future))
 }
 
 /// A caller who asks for a stop gets the provider's own answer, for as long as a server may take to confirm it.
 pub(crate) fn while_wanted<T>(future: impl Future<Output = Result<T>>) -> impl Future<Output = Result<T>> {
+    or_without_answer(future, CollectionStop::Cancelled)
+}
+
+fn ended_by<T>(
+    timeout: Duration,
+    otherwise: CollectionStop,
+    future: impl Future<Output = Result<T>>,
+) -> impl Future<Output = Result<T>> {
+    let future = Box::pin(future);
+    async move { tokio::time::timeout(timeout, future).await.map_err(|_| otherwise.error())? }
+}
+
+fn or_without_answer<T>(
+    future: impl Future<Output = Result<T>>,
+    otherwise: CollectionStop,
+) -> impl Future<Output = Result<T>> {
     let future = Box::pin(future);
     async move {
         let unanswered = Unanswered::begin();
@@ -98,7 +115,7 @@ pub(crate) fn while_wanted<T>(future: impl Future<Output = Result<T>>) -> impl F
         tokio::select! {
             biased;
             result = future => result,
-            () = without_answer => Err(CollectionStop::Cancelled.error()),
+            () = without_answer => Err(otherwise.error()),
         }
     }
 }
@@ -194,8 +211,15 @@ mod tests {
         assert_eq!(began.elapsed(), SETTLEMENT_ALLOWANCE);
         assert!(dropped.load(Ordering::Acquire));
 
+        // Nobody can say whether a statement of a person has ended then.
+        let deaf = || statement(QUERY_TIMEOUT, std::future::pending());
+        assert_eq!(unwanted(deaf()).await, CollectionStop::CancellationUnconfirmed);
+        let late: Result<()> = deaf().await;
+        assert_eq!(CollectionStop::from_error(&late.unwrap_err()), CollectionStop::CancellationUnconfirmed);
+
+        let began = tokio::time::Instant::now();
         assert_eq!(unwanted(unless_stopped(std::future::pending())).await, CollectionStop::Cancelled);
-        assert_eq!(began.elapsed(), SETTLEMENT_ALLOWANCE, "nothing was sent, so nobody waits");
+        assert_eq!(began.elapsed(), Duration::ZERO, "nothing was sent, so nobody waits");
     }
 
     #[tokio::test]

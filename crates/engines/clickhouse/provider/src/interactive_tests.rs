@@ -8,7 +8,7 @@ use crate::{
     interruptions::{Behavior, Engine, Event, TABLE, interruptions},
 };
 use culprit_clickhouse_knowledge::reads::Session as _;
-use culprit_model::{Result, interactive::ExplainMode, limits};
+use culprit_model::{Result, interactive::ExplainMode, limits, statement_end::LeftBehind};
 use culprit_protocol::{
     CollectionBudget, CollectionStop, SourceShutdown,
     connection::ConnectionSpec,
@@ -165,6 +165,10 @@ impl Engine for Scripted {
     fn can_happen(behavior: Behavior, _call: Call) -> bool {
         // The limits travel in the same request as the statement, so refusing them refuses the statement.
         behavior != Behavior::RefuseLimits
+    }
+
+    fn leaves(_: Call) -> LeftBehind {
+        LeftBehind::OnlyRead
     }
 
     async fn start(behavior: Behavior) -> Self {

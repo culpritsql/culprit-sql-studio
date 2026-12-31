@@ -162,7 +162,7 @@ async fn a_session_that_ended_keeps_saying_why() {
         let (ended, socket) = tokio::join!(reader.query("SELECT 1", 1), server);
         let ended = ended.err().unwrap();
         let expected = if answered {
-            FailureClass::Database { kind: DatabaseFailure::Other, code: DatabaseCode::sql_state("57014") }
+            FailureClass::Database { kind: DatabaseFailure::Cancelled, code: DatabaseCode::sql_state("57014") }
         } else {
             assert_eq!(CollectionStop::from_error(&ended), CollectionStop::CancellationUnconfirmed);
             FailureClass::Database { kind: DatabaseFailure::Unavailable, code: None }
@@ -264,6 +264,15 @@ async fn an_application_session_goes_on_after_a_statement_that_ran_out_of_time()
         assert!(sent[0].starts_with("SET default_transaction_read_only = on") && sent[1].contains("slow"), "{sent:?}");
         if confirmed {
             assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut, "{reply:?}");
+            if limit == long {
+                let kind = culprit_model::error::DatabaseFailure::Cancelled;
+                let class = error.diagnostic().unwrap().class;
+                assert!(
+                    matches!(class, Some(culprit_model::error::FailureClass::Database { kind: said, .. }) if said == kind),
+                    "{class:?}"
+                );
+                assert_eq!(error.hint.unwrap(), culprit_model::t!("provider.pgwire.error.cancelled_hint"));
+            }
             assert!(next.unwrap().is_empty());
             assert_eq!(reader.connection_generation(), Some(2));
             assert_eq!(sent.len(), 4, "{sent:?}");
@@ -295,6 +304,7 @@ async fn a_session_goes_on_after_a_statement_that_the_server_ended_at_its_own_li
     let mut reader = ReadSession::new(crate::connect::loopback(server.port), budget.clone());
     let late = reader.query("slow", 1).await.unwrap_err();
     assert_eq!(CollectionStop::from_error(&late), CollectionStop::TimedOut);
+    assert_eq!(late.hint.unwrap(), culprit_model::t!("provider.pgwire.error.at_its_limit_hint"));
     assert_eq!(reader.connection_generation(), Some(1));
     assert!(reader.query("next", 1).await.unwrap().is_empty());
     assert_eq!(reader.connection_generation(), Some(1));

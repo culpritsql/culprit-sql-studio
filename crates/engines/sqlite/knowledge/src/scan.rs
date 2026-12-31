@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use culprit_model::{
     Capability, Coverage, DatabaseIdentity, DatabaseLocation, Error, ErrorCode, Result, ServerInfo, UtcInstant,
     catalog::{ColumnInfo, ForeignKey, IndexStat, TableStat},
+    error::{DatabaseFailure, FailureClass},
     i18n::Message,
     snapshot::{Environment, SnapshotBase, SnapshotBaseFields},
     snapshot_options::SnapshotOptions,
@@ -297,7 +298,13 @@ pub fn acquire(
 
 /// Why a read of the whole file has no result.
 pub fn whole_file_stopped(error: &Error) -> Message {
-    if error.code == ErrorCode::Timeout {
+    let class = error.diagnostic().and_then(|diagnostic| diagnostic.class);
+    // A locked file has the same code, but another reason.
+    let is_locked = matches!(
+        class,
+        Some(FailureClass::Database { kind: DatabaseFailure::Timeout | DatabaseFailure::Contention, .. })
+    );
+    if error.code == ErrorCode::Timeout && !is_locked {
         culprit_model::message!("provider.sqlite.sizes.reading_interrupted")
     } else {
         culprit_model::message!("provider.sqlite.sizes.reading_stopped", error = error.message_source())

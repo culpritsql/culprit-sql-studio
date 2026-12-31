@@ -67,8 +67,6 @@
   "mcp.error.read_only_hint": "Send a single SELECT; Culprit never runs writes, DDL or procedure calls for agents",
   "mcp.error.session_failed": "The MCP session ended unexpectedly.",
   "mcp.error.store_unavailable": "Culprit could not read the connection store.",
-  "mcp.error.timeout": "The statement ran longer than 30 seconds and was cancelled",
-  "mcp.error.timeout_hint": "Narrow it down, e.g. with TOP/LIMIT or a more selective filter",
   "mcp.error.unknown_tool": "No tool named '{name}'",
   "mcp.error.unknown_tool_hint": "Call tools/list for the tools",
   "mcp.error.window_conflict": "Give window or window_days, not both.",

@@ -3,7 +3,7 @@ use crate::{
     FileReadObservation, FileReadObserver, SqliteProvider,
     interruptions::{Behavior, Engine, Event, TABLE, interruptions},
 };
-use culprit_model::{Result, interactive::ExplainMode};
+use culprit_model::{Result, interactive::ExplainMode, statement_end::LeftBehind};
 use culprit_protocol::{SourceShutdown, connection::ConnectionSpec};
 use rusqlite::Connection;
 use std::{
@@ -63,6 +63,10 @@ impl Engine for Scripted {
             // SQLite runs inside this process. There is no connection to lose, and an interrupt always ends a query.
             Behavior::LoseConnection | Behavior::LoseAfterRow | Behavior::NeverConfirm => false,
         }
+    }
+
+    fn leaves(_: Call) -> LeftBehind {
+        LeftBehind::OnlyRead
     }
 
     async fn start(behavior: Behavior) -> Self {

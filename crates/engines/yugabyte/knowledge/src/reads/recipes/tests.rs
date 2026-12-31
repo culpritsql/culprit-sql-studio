@@ -80,7 +80,7 @@ impl QueryRead for Session {
             return Err(CollectionStop::TimedOut.error());
         }
         let ended_by_the_server = DatabaseCode::sql_state("57014");
-        Err(Error::database(ErrorCode::Timeout, DatabaseFailure::Other, ended_by_the_server))
+        Err(Error::database(ErrorCode::Timeout, DatabaseFailure::Timeout, ended_by_the_server))
     }
     async fn query_array_rows(&mut self, sql: &str, _: ArrayParameter, limit: usize) -> Result<Vec<Row>> {
         self.query(sql, limit).await

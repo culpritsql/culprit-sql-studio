@@ -21,6 +21,7 @@ use culprit_model::plan::WireDepth;
 use culprit_model::plan::WireShape;
 use culprit_model::{
     error::{Error, ErrorCode, Result},
+    error_detail::CollectionStop,
     limits::{OperationGuard, QUERY_TIMEOUT},
     plan::{
         digest,
@@ -462,7 +463,7 @@ fn archive_reader_failure() -> HttpResponse {
 }
 
 fn archive_reader_error(error: &Error) -> HttpResponse {
-    use culprit_model::{error::ErrorDetail, error_detail::CollectionStop};
+    use culprit_model::error::ErrorDetail;
 
     if error.detail == Some(ErrorDetail::CollectionStopped(CollectionStop::TimedOut)) {
         return json_error(504, &CollectionStop::TimedOut.error());
@@ -498,7 +499,7 @@ async fn run_blocking<T: Send + 'static>(
     let handle = guard.handle();
     let permit = tokio::select! {
         biased;
-        _ = cancellation.cancelled() => return Err(culprit_model::limits::timeout_error()),
+        _ = cancellation.cancelled() => return Err(CollectionStop::Cancelled.error()),
         permit = tokio::time::timeout(handle.remaining(), BLOCKING_TASKS.acquire()) => permit
             .map_err(|_| Error::new(ErrorCode::Timeout, t!("engine.operation.busy")))?
             .map_err(|_| Error::internal(t!("engine.operation.unavailable")))?,
@@ -509,7 +510,7 @@ async fn run_blocking<T: Send + 'static>(
         language.run(move || {
             let _permit = permit;
             let check = || {
-                if cancellation.is_cancelled() { Err(culprit_model::limits::timeout_error()) } else { handle.check() }
+                if cancellation.is_cancelled() { Err(CollectionStop::Cancelled.error()) } else { handle.check() }
             };
             check()?;
             let result = work();
@@ -554,7 +555,7 @@ mod tests {
         let cancelled = CancellationToken::new();
         cancelled.cancel();
         let skipped = run_blocking::<()>(&cancelled, || panic!("cancelled before admission")).await;
-        assert_eq!(skipped.unwrap_err().code, ErrorCode::Timeout);
+        assert_eq!(CollectionStop::from_error(&skipped.unwrap_err()), CollectionStop::Cancelled);
 
         let cancellation = CancellationToken::new();
         let child = cancellation.child_token();
@@ -573,7 +574,7 @@ mod tests {
         tokio::task::yield_now().await;
         assert!(!task.is_finished(), "the worker still owns its permit");
         release.send(()).unwrap();
-        assert_eq!(task.await.unwrap().unwrap_err().code, ErrorCode::Timeout);
+        assert_eq!(CollectionStop::from_error(&task.await.unwrap().unwrap_err()), CollectionStop::Cancelled);
     }
 
     type IncidentReply = dyn Fn(IncidentTime<'_>) -> Result<IncidentReadReport> + Send + Sync;
@@ -1403,10 +1404,8 @@ mod tests {
             assert_eq!(reader.fleet_reads.load(Ordering::SeqCst), 1);
             assert_eq!(reply.body, archive_reader_failure().body);
         }
-        let reader = Arc::new(StubReader {
-            fleet_error: Some(|| culprit_model::error_detail::CollectionStop::TimedOut.error()),
-            ..Default::default()
-        });
+        let reader =
+            Arc::new(StubReader { fleet_error: Some(|| CollectionStop::TimedOut.error()), ..Default::default() });
         let app = web_app(
             reader,
             test_options(),

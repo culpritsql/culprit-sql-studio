@@ -614,7 +614,7 @@ pub fn map_error(error: tokio_postgres::Error) -> Error {
     let (business_code, hint) = match code {
         "28P01" | "28000" => (ErrorCode::AuthFailed, Some(message!("provider.pgwire.error.auth_hint"))),
         "42501" => (ErrorCode::PermissionDenied, Some(message!("provider.pgwire.error.permission_hint"))),
-        "57014" => (ErrorCode::Timeout, Some(message!("provider.pgwire.error.timeout_hint"))),
+        CANCELLED => (ErrorCode::Timeout, Some(message!("provider.pgwire.error.timeout_hint"))),
         "55P03" => (ErrorCode::Timeout, Some(message!("provider.pgwire.error.lock_timeout_hint"))),
         "3D000" => (ErrorCode::NotFound, Some(message!("provider.pgwire.error.database_hint"))),
         "53300" => (ErrorCode::ConnectionFailed, Some(message!("provider.pgwire.error.no_slots_hint"))),
@@ -629,6 +629,22 @@ pub fn map_error(error: tokio_postgres::Error) -> Error {
         Some(hint) => safe.with_hint(hint),
         None => safe,
     }
+}
+
+/// A server says with this code that a statement reached its time limit, and also that somebody asked to stop it.
+const CANCELLED: &str = "57014";
+
+pub(crate) fn is_cancelled_there(error: &Error) -> bool {
+    error.diagnostic().and_then(|diagnostic| diagnostic.native_code()) == DatabaseCode::sql_state(CANCELLED)
+}
+
+/// Words for a read of Culprit's own that ended with this code. Only the time that it ran tells the two apart.
+pub(crate) fn told_by_its_time(ended: Error, at_its_limit: bool) -> Error {
+    let (kind, hint) = match at_its_limit {
+        true => (DatabaseFailure::Timeout, message!("provider.pgwire.error.at_its_limit_hint")),
+        false => (DatabaseFailure::Cancelled, message!("provider.pgwire.error.cancelled_hint")),
+    };
+    ended.as_database_failure(kind).with_hint(hint)
 }
 
 /// The same for a statement that Culprit wrote. A function that isn't there is one that this server doesn't have, and

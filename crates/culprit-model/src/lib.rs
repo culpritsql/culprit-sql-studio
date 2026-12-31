@@ -113,6 +113,8 @@ pub mod snapshot_options;
 #[cfg(not(culprit_browser_catalog))]
 pub mod span;
 pub mod sql;
+#[cfg(not(culprit_browser_catalog))]
+pub mod statement_end;
 pub mod statement_metrics;
 #[cfg(not(culprit_browser_catalog))]
 pub mod storage_summary;

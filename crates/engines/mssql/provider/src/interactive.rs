@@ -4,7 +4,11 @@ use crate::{
     failure::{Answer, Failure},
     stop,
 };
-use culprit_model::{Result, i18n::LanguageContext};
+use culprit_model::{
+    Result,
+    i18n::LanguageContext,
+    statement_end::{LeftBehind, PersonsStatement},
+};
 use culprit_protocol::{CollectionStop, SourceShutdown, confirm_shutdown};
 use culprit_read::{Connecting, Ended, ReadWork, until_ended};
 use futures_util::future::BoxFuture;
@@ -37,10 +41,12 @@ impl Progress {
 
 /// Connect and run `work` within `limit`, in a task that owns the session. Dropping the caller stops the statement on
 /// the server. Nobody waits for the proof then, so this provider stays closed, unless no statement had been sent yet.
-/// A caller who asks for a stop waits for the proof.
+/// A caller who asks for a stop waits for the proof. `left`: what a stopped statement leaves. SQL Server confirms that nothing
+/// runs any more, but not whether the statement was done before.
 pub(crate) async fn until_settled<T: Send + 'static>(
     pool: &Arc<Pool>,
     limit: Duration,
+    left: LeftBehind,
     work: impl for<'a> FnOnce(&'a mut MsClient, &'a Progress) -> BoxFuture<'a, Answer<T>> + Send + 'static,
 ) -> Result<T> {
     if let Some(observer) = &pool.observation {
@@ -54,7 +60,8 @@ pub(crate) async fn until_settled<T: Send + 'static>(
     // The pool holds the SSH route, which has to outlive the caller until the server has answered.
     let pool = pool.clone();
     let task = tokio::spawn(async move {
-        let (result, shutdown) = language.run_async(settle(pool, connecting, &worker, limit, work, cancelled)).await;
+        let (result, shutdown) =
+            language.run_async(settle(pool, connecting, &worker, (limit, left), work, cancelled)).await;
         worker.complete(shutdown);
         (result, shutdown)
     });
@@ -68,7 +75,7 @@ async fn settle<T: Send>(
     pool: Arc<Pool>,
     connecting: Connecting,
     worker: &ReadWork,
-    limit: Duration,
+    (limit, left): (Duration, LeftBehind),
     work: impl for<'a> FnOnce(&'a mut MsClient, &'a Progress) -> BoxFuture<'a, Answer<T>> + Send,
     mut cancelled: oneshot::Receiver<()>,
 ) -> (Result<T>, SourceShutdown) {
@@ -90,6 +97,7 @@ async fn settle<T: Send>(
     };
     let progress = Progress::default();
     let limit = limit.saturating_sub(started.elapsed());
+    let sent = PersonsStatement::sent_now(limit);
     let stopping = || {
         progress.stopping.store(true, Ordering::Relaxed);
         progress.rows.load(Ordering::Relaxed)
@@ -99,7 +107,7 @@ async fn settle<T: Send>(
         // A statement that finishes while it is stopped keeps its result: it may have committed a change.
         Ended::Itself(answer) | Ended::Stopped(_, Some(answer @ Ok(_))) => answer,
         Ended::Unsent(reason) => return (Err(reason.error()), SourceShutdown::Quiescent),
-        Ended::Stopped(reason, _) => Err(Failure::Unsettled(reason.error())),
+        Ended::Stopped(reason, _) => Err(Failure::Unsettled(sent.ended(reason.error(), false, left))),
     };
     // Without a complete answer, only the acknowledgement proves that nothing runs. It comes after every row
     // SQL Server had already sent, which can be several megabytes.

@@ -104,12 +104,18 @@ impl ReadTask {
                 outcome.failed = result.is_err();
                 outcome.timed_out |= timed_out;
                 outcome.unconfirmed = !confirmed;
-                // The server has the same answer for its own time limit and for a request to stop. Before that limit
-                // somebody else sent one, and another one could still arrive and hit the next statement.
-                let interrupted = started.elapsed() < self.request.server_limit
-                    && result.as_ref().err().is_some_and(|error| {
-                        error.sql_state.as_ref() == Some(&tokio_postgres::error::SqlState::QUERY_CANCELED)
-                    });
+                let at_its_limit = started.elapsed() >= self.request.server_limit;
+                let cancelled =
+                    result.as_ref().err().is_some_and(|failure| crate::connect::is_cancelled_there(&failure.error));
+                let result = result.map_err(|mut failure| {
+                    if cancelled {
+                        failure.error = crate::connect::told_by_its_time(failure.error, at_its_limit);
+                    }
+                    failure
+                });
+                // Somebody else asked the server to stop it, and another request could still arrive and hit the next
+                // statement.
+                let interrupted = cancelled && !at_its_limit;
                 return TaskResult { result, confirmed, interrupted, outcome };
             }
         };

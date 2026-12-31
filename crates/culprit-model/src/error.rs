@@ -355,6 +355,14 @@ impl Error {
         Self::new(code, message).with_class(FailureClass::Database { kind, code: native_code })
     }
 
+    /// The same answer of the database in another class, for whoever knows more than its code says.
+    pub fn as_database_failure(self, kind: DatabaseFailure) -> Self {
+        let code = self.diagnostic().and_then(ErrorDiagnostic::native_code);
+        let class = Self::database(self.code, kind, code);
+        let words = class.message_source();
+        self.with_class(FailureClass::Database { kind, code }).with_message(words)
+    }
+
     /// Retain a database driver's text for an authorized, immediate operation response.
     pub fn attach_native_detail(mut self, text: String) -> Self {
         if matches!(self.diagnostic().and_then(|diagnostic| diagnostic.class), Some(FailureClass::Database { .. })) {

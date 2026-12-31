@@ -218,7 +218,7 @@ impl QueryRead for Held {
 /// What the server answers to a statement that it ended at its own time limit.
 fn out_of_time() -> Error {
     use culprit_model::error::{DatabaseCode, DatabaseFailure};
-    Error::database(ErrorCode::Timeout, DatabaseFailure::Other, DatabaseCode::sql_state("57014"))
+    Error::database(ErrorCode::Timeout, DatabaseFailure::Timeout, DatabaseCode::sql_state("57014"))
 }
 
 /// The history takes by far the longest. Without it the list of the jobs still says which one failed last.

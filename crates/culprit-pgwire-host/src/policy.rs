@@ -63,6 +63,8 @@ pub struct WirePolicy {
     /// Errors after which a session that goes on after a stopped read sends a read without a parameter once more, if no row
     /// had arrived.
     pub once_more_after: &'static [&'static str],
+    /// Whether the server's answer that it cancelled this statement proves that nothing of it was written.
+    pub undone_if_cancelled: fn(&str) -> bool,
     pub entra_host_refusal: fn() -> Error,
     /// What a login needs to be let into a database.
     pub database_access: &'static [DeclaredRight],
@@ -126,6 +128,7 @@ pub(crate) fn fixture(id: EngineId) -> &'static WirePolicy {
         own_setting: None,
         before_each_read: None,
         once_more_after: &[],
+        undone_if_cancelled: |statement| !statement.starts_with("CALL"),
         entra_host_refusal: host_refused,
         database_access: &[DeclaredRight::everywhere("ENTER")],
         plan: PLAN,
@@ -137,6 +140,7 @@ pub(crate) fn fixture(id: EngineId) -> &'static WirePolicy {
         own_setting: Some("SELECT own"),
         before_each_read: Some(crate::connect::READ_ONLY),
         once_more_after: &["XX000"],
+        undone_if_cancelled: |_| false,
         entra_host_refusal: host_refused,
         database_access: &[DeclaredRight::everywhere("ENTER")],
         plan: PLAN,

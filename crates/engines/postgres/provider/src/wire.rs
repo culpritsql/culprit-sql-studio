@@ -109,6 +109,7 @@ pub(crate) static POLICY: WirePolicy = WirePolicy {
     own_setting: None,
     before_each_read: None,
     once_more_after: &[],
+    undone_if_cancelled: culprit_postgres_knowledge::interactive::is_undone_if_cancelled,
     entra_host_refusal,
     database_access: culprit_postgres_knowledge::family::rights::DATABASE_ACCESS,
     plan: PlanPolicy {

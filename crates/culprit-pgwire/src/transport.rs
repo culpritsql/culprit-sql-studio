@@ -318,7 +318,12 @@ impl SettledClient {
         let result = match stop.until_answered(&mut work).await {
             // It may have committed a change, so a statement that finishes now keeps its result.
             Ok(Ok(value)) => Ok(value),
-            _ => Err(reason.error()),
+            // What the server answered shows whether it undid a change.
+            Ok(Err(answer)) => Err(match answer.diagnostic().and_then(|diagnostic| diagnostic.class) {
+                Some(class) => reason.error().with_class(class),
+                None => reason.error(),
+            }),
+            Err(_) => Err(reason.error()),
         };
         Outcome { result, stopped: true }
     }

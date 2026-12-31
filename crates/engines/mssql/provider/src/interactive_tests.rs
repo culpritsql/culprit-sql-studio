@@ -8,6 +8,7 @@ use culprit_model::{
     Result,
     error::{DatabaseCode, ErrorCode},
     interactive::ExplainMode,
+    statement_end::LeftBehind,
 };
 use culprit_protocol::{CollectionStop, SourceShutdown};
 use std::{
@@ -202,6 +203,10 @@ impl Engine for Scripted {
         Call::Explain(ExplainMode::Analyze),
         Call::StatementTypes,
     ];
+
+    fn leaves(call: Call) -> LeftBehind {
+        if matches!(call, Call::Execute | Call::Change) { LeftBehind::Unknown } else { LeftBehind::OnlyRead }
+    }
 
     async fn start(behavior: Behavior) -> Self {
         server(behavior, Rows::None).await

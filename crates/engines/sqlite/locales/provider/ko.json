@@ -1,8 +1,10 @@
 {
   "_meta": {
     "source_hashes": {
-      "provider.sqlite.error.task_stopped": "da14d235811f992e43bee5034a3be1e0dd588578f6ea727feaac11e81bc598a9"
+      "provider.sqlite.error.task_stopped": "da14d235811f992e43bee5034a3be1e0dd588578f6ea727feaac11e81bc598a9",
+      "provider.sqlite.sizes.reading_interrupted": "6e967b06dbaff47212a85979157908ab1cf9dd57f6b63978d1f357e74dfda770"
     }
   },
-  "provider.sqlite.error.task_stopped": "SQLite 작업이 중단되었습니다"
+  "provider.sqlite.error.task_stopped": "SQLite 작업이 중단되었습니다",
+  "provider.sqlite.sizes.reading_interrupted": "모든 페이지를 읽는 데 제한 시간보다 오래 걸렸습니다"
 }

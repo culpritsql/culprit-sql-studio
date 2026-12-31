@@ -165,6 +165,7 @@ use culprit_model::{
     interactive::{ExplainMode, ResultSet},
     limits::{OBSERVE_TIMEOUT, PREVIEW_TIMEOUT, QUERY_TIMEOUT},
     snapshot_options::SnapshotOptions,
+    statement_end::LeftBehind,
 };
 use culprit_mssql_knowledge::activity::{live::LiveReading, locks::waited};
 use culprit_protocol::{SessionActionOutcome, SessionActionTarget, connection::ConnectionSpec};
@@ -429,7 +430,7 @@ impl MssqlProvider {
     pub async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<mssql::MssqlPlan> {
         let sql = sql.to_owned();
         let within = if mode == ExplainMode::Analyze { QUERY_TIMEOUT } else { OBSERVE_TIMEOUT };
-        interactive::until_settled(&self.pool, within, move |client, progress| {
+        interactive::until_settled(&self.pool, within, LeftBehind::OnlyRead, move |client, progress| {
             Box::pin(async move {
                 match mode {
                     ExplainMode::Estimated => statement::estimated_plan(client, &sql, progress).await,
@@ -541,7 +542,7 @@ impl MssqlProvider {
 
     async fn read_only(&self, sql: &str, limit: usize, within: std::time::Duration) -> Result<ResultSet> {
         let sql = culprit_model::sql::read_only_statement_for_grammar(sql, self.pool.engine())?.to_owned();
-        interactive::until_settled(&self.pool, within, move |client, progress| {
+        interactive::until_settled(&self.pool, within, LeftBehind::OnlyRead, move |client, progress| {
             Box::pin(async move { statement::run_read_only(client, &sql, limit, progress).await })
         })
         .await
@@ -549,7 +550,7 @@ impl MssqlProvider {
 
     pub async fn statement_types(&self, sql: &str) -> Result<Option<Vec<String>>> {
         let sql = sql.to_owned();
-        interactive::until_settled(&self.pool, OBSERVE_TIMEOUT, move |client, progress| {
+        interactive::until_settled(&self.pool, OBSERVE_TIMEOUT, LeftBehind::OnlyRead, move |client, progress| {
             Box::pin(async move { statement::statement_types(client, &sql, progress).await })
         })
         .await
@@ -560,7 +561,7 @@ impl MssqlProvider {
     pub async fn execute(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         let returns_rows = statement::returns_rows(sql, self.pool.engine());
         let sql = sql.to_owned();
-        interactive::until_settled(&self.pool, QUERY_TIMEOUT, move |client, progress| {
+        interactive::until_settled(&self.pool, QUERY_TIMEOUT, LeftBehind::Unknown, move |client, progress| {
             Box::pin(async move {
                 if !returns_rows {
                     // "2 rows changed, committed." — the same words MySQL and PostgreSQL use.

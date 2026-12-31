@@ -23,6 +23,10 @@ pub(crate) static POLICY: WirePolicy = WirePolicy {
     before_each_read: Some(culprit_pgwire_host::connect::READ_ONLY),
     // What the server would have repeated: a table that is gone since the read began, and a read that has to start again.
     once_more_after: &["XX000", "40001"],
+    // A change of one row isn't a transaction of its own: the storage writes it at once. YSQL looks for a request to stop only
+    // when the storage has answered, and then says "cancelled" about a row that is written.
+    // https://github.com/yugabyte/yugabyte-db/blob/v2026.1.2.0/src/yb/yql/pggate/pg_client.cc (DoSyncRPCImpl)
+    undone_if_cancelled: |_| false,
     entra_host_refusal,
     database_access: culprit_yugabyte_knowledge::family::rights::DATABASE_ACCESS,
     plan: PlanPolicy {

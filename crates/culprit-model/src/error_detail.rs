@@ -175,6 +175,7 @@ impl CollectionStop {
 
     pub fn message(self) -> crate::i18n::Message {
         match self {
+            Self::Cancelled => crate::message!("collection.cancelled"),
             Self::TimedOut => crate::message!("model.limits.timeout"),
             Self::AfterSlowPart => crate::message!("collection.after_slow_part"),
             Self::CancellationUnconfirmed => crate::message!("collection.cancellation_unconfirmed"),
