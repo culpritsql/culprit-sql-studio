@@ -132,7 +132,8 @@ tables?: ListedTables,
  */
 unopened_tables?: UnopenedTables, 
 /**
- * Set when the capture lacks the rows of some tables, because nobody could tell which ones they are.
+ * Set when the capture lacks the rows of some tables, because nobody could tell which ones they are. In a box like
+ * `hidden_start`, because it's as rare.
  */
 unmatched_tables?: UnmatchedTables, 
 /**
