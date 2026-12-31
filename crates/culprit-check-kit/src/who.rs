@@ -92,6 +92,12 @@ pub const MEASURED_STATEMENT: Responsibility = Responsibility::OneOf {
     unknown: || message!("view.case.who.measured_statement"),
 };
 
+/// A statement got slower. Its counters show whether its own work grew or the time that it waited for locks.
+pub const SLOWER_STATEMENT: Responsibility = Responsibility::OneOf {
+    who: &or_had_the_lock::<1, 7>([Suspect::Statement(StatementEvidence::MeasuredWork)]),
+    unknown: || message!("view.case.who.slower_statement"),
+};
+
 /// A statement is slow, or slower than before. The server says by how much, and not whether its own work or somebody else is
 /// the reason.
 pub const SLOW_STATEMENT: Responsibility =

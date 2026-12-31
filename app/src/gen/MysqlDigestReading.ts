@@ -3,4 +3,4 @@ import type { Counter } from "./Counter";
 import type { DiagnosticEvidenceRef } from "./DiagnosticEvidenceRef";
 import type { UtcInstant } from "./UtcInstant";
 
-export type MysqlDigestReading = { observed_at: UtcInstant, executions: Counter, elapsed_picoseconds: Counter, disk_tables?: Counter, rows_examined?: Counter, sort_merge_passes?: Counter, reference: DiagnosticEvidenceRef, };
+export type MysqlDigestReading = { observed_at: UtcInstant, executions: Counter, elapsed_picoseconds: Counter, disk_tables?: Counter, rows_examined?: Counter, sort_merge_passes?: Counter, lock_picoseconds?: Counter, cpu_picoseconds?: Counter, reference: DiagnosticEvidenceRef, };

@@ -102,7 +102,7 @@ async fn archived_digest_regression_identifies_affected_work_and_requires_its_ex
     let affected = revision.episode.signal.incident_statement();
     assert_eq!(affected, Some(&regression.digest));
     let measured = queries::from_record(&last, 0, affected).unwrap().unwrap();
-    let [Statement::Suffered { statement }] = measured.statements.as_slice() else { panic!("its own totals") };
+    let [Statement::Suffered { statement }] = measured.statements.as_slice() else { panic!("a row knows no reason") };
     assert_eq!(statement.identity, Some(DerivedStatementIdentity::StatementCounters(regression.digest.clone())));
     assert_eq!(statement.sql.whole_text(), Some(TEXT), "the read has it beside the counters");
     let before = queries::from_record(&captures[1].verified_original().unwrap(), 0, affected).unwrap().unwrap();
@@ -111,4 +111,15 @@ async fn archived_digest_regression_identifies_affected_work_and_requires_its_ex
     assert_eq!(statement.sql, DefinitionPayload::Unavailable { reason: not_collected });
     assert!(measured.actor.is_none() && measured.client.is_none());
     assert_eq!(measured.evidence.as_slice(), std::slice::from_ref(&regression.end.reference));
+
+    // Each run wrote two tables to the disk, and none did before. That is its own work.
+    let originals = [0, 1, 2].map(|capture| captures[capture].verified_original().unwrap());
+    let explained = explanations::IncidentExplanations::new(&originals.each_ref())
+        .for_episode_in(&revision.episode, crate::fixture_admission::fixture_roster())
+        .unwrap();
+    assert_eq!(explained.verdict.status, DerivedAttributionStatus::StatementConfirmed);
+    let [one] = explained.explanation.participants.entries.as_slice() else { panic!("only the statement") };
+    let [Statement::Responsible { statement: responsible }] = one.statements.as_slice() else { panic!("{one:?}") };
+    assert_eq!(responsible.statement().identity, statement.identity);
+    assert!(one.actor.is_none() && one.is(Role::Contributor) && !one.is(Role::Affected));
 }

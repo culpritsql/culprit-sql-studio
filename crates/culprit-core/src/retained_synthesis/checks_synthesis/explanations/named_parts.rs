@@ -34,6 +34,8 @@ impl IncidentExplanations<'_> {
                     let named = DerivedParticipant::of_a_row(*session, &at, row, text)?;
                     said.participants.entries.push(named);
                 }
+                // The incident begins with it, and the polls say who held it up.
+                Named::Statement(_) => {}
             }
         }
         Ok(Some(said))

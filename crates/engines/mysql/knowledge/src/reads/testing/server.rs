@@ -591,6 +591,7 @@ enum Digest {
 struct Counted {
     calls: u64,
     milliseconds: u64,
+    rows_examined: u64,
     errors: u64,
 }
 
@@ -632,16 +633,18 @@ impl Digest {
                     Self::Slower => at.after(SECONDS_APART) / SECONDS_APART * runs_between_reads,
                     _ => 0,
                 };
-                Counted { calls, milliseconds: calls - slow + slow * 40, errors: 0 }
+                // It reads forty rows for each one that it needed before.
+                let worked = calls - slow + slow * 40;
+                Counted { calls, milliseconds: worked, rows_examined: worked, errors: 0 }
             }
             Self::Busy => {
                 let calls = counted(at.up, 17_900) + more("HeavyStatement", 22_100);
-                Counted { calls, milliseconds: calls, errors: 0 }
+                Counted { calls, milliseconds: calls, rows_examined: calls, errors: 0 }
             }
             Self::Failing => {
                 let calls = counted(at.up, 2_000);
                 let errors = counted(at.up, 19) + more("FailingStatement", 25);
-                Counted { calls, milliseconds: calls, errors }
+                Counted { calls, milliseconds: calls, rows_examined: calls, errors }
             }
         }
     }
@@ -666,7 +669,8 @@ impl Digest {
 impl Counted {
     fn value(&self, column: &str) -> u64 {
         match column {
-            "COUNT_STAR" | "SUM_ROWS_SENT" | "SUM_ROWS_EXAMINED" => self.calls,
+            "COUNT_STAR" | "SUM_ROWS_SENT" => self.calls,
+            "SUM_ROWS_EXAMINED" => self.rows_examined,
             "SUM_TIMER_WAIT" => self.milliseconds * 1_000_000_000,
             "SUM_ERRORS" => self.errors,
             _ => 0,

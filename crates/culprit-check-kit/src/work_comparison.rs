@@ -1,7 +1,9 @@
 //! Compare per-call work only across measured adjacent intervals of an unchanged statement generation.
-use culprit_model::{format, t};
-
-use culprit_model::workload::{QueryStat, StatementTemporaryWork, StatementWorkBaseline};
+use culprit_model::{
+    ObservationBounds, format, t,
+    workload::{QueryStat, StatementTemporaryWork, StatementWorkBaseline},
+};
+use culprit_protocol::derived_diagnosis::responsibility::StatementPart;
 
 // The same minimum separation used to establish a workload regression.
 pub const MIN_FACTOR: f64 = 2.0;
@@ -17,6 +19,43 @@ pub fn got_slower(earlier_runs: f64, earlier_ms: f64, recent_runs: f64, recent_m
         && earlier_ms > 0.0
         && recent_ms >= earlier_ms * MIN_FACTOR
         && recent_ms - earlier_ms >= MIN_EXTRA_MS
+}
+
+/// What the runs of a statement took together. `None` is what its server doesn't count.
+#[derive(Clone, Copy, Debug)]
+pub struct WorkOfRuns {
+    pub runs: f64,
+    pub elapsed_ms: f64,
+    pub locks_ms: Option<f64>,
+    pub cpu_ms: Option<f64>,
+    pub rows_read: Option<f64>,
+    /// How often a run had to put something on the disk that is usually in memory.
+    pub spills: Option<f64>,
+}
+
+/// So much of the additional time has to be explained.
+const MOST_OF_IT: f64 = 0.5;
+
+impl WorkOfRuns {
+    /// What the runs from `during` had more of than the ones before, if that explains why each of them took longer. `None`
+    /// if nothing that the server counts explains it, as with a slow disk.
+    pub fn why_slower(&self, before: &Self, during: ObservationBounds) -> Option<StatementPart> {
+        let per_run =
+            |measure: fn(&Self) -> Option<f64>| Some([measure(before)? / before.runs, measure(self)? / self.runs]);
+        let [usual, now] = per_run(|work| Some(work.elapsed_ms))?;
+        let least = (now - usual) * MOST_OF_IT;
+        let explains = |time: Option<[f64; 2]>| time.is_some_and(|[usual, now]| now - usual >= least);
+        if least <= 0.0 {
+            return None;
+        }
+        if explains(per_run(|work| work.locks_ms)) {
+            return Some(StatementPart::WaitedForLocks(during));
+        }
+        // With as many rows more, the same work takes that much longer.
+        let rows = per_run(|work| work.rows_read).map(|[before, now]| [usual, usual * now / before.max(1.0)]);
+        let spills = per_run(|work| work.spills).is_some_and(|[before, now]| now - before >= MOST_OF_IT);
+        (explains(per_run(|work| work.cpu_ms)) || explains(rows) || spills).then_some(StatementPart::DidTheWork)
+    }
 }
 
 pub struct WorkComparison<'a> {
@@ -97,6 +136,42 @@ mod tests {
         assert!(!got_slower(20.0, 10.0, 10.0, 15.0), "less than double");
         assert!(!got_slower(20.0, 0.5, 10.0, 1.0), "less than two milliseconds slower");
         assert!(!got_slower(20.0, 2.0, 10.0, f64::INFINITY));
+    }
+
+    #[test]
+    fn a_slower_statement_did_more_or_waited_for_locks_or_nobody_knows() {
+        use super::{ObservationBounds, StatementPart, WorkOfRuns};
+
+        let during = ObservationBounds::new("2020-01-01T10:00:00Z", "2020-01-01T11:00:00Z").unwrap();
+        // Ten runs of 100 ms, and then ten of 300 ms.
+        let work = |elapsed_ms| WorkOfRuns {
+            runs: 10.0,
+            elapsed_ms,
+            locks_ms: Some(0.0),
+            cpu_ms: Some(500.0),
+            rows_read: Some(1_000.0),
+            spills: Some(0.0),
+        };
+        let (before, now) = (work(1_000.0), work(3_000.0));
+        let why = |now: WorkOfRuns| now.why_slower(&before, during);
+        let own = Some(StatementPart::DidTheWork);
+        let locks = Some(StatementPart::WaitedForLocks(during));
+        assert_eq!(why(now), None, "it waited for something that the server doesn't count");
+        assert_eq!(why(WorkOfRuns { locks_ms: Some(1_000.0), ..now }), locks, "half of the additional time");
+        assert_eq!(why(WorkOfRuns { locks_ms: Some(990.0), ..now }), None);
+        assert_eq!(why(WorkOfRuns { cpu_ms: Some(1_500.0), ..now }), own);
+        assert_eq!(why(WorkOfRuns { cpu_ms: Some(1_490.0), ..now }), None);
+        assert_eq!(why(WorkOfRuns { rows_read: Some(2_000.0), ..now }), own, "twice the rows are 100 ms more");
+        assert_eq!(why(WorkOfRuns { rows_read: Some(1_990.0), ..now }), None);
+        assert_eq!(why(WorkOfRuns { spills: Some(5.0), ..now }), own, "every second run");
+        assert_eq!(why(WorkOfRuns { spills: Some(4.0), ..now }), None);
+        assert_eq!(why(WorkOfRuns { locks_ms: Some(1_000.0), rows_read: Some(9_000.0), ..now }), locks);
+        let uncounted = WorkOfRuns { locks_ms: None, cpu_ms: None, rows_read: None, spills: None, ..now };
+        assert_eq!(why(uncounted), None);
+        assert_eq!(why(WorkOfRuns { cpu_ms: Some(1_500.0), ..before }), None, "it isn't slower");
+        // One run that read nothing says nothing about how long a row takes.
+        let nothing = WorkOfRuns { rows_read: Some(0.0), ..before };
+        assert_eq!(WorkOfRuns { rows_read: Some(10.0), ..now }.why_slower(&nothing, during), None);
     }
 
     #[test]

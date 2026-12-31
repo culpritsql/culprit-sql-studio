@@ -2,7 +2,7 @@ use super::{super::finding::of_finding, MOST_WAITS};
 use crate::{
     blocking::{
         SeenAt,
-        made_up_engine::{ENGINE, index, receipt, request, session_owner, waits_on},
+        made_up_engine::{ENGINE, Point, index, receipt, request, session_owner, waits_on},
         taking_part,
     },
     case::{FoundStatement, Role, Status, who, with_later_history},
@@ -24,6 +24,7 @@ use culprit_protocol::{
     },
 };
 
+mod counted_waits;
 mod failed_runs;
 
 const UPDATE: &str = "UPDATE app.day_totals SET state = 1";
@@ -54,8 +55,17 @@ fn matched(history: History) -> FoundStatement {
 
 /// A poll in this minute saw session 60 wait for `blocker`. `ran` is what the history says about the statement of 60.
 fn seen(minute: u32, blocker: &str, waited_ms: Option<u64>, ran: Option<History>) -> SeenWait {
+    seen_running(request("60"), minute, blocker, waited_ms, ran)
+}
+
+fn seen_running(
+    mut waiter: Point,
+    minute: u32,
+    blocker: &str,
+    waited_ms: Option<u64>,
+    ran: Option<History>,
+) -> SeenWait {
     let at = format!("2026-11-13T10:{minute:02}:00Z");
-    let mut waiter = request("60");
     waits_on(&mut waiter, vec![session_owner(&request::<std::convert::Infallible>(blocker))]);
     waiter.wait.as_mut().unwrap().elapsed_ms = waited_ms.map(Counter::new);
     let rows = [request(blocker), waiter];

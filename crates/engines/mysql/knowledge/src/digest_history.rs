@@ -3,7 +3,8 @@ use crate::{diagnostic_incident::MysqlDiagnosticIncident, incidents::MysqlIncide
 use culprit_check_kit::{
     declared_incident::{CaseKind, CaseWords, DeclaredCase, IncidentCase},
     incident_limit::{Extent, IncidentLimit},
-    work_comparison::{MIN_RECENT_RUNS, got_slower},
+    named_parts::Names,
+    work_comparison::{MIN_RECENT_RUNS, WorkOfRuns, got_slower},
 };
 use culprit_model::{Counter, NativeQueryIdentity, ObservationBounds, StateSourceCoverage, UtcInstant};
 use culprit_model::{
@@ -12,6 +13,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     DiagnosticEvidenceRef, NativeRecordIdentity,
+    derived_diagnosis::responsibility::StatementPart,
     diagnostic_revision::{AfterRestart, IncidentRecovery},
     recipes::Asks,
 };
@@ -65,6 +67,12 @@ pub struct MysqlDigestReading {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub sort_merge_passes: Option<Counter>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub lock_picoseconds: Option<Counter>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub cpu_picoseconds: Option<Counter>,
     pub reference: DiagnosticEvidenceRef,
 }
 
@@ -85,6 +93,8 @@ struct DigestWork {
     disk_tables: Option<u64>,
     rows_examined: Option<u64>,
     sort_merge_passes: Option<u64>,
+    lock_ps: Option<u64>,
+    cpu_ps: Option<u64>,
 }
 impl DigestWork {
     fn between(start: &MysqlDigestReading, end: &MysqlDigestReading) -> Option<Self> {
@@ -106,6 +116,8 @@ impl DigestWork {
             disk_tables: optional_delta(start.disk_tables, end.disk_tables)?,
             rows_examined: optional_delta(start.rows_examined, end.rows_examined)?,
             sort_merge_passes: optional_delta(start.sort_merge_passes, end.sort_merge_passes)?,
+            lock_ps: optional_delta(start.lock_picoseconds, end.lock_picoseconds)?,
+            cpu_ps: optional_delta(start.cpu_picoseconds, end.cpu_picoseconds)?,
         })
     }
     fn regressed_from(&self, baseline: &Self) -> bool {
@@ -116,6 +128,19 @@ impl DigestWork {
         self.disk_tables.zip(base.disk_tables).is_some_and(|(after, before)| {
             u128::from(after) * u128::from(base.executions) > u128::from(before) * u128::from(self.executions)
         })
+    }
+
+    fn of_all_runs(&self) -> WorkOfRuns {
+        let ms = |picoseconds: u64| picoseconds as f64 / 1e9;
+        let spills = [self.disk_tables, self.sort_merge_passes].into_iter().flatten().reduce(u64::saturating_add);
+        WorkOfRuns {
+            runs: self.executions as f64,
+            elapsed_ms: ms(self.elapsed_ps),
+            locks_ms: self.lock_ps.map(ms),
+            cpu_ms: self.cpu_ps.map(ms),
+            rows_read: self.rows_examined.map(|rows| rows as f64),
+            spills: spills.map(|times| times as f64),
+        }
     }
 
     fn mean_time(&self) -> MessageValue {
@@ -132,8 +157,8 @@ impl DeclaredCase for MysqlDigestRegression {
         opened_by: crate::questions::STATEMENT_COUNTERS,
         asks: Asks::OwnReport,
         limit: IncidentLimit::SLOWER,
-        responsible: culprit_check_kit::who::SLOW_STATEMENT,
-        names: &[],
+        responsible: culprit_check_kit::who::SLOWER_STATEMENT,
+        names: &[Names::Statement(Self::part_of_the_statement)],
         // A statement can stay slow.
         over: IncidentRecovery::Compared(AfterRestart::GoesOn),
         shown_by: |regression| regression.windows().map(|_| regression.more_time()),
@@ -198,6 +223,12 @@ impl MysqlDigestRegression {
         self.windows().is_some()
     }
 
+    fn part_of_the_statement(&self) -> Option<StatementPart> {
+        let (usual, recent) = self.windows()?;
+        let slow = ObservationBounds::new(self.middle.observed_at.as_str(), self.end.observed_at.as_str())?;
+        recent.of_all_runs().why_slower(&usual.of_all_runs(), slow)
+    }
+
     pub fn schema(&self) -> Option<&str> {
         self.digest.qualifiers.get("schema").map(String::as_str)
     }
@@ -251,6 +282,17 @@ impl MysqlDigestRegression {
         }
         if let Some((a, b)) = counts(base.sort_merge_passes, recent.sort_merge_passes) {
             details.push(message!("incident.mysql.digest.sort_merge_passes", before = a, after = b));
+        }
+        let per_run = |picoseconds: Option<u64>, runs: u64| Some(picoseconds? as f64 / runs as f64 / 1e9);
+        let times = |usual, now| {
+            let (usual, now) = (per_run(usual, base.executions)?, per_run(now, recent.executions)?);
+            Some((MessageValue::Duration(usual), MessageValue::Duration(now)))
+        };
+        if let Some((a, b)) = times(base.lock_ps, recent.lock_ps) {
+            details.push(message!("incident.mysql.digest.lock_time", before = a, after = b));
+        }
+        if let Some((a, b)) = times(base.cpu_ps, recent.cpu_ps) {
+            details.push(message!("incident.mysql.digest.cpu_time", before = a, after = b));
         }
         details
     }

@@ -7,6 +7,7 @@ use crate::engines::{RankStatements, RetainedStatements, statement_report};
 use crate::evidence::{NativeProjection, NativeRange};
 use crate::retained_synthesis::{LaterHistory, collected_evidence::ranking};
 use crate::telemetry::SourceObservation;
+use culprit_check_kit::incident_limit::Trouble;
 use culprit_checks::{case, work_share};
 use culprit_evidence::original_projection::{
     analysis::AnalysisBudget,
@@ -27,8 +28,11 @@ use culprit_protocol::{
     blocking::{SeenWait, SeenWaits},
     derived_diagnosis::{
         DerivedFindingScope,
-        participants::{DerivedParticipant, DerivedStatement, DerivedStatementIdentity, DerivedWhen},
-        responsibility::Responsibility,
+        participants::{
+            DerivedParticipant, DerivedParticipantStatement as Statement, DerivedStatement, DerivedStatementIdentity,
+            DerivedWhen,
+        },
+        responsibility::{Responsibility, StatementPart},
     },
 };
 
@@ -97,12 +101,43 @@ pub(super) fn of_incident(
         && episode.original_observation_matches(original.source(), &original.records()[position].row().record)
         && let Some(newest) = from_record(original, position, affected)?
     {
-        return Ok(Some(newest));
+        return with_its_part(newest, episode).map(Some);
     }
-    match originals.resolve(&episode.first)? {
-        Some((original, position)) => from_record(original, position, affected),
-        None => Ok(None),
+    let Some((original, position)) = originals.resolve(&episode.first)? else { return Ok(None) };
+    from_record(original, position, affected)?.map(|first| with_its_part(first, episode)).transpose()
+}
+
+/// The statement had the trouble, unless the counters that opened the incident show that its own work is the reason.
+fn with_its_part(measured: DerivedParticipant, episode: &DiagnosticEpisode) -> Result<DerivedParticipant> {
+    if episode.signal.part_of_the_statement() != Some(StatementPart::DidTheWork) {
+        return Ok(measured);
     }
+    let [row] = measured.evidence.as_slice() else { return Err(locate_error!(invalid())) };
+    let ([Statement::Suffered { statement }], [seen]) = (measured.statements.as_slice(), measured.roles.as_slice())
+    else {
+        return Err(locate_error!(invalid()));
+    };
+    DerivedParticipant::did_the_work(statement.clone(), seen.when.clone(), row.clone())
+}
+
+/// Adds who held up the statement of an engine's own incident, if its counters show that it waited for locks.
+pub(super) fn held_up(
+    said: Explanation,
+    episode: &DiagnosticEpisode,
+    engine: Engine,
+    polls: &[SeenWaits],
+) -> Result<Explanation> {
+    let signal = &episode.signal;
+    let (Some(statement), Some(StatementPart::WaitedForLocks(during)), Some(engine)) = (
+        signal.incident_statement(),
+        signal.part_of_the_statement(),
+        crate::engines::builtin_analysis_policies().recorded_statements(engine),
+    ) else {
+        return Ok(said);
+    };
+    let kept = polls.iter().flat_map(|page| &page.kept);
+    let seen = kept.filter(|wait| during.contains(&wait.at.canonical()));
+    case::of_waiting_statement(said, statement, engine, signal.declared().responsible, seen)
 }
 
 /// Where an hour was read.

@@ -102,6 +102,8 @@ pub(super) enum DigestCounter {
     RowsExamined,
     RowsAffected,
     SortMergePasses,
+    LockPicoseconds,
+    CpuPicoseconds,
     Errors,
 }
 
@@ -116,6 +118,8 @@ impl DigestCounter {
             Self::RowsExamined => (Key::Native(super::ROWS_EXAMINED_KEY.into()), Count),
             Self::RowsAffected => (Key::Native(ROWS_AFFECTED_KEY.into()), Count),
             Self::SortMergePasses => (Key::SortMergePasses, Count),
+            Self::LockPicoseconds => (Key::Native(LOCK_TIME_METRIC.into()), Picoseconds),
+            Self::CpuPicoseconds => (Key::CpuTime, Picoseconds),
             Self::Errors => (Key::Errors, Count),
         }
     }
@@ -135,14 +139,14 @@ impl DigestCounter {
 
 fn project_totals(measured: &DigestRow) -> Vec<StatementCounter> {
     use RuntimeMetricKey as Key;
-    use RuntimeMetricUnit::{Count, Picoseconds};
+    use RuntimeMetricUnit::Count;
 
     [
         DigestCounter::Executions.measured(Some(measured.calls)),
         DigestCounter::ElapsedPicoseconds.measured(Some(measured.total_ps)),
-        (Key::CpuTime, Picoseconds, measured.cpu_time_ps),
+        DigestCounter::CpuPicoseconds.measured(measured.cpu_time_ps),
         (Key::Rows, Count, measured.rows_sent),
-        (Key::Native(LOCK_TIME_METRIC.into()), Picoseconds, measured.lock_time_ps),
+        DigestCounter::LockPicoseconds.measured(measured.lock_time_ps),
         DigestCounter::RowsExamined.measured(measured.rows_examined),
         DigestCounter::RowsAffected.measured(measured.rows_affected),
         (Key::Native("mysql.full-joins".into()), Count, measured.full_joins),

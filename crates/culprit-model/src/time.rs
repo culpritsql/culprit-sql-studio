@@ -426,7 +426,7 @@ pub fn is_canonical_utc_instant(value: &str) -> bool {
 }
 
 /// Local acquisition bounds qualify observation clocks, never native event times or an atomic source snapshot.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ObservationBounds {
     from: DateTime<Utc>,
     until: DateTime<Utc>,

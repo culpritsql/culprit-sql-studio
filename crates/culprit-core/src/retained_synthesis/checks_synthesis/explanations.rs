@@ -725,7 +725,8 @@ fn from_report<'a>(
                 }
             }
             jobs.annotate(original, position, &mut explanation)?;
-            Ok(explanation)
+            let polls = hour.map(|hour| hour.polls).unwrap_or_default();
+            queries::held_up(explanation, episode, engine.owner(), polls)
         }
     }
 }

@@ -19,8 +19,9 @@ use culprit_protocol::diagnostic_revision::{
     episode_id,
 };
 use culprit_protocol::{
-    DiagnosticAnalysisStatus, DiagnosticEvidenceRef, collector_fleet::DiagnosticAnalysisIssue,
-    derived_diagnosis::responsibility::Named,
+    DiagnosticAnalysisStatus, DiagnosticEvidenceRef,
+    collector_fleet::DiagnosticAnalysisIssue,
+    derived_diagnosis::responsibility::{Named, StatementPart},
 };
 
 use crate::telemetry::{CounterIncidentInterval, ReplicationPressureTrigger, SnapshotDataset, TelemetryCollection};
@@ -416,6 +417,12 @@ impl DiagnosticSignal {
     /// The statement that an engine's incident names.
     pub fn incident_statement(&self) -> Option<&culprit_model::NativeQueryIdentity> {
         self.native_incident()?.statement()
+    }
+
+    /// The part that this statement had, as far as its own counters show it.
+    pub fn part_of_the_statement(&self) -> Option<StatementPart> {
+        let named = self.native_incident()?.names().into_iter();
+        named.filter_map(|named| if let Named::Statement(part) = named { Some(part) } else { None }).next()
     }
 
     /// What opened the incident of a statement.

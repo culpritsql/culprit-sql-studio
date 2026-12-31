@@ -1,7 +1,10 @@
 //! Who held up a statement that was slow or that failed. The measurements of an hour only say that it waited, and an error
 //! only that it didn't get a lock. Another read can have seen it wait, and then it also saw for whom.
-use super::{Case, DerivedActor, DerivedWaitEdge, Statement, looks::shown_at};
-use culprit_check_kit::sections::failures::{LockFailure, RecordedFailure};
+use super::{Case, DerivedActor, DerivedWaitEdge, Statement, history::is_counted_as, looks::shown_at};
+use culprit_check_kit::{
+    recorded_statement::RecordedStatements,
+    sections::failures::{LockFailure, RecordedFailure},
+};
 use culprit_model::{
     Counter, GrammarProfile, NativeQueryIdentity, Result, UtcInstant, WaitClass,
     derived_diagnosis::DerivedClaimKind,
@@ -47,9 +50,13 @@ impl<'a> HeldUp<'a> {
     /// `seen` already says which recorded query each participant was running. Queries that only have the same hash don't
     /// count, because they can be other statements.
     pub(super) fn of(queries: &[&NativeQueryIdentity], seen: &'a [SeenWait]) -> Self {
-        Self::longest_first(seen.iter().filter_map(|wait| {
+        Self::of_whoever(seen, |entry| was_running(entry, queries))
+    }
+
+    fn of_whoever(seen: impl IntoIterator<Item = &'a SeenWait>, ran_it: impl Fn(&DerivedParticipant) -> bool) -> Self {
+        Self::longest_first(seen.into_iter().filter_map(|wait| {
             let took_part = wait.taken.entries.iter().filter(|entry| entry.is_victim());
-            let waited = took_part.filter(|entry| was_running(entry, queries));
+            let waited = took_part.filter(|entry| ran_it(entry));
             let waited = waited.map(|entry| waited_ms(&wait.taken, entry)).max()?;
             Some(Wait { waited, at: wait.at.clone(), taken: Cow::Borrowed(&wait.taken) })
         }))
@@ -125,6 +132,28 @@ impl<'a> HeldUp<'a> {
         };
         Message::paragraph(vec![seen, message!("view.case.seen_waiting.others")])
     }
+}
+
+/// Adds who held up the statement that an incident is about. Its counters show that it waited for locks, and `seen` are the
+/// waits that polls saw in that time.
+pub fn of_waiting_statement<'a>(
+    mut said: IncidentExplanation,
+    waited: &NativeQueryIdentity,
+    engine: &dyn RecordedStatements,
+    rule: Responsibility,
+    seen: impl IntoIterator<Item = &'a SeenWait>,
+) -> Result<IncidentExplanation> {
+    let mut case = Case::default();
+    case.merge(std::mem::take(&mut said.participants))?;
+    let ran_it = |entry: &DerivedParticipant| {
+        entry.statements.iter().any(|known| is_counted_as(waited, engine, entry, known.statement()))
+    };
+    let (case, who_held_it_up) = HeldUp::of_whoever(seen, ran_it).add_to(case, rule)?;
+    if let Some(sentence) = who_held_it_up {
+        said.claim(DerivedClaimKind::Observed, sentence);
+    }
+    said.participants = case.participants;
+    Ok(said)
 }
 
 /// Adds who held the lock to an incident of failed runs. That takes both: the server's own error says that the statement

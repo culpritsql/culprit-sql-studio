@@ -3,7 +3,7 @@
 use super::participants::{DerivedActor, DerivedPartProof, DerivedStatementProof, ResponsiblePart};
 use crate::DiagnosticEvidenceRef;
 use culprit_model::{
-    Counter, NativeIdentity, Result,
+    Counter, NativeIdentity, ObservationBounds, Result,
     derived_diagnosis::{DerivedPartKind, DerivedParticipantRole as Role, DerivedSessionState},
     error_detail::DeliveryProblem,
     i18n::Message,
@@ -130,6 +130,16 @@ impl PartName {
 pub enum Named {
     Part(NamedPart),
     Session(Box<NamedSession>),
+    /// The statement that the incident is about.
+    Statement(StatementPart),
+}
+
+/// What the counters of a statement say about why it had its trouble.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StatementPart {
+    DidTheWork,
+    /// Its runs waited for locks in this time. The polls show who had them.
+    WaitedForLocks(ObservationBounds),
 }
 
 impl Named {
@@ -137,6 +147,9 @@ impl Named {
     pub fn suspects(&self) -> Vec<Suspect> {
         match self {
             Self::Part(part) => vec![Suspect::Part(part.kind, part.shown_by)],
+            Self::Statement(StatementPart::DidTheWork) => vec![Suspect::Statement(StatementEvidence::MeasuredWork)],
+            // It was only held up.
+            Self::Statement(StatementPart::WaitedForLocks(_)) => vec![],
             Self::Session(named) => {
                 let ran = named.session.statement.as_ref().map(|statement| statement.ran);
                 let is_whole = ran == Some(WhenItRan::WholeTransaction);

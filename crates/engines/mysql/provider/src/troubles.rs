@@ -53,7 +53,10 @@ fn of_the_statements(product: &ProductDescriptor) -> [Trouble; 3] {
     [
         Trouble {
             title: "Query digest 123456789abcdef0123456789abcdef0 recorded 40 ms per call, up from 1 ms",
-            who: &["SELECT `name` FROM `orders` WHERE `id` = ?"],
+            who: &[
+                "This statement is responsible for this work, which the server measured.",
+                "SELECT `name` FROM `orders` WHERE `id` = ?",
+            ],
             ..trouble("MysqlDigestRegression", "mysql.statement-counters", product)
         },
         Trouble {

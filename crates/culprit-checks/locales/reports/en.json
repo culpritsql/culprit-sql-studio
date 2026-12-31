@@ -582,6 +582,7 @@
   "view.case.who.session": "Session {id}",
   "view.case.who.shared": "Session {id}, seen on the whole server and not only in this database",
   "view.case.who.slow_statement": "The server measured how long this statement took. It doesn't say what made it slow.",
+  "view.case.who.slower_statement": "The counters of this statement don't show that its own work grew, and no poll saw who held it up.",
   "view.case.who.stopped_statement": "The history of this statement says that these runs didn't finish. It doesn't say who or what stopped them.",
   "view.case.who.storage": "The server measures how slowly its storage answers. Whether the statements ask for too much or the storage gives too little isn't confirmed.",
   "view.case.who.unnamed_can_be": "{n, plural, one {One look only showed that a prepared transaction had the lock, and not which one. It can be the same one as {who}.} other {One look only showed that a prepared transaction had the lock, and not which one. It can be one of these: {who}.}}",

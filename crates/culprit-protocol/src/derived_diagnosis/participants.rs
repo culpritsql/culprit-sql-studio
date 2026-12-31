@@ -433,6 +433,17 @@ impl DerivedParticipant {
         participant
     }
 
+    /// A statement whose own work is what its measurement shows.
+    pub fn did_the_work(statement: DerivedStatement, when: DerivedWhen, row: DiagnosticEvidenceRef) -> Result<Self> {
+        let identity =
+            statement.identity.clone().ok_or_else(|| locate_error!(DeliveryProblem::InvalidContract.error()))?;
+        let (relations, proof) = (vec![DerivedRelation::at(when.clone())], DerivedStatementProof::MeasuredWork);
+        let statement = ResponsibleStatement::new(identity, statement, relations, proof, vec![row.clone()])?;
+        let mut participant = Self::new(None, when, [Role::Contributor]).reported_by(None, row);
+        participant.statements.push(DerivedParticipantStatement::Responsible { statement });
+        Ok(participant)
+    }
+
     /// The client that a row names, without the passwords that it can have in its name.
     pub fn reported_by(mut self, client: Option<ActivityClient>, evidence: DiagnosticEvidenceRef) -> Self {
         self.client = client;
