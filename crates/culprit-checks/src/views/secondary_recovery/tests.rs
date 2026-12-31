@@ -21,6 +21,20 @@ fn a_report_says_what_it_could_not_establish() {
     assert_eq!(limits(SourceState::Unavailable, NotRead), [false, true, true]);
 }
 
+/// Nothing is missing from the answer that a database is no secondary, so the report has no limits and asks for no replay.
+#[test]
+fn a_report_about_a_database_that_is_no_secondary_is_a_whole_answer() {
+    let mut report = baseline::<()>(SourceState::NotApplicable);
+    assert_eq!(report.summary.as_str(), message!("view.secondary_recovery.no_secondary").render());
+    assert!(report.limitations.is_empty());
+    qualify(&mut report, BlockingRequestState::SameStatement);
+    let told = answer_reasons(SourceState::NotApplicable, false).iter().map(Message::render).collect::<Vec<_>>();
+    assert!(told.contains(&report.summary.as_str().to_owned()), "{told:?}");
+    assert!(!told.contains(&message!("view.secondary_recovery.unavailable").render()), "{told:?}");
+    let unread = answer_reasons(SourceState::Unavailable, false);
+    assert!(unread.contains(&message!("view.secondary_recovery.unavailable")));
+}
+
 /// A reader named by the server needs the read that saw it. Without either, the report stands alone.
 #[test]
 fn a_named_reader_needs_the_read_that_saw_it() {

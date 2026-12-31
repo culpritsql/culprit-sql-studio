@@ -115,7 +115,7 @@ mod query_populations {
 mod read_metrics;
 mod readable_secondary_recovery;
 use readable_secondary_recovery::supports_readable_secondary_recovery;
-pub use readable_secondary_recovery::{ReadableSecondaryRecoveryReport, recovery_source_read};
+pub use readable_secondary_recovery::{ReadableSecondaryRecoveryReport, no_recovery_to_read, recovery_source_read};
 mod recipes;
 mod recorded_history;
 mod replication;

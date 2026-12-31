@@ -4,11 +4,11 @@ use super::census_scope::CensusScope;
 use super::participants;
 use super::participants::RequestState;
 use crate::local_source::Context;
-use crate::replication::recovery::RecoveryRead;
+use crate::replication::recovery::{MssqlRecoveryEndpoint, RecoveryAnswer, RecoveryRead};
 use crate::row::invalid_data;
 use crate::session::SqlServerSession;
 use culprit_model::identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership};
-use culprit_model::{Error, ErrorCode, Result};
+use culprit_model::{ActivityKey, Error, ErrorCode, Result};
 use culprit_protocol::request_work::RequestOrigin;
 use culprit_protocol::source_read::SourceReadExecutionScope;
 use culprit_protocol::text_query::ReadBinding;
@@ -33,7 +33,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         original: RequestOrigin<'_>,
         execution: &SourceReadExecutionScope,
         profile: Option<&dyn ReadBinding>,
-    ) -> Result<RecoveryRead> {
+    ) -> Result<RecoveryAnswer> {
         if self.observed {
             return Err(invalid_data());
         }
@@ -56,31 +56,18 @@ impl<R: SqlServerSession> ActivityReader<R> {
         let recorded = original.recorded_statement()?;
         let database = crate::request_work::decode_statement_identity(recorded).ok_or_else(invalid_data)?.database;
         let state = first.selector_state(original.actor, recorded);
-        let (left, right, end) = if state == RequestState::SameStatement {
-            let left = Box::pin(redo::read(
-                &mut self.io,
-                &before,
-                &original.actor.session,
-                self.options.budget.max_snapshot_rows as usize,
-                &mut self.unread,
-                &mut self.hidden,
-            ))
-            .await?;
-            let right = Box::pin(redo::read(
-                &mut self.io,
-                &before,
-                &original.actor.session,
-                self.options.budget.max_snapshot_rows as usize,
-                &mut self.unread,
-                &mut self.hidden,
-            ))
-            .await?;
-            let end =
-                Box::pin(participants::selected_check(&mut self.io, original.actor, before.activity.writable)).await?;
-            (Some(left), Some(right), Some(end))
-        } else {
-            (None, None, None)
-        };
+        let (mut left, mut right, mut end) = (None, None, None);
+        if state == RequestState::SameStatement {
+            left = self.look_at_the_redo((&before, database), original.actor).await?;
+            if left.is_some() {
+                // It was a secondary a moment ago.
+                let last = self.look_at_the_redo((&before, database), original.actor).await?;
+                right = Some(last.ok_or_else(|| CollectionStop::SourceChanged.error())?);
+                let check = participants::selected_check(&mut self.io, original.actor, before.activity.writable);
+                end = Some(Box::pin(check).await?);
+            }
+        }
+        let has_no_replay = state == RequestState::SameStatement && left.is_none();
         let after = Box::new(Box::pin(before.recheck(&mut self.io, &self.host, self.port)).await?);
         validate_native(&after, &scope)?;
         let context = scope.native_context(&before, &after)?;
@@ -92,6 +79,9 @@ impl<R: SqlServerSession> ActivityReader<R> {
         }
         if let Some(profile) = profile {
             profile.verify_final(&context, self.io.connection_generation())?;
+        }
+        if has_no_replay {
+            return Ok(RecoveryAnswer::NoSecondary(Box::new(context)));
         }
         let (binding, membership) = match state {
             RequestState::SameStatement => (FocusedRequestBinding::Matched, FocusedRequestMembership::Observed),
@@ -106,7 +96,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
             Some(RequestState::Unverified) => return Err(CollectionStop::SourceUnavailable.error()),
             None => BlockingRequestState::NotRead,
         };
-        Ok(RecoveryRead {
+        Ok(RecoveryAnswer::Secondary(Box::new(RecoveryRead {
             context,
             focus: Box::new(original.into_owned()),
             observed_at: first.at.clone(),
@@ -116,7 +106,17 @@ impl<R: SqlServerSession> ActivityReader<R> {
             request_end,
             before: left,
             after: right,
-        })
+        })))
+    }
+
+    async fn look_at_the_redo(
+        &mut self,
+        database: (&Context, u32),
+        reader: &ActivityKey,
+    ) -> Result<Option<Box<MssqlRecoveryEndpoint>>> {
+        let limit = self.options.budget.max_snapshot_rows as usize;
+        let look = redo::read(&mut self.io, database, &reader.session, limit, &mut self.unread, &mut self.hidden);
+        Box::pin(look).await
     }
 }
 

@@ -56,7 +56,13 @@ pub fn recordings() -> Vec<Answers> {
         (&["sys.dm_exec_text_query_plan"], vec![current_request_work_fixture::text_only(&plan)]),
         (&["sys.dm_exec_query_stats"], current_request_work_fixture::runs_in(&plan)),
     ]);
-    vec![answers]
+    // The server has groups, and this database is in none of them. Somebody set it to read-only.
+    let mut no_secondary = answers.clone();
+    let about_the_replica =
+        |asks: &[&str]| ["recovery_observed_at", "redo_session_id"].iter().any(|one| asks.contains(one));
+    no_secondary.retain(|(asks, _)| !about_the_replica(asks));
+    no_secondary.push((&["recovery_observed_at"], vec![]));
+    vec![answers, no_secondary]
 }
 
 pub fn replies() -> Vec<ReadResult<Vec<NativeRow>>> {

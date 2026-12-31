@@ -1,15 +1,18 @@
 use super::super::current_request_work_fixture::Io;
 use super::super::readable_secondary_recovery_fixture::replies;
 use super::super::*;
-use crate::activity::reads::held::{IdentityDetail, ReadOptions};
+use crate::activity::reads::{
+    census_scope::CensusScope,
+    held::{IdentityDetail, ReadOptions},
+};
 use crate::instance::fixture::{epoch, metadata};
 use crate::local_source::Context;
-use crate::replication::recovery::RecoveryRead;
+use crate::replication::recovery::{RecoveryAnswer, RecoveryRead};
 use crate::row::{NativeRow, Val, lacks, replace};
 use crate::session::{ReadError, ReadResult};
 use culprit_model::{ActivityKey, NativeActivityIdentity};
 use culprit_protocol::request_work::{NativeRequestOrigin, RequestOrigin};
-use culprit_protocol::source_read::{ReadAuthority, SourceReadExecutionScope};
+use culprit_protocol::source_read::{ReadAuthority, SameAs, SourceReadExecutionScope};
 use culprit_protocol::{
     CollectionBudget, CollectionTarget, LocalResourceReadScope, NativeReadContext, SourcePartition, SourceShutdown,
 };
@@ -64,7 +67,25 @@ async fn native_origin_and_scope() -> (NativeRequestOrigin, SourceReadExecutionS
 async fn capture(
     replies: Vec<ReadResult<Vec<NativeRow>>>,
 ) -> (Result<RecoveryRead>, NativeRequestOrigin, ActivityReader<Io>) {
-    let (origin, scope) = native_origin_and_scope().await;
+    capture_for(native_origin_and_scope().await, replies).await
+}
+
+async fn capture_for(
+    question: (NativeRequestOrigin, SourceReadExecutionScope),
+    replies: Vec<ReadResult<Vec<NativeRow>>>,
+) -> (Result<RecoveryRead>, NativeRequestOrigin, ActivityReader<Io>) {
+    let (answer, origin, reader) = answer_for(question, replies).await;
+    let of_a_secondary = |answer| match answer {
+        RecoveryAnswer::Secondary(read) => *read,
+        RecoveryAnswer::NoSecondary(context) => panic!("a secondary: {context:?}"),
+    };
+    (answer.map(of_a_secondary), origin, reader)
+}
+
+async fn answer_for(
+    (origin, scope): (NativeRequestOrigin, SourceReadExecutionScope),
+    replies: Vec<ReadResult<Vec<NativeRow>>>,
+) -> (Result<RecoveryAnswer>, NativeRequestOrigin, ActivityReader<Io>) {
     let mut reader = ActivityReader::new(
         crate::activity::reads::held::current_request_work_fixture::io(replies),
         ReadOptions { budget: CollectionBudget::default(), identity: IdentityDetail::Endpoint },
@@ -121,7 +142,7 @@ async fn the_redo_is_looked_at_in_the_database_of_a_request_anywhere_on_a_server
         ..of_a_database.as_origin()
     }
     .into_owned();
-    let scope = SourceReadExecutionScope::under(ReadAuthority::ReadableSecondary, &of_the_server).unwrap();
+    let scope = SourceReadExecutionScope::at(ReadAuthority::ReadableSecondary, SameAs::Run, &of_the_server).unwrap();
     let writes = ("updateability", Val::Text("READ_WRITE".into()));
     let from_elsewhere = || {
         let mut scripted = replies();
@@ -221,4 +242,39 @@ async fn foreign_ag_member_reader_generation_and_final_role_do_not_become_native
         }
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
+}
+
+/// Somebody set it to read-only, or it's a snapshot. The server has no availability groups, or only for other databases.
+#[tokio::test]
+async fn a_database_that_only_can_be_read_and_is_no_secondary_has_no_replay() {
+    for has_groups in [false, true] {
+        let mut scripted = replies();
+        let last_look = scripted.split_off(11);
+        scripted.truncate(4);
+        let layout = crate::replication::reads::fixture::layout(Val::Int(i64::from(has_groups)), 1);
+        scripted.push(Ok(vec![layout]));
+        scripted.extend(has_groups.then(|| Ok(vec![])));
+        scripted.extend(last_look);
+        let asked = scripted.len();
+        let (answer, origin, mut reader) = answer_for(native_origin_and_scope().await, scripted).await;
+        let RecoveryAnswer::NoSecondary(context) = answer.unwrap() else { panic!("no secondary") };
+        assert_eq!((&context.target, context.database_writable), (origin.as_origin().target, Some(false)));
+        assert_eq!(reader.query_count() as usize, asked, "nobody asks for the redo of a database without a replica");
+        assert!(reader.unread_of_record().is_empty() && reader.hidden.is_none());
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    }
+    let mut leaves_its_group = replies();
+    leaves_its_group[8] = Ok(vec![]);
+    let (read, _, _) = capture(leaves_its_group).await;
+    assert_eq!(CollectionStop::from_error(&read.err().unwrap()), CollectionStop::SourceChanged);
+}
+
+/// Each database of a secondary has its own replay.
+#[tokio::test]
+async fn the_replay_of_another_database_is_no_answer() {
+    let mut scripted = replies();
+    let rows = scripted[6].as_mut().unwrap();
+    rows[0] = replace(&rows[0], &[("selected_database_id", Val::Int(8))]);
+    let (read, _, _) = capture(scripted).await;
+    assert_eq!(CollectionStop::from_error(&read.err().unwrap()), CollectionStop::SourceChanged);
 }

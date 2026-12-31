@@ -134,7 +134,8 @@ fn admit(facts: &[OwnedSample]) -> Result<()> {
     answer.map_or(Ok(()), |answer| Err(invalid_data().with_refused_answer(answer)))
 }
 
-/// Same layout/projection/decoder; this selected route observes only the current local AG database row.
+/// Same layout/projection/decoder; this selected route observes only the local AG row of one database. `None` if the database is
+/// in no group of this server. Then it takes no writes for another reason, for example because somebody set it to read-only.
 pub async fn local_secondary<R: SqlServerSession>(
     reader: &mut R,
     owner: &crate::local_source::Context,
@@ -149,6 +150,7 @@ pub async fn local_secondary<R: SqlServerSession>(
     let (part, at) =
         read_for_scope(reader, owner.activity.edition, Selection::AvailabilityGroup, 1, Some(database)).await?;
     let (row, hidden) = match part {
+        selection::Part::Observed { facts, .. } if facts.is_empty() => return Ok(None),
         selection::Part::Observed { mut facts, hidden, .. } if facts.len() == 1 => match facts.remove(0) {
             OwnedSample::Availability(row) => (row, hidden),
             _ => return Err(invalid_data()),
@@ -166,7 +168,7 @@ pub async fn local_secondary<R: SqlServerSession>(
     {
         return Err(CollectionStop::SourceChanged.error());
     }
-    Ok((*row, at.ok_or_else(invalid_data)?, hidden))
+    Ok(Some((*row, at.ok_or_else(invalid_data)?, hidden)))
 }
 
 #[cfg(test)]

@@ -1399,6 +1399,10 @@ If a database has several replicas behind one name, the server chooses one for e
 A server without a replica takes the connection to the primary and raises no error. Each poll then says that it shows
 the sessions of the primary.
 
+About a request that runs for long in a database without writes, the collector asks SQL Server whether it holds up the
+replay of an availability group. The poll can't tell a secondary from a database that somebody set to read-only. The
+answer can: then it says that the database is no secondary, and that no replica falls behind because of the request.
+
 The fleet view of a warehouse has one row for a database, and it shows the newest analysis of any connection to it. If
 you observe a primary and its replica, the row can therefore show the replica while the primary has an open incident.
 

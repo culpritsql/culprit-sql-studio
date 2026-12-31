@@ -11,7 +11,7 @@ use culprit_model::{
     coverage::{StateSourceCoverage, WhyPartial},
     error_detail::CollectionStop,
 };
-use culprit_protocol::secondary_recovery::RecoveryWindow;
+use culprit_protocol::{NativeReadContext, secondary_recovery::RecoveryWindow};
 
 pub type ReadableSecondaryRecoveryReport =
     culprit_protocol::secondary_recovery::ReadableSecondaryRecoveryReport<NativeRecoveryConflict>;
@@ -72,6 +72,13 @@ pub fn recovery_source_read(
     }
     let record = TelemetryRecord::Operational(crate::Observation::engine_sample(source, window.key()?, fact));
     Ok((description, record))
+}
+
+/// The database takes no writes, and it's no secondary. The answer says that there is no replay, and has no row.
+pub fn no_recovery_to_read(context: NativeReadContext, focus: &SourceReadFocus) -> Result<CollectionDescription> {
+    let source = culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE.to_owned();
+    let coverage = StateSourceCoverage::not_applicable(source);
+    focus.snapshot_description(SourceReadQuestion::ReadableSecondaryRecovery, context, coverage)
 }
 
 pub(in crate::telemetry) fn supports_readable_secondary_recovery(engine: culprit_model::EngineId) -> bool {

@@ -42,18 +42,18 @@ impl HeldRequest for RecoveryRequest {
         Self { profile: Some(approval.guard().clone()), ..self }
     }
     async fn observe<S: SqlServerSession>(&self, reader: &mut ActivityReader<S>) -> Result<(Self::Frame, Self::Proof)> {
-        let read = Box::pin(reader.read_readable_secondary_recovery(
+        let answer = Box::pin(reader.read_readable_secondary_recovery(
             self.selection.0.as_origin(),
             &self.selection.1,
             self.profile.as_deref(),
         ))
         .await?;
         let proof = RecoveryProof {
-            context: read.context.clone(),
+            context: answer.context().clone(),
             generation: reader.connection_generation(),
             profile: self.profile.clone(),
         };
-        Ok((RecoveryCapture { read, unread_counts: reader.unread_of_record(), hidden: reader.hidden }, proof))
+        Ok((RecoveryCapture { answer, unread_counts: reader.unread_of_record(), hidden: reader.hidden }, proof))
     }
 }
 

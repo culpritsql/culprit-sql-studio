@@ -7,6 +7,7 @@ use crate::sql_parameter::SqlParameter;
 use culprit_model::time::canonical_time;
 use culprit_model::{NativeActivityIdentity, coverage::HiddenRows};
 use culprit_protocol::MAX_BLOCKING_PARTICIPANTS;
+/// `None` if the database is no secondary, so that nothing is replayed there.
 pub async fn read<R: SqlServerSession>(
     reader: &mut R,
     (owner, database): (&Context, u32),
@@ -14,8 +15,9 @@ pub async fn read<R: SqlServerSession>(
     limit: usize,
     unread: &mut Vec<String>,
     hidden: &mut Option<HiddenRows>,
-) -> Result<Box<MssqlRecoveryEndpoint>> {
-    let (replica, replica_at, names) = Box::pin(crate::replication::reads::local_secondary(reader, owner)).await?;
+) -> Result<Option<Box<MssqlRecoveryEndpoint>>> {
+    let secondary = Box::pin(crate::replication::reads::local_secondary(reader, owner, database)).await?;
+    let Some((replica, replica_at, names)) = secondary else { return Ok(None) };
     *hidden = hidden.or(names);
     let limit = limit.min(MAX_BLOCKING_PARTICIPANTS as usize);
     if limit == 0 {
@@ -95,7 +97,7 @@ pub async fn read<R: SqlServerSession>(
     if !point.is_valid() {
         return Err(invalid_data());
     }
-    Ok(point)
+    Ok(Some(point))
 }
 pub(crate) const SQL: &str = r#"DECLARE /* culprit */ @at datetime2=SYSUTCDATETIME();
 SELECT /* culprit */ selected.database_id AS selected_database_id,CONVERT(nvarchar(60),DATABASEPROPERTYEX(DB_NAME(selected.database_id),N'Updateability')) AS updateability,

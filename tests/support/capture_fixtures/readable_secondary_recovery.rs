@@ -56,6 +56,8 @@ pub enum ReadableSecondaryCase {
     MssqlEnded,
     MssqlLimited,
     MssqlNoRedo,
+    /// Somebody set the database to read-only.
+    MssqlNoSecondary,
     Unavailable,
 }
 impl ReadableSecondaryCase {
@@ -78,6 +80,7 @@ impl ReadableSecondaryCase {
         Self::MssqlEnded,
         Self::MssqlLimited,
         Self::MssqlNoRedo,
+        Self::MssqlNoSecondary,
         Self::Unavailable,
     ];
     pub fn engine(self) -> EngineId {
@@ -89,6 +92,7 @@ impl ReadableSecondaryCase {
                 | Self::MssqlEnded
                 | Self::MssqlLimited
                 | Self::MssqlNoRedo
+                | Self::MssqlNoSecondary
         ) {
             culprit_portable_roster::engine_ids::MSSQL
         } else {
@@ -360,6 +364,9 @@ pub fn readable_secondary_result(
         observed_from: "2020-01-01T12:00:02Z".into(),
         observed_until: "2020-01-01T12:00:06Z".into(),
     };
+    if case == ReadableSecondaryCase::MssqlNoSecondary {
+        return (culprit_core::telemetry::no_recovery_to_read(context, focus).unwrap(), vec![]);
+    }
     let request_end = if matches!(case, ReadableSecondaryCase::PostgresEnded | ReadableSecondaryCase::MssqlEnded) {
         BlockingRequestState::Missing
     } else {

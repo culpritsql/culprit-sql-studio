@@ -1,12 +1,11 @@
 //! SQL Server recovery rows and settled native endpoints. The host owns the original activity receipt.
 use super::samples::AvailabilityReplicaSample;
 use culprit_model::{NativeActivityIdentity, ObservationBounds, time::canonical_time};
-use culprit_protocol::MAX_BLOCKING_PARTICIPANTS;
 use culprit_protocol::secondary_recovery::{
     RecoveryEndpoint, RecoveryReaderEvidence, RecoveryReaderRole, RecoveryWindow, SecondaryRecoveryPoint,
 };
 use culprit_protocol::{
-    LocalResourceReadScope,
+    MAX_BLOCKING_PARTICIPANTS, NativeReadContext,
     activity::{ACTIVITY_SESSIONS_SOURCE, ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession},
     request_work::NativeRequestOrigin,
     source_read::SourceReadExecutionScope,
@@ -108,10 +107,26 @@ impl MssqlRecoveryEndpoint {
 
 pub type RecoveryRead = SecondaryRecoveryPoint<NativeRequestOrigin, MssqlRecoveryEndpoint>;
 
+/// What the server says about the replay in a database that takes no writes.
+pub enum RecoveryAnswer {
+    Secondary(Box<RecoveryRead>),
+    /// The database is in no availability group of this server. Somebody set it to read-only, or it's a snapshot. So nothing
+    /// is replayed there that a reader could hold up.
+    NoSecondary(Box<NativeReadContext>),
+}
+impl RecoveryAnswer {
+    pub fn context(&self) -> &NativeReadContext {
+        match self {
+            Self::Secondary(read) => &read.context,
+            Self::NoSecondary(context) => context,
+        }
+    }
+}
+
 /// The answer to a question about the replay of a readable secondary, with the numbers that it lacks and why the names of
 /// the group and the replica are missing.
 pub struct RecoveryCapture {
-    pub read: RecoveryRead,
+    pub answer: RecoveryAnswer,
     pub unread_counts: Vec<culprit_model::coverage::UnreadCount>,
     pub hidden: Option<culprit_model::coverage::HiddenRows>,
 }
