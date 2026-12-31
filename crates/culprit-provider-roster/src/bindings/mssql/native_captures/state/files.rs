@@ -25,10 +25,11 @@ async fn capture_native_file_census() {
     assert_eq!(fixture.source_shutdown(), SourceShutdown::Quiescent);
     assert_eq!(captured.manifest.status, CollectionStatus::Complete);
     assert!(
-        (20..=21).contains(&captured.manifest.source_queries),
-        "same profile/context/clocks, five admitted native families and final roster; ADR-disabled omits its one stats read"
+        (22..=23).contains(&captured.manifest.source_queries),
+        "same profile/context/clocks, six admitted native families and final roster; ADR-disabled omits its one stats read: {}",
+        captured.manifest.source_queries
     );
-    assert!(captured.manifest.source_queries < 22, "include the existing separately reserved setup allowance");
+    assert!(captured.manifest.source_queries < 24, "include the existing separately reserved setup allowance");
     let source = captured.source().unwrap();
     let context = source.snapshot_read_context().unwrap();
     assert!(context.has_qualified_local_owner());
@@ -61,6 +62,8 @@ async fn capture_native_file_census() {
         source_id::FILE_LATENCY,
         culprit_mssql::read_sources::resources::VERSION_STORE.id,
         culprit_mssql::read_sources::resources::PERSISTENT_VERSION_STORE.id,
+        source_id::SEQUENCE_CAPACITY,
+        culprit_mssql::catalog::database_properties::DATABASE_PROPERTIES_SOURCE,
     ];
     assert!(
         header
@@ -107,11 +110,11 @@ async fn capture_native_file_census() {
             "records": captured.records,
             "storage": report,
             "source_reader_queries": captured.manifest.source_queries,
-            "source_reader_query_ceiling": 21,
+            "source_reader_query_ceiling": 23,
             "source_setup_query_allowance": 1,
             "independent_fixture_oracle_reader_queries": 1,
             "independent_fixture_oracle_setup_query_allowance": 1,
-            "total_paid_query_allowance": 24,
+            "total_paid_query_allowance": 26,
             "persistent_version_source_native_state":persistent.state,
             "oracle_clock_is_not_the_original_source_clock": true,
             "catalog_log_allocation_is_not_effective_log_capacity": true,

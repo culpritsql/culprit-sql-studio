@@ -56,14 +56,12 @@ const NOT_HERE: [(&str, &[&str], Releases, &str); 3] = [
     (
         "mssql.operational",
         &[
-            "sequence_capacity",
             "suspect_pages",
             "memory grants",
             "worker queue",
             "compilation queue",
             "open transactions",
             "configured-log-rates",
-            "database-properties",
         ],
         EVERY,
         "only a database in Azure is asked for them in this way",

@@ -24,8 +24,16 @@ async fn a_real_server_has_every_column_and_every_error_that_the_scripted_ones_a
     let answers = all_answers().await;
     // Who it is and what it shows, both logs, the statements and the one run.
     assert!(answers.len() >= 8, "only {} statements have a row", answers.len());
+    let plans =
+        "SELECT count() FROM system.columns WHERE database='system' AND table='query_log' AND name='query_plan'";
+    let records_plans = provider.run(plans, 1).await.unwrap().rows != [["0"]];
     let mut wrong = vec![];
     for (sql, (values, rows)) in answers {
+        // The driver asks a server for the plans of its queries only if it records them. The scripted one does.
+        if !records_plans && sql.contains("query_plan") && !sql.contains("AS present") {
+            println!("this server records no plans, so nothing is compared with it: {sql}");
+            continue;
+        }
         let values = values.into_iter().map(|(name, value)| (&*name.leak(), value)).collect();
         let client = provider.client.with_budget(&CollectionBudget::default(), None).unwrap();
         let problems = match client.dispatch(sql.clone(), values, QueryOutput::Native).await {
