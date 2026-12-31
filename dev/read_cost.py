@@ -77,8 +77,12 @@ class Container:
         until = time.monotonic() + STARTUP_TIMEOUT_SECONDS
         while not answers():
             if time.monotonic() > until:
-                raise TimeoutError(f"{what} did not become ready")
+                raise TimeoutError(f"{what} did not become ready{self.last_look()}")
             time.sleep(STARTUP_POLL_SECONDS)
+
+    def last_look(self):
+        """What the server shows when somebody has waited for it in vain. One run then says why, and nobody has to start another one."""
+        return ""
 
     def restart(self):
         subprocess.run(["docker", "restart", self.name], check=True, stdout=subprocess.DEVNULL)
@@ -166,6 +170,8 @@ class Planted:
     even_if_cut: bool = False
     # A value of rows that are there. An answer can say why some have none.
     value: bool = False
+    # An answer may show no more than this, because the rest would be wrong.
+    most: int | None = None
 
 
 # How an answer says that it has only a part of the rows.
@@ -196,6 +202,8 @@ def hidden(planted, answer, records):
     for one, count in zip(planted, shown(planted, answer, records)):
         if count < one.least and not excused(one, parts.get(one.source, {})):
             lost.append(f"it shows {count} of {one.least} {one.what} of {one.source} and doesn't say why")
+        if one.most is not None and count > one.most:
+            lost.append(f"it shows {count} {one.what} in {one.source}, and there are at most {one.most}")
     return lost
 
 
@@ -355,7 +363,7 @@ def too_many_locks(read, runs, limits):
 
 
 # What happens in these stages is told apart and isn't a cost.
-BESIDE = ("waits_for_a_change", "locks_nearly_all_taken", "locks_fill_up", "slow_storage")
+BESIDE = ("waits_for_a_change", "locks_nearly_all_taken", "locks_fill_up", "slow_storage", "a_hanging_node", "a_full_node")
 
 
 def worst(stages, cold=("cold",), details=("detail",), beside=BESIDE):

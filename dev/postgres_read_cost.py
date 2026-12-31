@@ -297,6 +297,17 @@ class Server(read_cost.Container):
     def inside(self, *command, **options):
         return subprocess.run(["docker", "exec", "-i", *self.RUNS_AS, self.name, *command], capture_output=True, text=True, **options)
 
+    def waits(self):
+        """What the sessions of others do now."""
+        return self.sql("""SELECT 'now: ' || concat_ws(' ', state, wait_event_type, wait_event) || ': ' || count(*) || ' sessions' FROM pg_stat_activity
+ WHERE backend_type = 'client backend' GROUP BY state, wait_event_type, wait_event;""")
+
+    def last_look(self):
+        try:
+            return f":\n{self.waits()}"
+        except (RuntimeError, subprocess.CalledProcessError) as error:
+            return f", and the server doesn't say why: {self.redacted(str(error))[-300:]}"
+
     def sql(self, text, *, database=DATABASE):
         done = self.inside(*self.client(), "-X", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1", "-U", self.OWNER, "-d", database, input=text)
         if done.returncode:
