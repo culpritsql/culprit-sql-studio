@@ -83,8 +83,8 @@ impl InTheWay {
     fn statement(self) -> &'static str {
         match self {
             Self::ForgottenTransaction => ONLY_READS,
-            // It works all the time. It's killed at the end.
-            Self::LongSelect => "SELECT SUM(BENCHMARK(1000000000, MD5(n))) FROM culprit_queues",
+            // It works all the time. It's killed at the end. MySQL 9.7 has no `MD5()` by itself.
+            Self::LongSelect => "SELECT SUM(BENCHMARK(1000000000, SHA2(n, 256))) FROM culprit_queues",
         }
     }
 }

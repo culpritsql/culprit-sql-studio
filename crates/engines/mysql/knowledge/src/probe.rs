@@ -346,7 +346,11 @@ pub fn decode_probe(
         user: row.string("user_name"),
         platform,
         performance_schema: row.flag("ps"),
-        read_only: if row.flag("read_only") { Ok(true) } else { innodb_read_only },
+        read_only: if crate::instance::refuses_writes(row, "read_only").unwrap_or(false) {
+            Ok(true)
+        } else {
+            innodb_read_only
+        },
         unread: Vec::new(),
         grants: Grants::default(),
     }

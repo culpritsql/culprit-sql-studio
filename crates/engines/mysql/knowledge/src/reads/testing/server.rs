@@ -124,6 +124,15 @@ impl Server {
         Flavor::of_version(self.version)
     }
 
+    /// MariaDB says it with a word since 12.0.
+    fn read_only(&self) -> Value {
+        let major: u32 = self.version.split('.').next().and_then(|major| major.parse().ok()).unwrap();
+        if self.flavor() == Flavor::Mariadb && major >= 12 {
+            return if self.is_replica { "ON" } else { "OFF" }.into();
+        }
+        u64::from(self.is_replica).into()
+    }
+
     /// The row that says which server this is.
     pub fn member(&self) -> Rec {
         self.identity(Moment::default())
@@ -241,7 +250,7 @@ impl Server {
             ("version", self.version.into()),
             ("login", "culprit_reader@%".into()),
             ("performance_schema", 1u64.into()),
-            ("read_only", u64::from(self.is_replica).into()),
+            ("read_only", self.read_only()),
             ("innodb_read_only", 0u64.into()),
             ("observed_at", at.text().into()),
             ("native_member", member.as_str().into()),

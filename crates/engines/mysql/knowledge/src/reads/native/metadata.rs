@@ -279,6 +279,11 @@ mod role_tests {
             // MariaDB without InnoDB.
             (vec![("innodb_read_only", Value::Null)], true),
             (vec![on("read_only"), ("innodb_read_only", Value::Null)], false),
+            // MariaDB 12 says a word.
+            (vec![("read_only", "OFF".into())], true),
+            (vec![("read_only", "ON".into())], false),
+            (vec![("read_only", "NO_LOCK".into())], false),
+            (vec![("read_only", "NO_LOCK_NO_ADMIN".into())], false),
         ] {
             let target = Target { host: "db.example", port: 3306, database: Some("shop") };
             let mut reader = Read::with(vec![Ok(vec![answer(&settings)])]);
@@ -290,7 +295,9 @@ mod role_tests {
             };
             assert_eq!(read.activity_context(&read).unwrap().database_writable, Some(writable), "{settings:?}");
         }
-        for (unread, value) in [("read_only", Value::Null), ("innodb_read_only", Value::UInt(2))] {
+        for (unread, value) in
+            [("read_only", Value::Null), ("read_only", "".into()), ("innodb_read_only", Value::UInt(2))]
+        {
             let row = answer(&[(unread, value)]);
             assert!(crate::instance::reads_only(&row, "read_only", "innodb_read_only").is_err(), "{unread}");
         }

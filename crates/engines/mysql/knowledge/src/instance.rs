@@ -54,9 +54,18 @@ pub fn connection_context_sql() -> String {
 /// Whether the server takes no writes. An Aurora reader says so only in `innodb_read_only`. Where that one is unknown,
 /// `read_only` decides alone.
 pub fn reads_only(row: &impl NativeEvidenceRow, server: &str, storage: &str) -> Result<bool> {
-    let server = row_flag(row, server)?;
+    let server = refuses_writes(row, server)?;
     let storage = if row.unsigned(storage)?.is_some() { row_flag(row, storage)? } else { false };
     Ok(server || storage)
+}
+
+/// Since MariaDB 12.0 `read_only` is a word, and there are more ways to turn it on than one.
+/// https://mariadb.com/docs/server/server-management/variables-and-modes/server-system-variables#read_only
+pub(crate) fn refuses_writes(row: &impl NativeEvidenceRow, field: &str) -> Result<bool> {
+    match row.native_text(field) {
+        Ok(Some(word)) if word.starts_with(|first: char| first.is_ascii_alphabetic()) => Ok(word != "OFF"),
+        _ => row_flag(row, field),
+    }
 }
 
 /// Fixed server startup time in whole Unix seconds from a single query where both `Uptime` and `UNIX_TIMESTAMP()`

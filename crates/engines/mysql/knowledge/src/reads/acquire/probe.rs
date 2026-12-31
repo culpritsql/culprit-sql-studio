@@ -43,7 +43,7 @@ pub async fn probe(conn: &mut impl crate::reads::session::QueryRead, target: Tar
     };
     let userstat = userstat.map(|row| row.flag("userstat"));
     // innodb_read_only (Aurora's readers) is read on its own: a server without it must not fail the probe.
-    let innodb_read_only = if row.flag("read_only") {
+    let innodb_read_only = if crate::instance::refuses_writes(&row, "read_only").unwrap_or(false) {
         Ok(true)
     } else {
         if_offered(query_one(conn, declared::INNODB_READ_ONLY_SQL).await)
@@ -244,6 +244,9 @@ mod tests {
         let probe = probed(azure, server(MYSQL, &[("read_only", 1)]), vec![uptime(), started()]);
         assert_eq!(probe.platform, Some(Platform::AzureDatabase));
         assert!(probe.read_only.unwrap());
+        let says_a_word = server(MARIADB, &[("ps", 1)]).unwrap()[0].with_fields(&[("read_only", "NO_LOCK".into())]);
+        let probe = probed(HOST, Ok(vec![says_a_word]), vec![uptime(), started()]);
+        assert!(probe.read_only.unwrap(), "MariaDB 12");
         let instrumented = probed(HOST, server(MARIADB, &[("ps", 1)]), vec![uptime(), started(), flag("v", 0)]);
         assert_eq!(instrumented.userstat, None);
         assert!(instrumented.unread.is_empty());
