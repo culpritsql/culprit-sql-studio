@@ -1,3 +1,8 @@
+use super::{COLUMNS, Names, Spelling, stored, typed};
+use crate::reads::{
+    Flavor,
+    session::{Rec, Value},
+};
 use std::path::Path;
 
 /// Parts of SQL: a name with its alias, a text in quotes, or a sign.
@@ -205,4 +210,150 @@ fn a_comparison_like_a_word_is_found_wherever_it_stands() {
 fn the_texts_of_a_file_are_found_whole() {
     let code = "/// It's \"no\" text.\nlet a = \"SELECT \\\"x\\\" \\\n  FROM t\"; let b = '\"'; let c = r#\"a \"b\" c\"#; let d = 'x'; // \"no\"\nlet e = \"last\";\n#[cfg(test)]\nmod tests { const T: &str = \"no\"; }";
     assert_eq!(texts(code), ["SELECT \"x\"    FROM t", "a \"b\" c", "last"]);
+}
+
+/// What the server says about the name of its database.
+fn said(setting: Option<u64>, folded: &str) -> Rec {
+    Rec::from_values(vec![("names_case", setting.into()), ("folded_name", folded.into())])
+}
+
+/// The names in the lists of the sessions, of the statements and of the routines. An error is its reason.
+fn lists(flavor: Flavor, database: &str, spelling: &Spelling) -> [Result<String, String>; 3] {
+    let names = Names { database, flavor, spelling };
+    [names.listed(), names.of_statements(), names.of_programs()]
+        .map(|name| name.map(str::to_owned).map_err(|error| error.message))
+}
+
+/// The rows are those of servers with the three settings. `LOWER()` gave the last name of each.
+#[test]
+fn a_statement_asks_each_list_for_the_name_that_this_list_has() {
+    let ok = |name: &str| Ok::<_, String>(name.to_owned());
+    for flavor in [Flavor::Mysql, Flavor::Mariadb] {
+        for (setting, database, folded) in
+            [(0, "Shop", "shop"), (0, "ẞtore", "ẞtore"), (1, "shop", "shop"), (1, "lädchen", "lädchen")]
+        {
+            let spelling = Spelling::of(&said(Some(setting), folded), database);
+            assert_eq!(lists(flavor, database, &spelling), [ok(database), ok(database), ok(database)], "{setting}");
+        }
+        for (database, folded) in [
+            ("Shop", "shop"),
+            ("shop", "shop"),
+            // An accent makes another database, and stays.
+            ("SHÓP", "shóp"),
+            ("Склад", "склад"),
+            ("İstanbul", "istanbul"),
+            // Letter by letter: the last sigma isn't the one for the end of a word.
+            ("ΟΔΟΣ", "οδοσ"),
+        ] {
+            let spelling = Spelling::of(&said(Some(2), folded), database);
+            let [sessions, statements, routines] = lists(flavor, database, &spelling);
+            assert_eq!(sessions, ok(folded), "{database}");
+            match flavor {
+                Flavor::Mysql => assert_eq!((statements, routines), (ok(folded), ok(database))),
+                Flavor::Mariadb => {
+                    let reason = statements.unwrap_err();
+                    assert!(reason.contains("counts a statement once for each way in which clients write"), "{reason}");
+                    assert!(reason.contains(database), "{reason}");
+                    assert_eq!(routines, ok(folded));
+                }
+            }
+        }
+    }
+}
+
+/// The server left these letters as they are in one list and folded them in another. The first one is among the 16 that
+/// MariaDB 10.11 also accepts in lower case.
+#[test]
+fn a_name_with_a_letter_that_the_server_cannot_fold_everywhere_is_said_to_be_unknown() {
+    for letter in ["Ƞ", "ẞ", "Ꭰ", "Ა", "Ⰰ", "Ⲁ", "Ᲊ"] {
+        let database = format!("{letter}tore");
+        for setting in [1, 2] {
+            let spelling = Spelling::of(&said(Some(setting), &database), &database);
+            assert_eq!(spelling, Spelling::RareLetter, "{database} {setting}");
+            for reason in lists(Flavor::Mariadb, &database, &spelling) {
+                assert!(reason.unwrap_err().contains("doesn't turn into lower case everywhere"), "{database}");
+            }
+        }
+        let small = database.to_lowercase();
+        assert_eq!(Spelling::of(&said(Some(1), &small), &small), Spelling::Stored, "{small} is the same in every list");
+    }
+    for silent in [said(None, "shop"), said(Some(3), "shop"), Rec::from_values(vec![])] {
+        let spelling = Spelling::of(&silent, "shop");
+        assert_eq!(spelling, Spelling::Unsaid);
+        let [sessions, ..] = lists(Flavor::Mysql, "shop", &spelling);
+        assert!(sessions.unwrap_err().contains("didn't say whether it ignores the case of names"));
+    }
+}
+
+/// These are the sessions of three clients on MariaDB with the setting 2, and of others beside them.
+#[test]
+fn a_row_of_the_database_gets_the_name_of_the_catalog_and_no_other_row_does() {
+    let after = |spelling: &Spelling| {
+        let listed = ["Shop", "shop", "SHOP", "shóp", "store"].map(Value::from).into_iter().chain([Value::Null]);
+        let mut rows = listed.map(|db| Rec::from_values(vec![("db", db)])).collect::<Vec<_>>();
+        let names = Names { database: "Shop", flavor: Flavor::Mariadb, spelling };
+        names.as_in_the_catalog(&mut rows, &["db", "request_db"]).unwrap();
+        rows.iter().map(|row| row.text("db").unwrap_or_default()).collect::<Vec<_>>()
+    };
+    assert_eq!(after(&Spelling::Folded("shop".into())), ["Shop", "Shop", "Shop", "shóp", "store", ""]);
+    assert_eq!(after(&Spelling::Stored), ["Shop", "shop", "SHOP", "shóp", "store", ""]);
+}
+
+#[test]
+fn the_counters_of_a_table_are_found_under_its_folded_name() {
+    let tables = || ["Stock", "orders"].map(str::to_owned).into_iter();
+    let folded = Spelling::Folded("shop".into());
+    let counted = Names { spelling: &folded, ..stored(Flavor::Mysql, "Shop") }.tables(tables());
+    assert_eq!(
+        ["stock", "orders", "gone"].map(|name| counted.in_the_catalog(name.into())),
+        ["Stock", "orders", "gone"]
+    );
+    // `stock` can be another table here.
+    let exact = stored(Flavor::Mysql, "Shop").tables(tables());
+    assert_eq!(exact.in_the_catalog("stock".into()), "stock");
+}
+
+/// MariaDB lists who connected as `SHOP` under that name. Asked for `shop`, it would leave out that session without a word.
+#[test]
+fn a_list_with_names_as_clients_wrote_them_is_folded_on_mariadb() {
+    use crate::{
+        activity::{instrumented_query, progress_session_query, selected_request_query},
+        reads::native::activity::client_waits,
+        request_work, scan, workload,
+    };
+    for flavor in [Flavor::Mysql, Flavor::Mariadb] {
+        let version = if flavor == Flavor::Mysql { "8.4.0" } else { "11.8.0" };
+        let of_threads = [
+            instrumented_query(flavor, version, 501, true),
+            instrumented_query(flavor, version, 501, false),
+            selected_request_query(flavor, "NULL AS info", 2),
+            request_work::statement_query(flavor),
+            scan::signals::unencrypted_tcp_sessions_sql(flavor),
+        ];
+        let of_processes = [client_waits::query(flavor, true), progress_session_query(flavor)];
+        let of_the_log = [workload::slow_log_query(flavor, true, 5)];
+        for (column, statements) in
+            [("t.PROCESSLIST_DB", &of_threads[..]), ("DB", &of_processes[..]), ("db", &of_the_log[..])]
+        {
+            for sql in statements {
+                let sql = sql.replace(" = CAST(", "=CAST(");
+                let compared = match flavor {
+                    Flavor::Mysql => format!(" {column}=CAST(? AS BINARY)"),
+                    Flavor::Mariadb => {
+                        format!(" IF(@@lower_case_table_names=2,LOWER({column}),{column})=CAST(? AS BINARY)")
+                    }
+                };
+                assert_eq!(sql.matches(&compared).count(), 1, "{compared}: {sql}");
+                assert_eq!(compared.trim_start(), format!("{}=CAST(? AS BINARY)", typed(flavor, column)));
+            }
+        }
+    }
+}
+
+#[test]
+fn the_first_statement_of_a_connection_says_how_the_server_spells_names() {
+    for sql in [crate::instance::connection_context_sql(), crate::probe::probe_sql()] {
+        assert!(sql.starts_with(&format!("SELECT {COLUMNS},")), "{sql}");
+        assert_eq!(sql.matches('?').count(), 1, "{sql}");
+    }
 }

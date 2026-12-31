@@ -1,6 +1,9 @@
 use super::*;
 #[cfg(test)]
-use crate::reads::testing::Read;
+use crate::{
+    names::stored,
+    reads::{Flavor, testing::Read},
+};
 #[cfg(test)]
 use culprit_protocol::CollectionStop;
 pub fn ticket(address: u64, session: u64, mode: &str, status: &str) -> Rec {
@@ -41,7 +44,7 @@ fn one_selected_endpoint_keeps_requesting_event_distinct_and_preserves_native_nu
             ("lock_status", "CONVERT".into()),
         ]);
         let mut reader = Read::with(vec![Ok(rows)]).with_native_phases();
-        let result = read(&mut reader, "shop", 101, 63).await.unwrap();
+        let result = read(&mut reader, stored(Flavor::Mysql, "shop"), 101, 63).await.unwrap();
         assert_eq!(result.rows, 3);
         assert!(result.complete());
         assert_eq!(result.tickets[0].owner_event_id.as_deref(), Some("8"));
@@ -67,13 +70,15 @@ fn duplicate_tickets_missing_guard_and_excess_prefix_cannot_be_accepted_as_a_com
             }
             let mut reader = Read::with(vec![Ok(rows)]);
             assert_eq!(
-                CollectionStop::from_error(&read(&mut reader, "shop", 101, 2).await.err().unwrap()),
+                CollectionStop::from_error(
+                    &read(&mut reader, stored(Flavor::Mysql, "shop"), 101, 2).await.err().unwrap()
+                ),
                 CollectionStop::InvalidPage,
                 "{defect}"
             );
         }
         let mut reader = Read::with(vec![Ok(endpoint("2020-01-01T06:00:01.150000Z"))]);
-        let prefix = read(&mut reader, "shop", 101, 2).await.unwrap();
+        let prefix = read(&mut reader, stored(Flavor::Mysql, "shop"), 101, 2).await.unwrap();
         assert!(!prefix.complete());
         assert_eq!(prefix.rows, 3);
         assert_eq!(prefix.tickets.len(), 2);

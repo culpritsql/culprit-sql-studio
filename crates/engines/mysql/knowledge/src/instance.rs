@@ -1,8 +1,7 @@
 //! MySQL server UUIDs and MariaDB server UIDs qualify different native instance identities.
 use crate::{
-    catalog::RESOLVE_SCHEMA,
     galera::MARIADB_SERVER_UID_NAMESPACE,
-    invalid,
+    invalid, names,
     reads::{Flavor, NativeEvidenceRow, has_mariadb_uid, row_flag, row_integer, row_text},
 };
 use culprit_model::{NativeIdentity, Result, SharedResourceIdentity, SharedResourceKind};
@@ -41,11 +40,14 @@ pub const INNODB_READ_ONLY: &str = "COALESCE(NULL/*!50700 ,@@GLOBAL.innodb_read_
 
 pub fn connection_context_sql() -> String {
     format!(
-        "SELECT ({RESOLVE_SCHEMA}) AS database_name,
+        "SELECT {database},
           @@GLOBAL.server_id AS server_id, @@hostname AS server_name, CONNECTION_ID() AS connection_id,
           VERSION() AS version, CURRENT_USER() AS login, @@performance_schema AS performance_schema,
           @@GLOBAL.read_only AS read_only, {INNODB_READ_ONLY} AS innodb_read_only,
-          DATE_FORMAT(UTC_TIMESTAMP(6), '%Y-%m-%dT%H:%i:%s.%fZ') AS observed_at"
+          DATE_FORMAT(UTC_TIMESTAMP(6), '%Y-%m-%dT%H:%i:%s.%fZ') AS observed_at
+         FROM {}",
+        names::database(),
+        database = names::COLUMNS
     )
 }
 

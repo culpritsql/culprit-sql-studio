@@ -349,8 +349,9 @@ pub fn valid_current_request_read(read: &MysqlCurrentRequestRead, origin: Option
         && read.observations.iter().all(|point| read.outcome.matches_work(origin, &read.context, point))
 }
 
-pub fn statement_query() -> String {
+pub fn statement_query(flavor: Flavor) -> String {
     activity::selected_request_query(
+        flavor,
         "NULL AS info,
         CASE WHEN OCTET_LENGTH(e.SQL_TEXT) <= ? THEN e.SQL_TEXT ELSE NULL END AS sql_text,
         OCTET_LENGTH(e.SQL_TEXT) AS sql_text_bytes,

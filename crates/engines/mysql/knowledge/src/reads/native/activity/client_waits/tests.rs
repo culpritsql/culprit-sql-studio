@@ -40,8 +40,8 @@ fn polled(version: &str, rows: Vec<Rec>, answers: Vec<Result<Vec<Rec>>>) -> Poll
 }
 
 /// The question as the server of these tests gets it.
-fn asked(applications: bool) -> String {
-    of_database(&query(applications), "shop").unwrap()
+fn asked(version: &str, applications: bool) -> String {
+    of_database(&query(Flavor::of_version(version), applications), "shop").unwrap()
 }
 
 /// How many rows the session has sent, and what its client calls itself.
@@ -72,7 +72,7 @@ fn whoever_waits_for_its_client_is_named_with_the_rows_that_it_has_sent() {
         assert_eq!(crate::wait_policy::RULES.mechanism(state), Some(WaitMechanism::ClientResultOutput));
         assert_eq!(polled.clients, Answered { waiting: 1, unread: None });
         let [(sql, bound, _)] = &polled.asked[..] else { panic!("one question") };
-        assert_eq!((sql, bound.len()), (&asked(true), 0), "with values it would cost the server two queries");
+        assert_eq!((sql, bound.len()), (&asked(version, true), 0), "with values it would cost the server two queries");
     }
 }
 
@@ -118,7 +118,7 @@ fn a_refused_question_costs_only_the_name_and_says_why() {
     assert_eq!((known(&twice, 7), wait(&twice, 7)), ((Some(12_000), None), Some(STATE)));
     assert_eq!(twice.clients, Answered { waiting: 1, unread: Some(UnreadAnswer::because_of(&refused())) });
     let sent: Vec<_> = twice.asked.iter().map(|(sql, _, _)| sql.clone()).collect();
-    assert_eq!(sent, [asked(true), asked(false)]);
+    assert_eq!(sent, [true, false].map(|applications| asked("8.4.11", applications)));
     // A server that is too busy isn't asked again.
     let late = CollectionStop::TimedOut.error();
     let polled = polled("8.4.11", one(), vec![Err(late.clone())]);
@@ -147,7 +147,7 @@ fn a_very_long_name_costs_neither_its_row_nor_the_others() {
 /// its number is the one of the call.
 #[test]
 fn a_full_answer_says_no_number_that_may_be_the_wrong_one() {
-    let sql = query(true);
+    let sql = query(Flavor::Mysql, true);
     assert!(sql.ends_with("ORDER BY p.TIME DESC,p.ID LIMIT 1000"), "{sql}");
     let most = u64::from(MOST_SESSIONS);
     let rows = || vec![runs(1, 60), runs(2, 55)];

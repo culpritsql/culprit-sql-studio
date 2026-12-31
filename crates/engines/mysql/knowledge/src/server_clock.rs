@@ -32,7 +32,7 @@ mod tests {
 
     #[test]
     fn a_logged_run_and_its_period_are_compared_by_the_same_clock() {
-        let sql = crate::workload::slow_log_query(true, 5);
+        let sql = crate::workload::slow_log_query(Flavor::Mysql, true, 5);
         let utc = "CONVERT_TZ(start_time,@@GLOBAL.time_zone,'+00:00')";
         assert!(sql.contains(&format!("DATE_FORMAT({utc}, '%Y-%m-%dT%H:%i:%sZ') AS at")), "{sql}");
         assert!(sql.contains(&format!("UNIX_TIMESTAMP({utc}) AS epoch")), "{sql}");
@@ -40,7 +40,7 @@ mod tests {
             assert!(sql.contains(&format!("start_time {bound} CONVERT_TZ(?,'+00:00',@@GLOBAL.time_zone)")), "{sql}");
         }
         assert_eq!(sql.matches('?').count(), 3);
-        assert_eq!(crate::workload::slow_log_query(false, 5).matches('?').count(), 2);
+        assert_eq!(crate::workload::slow_log_query(Flavor::Mysql, false, 5).matches('?').count(), 2);
     }
 
     /// Both show it to a session in UTC, but only MySQL shows it in UTC.

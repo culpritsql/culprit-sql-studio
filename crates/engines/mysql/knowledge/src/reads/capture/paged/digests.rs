@@ -69,7 +69,7 @@ impl DigestRead {
     ) -> Result<Self> {
         let counts = recipe == Recipe::Statements;
         let places = recipe.places(budget);
-        let database = &meta.connection.database_name;
+        let database = meta.connection.names().of_statements()?;
         let earlier = earlier.filter(|earlier| counts && earlier.metadata.same_counters(meta));
         let opening = layout.overview(reader, database).await?;
         let mut took = opening.took;

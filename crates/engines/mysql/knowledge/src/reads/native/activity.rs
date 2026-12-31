@@ -85,7 +85,7 @@ impl OpenQuestions {
     ) -> Answered {
         let of_tables = self.tables.ask(reader, meta, rows).await;
         let of_rows = self.rows.ask(reader, meta, earlier, rows, sessions).await;
-        let clients = client_waits::ask(reader, &meta.connection.database_name, rows).await;
+        let clients = client_waits::ask(reader, &meta.connection, rows).await;
         Answered { unread_blockers: of_tables.into_iter().chain(of_rows).collect(), clients }
     }
 }
@@ -334,9 +334,12 @@ pub async fn consumers<R: QueryRead>(reader: &mut R, stages: bool) -> Result<Con
     crate::activity::decode_consumers(&rows, stages)
 }
 
-pub fn target_query() -> String {
-    selected_request_query("t.PROCESSLIST_INFO AS info", 1)
+pub fn target_query(flavor: crate::reads::Flavor) -> String {
+    selected_request_query(flavor, "t.PROCESSLIST_INFO AS info", 1)
 }
+
+/// The columns with the database of a session and of what it runs.
+pub(in crate::reads) const DATABASES: &[&str] = &["db", "request_db"];
 
 /// The sessions, and whether the server left out those of others. It refuses its list of transactions to a login without
 /// the right to see every session, so where nobody knows whether the login has it, that answer says it.
@@ -347,21 +350,23 @@ async fn sessions<R: QueryRead>(
 ) -> Result<(Vec<Rec>, Option<HiddenRows>)> {
     let limit_for_sql = u32::try_from(limit).map_err(|_| invalid())?;
     let server = &meta.connection;
+    let database = server.names().listed()?;
     let sql = |transactions| {
         let statement =
             crate::activity::instrumented_query(server.flavor, &server.version, limit_for_sql, transactions);
-        crate::activity::of_database(&statement, &server.database_name)
+        crate::activity::of_database(&statement, database)
     };
+    let of_the_catalog = |mut rows: Vec<Rec>| server.names().as_in_the_catalog(&mut rows, DATABASES).map(|()| rows);
     let mut hidden = meta.hidden_sessions();
     if !matches!(hidden, Some(HiddenRows::Lacks(_))) {
         match (reader.read(&sql(true)?, vec![], limit).await, hidden) {
             (Err(error), Some(HiddenRows::NotKnown(right))) if error.code == ErrorCode::PermissionDenied => {
                 hidden = Some(HiddenRows::Lacks(right));
             }
-            (answer, _) => return Ok((answer?, None)),
+            (answer, _) => return Ok((of_the_catalog(answer?)?, None)),
         }
     }
-    Ok((reader.read(&sql(false)?, vec![], limit).await?, hidden))
+    Ok((of_the_catalog(reader.read(&sql(false)?, vec![], limit).await?)?, hidden))
 }
 
 /// The number of the statement that the session runs or ran last.

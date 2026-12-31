@@ -46,14 +46,12 @@ pub(super) async fn root<R: QueryRead>(
     grammar: &culprit_model::GrammarProfile,
 ) -> Result<Frame> {
     let id = session_id(&focus.actor.session.id)?;
-    let sql = native::activity::selected_request_query(payload::COLUMNS, 2);
-    let raw = reader
-        .read(
-            &sql,
-            vec![Value::UInt(max_sql as u64), Value::UInt(id), Value::from(meta.connection.database_name.clone())],
-            2,
-        )
+    let server = &meta.connection;
+    let sql = native::activity::selected_request_query(server.flavor, payload::COLUMNS, 2);
+    let mut raw = reader
+        .read(&sql, vec![Value::UInt(max_sql as u64), Value::UInt(id), Value::from(server.names().listed()?)], 2)
         .await?;
+    server.names().as_in_the_catalog(&mut raw, native::activity::DATABASES)?;
     decode(&raw, meta, Some((max_sql, grammar)), 1, &canonical_time(&meta.connection.at)?)
 }
 /// Every selected session with its open transaction. Its text comes later, from `add_texts`. If all of them are gone by
@@ -67,7 +65,8 @@ pub(super) async fn selected<R: QueryRead>(
     let lists = InnodbLists::of(meta.connection.flavor, &meta.connection.version);
     let sql = native::activity::selected_participants_query(ids.len(), ids.len() + 1, lists)?;
     let parameters = ids.iter().copied().map(Value::UInt).collect();
-    let raw = reader.read(&sql, parameters, ids.len() + 1).await?;
+    let mut raw = reader.read(&sql, parameters, ids.len() + 1).await?;
+    meta.connection.names().as_in_the_catalog(&mut raw, native::activity::DATABASES)?;
     for row in &raw {
         if !ids.contains(&native::integer(row, "id")?)
             || row.native_text("thread_type")?.as_deref() != Some("FOREGROUND")

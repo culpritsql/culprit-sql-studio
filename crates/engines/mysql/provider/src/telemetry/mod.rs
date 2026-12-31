@@ -11,6 +11,8 @@ use culprit_mysql_knowledge::reads::capture::{
 use culprit_mysql_knowledge::reads::capture::{events, runtime_distributions};
 mod instance;
 #[cfg(test)]
+mod lower_case_names;
+#[cfg(test)]
 mod native_tests;
 use culprit_mysql_knowledge::reads::capture::activity::EarlierPolls;
 use culprit_mysql_knowledge::reads::capture::paged::{EarlierDigests, PagedRead};

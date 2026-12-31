@@ -104,7 +104,7 @@ impl PagedRead {
     /// Whether the digests are still the ones that this read has listed, and what the list lacks.
     async fn close_digests(&mut self, reader: &mut impl QueryRead) -> Result<(bool, Option<SourcePart>)> {
         let Some((layout, digests)) = self.layout.as_ref().zip(self.digests.as_mut()) else { return Ok((true, None)) };
-        let database = &self.metadata.as_ref().ok_or_else(native::invalid)?.connection.database_name;
+        let database = self.metadata.as_ref().ok_or_else(native::invalid)?.connection.names().of_statements()?;
         let closing = match self.generation {
             Some(generation) => layout.overview(&mut SameConnection::new(reader, generation)?, database).await?,
             None => layout.overview(reader, database).await?,

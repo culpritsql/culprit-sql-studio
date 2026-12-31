@@ -337,7 +337,7 @@ impl PagedRead {
     /// The records of these rows. `last` says that no more rows of this statement follow.
     pub fn decode(
         &mut self,
-        rows: Vec<Rec>,
+        mut rows: Vec<Rec>,
         last: bool,
         grammar: &GrammarProfile,
     ) -> Result<Vec<SnapshotRecord<MysqlSnapshotRow>>> {
@@ -351,6 +351,7 @@ impl PagedRead {
         if recipe.reads_digests() {
             self.digests.as_mut().ok_or_else(native::invalid)?.count(&rows)?;
         }
+        meta.connection.names().as_in_the_catalog(&mut rows, &["schema_name"])?;
         let database = &meta.connection.database_name;
         let records = match recipe {
             Recipe::Statements => {

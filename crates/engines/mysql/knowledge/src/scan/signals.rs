@@ -64,15 +64,20 @@ pub fn file_io_sql(limit: usize) -> String {
 pub const SERVER_VARIABLE_NAMES: &[&str] = &["read_only", "thread_cache_size"];
 
 /// Bind `(database,)`.
-pub const UNENCRYPTED_TCP_SESSIONS_SQL: &str = "SELECT COUNT(*) AS unencrypted_sessions \
+pub fn unencrypted_tcp_sessions_sql(flavor: Flavor) -> String {
+    format!(
+        "SELECT COUNT(*) AS unencrypted_sessions \
        FROM performance_schema.threads AS t \
        JOIN performance_schema.status_by_thread AS s \
          ON s.THREAD_ID = t.THREAD_ID AND s.VARIABLE_NAME = 'Ssl_cipher' \
       WHERE t.TYPE = 'FOREGROUND' \
-        AND t.PROCESSLIST_DB = CAST(? AS BINARY) \
+        AND {} = CAST(? AS BINARY) \
         AND t.PROCESSLIST_ID <> CONNECTION_ID() \
         AND t.CONNECTION_TYPE = 'TCP/IP' \
-        AND (s.VARIABLE_VALUE IS NULL OR s.VARIABLE_VALUE = '')";
+        AND (s.VARIABLE_VALUE IS NULL OR s.VARIABLE_VALUE = '')",
+        crate::names::typed(flavor, "t.PROCESSLIST_DB")
+    )
+}
 
 /// Bind `(database,)`.
 pub const TABLE_TRIGGERS_SQL: &str =

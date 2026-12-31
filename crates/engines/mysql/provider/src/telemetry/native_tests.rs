@@ -16,6 +16,7 @@ use culprit_mysql_knowledge::{
     catalog::Kind,
     frozen_capture::FrozenCapture,
     lock_capture::{METADATA_INSTRUMENT_SQL, metadata_locks_not_listed},
+    names,
     read_request::{BlockingRequest, CaptureSelection},
     reads::capture::blocking::bounded_budget,
     resource_discovery::InstanceRead,
@@ -309,6 +310,15 @@ fn frozen_reader(
         panic!("native frozen reader")
     };
     reader
+}
+
+/// Why the poll shows nobody.
+pub(in crate::telemetry) async fn refused_activity(provider: &crate::MysqlProvider) -> culprit_model::Error {
+    let budget = activity::bounded_budget(&CollectionBudget::default());
+    let mut reader = frozen_reader(provider, CaptureSelection::Activity, &budget);
+    let refused = reader.observe().await.err().expect("the poll is refused");
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    refused
 }
 
 async fn read_frozen(reader: &mut FrozenReader) -> FrozenCapture {
@@ -1185,8 +1195,8 @@ async fn a_run_in_the_slow_log_is_found_in_the_minute_in_which_it_ran() {
 
     let minute = |offset: f64| culprit_model::format::iso_from_epoch(now + offset);
     let mut reader = ReadSession::new(provider.connector.clone(), CollectionBudget::default(), Scope::Database);
-    let (runs, _) =
-        slowlog::read_runs(&mut reader, "culprit_smoke", &minute(-60.0), Some(&minute(60.0))).await.unwrap();
+    let names = names::stored(provider.connector.flavor(), "culprit_smoke");
+    let (runs, _) = slowlog::read_runs(&mut reader, names, &minute(-60.0), Some(&minute(60.0))).await.unwrap();
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     let run = runs.iter().find(|run| run.sql.contains("found_in_its_minute")).unwrap();
     assert!((run.at - now).abs() < 60.0 && run.ms >= 100.0, "{} at {now}: {} ms", run.at, run.ms);

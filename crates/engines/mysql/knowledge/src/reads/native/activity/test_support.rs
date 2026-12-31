@@ -13,6 +13,7 @@ pub fn metadata() -> Metadata {
         connection: ConnectionContext {
             database: DatabaseIdentity::server(crate::ID, "shop", "fixture.invalid", 3306, None),
             database_name: "shop".into(),
+            spelling: crate::names::Spelling::Stored,
             server_id: 1,
             server_name: "fixture".into(),
             connection_id: 90,

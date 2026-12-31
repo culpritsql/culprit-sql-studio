@@ -31,6 +31,7 @@ pub(in crate::telemetry) fn connector() -> Arc<Connector> {
 pub(in crate::telemetry) fn context(at: &str, server: u64) -> Result<Vec<Rec>> {
     Ok(vec![Rec::from_values(vec![
         ("database_name", "shop".into()),
+        ("names_case", 0u64.into()),
         ("server_id", server.into()),
         ("server_name", "fixture".into()),
         ("connection_id", 7u64.into()),

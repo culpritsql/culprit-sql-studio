@@ -10,6 +10,160 @@
 //!   exact_name`.
 //! - a statement that gives the whole key of a unique index also needs `USE INDEX ()`. See
 //!   [`digest_errors_sql`](crate::scan::signals::digest_errors_sql).
+//!
+//! A server can also ignore the case of names. Then most of its lists have `shop` for the database `Shop`, see [`Names`].
+use crate::{
+    catalog::RESOLVE_SCHEMA,
+    reads::{Flavor, NativeEvidenceRow, session::Rec},
+};
+use culprit_model::{Error, ErrorCode, Result, i18n::Message, message};
+use std::collections::HashMap;
+
+/// What the first statement of a connection reads about its database, `FROM` [`database`].
+pub(crate) const COLUMNS: &str =
+    "n.database_name,@@lower_case_table_names AS names_case,LOWER(n.database_name) AS folded_name";
+
+/// The database with the name that the catalog has for it. Bind the name that somebody gave Culprit.
+pub(crate) fn database() -> String {
+    format!("(SELECT ({RESOLVE_SCHEMA}) AS database_name) n")
+}
+
+/// How the lists of a server spell the name of its database.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Spelling {
+    /// As the catalog has it. The server tells `shop` from `Shop`, or it keeps no name with a capital letter.
+    Stored,
+    /// The catalog has `Shop`, and most lists have this name in lower case. A server does so if its files are on a disk
+    /// that ignores case, like a Mac's, or in a folder of such a disk that a container uses.
+    Folded(String),
+    /// The name has a letter that not every part of the server can fold, so its lists don't agree about it.
+    RareLetter,
+    /// The server didn't say whether it ignores the case of names.
+    Unsaid,
+}
+
+impl Spelling {
+    /// `row` has the [`COLUMNS`].
+    pub(crate) fn of(row: &impl NativeEvidenceRow, database: &str) -> Self {
+        let setting = row.unsigned("names_case").ok().flatten();
+        let folded = row.native_text("folded_name").ok().flatten();
+        match (setting, folded) {
+            (Some(0), _) => Self::Stored,
+            (Some(1 | 2), Some(folded)) if folded != fold(database) => Self::RareLetter,
+            (Some(1), Some(_)) => Self::Stored,
+            (Some(2), Some(folded)) => Self::Folded(folded),
+            _ => Self::Unsaid,
+        }
+    }
+}
+
+/// The name in lower case, letter by letter as the server does it.
+///
+/// Its table of letters is older than this one. On MySQL 8.0 and 8.4 and MariaDB 10.11 and 11.8, `LOWER()` of a name in the
+/// catalog gave the same as this for 670 of the 1,153 letters that have two cases, and also for `İ`. It left the other 482
+/// as they were, like the Cherokee ones or `ẞ`. Other lists of the same server do fold some of those.
+fn fold(name: &str) -> String {
+    let mut folded = String::with_capacity(name.len());
+    for letter in name.chars() {
+        match letter {
+            'İ' => folded.push('i'),
+            letter => folded.extend(letter.to_lowercase()),
+        }
+    }
+    folded
+}
+
+/// The names of one database and of its tables in the lists of its server.
+#[derive(Clone, Copy)]
+pub struct Names<'a> {
+    pub database: &'a str,
+    pub flavor: Flavor,
+    pub spelling: &'a Spelling,
+}
+
+impl<'a> Names<'a> {
+    /// The database in the lists of the sessions, the locks and the counters of tables, and in the slow log. MariaDB lists the
+    /// sessions and the slow log as each client wrote it, see [`typed`].
+    pub(crate) fn listed(self) -> Result<&'a str> {
+        let database = self.database;
+        match self.spelling {
+            Spelling::Stored => Ok(database),
+            Spelling::Folded(folded) => Ok(folded),
+            Spelling::RareLetter => Err(unknown(message!("provider.mysql.names.rare_letter", database = database))),
+            Spelling::Unsaid => Err(unknown(message!("provider.mysql.names.unsaid", database = database))),
+        }
+    }
+
+    /// The database in the counters and the history of its statements. MariaDB counts the same statement under `Shop`, `shop`
+    /// and `SHOP` if clients wrote the name in these ways, so none of its rows has the whole number.
+    pub(crate) fn of_statements(self) -> Result<&'a str> {
+        match (self.flavor, self.spelling) {
+            (Flavor::Mariadb, Spelling::Folded(_)) => {
+                Err(unknown(message!("provider.mysql.names.counted_apart", database = self.database)))
+            }
+            _ => self.listed(),
+        }
+    }
+
+    /// The database in the lists of its routines and events. MariaDB keeps those in tables of its own, in lower case.
+    pub(crate) fn of_programs(self) -> Result<&'a str> {
+        match self.flavor {
+            Flavor::Mysql => Ok(self.database),
+            Flavor::Mariadb => self.listed(),
+        }
+    }
+
+    /// Gives the database of these rows the name that the catalog has. Rows of another database stay as they are.
+    pub(crate) fn as_in_the_catalog(self, rows: &mut [Rec], columns: &[&str]) -> Result<()> {
+        let Spelling::Folded(folded) = self.spelling else { return Ok(()) };
+        for row in rows {
+            for column in columns {
+                if row.has_column(column) && row.native_text(column)?.is_some_and(|name| fold(&name) == *folded) {
+                    row.replace(column, self.database.into())?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The tables of the catalog by the names that the counters have for them.
+    pub(crate) fn tables(self, catalog: impl Iterator<Item = String>) -> CountedTables {
+        match self.spelling {
+            Spelling::Folded(_) => CountedTables(catalog.map(|table| (fold(&table), table)).collect()),
+            _ => CountedTables::default(),
+        }
+    }
+}
+
+/// Without this, `Stock` would look as if nobody had ever used it, because its counters are under `stock`.
+#[derive(Default)]
+pub(crate) struct CountedTables(HashMap<String, String>);
+
+impl CountedTables {
+    pub(crate) fn in_the_catalog(&self, counted: String) -> String {
+        self.0.get(&counted).cloned().unwrap_or(counted)
+    }
+}
+
+/// The names on a server that tells `shop` from `Shop`.
+#[cfg(any(test, feature = "native-test-support"))]
+pub fn stored(flavor: Flavor, database: &str) -> Names<'_> {
+    Names { database, flavor, spelling: &Spelling::Stored }
+}
+
+fn unknown(reason: Message) -> Error {
+    Error::new(ErrorCode::Unsupported, reason)
+}
+
+/// The database of a session or of a statement in the slow log, for the comparison with [`Names::listed`].
+///
+/// If a server only keeps the case of names, MariaDB has the name here as each client wrote it.
+pub(crate) fn typed(flavor: Flavor, column: &str) -> String {
+    match flavor {
+        Flavor::Mysql => column.into(),
+        Flavor::Mariadb => format!("IF(@@lower_case_table_names=2,LOWER({column}),{column})"),
+    }
+}
 
 #[cfg(test)]
 mod tests;

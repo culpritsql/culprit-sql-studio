@@ -2898,6 +2898,13 @@ open-transaction context and blocker references under its native database predic
 include every system actor, parallel task or node. A connection's default database does not prove every statement
 ran there. Open-transaction counts remain absent when the native source does not measure them.
 
+MySQL and MariaDB keep `shop` and `Shop` apart, unless `lower_case_table_names` is 1 or 2. With 1 the server stores every name
+in lower case, and Culprit finds the database however somebody writes it. The value 2 is only possible on a disk that ignores
+case, like a Mac's. There the catalog keeps `Shop`, and Culprit also finds its sessions, locks and counters, which the server
+lists as `shop`. MariaDB then counts a statement once for each way in which clients write the name of the database, so Culprit
+says that it has no statement counters there. For a name with one of a few hundred rare letters, like `ẞ` or a Cherokee one,
+the lists of such a server don't agree with each other, and Culprit says that it can't tell which rows belong to it.
+
 A row cap can retain a positive prefix with partial coverage. Hidden rows, missing source authority and unknown
 generations cannot become a complete empty observation. A fully read, sealed capture can still declare partial
 native coverage; successful persistence establishes retrieval, not database health or absence. A missing native

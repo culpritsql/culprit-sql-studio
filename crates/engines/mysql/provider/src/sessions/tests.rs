@@ -31,6 +31,7 @@ fn source_context(at: &str, version: &str, configuration: Rec, read_only: bool, 
     vec![
         Ok(vec![Rec::from_values(vec![
             ("database_name", "shop".into()),
+            ("names_case", 0u64.into()),
             ("server_id", 1u64.into()),
             ("server_name", "fixture".into()),
             ("connection_id", 90u64.into()),

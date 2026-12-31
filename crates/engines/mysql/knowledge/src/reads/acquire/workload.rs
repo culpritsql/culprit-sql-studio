@@ -2,6 +2,7 @@
 use super::{digest_status::ServerDigestStatus, native_plan::MysqlPlan};
 use crate::reads::session::Value;
 use crate::{
+    names::Names,
     probe::Probe,
     reads::acquire::fingerprint::{fingerprint, matches_digest},
     reads::acquire::slowlog,
@@ -66,7 +67,9 @@ pub(super) async fn collect_workload(
     let available = crate::reads::native::statements::columns(conn).await?;
     let has = |column: &str| available.contains(column);
     let sql = crate::workload::digest_query(&available);
-    let native_rows = query_with(conn, &sql, vec![Value::from(probe.database.clone())]).await?;
+    let names = probe.names();
+    let mut native_rows = query_with(conn, &sql, vec![Value::from(names.of_statements()?)]).await?;
+    names.as_in_the_catalog(&mut native_rows, &["schema_name"])?;
     let rows = native_rows
         .iter()
         .filter(|r| {
@@ -106,7 +109,7 @@ pub(super) async fn collect_workload(
         window_start.as_deref().and_then(|start| hours_between(start, &probe.now)).map(|hours| hours.max(1.0 / 60.0));
 
     let mut kept = select_top(all, options.top_queries as usize);
-    attach_histograms(conn, &probe.database, &mut kept).await;
+    attach_histograms(conn, names, &mut kept).await;
     let mut notes = Vec::new();
     if kept
         .iter()
@@ -193,7 +196,7 @@ async fn slow_log_workload(
 ) -> Result<Option<CollectedWorkload>> {
     let now = culprit_model::period::epoch(&probe.now).ok_or_else(crate::reads::native::invalid)?;
     let since = iso_from_epoch(now - f64::from(options.window_in_minutes()) * 60.0);
-    let (runs, truncated) = slowlog::read_runs(conn, &probe.database, &since, Some(&probe.now)).await?;
+    let (runs, truncated) = slowlog::read_runs(conn, probe.names(), &since, Some(&probe.now)).await?;
     if runs.is_empty() {
         return Ok(None);
     }
@@ -293,18 +296,18 @@ fn digest(r: &Rec, has_cpu: bool, columns: &BTreeSet<String>) -> Result<Digest> 
 
 /// MySQL 8.0.19+ keeps a run-time histogram per digest: enough to tell a long tail from a uniformly slow statement.
 /// Older servers have no histogram table; the spread then shows fastest, average and slowest only.
-async fn attach_histograms(conn: &mut impl crate::reads::session::QueryRead, database: &str, kept: &mut [Digest]) {
+async fn attach_histograms(conn: &mut impl crate::reads::session::QueryRead, names: Names<'_>, kept: &mut [Digest]) {
     let digests: Vec<String> = kept.iter().filter_map(|d| d.stat.query_hash.clone()).collect();
     if digests.is_empty() {
         return;
     }
-    let mut by_digest =
-        match distributions::read_histograms(conn, database, &digests, distributions::MAX_TOTAL_BINS).await {
-            Ok(observations) => observations.into_iter().map(|point| (point.digest, point.distribution)).collect(),
-            Err(_) => {
-                distributions::unavailable(&digests, culprit_model::workload::RuntimeDistributionIssue::ReadUnavailable)
-            }
-        };
+    let mut by_digest = match distributions::read_histograms(conn, names, &digests, distributions::MAX_TOTAL_BINS).await
+    {
+        Ok(observations) => observations.into_iter().map(|point| (point.digest, point.distribution)).collect(),
+        Err(_) => {
+            distributions::unavailable(&digests, culprit_model::workload::RuntimeDistributionIssue::ReadUnavailable)
+        }
+    };
     for d in kept.iter_mut() {
         let Some(observed) = d.stat.query_hash.as_ref().and_then(|h| by_digest.remove(h)) else { continue };
         let spread = d.stat.spread.get_or_insert_with(Spread::default);
@@ -540,7 +543,7 @@ async fn attach_samples(
         let mut found: HashMap<String, String> = HashMap::new();
         for table in crate::workload::SAMPLE_HISTORY_TABLES {
             let sql = crate::workload::sample_history_sql(table, digests.len());
-            let mut params = vec![Value::from(probe.database.clone())];
+            let mut params = vec![Value::from(probe.names().of_statements()?)];
             params.extend(digests.iter().cloned().map(Value::from));
             let rows = match query_with(conn, &sql, params).await {
                 Ok(rows) => rows,
@@ -568,7 +571,7 @@ async fn attach_samples(
     if probe.slow_log_table() && kept.iter().any(&wanted) {
         let now = culprit_model::period::epoch(&probe.now).unwrap_or(0.0);
         let since = iso_from_epoch(now - f64::from(options.window_in_minutes()) * 60.0);
-        let runs = match slowlog::read(conn, &probe.database, &since, None).await {
+        let runs = match slowlog::read(conn, probe.names(), &since, None).await {
             Ok(runs) => runs,
             Err(error) => return read.and(Err(error)),
         };

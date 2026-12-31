@@ -5,7 +5,8 @@
 use super::{MysqlActivityPoint, integer, wait_without_a_time};
 use crate::{
     activity::{CLIENT_WAIT_STATES, of_database, wait_for_the_client},
-    reads::session::QueryRead,
+    names,
+    reads::{Flavor, native::metadata::ConnectionContext, session::QueryRead},
 };
 use culprit_check_kit::incident_limit::WaitLimit;
 use culprit_model::{ClientName, Counter, ErrorCode, Result, coverage::UnreadAnswer};
@@ -27,7 +28,7 @@ const WORTH_ASKING_MS: u64 = match WaitLimit::CLIENT.stands_still {
 /// The server makes its list of processes anew for each question and looks at every session for it. Until it's done, nobody
 /// can connect to MariaDB, and on MySQL a session that ends keeps its place. `performance_schema.processlist` of MySQL 8 holds
 /// nobody up, but it has the same state as the table of the poll. The other tables are only read if somebody waits.
-pub(crate) fn query(applications: bool) -> String {
+pub(crate) fn query(flavor: Flavor, applications: bool) -> String {
     let states = CLIENT_WAIT_STATES.iter().map(|state| format!("'{state}'")).collect::<Vec<_>>().join(",");
     let (application, clients) = if applications {
         (
@@ -41,11 +42,12 @@ pub(crate) fn query(applications: bool) -> String {
     format!(
         "/* culprit */ SELECT p.ID AS id,p.STATE AS state,s.EVENT_ID AS event_id,s.ROWS_SENT AS rows_sent,
         {application} AS application
-        FROM (SELECT ID,STATE,TIME FROM information_schema.PROCESSLIST WHERE DB=CAST(? AS BINARY) AND STATE IN ({states})
+        FROM (SELECT ID,STATE,TIME FROM information_schema.PROCESSLIST WHERE {database}=CAST(? AS BINARY) AND STATE IN ({states})
           ORDER BY TIME DESC,ID LIMIT {MOST_SESSIONS}) p
         LEFT JOIN performance_schema.threads t ON t.PROCESSLIST_ID=p.ID
         LEFT JOIN performance_schema.events_statements_current s ON s.THREAD_ID=t.THREAD_ID{clients}
-        ORDER BY p.TIME DESC,p.ID LIMIT {MOST_SESSIONS}"
+        ORDER BY p.TIME DESC,p.ID LIMIT {MOST_SESSIONS}",
+        database = names::typed(flavor, "DB"),
     )
 }
 
@@ -58,17 +60,21 @@ pub struct Answered {
 }
 
 /// Asks only if a request of the poll has run for long and doesn't wait for anything else, and adds the answers to its row.
-pub(super) async fn ask<R: QueryRead>(reader: &mut R, database: &str, rows: &mut [MysqlActivityPoint]) -> Answered {
+pub(super) async fn ask<R: QueryRead>(
+    reader: &mut R,
+    server: &ConnectionContext,
+    rows: &mut [MysqlActivityPoint],
+) -> Answered {
     if !rows.iter().any(is_worth_asking) {
         return Answered::default();
     }
     let mut unread = None;
-    let mut answer = clients(reader, database, true).await;
+    let mut answer = clients(reader, server, true).await;
     if let Err(error) = &answer {
         unread = Some(UnreadAnswer::because_of(error));
         if error.code == ErrorCode::PermissionDenied {
             // The poll has read the other tables already, so only the names of the applications can be refused.
-            answer = clients(reader, database, false).await;
+            answer = clients(reader, server, false).await;
         }
     }
     let answer = answer.unwrap_or_default();
@@ -116,10 +122,10 @@ impl Waiting {
 
 async fn clients<R: QueryRead>(
     reader: &mut R,
-    database: &str,
+    server: &ConnectionContext,
     applications: bool,
 ) -> Result<BTreeMap<String, Waiting>> {
-    let sql = of_database(&query(applications), database)?;
+    let sql = of_database(&query(server.flavor, applications), server.names().listed()?)?;
     let answer = reader.read(&sql, vec![], MOST_SESSIONS as usize).await?;
     let mut clients = BTreeMap::<String, Waiting>::new();
     let mut last = None;

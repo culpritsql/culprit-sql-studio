@@ -112,6 +112,7 @@ pub fn fixture(flavor: Flavor, performance_schema: bool) -> Probe {
         version: "10.11.6-MariaDB".into(),
         comment: String::new(),
         database: "shop".into(),
+        spelling: crate::names::Spelling::Stored,
         size_bytes: None,
         started_at: None,
         now: "2026-10-11T12:00:00Z".into(),
@@ -142,6 +143,7 @@ mod tests {
     fn server(version: &str, flags: &[(&'static str, u64)]) -> Result<Vec<Rec>> {
         let mut values = vec![
             ("database_name", Value::from("shop")),
+            ("names_case", Value::from(0u64)),
             ("version", Value::from(version)),
             ("now", Value::from("2026-03-04T12:00:00Z")),
             ("basedir", Value::from("/rdsdbbin/mysql/")),

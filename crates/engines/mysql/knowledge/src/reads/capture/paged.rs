@@ -6,13 +6,17 @@ use crate::{
     paged_capture::{MysqlPagedHeader, MysqlSettingsFrame, MysqlSnapshotKind, MysqlSnapshotRow},
     reads::{
         Flavor,
-        native::{self, metadata::Metadata, operational::Way},
+        native::{
+            self,
+            metadata::{ConnectionContext, Metadata},
+            operational::Way,
+        },
         session::{QUERIES_WITH_VALUES, QueryRead, Rec, SESSION_SETUP_QUERIES, Value, statement_limit},
         variables::VariableSet,
     },
 };
 use culprit_check_kit::statement_changes::listed_within;
-use culprit_model::{ErrorCode, Result, coverage::HiddenRows, error::DeclaredRight};
+use culprit_model::{ErrorCode, Result, SourceFailure, coverage::HiddenRows, error::DeclaredRight};
 use culprit_protocol::{
     CollectionBudget, SnapshotScope,
     list_parts::{ListLimits, SlowStatement},
@@ -255,6 +259,18 @@ impl Recipe {
             || culprit_model::version_at_least(version, [8, 0, 0])
     }
 
+    /// The database in the lists that this source reads.
+    fn database(self, connection: &ConnectionContext) -> Result<&str> {
+        use native::{catalog::Kind as Catalog, operational::Kind};
+        let names = connection.names();
+        match self {
+            Self::Statements | Self::Definitions => names.of_statements(),
+            Self::Operational(Kind::Tables) | Self::Catalog(Catalog::Histograms) => names.listed(),
+            Self::Catalog(Catalog::Objects) => names.of_programs(),
+            Self::Catalog(_) | Self::Operational(_) | Self::Settings | Self::Replication => Ok(names.database),
+        }
+    }
+
     fn scope(self, meta: &Metadata) -> SnapshotScope {
         let source = self.source().into();
         if !self.exists_on(meta.connection.flavor, &meta.connection.version) {
@@ -262,6 +278,8 @@ impl Recipe {
         } else if matches!(self, Self::Operational(kind) if kind.requires_instrumentation() && !meta.connection.performance_schema)
         {
             SnapshotScope::Unavailable { source, failure: ErrorCode::Unsupported.into() }
+        } else if let Err(unknown) = self.database(&meta.connection) {
+            SnapshotScope::Unavailable { source, failure: SourceFailure::of(&unknown, self.rights()) }
         } else {
             let platforms = meta.connection.flavor.platforms();
             let hidden = HiddenRows::of(self.rights(), platforms, |right| meta.grants.held(right));
@@ -387,6 +405,7 @@ impl PagedRead {
         {
             return Err(native::invalid());
         }
+        self.require_a_known_name(&meta.connection)?;
         let execution = self.bind_owner(&meta, profile, opening, reader.connection_generation())?;
         if let Some(&recipe) = self.declared.iter().find(|recipe| recipe.reads_digests()) {
             meta.connection.require_performance_schema()?;
@@ -408,6 +427,19 @@ impl PagedRead {
         Ok(header)
     }
 
+    /// If nobody can tell which rows of a list are of this database, its source says so. If that's every source, the read
+    /// has nothing else to say.
+    fn require_a_known_name(&self, connection: &ConnectionContext) -> Result<()> {
+        let mut unknown = Ok(());
+        for recipe in self.declared.iter() {
+            match recipe.database(connection) {
+                Ok(_) => return Ok(()),
+                Err(error) => unknown = Err(error),
+            }
+        }
+        unknown
+    }
+
     fn require_selected(&self, recipe: Recipe) -> Result<()> {
         self.declared.contains(&recipe).then_some(()).ok_or_else(native::invalid)
     }
@@ -417,13 +449,16 @@ impl PagedRead {
         let meta = self.metadata()?;
         let digests = self.layout.as_ref().zip(self.digests.as_ref());
         let digests = digests.map(|(layout, read)| (layout, read.list(), read.row_limit()));
-        let schema = &meta.connection.database_name;
         let sql = recipe.query(meta.connection.flavor, &meta.connection.version, digests, held, way, &self.budget)?;
         Ok(Statement {
             parameters: match recipe {
-                Recipe::Catalog(_) => crate::catalog::schema_parameters(&sql, schema),
-                Recipe::Statements | Recipe::Definitions => native::statements::parameters(schema),
-                Recipe::Operational(kind) if kind.database_scoped() => native::statements::parameters(schema),
+                Recipe::Catalog(_) => crate::catalog::schema_parameters(&sql, recipe.database(&meta.connection)?),
+                Recipe::Statements | Recipe::Definitions => {
+                    native::statements::parameters(recipe.database(&meta.connection)?)
+                }
+                Recipe::Operational(kind) if kind.database_scoped() => {
+                    native::statements::parameters(recipe.database(&meta.connection)?)
+                }
                 Recipe::Operational(_) | Recipe::Settings | Recipe::Replication => vec![],
             },
             sql,

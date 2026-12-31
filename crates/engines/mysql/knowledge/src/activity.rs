@@ -11,7 +11,7 @@ use ts_rs::TS;
 
 use crate::{
     innodb_transactions::{self, lists::InnodbLists},
-    label,
+    label, names,
 };
 
 pub type MysqlActivityPoint = culprit_protocol::activity::ActivityPoint<
@@ -174,9 +174,10 @@ pub fn instrumented_query(flavor: crate::reads::Flavor, version: &str, limit: u3
         FROM performance_schema.threads t
         {CURRENT_STATEMENT}
         {join}
-        WHERE t.TYPE='FOREGROUND' AND t.PROCESSLIST_ID<>CONNECTION_ID() AND t.PROCESSLIST_DB=CAST(? AS BINARY)
+        WHERE t.TYPE='FOREGROUND' AND t.PROCESSLIST_ID<>CONNECTION_ID() AND {database}=CAST(? AS BINARY)
           AND t.PROCESSLIST_COMMAND NOT IN ('Daemon','Binlog Dump','Binlog Dump GTID')
-        {window}"
+        {window}",
+        database = names::typed(flavor, "t.PROCESSLIST_DB"),
     );
     if numbers {
         let first = format!("kind={IDLE} OR place>{FIRST_OF_EACH_KIND},kind,place");
@@ -307,8 +308,8 @@ pub fn activity_statement_identity(
 }
 
 /// Both exact live controls and explicit current-work reads retain the same native actor/statement projection.
-pub fn selected_request_query(projection: &str, limit: usize) -> String {
-    selected_query(projection, SelectedRows::Request, limit)
+pub fn selected_request_query(flavor: crate::reads::Flavor, projection: &str, limit: usize) -> String {
+    selected_query(projection, SelectedRows::Request(flavor), limit)
 }
 /// The sessions of a chain without their texts. `payload::texts_query` asks for those.
 pub fn selected_participants_query(
@@ -324,14 +325,17 @@ pub fn chain_size(participants: usize) -> culprit_model::Result<usize> {
     has_room.then_some(participants).ok_or_else(crate::invalid)
 }
 enum SelectedRows {
-    Request,
+    Request(crate::reads::Flavor),
     Participants(usize, InnodbLists),
 }
 fn selected_query(projection: &str, rows: SelectedRows, limit: usize) -> String {
     let (selection, database, lists) = match rows {
-        SelectedRows::Request => ("t.PROCESSLIST_ID=?".to_owned(), "t.PROCESSLIST_DB=CAST(? AS BINARY) AND ", None),
+        SelectedRows::Request(flavor) => {
+            let database = names::typed(flavor, "t.PROCESSLIST_DB");
+            ("t.PROCESSLIST_ID=?".to_owned(), format!("{database}=CAST(? AS BINARY) AND "), None)
+        }
         SelectedRows::Participants(count, lists) => {
-            (format!("t.PROCESSLIST_ID IN ({})", vec!["?"; count].join(",")), "", Some(lists))
+            (format!("t.PROCESSLIST_ID IN ({})", vec!["?"; count].join(",")), String::new(), Some(lists))
         }
     };
     // Who holds a lock has a transaction open. An idle owner is recognized by it.
@@ -514,9 +518,10 @@ pub fn progress_session_query(flavor: crate::reads::Flavor) -> String {
         CASE WHEN OCTET_LENGTH(INFO)<=? THEN INFO ELSE NULL END AS sql_text,
         OCTET_LENGTH(INFO) AS sql_text_bytes,{stage},
         DATE_FORMAT(UTC_TIMESTAMP(6), '%Y-%m-%dT%H:%i:%s.%fZ') AS observed_at
-        FROM information_schema.PROCESSLIST WHERE ID=? AND DB=CAST(? AS BINARY) AND ID<>CONNECTION_ID()
+        FROM information_schema.PROCESSLIST WHERE ID=? AND {database}=CAST(? AS BINARY) AND ID<>CONNECTION_ID()
         AND COMMAND NOT IN ('Daemon','Binlog Dump','Binlog Dump GTID') AND USER<>'system user'
-        AND (INFO IS NULL OR (INFO NOT LIKE '%/* culprit */%' AND INFO NOT LIKE '%/* culprit:%')) LIMIT 2"
+        AND (INFO IS NULL OR (INFO NOT LIKE '%/* culprit */%' AND INFO NOT LIKE '%/* culprit:%')) LIMIT 2",
+        database = names::typed(flavor, "DB"),
     )
 }
 

@@ -115,6 +115,7 @@ impl Server {
         let (member, field) = if is_mysql { (UUID, "server_uuid") } else { (UID, "server_uid") };
         Rec::from_values(vec![
             ("database_name", "shop".into()),
+            ("names_case", 0u64.into()),
             ("server_id", 1u64.into()),
             ("server_name", "db-1".into()),
             ("connection_id", 90u64.into()),

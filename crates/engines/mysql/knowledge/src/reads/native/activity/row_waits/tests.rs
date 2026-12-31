@@ -329,7 +329,7 @@ fn a_text_that_did_not_come_in_time_is_not_asked_for_in_the_next_polls() {
     let rows = (3..=202).map(|id| runs(id, id, 250)).collect();
     let polled = poll(&server("5.7.44", true), &mut earlier, rows, vec![no_client()]);
     let [(asked, ..)] = &polled.asked[..] else { panic!("one question") };
-    let clients = crate::activity::of_database(&client_waits::query(true), "shop").unwrap();
+    let clients = crate::activity::of_database(&client_waits::query(Flavor::Mysql, true), "shop").unwrap();
     assert_eq!(*asked, clients, "it isn't the text");
     assert!(polled.rows.iter().any(|row| row.session_context.unnamed_waiters.is_some()));
 }

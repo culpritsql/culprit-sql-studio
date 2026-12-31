@@ -35,14 +35,14 @@ pub async fn changes(
     let Some(since_utc) = sql_timestamp(since) else { return Ok(Vec::new()) };
     // The server's own name for the database, which somebody may have typed in another case.
     let server = connection_context(conn, target).await?;
-    let (database, flavor, version) = (server.database_name.as_str(), server.flavor, server.version.as_str());
-    let schema_since = || vec![Value::from(database), Value::from(since_utc.as_str())];
-    let grants = Grants::read(conn, database).await?;
+    let (names, flavor, version) = (server.names(), server.flavor, server.version.as_str());
+    let schema_since = |database: &str| vec![Value::from(database), Value::from(since_utc.as_str())];
+    let grants = Grants::read(conn, names.database).await?;
     let hidden = |source: &Source| {
         let rows = HiddenRows::of(source.needs, flavor.platforms(), |right| grants.held(right));
         rows.map(|rows| rows.message(source))
     };
-    let rows = query_with(conn, RECORDED_TABLES_SQL, schema_since()).await?;
+    let rows = query_with(conn, RECORDED_TABLES_SQL, schema_since(names.database)).await?;
     let mut out = newest("tables", rows, decode_table_change, since);
     if let Some(reason) = hidden(&sources::TABLES) {
         let title = message!("provider.mysql.change.unread.tables");
@@ -58,7 +58,13 @@ pub async fn changes(
         };
         out.extend(gap.map(|reason| CatalogChangeEvent::unread(list, since.into(), title, reason)));
     };
-    let rows = query_with(conn, RECORDED_ROUTINES_SQL, schema_since()).await;
+    let rows = match names.of_programs() {
+        Ok(database) => query_with(conn, RECORDED_ROUTINES_SQL, schema_since(database)).await.and_then(|mut rows| {
+            names.as_in_the_catalog(&mut rows, &["s"])?;
+            Ok(rows)
+        }),
+        Err(unknown) => Err(unknown),
+    };
     dated(
         "routines",
         rows,
@@ -66,7 +72,7 @@ pub async fn changes(
         hidden(&sources::ROUTINES),
         message!("provider.mysql.change.unread.routines"),
     );
-    let rows = query_with(conn, RECORDED_TRIGGERS_SQL, schema_since()).await;
+    let rows = query_with(conn, RECORDED_TRIGGERS_SQL, schema_since(names.database)).await;
     dated(
         "triggers",
         rows,
