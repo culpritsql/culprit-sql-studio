@@ -621,6 +621,7 @@ mod mysql_safety_tests {
                 "mariadb.thread-pool",
                 "mysql.activity",
                 "mysql.blocking",
+                "mysql.conflict-losers",
                 "mysql.current-request-work",
                 "mysql.deadlock-history",
                 "mysql.group-member-log",

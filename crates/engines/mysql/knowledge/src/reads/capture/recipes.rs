@@ -83,7 +83,7 @@ reads! {
     "mysql.session-memory", 1, Investigation, [Instance(InstanceRead::SessionMemory)], Approved::NONE, SessionMemory::budget, rights::INSTRUMENTS, statements::session_memory;
     "mysql.group-replication", 2, Baseline, [Instance(InstanceRead::GroupReplication)], Approved::MYSQL, GroupReplication::budget, rights::INSTRUMENTS, statements::group_replication;
     "mysql.group-member-log", 1, Investigation, [ReadKind::GroupMemberLog], Approved::MYSQL_ERROR_LOG, MemberLog::budget, rights::INSTRUMENTS, statements::member_log;
-    "mysql.conflict-losers", 1, Investigation, [ReadKind::ConflictLosers], Approved::NONE, ConflictLosersRead::budget, rights::INSTRUMENTS, statements::conflict_losers;
+    "mysql.conflict-losers", 1, Investigation, [ReadKind::ConflictLosers], Approved::EVERY, ConflictLosersRead::budget, rights::INSTRUMENTS, statements::conflict_losers;
     "mysql.replica-writers", 1, Investigation, [ReadKind::ReplicaWriters], Approved::EVERY, ReplicaWritersRead::budget, rights::INSTRUMENTS, statements::replica_writers;
     "mariadb.galera", 1, Baseline, [Instance(InstanceRead::Galera)], Approved::MARIADB, Galera::budget, rights::OPEN, statements::galera;
     "mariadb.thread-pool", 2, Baseline, [Instance(InstanceRead::ThreadPool)], Approved::MARIADB, ThreadPool::budget, rights::PROCESS, statements::thread_pool;

@@ -1543,6 +1543,7 @@ work is at least the difference.
 | `mysql.native-failures` | from 8.0.22 | yes | yes | no | no | no | no | no |
 | `mysql.group-replication` | yes | yes | yes | no | no | no | no | no |
 | `mysql.group-member-log` | from 8.0.22 | yes | yes | no | no | no | no | no |
+| `mysql.conflict-losers` | yes | yes | yes | yes | yes | yes | yes | yes |
 | `mysql.replica-writers` | yes | yes | yes | yes | yes | yes | yes | yes |
 | `mariadb.galera` | no | no | no | yes | yes | yes | yes | yes |
 | `mariadb.thread-pool` | no | no | no | yes | yes | yes | yes | yes |
@@ -1577,17 +1578,20 @@ These are numbers of MySQL 8.0 and 8.4 and MariaDB 10.11 with 100 to 20,000 tabl
 rounds where nothing else ran; it wasn't counted beside other work. The other releases get the limits of the nearest
 measured one of the same product.
 
-Five reads are questions that an open incident asks, so they have no schedule. `mysql.blocking`,
+Six reads are questions that an open incident asks, so they have no schedule. `mysql.blocking`,
 `mysql.metadata-lock-context` and `mysql.current-request-work` were measured on MySQL 8.4 and 9.7 and MariaDB 10.11 while
 each of these troubles was there, on servers with up to 5,500 connections and 10,000 tables. `mysql.blocking` cost the most,
 0.15 s of processor time and in all on the largest MariaDB. The others cost at most 0.03 s. What they wrote to the server's
 log isn't known, because the planted load writes to it at the same time. `mysql.group-member-log` was measured on MySQL 8.4
 in a group that one of its three members had left. It cost less than 0.01 s.
 
-The other one asks for logins. For `mysql.replica-writers` the server goes over all its sessions for each login. With 200
+The other two ask for logins. For `mysql.replica-writers` the server goes over all its sessions for each login. With 200
 logins and 1,000 sessions, it took 0.3 s of processor time and in all on MySQL 8.4 and 9.7 and MariaDB 10.11. With 1,000
 logins, MySQL 8.4 and MariaDB 10.11 had no answer within half a second. The statement ends then, and the incident says that
-it has no answer. What it wrote to the server's log isn't known either, for the same reason.
+it has no answer. `mysql.conflict-losers` was measured while ten logins changed the same rows on two members all the time.
+On MySQL 8.4 and 9.7, in a group of three members with 1,000 logins, it took 0.04 s in all. On MariaDB 10.11, in a cluster
+of two members with 200 logins, it took 0.09 s. What these two wrote to the server's log isn't known either, for the same
+reason.
 
 Culprit's tests send every read to a server of each release in the table except MariaDB 11.4. Nobody has run or measured
 them on that one or on Aurora MySQL 3.
