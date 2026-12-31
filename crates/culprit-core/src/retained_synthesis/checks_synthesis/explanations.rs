@@ -919,8 +919,7 @@ impl<'a> OriginalObservation<'a> {
             Self::Recorded => recorded(original, position),
             Self::Native(dataset) => {
                 let opened = incident.and_then(|incident| incident.opened);
-                let row = crate::engines::incidents::ExplainedRow { original, position, opened };
-                crate::engines::incidents::explain_dataset(engine, dataset, row)
+                crate::engines::incidents::explain_dataset(engine, dataset, (original, position), opened)
             }
             Self::Unavailable => Ok(Explanation::default()),
         }
