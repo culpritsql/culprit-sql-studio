@@ -77,6 +77,8 @@ each_alone! {
     yugabytedb_client_wait: "yugabyte", "ClientWait", "yugabyte.activity";
     yugabytedb_long_request: "yugabyte", "LongRequest", "yugabyte.activity";
     yugabytedb_heavy_statement: "yugabyte", "HeavyStatement", "yugabyte.statement-counters";
+    yugabytedb_logged_failure: "yugabyte", "LoggedFailure", "yugabyte.native-failures";
+    yugabytedb_logged_deadlock: "yugabyte", "LoggedFailure", "yugabyte.logged-deadlock";
     yugabytedb_storage_wait: "yugabyte", "YsqlStorageWait", "yugabyte.operational";
     yugabytedb_held_rows: "yugabyte", "YsqlLockWait", "yugabyte.operational";
     yugabytedb_memory_limit: "yugabyte", "TserverMemoryLimit", "yugabyte.operational";
@@ -197,7 +199,8 @@ async fn problems_of(engine: &EngineId, trouble: Trouble) -> Vec<String> {
     collector.has_the_schedule_of_a_user();
     let written = files.map(|log| (log, tempfile::tempdir().unwrap()));
     if let Some((log, folder)) = &written {
-        collector.follows(own, shown_by, folder.path(), Decoder::named(engine, log.format).unwrap());
+        let decoder = Decoder::named(engine, log.format).unwrap();
+        collector.follows(own, log.server.as_ref(), shown_by, folder.path(), decoder);
     }
     let log = Samples::with_all_incomplete();
     let time = async {

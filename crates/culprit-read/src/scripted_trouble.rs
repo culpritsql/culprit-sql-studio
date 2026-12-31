@@ -75,10 +75,11 @@ pub struct Trouble {
 }
 
 /// What a server writes to its log, once a minute.
-#[derive(Clone, Copy)]
 pub struct ScriptedLog {
     /// As a person names the format in the configuration of the collector.
     pub format: &'static str,
+    /// The server that writes it, if every other read belongs to one of its databases.
+    pub server: Option<CollectionSubject>,
     pub entries: fn(Moment) -> String,
 }
 

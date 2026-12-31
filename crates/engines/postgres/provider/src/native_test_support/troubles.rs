@@ -190,7 +190,7 @@ pub fn troubles() -> Vec<Trouble> {
                 "application orders; user shop_app; host 10.4.0.7",
                 "It happened in database shop.",
             ],
-            log: Some(ScriptedLog { format: "json", entries: logged }),
+            log: Some(ScriptedLog { format: "json", server: None, entries: logged }),
             ..trouble(LOGGED_FAILURE, "postgres.native-failures", |_| {})
         },
         Trouble {

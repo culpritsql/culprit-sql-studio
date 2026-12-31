@@ -8,8 +8,10 @@
 use crate::wire::POLICY;
 use culprit_pgwire::scripted_server::{Product, Reply, Server};
 use culprit_protocol::CollectionSubject;
-use culprit_read::scripted_trouble::{Dialled, Moment, Running, ServerTime, Stage, Trouble, UnknownStatements};
-use culprit_yugabyte_knowledge::{docdb, own_node::OwnNode, probe};
+use culprit_read::scripted_trouble::{
+    Dialled, Moment, Running, ScriptedLog, ServerTime, Stage, Trouble, UnknownStatements,
+};
+use culprit_yugabyte_knowledge::{docdb, own_node::OwnNode, probe, statements::node_member};
 use std::{iter, time::Duration};
 
 const SECOND: Duration = Duration::from_secs(1);
@@ -173,7 +175,130 @@ pub fn troubles_of(version: &'static str) -> Vec<Trouble> {
                 node.ended = vec![(node.at.lasts_from - 9 * MINUTE, "other"), (node.at.lasts_from, "sigkill")];
             })
         },
+        Trouble {
+            shown_by: "yugabyte.native-failures",
+            title: "Failure in the server’s log",
+            who: &[
+                "SELECT o.id FROM orders o WHERE o.customer_id",
+                "application orders; user app; host 10.0.0.7",
+                "It happened in database shop.",
+            ],
+            stages: [6 * MINUTE; 3],
+            log: Some(ScriptedLog {
+                format: "yugabyte-json",
+                server: server_of(FAILS),
+                entries: |at| {
+                    let failed = (at.stage() == Stage::Lasts).then_some(NO_MEMORY);
+                    [Some(DUPLICATE), failed].into_iter().flatten().map(|failed| failed.logged(at.now)).collect()
+                },
+            }),
+            ..trouble("LoggedFailure", FAILS, |_| {})
+        },
+        Trouble {
+            shown_by: "yugabyte.logged-deadlock",
+            title: "Failure in the server’s log",
+            who: &[
+                "Transaction 5b6f3c2e-8d14-4a57-9c1e-000000000002 and another one waited for each other, so YugabyteDB \
+                 ended this one. The other one is 5b6f3c2e-8d14-4a57-9c1e-000000000001.",
+                "UPDATE stock SET amount",
+                "application nightly-import; user batch; host 10.0.0.9",
+                "It happened in database shop.",
+            ],
+            stages: [6 * MINUTE; 3],
+            log: Some(ScriptedLog {
+                format: "yugabyte-json",
+                server: server_of(WAITS_FOR_ITSELF),
+                entries: |at| {
+                    // Each deadlock is a trouble of its own, so there is only one.
+                    let is_now = (at.lasts_from..at.lasts_from + MINUTE).contains(&at.now);
+                    let failed = is_now.then_some(DEADLOCK);
+                    [Some(DUPLICATE), failed].into_iter().flatten().map(|failed| failed.logged(at.now)).collect()
+                },
+            }),
+            ..trouble("LoggedFailure", WAITS_FOR_ITSELF, |_| {})
+        },
     ]
+}
+
+const FAILS: &str = "3d2d9e10555b4ae2a683a8402505e419";
+const WAITS_FOR_ITSELF: &str = "3d2d9e10555b4ae2a683a8402505e41a";
+
+fn server_of(node: &str) -> Option<CollectionSubject> {
+    node_member(node).map(|resource| CollectionSubject::Shared { resource })
+}
+
+/// A statement that the node ended with an error.
+#[derive(Clone, Copy)]
+struct Failed {
+    client: Client,
+    code: &'static str,
+    message: &'static str,
+    detail: &'static str,
+    statement: &'static str,
+}
+
+/// The shop refuses one every minute, and that's no trouble of the node.
+const DUPLICATE: Failed = Failed {
+    client: ORDERS,
+    code: "23505",
+    message: r#"duplicate key value violates unique constraint \"customers_email_key\""#,
+    detail: "Key (email)=(jo@example.test) already exists.",
+    statement: "INSERT INTO customers (email) VALUES ('jo@example.test')",
+};
+const NO_MEMORY: Failed = Failed {
+    client: ORDERS,
+    code: "53200",
+    message: "out of memory",
+    detail: "Failed on request of size 1048576.",
+    statement: TEXT,
+};
+/// As a node of 2026.1.2.0 wrote it. The application gets 40P01.
+const DEADLOCK: Failed = Failed {
+    client: IMPORT,
+    code: "YB004",
+    message: "deadlock detected (query layer retry isn't possible because this is not the first command in the \
+              transaction. Consider using READ COMMITTED isolation level.)",
+    detail: "Transaction 5b6f3c2e-8d14-4a57-9c1e-000000000002 aborted due to a deadlock: \
+             <1798746632680919>5b6f3c2e-8d14-4a57-9c1e-000000000001->\
+             <1798746632681631>5b6f3c2e-8d14-4a57-9c1e-000000000002->: kDeadlock [repeatable read]",
+    statement: "UPDATE stock SET amount = amount - 3 WHERE article = 4711",
+};
+
+impl Failed {
+    /// The line in the JSON log. A node leaves out what it has nothing for.
+    fn logged(self, at: ServerTime) -> String {
+        let Self { client, code, message, detail, statement } = self;
+        let session_start = at - HOUR;
+        let (pid, query) = (client.process.to_string(), client.query);
+        let line = [
+            ("timestamp", at.format("%Y-%m-%d %H:%M:%S%.3f UTC").to_string()),
+            ("user", client.login.into()),
+            ("dbname", DATABASE.into()),
+            ("pid", pid),
+            ("remote_host", client.host.into()),
+            ("remote_port", "51710".into()),
+            ("session_id", "6870c1a2.1270".into()),
+            ("line_num", "1".into()),
+            ("ps", "idle".into()),
+            ("session_start", session_start.format("%Y-%m-%d %H:%M:%S UTC").to_string()),
+            ("vxid", "4/42".into()),
+            ("txid", "0".into()),
+            ("error_severity", "ERROR".into()),
+            ("state_code", code.into()),
+            ("message", message.into()),
+            ("detail", detail.into()),
+            ("statement", statement.into()),
+            ("application_name", client.application.into()),
+            ("backend_type", "client backend".into()),
+            ("query_id", query.into()),
+        ];
+        let numbers = ["pid", "remote_port", "line_num", "txid", "query_id"];
+        let fields = line.map(|(name, value)| match numbers.contains(&name) {
+            true => format!("\"{name}\":{value}"),
+            false => format!("\"{name}\":\"{value}\""),
+        });
+        format!("{{{}}}\n", fields.join(","))
+    }
 }
 
 /// What the driver sends in front of each read without a list, in the same message.

@@ -1118,14 +1118,29 @@ impl Collector {
         );
     }
 
-    /// The log that this server writes into a folder, as the operator's guide says to configure it.
-    pub(super) fn follows(&mut self, connection: &str, schedule_id: &str, folder: &Path, decoder: Decoder) {
+    /// The log that this server writes into a folder, as the operator's guide says to configure it. If this connection reads
+    /// one database, `server` gets a target of its own on it, only for the log.
+    pub(super) fn follows(
+        &mut self,
+        connection: &str,
+        server: Option<&CollectionSubject>,
+        schedule_id: &str,
+        folder: &Path,
+        decoder: Decoder,
+    ) {
+        let targets = &mut self.config.inventory.targets;
+        let mut at = targets.iter().position(|target| target.connection == connection).unwrap();
+        if let Some(server) = server {
+            let target =
+                FleetTarget { id: format!("{connection}-log"), subject: server.clone(), ..targets[at].clone() };
+            at = targets.len();
+            targets.push(target);
+        }
         let collection = ScheduledCollection::Snapshot { dataset: SnapshotDataset::NativeFailures };
-        let mut targets = self.config.inventory.targets.iter_mut();
-        let target = targets.find(|target| target.connection == connection).unwrap();
-        target.schedules.push(schedule(schedule_id, 60, collection));
+        targets[at].schedules.push(schedule(schedule_id, 60, collection));
+        let target = targets[at].id.clone();
         let files = LogFiles::Folder(LogFolder { path: folder.into(), names: "server-*.log".into() });
-        self.config.file_feeds.push(FileFeedConfig { target: target.id.clone(), stream: "log".into(), files, decoder });
+        self.config.file_feeds.push(FileFeedConfig { target, stream: "log".into(), files, decoder });
     }
 
     /// The same collector with the driver of a real SQL Server. Nothing here says what the server answers. By itself it only

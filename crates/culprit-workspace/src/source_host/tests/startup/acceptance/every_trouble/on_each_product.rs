@@ -44,8 +44,10 @@ fn can_open() -> BTreeSet<(&'static str, &'static str)> {
 fn a_kind_that_every_engine_can_have_is_proven_on_each_product_or_says_why_not() {
     let at_the_wire = AT_THE_WIRE.iter().flat_map(|(engine, troubles)| at_the_wire::asked(engine, troubles()));
     let shared = at_the_wire.filter(|trouble| SharedTrigger::NAMES.contains(&trouble.kind));
+    // One kind can have several proofs: a deadlock in a log is a logged failure too.
+    let shared: BTreeSet<_> = shared.map(|trouble| (trouble.product, trouble.kind)).collect();
     let of_sql_server = SharedTrigger::ALL.iter().copied().filter(|trigger| is_seen(*trigger));
-    let mut known: Vec<_> = shared.map(|trouble| (trouble.product, trouble.kind)).collect();
+    let mut known: Vec<_> = shared.into_iter().collect();
     known.extend(of_sql_server.map(|trigger| (culprit_mssql_portable::PRIMARY_PRODUCT.id, trigger.name())));
     known.extend(AT_A_REAL_SERVER.iter().map(|(product, kind, _)| (*product, *kind)));
     known.extend(each(SHARED_WITHOUT_A_PROOF));

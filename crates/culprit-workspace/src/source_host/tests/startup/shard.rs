@@ -708,7 +708,8 @@ pub(super) async fn during_at_most<T>(
     log: &impl Accepted,
     script: impl Future<Output = T>,
 ) -> T {
-    let accepted = || config.inventory.targets.iter().map(|target| log.accepted(&target.id)).collect::<Vec<_>>();
+    let accepted =
+        || config.inventory.targets.iter().map(|target| log.accepted(&target.connection)).collect::<Vec<_>>();
     let (cancellation, before) = (CancellationToken::new(), accepted());
     let analyses = EveryAnalysis { log, shutdown: &cancellation };
     let run = runtime.run(config, SourceMode::Collect, &cancellation, None, &analyses);
