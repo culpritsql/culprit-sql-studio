@@ -165,6 +165,29 @@ async fn terminal_failure_schedules_one_authenticated_archive_capture() {
     assert!(captured, "archive replay retains the capture linked to the original failed execution");
 }
 
+/// A report every minute shows the same trouble again before anybody had time to ask about it.
+#[tokio::test]
+async fn a_failure_that_came_back_before_its_question_is_still_asked_about_the_run_that_opened_the_incident() {
+    let (mut runtime, parent, policies) = original_incident().await;
+    let (mut source, records) = clickhouse_repeated_failures(&[941_122]);
+    let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!("a snapshot") };
+    snapshot.observed_from = "2025-01-01T12:02:00Z".into();
+    snapshot.observed_until = "2025-01-01T12:02:01Z".into();
+    // Like the fleet: each report shows that the way to its server still works.
+    runtime.investigations.bindings.observe("target", &source, &runtime.fixture.backend.revision).unwrap();
+    let again = seal(&mut runtime.fixture.outbox, Frame { source, records }).await;
+    drain_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), None).await.unwrap();
+    let page = runtime.fixture.outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 8).await.unwrap();
+    let mut open = page.checkpoints.iter().flat_map(|checkpoint| &checkpoint.episodes);
+    let episode = open.find(|episode| episode.first == parent).unwrap();
+    assert_eq!(episode.latest.capture, again.capture);
+
+    assert!(runtime.enroll().await);
+    let job = runtime.take_focus().await;
+    let intent = runtime.fixture.journal.focused_intent(&job.key).await.unwrap().unwrap();
+    assert_eq!(intent.focus.parent(), &parent);
+}
+
 /// A machine that lost its queue has the answer only in the archive, and still owes its diagnosis. That reads the failed
 /// execution again, which nothing else has brought back.
 #[tokio::test]

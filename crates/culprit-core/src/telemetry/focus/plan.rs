@@ -30,6 +30,9 @@ pub enum QuestionStart<'a> {
     WholePoll(&'a DiagnosticEvidenceRef),
     /// The row of a later read, and the whole poll that this read was for. The read names that poll.
     LaterRow(&'a DiagnosticEvidenceRef),
+    /// The row that opened the incident, about an execution that the server wrote down. The same can have failed again
+    /// since, and that is another execution.
+    Record(&'a DiagnosticEvidenceRef),
 }
 
 /// What the engine makes out of a row of a later read. The caller authenticates that read and the poll that it was for.
@@ -76,6 +79,9 @@ impl DiagnosticEpisode {
     pub fn question_start(&self, selector: &RecipeSelector) -> QuestionStart<'_> {
         if let Some(row) = self.signal.seen_by_read().map(|seen| seen.row).or_else(|| self.leads_on_from()) {
             return QuestionStart::LaterRow(row);
+        }
+        if self.signal.recorded_execution_selector().as_ref() == Some(selector) {
+            return QuestionStart::Record(&self.first);
         }
         match selector.whole_poll() {
             Some(whole) => QuestionStart::WholePoll(self.row_in(whole)),

@@ -20,14 +20,15 @@ impl EvidencePlanner<'_> {
         }
         let selector = question.selector();
         let plan = match episode.question_start(&selector) {
+            QuestionStart::Record(reference) => {
+                let (source, row) = self.original(outbox, target, reference).await?;
+                // The log names no execution that this server could be asked about.
+                let focus = RecordedExecutionFocus::from_record(&source, &row, reference)
+                    .ok_or(Unasked::Never(DiagnosticAnalysisIssue::EvidenceUnavailable))?;
+                return Ok(Box::new(DiagnosticFocus::RecordedExecution { focus: Box::new(focus) }));
+            }
             QuestionStart::OneRow(reference) => {
                 let (source, row) = self.original(outbox, target, reference).await?;
-                if episode.signal.recorded_execution_selector() == Some(selector) {
-                    // The log names no execution that this server could be asked about.
-                    let focus = RecordedExecutionFocus::from_record(&source, &row, reference)
-                        .ok_or(Unasked::Never(DiagnosticAnalysisIssue::EvidenceUnavailable))?;
-                    return Ok(Box::new(DiagnosticFocus::RecordedExecution { focus: Box::new(focus) }));
-                }
                 let TelemetryRecord::Activity(original) = &row.record else {
                     return Err(rule_broken!(DeliveryProblem::Integrity.error()).into());
                 };

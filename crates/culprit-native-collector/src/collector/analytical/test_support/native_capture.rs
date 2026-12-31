@@ -340,7 +340,7 @@ impl Captured {
                     Some(TelemetryRecord::Activity(original)) => incident.plan_focus(source, original, reference)?,
                     _ => continue,
                 },
-                QuestionStart::WholePoll(_) | QuestionStart::LaterRow(_) => continue,
+                QuestionStart::WholePoll(_) | QuestionStart::LaterRow(_) | QuestionStart::Record(_) => continue,
             };
             if let DiagnosticFocusPlan::Ready(focus) = plan
                 && let Some(selection) = focus.activity_selection()

@@ -138,7 +138,7 @@ fn asked(case: &DiagnosticEpisode, poll: &CollectionDescription, focus: &Activit
     let plan = |recipe: &RecipeSelector| match case.question_start(recipe) {
         QuestionStart::WholePoll(_) => case.plan_from_poll(recipe, &whole).unwrap(),
         QuestionStart::OneRow(row) => case.plan_focus(poll, &focus.original, row).unwrap(),
-        QuestionStart::LaterRow(_) => panic!("a poll saw it"),
+        QuestionStart::LaterRow(_) | QuestionStart::Record(_) => panic!("a poll saw it"),
     };
     case.primary_questions()
         .into_iter()
