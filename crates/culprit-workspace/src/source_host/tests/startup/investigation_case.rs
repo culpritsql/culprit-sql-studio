@@ -115,7 +115,10 @@ pub(super) fn after_the_counters_of_requests(before: &str) -> bool {
 pub(super) fn general(server: &Server, parameters: &[SqlParameter], now: DateTime<Utc>) -> Vec<Reply> {
     let Some((session, point)) = running(server, parameters, now) else { return vec![Ok(vec![gone()])] };
     match server.plans.get(&session) {
-        Some(plan) => vec![Ok(vec![point.clone()]), Ok(vec![plan.clone()]), Ok(vec![plan.clone()]), Ok(vec![point])],
+        Some(plan) => {
+            let text = || Ok(vec![current_work::text_only(plan)]);
+            vec![Ok(vec![point.clone()]), text(), text(), Ok(vec![point]), Ok(current_work::runs_in(plan))]
+        }
         None => vec![Ok(vec![point.clone()]), Ok(vec![]), Ok(vec![point])],
     }
 }

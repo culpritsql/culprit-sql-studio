@@ -17,11 +17,12 @@ use crate::{
 use culprit_model::{MeasurementScope, Result};
 use culprit_protocol::{RecipePurpose, recipes::RecipeSubject};
 
-/// The text and the plan come in one statement with the finished runs of that plan.
-const TEXT_AND_PLAN: PartWithRights = PartWithRights {
+/// Whether a run with the same plan has ended. The text and the plan of the request itself need no other right than the
+/// request.
+const FINISHED_RUNS: PartWithRights = PartWithRights {
     rights: rights::FINISHED_RUNS,
     hides: &[Hidden::View("sys.dm_exec_query_stats")],
-    lacks: &[Lacking::Field("statement"), Lacking::Field("current_plan")],
+    lacks: &[Lacking::Field("current_plan")],
 };
 
 /// What one running request has done so far, and the plan that it runs with.
@@ -36,7 +37,7 @@ impl DeclaredRecipe for CurrentRequestWork {
         editions: &[],
         rights: rights::STATE,
         without_rights: WithoutRights::Refused,
-        parts: &[TEXT_AND_PLAN],
+        parts: &[FINISHED_RUNS],
         limit: CaptureLimit::Source(request_budget),
         cost: Cost::Measured(Uses {
             workers: AtMost(1),
@@ -69,7 +70,7 @@ impl DeclaredRecipe for CurrentRequestWork {
 }
 
 fn statements() -> Vec<String> {
-    vec![point_sql(), payloads::query(payloads::Kind::CurrentRequest)]
+    vec![point_sql(), payloads::query(payloads::Kind::CurrentRequest), payloads::finished_runs().to_owned()]
 }
 
 impl OwnRead for CurrentRequestWork {

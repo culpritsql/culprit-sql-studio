@@ -190,7 +190,7 @@ async fn ordinary_current_work_never_requests_module_columns_or_spends_profile_v
     );
     let origin = culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::native_origin().await;
     reader.read_current_request_work(origin.as_origin()).await.unwrap();
-    assert_eq!(reader.query_count(), 10);
+    assert_eq!(reader.query_count(), 11);
     {
         let calls = reader.session().trace.calls.lock().unwrap();
         assert!(

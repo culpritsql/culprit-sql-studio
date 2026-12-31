@@ -36,7 +36,9 @@ impl HeldRequest for NativeExecutionFocus {
         Ok((reader.read_current_execution_profile(self).await?, ()))
     }
 }
-const MAX_READER_QUERIES: u32 = 10;
+/// A server of its own takes three to say which one it is, before and after. In between are the request, its texts twice, the
+/// request again and the finished runs. If those take too long, the driver asks whether its session is still the same.
+const MAX_READER_QUERIES: u32 = 12;
 pub fn request_budget(requested: &CollectionBudget) -> CollectionBudget {
     CollectionBudget {
         max_queries: requested.max_queries.min(MAX_READER_QUERIES),

@@ -62,6 +62,32 @@ pub(crate) fn no_finished_run() -> Message {
     message!("view.current_request_work.mssql.no_finished_run")
 }
 
+impl original::MssqlRunsMissing {
+    /// Beside a plan that nothing is compared with.
+    pub(crate) fn of_a_plan(&self) -> Vec<Message> {
+        match self {
+            Self::Refused { refusal } => vec![message!("view.statement_plans.runs_hidden"), refusal.message()],
+            Self::NotInTime { limit_ms } => vec![message!(
+                "view.statement_plans.runs_not_in_time",
+                limit = MessageValue::Duration(f64::from(*limit_ms))
+            )],
+        }
+    }
+
+    /// Beside a request at work.
+    pub(crate) fn words(&self) -> Vec<Message> {
+        match self {
+            Self::Refused { refusal } => {
+                vec![message!("view.current_request_work.mssql.runs_hidden"), refusal.message()]
+            }
+            Self::NotInTime { limit_ms } => vec![message!(
+                "view.current_request_work.mssql.runs_not_in_time",
+                limit = MessageValue::Duration(f64::from(*limit_ms))
+            )],
+        }
+    }
+}
+
 impl culprit_check_kit::request_work::ExplainRequestWork for original::MssqlCurrentRequestWorkObservation {
     fn explain_request_work(&self) -> RequestWorkDetails {
         let work = &self.work;
@@ -95,6 +121,7 @@ impl culprit_check_kit::request_work::ExplainRequestWork for original::MssqlCurr
                 ),
             ]),
             original::MssqlCurrentRequestPlan::NoFinishedRun { .. } => words.push(no_finished_run()),
+            original::MssqlCurrentRequestPlan::RunsUnknown { missing, .. } => words.extend(missing.words()),
             original::MssqlCurrentRequestPlan::Unavailable { reason } => words.push(message!(
                 "view.current_request_work.mssql.plan_unavailable",
                 reason = MessageValue::keyword(match reason {

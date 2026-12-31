@@ -4,6 +4,7 @@ use crate::{plan_cache::runtime::CachedStatementContext, request_work::participa
 use culprit_model::redact::public;
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, Counter, NativeIdentity, Result,
+    error::SourceRefusal,
     plan::DefinitionPayload,
     time::{ObservationBounds, canonical_time},
     workload::StatementOrigin,
@@ -61,9 +62,36 @@ pub enum MssqlCurrentRequestPlan {
         origin: StatementOrigin,
         plan: DefinitionPayload,
     },
+    /// The request itself names this plan, and SQL Server didn't say whether a run with it has ended.
+    RunsUnknown {
+        observed_from: String,
+        observed_until: String,
+        origin: StatementOrigin,
+        plan: DefinitionPayload,
+        missing: MssqlRunsMissing,
+    },
     Unavailable {
         reason: MssqlCurrentPlanUnavailable,
     },
+}
+/// Why nobody knows the finished runs of a plan.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub enum MssqlRunsMissing {
+    /// The login lacks a right.
+    Refused { refusal: SourceRefusal },
+    /// The server ended the statement after so long, and the session went on.
+    NotInTime { limit_ms: u32 },
+}
+impl MssqlRunsMissing {
+    pub fn is_valid(&self) -> bool {
+        match self {
+            Self::Refused { refusal } => refusal.is_worded(),
+            Self::NotInTime { limit_ms } => *limit_ms > 0,
+        }
+    }
 }
 impl MssqlCurrentRequestPlan {
     pub fn is_valid(&self) -> bool {
@@ -74,15 +102,20 @@ impl MssqlCurrentRequestPlan {
                     DefinitionPayload::Available { text, .. } => text.len() <= MAX_CURRENT_REQUEST_WORK_PLAN_BYTES,
                     DefinitionPayload::Unavailable { .. } => true,
                 }
-        }) && self.context().is_none_or(|context| {
-            context.is_valid() && context.identity.has_plan_handle() && context.identity.has_sql_handle()
-        })
+        }) && match self {
+            Self::Observed { context, .. } => {
+                context.is_valid() && context.identity.has_plan_handle() && context.identity.has_sql_handle()
+            }
+            Self::RunsUnknown { missing, .. } => missing.is_valid(),
+            Self::NoFinishedRun { .. } | Self::Unavailable { .. } => true,
+        }
     }
     /// The plan of the running statement, with or without a finished run to compare it with.
     pub fn shown(&self) -> Option<ShownPlan<'_>> {
         match self {
             Self::Observed { observed_from, observed_until, plan, .. }
-            | Self::NoFinishedRun { observed_from, observed_until, plan, .. } => {
+            | Self::NoFinishedRun { observed_from, observed_until, plan, .. }
+            | Self::RunsUnknown { observed_from, observed_until, plan, .. } => {
                 Some(ShownPlan { observed_from, observed_until, plan })
             }
             Self::Unavailable { .. } => None,
@@ -92,7 +125,7 @@ impl MssqlCurrentRequestPlan {
         if let Self::Observed { context, .. } = self { Some(context) } else { None }
     }
     pub(super) fn redact(&mut self) {
-        if let Self::Observed { plan, .. } | Self::NoFinishedRun { plan, .. } = self
+        if let Self::Observed { plan, .. } | Self::NoFinishedRun { plan, .. } | Self::RunsUnknown { plan, .. } = self
             && let DefinitionPayload::Available { text, .. } = plan
         {
             *plan = redact_showplan_payload(text);
@@ -101,7 +134,9 @@ impl MssqlCurrentRequestPlan {
     pub fn matches_statement(&self, statement: &NativeIdentity) -> bool {
         match self {
             // The cache was asked for the plan of exactly this statement.
-            Self::NoFinishedRun { .. } | Self::Unavailable { .. } => decode_statement_identity(statement).is_some(),
+            Self::NoFinishedRun { .. } | Self::RunsUnknown { .. } | Self::Unavailable { .. } => {
+                decode_statement_identity(statement).is_some()
+            }
             Self::Observed { context, .. } => context.is_statement(statement),
         }
     }
@@ -157,7 +192,9 @@ impl MssqlCurrentRequestWork {
                     let plan = self.request_plan.as_ref().and_then(request_plan);
                     plan.is_some_and(|plan| context.identity.plan_handle.is_same(&plan))
                 }
-                MssqlCurrentRequestPlan::NoFinishedRun { .. } => self.request_plan.is_some(),
+                MssqlCurrentRequestPlan::NoFinishedRun { .. } | MssqlCurrentRequestPlan::RunsUnknown { .. } => {
+                    self.request_plan.is_some()
+                }
                 MssqlCurrentRequestPlan::Unavailable { .. } => true,
             }
     }

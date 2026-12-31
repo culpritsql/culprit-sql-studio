@@ -198,7 +198,7 @@ fn require_native_positive(captured: &Captured, focus: &ActivityRequestFocus) ->
             .into_iter()
             .any(|count| count.is_none())
         || !matches!(&work.current_plan, MssqlCurrentRequestPlan::Observed { .. })
-        || captured.manifest.source_queries != 10
+        || captured.manifest.source_queries != 11
     {
         return Err(culprit_model::error::Error::invalid("native request/cache fields were not genuinely observed"));
     }

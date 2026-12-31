@@ -159,16 +159,17 @@ pub fn with_texts(cache: &NativeRow, sql: &str, xml: &str) -> NativeRow {
     )
 }
 
-/// The first plan has a finished run, and the second one is still in its first.
+/// The first plan is still in its first run, and the second one has a finished run.
 pub fn recordings() -> Vec<Answers> {
     let ran = |text: &str| text.replace("private-current-request-secret", CUSTOMER_VALUE);
-    let finished = with_texts(&cache("2020-01-01T06:00:00Z", 4), &ran(SQL), &ran(XML));
-    [without_finished_run(&finished), finished]
-        .map(|plan| {
+    let plan = with_texts(&text_of("2020-01-01T06:00:00Z"), &ran(SQL), &ran(XML));
+    [vec![], vec![finished_runs(4)]]
+        .map(|finished| {
             let mut answers = running("READ_WRITE");
             answers.extend([
                 (&["work_elapsed_ms"] as &[_], vec![point("2020-01-01T06:00:00Z")]),
-                (&["sys.dm_exec_query_stats"], vec![plan]),
+                (&["sys.dm_exec_text_query_plan"], vec![plan.clone()]),
+                (&["sys.dm_exec_query_stats"], finished),
             ]);
             answers
         })
@@ -231,18 +232,45 @@ pub fn cache(at: &str, generation: i64) -> NativeRow {
     ])
 }
 
+const OF_FINISHED_RUNS: [&str; 7] = [
+    "plan_handle",
+    "sql_handle",
+    "statement_start_offset",
+    "statement_end_offset",
+    "creation_time",
+    "plan_generation_num",
+    "query_hash",
+];
+
 /// The same plan during its first run. sys.dm_exec_query_stats gets its row only when a run has ended.
 pub fn without_finished_run(row: &NativeRow) -> NativeRow {
-    let counted = [
-        "plan_handle",
-        "sql_handle",
-        "statement_start_offset",
-        "statement_end_offset",
-        "creation_time",
-        "plan_generation_num",
-        "query_hash",
-    ];
-    replace(row, &counted.map(|column| (column, Val::Null)))
+    replace(row, &OF_FINISHED_RUNS.map(|column| (column, Val::Null)))
+}
+
+/// The text and the plan of the request, from a read that asks for the finished runs later.
+pub fn text_of(at: &str) -> NativeRow {
+    text_only(&cache(at, 4))
+}
+
+pub fn finished_runs(generation: i64) -> NativeRow {
+    runs_in(&cache("2020-01-01T06:00:00Z", generation)).pop().unwrap()
+}
+
+/// What the same row shows if only the text and the plan are asked for.
+pub fn text_only(row: &NativeRow) -> NativeRow {
+    let columns = row.columns().filter(|(name, _)| !OF_FINISHED_RUNS.contains(name));
+    NativeRow::of(&columns.map(|(name, value)| (name, value.clone())).collect::<Vec<_>>())
+}
+
+/// The finished runs in the same row. Nothing if none has finished.
+pub fn runs_in(row: &NativeRow) -> Vec<NativeRow> {
+    let columns = row.columns().filter(|(name, _)| OF_FINISHED_RUNS.contains(name));
+    let mut columns: Vec<_> = columns.map(|(name, value)| (name, value.clone())).collect();
+    if columns.iter().any(|(name, value)| *name == "plan_generation_num" && matches!(value, Val::Null)) {
+        return vec![];
+    }
+    columns.push(("compiled_later", Val::Bool(false)));
+    vec![NativeRow::of(&columns)]
 }
 
 pub fn replies() -> Vec<ReadResult<Vec<NativeRow>>> {
@@ -251,9 +279,10 @@ pub fn replies() -> Vec<ReadResult<Vec<NativeRow>>> {
         Ok(vec![epoch(100)]),
         Ok(vec![authority("2020-01-01T06:00:00Z", Some("READ_WRITE"))]),
         Ok(vec![point("2020-01-01T06:00:00.1Z")]),
-        Ok(vec![cache("2020-01-01T06:00:00.2Z", 4)]),
-        Ok(vec![cache("2020-01-01T06:00:00.3Z", 4)]),
+        Ok(vec![text_of("2020-01-01T06:00:00.2Z")]),
+        Ok(vec![text_of("2020-01-01T06:00:00.3Z")]),
         Ok(vec![point("2020-01-01T06:00:00.4Z")]),
+        Ok(vec![finished_runs(4)]),
         Ok(vec![metadata()]),
         Ok(vec![epoch(100)]),
         Ok(vec![authority("2020-01-01T06:00:01Z", Some("READ_WRITE"))]),

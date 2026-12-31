@@ -5696,6 +5696,8 @@
       "view.counter_ratios.title": "1238b807ae94f237159d67cc974842150b3662c4d9eab1a58b684ed438665da1",
       "view.counter_ratios.uninstanced": "a8837e759464490b540fe5f2b55b9700567695a3199d6e5316a88f633cbd0de7",
       "view.counter_ratios.unknown": "b37c7879f6c359f633ed1c478dc9ffac47ad7aac648653bb4a4d509a25fdb3b0",
+      "view.current_request_work.mssql.runs_hidden": "9bfb51ec316a470cae32fb44f666b40c1e4134b64508383b6dbeb4a53d1a10f9",
+      "view.current_request_work.mssql.runs_not_in_time": "002645d7282f85fa23181b1a1b1c3a954e766b23b0161df91eb511317568f572",
       "view.dashboard.connections.in_use": "983c15d9c0f002531e1bf1bec25c03c9ff70297b90dcd7cb2eed4438af03c2fb",
       "view.dashboard.connections.metric.per_minute": "f5035c7366a644f45bb3e524c46ba67f71066cd663ba60a1e667bac7cc53ad53",
       "view.dashboard.connections.metric.per_second": "de42b759c6deb131e06b2b6ed6c115395097a7a12c70ff4cfe591ea856de626b",

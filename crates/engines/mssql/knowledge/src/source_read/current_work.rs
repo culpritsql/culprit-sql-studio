@@ -33,7 +33,8 @@ impl<'a> CurrentWorkSelection<'a> {
             MssqlCurrentRequestPlan::Observed { context, observed_from, observed_until, .. } => {
                 (context.origin, Some((context, observed_from, observed_until)))
             }
-            MssqlCurrentRequestPlan::NoFinishedRun { origin, .. } => (*origin, None),
+            MssqlCurrentRequestPlan::NoFinishedRun { origin, .. }
+            | MssqlCurrentRequestPlan::RunsUnknown { origin, .. } => (*origin, None),
             MssqlCurrentRequestPlan::Unavailable { .. } => return Ok(None),
         };
         match (question, finished) {

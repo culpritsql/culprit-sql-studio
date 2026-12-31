@@ -2,7 +2,9 @@
 
 use culprit_core::telemetry::SnapshotInput;
 use culprit_model::Counter;
-pub(super) use culprit_mssql::activity::reads::held::current_request_work_fixture::{SQL, cache, point};
+pub(super) use culprit_mssql::activity::reads::held::current_request_work_fixture::{
+    SQL, cache, finished_runs, point, runs_in, text_of, text_only,
+};
 use culprit_mssql::request_work::original::{MssqlCurrentRequestPlan, MssqlCurrentRequestWorkObservation};
 
 use super::*;
@@ -23,9 +25,10 @@ pub(super) fn replies() -> Replies {
         Ok(vec![instance_epoch(100)]),
         Ok(vec![authority("2020-01-01T06:00:00Z", Some("READ_WRITE"))]),
         Ok(vec![point("2020-01-01T06:00:00.1Z")]),
-        Ok(vec![cache("2020-01-01T06:00:00.2Z", 4)]),
-        Ok(vec![cache("2020-01-01T06:00:00.3Z", 4)]),
+        Ok(vec![text_of("2020-01-01T06:00:00.2Z")]),
+        Ok(vec![text_of("2020-01-01T06:00:00.3Z")]),
         Ok(vec![point("2020-01-01T06:00:00.4Z")]),
+        Ok(vec![finished_runs(4)]),
         Ok(vec![instance_metadata()]),
         Ok(vec![instance_epoch(100)]),
         Ok(vec![authority("2020-01-01T06:00:01Z", Some("READ_WRITE"))]),
@@ -76,7 +79,7 @@ async fn bound_current_request_work_keeps_exact_owners_clocks_and_redaction_thro
     assert_eq!(records.len(), 1);
     assert_exported(&description, &records[0]);
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-    assert_eq!(source.query_count(), 10);
+    assert_eq!(source.query_count(), 11);
 
     let (snapshot, result) = description.observation.current_request_work_result().unwrap();
     assert_eq!(snapshot.dataset, SnapshotDataset::CurrentRequestWork);
@@ -99,7 +102,7 @@ async fn bound_current_request_work_keeps_exact_owners_clocks_and_redaction_thro
     assert_eq!(trace.close_count(), 1);
 
     let calls = trace.calls();
-    assert_eq!(calls.iter().filter(|call| call.sql.contains("FROM sys.dm_exec_query_stats stats")).count(), 2);
+    assert_eq!(calls.iter().filter(|call| call.sql.contains("sys.dm_exec_query_stats")).count(), 1);
     assert!(calls.iter().all(|call| !call.sql.contains("total_worker_time")
         && !call.sql.contains("execution_count")
         && !call.sql.contains("sys.dm_exec_query_profiles")));
@@ -121,7 +124,7 @@ async fn bound_missing_or_reused_current_actor_never_proves_outcome_or_attribute
             _ => vec![("checked_sql_handle", Val::Text("EEFF".into()))],
         };
         rows[3] = Ok(vec![replace(&point("2020-01-01T06:00:00.1Z"), &changes)]);
-        rows.drain(4..7);
+        rows.drain(4..8);
         let request = work_request(focus.clone());
         let (mut source, trace) = open_source(rows, &request, Some(1));
         let description = source.describe().await.unwrap();
@@ -147,6 +150,7 @@ async fn bound_missing_or_reused_current_actor_never_proves_outcome_or_attribute
         &point("2020-01-01T06:00:00.4Z"),
         &[("checked_request_id", Val::Null), ("work_database_id", Val::Null)],
     )]);
+    rows.remove(7).unwrap();
     let request = work_request(focus);
     let (mut source, trace) = open_source(rows, &request, Some(1));
     let description = source.describe().await.unwrap();
@@ -163,12 +167,18 @@ async fn bound_missing_or_reused_current_actor_never_proves_outcome_or_attribute
 #[tokio::test]
 async fn bound_cache_change_or_unavailability_preserves_request_counters() {
     let (_, _, focus) = census_request_focus(true, 0, None).await;
-    for defect in
-        ["generation", "plan", "missing", "foreign-compilation-db", "no-plan-token", "ambiguous", "payload-unavailable"]
-    {
+    for defect in [
+        "compiled-later",
+        "plan",
+        "missing",
+        "foreign-compilation-db",
+        "no-plan-token",
+        "ambiguous",
+        "payload-unavailable",
+    ] {
         let mut rows = replies();
         match defect {
-            "generation" => rows[5] = Ok(vec![cache("2020-01-01T06:00:00.3Z", 5)]),
+            "compiled-later" => rows[7] = Ok(vec![replace(&finished_runs(1), &[("compiled_later", Val::Bool(true))])]),
             "plan" => {
                 rows[6] = Ok(vec![replace(
                     &point("2020-01-01T06:00:00.4Z"),
@@ -178,7 +188,7 @@ async fn bound_cache_change_or_unavailability_preserves_request_counters() {
             "missing" => {
                 for index in [4, 5] {
                     let Ok(native) = &mut rows[index] else { panic!() };
-                    native[0] = replace(&native[0], &[("plan_generation_num", Val::Null), ("database_id", Val::Null)]);
+                    native[0] = replace(&native[0], &[("database_id", Val::Null)]);
                 }
             }
             "no-plan-token" => {
@@ -193,7 +203,7 @@ async fn bound_cache_change_or_unavailability_preserves_request_counters() {
                 }
             }
             "ambiguous" => {
-                rows[4] = Ok(vec![cache("2020-01-01T06:00:00.2Z", 4), cache("2020-01-01T06:00:00.2Z", 5)]);
+                rows[4] = Ok(vec![text_of("2020-01-01T06:00:00.2Z"), text_of("2020-01-01T06:00:00.2Z")]);
                 rows.remove(5).unwrap();
             }
             _ => {
@@ -211,6 +221,14 @@ async fn bound_cache_change_or_unavailability_preserves_request_counters() {
                 }
             }
         }
+        if !matches!(defect, "compiled-later" | "payload-unavailable") {
+            let asks_for_runs = |rows: &ReadResult<Vec<NativeRow>>| {
+                rows.as_ref()
+                    .is_ok_and(|rows| rows.iter().any(|row| row.columns().any(|(name, _)| name == "compiled_later")))
+            };
+            rows.retain(|rows| !asks_for_runs(rows));
+        }
+        let asked = rows.len() as u32;
         let request = work_request(focus.clone());
         let (mut source, trace) = open_source(rows, &request, Some(1));
         let description = source.describe().await.unwrap();
@@ -234,16 +252,7 @@ async fn bound_cache_change_or_unavailability_preserves_request_counters() {
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
         assert_eq!(trace.close_count(), 1);
-        assert_eq!(
-            source.query_count(),
-            if defect == "no-plan-token" {
-                8
-            } else if defect == "ambiguous" {
-                9
-            } else {
-                10
-            }
-        );
+        assert_eq!(source.query_count(), asked, "{defect}");
     }
 }
 
@@ -261,13 +270,13 @@ async fn bound_role_member_process_database_clock_or_generation_conflicts_never_
             }
             "payload-role" => {
                 rows[4] = Ok(vec![replace(
-                    &cache("2020-01-01T06:00:00.2Z", 4),
+                    &text_of("2020-01-01T06:00:00.2Z"),
                     &[("updateability", Val::Text("READ_ONLY".into()))],
                 )])
             }
-            "final-role" => rows[9] = Ok(vec![authority("2020-01-01T06:00:01Z", Some("READ_ONLY"))]),
+            "final-role" => rows[10] = Ok(vec![authority("2020-01-01T06:00:01Z", Some("READ_ONLY"))]),
             "member" => {
-                rows[7] = Ok(vec![replace(
+                rows[8] = Ok(vec![replace(
                     &instance_metadata(),
                     &[
                         ("machine_name", Val::Text("other-machine".into())),
@@ -275,17 +284,17 @@ async fn bound_role_member_process_database_clock_or_generation_conflicts_never_
                     ],
                 )])
             }
-            "process" => rows[8] = Ok(vec![instance_epoch(101)]),
+            "process" => rows[9] = Ok(vec![instance_epoch(101)]),
             "frame-db" => {
                 rows[3] = Ok(vec![replace(&point("2020-01-01T06:00:00.1Z"), &[("work_database_id", Val::Int(8))])])
             }
             "database" => {
-                rows[9] = Ok(vec![replace(
+                rows[10] = Ok(vec![replace(
                     &authority("2020-01-01T06:00:01Z", Some("READ_WRITE")),
                     &[("database_guid", Val::Text("foreign".into()))],
                 )])
             }
-            _ => rows[5] = Ok(vec![cache("2020-01-01T05:59:59Z", 4)]),
+            _ => rows[5] = Ok(vec![text_of("2020-01-01T05:59:59Z")]),
         }
         let request = work_request(focus.clone());
         let (mut source, trace) = open_source(rows, &request, Some(1));
@@ -323,7 +332,7 @@ async fn actual_frozen_source_pages_and_finish_reuse_the_same_held_native_reader
     for writable in [true, false] {
         let (_, _, focus) = census_request_focus(writable, 0, None).await;
         let mut request = work_request(focus);
-        request.budget.max_queries = 11;
+        request.budget.max_queries = 13;
         let mut rows = replies();
         for batch in rows.iter_mut().flatten() {
             for row in batch {
@@ -338,7 +347,7 @@ async fn actual_frozen_source_pages_and_finish_reuse_the_same_held_native_reader
         assert!(description.matches_request(&request).is_ok());
         assert_eq!(drain(&mut *source, TelemetryStream::OperationalSamples).await.len(), 1);
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-        assert_eq!(source.query_count(), 10);
+        assert_eq!(source.query_count(), 11);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
         assert_eq!(trace.close_count(), 1);
     }
@@ -348,16 +357,16 @@ async fn actual_frozen_source_pages_and_finish_reuse_the_same_held_native_reader
 async fn strict_total_caller_cannot_spend_the_reserved_setup_slot_on_final_identity_work() {
     let (_, _, focus) = census_request_focus(true, 0, None).await;
     let mut request = work_request(focus);
-    request.budget.max_queries = 10;
+    request.budget.max_queries = 11;
     let (mut source, trace) = open_source(replies(), &request, Some(1));
     assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), CollectionStop::QueryLimit);
-    assert_eq!(source.query_count(), 9);
+    assert_eq!(source.query_count(), 10);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(trace.close_count(), 1);
     let budget = capture_budgets::bounded("mssql.current-request-work", &CollectionBudget::upper_limits());
     assert_eq!(
         (budget.max_queries, budget.max_snapshot_rows, budget.statement_timeout_ms, budget.total_timeout_ms),
-        (11, 1, 1000, 5000)
+        (13, 1, 1000, 5000)
     );
 }
 

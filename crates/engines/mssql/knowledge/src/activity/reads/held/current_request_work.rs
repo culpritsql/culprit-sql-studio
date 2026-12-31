@@ -10,6 +10,8 @@ use super::participants;
 use super::participants::{Check, RequestState, payloads};
 use crate::local_source::Context;
 use crate::plan_cache::definitions::MssqlModuleParameters;
+use crate::plan_cache::reads::cached_statements::{self, CachedText};
+use crate::plan_cache::reads::runs_missing::why_missing;
 use crate::plan_cache::runtime::CachedStatementContext;
 use crate::query_store::reads::payload::Payload;
 use crate::request_work::MssqlCurrentPlanUnavailable;
@@ -19,7 +21,7 @@ use crate::request_work::original::{
     redact_showplan_payload_in, request_plan,
 };
 use crate::row::NativeRow;
-use crate::row::{decode_row, integer, invalid_data, optional_code, optional_count, optional_number_id, text};
+use crate::row::{boolean, decode_row, integer, invalid_data, optional_code, optional_count, optional_number_id, text};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::coverage::{SourcePart, WhyPartial};
@@ -33,6 +35,7 @@ use culprit_model::{
 };
 use culprit_protocol::request_work::{FocusedRequestOutcome, RequestOrigin};
 use culprit_protocol::{CollectionBudget, CollectionStop};
+use std::time::Duration;
 
 pub const SOURCE: &str = crate::read_sources::activity::MSSQL_CURRENT_REQUEST_WORK.id;
 pub struct Point {
@@ -54,42 +57,22 @@ enum Selected {
     NoFinishedRun(StatementOrigin),
     Unavailable(MssqlCurrentPlanUnavailable),
 }
-impl Selected {
-    fn from_row(
-        row: &NativeRow,
-        recorded: &NativeIdentity,
-        plan: &NativeIdentity,
-        grammar: &GrammarProfile,
-    ) -> Result<Self> {
-        let Some(database) = crate::row::optional_integer(row, "database_id")? else {
-            return Ok(Self::Unavailable(MssqlCurrentPlanUnavailable::NotObserved));
-        };
-        if recorded.qualifiers.get("database_id") != Some(&database.to_string()) {
-            return Ok(Self::Unavailable(MssqlCurrentPlanUnavailable::Unsupported));
-        }
-        if crate::row::optional_integer(row, "plan_generation_num")?.is_none() {
-            let prefix = crate::row::optional_text(row, "text_prefix")?;
-            let complete = crate::row::optional_boolean(row, "text_complete")? == Some(true);
-            let provenance = crate::statement_origin::read_prefix_in(row, prefix.as_deref(), complete, grammar);
-            return Ok(Self::NoFinishedRun(provenance.origin));
-        }
-        let context = Box::new(crate::plan_cache::reads::cached_statements::context_in(row, grammar)?);
-        let candidate = MssqlCurrentRequestPlan::Observed {
-            observed_from: text(row, "observed_at")?,
-            observed_until: text(row, "observed_at")?,
-            context: context.clone(),
-            plan: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
-        };
-        if !candidate.matches_statement(recorded)
-            || !request_plan(plan).is_some_and(|plan| context.identity.plan_handle.is_same(&plan))
-        {
-            return Err(CollectionStop::SourceChanged.error());
-        }
-        Ok(Self::Finished(context))
+/// The finished runs of exactly this plan and this statement.
+fn finished_run(
+    row: &NativeRow,
+    text: CachedText,
+    recorded: &NativeIdentity,
+    plan: &NativeIdentity,
+) -> Result<Box<CachedStatementContext>> {
+    let context = text.with_runs(row)?;
+    if !context.is_statement(recorded)
+        || !request_plan(plan).is_some_and(|plan| context.identity.plan_handle.is_same(&plan))
+    {
+        return Err(CollectionStop::SourceChanged.error());
     }
+    Ok(Box::new(context))
 }
 enum ModuleRead {
-    NotRequested,
     Unavailable,
     Observed(Option<MssqlModuleParameters>),
 }
@@ -199,7 +182,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         let [row] = rows.as_slice() else {
             return Err(invalid_data());
         };
-        crate::plan_cache::reads::cached_statements::acquisition_frame::require_role(row, role)?;
+        cached_statements::acquisition_frame::require_role(row, role)?;
         let check = Check::decode(row)?;
         if check.ordinal != 0 {
             return Err(invalid_data());
@@ -291,7 +274,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
             return Err(CollectionStop::RowLimit.error());
         }
         for row in &rows {
-            crate::plan_cache::reads::cached_statements::acquisition_frame::require_role(row, role)?;
+            cached_statements::acquisition_frame::require_role(row, role)?;
             if integer(row, "ordinal")? != 0 {
                 return Err(invalid_data());
             }
@@ -331,81 +314,84 @@ pub fn qualify_cache(
 ) -> Result<MssqlCurrentRequestPlan> {
     qualify_cache_inputs(left, right, request_plan, statement, engine).map(|(plan, _)| plan)
 }
-pub fn qualify_cache_inputs(
-    left: CacheReading,
-    right: CacheReading,
-    request_plan: Option<&NativeIdentity>,
-    statement: &mut DefinitionPayload,
-    engine: culprit_model::Engine,
-) -> Result<(MssqlCurrentRequestPlan, Option<Box<OriginalCacheInputs>>)> {
-    let (left, right) = match (left, right) {
-        (CacheReading::Observed(left), CacheReading::Observed(right)) => (left, right),
-        (CacheReading::Unavailable(reason), _) | (_, CacheReading::Unavailable(reason)) => {
-            return Ok((MssqlCurrentRequestPlan::Unavailable { reason }, None));
-        }
-    };
-    if ObservationBounds::new(&left.at, &right.at).is_none() {
-        return Err(CollectionStop::SourceChanged.error());
+/// The text and the plan of a request after both looks at them.
+struct SeenTwice {
+    statement: DefinitionPayload,
+    plan: Result<SeenPlan, MssqlCurrentPlanUnavailable>,
+}
+/// Both looks found the same plan.
+struct SeenPlan {
+    observed_from: String,
+    observed_until: String,
+    payload: DefinitionPayload,
+    text: Box<CachedText>,
+    original: Option<OriginalTexts>,
+}
+/// The module, the statement and the plan as the server has them. No record keeps them.
+struct OriginalTexts {
+    /// From both looks.
+    module: [NativeRow; 2],
+    statement: String,
+    plan: String,
+}
+impl OriginalTexts {
+    /// None if the server hides what the module declares.
+    fn with_runs(self, context: &CachedStatementContext) -> Result<Option<Box<OriginalCacheInputs>>> {
+        let [first, last] = self.module.each_ref().map(|row| ModuleRead::from_row(row, context));
+        let module_parameters = match (first?, last?) {
+            (ModuleRead::Observed(first), ModuleRead::Observed(last)) if first == last => first,
+            (ModuleRead::Observed(_), ModuleRead::Observed(_)) => return Err(CollectionStop::SourceChanged.error()),
+            _ => return Ok(None),
+        };
+        let Self { statement, plan, .. } = self;
+        Ok(Some(Box::new(OriginalCacheInputs { context: context.clone(), module_parameters, statement, plan })))
     }
-    let original_module = match (&left.module, &right.module) {
-        (ModuleRead::Observed(first), ModuleRead::Observed(last)) if first == last => Some(first.clone()),
-        (ModuleRead::Observed(_), ModuleRead::Observed(_)) => return Err(CollectionStop::SourceChanged.error()),
-        _ => None,
-    };
-    let original_bodies = original_module.and_then(|module_parameters| {
-        let statement = left.bodies.statement.text()?;
-        let plan = left.bodies.plan.text()?;
-        (Some(statement) == right.bodies.statement.text() && Some(plan) == right.bodies.plan.text())
-            .then(|| (module_parameters, statement.to_owned(), plan.to_owned()))
-    });
-    *statement = if left.bodies.statement.text() == right.bodies.statement.text() {
-        match left.bodies.statement {
+}
+impl SeenTwice {
+    fn of(
+        left: CacheReading,
+        right: CacheReading,
+        request_plan: Option<&NativeIdentity>,
+        engine: culprit_model::Engine,
+    ) -> Result<Self> {
+        let (left, right) = match (left, right) {
+            (CacheReading::Observed(left), CacheReading::Observed(right)) => (*left, *right),
+            (CacheReading::Unavailable(reason), _) | (_, CacheReading::Unavailable(reason)) => {
+                let statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
+                return Ok(Self { statement, plan: Err(reason) });
+            }
+        };
+        if ObservationBounds::new(&left.at, &right.at).is_none() {
+            return Err(CollectionStop::SourceChanged.error());
+        }
+        let same_text = left.bodies.statement.text() == right.bodies.statement.text();
+        let same_plan = left.bodies.plan.text() == right.bodies.plan.text();
+        // Without the same plan twice nobody sees this either, because there is no plan to show then.
+        let original = left.module.zip(right.module).filter(|_| same_text).and_then(|(first, last)| {
+            let statement = left.bodies.statement.text()?.to_owned();
+            Some(OriginalTexts { module: [first, last], statement, plan: left.bodies.plan.text()?.to_owned() })
+        });
+        let changed = || DefinitionPayload::Unavailable { reason: PayloadUnavailable::SourceUnavailable };
+        let statement = match left.bodies.statement {
+            _ if !same_text => changed(),
             Payload::Text(raw) => DefinitionPayload::sql_with_grammar(&raw, engine.grammar()),
             Payload::Unavailable(reason) => DefinitionPayload::Unavailable { reason },
-        }
-    } else {
-        DefinitionPayload::Unavailable { reason: PayloadUnavailable::SourceUnavailable }
-    };
-    let same_plan = left.bodies.plan.text() == right.bodies.plan.text();
-    let selected = match (left.selected, right.selected) {
-        (Selected::Unavailable(reason), _) | (_, Selected::Unavailable(reason)) => Selected::Unavailable(reason),
-        (Selected::Finished(first), Selected::Finished(last))
-            if request_plan.is_some()
-                && first.identity.same_statement(&last.identity)
-                && first.database_id == last.database_id
-                && first.query_hash == last.query_hash =>
-        {
-            Selected::Finished(first)
-        }
-        // Without a generation, only its handle and its text say that it's still the same plan.
-        (Selected::NoFinishedRun(first), Selected::NoFinishedRun(last))
-            if request_plan.is_some() && first == last && same_plan =>
-        {
-            Selected::NoFinishedRun(first)
-        }
-        _ => Selected::Unavailable(MssqlCurrentPlanUnavailable::ChangedDuringRead),
-    };
-    let plan = if same_plan {
-        match left.bodies.plan {
+        };
+        let text = match (left.selected, right.selected) {
+            (Err(reason), _) | (_, Err(reason)) => Err(reason),
+            // Only its handle and its text say that it's still the same plan. Its generation comes later.
+            (Ok(first), Ok(last)) if request_plan.is_some() && first == last && same_plan => Ok(first),
+            _ => Err(MssqlCurrentPlanUnavailable::ChangedDuringRead),
+        };
+        let payload = match left.bodies.plan {
+            _ if !same_plan => changed(),
             Payload::Text(raw) => redact_showplan_payload_in(&raw, engine.grammar()),
             Payload::Unavailable(reason) => DefinitionPayload::Unavailable { reason },
-        }
-    } else {
-        DefinitionPayload::Unavailable { reason: PayloadUnavailable::SourceUnavailable }
-    };
-    let (observed_from, observed_until) = (left.at, right.at);
-    Ok(match selected {
-        Selected::Finished(context) => {
-            let inputs = original_bodies.map(|(module_parameters, statement, plan)| {
-                Box::new(OriginalCacheInputs { context: (*context).clone(), module_parameters, statement, plan })
-            });
-            (MssqlCurrentRequestPlan::Observed { observed_from, observed_until, context, plan }, inputs)
-        }
-        Selected::NoFinishedRun(origin) => {
-            (MssqlCurrentRequestPlan::NoFinishedRun { observed_from, observed_until, origin, plan }, None)
-        }
-        Selected::Unavailable(reason) => (MssqlCurrentRequestPlan::Unavailable { reason }, None),
-    })
+        };
+        let (observed_from, observed_until) = (left.at, right.at);
+        let plan = text.map(|text| SeenPlan { observed_from, observed_until, payload, text, original });
+        Ok(Self { statement, plan })
+    }
 }
 fn focused_binding(state: RequestState) -> FocusedRequestBinding {
     match state {

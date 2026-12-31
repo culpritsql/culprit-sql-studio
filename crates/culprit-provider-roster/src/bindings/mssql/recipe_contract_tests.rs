@@ -49,7 +49,7 @@ fn readable_secondary_recovery_has_its_installed_recipe_contract() {
 fn current_request_work_has_its_installed_recipe_contract() {
     let recipe = installed_recipe("mssql.current-request-work");
     assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
-    assert_eq!(recipe.budget.max_queries, 11);
+    assert_eq!(recipe.budget.max_queries, 13);
 }
 
 #[test]

@@ -278,7 +278,7 @@ async fn execution_profile_request(writable: bool, begin: u32) -> CollectionRequ
     let work_description = work_source.describe().await.unwrap();
     let mut work_records = drain(&mut *work_source, TelemetryStream::OperationalSamples).await;
     assert_eq!(work_source.finish().await.unwrap(), SourceCompletion::Verified);
-    assert_eq!(work_source.query_count(), 10);
+    assert_eq!(work_source.query_count(), 11);
     assert_eq!(work_source.close().await, SourceShutdown::Quiescent);
     assert_eq!(work_trace.close_count(), 1);
     assert_eq!(work_records.len(), 1);
@@ -804,7 +804,7 @@ async fn bound_ordinary_current_work_never_requests_module_columns_or_profile_ve
     let _description = source.describe().await.unwrap();
     let _records = drain(&mut *source, TelemetryStream::OperationalSamples).await;
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-    assert_eq!(source.query_count(), 10);
+    assert_eq!(source.query_count(), 11);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(trace.close_count(), 1);
     assert!(
@@ -876,7 +876,7 @@ async fn source_focus_result(origin: StatementOrigin, defect: Option<&str>) -> R
     let mut description = source.describe().await.unwrap();
     let mut records = drain(&mut *source, TelemetryStream::OperationalSamples).await;
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-    assert_eq!(source.query_count(), 10, "pure nomination performs no additional source dispatch");
+    assert_eq!(source.query_count(), 11, "pure nomination performs no additional source dispatch");
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(trace.close_count(), 1);
 

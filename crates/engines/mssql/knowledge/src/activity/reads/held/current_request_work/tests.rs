@@ -1,20 +1,23 @@
 use super::super::current_request_work_fixture::{
-    Io, MAX_REQUEST_CAPTURE_FUTURE_BYTES, authority, cache, io, native_origin, origin_on, point, replies,
-    without_finished_run,
+    Io, MAX_REQUEST_CAPTURE_FUTURE_BYTES, authority, finished_runs, io, native_origin, origin_on, point, replies,
+    text_of,
 };
 use super::super::*;
 use crate::activity::reads::held::database_context::fixture::epoch_fields;
-use crate::activity::reads::held::{IdentityDetail, ReadOptions};
+use crate::activity::reads::held::{IdentityDetail, ReadOptions, telemetry::statements::request_budget};
 use crate::instance::fixture::{azure_metadata, epoch, metadata};
 use crate::local_source::Context;
 use crate::request_work::MssqlCurrentPlanUnavailable;
 use crate::request_work::original::{
-    MssqlCurrentRequestPlan, MssqlCurrentRequestWork, MssqlCurrentRequestWorkObservation, NativeCurrentWorkRead,
+    MssqlCurrentRequestPlan, MssqlCurrentRequestWork, MssqlCurrentRequestWorkObservation, MssqlRunsMissing,
+    NativeCurrentWorkRead,
 };
+use crate::rights;
 use crate::row::{NativeRow, Val, lacks, replace};
-use crate::session::ReadResult;
+use crate::session::scripted::{FakeRead, Pinned, refusal};
+use crate::session::{ReadError, ReadResult};
 use culprit_model::identity::{FocusedRequestBinding, FocusedRequestMembership};
-use culprit_model::{Counter, SourceState, workload::StatementOrigin};
+use culprit_model::{Counter, SourceState, error::SourceRefusal, workload::StatementOrigin};
 use culprit_protocol::SourceShutdown;
 use culprit_protocol::request_work::NativeRequestOrigin;
 use std::sync::atomic::Ordering;
@@ -48,7 +51,7 @@ async fn held_current_request_counts_and_cache_generation_keep_exact_native_owne
     assert_eq!(read.outcome.binding, FocusedRequestBinding::Matched);
     assert_eq!(read.outcome.membership, FocusedRequestMembership::Observed);
     assert_eq!(read.coverage.state, SourceState::Collected);
-    assert_eq!(reader.query_count(), 10);
+    assert_eq!(reader.query_count(), 11);
     let native = work(&read);
     assert_eq!(native.reads, Some(Counter::new(9_007_199_254_740_993)));
     assert_eq!(native.logical_reads, None);
@@ -67,7 +70,8 @@ async fn held_current_request_counts_and_cache_generation_keep_exact_native_owne
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     assert_eq!(reader.session().trace.closes.load(Ordering::SeqCst), 1);
     let sql = reader.session().trace.calls.lock().unwrap();
-    assert_eq!(sql.iter().filter(|sql| sql.contains("FROM sys.dm_exec_query_stats stats")).count(), 2);
+    let asks_for_runs: Vec<_> = (0..sql.len()).filter(|at| sql[*at].contains("sys.dm_exec_query_stats")).collect();
+    assert_eq!(asks_for_runs, [7], "after the request was seen for the second time");
     assert!(sql.iter().all(|sql| !sql.contains("total_worker_time")
         && !sql.contains("execution_count")
         && !sql.contains("sys.dm_exec_query_profiles")));
@@ -88,7 +92,7 @@ async fn missing_or_reused_current_actor_never_proves_outcome_or_attributes_work
             _ => vec![("checked_sql_handle", Val::Text("EEFF".into()))],
         };
         rows[3] = Ok(vec![replace(&point("2020-01-01T06:00:00.1Z"), &changes)]);
-        rows.drain(4..7);
+        rows.drain(4..8);
         let (result, mut reader) = read_native(rows, &origin).await;
         let result = result.unwrap();
         assert!(result.observations.is_empty());
@@ -107,6 +111,7 @@ async fn missing_or_reused_current_actor_never_proves_outcome_or_attributes_work
         &point("2020-01-01T06:00:00.4Z"),
         &[("checked_request_id", Val::Null), ("work_database_id", Val::Null)],
     )]);
+    assert!(rows.remove(7).is_ok(), "nobody asks for the finished runs of a request that is gone");
     let (result, mut reader) = read_native(rows, &origin).await;
     let read = result.unwrap();
     assert!(read.observations.is_empty());
@@ -116,54 +121,54 @@ async fn missing_or_reused_current_actor_never_proves_outcome_or_attributes_work
 #[tokio::test]
 async fn independent_cache_change_or_successful_unavailability_preserves_request_counters() {
     let origin = native_origin().await;
-    for defect in
-        ["generation", "plan", "missing", "foreign-compilation-db", "no-plan-token", "ambiguous", "payload-unavailable"]
-    {
+    for defect in [
+        "compiled-later",
+        "plan",
+        "missing",
+        "foreign-compilation-db",
+        "no-plan-token",
+        "ambiguous",
+        "two-runs",
+        "payload-unavailable",
+    ] {
         let mut rows = replies();
+        let both_texts = |rows: &mut Vec<ReadResult<Vec<NativeRow>>>, changes: &[(&str, Val)]| {
+            for index in [4, 5] {
+                let Ok(native) = &mut rows[index] else { panic!() };
+                native[0] = replace(&native[0], changes);
+            }
+        };
+        let asks_for_runs = matches!(defect, "compiled-later" | "two-runs" | "payload-unavailable");
         match defect {
-            "generation" => rows[5] = Ok(vec![cache("2020-01-01T06:00:00.3Z", 5)]),
+            "compiled-later" => rows[7] = Ok(vec![replace(&finished_runs(1), &[("compiled_later", Val::Bool(true))])]),
+            "two-runs" => rows[7] = Ok(vec![finished_runs(4), finished_runs(5)]),
             "plan" => {
                 rows[6] = Ok(vec![replace(
                     &point("2020-01-01T06:00:00.4Z"),
                     &[("checked_plan_handle", Val::Text("EEEE".into()))],
                 )])
             }
-            "missing" => {
-                for index in [4, 5] {
-                    let Ok(native) = &mut rows[index] else { panic!() };
-                    native[0] = replace(&native[0], &[("plan_generation_num", Val::Null), ("database_id", Val::Null)]);
-                }
-            }
+            "missing" => both_texts(&mut rows, &[("database_id", Val::Null)]),
             "no-plan-token" => {
                 rows[3] = Ok(vec![replace(&point("2020-01-01T06:00:00.1Z"), &[("checked_plan_handle", Val::Null)])]);
                 rows[6] = Ok(vec![replace(&point("2020-01-01T06:00:00.4Z"), &[("checked_plan_handle", Val::Null)])]);
-                rows.drain(4..6);
             }
-            "foreign-compilation-db" => {
-                for index in [4, 5] {
-                    let Ok(native) = &mut rows[index] else { panic!() };
-                    native[0] = replace(&native[0], &[("database_id", Val::Int(8))]);
-                }
-            }
-            "ambiguous" => {
-                rows[4] = Ok(vec![cache("2020-01-01T06:00:00.2Z", 4), cache("2020-01-01T06:00:00.2Z", 5)]);
-                rows.remove(5).unwrap();
-            }
-            _ => {
-                for index in [4, 5] {
-                    let Ok(native) = &mut rows[index] else { panic!() };
-                    native[0] = replace(
-                        &native[0],
-                        &[
-                            ("statement_bytes", Val::Null),
-                            ("statement", Val::Null),
-                            ("plan_bytes", Val::Null),
-                            ("plan", Val::Null),
-                        ],
-                    );
-                }
-            }
+            "foreign-compilation-db" => both_texts(&mut rows, &[("database_id", Val::Int(8))]),
+            "ambiguous" => rows[4] = Ok(vec![text_of("2020-01-01T06:00:00.2Z"), text_of("2020-01-01T06:00:00.2Z")]),
+            _ => both_texts(
+                &mut rows,
+                &["statement_bytes", "statement", "plan_bytes", "plan"].map(|column| (column, Val::Null)),
+            ),
         }
+        if !asks_for_runs {
+            assert!(rows.remove(7).is_ok());
+        }
+        match defect {
+            "no-plan-token" => drop(rows.drain(4..6)),
+            "ambiguous" => assert!(rows.remove(5).is_ok()),
+            _ => (),
+        }
+        let asked = rows.len() as u32;
         let (result, mut reader) = read_native(rows, &origin).await;
         let read = result.unwrap();
         assert_eq!(work(&read).reads, Some(Counter::new(9_007_199_254_740_993)));
@@ -178,16 +183,7 @@ async fn independent_cache_change_or_successful_unavailability_preserves_request
         }
         assert_eq!(read.outcome.binding, FocusedRequestBinding::Matched);
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
-        assert_eq!(
-            reader.query_count(),
-            if defect == "no-plan-token" {
-                8
-            } else if defect == "ambiguous" {
-                9
-            } else {
-                10
-            }
-        );
+        assert_eq!(reader.query_count(), asked, "{defect}");
     }
 }
 /// An ALTER TABLE holds back the plans that use the table, also while it still waits. An ALTER PROCEDURE holds back the
@@ -223,16 +219,88 @@ async fn an_open_change_costs_only_the_text_or_the_plan_that_it_holds_back() {
 async fn a_refused_plan_cache_keeps_the_counters_of_the_request() {
     let origin = native_origin().await;
     let mut native = replies();
-    native[4] = Err(crate::session::scripted::refusal(ErrorCode::PermissionDenied, 300));
-    assert!(native.remove(5).is_ok());
+    native[4] = Err(refusal(ErrorCode::PermissionDenied, 300));
+    native.remove(5).unwrap();
+    native.remove(6).unwrap();
     let (result, reader) = read_native(native, &origin).await;
     let read = result.unwrap();
-    assert_eq!(reader.query_count(), 9, "the cache isn't asked again after its refusal");
+    assert_eq!(reader.query_count(), 9, "neither the cache nor the finished runs are asked after its refusal");
     assert_eq!(work(&read).reads, Some(Counter::new(9_007_199_254_740_993)));
     assert_eq!(
         work(&read).current_plan,
         MssqlCurrentRequestPlan::Unavailable { reason: MssqlCurrentPlanUnavailable::PermissionDenied }
     );
+}
+
+/// What each way to lose the finished runs says about them.
+async fn without_the_runs(error: ReadError) -> (MssqlCurrentRequestWork, u32) {
+    let mut rows = replies();
+    rows[7] = Err(error);
+    let mut session = io(vec![]);
+    session.inner = FakeRead::new(rows).with_binding(Pinned).with_query_limit(most_queries());
+    let options = ReadOptions { budget: CollectionBudget::default(), identity: IdentityDetail::Endpoint };
+    let mut reader = ActivityReader::new(session, options, "fixture.invalid".into(), 1433);
+    let read = reader.read_current_request_work(native_origin().await.as_origin()).await.unwrap();
+    assert_eq!((read.outcome.binding, read.coverage.state), (FocusedRequestBinding::Matched, SourceState::Collected));
+    assert!(work_point(&read).statement.is_available() && work_point(&read).is_valid());
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    (work(&read).clone(), reader.query_count())
+}
+
+fn most_queries() -> u32 {
+    request_budget(&CollectionBudget::upper_limits()).max_queries
+}
+
+/// The view with the finished runs can take longer than all the rest, and a pool shows it only to a role on the server.
+/// After a statement that took too long, the driver asks for the state of its session. That's the longest way through this
+/// read.
+#[tokio::test]
+async fn finished_runs_that_nobody_gets_cost_neither_the_request_nor_its_plan() {
+    let limit = CollectionBudget::default().statement_timeout_ms;
+    let role = SourceRefusal::missing_right(rights::FINISHED_RUNS.named);
+    let words = |missing: &MssqlRunsMissing| missing.words().iter().map(|word| word.render()).collect::<String>();
+    for (error, reason, says, asks) in [
+        (
+            refusal(ErrorCode::PermissionDenied, 300),
+            MssqlRunsMissing::Refused { refusal: role },
+            "##MS_ServerStateReader##",
+            11,
+        ),
+        (
+            ReadError::Stopped(CollectionStop::TimedOut),
+            MssqlRunsMissing::NotInTime { limit_ms: limit },
+            "within",
+            most_queries(),
+        ),
+    ] {
+        let (work, asked) = without_the_runs(error).await;
+        assert_eq!((work.reads, asked), (Some(Counter::new(9_007_199_254_740_993)), asks));
+        let MssqlCurrentRequestPlan::RunsUnknown { plan, origin, missing, .. } = &work.current_plan else {
+            panic!("{:?}", work.current_plan)
+        };
+        assert!(plan.is_available() && *origin == StatementOrigin::Application && work.request_plan.is_some());
+        assert_eq!(*missing, reason);
+        assert!(words(missing).contains(says), "{}", words(missing));
+        assert!(!serde_json::to_string(&work).unwrap().contains("private-current-request-secret"));
+    }
+}
+
+/// Neither a refusal nor a time limit: nobody knows then whether the server still works on it.
+#[tokio::test]
+async fn finished_runs_that_fail_in_another_way_cost_the_read() {
+    let origin = native_origin().await;
+    for error in [
+        ReadError::Stopped(CollectionStop::Cancelled),
+        ReadError::Stopped(CollectionStop::CancellationUnconfirmed),
+        refusal(ErrorCode::QueryFailed, 208),
+    ] {
+        let mut rows = replies();
+        rows[7] = Err(error);
+        let (read, mut reader) = read_native(rows, &origin).await;
+        assert!(read.is_err());
+        assert_eq!(reader.query_count(), 8);
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    }
 }
 
 #[tokio::test]
@@ -249,13 +317,13 @@ async fn role_member_process_database_or_clock_conflicts_never_publish_borrowed_
             }
             "payload-role" => {
                 rows[4] = Ok(vec![replace(
-                    &cache("2020-01-01T06:00:00.2Z", 4),
+                    &text_of("2020-01-01T06:00:00.2Z"),
                     &[("updateability", Val::Text("READ_ONLY".into()))],
                 )])
             }
-            "final-role" => rows[9] = Ok(vec![authority("2020-01-01T06:00:01Z", Some("READ_ONLY"))]),
+            "final-role" => rows[10] = Ok(vec![authority("2020-01-01T06:00:01Z", Some("READ_ONLY"))]),
             "member" => {
-                rows[7] = Ok(vec![replace(
+                rows[8] = Ok(vec![replace(
                     &metadata(),
                     &[
                         ("machine_name", Val::Text("other-machine".into())),
@@ -263,17 +331,17 @@ async fn role_member_process_database_or_clock_conflicts_never_publish_borrowed_
                     ],
                 )])
             }
-            "process" => rows[8] = Ok(vec![epoch(101)]),
+            "process" => rows[9] = Ok(vec![epoch(101)]),
             "frame-db" => {
                 rows[3] = Ok(vec![replace(&point("2020-01-01T06:00:00.1Z"), &[("work_database_id", Val::Int(8))])])
             }
             "database" => {
-                rows[9] = Ok(vec![replace(
+                rows[10] = Ok(vec![replace(
                     &authority("2020-01-01T06:00:01Z", Some("READ_WRITE")),
                     &[("database_guid", Val::Text("foreign".into()))],
                 )])
             }
-            _ => rows[5] = Ok(vec![cache("2020-01-01T05:59:59Z", 4)]),
+            _ => rows[5] = Ok(vec![text_of("2020-01-01T05:59:59Z")]),
         }
         let (result, mut reader) = read_native(rows, &origin).await;
         assert!(result.is_err(), "{defect}");
@@ -328,7 +396,7 @@ async fn a_server_that_hides_its_start_answers_as_any_other_and_names_the_right_
     };
     let read = async |origin: &NativeRequestOrigin, shows_its_start| {
         let mut rows = vec![Ok(vec![azure_metadata()]), context("2020-01-01T06:00:00Z", shows_its_start)];
-        rows.extend(replies().drain(3..7));
+        rows.extend(replies().drain(3..8));
         rows.push(context("2020-01-01T06:00:01Z", shows_its_start));
         let (read, mut reader) = read_native(rows, origin).await;
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
@@ -349,7 +417,7 @@ async fn a_server_that_hides_its_start_answers_as_any_other_and_names_the_right_
     assert!(read(&hidden, true).await.is_err(), "nobody knows whether it's the run that the poll saw");
 }
 
-/// The cache is asked twice. An entry can lose its plan, or belong to another database, before either look.
+/// The text is read twice. An entry can lose its plan, or belong to another database, before either look.
 #[tokio::test]
 async fn a_missing_plan_is_explained_by_the_first_look_that_missed_it() {
     use crate::request_work::MssqlCurrentPlanUnavailable::{NotObserved, Unsupported};
@@ -362,8 +430,9 @@ async fn a_missing_plan_is_explained_by_the_first_look_that_missed_it() {
         (&foreign, &gone, Unsupported),
     ] {
         let mut rows = replies();
-        rows[4] = Ok(vec![replace(&cache("2020-01-01T06:00:00.2Z", 4), std::slice::from_ref(first))]);
-        rows[5] = Ok(vec![replace(&cache("2020-01-01T06:00:00.3Z", 4), std::slice::from_ref(second))]);
+        rows[4] = Ok(vec![replace(&text_of("2020-01-01T06:00:00.2Z"), std::slice::from_ref(first))]);
+        rows[5] = Ok(vec![replace(&text_of("2020-01-01T06:00:00.3Z"), std::slice::from_ref(second))]);
+        rows.remove(7).unwrap();
         let (read, mut reader) = read_native(rows, &origin).await;
         assert_eq!(work(&read.unwrap()).current_plan, MssqlCurrentRequestPlan::Unavailable { reason });
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
@@ -375,9 +444,8 @@ async fn a_missing_plan_is_explained_by_the_first_look_that_missed_it() {
 async fn a_plan_without_a_finished_run_is_kept_while_both_looks_show_the_same_one() {
     use crate::request_work::MssqlCurrentPlanUnavailable::ChangedDuringRead;
     let origin = native_origin().await;
-    let first = without_finished_run(&cache("2020-01-01T06:00:00.2Z", 4));
-    let last = without_finished_run(&cache("2020-01-01T06:00:00.3Z", 4));
-    let read = async |looks: [&NativeRow; 2], request_plan: &str| {
+    let (first, last) = (text_of("2020-01-01T06:00:00.2Z"), text_of("2020-01-01T06:00:00.3Z"));
+    let read = async |looks: [&NativeRow; 2], request_plan: &str, asks_for_runs: bool| {
         let mut rows = replies();
         rows[4] = Ok(vec![looks[0].clone()]);
         rows[5] = Ok(vec![looks[1].clone()]);
@@ -385,11 +453,16 @@ async fn a_plan_without_a_finished_run_is_kept_while_both_looks_show_the_same_on
             &point("2020-01-01T06:00:00.4Z"),
             &[("checked_plan_handle", Val::Text(request_plan.into()))],
         )]);
+        if asks_for_runs {
+            rows[7] = Ok(vec![])
+        } else {
+            drop(rows.remove(7))
+        }
         let (read, mut reader) = read_native(rows, &origin).await;
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
         work(&read.unwrap()).clone()
     };
-    let found = read([&first, &last], "CCDD").await;
+    let found = read([&first, &last], "CCDD", true).await;
     let MssqlCurrentRequestPlan::NoFinishedRun { observed_from, observed_until, origin, plan } = &found.current_plan
     else {
         panic!("{:?}", found.current_plan)
@@ -404,17 +477,11 @@ async fn a_plan_without_a_finished_run_is_kept_while_both_looks_show_the_same_on
 
     let another_plan = replace(&last, &[("plan", Val::Text("<ShowPlanXML />".into())), ("plan_bytes", Val::Int(30))]);
     let another_origin = replace(&last, &[("cloud_internal", Val::Null)]);
-    let finished = cache("2020-01-01T06:00:00.3Z", 4);
-    let finished_before = cache("2020-01-01T06:00:00.2Z", 4);
-    for (looks, request_plan) in [
-        ([&first, &another_plan], "CCDD"),
-        ([&first, &another_origin], "CCDD"),
-        ([&first, &finished], "CCDD"),
-        ([&finished_before, &last], "CCDD"),
-        ([&first, &last], "EEEE"),
-    ] {
+    for (looks, request_plan) in
+        [([&first, &another_plan], "CCDD"), ([&first, &another_origin], "CCDD"), ([&first, &last], "EEEE")]
+    {
         let changed = MssqlCurrentRequestPlan::Unavailable { reason: ChangedDuringRead };
-        assert_eq!(read(looks, request_plan).await.current_plan, changed);
+        assert_eq!(read(looks, request_plan, false).await.current_plan, changed);
     }
 }
 
@@ -422,8 +489,7 @@ async fn a_plan_without_a_finished_run_is_kept_while_both_looks_show_the_same_on
 async fn a_plan_without_a_finished_run_belongs_to_a_request_that_names_it() {
     let origin = native_origin().await;
     let mut rows = replies();
-    rows[4] = Ok(vec![without_finished_run(&cache("2020-01-01T06:00:00.2Z", 4))]);
-    rows[5] = Ok(vec![without_finished_run(&cache("2020-01-01T06:00:00.3Z", 4))]);
+    rows[7] = Ok(vec![]);
     let (read, _) = read_native(rows, &origin).await;
     let valid = work_point(&read.unwrap()).clone();
     assert!(valid.is_valid());
@@ -461,7 +527,7 @@ async fn a_count_that_can_not_be_right_costs_only_itself_and_only_in_an_answer_t
 
     let mut rows = replies();
     rows[3] = Ok(vec![replace(&bad, &[("checked_sql_handle", Val::Text("EEFF".into()))])]);
-    rows.drain(4..7);
+    rows.drain(4..8);
     let read = read_native(rows, &origin).await.0.unwrap();
     assert!(read.observations.is_empty() && read.coverage.unread_counts.is_empty());
 }

@@ -198,6 +198,8 @@
       "view.configured_log_rates.summary.observed": "0976dcdcbdb608ef4e66ec13b3bbda70f95b8ce8b92dcbc45fce5e32f3e62b0f",
       "view.configured_log_rates.title": "a0d513bed80820fd9946acfc75cfd90c781dca495618078eedac05f09b81ade0",
       "view.configured_log_rates.unavailable": "10e0e212963c209f114ea62431d430ddcc0ccf6f931248d3bf89276f27d824b7",
+      "view.current_request_work.mssql.runs_hidden": "9bfb51ec316a470cae32fb44f666b40c1e4134b64508383b6dbeb4a53d1a10f9",
+      "view.current_request_work.mssql.runs_not_in_time": "002645d7282f85fa23181b1a1b1c3a954e766b23b0161df91eb511317568f572",
       "view.dashboard.replication.none_mssql": "e773042940cb329650626535cde445cad1b40506872178267bea522f8b72535b",
       "view.dashboard.storage.file.log": "05627c2669fae659e32468631501cbfd041e0028e475acf5b8bf29dc332dd880",
       "view.database_properties.details": "175314697e8aa9ddb34a59e22073b76c661c406a6d364365f6f9fb73d7c77687",

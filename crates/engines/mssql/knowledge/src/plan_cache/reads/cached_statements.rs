@@ -6,8 +6,8 @@ pub mod fixture;
 mod statement;
 use crate::plan_cache::runtime::{CachedStatementContext, CachedStatementIdentity};
 use crate::row::{NativeRow, RowError, integer, invalid_data, optional_boolean, optional_count, optional_text, text};
-use culprit_model::Result;
 use culprit_model::dialect::GrammarProfile;
+use culprit_model::{Counter, Result, workload::StatementOrigin};
 use culprit_protocol::CollectionStop;
 pub use details::read as details;
 pub use details::{selectors_per_read as detail_selectors_per_read, sql as detail_sql};
@@ -43,9 +43,14 @@ fn context_columns_with_hash(
     let hash =
         if include_hash { format!("CONVERT(varchar(18),{cache}.query_hash,1) AS query_hash,") } else { String::new() };
     format!(
-        r#"{cache}.plan_handle,{cache}.sql_handle,{cache}.statement_start_offset,{cache}.statement_end_offset,
- CONVERT(varchar(40),{cache}.creation_time,126) AS creation_time,{cache}.plan_generation_num,
- CAST({database} AS int) AS database_id,{hash}
+        "{cache}.plan_handle,{cache}.sql_handle,{cache}.statement_start_offset,{cache}.statement_end_offset,\n \
+         CONVERT(varchar(40),{cache}.creation_time,126) AS creation_time,{cache}.plan_generation_num,\n {}",
+        text_columns(text, database, &hash, "CAST(NULL AS int)")
+    )
+}
+fn text_columns(text: &str, database: &str, hash: &str, cloud_internal: &str) -> String {
+    format!(
+        r#"CAST({database} AS int) AS database_id,{hash}
  CAST(DATALENGTH({text}.text) AS bigint) AS source_text_bytes,
  CASE WHEN {text}.text IS NULL THEN NULL WHEN DATALENGTH({text}.text)<={prefix_bytes} THEN 1 ELSE 0 END AS text_complete,
  SUBSTRING({text}.text,1,{prefix_chars}) AS text_prefix,
@@ -85,30 +90,57 @@ pub fn context(row: &NativeRow) -> Result<CachedStatementContext, RowError> {
 }
 
 pub fn context_in(row: &NativeRow, grammar: &GrammarProfile) -> Result<CachedStatementContext, RowError> {
+    text_in(row, grammar)?.with_runs(row)
+}
+
+/// What the text of a cached statement says about it. Its finished runs are in another view of SQL Server.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CachedText {
+    pub database_id: u32,
+    pub origin: StatementOrigin,
+    monitoring_template_id: Option<String>,
+    source_text_bytes: Option<Counter>,
+    source_text_complete: bool,
+}
+
+pub fn text_in(row: &NativeRow, grammar: &GrammarProfile) -> Result<CachedText, RowError> {
     let prefix = optional_text(row, "text_prefix")?;
     let complete = optional_boolean(row, "text_complete")? == Some(true);
     let provenance = crate::statement_origin::read_prefix_in(row, prefix.as_deref(), complete, grammar);
-    let value = CachedStatementContext {
-        identity: CachedStatementIdentity {
-            twin: 0,
-            plan_handle: text(row, "plan_handle")?.into(),
-            sql_handle: text(row, "sql_handle")?.into(),
-            statement_start_bytes: crate::row::code(row, "statement_start_offset")?,
-            statement_end_bytes: crate::row::code(row, "statement_end_offset")?,
-            created_without_offset: crate::sql_time::native_time(&text(row, "creation_time")?)?,
-            plan_generation: integer(row, "plan_generation_num")?.to_string(),
-        },
+    Ok(CachedText {
         database_id: crate::row::code(row, "database_id")?,
-        query_hash: optional_text(row, "query_hash")?,
         origin: provenance.origin,
         monitoring_template_id: provenance.template_id,
         source_text_bytes: optional_count(row, "source_text_bytes")?,
         source_text_complete: complete,
-    };
-    if !value.is_valid() {
-        return Err(invalid_data().into());
+    })
+}
+
+impl CachedText {
+    /// `row` is about the finished runs of the statement with this text.
+    pub fn with_runs(self, row: &NativeRow) -> Result<CachedStatementContext, RowError> {
+        let value = CachedStatementContext {
+            identity: CachedStatementIdentity {
+                twin: 0,
+                plan_handle: text(row, "plan_handle")?.into(),
+                sql_handle: text(row, "sql_handle")?.into(),
+                statement_start_bytes: crate::row::code(row, "statement_start_offset")?,
+                statement_end_bytes: crate::row::code(row, "statement_end_offset")?,
+                created_without_offset: crate::sql_time::native_time(&text(row, "creation_time")?)?,
+                plan_generation: integer(row, "plan_generation_num")?.to_string(),
+            },
+            database_id: self.database_id,
+            query_hash: optional_text(row, "query_hash")?,
+            origin: self.origin,
+            monitoring_template_id: self.monitoring_template_id,
+            source_text_bytes: self.source_text_bytes,
+            source_text_complete: self.source_text_complete,
+        };
+        if !value.is_valid() {
+            return Err(invalid_data().into());
+        }
+        Ok(value)
     }
-    Ok(value)
 }
 
 pub const MAX_HASH_SELECTORS: usize = 200;
