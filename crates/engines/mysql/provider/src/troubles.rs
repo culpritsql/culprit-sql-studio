@@ -44,6 +44,40 @@ const UP_BEFORE: u64 = 4 * 3_600;
 const SYNTAX_ERROR: u16 = 1064;
 
 pub fn troubles() -> Vec<Trouble> {
+    let of_the_statements = [PRIMARY_PRODUCT, MARIADB_PRODUCT].iter().flat_map(of_the_statements);
+    of_the_statements.chain(of_the_server()).collect()
+}
+
+/// What the counters of the statements open. Each product has its own list of them.
+fn of_the_statements(product: &ProductDescriptor) -> [Trouble; 3] {
+    [
+        Trouble {
+            title: "Query digest 123456789abcdef0123456789abcdef0 recorded 40 ms per call, up from 1 ms",
+            who: &["SELECT `name` FROM `orders` WHERE `id` = ?"],
+            ..trouble("MysqlDigestRegression", "mysql.statement-counters", product)
+        },
+        Trouble {
+            title: "One statement had ",
+            who: &[
+                "This statement is responsible for this work, which the server measured.",
+                "The query history has it as query 23456789abcdef0123456789abcdef01.\n  \
+                 SQL excerpt: UPDATE `orders` SET `state` = ? WHERE `id` = ?",
+            ],
+            stages: ONE_OF_SEVEN_HOURS,
+            ..trouble("HeavyStatement", "mysql.statement-counters", product)
+        },
+        Trouble {
+            title: "One statement failed in ",
+            who: &["This statement waited, failed or was slow.\n  \
+                 The query history has it as query 3456789abcdef0123456789abcdef012.\n  \
+                 SQL excerpt: INSERT INTO `orders` ( `id` , `name` ) VALUES (...)"],
+            stages: ONE_OF_SEVEN_HOURS,
+            ..trouble("FailingStatement", "mysql.statement-counters", product)
+        },
+    ]
+}
+
+fn of_the_server() -> Vec<Trouble> {
     vec![
         Trouble {
             title: "A request waited for its client to take the rows",
@@ -61,23 +95,6 @@ pub fn troubles() -> Vec<Trouble> {
             title: "Channel orders has a stopped applier. Its last SQL error was 1062.",
             who: &["The channel and its error are known. Which change or setting led to the error isn't confirmed."],
             ..trouble("ChannelStopped", "mysql.replication", &PRIMARY_PRODUCT)
-        },
-        Trouble {
-            title: "Query digest 123456789abcdef0123456789abcdef0 recorded 40 ms per call, up from 1 ms",
-            who: &["SELECT `name` FROM `orders` WHERE `id` = ?"],
-            ..trouble("MysqlDigestRegression", "mysql.statement-counters", &PRIMARY_PRODUCT)
-        },
-        Trouble {
-            title: "One statement had ",
-            who: &["This statement is responsible.\n\nUPDATE `orders` SET `state` = ? WHERE `id` = ?"],
-            stages: ONE_OF_SEVEN_HOURS,
-            ..trouble("HeavyStatement", "mysql.statement-counters", &PRIMARY_PRODUCT)
-        },
-        Trouble {
-            title: "One statement failed in ",
-            who: &["This statement waited, failed or was slow.\n\nINSERT INTO `orders` ( `id` , `name` ) VALUES (...)"],
-            stages: ONE_OF_SEVEN_HOURS,
-            ..trouble("FailingStatement", "mysql.statement-counters", &PRIMARY_PRODUCT)
         },
         of_a_whole_server(Trouble {
             title: "Failure in the server’s log",

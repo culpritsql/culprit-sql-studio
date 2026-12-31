@@ -15,6 +15,9 @@
 //! | MariaDB 11.8.9 | 10,000 | 21 ms each | 25 ms | 22 ms | 89 ms | 0.03% |
 //! | MariaDB 11.8.9 | 40,000 | 91 ms each | 104 ms | 68 ms | 354 ms | 0.12% |
 //!
+//! With the SQL of the digests that did most, and on one of GitHub's machines, a whole read took 360 ms with 9,000 digests
+//! and 1.7 s with 45,000 on MySQL 8.4, and 104 and 479 ms on MariaDB 10.11.
+//!
 //! After a read that took the server longer than half a second, the next ones use the same amounts until every digest is
 //! listed again. Then they cost no ranks.
 use super::reading::DigestCounter;

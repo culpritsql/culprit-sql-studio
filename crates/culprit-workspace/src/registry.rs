@@ -629,6 +629,7 @@ mod mysql_safety_tests {
                 "mysql.replication",
                 "mysql.sequences",
                 "mysql.settings",
+                "mysql.statement-counters",
                 "mysql.tables",
             ]
         );

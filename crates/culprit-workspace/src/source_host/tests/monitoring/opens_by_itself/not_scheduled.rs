@@ -10,12 +10,6 @@ const NO_LOG: &str = "Culprit doesn't read the log of a YugabyteDB node.";
 
 pub(in crate::source_host::tests::monitoring) const NOT_SCHEDULED: &[(EngineId, &str, &str, &[&str])] = &[
     (POSTGRES, "the log file", "Only an operator knows where the files are.", &["LoggedFailure"]),
-    (
-        MYSQL,
-        "mysql.statement-counters",
-        "It doesn't bring the texts of its statements yet, so nobody could read which one it is.",
-        &["HeavyStatement", "FailingStatement", "MysqlDigestRegression"],
-    ),
     (MYSQL, "mariadb.thread-pool", NOT_MEASURED, &["ThreadPoolGroupStalled"]),
     (MYSQL, "mariadb.galera", NOT_MEASURED, &["GaleraNonPrimary", "GaleraDisconnected", "ReplicationMemberChange"]),
     (

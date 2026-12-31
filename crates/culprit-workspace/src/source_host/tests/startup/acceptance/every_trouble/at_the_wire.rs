@@ -57,6 +57,9 @@ each_alone! {
     mysql_group_member_error: "mysql", "GroupMemberError", "mysql.group-replication";
     mysql_group_member_gone: "mysql", "GroupMemberGone", "mysql.group-replication";
     mysql_group_member_change: "mysql", "ReplicationMemberChange", "mysql.group-replication";
+    mariadb_digest_regression: "mariadb", "MysqlDigestRegression", "mysql.statement-counters";
+    mariadb_heavy_statement: "mariadb", "HeavyStatement", "mysql.statement-counters";
+    mariadb_failing_statement: "mariadb", "FailingStatement", "mysql.statement-counters";
     mariadb_galera_member_change: "mariadb", "ReplicationMemberChange", "mariadb.galera";
     mariadb_galera_non_primary: "mariadb", "GaleraNonPrimary", "mariadb.galera";
     mariadb_galera_disconnected: "mariadb", "GaleraDisconnected", "mariadb.galera";

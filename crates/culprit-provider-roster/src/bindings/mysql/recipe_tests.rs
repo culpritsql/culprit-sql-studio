@@ -457,6 +457,7 @@ fn guarded_settings_is_a_baseline_without_enabling_statement_definitions() {
         vec![
             RecipeSelector::Collection(TelemetryCollection::Activity),
             RecipeSelector::Collection(TelemetryCollection::DeadlockHistory),
+            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::StatementCounters)),
             RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Operational)),
             RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Replication)),
             RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Settings)),

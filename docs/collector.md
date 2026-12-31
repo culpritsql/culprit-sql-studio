@@ -1472,6 +1472,7 @@ back between two reads, so its work in between is at least the difference.
 | `mysql.blocking` | yes | yes | yes | yes | yes | yes | yes | yes |
 | `mysql.metadata-lock-context` | yes | yes | yes | yes | yes | yes | yes | yes |
 | `mysql.deadlock-history` | yes | yes | yes | yes | yes | yes | yes | yes |
+| `mysql.statement-counters` | yes | yes | yes | yes | yes | yes | yes | yes |
 | `mysql.operational` | yes | yes | yes | yes | yes | yes | yes | yes |
 | `mysql.replication` | yes | yes | yes | yes | yes | yes | yes | yes |
 | `mysql.settings` | yes | yes | yes | yes | yes | yes | yes | yes |
@@ -1492,6 +1493,7 @@ statements and 20,000 tables. A read that the server had to answer from its disk
 | Read | How often | Processor time | Time in all |
 |---|---|---|---|
 | `mysql.activity` | 1 minute | 0.05 s | 0.05 s |
+| `mysql.statement-counters` | 5 minutes | 1.8 s | 1.8 s |
 | `mysql.operational` | 5 minutes | 0.8 s | 0.8 s |
 | `mysql.native-failures` | 5 minutes | 0.1 s | 0.1 s |
 | `mysql.replication`, `mysql.settings`, `mysql.deadlock-history` | 5 minutes | 0.01 s | 0.01 s |
@@ -1500,7 +1502,8 @@ statements and 20,000 tables. A read that the server had to answer from its disk
 | `mysql.indexes` | 6 hours | 2.8 s | 6.2 s |
 
 These are numbers of MariaDB 10.11 with 100 to 20,000 tables, MariaDB 11.8 with 100 to 10,000, MySQL 8.0 with 10,000 and
-20,000, and MySQL 8.4 with 100 and 2,000. The other releases get the limits of the nearest measured one of the same product.
+20,000, and MySQL 8.4 with 100 and 2,000. `mysql.statement-counters` was measured on MariaDB 10.11 and MySQL 8.4 with
+500 to 45,000 kinds of statements. The other releases get the limits of the nearest measured one of the same product.
 Culprit's tests send every read to a server of each release in the table except MariaDB 11.4. Nobody has run or measured
 them on that one or on Aurora MySQL 3.
 
@@ -1518,8 +1521,6 @@ Not every one of these reads was complete, and each one said so:
 - `mysql.native-failures` takes 128 entries of the server's error log. Errors come before warnings and notes, and of each
   error code the newest one comes first. An error stays unseen only behind 128 other codes, or if the server drops it from
   its log within five minutes.
-
-`mysql.statement-counters` isn't in the table yet. It says what each statement cost, but not which statement it is.
 
 | Read | YugabyteDB 2025.2 | YugabyteDB 2026.1 |
 |---|---|---|

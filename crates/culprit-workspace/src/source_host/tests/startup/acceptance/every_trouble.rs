@@ -71,8 +71,7 @@ fn is_asked_by_itself(engine: &EngineId, read: &str) -> bool {
 
 /// The reads that no standard schedule has, as far as a proof is written for what they show. Its test runs as soon as the
 /// read is approved, and not before.
-const NOT_APPROVED: &[&str] =
-    &["mssql.instance-activity", "mysql.statement-counters", "mariadb.galera", "mariadb.thread-pool"];
+const NOT_APPROVED: &[&str] = &["mssql.instance-activity", "mariadb.galera", "mariadb.thread-pool"];
 
 /// Whether the test of what this read shows has nothing to do yet. The log then says so.
 fn waits_for_its_approval(engine: &EngineId, kind: &str, read: &str) -> bool {

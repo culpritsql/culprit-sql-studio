@@ -13,9 +13,5 @@ pub(super) const WITHOUT_A_PROOF: &[(EngineId, &str, &[&str])] = &[
          nobody asked for. So it never opens.",
         &["TemporarySpace"],
     ),
-    (
-        MYSQL,
-        NOBODY_ASKS,
-        &["MysqlDigestRegression", "ThreadPoolGroupStalled", "GaleraNonPrimary", "GaleraDisconnected"],
-    ),
+    (MYSQL, NOBODY_ASKS, &["ThreadPoolGroupStalled", "GaleraNonPrimary", "GaleraDisconnected"]),
 ];
