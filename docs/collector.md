@@ -1430,8 +1430,8 @@ A server that is left out is refused, and the refusal names the releases that th
 | `postgres.sequences` | yes | yes | yes | yes | yes | yes |
 | `postgres.cleanup` | yes | yes | yes | yes | yes | yes |
 
-Three reads leave out releases. Nobody has measured the cost of `postgres.readable-secondary-recovery` yet, so it goes
-only to PostgreSQL 18, where it was run. `postgres.transaction-metadata` needs `pg_stat_get_backend_subxact` from
+Three reads leave out releases. `postgres.readable-secondary-recovery` has only been run and measured on PostgreSQL 18, so
+it goes only there. `postgres.transaction-metadata` needs `pg_stat_get_backend_subxact` from
 PostgreSQL 16. `postgres.statement-counters` needs the columns that `pg_stat_statements` has since PostgreSQL 14.
 
 Those that were measured last cost a server this much, at most. The smallest server had 100 tables and the largest 20,000,
@@ -1452,6 +1452,12 @@ Only `postgres.sequences` needs that much because of the tables, and the collect
 and with 10,000 runs of 50 jobs all of them took 0.15 s or less. The collector reads the jobs every five minutes, so even
 the most is 0.3% of one processor core. A longer period would save little and show a failed job later. On a server without
 TimescaleDB it sends only seven short statements and says that there are no jobs to read.
+
+Four reads are questions that an open incident asks about one session, so they have no schedule: `postgres.blocking`,
+`postgres.current-request-work`, `postgres.transaction-metadata` and `postgres.readable-secondary-recovery`. They were
+measured on PostgreSQL 18.7 while each of these troubles was there, on servers with up to 1,100 sessions and 20,000 tables.
+`postgres.transaction-metadata` cost the most, 0.15 s of CPU and 0.3 s in total with 1,100 sessions. The others cost at most
+0.04 s of CPU and 0.1 s in total. The other releases get the same limits.
 
 `postgres.statement-counters` needs `pg_stat_statements` 1.9 or later with all the columns that Culprit knows of its version.
 PostgreSQL 14 and later bring one, and an upgraded server that still has an older one of them is read as well.

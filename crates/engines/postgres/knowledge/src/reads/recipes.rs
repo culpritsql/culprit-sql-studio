@@ -41,7 +41,7 @@ pub const RELEASES: &[Release] = &[
 const SINCE_14: Releases = Releases::Since(release("14", &[14]));
 /// `pg_stat_get_backend_subxact` came with 16.
 const SINCE_16: Releases = Releases::Since(release("16", &[16]));
-/// Nobody has measured the recovery of a standby yet, and it has only been run on 18.
+/// The recovery of a standby has only been run and measured on 18.
 const ONLY_18: Releases = Releases::Only(&[release("18", &[18])]);
 
 /// What the server says for this release, without a minor one.

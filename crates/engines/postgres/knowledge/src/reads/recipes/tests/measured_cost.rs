@@ -4,9 +4,6 @@ use crate::family::sql_lint::orders_by_a_constant;
 use culprit_protocol::measured_cost::{
     Approved, Measured, entries, fault, mistaken_approvals, statements_fingerprint, without_an_origin,
 };
-use without_numbers::WITHOUT_NUMBERS;
-
-mod without_numbers;
 
 /// What was measured on each release. A read can send other statements to each of them. PostgreSQL 19 has no numbers yet, so
 /// it gets the limits of 18.
@@ -38,7 +35,7 @@ fn every_approved_read_has_numbers_of_the_statements_that_it_sends() {
         })
         .collect();
     assert!(!approved.is_empty());
-    let mistakes = mistaken_approvals(&approved, &files(), WITHOUT_NUMBERS);
+    let mistakes = mistaken_approvals(&approved, &files(), &[]);
     assert_eq!(mistakes, [""; 0], "measure with dev/postgres_read_cost.py");
 }
 
