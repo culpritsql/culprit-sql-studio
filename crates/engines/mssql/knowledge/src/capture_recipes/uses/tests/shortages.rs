@@ -103,7 +103,8 @@ fn cold_costs_gate_data_reads_and_the_full_lock_and_worker_queries_also_wait_for
     let measured: super::Measured = serde_json::from_str(super::MEASURED).unwrap();
     for (id, read) in &measured.reads {
         let from_disk = read.sizes.values().any(|cost| cost.physical_reads.max(cost.cold_physical_reads) > 0);
-        assert_eq!(question(id).uses.added().waits_for(DataReads), from_disk, "{id}");
+        let uses = question(id).uses;
+        assert_eq!(uses.added().waits_for(DataReads), from_disk && uses.at_busy_disk.is_none(), "{id}");
     }
     // Whoever causes one of these shortages is found through these two, so they may not add to it.
     for id in ["mssql.activity", "mssql.instance-activity"] {

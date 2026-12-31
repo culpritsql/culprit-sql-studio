@@ -44,6 +44,7 @@ impl DeclaredRecipe for CurrentRequestWork {
             log_writes: AtMost(0),
             memory_grants: AtMost(1_440),
             at_high_cpu: Some("it says what keeps the processor busy, from counters in memory"),
+            at_busy_disk: None,
         }),
         repeats: Repeats::WhenAsked,
         on_standby: OnStandby::Answers,

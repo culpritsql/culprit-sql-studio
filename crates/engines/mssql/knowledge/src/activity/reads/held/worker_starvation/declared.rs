@@ -56,6 +56,7 @@ impl DeclaredRecipe for WorkerStarvation {
             log_writes: AtMost(1_870),
             memory_grants: AtMost(1_584),
             at_high_cpu: None,
+            at_busy_disk: None,
         }),
         repeats: Repeats::WhenAsked,
         on_standby: OnStandby::Answers,

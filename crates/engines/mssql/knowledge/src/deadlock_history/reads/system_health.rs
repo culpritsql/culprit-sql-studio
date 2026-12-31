@@ -49,6 +49,7 @@ impl DeclaredRecipe for SystemHealthDeadlocks {
             log_writes: AtMost(1_520),
             memory_grants: AtMost(0),
             at_high_cpu: None,
+            at_busy_disk: None,
         }),
         repeats: Repeats::AsForEveryEngine,
         on_standby: OnStandby::Answers,

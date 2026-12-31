@@ -111,6 +111,7 @@ const USES_OF_A_SERVER: Uses = Uses {
     log_writes: AtMost(242),
     memory_grants: AtMost(0),
     at_high_cpu: None,
+    at_busy_disk: None,
 };
 
 /// The memory, the processors and tempdb of a server, which all of its databases share.

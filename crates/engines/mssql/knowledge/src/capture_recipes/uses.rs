@@ -28,6 +28,9 @@ pub struct Uses {
     pub memory_grants: Most,
     /// Why the collector asks it although the processor is busy. The user decided this for one read.
     pub at_high_cpu: Option<&'static str>,
+    /// Why the collector asks it although the disk is busy with reads, for one that reads a few pages. Everything else that
+    /// reads any waits.
+    pub at_busy_disk: Option<&'static str>,
 }
 
 /// A read can't do without a worker for its short time. Only a second one makes a shortage worse.
@@ -40,13 +43,14 @@ impl Uses {
         log_writes: Most::Unmeasured,
         memory_grants: Most::Unmeasured,
         at_high_cpu: None,
+        at_busy_disk: None,
     };
 
-    /// Which of these resources the read adds to.
+    /// Which of these resources the read adds to, as far as somebody has to wait for that.
     pub fn added(self) -> ReadUse {
         ReadUse {
             workers: self.workers.is_above(OWN_WORKER),
-            data_reads: self.data_reads.is_above(0),
+            data_reads: self.data_reads.is_above(0) && self.at_busy_disk.is_none(),
             log_writes: self.log_writes.is_above(0),
             memory_grants: self.memory_grants.is_above(0),
             may_run_at_high_cpu: self.at_high_cpu.is_some(),

@@ -40,6 +40,7 @@ impl DeclaredRecipe for ChainStatements {
             log_writes: AtMost(0),
             memory_grants: AtMost(1_456),
             at_high_cpu: None,
+            at_busy_disk: None,
         }),
         repeats: Repeats::WhenAsked,
         on_standby: OnStandby::Answers,

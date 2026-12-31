@@ -161,6 +161,7 @@ fn a_row_that_claims_less_than_was_measured_or_was_never_measured_is_named() {
         log_writes: AtMost(0),
         memory_grants: AtMost(1_024),
         at_high_cpu: None,
+        at_busy_disk: None,
     };
     let of = |uses, read: Option<&Read>| wrong("a", uses, "now", None, read);
     assert_eq!(of(honest, Some(&read("now"))), [""; 0]);
@@ -206,6 +207,7 @@ fn the_higher_storage_cost_wins_even_when_the_other_run_finds_every_page_in_memo
         log_writes: AtMost(242),
         memory_grants: AtMost(0),
         at_high_cpu: None,
+        at_busy_disk: None,
     };
     let idle = Cost {
         workers: 1,
@@ -245,6 +247,7 @@ fn a_read_adds_to_whatever_it_uses_and_its_own_worker_doesnt_count() {
         log_writes: StatedNone { reason: "it only reads" },
         memory_grants: AtMost(0),
         at_high_cpu: None,
+        at_busy_disk: None,
     };
     let nothing = ReadUse {
         workers: false,
@@ -256,6 +259,8 @@ fn a_read_adds_to_whatever_it_uses_and_its_own_worker_doesnt_count() {
     assert_eq!(NOTHING.added(), nothing);
     assert_eq!(Uses { workers: AtMost(2), ..NOTHING }.added(), ReadUse { workers: true, ..nothing });
     assert_eq!(Uses { data_reads: AtMost(1), ..NOTHING }.added(), ReadUse { data_reads: true, ..nothing });
+    let finds_the_cause = Uses { data_reads: AtMost(1), at_busy_disk: Some("it finds the cause"), ..NOTHING };
+    assert_eq!(finds_the_cause.added(), nothing, "it goes out while others wait for the disk");
     assert_eq!(Uses { log_writes: AtMost(1), ..NOTHING }.added(), ReadUse { log_writes: true, ..nothing });
     assert_eq!(Uses { memory_grants: AtMost(1), ..NOTHING }.added(), ReadUse { memory_grants: true, ..nothing });
     assert_eq!(Uses::UNMEASURED.added(), ReadUse::EVERYTHING);
@@ -273,7 +278,7 @@ fn only_reads(statement: &str) -> bool {
 #[test]
 fn only_the_components_of_the_log_rate_state_a_use_that_nobody_can_measure() {
     let states = |read: &&CaptureRead| {
-        let Uses { workers, data_reads, log_writes, memory_grants, at_high_cpu: _ } = read.uses;
+        let Uses { workers, data_reads, log_writes, memory_grants, at_high_cpu: _, at_busy_disk: _ } = read.uses;
         [workers, data_reads, log_writes, memory_grants].iter().any(|most| matches!(most, StatedNone { .. }))
     };
     let stated: Vec<_> = DECLARED.iter().filter(states).collect();
@@ -325,6 +330,21 @@ fn only_the_work_of_the_running_requests_is_asked_for_while_the_processor_is_bus
         assert_eq!(too_dear(&measured.reads[read.id].at_high_cpu), [""; 0], "{}", read.id);
         // The question asks for no load itself. If it ever does, its own check still stops it.
         assert!(read.uses.added().adds_to(culprit_model::LimitedResource::Cpu));
+    }
+}
+
+/// So many pages are nothing for a disk, also for a busy one. More than that needs a new decision.
+const FEW_PAGES: u32 = 100;
+
+/// Whoever keeps the disk busy is found through these two. A poll that waits for the disk would see nobody.
+#[test]
+fn only_the_polls_go_out_while_the_disk_is_busy_and_they_read_only_a_few_pages() {
+    let goes_out = DECLARED.iter().filter(|read| read.uses.at_busy_disk.is_some()).collect::<Vec<_>>();
+    assert_eq!(goes_out.iter().map(|read| read.id).collect::<Vec<_>>(), ["mssql.activity", "mssql.instance-activity"]);
+    for read in goes_out {
+        assert!(!read.uses.at_busy_disk.unwrap().trim().is_empty());
+        let AtMost(pages) = read.uses.data_reads else { panic!("nobody measured {}", read.id) };
+        assert!((1..=FEW_PAGES).contains(&pages), "{} reads {pages} pages", read.id);
     }
 }
 

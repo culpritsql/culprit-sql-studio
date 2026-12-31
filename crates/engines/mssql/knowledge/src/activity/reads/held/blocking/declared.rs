@@ -58,6 +58,7 @@ impl DeclaredRecipe for BlockingChain {
             // that is when it's needed.
             memory_grants: AtMost(0),
             at_high_cpu: None,
+            at_busy_disk: None,
         }),
         repeats: Repeats::WhenAsked,
         on_standby: OnStandby::Answers,

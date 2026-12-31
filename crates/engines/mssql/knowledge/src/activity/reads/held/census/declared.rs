@@ -33,13 +33,15 @@ const TRANSACTIONS: PartWithRights = PartWithRights {
     lacks: &[Lacking::Field("transaction"), Lacking::Field("transaction_age_ms"), Lacking::Field("scope")],
 };
 
-/// It has to answer during a shortage of any of these, so it adds to none. Measured where it shows its 1,000 sessions.
+/// It has to answer during a shortage of any of these. Measured where it shows its 1,000 sessions, and almost every run
+/// finds what it needs in memory.
 const USES: Uses = Uses {
     workers: AtMost(1),
-    data_reads: AtMost(0),
+    data_reads: AtMost(24),
     log_writes: AtMost(0),
     memory_grants: AtMost(0),
     at_high_cpu: None,
+    at_busy_disk: Some("whoever keeps the disk busy is found through it"),
 };
 
 /// Everybody who is connected to one database, what they run and whom they wait for.

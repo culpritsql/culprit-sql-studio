@@ -92,6 +92,7 @@ impl DeclaredRecipe for FocusedRequestMemory {
             log_writes: AtMost(0),
             memory_grants: AtMost(0),
             at_high_cpu: None,
+            at_busy_disk: None,
         }),
         repeats: Repeats::WhenAsked,
         on_standby: OnStandby::Answers,

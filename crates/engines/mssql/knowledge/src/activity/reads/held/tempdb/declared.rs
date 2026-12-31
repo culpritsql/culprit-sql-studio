@@ -33,6 +33,7 @@ const USES: Uses = Uses {
     log_writes: AtMost(1_646),
     memory_grants: AtMost(0),
     at_high_cpu: None,
+    at_busy_disk: None,
 };
 
 /// How much temporary space each task has taken and given back.
