@@ -332,4 +332,26 @@ mod tests {
         assert!(phase.contains("a.query_start=(($1::text[])[2])::timestamptz"));
         assert!(phase.contains("server_uuid=(($1::text[])[3])::uuid"));
     }
+
+    #[test]
+    fn one_node_is_asked_for_its_own_sessions_and_the_cluster_for_those_of_every_node() {
+        let statements = |own| {
+            let commands = [ProgressCommand::Index, ProgressCommand::Analyze, ProgressCommand::Copy];
+            let phases = commands.map(|command| progress_phase_sql(command, own, 16384, 42));
+            [vec![progress_activity_sql(own, 16384, 42)], phases.to_vec()].concat()
+        };
+        for release in crate::reads::recipes::RELEASES.iter().map(|release| release.name) {
+            let own = OwnNode::of(release);
+            for sql in statements(Some(own)) {
+                assert!(sql.contains("FROM pg_catalog.pg_stat_activity a WHERE"), "{release}: {sql}");
+                assert!(!sql.contains("gv$"), "{release} asks every node: {sql}");
+                assert!(sql.contains(&own.text()), "{release} doesn't check which node answers: {sql}");
+            }
+        }
+        for sql in statements(None) {
+            assert!(sql.contains(r#"FROM pg_catalog."gv$pg_stat_activity" a WHERE"#), "{sql}");
+            assert!(!sql.contains("pg_catalog.pg_stat_"), "the cluster asks only one node: {sql}");
+            assert!(sql.contains("a.server_uuid=(($1::text[])"), "{sql}");
+        }
+    }
 }
