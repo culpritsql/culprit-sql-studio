@@ -498,6 +498,19 @@ fn shared_result_cannot_change_the_database_incident_without_exact_admitted_inte
     }
 }
 
+/// A database saw the request, and its server answers about it. Only whoever asked knows which incident that belongs to.
+#[test]
+fn what_a_server_answers_about_the_request_of_a_database_counts_only_for_whoever_asked() {
+    use crate::telemetry::diagnostic_custody::eligible_source;
+
+    let shared = shared_scenario();
+    let intent = shared.intent();
+    let (source, _) = result(&shared, &intent);
+    let lineage = DiagnosticInvestigationLineage::from_intent(&intent).unwrap();
+    assert!(eligible_source(&source, Some(&lineage)).unwrap());
+    assert!(!eligible_source(&source, None).unwrap());
+}
+
 #[test]
 fn the_analysis_entry_point_refuses_an_unrelated_intent_on_an_ordinary_activity_capture() {
     let shared = shared_scenario();

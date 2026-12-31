@@ -602,11 +602,12 @@ fn page_key(
 
 impl<Request: PageWaitRequest> PageWaitObservation<Request> {
     /// The page point shows the work of the original row, or what that has become since. A point that only failed to
-    /// confirm its statement still names one in its request, and proves nothing.
+    /// confirm its statement still names one in its request, and proves nothing. Nothing had to be confirmed about a page
+    /// that nobody could look at.
     pub fn continues(&self, original: RequestWork<'_>) -> bool {
-        let confirmed = self.statement_identity.as_ref().map(RequestWork::Statement);
-        let now = confirmed.unwrap_or_else(|| self.request.work());
-        original.goes_on_as(now) && (confirmed.is_some() || self.request.statement_identity().is_none())
+        let known = self.waiting_statement().map(RequestWork::Statement);
+        let now = known.unwrap_or_else(|| self.request.work());
+        original.goes_on_as(now) && (known.is_some() || self.request.statement_identity().is_none())
     }
 
     pub fn observed_wait(&self) -> PageWaitObservedWait<'_> {

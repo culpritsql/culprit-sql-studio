@@ -1,12 +1,14 @@
 use super::{
-    ActivityObservation, CollectionDescription, PageWaitObservation, Result, Scenario, SnapshotDataset,
-    WaitResourceKind, fixture,
+    ActivityObservation, CollectionDescription, Fixture, PageWaitObservation, Result, Scenario, SnapshotDataset,
+    WaitResourceKind, fixture, fixture_of_a_server,
 };
+use crate::facts::{EngineFact, MssqlFact};
 use crate::telemetry::EngineDiagnosis;
 use crate::telemetry::EngineFocus;
 use crate::telemetry::MssqlPageTaskHolder;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::SourceReadQuestion;
+use crate::telemetry::diagnostic_custody::eligible_source;
 use crate::telemetry::{
     DiagnosticActivityRow, DiagnosticCheckpoint, DiagnosticFocus, DiagnosticObservationUpdate, DiagnosticOriginalRow,
     DiagnosticRecoveryProof, DiagnosticReport, DiagnosticSignal, ExportedRecord, SourceObservation,
@@ -16,7 +18,9 @@ use crate::telemetry::{
 use crate::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_model::plan::digest;
 use culprit_model::wait_resources::ObservedWaitResource;
-use culprit_model::{CaptureIdentity, CaptureRevision, NativeIdentity, SourceContinuity, StateSourceCoverage};
+use culprit_model::{
+    CaptureIdentity, CaptureRevision, NativeIdentity, SharedResourceIdentity, SourceContinuity, StateSourceCoverage,
+};
 use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 use culprit_mssql::request_work::page_waits::holders::PageTaskHolderRelation;
@@ -115,6 +119,71 @@ fn parallel_task_incident_retains_both_receipts_while_its_coordinator_waits_on_s
     let restored: DiagnosticCheckpoint =
         serde_json::from_slice(&serde_json::to_vec(&update.checkpoint).unwrap()).unwrap();
     assert_eq!(restored, update.checkpoint);
+}
+
+/// The poll of a whole server sees the same wait. Its connection can't say what the page belongs to, but the server says who
+/// holds it. The same is true for a page of tempdb after the poll of one database, and for every page before SQL Server 2019.
+#[test]
+fn a_task_opens_an_incident_that_asks_who_holds_its_page_even_if_nobody_knows_the_page() {
+    use culprit_mssql::request_work::page_waits::PageWaitResolution::{PermissionDenied, Unsupported};
+    let (server, tempdb, database) = (Scenario::of_a_server, Scenario::in_tempdb, Scenario::new);
+    for scenario in [server(), server().hiding_the_page(Unsupported), server().hiding_the_page(PermissionDenied)] {
+        asks_who_holds_the_page(&scenario, None);
+    }
+    for scenario in [tempdb(), tempdb().hiding_the_page(PermissionDenied), database().hiding_the_page(Unsupported)] {
+        asks_who_holds_the_page(&scenario, Some(true));
+    }
+}
+
+/// The tasks of a server lead to incidents only if they say which server that is, since when it runs and nothing about a role.
+#[test]
+fn tasks_of_a_server_that_nobody_can_name_open_no_incident() {
+    let of_a_server = Scenario::of_a_server().page_source;
+    let SourcePartition::InstanceLocal { member, epoch } = of_a_server.partition.clone() else { panic!("a server") };
+    let other = member.clone().map(|server| SharedResourceIdentity { native: NativeIdentity::new("other"), ..server });
+    let opens = |partition: SourcePartition, role: Option<bool>| {
+        let mut source = CollectionDescription { partition, ..of_a_server.clone() };
+        let SourceObservation::Snapshot {
+            scope: Some(EngineFact::Mssql(MssqlFact::PageWaitTargetsScope { database_writable, .. })),
+            ..
+        } = &mut source.observation
+        else {
+            panic!("the tasks of a poll")
+        };
+        *database_writable = role;
+        eligible_source(&source, None).unwrap()
+    };
+    assert!(opens(of_a_server.partition.clone(), None));
+    assert!(!opens(SourcePartition::Target, None), "it says nothing about itself");
+    assert!(!opens(SourcePartition::InstanceLocal { member: member.clone(), epoch: None }, None), "since when?");
+    assert!(!opens(SourcePartition::InstanceLocal { member: other, epoch: epoch.clone() }, None), "another server");
+    assert!(!opens(SourcePartition::InstanceLocal { member, epoch }, Some(true)), "only a database has a role");
+}
+
+fn asks_who_holds_the_page(scenario: &Scenario, writable: Option<bool>) {
+    assert!(scenario.page.target.is_none());
+    assert!(eligible_source(&scenario.page_source, None).unwrap(), "the collector has to look for incidents in it");
+    let update = observe(scenario, None).unwrap();
+    let [episode] = update.checkpoint.episodes.as_slice() else { panic!("{:?}", update.checkpoint) };
+    let DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait {
+        task,
+        database_writable,
+        ..
+    })) = &episode.signal
+    else {
+        panic!("{:?}", episode.signal)
+    };
+    assert_eq!((Some(&**task), *database_writable), (scenario.page.task_wait.as_ref(), writable));
+    let [(_, question)] = update.focuses.as_slice() else { panic!("one question") };
+    let DiagnosticFocus::Engine(EngineFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::PageTaskHolders { focus })) =
+        question
+    else {
+        panic!("{question:?}")
+    };
+    assert!(focus.is_valid() && focus.target.is_none());
+    assert!(episode.matches_page_task_holder_focus(focus));
+    let replay = observe(scenario, Some(&update.checkpoint)).unwrap();
+    assert!(replay.revisions.is_empty() && replay.checkpoint == update.checkpoint);
 }
 
 #[test]

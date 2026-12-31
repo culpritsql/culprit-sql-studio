@@ -26,7 +26,7 @@ impl<N, L> PageWaitObservation<RequestPoint<N, L>> {
     /// The statement that ran while the task waited. Nothing is checked again behind a hidden page, so there the
     /// request's own row of the same read names it.
     pub fn waiting_statement(&self) -> Option<&NativeIdentity> {
-        let own = || self.request.statement_identity.as_ref().filter(|_| self.hides_task_page());
+        let own = || self.request.statement_identity().filter(|_| self.has_unread_task_page());
         self.statement_identity.as_ref().or_else(own)
     }
 }

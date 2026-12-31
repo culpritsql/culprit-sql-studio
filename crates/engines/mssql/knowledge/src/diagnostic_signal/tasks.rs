@@ -61,7 +61,7 @@ impl<'a> TaskPoint<'a> {
             && ObservationBounds::new(&native.at, self.observed_at()).is_some()
     }
 
-    pub(crate) fn is_shown_by_page<N, L>(
+    pub(crate) fn is_shown_by_page<N: RequestSession, L: ActivityLock>(
         &self,
         source: &impl PageCapture<RequestPoint<N, L>>,
         page: &PageWaitObservation<RequestPoint<N, L>>,
