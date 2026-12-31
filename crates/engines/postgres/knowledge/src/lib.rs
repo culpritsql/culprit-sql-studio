@@ -70,6 +70,7 @@ pub mod retention;
 pub mod secondary_recovery;
 pub mod source_question;
 pub mod stale_statistics;
+pub mod subscription_writers;
 pub mod synthesis;
 pub mod timescale;
 pub mod transaction_metadata;

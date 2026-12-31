@@ -1,26 +1,34 @@
 //! When PostgreSQL's question about transaction metadata is due, what justifies it and what its answer says.
 use super::{PostgresAnswer, PostgresPrerequisite, PostgresQuestion};
 use crate::{
+    diagnostic_incident::PostgresDiagnosticIncident,
     diagnostic_signal::PostgresDiagnosticSignal,
     facts::PostgresFact,
     family::activity_point::BackendSample,
+    replication_errors::{PostgresErrorInterval, PostgresReplicationError},
+    subscription_writers::{StoppedSubscription, SubscriptionWritersAnswer},
     transaction_metadata::{
         PostgresTransactionMetadata, TransactionActor, TransactionMetadataAnswer,
         continuation::TransactionMetadataContinuation,
     },
 };
-use culprit_model::Result;
+use culprit_model::{Result, locate_error, native_counters::NativeCounterSet};
 use culprit_protocol::{
-    CollectionTarget, DiagnosticEvidenceRef, DiagnosticOriginalRow, ExportedRecord,
+    CollectionStop, CollectionTarget, DiagnosticEvidenceRef, DiagnosticOriginalRow, ExportedRecord,
     activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession},
+    own_cached_statements::StatementRow,
     own_followups::{
         AnswersQuestion, CauseQuestions, FollowupCause, FollowupHost, FollowupIncident, FollowupRecord, FreshRead,
-        Nomination, OwnAnswers, OwnFollowups, ShowsSignal, VerifiedRead,
+        Nomination, OwnAnswers, OwnFollowups, ShowsIncident, ShowsSignal, VerifiedRead, says_the_same,
     },
-    own_rows::Lends,
+    own_rows::{Lends, SharedBody, StoredRow},
     source_observation::CollectionSource,
     source_read::FollowupOrigin,
 };
+
+fn invalid() -> culprit_model::Error {
+    CollectionStop::InvalidPage.error()
+}
 
 type Proof<N, L> = PostgresPrerequisite<RequestPoint<N, L>>;
 
@@ -36,13 +44,67 @@ where
 fn initial_observation<'a, Row>(
     earlier: &[(&'a PostgresPrerequisite<Row>, &'a PostgresAnswer)],
 ) -> Option<(&'a PostgresPrerequisite<Row>, &'a TransactionMetadataAnswer)> {
-    let (proof, PostgresAnswer::TransactionMetadata(answer)) = earlier.first()?;
+    let (proof, PostgresAnswer::TransactionMetadata(answer)) = earlier.first()? else { return None };
     answer.observation.is_some().then_some((*proof, answer.as_ref()))
 }
 
 /// Whether the first request had ended before the read, so that nothing is known yet.
 fn came_too_late<Row>(earlier: &[(&PostgresPrerequisite<Row>, &PostgresAnswer)]) -> bool {
-    earlier.first().is_some_and(|(_, PostgresAnswer::TransactionMetadata(answer))| answer.came_too_late())
+    earlier.first().is_some_and(
+        |(_, answer)| matches!(answer, PostgresAnswer::TransactionMetadata(answer) if answer.came_too_late()),
+    )
+}
+
+/// What a subscription counted, if this incident is about one.
+fn counted_errors<Host>(incident: &Host::Incident) -> Option<&PostgresErrorInterval>
+where
+    Host: FollowupHost<Incident: ShowsIncident<PostgresDiagnosticIncident>>,
+{
+    match incident.own_incident()? {
+        PostgresDiagnosticIncident::PostgresReplicationErrors { interval } => Some(interval),
+        _ => None,
+    }
+}
+
+/// The subscription of the row that opened the incident, and what was in its way.
+fn stopped_subscription<Host>(incident: &Host::Incident, record: &Host::Record) -> Option<StoppedSubscription>
+where
+    Host: FollowupHost<Record: StatementRow<Row: StoredRow>, Incident: ShowsIncident<PostgresDiagnosticIncident>>,
+{
+    let id = subscription_id::<Host>(record)?;
+    StoppedSubscription::of(counted_errors::<Host>(incident)?, id)
+}
+
+fn subscription_id<Host>(record: &Host::Record) -> Option<&str>
+where
+    Host: FollowupHost<Record: StatementRow<Row: StoredRow>>,
+{
+    let row = record.measured()?;
+    let SharedBody::Counters(counted) = row.shared_body()? else { return None };
+    StoppedSubscription::id_in(row.sample().source.as_str(), counted)
+}
+
+impl StoppedSubscription {
+    /// The subscription that a row of the server's error counters is about.
+    fn id_in<'a>(source: &str, counted: &'a NativeCounterSet) -> Option<&'a str> {
+        let is_subscription = source == PostgresReplicationError::Apply.native_source();
+        counted.identity.qualifiers.get("subid").filter(|_| is_subscription).map(String::as_str)
+    }
+
+    /// Whether a row with this ID, which was read in this database, is about it.
+    fn is_the_one(&self, id: Option<&str>, read_in: &CollectionTarget, target: &CollectionTarget) -> bool {
+        read_in == target && id == Some(self.id.as_str())
+    }
+
+    /// Whether an incident with these errors began with this row and is about it.
+    fn opens(
+        &self,
+        counted: Option<&PostgresErrorInterval>,
+        basis: &DiagnosticEvidenceRef,
+        first: &DiagnosticEvidenceRef,
+    ) -> bool {
+        basis == first && counted.and_then(|counted| Self::of(counted, &self.id)).as_ref() == Some(self)
+    }
 }
 
 impl<Row, Focus, Actor: TransactionActor, Original, Conflicts, Replay>
@@ -80,10 +142,18 @@ where
     where
         Host: FollowupHost<Fact: Lends<Self>, Capture: AnswersQuestion<PostgresQuestion>>,
     {
-        let (key, _, mechanism) = proof.participant();
+        let (key, _, mechanism) = proof.participant().ok_or_else(|| locate_error!(invalid()))?;
         let source = read.rows.source();
         let point = read.optional_fact::<Self, _>(|fact| fact.answering_point(source))?;
         TransactionMetadataAnswer::from_observation(read.receipts, key, mechanism, point)
+    }
+
+    fn answer_about_subscription<Host>(read: VerifiedRead<'_, Host>) -> Result<SubscriptionWritersAnswer>
+    where
+        Host: FollowupHost<Fact: Lends<Self>>,
+    {
+        let row = read.single_fact::<Self, _>(Self::subscription_writers)?;
+        SubscriptionWritersAnswer::from_row(read.receipts, row)
     }
 }
 
@@ -94,7 +164,8 @@ where
             Activity = RequestPoint<N, L>,
             Fact: Lends<Self>,
             Capture: AnswersQuestion<PostgresQuestion>,
-            Incident: ShowsSignal<PostgresDiagnosticSignal>,
+            Record: StatementRow<Row: StoredRow>,
+            Incident: ShowsSignal<PostgresDiagnosticSignal> + ShowsIncident<PostgresDiagnosticIncident>,
         >,
     N: RequestSession + Lends<BackendSample>,
     L: ActivityLock,
@@ -103,7 +174,7 @@ where
 {
     type Proof = Proof<N, L>;
 
-    /// Its one question is about a wait that only PostgreSQL has.
+    /// Its questions are about a wait and a trouble of a subscription that only PostgreSQL has.
     fn questions_about(cause: &FollowupCause<'_>) -> CauseQuestions<PostgresQuestion> {
         match cause {
             FollowupCause::LockWait(_)
@@ -114,22 +185,42 @@ where
         }
     }
 
-    fn nominate(_: PostgresQuestion, incident: &Host::Incident) -> Option<Self::Proof> {
-        PostgresPrerequisite::from_signal(unanswered_wait::<Host>(incident)?)
+    /// The incident about a subscription has its name. Only the row has its ID.
+    fn nominate(question: PostgresQuestion, incident: &Host::Incident) -> Option<Self::Proof> {
+        match question {
+            PostgresQuestion::TransactionMetadata => {
+                PostgresPrerequisite::from_signal(unanswered_wait::<Host>(incident)?)
+            }
+            PostgresQuestion::SubscriptionWriters => None,
+        }
     }
 
-    fn origin(_: PostgresQuestion, _: &Host::Incident) -> Option<FollowupOrigin<'_>> {
-        Some(FollowupOrigin::Continuation)
+    fn origin(question: PostgresQuestion, incident: &Host::Incident) -> Option<FollowupOrigin<'_>> {
+        match question {
+            PostgresQuestion::TransactionMetadata => Some(FollowupOrigin::Continuation),
+            PostgresQuestion::SubscriptionWriters => {
+                counted_errors::<Host>(incident)?.stopped_at_a_row().then_some(FollowupOrigin::First)
+            }
+        }
     }
 
     fn from_input(
-        _: PostgresQuestion,
+        question: PostgresQuestion,
         _: FollowupOrigin<'_>,
-        _: &Host::Incident,
-        _: &Host::Capture,
-        _: (&DiagnosticEvidenceRef, &ExportedRecord<Host::Record>),
+        incident: &Host::Incident,
+        source: &Host::Capture,
+        (basis, exported): (&DiagnosticEvidenceRef, &ExportedRecord<Host::Record>),
     ) -> Result<Option<Nomination<Self::Proof>>> {
-        Ok(None)
+        match question {
+            PostgresQuestion::TransactionMetadata => Ok(None),
+            PostgresQuestion::SubscriptionWriters => {
+                let subscription = stopped_subscription::<Host>(incident, &exported.record).map(Box::new);
+                let proof =
+                    subscription.map(|subscription| PostgresPrerequisite::ObservedStoppedSubscription { subscription });
+                let target = source.target_partition().0.clone();
+                Ok(proof.map(|proof| Nomination { basis: basis.clone(), target, proof }))
+            }
+        }
     }
 
     fn from_asked(
@@ -146,10 +237,13 @@ where
 
     fn matches_original(
         proof: &Self::Proof,
-        (basis, _): (&DiagnosticEvidenceRef, &CollectionTarget),
+        (basis, target): (&DiagnosticEvidenceRef, &CollectionTarget),
         source: &Host::Capture,
         record: &Host::Record,
     ) -> bool {
+        if let Some(subscription) = proof.stopped_subscription() {
+            return subscription.is_the_one(subscription_id::<Host>(record), source.target_partition().0, target);
+        }
         record.activity().is_some_and(|original| proof.matches_activity(source, original, basis))
     }
 
@@ -179,6 +273,9 @@ where
     }
 
     fn fits_incident(proof: &Self::Proof, basis: &DiagnosticEvidenceRef, incident: &Host::Incident) -> bool {
+        if let Some(subscription) = proof.stopped_subscription() {
+            return subscription.opens(counted_errors::<Host>(incident), basis, incident.first());
+        }
         proof.fits_incident(basis, incident.first(), unanswered_wait::<Host>(incident), |request| {
             incident.is_about(request)
         })
@@ -200,7 +297,8 @@ where
             Activity = RequestPoint<N, L>,
             Fact: Lends<Self>,
             Capture: AnswersQuestion<PostgresQuestion>,
-            Incident: ShowsSignal<PostgresDiagnosticSignal>,
+            Record: StatementRow<Row: StoredRow>,
+            Incident: ShowsSignal<PostgresDiagnosticSignal> + ShowsIncident<PostgresDiagnosticIncident>,
         >,
     N: RequestSession + Lends<BackendSample>,
     L: ActivityLock,
@@ -214,6 +312,10 @@ where
             PostgresQuestion::TransactionMetadata => {
                 Self::answer_about_transaction(read.read, proof).map(PostgresAnswer::from)
             }
+            PostgresQuestion::SubscriptionWriters => {
+                let answer = PostgresAnswer::from(Self::answer_about_subscription(read.read)?);
+                answer.belongs_to(proof).then_some(answer).ok_or_else(|| locate_error!(invalid()))
+            }
         }
     }
 
@@ -226,23 +328,36 @@ where
     }
 
     fn verify_reopened(
-        PostgresAnswer::TransactionMetadata(answer): &PostgresAnswer,
+        answer: &PostgresAnswer,
         proof: &Self::Proof,
         read: VerifiedRead<'_, Host>,
         _: bool,
     ) -> Result<()> {
-        let replayed =
-            if read.rows.missing_singleton() { None } else { Some(Self::answer_about_transaction(read, proof)?) };
-        answer.verify_reopened(replayed)
+        let is_gone = read.rows.missing_singleton();
+        match answer {
+            PostgresAnswer::TransactionMetadata(answer) => {
+                let replayed = if is_gone { None } else { Some(Self::answer_about_transaction(read, proof)?) };
+                answer.verify_reopened(replayed)
+            }
+            // Its only row can be out of the archive by now. The answer has kept what it said.
+            PostgresAnswer::SubscriptionWriters(_) if is_gone => Ok(()),
+            PostgresAnswer::SubscriptionWriters(answer) => {
+                says_the_same(&**answer, &Self::answer_about_subscription(read)?)
+            }
+        }
     }
 
+    /// A subscription is asked about once.
     fn continues(
-        _: PostgresQuestion,
+        question: PostgresQuestion,
         earlier: &[(&Self::Proof, &PostgresAnswer)],
         incident: &Host::Incident,
         source: &Host::Capture,
         (reference, row): (&DiagnosticEvidenceRef, &ExportedRecord<Host::Record>),
     ) -> Result<Option<Nomination<Self::Proof>>> {
+        if question != PostgresQuestion::TransactionMetadata {
+            return Ok(None);
+        }
         let Some(request) = incident.request_in(source, (reference, row))? else { return Ok(None) };
         let proof = match initial_observation(earlier) {
             Some((original, answer)) if incident.is_about(&request) => {

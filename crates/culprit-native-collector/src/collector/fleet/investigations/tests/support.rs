@@ -585,6 +585,9 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                             | SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext) => {
                                 return Err(DeliveryProblem::Integrity.error());
                             }
+                            SourceReadQuestion::Postgres(PostgresQuestion::SubscriptionWriters) => {
+                                super::source_reads::subscription_writers::frame(focus, execution)
+                            }
                             SourceReadQuestion::Mysql(MysqlQuestion::GroupMemberLog) => {
                                 super::source_reads::group_members::frame(focus, execution)
                             }

@@ -102,8 +102,17 @@ pub(super) fn most_held(entry: &DerivedParticipant) -> Option<Counter> {
 
 /// Whether it's only likely that what it had then was part of what ran short.
 pub(super) fn had_it_likely(entry: &DerivedParticipant, when: &DerivedWhen) -> bool {
-    let mut then = entry.sightings.iter().filter(|seen| when.is_look_at(&seen.observed_at));
-    then.any(|seen| matches!(seen.held, Some(DerivedHolding::Concluded(_))))
+    held_then(entry, when).any(|held| matches!(held, DerivedHolding::Concluded(_)))
+}
+
+/// Whether all that speaks against it is that it was at work on the same object then.
+pub(super) fn was_on_affected_object(entry: &DerivedParticipant, when: &DerivedWhen) -> bool {
+    held_then(entry, when).any(|held| *held == DerivedHolding::OnAffectedObject)
+}
+
+fn held_then<'c>(entry: &'c DerivedParticipant, when: &DerivedWhen) -> impl Iterator<Item = &'c DerivedHolding> {
+    let then = entry.sightings.iter().filter(|seen| when.is_look_at(&seen.observed_at));
+    then.filter_map(|seen| seen.held.as_ref())
 }
 
 /// Two readings of the same moment: what the server itself named before what follows from something else, then the larger

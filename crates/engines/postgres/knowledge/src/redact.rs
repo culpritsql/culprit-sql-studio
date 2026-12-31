@@ -29,6 +29,7 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Ac
             Self::Retention(_)
             | Self::RetentionCoverage(_)
             | Self::PostgresTransactionMetadata(_)
+            | Self::SubscriptionWriters(_)
             | Self::SourceQuestion(_)
             | Self::ReadableSecondaryRecoveryScope
             | Self::PostgresLog(_)
@@ -83,6 +84,7 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Ac
             Self::Retention(_)
             | Self::RetentionCoverage(_)
             | Self::PostgresTransactionMetadata(_)
+            | Self::SubscriptionWriters(_)
             | Self::SourceQuestion(_)
             | Self::ReadableSecondaryRecoveryScope
             | Self::PostgresLog(_)
@@ -106,6 +108,7 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Ac
                     actor(&mut row.actor);
                 }
             }
+            Self::SubscriptionWriters(writers) => writers.redact(culprit_postgres_portable::PROFILE.grammar()),
             Self::ReadableSecondaryRecovery(point) => original(&mut point.focus),
             Self::CurrentRequestWork(observation) => observation.redact(),
             // Names, IDs, states, clocks and counts. A holder's client name lost its passwords when it was read.

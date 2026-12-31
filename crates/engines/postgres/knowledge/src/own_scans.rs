@@ -150,7 +150,9 @@ where
                 Replication => ScanUse::Read(ScanRead::Copies(copy)),
                 RetainedPlans => ScanUse::NotCollected,
                 Native(dataset) => match dataset {
-                    PostgresDataset::TransactionMetadata => ScanUse::EvidenceOnly(EvidenceUse::Incidents),
+                    PostgresDataset::TransactionMetadata | PostgresDataset::SubscriptionWriters => {
+                        ScanUse::EvidenceOnly(EvidenceUse::Incidents)
+                    }
                 },
             },
         }

@@ -3,6 +3,7 @@
 use super::PostgresQuestion;
 use crate::{
     diagnostic_signal::PostgresDiagnosticSignal,
+    subscription_writers::StoppedSubscription,
     transaction_metadata::{
         TransactionMetadataAnswer, TransactionMetadataWait, continuation::TransactionMetadataContinuation,
     },
@@ -34,6 +35,10 @@ pub enum PostgresPrerequisite<Row> {
     ObservedTransactionMetadataContinuation {
         continuation: Box<TransactionMetadataContinuation<Row>>,
     },
+    /// The worker of a subscription couldn't write a row, because its key was there already.
+    ObservedStoppedSubscription {
+        subscription: Box<StoppedSubscription>,
+    },
 }
 
 impl<N: RequestSession, L: ActivityLock> PostgresPrerequisite<RequestPoint<N, L>> {
@@ -57,8 +62,9 @@ impl<N: RequestSession, L: ActivityLock> PostgresPrerequisite<RequestPoint<N, L>
         })
     }
 
-    pub fn participant(&self) -> (&ActivityKey, Option<&NativeIdentity>, TransactionMetadataWait) {
-        match self {
+    /// The request that waits, its statement and what it waits for. `None` if the proof isn't about a wait.
+    pub fn participant(&self) -> Option<(&ActivityKey, Option<&NativeIdentity>, TransactionMetadataWait)> {
+        Some(match self {
             Self::ObservedTransactionMetadataWait { key, statement_identity, mechanism }
             | Self::ObservedNextTransactionMetadataWait { key, statement_identity, mechanism } => {
                 (key, Some(statement_identity), *mechanism)
@@ -67,7 +73,8 @@ impl<N: RequestSession, L: ActivityLock> PostgresPrerequisite<RequestPoint<N, L>
                 let request = &continuation.request;
                 (&request.original.key, request.statement_identity.as_ref(), continuation.mechanism)
             }
-        }
+            Self::ObservedStoppedSubscription { .. } => return None,
+        })
     }
 
     pub fn matches_signal(&self, signal: &PostgresDiagnosticSignal) -> bool {
@@ -76,7 +83,7 @@ impl<N: RequestSession, L: ActivityLock> PostgresPrerequisite<RequestPoint<N, L>
         }
         signal
             .metadata_participant()
-            .is_some_and(|(key, statement, mechanism)| self.participant() == (key, Some(statement), mechanism))
+            .is_some_and(|(key, statement, mechanism)| self.participant() == Some((key, Some(statement), mechanism)))
     }
 
     pub fn follows_initial(&self, initial: Option<(&Self, &TransactionMetadataAnswer)>) -> bool {
@@ -109,7 +116,9 @@ impl<N: RequestSession, L: ActivityLock> PostgresPrerequisite<RequestPoint<N, L>
         matches_origin: impl FnOnce(&ActivityRequestFocus<RequestPoint<N, L>>) -> bool,
     ) -> bool {
         match self {
-            Self::ObservedTransactionMetadataWait { .. } => basis == episode_first,
+            Self::ObservedTransactionMetadataWait { .. } | Self::ObservedStoppedSubscription { .. } => {
+                basis == episode_first
+            }
             Self::ObservedNextTransactionMetadataWait { .. } => basis != episode_first,
             Self::ObservedTransactionMetadataContinuation { continuation } => {
                 basis == &continuation.request.parent && matches_origin(&continuation.request)
@@ -118,7 +127,12 @@ impl<N: RequestSession, L: ActivityLock> PostgresPrerequisite<RequestPoint<N, L>
     }
 
     pub fn question(&self) -> PostgresQuestion {
-        PostgresQuestion::TransactionMetadata
+        match self {
+            Self::ObservedTransactionMetadataWait { .. }
+            | Self::ObservedNextTransactionMetadataWait { .. }
+            | Self::ObservedTransactionMetadataContinuation { .. } => PostgresQuestion::TransactionMetadata,
+            Self::ObservedStoppedSubscription { .. } => PostgresQuestion::SubscriptionWriters,
+        }
     }
 
     fn justifies_basis(&self, basis: &DiagnosticEvidenceRef, target: &CollectionTarget) -> bool {
@@ -132,13 +146,19 @@ impl<N: RequestSession, L: ActivityLock> PostgresPrerequisite<RequestPoint<N, L>
             | Self::ObservedNextTransactionMetadataWait { key, statement_identity, .. } => {
                 key.is_valid() && key.request.is_some() && statement_identity.is_valid()
             }
+            Self::ObservedStoppedSubscription { subscription } => subscription.is_valid(),
         }
     }
 
     pub fn accepts_basis(&self, basis: &DiagnosticEvidenceRef, target: &CollectionTarget) -> bool {
+        let Some((waiting, ..)) = self.participant() else {
+            return target.engine() == crate::ID
+                && target.database().is_some()
+                && basis.is_for_stream(TelemetryStream::OperationalSamples);
+        };
         target.engine() == crate::ID
             && basis.is_for_stream(TelemetryStream::ActivityObservations)
-            && matches!(&basis.native_key, NativeRecordIdentity::Activity(key) if key == self.participant().0)
+            && matches!(&basis.native_key, NativeRecordIdentity::Activity(key) if key == waiting)
             && self.continuation().is_none_or(|c| c.request.parent == *basis && c.request.target == *target)
     }
 
@@ -155,7 +175,7 @@ impl<N: RequestSession, L: ActivityLock> PostgresPrerequisite<RequestPoint<N, L>
             return continuation.request.matches_parent(source, original, basis);
         }
         let (target, _) = source.target_partition();
-        let (key, statement, mechanism) = self.participant();
+        let Some((key, statement, mechanism)) = self.participant() else { return false };
         self.accepts_basis(basis, target)
             && key == &original.key
             && original.statement_identity.as_ref() == statement
@@ -166,10 +186,16 @@ impl<N: RequestSession, L: ActivityLock> PostgresPrerequisite<RequestPoint<N, L>
 }
 
 impl<Row> PostgresPrerequisite<Row> {
+    pub fn stopped_subscription(&self) -> Option<&StoppedSubscription> {
+        if let Self::ObservedStoppedSubscription { subscription } = self { Some(subscription) } else { None }
+    }
+
     /// The stored proof determines which observation the reader and incident history start from.
     pub(crate) fn starting_point(&self) -> StartsFrom {
         match self {
-            Self::ObservedTransactionMetadataWait { .. } => StartsFrom::First,
+            Self::ObservedTransactionMetadataWait { .. } | Self::ObservedStoppedSubscription { .. } => {
+                StartsFrom::First
+            }
             Self::ObservedNextTransactionMetadataWait { .. } => StartsFrom::Latest,
             Self::ObservedTransactionMetadataContinuation { .. } => StartsFrom::Continuation,
         }
@@ -178,7 +204,9 @@ impl<Row> PostgresPrerequisite<Row> {
     pub fn continuation(&self) -> Option<&TransactionMetadataContinuation<Row>> {
         match self {
             Self::ObservedTransactionMetadataContinuation { continuation } => Some(continuation),
-            Self::ObservedTransactionMetadataWait { .. } | Self::ObservedNextTransactionMetadataWait { .. } => None,
+            Self::ObservedTransactionMetadataWait { .. }
+            | Self::ObservedNextTransactionMetadataWait { .. }
+            | Self::ObservedStoppedSubscription { .. } => None,
         }
     }
 }
@@ -217,7 +245,7 @@ where
 
     fn history(&self) -> Vec<Message> {
         match self {
-            Self::ObservedTransactionMetadataWait { .. } => vec![],
+            Self::ObservedTransactionMetadataWait { .. } | Self::ObservedStoppedSubscription { .. } => vec![],
             Self::ObservedNextTransactionMetadataWait { .. } => {
                 vec![crate::incident_history::transaction_metadata_of_the_next()]
             }

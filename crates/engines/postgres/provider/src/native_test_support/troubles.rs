@@ -126,7 +126,7 @@ pub fn troubles() -> Vec<Trouble> {
         Trouble {
             title: "Subscription orders_sub recorded 10 new apply errors",
             who: &[
-                "The subscription is known. PostgreSQL only counts its errors, and the server log says which change failed.",
+                "PostgreSQL only counts these errors. The server log names the table and the key, or the query that a standby cancelled.",
             ],
             // Two reads that follow each other have to be in the same part of it.
             stages: [11 * MINUTE; 3],
@@ -139,13 +139,15 @@ pub fn troubles() -> Vec<Trouble> {
                     "pg_stat_subscription_stats",
                     json!({
                         "subid": "16500", "subname": "orders_sub", "apply_error_count": errors, "sync_error_count": 0,
-                        "confl_insert_exists": 0, "confl_update_origin_differs": 0, "confl_update_exists": 0,
+                        // Each time it was the same row, which somebody else had written.
+                        "confl_insert_exists": errors, "confl_update_origin_differs": 0, "confl_update_exists": 0,
                         "confl_update_missing": 0, "confl_delete_origin_differs": 0, "confl_delete_missing": 0,
                         "confl_multiple_unique_conflicts": 0,
                         // Nobody has ever reset them, as on most servers.
                         "stats_reset": null,
                     }),
                 );
+                shop.writes_to_a_table_of_the_subscription(4_740);
             })
         },
         Trouble {

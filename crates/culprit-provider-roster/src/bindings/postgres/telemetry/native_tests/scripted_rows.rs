@@ -1,9 +1,9 @@
 //! The scripted server of the incident tests answers as the documentation says. Here a real server is asked the same
 //! statements, and each column and each field of the scripted rows has to exist there with the same type.
-use super::{owned_fixture, spec};
+use super::{owned_fixture, spec, subscription};
 use crate::postgres::{PostgresBinding, fixtures, recipes};
 use chrono::{TimeDelta, Utc};
-use culprit_core::telemetry::*;
+use culprit_core::{ObservationBody, telemetry::*};
 use culprit_pgwire::{
     rows::tagged,
     scripted_server::{Reply, Server},
@@ -11,7 +11,8 @@ use culprit_pgwire::{
 use culprit_pgwire_host::scripted_rows::{Fields, all_differences, one, rows_of};
 use culprit_postgres_host::native::recipes::Route;
 use culprit_postgres_knowledge::{
-    source_question::PostgresPrerequisite, transaction_metadata::TransactionMetadataWait,
+    replication_errors::PostgresSubscriptionConflict, source_question::PostgresPrerequisite,
+    subscription_writers::StoppedSubscription, transaction_metadata::TransactionMetadataWait,
 };
 use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_postgres_provider::native_test_support::{inspection::held_connector, troubles::troubles};
@@ -56,11 +57,13 @@ async fn scripted(is_wanted: impl Fn(&Trouble) -> bool) -> BTreeMap<u32, Stateme
             other => panic!("{other:?} shows {}", trouble.kind),
         };
         let request = CollectionRequest { subject: trouble.subject, selection, budget: recipe.budget };
-        let shown = owned_fixture::capture(&server, request, &CancellationToken::new()).await;
+        // A question names the row that it starts from, and only a capture of a collector has a name that lasts.
+        let shown = owned_fixture::capture_parent(&server, request, &CancellationToken::new()).await;
         for asked in trouble.asks {
             let question = match *asked {
                 "postgres.transaction-metadata" => about_the_first_wait(&shown),
                 "postgres.blocking" => about_the_longest_request(&shown),
+                "postgres.subscription-writers" => about_the_stopped_subscription(&shown),
                 other => panic!("nobody compares the answer to {other}"),
             };
             owned_fixture::capture(&server, question, &CancellationToken::new()).await;
@@ -128,19 +131,39 @@ fn about_the_first_wait(poll: &owned_fixture::Captured) -> CollectionRequest {
     }
 }
 
+/// One look can't show that the errors rose, so this takes the subscription as it is.
+fn about_the_stopped_subscription(shown: &owned_fixture::Captured) -> CollectionRequest {
+    let counted_at = shown.source().source_read_context().unwrap().observed_until;
+    let mut stopped = shown.records.iter().enumerate().filter_map(|(index, row)| {
+        let TelemetryRecord::Operational(point) = &row.record else { return None };
+        let ObservationBody::CounterSet(set) = &point.body else { return None };
+        let id = set.identity.qualifiers.get("subid")?.clone();
+        let name = set.properties.get("subname")?.clone();
+        let conflicts = vec![PostgresSubscriptionConflict::InsertExists];
+        Some((index, StoppedSubscription { id, name, conflicts, counted_at: counted_at.clone() }))
+    });
+    let (index, stopped) = stopped.next().expect("a subscription counts its errors");
+    subscription::about(stopped, shown.reference(index), shown)
+}
+
 async fn client() -> Client {
     let provider = PostgresBinding::new(&spec()).unwrap();
     held_connector(&provider.0).connect_unconfigured().await.unwrap().into_fixture_client()
 }
 
 /// The statement for the real database. The one that lists the views of TimescaleDB gets its moment and its database as
-/// parameters, and a simple query has none.
+/// parameters, and the one about a subscription gets that and a moment. A simple query has no parameters.
 fn as_asked(sql: &str, database: &str) -> String {
     let sql = sql.replace(SCRIPTED_DATABASE, database);
-    match sql.contains("AS window_from") {
-        true => sql.replace("$1::text[]", &format!("ARRAY['2020-01-01T06:00:00Z','{database}']::text[]")),
-        false => sql,
-    }
+    let bound = if sql.contains("AS window_from") {
+        format!("'2020-01-01T06:00:00Z','{database}'")
+    } else if sql.contains("pg_catalog.pg_subscription_rel") {
+        "(SELECT oid::text FROM pg_catalog.pg_subscription WHERE subname='culprit_scripted_rows'),'2020-01-01T06:00:00Z'"
+            .into()
+    } else {
+        return sql;
+    };
+    sql.replace("$1::text[]", &format!("ARRAY[{bound}]::text[]"))
 }
 
 /// What is wrong with the scripted rows, compared with this database.
@@ -152,16 +175,19 @@ async fn compared(client: &Client, statements: Statements) -> Vec<String> {
 }
 
 /// A session that keeps old rows and has more subtransactions than its process can list, a slot and a subscription.
-/// Without them the server has no row to compare.
+/// Without them the server has no row to compare. The subscription never connects, so nobody else gives it a table.
 const HOLDS: &str = "BEGIN ISOLATION LEVEL REPEATABLE READ;
 CREATE TEMP TABLE culprit_scripted_rows(id integer) ON COMMIT DROP;
 DO $$ BEGIN FOR number IN 1..70 LOOP
     BEGIN INSERT INTO culprit_scripted_rows VALUES (number); EXCEPTION WHEN division_by_zero THEN NULL; END;
 END LOOP; END $$";
-const CREATES: [&str; 2] = [
+const CREATES: [&str; 3] = [
     "SELECT pg_catalog.pg_create_physical_replication_slot('culprit_scripted_rows',true)",
     "CREATE SUBSCRIPTION culprit_scripted_rows CONNECTION 'dbname=culprit_nowhere' PUBLICATION culprit_nothing
         WITH (connect=false, enabled=false, create_slot=false, slot_name=NONE)",
+    "INSERT INTO pg_catalog.pg_subscription_rel(srsubid,srrelid,srsubstate)
+        SELECT oid,'pg_catalog.pg_class'::regclass,'r' FROM pg_catalog.pg_subscription
+        WHERE subname='culprit_scripted_rows'",
 ];
 const DROPS: [&str; 2] =
     ["DROP SUBSCRIPTION culprit_scripted_rows", "SELECT pg_catalog.pg_drop_replication_slot('culprit_scripted_rows')"];

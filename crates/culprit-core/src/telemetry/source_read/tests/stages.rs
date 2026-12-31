@@ -48,6 +48,7 @@ fn native_question_policies_preserve_each_saved_position_and_the_activity_source
         SourceReadQuestion::Mssql(MssqlQuestion::StatementDefinitions),
         SourceReadQuestion::Mysql(MysqlQuestion::GroupMemberLog),
         NODE_WORK,
+        SourceReadQuestion::Postgres(PostgresQuestion::SubscriptionWriters),
     ];
     let mut declared: Vec<_> = SourceReadQuestion::all().collect();
     declared.sort_by_key(|question| question.policy().order);

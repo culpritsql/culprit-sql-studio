@@ -16,6 +16,9 @@ pub enum DerivedHolding {
     /// The server says how much it had. That it was part of what ran short follows from something else that the server says,
     /// so it's likely and not proven.
     Concluded(HeldAmount),
+    /// It was at work on the object that the trouble is about, at the time of the trouble. An open transaction that writes to
+    /// the same table is one example. Nothing says that it was this one, so it's likely and not proven.
+    OnAffectedObject,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -72,7 +75,7 @@ impl HeldAmount {
 impl DerivedHolding {
     pub fn measured(&self) -> Option<&HeldAmount> {
         match self {
-            Self::NotMeasured => None,
+            Self::NotMeasured | Self::OnAffectedObject => None,
             Self::Measured(held) | Self::Concluded(held) => Some(held),
         }
     }
@@ -89,6 +92,12 @@ impl DerivedSmallHolders {
 }
 
 impl DerivedParticipant {
+    /// All that speaks against it is that it was at work on the object that the trouble is about.
+    pub fn was_only_at_affected_object(&self) -> bool {
+        let mut held = self.sightings.iter().filter_map(|seen| seen.held.as_ref()).peekable();
+        held.peek().is_some() && held.all(|held| *held == DerivedHolding::OnAffectedObject)
+    }
+
     /// It had a part of what ran short at the look that shows it. Whoever says so also says how much that was, or that
     /// nothing measures it.
     pub fn holding(mut self, held: DerivedHolding) -> Self {

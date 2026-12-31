@@ -21,7 +21,7 @@ use culprit_read::NativeProfileGuard;
 
 pub use crate::native::activity::blocking::capture::pid as blocking_pid;
 pub use culprit_postgres_knowledge::reads::focused::{
-    BlockingRequest, ReadEndpoint, RecoveryRequest, TransactionRequest,
+    BlockingRequest, ReadEndpoint, RecoveryRequest, SubscriptionRequest, TransactionRequest,
 };
 
 impl PostgresProvider {

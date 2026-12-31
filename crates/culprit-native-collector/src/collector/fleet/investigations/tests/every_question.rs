@@ -7,7 +7,7 @@ use super::{
     runtime::Runtime,
     source_reads::{
         answered_gateways, group_members, log_rates, node_work, output_grants, query_history, statement_plans,
-        temporary, that_answers, transaction_metadata, workers,
+        subscription_writers, temporary, that_answers, transaction_metadata, workers,
     },
     support::{Frame, Harness, boxed},
 };
@@ -27,6 +27,9 @@ pub(super) fn incidents_that_ask(question: SourceReadQuestion) -> Vec<LocalBoxFu
     let incident: LocalBoxFuture<'static, Runtime> = match question {
         ReadableSecondaryRecovery => boxed(|| readable_secondary_recovery::runtime(true)),
         Postgres(PostgresQuestion::TransactionMetadata) => boxed(transaction_metadata::second_poll),
+        Postgres(PostgresQuestion::SubscriptionWriters) => {
+            boxed(|| async move { from(subscription_writers::fixture().await).await })
+        }
         Mysql(MysqlQuestion::MetadataLockContext) => boxed(|| async move { from(metadata_lock(question).await).await }),
         Mysql(MysqlQuestion::GroupMemberLog) => boxed(|| async move { from(group_members::fixture().await).await }),
         Yugabyte(YugabyteQuestion::NodeWork) => boxed(|| async move { from(node_work::fixture().await).await }),

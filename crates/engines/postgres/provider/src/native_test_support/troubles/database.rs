@@ -80,6 +80,8 @@ pub(super) struct Database {
     /// Who keeps old rows, by the view that shows it.
     pub(super) holders: Vec<(&'static str, Value)>,
     pub(super) slots: Vec<Value>,
+    /// Who has an open transaction that writes to a table of the subscription.
+    writers: Vec<Fields>,
     pub(super) sessions: Vec<Fields>,
     /// How often the one statement of the server ran. Each time took it half a millisecond.
     pub(super) calls: i64,
@@ -169,6 +171,7 @@ impl Database {
             hides_a_sequence: false,
             holders: vec![],
             slots: vec![],
+            writers: vec![],
             sessions: vec![],
             calls: 91_204,
             overflowed: None,
@@ -239,6 +242,62 @@ impl Database {
             "state": "idle in transaction", "query_id": null,
         });
         self.holders.push(("pg_stat_activity", holder));
+    }
+
+    /// A session that adds rows to the table that a subscription fills.
+    pub(super) fn writes_to_a_table_of_the_subscription(&mut self, pid: u32) {
+        let statement = "INSERT INTO public.orders (id, note) SELECT id, note FROM staging.orders";
+        self.writers.push(vec![
+            ("kind", some("session")),
+            ("pid", some(pid)),
+            ("observed", some(self.now())),
+            ("tables", some(1)),
+            ("names", some(r#"["public.orders"]"#)),
+            ("login", some("batch")),
+            ("application", some("nightly-import")),
+            ("host", some("10.0.0.9")),
+            ("started", some(iso(self.at.lasts_from - Duration::from_secs(7_200)))),
+            ("began", some(iso(self.at.lasts_from - Duration::from_secs(60)))),
+            ("statement", some(statement)),
+            ("statement_bytes", some(statement.len())),
+            ("statement_cut", some(false)),
+        ]);
+    }
+
+    /// The subscription first, and then who else writes to its tables. Each row has every column.
+    fn shows_writers(&self, asked_about: &[String]) -> Reply {
+        const COLUMNS: [&str; 15] = [
+            "kind",
+            "pid",
+            "subscription",
+            "enabled",
+            "observed",
+            "tables",
+            "names",
+            "login",
+            "application",
+            "host",
+            "started",
+            "began",
+            "statement",
+            "statement_bytes",
+            "statement_cut",
+        ];
+        let counted = self.counters.get("pg_stat_subscription_stats");
+        let name = counted.filter(|row| row["subid"].as_str() == asked_about.first().map(String::as_str));
+        let itself = vec![
+            ("kind", some("asked")),
+            ("subscription", name.and_then(|row| row["subname"].as_str()).map(str::to_owned)),
+            ("enabled", name.map(|_| "true".to_owned())),
+            ("observed", some(self.now())),
+            ("tables", some(1)),
+            ("names", some(r#"["public.orders"]"#)),
+        ];
+        let known = [itself].into_iter().chain(self.writers.iter().cloned());
+        rows(known.map(|row| {
+            let mut row: BTreeMap<_, _> = row.into_iter().collect();
+            COLUMNS.iter().map(|name| (*name, row.remove(name).flatten())).collect()
+        }))
     }
 
     /// A session that runs one request after the other. Every look at it finds it waiting. The first poll sees requests of
@@ -350,6 +409,8 @@ impl Database {
             ];
             let holders = self.holders.iter().map(|(view, holder)| shown_by(view, holder));
             rows([coverage].into_iter().chain(holders))
+        } else if has("pg_catalog.pg_subscription_rel r WHERE r.srsubid=($1::text[])[1]::oid") {
+            self.shows_writers(asked_about)
         } else if has(") native_replication ") {
             let named = |slot: &Value| {
                 vec![

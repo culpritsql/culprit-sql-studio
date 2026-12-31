@@ -9,6 +9,7 @@ use ts_rs::TS;
 #[ts(export)]
 pub enum PostgresDataset {
     TransactionMetadata,
+    SubscriptionWriters,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
@@ -16,8 +17,10 @@ pub enum PostgresDataset {
 #[ts(export)]
 pub enum PostgresQuestion {
     TransactionMetadata,
+    /// Who else writes to the tables of a subscription that has stopped.
+    SubscriptionWriters,
 }
 
 impl PostgresQuestion {
-    pub const ALL: &[Self] = &[Self::TransactionMetadata];
+    pub const ALL: &[Self] = &[Self::TransactionMetadata, Self::SubscriptionWriters];
 }

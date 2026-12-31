@@ -35,6 +35,7 @@ pub(super) mod query_history;
 pub(super) mod recovery;
 mod retired;
 pub(super) mod statement_plans;
+pub(super) mod subscription_writers;
 pub(super) mod temporary;
 pub(super) mod transaction_metadata;
 pub(super) mod workers;

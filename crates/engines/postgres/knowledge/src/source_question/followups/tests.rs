@@ -1,9 +1,13 @@
 use super::*;
-use crate::transaction_metadata::{
-    TransactionMetadataWait,
-    test_support::{empty_answer, observed_answer, waiting_key},
+use crate::{
+    replication_errors::PostgresSubscriptionConflict as Conflict,
+    subscription_writers::tests::{counted, orders},
+    transaction_metadata::{
+        TransactionMetadataWait,
+        test_support::{context, empty_answer, observed_answer, waiting_key},
+    },
 };
-use culprit_model::{NativeIdentity, SourceState};
+use culprit_model::{MeasurementScope, NativeIdentity, SourceState};
 
 fn proof() -> PostgresPrerequisite<()> {
     PostgresPrerequisite::ObservedTransactionMetadataWait {
@@ -32,4 +36,38 @@ fn a_later_answer_cannot_supply_a_missing_first_point_for_a_continuation() {
     assert!(initial_observation(&[(&proof, &empty), (&proof, &observed)]).is_none());
     let (_, first) = initial_observation(&[(&proof, &observed), (&proof, &empty)]).unwrap();
     assert_eq!(first, &point);
+}
+
+/// Otherwise an incident takes the answer about another subscription, or about the same one another time.
+#[test]
+fn a_question_stays_with_the_subscription_and_the_incident_that_it_was_asked_for() {
+    let row = NativeCounterSet {
+        identity: NativeIdentity::new("orders").qualified("subid", "73"),
+        scope: MeasurementScope::Server,
+        properties: Default::default(),
+        counters: vec![],
+        ratios: vec![],
+        ratio_gaps: vec![],
+    };
+    let apply = PostgresReplicationError::Apply;
+    assert_eq!(StoppedSubscription::id_in(apply.native_source(), &row), Some("73"));
+    assert_eq!(StoppedSubscription::id_in("pg_stat_archiver", &row), None);
+
+    let (asked, own) = (orders(), context("2026-11-15T09:59:00Z").target);
+    let mut elsewhere = own.clone();
+    let CollectionTarget::Database(database) = &mut elsewhere else { panic!("a database") };
+    database.database = "archive".into();
+    assert!(asked.is_the_one(Some("73"), &own, &own));
+    for (id, read_in) in [(Some("74"), &own), (None, &own), (Some("73"), &elsewhere)] {
+        assert!(!asked.is_the_one(id, read_in, &own), "{id:?}");
+    }
+
+    let errors = counted(apply, &[(Conflict::InsertExists, 3)]);
+    let first = &errors.after.reference;
+    assert!(asked.opens(Some(&errors), first, first));
+    assert!(!asked.opens(Some(&errors), &errors.before.reference, first), "another row");
+    let other_conflicts = counted(apply, &[(Conflict::UpdateExists, 3)]);
+    for errors in [Some(&other_conflicts), None] {
+        assert!(!asked.opens(errors, first, first));
+    }
 }

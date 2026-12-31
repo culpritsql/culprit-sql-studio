@@ -17,6 +17,7 @@ pub mod sequences;
 pub mod sessions;
 pub mod settings;
 pub mod statements;
+pub mod subscription_writers;
 pub mod transaction_metadata;
 #[cfg(any(test, feature = "native-test-support"))]
 pub use crate::family::iso_micros as iso;

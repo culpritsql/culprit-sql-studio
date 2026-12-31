@@ -3,7 +3,7 @@
 use super::builtin_safety;
 use super::telemetry::{
     ReadProfile, activity, blocking, bound_source, invalid, job_source, progress, readable_secondary_recovery,
-    transaction_metadata,
+    subscription_writers, transaction_metadata,
 };
 use crate::SourceProfileAdmission;
 use culprit_core::telemetry::NativeDataset;
@@ -27,6 +27,9 @@ fn collection(route: Route) -> TelemetryCollection {
         Route::CurrentRequestWork => TelemetryCollection::Snapshot(SnapshotDataset::CurrentRequestWork),
         Route::TransactionMetadata => TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Postgres(
             PostgresDataset::TransactionMetadata,
+        ))),
+        Route::SubscriptionWriters => TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Postgres(
+            PostgresDataset::SubscriptionWriters,
         ))),
         Route::ReadableSecondaryRecovery => TelemetryCollection::Snapshot(SnapshotDataset::ReadableSecondaryRecovery),
         Route::Snapshot(recipe) => TelemetryCollection::Snapshot(recipe.dataset()),
@@ -72,6 +75,7 @@ fn open_route(route: Route, driver: &PostgresProvider, request: &CollectionReque
         Route::Jobs => job_source(driver, request, None),
         Route::Activity => activity::source(driver, request),
         Route::TransactionMetadata => transaction_metadata::source(driver, request),
+        Route::SubscriptionWriters => subscription_writers::source(driver, request),
         Route::ReadableSecondaryRecovery => readable_secondary_recovery::source(driver, request),
         Route::Blocking => blocking::source(driver, request),
         Route::MaintenanceProgress | Route::CurrentRequestWork => progress::source(driver, request),

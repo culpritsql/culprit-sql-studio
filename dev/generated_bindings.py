@@ -436,6 +436,7 @@ def binding_owners():
             TransactionMetadataAnswer TransactionMetadataReport
             PostgresSlotLoss PostgresDiagnosticIncident PostgresIncidentFamily PostgresOriginalCondition PostgresDiagnosticSignal TransactionMetadataWait PostgresSlruChange PostgresSlruChangeGap PostgresSlruCounterChange PostgresSlruCounters PostgresSlruKind
             PostgresPrerequisite PostgresAnswer TransactionMetadataContinuation
+            StoppedSubscription SharedTables WritingSession OtherSubscription SubscriptionWriters SubscriptionWritersAnswer
             FreezeAge PostgresAnalyzeProgress PostgresClusterProgress PostgresCopyCommand
             PostgresCopyIo PostgresCopyProgress PostgresIndexBuildProgress PostgresIndexBuildWait
             PostgresIndexWaitPhase PostgresLogDeadlock PostgresLogDeadlockProcess

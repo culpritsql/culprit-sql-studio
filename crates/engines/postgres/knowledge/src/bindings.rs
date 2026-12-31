@@ -25,6 +25,12 @@ fn export_engine_declarations() {
     PostgresSettingsAcquisition::export(&config).unwrap();
     PostgresSettingsAcquisitionGap::export(&config).unwrap();
     PostgresSettingsAdviceLimit::export(&config).unwrap();
+    crate::subscription_writers::StoppedSubscription::export(&config).unwrap();
+    crate::subscription_writers::SharedTables::export(&config).unwrap();
+    crate::subscription_writers::WritingSession::export(&config).unwrap();
+    crate::subscription_writers::OtherSubscription::export(&config).unwrap();
+    crate::subscription_writers::SubscriptionWriters::export(&config).unwrap();
+    crate::subscription_writers::SubscriptionWritersAnswer::export(&config).unwrap();
     crate::transaction_metadata::TransactionMetadataAnswer::export(&config).unwrap();
     crate::source_question::PostgresAnswer::export(&config).unwrap();
     crate::transaction_metadata::continuation::TransactionMetadataContinuation::<()>::export(&config).unwrap();

@@ -3,4 +3,4 @@
 /**
  * Native acquisition identities, available before a connection has returned any rows.
  */
-export type PostgresDataset = "transaction-metadata";
+export type PostgresDataset = "transaction-metadata" | "subscription-writers";

@@ -339,11 +339,14 @@ function unseenWords(why: NonNullable<DerivedParticipant["unseen"]>): string {
 }
 
 /** If it did something else at another time, each part has its time. */
-export function partInCase({ roles, unseen }: DerivedParticipant): string {
+export function partInCase({ roles, sightings, unseen }: DerivedParticipant): string {
+  const held = sightings.flatMap((seen) => seen.held ?? []);
+  const isOnlyNear = held.length > 0 && held.every((part) => part.kind === "on-affected-object");
   const parts = (Object.keys(ROLE) as DerivedParticipantRole[]).flatMap((role) => {
     const times = roles.filter((at) => at.roles.includes(role)).map((at) => at.when);
     if (times.length === 0) return [];
-    return times.length < roles.length ? [t(ROLE[role]), seenAt(times)] : [t(ROLE[role])];
+    const said = t(role === "contributor" && isOnlyNear ? "view.case.role.at_affected_object" : ROLE[role]);
+    return times.length < roles.length ? [said, seenAt(times)] : [said];
   });
   return [...parts, ...(unseen ? [unseenWords(unseen)] : [])].join(" ");
 }
@@ -373,7 +376,7 @@ export function sightingWords(seen: DerivedSighting): string {
   for (const resource of seen.wait?.resources ?? []) {
     words.push(t("view.case.seen.resource", { resource: name(resource.native.id) }));
   }
-  const held = seen.held && seen.held.kind !== "not-measured" ? seen.held.data : null;
+  const held = seen.held && "data" in seen.held ? seen.held.data : null;
   if (held) words.push(partHeld(held));
   if (seen.held?.kind === "concluded") words.push(t("view.case.held.likely"));
   const reserved = Number(seen.reserved_memory_bytes ?? 0);

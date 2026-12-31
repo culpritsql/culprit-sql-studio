@@ -306,8 +306,8 @@ def send_one(server, harness, settings, finished, planted, each):
         process = subprocess.Popen([harness, TEST, "--exact", "--ignored", "--nocapture"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                    stderr=errors, text=True, env={**os.environ, "CULPRIT_KEYCHAIN": "off", "CULPRIT_LANG": "en",
                                                                  "CULPRIT_READ_COST": json.dumps(settings), "CULPRIT_READ_COST_PASSWORD": server.reader_password})
-        # A read ends itself long before this.
-        limit = threading.Timer(STUCK_SECONDS * settings["rounds"], process.kill)
+        # A read ends itself long before this. Between two looks for a case, the program waits for as long as the collector does.
+        limit = threading.Timer(STUCK_SECONDS * (settings["rounds"] + settings.get("case_polls", 0)), process.kill)
         limit.start()
         try:
             for line in process.stdout:

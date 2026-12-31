@@ -108,8 +108,9 @@ impl Way {
     }
 
     /// Such an answer is approved only for what a case names, also if a person can ask for the same list without a case.
-    fn needs_a_case(self, recipe: &RecipeDescriptor) -> bool {
-        self == Self::Approved && recipe.purpose == RecipePurpose::Investigation
+    /// Once the script has made a trouble, the case names it before there is an approval, too.
+    fn needs_a_case(self, recipe: &RecipeDescriptor, settings: &Settings) -> bool {
+        recipe.purpose == RecipePurpose::Investigation && (self == Self::Approved || settings.case_polls > 0)
     }
 
     /// The approval of an answer to a case is for the `scope` that the case names. Only a schedule has profiles, so the
@@ -288,7 +289,7 @@ async fn every_chosen_read_is_sent_as_the_collector_sends_it() {
     let known: BTreeSet<_> = recipes.iter().map(|recipe| recipe.id.clone()).collect();
     assert!(settings.reads.is_subset(&known), "the engine has no such read: {:?}", settings.reads.difference(&known));
     for recipe in recipes.iter().filter(|recipe| settings.reads.contains(&recipe.id)) {
-        let selection = settings.selection(recipe).filter(|_| !Way::of(recipe).needs_a_case(recipe));
+        let selection = settings.selection(recipe).filter(|_| !Way::of(recipe).needs_a_case(recipe, &settings));
         if selection.is_none() && settings.case_polls == 0 {
             println!("SKIP {}", json!({"read": recipe.id, "why": "only an open case says what it is about"}));
             continue;

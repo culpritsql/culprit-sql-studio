@@ -22,7 +22,7 @@ use culprit_protocol::activity::{CountedWaiters, UnknownWaitOwner};
 use culprit_protocol::blocking::{ClientWait, Contended, KnownClient};
 use culprit_protocol::derived_diagnosis::{
     participants::{
-        DerivedActor, DerivedPartProof, DerivedParticipant, DerivedParticipantStatement as Statement,
+        DerivedActor, DerivedHolding, DerivedPartProof, DerivedParticipant, DerivedParticipantStatement as Statement,
         DerivedSharedWait, DerivedSightingWait, DerivedStatement, DerivedStatementProof, DerivedUnproven,
         DerivedWaitCount, ResponsiblePart,
     },
@@ -414,6 +414,33 @@ fn whoever_only_likely_had_some_of_it_is_named_with_the_reason_and_not_as_known(
     assert!(now.contains("Session 62") && !now.contains(certain), "{said}");
     assert!(before.contains(" likely had some of it at "), "{said}");
     assert!(reasons.contains("One session is known to have contributed"), "{reasons}");
+}
+
+/// Two sessions write to the same table, and a row of one of them is in the way.
+#[test]
+fn of_several_at_the_same_object_each_is_named_and_none_is_called_the_one() {
+    let there = |id: &str| seen(id, Role::Contributor, FIRST, Some(false)).holding(DerivedHolding::OnAffectedObject);
+    let judged = |sessions: &[&str]| {
+        let judged = case(sessions.iter().copied().map(there).collect::<Vec<_>>()).judge(ANYBODY);
+        assert_eq!((judged.verdict.status, judged.verdict.confidence.level), (Status::ActorOnly, Confidence::Medium));
+        assert_eq!(judged.participants.entries.len(), sessions.len(), "nobody is left out");
+        for entry in &judged.participants.entries {
+            let part: Vec<_> = words::part_in_case(entry).iter().map(|said| said.render()).collect();
+            assert_eq!(
+                part,
+                ["It was at work on the same object at that time. Nothing proves that the trouble there came from it."]
+            );
+        }
+        let reasons = &judged.verdict.confidence.reasons;
+        reasons.iter().map(|reason| reason.text().to_owned()).collect::<Vec<_>>()
+    };
+    let why = "The server shows who was at work on the same object at that time. It doesn't say who caused the trouble there.";
+    assert_eq!(
+        judged(&["61"]),
+        ["One session likely contributed. Which of its statements did isn't known.", why],
+        "the amount of nobody is told"
+    );
+    assert_eq!(judged(&["61", "62"]), ["One of these 2 sessions likely contributed. Which one isn't known.", why]);
 }
 
 #[test]

@@ -23,7 +23,7 @@ pub use incident::SlruOriginal;
 pub mod report;
 mod slru_comparison;
 #[cfg(test)]
-mod test_support;
+pub(crate) mod test_support;
 use culprit_protocol::ActivityWaitClass;
 pub use slru_comparison::{PostgresSlruChange, PostgresSlruChangeGap, PostgresSlruCounterChange, SlruEndpoint};
 

@@ -42,7 +42,10 @@ TIMESCALE = "postgres.timescale-jobs"
 # release that can answer it.
 BLOCKING, CURRENT_WORK = "postgres.blocking", "postgres.current-request-work"
 SUBTRANSACTIONS, RECOVERY = "postgres.transaction-metadata", "postgres.readable-secondary-recovery"
-QUESTIONS = {BLOCKING: 14, CURRENT_WORK: 14, SUBTRANSACTIONS: 16, RECOVERY: 15}
+WRITERS = "postgres.subscription-writers"
+QUESTIONS = {BLOCKING: 14, CURRENT_WORK: 14, SUBTRANSACTIONS: 16, RECOVERY: 15, WRITERS: 18}
+# So many sessions its answer names at most.
+WRITERS_NAMED = 16
 # A request that runs this long opens an incident by itself. After the short time everybody sees who has a row and who waits for it.
 LONG_REQUEST_SECONDS, SHORT_WAIT_SECONDS = 310, 15
 # A trouble that lasts shows in the first look, or a minute later.
@@ -150,6 +153,8 @@ def planted(size, release, stage):
         CURRENT_WORK: [Planted("pg_stat_progress_copy", asked, "copy")],
         SUBTRANSACTIONS: [Planted("postgres-transaction-metadata", asked, "session that looks up a part")],
         RECOVERY: [Planted("the recovery of the standby", asked, "reading", len)],
+        WRITERS: [Planted("subscription-writers", asked * min(size["waiting"], WRITERS_NAMED), "sessions that write to the tables",
+                          lambda records: sum(len(sessions) for record in records for sessions in lists(record, "sessions")), even_if_cut=True)],
         # Every other slot is logical, and only those hold back the cleanup.
         "postgres.cleanup": [Planted("pg_replication_slots", (slots + 1) // 2), Planted("pg_prepared_xacts", prepared)],
         TIMESCALE: [Planted("timescale-jobs", size["jobs"], "jobs"),
@@ -335,6 +340,9 @@ class Server(read_cost.Container):
     def major(self):
         return int(self.sql("SHOW server_version_num")) // 10000
 
+    def prepare_transactions(self):
+        self.sql("\n".join(f"BEGIN; INSERT INTO app.t_{i + 10} (customer) VALUES (1); PREPARE TRANSACTION 'measured_{i}';" for i in range(self.size["prepared"])))
+
     def let_the_reader_in(self):
         """The login gets what the guide gives it, on the objects that are there. In the schema `public` it wouldn't need the right to use it."""
         self.as_the_guide_says(0)
@@ -360,7 +368,7 @@ CREATE TABLE app.hot(id int PRIMARY KEY, changes int NOT NULL); INSERT INTO app.
                      f"SELECT pg_create_logical_replication_slot('measured_{i}', 'pgoutput');")
         self.sql("\n".join(f"CREATE SUBSCRIPTION measured_{i} CONNECTION 'host=127.0.0.1' PUBLICATION elsewhere WITH (connect = false);"
                             for i in range(size["subscriptions"])))
-        self.sql("\n".join(f"BEGIN; INSERT INTO app.t_{i + 10} (customer) VALUES (1); PREPARE TRANSACTION 'measured_{i}';" for i in range(size["prepared"])))
+        self.prepare_transactions()
         self.sql(f"""CREATE SEQUENCE app.{LAST_SEQUENCE} AS int; SELECT setval('app.{LAST_SEQUENCE}', {LAST_VALUE - 100});
 SELECT count(nextval('app.{LAST_SEQUENCE}')) FROM generate_series(1, 100);""")
         if "timescale" in self.image:
@@ -667,6 +675,49 @@ def many_parts(server, release):
     return changes, looks
 
 
+class StoppedSubscription:
+    """A subscription to another database of the same server. Its first row is there already, so its worker starts every 5 seconds and fails
+    again. Other subscriptions fill ten of its tables, and sessions with an open transaction write to one each."""
+
+    SOURCE, FILLED = "measured_source", 10
+
+    def __init__(self, server):
+        self.server = server
+        self.writers = Sessions(server, f"BEGIN;\n\\set n :client_id % {server.size['tables'] - 1} + 2\nINSERT INTO app.t_:n (customer) VALUES (1);\n"
+                                "\\sleep 86400 s\nCOMMIT;", server.size["waiting"])
+
+    def subscribe(self, name, publication, *options):
+        self.server.sql(f"CREATE SUBSCRIPTION {name} CONNECTION 'host=127.0.0.1 user=postgres dbname={self.SOURCE}' PUBLICATION {publication} "
+                        f"WITH ({', '.join(('create_slot = false', 'copy_data = false', *options))});")
+
+    def __enter__(self):
+        server, size = self.server, self.server.size
+        server.sql(f"CREATE DATABASE {self.SOURCE} TEMPLATE template0;")
+        # A logical slot waits for the end of every transaction that has changed something, in whichever database.
+        server.sql("\n".join(f"ROLLBACK PREPARED 'measured_{i}';" for i in range(size["prepared"])))
+        server.sql(f"""CREATE SCHEMA app; DO $$ BEGIN FOR i IN 1..{size['tables']} LOOP
+ EXECUTE format('CREATE TABLE app.t_%s (id int PRIMARY KEY, customer int NOT NULL)', i); IF i % 100 = 0 THEN COMMIT; END IF; END LOOP; END $$;
+CREATE PUBLICATION all_of_them FOR ALL TABLES; CREATE PUBLICATION some_of_them FOR TABLE {', '.join(f'app.t_{i + 1}' for i in range(self.FILLED))};
+SELECT pg_create_logical_replication_slot('stopped', 'pgoutput');""", database=self.SOURCE)
+        server.prepare_transactions()
+        for i in range(size["subscriptions"]):
+            self.subscribe(f"filled_{i}", "some_of_them", "enabled = false", "slot_name = 'stopped'")
+        self.subscribe("stopped", "all_of_them", "slot_name = 'stopped'")
+        self.writers.__enter__()
+        try:
+            server.sql("INSERT INTO app.t_1 VALUES (1, 1);", database=self.SOURCE)
+            counted = "SELECT count(*) FROM pg_stat_subscription_stats WHERE subname = 'stopped' AND apply_error_count > 0 AND confl_insert_exists > 0"
+            server.wait_for(lambda: server.sql(counted) == "1", "the first error of the subscription")
+        except BaseException:
+            self.__exit__()
+            raise
+        return self
+
+    def __exit__(self, *_):
+        self.writers.__exit__()
+        self.server.sql("ALTER SUBSCRIPTION stopped DISABLE;")
+
+
 def ask_about_cases(server, stage, reads, rounds, release):
     """The collector asks these questions while the trouble goes on."""
     def ask(read, on=server):
@@ -703,6 +754,9 @@ def ask_about_cases(server, stage, reads, rounds, release):
         for read, on in long.items():
             time.sleep(max(0, began + LONG_REQUEST_SECONDS - time.monotonic()))
             ask(read, on)
+        if WRITERS in reads:
+            with StoppedSubscription(server):
+                ask(WRITERS)
 
 
 def send_the_log(server):

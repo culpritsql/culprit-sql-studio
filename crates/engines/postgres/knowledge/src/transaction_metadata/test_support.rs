@@ -9,7 +9,7 @@ use culprit_model::{
 use culprit_protocol::{DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity};
 use culprit_protocol::{REPRESENTATION_VERSION, SourcePartition, batch_id};
 
-pub(super) fn receipt(id: &str, native_key: NativeRecordIdentity) -> DiagnosticEvidenceRef {
+pub(crate) fn receipt(id: &str, native_key: NativeRecordIdentity) -> DiagnosticEvidenceRef {
     let stream = native_key.stream();
     DiagnosticEvidenceRef {
         origin: Default::default(),
@@ -33,7 +33,7 @@ pub(super) fn receipt(id: &str, native_key: NativeRecordIdentity) -> DiagnosticE
     }
 }
 
-pub(super) fn context(at: &str) -> NativeReadContext {
+pub(crate) fn context(at: &str) -> NativeReadContext {
     NativeReadContext {
         target: DatabaseIdentity::server(crate::ID, "shop", "fixture.invalid", 5432, None).into(),
         partition: SourcePartition::InstanceLocal {
@@ -51,7 +51,7 @@ pub(super) fn context(at: &str) -> NativeReadContext {
     }
 }
 
-pub(super) fn waiting_key() -> ActivityKey {
+pub(crate) fn waiting_key() -> ActivityKey {
     let actor = NativeActivityIdentity { id: "43".into(), generation: "2020-01-01T11:00:00Z".into() };
     ActivityKey {
         session: actor,
@@ -60,7 +60,7 @@ pub(super) fn waiting_key() -> ActivityKey {
     }
 }
 
-pub(super) fn empty_answer() -> (TransactionMetadataAnswer, DiagnosticEvidenceRef) {
+pub(crate) fn empty_answer() -> (TransactionMetadataAnswer, DiagnosticEvidenceRef) {
     let row = receipt(
         "result",
         NativeRecordIdentity::Operational { source: POSTGRES_TRANSACTION_METADATA_SOURCE.into(), key: digest(b"row") },
@@ -79,7 +79,7 @@ pub(super) fn empty_answer() -> (TransactionMetadataAnswer, DiagnosticEvidenceRe
     (answer, row)
 }
 
-pub(super) fn observed_answer() -> TransactionMetadataAnswer {
+pub(crate) fn observed_answer() -> TransactionMetadataAnswer {
     let (mut answer, row) = empty_answer();
     answer.source_state = SourceState::Collected;
     answer.observation = Some(row);
@@ -88,4 +88,4 @@ pub(super) fn observed_answer() -> TransactionMetadataAnswer {
     answer
 }
 
-pub(super) mod request;
+pub(crate) mod request;

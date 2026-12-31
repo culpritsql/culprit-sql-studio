@@ -275,6 +275,15 @@
   "incident.pg_subscription.conflict.update_origin_differs": "an update encountered a row last changed by another origin",
   "incident.pg_subscription.sync": "Subscription {name} recorded {n, plural, one {{count} new initial synchronization error} other {{count} new initial synchronization errors}}",
   "incident.pg_subscription.verify": "Inspect the subscriber log between {from} and {until} for the failed operation. Confirm that the subscription advances after the error.",
+  "incident.pg_subscription.writers.missing_right": "The collector's login can't see what other logins do, so it isn't known who else writes to the tables of this subscription. It needs pg_read_all_stats.",
+  "incident.pg_subscription.writers.nobody": "At {at}, no other session had a transaction that writes to a table of {name} and was open already when the errors were counted.",
+  "incident.pg_subscription.writers.other": "The subscription {name} fills {tables}{more, plural, =0 {} one { and {more} other table} other { and {more} other tables}} of this subscription, too{state, select, off {, but it is switched off now} other {}}. It can have written the row.",
+  "incident.pg_subscription.writers.row": "Together with the errors, the server counted rows that were there already when the subscription wanted to write them. Such a row comes from a transaction that has ended, and PostgreSQL doesn't keep whose it was. The server log names the table and the key. If track_commit_timestamp is on, it also says when the row was written and by which subscription.",
+  "incident.pg_subscription.writers.session": "{who} (process {pid}) writes to {tables}{more, plural, =0 {} one { and {more} other table} other { and {more} other tables}} of this subscription too, in a transaction that has been open since {since}. An earlier transaction of the same application can have written the row.",
+  "incident.pg_subscription.writers.title": "Who else writes to the subscription's tables",
+  "incident.pg_subscription.writers.which": "Nothing shows which of these {n} it was.",
+  "incident.pg_subscription.writers.without_answer": "Who else writes to the tables of this subscription isn't known here, because the server's answer isn't used. {why}",
+  "incident.pg_subscription.writers.worker": "The subscription {name} writes to {tables}{more, plural, =0 {} one { and {more} other table} other { and {more} other tables}} of this subscription too, in a transaction that has been open since {since}. An earlier one can have written the row.",
   "incident.timescale.freshness.action": "Inspect the refresh policy and its recent runs for this view. Compare the policy end offset and bucket width with the configured deadline.",
   "incident.timescale.freshness.title": "{schema}.{view} missed its {minutes}-minute materialization deadline.",
   "incident.timescale.freshness.verify": "Check that a later jobs capture of the same materialization records a boundary within the configured deadline.",
@@ -530,6 +539,6 @@
   "who.postgres.metadata": "PostgreSQL doesn't say which transactions fill this part of shared memory.",
   "who.postgres.old_rows": "No reading shows what keeps the old rows. It can have ended, or it belongs to another database or to a replica.",
   "who.postgres.refresh": "The view is behind. Whether its job didn't run, failed or is too slow isn't confirmed.",
-  "who.postgres.replication": "The subscription is known. PostgreSQL only counts its errors, and the server log says which change failed.",
+  "who.postgres.replication": "PostgreSQL only counts these errors. The server log names the table and the key, or the query that a standby cancelled. From PostgreSQL 18 on, it also says who had written a row that was in the way, if track_commit_timestamp is on.",
   "who.postgres.slot": "The slot is known. Why its consumer stopped reading isn't visible in this database."
 }

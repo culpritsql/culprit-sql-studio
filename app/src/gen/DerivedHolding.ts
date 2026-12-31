@@ -4,4 +4,4 @@ import type { HeldAmount } from "./HeldAmount";
 /**
  * The part that a participant had of what ran short.
  */
-export type DerivedHolding = { "kind": "not-measured" } | { "kind": "measured", "data": HeldAmount } | { "kind": "concluded", "data": HeldAmount };
+export type DerivedHolding = { "kind": "not-measured" } | { "kind": "measured", "data": HeldAmount } | { "kind": "concluded", "data": HeldAmount } | { "kind": "on-affected-object" };

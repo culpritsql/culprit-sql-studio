@@ -105,7 +105,9 @@ fn contributed(case: &DerivedParticipants, ends: &[End<'_>], status: Status) -> 
         |counted: &&DerivedEndCount| counted.role == Role::Contributor && told().any(|end| *end.when == counted.when);
     let counted = case.counted_ends.iter().filter(is_told);
     let counted = counted.filter_map(|counted| usize::try_from(counted.count).ok()).max();
-    Some(words::contributed(sessions.len().max(counted.unwrap_or(0)), is_likely))
+    let sessions = sessions.len().max(counted.unwrap_or(0));
+    let is_one_of_them = sessions > 1 && known().all(End::was_on_affected_object);
+    Some(if is_one_of_them { words::one_contributed(sessions) } else { words::contributed(sessions, is_likely) })
 }
 
 /// Only what counts for the time at which somebody was the end of a wait. The strongest come first.
@@ -140,8 +142,11 @@ fn reasons(case: &Case, status: Status, waits: &Waits, rule: Responsibility) -> 
         let who = first_of(same.iter().map(|name| MessageValue::name(name)).collect(), same.len(), false);
         reasons.push(message!("view.case.who.unnamed_can_be", n = same.len(), who = who));
     }
-    if ends.iter().any(End::is_likely_part) {
+    if ends.iter().any(End::likely_had_some) {
         reasons.push(message!("view.case.held.why_likely"));
+    }
+    if ends.iter().any(End::was_on_affected_object) {
+        reasons.push(message!("view.case.held.why_on_affected_object"));
     }
     reasons.extend(case.participants.small_holders.as_ref().map(words::small_holders));
     for End { entry, when, known, .. } in &ends {

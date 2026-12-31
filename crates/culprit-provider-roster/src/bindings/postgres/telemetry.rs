@@ -20,6 +20,7 @@ pub(super) mod activity;
 pub(super) mod blocking;
 pub(super) mod progress;
 pub(super) mod readable_secondary_recovery;
+pub(super) mod subscription_writers;
 pub(super) mod transaction_metadata;
 pub(super) fn invalid() -> Error {
     CollectionStop::InvalidPage.error()
@@ -68,6 +69,11 @@ pub(crate) fn safety_source(
             if focus.question == SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata) =>
         {
             transaction_metadata::profile_source(driver, request, profile)
+        }
+        CollectionSelection::SourceRead { focus, .. }
+            if focus.question == SourceReadQuestion::Postgres(PostgresQuestion::SubscriptionWriters) =>
+        {
+            subscription_writers::profile_source(driver, request, profile)
         }
         CollectionSelection::Snapshot {
             dataset: SnapshotDataset::MaintenanceProgress | SnapshotDataset::CurrentRequestWork,

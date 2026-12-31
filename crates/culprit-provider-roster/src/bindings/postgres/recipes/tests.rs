@@ -70,6 +70,7 @@ fn request(registration: &Registration, budget: CollectionBudget) -> CollectionR
             Route::TransactionMetadata => {
                 saved(include_str!("../../../../../../fixtures/retained/postgres_transaction_metadata_question.json"))
             }
+            Route::SubscriptionWriters => crate::postgres::telemetry::subscription_writers::tests::question().selection,
             _ => match collection(registration.route) {
                 TelemetryCollection::Activity => CollectionSelection::plain_activity(),
                 TelemetryCollection::Snapshot(dataset) => CollectionSelection::plain_snapshot(dataset),
@@ -207,6 +208,11 @@ fn focused_sources_preserve_native_profiles_while_generic_recipes_keep_larger_va
             assert_eq!(bounded.budget.page_rows, MAX_TRANSACTION_METADATA_BACKENDS as u32);
             assert_eq!(bounded.budget.page_bytes, bounded.budget.total_bytes);
             assert_eq!(bounded.budget.total_bytes, 1024 * 1024);
+            assert_eq!(bounded.budget.statement_timeout_ms, 1_000);
+            assert_eq!(bounded.budget.total_timeout_ms, 5_000);
+        } else if matches!(registration.route, Route::SubscriptionWriters) {
+            assert_eq!(bounded.budget.max_queries, 8);
+            assert_eq!(bounded.budget.max_snapshot_rows, culprit_postgres_knowledge::subscription_writers::ROWS as u32);
             assert_eq!(bounded.budget.statement_timeout_ms, 1_000);
             assert_eq!(bounded.budget.total_timeout_ms, 5_000);
         } else if matches!(registration.route, Route::MaintenanceProgress) {

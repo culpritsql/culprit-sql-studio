@@ -13,6 +13,7 @@ use culprit_core::telemetry::*;
 use culprit_model::SharedResourceKind;
 use culprit_mssql::dataset::IncidentFamily;
 use culprit_mysql_knowledge::incidents::MysqlIncidentFamily;
+use culprit_postgres_knowledge::incident_history::PostgresIncidentFamily;
 use culprit_protocol::{CollectionTarget, collector_fleet::DiagnosticAnalysisIssue};
 use culprit_yugabyte_knowledge::diagnostic_incident::YugabyteIncidentFamily;
 use std::time::Duration;
@@ -83,9 +84,15 @@ impl Place {
                 DiagnosticSourceKind::Provider(ProviderIncidentSource::Yugabyte(family)) => match family {
                     YugabyteIncidentFamily::Operational => Self::WholeDatabase,
                 },
-                DiagnosticSourceKind::Provider(
-                    ProviderIncidentSource::Mssql(_) | ProviderIncidentSource::Postgres(_),
-                )
+                DiagnosticSourceKind::Provider(ProviderIncidentSource::Postgres(family)) => match family {
+                    PostgresIncidentFamily::Database => Self::WholeDatabase,
+                    PostgresIncidentFamily::Sequences
+                    | PostgresIncidentFamily::Cleanup
+                    | PostgresIncidentFamily::Archiver
+                    | PostgresIncidentFamily::Slots
+                    | PostgresIncidentFamily::TimescaleJobs => return None,
+                },
+                DiagnosticSourceKind::Provider(ProviderIncidentSource::Mssql(_))
                 | DiagnosticSourceKind::NativeFailures
                 | DiagnosticSourceKind::QueryHistory
                 | DiagnosticSourceKind::Deadlocks

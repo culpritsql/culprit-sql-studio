@@ -17,7 +17,7 @@ use crate::{
             jobs,
             local_context::Context,
             readable_secondary_recovery::acquire as recovery,
-            sequences, transaction_metadata as transaction,
+            sequences, subscription_writers, transaction_metadata as transaction,
         },
         paged::PageRequest,
         progress::reader::{self as progress, Mode},
@@ -271,6 +271,9 @@ impl Session {
                 ("native_values", Some(&coverage(self.host.standby))),
             ])],
             _ if sql.contains("timescaledb_information") && sql.contains("view_oid") => self.host.job_views(),
+            _ if sql == crate::subscription_writers::query() => {
+                vec![crate::subscription_writers::tests::asked(Some("orders"))]
+            }
             _ if sql.contains("pg_recovery_process") => recovery_rows(version),
             _ if is(relation_locks::focused_locks_sql()) => {
                 vec![snapshot_lock(self.host.lock_at, self.host.lock_complete)]
@@ -486,6 +489,14 @@ async fn run(read: &Registration, session: &mut Session, host: Host) -> Result<(
             let endpoint = ReadEndpoint { host: HOST.into(), port: PORT, grammar, budget, approved: Ok(None) };
             Box::pin(transaction::capture(session, selection, &endpoint)).await.map(drop)
         }
+        Route::SubscriptionWriters => {
+            let selection = subscription_writers::SubscriptionSelection {
+                execution: &LocalResourceReadScope::from_context(&seen.context)?,
+                subscription: &crate::subscription_writers::tests::orders(),
+            };
+            let endpoint = ReadEndpoint { host: HOST.into(), port: PORT, grammar, budget, approved: Ok(None) };
+            Box::pin(subscription_writers::capture(session, selection, &endpoint)).await.map(drop)
+        }
         Route::Snapshot(recipe) => {
             let subject = match read.subject {
                 Database | RecipeSubject::DatabaseWhenAsked => CollectionSubject::Database,
@@ -615,6 +626,7 @@ fn each_capture_keeps_its_queries_and_its_deadline() {
             Route::ReadableSecondaryRecovery => 9,
             Route::MaintenanceProgress | Route::Jobs => 11,
             Route::TransactionMetadata => 12,
+            Route::SubscriptionWriters => 8,
             Route::Blocking => 27,
             Route::Snapshot(Cleanup) => {
                 // One row says what the read covers.

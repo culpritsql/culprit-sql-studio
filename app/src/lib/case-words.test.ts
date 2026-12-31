@@ -186,6 +186,16 @@ test("a count of everybody who waited says that not all of them are named", () =
   expect(sightingWords({ ...seen, waiters: { at_least: 1, longest_ms: null } })).not.toContain("longest");
 });
 
+test("whoever was only at work on the same object is never said to have caused it", () => {
+  const session = participant();
+  const one = (held: DerivedSighting["held"]): DerivedParticipant => ({
+    ...session, unseen: null, roles: [{ when: session.roles[0]!.when, roles: ["contributor"] }],
+    sightings: [{ ...session.sightings[0]!, held }],
+  });
+  expect(partInCase(one({ kind: "on-affected-object" }))).toBe("It was at work on the same object at that time. Nothing proves that the trouble there came from it.");
+  expect(partInCase(one({ kind: "not-measured" }))).toBe("The load or the problem came at least partly from it.");
+});
+
 test("a moment says how much of what ran short the session held", () => {
   const seen = (held: DerivedSighting["held"], reserved: string | null = null): DerivedSighting => ({
     observed_at: "2026-11-22T10:00:00Z", waited: false, state: "running", native_state: null, command: null, database: null,

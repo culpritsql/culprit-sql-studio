@@ -56,7 +56,7 @@ impl DeclaredCase for PostgresErrorInterval {
     const KIND: CaseKind<Self> = CaseKind {
         of: TroubleOf::Database,
         opened_by: crate::questions::OPERATIONAL,
-        asks: Asks::OwnReport,
+        asks: Asks::Reads(&["postgres.subscription-writers"]),
         limit: IncidentLimit::COUNTER,
         responsible: crate::who::REPLICATION_ERRORS,
         names: &[],

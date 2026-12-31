@@ -162,6 +162,11 @@ pub(super) fn contributed(sessions: usize, is_likely: bool) -> Message {
     }
 }
 
+/// Each of these sessions was at work on the object that the trouble is about, and one was enough for it.
+pub(super) fn one_contributed(sessions: usize) -> Message {
+    message!("view.case.status.one_contributed", count = sessions)
+}
+
 /// Those who waited for each other. Nobody is the head of a ring, so the sentence is about all of them.
 pub(super) fn ring(members: &[&DerivedParticipant], when: &DerivedWhen, who: MessageValue) -> Message {
     let waited_with = |known: &Statement| match known {
@@ -254,7 +259,8 @@ fn seen_at<'w>(times: impl IntoIterator<Item = &'w DerivedWhen>) -> Message {
 pub fn part_in_case(participant: &DerivedParticipant) -> Vec<Message> {
     let mut roles: Vec<Message> = Vec::new();
     for role in participant.all_roles() {
-        roles.push(role_message(role));
+        let is_only_near = role == Role::Contributor && participant.was_only_at_affected_object();
+        roles.push(if is_only_near { message!("view.case.role.at_affected_object") } else { role_message(role) });
         let times: Vec<_> = participant.roles.iter().filter(|at| at.roles.contains(&role)).map(|at| &at.when).collect();
         if times.len() < participant.roles.len() {
             roles.push(seen_at(times));

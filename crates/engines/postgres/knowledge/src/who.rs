@@ -34,9 +34,12 @@ pub const PREPARED_TRANSACTION: Responsibility =
 pub const SLOT_KEEPS_ROWS: Responsibility =
     Responsibility::OneOf { who: &[Suspect::Session(Role::Retainer)], unknown: || message!("who.postgres.slot") };
 
-/// A subscription counts errors.
-pub const REPLICATION_ERRORS: Responsibility =
-    Responsibility::Unnamed { missing: || message!("who.postgres.replication") };
+/// The server counts errors of a subscription, or queries that a standby cancelled. A session can have written the
+/// row that is in a subscription's way if it writes to the same tables.
+pub const REPLICATION_ERRORS: Responsibility = Responsibility::OneOf {
+    who: &[Suspect::Session(Role::Contributor)],
+    unknown: || message!("who.postgres.replication"),
+};
 
 /// A checksum was wrong.
 pub const DAMAGED_DATA: Responsibility = Responsibility::Nobody { reason: || message!("who.postgres.checksum") };

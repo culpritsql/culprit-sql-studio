@@ -1,10 +1,11 @@
 use super::*;
+use crate::replication_errors::PostgresReplicationError;
 use crate::transaction_metadata::test_support::{
     observed_answer, receipt,
     request::{Point, continuation},
     waiting_key,
 };
-use culprit_model::plan::digest;
+use culprit_model::{DatabaseIdentity, EngineId, SharedResourceIdentity, SharedResourceKind, plan::digest};
 use std::convert::Infallible;
 
 type Proof = PostgresPrerequisite<RequestPoint<Infallible, Infallible>>;
@@ -76,7 +77,7 @@ fn the_next_request_stands_in_for_the_first_only_if_it_waits_for_the_same() {
     let subtransaction = waits_for(TransactionMetadataWait::Subtransaction);
     let multixact = waits_for(TransactionMetadataWait::MultiXact);
     let next = PostgresPrerequisite::next_after(&subtransaction, &request).unwrap();
-    assert_eq!(next.participant().0, &request.key);
+    assert_eq!(next.participant().unwrap().0, &request.key);
     assert!(next.matches_signal(&subtransaction));
     assert!(!next.matches_signal(&multixact));
     assert!(PostgresPrerequisite::next_after(&multixact, &request).is_none());
@@ -100,4 +101,38 @@ fn each_kind_of_question_belongs_to_its_own_poll_of_the_incident() {
     assert!(again.matches_episode_basis(&parent, first, |_| true));
     assert!(!again.matches_episode_basis(&parent, first, |_| false), "the poll shows another request");
     assert!(!again.matches_episode_basis(first, first, |_| true), "another poll");
+}
+
+#[test]
+fn a_continuation_starts_only_from_the_row_of_its_own_request() {
+    let again = continuation(digest(b"first point"));
+    let (parent, target) = (again.request.parent.clone(), again.request.target.clone());
+    let again = PostgresPrerequisite::ObservedTransactionMetadataContinuation { continuation: Box::new(again) };
+    assert!(again.accepts_basis(&parent, &target));
+    let same_request_in_another_poll = receipt("another", parent.native_key.clone());
+    assert!(!again.accepts_basis(&same_request_in_another_poll, &target));
+    let CollectionTarget::Database(mut elsewhere) = target else { panic!("a database") };
+    elsewhere.database = "archive".into();
+    assert!(!again.accepts_basis(&parent, &elsewhere.into()));
+}
+
+#[test]
+fn only_the_error_counters_of_a_database_lead_to_the_question_about_a_subscription() {
+    let subscription = Box::new(crate::subscription_writers::tests::orders());
+    let proof = Proof::ObservedStoppedSubscription { subscription };
+    let own = observed_answer().basis_context.target;
+    let source = PostgresReplicationError::Apply.native_source().into();
+    let counters = receipt("look", NativeRecordIdentity::Operational { source, key: "orders".into() });
+    assert!(proof.accepts_basis(&counters, &own));
+    assert!(!proof.accepts_basis(&observed_answer().basis, &own), "the row of a session");
+    let CollectionTarget::Database(database) = &own else { panic!("a database") };
+    let of_another_engine = DatabaseIdentity { engine: EngineId::from_static("another"), ..database.clone() };
+    assert!(!proof.accepts_basis(&counters, &of_another_engine.into()));
+    let server = SharedResourceIdentity {
+        engine: crate::ID,
+        kind: SharedResourceKind::Instance,
+        namespace: NativeIdentity::new("system"),
+        native: NativeIdentity::new("server"),
+    };
+    assert!(!proof.accepts_basis(&counters, &CollectionTarget::Shared(server)));
 }

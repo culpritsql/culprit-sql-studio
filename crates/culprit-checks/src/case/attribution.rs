@@ -1,6 +1,6 @@
 //! How far the cause of a case is known. It is decided for each time at which somebody was at the end of a wait, because a
 //! proof from one look says nothing about another one.
-use super::{Case, DerivedParticipant, Role, Statement, Status, holders::had_it_likely, holds, proves};
+use super::{Case, DerivedParticipant, Role, Statement, Status, holders, holds, proves};
 use culprit_model::derived_diagnosis::DerivedWaitBasis;
 use culprit_protocol::derived_diagnosis::{
     participants::{
@@ -149,7 +149,21 @@ impl Case {
 impl End<'_> {
     /// Whether nobody knows for certain that it had some of what the others waited for.
     pub(super) fn is_likely_part(&self) -> bool {
-        matches!(self.role, Role::Holder | Role::Contributor) && had_it_likely(self.entry, self.when)
+        self.likely_had_some() || self.was_on_affected_object()
+    }
+
+    /// It had an amount, and that this was part of what ran short only follows from something else.
+    pub(super) fn likely_had_some(&self) -> bool {
+        self.can_have_a_part() && holders::had_it_likely(self.entry, self.when)
+    }
+
+    /// It was at work on the object that the trouble is about.
+    pub(super) fn was_on_affected_object(&self) -> bool {
+        self.can_have_a_part() && holders::was_on_affected_object(self.entry, self.when)
+    }
+
+    fn can_have_a_part(&self) -> bool {
+        matches!(self.role, Role::Holder | Role::Contributor)
     }
 
     pub(super) fn status(&self) -> Status {

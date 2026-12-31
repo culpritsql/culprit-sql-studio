@@ -269,7 +269,7 @@ const CLIENT_WAIT: &str = "SENDING_RESULTS";
 fn held(taken: &DerivedParticipants, id: &str) -> Option<u64> {
     match taken.get(id)?.sightings[0].held.as_ref()? {
         DerivedHolding::Measured(held) => Some(held.amount.get()),
-        DerivedHolding::Concluded(_) | DerivedHolding::NotMeasured => None,
+        DerivedHolding::Concluded(_) | DerivedHolding::NotMeasured | DerivedHolding::OnAffectedObject => None,
     }
 }
 

@@ -1,4 +1,5 @@
 use super::*;
+use crate::subscription_writers::tests::{answer as answer_about, asked, orders};
 use crate::transaction_metadata::{
     TransactionMetadataWait,
     test_support::{observed_answer, waiting_key},
@@ -22,4 +23,19 @@ fn the_answer_belongs_only_to_the_request_and_wait_mechanism_that_caused_the_rea
     let mut next = waiting_key();
     next.request.as_mut().unwrap().generation = "2020-01-01T11:59:30Z".into();
     assert!(!answer.belongs_to(&proof(next, mechanism)));
+}
+
+#[test]
+fn an_answer_about_a_subscription_belongs_only_to_the_conflicts_that_were_asked_about() {
+    use std::convert::Infallible;
+    let proof =
+        |subscription| PostgresPrerequisite::<RequestPoint<Infallible, Infallible>>::ObservedStoppedSubscription {
+            subscription: Box::new(subscription),
+        };
+    let answer = PostgresAnswer::from(answer_about(&[asked(Some("orders"))]));
+    assert!(answer.belongs_to(&proof(orders())));
+    let mut later = orders();
+    later.counted_at = "2026-11-15T09:59:30Z".into();
+    assert!(!answer.belongs_to(&proof(later)));
+    assert!(!PostgresAnswer::from(observed_answer()).belongs_to(&proof(orders())));
 }
