@@ -33,6 +33,7 @@ const INSERTS: &str = "The table is known. Which inserts made so many parts isn'
 const NETWORK: &str = "A server couldn't reach another one or Keeper. No query of this database does that.";
 /// What it says for a query that waited.
 const WAITED: &str = "ClickHouse says how long the query waited. It doesn't say which other query had what it needed.";
+const SLOW: &str = "The server measured how long this statement took. It doesn't say what made it slow.";
 /// What it says for a query that did too much itself, as long as the incident has no text of it.
 const NO_STATEMENT: &str = "No row that measured this statement can be shown, so its part in the work isn't confirmed.";
 
@@ -181,7 +182,7 @@ const OF_TABLES: &[Of<OfTables>] = &[
         "SlowMaterializedView",
         OfTables::ViewIsSlow,
         "A materialized view took at least one second to process an insert",
-        &[NO_STATEMENT],
+        &[SLOW],
     ),
 ];
 
