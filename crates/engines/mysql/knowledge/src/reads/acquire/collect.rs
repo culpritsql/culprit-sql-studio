@@ -359,6 +359,7 @@ mod tests {
 
     use super::scan_fixture::{ScanReader, fixture_route};
     use crate::reads::acquire::probe::fixture;
+    use crate::reads::session::{Rec, Value};
     use culprit_model::{AdviceDisclosure, MissingRight};
     use culprit_mysql_portable::PROFILE;
 
@@ -656,5 +657,27 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// The whole list goes with one row of another database. Whoever reads the report has to see that and why.
+    #[test]
+    fn a_workload_that_was_lost_to_another_database_is_a_gap_with_its_reason() {
+        let foreign = Rec::from_values(vec![("schema_name", Value::from("Shop"))]);
+        let refused = crate::scan::statement_outcomes::digest_identity(&foreign, "shop", false).unwrap_err();
+        let (mut coverage, mut counters) = (Coverage::default(), StatementOutcomeRead::default());
+        record_statement_failure(&mut coverage, &mut counters, &refused, &fixture(Flavor::Mysql, true));
+        let outcomes = coverage.outcomes();
+        let outcome = outcomes.iter().find(|outcome| outcome.source == sources::STATEMENTS.name).unwrap();
+        assert_eq!(outcome.state, SourceState::Unavailable);
+        assert_eq!(
+            outcome.reason_text(),
+            Some(
+                "Culprit asked for the statements of shop, and the server also sent one of Shop. So Culprit used none \
+                 of them, because their numbers could belong to the other database."
+            )
+        );
+        assert_eq!(counters.into_parts().1.stopped, Some(CollectionStop::InvalidPage));
+        let (_, missing, _) = coverage.finish();
+        assert!(missing[0].reason.text().contains("sent one of Shop"), "{:?}", missing[0].reason);
     }
 }
