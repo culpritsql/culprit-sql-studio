@@ -114,7 +114,7 @@ SERVER_COUNTERS = {"Innodb_buffer_pool_read_requests": "logical_reads", "Innodb_
                    "Opened_tables": "tables_opened"}
 
 
-def planted(size, stage):
+def planted(size, stage, product="mysql"):
     """What each read has to show in a stage, because this script put it there. A list of sessions or statements that has no room for all
     of them says so."""
     busy, changing = stage in BUSY, stage == "waits_for_a_change"
@@ -162,10 +162,13 @@ def planted(size, stage):
         "mysql.tables": [Planted("information_schema.tables", tables, "tables", names(r"\bt_\d+\b"))],
         # The key of each table, and one more.
         "mysql.indexes": [Planted("information_schema.statistics", 2 * tables, "indexes", rows_with(None, r"\bt_\d+\b"))],
-        # The script put 20 rows into each table. The full one fills up only after the server has kept its earlier number for others.
+        # The script put 20 rows into each table. The full one fills up only after the server has kept its earlier number for others. MySQL's
+        # list begins with the fullest columns, so even a cut one has it. MariaDB gives its list in parts, by the names of the tables. A cut
+        # one can end before the full column, so there only a complete one has to show it.
         "mysql.sequences": [Planted("information_schema.tables", tables, "columns", names(r"\bt_\d+\b")),
                             Planted("information_schema.tables", tables, "columns with their value", rows_with(None, r'"2[01]"'), value=True),
-                            Planted("information_schema.tables", late, "nearly full column", rows_with(None, rf"\b{FULL_TABLE}\b.*\b{LAST_NUMBERS}\b"), even_if_cut=True)],
+                            Planted("information_schema.tables", late, "nearly full column", rows_with(None, rf"\b{FULL_TABLE}\b.*\b{LAST_NUMBERS}\b"),
+                                    even_if_cut=product == "mysql")],
         # Every third line that the script wrote is an error, and one of them is there only once, before many others.
         "mysql.native-failures": [Planted("native failures", 20, "errors", rows_with(None, "MY-013183"), even_if_cut=True),
                                   Planted("native failures", 1, "error that is there once", rows_with(None, ONLY_ONCE), even_if_cut=True)],
@@ -1082,7 +1085,7 @@ def measure(server, harness, reads, rounds, keep):
         now = time.time()
         window = [time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(at)) for at in (now - 3600, now)]
         connection = {"engine": "mysql", "port": server.port, "database": DATABASE, "user": READER, "options": {}, "case_polls": polls}
-        return read_cost.send(server, harness, connection, some, times, window, planted(server.size, name))
+        return read_cost.send(server, harness, connection, some, times, window, planted(server.size, name, server.product))
 
     def stage(name, some, times, *, polls=0, answers=False, only_answers=True):
         """Measures these reads, and with `answers` keeps what the server says to them. That takes a run of its own, because a server that logs
@@ -1214,7 +1217,7 @@ def main():
         result = json.loads(chosen.output.read_text())
     else:
         reads = chosen.reads or [*READS, *OWN_READS[product], *QUESTIONS, *(GROUP_READS[1:] if product == "mysql" else ())]
-        read_cost.expect_something(reads, planted(SIZES["small"], "quiet"))
+        read_cost.expect_something(reads, planted(SIZES["small"], "quiet", product))
         harness = chosen.harness or read_cost.harness()
         result = {"image": chosen.image, "measured_on": time.strftime("%Y-%m-%d"), "emulated_cpu": False,
                   "budget": read_cost.BUDGET, "sizes": {}}

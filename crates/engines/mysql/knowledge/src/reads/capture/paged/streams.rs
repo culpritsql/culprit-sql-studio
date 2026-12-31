@@ -53,8 +53,9 @@ struct Source {
 }
 
 impl Source {
-    fn new(recipe: Recipe, only_warns: bool, way: Way, budget: &CollectionBudget) -> Self {
-        let list = recipe.list_in_parts().map(|kind| TableList::new(kind, only_warns, list_limits(budget)));
+    fn new(recipe: Recipe, flavor: Flavor, version: &str, way: Way, budget: &CollectionBudget) -> Self {
+        let only_warns = unopened::only_warns(flavor, version);
+        let list = recipe.list_in_parts(flavor).map(|kind| TableList::new(kind, only_warns, list_limits(budget)));
         let (joined, unopened, ended, warnings) = Default::default();
         let (left_out, folded) = (false, None);
         Self {
@@ -295,7 +296,7 @@ impl NativeStreams {
             } else {
                 Way::Usual
             };
-            let mut source = Source::new(recipe, unopened::only_warns(self.flavor, &self.version), way, budget);
+            let mut source = Source::new(recipe, self.flavor, &self.version, way, budget);
             let folded = recipe.column_of_folded_tables().zip(self.folds_tables_of.as_ref());
             let limit = budget.max_snapshot_rows as usize;
             source.folded = folded.map(|(column, database)| FoldedTables::new(column, database, limit));
@@ -622,7 +623,7 @@ mod tests {
         for recipe in [Kind::Indexes, Kind::Sequences, Kind::Columns].map(Recipe::Catalog) {
             let answer = |codes: &[u64]| {
                 let mut streams = started_at((Flavor::Mysql, "5.7.44"), recipe);
-                if recipe.list_in_parts().is_some() {
+                if recipe.list_in_parts(Flavor::Mysql).is_some() {
                     streams = with_names(streams, &["orders"]);
                 }
                 assert!(objects(&mut streams, vec![], true).unwrap().is_empty());
@@ -725,10 +726,21 @@ mod tests {
                 ("unopened", unopened.map_or(Value::Null, Value::from)),
             ])
         };
-        let started = || started_on(Flavor::Mariadb, Recipe::Catalog(Kind::Sequences));
-        assert_eq!(lacks(started(), vec![row("customers", None)], None), (1, None));
-        let rows = vec![row("orders", Some("orders")), row("customers", None)];
-        assert_eq!(lacks(started(), rows, None), (1, unopened(1, &["orders"])));
+        let listing =
+            || listing_on(Flavor::Mariadb, Recipe::Catalog(Kind::Sequences), &["customers", "lines", "orders"]);
+        let customers = || row("customers", None);
+        assert_eq!(lacks(listing(), vec![customers()], None), (1, None), "the others have no such column");
+        assert_eq!(
+            lacks(listing(), vec![customers(), row("orders", Some("orders"))], None),
+            (1, unopened(1, &["orders"]))
+        );
+        assert_eq!(lacks(listing(), vec![], Some(&[])), (0, None));
+
+        let mut late = listing();
+        assert_eq!(objects(&mut late, vec![customers()], false).unwrap().len(), 1);
+        assert!(late.finish(Err(ended(Some(1969))), TOOK, &budget()).unwrap());
+        let first = ListedTables::First { read: 0, of: 3, stopped: CollectionStop::TimedOut };
+        assert_eq!(part(&late), Some(&SourcePart::Tables(first)), "it says how far it came");
     }
 
     /// These are rows of MySQL 8.4 for tables that a change began to hold while the server listed them. It warns as well, but
@@ -872,9 +884,8 @@ mod tests {
             assert!(streams.begin(&budget()).unwrap().is_some_and(|source| source.recipe == recipe));
             assert!(streams.finish(Err(denied()), TOOK, &budget()).is_err(), "it may not read the list itself");
         }
-        for mut other in
-            [started(Recipe::Catalog(Kind::Columns)), started_on(Flavor::Mariadb, Recipe::Catalog(Kind::Sequences))]
-        {
+        let of_mariadb = listing_on(Flavor::Mariadb, Recipe::Catalog(Kind::Sequences), &["orders"]);
+        for mut other in [started(Recipe::Catalog(Kind::Columns)), of_mariadb] {
             assert!(other.finish(Err(denied()), TOOK, &budget()).is_err(), "it would be the same statement");
         }
     }

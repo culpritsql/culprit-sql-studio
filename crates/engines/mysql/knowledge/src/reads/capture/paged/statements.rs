@@ -47,7 +47,7 @@ pub(in crate::reads::capture) fn declared(read: &ReadDeclaration, server: Server
         if recipe.column_of_folded_tables().is_some() {
             statements.push(FoldedTables::declared(limit));
         }
-        if let Some(kind) = recipe.list_in_parts() {
+        if let Some(kind) = recipe.list_in_parts(server.flavor) {
             for held in both {
                 statements.extend(table_list::declared(kind, server.flavor, server.version, limit, *held));
             }

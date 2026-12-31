@@ -504,11 +504,14 @@ fn a_list_with_a_limit_has_the_same_first_rows_each_time() {
             assert!(sql.ends_with(" LIMIT 7") && sql.matches("ORDER BY ").count() == 1, "{sql}");
         }
         let sequences = Sequences.query(flavor, version, 7, HeldTables::LeftOut);
-        let next = match flavor {
-            Flavor::Mysql => "IF(held.its_name IS NULL, t.AUTO_INCREMENT, NULL)",
-            Flavor::Mariadb => "t.AUTO_INCREMENT",
+        let [begin, end] = match flavor {
+            Flavor::Mysql => {
+                [" ORDER BY IF(held.its_name IS NULL, t.AUTO_INCREMENT, NULL)/CASE ", " DESC, name LIMIT 7"]
+            }
+            // MariaDB is asked for some of its tables at a time, so the parts follow the order of the tables.
+            Flavor::Mariadb => [" ORDER BY CAST(t.TABLE_NAME AS BINARY)", " LIMIT 7"],
         };
-        assert!(sequences.contains(&format!(" ORDER BY {next}/CASE ")) && sequences.ends_with(" DESC, name LIMIT 7"));
+        assert!(sequences.contains(begin) && sequences.ends_with(end), "{sequences}");
         for kind in [operational::Kind::Waits, operational::Kind::Files, operational::Kind::Tables] {
             let sql = kind.query(flavor, version, 7, operational::Way::Usual);
             assert!(sql.contains("SUM_TIMER_WAIT DESC") && sql.ends_with("_NAME LIMIT 7"), "{sql}");

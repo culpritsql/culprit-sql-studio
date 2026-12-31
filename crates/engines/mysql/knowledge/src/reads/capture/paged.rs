@@ -167,8 +167,8 @@ impl Recipe {
         let saved = self.most_rows(budget) + 1;
         if let Self::Catalog(kind) = self { kind.native_rows(saved) } else { saved }
     }
-    fn list_in_parts(self) -> Option<native::catalog::Kind> {
-        if let Self::Catalog(kind) = self { kind.is_read_in_parts().then_some(kind) } else { None }
+    fn list_in_parts(self, flavor: Flavor) -> Option<native::catalog::Kind> {
+        if let Self::Catalog(kind) = self { kind.is_read_in_parts(flavor).then_some(kind) } else { None }
     }
     /// The ways in which a server like this can be asked for it.
     fn ways(self, flavor: Flavor, version: &str) -> Vec<Way> {
@@ -362,7 +362,7 @@ pub(super) fn catalog_budget(requested: &CollectionBudget) -> CollectionBudget {
     requested.intersection(&CATALOG_LIMIT)
 }
 
-/// One statement answers for all columns, so it may run as long as the collector lets a statement run.
+/// On MySQL, one statement answers for all columns, so it may run as long as the collector lets a statement run.
 pub(super) fn sequences_budget(requested: &CollectionBudget) -> CollectionBudget {
     requested.intersection(&CollectionBudget { statement_timeout_ms: 1500, ..CATALOG_LIMIT })
 }

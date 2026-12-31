@@ -318,9 +318,10 @@ impl Kind {
         matches!(self, Self::Indexes | Self::Statistics)
     }
 
-    /// Every report needs these two, and a database can have so many tables that one statement would take too long.
-    pub(crate) const fn is_read_in_parts(self) -> bool {
-        matches!(self, Self::Tables | Self::Indexes)
+    /// A database can have so many tables that one statement would take too long. MySQL has the next numbers of 20,000 tables
+    /// after half a second. MariaDB opens each table for its number, and never had them within a second and a half.
+    pub(crate) fn is_read_in_parts(self, flavor: Flavor) -> bool {
+        matches!(self, Self::Tables | Self::Indexes) || (self == Self::Sequences && flavor == Flavor::Mariadb)
     }
 
     /// Whether the read says which tables the server couldn't open. Any other list would lack them and not say so.
@@ -383,6 +384,8 @@ impl Kind {
             Self::Columns | Self::Indexes | Self::Statistics | Self::ForeignKeys => "",
             Self::Tables => " ORDER BY CAST(t.TABLE_NAME AS BINARY)",
             Self::Triggers => " ORDER BY name",
+            // The parts are in the order of the tables.
+            Self::Sequences if self.is_read_in_parts(flavor) => " ORDER BY CAST(t.TABLE_NAME AS BINARY)",
             // Where the numbers run out first, so that a limit doesn't hide it.
             Self::Sequences => &fullest_first,
             Self::Histograms => " ORDER BY table_name, column_name",

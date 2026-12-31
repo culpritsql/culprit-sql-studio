@@ -11,7 +11,8 @@ use culprit_model::{
 };
 use culprit_model::{
     NativeIdentity, SourceContinuity, StateSourceCoverage,
-    coverage::{SourcePart, UnopenedTables},
+    coverage::{ListedTables, SourcePart, UnopenedTables},
+    error_detail::CollectionStop,
 };
 use culprit_protocol::{DiagnosticEvidenceRef, SourcePartition};
 use std::collections::BTreeMap;
@@ -250,14 +251,20 @@ fn a_warning_about_a_column_counts_its_steps() {
     );
 }
 
-/// A change can hold the table for hours, and so in every read. The list names it each time and has no row for it.
+/// A change can hold the table for hours, and so in every read. The list names it each time and has no row for it. MariaDB
+/// lists the tables in parts, and a list that ends early has none of the last ones. Only a whole list without the column
+/// shows that somebody repaired it.
 #[test]
 fn a_full_column_stays_open_as_long_as_nobody_could_look_at_its_table() {
     let mysql = culprit_portable_roster::engine_ids::MYSQL;
     let (source, row) = capture(mysql, "app", "app.invoice.id", &u64::MAX.to_string(), "1", None);
     let mut before = first_read(&source, &row).0.checkpoint;
     let unopened = SourcePart::WithoutUnopened { tables: UnopenedTables::new(1, ["invoice".into()]), rest: None };
-    for (hour, part, is_open) in [(1, Some(unopened.clone()), true), (2, Some(unopened), true), (3, None, false)] {
+    let first = ListedTables::First { read: 14_000, of: 20_000, stopped: CollectionStop::TimedOut };
+    let cut = SourcePart::Tables(first);
+    let later = [(1, Some(unopened.clone())), (2, Some(unopened)), (3, Some(cut.clone())), (4, Some(cut)), (5, None)];
+    for (hour, part) in later {
+        let is_open = part.is_some();
         let mut later = source.clone();
         let SourceObservation::Snapshot { snapshot, .. } = &mut later.observation else { panic!("a snapshot") };
         snapshot.observed_from = format!("2020-01-01T{hour:02}:00:00Z");

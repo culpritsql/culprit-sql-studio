@@ -346,6 +346,15 @@ class WhatTheScriptPutThere(unittest.TestCase):
         old, new = str(mysql.FIRST_NUMBER + 1), str(mysql.LAST_NUMBERS)
         self.assertEqual((lost("before", old), lost("quiet", old), lost("quiet", new)), (0, 1, 0))
 
+    def test_only_a_cut_list_of_mariadb_may_lack_the_column_that_is_nearly_full(self):
+        """The parts of its list go by the names of the tables, and this one has the last name."""
+        rows = [{"stream": "operational-samples", "data": {"identity": f'["t_{number}"]', "body": {"data": {"next": "21"}}}} for number in range(100)]
+        whole = {"source": "information_schema.tables", "state": "collected", "records": 100}
+        cut = {**whole, "state": "partial", "tables": {"kind": "first", "read": 14_000, "of": 20_000, "stopped": "timed-out"}}
+        lost = lambda product, part: [what for what in read_cost.hidden(mysql.planted(mysql.SIZES["small"], "quiet", product)["mysql.sequences"],
+                                                                         {"sources": [part]}, rows) if "nearly full" in what]
+        self.assertEqual([len(lost(product, part)) for product in ("mysql", "mariadb") for part in (whole, cut)], [1, 1, 1, 0])
+
     def test_one_error_is_there_once_and_most_others_are_newer(self):
         lines = mysql.log_lines(200, 1_800_000_000).splitlines()
         self.assertEqual([number for number, line in enumerate(lines) if mysql.ONLY_ONCE in line], [50])

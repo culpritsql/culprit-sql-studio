@@ -1,4 +1,5 @@
-//! The tables or the indexes of a schema. `ListInParts` says what to ask for next and when the list ends.
+//! The tables or the indexes of a schema, or on MariaDB its next numbers. `ListInParts` says what to ask for next and when
+//! the list ends.
 use super::{
     MysqlSnapshotRow, Statement,
     joined::{Ends, JoinedRows},
@@ -113,9 +114,9 @@ impl TableList {
         Ok(Statement { pause: self.parts.pause(), ..query(self.kind, ask, schema, self.limit) })
     }
 
-    /// The table that a row of the server is about.
-    fn table_of(&self, row: &Rec) -> Result<String> {
-        native::text(row, if self.kind == Kind::Tables { "name" } else { "table_name" })
+    /// Whether a table that the server couldn't open still has a row. The indexes of such a table are only missing.
+    fn names_unopened(&self) -> bool {
+        self.kind != Kind::Indexes
     }
 
     /// The statement ended at its own limit of rows.
@@ -133,13 +134,13 @@ impl TableList {
             return Ok(Vec::new());
         }
         for row in &rows {
-            let table = self.table_of(row)?;
+            let table = native::catalog::table_of(self.kind, row, database)?;
             self.parts.row_of(&table);
-            if self.kind != Kind::Tables {
+            if !self.names_unopened() {
                 self.told.listed.insert(table);
             }
         }
-        if self.kind == Kind::Tables {
+        if self.names_unopened() {
             self.without_unopened(&mut rows, database)?;
         }
         let objects = if self.kind.joins_rows() {
@@ -154,7 +155,7 @@ impl TableList {
         };
         let mut saved = Vec::with_capacity(objects.len());
         for rows in objects {
-            let table = self.table_of(rows.first().ok_or_else(native::invalid)?)?;
+            let table = native::catalog::table_of(self.kind, rows.first().ok_or_else(native::invalid)?, database)?;
             if !self.parts.takes(&table) {
                 break;
             }
@@ -174,7 +175,7 @@ impl TableList {
                 self.unopened.name([table]);
                 continue;
             }
-            if row.native_text("has_pk")?.as_deref() == Some("0") {
+            if self.kind == Kind::Tables && row.native_text("has_pk")?.as_deref() == Some("0") {
                 self.told.without_key.push(native::text(&row, "name")?);
             }
             opened.push(row);
@@ -194,7 +195,7 @@ impl TableList {
         if !self.only_warns {
             return Vec::new();
         }
-        if self.kind == Kind::Tables {
+        if self.names_unopened() {
             return self.told.without_key.clone();
         }
         let asked = self.parts.asked_for().iter();
@@ -213,7 +214,7 @@ impl TableList {
             // Both views of the statement open each table. One that only the view of the indexes found locked has a row that
             // denies its key.
             Kind::Tables if locked > 2 * self.told.unopened => self.unopened.name(suspects),
-            Kind::Tables => {}
+            _ if self.names_unopened() => {}
             _ => self.unopened.some_of(locked, suspects),
         }
         if self.is_cut() {

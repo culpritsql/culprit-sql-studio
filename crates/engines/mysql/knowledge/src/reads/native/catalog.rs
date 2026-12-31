@@ -137,6 +137,16 @@ pub fn decode_declared(kind: Kind, row: &Rec) -> Result<CatalogRow> {
     decoded.valid_for(kind).then_some(decoded).ok_or_else(invalid)
 }
 
+/// The table that a row of the server is about. Next to the next number of a column, its schema stands in front of it.
+pub(crate) fn table_of(kind: Kind, row: &Rec, database: &str) -> Result<String> {
+    let name = super::text(row, if kind == Kind::Tables { "name" } else { "table_name" })?;
+    if kind != Kind::Sequences {
+        return Ok(name);
+    }
+    let table = name.strip_prefix(database).and_then(|name| name.strip_prefix('.')).ok_or_else(invalid)?;
+    Ok(table.to_owned())
+}
+
 /// The table that this row only names, because the server couldn't open it.
 pub(crate) fn unopened(kind: Kind, row: &Rec, database: &str) -> Result<Option<String>> {
     let has_no_numbers = || {
@@ -150,11 +160,7 @@ pub(crate) fn unopened(kind: Kind, row: &Rec, database: &str) -> Result<Option<S
             (None, Some(_)) => Ok(None),
             (Some(table), _) => Ok(Some(table)),
             // Each table of the list has a next number, so MySQL didn't open one without.
-            (None, None) => {
-                let name = super::text(row, "table_name")?;
-                let table = name.strip_prefix(database).and_then(|name| name.strip_prefix('.')).ok_or_else(invalid)?;
-                Ok(Some(table.to_owned()))
-            }
+            (None, None) => table_of(kind, row, database).map(Some),
         },
         _ => Ok(None),
     }

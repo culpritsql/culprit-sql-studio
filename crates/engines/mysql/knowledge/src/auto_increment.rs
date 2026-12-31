@@ -92,6 +92,8 @@ pub struct LastNumbers {
 
 impl DeclaredCase for LastNumbers {
     const KIND: CaseKind<Self> = CaseKind {
+        // On MariaDB the list comes in parts, by the names of the tables. It ends early only if there are too many of them for
+        // one read, and then it says how many it has.
         opened_by: &[Opener::Read(
             "mysql.sequences",
             First::Sorted("t.AUTO_INCREMENT/CASE WHEN c.COLUMN_TYPE LIKE 'tinyint%unsigned%' THEN 255E0"),
