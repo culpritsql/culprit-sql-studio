@@ -32,6 +32,8 @@ const SCRIPTED_DATABASE: &str = "16384";
 
 /// The releases that the scripted servers play. dev/smoke-providers.py starts a real server of each.
 const SCRIPTED_RELEASES: [u32; 2] = [16, 18];
+/// They have no rows to compare. dev/postgres_log_rotation.py takes the log of a real server.
+const ONLY_IN_THE_LOG: [&str; 1] = ["LoggedFailure"];
 
 type Statements = BTreeMap<String, Reply>;
 
@@ -39,7 +41,12 @@ type Statements = BTreeMap<String, Reply>;
 /// that the server says it is.
 async fn scripted(is_wanted: impl Fn(&Trouble) -> bool) -> BTreeMap<u32, Statements> {
     let mut all = BTreeMap::<_, Statements>::new();
-    for trouble in troubles().into_iter().filter(is_wanted) {
+    let read_of = |trouble: &Trouble| recipes::declarations().into_iter().find(|recipe| recipe.id == trouble.shown_by);
+    let (logged, in_rows): (Vec<_>, Vec<_>) = troubles().into_iter().partition(|trouble| trouble.log.is_some());
+    assert_eq!(logged.iter().map(|trouble| trouble.kind).collect::<Vec<_>>(), ONLY_IN_THE_LOG);
+    assert!(logged.iter().all(|trouble| read_of(trouble).is_none()), "a read shows it too, so it has rows");
+    for trouble in in_rows.into_iter().filter(is_wanted) {
+        let recipe = read_of(&trouble).unwrap_or_else(|| panic!("neither a read nor a log shows {}", trouble.kind));
         let lasts_from = Utc::now() - TimeDelta::seconds(200);
         let moment = move || Moment { now: Utc::now(), lasts_from, over_from: lasts_from + TimeDelta::hours(1) };
         let running = (trouble.start)(Arc::new(moment)).await;
@@ -50,7 +57,6 @@ async fn scripted(is_wanted: impl Fn(&Trouble) -> bool) -> BTreeMap<u32, Stateme
             options: trouble.options.into_iter().map(|(name, value)| (name.into(), value)).collect(),
             ..spec()
         };
-        let recipe = recipes::declarations().into_iter().find(|recipe| recipe.id == trouble.shown_by).unwrap();
         let selection = match recipe.selector {
             RecipeSelector::Collection(TelemetryCollection::Activity) => CollectionSelection::plain_activity(),
             RecipeSelector::Collection(TelemetryCollection::Snapshot(set)) => CollectionSelection::plain_snapshot(set),
