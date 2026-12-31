@@ -640,6 +640,16 @@ Two scheduled operational captures can establish new subscription apply errors, 
 
 A comparison requires the same physical server, process start, database, role, and statistics reset. The subscription OID must also match for subscription errors. A restricted reader can still collect the totals when PostgreSQL withholds the server identity. An unchanged total provides no evidence that replication resumed. These investigations use the scheduled operational queries and can be read back from the archive.
 
+A subscription stops at a row that it can't write because the same key is there already. PostgreSQL counts these rows
+from release 18 on. Such a row comes from a transaction that has ended, because the subscription waits for one that is
+still open. PostgreSQL doesn't keep whose it was, and the incident says so first. If that number rose together with the
+errors, the incident also asks once who else writes to the subscription's tables: other subscriptions that fill them, and
+sessions with a transaction that writes there and was open already when the errors were counted. That transaction isn't the
+one with the row, but an earlier one of the same application can be. Each session is named with its login, application,
+host and statement. A single session is only called likely. If there are several candidates, the incident names all of
+them and says that nothing shows which one it was. The server log names the table and the key, also on PostgreSQL 15 to
+17. To see other logins' sessions, the collector's login needs `pg_read_all_stats`.
+
 ### InnoDB redo and free-page waits
 
 Two complete operational captures can show how often InnoDB waited for redo-log buffer space or for a clean buffer-pool page. The incident cites both native readings and the interval on the reporting MySQL or MariaDB instance. Write rate, flush activity and storage latency help explain the waits. The counters alone measure neither elapsed wait time nor an individual database’s contribution.
@@ -1466,6 +1476,7 @@ A database that only calls itself MySQL, such as TiDB, Vitess, OceanBase or Matr
 |---|---|---|---|---|---|---|
 | `postgres.readable-secondary-recovery` | no | yes | yes | yes | yes | yes |
 | `postgres.transaction-metadata` | no | no | yes | yes | yes | yes |
+| `postgres.subscription-writers` | no | no | no | no | yes | yes |
 | `postgres.timescale-jobs` | yes | yes | yes | yes | yes | yes |
 | `postgres.activity` | yes | yes | yes | yes | yes | yes |
 | `postgres.current-request-work` | yes | yes | yes | yes | yes | yes |
@@ -1480,9 +1491,10 @@ A database that only calls itself MySQL, such as TiDB, Vitess, OceanBase or Matr
 | `postgres.sequences` | yes | yes | yes | yes | yes | yes |
 | `postgres.cleanup` | yes | yes | yes | yes | yes | yes |
 
-Three reads leave out releases. `postgres.readable-secondary-recovery` needs the setting
+Four reads leave out releases. `postgres.readable-secondary-recovery` needs the setting
 `stats_fetch_consistency` from PostgreSQL 15. `postgres.transaction-metadata` needs `pg_stat_get_backend_subxact` from
-PostgreSQL 16. `postgres.statement-counters` needs the columns that `pg_stat_statements` has since PostgreSQL 14.
+PostgreSQL 16. `postgres.subscription-writers` needs the conflicts that a subscription counts since PostgreSQL 18.
+`postgres.statement-counters` needs the columns that `pg_stat_statements` has since PostgreSQL 14.
 
 Those that were measured last cost a server this much, at most. The smallest server had 100 tables and the largest 20,000,
 and a read that the server had to answer from its disk counts too:

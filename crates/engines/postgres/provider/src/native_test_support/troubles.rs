@@ -126,8 +126,13 @@ pub fn troubles() -> Vec<Trouble> {
         Trouble {
             title: "Subscription orders_sub recorded 10 new apply errors",
             who: &[
-                "PostgreSQL only counts these errors. The server log names the table and the key, or the query that a standby cancelled.",
+                "Together with the errors, the server counted rows that were there already when the subscription wanted to write them.",
+                "Such a row comes from a transaction that has ended, and PostgreSQL doesn't keep whose it was.",
+                "nightly-import, batch@10.0.0.9 (process 4740) writes to public.orders of this subscription too, in a transaction that has been open since ",
+                "An earlier transaction of the same application can have written the row.",
+                "One session likely contributed.",
             ],
+            asks: &["postgres.subscription-writers"],
             // Two reads that follow each other have to be in the same part of it.
             stages: [11 * MINUTE; 3],
             ..trouble("PostgresReplicationErrors", "postgres.operational", |shop| {

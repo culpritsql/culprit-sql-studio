@@ -187,7 +187,7 @@ const CLEANUP: CollectionBudget =
 recipes! {
     "postgres.readable-secondary-recovery", 2, Investigation, Database, [Route::ReadableSecondaryRecovery], SINCE_15, native::readable_secondary_recovery::acquire::LIMIT, ALL_STATS, statements::recovery;
     "postgres.transaction-metadata", 5, Investigation, Database, [Route::TransactionMetadata], SINCE_16, native::transaction_metadata::LIMIT, ALL_STATS, statements::transactions;
-    "postgres.subscription-writers", 1, Investigation, Database, [Route::SubscriptionWriters], Releases::NONE, native::subscription_writers::LIMIT, ALL_STATS, statements::subscription_writers;
+    "postgres.subscription-writers", 1, Investigation, Database, [Route::SubscriptionWriters], SINCE_18, native::subscription_writers::LIMIT, ALL_STATS, statements::subscription_writers;
     // The standard period of five minutes finds a failed job soon, and the most that the read took is 0.3% of one core then.
     "postgres.timescale-jobs", 6, Baseline, Database, [Route::Jobs], Releases::Every, native::jobs::LIMIT, native::jobs::RIGHTS, native::jobs::statements;
     "postgres.activity", 10, Baseline, Database, [Route::Activity], Releases::Every, activity::LIMIT, ALL_STATS, statements::activity;
