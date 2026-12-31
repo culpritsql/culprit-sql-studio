@@ -796,7 +796,7 @@ fn select_route(
     let (unapproved, mut approved): (Vec<_>, Vec<_>) = recipes
         .into_iter()
         .filter(|recipe| {
-            recipe.purpose == RecipePurpose::Investigation
+            recipe.purpose.serves(RecipePurpose::Investigation)
                 && recipe.selector == *selector
                 && recipe.subjects.iter().any(|subject| subject.accepts(&target.subject))
         })

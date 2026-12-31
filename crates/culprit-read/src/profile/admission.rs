@@ -68,11 +68,9 @@ impl<S: ProfileSelection> SourceProfileAdmission<S> {
         Self::validate_route(&route_revision, &budget)?;
         if !policy.is_valid()
             || budget.intersection(&policy.budget) != budget
-            || match policy.purpose {
-                RecipePurpose::Baseline => scope.is_some(),
-                RecipePurpose::Investigation => {
-                    !scope.as_ref().is_some_and(|scope| policy.matches_execution_scope(scope))
-                }
+            || !match &scope {
+                None => policy.purpose.serves(RecipePurpose::Baseline),
+                Some(scope) => policy.matches_execution_scope(scope),
             }
         {
             return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
@@ -154,7 +152,11 @@ impl<S: ProfileSelection> SourceProfileAdmission<S> {
     fn selection(&self) -> (&S, RecipePurpose) {
         match &self.original.approval {
             SourceProfileApproval::Measured(receipt) => (&receipt.selector, receipt.purpose),
-            SourceProfileApproval::Builtin { policy, .. } => (&policy.selector, policy.purpose),
+            // A question names what it is about, and the schedule doesn't.
+            SourceProfileApproval::Builtin { policy, scope: None } => (&policy.selector, RecipePurpose::Baseline),
+            SourceProfileApproval::Builtin { policy, scope: Some(_) } => {
+                (&policy.selector, RecipePurpose::Investigation)
+            }
         }
     }
 

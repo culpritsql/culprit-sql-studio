@@ -1134,7 +1134,7 @@ fn five_databases_share_three_groups_without_losing_polls_history_or_the_supplem
     assert_eq!(calls.load(Ordering::SeqCst), 0);
     assert_eq!(preview.explicit_schedules, 10);
     let is_standard = |read: &&culprit_mssql::capture_recipes::CaptureRead| {
-        read.purpose == RecipePurpose::Baseline && read.subjects.contains(&RecipeSubject::Database)
+        read.purpose.serves(RecipePurpose::Baseline) && read.subjects.contains(&RecipeSubject::Database)
     };
     let standard = culprit_mssql::capture_recipes::DECLARED.iter().filter(is_standard).count();
     assert!(standard >= 21, "a read of standard monitoring is gone: {standard}");
@@ -1153,7 +1153,7 @@ fn five_databases_share_three_groups_without_losing_polls_history_or_the_supplem
 /// The planner leaves a poll enough room for the longest other read of its server. By default that is ClickHouse's
 /// operational read or its node health read, which may take 60 seconds each. If their limit falls, so does this period.
 fn clickhouse_poll_seconds(recipes: &[RecipeDescriptor]) -> u32 {
-    let baselines = recipes.iter().filter(|recipe| recipe.purpose == RecipePurpose::Baseline);
+    let baselines = recipes.iter().filter(|recipe| recipe.purpose.serves(RecipePurpose::Baseline));
     let longest = baselines.map(|recipe| minimum_collection_slot(&recipe.budget) - RESOURCE_GAP).max().unwrap();
     // The room is the longest read and its 2 seconds of rest. The poll takes 4 seconds with its own rest, and both fit
     // into three quarters of the period.
@@ -1231,7 +1231,8 @@ fn a_poll_lists_1000_sessions_and_no_other_read_takes_more_than_500_rows_unless_
     for owner in culprit_portable_roster::builtin_roster().engines() {
         let Ok(registration) = crate::registry::registration(owner.id()) else { continue };
         let recipes = registration.telemetry_recipes().iter().filter(|recipe| {
-            recipe.purpose == RecipePurpose::Baseline && matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_))
+            recipe.purpose.serves(RecipePurpose::Baseline)
+                && matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_))
         });
         for subject in distinct(recipes.flat_map(|recipe| recipe.subjects.iter().copied())) {
             let root = tempfile::tempdir().unwrap();
@@ -1299,7 +1300,7 @@ fn every_activity_and_deadlock_read_of_every_engine_is_polled_each_minute() {
         let expected: Vec<_> = recipes
             .iter()
             .filter(|recipe| {
-                recipe.purpose == RecipePurpose::Baseline
+                recipe.purpose.serves(RecipePurpose::Baseline)
                     && matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_))
                     && matches!(
                         recipe.selector,

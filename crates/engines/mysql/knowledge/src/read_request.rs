@@ -55,7 +55,7 @@ pub struct ReadDeclaration {
 
 impl ReadDeclaration {
     pub fn is_profiled_baseline(&self) -> bool {
-        self.purpose == culprit_protocol::RecipePurpose::Baseline && self.is_guarded()
+        self.purpose.serves(culprit_protocol::RecipePurpose::Baseline) && self.is_guarded()
     }
 
     /// The largest budget that a host can register for this read.

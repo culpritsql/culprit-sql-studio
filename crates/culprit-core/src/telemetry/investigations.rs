@@ -51,7 +51,7 @@ impl DiagnosticInvestigationIntent {
         valid_digest(&self.episode_id)
             && self.focus.is_valid()
             && self.qualification.is_valid()
-            && self.qualification.purpose() == RecipePurpose::Investigation
+            && self.qualification.purpose().serves(RecipePurpose::Investigation)
             && self.focus.selector() == self.qualification.selector()
             && self.matches_qualified_focus()
     }

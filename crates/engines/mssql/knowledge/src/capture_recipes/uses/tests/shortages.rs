@@ -89,7 +89,7 @@ fn wrong(shortage: &Shortage, answer: &Answer, edition: i64, is_measured: bool) 
         By([]) => vec![format!("{says} on {edition}: nobody")],
         By(ids) => {
             let stopped = ids.iter().map(|id| question(id)).filter(|read| {
-                read.purpose != RecipePurpose::Investigation
+                !read.purpose.serves(RecipePurpose::Investigation)
                     || !read.advertised_on(edition)
                     || read.uses.added().waits_for(shortage.resource)
             });
@@ -147,7 +147,7 @@ fn the_standard_settings_have_a_read_that_looks_at_each_load() {
     ] {
         for edition in editions {
             let is_standard = |read: &&CaptureRead| {
-                let is_regular = read.purpose == RecipePurpose::Baseline && read.builtin_safety;
+                let is_regular = read.purpose.serves(RecipePurpose::Baseline) && read.builtin_safety;
                 is_regular && read.subjects.contains(&subject) && read.advertised_on(*edition)
             };
             let looks = |read: &&CaptureRead| read.statements().contains(&check);

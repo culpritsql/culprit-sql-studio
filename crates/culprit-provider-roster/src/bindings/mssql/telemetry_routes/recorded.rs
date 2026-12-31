@@ -65,7 +65,7 @@ enum OpenedBy {
 
 /// Each server with everybody who can open the read there.
 fn opened<'a>(read: &CaptureRead, servers: &'a [Recorded]) -> Vec<(&'a Recorded, OpenedBy)> {
-    let is_scheduled = read.builtin_safety && read.purpose == RecipePurpose::Baseline;
+    let is_scheduled = read.builtin_safety && read.purpose.serves(RecipePurpose::Baseline);
     let by = |server: &Recorded| match is_scheduled && scheduled::is_approved(server) {
         true => &[OpenedBy::Somebody, OpenedBy::ACollector][..],
         false => &[OpenedBy::Somebody],

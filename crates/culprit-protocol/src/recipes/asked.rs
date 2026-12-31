@@ -263,7 +263,7 @@ impl Questions {
     pub fn mistakes(&self, registered: &[RegisteredRead<'_>]) -> Vec<String> {
         let investigations: BTreeMap<_, _> = registered
             .iter()
-            .filter(|read| read.purpose == RecipePurpose::Investigation)
+            .filter(|read| read.purpose.serves(RecipePurpose::Investigation))
             .map(|read| (read.id, read.approved))
             .collect();
         let excused: Vec<_> = self.unasked.iter().flat_map(|(_, reads)| reads.iter().copied()).collect();

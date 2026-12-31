@@ -91,7 +91,7 @@ async fn every_capture_that_the_collector_can_schedule_passes_its_own_guard() {
     let (mut covered, mut wrong) = (0, Vec::new());
     for recipe in &crate::mssql::declaration().recipes {
         let RecipeAdmission::BuiltinSafety(_) = &recipe.admission else { continue };
-        if recipe.purpose != RecipePurpose::Baseline {
+        if !recipe.purpose.serves(RecipePurpose::Baseline) {
             continue;
         }
         for &subject in &recipe.subjects {
@@ -117,7 +117,7 @@ async fn every_capture_that_the_collector_can_schedule_passes_its_own_guard() {
             }
         }
     }
-    let scheduled = DECLARED.iter().filter(|read| read.builtin_safety && read.purpose == RecipePurpose::Baseline);
+    let scheduled = DECLARED.iter().filter(|read| read.builtin_safety && read.purpose.serves(RecipePurpose::Baseline));
     let subjects = scheduled.flat_map(|read| read.subjects).filter(|one| **one != RecipeSubject::DatabaseWhenAsked);
     assert_eq!(covered, subjects.count());
     assert!(wrong.is_empty(), "{} of them don't:\n{}", wrong.len(), wrong.join("\n"));
@@ -129,7 +129,7 @@ async fn every_capture_that_the_collector_can_schedule_passes_its_own_guard() {
 #[tokio::test]
 async fn a_read_that_the_server_doesnt_have_ends_after_the_question_for_its_edition() {
     let declaration = crate::mssql::declaration();
-    let is_scheduled = |read: &&CaptureRead| read.builtin_safety && read.purpose == RecipePurpose::Baseline;
+    let is_scheduled = |read: &&CaptureRead| read.builtin_safety && read.purpose.serves(RecipePurpose::Baseline);
     let of_a_database = |read: &&CaptureRead| read.subjects.contains(&RecipeSubject::Database);
     // Without a list a read answers everywhere.
     let not_everywhere = DECLARED.iter().filter(of_a_database).filter(|r| r.builtin_safety && !r.editions.is_empty());

@@ -155,12 +155,17 @@ pub(super) fn ordinary(request: &CollectionRequest) -> Result<(&'static CaptureR
 pub(super) fn profiled(request: &CollectionRequest, profile: &SourceProfileAdmission) -> Result<&'static CaptureRead> {
     let selector = profile.selector();
     let policy = profile.builtin_policy();
-    let purpose = policy.map_or(RecipePurpose::Baseline, |policy| policy.purpose);
     registrations()
         .find(|recipe| {
-            recipe.read.purpose == purpose
-                && recipe.selector == selector
-                && policy.is_none_or(|policy| recipe.read.id == policy.recipe_id && recipe.read.builtin_safety)
+            recipe.selector == selector
+                && match policy {
+                    Some(policy) => {
+                        recipe.read.purpose == policy.purpose
+                            && recipe.read.id == policy.recipe_id
+                            && recipe.read.builtin_safety
+                    }
+                    None => recipe.read.purpose.serves(RecipePurpose::Baseline),
+                }
                 && recipe.accepts(request)
         })
         .map(|recipe| recipe.read)

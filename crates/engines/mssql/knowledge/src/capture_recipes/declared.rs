@@ -216,7 +216,7 @@ const _: () = {
             source += 1;
         }
         assert!(
-            !read.measured_profile || matches!(read.purpose, RecipePurpose::Baseline),
+            !read.measured_profile || read.purpose.serves(RecipePurpose::Baseline),
             "a measured profile admits only a baseline"
         );
         let mut shared = false;

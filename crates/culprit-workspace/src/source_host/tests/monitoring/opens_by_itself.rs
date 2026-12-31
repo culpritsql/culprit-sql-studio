@@ -30,7 +30,7 @@ fn unopened(engine: &culprit_model::EngineId) -> BTreeSet<(String, &'static str)
             |id: &str| recipes.iter().find(|recipe| recipe.id == id && recipe.subjects.contains(&subject));
         let is_answered = |id: &str| {
             of_the_subject(id).is_some_and(|recipe| {
-                recipe.purpose == RecipePurpose::Investigation && recipe.admission != RecipeAdmission::Unqualified
+                recipe.purpose.serves(RecipePurpose::Investigation) && recipe.admission != RecipeAdmission::Unqualified
             })
         };
         for (opener, kind) in questions.unopened(is_scheduled, is_answered) {

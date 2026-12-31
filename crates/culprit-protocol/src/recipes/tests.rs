@@ -101,6 +101,8 @@ fn a_collector_reads_by_itself_only_what_is_scheduled_for_this_kind_of_target() 
         [false; 3],
         "it needs a question"
     );
+    let both = read_by_itself(RecipePurpose::Both, &[DATABASE, POOL]);
+    assert_eq!(both, [true, false, true], "that a question may ask it too changes nothing");
 
     let when_asked = recipe("engine", Log::Engine, &[WHEN_ASKED, SERVER]);
     assert_eq!(
@@ -116,11 +118,12 @@ fn a_collector_reads_by_itself_only_what_is_scheduled_for_this_kind_of_target() 
 fn a_schedule_sends_with_the_approval_of_its_build_only_what_has_one() {
     let baseline = recipe("engine", Log::Engine, &[DATABASE]);
     let question = Recipe { purpose: RecipePurpose::Investigation, ..baseline.clone() };
+    let both = Recipe { purpose: RecipePurpose::Both, ..baseline.clone() };
     assert!(!baseline.is_approved_baseline(), "nobody approved it");
     assert!(!question.is_approved_baseline());
-    let [baseline, question] = [baseline, question].map(approved);
-    assert!(baseline.is_valid() && question.is_valid());
-    assert!(baseline.is_approved_baseline());
+    let [baseline, question, both] = [baseline, question, both].map(approved);
+    assert!(baseline.is_valid() && question.is_valid() && both.is_valid());
+    assert!(baseline.is_approved_baseline() && both.is_approved_baseline());
     assert!(!question.is_approved_baseline(), "no schedule sends the answer to a question");
 }
 

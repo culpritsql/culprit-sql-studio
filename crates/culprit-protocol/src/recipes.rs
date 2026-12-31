@@ -209,13 +209,13 @@ impl<S: RecipeSelection> RecipeDescriptor<S, S::Scope, S::Work> {
     /// Whether the standard schedule reads this from such a target.
     pub fn is_scheduled_for(&self, target: &CollectionSubject) -> bool {
         let is_scheduled = |subject: &&RecipeSubject| **subject != RecipeSubject::DatabaseWhenAsked;
-        self.purpose == RecipePurpose::Baseline
+        self.purpose.serves(RecipePurpose::Baseline)
             && self.subjects.iter().filter(is_scheduled).any(|subject| subject.accepts(target))
     }
 
     /// Whether a schedule sends this with the approval of its build. Its reader checks the source against that first.
     pub fn is_approved_baseline(&self) -> bool {
-        self.purpose == RecipePurpose::Baseline && matches!(self.admission, RecipeAdmission::BuiltinSafety(_))
+        self.purpose.serves(RecipePurpose::Baseline) && matches!(self.admission, RecipeAdmission::BuiltinSafety(_))
     }
 }
 

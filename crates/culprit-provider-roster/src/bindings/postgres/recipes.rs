@@ -122,7 +122,7 @@ fn bounded_request(registration: &Registration, request: &CollectionRequest) -> 
 }
 
 fn guarded_baseline(registration: &Registration) -> bool {
-    registration.purpose == RecipePurpose::Baseline && registration.is_guarded()
+    registration.purpose.serves(RecipePurpose::Baseline) && registration.is_guarded()
 }
 pub(crate) fn is_guarded_baseline(request: &CollectionRequest) -> bool {
     REGISTRATIONS.iter().any(|registration| guarded_baseline(registration) && accepts(registration, request))

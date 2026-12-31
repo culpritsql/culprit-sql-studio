@@ -309,7 +309,7 @@ mod tests {
     /// comes from the engine's reads, never from the list that its adapter declares.
     #[cfg(feature = "collector")]
     fn belongs_to_the_default_schedule(recipe: &culprit_core::telemetry::RecipeDescriptor) -> bool {
-        recipe.purpose == culprit_protocol::RecipePurpose::Baseline
+        recipe.purpose.serves(culprit_protocol::RecipePurpose::Baseline)
             && matches!(recipe.admission, culprit_core::telemetry::RecipeAdmission::BuiltinSafety(_))
     }
 
@@ -519,7 +519,8 @@ mod builtin_safety_tests {
             let mut forged = policy.as_ref().clone();
             forged.templates_sha256 = digest(b"not-the-selected-reader");
             assert!(!registration.verify_builtin_safety(&forged).unwrap());
-            let subjects = if recipe.purpose == RecipePurpose::Baseline { recipe.subjects.as_slice() } else { &[] };
+            let subjects =
+                if recipe.purpose.serves(RecipePurpose::Baseline) { recipe.subjects.as_slice() } else { &[] };
             for subject in subjects {
                 let request = CollectionRequest {
                     subject: played_subject(registration.engine(), subject),

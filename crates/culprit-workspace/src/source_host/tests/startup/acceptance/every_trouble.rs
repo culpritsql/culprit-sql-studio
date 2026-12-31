@@ -66,7 +66,7 @@ const NOBODY_KNOWS: &str = "What was recorded doesn't show who or what is respon
 fn is_asked_by_itself(engine: &EngineId, read: &str) -> bool {
     let recipes = registry::declared(engine).unwrap().recipes;
     let recipe = recipes.iter().find(|recipe| recipe.id == read).unwrap_or_else(|| panic!("{engine:?} has no {read}"));
-    recipe.purpose == RecipePurpose::Baseline && !matches!(recipe.admission, RecipeAdmission::Unqualified)
+    recipe.purpose.serves(RecipePurpose::Baseline) && !matches!(recipe.admission, RecipeAdmission::Unqualified)
 }
 
 /// The reads that no standard schedule has, as far as a proof is written for what they show. Its test runs as soon as the

@@ -3,4 +3,4 @@
 /**
  * Scheduling purpose shared by native read declarations and their public recipe descriptors.
  */
-export type RecipePurpose = "baseline" | "investigation";
+export type RecipePurpose = "baseline" | "investigation" | "both";

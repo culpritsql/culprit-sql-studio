@@ -180,14 +180,14 @@ pub(super) fn qualification_issue(
         budget: CollectionBudget::default(),
     };
     let recipe =
-        recipes.iter().find(|recipe| recipe.purpose == RecipePurpose::Investigation && recipe.accepts(&request));
+        recipes.iter().find(|recipe| recipe.purpose.serves(RecipePurpose::Investigation) && recipe.accepts(&request));
     declared_issue(recipe)
 }
 
 /// The recipe that asks this question of the subject. None if nobody named its recipes, or if none of them does.
 fn recipe_for<'a>(assignment: &'a DiagnosticAssignment, selector: &RecipeSelector) -> Option<&'a RecipeDescriptor> {
     assignment.recipes.as_deref()?.iter().find(|recipe| {
-        recipe.purpose == RecipePurpose::Investigation
+        recipe.purpose.serves(RecipePurpose::Investigation)
             && recipe.selector == *selector
             && recipe.subjects.iter().any(|subject| subject.accepts(&assignment.subject))
     })

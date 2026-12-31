@@ -202,7 +202,7 @@ impl ProviderRegistration {
                     || !self
                         .recipes
                         .iter()
-                        .any(|recipe| recipe.purpose == RecipePurpose::Baseline && recipe.selector == *selector)
+                        .any(|recipe| recipe.purpose.serves(RecipePurpose::Baseline) && recipe.selector == *selector)
             })
         {
             return Err(Error::invalid(culprit_model::t!("engine.registry.invalid_qualification")));
@@ -219,7 +219,7 @@ impl ProviderRegistration {
     #[cfg(feature = "collector")]
     pub(crate) fn validate_profile(&self, request: &CollectionRequest, profile: &SourceProfileAdmission) -> Result<()> {
         let selected = self.recipes.iter().any(|recipe| {
-            recipe.purpose == RecipePurpose::Baseline && recipe.accepts(request) && profile.matches_recipe(recipe)
+            recipe.purpose.serves(RecipePurpose::Baseline) && recipe.accepts(request) && profile.matches_recipe(recipe)
         });
         let authority = match (profile.qualification(), profile.builtin_policy()) {
             (Some(receipt), None) => self.qualification_component() == Some(&receipt.component),

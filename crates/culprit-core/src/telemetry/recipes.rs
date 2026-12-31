@@ -126,13 +126,16 @@ impl RecipeSelection for RecipeSelector {
     }
 
     fn permits_policy(&self, purpose: RecipePurpose) -> bool {
-        match purpose {
+        let fits = |asked| match asked {
             RecipePurpose::Baseline => matches!(self, Self::Collection(collection) if !collection.is_local_output()),
-            RecipePurpose::Investigation => {
+            _ => {
                 !matches!(self, Self::Collection(_))
                     || SourceReadQuestion::all().any(|question| question.selector() == *self)
             }
-        }
+        };
+        [RecipePurpose::Baseline, RecipePurpose::Investigation]
+            .into_iter()
+            .all(|asked| !purpose.serves(asked) || fits(asked))
     }
 
     fn accepts_execution(&self, scope: &RecipeCostScope) -> bool {
@@ -156,7 +159,8 @@ impl RecipeSelection for RecipeSelector {
             (RecipePurpose::Baseline, RecipeCostScope::NativeRead(_) | RecipeCostScope::SharedResource { .. }) => {
                 self.permits_policy(purpose)
             }
-            (RecipePurpose::Baseline, _) => false,
+            // A receipt is for the one use that was measured.
+            (RecipePurpose::Baseline | RecipePurpose::Both, _) => false,
             (RecipePurpose::Investigation, RecipeCostScope::NativeRead(execution)) => self.matches_execution(execution),
             (RecipePurpose::Investigation, _) => matches!(self,Self::Focused(kind) if kind.rules().cost_receipt),
         };

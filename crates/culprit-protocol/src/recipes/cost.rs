@@ -65,7 +65,7 @@ impl<S: RecipeSelection> RecipeCostReceipt<S, S::Scope, S::Work> {
     pub fn matches_recipe(&self, recipe: &RecipeDescriptor<S, S::Scope, S::Work>) -> bool {
         self.recipe_id == recipe.id
             && self.recipe_version == recipe.version
-            && recipe.purpose == self.purpose
+            && recipe.purpose.serves(self.purpose)
             && recipe.selector == self.selector
             && self.tested_budget.fits_within(&recipe.budget)
             && self.qualified_subject().is_some_and(|subject| recipe.subjects.iter().any(|item| item.accepts(&subject)))

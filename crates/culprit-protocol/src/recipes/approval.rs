@@ -66,7 +66,7 @@ impl<S: RecipeSelection> BuiltinRecipeSafety<S> {
 
     /// The caller still authenticates the selected registration and the original source.
     pub fn matches_execution_scope(&self, scope: &S::Scope) -> bool {
-        self.is_valid() && self.purpose == RecipePurpose::Investigation && self.selector.accepts_execution(scope)
+        self.is_valid() && self.purpose.serves(RecipePurpose::Investigation) && self.selector.accepts_execution(scope)
     }
 
     pub fn matches_recipe(&self, recipe: &RecipeDescriptor<S, S::Scope, S::Work>) -> bool {

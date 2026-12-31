@@ -64,7 +64,7 @@ fn declared_read(recipe: &RecipeDescriptor) -> &'static CaptureRead {
 #[ignore = "asked by dev/measure_investigations.py"]
 fn declared_reads() {
     for recipe in declared() {
-        let kind = if recipe.purpose == RecipePurpose::Investigation { "INVESTIGATION" } else { "BASELINE" };
+        let kind = if recipe.purpose.serves(RecipePurpose::Investigation) { "INVESTIGATION" } else { "BASELINE" };
         println!("{kind} {} {}", recipe.id, declared_read(&recipe).fingerprint());
     }
 }

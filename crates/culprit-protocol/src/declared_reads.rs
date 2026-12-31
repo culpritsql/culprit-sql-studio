@@ -60,7 +60,7 @@ impl Repeats {
     /// A schedule takes its reads by their purpose. So a read that says how often it repeats can't be missing there.
     pub const fn assert_fits(self, purpose: RecipePurpose, has_own_dataset: bool) {
         assert!(
-            matches!(purpose, RecipePurpose::Baseline) != matches!(self, Self::WhenAsked),
+            purpose.serves(RecipePurpose::Baseline) != matches!(self, Self::WhenAsked),
             "a baseline says how often it repeats, and every other read only answers a question"
         );
         assert!(
@@ -143,7 +143,7 @@ pub struct ListedRead {
 pub const fn when_asked<const N: usize>(reads: &[ListedRead]) -> [&'static str; N] {
     let (mut ids, mut count, mut at) = ([""; N], 0, 0);
     while at < reads.len() {
-        if !matches!(reads[at].purpose, RecipePurpose::Baseline) {
+        if !reads[at].purpose.serves(RecipePurpose::Baseline) {
             ids[count] = reads[at].id;
             count += 1;
         }
@@ -156,7 +156,7 @@ pub const fn when_asked<const N: usize>(reads: &[ListedRead]) -> [&'static str; 
 pub const fn count_when_asked(reads: &[ListedRead]) -> usize {
     let (mut count, mut at) = (0, 0);
     while at < reads.len() {
-        count += !matches!(reads[at].purpose, RecipePurpose::Baseline) as usize;
+        count += !reads[at].purpose.serves(RecipePurpose::Baseline) as usize;
         at += 1;
     }
     count
