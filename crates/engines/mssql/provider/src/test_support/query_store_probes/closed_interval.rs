@@ -9,6 +9,13 @@ use culprit_model::{ObservationBounds, TelemetryInterval};
 use futures_util::FutureExt;
 use std::time::Duration;
 const MAX_INTERVAL_WAIT_MS: u64 = 60_000;
+/// How much of an interval the preparation needs, from its first statement to the second run of the procedure. It takes
+/// about a second, and a slow server gets more.
+const PREPARATION_MS: u64 = 20_000;
+/// An interval of Query Store begins with a minute of the server's clock.
+#[cfg(feature = "native-test-support")]
+const LEFT_OF_THE_MINUTE_SQL: &str =
+    "SELECT /* culprit */ 60000-DATEDIFF_BIG(millisecond,'19700101',SYSUTCDATETIME())%60000 AS remaining_ms";
 /// Several tests share a server, and their plans don't fit into one read. So Query Store forgets them first.
 /// Nobody knows any more what the flush at the end is for. It has been here since the first version of this test. The
 /// flush further below has a reason of its own.
@@ -64,6 +71,16 @@ pub struct IntervalTotals {
     pub wait_ms: i64,
 }
 
+/// If too little is left of this minute, the preparation begins in the next one. Otherwise the second run of the procedure
+/// could come into another interval than the first, and no count would have two rows.
+fn wait_for_room(remaining_ms: i64) -> Result<Duration> {
+    match u64::try_from(remaining_ms) {
+        Ok(left @ 1..PREPARATION_MS) => Ok(Duration::from_millis(left)),
+        Ok(PREPARATION_MS..=MAX_INTERVAL_WAIT_MS) => Ok(Duration::ZERO),
+        _ => Err(invalid_data()),
+    }
+}
+
 struct Window {
     interval: TelemetryInterval,
     wait: Duration,
@@ -99,18 +116,23 @@ pub async fn seed_closed_interval(
     let mut reader = ReadSession::new(
         fixture.pool.clone(),
         CollectionBudget {
-            max_queries: 7,
+            max_queries: 8,
             // The flushes write Query Store to the disk of the test server.
             statement_timeout_ms: SETUP_STATEMENT_TIMEOUT_MS,
-            // The other preparation, the end of the interval and what comes before and after them.
-            total_timeout_ms: SETUP_TOTAL_TIMEOUT_MS + MAX_INTERVAL_WAIT_MS as u32 + 30_000,
+            // The wait for a minute with enough room, the other preparation, the end of the interval and what comes before
+            // and after them.
+            total_timeout_ms: PREPARATION_MS as u32 + SETUP_TOTAL_TIMEOUT_MS + MAX_INTERVAL_WAIT_MS as u32 + 30_000,
             ..Default::default()
         },
     );
     let started = Instant::now();
     let outcome = AssertUnwindSafe(async {
         until_cancelled(cancellation, async {
-            reader.query(CONFIGURE, vec![], 1).await.map_err(ReadError::into_error)
+            reader.query(CONFIGURE, vec![], 1).await.map_err(ReadError::into_error)?;
+            let rows = reader.query(LEFT_OF_THE_MINUTE_SQL, vec![], 1).await.map_err(ReadError::into_error)?;
+            let [row] = rows.as_slice() else { return Err(invalid_data()) };
+            tokio::time::sleep(wait_for_room(signed_integer(row, "remaining_ms")?)?).await;
+            Ok(())
         })
         .await?;
         let originals =
@@ -175,8 +197,8 @@ pub async fn seed_closed_interval(
             "shutdown":shutdown_state(shutdown),"panicked":outcome.is_err(),"cancelled":cancellation.is_cancelled(),
             "error":outcome.as_ref().ok().and_then(|result|result.as_ref().err()).map(|error|error.code),
             "error_detail":outcome.as_ref().ok().and_then(|result|result.as_ref().err()).and_then(|error|error.detail),
-            "maximum_wait_ms":MAX_INTERVAL_WAIT_MS,"maximum_client_waits":1,"outside_source_measurement":true,
-            "setup":"owned-only one-minute Query Store configuration; existing one-row application seed; one exact native query-incarnation/interval lookup; one procedure, and its statement before and after a flush; one cancellable wait; the totals of the closed interval; no polling",
+            "maximum_wait_ms":MAX_INTERVAL_WAIT_MS,"maximum_client_waits":2,"outside_source_measurement":true,
+            "setup":"owned-only one-minute Query Store configuration; one look at the server's clock and one cancellable wait if its minute is nearly over; existing one-row application seed; one exact native query-incarnation/interval lookup; one procedure, and its statement before and after a flush; one cancellable wait; the totals of the closed interval; no polling",
             "production_admission":"unqualified"
         }),
     );
@@ -206,6 +228,16 @@ mod tests {
     use super::*;
     use crate::resources::test_support::replace;
     use crate::value::Val;
+    #[test]
+    fn the_preparation_waits_for_the_next_minute_if_too_little_is_left_of_this_one() {
+        for (left, waits) in [(60_000, 0), (20_000, 0), (19_999, 19_999), (1, 1)] {
+            assert_eq!(wait_for_room(left).unwrap(), Duration::from_millis(waits), "{left}");
+        }
+        for no_minute in [60_001, 0, -1] {
+            assert!(wait_for_room(no_minute).is_err(), "{no_minute}");
+        }
+    }
+
     #[test]
     fn native_interval_wait_is_finite_exact_and_never_rebinds_a_recycled_query_number() {
         let runtime_summary = culprit_mssql_knowledge::query_store::reads::fixture::summary_row();
