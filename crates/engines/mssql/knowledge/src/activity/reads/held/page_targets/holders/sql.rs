@@ -3,7 +3,8 @@ use crate::activity::reads::held::page_targets::sql::{TASK_COLUMNS, task_visibil
 use crate::activity::reads::held::sql as activity;
 use crate::activity::waiting_tasks;
 
-/// Only the original task slot and its natively reported blocking-task pointer are considered. Native DMVs
+/// Only the original task slot and its natively reported blocking-task pointer are considered. `@P6` is 0 if the question
+/// is about a request of a whole server. Native DMVs
 /// need not seek these predicates; this separately admitted profile remains cost-Unqualified.
 pub fn point(
     identity: IdentityDetail,
@@ -51,7 +52,7 @@ fn actors(availability: crate::activity::reads::held::page_server_reads::Availab
     format!(
         r#"SELECT {request},
  CASE WHEN r.request_id IS NULL THEN 1 ELSE 0 END AS no_current_request,
- CASE WHEN r.database_id=DB_ID() THEN 1 ELSE 5 END AS scope_basis,
+ {scope},
  {checks},selected.*,
  CONVERT(varchar(16),holder.task_address,2) AS holder_task_address,
  holder.session_id AS holder_session_id,holder.request_id AS holder_request_id,
@@ -64,6 +65,7 @@ LEFT JOIN sys.dm_exec_sessions s ON s.session_id=a.session_id
 LEFT JOIN sys.dm_exec_requests r ON r.session_id=a.session_id AND r.request_id=a.request_id
 LEFT JOIN sys.dm_exec_sessions b ON b.session_id=r.blocking_session_id"#,
         request = activity::request_columns(availability),
+        scope = activity::scope_of_request("@P6=0"),
         checks = crate::activity::reads::held::participants::CHECK_COLUMNS,
     )
 }

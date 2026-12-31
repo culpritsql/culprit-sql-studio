@@ -21,7 +21,7 @@ use crate::{
     safety::{Admission, DeclaredSql, activity::page_requests},
     statement_texts::MODULE_NAMES,
 };
-use culprit_model::{MeasurementScope, Result, derived_diagnosis::EvidenceUse};
+use culprit_model::{MeasurementScope, Result, SharedResourceKind, derived_diagnosis::EvidenceUse};
 use culprit_protocol::{
     RecipePurpose,
     activity::{ActivityLock, RequestPoint, RequestSession},
@@ -35,9 +35,9 @@ pub struct PageTaskHolders;
 impl DeclaredRecipe for PageTaskHolders {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.focused-page-task-holders"),
-        version: 7,
+        version: 9,
         purpose: RecipePurpose::Investigation,
-        subjects: &[RecipeSubject::Database],
+        subjects: &[RecipeSubject::Database, RecipeSubject::Shared(SharedResourceKind::Instance)],
         editions: &[],
         rights: rights::SERVER_STATE,
         without_rights: WithoutRights::Refused,
@@ -69,6 +69,8 @@ fn statements(admission: Admission) -> Vec<String> {
     let mut statements = page_requests(admission, sql::point);
     statements.push(participants::checks_with_tasks());
     statements.extend(mapped_pages(admission, 1));
+    statements.extend(tempdb_pages());
+    statements.extend(pages_elsewhere());
     statements
 }
 

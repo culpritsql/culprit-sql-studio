@@ -235,7 +235,8 @@ pub(crate) async fn question(
                     .ok_or_else(|| missing("no question about writers"))?
             }
             Focused::PageTaskHolders => {
-                let pages = Box::pin(captures.capture(page_tasks(&activity, &context)?, &cancellation)).await?;
+                let tasks = page_tasks(&activity, &context)?;
+                let pages = Box::pin(captures.capture_on_subject(tasks, subject.clone(), &cancellation)).await?;
                 let mut selected = Err(missing("no waiting task names the holder of its page"));
                 for (ordinal, record) in pages.records.iter().enumerate() {
                     let reference = pages.reference(ordinal)?;

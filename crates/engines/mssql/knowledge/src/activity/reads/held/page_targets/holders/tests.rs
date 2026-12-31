@@ -57,7 +57,7 @@ async fn holder_lookup() -> HolderLookup {
         key: culprit_model::plan::digest(b"native-holder-focus"),
         address: page.observed_address.unwrap(),
         task: page.task_wait.clone().unwrap(),
-        target: page.target.clone().unwrap(),
+        target: page.target.clone(),
         original_observed_until: page.observed_until.clone(),
     }
 }
@@ -80,7 +80,7 @@ async fn exact_reported_task_holder_is_distinct_from_parallel_waiter_and_uses_on
     assert_eq!(page.request.wait.as_ref().unwrap().native_type.as_deref(), Some("CXCONSUMER"));
     assert_eq!(page.task_wait.as_ref().unwrap().wait_type, "PAGELATCH_EX");
     assert!(ObservationBounds::new(&page.observed_until, &captured.observation.after.observed_at).is_some());
-    assert_eq!(page.target, Some(focus.target.clone()), "the first mapping remains its original native point");
+    assert_eq!(page.target, focus.target.clone(), "the first mapping remains its original native point");
     assert!(captured.observation.final_target.is_some());
     assert_eq!(native.query_count(), 15);
     let query = &native.session().calls[1];
@@ -272,7 +272,7 @@ async fn unknown_original_scope_and_invalid_locator_are_zero_io_and_budget_clamp
 #[tokio::test]
 async fn a_login_that_sees_no_objects_still_learns_who_holds_the_page() {
     let mut focus = holder_lookup().await;
-    hide_object(&mut focus.target);
+    hide_object(focus.target.as_mut().unwrap());
     let mut native = reader(without_objects(replies()));
     let observation = native.read_page_task_holders(&focus, native_wire_size).await.unwrap().read.observation;
     assert!(observation.is_valid());
@@ -306,7 +306,7 @@ async fn unavailable_final_index_name_preserves_raw_task_and_mapping_without_ori
     assert!(page.task_wait.is_some());
     assert!(page.is_valid());
     assert_eq!(page.resolution, PageWaitResolution::ObservedAtBothBounds);
-    assert_eq!(page.target, Some(focus.target.clone()), "the first mapping is an immutable native point");
+    assert_eq!(page.target, focus.target.clone(), "the first mapping is an immutable native point");
     let final_target = &captured.observation.final_target.as_ref().unwrap().target;
     assert!(final_target.object.as_ref().unwrap().index_name.is_none());
     assert!(final_target.writer_target_key().is_err());

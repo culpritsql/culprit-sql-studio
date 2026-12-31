@@ -56,7 +56,7 @@ impl Scenario {
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
                 epoch: focus.participant.epoch.clone(),
-                database_writable: Some(true),
+                database_writable: context.database_writable,
                 observed_from: focus.participant.original_observed_at.clone(),
                 at: focus.participant.original_observed_at,
                 observed_until: "2026-11-13T09:59:59.1Z".into(),
@@ -82,7 +82,7 @@ impl Scenario {
                     sources: vec![StateSourceCoverage::observed(page.source.clone(), 1, false)],
                 },
                 crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitTargetsScope {
-                    database_writable: Some(true),
+                    database_writable: context.database_writable,
                     original_activity: None,
                 }),
             ),

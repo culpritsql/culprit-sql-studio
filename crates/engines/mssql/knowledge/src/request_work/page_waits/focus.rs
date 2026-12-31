@@ -6,7 +6,7 @@ use crate::{
         MssqlFact,
         snapshot::{FactIn, OwnSource, RequestIn},
     },
-    request_work::asked_texts,
+    request_work::{asked_texts, participant::Place},
 };
 use culprit_mssql_portable::reports::focus::FocusSourceState;
 use culprit_protocol::{
@@ -68,7 +68,7 @@ impl<'a> MappedWait<'a> {
             && origin.target.engine() == crate::ID
             && matches!(origin.partition, SourcePartition::InstanceLocal { .. })
             && origin.partition.is_qualified()
-            && origin.database_writable.is_some()
+            && origin.database_writable.is_some() == origin.target.database().is_some()
     }
 
     fn new<N: RequestSession, L: ActivityLock>(
@@ -76,13 +76,15 @@ impl<'a> MappedWait<'a> {
         reference: &'a DiagnosticEvidenceRef,
         resource: &'a ObservedWaitResource,
         address: PageWaitAddress,
-        target: &'a MappedPageTarget,
+        target: Option<&'a MappedPageTarget>,
         task: Option<&MssqlPageTaskWait>,
     ) -> Option<Self> {
         let origin = participant.request_origin();
         (Self::accepts_waiter(origin, resource)
             && reference.is_valid()
-            && address.matches_focused_target(resource, target)
+            && (target.is_none() || origin.target.database().is_some())
+            && address.is_of(resource)
+            && target.is_none_or(|target| address.matches_focused_target(resource, target))
             && matches_page_receipt(&participant.parent, reference, origin.actor, resource, task))
         .then_some(Self { origin, reference, resource, address, target })
     }
@@ -118,11 +120,14 @@ impl<'a> MappedWait<'a> {
     }
 
     fn matches_target(&self, current: &MappedPageTarget) -> bool {
-        current.is_still(self.target) == Some(true)
+        self.target.is_some_and(|target| current.is_still(target) == Some(true))
     }
 
-    fn in_original_database<Request: PageWaitRequest>(&self, page: &PageWaitObservation<Request>) -> bool {
-        self.origin.target.database().is_some_and(|db| page.fits_database_lookup(&db.database))
+    fn in_original_place<Request: PageWaitRequest>(&self, page: &PageWaitObservation<Request>) -> bool {
+        Place::of(self.origin.target).is_some_and(|place| match place {
+            Place::Database(name) => page.fits_database_lookup(name),
+            Place::Server => place.holds(&page.request),
+        })
     }
 }
 

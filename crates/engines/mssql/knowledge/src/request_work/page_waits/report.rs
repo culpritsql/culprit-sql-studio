@@ -308,10 +308,8 @@ fn render<Request: PageWaitRequest>(
         if let Investigation::Content { explained, .. } = &case.investigation {
             details.push(explained.clone());
         }
-    } else if let Some(content) = observation.content() {
-        details.push(content.explain());
-        details.extend(observation.object_lookup().map(how_to_find_the_name));
-        details.extend(observation.how_owner_is_known(&content));
+    } else if let Some(page) = read_once(observation) {
+        details.extend(page);
     } else {
         details.push(Message::catalog(unresolved_message(observation.resolution), &[]));
     }
@@ -440,6 +438,15 @@ fn render_index_point(details: &mut Vec<Message>, point: &IndexPoint, wait: Wait
         }
         Some(PageIndexOperationRelation::CheckedTarget) | None => {}
     }
+}
+
+/// What a page is that was read only once, and how anybody knows it.
+fn read_once<Request>(observation: &PageWaitObservation<Request>) -> Option<Vec<Message>> {
+    let content = observation.content()?;
+    let mut details = vec![content.explain()];
+    details.extend(observation.object_lookup().map(how_to_find_the_name));
+    details.extend(observation.how_owner_is_known(&content));
+    Some(details)
 }
 
 fn object_detail(object: &culprit_mssql_portable::reports::page_waits::PageWaitObject) -> Message {

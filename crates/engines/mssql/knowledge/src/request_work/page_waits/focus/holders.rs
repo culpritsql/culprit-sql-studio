@@ -1,6 +1,7 @@
 use super::super::holders::{HolderLookup, MssqlPageTaskHolderPoint, PageTaskHolderObservation};
 use super::super::writers::PageWriterTargetState;
 use super::*;
+use crate::request_work::participant::Place;
 use culprit_protocol::activity::ACTIVITY_SESSIONS_SOURCE;
 use culprit_protocol::activity::ActivityRequestFocus;
 
@@ -51,6 +52,7 @@ impl TaskSelection<'_> {
         row: &PageTaskHolderObservation<Request>,
     ) -> bool {
         row.is_valid()
+            && (row.target_state != PageWriterTargetState::NotCompared || self.wait.target.is_none())
             && self.wait.contains_result(context, self.observed_until, &row.observed_from, &row.observed_until)
             && self.matches_current_page(row)
             && (row.target_state != PageWriterTargetState::ChangedTarget
@@ -64,21 +66,24 @@ impl TaskSelection<'_> {
             && [&row.before, &row.after].into_iter().all(|point| {
                 point.database_writable == context.database_writable
                     && point.holder.request.as_ref().is_none_or(|request| {
-                        self.wait.origin.target.database().is_some_and(|db| request.fits_database(&db.database))
+                        Place::of(self.wait.origin.target).is_some_and(|place| place.holds(&**request))
                     })
             })
     }
 
     fn changed_target(&self, current: &MappedPageTarget) -> bool {
-        current.is_still(self.wait.target) == Some(false)
+        self.wait.target.is_some_and(|target| current.is_still(target) == Some(false))
     }
 
     fn matches_current_page<Request: PageWaitRequest>(&self, row: &PageTaskHolderObservation<Request>) -> bool {
         let Some(page) = &row.page else {
-            return row.target_state != PageWriterTargetState::CurrentMapped;
+            return !matches!(
+                row.target_state,
+                PageWriterTargetState::CurrentMapped | PageWriterTargetState::NotCompared
+            );
         };
         page.request.key() == self.wait.origin.actor
-            && self.wait.in_original_database(page)
+            && self.wait.in_original_place(page)
             && same_sql_server_page(&page.resource, &self.task.resource)
             && page.observed_address == Some(self.wait.address)
             && (row.before.request != PageWaitRequestState::SameStatement
@@ -115,7 +120,12 @@ pub struct PageTaskHolderFocus<Row> {
     pub page: DiagnosticEvidenceRef,
     pub address: PageWaitAddress,
     pub task: MssqlPageTaskWait,
-    pub target: Box<MappedPageTarget>,
+    /// What the page belonged to. `None` if a poll of a whole server saw the wait: its connection has the catalog of one
+    /// database only. `None` too for a page of tempdb, and before SQL Server 2019. The server says who holds the page all
+    /// the same.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub target: Option<Box<MappedPageTarget>>,
     pub original_observed_until: String,
 }
 
@@ -135,14 +145,20 @@ impl<N: RequestSession, L: ActivityLock> PageTaskHolderFocus<RequestPoint<N, L>>
         if !self.participant.is_valid()
             || self.participant.statement_identity.is_none()
             || self.participant.source != ACTIVITY_SESSIONS_SOURCE
-            || self.participant.original.scope != ActivityScopeBasis::RequestDatabase
+            || !Place::of(&self.participant.target).is_some_and(|place| place.is_of(&self.participant.original))
         {
             return None;
         }
         let origin = self.participant.request_origin();
         let task = &self.task;
-        let wait =
-            MappedWait::new(&self.participant, &self.page, &task.resource, self.address, &self.target, Some(task))?;
+        let wait = MappedWait::new(
+            &self.participant,
+            &self.page,
+            &task.resource,
+            self.address,
+            self.target.as_deref(),
+            Some(task),
+        )?;
         let observed_until = self.original_observed_until.as_str();
         (task.is_valid()
             && task.matches_activity_key(origin.actor)

@@ -128,7 +128,7 @@ impl<Request> PageWaitObservation<Request> {
 }
 
 impl PageWaitRecheck {
-    fn ends_wait(&self) -> bool {
+    pub(crate) fn ends_wait(&self) -> bool {
         self.request.ends_wait(self.wait)
     }
 }

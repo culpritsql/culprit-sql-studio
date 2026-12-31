@@ -590,7 +590,7 @@ async fn synthesize_holders(case: PageTaskHolderCase, seq: u64) -> DerivedDiagno
         parent: Box::new(parent_ref.clone()),
         page: Box::new(page_ref.clone()),
         task: Box::new(focus_clone.task.clone()),
-        database_writable: focus_clone.participant.database_writable.unwrap(),
+        database_writable: focus_clone.participant.database_writable,
     }));
     let mut episode = DiagnosticEpisode::start(
         act_cap.source().diagnostic_scope().unwrap(),

@@ -7,7 +7,7 @@ pub mod sql;
 pub use declared::PageTaskHolders;
 
 use super::*;
-use crate::activity::reads::held::participants::Check;
+use crate::activity::reads::held::participants::{Check, matches_owner};
 use crate::activity::reads::held::{ActivityRecord, NativeStatement, RequestLocator};
 use crate::request_work::page_waits::holders::{
     HolderLookup, HolderRead as NativeHolderRead, HolderWireSize, NativeHolderObservation,
@@ -50,7 +50,11 @@ impl<R: SqlServerSession> ActivityReader<R> {
             return Err(invalid_data());
         }
         self.observed = true;
-        let initial = context::initial(self).await?;
+        self.select_census_scope(CensusScope::of_request(&focus.origin.as_origin())?);
+        let initial = match focus.origin.as_origin().target.shared() {
+            Some(server) => context::initial_of_a_server(self, server).await?,
+            None => context::initial(self).await?,
+        };
         validate_original_context(focus, &initial)?;
         let mut before = self.page_holder_point(focus).await?;
         if !initial.matches_initial(&before.frame) {
@@ -99,16 +103,17 @@ impl<R: SqlServerSession> ActivityReader<R> {
             after: first,
         };
         let mut optional_sql_failure = None;
-        if target_state == PageWriterTargetState::CurrentMapped
+        if target_state.is_still_the_page()
             && provisional.before.holder.relation == PageTaskHolderRelation::QualifiedRequest
         {
             let cap = statement_allowance(&provisional, &self.options.budget, wire_size)?;
             optional_sql_failure = self.enrich_holder(&mut before, cap).await?;
         }
-        let final_target = if target_state == PageWriterTargetState::CurrentMapped {
-            Some(self.recheck_holder_target(focus, &captured.guard).await?)
-        } else {
-            None
+        let final_target = match &focus.target {
+            Some(target) if target_state == PageWriterTargetState::CurrentMapped => {
+                Some(self.recheck_holder_target(focus, target, &captured.guard).await?)
+            }
+            _ => None,
         };
         if let Some((state, _, _)) = &final_target {
             target_state = *state;
@@ -123,7 +128,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         if !captured.guard.0.same_source(&final_context) {
             return Err(CollectionStop::SourceChanged.error());
         }
-        let context = captured.guard.0.authority.completed(&final_context.authority)?;
+        let context = self.census_scope.native_context(&captured.guard.0.authority, &final_context.authority)?;
         if !chronological(&[
             &context.observed_from,
             &before.frame.context.at,
@@ -190,13 +195,15 @@ impl<R: SqlServerSession> ActivityReader<R> {
                     SqlParameter::Integer(i64::from(focus.task.request_id)),
                     SqlParameter::Text(focus.task.task_address.clone()),
                     SqlParameter::Integer(i64::from(focus.task.execution_context_id)),
+                    SqlParameter::Integer(self.census_scope.native_parameter()),
                 ],
                 HOLDER_POINT_ROWS,
             )
             .await
             .map_err(ReadError::into_error)
             .map_err(refused)?;
-        HolderRead::decode(&rows, focus, &self.host, self.port, self.options.identity, self.io.engine())
+        let (host, scope) = (&self.host, &self.census_scope);
+        HolderRead::decode(&rows, focus, host, self.port, self.options.identity, self.io.engine(), scope)
     }
 
     async fn enrich_holder(&mut self, point: &mut HolderRead, cap: u32) -> Result<Option<SourceFailure>> {
@@ -219,6 +226,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
     async fn recheck_holder_target(
         &mut self,
         focus: &HolderLookup,
+        original: &MappedPageTarget,
         guard: &PageWaitGuard,
     ) -> Result<(PageWriterTargetState, Option<MappedPageTarget>, String)> {
         let address = PageAddress {
@@ -233,17 +241,18 @@ impl<R: SqlServerSession> ActivityReader<R> {
             return Err(invalid_data());
         }
         let current = mapped_target(&guard.0, header)?;
-        Ok((current.state_since(&focus.target), Some(current), header.observed_at.clone()))
+        Ok((current.state_since(original), Some(current), header.observed_at.clone()))
     }
 }
 
 fn validate_native_focus(focus: &HolderLookup) -> Result<()> {
     let origin = focus.origin.as_origin();
-    if !focus.address.matches_focused_target(&focus.task.resource, &focus.target)
-        || origin.target.database().is_none()
+    let of_a_database = origin.target.database().is_some();
+    // What the page belonged to was compared when the question was made.
+    if !focus.address.is_of(&focus.task.resource)
         || !matches!(origin.partition, SourcePartition::InstanceLocal { .. })
         || origin.partition.member().is_none()
-        || origin.database_writable.is_none()
+        || origin.database_writable.is_some() != of_a_database
         || origin.statement_identity.and_then(RequestLocator::from_identity).is_none()
     {
         return Err(invalid_data());
@@ -264,20 +273,24 @@ fn validate_original_context(focus: &HolderLookup, initial: &context::LookupCont
 
 fn target_state(focus: &HolderLookup, page: Option<&NativePageWait>) -> PageWriterTargetState {
     let Some(page) = page else { return PageWriterTargetState::NoLongerObserved };
-    let Some(target) = &page.target else { return PageWriterTargetState::Unavailable };
-    target.state_since(&focus.target)
+    let Some(original) = &focus.target else {
+        let waited = [&page.before_check, &page.after_check].into_iter().flatten().all(|check| !check.ends_wait());
+        return if waited { PageWriterTargetState::NotCompared } else { PageWriterTargetState::NoLongerObserved };
+    };
+    page.target.as_ref().map_or(PageWriterTargetState::Unavailable, |target| target.state_since(original))
 }
 
 fn final_target_state(mapped: PageWriterTargetState, check: &PageWaitRecheck) -> PageWriterTargetState {
     use PageWaitRelation::{Different, NoLongerObserved, OriginalObserved, Unqualified};
     use PageWaitRequestState::{Changed, Missing, SameStatement, Unverified};
+    use PageWriterTargetState::{CurrentMapped, NotCompared};
     match (mapped, check.request, check.wait) {
-        (PageWriterTargetState::CurrentMapped, SameStatement, OriginalObserved) => mapped,
-        (PageWriterTargetState::CurrentMapped, Missing | Changed, _)
-        | (PageWriterTargetState::CurrentMapped, SameStatement, Different | NoLongerObserved) => {
+        (CurrentMapped | NotCompared, SameStatement, OriginalObserved) => mapped,
+        (CurrentMapped | NotCompared, Missing | Changed, _)
+        | (CurrentMapped | NotCompared, SameStatement, Different | NoLongerObserved) => {
             PageWriterTargetState::NoLongerObserved
         }
-        (PageWriterTargetState::CurrentMapped, _, _)
+        (CurrentMapped | NotCompared, _, _)
         | (PageWriterTargetState::NoLongerObserved, Unverified, _)
         | (PageWriterTargetState::NoLongerObserved, SameStatement, OriginalObserved | Unqualified) => {
             PageWriterTargetState::Unavailable

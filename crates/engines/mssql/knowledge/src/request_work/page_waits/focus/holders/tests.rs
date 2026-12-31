@@ -187,7 +187,14 @@ fn a_holder_is_asked_for_only_while_a_task_waits_for_a_known_page_of_a_database(
     assert!(page.supports_task_holders(&context.target));
     let shared = shared_target(page.target.as_ref().unwrap(), "2026-11-13T10:00:00Z", "2026-11-13T10:00:01Z");
     let PageTargetScope::SharedResource { context: server } = &shared.scope else { panic!("{:?}", shared.scope) };
-    assert!(!page.supports_task_holders(&server.target), "a server and no database");
+    assert!(!page.supports_task_holders(&server.target), "the request was looked for in one database");
+    let mut of_a_server = page.clone();
+    of_a_server.request.scope = ActivityScopeBasis::InstanceMember;
+    (of_a_server.target, of_a_server.resolution) = (None, PageWaitResolution::ReadOnce);
+    assert!(of_a_server.supports_task_holders(&server.target), "a server needs no name of the page");
+    assert!(!of_a_server.supports_task_holders(&context.target));
+    of_a_server.statement_identity = None;
+    assert!(!of_a_server.supports_task_holders(&server.target), "nobody saw the task wait twice");
     let without = |change: fn(&mut NativePageWait)| {
         let mut page = page.clone();
         change(&mut page);

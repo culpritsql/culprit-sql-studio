@@ -186,7 +186,7 @@ pub(crate) async fn holder_focus() -> PageTaskHolderFocus {
         page: reference,
         address: page.observed_address.unwrap(),
         task: page.task_wait.clone().unwrap(),
-        target: page.target.clone().unwrap(),
+        target: page.target.clone(),
         original_observed_until: page.observed_until.clone(),
     };
     assert!(focus.is_valid());

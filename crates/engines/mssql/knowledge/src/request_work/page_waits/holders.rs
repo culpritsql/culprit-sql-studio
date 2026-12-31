@@ -152,7 +152,7 @@ impl<Request: RequestObservation> MssqlPageTaskHolder<Request> {
             && self.request.as_ref().is_none_or(|row| {
                 row.is_valid()
                     && row.key().request.is_some()
-                    && row.scope() == ActivityScopeBasis::RequestDatabase
+                    && works_there(row.scope())
                     && row.statement_identity().is_some()
                     && self.task.as_ref().is_some_and(|task| task.matches_activity_key(row.key()))
             })
@@ -309,6 +309,7 @@ impl<Request: PageWaitRequest> PageTaskHolderObservation<Request> {
     pub fn is_valid(&self) -> bool {
         let Some(bounds) = ObservationBounds::new(&self.observed_from, &self.observed_until) else { return false };
         let before_task = self.page.as_ref().and_then(|page| page.task_wait.as_ref());
+        let of_a_server = self.measured_in() == MeasurementScope::Server;
         valid_digest(&self.focus_key)
             && bounds.contains(&self.before.observed_at)
             && bounds.contains(&self.after.observed_at)
@@ -320,7 +321,7 @@ impl<Request: PageWaitRequest> PageTaskHolderObservation<Request> {
                     && page
                         .target
                         .as_ref()
-                        .is_none_or(|target| matches!(target.scope, PageTargetScope::RequestDatabase))
+                        .is_none_or(|target| of_a_server || matches!(target.scope, PageTargetScope::RequestDatabase))
                     && before_task.is_some()
                     && bounds.contains(&page.observed_from)
                     && bounds.contains(&page.observed_until)
@@ -343,6 +344,14 @@ impl<Request: PageWaitRequest> PageTaskHolderObservation<Request> {
                         .zip(self.final_target.as_ref())
                         .is_some_and(|(target, check)| check.target.is_still(target) == Some(true))
                 }))
+    }
+
+    /// Whether the question was about a request of one database or of a whole server.
+    pub fn measured_in(&self) -> MeasurementScope {
+        match self.before.database_writable {
+            Some(_) => MeasurementScope::Database,
+            None => MeasurementScope::Server,
+        }
     }
 
     pub fn key(&self) -> Result<String> {
@@ -397,7 +406,8 @@ mod tests {
         assert!(!validates_scope_header(1, &[], Some(true), Some(true), earlier, later));
         assert!(!validates_scope_header(1, &two, Some(true), Some(true), earlier, later));
         assert!(!validates_scope_header(1, &complete, Some(true), Some(true), earlier, later));
-        assert!(!validates_scope_header(1, &incomplete, None, None, earlier, later));
+        assert!(validates_scope_header(1, &incomplete, None, None, earlier, later), "a server has no role");
+        assert!(!validates_scope_header(1, &incomplete, None, Some(true), earlier, later));
         assert!(!validates_scope_header(1, &incomplete, Some(true), Some(false), earlier, later));
         assert!(!validates_scope_header(1, &incomplete, Some(true), Some(true), later, earlier));
     }

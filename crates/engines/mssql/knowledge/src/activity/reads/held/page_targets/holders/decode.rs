@@ -9,6 +9,8 @@ use crate::row::{boolean, decode_row, optional_counter, optional_text};
 
 pub struct HolderRead {
     pub frame: ActivityFrame,
+    /// Whether the database takes writes. `None` for a whole server.
+    role: Option<bool>,
     pub task: Option<MssqlPageTaskWait>,
     /// Whether the login has the right that SQL Server documents for tasks. It may show some without it.
     pub documented: bool,
@@ -29,6 +31,7 @@ impl HolderRead {
         port: u16,
         identity: crate::activity::reads::held::IdentityDetail,
         engine: culprit_model::Engine,
+        asked: &CensusScope,
     ) -> Result<Self> {
         if rows.is_empty() || rows.len() >= HOLDER_POINT_ROWS {
             return Err(invalid_data());
@@ -117,6 +120,7 @@ impl HolderRead {
             return Err(invalid_data());
         }
         Ok(Self {
+            role: context.writable.filter(|_| asked.is_database()),
             frame: ActivityFrame { context, records: record.into_iter().collect() },
             task,
             documented,
@@ -186,7 +190,7 @@ impl HolderRead {
         let retain_owner = relation == PageTaskHolderRelation::QualifiedRequest;
         let point = MssqlPageTaskHolderPoint {
             observed_at: self.frame.context.at.clone(),
-            database_writable: self.frame.context.writable,
+            database_writable: self.role,
             request: checked.request,
             wait: checked.wait,
             holder: MssqlPageTaskHolder {

@@ -2,8 +2,8 @@
 //! The caller authenticates the page receipt and the original frame independently.
 use super::{PageCapture, holders::PageTaskHolderFocus, writers::PageWaitWriterFocus};
 use crate::request_work::page_waits::{PageWaitObservation, invalid, writers::PageWaitWriterRequest};
-use crate::rights;
-use culprit_model::{ActivityScopeBasis, ObservationBounds, Result, error::SourceRefusal};
+use crate::{request_work::participant::Place, rights};
+use culprit_model::{ObservationBounds, Result, error::SourceRefusal};
 use culprit_protocol::{
     DiagnosticEvidenceRef, SourcePartition,
     activity::{
@@ -74,7 +74,8 @@ where
         return Ok(part.unwrap_or(MissingIdentity::Member).into());
     }
     let role = source.observed_role()?;
-    if frame.native().database_writable.is_none() || role.is_none() {
+    // Only a database has a role.
+    if target.database().is_some() && (frame.native().database_writable.is_none() || role.is_none()) {
         return Ok(FocusPlan::Unavailable(Issue::EvidenceUnavailable));
     }
     if frame.context().target != *target
@@ -100,7 +101,7 @@ where
     let Some(page_statement) = page.waiting_statement() else {
         return Ok(MissingIdentity::Statement.into());
     };
-    if original.scope != ActivityScopeBasis::RequestDatabase || page_statement != statement {
+    if !Place::of(target).is_some_and(|place| place.is_of(original)) || page_statement != statement {
         return Err(culprit_model::locate_error!(invalid()));
     }
     Ok(match ActivityRequestFocus::from_original(frame.source(), original, parent)? {

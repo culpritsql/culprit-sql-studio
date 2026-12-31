@@ -301,6 +301,8 @@ fn target_state(state: PageWriterTargetState) -> Message {
         PageWriterTargetState::CurrentMapped => message!("view.page_writers.target.current"),
         PageWriterTargetState::NoLongerObserved => message!("view.page_writers.target.gone"),
         PageWriterTargetState::ChangedTarget => message!("view.page_writers.target.changed"),
-        PageWriterTargetState::Unavailable => message!("view.page_writers.target.unavailable"),
+        PageWriterTargetState::NotCompared | PageWriterTargetState::Unavailable => {
+            message!("view.page_writers.target.unavailable")
+        }
     }
 }

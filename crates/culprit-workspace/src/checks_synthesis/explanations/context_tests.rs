@@ -324,7 +324,7 @@ fn task_episode(original: &NativeProjection<'_>, page: &NativeProjection<'_>) ->
             parent: Box::new(parent),
             page: Box::new(page_reference.clone()),
             task: Box::new(task.clone()),
-            database_writable: true,
+            database_writable: Some(true),
         })),
         culprit_model::UtcInstant::parse(&task.observed_at).unwrap(),
         page_reference,
@@ -348,7 +348,7 @@ async fn each_reopened_task_prerequisite_checks_the_native_role_before_a_holder_
     else {
         panic!()
     };
-    *database_writable = !*database_writable;
+    *database_writable = database_writable.map(|writable| !writable);
     let forged = DiagnosticEpisode::start(
         authentic.scope.clone(),
         substituted,

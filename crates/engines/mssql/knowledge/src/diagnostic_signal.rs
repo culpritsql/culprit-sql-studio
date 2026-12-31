@@ -112,7 +112,10 @@ signals! {
             parent: Box<DiagnosticEvidenceRef>,
             page: Box<DiagnosticEvidenceRef>,
             task: Box<MssqlPageTaskWait>,
-            database_writable: bool,
+            /// `None` for a wait that a poll of a whole server saw.
+            #[serde(skip_serializing_if = "Option::is_none")]
+            #[ts(optional)]
+            database_writable: Option<bool>,
         } = pages::PAGE_TASK_WAIT,
     }
 }

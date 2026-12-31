@@ -361,7 +361,7 @@ fn a_waiting_task_is_known_by_the_page_that_was_read_with_it() {
         parent: Box::new(focus.participant.parent.clone()),
         page: Box::new(focus.page.clone()),
         task: Box::new(focus.task.clone()),
-        database_writable: true,
+        database_writable: Some(true),
     };
     assert!(signal.is_valid() && signal.contended().is_none());
     assert_eq!(question(&signal), "task-page");

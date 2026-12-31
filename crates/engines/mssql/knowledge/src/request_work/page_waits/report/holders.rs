@@ -47,7 +47,10 @@ where
         return Err(locate_error!(invalid()));
     }
     let mut report = render_report(focus.page.clone(), focus.key()?, observation, source);
-    report.limitations.extend(super::known_by_numbers(&focus.target, report.target_state));
+    let target = focus.target.as_deref();
+    report
+        .limitations
+        .extend(target.into_iter().flat_map(|target| super::known_by_numbers(target, report.target_state)));
     Ok(report)
 }
 
@@ -99,7 +102,7 @@ fn render_report<Request: RequestObservation>(
 }
 
 fn summary<Request: RequestObservation>(row: &PageTaskHolderObservation<Request>) -> ReportText {
-    if row.target_state != PageWriterTargetState::CurrentMapped {
+    if !row.target_state.is_still_the_page() {
         return match row.target_state {
             PageWriterTargetState::NoLongerObserved => ReportText::from(message!("view.page_holders.summary.gone")),
             PageWriterTargetState::ChangedTarget => ReportText::from(message!("view.page_holders.summary.changed")),

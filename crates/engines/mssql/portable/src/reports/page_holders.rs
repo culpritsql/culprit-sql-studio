@@ -114,7 +114,16 @@ pub enum PageWriterTargetState {
     CurrentMapped,
     NoLongerObserved,
     ChangedTarget,
+    /// The question was about a whole server, which has the page's catalog for one database only. The task still waited for
+    /// the same page, so who holds it is known all the same.
+    NotCompared,
     Unavailable,
+}
+impl PageWriterTargetState {
+    /// Whether the wait at the end was still the one for the original page.
+    pub fn is_still_the_page(self) -> bool {
+        matches!(self, Self::CurrentMapped | Self::NotCompared)
+    }
 }
 
 /// Whether the later native request still matches the originally observed generation and statement identity.

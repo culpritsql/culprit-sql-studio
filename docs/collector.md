@@ -870,6 +870,9 @@ cases every other question and incident goes on.
 The answer about the holder names the request that held the page, its login, application and host, its statement, and
 how long the task had waited by then. SQL Server doesn't tell since when a request holds a page. The answer is also one
 point in time, so it doesn't prove that this request caused the whole wait.
+After a poll of a whole server, the request can work in any of its databases, and the connection has the catalog of
+only one. The server names who holds a page all the same. The answer then says what the page belonged to when Culprit
+read it once, and doesn't compare that at both looks.
 
 The SQL Server shared-tempdb reader separately verifies the native instance, process, tempdb and selected files.
 The affected request keeps its application database; the mapped page keeps its shared-resource owner. Scans reuse

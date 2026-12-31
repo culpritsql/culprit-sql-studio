@@ -474,7 +474,7 @@ pub fn holder() -> (PageTaskHolderFocus<MssqlActivityPoint>, NativeReadContext, 
         page: reference,
         address: original_page.observed_address.unwrap(),
         task: task.clone(),
-        target: original_page.target.clone().unwrap(),
+        target: original_page.target.clone(),
         original_observed_until: original_page.observed_until.clone(),
     };
     context.observed_from = "2026-11-13T10:01:00Z".into();
