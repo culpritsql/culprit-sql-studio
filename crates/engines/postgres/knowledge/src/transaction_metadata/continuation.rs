@@ -2,7 +2,7 @@
 //! The collector supplies the cooldown. Eligibility uses the native clocks of the two observations.
 use super::{
     POSTGRES_TRANSACTION_METADATA_SOURCE, PostgresTransactionMetadata, TransactionMetadataAnswer,
-    TransactionMetadataWait, prerequisite::PostgresPrerequisite,
+    TransactionMetadataWait,
 };
 use culprit_model::{ObservationBounds, SourceState, identity::BlockingRequestState};
 use culprit_protocol::{

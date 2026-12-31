@@ -8,7 +8,7 @@ use culprit_model::{ActivityKey, error::Result, identity::NativeIdentity};
 use culprit_postgres_host::native::capture::TransactionRequest;
 #[cfg(test)]
 use culprit_postgres_host::native::capture::{FocusedReader, ReadEndpoint};
-use culprit_postgres_knowledge::transaction_metadata::prerequisite::PostgresPrerequisite;
+use culprit_postgres_knowledge::source_question::PostgresPrerequisite;
 use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_read::{FrozenSource, bind_profiled_source};
 

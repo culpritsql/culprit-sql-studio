@@ -10,7 +10,9 @@ use culprit_pgwire::{
 };
 use culprit_pgwire_host::scripted_rows::{Fields, all_differences, one, rows_of};
 use culprit_postgres_host::native::recipes::Route;
-use culprit_postgres_knowledge::transaction_metadata::{TransactionMetadataWait, prerequisite::PostgresPrerequisite};
+use culprit_postgres_knowledge::{
+    source_question::PostgresPrerequisite, transaction_metadata::TransactionMetadataWait,
+};
 use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_postgres_provider::native_test_support::{inspection::held_connector, troubles::troubles};
 use culprit_protocol::{ActivityWaitClass, CollectionBudget, CollectionSubject, connection::ConnectionSpec};

@@ -17,8 +17,9 @@
 use culprit_core::telemetry::{EngineSignal, IncidentJournal};
 use culprit_postgres_knowledge::diagnostic_signal::PostgresDiagnosticSignal;
 use culprit_postgres_knowledge::facts::PostgresFact;
+use culprit_postgres_knowledge::source_question::PostgresAnswer;
 use culprit_postgres_knowledge::transaction_metadata::{
-    PostgresAnswer, PostgresSlruChange, PostgresSlruKind, SlruOriginal, TransactionMetadataWait,
+    PostgresSlruChange, PostgresSlruKind, SlruOriginal, TransactionMetadataWait,
     report::{self, TransactionMetadataReport},
 };
 

@@ -17,10 +17,8 @@ use ts_rs::TS;
 
 mod answer;
 pub mod continuation;
-mod followups;
 mod incident;
-pub mod prerequisite;
-pub use answer::{PostgresAnswer, TransactionMetadataAnswer};
+pub use answer::TransactionMetadataAnswer;
 pub use incident::SlruOriginal;
 pub mod report;
 mod slru_comparison;

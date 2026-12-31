@@ -1,12 +1,14 @@
 //! A continuation may supply shared counters. Only the original point can identify
 //! transaction candidates, and neither a cache overflow nor xmin proves a causal statement.
 use super::{
-    PostgresAnswer, PostgresSlruChange, PostgresTransactionMetadata, SlruEndpoint, TransactionActor,
-    TransactionMetadataAnswer, invalid, prerequisite::PostgresPrerequisite, report,
+    PostgresSlruChange, PostgresTransactionMetadata, SlruEndpoint, TransactionActor, TransactionMetadataAnswer,
+    invalid, report,
 };
 use crate::{
-    diagnostic_signal::PostgresDiagnosticSignal, facts::PostgresFact, family::activity_point::BackendSample,
-    source_question::PostgresQuestion,
+    diagnostic_signal::PostgresDiagnosticSignal,
+    facts::PostgresFact,
+    family::activity_point::BackendSample,
+    source_question::{PostgresAnswer, PostgresPrerequisite, PostgresQuestion},
 };
 use culprit_model::{
     ActivityKey, Result, SourceState,

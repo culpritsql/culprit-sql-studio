@@ -18,9 +18,8 @@ use culprit_model::{
 use culprit_postgres_knowledge::diagnostic_signal::PostgresDiagnosticSignal;
 use culprit_postgres_knowledge::{
     retention::{RetentionCoverage, RetentionSnapshot, RetentionSourceCoverage},
-    transaction_metadata::{
-        POSTGRES_TRANSACTION_METADATA_SOURCE, PostgresAnswer, PostgresSlruKind, PostgresTransactionMetadata,
-    },
+    source_question::PostgresAnswer,
+    transaction_metadata::{POSTGRES_TRANSACTION_METADATA_SOURCE, PostgresSlruKind, PostgresTransactionMetadata},
 };
 use culprit_postgres_portable::capture::PostgresDataset;
 use culprit_postgres_portable::capture::PostgresQuestion;

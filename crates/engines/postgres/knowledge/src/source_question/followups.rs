@@ -1,11 +1,13 @@
 //! When PostgreSQL's question about transaction metadata is due, what justifies it and what its answer says.
-use super::{
-    PostgresAnswer, PostgresTransactionMetadata, TransactionActor, TransactionMetadataAnswer,
-    continuation::TransactionMetadataContinuation, prerequisite::PostgresPrerequisite,
-};
+use super::{PostgresAnswer, PostgresPrerequisite, PostgresQuestion};
 use crate::{
-    diagnostic_signal::PostgresDiagnosticSignal, facts::PostgresFact, family::activity_point::BackendSample,
-    source_question::PostgresQuestion,
+    diagnostic_signal::PostgresDiagnosticSignal,
+    facts::PostgresFact,
+    family::activity_point::BackendSample,
+    transaction_metadata::{
+        PostgresTransactionMetadata, TransactionActor, TransactionMetadataAnswer,
+        continuation::TransactionMetadataContinuation,
+    },
 };
 use culprit_model::Result;
 use culprit_protocol::{

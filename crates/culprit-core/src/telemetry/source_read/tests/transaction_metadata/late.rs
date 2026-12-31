@@ -6,9 +6,7 @@ use super::{
 };
 use crate::telemetry::{CollectionDescription, DiagnosticEpisode, ExportedRecord};
 use culprit_model::{NativeActivityIdentity, SourceState};
-use culprit_postgres_knowledge::{
-    family::activity::statement_identity, transaction_metadata::prerequisite::PostgresPrerequisite,
-};
+use culprit_postgres_knowledge::{family::activity::statement_identity, source_question::PostgresPrerequisite};
 use culprit_protocol::{DiagnosticEvidenceRef, diagnostic_revision::Recurrence};
 
 const QUESTION: SourceReadQuestion = SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata);

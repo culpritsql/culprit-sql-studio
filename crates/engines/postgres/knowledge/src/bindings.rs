@@ -26,9 +26,9 @@ fn export_engine_declarations() {
     PostgresSettingsAcquisitionGap::export(&config).unwrap();
     PostgresSettingsAdviceLimit::export(&config).unwrap();
     crate::transaction_metadata::TransactionMetadataAnswer::export(&config).unwrap();
-    crate::transaction_metadata::PostgresAnswer::export(&config).unwrap();
+    crate::source_question::PostgresAnswer::export(&config).unwrap();
     crate::transaction_metadata::continuation::TransactionMetadataContinuation::<()>::export(&config).unwrap();
-    crate::transaction_metadata::prerequisite::PostgresPrerequisite::<()>::export(&config).unwrap();
+    crate::source_question::PostgresPrerequisite::<()>::export(&config).unwrap();
     crate::transaction_metadata::report::TransactionMetadataReport::export(&config).unwrap();
     crate::transaction_metadata::TransactionMetadataWait::export(&config).unwrap();
     crate::replication::PostgresReplicationGauge::export(&config).unwrap();

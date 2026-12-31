@@ -15,9 +15,10 @@ use culprit_model::{
     t,
 };
 use culprit_postgres_knowledge::diagnostic_signal::PostgresDiagnosticSignal;
+use culprit_postgres_knowledge::source_question::PostgresAnswer;
 use culprit_postgres_knowledge::{
     retention::{CleanupHorizon, RetentionHorizon, RetentionObservation, RetentionTransactionContext},
-    transaction_metadata::{PostgresAnswer, PostgresTransactionMetadata, TransactionMetadataWait, report},
+    transaction_metadata::{PostgresTransactionMetadata, TransactionMetadataWait, report},
 };
 use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_protocol::{ActivityBlockingStatus, DiagnosticLifecycle, collector_fleet::ActivityPolicy};

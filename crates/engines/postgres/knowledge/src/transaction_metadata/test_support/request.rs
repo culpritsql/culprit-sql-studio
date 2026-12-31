@@ -19,8 +19,8 @@ use culprit_protocol::{
     },
 };
 
-pub(in crate::transaction_metadata) struct Backend(BackendSample);
-pub(in crate::transaction_metadata) type Point = RequestPoint<Backend, PostgresLockPoint>;
+pub(crate) struct Backend(BackendSample);
+pub(crate) type Point = RequestPoint<Backend, PostgresLockPoint>;
 
 impl NativeSessionDetails for Backend {
     fn fits_engine(&self, engine: &EngineId) -> bool {
@@ -78,7 +78,7 @@ impl RequestSession for Backend {
     }
 }
 
-pub(in crate::transaction_metadata) fn continuation(previous_key: String) -> TransactionMetadataContinuation<Point> {
+pub(crate) fn continuation(previous_key: String) -> TransactionMetadataContinuation<Point> {
     let at = "2026-11-15T10:01:00.000003Z";
     let row = cache_row_at(Some("0"), Some("false"), at);
     let mut frame = activity::ActivityFrame::of(at.into(), vec![activity::decode_row(row, "16384").unwrap()]);

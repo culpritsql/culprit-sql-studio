@@ -1,7 +1,12 @@
 //! A transaction metadata question and its one permitted continuation retain the same
 //! native request, statement and wait mechanism. A new receipt does not change those facts.
-use super::{TransactionMetadataWait, continuation::TransactionMetadataContinuation};
-use crate::{diagnostic_signal::PostgresDiagnosticSignal, source_question::PostgresQuestion};
+use super::PostgresQuestion;
+use crate::{
+    diagnostic_signal::PostgresDiagnosticSignal,
+    transaction_metadata::{
+        TransactionMetadataAnswer, TransactionMetadataWait, continuation::TransactionMetadataContinuation,
+    },
+};
 use culprit_model::{ActivityKey, NativeIdentity, i18n::Message};
 use culprit_protocol::{
     CollectionTarget, DiagnosticEvidenceRef, NativeRecordIdentity, TelemetryStream,
@@ -74,16 +79,12 @@ impl<N: RequestSession, L: ActivityLock> PostgresPrerequisite<RequestPoint<N, L>
             .is_some_and(|(key, statement, mechanism)| self.participant() == (key, Some(statement), mechanism))
     }
 
-    pub fn follows_initial(&self, initial: Option<(&Self, &super::TransactionMetadataAnswer)>) -> bool {
+    pub fn follows_initial(&self, initial: Option<(&Self, &TransactionMetadataAnswer)>) -> bool {
         self.continuation()
             .is_none_or(|continuation| initial.is_some_and(|(original, answer)| continuation.follows(original, answer)))
     }
 
-    pub fn due_after(
-        &self,
-        initial: Option<(&Self, &super::TransactionMetadataAnswer)>,
-        cooldown_seconds: u32,
-    ) -> bool {
+    pub fn due_after(&self, initial: Option<(&Self, &TransactionMetadataAnswer)>, cooldown_seconds: u32) -> bool {
         self.continuation().is_none_or(|continuation| {
             initial.is_some_and(|(original, answer)| continuation.due(original, answer, cooldown_seconds))
         })
@@ -166,7 +167,7 @@ impl<N: RequestSession, L: ActivityLock> PostgresPrerequisite<RequestPoint<N, L>
 
 impl<Row> PostgresPrerequisite<Row> {
     /// The stored proof determines which observation the reader and incident history start from.
-    pub(super) fn starting_point(&self) -> StartsFrom {
+    pub(crate) fn starting_point(&self) -> StartsFrom {
         match self {
             Self::ObservedTransactionMetadataWait { .. } => StartsFrom::First,
             Self::ObservedNextTransactionMetadataWait { .. } => StartsFrom::Latest,

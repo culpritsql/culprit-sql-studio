@@ -14,9 +14,8 @@ use culprit_pgwire_host::QueryRead;
 use culprit_portable_roster::engine_ids;
 use culprit_postgres_knowledge::{
     retention::RetentionCoverage,
-    transaction_metadata::{
-        TransactionMetadataWait, continuation::TransactionMetadataContinuation, prerequisite::PostgresPrerequisite,
-    },
+    source_question::PostgresPrerequisite,
+    transaction_metadata::{TransactionMetadataWait, continuation::TransactionMetadataContinuation},
 };
 use culprit_postgres_portable::capture::PostgresDataset;
 use culprit_postgres_portable::capture::PostgresQuestion;
