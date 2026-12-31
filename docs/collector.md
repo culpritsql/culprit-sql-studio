@@ -1545,6 +1545,8 @@ memory at its limit, and statements that the server ended. Beside a busy workloa
 node and 3.8 seconds in a cluster of 18, and up to 0.6 seconds of the node's CPU. Two of its questions go to all nodes. One
 that hangs keeps them waiting for up to five seconds, whatever the limit of a statement says, and the rest of the read stays
 complete meanwhile.
+If the node has no free processor for such a long time that a statement reaches its limit, the read can fail as a whole. The
+collector says so, and the next one asks again five minutes later.
 
 `yugabyte.operational` was measured on YugabyteDB 2025.2 and 2026.1, and the other reads on 2026.1. Both releases get the
 same limits.
