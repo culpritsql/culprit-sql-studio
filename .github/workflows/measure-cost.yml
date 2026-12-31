@@ -1,0 +1,44 @@
+name: Measured cost
+on:
+  push:
+    branches: [ci/measure-cost]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CULPRIT_KEYCHAIN: off
+jobs:
+  measure:
+    name: Machine ${{ matrix.machine }} ${{ matrix.options }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - machine: 1
+            options: ''
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: 1.100.1
+      - name: The machine, and its SQL Server image
+        run: |
+          nproc; free -g | head -2; grep -m1 "model name" /proc/cpuinfo; stat -fc %T /sys/fs/cgroup
+          mkdir -p "$RUNNER_TEMP/out"
+      - name: The script
+        run: python3 -B dev/mysql_read_cost.py "$RUNNER_TEMP/out/script.json" --image mariadb:10.11 --sizes small --rounds 2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: cost-${{ matrix.machine }}
+          path: ${{ runner.temp }}/out
+          retention-days: 5
