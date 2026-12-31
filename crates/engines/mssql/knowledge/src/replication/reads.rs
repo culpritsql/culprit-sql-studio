@@ -144,7 +144,7 @@ pub async fn local_secondary<R: SqlServerSession>(
     owner.require_run()?;
     // The caller knows from the database itself that it takes no writes.
     let writable = Some(false);
-    if !crate::replication::permits_local_recovery(owner.activity.edition, owner.activity.major, writable) {
+    if !crate::replication::permits_local_recovery(owner.activity.edition, writable) {
         return Err(CollectionStop::SourceUnavailable.error());
     }
     let (part, at) =

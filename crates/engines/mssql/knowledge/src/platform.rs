@@ -227,7 +227,7 @@ impl SqlServerVersion {
     }
 }
 
-/// The list of schema locks and local recovery were read on this server only.
+/// The list of schema locks was read on this server only.
 pub const fn qualified_enterprise_2022(edition: i64, major: u32) -> bool {
     edition == ENGINE_EDITION_ENTERPRISE && major == 16
 }

@@ -589,19 +589,16 @@ const SOMEBODY: &str = "somebody";
 const A_COLLECTOR: &str = "a collector";
 
 /// What not every release answers that Microsoft maintains: who asks, the reads, where nobody gets an answer, and why.
-const NOT_ON: &[(&str, &[&str], &[i64], &str)] = &[
-    (
-        SOMEBODY,
-        &[
-            "mssql.focused-page-wait-writers",
-            "mssql.focused-shared-tempdb-page-wait",
-            "mssql.shared-tempdb-page-wait-targets",
-        ],
-        &[14],
-        "SQL Server 2019 is the first one that says what a page belongs to",
-    ),
-    (SOMEBODY, &["mssql.readable-secondary-recovery"], &[14, 15, 17], "only a secondary of SQL Server 2022 was asked"),
-];
+const NOT_ON: &[(&str, &[&str], &[i64], &str)] = &[(
+    SOMEBODY,
+    &[
+        "mssql.focused-page-wait-writers",
+        "mssql.focused-shared-tempdb-page-wait",
+        "mssql.shared-tempdb-page-wait-targets",
+    ],
+    &[14],
+    "SQL Server 2019 is the first one that says what a page belongs to",
+)];
 
 /// The live jobs ask a server only what its release answers, so they don't notice that a read refuses the release.
 #[tokio::test]

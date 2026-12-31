@@ -20,7 +20,7 @@ pub use declared::ReadableSecondaryRecovery;
 fn validate_native(owner: &Context, scope: &CensusScope) -> Result<()> {
     // On a whole server, each look at the replica says whether the database of the request takes writes.
     let writable = if scope.is_database() { owner.activity.writable } else { Some(false) };
-    if !crate::replication::permits_local_recovery(owner.activity.edition, owner.activity.major, writable) {
+    if !crate::replication::permits_local_recovery(owner.activity.edition, writable) {
         return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
     }
     owner.require_server()?;

@@ -214,8 +214,9 @@ pub fn hyperscale_sql(limit: usize, database_id: u32) -> String {
     )
 }
 
-pub const fn permits_local_recovery(edition: i64, major: u32, writable: Option<bool>) -> bool {
-    crate::platform::qualified_enterprise_2022(edition, major) && matches!(writable, Some(false))
+/// Only Enterprise has secondaries that somebody can read. If a release lacks something, the read says it.
+pub const fn permits_local_recovery(edition: i64, writable: Option<bool>) -> bool {
+    edition == crate::platform::ENGINE_EDITION_ENTERPRISE && matches!(writable, Some(false))
 }
 
 pub fn confirms_local_secondary(
@@ -329,11 +330,9 @@ mod tests {
 
     #[test]
     fn readable_secondary_recovery_requires_matching_role_and_platform_evidence() {
-        assert!(permits_local_recovery(3, 16, Some(false)));
-        for (edition, major, writable) in
-            [(3, 15, Some(false)), (8, 16, Some(false)), (3, 16, None), (3, 16, Some(true))]
-        {
-            assert!(!permits_local_recovery(edition, major, writable));
+        assert!(permits_local_recovery(3, Some(false)));
+        for (edition, writable) in [(2, Some(false)), (8, Some(false)), (3, None), (3, Some(true))] {
+            assert!(!permits_local_recovery(edition, writable));
         }
         assert!(confirms_local_secondary(Some(false), Some(true), Some(false), Some(2)));
         for (local, primary, role) in [
