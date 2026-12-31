@@ -15,7 +15,10 @@ use crate::source_host::tests::startup::{
 use culprit_core::telemetry::RecipeAdmission;
 use culprit_mssql::{
     activity::reads::held::memory,
-    native_failures::reads::fixture::{database_ring, database_session, error_xml},
+    native_failures::reads::{
+        database_target_sql,
+        fixture::{database_ring, database_session, error_xml},
+    },
     row::{NativeRow, Val},
     sql_parameter::SqlParameter,
 };
@@ -231,12 +234,12 @@ async fn with_one_hour_of(trouble: Work) -> Server {
     server
 }
 
-/// Its event session has these events in memory.
+/// Its event session has these events in memory. The session for the history of deadlocks is another one.
 fn with_a_log(events: Answers) -> Server {
     let mut server = Server::new(SHOP, vec![]);
     server.scripts = vec![
         Script { recipe: FAILURES, asks: |_, sql| sql.contains("has_attention"), answers: event_session },
-        Script { recipe: FAILURES, asks: |_, sql| sql.contains("target_xml"), answers: events },
+        Script { recipe: FAILURES, asks: |_, sql| sql == database_target_sql(), answers: events },
     ];
     server
 }

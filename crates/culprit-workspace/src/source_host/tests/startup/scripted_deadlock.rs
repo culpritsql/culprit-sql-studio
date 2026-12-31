@@ -32,12 +32,13 @@ impl ScriptedDeadlock {
         edition: i64,
         now: DateTime<Utc>,
     ) -> Option<Vec<NativeRow>> {
+        let now_there = || text(now.format("%Y-%m-%dT%H:%M:%S%.6fZ").to_string());
         let row = if sql.contains("AS edition,DB_NAME() AS db,") {
-            let observed_at = now.format("%Y-%m-%dT%H:%M:%S%.6fZ").to_string();
-            NativeRow::of(&[("edition", Val::Int(edition)), ("db", text(database)), ("observed_at", text(observed_at))])
+            NativeRow::of(&[("edition", Val::Int(edition)), ("db", text(database)), ("observed_at", now_there())])
         } else if sql.contains("s.dropped_event_count") {
             let seen = deadlocks.iter().filter(|deadlock| deadlock.at <= now).zip(1..);
-            target(&seen.map(|(deadlock, sequence)| deadlock.event(database, sequence)).collect::<Vec<_>>())
+            let ring = target(&seen.map(|(deadlock, sequence)| deadlock.event(database, sequence)).collect::<Vec<_>>());
+            replace(&ring, &[("counted_at", now_there())])
         } else if sql.contains("sys.database_event_session_actions") {
             replace(&configuration(), &[("maximum_events", Val::Int(256))])
         } else {
