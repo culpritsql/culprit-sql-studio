@@ -4,6 +4,7 @@ use super::super::{SystemHealthEventTarget, XelEventBatch, bounded_budget};
 use super::*;
 use crate::event_files::histories::{brief, none_goes_wrong};
 use crate::event_files::played::{FileServer, Finds, Happened, Kind, Meanwhile, at, shown};
+use crate::event_files::walk::Compares;
 use chrono::TimeDelta;
 use culprit_mssql_portable::plan::MssqlExtendedEventKind;
 use culprit_protocol::CollectionBudget;

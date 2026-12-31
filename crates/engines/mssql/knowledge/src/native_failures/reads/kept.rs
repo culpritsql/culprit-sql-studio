@@ -3,7 +3,7 @@
 use super::{FAILURES, Room, decode_single_event, read_back_to, utc};
 use crate::event_files::{
     Log,
-    walk::{self, Compares, Found, Learned, Next, Steps, Walk, Walker},
+    walk::{self, Found, Learned, Next, Steps, Walk, Walker},
 };
 use crate::session::SqlServerSession;
 use chrono::{DateTime, Utc};
@@ -181,7 +181,7 @@ impl List {
     #[cfg(any(test, feature = "native-test-support"))]
     pub(super) fn without_times() -> Self {
         let mut list = Self::default();
-        list.learned.compares = Compares::Wrong;
+        list.learned.compares = walk::Compares::Wrong;
         list
     }
 
