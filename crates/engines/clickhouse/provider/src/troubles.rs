@@ -362,6 +362,7 @@ fn trouble(kind: &'static str, shown_by: &'static str, wrong: Wrong) -> Trouble 
         who: &[],
         left_out: None,
         asks: &[],
+        log: None,
         // Each report has the last quarter of an hour of a log, so that much longer it still shows the trouble.
         stages: [20 * MINUTE, 20 * MINUTE, 45 * MINUTE],
         start: Box::new(move |clock| Box::pin(start(wrong, clock))),

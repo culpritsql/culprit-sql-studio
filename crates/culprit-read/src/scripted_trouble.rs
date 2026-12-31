@@ -70,6 +70,16 @@ pub struct Trouble {
     /// enough for several reads, and what comes and goes is only over after a quiet time.
     pub stages: [Duration; 3],
     pub start: Box<dyn FnOnce(Clock) -> Starting + Send>,
+    /// The server's own log, if only its files show the trouble.
+    pub log: Option<ScriptedLog>,
+}
+
+/// What a server writes to its log, once a minute.
+#[derive(Clone, Copy)]
+pub struct ScriptedLog {
+    /// As a person names the format in the configuration of the collector.
+    pub format: &'static str,
+    pub entries: fn(Moment) -> String,
 }
 
 pub type Starting = Pin<Box<dyn Future<Output = Running> + Send>>;

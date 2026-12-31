@@ -3470,9 +3470,21 @@ events, CPU utilization, application parameters and executed plans are not inven
 
 ### Scheduled PostgreSQL log pickup
 
-A collector with the PostgreSQL provider can read an authorized local JSON or CSV feed. Assign a shared
-PostgreSQL instance to a fleet target, give it an explicit snapshot schedule with dataset `native-failures`,
-and bind the target ID in the top-level collector configuration.
+PostgreSQL shows some troubles only in its server log: a failed statement, and who ran it. No query returns them without
+extra rights, so the collector reads the log's files. It needs to run where it can read them, for example on the server
+itself or with the log folder mounted read-only.
+
+Let the server write a JSON log, which PostgreSQL has since version 15, or a CSV log. Its times have to be in UTC, because
+the collector leaves out an entry whose time zone it doesn't know:
+
+```ini
+logging_collector = on
+log_destination = 'jsonlog'
+log_timezone = 'UTC'
+```
+
+Assign a shared PostgreSQL instance to a fleet target, give it an explicit snapshot schedule with the dataset
+`native-failures`, and name the folder and the files in the top-level collector configuration:
 
 ```json
 {
@@ -3480,19 +3492,37 @@ and bind the target ID in the top-level collector configuration.
     {
       "target": "orders-primary-logs",
       "stream": "orders-primary-json",
-      "inventory": "/mnt/orders-pg-logs/rotation.json",
+      "files": { "folder": { "path": "/var/log/postgresql", "names": "postgresql-*.json" } },
       "decoder": { "engine": "postgres", "format": "json" }
     }
   ]
 }
 ```
 
-The mount supplies a rotation inventory alongside the files. PostgreSQL's `current_logfiles` identifies the
-files currently open. A shipper or rotation process that observes each segment supplies the ordered history,
-the native instance identity from the target's `subject.resource`, and the RFC 3339 PostgreSQL postmaster
-start time for each segment. Obtain that generation from `pg_postmaster_start_time()` on the bound instance.
-Choose `json`, `csv13` for the PostgreSQL 13 CSV layout, or `csv` for the PostgreSQL 14+ layout.
+`names` is the name of a file, in which `*` stands for any characters. Choose `json`, or `csv` for a CSV log.
 [PostgreSQL logging formats and rotation](https://www.postgresql.org/docs/18/runtime-config-logging.html)
+
+- The folder and the names come only from this configuration. The collector reads regular files directly in this folder, and
+  follows a link only to a file in the same folder.
+- The first read starts with the newest file. Later reads go on where the last one stopped, and read a file to its end
+  before the next one. The order comes from the time of the first entry of each file, not from its name.
+- Entries from before the server's last start are left out, because nobody knows which run wrote them. The collector learns the
+  start from its other reads of the same connection: the polls of a database, or the state of the whole server. Until the
+  first answer the log waits, so a connection that is only used for the log can't read a folder.
+- One read handles up to 8 MiB of one file, within the budget of the schedule, and an entry can have 256 KiB.
+- The coverage says what was left out: entries of an earlier run, entries without a time zone, entries that can't be read,
+  older files, and the rest of a file that was gone or overwritten before the collector had read it.
+
+#### A list of the files instead of the folder
+
+If something else moves the files, for example a shipper that copies them to another machine, it can keep a rotation
+inventory beside them. Use `"files": { "inventory": "/mnt/orders-pg-logs/rotation.json" }`. The inventory vouches for the order of
+the files and for the run of the server that wrote each of them. So the collector stops at a gap in it, and doesn't need to
+poll the server.
+
+PostgreSQL's `current_logfiles` identifies the files currently open. The process that observes each segment supplies the
+ordered history, the native instance identity from the target's `subject.resource`, and the RFC 3339 PostgreSQL postmaster
+start time for each segment. Obtain that generation from `pg_postmaster_start_time()` on the bound instance.
 
 ```json
 {
@@ -3518,7 +3548,7 @@ available until its sealed end has been accepted. Keep records from distinct ser
 segments. The producer owns the inventory and the append-only files. The collector needs read access to
 that directory. An explicit route used exclusively for files can run with only saved connection metadata.
 
-One scheduled read handles one bounded page in one segment. It checks up to 1 MiB of input under the
+One scheduled read of an inventory handles one bounded page in one segment. It checks up to 1 MiB of input under the
 configured collection budget, with at most 1,024 examined records and a 64 KiB native record limit. It
 rereads the consumed bytes on the same handle before publishing. The inventory is limited to 128 KiB and
 256 listed segments. A partial record waits for more bytes. A malformed record, replacement file, or

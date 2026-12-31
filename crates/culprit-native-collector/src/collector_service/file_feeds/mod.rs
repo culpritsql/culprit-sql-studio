@@ -1,7 +1,8 @@
 //! Explicit external sources reuse ordinary fleet admission, immutable capture files and delivery.
 
 use culprit_model::{
-    coverage::StateSourceCoverage,
+    UtcInstant,
+    coverage::{StateSourceCoverage, UnreadFiles, UnreadLog},
     error_detail::CollectionStop,
     identity::{SharedResourceIdentity, SharedResourceKind},
     plan::digest,
@@ -14,6 +15,7 @@ use culprit_protocol::{
 mod decoder;
 #[cfg(any(test, feature = "test-support"))]
 pub mod fixture;
+mod folder;
 mod segments;
 #[cfg(test)]
 mod tests;
@@ -30,17 +32,18 @@ use culprit_model::{Error, error::Result, plan::NativeLogLimits};
 use culprit_protocol::connection_control::AttemptPurpose;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Component, PathBuf};
+use std::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
 pub use decoder::Decoder;
+pub use folder::{LogFiles, LogFolder};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FileFeedConfig {
     pub target: String,
     pub stream: String,
-    pub inventory: PathBuf,
+    pub files: LogFiles,
     pub decoder: Decoder,
 }
 
@@ -60,9 +63,7 @@ impl FileFeedConfig {
         let CollectionSubject::Shared { resource } = &target.subject else {
             return Err(invalid());
         };
-        if !self.inventory.is_absolute()
-            || self.inventory.file_name().is_none()
-            || self.inventory.components().any(|part| matches!(part, Component::ParentDir))
+        if !self.files.is_valid()
             || !label(&self.stream)
             || !resource.is_valid()
             || resource.engine != *self.decoder.engine()
@@ -125,6 +126,8 @@ fn invalid() -> culprit_model::error::Error {
 pub(super) struct Assignments {
     file_only: BTreeSet<String>,
     feeds: BTreeMap<CollectionKey, BoundFeed>,
+    /// When the server of each connection started, as its last answer reported.
+    starts: Mutex<BTreeMap<String, UtcInstant>>,
 }
 
 #[derive(Clone)]
@@ -184,6 +187,15 @@ impl Assignments {
         Ok(())
     }
 
+    /// A log in the server's own folder can hold entries of earlier runs, so its reader has to know when this run began. The
+    /// last known start stays in use while the server doesn't answer, so that the reason for that can still be read.
+    pub(super) fn heard(&self, connection: &str, answer: &CollectionManifest) {
+        let Some(at) = answer.description.as_ref().and_then(CollectionDescription::server_started_at) else { return };
+        if let (false, Ok(mut starts)) = (self.feeds.is_empty(), self.starts.lock()) {
+            starts.insert(connection.to_owned(), at.clone());
+        }
+    }
+
     pub fn file_only(&self, connection: &str) -> bool {
         self.file_only.contains(connection)
     }
@@ -207,10 +219,13 @@ impl Assignments {
         }
         let mut source_work = SourceWorkState::NotStarted;
         let result = async {
+            let started_at = self.starts.lock().map_err(|_| invalid())?.get(connection).cloned();
+            if started_at.is_none() && matches!(feed.config.files, LogFiles::Folder(_)) {
+                return Err(CollectionStop::SourceNotReady.error());
+            }
             let authority = host.publication(connection, &feed.route)?;
-            let workers = host.workers();
-            feed.capture(workers, connection, request, outbox, cancellation, admission, &mut source_work, authority)
-                .await
+            let page = Page { connection, request, started_at, admission };
+            feed.capture(host.workers(), page, outbox, cancellation, &mut source_work, authority).await
         }
         .await;
         let (result, diagnostic) = match result {
@@ -221,19 +236,25 @@ impl Assignments {
     }
 }
 
+/// Which page is asked for, and what allows it.
+struct Page<'a> {
+    connection: &'a str,
+    request: &'a CollectionRequest,
+    started_at: Option<UtcInstant>,
+    admission: &'a FleetSourceAdmission<'a>,
+}
+
 impl BoundFeed {
-    #[allow(clippy::too_many_arguments)] // The feed shares source admission and settlement with the fleet.
     async fn capture(
         &self,
         workers: &impl SourceWorkers,
-        connection: &str,
-        request: &CollectionRequest,
+        page: Page<'_>,
         outbox: &mut Outbox,
         cancellation: &CancellationToken,
-        admission: &FleetSourceAdmission<'_>,
         source_work: &mut SourceWorkState,
         authority: impl SourcePublication,
     ) -> Result<crate::collector::capture::CaptureResult> {
+        let Page { connection, request, started_at, admission } = page;
         if cancellation.is_cancelled() {
             return Err(CollectionStop::Cancelled.error());
         }
@@ -247,7 +268,7 @@ impl BoundFeed {
         let lease = outbox
             .reserve_saved_connection(connection, request, route, revision, engine, AttemptPurpose::FileFeed)
             .await?;
-        let limits = limits(&request.budget);
+        let limits = limits(&request.budget, &self.config.files);
         let window = match admission.start.admit(&request.budget).await {
             Ok(window) => window,
             Err(error) => {
@@ -266,7 +287,7 @@ impl BoundFeed {
                     return Err(CollectionStop::Cancelled.error());
                 }
                 authority.recheck()?;
-                let page = segments::read(&feed, previous, limits)?;
+                let page = segments::read(&feed, previous, started_at, limits)?;
                 if tokio::time::Instant::now() >= window.finish_before() {
                     return Err(CollectionStop::TimedOut.error());
                 }
@@ -301,8 +322,10 @@ impl BoundFeed {
         epoch: &str,
         started: chrono::DateTime<chrono::Utc>,
         count: usize,
+        left_out: UnreadFiles,
     ) -> Result<CollectionDescription> {
         let count = u32::try_from(count).map_err(|_| invalid())?;
+        let left_out = Some(left_out).filter(|left_out| !left_out.is_empty()).map(UnreadLog::Files);
         Ok(CollectionDescription {
             source: range.source_id(),
             target: CollectionTarget::Shared(self.resource.clone()),
@@ -317,7 +340,9 @@ impl BoundFeed {
                     records: count,
                     observed_from: started.to_rfc3339(),
                     observed_until: culprit_collector::clock::now().to_rfc3339(),
-                    sources: vec![StateSourceCoverage::collected(NATIVE_FAILURES.into(), count)],
+                    sources: vec![
+                        StateSourceCoverage::collected(NATIVE_FAILURES.into(), count).with_unread_log(left_out),
+                    ],
                 },
                 header: Some(SnapshotCaptureHeader::FileFeed(Box::new(range))),
                 scope: None,
@@ -326,8 +351,12 @@ impl BoundFeed {
     }
 }
 
-fn limits(budget: &CollectionBudget) -> NativeLogLimits {
-    let defaults = NativeLogLimits::default();
+fn limits(budget: &CollectionBudget, files: &LogFiles) -> NativeLogLimits {
+    let defaults = match files {
+        LogFiles::Inventory(_) => NativeLogLimits::default(),
+        // A server can write a lot between two reads.
+        LogFiles::Folder(_) => NativeLogLimits::portable_events(),
+    };
     let input_bytes = defaults.input_bytes.min(budget.total_bytes as usize);
     let record_bytes = defaults.record_bytes.min(input_bytes);
     NativeLogLimits {

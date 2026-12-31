@@ -8,6 +8,7 @@
 
 mod csv;
 mod failure;
+mod follow;
 mod json;
 mod kind;
 mod record;
@@ -17,11 +18,11 @@ pub mod words;
 
 pub use culprit_model::plan::{NativeLogIssue, NativeLogLimits, NativeLogProblem};
 pub use failure::{LogFailure, OwnDeadlock, native_identifier, native_text, process_id};
+pub use follow::follow;
 pub use kind::FailureKind;
 pub use record::LogRecord;
 
-use culprit_model::error::Result;
-use culprit_protocol::own_logs::{LogPage, LogRecords, PageRows, SuppliedLog};
+use culprit_protocol::own_logs::{LogRecords, SuppliedLog};
 
 /// CSV log columns are positional. Require the declared layout instead of inferring a layout from row contents.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,6 +35,29 @@ pub enum StructuredFormat {
     Csv,
 }
 impl StructuredFormat {
+    /// The time of the first record. Both logs begin with it.
+    pub fn began(self, file: &[u8]) -> Option<&str> {
+        const LONGEST: usize = 64;
+        let time = match self {
+            Self::Json => file.strip_prefix(b"{\"timestamp\":\"")?.split(|byte| *byte == b'"').next()?,
+            Self::Csv13 | Self::Csv => file.split(|byte| *byte == b',').next()?,
+        };
+        let time = std::str::from_utf8(time).ok().filter(|time| time.len() <= LONGEST)?;
+        // The zone behind the seconds can have any name.
+        failure::qualified_timestamp(&format!("{} UTC", time.get(..19)?)).map(|_| time)
+    }
+
+    /// Where the record at the beginning of `input` ends, whatever is in it.
+    fn end_of_record(self, input: &[u8]) -> Option<usize> {
+        // A line break within quotes belongs to a value of the CSV log, and a quote within them is written twice.
+        let mut is_quoted = false;
+        let end = input.iter().position(|byte| {
+            is_quoted ^= self != Self::Json && *byte == b'"';
+            *byte == b'\n' && !is_quoted
+        });
+        end.map(|line_break| line_break + 1)
+    }
+
     /// The columns of the CSV layout, by the names that the JSON log has for them.
     pub fn columns(self) -> &'static [&'static str] {
         if self == Self::Csv13 { &record::CSV_FIELDS[..24] } else { &record::CSV_FIELDS }
@@ -181,67 +205,4 @@ pub fn decode_supplied<Own: OwnDeadlock, Job>(
         }
         Err(problem) => LogRecords::unread(problem),
     }
-}
-
-/// The failures of a page and the bytes that its records take, up to the first record that can't be read. A record from
-/// before the server's start means that the file is another one.
-fn decode_page<Own: OwnDeadlock>(
-    page: &LogPage<'_>,
-    format: StructuredFormat,
-) -> Result<(Vec<LogFailure<Own>>, usize)> {
-    use culprit_model::error_detail::CollectionStop;
-
-    let LogPage { bytes, limits, last, epoch } = *page;
-    let invalid = || CollectionStop::InvalidPage.error();
-    let started = culprit_model::parse_utc_instant(epoch).map_err(|_| invalid())?;
-    let parse_with = |limits| {
-        if last {
-            match parse_sealed_page(bytes, format, limits) {
-                Err(NativeLogProblem::InvalidUtf8) => parse_prefix(bytes, format, limits),
-                page => page,
-            }
-        } else {
-            parse_prefix(bytes, format, limits)
-        }
-        .map_err(|_| invalid())
-    };
-    let page = parse_with(limits)?;
-    let mut first_issue = page.batch.issues.first().map(|issue| issue.position);
-    let mut observations = Vec::new();
-    for row in page.batch.records {
-        if first_issue.is_some_and(|position| row.position >= position) {
-            break;
-        }
-        let position = row.position;
-        let Ok(row) = row.into_failure::<Own>() else {
-            first_issue = Some(position);
-            break;
-        };
-        // Native log clocks may truncate fractional seconds. Only an earlier whole second contradicts
-        // the rotation producer's generation witness.
-        if let Some(at) = &row.timestamp_utc
-            && culprit_model::parse_utc_instant(at).map_err(|_| invalid())?.timestamp() < started.timestamp()
-        {
-            return Err(CollectionStop::SourceChanged.error());
-        }
-        observations.push(row);
-    }
-    let consumed = match first_issue {
-        Some(0) => return Err(invalid()),
-        Some(position) => parse_with(NativeLogLimits { records: position as usize, ..limits })?.consumed_bytes,
-        None if page.consumed_bytes == 0 && page.batch.stopped.is_some() => return Err(invalid()),
-        None => page.consumed_bytes,
-    };
-    Ok((observations, consumed))
-}
-
-/// The failures of a page, each under the key of its place in the page.
-pub fn follow<Own: OwnDeadlock, Fact>(
-    page: &LogPage<'_>,
-    format: StructuredFormat,
-    fact: impl Fn(Box<LogFailure<Own>>) -> Fact,
-) -> Result<PageRows<Fact>> {
-    let (rows, bytes) = decode_page(page, format)?;
-    let keyed = |row: LogFailure<Own>| Ok((row.key()?, fact(Box::new(row))));
-    Ok(PageRows { rows: rows.into_iter().map(keyed).collect::<Result<_>>()?, bytes })
 }

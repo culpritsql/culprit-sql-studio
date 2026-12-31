@@ -95,6 +95,19 @@ async fn a_read_of_the_whole_server_notices_that_another_one_answers_at_its_end(
     }
 }
 
+/// Nobody polls a whole server by itself. A new start ends what lived in the old process, and a reader of the server's log
+/// needs it too.
+#[tokio::test]
+async fn a_read_of_the_whole_server_says_once_when_it_was_started() {
+    let scopes = reread(180_000, [true, true], 1, "192.0.2.8").await.scopes;
+    let started = scopes.iter().filter_map(|scope| match scope {
+        SnapshotScope::Available { server_started_at, .. } => server_started_at.clone(),
+        _ => None,
+    });
+    let at = UtcInstant::parse(&metadata(180_000).started_at).unwrap();
+    assert_eq!(started.collect::<Vec<_>>(), [Box::new(at)]);
+}
+
 #[tokio::test]
 async fn memory_coverage_distinguishes_a_cut_page_from_losing_permission_after_the_read() {
     for (permission, rows, expected_complete) in [(true, 1, true), (true, 2, false), (false, 1, false)] {

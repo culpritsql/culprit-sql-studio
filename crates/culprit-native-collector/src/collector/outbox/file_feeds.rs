@@ -132,6 +132,7 @@ mod tests {
                 offset: 3,
                 anchor: digest(b"abc"),
                 sealed: false,
+                began: None,
             },
         };
         let source = CollectionDescription {

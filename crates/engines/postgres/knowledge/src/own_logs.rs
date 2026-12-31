@@ -6,7 +6,7 @@ use crate::{
     redact::redact_log_failures,
 };
 use culprit_model::AdviceDisclosure;
-use culprit_protocol::own_logs::{LogFormat, LogNames, OwnLogs};
+use culprit_protocol::own_logs::{Follow, LogFormat, LogNames, OwnLogs};
 
 #[cfg(test)]
 mod tests;
@@ -23,17 +23,26 @@ where
         LogFormat {
             names: LogNames { format: "postgres-json", option: "json", extension: None, source: SOURCE },
             read: |log| decode_supplied(log, StructuredFormat::Json),
-            follow: Some(|page| follow(page, StructuredFormat::Json, Self::PostgresLog)),
+            follow: Some(Follow {
+                next: |page| follow(page, StructuredFormat::Json, Self::PostgresLog),
+                began: |file| StructuredFormat::Json.began(file),
+            }),
         },
         LogFormat {
             names: LogNames { format: "postgres-csv13", option: "csv13", extension: None, source: SOURCE },
             read: |log| decode_supplied(log, StructuredFormat::Csv13),
-            follow: Some(|page| follow(page, StructuredFormat::Csv13, Self::PostgresLog)),
+            follow: Some(Follow {
+                next: |page| follow(page, StructuredFormat::Csv13, Self::PostgresLog),
+                began: |file| StructuredFormat::Csv13.began(file),
+            }),
         },
         LogFormat {
             names: LogNames { format: "postgres-csv", option: "csv", extension: None, source: SOURCE },
             read: |log| decode_supplied(log, StructuredFormat::Csv),
-            follow: Some(|page| follow(page, StructuredFormat::Csv, Self::PostgresLog)),
+            follow: Some(Follow {
+                next: |page| follow(page, StructuredFormat::Csv, Self::PostgresLog),
+                began: |file| StructuredFormat::Csv.began(file),
+            }),
         },
     ];
 

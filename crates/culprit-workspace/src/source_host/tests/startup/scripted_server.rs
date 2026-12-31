@@ -29,6 +29,7 @@ use culprit_mssql::statement_texts;
 use culprit_mssql_provider::native_test_support::scripted::{
     self, ClosingHour, RecordedHours, ScriptError, page_targets,
 };
+use culprit_native_collector::collector_service::config::{Decoder, FileFeedConfig, LogFiles, LogFolder};
 use culprit_protocol::{
     RecipePurpose, TelemetryStream, connection::ConnectionSpec, source_observation::SourceObservation,
 };
@@ -1115,6 +1116,16 @@ impl Collector {
             [""; 0],
             "this test has a schedule of its own"
         );
+    }
+
+    /// The log that this server writes into a folder, as the operator's guide says to configure it.
+    pub(super) fn follows(&mut self, connection: &str, schedule_id: &str, folder: &Path, decoder: Decoder) {
+        let collection = ScheduledCollection::Snapshot { dataset: SnapshotDataset::NativeFailures };
+        let mut targets = self.config.inventory.targets.iter_mut();
+        let target = targets.find(|target| target.connection == connection).unwrap();
+        target.schedules.push(schedule(schedule_id, 60, collection));
+        let files = LogFiles::Folder(LogFolder { path: folder.into(), names: "server-*.log".into() });
+        self.config.file_feeds.push(FileFeedConfig { target: target.id.clone(), stream: "log".into(), files, decoder });
     }
 
     /// The same collector with the driver of a real SQL Server. Nothing here says what the server answers. By itself it only

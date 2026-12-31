@@ -674,6 +674,10 @@ impl<H: SourceHost> FleetBackend<BuiltinCaptureFiles> for EnrolledBackend<'_, H>
             }
             _ => (),
         }
-        self.host.capture(connection, request, outbox, cancellation, admission).await
+        let outcome = self.host.capture(connection, request, outbox, cancellation, admission).await;
+        if let Ok(manifest) = &outcome.result {
+            self.file_feeds.heard(connection, manifest);
+        }
+        outcome
     }
 }

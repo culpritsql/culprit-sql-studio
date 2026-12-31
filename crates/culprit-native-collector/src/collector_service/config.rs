@@ -12,7 +12,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub use super::file_feeds::FileFeedConfig;
+pub use super::file_feeds::{Decoder, FileFeedConfig, LogFiles, LogFolder};
 pub use culprit_store_registry::TargetConfig;
 
 pub type CollectionKey = (String, String, String);

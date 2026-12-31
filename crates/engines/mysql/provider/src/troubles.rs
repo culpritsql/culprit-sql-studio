@@ -246,6 +246,7 @@ fn trouble(kind: &'static str, shown_by: &'static str, product: &ProductDescript
         who: &[],
         left_out: None,
         asks: &[],
+        log: None,
         // Some of them begin a quarter of an hour late, because the others lead to them.
         stages: [30 * MINUTE; 3],
         start: Box::new(move |clock| Box::pin(start(server(kind, version), clock))),

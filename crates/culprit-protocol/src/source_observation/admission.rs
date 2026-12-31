@@ -65,8 +65,10 @@ impl<D: NativeDatasetRules, Settings, Request, Blocking, Scope, Fact>
             Self::DerivedDiagnosis(description) => description.is_valid(),
             Self::CollectorConnection(description) => description.is_valid(),
             Self::Snapshot { snapshot, header: Some(SnapshotCaptureHeader::FileFeed(range)), scope: None } => {
+                // Its range was read, also if the server's folder had more than that.
+                let was_read = |log: &StateSourceCoverage| log.complete_scope || log.unread_log.is_some();
                 snapshot.is_valid()
-                    && snapshot.sources.iter().all(|source| source.complete_scope)
+                    && snapshot.sources.iter().all(was_read)
                     && range.bytes_read().is_some_and(|bytes| u64::from(snapshot.records) <= bytes)
             }
             Self::Snapshot { snapshot, header: Some(SnapshotCaptureHeader::LocalResource { .. }), scope: None } => {

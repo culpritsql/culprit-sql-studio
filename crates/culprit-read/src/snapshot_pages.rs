@@ -72,6 +72,7 @@ impl SourceCount {
                 unproven_right,
                 unplaced,
                 hidden_start,
+                server_started_at,
             } => {
                 // A row can say that others are missing where the end of the read has no reason for it.
                 let unexplained = (is_whole && self.incomplete_scope).then_some(WhyPartial::LeftOut);
@@ -85,7 +86,8 @@ impl SourceCount {
                     .with_other_members(other_members)
                     .with_unproven_right(unproven_right)
                     .with_unplaced(unplaced.map(|answer| *answer))
-                    .with_hidden_start(hidden_start.map(|start| *start)))
+                    .with_hidden_start(hidden_start.map(|start| *start))
+                    .with_server_start(server_started_at.map(|at| *at)))
             }
             SnapshotScope::Unavailable { .. } | SnapshotScope::NotApplicable { .. } => Err(invalid_source()),
         }

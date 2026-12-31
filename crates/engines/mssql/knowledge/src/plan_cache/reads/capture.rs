@@ -313,6 +313,7 @@ impl<D: CacheRecipe> crate::session::StreamDeclaration for CacheCapture<D> {
                 unproven_right: None,
                 unplaced: None,
                 hidden_start: hidden.start().filter(|_| self.focus.is_some()).cloned().map(Box::new),
+                server_started_at: None,
             },
         };
         Ok(SnapshotRecheck {

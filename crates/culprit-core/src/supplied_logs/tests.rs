@@ -40,10 +40,12 @@ fn no_two_formats_share_a_name_an_option_or_an_extension() {
 
 #[test]
 fn every_log_that_can_be_followed_reads_a_page_without_a_record() {
-    let page = LogPage { bytes: b"", limits: NativeLogLimits::default(), last: false, epoch: "2026-01-10T01:00:00Z" };
     assert!(FollowedLog::all().next().is_some());
-    for log in FollowedLog::all() {
+    for (log, is_vouched_for) in FollowedLog::all().flat_map(|log| [(log, false), (log, true)]) {
+        let (limits, epoch) = (NativeLogLimits::default(), "2026-01-10T01:00:00Z");
+        let page = LogPage { bytes: b"", limits, last: false, epoch, is_vouched_for };
         let read = log.read(&page, "native-failures").unwrap();
         assert_eq!((read.records.len(), read.bytes), (0, 0), "{} {}", log.engine(), log.option());
+        assert!(read.left_out.is_empty() && log.began(b"").is_none());
     }
 }

@@ -53,6 +53,8 @@ pub enum SnapshotScope {
         unplaced: Option<Box<UnplacedAnswer>>,
         /// Set when the server hides only when it was started.
         hidden_start: Option<Box<HiddenStart>>,
+        /// Set where nothing else tells the collector when this server was started.
+        server_started_at: Option<Box<UtcInstant>>,
     },
     NotApplicable {
         source: String,
@@ -75,6 +77,7 @@ impl SnapshotScope {
             unproven_right: None,
             unplaced: None,
             hidden_start: None,
+            server_started_at: None,
         }
     }
     /// The server may have left out rows of this source and said nothing.

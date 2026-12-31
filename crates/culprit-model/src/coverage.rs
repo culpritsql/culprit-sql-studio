@@ -1255,6 +1255,48 @@ impl SourcePart {
     }
 }
 
+/// What a read left out of the files that a server writes its log to. It read everything else.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, Default, PartialEq, Eq, crate::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = crate)]
+pub struct UnreadFiles {
+    /// Entries from before the start of the server. Nobody can say which of its earlier runs wrote them.
+    #[ts(type = "number")]
+    pub earlier_run: u64,
+    /// Entries whose time doesn't say how it relates to UTC.
+    #[ts(type = "number")]
+    pub without_zone: u64,
+    /// Entries that are too long, or that don't follow the format.
+    #[ts(type = "number")]
+    pub unreadable: u64,
+    /// A file went, or somebody wrote over it, before the read came to its end.
+    pub lost: bool,
+    /// Files from before the first one that was read.
+    pub older_files: bool,
+}
+
+impl UnreadFiles {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    fn message(&self) -> crate::i18n::Message {
+        let count = |entries: u64| crate::i18n::MessageValue::Count(entries as f64);
+        let some = |entries: u64| Some(entries).filter(|entries| *entries > 0).map(count);
+        let parts = [
+            some(self.earlier_run)
+                .map(|entries| crate::message!("collection.unread_files.earlier_run", entries = entries)),
+            some(self.without_zone)
+                .map(|entries| crate::message!("collection.unread_files.without_zone", entries = entries)),
+            some(self.unreadable)
+                .map(|entries| crate::message!("collection.unread_files.unreadable", entries = entries)),
+            self.lost.then(|| crate::message!("collection.unread_files.lost")),
+            self.older_files.then(|| crate::message!("collection.unread_files.older")),
+        ];
+        crate::i18n::Message::paragraph(parts.into_iter().flatten().collect())
+    }
+}
+
 /// What a read left out of a log that is too long for it. It takes the newest entries first.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
@@ -1279,6 +1321,8 @@ pub enum UnreadLog {
         #[ts(as = "Option<bool>", optional)]
         not_by_time: bool,
     },
+    /// The log is in files, and the read left a part of them out for another reason.
+    Files(UnreadFiles),
 }
 
 impl UnreadLog {
@@ -1288,6 +1332,7 @@ impl UnreadLog {
             Self::Before { time } => is_time(time),
             Self::BeforeOnTheServersClock { time } => crate::time::valid_local_time(time),
             Self::Newest { after, before, .. } => [after, before].into_iter().flatten().all(|time| is_time(time)),
+            Self::Files(files) => !files.is_empty(),
         }
     }
 
@@ -1299,6 +1344,8 @@ impl UnreadLog {
             Self::Newest { before, .. } => {
                 before.as_deref().map(UtcInstant::parse).transpose().map(|time| time.map(MomentTime::Utc))
             }
+            // What is missing can be of any time.
+            Self::Files(_) => Ok(None),
         }
     }
 
@@ -1323,6 +1370,7 @@ impl UnreadLog {
                     None => newest,
                 }
             }
+            Self::Files(files) => files.message(),
         }
     }
 }

@@ -5,16 +5,18 @@ use super::loopback::Loopback;
 use super::*;
 use crate::{ProviderRegistration, evidence::EvidenceService, source_host::tests::product_read};
 use chrono::{DateTime, TimeDelta, Utc};
+use culprit_native_collector::collector_service::config::Decoder;
 use culprit_protocol::{
     CollectionSubject,
     connection::{AuthKind, ConnectionSpec, ConnectionTransport},
 };
 use culprit_read::scripted_trouble::{Dialled, Moment, Trouble, UnknownStatements};
-use std::iter;
+use std::{fs, iter, path::Path};
 
-/// Those whose read the collector of a user asks. The others wait for an approval, and `WITHOUT_A_PROOF` has them.
+/// Those whose read the collector of a user asks. The others wait for an approval, and `WITHOUT_A_PROOF` has them. A log in
+/// a file has no recipe: the configuration says where it is.
 pub(super) fn asked(engine: &EngineId, troubles: Vec<Trouble>) -> impl Iterator<Item = Trouble> {
-    troubles.into_iter().filter(|trouble| is_asked_by_itself(engine, trouble.shown_by))
+    troubles.into_iter().filter(|trouble| trouble.log.is_some() || is_asked_by_itself(engine, trouble.shown_by))
 }
 
 /// One test for each kind. So each is right or wrong by itself, and they run beside each other.
@@ -41,6 +43,7 @@ each_alone! {
     postgresql_replication_errors: "postgres", "PostgresReplicationErrors", "postgres.operational";
     postgresql_checksum_failure: "postgres", "ChecksumFailure", "postgres.operational";
     postgresql_sequence_boundary: "postgres", "SequenceBoundary", "postgres.sequences";
+    postgresql_logged_failure: "postgres", "LoggedFailure", "postgres.native-failures";
     postgresql_archive_failure: "postgres", "ArchiveFailure", "postgres.instance-operational";
     timescaledb_materialization_late: "postgres", "TimescaleMaterializationLate", "postgres.timescale-jobs";
     timescaledb_job_failed: "postgres", "TimescaleJobFailed", "postgres.timescale-jobs";
@@ -136,7 +139,7 @@ async fn is_told(product: &str, kind: &str, shown_by: &str) {
         AT_THE_WIRE.iter().flat_map(|(engine, troubles)| troubles().into_iter().map(move |it| (engine, it)));
     let is_it = |it: &Trouble| (it.product, it.kind, it.shown_by) == (product, kind, shown_by);
     let (engine, trouble) = troubles.find(|(_, trouble)| is_it(trouble)).unwrap();
-    if waits_for_its_approval(engine, kind, shown_by) {
+    if trouble.log.is_none() && waits_for_its_approval(engine, kind, shown_by) {
         return;
     }
     let problems = problems_of(engine, trouble).await;
@@ -147,13 +150,26 @@ async fn is_told(product: &str, kind: &str, shown_by: &str) {
 const BEFORE_THE_HOUR: i64 = 10;
 
 async fn problems_of(engine: &EngineId, trouble: Trouble) -> Vec<String> {
-    let Trouble { product, kind, shown_by, subject, options, title, who, left_out, asks, stages, start: starts } =
-        trouble;
+    let Trouble {
+        product,
+        kind,
+        shown_by,
+        subject,
+        options,
+        title,
+        who,
+        left_out,
+        asks,
+        stages,
+        start: starts,
+        log: files,
+    } = trouble;
     // What a statement does is judged by the hours of the clock, so the time of day of a test may not matter.
     let start = shard::minutes_before_an_hour_ends(BEFORE_THE_HOUR).await - TimeDelta::minutes(BEFORE_THE_HOUR);
     let [nearly, lasts, _] = stages;
     let (lasts_from, over_from) = (start + nearly, start + nearly + lasts);
-    let server = starts(Arc::new(move || Moment { now: clock::now(), lasts_from, over_from })).await;
+    let moment = move || Moment { now: clock::now(), lasts_from, over_from };
+    let server = starts(Arc::new(moment)).await;
     let connection = connection(product, kind, shown_by);
     let (unknown, hours) = (server.unknown.clone(), (stages.iter().sum::<Duration>().as_secs() / 3_600) as i64 + 1);
     let told = Told { connection, shown_by, subject, title, who, left_out, asks, unknown, hours };
@@ -179,14 +195,35 @@ async fn problems_of(engine: &EngineId, trouble: Trouble) -> Vec<String> {
         }
     }
     collector.has_the_schedule_of_a_user();
+    let written = files.map(|log| (log, tempfile::tempdir().unwrap()));
+    if let Some((log, folder)) = &written {
+        collector.follows(own, shown_by, folder.path(), Decoder::named(engine, log.format).unwrap());
+    }
     let log = Samples::with_all_incomplete();
-    let time = tokio::time::sleep(stages.iter().sum());
+    let time = async {
+        let minutes = stages.iter().sum::<Duration>().as_secs() / 60;
+        for minute in 0..minutes {
+            if let Some((log, folder)) = &written {
+                write(folder.path(), minute, &(log.entries)(moment()));
+            }
+            tokio::time::sleep(Duration::from_secs(60)).await;
+        }
+    };
     shard::during(&collector.runtime, &collector.config, &log, time).await;
     shard::everything_is_delivered(&collector.runtime, &collector.config, &log).await;
     drop(server);
     let (reader, mut problems) = (collector.reader().await, log.all_incomplete());
+    // The log waits until the server has said for the first time when it started.
+    problems.retain(|one| written.is_none() || !one.contains(": Incomplete(SourceNotReady), "));
     problems.extend(told.problems(&reader, &log, lasts_from).await);
     problems
+}
+
+/// The server begins a file every ten minutes.
+fn write(folder: &Path, minute: u64, entries: &str) {
+    let file = folder.join(format!("server-{}.log", minute / 10));
+    let mut file = fs::OpenOptions::new().create(true).append(true).open(file).unwrap();
+    file.write_all(entries.as_bytes()).unwrap();
 }
 
 /// Two products of one engine can have the same kind of trouble, and two reads of one product can show it. The name of a

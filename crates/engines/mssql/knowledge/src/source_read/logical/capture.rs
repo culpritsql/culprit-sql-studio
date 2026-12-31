@@ -292,6 +292,7 @@ impl crate::session::StreamDeclaration for LogicalCapture {
                 unproven_right: None,
                 unplaced,
                 hidden_start,
+                server_started_at: None,
             }
         };
         Ok(SnapshotRecheck { unchanged: true, observed_until, execution, settings_context: None, scopes: vec![scope] })

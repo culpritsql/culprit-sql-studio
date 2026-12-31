@@ -21,7 +21,7 @@ use crate::paged_capture::{PageHeader, PageRead as Recipe, PageRow};
 use crate::settings::cohort::PostgresSettingsContext;
 use culprit_check_kit::statement_changes::{MAX_LISTED, listed_within};
 use culprit_model::{
-    Engine, Error, ErrorCode, MeasurementScope, Result, SourceFailure,
+    Engine, Error, ErrorCode, MeasurementScope, Result, SourceFailure, UtcInstant,
     coverage::{HiddenRows, SourcePart, UnreadAnswer},
     error::{DeclaredRight, Held},
 };
@@ -551,6 +551,8 @@ impl PageObservation {
             // One statement reads all sources of a recipe, so a row that it left out can belong to any of them.
             None => cut.then_some(SourcePart::UnknownRest),
         };
+        // Nobody polls a whole server by itself. The first source says for all of them when it was started.
+        let mut started_at = self.instance.as_ref().and_then(|_| UtcInstant::parse(&before.started_at).ok());
         Ok(SnapshotRecheck {
             settings_context: self.acquisition.as_ref().and_then(|_| self.request.settings(after.version)),
             execution,
@@ -573,6 +575,7 @@ impl PageObservation {
                                 unproven_right: None,
                                 unplaced: None,
                                 hidden_start: None,
+                                server_started_at: None,
                             },
                             native::memory::Access::Restricted => SnapshotScope::Unavailable {
                                 source,
@@ -594,6 +597,7 @@ impl PageObservation {
                         unproven_right: None,
                         unplaced: None,
                         hidden_start: None,
+                        server_started_at: started_at.take().map(Box::new),
                     }
                     .without_hidden(hidden)
                 })

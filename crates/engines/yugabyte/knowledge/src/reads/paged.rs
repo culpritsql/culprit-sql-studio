@@ -371,6 +371,7 @@ impl PageCapture {
                     unproven_right: None,
                     unplaced: None,
                     hidden_start: None,
+                    server_started_at: None,
                 }
                 .without_hidden(hidden),
             ],

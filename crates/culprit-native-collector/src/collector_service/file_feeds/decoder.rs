@@ -33,6 +33,11 @@ impl Decoder {
         self.0.read(page, NATIVE_FAILURES)
     }
 
+    /// The time of the first record, from the first bytes of a file.
+    pub(super) fn began(self, file: &[u8]) -> Option<&str> {
+        self.0.began(file)
+    }
+
     fn names(self) -> Names<'static> {
         Names { engine: Cow::Borrowed(self.0.engine()), format: self.0.option().into() }
     }

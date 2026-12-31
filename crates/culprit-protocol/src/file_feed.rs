@@ -17,8 +17,12 @@ pub struct FileFeedPosition {
     pub offset: u64,
     /// Fingerprint of the bytes immediately preceding this complete-record boundary.
     pub anchor: String,
-    /// The rotation inventory declared this segment closed and the reader reached its exact EOF.
+    /// Nothing more comes from this segment. The reader reached its end, or the rest of it is gone.
     pub sealed: bool,
+    /// The time of the first record, for a file that the reader found in a folder. The next file begins later.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub began: Option<String>,
 }
 
 impl FileFeedPosition {
@@ -29,6 +33,7 @@ impl FileFeedPosition {
             && valid_digest(&self.file_id)
             && valid_digest(&self.anchor)
             && (self.offset != 0 || self.anchor == digest(&[]))
+            && self.began.as_deref().is_none_or(|time| !time.is_empty() && time.len() <= 64)
     }
 }
 

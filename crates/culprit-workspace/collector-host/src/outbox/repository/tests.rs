@@ -52,7 +52,7 @@ fn source_enrollment_and_revision_commit_only_when_the_final_charge_fits() {
 
 fn read_to(offset: u64, previous: Option<FileFeedPosition>) -> FileFeedRange {
     let anchor = digest(&offset.to_le_bytes());
-    let end = FileFeedPosition { segment: 0, file_id: digest(b"file"), offset, anchor, sealed: false };
+    let end = FileFeedPosition { segment: 0, file_id: digest(b"file"), offset, anchor, sealed: false, began: None };
     FileFeedRange { feed_id: digest(b"feed"), previous, end }
 }
 

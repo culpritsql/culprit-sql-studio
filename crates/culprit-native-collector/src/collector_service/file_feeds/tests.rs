@@ -10,8 +10,8 @@ use culprit_model::{
     plan::digest,
 };
 use culprit_protocol::{CollectionSubject, FileFeedPosition, SourceWorkState, own_logs::LogPage};
-use std::fs;
 use std::io::Write;
+use std::{fs, path::PathBuf};
 
 #[test]
 fn failure_replay_requires_the_original_file_feed_member_and_complete_record_range() {
@@ -28,11 +28,15 @@ fn failure_replay_requires_the_original_file_feed_member_and_complete_record_ran
             offset: record.len() as u64,
             anchor: digest(record.as_bytes()),
             sealed: false,
+            began: None,
         },
     };
-    let source = fixture.feed.description(range, &fixture.epoch, culprit_collector::clock::now(), 1).unwrap();
-    let limits = limits(&fixture.request.budget);
-    let page = LogPage { bytes: record.as_bytes(), limits, last: true, epoch: &fixture.epoch };
+    let source = fixture
+        .feed
+        .description(range, &fixture.epoch, culprit_collector::clock::now(), 1, UnreadFiles::default())
+        .unwrap();
+    let limits = limits(&fixture.request.budget, &fixture.feed.config.files);
+    let page = LogPage { bytes: record.as_bytes(), limits, last: true, epoch: &fixture.epoch, is_vouched_for: true };
     let page = fixture.feed.config.decoder.read(&page).unwrap();
     let [TelemetryRecord::Operational(point)] = page.records.as_slice() else { panic!() };
     let read = NativeFailureRead::bind(&source).expect("the complete declared file range is a native read");
@@ -222,11 +226,9 @@ async fn cancelled_or_retargeted_admission_spends_no_file_work_or_outbox_slot() 
             when_busy: Default::default(),
         };
         let mut work = SourceWorkState::NotStarted;
-        let error = fixture
-            .feed
-            .capture(&Workers, "route", &fixture.request, &mut outbox, &signal, &admission, &mut work, CurrentRoute)
-            .await
-            .unwrap_err();
+        let page = Page { connection: "route", request: &fixture.request, started_at: None, admission: &admission };
+        let error =
+            fixture.feed.capture(&Workers, page, &mut outbox, &signal, &mut work, CurrentRoute).await.unwrap_err();
         assert_eq!(CollectionStop::from_error(&error), expected);
         assert_eq!(work, SourceWorkState::NotStarted);
     }
@@ -263,46 +265,60 @@ async fn real_postgres_rotation_preserves_each_native_sqlstate_once_per_format()
         epoch: String,
     }
     let source: NativeSource = serde_json::from_slice(&fs::read(root.join("source.json")).unwrap()).unwrap();
-    for format in ["json", "csv"] {
-        let mut fixture = Fixture::new();
+    for (format, in_folder) in [("json", false), ("csv", false), ("json", true), ("csv", true)] {
+        let mut fixture = if in_folder { Fixture::in_folder("*.log") } else { Fixture::new() };
         fixture.epoch.clone_from(&source.epoch);
+        fixture.started_at = in_folder.then(|| UtcInstant::parse(&source.epoch).unwrap());
         fixture.feed.resource.clone_from(&source.resource);
         fixture.request.subject = CollectionSubject::Shared { resource: source.resource.clone() };
         fixture.feed.config.decoder = Decoder::named(&source.resource.engine, format).unwrap();
         fixture.feed.id = fixture.feed.config.id(&source.resource).unwrap();
-        let mut segments = vec![];
-        for (sequence, name) in [(0, "first"), (1, "second")] {
-            let from = root.join(format!("{name}.{format}"));
-            let count = fs::copy(from, fixture.path(name)).unwrap();
-            segments.push((sequence, name, Some(count)));
-        }
-        fixture.inventory(&segments);
+        let from = |name: &str| root.join(format!("{name}.{format}"));
         let mut outbox = fixture.outbox().await;
         let mut seen = Vec::new();
-        for (number, _, length) in segments {
-            let original = fixture.capture(&mut outbox).await.unwrap();
-            let end = position(&original);
-            assert!(end.sealed);
-            assert_eq!(end.segment, u64::from(number));
-            assert_eq!(Some(end.offset), length);
-            let input = fs::read_to_string(
-                fixture.path("outbox/captures").join(&original.capture.observation_id).join(&original.files[0].file),
-            )
-            .unwrap();
-            for record in input.lines() {
-                let row: ExportedRecord = serde_json::from_str(record).unwrap();
-                let TelemetryRecord::Operational(point) = row.record else { panic!("native failure stream") };
-                let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                    culprit_postgres_knowledge::facts::PostgresFact::PostgresLog(event),
-                )) = point.body
-                else {
-                    panic!("native PostgreSQL event")
-                };
-                assert!(event.timestamp_utc.is_some());
-                assert!(event.statement.is_available());
-                seen.push(event.sql_state.clone());
+        if in_folder {
+            // Once there is a second file, a read finds the end of the first one, and the next read goes on there.
+            for (name, reads) in [("first", 1), ("second", 2)] {
+                fs::copy(from(name), fixture.path("log").join(format!("{name}.log"))).unwrap();
+                for _ in 0..reads {
+                    let read = fixture.capture(&mut outbox).await.unwrap();
+                    seen.extend(states(&fixture, &read));
+                }
+            }
+        } else {
+            let mut segments = vec![];
+            for (sequence, name) in [(0, "first"), (1, "second")] {
+                segments.push((sequence, name, Some(fs::copy(from(name), fixture.path(name)).unwrap())));
+            }
+            fixture.inventory(&segments);
+            for (number, _, length) in segments {
+                let read = fixture.capture(&mut outbox).await.unwrap();
+                let end = position(&read);
+                assert!(end.sealed);
+                assert_eq!(end.segment, u64::from(number));
+                assert_eq!(Some(end.offset), length);
+                seen.extend(states(&fixture, &read));
             }
         }
-        assert_eq!(seen, ["53200", "40001"]);
+        assert_eq!(seen, ["53200", "40001"], "{format}, in a folder: {in_folder}");
     }
+}
+
+/// The SQLSTATE of each failure of a page. Each has a time with its zone, and the statement that failed.
+fn states(fixture: &Fixture, read: &CollectionManifest) -> Vec<String> {
+    let original = fixture.path("outbox/captures").join(&read.capture.observation_id).join(&read.files[0].file);
+    let state = |record: &str| {
+        let row: ExportedRecord = serde_json::from_str(record).unwrap();
+        let TelemetryRecord::Operational(point) = row.record else { panic!("native failure stream") };
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+            culprit_postgres_knowledge::facts::PostgresFact::PostgresLog(event),
+        )) = point.body
+        else {
+            panic!("native PostgreSQL event")
+        };
+        assert!(event.timestamp_utc.is_some());
+        assert!(event.statement.is_available());
+        event.sql_state.clone()
+    };
+    fs::read_to_string(original).unwrap().lines().map(state).collect()
 }

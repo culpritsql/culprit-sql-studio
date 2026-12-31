@@ -2,7 +2,7 @@
 //! have are here too, as PostgreSQL shows them. A test of the whole collector causes them all.
 use culprit_pgwire::scripted_server::{Reply, Server};
 use culprit_protocol::CollectionSubject;
-use culprit_read::scripted_trouble::{Dialled, Running, Stage, Trouble, UnknownStatements};
+use culprit_read::scripted_trouble::{Dialled, Moment, Running, ScriptedLog, Stage, Trouble, UnknownStatements};
 use database::{ADDRESS, Database, PORT, in_its_zone, some, system_of};
 use jobs::Jobs;
 use serde_json::json;
@@ -22,8 +22,9 @@ const ONE_OF_SEVEN_HOURS: [Duration; 3] =
     [Duration::from_secs(3 * 3_600 + 600), HOUR, Duration::from_secs(3 * 3_600 + 600)];
 /// The scripted server has no certificate.
 const WITHOUT_TLS: (&str, &str) = ("sslmode", "disable");
-/// The only one that happens to a whole server.
+/// The two that happen to a whole server.
 const ARCHIVE_FAILURE: &str = "ArchiveFailure";
+const LOGGED_FAILURE: &str = "LoggedFailure";
 
 pub fn troubles() -> Vec<Trouble> {
     vec![
@@ -182,10 +183,18 @@ pub fn troubles() -> Vec<Trouble> {
             })
         },
         Trouble {
-            subject: CollectionSubject::Shared {
-                resource: culprit_postgres_knowledge::instance::endpoint(ADDRESS, PORT, &system_of(ARCHIVE_FAILURE))
-                    .unwrap(),
-            },
+            subject: whole_server(LOGGED_FAILURE),
+            title: "Failure in the server’s log",
+            who: &[
+                "SELECT o.id FROM orders o WHERE o.customer_id",
+                "application orders; user shop_app; host 10.4.0.7",
+                "It happened in database shop.",
+            ],
+            log: Some(ScriptedLog { format: "json", entries: logged }),
+            ..trouble(LOGGED_FAILURE, "postgres.native-failures", |_| {})
+        },
+        Trouble {
+            subject: whole_server(ARCHIVE_FAILURE),
             title: "PostgreSQL could not archive WAL file 000000010000001700000043 at",
             who: &["Maintenance is responsible: archiver."],
             ..trouble(ARCHIVE_FAILURE, "postgres.instance-operational", |shop| {
@@ -236,6 +245,36 @@ pub fn troubles() -> Vec<Trouble> {
     ]
 }
 
+fn whole_server(kind: &str) -> CollectionSubject {
+    let resource = culprit_postgres_knowledge::instance::endpoint(ADDRESS, PORT, &system_of(kind)).unwrap();
+    CollectionSubject::Shared { resource }
+}
+
+/// A shop refuses a duplicate every minute, and that's no trouble of the server. While the trouble lasts, a statement
+/// doesn't get the memory that it needs.
+fn logged(at: Moment) -> String {
+    let duplicate = (
+        "23505",
+        "INSERT INTO customers (email) VALUES ('jo@example.test')",
+        "Key (email)=(jo@example.test) already exists.",
+    );
+    let no_memory =
+        ("53200", "SELECT o.id FROM orders o WHERE o.customer_id = 4711", "Failed on request of size 1048576.");
+    let failed = [Some(duplicate), (at.stage() == Stage::Lasts).then_some(no_memory)];
+    let entry = |(code, statement, detail)| {
+        let rest = json!({
+            "user": "shop_app", "dbname": "shop", "pid": 4_720, "remote_host": "10.4.0.7", "remote_port": 51_710,
+            "session_id": "6870c1a2.1270", "line_num": 1, "ps": "SELECT", "session_start": in_its_zone(at.now - HOUR),
+            "error_severity": "ERROR", "state_code": code, "message": detail, "detail": detail, "statement": statement,
+            "application_name": "orders", "backend_type": "client backend", "query_id": 0,
+        });
+        // The server writes the time first.
+        let time = at.now.format("%Y-%m-%d %H:%M:%S%.3f");
+        format!("{{\"timestamp\":\"{time} UTC\",{}\n", &rest.to_string()[1..])
+    };
+    failed.into_iter().flatten().map(entry).collect()
+}
+
 fn set(row: &mut database::Fields, column: &str, value: impl ToString) {
     row.iter_mut().find(|(name, _)| *name == column).unwrap().1 = some(value);
 }
@@ -256,6 +295,7 @@ fn trouble(kind: &'static str, shown_by: &'static str, changes: fn(&mut Database
         who: &[],
         left_out: None,
         asks: &[],
+        log: None,
         // Each read runs once in five minutes.
         stages: [6 * MINUTE; 3],
         start: Box::new(move |clock| {

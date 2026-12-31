@@ -199,6 +199,7 @@ fn trouble(version: &'static str, kind: &'static str, node: &'static str, change
         who: &[],
         left_out: None,
         asks: &[],
+        log: None,
         // One read in five minutes looks back so far.
         stages: [15 * MINUTE; 3],
         start: Box::new(move |clock| {

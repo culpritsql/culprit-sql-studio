@@ -331,6 +331,7 @@ fn a_file_feed_cannot_gain_an_engine_scope_or_hide_its_range_at_partition_admiss
             offset: 3,
             anchor: digest(b"abc"),
             sealed: false,
+            began: None,
         },
     };
     let mut source = CollectionDescription {

@@ -18,8 +18,9 @@ fn format(option: &str) -> &'static LogFormat<Own, ()> {
 
 /// Read a page of a server that started at `epoch`.
 fn page(option: &str, text: &str, last: bool, epoch: &str) -> Result<PageRows<Own>> {
-    let page = LogPage { bytes: text.as_bytes(), limits: NativeLogLimits::default(), last, epoch };
-    (format(option).follow.expect("a collector can follow it"))(&page)
+    let limits = NativeLogLimits::default();
+    let page = LogPage { bytes: text.as_bytes(), limits, last, epoch, is_vouched_for: true };
+    (format(option).follow.as_ref().expect("a collector can follow it").next)(&page)
 }
 
 fn read(option: &str, text: &str, complete: bool) -> LogRecords<Vec<PostgresLogFailureObservation>, ()> {

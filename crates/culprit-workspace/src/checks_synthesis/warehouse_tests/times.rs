@@ -59,8 +59,14 @@ async fn an_analysis_of_a_file_says_that_it_only_knows_when_the_file_was_read() 
         namespace: NativeIdentity::new("log-cluster"),
         native: NativeIdentity::new("log-instance"),
     };
-    let end =
-        FileFeedPosition { segment: 0, file_id: digest(b"file-id"), offset: 3, anchor: digest(b"abc"), sealed: false };
+    let end = FileFeedPosition {
+        segment: 0,
+        file_id: digest(b"file-id"),
+        offset: 3,
+        anchor: digest(b"abc"),
+        sealed: false,
+        began: None,
+    };
     let range = FileFeedRange { feed_id: digest(b"feed"), previous: None, end };
     let source = CollectionDescription {
         target: CollectionTarget::Shared(member.clone()),
