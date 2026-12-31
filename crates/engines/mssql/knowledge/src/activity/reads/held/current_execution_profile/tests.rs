@@ -13,7 +13,7 @@ use crate::row::{NativeRow, Val, lacks, replace};
 use crate::session::ReadResult;
 use crate::session::scripted::refusal;
 use culprit_model::{Counter, Error, ErrorCode, Result, t};
-use culprit_protocol::CollectionBudget;
+use culprit_protocol::{CollectionBudget, CollectionStop};
 use std::sync::atomic::Ordering;
 
 const REQUEST: usize = 3;
@@ -105,6 +105,18 @@ async fn a_login_that_sees_only_the_request_keeps_its_counters() {
         MssqlCurrentRequestPlan::Unavailable { reason: MssqlCurrentPlanUnavailable::PermissionDenied }
     );
     assert!(CurrentExecutionProfileEvidence::from_point(&point).unwrap().workers_hidden);
+}
+
+/// The answer is about one statement. The checks around it can't tell if another one ran in between.
+#[tokio::test]
+async fn workers_of_two_statements_are_no_answer_about_one_of_them() {
+    for list in [WORKERS_BEFORE, WORKERS_AFTER] {
+        let mut native = replies();
+        let tasks = native[list].as_mut().unwrap();
+        tasks[1] = replace(&tasks[1], &[("statement_start", Val::Int(8))]);
+        let refused = reader(io(native)).read_current_execution_profile(&native_focus().await).await.err().unwrap();
+        assert_eq!(CollectionStop::from_error(&refused), CollectionStop::SourceChanged);
+    }
 }
 
 #[tokio::test]

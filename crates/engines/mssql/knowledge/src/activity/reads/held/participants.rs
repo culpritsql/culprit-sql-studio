@@ -212,8 +212,11 @@ impl Check {
 }
 
 /// For a list that names a request once for each of its tasks. A request can go on to another statement between two rows.
-/// Then nobody knows which one its tasks ran, so it names none. The tasks themselves are still true.
-pub fn withhold_conflicting_locators<'a>(records: impl IntoIterator<Item = &'a mut ActivityRecord>) {
+/// Then nobody knows which one its tasks ran, so it names none. The tasks themselves are still true. The answer says which
+/// requests went on.
+pub fn withhold_conflicting_locators<'a>(
+    records: impl IntoIterator<Item = &'a mut ActivityRecord>,
+) -> BTreeSet<ActivityKey> {
     let mut records: Vec<_> = records.into_iter().collect();
     let mut locators = BTreeMap::new();
     let mut conflicting = BTreeSet::new();
@@ -233,6 +236,7 @@ pub fn withhold_conflicting_locators<'a>(records: impl IntoIterator<Item = &'a m
             record.current_sql = NativeStatement::Unavailable(PayloadUnavailable::Missing);
         }
     }
+    conflicting
 }
 
 /// SQL Server reports zeros for a request that has no query hash.

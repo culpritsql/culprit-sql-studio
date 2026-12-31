@@ -196,6 +196,51 @@ async fn changed_generation_statement_or_missing_request_keeps_raw_assignment_an
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }
+/// This read is asked when no worker is free. One request went on to its next statement between the rows of its tasks, and
+/// that refused the workers of everybody.
+#[tokio::test]
+async fn a_request_that_goes_on_while_its_tasks_are_listed_keeps_them_and_names_no_statement() {
+    let expected = expected_from_owner().await;
+    let another_task = |task: &str, worker: &str| {
+        let task = Val::Text(format!("{task:0>16}"));
+        let worker = ("assigned_worker_address", Val::Text(format!("{worker:0>16}")));
+        [("worker_task_address", task.clone()), ("worker_current_task_address", task), worker]
+    };
+    let of_session_43 = [("session_id", Val::Int(43)), ("worker_session_id", Val::Int(43))];
+    let other = replace(&replace(&row(3), &another_task("3", "4")), &of_session_43);
+    let without_worker = [
+        ("worker_row_kind", Val::Int(2)),
+        ("worker_waiting_task_address", Val::Text("0000000000000005".into())),
+        ("worker_wait_session_id", Val::Int(42)),
+        ("worker_wait_request_id", Val::Int(0)),
+        ("worker_wait_type", Val::Text("THREADPOOL".into())),
+    ];
+    for later in [another_task("5", "6").to_vec(), without_worker.to_vec()] {
+        let next = replace(&replace(&row(3), &later), &[("statement_start", Val::Int(8))]);
+        let mut answers = replies(3);
+        answers[TASKS] = Ok(vec![row(3), next.clone(), other.clone()]);
+        for check in [CHECKED_BEFORE, CHECKED_AFTER] {
+            answers[check] = Ok(vec![checked(&next), checked(&other)]);
+        }
+        let mut reader = activity_reader(answers);
+        let point = reader.capture_worker_starvation(&expected).await.unwrap();
+        assert_eq!(point.tasks.len() + point.threadpool_waits.len(), 3);
+        assert!(!point.is_complete_scope(), "the coverage says that a request went on");
+        let [request, other] = point.requests.as_slice() else { panic!("both requests") };
+        let named = point.tasks.iter().map(|task| &task.request);
+        let named = named.chain(point.threadpool_waits.iter().map(|wait| &wait.request)).flatten();
+        assert_eq!(named.filter(|key| *key == &request.observation.key).count(), 2);
+        assert_eq!(request.context(), TaskRequestContext::Unverified);
+        assert!(request.observation.statement_identity.is_none() && request.observation.code.is_none());
+        assert!(!request.observation.statement.is_available());
+        assert!(other.is_qualified() && other.observation.statement.is_available());
+        let texts = reader.session().calls.last().unwrap();
+        assert!(texts.sql.contains("sys.dm_exec_sql_text"));
+        assert_eq!(texts.limit, 1, "nobody asks for the text of the one that went on");
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    }
+}
+
 #[tokio::test]
 async fn conflicting_worker_visibility_cannot_publish_a_worker_point() {
     let expected = expected_from_owner().await;
