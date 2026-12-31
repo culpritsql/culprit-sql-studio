@@ -65,8 +65,14 @@ impl BusyCompilers {
     const APPLICATIONS: [&str; 5] = [Self::AGAIN, Self::NEW, Self::WITHOUT_A_PLAN, Self::READS, Self::WRITES];
 
     pub async fn prepare(fixture: &OwnedSourceFixture) -> Result<Self> {
-        let login = |application| fixture.connection_config(fixture.database(), application);
-        let mut admin = connect(&login("culprit-busy-compilers"), SessionKind::User).await?;
+        // On a slow machine it takes longer than a connection of the tests waits until it's the turn of each of them.
+        let login = |application| {
+            let mut login = fixture.connection_config(fixture.database(), application);
+            login.command_timeout(None);
+            login
+        };
+        let of_admin = fixture.connection_config(fixture.database(), "culprit-busy-compilers");
+        let mut admin = connect(&of_admin, SessionKind::User).await?;
         batch(&mut admin, &Self::drop_tables()).await;
         batch(
             &mut admin,
