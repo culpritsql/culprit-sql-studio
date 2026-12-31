@@ -111,7 +111,18 @@ impl Catalog {
         catalog
     }
     async fn run(&self, sql: &str) {
-        self.0.fixture_client().batch_execute(&tagged(sql)).await.unwrap_or_else(|error| panic!("{sql}: {error:?}"));
+        let own = tagged(sql);
+        let sends = async || self.0.fixture_client().batch_execute(&own).await;
+        let mut sent = sends().await;
+        // Another session changed the catalog at the same moment. The server asks for a new try and has done nothing.
+        for _ in 0..5 {
+            if !matches!(&sent, Err(error) if culprit_pgwire_host::sql_state(error) == Some("40001")) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            sent = sends().await;
+        }
+        sent.unwrap_or_else(|error| panic!("{sql}: {error:?}"));
     }
     async fn count(&self, sql: &str) -> u64 {
         query_one(self.0.fixture_client(), sql).await.unwrap().unwrap().text("count").unwrap().parse().unwrap()
@@ -133,9 +144,12 @@ impl Catalog {
     }
     async fn until_running(&self, texts: &[&str]) {
         for text in texts {
-            while self.running(text).await == 0 {
-                tokio::time::sleep(Duration::from_millis(50)).await;
-            }
+            let runs = async {
+                while self.running(text).await == 0 {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            };
+            tokio::time::timeout(Duration::from_secs(20), runs).await.unwrap_or_else(|_| panic!("nobody runs {text}"));
         }
     }
     async fn close(self) {
@@ -235,6 +249,119 @@ async fn live_ysql_read_of_a_table_that_was_dropped_meanwhile_is_sent_once_more(
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
     catalog.close().await;
+}
+
+/// How a statement of a person ended.
+struct Told {
+    stop: Option<culprit_protocol::CollectionStop>,
+    words: String,
+    took: Duration,
+    rows: u64,
+}
+
+fn shown_error(error: &culprit_model::Error) -> String {
+    [Some(&error.message), error.hint.as_ref()].into_iter().flatten().cloned().collect::<Vec<_>>().join(" ")
+}
+
+/// Nothing goes in front of the statement of a person. A read of theirs runs in a block, where the server repeats nothing. It
+/// can run a change again that has failed, and what we say has to be true then, too.
+#[tokio::test]
+#[ignore = "requires dev/yugabyte and CULPRIT_YSQL_TEST_PORT"]
+async fn live_ysql_statement_of_a_person_is_told_as_it_ended_although_the_server_can_run_it_again() {
+    use culprit_protocol::CollectionStop;
+    use std::time::Instant;
+    let (catalog, provider) = (Catalog::open().await, YugabyteProvider::new(&local()).unwrap());
+    catalog.run("CREATE TABLE public.written(name text)").await;
+    // Only the first run of such a change sleeps for a minute. A sequence keeps its number when that run is rolled back.
+    let change = |name: &str, again: u32| {
+        format!(
+            "INSERT INTO public.written SELECT 'person_{name}'
+             WHERE pg_sleep(CASE WHEN nextval('public.runs_{name}') = 1 THEN 60 ELSE {again} END)::text = ''"
+        )
+    };
+    let changes = [("stopped", 60), ("ends_quickly", 0), ("late", 60)];
+    for (name, _) in changes {
+        catalog.run(&format!("CREATE SEQUENCE public.runs_{name}")).await;
+    }
+    let (changed, _) = tokio::sync::broadcast::channel::<()>(1);
+    let is_changed = || {
+        let mut changed = changed.subscribe();
+        async move { changed.recv().await.unwrap() }
+    };
+    // A read of a person goes through a cursor, and then the server shows only that.
+    let shown = |name: &str| if name == "read" { "FETCH FORWARD".into() } else { format!("person_{name}") };
+    let catalog = &catalog;
+    let provider = &provider;
+    let told = |name: &'static str, sql: String, stop: bool| {
+        let changed = is_changed();
+        async move {
+            let started = Instant::now();
+            let asked = async {
+                match stop {
+                    true => changed.await,
+                    false => std::future::pending().await,
+                }
+            };
+            let answer = culprit_read::stoppable(asked, async {
+                if name == "read" { provider.preview(&sql, 1).await } else { provider.execute(&sql, 1).await }
+            })
+            .await
+            .unwrap();
+            let took = started.elapsed();
+            // Nothing of it may go on when we say how it ended.
+            let runs = catalog.running(&shown(name)).await;
+            let rows =
+                catalog.count(&format!("SELECT count(*) FROM public.written WHERE name = 'person_{name}'")).await;
+            let words = match &answer {
+                Ok(result) => format!("{:?}", result.messages),
+                Err(error) => shown_error(error),
+            };
+            println!("{name}: after {took:?}, with {rows} rows written, the person reads: {words}");
+            assert_eq!(runs, 0, "{name}");
+            Told { stop: answer.err().map(|error| CollectionStop::from_error(&error)), words, took, rows }
+        }
+    };
+    let sql = |index: usize| change(changes[index].0, changes[index].1);
+    let read = "SELECT pg_sleep(60)".to_owned();
+    let alters = async {
+        let all = ["stopped", "ends_quickly", "late", "read"].map(shown);
+        catalog.until_running(&all.each_ref().map(String::as_str)).await;
+        catalog.change().await;
+        changed.send(()).unwrap();
+    };
+    let (stopped, quick, late, read, ()) = tokio::join!(
+        told("stopped", sql(0), true),
+        told("ends_quickly", sql(1), true),
+        told("late", sql(2), false),
+        told("read", read, false),
+        alters,
+    );
+    let (limit, preview) = (culprit_model::limits::QUERY_TIMEOUT, culprit_model::limits::PREVIEW_TIMEOUT);
+    let ours = |stop: CollectionStop| shown_error(&stop.error());
+    // The server itself ends the read at its limit, and a request to stop looks the same there.
+    let servers = format!(
+        "Database operation failed: Other failure (code 57014) {}",
+        culprit_model::t!("provider.pgwire.error.timeout_hint")
+    );
+    // Our own stop comes one second after the server's limit, also when the server is in the second run by then.
+    for (told, stop, words, longest) in [
+        (&stopped, CollectionStop::Cancelled, ours(CollectionStop::Cancelled), Duration::from_secs(15)),
+        (&late, CollectionStop::TimedOut, ours(CollectionStop::TimedOut), limit + Duration::from_secs(5)),
+        (&read, CollectionStop::TimedOut, servers, preview + Duration::from_secs(3)),
+    ] {
+        assert_eq!((told.stop, told.rows, &told.words), (Some(stop), 0, &words));
+        assert!(told.took < longest, "{stop:?} after {:?}", told.took);
+    }
+    assert!(late.took >= limit && read.took >= preview, "something else ended them");
+    // The request to stop ended its first run, and the second one was done before the next request. Then the person reads that
+    // it's committed.
+    let committed = culprit_model::t!("provider.pgwire.result.committed").to_string();
+    let is_told = (quick.stop.is_none(), quick.words.contains(&committed));
+    assert_eq!(is_told, (quick.rows == 1, quick.rows == 1), "{} with {} rows", quick.words, quick.rows);
+    for (name, _) in changes {
+        catalog.run(&format!("DROP SEQUENCE public.runs_{name}")).await;
+    }
+    catalog.run("DROP TABLE public.written").await;
 }
 
 #[tokio::test]
