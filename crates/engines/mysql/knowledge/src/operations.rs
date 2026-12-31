@@ -331,7 +331,7 @@ pub fn global_status_query() -> String {
 
 pub const TABLE_IO_QUERY: &str = "/* culprit */ SELECT OBJECT_NAME AS name, COUNT_FETCH AS fetches,
     COUNT_INSERT AS inserts, COUNT_UPDATE AS updates, COUNT_DELETE AS deletes
-    FROM performance_schema.table_io_waits_summary_by_table WHERE OBJECT_SCHEMA=?
+    FROM performance_schema.table_io_waits_summary_by_table WHERE OBJECT_SCHEMA=CAST(? AS BINARY)
     ORDER BY SUM_TIMER_WAIT DESC, COUNT_STAR DESC, OBJECT_NAME LIMIT ?";
 pub fn transactions_query(flavor: Flavor, version: &str, limit: usize) -> String {
     let server = InnodbLists::of(flavor, version);

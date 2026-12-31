@@ -34,6 +34,7 @@ mod innodb_transactions;
 pub mod instance;
 pub mod jobs;
 pub mod lost_read;
+mod names;
 pub mod native_failures;
 pub mod operational_history;
 pub mod operational_sections;

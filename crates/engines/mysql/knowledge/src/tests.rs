@@ -285,7 +285,7 @@ fn empty_digest_slots_do_not_count_toward_workload_or_its_start_time() {
         workload::summary_query(&columns, 128).unwrap(),
         crate::scan::signals::digest_errors_sql(2),
     ] {
-        assert!(sql.contains("SCHEMA_NAME=? AND DIGEST IS NOT NULL AND COUNT_STAR>0"), "{sql}");
+        assert!(sql.contains("SCHEMA_NAME=CAST(? AS BINARY) AND DIGEST IS NOT NULL AND COUNT_STAR>0"), "{sql}");
     }
     assert!(catalog::SERVER_SETS_SQL.contains("WHERE COUNT_STAR>0"));
 }
@@ -323,7 +323,7 @@ fn native_distribution_bounds_and_population_remain_exact_and_independent() {
     assert!(workload::histogram_observations(&[wrong_schema], "orders", &requested, 1).is_err());
     let sql = workload::histogram_query(&requested, 1).unwrap();
     assert!(!sql.contains(DIGEST));
-    assert!(sql.contains("SCHEMA_NAME=? AND DIGEST IN (?)") && sql.ends_with("LIMIT 2"));
+    assert!(sql.contains("SCHEMA_NAME=CAST(? AS BINARY) AND DIGEST IN (?)") && sql.ends_with("LIMIT 2"));
 }
 
 #[test]

@@ -642,7 +642,8 @@ impl CatalogRow {
 pub const EDITOR_CATALOG: culprit_protocol::editor::EditorCatalogQueries = culprit_protocol::editor::EditorCatalogQueries {
     columns: "/* culprit */ SELECT c.TABLE_SCHEMA, c.TABLE_NAME, t.TABLE_TYPE, c.COLUMN_NAME, c.COLUMN_TYPE
                FROM information_schema.COLUMNS c
-               JOIN information_schema.TABLES t ON t.TABLE_SCHEMA = c.TABLE_SCHEMA AND t.TABLE_NAME = c.TABLE_NAME
+               JOIN (SELECT DISTINCT CAST(TABLE_NAME AS BINARY) AS exact_name, TABLE_TYPE FROM information_schema.TABLES
+                      WHERE TABLE_SCHEMA = DATABASE()) t ON t.exact_name = CAST(c.TABLE_NAME AS BINARY)
               WHERE c.TABLE_SCHEMA = DATABASE()
               ORDER BY c.TABLE_SCHEMA, c.TABLE_NAME, c.ORDINAL_POSITION",
     databases: "/* culprit */ SELECT SCHEMA_NAME FROM information_schema.SCHEMATA

@@ -332,12 +332,13 @@ impl MysqlProvider {
     }
 
     pub async fn recorded_changes(&self, since: &str) -> Result<Vec<culprit_model::catalog::CatalogChangeEvent>> {
-        let Some(database) = self.connector.database.clone() else {
+        let target = self.connector.target();
+        if target.database.is_none() {
             return Ok(Vec::new());
-        };
+        }
         // No default database: these catalog reads must not count as the application's statements.
         let mut conn = crate::read::ReadSession::application(self.connector.clone(), Scope::Server);
-        let out = recorded::changes(&mut conn, &database, since).await;
+        let out = recorded::changes(&mut conn, target, since).await;
         conn.finish(out).await
     }
 
