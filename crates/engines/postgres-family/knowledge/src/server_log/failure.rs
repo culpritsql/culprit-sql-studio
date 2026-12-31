@@ -22,6 +22,10 @@ pub trait OwnDeadlock: EngineOwners<EngineId> + Sized {
     /// Who writes the log, as the texts for people name it.
     fn product() -> &'static str;
     fn grammar() -> &'static GrammarProfile;
+    /// The code that the application got for this one of the log. An engine says it if its log can have codes of its own.
+    fn sql_state(logged: &str) -> &str {
+        logged
+    }
     /// `None` if the text of the record isn't one that the engine writes.
     fn read(record: &super::LogRecord) -> Option<Self>;
     /// Whether it is a complete one and belongs to this failure.

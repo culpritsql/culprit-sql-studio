@@ -48,8 +48,8 @@ pub struct LogRecord {
     pub position: u32,
     pub timestamp: String,
     pub timestamp_utc: Option<String>,
+    /// As the log has it, see [`OwnDeadlock::sql_state`].
     pub sql_state: String,
-    pub kind: FailureKind,
     pub severity: Option<String>,
     pub database: Option<String>,
     pub process_id: Option<String>,
@@ -74,13 +74,15 @@ impl LogRecord {
     /// and retained SQL uses the same redaction boundary as ordinary collected definitions.
     pub fn into_failure<Own: OwnDeadlock>(self) -> Result<LogFailure<Own>> {
         let statement = self.statement_payload(Own::grammar());
+        let sql_state = Own::sql_state(&self.sql_state).to_owned();
+        let is_deadlock = FailureKind::from_sql_state(&sql_state) == FailureKind::Deadlock;
         // Missing or unparsed native DETAIL retains the deadlock condition without inventing graph participants.
-        let deadlock = Some(&self).filter(|record| record.kind == FailureKind::Deadlock).and_then(Own::read);
+        let deadlock = if is_deadlock { Own::read(&self) } else { None };
         let mut observation = LogFailure {
             position: self.position,
             timestamp: self.timestamp,
             timestamp_utc: self.timestamp_utc,
-            sql_state: self.sql_state,
+            sql_state,
             severity: self.severity,
             database: self.database,
             process_id: self.process_id,
@@ -251,7 +253,6 @@ pub(super) fn decode(
     leave_out_long_texts(&mut fields, limits)?;
     let timestamp =
         optional_text(&fields, "timestamp")?.ok_or_else(|| NativeLogProblem::InvalidField("timestamp".into()))?;
-    let kind = FailureKind::from_sql_state(&sql_state);
     let process_id = integer(&fields, "pid", IntegerKind::Process)?;
     let detail = optional_text(&fields, "detail")?;
     let context = optional_text(&fields, "context")?;
@@ -262,7 +263,6 @@ pub(super) fn decode(
         timestamp_utc: qualified_timestamp(&timestamp),
         timestamp,
         sql_state,
-        kind,
         severity: optional_text(&fields, "error_severity")?,
         database: optional_text(&fields, "dbname")?,
         process_id,

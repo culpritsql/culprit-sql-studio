@@ -70,6 +70,10 @@ fn json_batch(records: &[Value]) -> ParsedLogBatch {
     .expect("bounded JSON payload")
 }
 
+fn kind_of(record: &LogRecord) -> FailureKind {
+    FailureKind::from_sql_state(&record.sql_state)
+}
+
 fn csv_record(value: &Value) -> String {
     csv_record_for(value, StructuredFormat::Csv)
 }
@@ -122,7 +126,7 @@ fn native_codes_drive_condition_meaning_in_both_formats_without_reading_english_
             assert!(parsed.input_complete(), "{code}: {:?}", parsed.issues);
             assert_eq!(parsed.records.len(), 1);
             assert_eq!(parsed.records[0].sql_state, code);
-            assert_eq!(parsed.records[0].kind, kind);
+            assert_eq!(kind_of(&parsed.records[0]), kind);
             assert_eq!(parsed.records[0].query_id.as_deref(), Some("-9007199254740993"));
         }
     }
@@ -139,11 +143,11 @@ fn cancellation_has_no_invented_timeout_client_cause_or_resource_owner() {
         let mut value = native("57014");
         value["message"] = json!(message);
         let parsed = json_batch(&[value]);
-        assert_eq!(parsed.records[0].kind, FailureKind::QueryCanceled);
+        assert_eq!(kind_of(&parsed.records[0]), FailureKind::QueryCanceled);
     }
     let mut unknown = native("P0001");
     unknown["message"] = json!("out of memory, deadlock detected, query timed out");
-    assert_eq!(json_batch(&[unknown]).records[0].kind, FailureKind::Unclassified);
+    assert_eq!(kind_of(&json_batch(&[unknown]).records[0]), FailureKind::Unclassified);
 }
 
 #[test]
@@ -197,7 +201,7 @@ fn json_omitted_null_and_unknown_future_fields_do_not_change_native_failure_mean
     let batch = json_batch(&[value]);
     assert!(batch.input_complete());
     assert_eq!(batch.records[0].detail, None);
-    assert_eq!(batch.records[0].kind, FailureKind::AllocationFailure);
+    assert_eq!(kind_of(&batch.records[0]), FailureKind::AllocationFailure);
 }
 
 #[test]
@@ -218,7 +222,7 @@ fn json_omits_successful_completion_on_informational_messages() {
     assert_eq!(batch.issues[0].problem, NativeLogProblem::InvalidField("state_code".into()));
     let mut coded = native("53200");
     coded["error_severity"] = json!("LOG");
-    assert_eq!(json_batch(&[coded]).records[0].kind, FailureKind::AllocationFailure);
+    assert_eq!(kind_of(&json_batch(&[coded]).records[0]), FailureKind::AllocationFailure);
 }
 
 #[test]
