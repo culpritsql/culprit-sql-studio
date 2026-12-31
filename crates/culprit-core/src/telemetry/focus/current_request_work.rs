@@ -34,7 +34,7 @@ impl DiagnosticEpisode {
         original: &ActivityObservation,
         reference: &DiagnosticEvidenceRef,
     ) -> Result<DiagnosticFocusPlan> {
-        if !self.owes_primary_analysis() || !self.needs_its_statement() {
+        if !self.needs_its_statement() {
             return Ok(DiagnosticFocusPlan::NotRequired);
         }
         let focus = match self.original_request_focus(source, original, reference)? {
@@ -42,7 +42,7 @@ impl DiagnosticEpisode {
             Err(part) => return Ok(part.into()),
         };
         let question = DiagnosticFocus::Blocking { focus, chain: AskedChain::default() };
-        if !question.is_valid() || !self.matches_focus(&question) {
+        if !self.matches_focus(&question) {
             return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
         Ok(DiagnosticFocusPlan::Ready(Box::new(question)))
@@ -54,10 +54,7 @@ impl DiagnosticEpisode {
         original: &ActivityObservation,
         reference: &DiagnosticEvidenceRef,
     ) -> Result<DiagnosticFocusPlan> {
-        if !self.owes_primary_analysis()
-            || RequestWorkRules::of(&self.scope.target.engine()).is_none()
-            || !self.signal.asks_about_its_work()
-        {
+        if RequestWorkRules::of(&self.scope.target.engine()).is_none() {
             return Ok(DiagnosticFocusPlan::NotRequired);
         }
         let focus = match self.original_request_focus(source, original, reference)? {

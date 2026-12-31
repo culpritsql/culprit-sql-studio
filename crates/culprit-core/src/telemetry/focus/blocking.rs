@@ -70,7 +70,7 @@ impl DiagnosticEpisode {
         original: &ActivityObservation,
         reference: &DiagnosticEvidenceRef,
     ) -> Result<DiagnosticFocusPlan> {
-        if !self.owes_primary_analysis() || !self.signal.asks_about_those_involved() {
+        if !self.signal.asks_about_those_involved() {
             return Ok(DiagnosticFocusPlan::NotRequired);
         }
         // The server only counted those who wait, so there is nobody to ask about.
