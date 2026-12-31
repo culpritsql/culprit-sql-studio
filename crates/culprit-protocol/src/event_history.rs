@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, time::Duration};
 use ts_rs::TS;
 
-/// An event can need so long until a reader sees it. So a window of events ends this long ago.
+/// An event can need so long until a reader sees it. So a window that goes on with the next read ends this long ago.
 pub const EVENTS_ARRIVE_WITHIN: TimeDelta = TimeDelta::seconds(10);
 
 /// From when until when a read looks for events.
@@ -42,16 +42,17 @@ pub struct EventHistoryDescription {
 }
 impl EventHistoryDescription {
     /// The window of a read on a server where it is `now`. Whoever asked has another clock, and the times of the events are
-    /// the server's. So a server that is behind isn't asked for a time that it doesn't have yet: the window ends now, and if
-    /// all of it is still to come there, it is as long as asked for. A read that goes on from a place takes whatever is new,
-    /// also on a server that is ahead. `None` if the server's time can't be true.
+    /// the server's. A window that is over there stays as it is, also if it was over only now: whoever asks right after a
+    /// deadlock gets it. If its end is still to come, it ends ten seconds ago, because the next read begins there and some
+    /// sources read nothing twice. If all of it is still to come, it is as long as asked for. A read that goes on from a place
+    /// takes whatever is new, also on a server that is ahead. `None` if the server's time can't be true.
     pub fn window_on_the_servers_clock(
         (from, until): EventWindow,
         goes_on: bool,
         now: DateTime<Utc>,
     ) -> Option<EventWindow> {
-        let newest = now.checked_sub_signed(EVENTS_ARRIVE_WITHIN)?;
-        let end = if goes_on { newest } else { until.min(newest) };
+        let is_over = !goes_on && until <= now;
+        let end = if is_over { until } else { now.checked_sub_signed(EVENTS_ARRIVE_WITHIN)? };
         let begin = if from < end { from } else { end.checked_sub_signed(until - from)? };
         Some((begin, end))
     }
@@ -232,6 +233,10 @@ mod tests {
         for (now, goes_on, from, until) in [
             ("12:00:07", false, "11:51:50", "11:59:50"),
             ("12:00:07", true, "11:51:50", "11:59:57"),
+            ("11:59:52", false, "11:51:50", "11:59:50"),
+            ("11:59:50", false, "11:51:50", "11:59:50"),
+            ("11:59:50", true, "11:51:50", "11:59:40"),
+            ("11:59:49.999", false, "11:51:50", "11:59:39.999"),
             ("11:59:30", false, "11:51:50", "11:59:20"),
             ("11:59:30", true, "11:51:50", "11:59:20"),
             ("11:00:00", false, "10:51:50", "10:59:50"),

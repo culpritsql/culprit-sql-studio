@@ -469,11 +469,18 @@ pub(super) mod tests {
         }
     }
 
-    /// It is 06:02 on the server. A collector whose clock is ahead asks for a time that is still to come there, even if it's
-    /// only by a few milliseconds, and one whose clock is behind goes on from the place of its last read.
+    /// It is 06:02 on the server. Somebody can ask up to this moment. A collector whose clock is ahead asks for a time that is
+    /// still to come there, even if it's only by a few milliseconds, and one whose clock is behind goes on from the place of
+    /// its last read.
     #[tokio::test]
     async fn a_server_with_another_clock_gives_its_deadlocks_at_once() {
         for (from, until, after, covered) in [
+            (
+                "2020-01-01T06:01:00Z",
+                "2020-01-01T06:02:00Z",
+                None,
+                ("2020-01-01T06:01:00+00:00", "2020-01-01T06:02:00+00:00"),
+            ),
             (
                 "2020-01-01T06:01:00Z",
                 "2020-01-01T06:02:00.005Z",

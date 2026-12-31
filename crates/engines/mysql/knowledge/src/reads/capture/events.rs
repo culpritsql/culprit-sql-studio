@@ -229,6 +229,14 @@ TRANSACTIONS
     }
 
     #[test]
+    fn whoever_asks_up_to_the_present_gets_the_deadlock_of_a_moment_ago() {
+        let (at, now) = ("2026-03-04T10:00:00Z", "2026-03-04T10:00:00.250000Z");
+        let asked = DeadlockHistory { from: "2026-03-04T09:00:00Z".into(), until: now.into() };
+        let DeadlockHistory { from, until } = asked.on_the_servers_clock(now).unwrap();
+        assert_eq!(events(at, &from, &until).unwrap().len(), 1);
+    }
+
+    #[test]
     fn invalid_native_clock_or_bounds_do_not_become_an_empty_history() {
         let at = "2026-03-04T12:00:00Z";
         assert!(events("2026-03-04T12:99:00Z", at, "2026-03-04T12:00:01Z").is_err());
