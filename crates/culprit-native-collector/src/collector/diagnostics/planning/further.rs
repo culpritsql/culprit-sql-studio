@@ -12,8 +12,8 @@ pub(super) fn qualify(
     for episode in update.checkpoint.episodes.iter_mut().filter(|episode| episode.analysis.needs_work()) {
         let answered = episode.leads_on_from();
         let is_answered = answered.is_some();
-        // A later read can see the same incident once more. Its question then starts from what that one saw.
-        let start = answered.or_else(|| episode.signal.seen_by_read().map(|_| &episode.latest));
+        // A later read can see the same incident once more. Its question still starts from what the first one saw.
+        let start = answered.or_else(|| episode.signal.seen_by_read().map(|seen| seen.row));
         let Some(row) = input.rows.iter().find(|row| Some(&row.reference) == start) else { continue };
         let Some(selector) = input.source.called_for_by(&row.reference, &row.row.record) else { continue };
         // What the incident said about its first question is over once that one has an answer.

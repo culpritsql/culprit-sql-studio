@@ -6,7 +6,7 @@ use super::{ObservationOrdinal, ReadFocus, ReadQuestion, SourceReadStage, Source
 use crate::{
     DiagnosticAnalysisStatus, DiagnosticLifecycle,
     collector_fleet::DiagnosticAnalysisIssue,
-    diagnostic_revision::{NotFollowed, RevisionEpisode, RevisionSignal, UnseenEnd},
+    diagnostic_revision::{NotFollowed, RevisionEpisode, UnseenEnd},
     invalid_page,
 };
 use culprit_model::{Result, UtcInstant};
@@ -228,12 +228,9 @@ impl<Source, Signal, Report, Focus: ReadFocus<Answer>, Answer: PartialEq>
     /// Nobody reads its database any more, or the reads have missed the trouble for so long that nobody waits for its
     /// end, so it ends without a proof that the trouble is over. If a later read shows the trouble, that opens a new
     /// incident, because nobody saw what happened in between. Its questions end with this reason, except for one that
-    /// is being read right now. An incident of a single capture has nothing else that could end. The caller says
+    /// is being read right now. One that was a single moment has nothing else that could end. The caller says
     /// whether the general question is still open.
-    pub fn stop_observing(&mut self, asks_in_general: bool, issue: &DiagnosticAnalysisIssue) -> Result<()>
-    where
-        Signal: RevisionSignal,
-    {
+    pub fn stop_observing(&mut self, asks_in_general: bool, issue: &DiagnosticAnalysisIssue) -> Result<()> {
         self.end_without_proof(DiagnosticLifecycle::NoLongerObserved, asks_in_general, issue)
     }
 
@@ -245,11 +242,8 @@ impl<Source, Signal, Report, Focus: ReadFocus<Answer>, Answer: PartialEq>
         asks_in_general: bool,
         issue: &DiagnosticAnalysisIssue,
         (since, until): (&UtcInstant, &UtcInstant),
-    ) -> Result<()>
-    where
-        Signal: RevisionSignal,
-    {
-        if self.can_end() {
+    ) -> Result<()> {
+        if !self.lifecycle.has_ended() {
             self.unseen_end = Some(UnseenEnd::of_other_server(since.clone(), until.clone()));
         }
         if self.unseen_end.as_ref().and_then(UnseenEnd::server_unread_since).is_some() {
@@ -259,24 +253,14 @@ impl<Source, Signal, Report, Focus: ReadFocus<Answer>, Answer: PartialEq>
     }
 
     /// Its steps keep breaking a rule, so it ends in the same way. If its trouble goes on, that opens a new incident.
-    /// No later sample says anything about an incident of a single capture, so that one stays as it is.
-    pub fn stop_following(&mut self, asks_in_general: bool, ended: NotFollowed) -> Result<()>
-    where
-        Signal: RevisionSignal,
-    {
-        if self.can_end() {
+    /// One that was a single moment has ended already.
+    pub fn stop_following(&mut self, asks_in_general: bool, ended: NotFollowed) -> Result<()> {
+        if !self.lifecycle.has_ended() {
             let issue = DiagnosticAnalysisIssue::NotPlanned { rule: ended.rule.clone() };
             self.end_without_proof(DiagnosticLifecycle::NotFollowed, asks_in_general, &issue)?;
             self.not_followed = Some(ended);
         }
         Ok(())
-    }
-
-    fn can_end(&self) -> bool
-    where
-        Signal: RevisionSignal,
-    {
-        !self.lifecycle.has_ended() && !self.signal.is_capture_point()
     }
 
     /// Nobody asks its general question any more, for this reason. One that is being read right now still gets its answer.
@@ -300,15 +284,12 @@ impl<Source, Signal, Report, Focus: ReadFocus<Answer>, Answer: PartialEq>
         lifecycle: DiagnosticLifecycle,
         asks_in_general: bool,
         issue: &DiagnosticAnalysisIssue,
-    ) -> Result<()>
-    where
-        Signal: RevisionSignal,
-    {
+    ) -> Result<()> {
         if asks_in_general {
             self.stop_asking_in_general(issue);
         }
         self.source_reads.stop_unasked(issue, self.lifecycle)?;
-        if self.can_end() {
+        if !self.lifecycle.has_ended() {
             self.lifecycle = lifecycle;
             // How long the reads missed it is the reason of such an end. Any other one needs none.
             let is_this_end =

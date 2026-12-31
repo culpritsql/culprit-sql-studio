@@ -222,7 +222,7 @@ pub trait OwnSignal: Trouble {
     fn activity_key(&self) -> &ActivityKey;
     fn name(&self) -> SignalName;
     fn general_question(&self) -> GeneralQuestion;
-    /// What it is about, if no poll shows that. It happened at one moment, so no poll can tell when it is over.
+    /// What it is about, if no poll shows that. A poll can only tell that its request is gone.
     fn seen_by_read(&self) -> Option<SeenByRead<'_>>;
     /// Whether an incident of this source can have it.
     fn fits_scope<Source>(&self, scope: &DiagnosticScope<Source>) -> bool;

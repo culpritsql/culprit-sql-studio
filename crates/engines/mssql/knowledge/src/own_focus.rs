@@ -13,7 +13,7 @@ use crate::{
         participant::{MssqlRequestFocus, waits_for_its_workers},
     },
 };
-use culprit_model::{ActivityScopeBasis, Result, StateSourceCoverage, i18n::Message, locate_error};
+use culprit_model::{ActivityKey, ActivityScopeBasis, Result, StateSourceCoverage, i18n::Message, locate_error};
 use culprit_protocol::{
     CollectionStop, CollectionSubject, DatasetFields, DiagnosticEvidenceRef, NativeReadContext, SourcePartition,
     activity::{
@@ -193,6 +193,15 @@ where
             return Ok(MissingIdentity::Statement.into());
         }
         Ok(FocusPlan::Ready(Box::new(about(Box::new(focus)))))
+    }
+
+    fn asks_about(&self, request: &ActivityKey) -> bool {
+        match self {
+            Self::PageWaitTasks { original_requests, .. } => {
+                original_requests.named.iter().any(|named| named.key == *request)
+            }
+            _ => self.participant().original.key == *request,
+        }
     }
 
     fn is_asked_by(&self, incident: &impl AskingIncident<Self::Request, Self::Signal, Self::Answer>) -> bool {

@@ -1,4 +1,7 @@
-use super::{CollectionDescription, Result, Scenario, SnapshotDataset, WaitResourceKind, fixture};
+use super::{
+    ActivityObservation, CollectionDescription, PageWaitObservation, Result, Scenario, SnapshotDataset,
+    WaitResourceKind, fixture,
+};
 use crate::telemetry::EngineDiagnosis;
 use crate::telemetry::EngineFocus;
 use crate::telemetry::MssqlPageTaskHolder;
@@ -18,6 +21,7 @@ use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 use culprit_mssql::request_work::page_waits::holders::PageTaskHolderRelation;
 use culprit_protocol::DiagnosticCaptureRef;
+use culprit_protocol::diagnostic_revision::ReadLacks;
 use culprit_protocol::{
     DiagnosticAnalysisStatus, DiagnosticLifecycle, MAX_DIAGNOSTIC_EPISODES, collector_fleet::ActivityPolicy,
 };
@@ -33,6 +37,51 @@ fn observe(scenario: &Scenario, previous: Option<&DiagnosticCheckpoint>) -> Resu
         "2026-11-13T10:02:00Z",
         None,
     )
+}
+
+/// What a poll of this minute with these requests says about the incidents.
+fn poll(
+    scenario: &Scenario,
+    minute: u32,
+    (rows, complete): (&[ActivityObservation], bool),
+    previous: &DiagnosticCheckpoint,
+) -> DiagnosticObservationUpdate {
+    let mut source = scenario.source.clone();
+    let SourceObservation::Activity { snapshot: native, header: None, scope: None } = &mut source.observation else {
+        panic!()
+    };
+    native.at = format!("2026-11-13T10:{minute:02}:00Z");
+    (native.observed_from, native.observed_until) = (native.at.clone(), native.at.clone());
+    let count = u32::try_from(rows.len()).unwrap();
+    (native.native_rows, native.observations) = (count, count);
+    native.coverage = StateSourceCoverage::observed(source.source.clone(), count, complete);
+    let capture = CaptureIdentity {
+        observation_id: format!("poll of minute {minute}"),
+        revision: Some(CaptureRevision {
+            outbox_id: "controlled-original-page-fixture".into(),
+            owner_epoch: "1".into(),
+            sequence: (minute + 10).to_string(),
+        }),
+    };
+    let manifest = digest(b"controlled later Activity manifest");
+    let roster = culprit_portable_roster::builtin_roster();
+    let owner = crate::test_support::engine(&roster, &source.target.engine());
+    let references = rows.iter().zip(0..).map(|(row, ordinal)| {
+        let exported = ExportedRecord::new_in(&source, &capture, TelemetryRecord::from(row.clone()), owner).unwrap();
+        DiagnosticEvidenceRef::from_export(&source, &manifest, &exported, ordinal).unwrap()
+    });
+    let references = references.collect::<Vec<_>>();
+    let rows = rows.iter().zip(&references);
+    let rows = rows.map(|(observation, reference)| DiagnosticActivityRow { reference, observation });
+    let input = DiagnosticCaptureRef {
+        capture: capture.clone(),
+        manifest_sha256: manifest.clone().into(),
+        source_scope_id: source.captured_range().unwrap().scope_id,
+    };
+    let analyzed_at = format!("2026-11-13T10:{minute:02}:01Z");
+    let policy = ActivityPolicy::default();
+    observe_diagnostic_activity(&source, &input, &rows.collect::<Vec<_>>(), Some(previous), &policy, &analyzed_at)
+        .unwrap()
 }
 
 #[test]
@@ -96,10 +145,7 @@ fn one_population_preserves_input_order_and_replays_both_task_points_without_ano
     task.task_address = "0000000000000052".into();
     task.execution_context_id += 1;
     // Everybody who waits for one page is one case.
-    task.resource.native.id = "5:1:43".into();
-    second.page.resource = task.resource.clone();
-    second.page.observed_address.as_mut().unwrap().page_id = 43;
-    second.page.target.as_mut().unwrap().header.page_id = 43;
+    wait_for_page(&mut second.page, 43);
     for (ordinal, scenario) in [&mut first, &mut second].into_iter().enumerate() {
         let SourceObservation::Snapshot { snapshot, .. } = &mut scenario.page_source.observation else {
             panic!("expected a task population");
@@ -133,46 +179,71 @@ fn one_population_preserves_input_order_and_replays_both_task_points_without_ano
     assert!(analyze(&rows, None).is_err());
 }
 
-/// These points stay uncertain, so a busy server fills the checkpoint with them.
+/// Each of these goes on until its request ends, so a busy server can fill the checkpoint with them.
 #[test]
 fn a_task_point_finds_room_when_the_checkpoint_is_full() {
     let mut scenario = Scenario::new();
     let mut full = observe(&scenario, None).unwrap().checkpoint;
     for index in 1..MAX_DIAGNOSTIC_EPISODES {
+        wait_for_page(&mut scenario.page, 100 + u32::try_from(index).unwrap());
         scenario.rebind_page_as(&format!("page-{index}"));
         full.episodes.extend(observe(&scenario, None).unwrap().checkpoint.episodes);
     }
+    wait_for_page(&mut scenario.page, 99);
     scenario.rebind_page_as("one more");
     let next = observe(&scenario, Some(&full)).unwrap();
     assert_eq!(next.revisions.len(), 1);
     assert_eq!(next.checkpoint.episodes.len(), MAX_DIAGNOSTIC_EPISODES * 3 / 4 + 1);
 }
 
+/// Which task of the request waits doesn't matter. Whoever holds another page is somebody else.
 #[test]
-fn exact_replay_is_idempotent_but_reused_task_address_in_a_new_capture_never_extends_the_old_point() {
-    let mut scenario = Scenario::new();
+fn a_later_read_of_the_same_task_or_page_goes_on_with_the_incident_and_another_page_opens_one() {
+    let scenario = Scenario::new();
     let first = observe(&scenario, None).unwrap();
+    let opened = &first.checkpoint.episodes[0];
     let replay = observe(&scenario, Some(&first.checkpoint)).unwrap();
     assert!(replay.revisions.is_empty());
     assert_eq!(replay.checkpoint, first.checkpoint);
     assert_eq!(replay.focuses, first.focuses);
-    scenario.rebind_page_as("independent-same-clock-same-address-task-page");
-    let next = observe(&scenario, Some(&replay.checkpoint)).unwrap();
-    assert_eq!(next.revisions.len(), 1);
-    assert_eq!(next.checkpoint.episodes.len(), 2);
-    assert_eq!(next.checkpoint.episodes[0], first.checkpoint.episodes[0]);
-    assert_ne!(next.checkpoint.episodes[1].id, first.checkpoint.episodes[0].id);
-    let DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { task: original, .. })) =
-        &first.checkpoint.episodes[0].signal
-    else {
-        panic!()
+
+    let mut at_the_same_time = Scenario::new();
+    at_the_same_time.rebind_page_as("another read of the same moment");
+    let same = observe(&at_the_same_time, Some(&replay.checkpoint)).unwrap();
+    assert!(same.revisions.is_empty() && same.focuses.is_empty());
+    assert_eq!(same.checkpoint.episodes, first.checkpoint.episodes);
+
+    let another_task = |page: &mut PageWaitObservation| {
+        let task = page.task_wait.as_mut().unwrap();
+        task.task_address = "0000000000000052".into();
+        task.execution_context_id += 1;
     };
-    let DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { task: next, .. })) =
-        &next.checkpoint.episodes[1].signal
-    else {
-        panic!()
-    };
-    assert_eq!(original, next, "a native task address alone is never a cross-capture generation");
+    let mut before = same.checkpoint;
+    for seen in [Scenario::read_at_second(10, |_| ()), Scenario::read_at_second(20, another_task)] {
+        let next = observe(&seen, Some(&before)).unwrap();
+        let [revision] = next.revisions.as_slice() else { panic!("{:?}", next.revisions) };
+        let episode = &revision.episode;
+        assert_eq!((&episode.id, &episode.first), (&opened.id, &opened.first));
+        assert_eq!((&episode.latest, episode.lifecycle), (&seen.page_ref, DiagnosticLifecycle::Uncertain));
+        assert_eq!(episode.last_seen_at.as_str(), seen.page.task_wait.as_ref().unwrap().observed_at);
+        assert!(revision.is_valid() && revision.inputs.contains(&seen.page_ref));
+        assert!(next.focuses.is_empty(), "its question is still about the first task");
+        assert_eq!(next.checkpoint.episodes, std::slice::from_ref(episode));
+        before = next.checkpoint;
+    }
+    let elsewhere = Scenario::read_at_second(30, |page| wait_for_page(page, 43));
+    let next = observe(&elsewhere, Some(&before)).unwrap();
+    assert_eq!((next.revisions.len(), next.focuses.len()), (1, 1));
+    assert_eq!(next.checkpoint.episodes[0], before.episodes[0]);
+    assert_eq!(next.checkpoint.episodes[1].first, elsewhere.page_ref);
+}
+
+fn wait_for_page(page: &mut PageWaitObservation, page_id: u32) {
+    let task = page.task_wait.as_mut().unwrap();
+    task.resource.native.id = format!("5:1:{page_id}");
+    page.resource = task.resource.clone();
+    page.observed_address.as_mut().unwrap().page_id = page_id;
+    page.target.as_mut().unwrap().header.page_id = page_id;
 }
 
 #[test]
@@ -315,49 +386,42 @@ fn exact_page_payload_and_original_task_statement_member_and_role_are_not_replac
     assert!(observe(&tampered, Some(&update.checkpoint)).is_err());
 }
 
+/// No poll shows the task. But once its request is gone, nothing of it goes on, and only a complete poll can say that.
 #[test]
-fn complete_activity_absence_cannot_resolve_or_advance_the_original_task_point() {
+fn a_task_point_ends_with_its_request_and_is_uncertain_until_a_complete_poll_says_so() {
     let scenario = Scenario::new();
-    let task = observe(&scenario, None).unwrap();
-    let mut source = scenario.source.clone();
-    let SourceObservation::Activity { snapshot: native, header: None, scope: None } = &mut source.observation else {
-        panic!()
+    let opened = observe(&scenario, None).unwrap().checkpoint;
+    let task = &opened.episodes[0];
+    let kept = |update: &DiagnosticObservationUpdate| {
+        update.checkpoint.episodes.iter().find(|episode| episode.id == task.id).cloned()
     };
-    native.at = "2026-11-13T10:03:00Z".into();
-    native.observed_from = native.at.clone();
-    native.observed_until = native.at.clone();
-    native.native_rows = 0;
-    native.observations = 0;
-    native.coverage = StateSourceCoverage::collected(source.source.clone(), 0);
-    let input = DiagnosticCaptureRef {
-        capture: CaptureIdentity {
-            observation_id: "complete-later-activity-roster".into(),
-            revision: Some(CaptureRevision {
-                outbox_id: "controlled-original-page-fixture".into(),
-                owner_epoch: "1".into(),
-                sequence: "3".into(),
-            }),
-        },
-        manifest_sha256: digest(b"controlled later empty Activity manifest").into(),
-        source_scope_id: source.captured_range().unwrap().scope_id,
-    };
-    assert!(input.is_valid());
-    assert!(source.observation.covers_request());
-    let later = observe_diagnostic_activity(
-        &source,
-        &input,
-        &[],
-        Some(&task.checkpoint),
-        &ActivityPolicy::default(),
-        "2026-11-13T10:03:01Z",
-    )
-    .unwrap();
-    assert!(later.revisions.is_empty());
-    assert_eq!(later.checkpoint.episodes, task.checkpoint.episodes);
-    let mut fake_recovered = task.checkpoint.episodes[0].clone();
-    fake_recovered.lifecycle = DiagnosticLifecycle::Resolved;
-    fake_recovered.recovery = Some(DiagnosticRecoveryProof::CompleteScope { capture: input });
-    assert!(!fake_recovered.is_valid());
+    let part = poll(&scenario, 1, (&[], false), &opened);
+    let missed = kept(&part).unwrap();
+    assert_eq!(missed.lifecycle, DiagnosticLifecycle::Uncertain);
+    assert_eq!(missed.unseen_end.as_ref().map(|unseen| &unseen.why), Some(&ReadLacks::Part));
+
+    let runs = poll(&scenario, 2, (&scenario.rows, true), &part.checkpoint);
+    let waits = kept(&runs).unwrap();
+    assert_eq!((waits.lifecycle, &waits.unseen_end), (DiagnosticLifecycle::Uncertain, &None));
+    assert_eq!((&waits.latest, &waits.last_seen_at), (&task.latest, &task.last_seen_at), "the poll can't see the task");
+    assert_eq!((waits.analysis, &waits.issue), (task.analysis, &task.issue));
+
+    let gone = poll(&scenario, 3, (&[], true), &runs.checkpoint);
+    let ended = &gone.revisions.iter().find(|revision| revision.episode.id == task.id).unwrap().episode;
+    assert!(ended.is_valid());
+    assert_eq!(kept(&gone).as_ref(), Some(ended), "its question can be in the queue");
+    assert_eq!((ended.lifecycle, &ended.last_seen_at), (DiagnosticLifecycle::Resolved, &task.last_seen_at));
+    let capture = gone.checkpoint.input.clone();
+    assert_eq!(ended.recovery, Some(DiagnosticRecoveryProof::CompleteScope { capture }));
+    assert_eq!((ended.analysis, &ended.issue), (task.analysis, &task.issue), "the server can still answer it");
+    let later = poll(&scenario, 4, (&[], true), &gone.checkpoint);
+    assert_eq!((later.revisions.len(), kept(&later).as_ref()), (0, Some(ended)));
+
+    for reference in [&scenario.page_ref, &scenario.refs[0]] {
+        let mut forged = ended.clone();
+        forged.recovery = Some(DiagnosticRecoveryProof::CompleteScope { capture: reference.capture_ref() });
+        assert!(!forged.is_valid(), "what showed the trouble can't prove its end");
+    }
 }
 
 #[test]
@@ -518,9 +582,16 @@ fn own_holder_result_finishes_only_the_task_question_and_keeps_all_original_rece
             None,
         )
         .unwrap();
-        assert!(update.checkpoint.episodes.is_empty(), "settled point questions do not fill the volatile working set");
         let [revision] = update.revisions.as_slice() else { panic!("immutable result history") };
         let episode = &revision.episode;
+        assert_eq!(update.checkpoint.episodes, std::slice::from_ref(episode), "only its question is settled");
+        let over = poll(&scenario, 3, (&[], true), &update.checkpoint);
+        assert!(over.checkpoint.episodes.is_empty(), "nothing is left once its request is gone");
+        assert_eq!(over.revisions[0].episode.report, episode.report);
+        assert_eq!(
+            (over.revisions[0].episode.analysis, &over.revisions[0].episode.issue),
+            (episode.analysis, &episode.issue)
+        );
         assert_eq!(episode.lifecycle, DiagnosticLifecycle::Uncertain);
         assert_eq!(episode.first_seen_at, admitted.checkpoint.episodes[0].first_seen_at);
         assert_eq!(episode.last_seen_at, admitted.checkpoint.episodes[0].last_seen_at);
@@ -608,9 +679,13 @@ fn a_task_whose_page_the_login_may_not_see_opens_an_incident_that_names_the_miss
     };
     task.execution_context_id += 1;
     assert!(!admits(&other), "another task");
-    assert!(update.checkpoint.episodes.is_empty(), "nothing is left to ask, so it doesn't fill the working set");
+    assert_eq!(
+        update.checkpoint.episodes,
+        std::slice::from_ref(episode),
+        "nothing is left to ask, but its request goes on"
+    );
     let replay = observe(&scenario, Some(&update.checkpoint)).unwrap();
-    assert!(replay.revisions == update.revisions, "the same capture names the same revision");
+    assert!(replay.revisions.is_empty(), "the same capture says nothing new");
 
     for known in [PageWaitResolution::Unavailable, PageWaitResolution::Unsupported] {
         assert!(observe(&hidden(known), None).unwrap().revisions.is_empty(), "{known:?}");

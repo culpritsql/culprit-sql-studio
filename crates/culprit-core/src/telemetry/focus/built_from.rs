@@ -206,8 +206,11 @@ impl DiagnosticEpisode {
                     && poll.and_then(|poll| self.signal.is_shown_by_poll(&poll)).unwrap_or(false)
             })
         } else if reference == seen.row {
-            (&source.target, &source.partition) == (&self.scope.target, &self.scope.partition)
+            self.is_from_its_server(source)
                 && source.later_row(reference, record).is_some_and(|row| self.signal.is_shown_by_row(&row))
+        } else if *reference == self.latest {
+            // Another task can wait for the same page by now. Whether it does, was checked with the poll of that read.
+            self.is_from_its_server(source) && source.finds_incidents() && source.later_row(reference, record).is_some()
         } else {
             return None;
         };

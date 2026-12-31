@@ -28,6 +28,7 @@ use culprit_protocol::{
 };
 use std::borrow::Cow;
 mod episode;
+mod later_reads;
 mod originals;
 mod participants;
 mod tasks;
@@ -154,6 +155,9 @@ impl DiagnosticEpisode {
             | DiagnosticRecoveryProof::HistoryReplaced { .. }
             | DiagnosticRecoveryProof::ServerRestarted { .. }
             | DiagnosticRecoveryProof::AnotherCopyTookOver { .. } => false,
+            DiagnosticRecoveryProof::CompleteScope { .. } if source.observation.activity().is_none() => {
+                self.can_end_in_later_read(source)
+            }
             DiagnosticRecoveryProof::CompleteScope { .. } => source.observation.activity().is_some_and(|snapshot| {
                 snapshot.is_valid()
                     && UtcInstant::parse(&snapshot.at).is_ok_and(|at| self.history().is_ended_by(proof, &at))
@@ -361,7 +365,9 @@ impl DiagnosticSignal {
     }
     fn matches_reference(&self, reference: &DiagnosticEvidenceRef) -> bool {
         if let Some(seen) = self.seen_by_read() {
-            return seen.row == reference;
+            // Another read of the same kind can show it again. What such a row is about, only the row itself says.
+            return seen.row == reference
+                || later_reads::is_of_the_same_read(&seen.row.native_key, &reference.native_key);
         }
         match self {
             Self::OriginalObservation { condition, native_key } => {

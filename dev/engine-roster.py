@@ -2600,6 +2600,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
             *answer(f"with_participants(self, others: {wire}::activity::AskedChain) -> Option<Self>", f"{question}::with_participants(own, others).map(Self::{{variant}})"),
             *answer("missing_right(&self) -> Option<::culprit_model::i18n::Message>", f"{question}::missing_right(own)"),
             *answer("finding(&self, found: Option<u32>) -> Option<::culprit_model::i18n::Message>", f"{question}::finding(own, found)"),
+            *answer("asks_about(&self, request: &::culprit_model::ActivityKey) -> bool", f"{question}::asks_about(own, request)"),
             *answer("is_asked_by(&self, incident: &$Incident) -> bool", f"{question}::is_asked_by(own, incident)"),
             *about_incident("next(engine: &::culprit_model::EngineId, incident: &$Incident) -> Vec<$Recipe>",
                             f"<{{path}} as {question}>::next(incident).into_iter().map($Recipe::{{variant}}).collect()", "Vec::new()"),

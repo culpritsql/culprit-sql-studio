@@ -17,6 +17,9 @@ pub enum Miss {
     Unseen(ReadLacks),
     /// It didn't look for the trouble, or it saw something that can still belong to it.
     Open,
+    /// It can't show the trouble, but it shows the request that the trouble belongs to. What earlier reads missed doesn't
+    /// count any more.
+    RequestGoesOn,
 }
 
 impl Miss {

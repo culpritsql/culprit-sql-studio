@@ -78,7 +78,7 @@ impl DiagnosticEpisode {
             return false;
         }
         let origin = match self.signal.seen_by_read() {
-            Some(seen) if !history.is_single_point(seen.row, seen.observed_at) => return false,
+            Some(seen) if !history.begins_with(&seen) => return false,
             Some(seen) => seen.request,
             None => &self.first,
         };

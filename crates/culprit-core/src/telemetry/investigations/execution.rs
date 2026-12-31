@@ -131,8 +131,9 @@ impl DiagnosticInvestigationIntent {
             }
     }
 
-    /// A paired population may add independently authenticated task-point episodes from the same exact original
-    /// frame. This is structural permission only; its actual raw page receipt and original row must still join.
+    /// A read of a whole poll may open incidents about what only such a read shows, and go on with those that an earlier
+    /// one opened, if it looked at their requests. This is structural permission only: the rows of this read and of the
+    /// polls must still join.
     pub fn permits_result_episode(&self, episode: &DiagnosticEpisode) -> bool {
         if self.matches_episode(episode) {
             return true;
@@ -146,7 +147,9 @@ impl DiagnosticInvestigationIntent {
         self.is_valid()
             && episode.is_valid()
             && episode.scope.same_scope(scope)
-            && episode.signal.seen_by_read().is_some_and(|seen| seen.request.belongs_to(&focus.parent.capture_ref()))
+            && episode.signal.seen_by_read().is_some_and(|seen| {
+                seen.request.belongs_to(&focus.parent.capture_ref()) || self.focus.asks_about(seen.key)
+            })
     }
 
     /// Native result facts must retain this exact question and the separately admitted execution generation.

@@ -10,6 +10,7 @@ use crate::{
     activity::ActivityRequestFocus,
     blocking::{CaseLink, SeenQueue},
     diagnostic_scope::DiagnosticScope,
+    own_focus::SeenByRead,
 };
 use crate::{
     NativeRecordIdentity, capture_id,
@@ -156,10 +157,9 @@ pub trait RevisionSignal: PartialEq + Serialize + super::DiagnosticReferences {
     type Gauge: ReplicationMeasurement;
     fn recovery_basis(&self) -> RecoveryBasis<'_, Self::Gauge>;
     fn original_identity(&self) -> Option<&NativeRecordIdentity>;
-    fn is_capture_point(&self) -> bool {
-        matches!(self.recovery_basis(), RecoveryBasis::PointOnly)
-    }
-    /// `None` unless it was a single moment and can't go on. Every moment is a capture point too.
+    /// What it is about, if no poll shows that. A poll then only says whether the request is still there.
+    fn seen_by_read(&self) -> Option<SeenByRead<'_>>;
+    /// `None` unless it was a single moment and can't go on.
     fn old_moment(&self) -> Option<OldMoment>;
     fn is_moment(&self) -> bool {
         self.old_moment().is_some()
@@ -197,6 +197,7 @@ pub trait RevisionReport<Signal>: PartialEq + super::DiagnosticReferences {
 
 /// Native owners select the evidence that can settle their signal. The protocol enforces its clock and custody.
 pub enum RecoveryBasis<'a, Gauge> {
+    /// It was a single moment. Nothing goes on that could end.
     PointOnly,
     /// A complete read of its scope no longer has it, and nothing was seen of it for so long before that read.
     Population {
@@ -266,7 +267,8 @@ impl<Source: DiagnosticSource, Signal: RevisionSignal, Report, Stages: Default>
 pub(super) fn observed_lifecycle(signal: &impl RevisionSignal) -> DiagnosticLifecycle {
     if signal.is_moment() {
         DiagnosticLifecycle::Happened
-    } else if signal.is_capture_point() {
+    } else if signal.seen_by_read().is_some() {
+        // The next poll can't tell whether it goes on.
         DiagnosticLifecycle::Uncertain
     } else {
         DiagnosticLifecycle::Active
@@ -342,13 +344,14 @@ impl<Source, Signal: RevisionSignal, Report, Stages> EpisodeHistory<Source, Sign
             }
             Miss::Unseen(why) => self.unseen_end = Some(UnseenEnd::next(self.unseen_end.take(), why, at, is_long)),
             Miss::Open => (),
+            Miss::RequestGoesOn => self.unseen_end = None,
         }
         Ok(())
     }
 
     /// It isn't over yet, or a question about it still needs its answer.
     pub fn goes_on(&self, owes_question: bool) -> bool {
-        owes_question || !self.signal.is_capture_point() && !self.lifecycle.has_ended()
+        owes_question || !self.lifecycle.has_ended()
     }
 
     /// Whether nobody tries its general question again, because the server is still too busy long after the trouble.
@@ -363,7 +366,7 @@ impl<Source, Signal: RevisionSignal, Report, Stages> EpisodeHistory<Source, Sign
     /// One that ended with quiet hours stays for a while, because it can come back. One that nobody could follow stays
     /// too, because the next one about the same trouble names it.
     pub fn retained_in_checkpoint(&self, owes_question: bool) -> bool {
-        self.goes_on(owes_question) || !self.signal.is_capture_point() && self.ended_but_kept().is_some()
+        self.goes_on(owes_question) || self.ended_but_kept().is_some()
     }
 }
 
@@ -579,13 +582,12 @@ impl<Source, Signal, Report, Stages> EpisodeHistory<Source, Signal, Report, Stag
             && self.peak.as_ref().is_none_or(|peak| peak.capture != parent.capture || peak == parent)
     }
 
-    pub fn is_single_point(&self, evidence: &DiagnosticEvidenceRef, at: &str) -> bool {
-        &self.first == evidence
-            && &self.latest == evidence
-            && self.peak.is_none()
-            && UtcInstant::parse(at).is_ok_and(|at| self.first_seen_at == at && self.last_seen_at == at)
-            && self.lifecycle == DiagnosticLifecycle::Uncertain
-            && self.recovery.is_none()
+    /// Whether it is about what this read saw, and says no more than such a read can: that it still lasts, only a poll
+    /// could show.
+    pub fn begins_with(&self, seen: &SeenByRead<'_>) -> bool {
+        &self.first == seen.row
+            && UtcInstant::parse(seen.observed_at).is_ok_and(|at| self.first_seen_at == at)
+            && self.lifecycle != DiagnosticLifecycle::Active
     }
 }
 
@@ -599,10 +601,17 @@ impl<Source, Signal: RevisionSignal, Report, Stages> EpisodeHistory<Source, Sign
         }
     }
 
+    /// The row at which it begins. If no poll shows it, that is the row of a later read, and the request belongs to the poll
+    /// that this read was for.
+    pub fn opened_in(&self) -> &DiagnosticEvidenceRef {
+        self.signal.seen_by_read().map_or(&self.first, |seen| seen.request)
+    }
+
     /// Whether a capture with this scope ID can belong to the incident. As for a scope that outlives a run, only the
     /// description of the capture proves it for a trouble that a restart doesn't end, and for a server that hides its start.
     fn spans_receipt(&self, id: &str) -> bool {
-        self.scope.spans_receipts(&self.first.source_scope_id, id)
+        // What only a later read shows can end in a poll and in a read of the same kind.
+        [&self.first, self.opened_in()].iter().any(|first| self.scope.spans_receipts(&first.source_scope_id, id))
             || self.hidden_run.is_some()
             || self.signal.after_restart() == Some(AfterRestart::GoesOn)
     }
@@ -636,6 +645,7 @@ impl<Source, Signal: RevisionSignal, Report, Stages> EpisodeHistory<Source, Sign
         let follows_sessions = self.scope.follows_sessions() || self.hidden_run.is_some();
         if !(self.scope.partition.is_qualified() || follows_sessions)
             || !proof.qualifies(&self.first, |id| self.spans_receipt(id))
+            || proof.capture().capture == self.opened_in().capture
             || proof.capture().capture == self.latest.capture
             || self.peak.as_ref().is_some_and(|peak| proof.capture().capture == peak.capture)
         {
@@ -827,7 +837,9 @@ mod tests {
         ActivityPopulation, CollectionTarget, SourcePartition,
         diagnostic_scope::{DiagnosticPeriod, DiagnosticPopulation},
     };
-    use culprit_model::{DatabaseIdentity, EngineId, identity::ConfiguredConnectionIdentity};
+    use culprit_model::{
+        ActivityKey, DatabaseIdentity, EngineId, NativeActivityIdentity, identity::ConfiguredConnectionIdentity,
+    };
 
     #[derive(Clone, Debug, PartialEq, Serialize)]
     struct Polled;
@@ -895,11 +907,27 @@ mod tests {
     }
 
     #[test]
-    fn one_observation_is_a_single_point_however_its_clock_is_spelled() {
+    fn an_incident_begins_with_what_a_read_saw_however_its_clock_is_spelled() {
         let history = point();
-        let evidence = history.first.clone();
-        assert!(history.is_single_point(&evidence, "2026-10-01T10:00:00.120000000Z"));
-        assert!(!history.is_single_point(&evidence, "2026-10-01T10:00:00.121Z"));
+        let key = ActivityKey {
+            session: NativeActivityIdentity { id: "42".into(), generation: "login".into() },
+            request: None,
+            transaction: None,
+        };
+        let request = DiagnosticEvidenceRef { row_ordinal: 1, ..history.first.clone() };
+        let begins_with =
+            |history: &EpisodeHistory<Polled, (), (), ()>, row: &DiagnosticEvidenceRef, observed_at: &str| {
+                history.begins_with(&SeenByRead { request: &request, row, key: &key, waited: None, observed_at })
+            };
+        let at = "2026-10-01T10:00:00.120000000Z";
+        assert!(begins_with(&history, &history.first, at));
+        assert!(!begins_with(&history, &history.first, "2026-10-01T10:00:00.121Z"));
+        assert!(!begins_with(&history, &request, at));
+        let mut seen_again = history.clone();
+        seen_again.latest = request.clone();
+        assert!(begins_with(&seen_again, &history.first, at));
+        let lasts = EpisodeHistory { lifecycle: DiagnosticLifecycle::Active, ..history.clone() };
+        assert!(!begins_with(&lasts, &history.first, at), "no poll shows that it still lasts");
     }
 
     #[test]

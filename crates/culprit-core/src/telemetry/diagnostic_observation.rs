@@ -14,7 +14,7 @@ use culprit_checks::blocking::{
 };
 use culprit_checks::following::is_unseen_for_long;
 use culprit_model::{ActivityKey, error_detail::CollectionStop, waits::WaitMechanism};
-use culprit_protocol::diagnostic_revision::{Absence, Miss, ReadLacks, RevisionEpisode, RevisionSignal};
+use culprit_protocol::diagnostic_revision::{Absence, Miss, ReadLacks, RevisionEpisode};
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityCondition, DiagnosticAnalysisStatus, DiagnosticCaptureRef,
     activity::SessionKind,
@@ -228,7 +228,7 @@ pub fn observe_diagnostic_activity<'l>(
             let issue = (episode.owes_primary_analysis() && !was_answered(episode)).then(|| too_late(episode));
             return Some(Absence { miss: Miss::Over(ended), issue });
         }
-        if !can_be_followed || episode.signal.is_capture_point() || !episode.scope.same_member(&scope) {
+        if !can_be_followed || !episode.scope.same_member(&scope) {
             return None;
         }
         // Only a missing actor in a complete native inventory can prove recovery.
@@ -241,14 +241,16 @@ pub fn observe_diagnostic_activity<'l>(
             return None;
         }
         let issue = if gone {
-            (episode.owes_primary_analysis() && !was_answered(episode) && !can_still_ask(episode))
-                .then(|| too_late(episode))
+            stays_unanswered(episode)
         } else {
             matches!(&episode.signal, DiagnosticSignal::Activity { policy: original, .. } if original != policy)
                 .then_some(DiagnosticAnalysisIssue::PolicyChanged)
         };
+        let request_goes_on = || episode.signal.seen_by_read().is_some_and(|seen| frame.row(seen.key).is_some());
         let miss = if gone {
             Miss::Over(DiagnosticRecoveryProof::CompleteScope { capture: input.clone() })
+        } else if is_about_these && request_goes_on() {
+            Miss::RequestGoesOn
         } else {
             Miss::without_proof(is_about_these.then(|| ReadLacks::of_poll(native)).flatten())
         };
@@ -269,11 +271,17 @@ fn too_late(episode: &DiagnosticEpisode) -> DiagnosticAnalysisIssue {
     late.unwrap_or(DiagnosticAnalysisIssue::NativeContextGone)
 }
 
+/// Why nobody will answer the question of an incident that is over. `None` if it has an answer or can still get one.
+fn stays_unanswered(episode: &DiagnosticEpisode) -> Option<DiagnosticAnalysisIssue> {
+    (episode.owes_primary_analysis() && !was_answered(episode) && !can_still_ask(episode)).then(|| too_late(episode))
+}
+
 /// Who blocked whom is in the poll. The question about it also brings the statements, and a server that remembers them
-/// answers that after the wait is over.
+/// answers that after the wait is over. What only a later read shows is over in moments, and its question can be in the
+/// queue by then. The server says itself what is left of it.
 fn can_still_ask(episode: &DiagnosticEpisode) -> bool {
     let not_asked = matches!(episode.analysis, DiagnosticAnalysisStatus::Pending | DiagnosticAnalysisStatus::Deferred);
-    not_asked && episode.can_be_named_later
+    not_asked && (episode.can_be_named_later || episode.signal.seen_by_read().is_some())
 }
 
 fn signals(

@@ -12,14 +12,19 @@ use crate::telemetry::NativeDataset;
 use crate::telemetry::SnapshotInput;
 use crate::telemetry::{
     ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticCheckpoint,
-    DiagnosticFocus, DiagnosticInvestigationOutcome,
+    DiagnosticFocus, DiagnosticInvestigationOutcome, DiagnosticObservationUpdate, DiagnosticOriginalRow,
+    DiagnosticRecoveryProof, PageWaitObservation, observe_diagnostic_later_read,
 };
 use crate::telemetry::{EngineFocus, MssqlDiagnosticFocus};
-use culprit_model::{DatabaseIdentity, ErrorCode};
+use culprit_model::{CaptureIdentity, CaptureRevision, DatabaseIdentity, ErrorCode, UtcInstant};
 use culprit_mssql::dataset::MssqlDataset;
+use culprit_mssql::read_sources::activity::PAGE_WAIT_TARGETS;
 use culprit_mssql::request_work::mssql_request_statement_identity;
 use culprit_mssql::request_work::page_waits::capture::{AskedRequests, can_be_asked};
-use culprit_protocol::{DiagnosticCaptureRef, SourceWorkState, collector_fleet::MissingIdentity};
+use culprit_protocol::{
+    DiagnosticCaptureRef, DiagnosticLifecycle, SourceWorkState, activity::ACTIVITY_SESSIONS_SOURCE,
+    collector_fleet::MissingIdentity,
+};
 
 struct PopulationCase {
     source: CollectionDescription,
@@ -60,10 +65,13 @@ impl PopulationCase {
         let SourcePartition::InstanceLocal { epoch, .. } = &mut owner else { panic!() };
         *epoch = Some("native-epoch".into());
         source.partition = owner;
+        // SQL Server has a question about the tasks only for its own list of the sessions.
+        source.source = ACTIVITY_SESSIONS_SOURCE.into();
         let SourceObservation::Activity { snapshot: native, header: None, scope: None } = &mut source.observation
         else {
             panic!()
         };
+        native.coverage.source = source.source.clone();
         native.database_writable = Some(true);
         let input = DiagnosticCaptureRef { source_scope_id: source.captured_range().unwrap().scope_id, ..parent };
         let rows = [first, second]
@@ -394,6 +402,134 @@ fn a_request_that_waits_for_something_else_has_no_question_about_its_tasks() {
     }
 }
 
+/// What a read for this question says about the tasks of the first request.
+struct TaskRead {
+    source: CollectionDescription,
+    input: DiagnosticCaptureRef,
+    rows: Vec<(DiagnosticEvidenceRef, TelemetryRecord)>,
+}
+
+impl TaskRead {
+    /// In this minute one task waits for each of these pages.
+    fn at(case: &PopulationCase, intent: &DiagnosticInvestigationIntent, minute: u32, pages: &[u32]) -> Self {
+        let at = |second: &str| format!("2020-01-01T00:{minute:02}:0{second}Z");
+        let mut source = case.result(intent);
+        source.source = PAGE_WAIT_TARGETS.id.into();
+        let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
+        (snapshot.observed_from, snapshot.observed_until) = (at("1"), at("2"));
+        snapshot.records = u32::try_from(pages.len()).unwrap();
+        snapshot.sources = vec![StateSourceCoverage::observed(source.source.clone(), snapshot.records, false)];
+        let input = DiagnosticCaptureRef {
+            capture: CaptureIdentity {
+                observation_id: format!("tasks of minute {minute}"),
+                revision: Some(CaptureRevision {
+                    outbox_id: "tasks".into(),
+                    owner_epoch: "1".into(),
+                    sequence: (1000 + minute).to_string(),
+                }),
+            },
+            manifest_sha256: digest(b"native-page-task-manifest").into(),
+            source_scope_id: source.captured_range().unwrap().scope_id,
+        };
+        let roster = culprit_portable_roster::builtin_roster();
+        let owner = crate::test_support::engine(&roster, &source.target.engine());
+        let rows = pages.iter().zip(0..).map(|(page, ordinal)| {
+            let page = waiting_task(&case.rows[0].1, *page, at);
+            let record = TelemetryRecord::Operational(crate::Observation::engine_sample(
+                page.source.clone(),
+                page.key().unwrap(),
+                crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(Box::new(page))),
+            ));
+            let exported = ExportedRecord::new_in(&source, &input.capture, record.clone(), owner).unwrap();
+            let reference =
+                DiagnosticEvidenceRef::from_export(&source, &input.manifest_sha256, &exported, ordinal).unwrap();
+            (reference, record)
+        });
+        let rows = rows.collect();
+        Self { source, input, rows }
+    }
+
+    fn observe(
+        &self,
+        case: &PopulationCase,
+        previous: Option<&DiagnosticCheckpoint>,
+        intent: Option<&DiagnosticInvestigationIntent>,
+    ) -> DiagnosticObservationUpdate {
+        let rows = self.rows.iter().map(|(reference, record)| DiagnosticOriginalRow { reference, record });
+        let rows = rows.collect::<Vec<_>>();
+        let poll = population_evidence(&case.source, &case.rows);
+        let at = "2020-01-01T01:00:00Z";
+        observe_diagnostic_later_read(&self.source, &self.input, &rows, &poll, previous, at, intent).unwrap()
+    }
+}
+
+/// A task of this request that waits for this page. `at` is the time of a second in the minute of the read.
+fn waiting_task(request: &ActivityObservation, page_id: u32, at: impl Fn(&str) -> String) -> PageWaitObservation {
+    let (focus, _, read) = culprit_mssql::test_support::page_waits::holder();
+    let (mut page, mut task) = (*read.page.unwrap(), focus.task);
+    (task.session_id, task.request_id) = (51, 0);
+    (task.observed_at, task.resource.native.id) = (at("1.2"), format!("5:1:{page_id}"));
+    (page.observed_from, page.observed_until) = (at("1.2"), at("1.8"));
+    page.before_check.as_mut().unwrap().observed_at = at("1.3");
+    page.after_check.as_mut().unwrap().observed_at = at("1.7");
+    page.observed_address.as_mut().unwrap().page_id = page_id;
+    page.target.as_mut().unwrap().header.page_id = page_id;
+    (page.resource, page.task_wait) = (task.resource.clone(), Some(task));
+    (page.statement_identity, page.plan_identity) = (request.statement_identity.clone(), None);
+    page.map_request(|_| request.clone())
+}
+
+/// The request can go on for long after its task got the page. Only a read that looked at its tasks can say that.
+#[test]
+fn a_page_that_no_task_waits_for_any_more_is_over_after_the_quiet_time_of_every_wait() {
+    let case = PopulationCase::new();
+    let intent = case.intent(0);
+    let read = |minute, pages: &[u32]| TaskRead::at(&case, &intent, minute, pages);
+    let opened = read(1, &[42]).observe(&case, None, Some(&intent)).checkpoint;
+    let [task] = opened.episodes.as_slice() else { panic!("{:?}", opened.episodes) };
+    assert_eq!(task.lifecycle, DiagnosticLifecycle::Uncertain);
+    let next = |read: &TaskRead, intent| read.observe(&case, Some(&opened), intent);
+
+    let early = next(&read(15, &[]), Some(&intent));
+    assert!(early.revisions.is_empty() && early.checkpoint.episodes == opened.episodes, "a wait can come back");
+    let unasked = next(&read(17, &[]), None);
+    assert!(unasked.revisions.is_empty(), "nobody knows whose tasks this read was for");
+    let mut part = read(17, &[]);
+    let SourceObservation::Snapshot { snapshot, .. } = &mut part.source.observation else { panic!() };
+    snapshot.sources[0].stopped = Some(culprit_protocol::CollectionStop::RowLimit);
+    assert!(next(&part, Some(&intent)).revisions.is_empty(), "it didn't see every task");
+
+    let waits = next(&read(17, &[42]), Some(&intent));
+    let [again] = waits.checkpoint.episodes.as_slice() else { panic!("{:?}", waits.checkpoint.episodes) };
+    assert_eq!((&again.id, again.last_seen_at.as_str()), (&task.id, "2020-01-01T00:17:01.2Z"));
+
+    // Another page has another holder. Its incident is a new one, and the first page is free.
+    for pages in [&[][..], &[43]] {
+        let last = read(17, pages);
+        let over = next(&last, Some(&intent));
+        assert_eq!(over.revisions.len(), pages.len() + 1);
+        let ended = &over.revisions.iter().find(|revision| revision.episode.id == task.id).unwrap().episode;
+        let [kept, others @ ..] = over.checkpoint.episodes.as_slice() else { panic!("its question is still open") };
+        assert_eq!((kept, others.len()), (ended, pages.len()));
+        assert_eq!((ended.analysis, &ended.issue), (task.analysis, &task.issue));
+        assert!(ended.is_valid());
+        assert_eq!((ended.lifecycle, &ended.last_seen_at), (DiagnosticLifecycle::Resolved, &task.last_seen_at));
+        let capture = last.input.clone();
+        assert_eq!(ended.recovery, Some(DiagnosticRecoveryProof::CompleteScope { capture }));
+        assert!(others.iter().all(|episode| episode.first == last.rows[0].0));
+        // Whoever reads this later has the capture and its question.
+        let proof = ended.recovery.as_ref().unwrap();
+        let fits = |episode: &DiagnosticEpisode| {
+            episode.matches_recovery_header(proof, &last.source, &last.input, Some(&intent))
+                && episode.is_absent_from(last.rows.iter().map(|(reference, _)| reference))
+        };
+        assert!(fits(ended));
+        let mut too_soon = ended.clone();
+        too_soon.last_seen_at = UtcInstant::parse("2020-01-01T00:05:00Z").unwrap();
+        assert!(!fits(&too_soon));
+    }
+}
+
 /// Refused, failed or answered: the general question of the same request is still owed exactly as before.
 #[test]
 fn what_becomes_of_the_tasks_question_never_changes_the_state_of_its_incident() {
@@ -513,14 +649,15 @@ fn only_native_request_database_rows_with_original_tokens_enter_the_roster() {
 #[test]
 fn the_page_task_owner_cannot_borrow_the_name_of_an_unrelated_session_capture() {
     let case = PopulationCase::new();
-    let mut sessions = case.source.clone();
-    sessions.source = crate::source_id::SESSIONS.into();
-    let SourceObservation::Activity { snapshot, .. } = &mut sessions.observation else { panic!() };
-    snapshot.coverage.source = sessions.source.clone();
+    // The same rows and the same server, under the name of another capture.
+    let mut unrelated = case.source.clone();
+    unrelated.source = frame(1, vec![actor()], true).0.source;
+    let SourceObservation::Activity { snapshot, .. } = &mut unrelated.observation else { panic!() };
+    snapshot.coverage.source = unrelated.source.clone();
     let rows =
         case.rows.iter().map(|(_, observation)| ActivityFrameRow { observation, reference: None }).collect::<Vec<_>>();
-    let admitted = ActivityFrameEvidence::new(&sessions, &rows, true).unwrap();
-    let other = ActivityFrameEvidence::new(&case.source, &rows, true).unwrap();
+    let admitted = ActivityFrameEvidence::new(&case.source, &rows, true).unwrap();
+    let other = ActivityFrameEvidence::new(&unrelated, &rows, true).unwrap();
     assert_eq!(admitted.context(), other.context());
     assert!(MssqlDiagnosticFocus::supports_page_task_population(&admitted));
     assert!(!MssqlDiagnosticFocus::supports_page_task_population(&other));

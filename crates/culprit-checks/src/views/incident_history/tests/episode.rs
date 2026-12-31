@@ -15,6 +15,7 @@ use culprit_protocol::{
         RevisionEvidence, RevisionReport, RevisionSignal, WithheldPart,
     },
     diagnostic_scope::{DiagnosticPeriod, DiagnosticPopulation, DiagnosticScope, DiagnosticSource},
+    own_focus::SeenByRead,
     replication_pressure::ReplicationMeasurement,
     source_read::{
         ObservationOrdinal, QuestionDefinition, ReadAnswer, ReadFocus, ReadQuestion, SelectedRead, SourceReadStages,
@@ -146,6 +147,9 @@ impl RevisionSignal for Waits {
     }
     fn after_restart(&self) -> Option<AfterRestart> {
         Some(AfterRestart::Over)
+    }
+    fn seen_by_read(&self) -> Option<SeenByRead<'_>> {
+        None
     }
     fn follows_a_session(&self) -> bool {
         true

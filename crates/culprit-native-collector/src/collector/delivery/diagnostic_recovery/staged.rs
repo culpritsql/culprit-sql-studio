@@ -362,7 +362,12 @@ impl<'a> StagedDiagnostics<'a> {
             {
                 continue;
             }
-            if !matches!(proof, DiagnosticRecoveryProof::CompleteScope { .. }) || intent.is_some() {
+            // A poll asks nothing. A later read says only something about the requests that its question names.
+            let has_its_question = match intent {
+                None => capture.source.is_poll(),
+                Some(intent) => !capture.source.is_poll() && episode.is_asked_about_by(&intent.focus),
+            };
+            if !matches!(proof, DiagnosticRecoveryProof::CompleteScope { .. }) || !has_its_question {
                 return Err(locate_error!(invalid(), "delivery.staged_diagnostics.recovery_proof_is_complete_scope"));
             }
             activity.entry(key).or_default().push((episode, proof));
@@ -372,6 +377,12 @@ impl<'a> StagedDiagnostics<'a> {
             let capture = ManifestUse::Recovery.cached(manifests, &key)?;
             let recovered = reopen_recovery(store, capture).await?;
             let rows = input_rows(&recovered)?;
+            if !capture.source.is_poll() {
+                if claims.into_iter().any(|(episode, _)| !episode.is_absent_from(rows.iter().map(|(row, _)| row))) {
+                    return Err(locate_error!(invalid(), "delivery.staged_diagnostics.later_read_excludes_trouble"));
+                }
+                continue;
+            }
             let frame = ActivityFrameEvidence::new(&capture.source, &activity_rows(&rows)?, true)?;
             if claims.into_iter().any(|(episode, proof)| !episode.matches_activity_roster(proof, &frame)) {
                 return Err(locate_error!(invalid(), "delivery.staged_diagnostics.activity_recovery_matches_roster"));

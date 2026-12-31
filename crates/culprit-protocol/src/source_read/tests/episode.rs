@@ -9,10 +9,12 @@ use crate::{
         OriginalSpan, RecoveryBasis, ReportOrigin, RevisionEvidence, RevisionReport, RevisionSignal,
     },
     diagnostic_scope::{DiagnosticPeriod, DiagnosticSource},
+    own_focus::SeenByRead,
     replication_pressure::ReplicationMeasurement,
 };
 use culprit_model::{
-    CaptureIdentity, CaptureRevision, DatabaseIdentity, Digest, EngineId, i18n::Message, workload::family::StatementId,
+    ActivityKey, CaptureIdentity, CaptureRevision, DatabaseIdentity, Digest, EngineId, NativeActivityIdentity,
+    i18n::Message, workload::family::StatementId,
 };
 use std::sync::LazyLock;
 
@@ -183,8 +185,8 @@ impl ReadFocus<Never> for Asked {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub(crate) enum Signal {
     Waits,
-    /// Every capture is an incident of its own.
-    OneCapture,
+    /// Only a later read shows it, for a request that a poll had seen.
+    SeenByRead,
     /// Something that happened once.
     Moment,
     /// The same, and only its incident tells about it.
@@ -194,6 +196,19 @@ pub(crate) enum Signal {
     /// A state that only two reads together show.
     Compared,
 }
+/// So long nothing may be seen of it.
+pub(crate) const QUIET: std::time::Duration = std::time::Duration::from_secs(900);
+/// The request in its poll. The two reads have different scopes.
+pub(crate) static REQUEST: LazyLock<DiagnosticEvidenceRef> = LazyLock::new(|| DiagnosticEvidenceRef {
+    source_scope_id: Digest::sha256(b"requests").into_string(),
+    ..evidence("poll")
+});
+static FIRST: LazyLock<DiagnosticEvidenceRef> = LazyLock::new(|| evidence("first"));
+static WHO: LazyLock<ActivityKey> = LazyLock::new(|| ActivityKey {
+    session: NativeActivityIdentity { id: "42".into(), generation: "login".into() },
+    request: None,
+    transaction: None,
+});
 /// The row in which every read shows it.
 pub(crate) static TASK: LazyLock<NativeRecordIdentity> = LazyLock::new(|| evidence("first").native_key);
 impl DiagnosticReferences for Signal {
@@ -206,17 +221,27 @@ impl RevisionSignal for Signal {
     fn recovery_basis(&self) -> RecoveryBasis<'_, Never> {
         match self {
             Self::Waits => RecoveryBasis::Population { quiet_for: std::time::Duration::ZERO, whole_at: Some(3) },
-            Self::OneCapture | Self::Moment | Self::LostMoment => RecoveryBasis::PointOnly,
+            Self::SeenByRead => RecoveryBasis::Population { quiet_for: QUIET, whole_at: None },
+            Self::Moment | Self::LostMoment => RecoveryBasis::PointOnly,
             Self::Listed => RecoveryBasis::Listed(&TASK),
             Self::Compared => RecoveryBasis::Compared,
         }
     }
     fn after_restart(&self) -> Option<AfterRestart> {
         match self {
-            Self::Waits => Some(AfterRestart::Over),
+            Self::Waits | Self::SeenByRead => Some(AfterRestart::Over),
             Self::Listed | Self::Compared => Some(AfterRestart::GoesOn),
-            Self::OneCapture | Self::Moment | Self::LostMoment => None,
+            Self::Moment | Self::LostMoment => None,
         }
+    }
+    fn seen_by_read(&self) -> Option<SeenByRead<'_>> {
+        matches!(self, Self::SeenByRead).then(|| SeenByRead {
+            request: &REQUEST,
+            row: &FIRST,
+            key: &WHO,
+            waited: None,
+            observed_at: "2026-10-01T10:00:00Z",
+        })
     }
     fn follows_a_session(&self) -> bool {
         false
@@ -225,7 +250,7 @@ impl RevisionSignal for Signal {
         match self {
             Self::Moment => Some(OldMoment::ShownElsewhere(())),
             Self::LostMoment => Some(OldMoment::OnlyInAnIncident),
-            Self::Waits | Self::OneCapture | Self::Listed | Self::Compared => None,
+            Self::Waits | Self::SeenByRead | Self::Listed | Self::Compared => None,
         }
     }
     fn failed_run(&self) -> Option<&'static str> {

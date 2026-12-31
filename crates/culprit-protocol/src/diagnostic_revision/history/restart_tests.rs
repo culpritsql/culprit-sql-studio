@@ -5,11 +5,11 @@ use crate::{
     diagnostic_revision::HistoryOf,
     source_read::tests::{
         at,
-        episode::{Episode, Never, Signal, evidence},
+        episode::{Episode, Never, REQUEST, Signal, evidence},
         incident,
     },
 };
-use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+use culprit_model::{Digest, NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 
 /// One member of the database, in the run with this name.
 fn run(member: Option<&str>, epoch: &str) -> DiagnosticScope<Never> {
@@ -58,7 +58,9 @@ fn a_restart_ends_what_lived_in_the_process_when_the_server_started() {
     assert_eq!(ended(&disk, &next, Some(7)), None, "it is still there");
     assert!(disk.is_known_in(&next) && !waits.is_known_in(&next), "only this one can be seen again");
     assert!(!disk.is_known_in(&run(Some("two"), "next run")), "another server says nothing about it");
-    for moment in [Signal::OneCapture, Signal::Moment] {
+    let seen_by_read = seen_until(Signal::SeenByRead, 5);
+    assert_eq!(ended(&seen_by_read, &next, Some(7)), Some(at(7)), "its request lived there, too");
+    for moment in [Signal::Moment, Signal::LostMoment] {
         assert_eq!(ended(&seen_until(moment, 5), &next, Some(7)), None, "nothing goes on that could end: {moment:?}");
     }
 }
@@ -84,6 +86,35 @@ fn a_read_that_saw_the_trouble_cannot_prove_its_end() {
     for seen in [&waits.first, &waits.latest] {
         assert_eq!(waits.ended_by_new_process(&next, &seen.capture_ref(), &at(8), Some(&at(7))), None, "{seen:?}");
     }
+}
+
+/// The poll can't show the trouble, but it shows whether its request is still there. A read of the other kind can end it,
+/// too.
+#[test]
+fn what_only_a_later_read_shows_ends_with_a_poll_or_with_a_read_like_the_first() {
+    let open = seen_until(Signal::SeenByRead, 5);
+    assert_eq!(open.opened_in(), &*REQUEST);
+    let polled = |name: &str, number| DiagnosticCaptureRef {
+        source_scope_id: REQUEST.source_scope_id.clone(),
+        ..read(name, number).capture_ref()
+    };
+    let is_over = |capture| {
+        let mut over = open.clone();
+        let proof = DiagnosticRecoveryProof::CompleteScope { capture };
+        over.mark_absent(Miss::Over(proof), &at(20), |_, _| false).unwrap();
+        over.recovery_is_consistent()
+    };
+    assert!(is_over(polled("later poll", 3)) && is_over(read("later read", 3).capture_ref()));
+    assert!(!is_over(REQUEST.capture_ref()), "that poll shows the request");
+    assert!(!is_over(open.first.capture_ref()) && !is_over(open.latest.capture_ref()));
+    let of_another = Digest::sha256(b"another server").into_string();
+    assert!(!is_over(DiagnosticCaptureRef { source_scope_id: of_another, ..polled("later poll", 3) }));
+
+    let mut seen_again = open.clone();
+    seen_again.observe(&at(9), &read("again", 4)).unwrap();
+    assert_eq!((seen_again.lifecycle, seen_again.last_seen_at), (DiagnosticLifecycle::Uncertain, at(9)));
+    let waits = seen_until(Signal::Waits, 5);
+    assert_eq!((waits.opened_in(), waits.lifecycle), (&waits.first, DiagnosticLifecycle::Active));
 }
 
 /// One copy of the database, which says whether it's the only one that takes writes.

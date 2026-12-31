@@ -3666,6 +3666,10 @@ macro_rules! engine_focuses {
                 match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_protocol::own_focus::FocusedQuestion::finding(own, found), }
             }
 
+            pub(crate) fn asks_about(&self, request: &::culprit_model::ActivityKey) -> bool {
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_protocol::own_focus::FocusedQuestion::asks_about(own, request), }
+            }
+
             pub(crate) fn is_asked_by(&self, incident: &$Incident) -> bool {
                 match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_protocol::own_focus::FocusedQuestion::is_asked_by(own, incident), }
             }

@@ -565,6 +565,17 @@ impl Files {
                 }
             }
         }
+        if let Some(prior) = prior.filter(|prior| prior.latest != revision.episode.latest)
+            && prior.signal.seen_by_read().is_some()
+        {
+            let poll = original_frame.as_ref().ok_or_else(|| rule_broken!())?;
+            let rows = current.original_rows();
+            let row =
+                rows.iter().find(|row| *row.reference == revision.episode.latest).ok_or_else(|| rule_broken!())?;
+            if !prior.is_seen_again_by(&current.source, row, poll)? {
+                return Err(rule_broken!());
+            }
+        }
         let known_hours = prior.map_or(&[][..], |episode| &episode.whole_hour);
         if revision.episode.whole_hour != known_hours
             && !original_source.as_ref().is_some_and(|original| original.confirms_whole_hour(&revision.episode))
@@ -587,6 +598,11 @@ impl Files {
             } else if matches!(episode.signal, DiagnosticSignal::OriginalObservation { .. }) {
                 intent.is_none_or(|intent| intent.shared_owner.is_none())
                     && original_source.as_ref().is_some_and(|original| original.confirms_recovery(episode, proof))
+            } else if matches!(proof, DiagnosticRecoveryProof::CompleteScope { .. }) && !current.source.is_poll() {
+                let poll = original_frame.as_ref().ok_or_else(|| rule_broken!())?;
+                let rows = current.original_rows();
+                episode.ended_by_later_read(&current.source, &current.parent, &rows, poll, *intent)?.as_ref()
+                    == Some(proof)
             } else if matches!(proof, DiagnosticRecoveryProof::CompleteScope { .. }) {
                 if recovery_frame.get().is_none() {
                     _ = recovery_frame.set(current.activity_frame()?);

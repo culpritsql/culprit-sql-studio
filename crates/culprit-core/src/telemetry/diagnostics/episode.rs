@@ -15,7 +15,7 @@ use culprit_protocol::diagnostic_revision::{
     AfterRestart, EpisodeHistory, IncidentRecovery, NativeIncident, OldMoment, OriginalSpan, RecoveryBasis, Recurrence,
     ReportOrigin, RevisionEpisode, RevisionEvidence, RevisionReport, RevisionSignal,
 };
-use culprit_protocol::own_focus::{AskingIncident, OwnAnswer};
+use culprit_protocol::own_focus::{AskingIncident, OwnAnswer, SeenByRead};
 
 impl RevisionSignal for DiagnosticSignal {
     type Gauge = ReplicationGauge;
@@ -28,7 +28,7 @@ impl RevisionSignal for DiagnosticSignal {
     }
 
     fn recovery_basis(&self) -> RecoveryBasis<'_, ReplicationGauge> {
-        if self.seen_by_read().is_some() || self.original_span().is_some_and(OriginalSpan::is_point) {
+        if self.original_span().is_some_and(OriginalSpan::is_point) {
             RecoveryBasis::PointOnly
         } else if self.heavy_statement().is_some() {
             RecoveryBasis::QuietHours
@@ -41,15 +41,20 @@ impl RevisionSignal for DiagnosticSignal {
         } else if let Some(trigger) = self.replication_pressure() {
             RecoveryBasis::Replication(trigger)
         } else {
-            let original = match self {
+            // Between two polls, the case itself knows how long it was quiet.
+            let between_reads = match self {
                 Self::OriginalObservation { condition, .. } => Some(condition.incident_limit()),
-                _ => None,
+                _ => self.seen_by_read().map(|_| self.declared().limit),
             };
             RecoveryBasis::Population {
-                quiet_for: original.map(quiet_before_the_end).unwrap_or_default(),
+                quiet_for: between_reads.map(quiet_before_the_end).unwrap_or_default(),
                 whole_at: self.native_incident().and_then(NativeIncident::whole_at),
             }
         }
+    }
+
+    fn seen_by_read(&self) -> Option<SeenByRead<'_>> {
+        Self::seen_by_read(self)
     }
 
     fn original_span(&self) -> Option<OriginalSpan<'_>> {
@@ -150,12 +155,6 @@ impl DiagnosticEpisode {
         self.envelope_is_valid()
             && self.source_reads.is_valid()
             && self.source_reads.iter().all(|stage| stage.matches_episode(self))
-    }
-
-    /// The row at which it begins. If no poll shows it, that is the row of a later read, and the request belongs to the poll
-    /// that this read was for.
-    pub fn opened_in(&self) -> &DiagnosticEvidenceRef {
-        self.signal.seen_by_read().map_or(&self.first, |seen| seen.request)
     }
 
     /// Whether a server's log showed it, which has the errors of failed statements.

@@ -74,8 +74,13 @@ fn an_incident_that_nobody_observes_ends_without_a_word_about_its_trouble() {
     assert!(resolved.lifecycle.has_ended() && !resolved.recovery_is_consistent(), "this one needs a proof");
     assert_eq!(unobserved(&resolved), resolved, "it was over before");
 
-    let ended = unobserved(&incident(Signal::OneCapture));
-    assert_eq!((ended.lifecycle, ended.analysis), (Uncertain, Status::Unresolved), "only its question ends");
+    // Only a read can show this one, and it goes on until something ends it, too.
+    let seen_by_read = incident(Signal::SeenByRead);
+    assert!(seen_by_read.lifecycle == Uncertain && seen_by_read.goes_on(false));
+    assert_eq!(unobserved(&seen_by_read).lifecycle, NoLongerObserved);
+
+    let ended = unobserved(&incident(Signal::Moment));
+    assert_eq!((ended.lifecycle, ended.analysis), (Happened, Status::Unresolved), "only its question ends");
 }
 
 /// Somebody who reads the database again finds a new incident, because nobody saw what happened in between.
@@ -154,8 +159,8 @@ fn an_incident_that_nobody_can_follow_ends_with_the_rule_that_broke() {
     assert!(before.following_is_consistent());
     assert!(!without_a_rule.following_is_consistent() && !still_open.following_is_consistent());
 
-    let of_one_capture = incident(Signal::OneCapture);
-    assert_eq!(end(&of_one_capture), of_one_capture, "no other sample says anything about it");
+    let moment = incident(Signal::Moment);
+    assert_eq!(end(&moment), moment, "no other sample says anything about it");
 }
 
 #[test]

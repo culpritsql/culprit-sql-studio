@@ -201,7 +201,7 @@ async fn declaration_only_holder_recipe_defers_the_exact_question_without_native
 }
 
 #[tokio::test]
-async fn settled_holder_results_retire_only_their_point_question_and_leave_immutable_original_history() {
+async fn settled_holder_results_retire_only_their_question_and_leave_immutable_original_history() {
     for case in [
         PageTaskHolderCase::QualifiedBoth,
         PageTaskHolderCase::ChangedRequest,
@@ -211,7 +211,9 @@ async fn settled_holder_results_retire_only_their_point_question_and_leave_immut
         let original_episode = scenario.admit().await;
         let input = scenario.harness.capture(scenario.result.clone()).await;
         assert_eq!(scenario.harness.work(1).await, 1);
-        assert!(!scenario.harness.checkpoint().await.episodes.iter().any(|episode| episode.id == original_episode.id));
+        let open = scenario.harness.checkpoint().await.episodes;
+        let open = open.iter().find(|episode| episode.id == original_episode.id).expect("its request goes on");
+        assert!(!open.analysis.needs_work());
         let history = scenario.harness.revisions(&input).await;
         let episode = &history.iter().find(|revision| revision.episode.id == original_episode.id).unwrap().episode;
         assert_eq!(episode.lifecycle, DiagnosticLifecycle::Uncertain);

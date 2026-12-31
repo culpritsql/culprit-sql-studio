@@ -84,6 +84,19 @@ impl Scenario {
         value
     }
 
+    /// Another read for the same poll, so many seconds after the first one.
+    fn read_at_second(second: u32, change: impl FnOnce(&mut PageWaitObservation)) -> Self {
+        fn later<T: serde::Serialize + serde::de::DeserializeOwned>(read: &T, second: u32) -> T {
+            let text = serde_json::to_string(read).unwrap();
+            serde_json::from_str(&text.replace("T10:00:00.", &format!("T10:00:{second}."))).unwrap()
+        }
+        let mut read = Self::new();
+        change(&mut read.page);
+        (read.page, read.page_source) = (later(&read.page, second), later(&read.page_source, second));
+        read.rebind_page_as(&format!("read of second {second}"));
+        read
+    }
+
     fn page_record(&self) -> TelemetryRecord {
         TelemetryRecord::Operational(crate::Observation::engine_sample(
             self.page.source.clone(),

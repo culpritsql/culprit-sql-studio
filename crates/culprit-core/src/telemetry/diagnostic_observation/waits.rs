@@ -133,12 +133,12 @@ fn slow_work<'a>(
 /// show that many still wait.
 pub(super) fn points_worth_a_case<T>(
     points: Vec<(DiagnosticEpisode, T)>,
-    is_open: impl Fn(&str) -> bool,
+    is_open: impl Fn(&DiagnosticEpisode) -> bool,
 ) -> impl Iterator<Item = (DiagnosticEpisode, T)> {
     let candidates = points.iter().map(|(point, _)| {
         let seen = point.signal.seen_by_read();
         let waiting = seen.map(|seen| Waiting::one(seen.key, seen.waited)).unwrap_or_default();
-        Candidate { wait: &point.signal, waiting, is_open: is_open(&point.id) }
+        Candidate { wait: &point.signal, waiting, is_open: is_open(point) }
     });
     let worth = worth_opening(&candidates.collect::<Vec<_>>(), &BTreeSet::new());
     points.into_iter().enumerate().filter(move |(at, _)| worth.cases.contains(at)).map(|(_, point)| point)

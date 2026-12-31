@@ -14,7 +14,7 @@ use crate::telemetry::{
     CollectionSelection, DiagnosticEpisode, EngineDiagnosis, FocusedRecipeKind, RecipeSelector, SnapshotDataset,
     SnapshotSelectionFocus, SourceReadFocus, TelemetryRecord,
 };
-use culprit_model::{Result, i18n::Message};
+use culprit_model::{ActivityKey, Result, i18n::Message};
 use culprit_protocol::activity::AskedChain;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
@@ -124,6 +124,10 @@ impl DiagnosticFocus {
     pub fn population_participant(&self) -> Option<&ActivityRequestFocus> {
         let question = self.of_its_engine()?;
         question.whole_poll().map(|_| question.participant())
+    }
+    /// Whether its read looks at this request, too.
+    pub(in crate::telemetry) fn asks_about(&self, request: &ActivityKey) -> bool {
+        self.of_its_engine().is_some_and(|question| question.asks_about(request))
     }
     pub(super) fn with_participants(self, others: AskedChain) -> Option<Self> {
         match self {

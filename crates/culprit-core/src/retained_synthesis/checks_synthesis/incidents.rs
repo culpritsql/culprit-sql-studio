@@ -130,6 +130,15 @@ impl explanations::IncidentExplanations<'_> {
                 if !episode.matches_recovery_header(proof, original.source(), capture, None) {
                     return Err(locate_error!(invalid()));
                 }
+            } else if !original.source().is_poll() {
+                let rows = (0..original.records().len()).map(|row| original.reference(row));
+                let rows = rows.collect::<Result<Vec<_>>>()?;
+                if !original.is_read_complete()
+                    || !episode.matches_recovery_header(proof, original.source(), capture, None)
+                    || !episode.is_absent_from(&rows)
+                {
+                    return Err(locate_error!(invalid()));
+                }
             } else {
                 let activity = crate::retained_synthesis::activity::recorded(original)?;
                 if !activity.is_read_complete() {

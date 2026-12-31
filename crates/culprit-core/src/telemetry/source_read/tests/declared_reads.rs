@@ -15,6 +15,7 @@ use culprit_portable_roster::engine_ids::{CLICKHOUSE, MSSQL, MYSQL, POSTGRES, SQ
 use culprit_protocol::{
     ActivityCondition, CollectionTarget,
     collector_fleet::ActivityPolicy,
+    diagnostic_revision::{RecoveryBasis, RevisionSignal as _},
     recipes::{Questions, SharedTrigger, Trigger},
 };
 use std::collections::BTreeSet;
@@ -95,6 +96,11 @@ fn own(engine: &EngineId, key: &ActivityKey) -> Vec<DiagnosticSignal> {
     }
 }
 
+/// An example of each kind of incident that this engine can have.
+fn of_every_kind(engine: &EngineId, key: &ActivityKey) -> impl Iterator<Item = DiagnosticSignal> {
+    SharedTrigger::ALL.iter().map(|trigger| shared(*trigger, key)).chain(own(engine, key))
+}
+
 fn questions(engine: &EngineId) -> Questions {
     match engine {
         engine if *engine == MSSQL => culprit_mssql::capture_recipes::DECLARED_READS.questions,
@@ -128,7 +134,7 @@ fn an_incident_about_which_an_engine_reads_something_has_a_question() {
         let CollectionTarget::Database(database) = &mut episode.scope.target else { panic!("a poll of a database") };
         database.engine = engine.clone();
         let mut shown = BTreeSet::new();
-        for signal in SharedTrigger::ALL.iter().map(|trigger| shared(*trigger, &key)).chain(own(&engine, &key)) {
+        for signal in of_every_kind(&engine, &key) {
             episode.report = matches!(signal, DiagnosticSignal::OriginalObservation { .. }).then(|| {
                 let observation = episode.first.clone();
                 DiagnosticReport::OriginalObservation {
@@ -156,6 +162,20 @@ fn an_incident_about_which_an_engine_reads_something_has_a_question() {
     }
 }
 
+/// Its kind says when it is over. An incident that nothing can end stands among the open ones for ever.
+#[test]
+fn only_an_incident_that_was_a_single_moment_has_nothing_that_can_end_it() {
+    let Original { episode, .. } = original();
+    let key = episode.signal.activity_key().unwrap().clone();
+    for engine in culprit_portable_roster::builtin_roster().engines().map(|owner| owner.id()) {
+        for signal in of_every_kind(&engine, &key) {
+            let kind = signal.declared();
+            let nothing_ends_it = matches!(signal.recovery_basis(), RecoveryBasis::PointOnly);
+            assert_eq!(nothing_ends_it, kind.over.old_moment().is_some(), "{engine:?}: {:?}", kind.trigger);
+        }
+    }
+}
+
 const NO_READ_OF_ONE_REQUEST: &str = "Culprit has no read for the work of one running request yet.";
 
 /// The kinds of incidents about a session that nothing gives the statement of, and why.
@@ -179,7 +199,7 @@ fn an_incident_about_a_session_has_a_question_that_brings_its_statement() {
             continue;
         }
         let questions = questions(&engine);
-        for signal in SharedTrigger::ALL.iter().map(|trigger| shared(*trigger, &key)).chain(own(&engine, &key)) {
+        for signal in of_every_kind(&engine, &key) {
             let trigger = signal.declared().trigger;
             if signal.activity_key().is_none() || !opens(&questions, trigger) {
                 continue;
