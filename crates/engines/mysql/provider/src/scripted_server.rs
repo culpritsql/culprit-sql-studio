@@ -17,7 +17,6 @@ use tokio::{
 
 const INTERRUPTED: u16 = 1317;
 const LOCK_WAIT_TIMEOUT: u16 = 1205;
-const SYNTAX: u16 = 1064;
 
 #[derive(Default)]
 struct State {
@@ -50,9 +49,9 @@ impl Server {
         Self::listen(behavior, version, false, None).await
     }
 
-    /// It refuses every statement with this text.
-    pub async fn start_refusing(text: &'static str) -> Self {
-        Self::listen(Behavior::Answer, "8.4.0", false, Some(text)).await
+    /// It does this with every statement that has this text, and answers the others.
+    pub async fn start_except(text: &'static str, behavior: Behavior) -> Self {
+        Self::listen(Behavior::Answer, "8.4.0", false, Some((text, behavior))).await
     }
 
     /// It takes every login and then answers nothing.
@@ -60,7 +59,12 @@ impl Server {
         Self::listen(Behavior::NeverConfirm, "8.4.0", true, None).await
     }
 
-    async fn listen(behavior: Behavior, version: &'static str, mute: bool, refuses: Option<&'static str>) -> Self {
+    async fn listen(
+        behavior: Behavior,
+        version: &'static str,
+        mute: bool,
+        except: Option<(&'static str, Behavior)>,
+    ) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let state = Arc::new(State::default());
@@ -70,7 +74,7 @@ impl Server {
                 shared.connections.fetch_add(1, Ordering::Relaxed);
                 let id = shared.sessions.fetch_add(1, Ordering::Relaxed) + 1;
                 let (wire, state) = (Wire { socket, sequence: 0 }, shared.clone());
-                let session = Session { wire, id, behavior, version, mute, refuses, state };
+                let session = Session { wire, id, behavior, version, mute, except, state };
                 tokio::spawn(async move {
                     let _ = session.serve().await;
                 });
@@ -196,7 +200,7 @@ struct Session {
     behavior: Behavior,
     version: &'static str,
     mute: bool,
-    refuses: Option<&'static str>,
+    except: Option<(&'static str, Behavior)>,
     state: Arc<State>,
 }
 
@@ -249,11 +253,11 @@ impl Session {
         if self.mute {
             std::future::pending::<()>().await;
         }
-        if self.refuses.is_some_and(|text| sql.contains(text)) {
-            return self.wire.error(SYNTAX).await;
+        if let Some((_, behavior)) = self.except.filter(|(text, _)| sql.contains(text)) {
+            return self.answer_statement(sql, prepared, behavior).await;
         }
         if sql.contains(TABLE) {
-            return self.answer_statement(sql, prepared).await;
+            return self.answer_statement(sql, prepared, self.behavior).await;
         }
         if sql.contains("VERSION()") {
             return self.wire.text_row("version", Some(self.version), prepared).await;
@@ -284,8 +288,8 @@ impl Session {
         self.wire.ok().await
     }
 
-    async fn answer_statement(&mut self, sql: &str, prepared: bool) -> std::io::Result<()> {
-        match self.behavior {
+    async fn answer_statement(&mut self, sql: &str, prepared: bool, behavior: Behavior) -> std::io::Result<()> {
+        match behavior {
             Behavior::Answer if sql.contains("FORMAT=JSON") => {
                 let plan =
                     r#"{"query_block":{"select_id":1,"table":{"table_name":"scripted_orders","access_type":"ALL"}}}"#;
@@ -308,7 +312,7 @@ impl Session {
                 self.state.running.lock().unwrap().insert(self.id, (sql.to_owned(), stop.clone()));
                 self.state.changed.notify_waiters();
                 // Like a real server, this one doesn't notice while a statement runs that its client has gone.
-                if self.behavior == Behavior::NeverConfirm {
+                if behavior == Behavior::NeverConfirm {
                     std::future::pending::<()>().await;
                 }
                 stop.notified().await;
