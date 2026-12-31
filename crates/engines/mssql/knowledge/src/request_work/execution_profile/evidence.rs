@@ -104,6 +104,9 @@ pub struct CurrentExecutionProfileEvidence {
     pub workers_hidden: bool,
     /// SQL Server has recorded no finished run of this plan, so nothing here can be compared with an average.
     pub no_finished_run: bool,
+    /// SQL Server didn't say whether a run of this plan has ended.
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub runs_missing: Option<MssqlRunsMissing>,
     pub nodes: Vec<ExecutionProfileNodeEvidence>,
     #[serde(deserialize_with = "Option::deserialize")]
     pub relational_inputs: Option<Box<MssqlExecutionRelationalInputs>>,
@@ -120,7 +123,8 @@ impl CurrentExecutionProfileEvidence {
             && self.nodes.len() == (self.profile_nodes as usize).min(MAX_PRESENTED_EXECUTION_NODES)
             && self.nodes_limited == (self.profile_nodes as usize > MAX_PRESENTED_EXECUTION_NODES)
             && !(self.workers_hidden && self.tasks_limited)
-            && !(self.no_finished_run && self.relational_inputs.is_some())
+            && !(self.no_finished_run && self.runs_missing.is_some())
+            && !((self.no_finished_run || self.runs_missing.is_some()) && self.relational_inputs.is_some())
             && self.nodes.iter().all(|node| {
                 count += node.threads.len();
                 let mut threads = BTreeSet::new();
@@ -166,10 +170,11 @@ impl CurrentExecutionProfileEvidence {
             return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
         let workers_hidden = point.workers == MssqlSelectedWorkers::PermissionDenied;
-        let no_finished_run = point
-            .work
-            .as_ref()
-            .is_some_and(|work| matches!(work.current_plan, MssqlCurrentRequestPlan::NoFinishedRun { .. }));
+        let (no_finished_run, runs_missing) = match point.work.as_ref().map(|work| &work.current_plan) {
+            Some(MssqlCurrentRequestPlan::NoFinishedRun { .. }) => (true, None),
+            Some(MssqlCurrentRequestPlan::RunsUnknown { missing, .. }) => (false, Some(missing.clone())),
+            _ => (false, None),
+        };
         let MssqlExecutionProfiles::Observed { rows, limited, operators, .. } = &point.profiles else {
             return Ok(Self {
                 profile_rows: 0,
@@ -179,6 +184,7 @@ impl CurrentExecutionProfileEvidence {
                 tasks_limited: false,
                 workers_hidden,
                 no_finished_run,
+                runs_missing,
                 nodes: vec![],
                 relational_inputs: point.relational_inputs.clone(),
             });
@@ -224,6 +230,7 @@ impl CurrentExecutionProfileEvidence {
             tasks_limited: point.workers.points().is_some_and(|(before, after)| before.limited || after.limited),
             workers_hidden,
             no_finished_run,
+            runs_missing,
             nodes,
             relational_inputs: point.relational_inputs.clone(),
         })

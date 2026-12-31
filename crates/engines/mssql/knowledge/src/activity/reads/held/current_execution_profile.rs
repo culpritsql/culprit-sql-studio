@@ -196,23 +196,21 @@ impl<R: SqlServerSession> ActivityReader<R> {
         self.unread.append(&mut first.unread);
         work.checked_until = after.check.at.clone();
         work.request_plan = first.check.identities(&after.check).and_then(|(_, plan)| plan);
-        let mut statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
-        let (current_plan, original_inputs) = request_work::qualify_cache_inputs(
-            cache_before,
-            cache_after,
-            work.request_plan.as_ref(),
-            &mut statement,
-            self.io.engine(),
-        )?;
-        work.current_plan = current_plan;
-        let original_inputs = original_inputs
-            .filter(|input| projection::original_context_matches(&input.context, first.check.query_hash()));
+        let caches = (cache_before, cache_after);
+        let cached = self.cached_work(caches, recorded, work.request_plan.as_ref()).await?;
+        let statement = cached.statement;
+        work.current_plan = cached.plan;
+        // What the tables and the parameters of a statement are called, only its own database says.
+        let original_inputs = cached.original.filter(|input| {
+            input.context.database_id == owner.database_id
+                && projection::original_context_matches(&input.context, first.check.query_hash())
+        });
         if let Some(original) = &original_inputs {
             let mut bindings = crate::plan_cache::reads::relational_inputs::Bindings::default();
             if !bindings.admit(&original.context)? {
                 return Err(invalid_data());
             }
-            // Independent plan→original SQL-token proof follows both selected payload endpoints.
+            // Independent plan→original SQL-token proof follows both selected payload endpoints and the finished runs.
             // An errored/unconfirmed read returns immediately; final native verification is never skipped.
             bindings.require_verified(&mut self.io).await?;
         }

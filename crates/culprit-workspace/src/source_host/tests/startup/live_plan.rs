@@ -8,7 +8,8 @@ use super::scripted_server::{AZURE, Collector, ENTERPRISE, Owner, Reply, SLOW_MS
 use chrono::{DateTime, Utc};
 use culprit_admission::disk::slow::{self, Disk};
 use culprit_mssql::activity::reads::held::{
-    current_execution_profile_fixture as profile, current_request_work_fixture::without_finished_run,
+    current_execution_profile_fixture as profile,
+    current_request_work_fixture::{runs_in, text_only, without_finished_run},
     fixture::census_row,
 };
 use culprit_mssql::row::{NativeRow, Val};
@@ -52,15 +53,17 @@ pub(super) fn progress(server: &Server, parameters: &[SqlParameter], now: DateTi
     let workers = || [1, 2].map(|task| with(&worker(task), &[("worker_session_id", Val::Int(session))])).to_vec();
     let guard = with(&profile::guard(), &columns(&point));
     let plan = &server.plans[&session];
+    let cached = || vec![text_only(plan)];
     vec![
         Ok(vec![point.clone()]),
         Ok(workers()),
         Ok(vec![profile::layout(true, true)]),
-        Ok(vec![plan.clone()]),
+        Ok(cached()),
         Ok(vec![profile::profile(1, 1), profile::profile(2, 4_200_000), guard]),
         Ok(workers()),
-        Ok(vec![plan.clone()]),
+        Ok(cached()),
         Ok(vec![point]),
+        Ok(runs_in(plan)),
     ]
 }
 

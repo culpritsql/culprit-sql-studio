@@ -7,7 +7,9 @@ use crate::{
         runtime::CachedStatementContext,
     },
     request_work::{
-        original::{MAX_CURRENT_REQUEST_WORK_PLAN_BYTES, MssqlCurrentRequestPlan, MssqlCurrentRequestWork},
+        original::{
+            MAX_CURRENT_REQUEST_WORK_PLAN_BYTES, MssqlCurrentRequestPlan, MssqlCurrentRequestWork, MssqlRunsMissing,
+        },
         workers::{MAX_WORKER_TASKS, MssqlWorkerTask, MssqlWorkerWait},
     },
 };

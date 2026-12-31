@@ -25,6 +25,7 @@ fn answer(observed_at: &str, profiles: ExecutionProfileAvailability) -> CurrentE
             tasks_limited: false,
             workers_hidden: false,
             no_finished_run: false,
+            runs_missing: None,
             nodes: vec![],
             relational_inputs: None,
         },

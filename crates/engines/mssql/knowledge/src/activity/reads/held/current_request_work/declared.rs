@@ -19,7 +19,7 @@ use culprit_protocol::{RecipePurpose, recipes::RecipeSubject};
 
 /// Whether a run with the same plan has ended. The text and the plan of the request itself need no other right than the
 /// request.
-const FINISHED_RUNS: PartWithRights = PartWithRights {
+pub const FINISHED_RUNS: PartWithRights = PartWithRights {
     rights: rights::FINISHED_RUNS,
     hides: &[Hidden::View("sys.dm_exec_query_stats")],
     lacks: &[Lacking::Field("current_plan")],

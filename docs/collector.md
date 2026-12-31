@@ -2245,6 +2245,11 @@ and keeps the plan with the answer. A statement whose first run hasn't ended get
 plan to `sys.dm_exec_query_stats` only when a run ends, so the answer says that there is no average to compare its numbers
 with. The question about the plan's table-valued inputs still needs a finished run.
 
+`mssql.current-request-work` and `mssql.current-execution-profile` ask for the finished runs last, because that view can take
+seconds on a server with many cached plans. If the server refuses it or it runs out of time, the incident still has the
+statement, its plan and its operators, and says why the finished runs are missing. `mssql.statement-definitions` asks for them
+first, in a statement of their own, and then for the texts and plans, so a slow view costs those nothing either.
+
 Sessions that run the same statement with the same plan share one answer about it, and each of their incidents says which
 session was read. A request that began after that read, or that has another plan, gets a read of its own.
 

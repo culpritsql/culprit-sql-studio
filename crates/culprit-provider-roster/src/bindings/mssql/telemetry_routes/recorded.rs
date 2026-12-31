@@ -713,7 +713,7 @@ async fn a_question_of_a_collector_is_answered_by_every_server_or_names_the_righ
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
     let expected: [(&str, &[&str]); 6] = [
-        ("mssql.current-execution-profile", &["its answer", NO_QUESTION]),
+        ("mssql.current-execution-profile", &["its answer", "its answer without the right"]),
         ("mssql.query-compilation", &["its answer", "its answer without the right"]),
         ("mssql.readable-secondary-recovery", &["its answer"]),
         ("mssql.retained-plans", &["its answer", NO_QUESTION]),
@@ -938,7 +938,7 @@ async fn a_missing_right_leaves_a_gap_that_names_it() {
                     wrong.extend(kept.err().map(|error| format!("{on} has a row that nobody keeps: {error:?}")));
                 }
                 let seen = |answer| match lacks.needed {
-                    Needed::InAPool { .. } => Seen::in_answer(answer).on_any_run(),
+                    Needed::InAPool { .. } => Seen::in_answer(answer).on_any_run(&Seen::in_answer(&whole)),
                     _ => Seen::in_answer(answer),
                 };
                 // A statement can ask for something that the read doesn't keep. Without it the answer is still the whole one.

@@ -25,9 +25,9 @@ async fn exact_frozen_original_verify_reuses_completed_final_proof_without_extra
     let mut reader = with_io(io, native::native_focus().await, &CollectionBudget::default());
     let point = reader.observe().await.unwrap().point;
     assert!(point.is_valid());
-    assert_eq!(reader.query_count(), 15);
+    assert_eq!(reader.query_count(), 16);
     assert!(reader.verify().await.unwrap());
-    assert_eq!(reader.query_count(), 15);
+    assert_eq!(reader.query_count(), 16);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     assert_eq!(trace.closes.load(Ordering::SeqCst), 1);
     assert_eq!(trace.reads_requiring_replacement.load(Ordering::SeqCst), 0);
@@ -35,7 +35,7 @@ async fn exact_frozen_original_verify_reuses_completed_final_proof_without_extra
 
 #[tokio::test]
 async fn stricter_total_caller_cannot_spend_setup_allowance_on_final_identity_or_expand_declared_profile() {
-    let budget = CollectionBudget { max_queries: 15, ..CollectionBudget::default() };
+    let budget = CollectionBudget { max_queries: 16, ..CollectionBudget::default() };
     let reader_limit = ReadSession::budget_after_setup(budget.clone()).unwrap().max_queries;
     let mut io = culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::io(native::replies());
     io.inner = FakeRead::new(native::replies()).with_query_limit(reader_limit);
@@ -43,14 +43,14 @@ async fn stricter_total_caller_cannot_spend_setup_allowance_on_final_identity_or
     let mut reader = with_io(io, native::native_focus().await, &budget);
     let error = reader.observe().await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::QueryLimit);
-    assert_eq!(reader.query_count(), 14);
+    assert_eq!(reader.query_count(), 15);
     assert!(!reader.verify().await.unwrap());
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     assert_eq!(trace.closes.load(Ordering::SeqCst), 1);
     let bounded = bounded_budget(&CollectionBudget::upper_limits());
     assert_eq!(
         (bounded.max_queries, bounded.max_snapshot_rows, bounded.statement_timeout_ms, bounded.total_timeout_ms),
-        (16, 1024, 1000, 5000)
+        (17, 1024, 1000, 5000)
     );
 }
 
@@ -84,12 +84,12 @@ async fn cancellation_deadline_native_failure_and_unconfirmed_shutdown_publish_n
 #[tokio::test]
 async fn retry_failure_retires_the_completed_point_before_another_native_read() {
     let mut io = culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::io(native::replies());
-    io.inner = FakeRead::new(native::replies()).with_query_limit(15);
+    io.inner = FakeRead::new(native::replies()).with_query_limit(16);
     let mut reader = with_io(io, native::native_focus().await, &CollectionBudget::default());
     reader.observe().await.unwrap();
     assert!(reader.verify().await.unwrap());
     assert!(reader.observe().await.is_err());
     assert!(!reader.verify().await.unwrap());
-    assert_eq!(reader.query_count(), 15);
+    assert_eq!(reader.query_count(), 16);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }

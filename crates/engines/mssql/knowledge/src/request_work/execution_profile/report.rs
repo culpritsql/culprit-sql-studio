@@ -5,6 +5,7 @@ use super::{
     MAX_PRESENTED_EXECUTION_NODES, MssqlCurrentExecutionProfilePoint, MssqlExecutionOperators, MssqlExecutionProfiles,
     MssqlExecutionProfilesUnavailable, ParallelOperatorContext,
 };
+use crate::request_work::original::MssqlRunsMissing;
 use culprit_model::{
     Result, SourceState,
     error_detail::CollectionStop,
@@ -167,6 +168,7 @@ fn limitations(
     if evidence.no_finished_run {
         reasons.push(crate::request_work::no_finished_run());
     }
+    reasons.extend(evidence.runs_missing.iter().flat_map(MssqlRunsMissing::words));
     reasons.extend([
         message!("view.execution_profile.population"),
         message!("view.execution_profile.clocks"),

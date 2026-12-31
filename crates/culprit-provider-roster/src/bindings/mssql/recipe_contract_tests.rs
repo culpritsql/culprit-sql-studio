@@ -56,7 +56,7 @@ fn current_request_work_has_its_installed_recipe_contract() {
 fn execution_profile_has_its_installed_recipe_contract() {
     let recipe = installed_recipe("mssql.current-execution-profile");
     assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
-    assert_eq!(recipe.budget.max_queries, 16);
+    assert_eq!(recipe.budget.max_queries, 17);
 }
 
 #[test]

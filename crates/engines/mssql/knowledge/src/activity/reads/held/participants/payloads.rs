@@ -138,7 +138,7 @@ LEFT JOIN sys.dm_exec_requests r ON r.session_id=s.session_id AND r.request_id=a
  AND r.plan_handle=CONVERT(varbinary(64),a.plan_handle,2)
  AND r.statement_start_offset=a.statement_start_offset AND r.statement_end_offset=a.statement_end_offset
 LEFT JOIN @bodies body ON body.ordinal=a.ordinal AND r.session_id IS NOT NULL
-OUTER APPLY(SELECT {statement} AS statement) fragment{cache}
+OUTER APPLY(SELECT {statement} AS statement) fragment
 OPTION(MAXDOP 1,LOOP JOIN)"#,
         bodies = crate::changing_modules::bodies(&format!(
             "SELECT n.value('@ordinal[1]','int'),CONVERT(varbinary(64),n.value('@handle[1]','varchar(128)'),2),\

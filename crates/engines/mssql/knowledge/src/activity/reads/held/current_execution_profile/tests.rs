@@ -1,19 +1,23 @@
 //! What SQL Server refuses to show costs only that part of the answer about a running plan.
 use super::super::current_execution_profile_fixture::{native_focus, replies};
-use super::super::current_request_work_fixture::{Io, io, without_finished_run};
+use super::super::current_request_work_fixture::{Io, io};
 use super::super::{ActivityReader, IdentityDetail, ReadOptions};
-use crate::activity::reads::held::telemetry::HeldRequest;
+use crate::activity::reads::held::telemetry::{HeldRequest, statements::execution_budget};
 use crate::local_source::HiddenServer;
 use crate::request_work::execution_profile::{
     CurrentExecutionProfileEvidence, ExecutionProfileRead, ExecutionTaskContext, MssqlExecutionOperators,
     MssqlExecutionProfiles, MssqlExecutionProfilesUnavailable, MssqlSelectedWorkers, NativeExecutionPoint,
     ParallelOperatorContext, ParallelOperatorContextGap,
 };
-use crate::request_work::{MssqlCurrentPlanUnavailable, original::MssqlCurrentRequestPlan};
+use crate::request_work::{
+    MssqlCurrentPlanUnavailable,
+    original::{MssqlCurrentRequestPlan, MssqlRunsMissing},
+};
+use crate::rights;
 use crate::row::{NativeRow, Val, lacks, replace};
-use crate::session::ReadResult;
-use crate::session::scripted::refusal;
-use culprit_model::{Counter, Error, ErrorCode, Result, UnplacedAnswer, t};
+use crate::session::scripted::{FakeRead, Pinned, refusal};
+use crate::session::{ReadError, ReadResult};
+use culprit_model::{Counter, Error, ErrorCode, Result, UnplacedAnswer, error::SourceRefusal, t};
 use culprit_protocol::{CollectionBudget, CollectionStop};
 use std::sync::atomic::Ordering;
 
@@ -23,7 +27,8 @@ const CACHE_BEFORE: usize = 6;
 const PROFILE: usize = 7;
 const WORKERS_AFTER: usize = 8;
 const CACHE_AFTER: usize = 9;
-const MODULE: usize = 11;
+const RUNS: usize = 11;
+const MODULE: usize = 12;
 
 /// SQL Server's answer to a login without the right on the server.
 fn denied() -> ReadResult<Vec<NativeRow>> {
@@ -62,7 +67,7 @@ fn requests_own_reads(point: &NativeExecutionPoint) -> Option<Counter> {
 
 #[tokio::test]
 async fn a_login_that_cannot_see_workers_still_gets_the_running_plan() {
-    for (refused, unasked, queries) in [(WORKERS_BEFORE, &[WORKERS_AFTER][..], 14), (WORKERS_AFTER, &[], 15)] {
+    for (refused, unasked, queries) in [(WORKERS_BEFORE, &[WORKERS_AFTER][..], 15), (WORKERS_AFTER, &[], 16)] {
         let (point, asked) = read(&[refused], unasked).await;
         assert_eq!(asked, queries, "workers that are hidden once aren't asked for again");
         assert_eq!(point.workers, MssqlSelectedWorkers::PermissionDenied);
@@ -84,7 +89,7 @@ async fn a_login_that_cannot_see_workers_still_gets_the_running_plan() {
 #[tokio::test]
 async fn a_login_that_cannot_see_the_profile_keeps_the_request_its_plan_and_its_workers() {
     let (point, asked) = read(&[PROFILE], &[]).await;
-    assert_eq!(asked, 15);
+    assert_eq!(asked, 16);
     assert_eq!(
         point.profiles,
         MssqlExecutionProfiles::Unavailable { reason: MssqlExecutionProfilesUnavailable::PermissionDenied }
@@ -98,7 +103,8 @@ async fn a_login_that_cannot_see_the_profile_keeps_the_request_its_plan_and_its_
 
 #[tokio::test]
 async fn a_login_that_sees_only_the_request_keeps_its_counters() {
-    let (point, asked) = read(&[WORKERS_BEFORE, CACHE_BEFORE, PROFILE], &[WORKERS_AFTER, CACHE_AFTER, MODULE]).await;
+    let unasked = [WORKERS_AFTER, CACHE_AFTER, RUNS, MODULE];
+    let (point, asked) = read(&[WORKERS_BEFORE, CACHE_BEFORE, PROFILE], &unasked).await;
     assert_eq!(asked, 12, "nothing that was refused is asked twice");
     assert_eq!(requests_own_reads(&point), Some(Counter::new(9_007_199_254_740_993)));
     assert_eq!(
@@ -185,15 +191,12 @@ async fn a_profile_needs_workers_around_it_or_the_reason_why_there_are_none() {
 #[tokio::test]
 async fn a_first_run_gets_its_operators_and_says_that_nothing_can_be_compared() {
     let mut native = replies();
-    for index in [CACHE_BEFORE, CACHE_AFTER] {
-        let row = native[index].as_ref().unwrap()[0].clone();
-        native[index] = Ok(vec![without_finished_run(&row)]);
-    }
+    native[RUNS] = Ok(vec![]);
     // Without a finished run, nothing asks where the parameters came from.
     assert!(native.remove(MODULE).is_ok());
     let mut reader = reader(io(native));
     let point = *reader.read_current_execution_profile(&native_focus().await).await.unwrap().point;
-    assert_eq!(reader.query_count(), 14);
+    assert_eq!(reader.query_count(), 15);
     assert!(matches!(point.work.as_ref().unwrap().current_plan, MssqlCurrentRequestPlan::NoFinishedRun { .. }));
     assert_eq!(profiled_rows(&point), 2);
     let MssqlExecutionProfiles::Observed {
@@ -220,6 +223,40 @@ async fn a_first_run_gets_its_operators_and_says_that_nothing_can_be_compared() 
     };
     *said = Some(context);
     assert!(!claimed.is_valid(), "its operators can't name a run that the plan doesn't have");
+}
+
+/// The view with the finished runs can take longer than all the rest. After a statement that took too long, the driver asks
+/// for the state of its session.
+#[tokio::test]
+async fn finished_runs_that_nobody_gets_leave_the_operators_and_say_why_nothing_can_be_compared() {
+    let limit = CollectionBudget::default().statement_timeout_ms;
+    let role = SourceRefusal::missing_right(rights::FINISHED_RUNS.named);
+    let most = execution_budget(&CollectionBudget::upper_limits()).max_queries;
+    for (error, reason, asks) in [
+        (refusal(ErrorCode::PermissionDenied, 300), MssqlRunsMissing::Refused { refusal: role }, 15),
+        (ReadError::Stopped(CollectionStop::TimedOut), MssqlRunsMissing::NotInTime { limit_ms: limit }, most),
+    ] {
+        let mut native = replies();
+        native[RUNS] = Err(error);
+        assert!(native.remove(MODULE).is_ok(), "without a finished run, nothing asks where the parameters came from");
+        let mut session = io(vec![]);
+        session.inner = FakeRead::new(native).with_binding(Pinned).with_query_limit(most);
+        let mut reader = reader(session);
+        let point = *reader.read_current_execution_profile(&native_focus().await).await.unwrap().point;
+        assert_eq!(reader.query_count(), asks);
+        assert!(point.is_valid() && point.statement.is_available() && point.relational_inputs.is_none());
+        assert_eq!(profiled_rows(&point), 2);
+        let MssqlCurrentRequestPlan::RunsUnknown { missing, .. } = &point.work.as_ref().unwrap().current_plan else {
+            panic!("{:?}", point.work)
+        };
+        assert_eq!(*missing, reason);
+
+        let evidence = CurrentExecutionProfileEvidence::from_point(&point).unwrap();
+        assert!(evidence.is_valid() && !evidence.no_finished_run);
+        assert_eq!(evidence.runs_missing, Some(reason));
+        let both = CurrentExecutionProfileEvidence { no_finished_run: true, ..evidence };
+        assert!(!both.is_valid(), "none has finished, or nobody knows it");
+    }
 }
 
 #[tokio::test]

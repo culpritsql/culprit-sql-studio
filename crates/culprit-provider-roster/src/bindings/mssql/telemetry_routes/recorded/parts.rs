@@ -31,20 +31,44 @@ impl Seen {
     }
 
     /// The same without the run of the server that answered, which is also in the name of what lives as long as the run. Its
-    /// source says itself if that is missing and who hides it.
-    pub(super) fn on_any_run(mut self) -> Self {
-        fn forget(value: &mut Value) {
+    /// source says itself if that is missing and who hides it. An answer also repeats its question, with the run and the report
+    /// that it came from. The run can be in the key of a row that names it, as `whole` shows. If this row is the only one of
+    /// its source, it's the same row on any run.
+    pub(super) fn on_any_run(self, whole: &Self) -> Self {
+        /// Whether there was one.
+        fn forget(value: &mut Value) -> bool {
             match value {
                 Value::Object(fields) => {
+                    let all = fields.len();
                     fields.retain(|name, _| !["partition", "process_epoch"].contains(&name.as_str()));
-                    fields.values_mut().for_each(forget);
+                    let had_one = fields.len() < all;
+                    if let Some(Value::Object(question)) = fields.get_mut("focus") {
+                        question.retain(|name, _| !["epoch", "parent"].contains(&name.as_str()));
+                    }
+                    fields.values_mut().fold(had_one, |had_one, value| had_one | forget(value))
                 }
-                Value::Array(values) => values.iter_mut().for_each(forget),
-                _ => {}
+                Value::Array(values) => values.iter_mut().fold(false, |had_one, value| had_one | forget(value)),
+                _ => false,
             }
         }
-        self.rows.values_mut().for_each(forget);
-        self
+        let names_its_run = |source| whole.only_row_of(source).is_some_and(|row| forget(&mut row.clone()));
+        let the_only_ones: BTreeSet<_> =
+            self.sources_with_one_row().filter(|source| names_its_run(source)).map(str::to_owned).collect();
+        let rows = self.rows.into_iter().map(|((source, key), mut value)| {
+            forget(&mut value);
+            let key = if the_only_ones.contains(&source) { "the only one".to_owned() } else { key };
+            ((source, key), value)
+        });
+        Self { sources: self.sources, rows: rows.collect() }
+    }
+
+    fn sources_with_one_row(&self) -> impl Iterator<Item = &str> {
+        self.rows.keys().map(|(source, _)| source.as_str()).filter(|source| self.only_row_of(source).is_some())
+    }
+
+    fn only_row_of(&self, source: &str) -> Option<&Value> {
+        let mut rows = self.rows.iter().filter(|((of, _), _)| of == source).map(|(_, row)| row);
+        rows.next().filter(|_| rows.next().is_none())
     }
 
     fn has_rows(&self) -> bool {
@@ -285,6 +309,36 @@ mod tests {
         let mut other = without_names();
         other.sources.remove("identities");
         is_refused(&other, NAMES, "reports");
+    }
+
+    /// What a pool hides is the run, and not another row.
+    #[test]
+    fn the_only_row_of_a_source_is_the_same_one_on_any_run() {
+        let seen = |rows: &[(&str, Value)]| {
+            let rows = rows.iter().map(|(key, row)| (("requests".to_owned(), (*key).to_owned()), row.clone()));
+            Seen { sources: BTreeMap::new(), rows: rows.collect() }
+        };
+        let on = |run: &str, wait: &str| json!({ "context": { "partition": run }, "wait": wait });
+        let is_the_same = |whole: &Seen, other: &Seen| {
+            check(&whole.clone().on_any_run(whole), &other.clone().on_any_run(whole), &[], RIGHT).1.is_empty()
+        };
+        assert!(is_the_same(&seen(&[("a", on("1", "LCK_M_X"))]), &seen(&[("b", on("2", "LCK_M_X"))])));
+        assert!(
+            !is_the_same(&seen(&[("a", on("1", "LCK_M_X"))]), &seen(&[("b", on("2", "LCK_M_S"))])),
+            "another answer"
+        );
+        let silent = json!({ "context": {}, "wait": "LCK_M_X" });
+        assert!(is_the_same(&seen(&[("a", on("1", "LCK_M_X"))]), &seen(&[("b", silent)])), "a pool hides the run");
+        let two = |second: &str| seen(&[("a", on("1", "LCK_M_X")), (second, on("1", "LCK_M_S"))]);
+        assert!(!is_the_same(&two("b"), &two("c")), "nobody can say which one of two it is");
+        let to = |report: &str, session: u8| {
+            let question = json!({ "epoch": { "restart": report }, "parent": report, "session": session });
+            seen(&[(report, json!({ "context": { "partition": report }, "focus": question }))])
+        };
+        assert!(is_the_same(&to("1", 42), &to("2", 42)));
+        assert!(!is_the_same(&to("1", 42), &to("2", 43)), "a question about somebody else");
+        let without = |key: &str| seen(&[(key, json!({ "wait": "LCK_M_X" }))]);
+        assert!(!is_the_same(&without("a"), &without("b")), "its key doesn't come from the run");
     }
 
     #[test]

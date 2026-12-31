@@ -23,23 +23,18 @@ pub fn context_columns() -> String {
     context_columns_from("qs", "st", "pa.value")
 }
 pub fn context_columns_from(cache: &str, text: &str, database: &str) -> String {
-    context_columns_with_hash(cache, text, database, true, "CAST(NULL AS int)")
+    context_columns_with_hash(cache, text, database, true)
 }
 pub fn context_columns_without_hash_from(cache: &str, text: &str, database: &str) -> String {
-    context_columns_with_hash(cache, text, database, false, "CAST(NULL AS int)")
+    context_columns_with_hash(cache, text, database, false)
 }
-/// Both selected request routes observe the actual native edition in the same payload batch.
-/// No query-history row or historical SQL-handle join supplies this provenance.
-pub fn selected_request_context_columns(cache: &str, text: &str, database: &str) -> String {
-    context_columns_with_hash(cache, text, database, true, crate::statement_origin::BOXED_CACHE_CLOUD_INTERNAL)
+/// What [`text_in`] reads of a selected request. Its finished runs are asked for on their own. Both selected request routes
+/// observe the actual native edition in the same payload batch. No query-history row or historical SQL-handle join supplies
+/// this provenance.
+pub fn selected_text_columns(text: &str, database: &str) -> String {
+    text_columns(text, database, "", crate::statement_origin::BOXED_CACHE_CLOUD_INTERNAL)
 }
-fn context_columns_with_hash(
-    cache: &str,
-    text: &str,
-    database: &str,
-    include_hash: bool,
-    cloud_internal: &str,
-) -> String {
+fn context_columns_with_hash(cache: &str, text: &str, database: &str, include_hash: bool) -> String {
     let hash =
         if include_hash { format!("CONVERT(varchar(18),{cache}.query_hash,1) AS query_hash,") } else { String::new() };
     format!(

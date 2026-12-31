@@ -4,7 +4,9 @@ use super::profile_limit;
 use crate::reads::Answers;
 use crate::{
     activity::reads::held::{
-        current_request_work::point_sql, participants::payloads, telemetry::statements::execution_budget,
+        current_request_work::{FINISHED_RUNS, point_sql},
+        participants::payloads,
+        telemetry::statements::execution_budget,
         worker_starvation::sql as workers,
     },
     capture_recipes::{CaptureLimit, Reader, Selects},
@@ -14,8 +16,8 @@ use crate::{
     plan_capture::layout,
     platform::CATALOG_EDITIONS,
     reads::{
-        Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, NestedTexts, OnStandby, OwnRead, ReadId, ReadRow,
-        Recipe, Repeats, Shared, Texts, WithoutRights,
+        Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, Hidden, Lacking, NestedTexts, OnStandby, OwnRead,
+        PartWithRights, ReadId, ReadRow, Recipe, Repeats, Shared, Texts, WithoutRights,
     },
     request_work::{
         execution_profile::{
@@ -39,6 +41,18 @@ use culprit_protocol::{
     saved_scan::ScanUse,
 };
 
+/// Who works for the request and what each operator has done. The answer still has the request, its text and its plan. The
+/// question about the workers looks for the right itself, and without it has a row about no worker.
+const TASKS_AND_OPERATORS: PartWithRights = PartWithRights {
+    rights: rights::TASKS,
+    hides: &[Hidden::Column("worker_row_kind"), Hidden::View("sys.dm_exec_query_profiles")],
+    lacks: &[Lacking::Field("workers"), Lacking::Field("profiles")],
+};
+
+/// What is known about the tables and the parameters of the statement comes with the finished runs of its plan.
+const RUNS_AND_INPUTS: PartWithRights =
+    PartWithRights { lacks: &[Lacking::Field("current_plan"), Lacking::Field("relational_inputs")], ..FINISHED_RUNS };
+
 /// What the operators of a running statement have done so far.
 pub struct CurrentExecutionProfile;
 
@@ -49,9 +63,9 @@ impl DeclaredRecipe for CurrentExecutionProfile {
         purpose: RecipePurpose::Investigation,
         subjects: &[RecipeSubject::Database],
         editions: CATALOG_EDITIONS,
-        rights: rights::SERVER_STATE,
+        rights: rights::STATE,
         without_rights: WithoutRights::Refused,
-        parts: &[],
+        parts: &[TASKS_AND_OPERATORS, RUNS_AND_INPUTS],
         limit: CaptureLimit::Source(execution_budget),
         cost: Cost::Unmeasured("not measured yet"),
         repeats: Repeats::WhenAsked,
@@ -80,6 +94,7 @@ fn statements(budget: &CollectionBudget) -> Vec<String> {
         layout::Detail::ThreadProfiles.query(),
         payloads::query(payloads::Kind::CurrentExecutionInputs),
         profiles_for(ProfileProjection::Threads { limit: profile_limit(budget) }),
+        payloads::finished_runs().to_owned(),
         VERIFY.to_owned(),
     ]);
     statements

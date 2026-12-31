@@ -3,7 +3,7 @@
 //! https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-objects/sys-dm-exec-requests-transact-sql
 //! Row-mode parallel reads/writes/logical_reads/row_count are coordinator fields, not whole-query totals.
 mod declared;
-pub use declared::CurrentRequestWork;
+pub use declared::{CurrentRequestWork, FINISHED_RUNS};
 
 use super::ActivityReader;
 use super::participants;
@@ -46,16 +46,24 @@ pub struct Point {
 }
 pub struct CachePoint {
     at: String,
-    selected: Selected,
+    selected: Result<Box<CachedText>, MssqlCurrentPlanUnavailable>,
     bodies: payloads::Bodies,
-    module: ModuleRead,
+    /// The whole row, if it shows the header of the module. What that declares is only known with the finished runs.
+    module: Option<NativeRow>,
 }
 /// What the cache knows of the plan that the request itself names.
-enum Selected {
-    Finished(Box<CachedStatementContext>),
-    /// The plan is there. Its row in sys.dm_exec_query_stats comes only with the end of its first run.
-    NoFinishedRun(StatementOrigin),
-    Unavailable(MssqlCurrentPlanUnavailable),
+fn cached_text(
+    row: &NativeRow,
+    recorded: &NativeIdentity,
+    grammar: &GrammarProfile,
+) -> Result<Result<Box<CachedText>, MssqlCurrentPlanUnavailable>> {
+    let Some(database) = crate::row::optional_integer(row, "database_id")? else {
+        return Ok(Err(MssqlCurrentPlanUnavailable::NotObserved));
+    };
+    if recorded.qualifiers.get("database_id") != Some(&database.to_string()) {
+        return Ok(Err(MssqlCurrentPlanUnavailable::Unsupported));
+    }
+    Ok(Ok(Box::new(cached_statements::text_in(row, grammar)?)))
 }
 /// The finished runs of exactly this plan and this statement.
 fn finished_run(
@@ -125,9 +133,9 @@ impl<R: SqlServerSession> ActivityReader<R> {
                 }
                 work.checked_until = after.check.at.clone();
                 work.request_plan = first.check.identities(&after.check).and_then(|(_, plan)| plan);
-                if let Some((left, right)) = caches {
-                    work.current_plan =
-                        qualify_cache(left, right, work.request_plan.as_ref(), &mut statement, self.io.engine())?;
+                if let Some(caches) = caches {
+                    let cached = self.cached_work(caches, recorded, work.request_plan.as_ref()).await?;
+                    (statement, work.current_plan) = (cached.statement, cached.plan);
                 }
                 self.unread.extend(first.unread);
                 observations.push(MssqlCurrentRequestWorkObservation {
@@ -171,6 +179,61 @@ impl<R: SqlServerSession> ActivityReader<R> {
         let coverage = coverage.with_hidden_start(before.hidden_start(&after, &[])?);
         let outcome = FocusedRequestOutcome { binding, membership };
         Ok(NativeCurrentWorkRead { context, coverage, outcome, observations })
+    }
+
+    /// What both looks at the cache say together, and then whether a run of that plan has ended.
+    pub async fn cached_work(
+        &mut self,
+        (left, right): (CacheReading, CacheReading),
+        statement: &NativeIdentity,
+        plan: Option<&NativeIdentity>,
+    ) -> Result<CachedWork> {
+        let seen = SeenTwice::of(left, right, plan, self.io.engine())?;
+        let (plan, original) = match (seen.plan, plan) {
+            (Ok(seen), Some(plan)) => self.with_finished_runs(seen, statement, plan).await?,
+            (Ok(_), None) => return Err(invalid_data()),
+            (Err(reason), _) => (MssqlCurrentRequestPlan::Unavailable { reason }, None),
+        };
+        Ok(CachedWork { statement: seen.statement, plan, original })
+    }
+
+    /// Whether a run of this plan has ended. Only what needs the answer is asked after it, because the view can take long,
+    /// or belong to a role that the login lacks. The request, its text and its plan are known by then.
+    async fn with_finished_runs(
+        &mut self,
+        seen: SeenPlan,
+        statement: &NativeIdentity,
+        plan: &NativeIdentity,
+    ) -> Result<(MssqlCurrentRequestPlan, Option<Box<OriginalCacheInputs>>)> {
+        let SeenPlan { observed_from, observed_until, payload, text, original } = seen;
+        let origin = text.origin;
+        let connection = self.connection_generation();
+        let asked = payloads::finished_runs_of(statement, plan, &observed_from)?;
+        let rows = match self.io.query(payloads::finished_runs(), asked, 2).await.map_err(ReadError::into_error) {
+            Ok(rows) => rows,
+            Err(error) => {
+                let limit = Duration::from_millis(self.options.budget.statement_timeout_ms.into());
+                let missing = why_missing(&self.io, connection, limit, error)?;
+                let plan = payload;
+                let plan =
+                    MssqlCurrentRequestPlan::RunsUnknown { observed_from, observed_until, origin, plan, missing };
+                return Ok((plan, None));
+            }
+        };
+        let plan = match rows.as_slice() {
+            [] => MssqlCurrentRequestPlan::NoFinishedRun { observed_from, observed_until, origin, plan: payload },
+            [row] if boolean(row, "compiled_later")? => {
+                MssqlCurrentRequestPlan::Unavailable { reason: MssqlCurrentPlanUnavailable::ChangedDuringRead }
+            }
+            [row] => {
+                let context = finished_run(row, *text, statement, plan)?;
+                let original = original.map(|original| original.with_runs(&context)).transpose()?.flatten();
+                let plan = MssqlCurrentRequestPlan::Observed { observed_from, observed_until, context, plan: payload };
+                return Ok((plan, original));
+            }
+            _ => MssqlCurrentRequestPlan::Unavailable { reason: MssqlCurrentPlanUnavailable::Ambiguous },
+        };
+        Ok((plan, None))
     }
 
     pub async fn current_work_point(&mut self, key: &ActivityKey, role: Option<bool>) -> Result<Point> {
@@ -282,21 +345,14 @@ impl<R: SqlServerSession> ActivityReader<R> {
         if rows.len() > 1 {
             return Ok(CacheReading::Unavailable(MssqlCurrentPlanUnavailable::Ambiguous));
         }
-        let Some(row) = rows.first() else {
+        let Some(row) = rows.into_iter().next() else {
             return Ok(CacheReading::Unavailable(MssqlCurrentPlanUnavailable::NotObserved));
         };
-        let selected = Selected::from_row(row, recorded, plan, self.io.engine().grammar())?;
-        let module = match (projection, &selected) {
-            (payloads::Kind::CurrentExecutionInputs, Selected::Finished(context)) => {
-                ModuleRead::from_row(row, context)?
-            }
-            _ => ModuleRead::NotRequested,
-        };
         Ok(CacheReading::Observed(Box::new(CachePoint {
-            at: canonical_time(&text(row, "observed_at")?)?,
-            selected,
-            bodies: payloads::decode(row, allowance.0, allowance.1)?,
-            module,
+            at: canonical_time(&text(&row, "observed_at")?)?,
+            selected: cached_text(&row, recorded, self.io.engine().grammar())?,
+            bodies: payloads::decode(&row, allowance.0, allowance.1)?,
+            module: matches!(projection, payloads::Kind::CurrentExecutionInputs).then_some(row),
         })))
     }
 }
@@ -305,14 +361,11 @@ pub enum CacheReading {
     Observed(Box<CachePoint>),
     Unavailable(MssqlCurrentPlanUnavailable),
 }
-pub fn qualify_cache(
-    left: CacheReading,
-    right: CacheReading,
-    request_plan: Option<&NativeIdentity>,
-    statement: &mut DefinitionPayload,
-    engine: culprit_model::Engine,
-) -> Result<MssqlCurrentRequestPlan> {
-    qualify_cache_inputs(left, right, request_plan, statement, engine).map(|(plan, _)| plan)
+/// The text and the plan of a request, and what the cache knows of its earlier runs.
+pub struct CachedWork {
+    pub statement: DefinitionPayload,
+    pub plan: MssqlCurrentRequestPlan,
+    pub original: Option<Box<OriginalCacheInputs>>,
 }
 /// The text and the plan of a request after both looks at them.
 struct SeenTwice {
