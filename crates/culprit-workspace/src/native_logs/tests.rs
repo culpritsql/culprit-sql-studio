@@ -155,7 +155,7 @@ fn native_deadlock_graph_is_explained_without_derived_ids_prose_or_another_parti
     assert!(graph.processes.iter().find(|process| process.process_id == "545").unwrap().statement.is_none());
     assert_eq!(
         analysis.report.entries[0].explanation,
-        t!("view.native_failures.postgres.deadlock.graph", pattern = graph.pattern.label())
+        t!("view.native_failures.deadlock.postgres", pattern = graph.pattern.label())
     );
     assert!(!serde_json::to_string(&analysis).unwrap().contains("private-other-query"));
 }

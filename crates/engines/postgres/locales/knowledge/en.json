@@ -455,6 +455,7 @@
   "view.maintenance_progress.wait.verify": "Recheck the same backend and request generation after the transaction ends; confirm the native phase changed and verify the operation’s outcome separately.",
   "view.maintenance_progress.wait.writers_before_build": "This concurrent index operation is waiting for transactions holding write locks before it can build the index.",
   "view.maintenance_progress.wait.writers_before_validation": "This concurrent index operation is waiting for transactions holding write locks before it can validate the index.",
+  "view.native_failures.deadlock.postgres": "PostgreSQL reported a deadlock; the captured graph matches {pattern}. Participant PIDs do not identify current sessions or code owners.",
   "view.secondary_recovery.delta": "Native {counter} increased by {count} from {from} to {until}, under reset {reset}.",
   "view.secondary_recovery.delta_unavailable": "Native {counter} has no comparable reset-qualified endpoint change in this capture.",
   "view.secondary_recovery.postgres.action": "If the native relation-lock edge identifies this reader, shorten its lock-holding transaction or move that workload; examine replay progress and reset-qualified cancellations independently.",

@@ -2,13 +2,14 @@ use super::words::{incident_weight, recorded_failure};
 use super::*;
 use culprit_model::{
     EngineId, GrammarProfile,
+    i18n::Message,
     native_failures::{NativeFailureBatch, NativeFailureEvent},
     plan::{
         ActivityClient, DefinitionPayload, MAX_NATIVE_FAILURE_OBSERVATIONS, PayloadUnavailable, REDACTION_VERSION,
-        deadlock::{Deadlock, DeadlockPattern},
+        deadlock::Deadlock,
     },
 };
-use culprit_yugabyte_portable::{ID, PROFILE};
+use culprit_yugabyte_portable::{ID, PRIMARY_PRODUCT, PROFILE};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -18,6 +19,9 @@ use serde_json::{Value, json};
 struct NoDeadlock {}
 
 impl OwnDeadlock for NoDeadlock {
+    fn product() -> &'static str {
+        PRIMARY_PRODUCT.label
+    }
     fn grammar() -> &'static GrammarProfile {
         PROFILE.grammar()
     }
@@ -32,7 +36,7 @@ impl OwnDeadlock for NoDeadlock {
     fn graph(&self, _: &LogFailure<Self>) -> Deadlock {
         unreachable!("no failure has one")
     }
-    fn pattern(&self) -> DeadlockPattern {
+    fn explanation(&self) -> Message {
         unreachable!("no failure has one")
     }
 }

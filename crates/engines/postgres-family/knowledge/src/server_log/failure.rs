@@ -4,10 +4,9 @@ use super::FailureKind;
 use culprit_model::redact::public;
 use culprit_model::{
     EngineId, EngineOwners, GrammarProfile, Result,
+    i18n::Message,
     plan::{
-        ActivityClient, DefinitionPayload, MAX_NATIVE_FAILURE_OBSERVATIONS,
-        deadlock::{Deadlock, DeadlockPattern},
-        failure_position_key,
+        ActivityClient, DefinitionPayload, MAX_NATIVE_FAILURE_OBSERVATIONS, deadlock::Deadlock, failure_position_key,
     },
     time::canonical_time,
 };
@@ -20,6 +19,8 @@ const MAX_STATEMENT_BYTES: usize = 64 * 1024;
 
 /// What an engine's log says of a deadlock, beside what it says of every failure. It also stands for the engine.
 pub trait OwnDeadlock: EngineOwners<EngineId> + Sized {
+    /// Who writes the log, as the texts for people name it.
+    fn product() -> &'static str;
     fn grammar() -> &'static GrammarProfile;
     /// `None` if the text of the record isn't one that the engine writes.
     fn read(record: &super::LogRecord) -> Option<Self>;
@@ -30,7 +31,12 @@ pub trait OwnDeadlock: EngineOwners<EngineId> + Sized {
     fn redact_for_sharing(&mut self);
     /// In the form that every engine has.
     fn graph(&self, failure: &LogFailure<Self>) -> Deadlock;
-    fn pattern(&self) -> DeadlockPattern;
+    /// What it says about how it came to it.
+    fn explanation(&self) -> Message;
+    /// What this log can't say about any deadlock.
+    fn limit() -> Option<Message> {
+        None
+    }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]

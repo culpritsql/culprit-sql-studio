@@ -201,7 +201,7 @@ fn postgres_native_conditions_select_specific_explanations_without_cancellation_
         assert_eq!(report.entries[0].title, title, "{code}");
         assert!(!report.entries[0].investigation.is_empty());
         assert!(
-            report.limitations.iter().any(|text| text.as_str() == t!("view.native_failures.postgres.limit.identity"))
+            report.limitations.iter().any(|text| text.as_str() == t!("view.native_failures.postgres.limit.identity", product = "PostgreSQL"))
         );
         assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.native_failures.postgres.limit.clock")));
         assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.memory_failures.limit.unowned")));
@@ -209,7 +209,7 @@ fn postgres_native_conditions_select_specific_explanations_without_cancellation_
     let cancellation = postgres_evidence(vec![postgres_row(0, "57014")]);
     assert_eq!(
         explain(&cancellation, None).unwrap().entries[0].explanation,
-        t!("view.native_failures.postgres.canceled.explanation")
+        t!("view.native_failures.postgres.canceled.explanation", product = "PostgreSQL")
     );
 }
 
@@ -220,10 +220,8 @@ fn postgres_duplicate_rows_foreign_database_context_and_unknown_clocks_remain_re
     assert_eq!(report.entries.iter().map(|entry| entry.position).collect::<Vec<_>>(), [2, 8]);
     assert_eq!(report.source_state, Some(SourceState::Partial));
     assert!(
-        report
-            .entries
-            .iter()
-            .all(|entry| entry.explanation == t!("view.native_failures.postgres.deadlock.explanation"))
+        report.entries.iter().all(|entry| entry.explanation
+            == t!("view.native_failures.postgres.deadlock.explanation", product = "PostgreSQL"))
     );
     assert!(!serde_json::to_string(&report).unwrap().contains("foreign-db"), "native rows own affected context once");
 }

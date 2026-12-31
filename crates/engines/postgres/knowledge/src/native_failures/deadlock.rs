@@ -3,6 +3,8 @@ use super::PostgresLogFailureObservation;
 use crate::family::server_log::{LogRecord, OwnDeadlock, native_identifier, native_text, process_id};
 use culprit_model::{
     Digest, EngineOwners, GrammarProfile, Result,
+    i18n::Message,
+    message,
     plan::{
         DefinitionPayload,
         deadlock::{Deadlock, DeadlockPattern, DeadlockProcess, DeadlockResource, LockHolder},
@@ -11,7 +13,7 @@ use culprit_model::{
     sql::{redact_identifier_chain_for_grammar, redact_sql_for_grammar},
 };
 use culprit_postgres_portable::{
-    ID, PROFILE,
+    ID, PRIMARY_PRODUCT, PROFILE,
     plan::{
         MAX_POSTGRES_DEADLOCK_EDGES,
         deadlocks::{DeadlockLogContext, parse_deadlock_details},
@@ -138,6 +140,10 @@ pub struct PostgresLogDeadlockResource {
 }
 
 impl OwnDeadlock for PostgresLogDeadlock {
+    fn product() -> &'static str {
+        PRIMARY_PRODUCT.label
+    }
+
     fn grammar() -> &'static GrammarProfile {
         PROFILE.grammar()
     }
@@ -209,8 +215,8 @@ impl OwnDeadlock for PostgresLogDeadlock {
         Deadlock::with_id(self.id.clone(), "postgres-structured-log", at, processes, resources)
     }
 
-    fn pattern(&self) -> DeadlockPattern {
-        self.pattern
+    fn explanation(&self) -> Message {
+        message!("view.native_failures.deadlock.postgres", pattern = self.pattern.label())
     }
 }
 

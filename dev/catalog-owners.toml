@@ -1014,6 +1014,7 @@ keys = [
   "view.maintenance_progress.metric.tuples_total",
   "view.maintenance_progress.metric.vacuum_indexes_processed",
   "view.maintenance_progress.metric.vacuum_indexes_total",
+  "view.native_failures.deadlock.postgres",
   "view.secondary_recovery.delta",
   "view.secondary_recovery.delta_unavailable",
   "view.waits.note.postgres",

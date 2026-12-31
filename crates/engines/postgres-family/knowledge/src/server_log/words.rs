@@ -2,8 +2,12 @@
 
 use culprit_check_kit::incident_limit::{FailureWeight, LoggedFailure, RepeatedFailure};
 use culprit_check_kit::sections::failures::{FailureView, LockFailure, RecordedFailure, entry};
-use culprit_model::{UtcInstant, i18n::ReportText, message};
-use culprit_model::{native_failures::NativeFailureBatch, plan::deadlock::DeadlockPattern};
+use culprit_model::{
+    UtcInstant,
+    i18n::{Message, ReportText},
+    message,
+    native_failures::NativeFailureBatch,
+};
 use culprit_protocol::diagnostic_revision::Moment;
 
 use super::{FailureKind, LogFailure, OwnDeadlock};
@@ -73,37 +77,42 @@ pub fn recorded_failure<Own: OwnDeadlock>(row: &LogFailure<Own>) -> RecordedFail
     }
 }
 
-pub fn limitations(has_rows: bool, missing_qualified_time: bool) -> Vec<ReportText> {
+fn limitations<Own: OwnDeadlock>(rows: &[LogFailure<Own>]) -> Vec<ReportText> {
     let mut limitations = Vec::new();
-    if has_rows {
-        limitations.push(ReportText::from(message!("view.native_failures.postgres.limit.identity")));
+    if !rows.is_empty() {
+        limitations
+            .push(ReportText::from(message!("view.native_failures.postgres.limit.identity", product = Own::product())));
     }
-    if missing_qualified_time {
+    if rows.iter().any(|row| row.timestamp_utc.is_none()) {
         limitations.push(ReportText::from(message!("view.native_failures.postgres.limit.clock")));
+    }
+    if rows.iter().any(|row| row.deadlock.is_some()) {
+        limitations.extend(Own::limit().map(ReportText::from));
     }
     limitations
 }
 
-pub fn explanation(sql_state: &str, pattern: Option<DeadlockPattern>) -> (ReportText, ReportText, ReportText) {
+/// `deadlock` is what the log says about one, beside its code.
+pub fn explanation(sql_state: &str, product: &str, deadlock: Option<Message>) -> (ReportText, ReportText, ReportText) {
     match FailureKind::from_sql_state(sql_state) {
         FailureKind::SequenceLimit => (
             ReportText::from(message!("view.native_failures.postgres.sequence.title")),
-            ReportText::from(message!("view.native_failures.postgres.sequence.explanation")),
+            ReportText::from(message!("view.native_failures.postgres.sequence.explanation", product = product)),
             ReportText::from(message!("view.native_failures.postgres.sequence.investigation")),
         ),
         FailureKind::SerializationFailure => (
             ReportText::from(message!("view.native_failures.postgres.serialization.title")),
-            ReportText::from(message!("view.native_failures.postgres.serialization.explanation")),
+            ReportText::from(message!("view.native_failures.postgres.serialization.explanation", product = product)),
             ReportText::from(message!("view.native_failures.postgres.serialization.investigation")),
         ),
         FailureKind::DataCorrupted => (
-            ReportText::from(message!("view.native_failures.postgres.data_corrupted.title")),
-            ReportText::from(message!("view.native_failures.postgres.data_corrupted.explanation")),
+            ReportText::from(message!("view.native_failures.postgres.data_corrupted.title", product = product)),
+            ReportText::from(message!("view.native_failures.postgres.data_corrupted.explanation", product = product)),
             ReportText::from(message!("view.native_failures.postgres.data_corrupted.investigation")),
         ),
         FailureKind::IndexCorrupted => (
-            ReportText::from(message!("view.native_failures.postgres.index_corrupted.title")),
-            ReportText::from(message!("view.native_failures.postgres.index_corrupted.explanation")),
+            ReportText::from(message!("view.native_failures.postgres.index_corrupted.title", product = product)),
+            ReportText::from(message!("view.native_failures.postgres.index_corrupted.explanation", product = product)),
             ReportText::from(message!("view.native_failures.postgres.index_corrupted.investigation")),
         ),
         FailureKind::AllocationFailure => (
@@ -111,45 +120,43 @@ pub fn explanation(sql_state: &str, pattern: Option<DeadlockPattern>) -> (Report
             ReportText::from(message!("view.native_failures.cause.allocation.explanation")),
             ReportText::from(message!("view.native_failures.cause.allocation.investigation")),
         ),
-        FailureKind::Deadlock => (
-            ReportText::from(message!("view.native_failures.postgres.deadlock.title")),
-            match pattern {
-                Some(pattern) => ReportText::from(message!(
-                    "view.native_failures.postgres.deadlock.graph",
-                    pattern = pattern.label()
-                )),
-                None => ReportText::from(message!("view.native_failures.postgres.deadlock.explanation")),
-            },
-            ReportText::from(message!("view.native_failures.postgres.deadlock.investigation")),
-        ),
+        FailureKind::Deadlock => {
+            (
+                ReportText::from(message!("view.native_failures.postgres.deadlock.title")),
+                ReportText::from(deadlock.unwrap_or_else(|| {
+                    message!("view.native_failures.postgres.deadlock.explanation", product = product)
+                })),
+                ReportText::from(message!("view.native_failures.postgres.deadlock.investigation")),
+            )
+        }
         FailureKind::QueryCanceled => (
             ReportText::from(message!("view.native_failures.postgres.canceled.title")),
-            ReportText::from(message!("view.native_failures.postgres.canceled.explanation")),
+            ReportText::from(message!("view.native_failures.postgres.canceled.explanation", product = product)),
             ReportText::from(message!("view.native_failures.postgres.canceled.investigation")),
         ),
         FailureKind::InsufficientResources => (
             ReportText::from(message!("view.native_failures.postgres.resources.title")),
-            ReportText::from(message!("view.native_failures.postgres.resources.explanation")),
+            ReportText::from(message!("view.native_failures.postgres.resources.explanation", product = product)),
             ReportText::from(message!("view.native_failures.postgres.resources.investigation")),
         ),
         FailureKind::DiskFull => (
             ReportText::from(message!("view.native_failures.postgres.disk.title")),
-            ReportText::from(message!("view.native_failures.postgres.disk.explanation")),
+            ReportText::from(message!("view.native_failures.postgres.disk.explanation", product = product)),
             ReportText::from(message!("view.native_failures.postgres.disk.investigation")),
         ),
         FailureKind::TooManyConnections => (
             ReportText::from(message!("view.native_failures.postgres.connections.title")),
-            ReportText::from(message!("view.native_failures.postgres.connections.explanation")),
+            ReportText::from(message!("view.native_failures.postgres.connections.explanation", product = product)),
             ReportText::from(message!("view.native_failures.postgres.connections.investigation")),
         ),
         FailureKind::ConfigurationLimit => (
             ReportText::from(message!("view.native_failures.postgres.configuration.title")),
-            ReportText::from(message!("view.native_failures.postgres.configuration.explanation")),
+            ReportText::from(message!("view.native_failures.postgres.configuration.explanation", product = product)),
             ReportText::from(message!("view.native_failures.postgres.configuration.investigation")),
         ),
         FailureKind::ProgramLimit => (
             ReportText::from(message!("view.native_failures.postgres.program.title")),
-            ReportText::from(message!("view.native_failures.postgres.program.explanation")),
+            ReportText::from(message!("view.native_failures.postgres.program.explanation", product = product)),
             ReportText::from(message!("view.native_failures.postgres.program.investigation")),
         ),
         FailureKind::LockNotAvailable => (
@@ -159,22 +166,22 @@ pub fn explanation(sql_state: &str, pattern: Option<DeadlockPattern>) -> (Report
         ),
         FailureKind::AdminShutdown => (
             ReportText::from(message!("view.native_failures.postgres.admin.title")),
-            ReportText::from(message!("view.native_failures.postgres.admin.explanation")),
+            ReportText::from(message!("view.native_failures.postgres.admin.explanation", product = product)),
             ReportText::from(message!("view.native_failures.postgres.admin.investigation")),
         ),
         FailureKind::CrashShutdown => (
             ReportText::from(message!("view.native_failures.postgres.crash.title")),
-            ReportText::from(message!("view.native_failures.postgres.crash.explanation")),
+            ReportText::from(message!("view.native_failures.postgres.crash.explanation", product = product)),
             ReportText::from(message!("view.native_failures.postgres.crash.investigation")),
         ),
         FailureKind::CannotConnectNow => (
             ReportText::from(message!("view.native_failures.postgres.unavailable.title")),
-            ReportText::from(message!("view.native_failures.postgres.unavailable.explanation")),
+            ReportText::from(message!("view.native_failures.postgres.unavailable.explanation", product = product)),
             ReportText::from(message!("view.native_failures.postgres.unavailable.investigation")),
         ),
         FailureKind::DatabaseDropped => (
             ReportText::from(message!("view.native_failures.postgres.dropped.title")),
-            ReportText::from(message!("view.native_failures.postgres.dropped.explanation")),
+            ReportText::from(message!("view.native_failures.postgres.dropped.explanation", product = product)),
             ReportText::from(message!("view.native_failures.postgres.dropped.investigation")),
         ),
         FailureKind::IdleSessionTimeout => (
@@ -199,7 +206,10 @@ pub fn explanation(sql_state: &str, pattern: Option<DeadlockPattern>) -> (Report
 pub fn view<Own: OwnDeadlock>(batch: &NativeFailureBatch<LogFailure<Own>>) -> FailureView<'_, LogFailure<Own>> {
     FailureView {
         batch,
-        limitations: |rows| limitations(!rows.is_empty(), rows.iter().any(|row| row.timestamp_utc.is_none())),
-        explain: |row| entry(row.position, explanation(&row.sql_state, row.deadlock.as_ref().map(Own::pattern))),
+        limitations,
+        explain: |row| {
+            let deadlock = row.deadlock.as_ref().map(Own::explanation);
+            entry(row.position, explanation(&row.sql_state, Own::product(), deadlock))
+        },
     }
 }
