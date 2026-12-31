@@ -13950,6 +13950,7 @@
   "view.native_failures.cause.unknown.explanation": "This native record is not classified here. Its available structured metadata is retained for inspection.",
   "view.native_failures.cause.unknown.investigation": "Use the native code reference and same-instance evidence from the matching period. Keep affected operations and resource owners unresolved until native evidence links them.",
   "view.native_failures.cause.unknown.title": "Unclassified native diagnostic",
+  "view.native_failures.database": "It happened in database {database}.",
   "view.native_failures.invalid_capture": "The native diagnostic capture has invalid bounds, resource identity, row identities or source qualification.",
   "view.native_failures.limit.attribution": "A native connection number without its generation does not identify a historical query or owner. Shared diagnostics do not establish current pressure on this database.",
   "view.native_failures.limit.coverage": "Native log coverage depends on retention, filters and acquisition. These rows do not establish complete history, an atomic snapshot or an incident count.",

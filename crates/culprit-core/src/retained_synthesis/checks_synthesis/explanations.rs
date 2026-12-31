@@ -926,7 +926,17 @@ impl<'a> OriginalObservation<'a> {
             Self::Failures(failed) => {
                 let report = crate::retained_synthesis::collected_resources::native_failures_from_original(original)?;
                 let [first, ..] = failed.as_slice() else { return Err(locate_error!(invalid())) };
-                let said = retained_failures::incident(first, report, engine.owner(), &original.reference(position)?)?;
+                let mut said =
+                    retained_failures::incident(first, report, engine.owner(), &original.reference(position)?)?;
+                // The answer to a case of one database names it already.
+                if original.source().target.database().is_none()
+                    && let Some(database) = first.database
+                {
+                    said.claim(
+                        DerivedClaimKind::Observed,
+                        message!("view.native_failures.database", database = database),
+                    );
+                }
                 let Some(OfIncident { responsible: rule, others, .. }) = incident else { return Ok(said) };
                 let (owner, others) = (engine.owner(), others.iter().map(|other| &other.case.participants));
                 of_failed_runs(said, &failed, owner.grammar(), owner.spec(), rule, others)

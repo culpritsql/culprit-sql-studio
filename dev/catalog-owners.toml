@@ -2786,6 +2786,7 @@ keys = [
   "view.metadata_queue.mechanism",
   "view.metadata_queue.verify",
   "view.metadata_queue.victim",
+  "view.native_failures.database",
   "view.native_failures.invalid_capture",
   "view.native_failures.title",
   "view.native_failures.verify",
