@@ -46,7 +46,8 @@ pub struct PostgresErrorInterval {
     pub error: PostgresReplicationError,
     pub member: String,
     pub subject: String,
-    pub reset_at: String,
+    /// `None` if nobody had reset the counter at either reading.
+    pub reset_at: Option<String>,
     pub before: PostgresErrorReading,
     pub after: PostgresErrorReading,
 }
@@ -92,7 +93,7 @@ impl IncidentCase for PostgresErrorInterval {
 
 impl PostgresErrorInterval {
     pub fn increase(&self) -> Option<u64> {
-        increase(self.error, &self.member, &self.subject, &self.reset_at, &self.before, &self.after)
+        increase(self.error, &self.member, &self.subject, self.reset_at.as_deref(), &self.before, &self.after)
     }
 
     fn title(&self) -> Message {
@@ -116,13 +117,13 @@ pub fn increase(
     error: PostgresReplicationError,
     member: &str,
     subject: &str,
-    reset_at: &str,
+    reset_at: Option<&str>,
     before: &PostgresErrorReading,
     after: &PostgresErrorReading,
 ) -> Option<u64> {
     if !valid_digest(member)
         || !valid_evidence_key(subject)
-        || ObservationBounds::new(reset_at, &before.observed_at).is_none()
+        || reset_at.is_some_and(|at| ObservationBounds::new(at, &before.observed_at).is_none())
         || [before, after]
             .iter()
             .any(|p| error != PostgresReplicationError::Apply && !p.subscription_conflicts.is_empty())
@@ -290,7 +291,7 @@ mod tests {
             error,
             member,
             subject: "orders_sub".into(),
-            reset_at: reset_at.into(),
+            reset_at: Some(reset_at.into()),
             before,
             after,
         };
@@ -316,14 +317,96 @@ mod tests {
         assert!(!interval.matches_sample(&database, &header, &different));
     }
 
+    /// PostgreSQL has no time of a reset until somebody resets the statistics, and hardly anybody ever does that. A restart
+    /// gives the server another start time. After the crash of one process it keeps that time, but counts from zero again.
+    #[test]
+    fn a_counter_that_nobody_ever_reset_is_compared_until_a_reset_a_crash_or_a_restart() {
+        use crate::{
+            replication_errors::{PostgresErrorReadings, PostgresErrorRow},
+            secondary_recovery::PostgresRecoveryConflictKind,
+        };
+        use culprit_model::{
+            DatabaseIdentity, MeasurementScope, NativeIdentity, ResetMarker, StateSourceCoverage,
+            native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet},
+        };
+        use culprit_protocol::{ObservedSample, ObservedSourceId, StateSnapshotDescription};
+
+        let scope = MeasurementScope::Database;
+        let database = DatabaseIdentity::server(crate::ID, "shop", "route.invalid", 5432, None);
+        let cancelled = PostgresReplicationError::Recovery { conflict: PostgresRecoveryConflictKind::Snapshot };
+        for error in [PostgresReplicationError::Apply, cancelled] {
+            let (native, name) = (error.native_source(), error.native_counter());
+            let read = |minute: u32, started: &str, errors: u64, reset: ResetMarker| {
+                let at = format!("2026-01-01T01:{minute:02}:00Z");
+                let mut sample = NativeCounterSample::gauge(name, errors, CounterUnit::Count, scope, native, name);
+                (sample.nature, sample.reset) = (CounterNature::Cumulative, reset);
+                let mut identity =
+                    NativeIdentity::new(native).qualified("dbid", "16384").qualified("postmaster_started_at", started);
+                let mut properties = BTreeMap::from([
+                    ("counter_member".into(), digest(b"member")),
+                    ("counter_observed_at".into(), at.clone()),
+                    ("in_recovery".into(), (error == cancelled).to_string()),
+                ]);
+                if error == cancelled {
+                    properties.insert("datname".into(), "shop".into());
+                } else {
+                    identity = identity.qualified("subid", "42");
+                    properties.insert("subname".into(), "orders_sub".into());
+                }
+                let counters = NativeCounterSet {
+                    identity,
+                    scope,
+                    counters: vec![sample],
+                    ratios: vec![],
+                    ratio_gaps: vec![],
+                    properties,
+                };
+                let header = StateSnapshotDescription {
+                    dataset: (),
+                    observed_from: at.clone(),
+                    observed_until: at.clone(),
+                    records: 1,
+                    sources: vec![StateSourceCoverage::collected(native.into(), 1)],
+                };
+                let key = counters.key().unwrap();
+                let mut read = reading(&at, &at, "0", &[]);
+                read.reference.native_key =
+                    NativeRecordIdentity::Operational { source: native.into(), key: key.clone() };
+                let source = ObservedSourceId::new(native);
+                let sample = ObservedSample::plain(&source, &key, scope);
+                let row = PostgresErrorRow { sample, counters: &counters, reference: &read.reference };
+                PostgresErrorReadings::from_samples(&database, &header, [row]).unwrap()
+            };
+            let started = "2026-01-01T00:00:00Z";
+            let first = read(0, started, 4, ResetMarker::Unknown);
+            let second = read(5, started, 14, ResetMarker::Unknown);
+            let [opened] = &second.changes_since(&first)[..] else { panic!("ten more of {name}") };
+            assert_eq!((opened.increase(), opened.reset_at.as_deref()), (Some(10), None), "{name}");
+            assert!(second.matches_endpoints(&first, opened), "{name}");
+            for (case, later) in [
+                ("a reset", read(10, started, 15, ResetMarker::At("2026-01-01T01:06:00Z".into()))),
+                ("a crash", read(10, started, 3, ResetMarker::Unknown)),
+                ("a restart", read(10, "2026-01-01T01:06:00Z", 15, ResetMarker::Unknown)),
+            ] {
+                assert!(later.changes_since(&second).is_empty(), "{name}: nobody knows the number before {case}");
+            }
+        }
+    }
+
     #[test]
     fn subscription_apply_interval_reports_exact_increase_and_conflict_deltas() {
         let member = digest(b"member");
         let before =
             reading("obs-1", "2026-01-01T01:00:00Z", "4", &[(PostgresSubscriptionConflict::InsertExists, "1")]);
         let after = reading("obs-2", "2026-01-01T02:00:00Z", "7", &[(PostgresSubscriptionConflict::InsertExists, "3")]);
-        let count =
-            increase(PostgresReplicationError::Apply, &member, "orders_sub", "2026-01-01T00:00:00Z", &before, &after);
+        let count = increase(
+            PostgresReplicationError::Apply,
+            &member,
+            "orders_sub",
+            Some("2026-01-01T00:00:00Z"),
+            &before,
+            &after,
+        );
         assert_eq!(count, Some(3));
         assert!(!title(PostgresReplicationError::Apply, "orders_sub", count).render().is_empty());
         assert!(
@@ -350,7 +433,7 @@ mod tests {
                 PostgresReplicationError::InitialSync,
                 &member,
                 "orders_sub",
-                "2026-01-01T00:00:00Z",
+                Some("2026-01-01T00:00:00Z"),
                 &before,
                 &after
             )
@@ -363,7 +446,7 @@ mod tests {
                 PostgresReplicationError::InitialSync,
                 &member,
                 "orders_sub",
-                "2026-01-01T00:00:00Z",
+                Some("2026-01-01T00:00:00Z"),
                 &before,
                 &after
             ),
@@ -374,7 +457,7 @@ mod tests {
                 PostgresReplicationError::InitialSync,
                 &member,
                 "orders_sub",
-                "2026-01-01T01:30:00Z",
+                Some("2026-01-01T01:30:00Z"),
                 &before,
                 &after
             )

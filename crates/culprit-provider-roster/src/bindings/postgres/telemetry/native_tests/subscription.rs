@@ -95,7 +95,9 @@ fn subscription<'a>(captured: &'a Captured, name: &str) -> &'a NativeCounterSet 
 // makes PostgreSQL produce another real failure between independently sealed collector reads.
 fn native_count(set: &NativeCounterSet, name: &str) -> u64 {
     let counter = set.counters.iter().find(|counter| counter.key == name).unwrap();
-    assert!(matches!(counter.reset, culprit_model::time::ResetMarker::At(_)));
+    // The server has no time of a reset until somebody resets the statistics, and the fixture does that for one of the two.
+    let was_reset = matches!(counter.reset, culprit_model::time::ResetMarker::At(_));
+    assert_eq!(was_reset, set.properties["subname"] == "copy_sub", "{counter:?}");
     counter.value.integer().unwrap()
 }
 

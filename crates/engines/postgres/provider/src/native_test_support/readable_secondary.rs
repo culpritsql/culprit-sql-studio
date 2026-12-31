@@ -198,8 +198,6 @@ impl ReadableSecondaryFixture {
             .await
             .unwrap();
         self.wait_for_replay().await;
-        // Only this admitted disposable database is reset, to give the native delta a known reset marker.
-        self.standby.execute("SELECT pg_catalog.pg_stat_reset()").await.unwrap();
         self.initial_conflicts = self.conflicts().await;
         let connector = crate::wire::connector(&self.specification, engine).unwrap();
         let marker = format!("culprit_replication_{}", super::owner());
@@ -306,8 +304,8 @@ impl ReadableSecondaryFixture {
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
     }
-    /// A new database can have no reset timestamp. Start a known epoch on this disposable standby
-    /// before the first sample. The production source only observes this clock.
+    /// Nobody has ever reset the statistics of a new database, so the server has no time for it. The report about a readable
+    /// standby compares its counts only with one.
     pub async fn establish_database_statistics_epoch(&mut self) {
         self.standby
             .execute(

@@ -27,7 +27,6 @@ async fn one_lock_conflict_stays_in_the_captures_and_ten_open_one_incident() {
 
 async fn verify(fixture: &mut ReadableSecondaryFixture) {
     fixture.prepare().await;
-    fixture.establish_database_statistics_epoch().await;
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("outbox");
     let mut outbox = Outbox::create(
@@ -66,6 +65,11 @@ async fn verify(fixture: &mut ReadableSecondaryFixture) {
     });
     let expected = [vec![(LOCK, 1)], vec![(LOCK, NEW_ERRORS as u64)], vec![]];
     assert_eq!(increases.collect::<Vec<_>>(), expected, "the captures keep every conflict");
+    let changes = evidence.windows(2).flat_map(|pair| super::error_intervals(&pair[0], &pair[1]));
+    assert!(
+        changes.into_iter().all(|change| change.reset_at.is_none()),
+        "nobody has ever reset them, as on most servers"
+    );
 
     let captures: Vec<_> = captured.iter().map(|read| &read.manifest.capture).collect();
     let mut incidents = 0;

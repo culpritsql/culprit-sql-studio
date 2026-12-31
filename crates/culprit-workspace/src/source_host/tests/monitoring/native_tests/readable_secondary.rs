@@ -55,6 +55,7 @@ async fn real_physical_standby_endpoint_decodes_actual_union_columns_before_adve
 }
 async fn prove_endpoint(fixture: &mut ReadableSecondaryFixture) {
     Box::pin(fixture.prepare()).await;
+    fixture.establish_database_statistics_epoch().await;
     let directory = owned::automatic_directory("readable-secondary-endpoint").unwrap();
     let (config, workspace, plan) =
         configured_spec(&fixture.specification, "CULPRIT_PG_REPLICATION_PASSWORD", &directory);
@@ -126,6 +127,7 @@ async fn prove(fixture: &mut ReadableSecondaryFixture) {
     let (timeout, cancelled): (ReadWorkMetrics, ReadWorkMetrics) = (timeout.into(), cancelled.into());
     assert!(timeout.is_valid() && cancelled.is_valid());
     Box::pin(fixture.prepare()).await;
+    fixture.establish_database_statistics_epoch().await;
     Box::pin(fixture.wait_until_the_reader_ran_for(LONG_AFTER_MS)).await;
     let directory = owned::automatic_directory("readable-secondary").unwrap();
     let (config, workspace, mut plan) =

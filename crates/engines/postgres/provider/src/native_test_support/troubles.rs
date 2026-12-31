@@ -122,7 +122,8 @@ pub fn troubles() -> Vec<Trouble> {
                         "confl_insert_exists": 0, "confl_update_origin_differs": 0, "confl_update_exists": 0,
                         "confl_update_missing": 0, "confl_delete_origin_differs": 0, "confl_delete_missing": 0,
                         "confl_multiple_unique_conflicts": 0,
-                        "stats_reset": in_its_zone(shop.at.lasts_from - 24 * HOUR),
+                        // Nobody has ever reset them, as on most servers.
+                        "stats_reset": null,
                     }),
                 );
             })
