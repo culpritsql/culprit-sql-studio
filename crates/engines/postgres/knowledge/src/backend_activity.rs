@@ -162,7 +162,7 @@ where
                 facts.statement_maintenance =
                     detail.text().map(|raw| culprit_model::StatementMaintenance::classify_for_grammar(raw, grammar));
             } else {
-                facts.previous = Some(detail.previous(grammar));
+                facts.previous = Some(detail.previous(&facts.state, grammar));
             }
         }
     }

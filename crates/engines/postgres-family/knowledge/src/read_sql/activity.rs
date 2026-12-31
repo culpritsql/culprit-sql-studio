@@ -137,7 +137,7 @@ impl ActivityRow {
             previous: if active {
                 None
             } else {
-                LAST_STATEMENT.read(row, MAX_LAST_STATEMENT_BYTES)?.map(|text| text.previous(grammar))
+                LAST_STATEMENT.read(row, MAX_LAST_STATEMENT_BYTES)?.map(|text| text.previous(state, grammar))
             },
         }))
     }
@@ -953,9 +953,14 @@ mod tests {
             }
         };
         const UPDATE: &str = "UPDATE orders SET total = 0";
-        for state in ["idle in transaction", "idle in transaction (aborted)"] {
-            assert!(ended(state, Some(UPDATE), Some("27")).unwrap().starts_with("UPDATE orders SET total"));
-            assert_eq!(ended(state, Some(UPDATE), Some("1023")).unwrap(), "a beginning");
+        let open = "idle in transaction";
+        assert!(ended(open, Some(UPDATE), Some("27")).unwrap().starts_with("UPDATE orders SET total"));
+        assert_eq!(ended(open, Some(UPDATE), Some("1023")).unwrap(), "a beginning");
+        for (text, bytes, reason) in [
+            (Some("SELECT 1 FROM people WHERE name = Canary"), "40", PayloadUnavailable::NotUnderstood),
+            (Some("<insufficient privilege>"), "24", PayloadUnavailable::Restricted),
+        ] {
+            assert_eq!(ended("idle in transaction (aborted)", text, Some(bytes)), Err(reason), "{text:?}");
         }
         for (text, bytes, reason) in [
             (Some("<insufficient privilege>"), "24", PayloadUnavailable::Restricted),
