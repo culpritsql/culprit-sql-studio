@@ -133,7 +133,7 @@ pub struct WindowOriginal<Collection> {
     pub native_clock: WindowNativeClock,
     pub read_complete: bool,
 }
-#[derive(Clone, Debug, Serialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
@@ -191,8 +191,13 @@ pub enum WarehouseWindowGap {
         original: DiagnosticCaptureRef,
         gaps: Vec<EvidenceGap>,
     },
+    /// Nobody knows for certain when this was measured.
     UnplacedNativeClock {
         original: DiagnosticCaptureRef,
+    },
+    /// This analysis compares measurements of different times, and each of them says when it was. So nothing is missing.
+    AnalysisOfSeveralTimes {
+        analysis: DiagnosticCaptureRef,
     },
     /// The warehouse holds this many collected query-history intervals of the window that no published analysis covers.
     UnanalyzedIntervals {
@@ -437,6 +442,7 @@ impl WarehouseWindowGap {
             Self::UnsupportedOriginal { .. } => culprit_model::t!("window.reader.unsupported"),
             Self::OriginalUnavailable { .. } => culprit_model::t!("window.reader.unavailable"),
             Self::UnplacedNativeClock { .. } => culprit_model::t!("window.reader.unplaced"),
+            Self::AnalysisOfSeveralTimes { .. } => culprit_model::t!("window.reader.several_times"),
             Self::UnanalyzedIntervals { intervals } => {
                 let intervals = culprit_model::format::count(f64::from(*intervals));
                 culprit_model::t!("window.reader.unanalyzed", intervals = intervals)

@@ -6,6 +6,16 @@ use culprit_evidence::reader_contract::archive::ChangeClock;
 use culprit_model::UtcInstant;
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, WindowOriginalTime};
 
+/// Which time an analysis is about.
+#[derive(Debug, PartialEq)]
+pub(super) enum AnalysisTime {
+    At(WindowNativeClock),
+    /// It has originals of different times, and each of them says when it was.
+    Several,
+    /// An original doesn't say when it was, or there is none.
+    Unknown,
+}
+
 #[derive(Default)]
 pub(super) struct ObservationTimes {
     inputs: BTreeMap<String, WindowOriginalTime>,
@@ -18,13 +28,15 @@ impl ObservationTimes {
         }
         Ok(())
     }
-    pub fn single_clock(&self) -> WindowNativeClock {
-        self.inputs
-            .values()
-            .next()
-            .filter(|_| self.inputs.len() == 1)
-            .map(|input| input.native_clock.clone())
-            .unwrap_or(WindowNativeClock::Unknown)
+    pub fn of_the_analysis(&self) -> AnalysisTime {
+        let clocks = self.inputs.values().map(|input| &input.native_clock).collect::<Vec<_>>();
+        match clocks.as_slice() {
+            all if all.iter().any(|clock| matches!(clock, WindowNativeClock::Unknown)) => AnalysisTime::Unknown,
+            [] => AnalysisTime::Unknown,
+            // Different originals can be about the same hour.
+            [clock, others @ ..] if others.iter().all(|other| other == clock) => AnalysisTime::At((*clock).clone()),
+            _ => AnalysisTime::Several,
+        }
     }
     pub fn finding<'a>(
         &self,
@@ -104,7 +116,45 @@ fn optional_utc(value: Option<&str>) -> Option<Option<String>> {
 
 #[cfg(test)]
 mod tests {
-    use super::utc;
+    use super::{AnalysisTime, ObservationTimes, UtcInstant, WindowNativeClock, utc};
+    use culprit_model::{CaptureIdentity, CaptureRevision, Digest};
+    use culprit_protocol::DiagnosticCaptureRef;
+
+    #[test]
+    fn several_originals_with_a_time_are_something_else_than_a_time_that_is_missing() {
+        let hour = |from: &str, until: &str| WindowNativeClock::Interval {
+            from: UtcInstant::parse(from).unwrap(),
+            until: UtcInstant::parse(until).unwrap(),
+        };
+        let first = hour("2020-01-01T06:00:00Z", "2020-01-01T07:00:00Z");
+        let second = hour("2020-01-01T12:00:00Z", "2020-01-01T13:00:00Z");
+        let time_of = |clocks: &[&WindowNativeClock]| {
+            let mut times = ObservationTimes::default();
+            for (number, clock) in clocks.iter().enumerate() {
+                let original = DiagnosticCaptureRef {
+                    capture: CaptureIdentity {
+                        observation_id: format!("original-{number}"),
+                        revision: Some(CaptureRevision {
+                            outbox_id: "originals".into(),
+                            owner_epoch: "1".into(),
+                            sequence: (number + 1).to_string(),
+                        }),
+                    },
+                    manifest_sha256: Digest::sha256(b"manifest").into(),
+                    source_scope_id: Digest::sha256(b"scope").into_string(),
+                };
+                times.push(original, (*clock).clone()).unwrap();
+            }
+            times.of_the_analysis()
+        };
+        for of_one_hour in [&[&first][..], &[&first, &first]] {
+            assert_eq!(time_of(of_one_hour), AnalysisTime::At(first.clone()));
+        }
+        assert_eq!(time_of(&[&first, &second]), AnalysisTime::Several);
+        for without_a_time in [&[][..], &[&WindowNativeClock::Unknown], &[&first, &WindowNativeClock::Unknown]] {
+            assert_eq!(time_of(without_a_time), AnalysisTime::Unknown);
+        }
+    }
 
     #[test]
     fn offset_free_and_non_utc_event_labels_do_not_become_utc_window_placement() {

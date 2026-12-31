@@ -213,5 +213,6 @@ describe("archived plan & window compare", () => {
     const withGap = (kind: WarehouseWindowReport["gaps"][number]["kind"]) => ({ ...windowPage([]), gaps: [{ kind }] }) as unknown as WarehouseWindowReport;
     for (const kind of ["no-published-analyses", "data-without-analysis", "data-ends-earlier", "history-not-arrived", "unanalyzed-intervals"] as const) expect(compared([withGap(kind)], whole)).toEqual([null, []]);
     expect(compared([withGap("unplaced-native-clock")], whole)).toEqual([["old", "later"], []]);
+    expect(compared([withGap("analysis-of-several-times")], whole)).toEqual([["old", "later"], []]);
   });
 });

@@ -80,6 +80,17 @@ async fn a_finding_selects_only_its_exact_original_clock_from_multiple_authentic
         fixture.service.window(&request, EvidenceReadBudget::default(), &CancellationToken::new()).await.unwrap();
     let analysis = &report.published[0];
     assert!(matches!(analysis.native_clock, WindowNativeClock::Unknown), "independent primary clocks do not collapse");
+    // Each of the two hours says when it was, so a person hears that there are two and not that a time is missing.
+    let of_time = report.gaps.iter().filter(|gap| {
+        matches!(
+            gap,
+            WarehouseWindowGap::UnplacedNativeClock { .. } | WarehouseWindowGap::AnalysisOfSeveralTimes { .. }
+        )
+    });
+    let [WarehouseWindowGap::AnalysisOfSeveralTimes { analysis: named }] = of_time.collect::<Vec<_>>()[..] else {
+        panic!("{:?}", report.gaps)
+    };
+    assert_eq!(named, &analysis.context.capture);
     let row = &analysis.findings[0];
     assert!(row.placement.read_complete);
     assert_eq!(row.placement.overlaps_window, Some(true));
