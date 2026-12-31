@@ -1,4 +1,4 @@
-//! Match the selected history family and the exact native time window.
+//! Match the selected history family and its time window: the exact one, or for events the same on the server's clock.
 //! Only a scoped history can establish the owner of bounded resource samples.
 use super::SelectedRequest;
 use crate::{
@@ -47,18 +47,29 @@ impl<D, Settings, Request, Blocking, Scope, Fact: SampleScope>
                 if !history.is_valid() {
                     return Err(locate_error!(invalid_page(), "telemetry.request.deadlock_history_valid"));
                 }
-                (history.from.as_str(), history.until.as_str())
+                // Its end is on the server's clock and says itself how far the read got. The beginning is what was asked for, or
+                // something earlier.
+                let begins_later = parse_utc_instant(&history.from).is_ok_and(|begin| begin > from);
+                if begins_later {
+                    return Err(locate_error!(invalid_page(), "telemetry.request.history_window_matches"));
+                }
+                return Self::names_its_source(source);
             }
             _ => return Err(locate_error!(invalid_page(), "telemetry.request.history_collection_matches")),
         };
+        Self::names_its_source(source)?;
+        if !parse_utc_instant(start).is_ok_and(|at| at == from) || !parse_utc_instant(end).is_ok_and(|at| at == until) {
+            return Err(locate_error!(invalid_page(), "telemetry.request.history_window_matches"));
+        }
+        Ok(())
+    }
+
+    fn names_its_source(source: &impl CollectionSource<Observation = Self>) -> Result<()> {
         if source.source_name().is_empty() {
             return Err(locate_error!(invalid_page(), "telemetry.request.history_source_named"));
         }
         if !source.target_partition().0.is_valid() {
             return Err(locate_error!(invalid_page(), "telemetry.request.history_target_valid"));
-        }
-        if !parse_utc_instant(start).is_ok_and(|at| at == from) || !parse_utc_instant(end).is_ok_and(|at| at == until) {
-            return Err(locate_error!(invalid_page(), "telemetry.request.history_window_matches"));
         }
         Ok(())
     }

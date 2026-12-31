@@ -1,5 +1,6 @@
 //! A retained event and its separately qualified history window.
 
+use chrono::{DateTime, TimeDelta, Utc};
 use culprit_model::{
     Digest, Engine, ErrorCode, MeasurementScope, Profile, Result, parse_utc_instant,
     plan::deadlock::{Deadlock, DeadlockPattern, DeadlockProcess, DeadlockResource, redact_processes_and_resources_in},
@@ -8,6 +9,12 @@ use culprit_model::{
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, time::Duration};
 use ts_rs::TS;
+
+/// An event can need so long until a reader sees it. So a window of events ends this long ago.
+pub const EVENTS_ARRIVE_WITHIN: TimeDelta = TimeDelta::seconds(10);
+
+/// From when until when a read looks for events.
+pub type EventWindow = (DateTime<Utc>, DateTime<Utc>);
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model)]
@@ -34,6 +41,21 @@ pub struct EventHistoryDescription {
     pub unavailable_error: Option<ErrorCode>,
 }
 impl EventHistoryDescription {
+    /// The window of a read on a server where it is `now`. Whoever asked has another clock, and the times of the events are
+    /// the server's. So a server that is behind isn't asked for a time that it doesn't have yet: the window ends now, and if
+    /// all of it is still to come there, it is as long as asked for. A read that goes on from a place takes whatever is new,
+    /// also on a server that is ahead. `None` if the server's time can't be true.
+    pub fn window_on_the_servers_clock(
+        (from, until): EventWindow,
+        goes_on: bool,
+        now: DateTime<Utc>,
+    ) -> Option<EventWindow> {
+        let newest = now.checked_sub_signed(EVENTS_ARRIVE_WITHIN)?;
+        let end = if goes_on { newest } else { until.min(newest) };
+        let begin = if from < end { from } else { end.checked_sub_signed(until - from)? };
+        Some((begin, end))
+    }
+
     pub fn is_valid(&self) -> bool {
         self.duration().is_some()
     }
@@ -201,6 +223,28 @@ mod tests {
         history.history_complete = false;
         history.retained_from = None;
         assert!(history.is_valid());
+    }
+
+    #[test]
+    fn a_window_is_on_the_servers_clock_and_only_goes_past_its_end_from_a_place_on() {
+        let at = |time: &str| parse_utc_instant(&format!("2026-03-04T{time}Z")).unwrap();
+        let asked = (at("11:51:50"), at("11:59:50"));
+        for (now, goes_on, from, until) in [
+            ("12:00:07", false, "11:51:50", "11:59:50"),
+            ("12:00:07", true, "11:51:50", "11:59:57"),
+            ("11:59:30", false, "11:51:50", "11:59:20"),
+            ("11:59:30", true, "11:51:50", "11:59:20"),
+            ("11:00:00", false, "10:51:50", "10:59:50"),
+            ("11:00:00", true, "10:51:50", "10:59:50"),
+            ("13:00:00", false, "11:51:50", "11:59:50"),
+            ("13:00:00", true, "11:51:50", "12:59:50"),
+        ] {
+            let window = EventHistoryDescription::window_on_the_servers_clock(asked, goes_on, at(now));
+            assert_eq!(window, Some((at(from), at(until))), "it is {now} there and 12:00 here, {goes_on}");
+        }
+        for now in [DateTime::<Utc>::MIN_UTC, DateTime::<Utc>::MIN_UTC + EVENTS_ARRIVE_WITHIN] {
+            assert_eq!(EventHistoryDescription::window_on_the_servers_clock(asked, false, now), None);
+        }
     }
 
     #[test]

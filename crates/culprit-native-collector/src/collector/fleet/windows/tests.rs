@@ -54,7 +54,7 @@ fn fresh_resource_windows_lag_publication_and_join_the_previous_checkpoint() {
 
     schedule.collection = ScheduledCollection::DeadlockHistory { window_seconds: 300, overlap_seconds: 0 };
     let (deadlocks, _) = request(&schedule, &CollectionSubject::Database, &Checkpoint::default(), now()).unwrap();
-    assert_eq!(deadlocks.bounds().unwrap().1, now() - EVENT_PUBLICATION_MARGIN);
+    assert_eq!(deadlocks.bounds().unwrap().1, now() - EVENTS_ARRIVE_WITHIN);
 }
 
 #[test]

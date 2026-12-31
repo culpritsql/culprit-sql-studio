@@ -2504,6 +2504,11 @@ the poll goes on from its last position in the file. A deadlock that was deliver
 server has started again or the file is gone. If a storm has more deadlocks than a poll has time or room for, the newest
 ones come first and the next polls get the others. Until then each answer says since when some are missing.
 
+A window ends ten seconds ago on the server's own clock, and a deadlock has the time of the server. So a server whose clock
+is behind the collector's gives its deadlocks at once, too. If a server's clock is ahead, SQL Server's deadlocks also come at
+once. MySQL and MariaDB only keep the latest one, and there it comes when the collector's clock has got to its time, unless a
+newer one has replaced it by then.
+
 Each deadlock is an incident of its own. The collector also keeps the times of the last day, so that one finding can say
 how often the same deadlock came back in 24 hours. Two are the same if they have the same pattern and the same tables. The
 finding begins with the third one and links the newest 20 incidents. If the server and the collector both recorded a

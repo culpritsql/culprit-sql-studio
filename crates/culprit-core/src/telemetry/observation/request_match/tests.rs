@@ -294,6 +294,14 @@ fn history_reports_invalid_native_windows_and_retains_defensive_source_checks() 
         request(CollectionSelection::DeadlockHistory { from: FROM.into(), until: UNTIL.into(), after: None });
     let event_source = source(SourceObservation::EventHistory { history: events.clone(), scope: None });
     assert!(event_source.matches_request(&deadlock_request).is_ok());
+    // The server can have another clock, so only the beginning says whether something is missing.
+    let on_another_clock = |from: &str, until: &str| {
+        let history = EventHistoryDescription { from: from.into(), until: until.into(), ..events.clone() };
+        source(SourceObservation::EventHistory { history, scope: None }).matches_request(&deadlock_request)
+    };
+    on_another_clock("2019-12-31T22:59:50Z", "2019-12-31T23:59:50Z").unwrap();
+    let later = "2020-01-01T00:00:00.000000002Z";
+    assert_rule(on_another_clock(later, UNTIL), "telemetry.request.history_window_matches");
     let bad_events = source(SourceObservation::EventHistory {
         history: EventHistoryDescription { observed_at: FROM.into(), ..events },
         scope: None,

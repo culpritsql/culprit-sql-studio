@@ -10,12 +10,12 @@ use crate::{
     session::{ReadError, SqlServerSession},
 };
 use culprit_model::{
-    OriginalDigest, Result, SharedResourceKind,
+    OriginalDigest, Result, SharedResourceKind, parse_utc_instant,
     time::{ObservationBounds, canonical_time},
 };
 use culprit_protocol::{
     CollectionBudget, CollectionReadFields, CollectionStop, CollectionSubject, CollectionTarget, DeadlockEvent,
-    EventHistoryDescription, NativeReadContext, SourcePartition, SourceShutdown, TelemetryStream,
+    EventHistoryDescription, EventWindow, NativeReadContext, SourcePartition, SourceShutdown, TelemetryStream,
     text_query::ReadBinding,
 };
 use std::sync::Arc;
@@ -25,7 +25,8 @@ const ENVELOPE_ALLOWANCE: usize = 4096;
 
 pub struct EventRequest {
     subject: CollectionSubject,
-    bounds: (chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>),
+    /// On the clock of whoever asks.
+    bounds: EventWindow,
     after: Option<String>,
     budget: CollectionBudget,
 }
@@ -75,6 +76,8 @@ pub struct EventRead<R> {
     record_size: fn(&DeadlockEvent) -> Result<usize>,
     initial_at: Option<String>,
     description: Option<DeadlockHistoryHeader>,
+    /// What it looks at, on the server's clock.
+    window: Option<EventWindow>,
     owner: Option<EventOwner>,
     /// What was read, so that a second read can tell whether it's still there unchanged.
     proofs: Option<Vec<OriginalDigest>>,
@@ -106,6 +109,7 @@ impl<R: SqlServerSession> EventRead<R> {
             record_size,
             initial_at: None,
             description: None,
+            window: None,
             owner: None,
             proofs: None,
             refused: None,
@@ -122,6 +126,7 @@ impl<R: SqlServerSession> EventRead<R> {
     fn retire_observation(&mut self) {
         self.initial_at = None;
         self.description = None;
+        self.window = None;
         self.owner = None;
         self.proofs = None;
         self.refused = None;
@@ -169,13 +174,13 @@ impl<R: SqlServerSession> EventRead<R> {
     }
 
     async fn read_native(&mut self) -> Result<Covered> {
-        let (from, until) = self.request.bounds;
+        let window = self.window.ok_or_else(invalid_data)?;
         let deadlocks = self.request.budget.max_snapshot_rows as usize;
         let covered = match self.owner.as_mut().ok_or_else(invalid_data)? {
             EventOwner::Database { owner, session: Some(session) } => {
                 admit_resources(&mut self.io).await.map_err(ReadError::into_error)?;
                 session
-                    .events(&mut self.io, owner.physical()?, (from, until), self.request.after.as_deref(), deadlocks)
+                    .events(&mut self.io, owner.physical()?, window, self.request.after.as_deref(), deadlocks)
                     .await
                     .map_err(|failure| failure.error)?
             }
@@ -185,7 +190,7 @@ impl<R: SqlServerSession> EventRead<R> {
                 let room = system_health::room(&self.request.budget);
                 let epoch = target.capture_epoch(instance)?;
                 let after = self.request.after.as_deref();
-                target.new_events(&mut self.io, &epoch, after, self.request.bounds, room).await?
+                target.new_events(&mut self.io, &epoch, after, window, room).await?
             }
         };
         if covered.events.len() > deadlocks {
@@ -296,7 +301,10 @@ impl<R: SqlServerSession> EventRead<R> {
                 )
             }
         };
-        let (from, until) = self.request.bounds;
+        let now = parse_utc_instant(&at).map_err(|_| invalid_data())?;
+        let goes_on = self.request.after.is_some();
+        let window = EventHistoryDescription::window_on_the_servers_clock(self.request.bounds, goes_on, now);
+        let (from, until) = window.ok_or_else(invalid_data)?;
         let mut value = DeadlockHistoryHeader {
             partition,
             target,
@@ -313,6 +321,7 @@ impl<R: SqlServerSession> EventRead<R> {
         };
         self.initial_at = Some(initial_from);
         self.owner = Some(owner);
+        self.window = Some((from, until));
         self.refused = self.load(&mut value.history).await.err();
         self.description = Some(value.clone());
         Ok(value)

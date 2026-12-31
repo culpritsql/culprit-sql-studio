@@ -469,6 +469,54 @@ pub(super) mod tests {
         }
     }
 
+    /// It is 06:02 on the server. A collector whose clock is ahead asks for a time that is still to come there, even if it's
+    /// only by a few milliseconds, and one whose clock is behind goes on from the place of its last read.
+    #[tokio::test]
+    async fn a_server_with_another_clock_gives_its_deadlocks_at_once() {
+        for (from, until, after, covered) in [
+            (
+                "2020-01-01T06:01:00Z",
+                "2020-01-01T06:02:00.005Z",
+                None,
+                ("2020-01-01T06:01:00+00:00", "2020-01-01T06:01:50+00:00"),
+            ),
+            (
+                "2020-01-01T06:01:11Z",
+                "2020-01-01T06:02:11Z",
+                None,
+                ("2020-01-01T06:01:11+00:00", "2020-01-01T06:01:50+00:00"),
+            ),
+            (
+                "2020-01-01T06:50:00Z",
+                "2020-01-01T07:00:00Z",
+                None,
+                ("2020-01-01T05:51:50+00:00", "2020-01-01T06:01:50+00:00"),
+            ),
+            (
+                "2020-01-01T05:20:00Z",
+                "2020-01-01T05:21:00Z",
+                Some("{}"),
+                ("2020-01-01T05:20:00+00:00", "2020-01-01T06:01:50+00:00"),
+            ),
+        ] {
+            let late = event(1).replace("06:00:30.1533333Z", "06:01:40Z");
+            let io = replies(vec![late.clone()], vec![late]);
+            let mut source = fixture_after(io, &CollectionSubject::Database, from, until, after, &budget()).unwrap();
+            let history = source.observe().await.unwrap().history;
+            assert!(history.is_valid(), "until {until}");
+            assert_eq!((history.from.as_str(), history.until.as_str()), covered);
+            let EventPage::Page { records, .. } =
+                source.read_page(TelemetryStream::DeadlockEvents, None).await.unwrap()
+            else {
+                panic!("a page")
+            };
+            let [record] = records.as_slice() else { panic!("the deadlock of 06:01:40") };
+            assert!(history.accepts(&record.at));
+            assert!(source.recheck().await.unwrap());
+            assert_eq!(source.close().await, SourceShutdown::Quiescent);
+        }
+    }
+
     #[tokio::test]
     async fn late_or_changed_events_prevent_complete_observation_commit() {
         let mut source = fixture(
