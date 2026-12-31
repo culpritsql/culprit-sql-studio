@@ -73,6 +73,16 @@ fn a_login_that_changed_rows_is_named_as_likely_and_not_as_the_one_who_did_it() 
     assert!(may_write.starts_with("read_only is off on this replica"), "{may_write}");
 }
 
+/// The counters run on through a switchover, so they still hold what the application wrote while this server was the source.
+#[test]
+fn a_replica_that_was_the_source_before_says_that_its_changes_from_then_count_too() {
+    for state in [SourceState::Collected, SourceState::Partial] {
+        let who = said(&["app"], Nobody, state).remove(0);
+        let end = "If this server was the source for part of that time, the changes made on it then count too.";
+        assert!(who.ends_with(end), "{who}");
+    }
+}
+
 /// Somebody can have emptied the counters, and what a login did before the server started is in none of them.
 #[test]
 fn an_empty_answer_says_since_when_and_never_that_nobody_did_it() {
