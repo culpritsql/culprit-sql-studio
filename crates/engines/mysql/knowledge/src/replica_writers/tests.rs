@@ -1,5 +1,5 @@
 use super::*;
-use crate::reads::session::Rec;
+use crate::{conflict_losers::test_support::read_between, reads::session::Rec};
 
 fn stopped_with(receiver: Option<u32>, applier: Option<u32>) -> MysqlChannelFailure {
     MysqlChannelFailure { channel: "east".into(), receiver, applier, refused_login: None, source_purged: false }
@@ -54,9 +54,18 @@ fn the_statement_names_logins_and_nothing_that_they_wrote() {
 fn a_row_has_each_login_once_and_no_more_than_were_asked_for() {
     assert!(found(&[]).is_valid() && found(&["app", "report"]).is_valid());
     assert!(!found(&["app", "app"]).is_valid() && !found(&[""]).is_valid());
-    let many: Vec<String> = (0..=MAX_WRITERS).map(|number| format!("app{number}")).collect();
+    let many: Vec<String> = (0..9).map(|number| format!("app{number}")).collect();
     let many: Vec<&str> = many.iter().map(String::as_str).collect();
     assert!(found(&many[1..]).is_valid() && !found(&many).is_valid());
     let later = ReplicaWriters { started_at: "2026-12-31T08:00:00Z".into(), ..found(&["app"]) };
     assert!(!later.is_valid(), "it started after it was asked");
+}
+
+#[test]
+fn a_capture_holds_only_what_its_own_read_found() {
+    let its_own = read_between("2026-12-31T07:10:02Z", "2026-12-31T07:10:03Z");
+    assert!(found(&["app"]).matches_read(&its_own));
+    assert!(!found(&[""]).matches_read(&its_own));
+    let later = read_between("2026-12-31T07:10:03Z", "2026-12-31T07:10:04Z");
+    assert!(!found(&["app"]).matches_read(&later));
 }

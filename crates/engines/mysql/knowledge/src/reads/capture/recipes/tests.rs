@@ -42,7 +42,7 @@ use crate::{
     },
     replica_writers, session_memory, thread_pool, workload,
 };
-use culprit_model::{Counter, Error, ErrorCode, coverage::WhyPartial, plan::DefinitionPayload};
+use culprit_model::{Counter, Error, ErrorCode, NativeIdentity, coverage::WhyPartial, plan::DefinitionPayload};
 use culprit_protocol::{
     CollectionStop, LocalResourceReadScope, NativeReadContext, QueryAllowance, SnapshotRecheck, SnapshotScope,
     SourceShutdown,
@@ -83,7 +83,8 @@ struct Host {
     few_queries: bool,
     without_process: bool,
     /// The schema has more digests than a read lists, and the server takes long to go through them. It also has more tables
-    /// than one statement asks for, and somebody creates another one during the read.
+    /// than one statement asks for, and somebody creates another one during the read. More logins have changed rows or lost a
+    /// conflict than a question names.
     large: bool,
     /// A transaction without a session has the row that somebody waits for.
     prepared_owner: bool,
@@ -112,6 +113,10 @@ struct Host {
 const FROM_INSTRUMENTS: [&str; 2] = ["held.its_name", "performance_schema.session_connect_attrs"];
 
 impl Host {
+    fn logins(&self, name: &str) -> impl Iterator<Item = Rec> {
+        (0..if self.large { 9 } else { 1 }).map(move |number| named("login", format!("{name}{number}")))
+    }
+
     /// Each case takes a branch that sends another statement.
     fn cases(version: &'static str) -> [Self; 18] {
         let usual = Self { version, instrumented: true, ..Default::default() };
@@ -300,9 +305,9 @@ impl Session {
                 ]
             }
             _ if sql == ConflictTrace::of(self.host.flavor()).query() => {
-                vec![named("login", "app").with_fields(&[("host", "10.0.0.7".into())])]
+                self.host.logins("app").map(|row| row.with_fields(&[("host", "10.0.0.7".into())])).collect()
             }
-            replica_writers::LOGINS_SQL => vec![named("login", "import")],
+            replica_writers::LOGINS_SQL => self.host.logins("import").collect(),
             replica_writers::WHO_MAY_WRITE_SQL => {
                 let may_write = |name: &str| named("variable_name", name).with_fields(&[("value", "OFF".into())]);
                 let mysql_only = (self.host.flavor() == Flavor::Mysql).then_some("super_read_only");
@@ -594,15 +599,7 @@ async fn run(read: &ReadDeclaration, session: &mut Session, host: &Host) -> Resu
             database(MemberLog { server, asked }, session, host, &budget).await
         }
         ReadKind::ReplicaWriters => database(ReplicaWritersRead, session, host, &budget).await,
-        ReadKind::ConflictLosers => {
-            let asked = ConflictRequest {
-                trace: ConflictTrace::of(host.flavor()),
-                from: "2019-12-31T23:50:00Z".into(),
-                until: "2019-12-31T23:55:00Z".into(),
-            };
-            let server = identity::resource(host.flavor(), host.member())?;
-            database(ConflictLosersRead { server, asked }, session, host, &budget).await
-        }
+        ReadKind::ConflictLosers => database(losers_of(host)?, session, host, &budget).await,
         ReadKind::CurrentRequestWork => progress::current_request(session, host, 7, None, &budget).await.map(drop),
         ReadKind::Instance(InstanceRead::NativeFailures) => instance::<NativeFailures>(session, host, &budget).await,
         ReadKind::Instance(InstanceRead::SessionMemory) => instance::<SessionMemory>(session, host, &budget).await,
@@ -676,6 +673,15 @@ fn a_read_of_the_counters_is_whole_without_the_sql_of_its_statements_and_says_wh
         let [asked] = asked.as_slice() else { panic!("the texts are asked for once: {asked:?}") };
         assert!(asked.contains("DIGEST IN (?) LIMIT 1"), "only for the statements that did something: {asked}");
     }
+}
+
+fn losers_of(host: &Host) -> Result<ConflictLosersRead> {
+    let asked = ConflictRequest {
+        trace: ConflictTrace::of(host.flavor()),
+        from: "2019-12-31T23:50:00Z".into(),
+        until: "2019-12-31T23:55:00Z".into(),
+    };
+    Ok(ConflictLosersRead { server: identity::resource(host.flavor(), host.member())?, asked })
 }
 
 async fn database<Q: DatabaseQuery>(
@@ -779,6 +785,59 @@ fn a_server_that_counts_nothing_for_its_logins_says_what_to_switch_on() {
             let counted = [replica_writers::LOGINS_SQL, ConflictTrace::of(host.flavor()).query()];
             assert!(!session.sent.iter().any(|sql| counted.contains(&sql.as_str())), "{id} on {version}");
         }
+    }
+}
+
+/// The report names eight, so it has to know that there are more.
+#[test]
+fn a_question_about_logins_says_whether_it_has_them_all() {
+    for version in ["8.4.6", "11.8.9-MariaDB"] {
+        for (large, expected) in [(false, (1, true)), (true, (8, false))] {
+            let host = Host { version, instrumented: true, large, ..Default::default() };
+            let found = |id| {
+                let read = DECLARED.iter().find(|read| read.id == id).unwrap();
+                let (mut session, budget) = (Session::within(host, allowed(read)), read.budget());
+                let answer = match read.kind {
+                    ReadKind::ReplicaWriters => {
+                        complete(ReplicaWritersRead.observe(&mut session, &host, &budget)).unwrap().0
+                    }
+                    _ => complete(losers_of(&host).unwrap().observe(&mut session, &host, &budget)).unwrap().0,
+                };
+                match answer {
+                    FrozenCapture::ReplicaWriters { found, coverage, .. } => {
+                        (found.logins.len(), coverage.fully_observed())
+                    }
+                    FrozenCapture::ConflictLosers { found, coverage, .. } => {
+                        (found.losers.len(), coverage.fully_observed())
+                    }
+                    _ => unreachable!("{id} asks for something else"),
+                }
+            };
+            assert_eq!(["mysql.replica-writers", "mysql.conflict-losers"].map(found), [expected; 2], "{version}");
+        }
+    }
+}
+
+/// Another member gave up other changes, and the other product keeps something else about them.
+#[test]
+fn only_the_member_that_gave_up_the_changes_is_asked_whose_they_were() {
+    let read = DECLARED.iter().find(|read| read.id == "mysql.conflict-losers").unwrap();
+    for (version, other_trace) in
+        [("8.4.6", ConflictTrace::FailedCommits), ("11.8.9-MariaDB", ConflictTrace::RefusedByTheGroup)]
+    {
+        let host = Host { version, instrumented: true, ..Default::default() };
+        let mut session = Session::within(host, allowed(read));
+        complete(run(read, &mut session, &host)).unwrap();
+        assert_eq!(session.queries_left(), 0, "the limit is what the read needs");
+        let asked = |change: fn(&mut ConflictLosersRead, ConflictTrace)| {
+            let mut query = losers_of(&host).unwrap();
+            change(&mut query, other_trace);
+            let mut session = Session::within(host, allowed(read));
+            complete(query.observe(&mut session, &host, &read.budget())).map(drop).unwrap_err().detail
+        };
+        let changed = Some(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::SourceChanged));
+        assert_eq!(asked(|query, _| query.server.native = NativeIdentity::new("another member")), changed);
+        assert_eq!(asked(|query, other| query.asked.trace = other), changed);
     }
 }
 

@@ -27,6 +27,7 @@ use ts_rs::TS;
 
 mod answers;
 mod followups;
+mod reasons;
 mod scopes;
 
 pub const MYSQL_METADATA_LOCK_CONTEXT_SOURCE: &str = "mysql-metadata-lock-context";

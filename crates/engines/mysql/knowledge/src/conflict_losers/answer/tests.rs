@@ -3,6 +3,7 @@ use crate::{
     conflict_losers::{ConflictLoser, ConflictRequest, MAX_LOSERS, test_support},
     instance::resource,
     reads::Flavor,
+    source_question::{MysqlAnswer, MysqlPrerequisite},
 };
 use culprit_model::plan::digest;
 use culprit_protocol::{CollectionTarget, NativeRecordIdentity, SourcePartition, batch_id};
@@ -104,6 +105,21 @@ fn a_list_with_more_accounts_than_were_read_says_so() {
     let accounts: Vec<_> = hosts.iter().map(|host| ("app", host.as_str())).collect();
     let [_, more] = said(Flavor::Mysql, &accounts, SourceState::Partial).try_into().unwrap();
     assert!(more.starts_with("More accounts"), "{more}");
+}
+
+/// A member can give up changes twice, and each time has an answer of its own.
+#[test]
+fn an_answer_is_about_the_time_that_was_asked_about() {
+    let answered = |interval| {
+        let answer = answer_of(Flavor::Mysql, "start", &[], SourceState::Collected).unwrap();
+        MysqlPrerequisite::<()>::WritesGivenUp { interval: Box::new(interval) }
+            .is_answered_by(&MysqlAnswer::from(answer))
+    };
+    let asked = test_support::given_up_writes(Flavor::Mysql);
+    assert!(answered(asked.clone()));
+    let mut later = asked;
+    later.after.observed_until = "2026-12-26T07:05:02Z".into();
+    assert!(!answered(later));
 }
 
 /// Another process counts from another start.

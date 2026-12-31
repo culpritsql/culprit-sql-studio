@@ -1,5 +1,5 @@
 use super::{Flavor, Rec, channel, query, read};
-use crate::incidents::{MysqlPurgedGtids, channel_extent_from_sample};
+use crate::incidents::{MysqlPurgedGtids, channel_extent_from_sample, channel_running_from_sample};
 use crate::reads::session::Value;
 use crate::reads::testing::Read;
 use crate::replication_trends::CHANNEL_SOURCE;
@@ -246,6 +246,16 @@ fn only_the_list_of_the_channels_says_that_a_receiver_tries_again() {
     let refused = NativeReplicationSample::new(channel(&mysql("orders"), Flavor::Mysql).unwrap()).unwrap();
     assert!(channel_extent_from_sample(CHANNEL_SOURCE, &refused).is_some_and(|seen| seen.is_tried_again));
     assert!(channel_extent_from_sample("another-list", &refused).is_none());
+}
+
+/// Another list can have rows that look like a channel. None of them ends the incident about one.
+#[test]
+fn only_the_list_of_the_channels_says_that_a_channel_runs_again() {
+    let read = |row: Rec| NativeReplicationSample::new(channel(&row, Flavor::Mysql).unwrap()).unwrap();
+    let running = read(mysql("orders").with_fields(&[("replica_io_running", "Yes".into())]));
+    assert!(channel_running_from_sample(CHANNEL_SOURCE, &running));
+    assert!(!channel_running_from_sample("another-list", &running));
+    assert!(!channel_running_from_sample(CHANNEL_SOURCE, &read(mysql("orders"))), "its receiver is refused");
 }
 
 /// A shared copy says everything that a channel reported, so it explains the same failure.

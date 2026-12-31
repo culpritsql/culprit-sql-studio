@@ -1,11 +1,6 @@
 //! When MySQL's questions are due, and what justifies them.
 use super::{MysqlMetadataLockFocus, MysqlPrerequisite, MysqlQuestion};
-use crate::{
-    conflict_losers::ConflictRequest, diagnostic_incident::MysqlDiagnosticIncident, facts::MysqlFact,
-    incidents::MysqlChannelFailure, member_history::ReplicationMemberInterval, member_log::MemberLogRequest,
-    member_loss::GroupMemberLoss, replica_writers::differs_from_its_source,
-};
-use culprit_check_kit::declared_incident::IncidentCase;
+use crate::{diagnostic_incident::MysqlDiagnosticIncident, facts::MysqlFact};
 use culprit_model::{Result, i18n::Message};
 use culprit_protocol::{
     CollectionTarget, DiagnosticEvidenceRef, DiagnosticOriginalRow, ExportedRecord, TelemetryStream,
@@ -19,32 +14,6 @@ use culprit_protocol::{
 };
 
 type Proof<N, L> = MysqlPrerequisite<ActivityRequestFocus<RequestPoint<N, L>>>;
-
-/// The member that is missing, if the incident is about one.
-fn lost_member<Host>(incident: &Host::Incident) -> Option<&GroupMemberLoss>
-where
-    Host: FollowupHost<Incident: ShowsIncident<MysqlDiagnosticIncident>>,
-{
-    if let MysqlDiagnosticIncident::GroupMemberGone { loss } = incident.own_incident()? { Some(loss) } else { None }
-}
-
-/// The channel that stopped, if the incident is about one whose rows aren't its source's.
-fn differing_replica<Host>(incident: &Host::Incident) -> Option<&MysqlChannelFailure>
-where
-    Host: FollowupHost<Incident: ShowsIncident<MysqlDiagnosticIncident>>,
-{
-    let MysqlDiagnosticIncident::ChannelStopped(failure) = incident.own_incident()? else { return None };
-    Some(failure).filter(|failure| differs_from_its_source(failure))
-}
-
-/// The two reads between which a member had to give up changes, if the incident is about that.
-fn given_up_writes<Host>(incident: &Host::Incident) -> Option<&ReplicationMemberInterval>
-where
-    Host: FollowupHost<Incident: ShowsIncident<MysqlDiagnosticIncident>>,
-{
-    let MysqlDiagnosticIncident::ReplicationMemberChange { interval } = incident.own_incident()? else { return None };
-    Some(interval.as_ref()).filter(|interval| ConflictRequest::about(interval).is_some())
-}
 
 impl<Host, N: RequestSession, L: ActivityLock, Row, Read> OwnFollowups<Host>
     for MysqlFact<Row, Read, ActivityBlockingFocusResult<RequestPoint<N, L>>>
@@ -70,23 +39,8 @@ where
         }
     }
 
-    /// These incidents already say everything that their question needs.
     fn nominate(question: MysqlQuestion, incident: &Host::Incident) -> Option<Self::Proof> {
-        match question {
-            MysqlQuestion::GroupMemberLog => {
-                let loss = lost_member::<Host>(incident).filter(|loss| MemberLogRequest::about(loss).is_some())?;
-                Some(MysqlPrerequisite::MemberGone { loss: Box::new(loss.clone()) })
-            }
-            MysqlQuestion::ReplicaWriters => {
-                let failure = Box::new(differing_replica::<Host>(incident)?.clone());
-                Some(MysqlPrerequisite::ReplicaDiffers { failure })
-            }
-            MysqlQuestion::ConflictLosers => {
-                let interval = Box::new(given_up_writes::<Host>(incident)?.clone());
-                Some(MysqlPrerequisite::WritesGivenUp { interval })
-            }
-            MysqlQuestion::MetadataLockContext => None,
-        }
+        MysqlPrerequisite::in_incident(question, incident.own_incident()?)
     }
 
     fn origin(question: MysqlQuestion, incident: &Host::Incident) -> Option<FollowupOrigin<'_>> {
@@ -141,14 +95,14 @@ where
                 loss.still_missing.reference == *basis
                     && own.and_then(Self::group_member).is_some_and(|member| loss.is_listed_by(member))
             }
-            MysqlPrerequisite::ReplicaDiffers { failure } => {
-                let shown = source.recorded_incident(record);
-                shown.is_some_and(|shown| shown == MysqlDiagnosticIncident::ChannelStopped((**failure).clone()))
+            MysqlPrerequisite::ReplicaDiffers { .. } => {
+                source.recorded_incident(record).is_some_and(|shown| proof.is_from(&shown))
             }
             // The row alone shows only what the member had counted by then.
             MysqlPrerequisite::WritesGivenUp { interval } => {
                 let own: Option<&Self> = record.own_fact().and_then(|fact| fact.lend());
-                own.and_then(|fact| fact.member_reading(basis)).as_ref() == Some(&interval.after)
+                own.and_then(|fact| fact.member_reading(basis))
+                    .is_some_and(|reading| reading.contains_interval(interval))
             }
         }
     }
@@ -174,9 +128,11 @@ where
                         && request.is_metadata_lock_focus()
                         && incident.is_about(request)
                 }
-                MysqlPrerequisite::MemberGone { loss } => lost_member::<Host>(incident) == Some(loss),
-                MysqlPrerequisite::ReplicaDiffers { failure } => differing_replica::<Host>(incident) == Some(failure),
-                MysqlPrerequisite::WritesGivenUp { interval } => given_up_writes::<Host>(incident) == Some(interval),
+                MysqlPrerequisite::MemberGone { .. }
+                | MysqlPrerequisite::ReplicaDiffers { .. }
+                | MysqlPrerequisite::WritesGivenUp { .. } => {
+                    incident.own_incident().is_some_and(|own| proof.is_from(own))
+                }
             }
     }
 
@@ -202,23 +158,8 @@ where
                     && basis.is_for_stream(TelemetryStream::ActivityObservations)
                     && (&request.parent, &request.target) == (basis, target)
             }
-            Self::MemberGone { loss } => {
-                MemberLogRequest::about(loss).is_some()
-                    && basis.is_for_stream(TelemetryStream::OperationalSamples)
-                    && loss.still_missing.reference == *basis
-                    && matches!(target, CollectionTarget::Shared(server) if crate::instance::is_instance(server))
-            }
-            Self::ReplicaDiffers { failure } => {
-                differs_from_its_source(failure)
-                    && basis.is_for_stream(TelemetryStream::ReplicationSamples)
-                    && failure.can_open_from(&basis.native_key)
-                    && matches!(target, CollectionTarget::Database(replica) if replica.engine == crate::ID)
-            }
-            Self::WritesGivenUp { interval } => {
-                ConflictRequest::about(interval).is_some()
-                    && basis.is_for_stream(TelemetryStream::OperationalSamples)
-                    && interval.after.reference == *basis
-                    && matches!(target, CollectionTarget::Shared(server) if crate::instance::is_instance(server))
+            Self::MemberGone { .. } | Self::ReplicaDiffers { .. } | Self::WritesGivenUp { .. } => {
+                self.is_shown_by(basis, target)
             }
         }
     }

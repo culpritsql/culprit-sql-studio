@@ -1,17 +1,23 @@
 use super::*;
 use crate::{
+    conflict_losers::{CONFLICT_LOSERS_SOURCE, ConflictRequest, test_support::given_up_writes},
     diagnostic_incident::MysqlDiagnosticIncident,
     incidents::MysqlIncidentFamily,
+    member_log::{MEMBER_LOG_SOURCE, MemberLogRequest},
+    member_loss::test_support::lost_member,
+    reads::Flavor,
+    replica_writers::{REPLICA_WRITERS_SOURCE, ReplicaClientWrites, ReplicaWriters},
     session_memory::tests::observation,
     thread_pool::sessions::{self, GroupSessions},
 };
 use culprit_check_kit::own_incidents::{IncidentRead, IncidentRow, OwnIncidents, Recorded};
 use culprit_model::{
     ErrorCode, MeasurementScope, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity,
-    StateSourceCoverage, native_counters::NativeCounterSet,
+    SourceState, StateSourceCoverage, native_counters::NativeCounterSet,
 };
 use culprit_protocol::{
-    CollectionTarget, ObservedSample, ObservedSourceId, SourcePartition, StateSnapshotDescription,
+    CollectionTarget, NativeReadContext, ObservedSample, ObservedSourceId, SamplePayload, SourcePartition,
+    StateSnapshotDescription,
     own_rows::test_support::{SavedRead, SavedRow},
 };
 
@@ -148,4 +154,75 @@ fn an_incident_says_what_happened_to_the_list_of_the_sessions_and_lasts_as_long_
     assert_eq!(still_says(group), Some(true));
     assert_eq!(still_says(MariadbThreadGroup { group: 3, ..group }), Some(false), "another group stands still");
     assert_eq!(still_says(MariadbThreadGroup { queued: 0, ..group }), Some(false), "nobody waits in it any more");
+}
+
+/// The questions with one row, each with the row that it finds and the source that the row is from.
+fn answers() -> [(MysqlQuestion, Fact, &'static str); 3] {
+    const AT: &str = "2026-12-31T07:10:02Z";
+    let started = || "2026-12-25T07:00:00Z".to_owned();
+    let log = MemberLogRequest::about(&lost_member()).unwrap().answer(AT.into(), vec![]).unwrap();
+    let (logins, may_write) = (vec!["app".into()], ReplicaClientWrites::Everybody);
+    let writers = ReplicaWriters { observed_at: AT.into(), started_at: started(), logins, may_write };
+    let losers = ConflictRequest::about(&given_up_writes(Flavor::Mysql)).unwrap();
+    let losers = losers.answer(AT.into(), started(), vec![]).unwrap();
+    [
+        (MysqlQuestion::GroupMemberLog, Fact::GroupMemberLog(Box::new(log)), MEMBER_LOG_SOURCE),
+        (MysqlQuestion::ReplicaWriters, Fact::ReplicaWriters(Box::new(writers)), REPLICA_WRITERS_SOURCE),
+        (MysqlQuestion::ConflictLosers, Fact::ConflictLosers(Box::new(losers)), CONFLICT_LOSERS_SOURCE),
+    ]
+}
+
+/// The report says what the row says. So a row of another read, or one of several, would answer something that nobody asked.
+#[test]
+fn an_answer_is_the_only_row_of_its_own_read() {
+    let read = thread_pool(vec![]);
+    let row = SavedRow {
+        source: ObservedSourceId::new("answer"),
+        key: "answer".into(),
+        scope: MeasurementScope::Server,
+        identity: None,
+    };
+    let execution = NativeReadContext {
+        target: read.target.clone(),
+        partition: SourcePartition::Target,
+        observed_from: "2026-12-31T07:10:02Z".into(),
+        observed_until: "2026-12-31T07:10:03Z".into(),
+        database_writable: None,
+    };
+    let later = NativeReadContext { observed_from: "2026-12-31T07:10:03Z".into(), ..execution.clone() };
+    let mut elsewhere = execution.clone();
+    let CollectionTarget::Shared(server) = &mut elsewhere.target else { unreachable!() };
+    server.native = NativeIdentity::new("another server");
+    let (whole, answers) = (Some(SourceState::Collected), answers());
+    for (question, own, _) in &answers {
+        let fits = |own, execution, single| {
+            let rows = RowsOf::Question(*question, Answered { execution, single });
+            Fact::row_fits(&read, rows, RowView { own, row: &row }).unwrap() == RowFits::Yes
+        };
+        assert!(fits(Some(own), &execution, whole), "{question:?}");
+        assert!(!fits(Some(own), &execution, None), "{question:?} has more than one row");
+        assert!(!fits(Some(own), &later, whole), "{question:?} was asked before this read");
+        assert!(!fits(Some(own), &elsewhere, whole), "{question:?} was asked on another server");
+        assert!(!fits(None, &execution, whole), "{question:?}");
+        for (other, found, _) in &answers {
+            assert_eq!(fits(Some(found), &execution, whole), other == question, "{question:?} with {other:?}");
+        }
+    }
+}
+
+#[test]
+fn an_answer_is_saved_only_from_its_own_source_and_if_it_holds_together() {
+    for (question, own, source) in answers() {
+        for (_, _, other) in answers() {
+            assert_eq!(own.valid_sample_from(other), other == source, "{question:?} from {other}");
+        }
+        let mut broken = own;
+        match &mut broken {
+            Fact::GroupMemberLog(log) => log.address.clear(),
+            Fact::ReplicaWriters(found) => found.logins.push(String::new()),
+            Fact::ConflictLosers(found) => found.started_at = "2027-01-01T00:00:00Z".into(),
+            _ => unreachable!(),
+        }
+        assert!(!broken.valid_sample_from(source), "{question:?}");
+    }
 }

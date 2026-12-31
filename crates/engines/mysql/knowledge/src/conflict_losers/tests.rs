@@ -1,4 +1,7 @@
-use super::{test_support::given_up_writes, *};
+use super::{
+    test_support::{given_up_writes, read_between},
+    *,
+};
 use crate::reads::session::Rec;
 
 fn found(accounts: &[(&str, &str)]) -> ConflictLosers {
@@ -26,6 +29,12 @@ fn the_question_is_about_the_time_in_which_a_member_gave_up_changes() {
         assert_eq!([&asked.from, &asked.until], [&interval.before.observed_from, &interval.after.observed_until]);
         let paused = ReplicationMemberInterval { condition: ReplicationMemberCondition::FlowControl, ..interval };
         assert_eq!(ConflictRequest::about(&paused), None, "nobody loses a change in a pause");
+        let backwards = ReplicationMemberInterval {
+            condition: ReplicationMemberCondition::WriteConflicts,
+            before: paused.after,
+            after: paused.before,
+        };
+        assert_eq!(ConflictRequest::about(&backwards), None);
     }
 }
 
@@ -56,9 +65,18 @@ fn a_row_has_each_account_once_and_no_more_than_were_asked_for() {
     assert!(found(&[("app", "10.0.0.7"), ("app", "10.0.0.8")]).is_valid(), "a login can come from two hosts");
     assert!(!found(&[("app", "10.0.0.7"), ("app", "10.0.0.7")]).is_valid());
     assert!(!found(&[("", "10.0.0.7")]).is_valid());
-    let hosts: Vec<String> = (0..=MAX_LOSERS).map(|number| format!("10.0.0.{number}")).collect();
+    let hosts: Vec<String> = (0..9).map(|number| format!("10.0.0.{number}")).collect();
     let many: Vec<_> = hosts.iter().map(|host| ("app", host.as_str())).collect();
     assert!(found(&many[1..]).is_valid() && !found(&many).is_valid());
     let early = ConflictLosers { observed_at: "2026-12-26T07:04:00Z".into(), ..found(&[]) };
     assert!(!early.is_valid(), "it was asked before the time was over");
+}
+
+#[test]
+fn a_capture_holds_only_what_its_own_read_found() {
+    let its_own = read_between("2026-12-26T07:05:02Z", "2026-12-26T07:05:03Z");
+    assert!(found(&[("app", "10.0.0.7")]).matches_read(&its_own));
+    assert!(!found(&[("", "10.0.0.7")]).matches_read(&its_own));
+    let later = read_between("2026-12-26T07:05:03Z", "2026-12-26T07:05:04Z");
+    assert!(!found(&[("app", "10.0.0.7")]).matches_read(&later));
 }

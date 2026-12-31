@@ -7,7 +7,7 @@ use crate::{
     member_loss::test_support::lost_member,
 };
 use culprit_model::Counter;
-use culprit_protocol::{DiagnosticEvidenceRef, NativeRecordIdentity, batch_id};
+use culprit_protocol::{CollectionTarget, DiagnosticEvidenceRef, NativeRecordIdentity, SourcePartition, batch_id};
 
 pub const MEMBER: &str = "bbbbbbbb-0000-4000-8000-000000000002";
 const GROUP: &str = "aaaaaaaa-0000-4000-8000-000000000001";
@@ -52,4 +52,16 @@ fn reading(flavor: Flavor, read: u32, given_up: u64) -> ReplicationMemberReading
 pub fn given_up_writes(flavor: Flavor) -> ReplicationMemberInterval {
     let [before, after] = [(0, 5), (1, 15)].map(|(read, given_up)| reading(flavor, read, given_up));
     ReplicationMemberInterval::between(ReplicationMemberCondition::WriteConflicts, &before, &after).unwrap()
+}
+
+/// A read of that member.
+pub fn read_between(from: &str, until: &str) -> NativeReadContext {
+    let server = crate::instance::resource(Flavor::Mysql, MEMBER).unwrap();
+    NativeReadContext {
+        target: CollectionTarget::Shared(server),
+        partition: SourcePartition::Target,
+        observed_from: from.into(),
+        observed_until: until.into(),
+        database_writable: None,
+    }
 }
