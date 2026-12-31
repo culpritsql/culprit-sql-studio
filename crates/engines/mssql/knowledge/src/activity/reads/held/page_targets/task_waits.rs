@@ -7,7 +7,7 @@ use crate::diagnostic_signal::PAGE_TASK_WAIT;
 use crate::row::{NativeRow, Val};
 use crate::row::{RowError, optional_count, optional_text};
 use culprit_check_kit::incident_limit::IncidentLimit;
-use culprit_model::ActivityKey;
+use culprit_model::{ActivityKey, SourceFailure};
 
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
@@ -50,6 +50,8 @@ pub struct Population {
     pub unread: Option<UnreadTasks>,
     /// What SQL Server said when it didn't show any task.
     pub refusal: Option<Error>,
+    /// Why those who have waited for long may be missing from a cut list.
+    pub long_waits_failure: Option<SourceFailure>,
 }
 
 impl Population {

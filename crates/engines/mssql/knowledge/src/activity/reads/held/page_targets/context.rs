@@ -4,7 +4,7 @@ use super::super::{ActivityFrame, ActivityReader, database_context};
 use crate::request_work::page_waits::{PageTargetIdentityBasis, PageWaitResolution, UnreadTasks};
 use crate::row::boolean;
 use crate::session::SqlServerSession;
-use culprit_model::{NativeIdentity, ObservationBounds, Result};
+use culprit_model::{NativeIdentity, ObservationBounds, Result, SourceFailure};
 use culprit_protocol::{CollectionStop, SourcePartition};
 
 #[derive(Clone, PartialEq, Eq)]
@@ -13,6 +13,8 @@ pub struct LookupContext {
     pub unavailable: Option<PageWaitResolution>,
     /// Why parallel tasks are missing. It says nothing about the database, and a read of one request asks for none.
     pub unread_tasks: Option<UnreadTasks>,
+    /// Why those who have waited for long may be missing from a cut list.
+    pub long_waits_failure: Option<SourceFailure>,
     pub shared: Option<super::shared_tempdb::Context>,
     pub shared_requested: bool,
     pub shared_only: bool,
@@ -196,6 +198,7 @@ fn qualify(authority: Context, row: &crate::row::NativeRow) -> Result<LookupCont
         authority,
         unavailable,
         unread_tasks: None,
+        long_waits_failure: None,
         shared: None,
         shared_requested: false,
         shared_only: false,

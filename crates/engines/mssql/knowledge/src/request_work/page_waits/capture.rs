@@ -7,7 +7,7 @@ use crate::activity::reads::held::blocking::RecordedWork;
 use crate::read_sources::activity::PAGE_WAIT_TARGETS;
 use crate::row::invalid_data;
 use culprit_model::{
-    ActivityKey, Result, SharedResourceIdentity, StateSourceCoverage, coverage::WhyPartial, locate_error,
+    ActivityKey, Result, SharedResourceIdentity, SourceFailure, StateSourceCoverage, coverage::WhyPartial, locate_error,
 };
 use culprit_protocol::activity::{
     ACTIVITY_SESSIONS_SOURCE, ActivityLock, ActivityWaitFocus, AskedChain, RequestPoint, RequestSession,
@@ -175,6 +175,8 @@ pub struct PagePopulationRead {
     pub limited: bool,
     pub unread_counts: Vec<culprit_model::coverage::UnreadCount>,
     pub unread_tasks: Option<UnreadTasks>,
+    /// Why those who have waited for long may be missing from a cut list.
+    pub long_waits_failure: Option<SourceFailure>,
     pub focus: Option<PageWaitFocusCheck>,
 }
 
@@ -222,7 +224,7 @@ impl PagePopulationRead {
         }
         let alone = usize::from(self.focus.as_ref().is_some_and(|check| check.page.is_some()));
         let count = u32::try_from(snapshot.observations.len() + alone).map_err(|_| invalid_data())?;
-        let hidden = self.unread_tasks.and_then(UnreadTasks::failure);
+        let failure = self.unread_tasks.and_then(UnreadTasks::failure).or_else(|| self.long_waits_failure.clone());
         let usually = if self.focus.is_some() { WhyPartial::OnlyAsked } else { WhyPartial::OneMoment };
         let mut coverage = page_coverage(count, usually, self.unread_tasks)
             .with_failure(hidden)
@@ -500,6 +502,7 @@ mod tests {
             },
             limited,
             unread_tasks,
+            long_waits_failure: None,
             focus: None,
             unread_counts: Vec::new(),
         }

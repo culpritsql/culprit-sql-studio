@@ -100,6 +100,7 @@ impl PageWaitCapture {
             limited: self.limited,
             unread_counts: self.unread_counts,
             unread_tasks,
+            long_waits_failure: self.guard.0.long_waits_failure.clone(),
             focus,
         };
         Ok((read, self.guard))
@@ -246,9 +247,9 @@ impl<R: SqlServerSession> ActivityReader<R> {
         mut initial: context::LookupContext,
         admission: LookupAdmission,
     ) -> Result<PageWaitCapture> {
-        let task_waits::Population { mut frame, tasks, limited, unread, refusal } = population;
-        initial.unread_tasks = unread;
-        let (mut candidates, selection_limited) = select(&frame, &tasks, &initial);
+        let task_waits::Population { mut frame, tasks, limited, unread, refusal, long_waits_failure } = population;
+        (initial.unread_tasks, initial.long_waits_failure) = (unread, long_waits_failure);
+        let (mut candidates, selection_limited) = select(&frame, &tasks, &initial, admission);
         let limited = limited || selection_limited;
         let keys = candidates.iter().map(|candidate| frame.records[candidate.record].facts.key.clone()).collect();
         if candidates.is_empty() {

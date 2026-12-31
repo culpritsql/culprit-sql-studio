@@ -442,6 +442,25 @@ async fn a_read_sends_what_it_declares_and_its_rows_keep_their_promises() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
 }
 
+/// Whoever reads "partial" has to learn what can be missing.
+#[tokio::test]
+async fn a_source_with_only_a_part_says_why() {
+    let mut silent = BTreeSet::new();
+    for (read, servers) in recorded() {
+        for (server, opened_by) in opened(read, &servers) {
+            let request = request(read, server).await;
+            let rights = server.rights(read);
+            for lacks in std::iter::once(None).chain(rights.iter().map(Some)) {
+                let Ok((capture, _)) = play(read, &request, (server, opened_by), lacks).await.answer else { continue };
+                let partial = sources(&capture).into_iter().filter_map(|(_, coverage)| coverage);
+                let without_a_reason = partial.filter(|source| source.lacks_rows_without_a_reason());
+                silent.extend(without_a_reason.map(|source| (read.id, source.source.clone())));
+            }
+        }
+    }
+    assert!(silent.is_empty(), "these are partial and don't say why: {silent:#?}");
+}
+
 /// A live test sends the statements for the release of its server. None may be missing there that a recording sends to a SQL
 /// Server of its own of such a release.
 #[tokio::test]
