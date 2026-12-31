@@ -22,8 +22,8 @@ pub struct HeldRow {
 
 impl HeldRow {
     pub async fn prepare(fixture: &OwnedSourceFixture) -> Result<Self> {
-        let login = |application| fixture.connection_config(fixture.database(), application);
-        let mut holder = connect(&login("culprit-held-row"), SessionKind::User).await?;
+        let mut holder =
+            connect(&fixture.connection_config(fixture.database(), "culprit-held-row"), SessionKind::User).await?;
         batch(
             &mut holder,
             "DROP TABLE IF EXISTS dbo.culprit_held_row;
@@ -36,9 +36,7 @@ INSERT dbo.culprit_held_row(id,n) VALUES(1,0)",
             "CREATE OR ALTER PROCEDURE dbo.culprit_waits AS UPDATE dbo.culprit_held_row SET n=2 WHERE id=1",
         )
         .await;
-        let mut waiter = connect(&login("culprit-waits-for-a-row"), SessionKind::User).await?;
-        // A session of a user gives up after two seconds, and this one has to wait while every read is asked.
-        batch(&mut waiter, "SET LOCK_TIMEOUT 60000").await;
+        let mut waiter = Self::waiter(fixture).await?;
         // The server knows the plan of a statement only after its first complete run.
         batch(&mut waiter, WAITS).await;
         batch(&mut holder, "BEGIN TRANSACTION; UPDATE dbo.culprit_held_row SET n=1 WHERE id=1").await;
@@ -49,19 +47,28 @@ INSERT dbo.culprit_held_row(id,n) VALUES(1,0)",
     /// The same in a database that can only be read. Its sessions can write to tempdb, so the row is in a table there. The
     /// module came from the primary, where the pair of servers got it.
     pub async fn on_a_copy(fixture: &OwnedSourceFixture) -> Result<Self> {
-        let login = |application| fixture.connection_config(fixture.database(), application);
-        let mut holder = connect(&login("culprit-held-row"), SessionKind::User).await?;
+        let mut holder =
+            connect(&fixture.connection_config(fixture.database(), "culprit-held-row"), SessionKind::User).await?;
         batch(
             &mut holder,
             "CREATE TABLE ##culprit_held_row(id int NOT NULL PRIMARY KEY,n int NOT NULL);
 INSERT ##culprit_held_row(id,n) VALUES(1,0)",
         )
         .await;
-        let mut waiter = connect(&login("culprit-waits-for-a-row"), SessionKind::User).await?;
-        batch(&mut waiter, "SET LOCK_TIMEOUT 60000").await;
+        let mut waiter = Self::waiter(fixture).await?;
         batch(&mut waiter, WAITS).await;
         batch(&mut holder, "BEGIN TRANSACTION; UPDATE ##culprit_held_row SET n=1 WHERE id=1").await;
         Self::between(holder, waiter, ["ROLLBACK", "DROP TABLE ##culprit_held_row"]).await
+    }
+
+    /// A session of a user gives up after two seconds, and this one has to wait while every read is asked. Only its limit for
+    /// a lock ends that.
+    async fn waiter(fixture: &OwnedSourceFixture) -> Result<MsClient> {
+        let mut login = fixture.connection_config(fixture.database(), "culprit-waits-for-a-row");
+        login.command_timeout(None);
+        let mut waiter = connect(&login, SessionKind::User).await?;
+        batch(&mut waiter, "SET LOCK_TIMEOUT 240000").await;
+        Ok(waiter)
     }
 
     async fn between(holder: MsClient, mut waiter: MsClient, ends_with: [&'static str; 2]) -> Result<Self> {

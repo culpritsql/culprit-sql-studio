@@ -14,6 +14,8 @@ mod archive_outage;
 mod collection;
 mod due_polls;
 mod every_analysis;
+#[cfg(all(feature = "mssql-native-tests", debug_assertions))]
+mod every_release;
 #[cfg(all(feature = "mssql", debug_assertions))]
 mod first_compile;
 #[cfg(all(feature = "mssql", debug_assertions))]

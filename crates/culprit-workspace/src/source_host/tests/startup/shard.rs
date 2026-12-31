@@ -20,7 +20,8 @@ use culprit_evidence::delivery::{
     sign_in::SignIn,
 };
 use culprit_model::{
-    Error, ErrorCode, NativeIdentity, SharedResourceIdentity, SharedResourceKind, coverage::StateSourceCoverage,
+    Error, ErrorCode, NativeIdentity, SharedResourceIdentity, SharedResourceKind,
+    coverage::{SourceState, StateSourceCoverage},
     native_counters::NativeCounterSample,
 };
 use culprit_mssql::dataset::MssqlDataset;
@@ -32,7 +33,7 @@ use culprit_native_collector::collector::delivery::sink::{Publication, Submissio
 use culprit_native_collector::collector::service::ArchiveOutage;
 use culprit_native_collector::collector_service::OpenSink;
 use culprit_portable_roster::engine_ids;
-use culprit_protocol::{CollectionStatus, DiagnosisRefusal, HeldCaptures, QuarantinedCapture};
+use culprit_protocol::{CollectionStatus, DiagnosisRefusal, FleetWork, HeldCaptures, QuarantinedCapture};
 use culprit_protocol::{
     CollectionTarget, EventHistoryDescription, SampleHistoryDescription, SourcePartition, SourceShutdown,
     StateSnapshotDescription, TelemetryStream, collector_fleet::UNKNOWN_RUN_MS, source_observation::SourceObservation,
@@ -818,12 +819,33 @@ pub(super) fn found_no_slot(event: &FleetCollectionEvent) -> bool {
     rule == Some("outbox.room.captures")
 }
 
+/// When this read ended, how that went, and where its time went.
+#[cfg(feature = "mssql-native-tests")]
+fn timeline_of(event: &FleetCollectionEvent) -> String {
+    let parts = event.times.parts().map(|(part, ms)| format!("{part} {ms}")).collect::<Vec<_>>().join(", ");
+    let rest =
+        event.times.rested.map(|rest| format!(", rest for {:?}, {} ms postponed", rest.reason, rest.postponed_ms));
+    let refused = event.diagnostic.as_ref().and_then(|diagnostic| diagnostic.pressure.as_ref());
+    format!(
+        "{} {} {:?} {:?}: ms {parts}{}{}",
+        Utc::now().format("%H:%M:%S%.3f"),
+        event.schedule,
+        event.work,
+        event.status,
+        rest.unwrap_or_default(),
+        refused.map(|load| format!(", {load:?}")).unwrap_or_default()
+    )
+}
+
 /// Every sample has to be complete.
 #[derive(Default)]
 pub(super) struct Samples {
     pub(super) taken: Mutex<BTreeMap<String, Vec<(Instant, String)>>>,
     /// The recipes of the reads of each database that have ended, also when the server refused one.
     ended: Mutex<BTreeMap<String, Vec<String>>>,
+    /// When each of them ended, by the clock, and where its time went. For a test on a real server that prints it.
+    #[cfg(feature = "mssql-native-tests")]
+    told: Mutex<Vec<String>>,
     pub(super) refused: Mutex<Vec<(String, DiagnosisRefusal, u64)>>,
     pub(super) quarantined: Mutex<Vec<QuarantinedCapture>>,
     /// Every message about the archive.
@@ -853,6 +875,8 @@ impl ServiceReporter for Samples {
             return Ok(());
         }
         self.ended.lock().unwrap().entry(event.connection.clone()).or_default().push(event.schedule.clone());
+        #[cfg(feature = "mssql-native-tests")]
+        self.told.lock().unwrap().push(timeline_of(event));
         if let (Some(rights), Some(refused)) = (&mut *self.missing_rights.lock().unwrap(), &event.refused_followup) {
             let refusal = event.diagnostic.as_ref().unwrap().refusal.as_ref().unwrap();
             let (recipe, says) = (event.schedule.clone(), refusal.message().render());
@@ -862,7 +886,13 @@ impl ServiceReporter for Samples {
         if !self.is_complete(event) {
             return Ok(());
         }
-        let sample = (Instant::now(), event.capture.as_ref().unwrap().observation_id.clone());
+        // The first steps of a history only plan it, and nobody saves anything from a source that this server doesn't have.
+        let Some(capture) = event.capture.as_ref().filter(|_| event.work == FleetWork::Capture) else {
+            let is_not_there = event.native_coverage == Some(SourceState::NotApplicable);
+            assert!(event.work != FleetWork::Capture || is_not_there, "{event:?}");
+            return Ok(());
+        };
+        let sample = (Instant::now(), capture.observation_id.clone());
         self.taken.lock().unwrap().entry(event.connection.clone()).or_default().push(sample);
         Ok(())
     }
@@ -937,6 +967,12 @@ impl Samples {
     /// How many reads of this database with one of these recipes have ended.
     pub(super) fn ended(&self, database: &str, is_one: impl Fn(&str) -> bool) -> usize {
         self.ended.lock().unwrap().get(database).map_or(0, |ended| ended.iter().filter(|recipe| is_one(recipe)).count())
+    }
+
+    /// A line about each read in the order in which they ended.
+    #[cfg(feature = "mssql-native-tests")]
+    pub(super) fn timeline(&self) -> String {
+        self.told.lock().unwrap().join("\n")
     }
 
     /// A poll is due every minute and may start this much later.

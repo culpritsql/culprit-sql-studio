@@ -481,7 +481,8 @@ class SqlServerReleases(unittest.TestCase):
                 smoke.SPECIAL_FIXTURES[name][2](None)
                 server, tests = seeded.call_args.args
                 self.assertEqual((server.fixture.name, server.fixture.image), (name, image))
-                self.assertEqual(tests, [(smoke.PROVIDER_ROSTER, smoke.MSSQL_EVERY_READ_TESTS),
+                self.assertEqual(tests, [(smoke.WORKSPACE, smoke.MSSQL_INCIDENT_TEST),
+                                         (smoke.PROVIDER_ROSTER, smoke.MSSQL_EVERY_READ_TESTS),
                                          ("culprit-mssql-provider", smoke.MSSQL_PLAN_COMMAND_TEST),
                                          ("culprit-mssql-provider", smoke.MSSQL_EVENT_FILES_TEST),
                                          (smoke.PROVIDER_ROSTER, smoke.MSSQL_CATALOG_TESTS),

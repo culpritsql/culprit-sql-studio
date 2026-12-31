@@ -777,10 +777,14 @@ fn installed(servers: &Servers) -> ProviderRegistration {
         )?))
     };
     if is_standard {
-        let declared = culprit_provider_roster::mssql::declaration();
-        return ProviderRegistration::declared_with(declared, Arc::new(factory)).unwrap();
+        return with_every_read(Arc::new(factory));
     }
     registration(Arc::new(factory), hour, deadlocks)
+}
+
+/// SQL Server's own registration, with everything on the schedule that a collector reads by itself.
+fn with_every_read(factory: crate::ProviderFactory) -> ProviderRegistration {
+    ProviderRegistration::declared_with(culprit_provider_roster::mssql::declaration(), factory).unwrap()
 }
 
 /// The reads of SQL Server's own registration, with only these on the schedule.
@@ -902,16 +906,31 @@ impl Collector {
         );
     }
 
-    /// The same collector with the driver of a real SQL Server. Nothing here says what the server answers.
+    /// The same collector with the driver of a real SQL Server. Nothing here says what the server answers. By itself it only
+    /// polls.
     #[cfg(feature = "mssql-native-tests")]
     pub(super) async fn of_a_real_server(database: &str, connection: ConnectionSpec) -> Self {
+        Self::at_a_real_server(database, connection, |factory| registration(factory, false, false)).await
+    }
+
+    /// And with everything that the collector of a user reads by itself.
+    #[cfg(feature = "mssql-native-tests")]
+    pub(super) async fn with_every_read_of_a_real_server(database: &str, connection: ConnectionSpec) -> Self {
+        Self::at_a_real_server(database, connection, with_every_read).await
+    }
+
+    #[cfg(feature = "mssql-native-tests")]
+    async fn at_a_real_server(
+        database: &str,
+        connection: ConnectionSpec,
+        registered: impl FnOnce(crate::ProviderFactory) -> ProviderRegistration,
+    ) -> Self {
         let factory = move |_: &ConnectionSpec, _: crate::ProviderReadContext| {
             Ok(culprit_provider_roster::mssql::test_support::bind(culprit_mssql_provider::MssqlProvider::new(
                 &connection,
             )?))
         };
-        let source = registration(Arc::new(factory), false, false);
-        Self::reading(&[(database, "west")], source, Servers::default(), None).await
+        Self::reading(&[(database, "west")], registered(Arc::new(factory)), Servers::default(), None).await
     }
 
     /// A collector of the engine that `source` reads. The caller says in the store of connections where its servers are.
@@ -1048,6 +1067,14 @@ impl Collector {
             }
         };
         shard::during(&self.runtime, &self.config, &self.written_down(), script).await;
+    }
+
+    /// Runs until this many more reads with this recipe have ended for the database.
+    #[cfg(feature = "mssql-native-tests")]
+    pub(super) async fn has_more(&self, database: &str, recipe: &str, times: usize) {
+        let ended = || self.log.ended(database, |ended| ended == recipe);
+        let enough = ended() + times;
+        self.process(|_| ended() >= enough).await;
     }
 
     /// Nothing may get lost on the way. The collector goes on without a step or an answer that breaks a rule, and without

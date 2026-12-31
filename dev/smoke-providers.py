@@ -223,8 +223,11 @@ MSSQL_PLAN_COMMAND_TEST = ("query_store::native_tests::plan_commands::"
 MSSQL_EVENT_FILES_TEST = "deadlocks::native_tests::flooded_files::"
 MSSQL_CATALOG_TESTS = MSSQL_NATIVE_CAPTURES + "catalog::"
 MSSQL_DATABASE_ID_TEST = "query_store::native_tests::database_ids::"
-# The history is the last one, because it gives Query Store of this database an interval of one minute.
-MSSQL_RELEASE_TESTS = ((PROVIDER_ROSTER, MSSQL_EVERY_READ_TESTS), ("culprit-mssql-provider", MSSQL_PLAN_COMMAND_TEST),
+MSSQL_INCIDENT_TEST = "source_host::tests::startup::every_release::"
+# The collector is the first one, before the others leave failures and deadlocks for it to read. The history is the last one,
+# because it gives Query Store of this database an interval of one minute.
+MSSQL_RELEASE_TESTS = ((WORKSPACE, MSSQL_INCIDENT_TEST), (PROVIDER_ROSTER, MSSQL_EVERY_READ_TESTS),
+                       ("culprit-mssql-provider", MSSQL_PLAN_COMMAND_TEST),
                        ("culprit-mssql-provider", MSSQL_EVENT_FILES_TEST), (PROVIDER_ROSTER, MSSQL_CATALOG_TESTS),
                        ("culprit-mssql-provider", MSSQL_DATABASE_ID_TEST), (PROVIDER_ROSTER, MSSQL_QUERY_HISTORY_TEST))
 MSSQL_AGENT_TESTS = MSSQL_NATIVE_CAPTURES + "jobs::"
@@ -1365,7 +1368,8 @@ def parts(fixture):
         # `native_tests::` includes the tests of scheduler fields, telemetry, the protocol and cancellation. It takes the
         # longest, so most of the provider's other tests run after those of the collector. No test runs twice.
         return {"incidents and statements": [
-                    *live, *((WORKSPACE, selection) for selection in (*MSSQL_EXPLANATION_TESTS, MSSQL_UNSETTLED_TEST))],
+                    (WORKSPACE, MSSQL_INCIDENT_TEST), *live,
+                    *((WORKSPACE, selection) for selection in (*MSSQL_EXPLANATION_TESTS, MSSQL_UNSETTLED_TEST))],
                 "provider": [(provider, "native_tests::"), (provider, "query_store::reader::native_")],
                 "collector": [
                     *((PROVIDER_ROSTER, selection) for selection in (
