@@ -43,7 +43,9 @@ async fn a_node_names_who_kept_its_storage_busy_and_who_had_its_memory() {
     let provider = binding(&spec()).unwrap();
     let observer = session(&provider, "culprit_observer").await;
     observer.batch_execute("DROP TABLE IF EXISTS public.node_work").await.unwrap();
-    observer.batch_execute("CREATE TABLE public.node_work(id bigserial PRIMARY KEY, note text)").await.unwrap();
+    // A sample names one tablet. With several, with those of a sequence or with those that keep the state of a transaction,
+    // the samples of ten seconds can say that two sessions with the same work never met.
+    observer.batch_execute("CREATE TABLE public.node_work(note text) SPLIT INTO 1 TABLETS").await.unwrap();
     let insert = "INSERT INTO public.node_work(note) SELECT repeat(md5(n::text),10) FROM generate_series(1,2000) n";
     // It keeps what it has sorted until the node has answered.
     let sort = "SELECT count(CASE WHEN n=1 THEN pg_sleep(12) END) FROM (SELECT n,md5(n::text)||repeat('y',60) AS note \
@@ -52,7 +54,7 @@ async fn a_node_names_who_kept_its_storage_busy_and_who_had_its_memory() {
     let mut clients = vec![];
     for (application, statement) in [(IMPORT, insert), (SHOP, insert), (REPORT, sort)] {
         let client = session(&provider, application).await;
-        client.batch_execute("SET work_mem='256MB'").await.unwrap();
+        client.batch_execute("SET work_mem='256MB'; SET yb_disable_transactional_writes=on").await.unwrap();
         let ended = ended.clone();
         clients.push(tokio::spawn(async move {
             while !ended.load(Relaxed) {
@@ -103,7 +105,7 @@ async fn a_node_names_who_kept_its_storage_busy_and_who_had_its_memory() {
     };
     let import = of(&storage, IMPORT);
     assert_eq!(import.client.user.as_deref(), Some("yugabyte"));
-    assert_eq!(import.same_tablets, Some(true), "both write to the same table: {storage:?}");
+    assert_eq!(import.same_tablets, Some(true), "both write to the same tablet: {storage:?}");
     assert!(import.started_at.is_some() && import.client.host.is_some(), "{import:?}");
     let shown = import.statement.as_ref().and_then(|statement| statement.shown_text()).unwrap();
     assert!(shown.starts_with("INSERT INTO public.node_work"), "{shown}");
