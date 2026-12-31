@@ -201,10 +201,14 @@ fn retain_one(tx: &CaptureTx<'_>, sequence: &mut i64, database: &str, kind: &str
 }
 
 fn keep(tx: &CaptureTx<'_>, sequence: i64, database: &str, kind: &str, at: i64) {
+    keep_of(tx, sequence, database, kind, at, None);
+}
+
+fn keep_of(tx: &CaptureTx<'_>, sequence: i64, database: &str, kind: &str, at: i64, server: Option<&str>) {
     let capture = reference(database, sequence);
     let (from, until) = (at.to_string(), at.to_string());
-    let goes_first = kind == TEXTS;
-    let head = ContextHead { capture, source: "{}".into(), from, until, family: kind.into(), goes_first };
+    let (goes_first, server) = (kind == TEXTS, server.map(str::to_owned));
+    let head = ContextHead { capture, source: "{}".into(), from, until, family: kind.into(), goes_first, server };
     let versions = match kind {
         TEXTS => Versions::Newest(1),
         NODES => Versions::Newest(MAX_SYNTHESIS_RETAINED_VERSIONS),
@@ -250,6 +254,32 @@ fn two_days(databases: usize) -> usize {
     let dropped = queue.journal.status(1, None).unwrap().dropped_context;
     assert_eq!(dropped.values().sum::<u32>() as usize, without_texts, "nothing else is missing");
     without_texts
+}
+
+/// The statements of each database have a list of their own. An analysis of the server asks for all of them together.
+#[test]
+fn what_one_server_counted_is_found_in_the_lists_of_all_its_databases() {
+    let mut queue = Queue::new(OutboxLimits::default());
+    let counted = [("orders", Some("first")), ("billing", Some("first")), ("stock", Some("second")), ("log", None)];
+    let [orders, billing, stock, _] = counted.map(|(database, server)| {
+        let mut id = String::new();
+        queue.write(|tx, sequence| {
+            id = save(tx, sequence, database, KIB, 0, true);
+            keep_of(tx, *sequence, database, "statements", 0, server);
+        });
+        id
+    });
+    let of = |server: &str| {
+        let heads = queue.journal.with_conn(|conn| of_server(conn, server)).unwrap();
+        let ids = heads.into_iter().map(|head| {
+            assert_eq!(head.server.as_deref(), Some(server));
+            head.capture.capture.observation_id
+        });
+        ids.collect::<Vec<_>>()
+    };
+    assert_eq!(of("first"), [billing, orders.clone()], "the newest first");
+    assert_eq!(of("second"), [stock]);
+    assert_eq!(queue.kinds("orders")["statements"], [orders], "its own list has only its own");
 }
 
 #[test]

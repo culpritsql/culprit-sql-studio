@@ -5,7 +5,7 @@ use culprit_check_kit::{
     test_support::{ScanFixture, findings},
 };
 use culprit_model::{
-    Capability, FileKind, LocalizedText, MissingCapability, TelemetryInterval, UtcInstant,
+    Capability, FileKind, LocalizedText, MissingCapability, UtcInstant,
     coverage::sources::FILE_LATENCY,
     finding::Finding,
     message,
@@ -207,11 +207,8 @@ fn statements_of_one_database_say_nothing_about_the_files_of_another() {
 fn statements_of_another_read_are_named_if_the_server_counted_the_files_in_that_time() {
     let beside = |started_at: Option<&str>, reads: Option<f64>| StatementsBeside {
         source: "Query Store".into(),
-        interval: TelemetryInterval {
-            native_id: "one hour".into(),
-            from: "2026-10-01T12:00:00Z".into(),
-            until: "2026-10-01T13:00:00Z".into(),
-        },
+        from: UtcInstant::parse("2026-10-01T12:00:00Z").unwrap(),
+        until: UtcInstant::parse("2026-10-01T13:00:00Z").unwrap(),
         server_started_at: started_at.map(|at| UtcInstant::parse(at).unwrap()),
         statements: vec![StatementBeside { query: "41".into(), physical_reads: reads, log_bytes: Some(600_000.0) }],
     };

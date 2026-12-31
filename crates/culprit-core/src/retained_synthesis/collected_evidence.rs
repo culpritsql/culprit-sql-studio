@@ -57,10 +57,11 @@ pub use operational::{RetainedOperationalAnalysis, supports_operational};
 #[cfg(any(test, feature = "test-support"))]
 pub use operational::{analyze_operational_original_in, analyze_records};
 pub use own::{
-    captures_of, catalog_policy, every_engine, is_shared, reads_a_history, series_of, server_of, shows_kept_plans,
-    supplied,
+    captures_of, catalog_policy, every_engine, has_slow_files, is_shared, reads_a_history, series_of, server_of,
+    shows_kept_plans, supplied,
 };
 pub use settings::RetainedSettingsAnalysis;
+pub use storage_use::counted_before;
 #[cfg(test)]
 mod tests;
 pub mod window;

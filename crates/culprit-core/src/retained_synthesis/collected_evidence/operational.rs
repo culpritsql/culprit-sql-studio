@@ -4,7 +4,7 @@ use super::{
     AnalysisOrigin, AnalysisPolicy, Result, RetainedAccess, RetainedCoverage, Roster, catalogs, crowds, deadlocks,
     finish_retained_report, invalid,
     own::{Beside, write_limits},
-    storage_use::{StorageHistory, StorageUsers},
+    storage_use::{RecordedUse, StorageUsers},
 };
 use crate::Report;
 use crate::evidence::{NativeProjection, NativeRange};
@@ -22,7 +22,7 @@ pub struct RetainedOperationalAnalysis {
     pub(crate) measured: OperationalEvidence,
     /// For later captures of the same source.
     pub(crate) hours: Vec<AnalyzedHour>,
-    /// `None` if no storage was slow, or if no history beside it can say who used it.
+    /// `None` if no storage was slow, or if no capture beside it can say who used it.
     pub(crate) storage_users: Option<StorageUsers>,
 }
 
@@ -203,11 +203,8 @@ pub(crate) fn analyze_operational_original_registered(
     }
 
     let slow = snapshot.pressure.as_ref().is_some_and(|pressure| asks_for_statements(&pressure.base));
-    let started_at = source.observation.snapshot().and_then(|header| header.server_started_at());
-    let history = beside.history_before.filter(|_| slow);
-    let history = history.map(|history| StorageHistory::read(history, engine.owner(), started_at.cloned()));
-    let history = history.transpose()?.flatten();
-    contributions.statements_beside = history.as_ref().map(|history| history.statements.clone());
+    let recorded = if slow { RecordedUse::read(original, beside, engine.owner())? } else { None };
+    contributions.statements_beside = recorded.as_ref().map(|recorded| recorded.statements.clone());
     contributions.captured = Some(super::captured(source, &snapshot, catalogs, None));
     contributions.earlier_levels = levels;
     let report = finish_retained_report(
@@ -215,6 +212,6 @@ pub(crate) fn analyze_operational_original_registered(
         AnalysisOrigin::RetainedInput,
         &mut limitations,
     );
-    let storage_users = history.map(|history| history.users(&report.findings)).transpose()?;
+    let storage_users = recorded.map(|recorded| recorded.users(&report.findings)).transpose()?;
     Ok(RetainedOperationalAnalysis { report, limitations, measured, hours, storage_users })
 }

@@ -117,6 +117,8 @@ pub struct Beside<'a> {
     history: Option<&'a NativeProjection<'a>>,
     /// The newest one whose statements had all run when the capture was read, for what they needed.
     pub history_before: Option<&'a NativeProjection<'a>>,
+    /// All captures of the analysis, the judged one among them.
+    pub originals: &'a [&'a NativeProjection<'a>],
     /// What was read of the hours before, and of the same hour. `None` where nobody keeps it.
     pub earlier: Option<&'a EarlierPages>,
 }
@@ -130,6 +132,7 @@ impl<'a> Beside<'a> {
             before: preceding_replication(selection)?,
             history: history_beside(selection)?,
             history_before: history_before(selection)?,
+            originals: selection.all(),
             earlier,
         })
     }
@@ -382,17 +385,20 @@ pub(crate) fn use_in_scan(source: &CollectionDescription) -> Option<ScanUse<()>>
 }
 
 /// Whether the checks read a query history of the same database beside this capture: for the texts of the statements that
-/// it names, or for who used a storage that was slow. Only a capture of files is opened for this. If nobody can explain
-/// it, its own analysis says so.
+/// it names, or for who used a storage that was slow.
 pub fn reads_a_history<'a>(
     source: &CollectionDescription,
     open: impl FnOnce() -> Result<NativeProjection<'a>>,
 ) -> bool {
     let saved = SavedSource::of(source.observation.collection()).zip(CaptureSubject::of(&source.target));
     let captures = captures_of(&source.target.engine());
-    if saved.is_some_and(|(saved, subject)| captures.needs_statements(saved, subject)) {
-        return true;
-    }
+    saved.is_some_and(|(saved, subject)| captures.needs_statements(saved, subject)) || has_slow_files(source, open)
+}
+
+/// Whether the storage in this capture was slow and the statements that were counted can say who used it. Only a capture of
+/// files is opened for this. If nobody can explain it, its own analysis says so.
+pub fn has_slow_files<'a>(source: &CollectionDescription, open: impl FnOnce() -> Result<NativeProjection<'a>>) -> bool {
+    let captures = captures_of(&source.target.engine());
     let has_files = source.observation.snapshot().is_some_and(|header| header.dataset == SnapshotDataset::Operational);
     let files = || captures.files(&open()?);
     has_files && files().is_ok_and(|files| files.is_some_and(|files| asks_for_statements(&files)))

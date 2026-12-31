@@ -6,7 +6,7 @@ use culprit_model::{
     Counter, MeasurementScope,
     coverage::StateSourceCoverage,
     derived_diagnosis::{DerivedDisplayContext, DerivedOutputCoverage, DerivedOutputGap},
-    identity::NativeQueryIdentity,
+    identity::{DatabaseIdentity, NativeQueryIdentity},
     plan::{DefinitionPayload, PayloadUnavailable},
     runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit},
     time::{ResetMarker, canonical_time},
@@ -19,7 +19,7 @@ use culprit_postgres_knowledge::statements::{PG_WORKERS_LAUNCHED, PG_WORKERS_REQ
 use culprit_protocol::CollectionStatus;
 use culprit_protocol::query_definitions::{NativeDefinitionIdentity, QueryDefinition};
 use culprit_protocol::{
-    EarlierTotals, ShownStatements, StatementCounter, StatementCounterBlock, StatementCounterSample,
+    EarlierTotals, ShownStatements, SourcePartition, StatementCounter, StatementCounterBlock, StatementCounterSample,
     StatementPopulation, StatementsSince, UnlistedStatements,
     derived_diagnosis::{DerivedFindingAssessment, DerivedFindingScope, participants::DerivedStatementIdentity},
 };
@@ -1023,6 +1023,47 @@ fn measured_counter_point(
         }
     }
     (source, vec![shared(vec![row])])
+}
+
+/// What one database of this server counted in the quarter of an hour before 11:45, in which its statement read so many
+/// pages from the storage, and the text of the statement.
+pub(super) fn who_read(
+    server: &culprit_model::identity::SharedResourceIdentity,
+    (database, oid): (&str, &str),
+    pages: u64,
+) -> [(CollectionDescription, Vec<TelemetryRecord>); 2] {
+    let mut identity = identity_for("301", "41", true, "2020-01-01T08:00:00Z");
+    identity.qualifiers.insert("dbid".into(), oid.into());
+    let counted = |clock, calls, elapsed, pages| {
+        let (mut source, _) = measured_counter_point(clock, calls, elapsed, None, None);
+        source.target = DatabaseIdentity::server(engine_ids::POSTGRES, database, "fixture.invalid", 5432, None).into();
+        // Each database has an epoch of its own.
+        source.partition = SourcePartition::InstanceLocal {
+            member: Some(server.clone()),
+            epoch: Some(format!("{database} since the start")),
+        };
+        let SourceObservation::Snapshot {
+            snapshot,
+            header: Some(SnapshotCaptureHeader::Acquisition { execution, .. }),
+            scope: None,
+        } = &mut source.observation
+        else {
+            panic!("an acquisition")
+        };
+        execution.target = source.target.clone();
+        execution.partition = source.partition.clone();
+        let row = counter_row(identity.clone(), &snapshot.observed_until, calls, elapsed, 100, pages, 10);
+        (source, vec![row])
+    };
+    let (_, before) = counted("11:30", 2, 50.0, 10);
+    let counters = compared(counted("11:45", 42, 80_000.0, 10 + pages), &before);
+    let sql = DefinitionPayload::sql_with_grammar(
+        &format!("SELECT amount FROM public.{database}_lines WHERE id = $1"),
+        crate::fixture_admission::fixture_engine(engine_ids::POSTGRES).grammar(),
+    );
+    let texts = vec![(identity, StatementOrigin::Application, sql)];
+    let definitions = definition_capture_from(&counters.0, "2020-01-01T11:15:00Z", "2020-01-01T11:15:01Z", texts);
+    [counters, definitions]
 }
 
 async fn definitions_for_two_users(primary: &EvidenceCapture) -> EvidenceCapture {

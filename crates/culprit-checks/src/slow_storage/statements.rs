@@ -123,7 +123,7 @@ fn recorded<'s>(scan: &Scan<'s>, work: Option<StorageWork>) -> Option<Recorded<'
     let statements = beside.statements.iter().map(|one| (&*one.query, needed(one.physical_reads, one.log_bytes)));
     Some(Recorded {
         source: beside.source.clone(),
-        from: Some(&beside.interval.from),
+        from: Some(beside.from.as_str()),
         server_started_at: started_at.or(beside.server_started_at.as_ref().map(UtcInstant::as_str)),
         statements: statements.collect(),
     })
