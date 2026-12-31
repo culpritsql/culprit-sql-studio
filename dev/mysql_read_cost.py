@@ -583,8 +583,8 @@ SET GLOBAL innodb_lock_wait_timeout = 1000000;""")
         if self.product == "mariadb":
             seconds = self.sql(f"SELECT CPU_TIME FROM information_schema.USER_STATISTICS WHERE USER = '{READER}'", "--skip-column-names").strip()
             used["cpu_ms"] = round(float(seconds) * 1000)
-        if self.alone:
-            used |= {name: after[name] - self.before[name] for name in after}
+        # The load of a case writes at the same time, so nobody knows then how much of this the read did.
+        used |= {name: after[name] - self.before[name] if self.alone else None for name in after}
         if self.watching:
             seen = self.table("SELECT COALESCE(MAX(locks), 0) AS locks, COUNT(*) AS looks, COALESCE(GROUP_CONCAT(DISTINCT modes), '') AS modes FROM measuring.seen")[0]
             used |= {"locks": int(seen["LOCKS"]), "looks": int(seen["LOOKS"]), "strong_locks": sorted(set(filter(None, seen["MODES"].split(","))) - set(WEAK_LOCKS))}

@@ -799,12 +799,14 @@ restart. A built-in recipe runs automatically only under a built-in safety polic
 The policy rests on what the read cost a real server. A script in `dev/` measures that on a server of its own at several
 sizes, and writes the worst run into a file beside the engine's reads, with the fingerprint of the statements and with
 where and when it was measured. The engine's own test compares the file with what the read sends today through
-[`measured_cost`](../crates/culprit-protocol/src/measured_cost.rs), so a changed statement needs new numbers. An
-incident's next question starts once the last one has its result, was refused or used up its one chance. It doesn't wait
-until the archive has confirmed that result. Per-template read accounting retains the original owner's typed stop
-request separately from final native settlement. For example, a byte limit remains visible when cancellation is
-unconfirmed. Native errors and abandoned guards do not establish an original stop request; an unknown cause stays
-absent. Unconfirmed ownership keeps admission fenced even when the stop cause is known.
+[`measured_cost`](../crates/culprit-protocol/src/measured_cost.rs), so a changed statement needs new numbers. A `null` is
+no gap: a question about an open incident is measured beside the load that causes it, which writes too, so nobody can say
+how much of the server's log or pages the question used. An incident's next question starts once the last one has its
+result, was refused or used up its one chance. It doesn't wait until the archive has confirmed that result.
+Per-template read accounting retains the original owner's typed stop request separately from final native settlement.
+For example, a byte limit remains visible when cancellation is unconfirmed. Native errors and abandoned guards do not
+establish an original stop request; an unknown cause stays absent. Unconfirmed ownership keeps admission fenced even
+when the stop cause is known.
 
 `Workspace::monitor_activity` owns a single-target loop, cancellation and bounded failure backoff. It schedules the
 next poll after completion, at least one minute later. It invokes that same worker and reports active and uncertain

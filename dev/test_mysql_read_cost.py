@@ -60,7 +60,7 @@ class TheServersOwnNumbers(unittest.TestCase):
         one.before = {"logical_reads": 5}
         with patch.object(one, "settle"), patch.object(one, "server_counters", return_value={"logical_reads": 9}), patch.object(one, "file_ms", return_value=0), \
                 patch.object(one, "statements", return_value=mysql.table("\n".join((HEAD, SELECTS)))):
-            self.assertNotIn("logical_reads", one.counted())
+            self.assertIsNone(one.counted()["logical_reads"], "nobody knows, and it doesn't say 0")
             one.alone = True
             self.assertEqual(one.counted()["logical_reads"], 4)
 

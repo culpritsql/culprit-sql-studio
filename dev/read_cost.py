@@ -407,7 +407,8 @@ def worst(stages, cold=("cold",), details=("detail",), beside=BESIDE):
     timed, detailed = runs(ordinary), runs(details)
     if not timed:
         return None
-    fields = sorted({field for run in timed + runs(cold) + detailed for field, value in run["used"].items() if isinstance(value, (int, float))})
+    # What nobody could measure stays there as `None`. Without it, a number would seem to be forgotten.
+    fields = sorted({field for run in timed + runs(cold) + detailed for field, value in run["used"].items() if value is None or isinstance(value, (int, float))})
     most = lambda field, some: max((run["used"][field] for run in some if run["used"].get(field) is not None), default=None)
     cost = {}
     for field in fields:

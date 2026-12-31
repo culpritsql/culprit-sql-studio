@@ -787,6 +787,13 @@ class TheRecord(unittest.TestCase):
         self.assertFalse(read_cost.worst(stages | {"beside": [run(answered=False)]})["answered"])
         self.assertIsNone(read_cost.worst({"cold": [run()]}))
 
+    def test_what_nobody_could_measure_is_recorded_as_none_and_never_as_nothing(self):
+        beside = run(cpu_ms=4, log_bytes=None)
+        cost = read_cost.worst({"open_case": [beside]})
+        self.assertIn("log_bytes", cost)
+        self.assertIsNone(cost["log_bytes"])
+        self.assertEqual(read_cost.worst({"quiet": [run(cpu_ms=4, log_bytes=0)], "open_case": [beside]})["log_bytes"], 0, "it was measured once")
+
     def test_a_number_says_in_which_stage_an_answer_was_not_whole(self):
         ended = lambda state: run() | {"sources": [{"source": "tables", "state": state}]}
         self.assertEqual(read_cost.worst({"cold": [ended("unavailable")], "quiet": [ended("collected"), run()]})["incomplete_in"], {"cold": ["tables unavailable"]})
