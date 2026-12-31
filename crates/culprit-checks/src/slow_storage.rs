@@ -66,6 +66,12 @@ impl Diagnosis for SlowStorageDiagnosis {
 
 culprit_check_kit::diagnose!(SlowStorageDiagnosis);
 
+/// Whether a storage in this reading was slow and a history of the statements can say who used it. Only then somebody has
+/// to look for such a history.
+pub fn asks_for_statements(pressure: &Pressure) -> bool {
+    statements::can_be_named(slow_groups(pressure).iter().map(|group| group.sample))
+}
+
 /// Large average requests need their size alongside their timing. The size does not identify the issuing workload.
 const BULK_IO_BYTES: f64 = 64.0 * 1024.0;
 

@@ -1,11 +1,15 @@
 //! Who is named when storage is slow, and what a reader is told if nobody can be.
-use crate::slow_storage::SlowStorageDiagnosis;
-use culprit_check_kit::test_support::{ScanFixture, findings};
+use crate::slow_storage::{SlowStorageDiagnosis, asks_for_statements};
+use culprit_check_kit::{
+    statements_beside::{StatementBeside, StatementsBeside},
+    test_support::{ScanFixture, findings},
+};
 use culprit_model::{
-    Capability, FileKind, LocalizedText, MissingCapability,
+    Capability, FileKind, LocalizedText, MissingCapability, TelemetryInterval, UtcInstant,
+    coverage::sources::FILE_LATENCY,
     finding::Finding,
     message,
-    resources::{FileIo, FileIoContext, FileScope, FileWriteOperation},
+    resources::{FileIo, FileIoContext, FileScope, FileWriteOperation, Pressure},
     workload::{
         QueryCosts,
         share::{StorageUse, StorageWork},
@@ -179,9 +183,13 @@ fn a_report_without_statements_says_why_it_has_none() {
         missing(Capability::StatementStats, message!("view.counter_ratios.summary.partial")),
     ];
     says(
-        without(two),
+        without(two.clone()),
         "Nobody is named here, because this report has no statements. The source read is partial or unavailable.",
     );
+    // A saved capture of the files never has them. The server didn't refuse anything.
+    let saved = without(two).admit().saved_from(FILE_LATENCY);
+    let told = findings(&saved, &SlowStorageDiagnosis).remove(0).caveats.last().unwrap().to_string();
+    assert!(told.contains("the statements weren’t read together with these file statistics"), "{told}");
 }
 
 #[test]
@@ -192,4 +200,57 @@ fn statements_of_one_database_say_nothing_about_the_files_of_another() {
     for shared_or_own in [None, Some("ORDERS")] {
         assert_eq!(named(&found(of(shared_or_own))).len(), 2, "{shared_or_own:?}");
     }
+}
+
+/// A saved reading of the files has no statements. Another read of the same database brings them.
+#[test]
+fn statements_of_another_read_are_named_if_the_server_counted_the_files_in_that_time() {
+    let beside = |started_at: Option<&str>, reads: Option<f64>| StatementsBeside {
+        source: "Query Store".into(),
+        interval: TelemetryInterval {
+            native_id: "one hour".into(),
+            from: "2026-10-01T12:00:00Z".into(),
+            until: "2026-10-01T13:00:00Z".into(),
+        },
+        server_started_at: started_at.map(|at| UtcInstant::parse(at).unwrap()),
+        statements: vec![StatementBeside { query: "41".into(), physical_reads: reads, log_bytes: Some(600_000.0) }],
+    };
+    let judged = |kind, own_start: Option<&str>, beside| {
+        let scan = scan(FileIo { stats_reset: None, ..file(kind) }, &[]).with(|fields| {
+            fields.workload = None;
+            fields.server.started_at = own_start.map(Into::into);
+        });
+        findings(&scan.admit().with_statements_beside(beside), &SlowStorageDiagnosis).remove(0)
+    };
+    let (before, during) = (Some("2026-10-01T12:00:00Z"), Some("2026-10-01T12:00:01Z"));
+    let of_data = |beside| judged(FileKind::Data, None, beside);
+
+    assert_eq!(named(&of_data(beside(before, Some(5_000.0)))), [("41", 5_000.0)]);
+    assert_eq!(named(&judged(FileKind::Log, None, beside(before, None))), [("41", 600_000.0)]);
+    assert_eq!(named(&judged(FileKind::Data, before, beside(during, Some(5_000.0)))), [("41", 5_000.0)]);
+    for (finding, why) in [
+        (of_data(beside(during, Some(5_000.0))), "the numbers of the statements can begin before"),
+        (of_data(beside(None, Some(5_000.0))), "the numbers of the statements can begin before"),
+        (of_data(beside(before, None)), "Query Store doesn’t say how much each statement read from these files."),
+    ] {
+        let told = finding.caveats.last().unwrap().to_string();
+        assert!(named(&finding).is_empty() && told.contains(why), "{told}");
+    }
+    // The scan's own statements are of its own time, so they come first.
+    let both = scan(file(FileKind::Data), &READS).admit().with_statements_beside(beside(before, Some(5_000.0)));
+    assert_eq!(named(&findings(&both, &SlowStorageDiagnosis)[0]), [("42", 60_000.0), ("41", 30_000.0)]);
+}
+
+#[test]
+fn a_history_is_asked_for_only_if_it_can_say_who_used_a_slow_storage() {
+    let asks = |file: FileIo| asks_for_statements(&Pressure { files: vec![file], ..Default::default() });
+    let took = |kind, average: f64| {
+        let ms = Some(4_000.0 * average);
+        FileIo { read_ms: ms, write_ms: ms, ..file(kind) }
+    };
+    assert!(asks(took(FileKind::Data, 20.0)) && !asks(took(FileKind::Data, 19.9)));
+    assert!(asks(took(FileKind::Log, 10.0)) && !asks(took(FileKind::Log, 9.9)));
+    assert!(!asks(took(FileKind::Temp, 90.0)), "no source splits what a statement read into tables and temporary data");
+    let slow = [took(FileKind::Temp, 90.0), took(FileKind::Data, 90.0)];
+    assert!(asks_for_statements(&Pressure { files: slow.into(), ..Default::default() }));
 }

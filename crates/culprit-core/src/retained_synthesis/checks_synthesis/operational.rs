@@ -30,6 +30,7 @@ pub(super) fn findings(
         context.engine.owner(),
     )?;
     context.hours.extend(analysis.hours.iter().cloned());
+    context.storage_users = analysis.storage_users;
     let cleanup = analysis.report.snapshot.pressure.as_ref().and_then(|pressure| pressure.oldest_transaction.as_ref());
     context.project(
         DerivedFindingScope::Operational,

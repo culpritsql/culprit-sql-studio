@@ -85,6 +85,7 @@ pub mod statement_changes;
 pub mod statement_handle;
 pub mod statement_report;
 pub mod statement_work;
+pub mod statements_beside;
 pub mod statistics;
 pub mod storage;
 pub mod table_advice;

@@ -49,7 +49,7 @@ impl<P, C, V, W> ScanRows<'_, P, C, V, W> {
         for needed in &facts.used_storage {
             let Some((place, query)) = self.query(&needed.query) else { continue };
             let (text, measured) = rows(place, query)?;
-            used_storage.push(StorageUser { text, measured, used: needed.used });
+            used_storage.push(StorageUser { text, measured, used: needed.used, when: self.looked_at() });
         }
         let of_one = self.statement(finding, facts).map(|(place, query)| rows(place, query)).transpose()?;
         let (text, measured) = of_one.unzip();

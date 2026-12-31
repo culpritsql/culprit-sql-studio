@@ -1,57 +1,35 @@
 //! How long files took and how full disks are, from a saved capture to the finding.
-use crate::capture_fixtures::MssqlFact;
 use culprit_clickhouse_knowledge::evidence::{ClickHouseDiskSpace, ClickHouseObservation, ClickhouseFact};
 use culprit_core::{Observation, ObservationBody, facts::EngineFact, telemetry::*};
 use culprit_model::{
-    Counter, DatabaseIdentity, FileKind, MeasurementScope, NativeIdentity, ResetMarker, Severity, StateSourceCoverage,
+    DatabaseIdentity, MeasurementScope, NativeIdentity, Severity, StateSourceCoverage,
     check_evidence::CheckStatus,
+    derived_diagnosis::DerivedParticipantRole,
     native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet},
-    resources::{FileIoContext, FileIoCounters, FileScope},
+    plan::DefinitionPayload,
+    workload::share::{StorageUse, StorageWork},
 };
 use culprit_portable_roster::engine_ids;
+use culprit_protocol::derived_diagnosis::participants::{
+    DerivedParticipantStatement as Statement, DerivedRolesAt, DerivedStatementSupport, DerivedWhen,
+};
 
 use super::{
-    operational_tests::{RECORDED_AT, display, mssql_database_base, policy, seal_operational},
+    case_reading::TakingPart,
+    operational_tests::{RECORDED_AT, display, policy, seal_between, seal_operational},
     saved_source_tests::{Capture, after_a_month, postgres_server},
 };
 use crate::capture_fixtures::{
     cleanup::{CleanupCase, cleanup_evidence},
     clickhouse::clickhouse_failure,
+    slow_files::{PAGES, STATEMENT, slow_file, who_read},
 };
 
 const READS: u64 = 500_000;
 
 /// A SQL Server database whose data file took this many milliseconds for each read.
 fn mssql_file(average: u64) -> Capture {
-    let id = culprit_model::coverage::sources::FILE_LATENCY;
-    let source =
-        mssql_database_base(SnapshotDataset::Operational, vec![StateSourceCoverage::collected(id.into(), 1)], 1);
-    let file = FileIoCounters {
-        native_database_id: "5".into(),
-        database: Some(source.target.database().unwrap().database.clone()),
-        file_id: "1".into(),
-        native_name: Some("shop_data".into()),
-        native_type: Some("0".into()),
-        kind: FileKind::Data,
-        context: FileIoContext::STORAGE,
-        scope: FileScope::Database,
-        reset: ResetMarker::Unknown,
-        reads: Counter::new(READS),
-        read_ms: Some(Counter::new(READS * average)),
-        queued_read_ms: None,
-        read_bytes: Some(Counter::new(READS * 8192)),
-        writes: Counter::new(0),
-        write_ms: Some(Counter::new(0)),
-        queued_write_ms: None,
-        write_bytes: Some(Counter::new(0)),
-        logical_size: None,
-        maximum_size: None,
-        size_on_disk_bytes: None,
-        sample_uptime_ms: Some(Counter::new(86_400_000)),
-    };
-    let key = culprit_mssql::resources::files::file_io_key(&file);
-    let fact = EngineFact::Mssql(MssqlFact::FileIo(Box::new(file)));
-    (source, vec![TelemetryRecord::Operational(Observation::sample(id, key, ObservationBody::Engine(fact)))])
+    slow_file(average, None)
 }
 
 /// A MySQL server with one table's file. Its time is in picoseconds, which outgrow the exact numbers of a float.
@@ -126,6 +104,59 @@ async fn saved_file_times_are_reported_from_twenty_milliseconds_a_read_with_thei
         let names_the_server = row.finding.summary.contains("every database on the server");
         assert_eq!(names_the_server, whole_server, "case {case}: {}", row.finding.summary);
     }
+}
+
+/// It had a part in it in this time, and nothing else.
+fn contributed(from: &str, until: &str) -> [DerivedRolesAt; 1] {
+    let when = DerivedWhen::measured(from, until).unwrap();
+    [DerivedRolesAt { when, roles: [DerivedParticipantRole::Contributor].into() }]
+}
+
+/// The capture of the files names no statement. The history of an hour before does, if the server counted in that hour.
+#[tokio::test]
+async fn a_saved_slow_file_names_who_read_from_it_in_the_history_beside_it() {
+    let (started, hour, analyzed_at) = ("2020-01-01T05:00:00Z", 6, "2020-01-01T22:00:00Z");
+    let judged = async |average, started_at: Option<&str>, hours: &[u32]| {
+        let (source, rows) = slow_file(average, started_at);
+        let mut beside = Vec::new();
+        for hour in hours {
+            let (history, statements) = who_read(&source.target, *hour);
+            let (from, until) =
+                (format!("2020-01-01T{:02}:05:00Z", hour + 1), format!("2020-01-01T{:02}:05:01Z", hour + 1));
+            beside.push(seal_between(history, statements, &from, &until).await);
+        }
+        let sealed = seal_operational(source, rows).await;
+        let output = policy().synthesize_captures(&sealed, &beside.iter().collect::<Vec<_>>(), analyzed_at, &display());
+        let output = output.unwrap();
+        output.validate().unwrap();
+        output.findings.into_iter().find(|row| row.finding.check == "slow-storage")
+    };
+    let caveat = |row: &culprit_core::DerivedFinding| row.finding.caveats.last().unwrap().to_string();
+
+    for hours in [&[hour][..], &[hour - 1, hour, 20], &[20, hour]] {
+        let row = judged(20, Some(started), hours).await.unwrap();
+        let reader = row.case.participants.only(DerivedParticipantRole::Contributor);
+        assert_eq!(reader.roles, contributed("2020-01-01T06:00:00Z", "2020-01-01T07:00:00Z"));
+        let [Statement::Supported { statement, support }] = &reader.statements[..] else { panic!("{reader:?}") };
+        assert!(matches!(&statement.sql, DefinitionPayload::Available { text, .. } if text == STATEMENT));
+        let used = StorageUse { work: StorageWork::PagesRead, own: PAGES as f64, listed: PAGES as f64 };
+        assert_eq!(support[0].why, DerivedStatementSupport::UsedStorage { used });
+        assert_eq!(row.inputs.len(), 1, "the finding still rests on the row of the file alone");
+        assert!(caveat(&row).starts_with("The server doesn’t say since when it has counted these files."));
+    }
+    // It was restarted in that hour, or nobody knows when it started.
+    for unknown in [Some("2020-01-01T06:30:00Z"), None] {
+        let row = judged(20, unknown, &[hour]).await.unwrap();
+        assert!(row.case.participants.entries.is_empty(), "{:?}", row.case.participants);
+        assert!(caveat(&row).contains("can begin before these file statistics"), "{}", caveat(&row));
+    }
+    // Nothing that ran later is in these counters.
+    for later in [&[20][..], &[]] {
+        let row = judged(20, Some(started), later).await.unwrap();
+        assert!(row.case.participants.entries.is_empty(), "{:?}", row.case.participants);
+        assert!(caveat(&row).contains("weren’t read together with these file statistics"), "{}", caveat(&row));
+    }
+    assert!(judged(19, Some(started), &[hour]).await.is_none());
 }
 
 /// A ClickHouse server with one local disk that is this full.

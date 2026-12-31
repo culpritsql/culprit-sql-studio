@@ -16,13 +16,14 @@ use culprit_checks::{
     ledger::{ReadInterval, SeenLimits, SeenSamples, levels_before, see_limits, see_samples},
     replica_lag::{Lasting, missing_confirmation},
     sampled_share::subject_key,
+    slow_storage::asks_for_statements,
 };
 use culprit_evidence::original_projection::{
     SelectedOriginals,
     changes::preceding_replication,
     coverage::RetainedCoverage,
     finding::OperationalEvidence,
-    query_history::{QueryDefinitionSelection, history_beside},
+    query_history::{QueryDefinitionSelection, history_before, history_beside},
     state::{CapturedRows, record_sources},
 };
 use culprit_model::{
@@ -35,7 +36,7 @@ use culprit_model::{
     ledger::{EarlierPages, HourPage},
     locate_error,
     native_counters::NativeCounterSet,
-    resources::{Replica, SequenceCapacity},
+    resources::{self, Replica, SequenceCapacity},
 };
 use culprit_protocol::{
     CollectionTarget, IntervalRecording, ObservedSample, ProjectedFindings, QueryIdGeneration, SourcePartition,
@@ -114,6 +115,8 @@ pub struct Beside<'a> {
     before: Option<&'a NativeProjection<'a>>,
     /// The newest query history of the same database, for the texts of its statements.
     history: Option<&'a NativeProjection<'a>>,
+    /// The newest one whose statements had all run when the capture was read, for what they needed.
+    pub history_before: Option<&'a NativeProjection<'a>>,
     /// What was read of the hours before, and of the same hour. `None` where nobody keeps it.
     pub earlier: Option<&'a EarlierPages>,
 }
@@ -123,12 +126,17 @@ impl<'a> Beside<'a> {
         selection: &SelectedOriginals<'a, TelemetryRecord>,
         earlier: Option<&'a EarlierPages>,
     ) -> Result<Self> {
-        Ok(Self { before: preceding_replication(selection)?, history: history_beside(selection)?, earlier })
+        Ok(Self {
+            before: preceding_replication(selection)?,
+            history: history_beside(selection)?,
+            history_before: history_before(selection)?,
+            earlier,
+        })
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn with_history(history: Option<&'a NativeProjection<'a>>) -> Self {
-        Self { history, ..Self::default() }
+        Self { history, history_before: history, ..Self::default() }
     }
 }
 
@@ -153,6 +161,8 @@ pub trait SavedCaptures: RowRules + MemberRules + CatalogRules {
     fn index_reads(&self) -> Option<SavedIndexReads>;
     /// Each source of a capture that the engine reads for a scan, and what the checks do with its rows.
     fn rows(&self, source: SavedSource<NativeDataset>, subject: CaptureSubject) -> RowsBySource;
+    /// How long the storage took, if this operational capture says it.
+    fn files(&self, original: &NativeProjection<'_>) -> Result<Option<resources::Pressure>>;
     /// How a resource history is read. `None` if no check judges this one.
     fn limits(&self, subject: CaptureSubject) -> Option<ReadLimits>;
     /// How a poll names what several sessions can wait for. `None` if no check judges this one.
@@ -275,6 +285,10 @@ impl SavedCaptures for SharedCaptures {
         RowsBySource::new()
     }
 
+    fn files(&self, _: &NativeProjection<'_>) -> Result<Option<resources::Pressure>> {
+        Ok(None)
+    }
+
     fn limits(&self, _: CaptureSubject) -> Option<ReadLimits> {
         None
     }
@@ -367,11 +381,21 @@ pub(crate) fn use_in_scan(source: &CollectionDescription) -> Option<ScanUse<()>>
     Some(captures_of(&source.target.engine()).use_in_scan(saved, subject))
 }
 
-/// Whether the checks can judge this capture only with the texts from a query history of the same database.
-pub fn needs_statements(source: &CollectionDescription) -> bool {
+/// Whether the checks read a query history of the same database beside this capture: for the texts of the statements that
+/// it names, or for who used a storage that was slow. Only a capture of files is opened for this. If nobody can explain
+/// it, its own analysis says so.
+pub fn reads_a_history<'a>(
+    source: &CollectionDescription,
+    open: impl FnOnce() -> Result<NativeProjection<'a>>,
+) -> bool {
     let saved = SavedSource::of(source.observation.collection()).zip(CaptureSubject::of(&source.target));
     let captures = captures_of(&source.target.engine());
-    saved.is_some_and(|(saved, subject)| captures.needs_statements(saved, subject))
+    if saved.is_some_and(|(saved, subject)| captures.needs_statements(saved, subject)) {
+        return true;
+    }
+    let has_files = source.observation.snapshot().is_some_and(|header| header.dataset == SnapshotDataset::Operational);
+    let files = || captures.files(&open()?);
+    has_files && files().is_ok_and(|files| files.is_some_and(|files| asks_for_statements(&files)))
 }
 
 /// Whether the reports of this engine show its statements with the plans that the server kept. Elsewhere such a capture
@@ -426,6 +450,24 @@ where
 
     fn rows(&self, source: SavedSource<NativeDataset>, subject: CaptureSubject) -> RowsBySource {
         source.try_map_native(self.dataset).map_or_else(RowsBySource::new, |source| Own::rows(source, subject))
+    }
+
+    fn files(&self, original: &NativeProjection<'_>) -> Result<Option<resources::Pressure>> {
+        let source = original.source();
+        let Some(subject) = CaptureSubject::of(&source.target) else { return Ok(None) };
+        let operational = SavedSource::Snapshot(SnapshotDataset::Operational);
+        let ScanUse::Read(ScanRead::Rows(explain)) = self.answer(operational, subject) else { return Ok(None) };
+        let capture = SavedCapture {
+            identity: &original.original().capture,
+            source,
+            scope: self.recorded_scope(source),
+            settings: &[],
+            statements: None,
+            before: None,
+            rows: CapturedRows::<Observation>::verified_points(original)?,
+            complete: original.is_read_complete(),
+        };
+        Ok(explain(&capture)?.pressure)
     }
 
     fn limits(&self, subject: CaptureSubject) -> Option<ReadLimits> {

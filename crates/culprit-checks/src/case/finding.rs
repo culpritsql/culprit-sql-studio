@@ -74,6 +74,8 @@ pub struct StorageUser {
     pub text: DefinedQuery,
     pub measured: DiagnosticEvidenceRef,
     pub used: StorageUse,
+    /// The time in which it used so much.
+    pub when: DerivedWhen,
 }
 
 /// `looked_at` is the time from which the check had its evidence, and `rule` is what the check declared. `seen` has the
@@ -118,7 +120,7 @@ pub fn of_finding<Facts>(
         (None, None) => {}
     }
     for user in used_storage {
-        case.add(storage_user(user, looked_at)?)?;
+        case.add(storage_user(user)?)?;
     }
     // Only the row of the setting itself shows its value.
     let value = measured.filter(|row| matches!(row.native_key, NativeRecordIdentity::Setting { .. }));
@@ -256,14 +258,15 @@ fn supported_at(when: &DerivedWhen, statement: DerivedStatement, why: DerivedSta
 }
 
 /// It needed much of the storage. Nothing shows that it's the reason why the storage was slow.
-fn storage_user(user: StorageUser, looked_at: &DerivedWhen) -> Result<DerivedParticipant> {
-    let StorageUser { text, measured, used } = user;
+fn storage_user(user: StorageUser) -> Result<DerivedParticipant> {
+    let StorageUser { text, measured, used, when } = user;
     let mut evidence = vec![measured];
     let identity = known_as(&text);
     let sql = add_definition(Some(text), &mut evidence);
     let statement = DerivedStatement { identity: Some(identity), ..DerivedStatement::new(sql) };
-    let mut participant = DerivedParticipant::new(None, looked_at.clone(), [Role::Contributor]);
-    participant.statements.push(supported_at(looked_at, statement, DerivedStatementSupport::UsedStorage { used }));
+    let supported = supported_at(&when, statement, DerivedStatementSupport::UsedStorage { used });
+    let mut participant = DerivedParticipant::new(None, when, [Role::Contributor]);
+    participant.statements.push(supported);
     participant.evidence = evidence;
     Ok(participant)
 }

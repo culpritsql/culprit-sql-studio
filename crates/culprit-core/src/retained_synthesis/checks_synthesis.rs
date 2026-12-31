@@ -278,6 +278,7 @@ impl SynthesisProjection for NativeReplay<'_> {
             read: collected_evidence::own::read_of(primary)?,
             server: collected_evidence::own::server_of(primary.source())?,
             seen: Vec::new(),
+            storage_users: None,
         };
         if primary.source().query_history().is_some() {
             queries::findings(&selection, &catalogs, polls, &mut context)?;

@@ -910,6 +910,32 @@ async fn compile_counters_are_analyzed_beside_the_newest_query_history_of_their_
     assert_eq!(analysis(&counted_again), (vec![], vec![SynthesisContextIssue::CatalogDropped]));
 }
 
+/// Most files are fast enough, and then nobody has to open a history.
+#[tokio::test]
+async fn only_slow_files_are_analyzed_beside_a_query_history() {
+    use crate::capture_fixtures::slow_files::{slow_file, who_read};
+    let temp = tempfile::tempdir().unwrap();
+    let (root, mut outbox) = box_at(&temp);
+    let seen = Arc::new(Mutex::new(vec![]));
+    let observer = automatic(seen.clone(), None);
+    install(&mut outbox, &observer).await;
+    let [fast, slow] = [19, 20].map(|average| slow_file(average, Some("2020-01-01T05:00:00Z")));
+    let (history, statements) = who_read(&slow.0.target, 6);
+    let history = captured_fixture(&mut outbox, history, statements).await;
+    let fast = captured_fixture(&mut outbox, fast.0, fast.1).await;
+    let slow = captured_fixture(&mut outbox, slow.0, slow.1).await;
+    for _ in 0..3 {
+        assert!(matches!(turn(&outbox, &observer).await, SynthesisTurn::Committed { .. }));
+    }
+    let seen = seen.lock().unwrap();
+    let context = |manifest: &CollectionManifest| {
+        let analyzed = seen.iter().find(|seen| seen.primary.capture == manifest.capture);
+        analyzed.unwrap().context.clone()
+    };
+    assert_eq!(context(&slow), [original(&root, &history)]);
+    assert_eq!(context(&fast), []);
+}
+
 #[tokio::test]
 async fn newer_catalogs_and_changed_native_database_generations_are_not_substituted_for_missing_context() {
     use crate::capture_fixtures::table_temporal::TableTemporalCase;

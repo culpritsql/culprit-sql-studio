@@ -47,6 +47,7 @@ mod operational;
 pub(crate) mod own;
 pub mod settings;
 pub mod statement_counters;
+pub(super) mod storage_use;
 pub use catalog_findings::RetainedCatalogAnalysis;
 #[cfg(any(test, feature = "test-support"))]
 pub use catalog_findings::analyze_catalog_originals_in;
@@ -56,7 +57,7 @@ pub use operational::{RetainedOperationalAnalysis, supports_operational};
 #[cfg(any(test, feature = "test-support"))]
 pub use operational::{analyze_operational_original_in, analyze_records};
 pub use own::{
-    captures_of, catalog_policy, every_engine, is_shared, needs_statements, series_of, server_of, shows_kept_plans,
+    captures_of, catalog_policy, every_engine, is_shared, reads_a_history, series_of, server_of, shows_kept_plans,
     supplied,
 };
 pub use settings::RetainedSettingsAnalysis;

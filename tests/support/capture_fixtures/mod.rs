@@ -118,6 +118,7 @@ pub mod session_census;
 pub mod session_memory;
 #[cfg(any(test, feature = "collector"))]
 pub mod settings_findings;
+pub mod slow_files;
 pub mod source_overhead;
 pub mod source_partitions;
 pub mod statement_grants;
