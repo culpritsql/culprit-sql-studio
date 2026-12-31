@@ -178,7 +178,7 @@ pub fn recovery_origin<N: RequestSession, L: ActivityLock>(
     scope: &LocalResourceReadScope,
 ) -> culprit_model::Result<NativeRequestOrigin> {
     let origin = focus.request_origin();
-    if scope.database_writable
+    if scope.database_writable != Some(false)
         || !origin.matches_execution(scope)
         || origin.target.engine() != crate::ID
         || origin.actor.request.is_none()
@@ -225,13 +225,13 @@ mod tests {
         let scope = LocalResourceReadScope {
             target: focus.target.database().unwrap().clone(),
             partition: focus.partition.clone(),
-            database_writable: false,
+            database_writable: Some(false),
             without_start: None,
         };
         assert!(recovery_origin(&focus, &scope).is_ok());
         let elsewhere = ActivityRequestFocus { source: "another read".into(), ..focus.clone() };
         assert!(recovery_origin(&elsewhere, &scope).is_err());
-        let primary = LocalResourceReadScope { database_writable: true, ..scope };
+        let primary = LocalResourceReadScope { database_writable: Some(true), ..scope };
         assert!(recovery_origin(&ActivityRequestFocus { database_writable: Some(true), ..focus }, &primary).is_err());
     }
 }

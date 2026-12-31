@@ -124,7 +124,7 @@ fn log_followup_cannot_borrow_a_current_row_epoch_updateability_or_compiler_cost
     changed.capture.observation_id = "later-same-request".into();
     assert!(!value.focus.matches_basis(&value.source, &changed, &value.execution.clone().into()));
     let mut execution = value.execution.clone();
-    execution.database_writable = !execution.database_writable;
+    execution.database_writable = execution.database_writable.map(|writable| !writable);
     assert!(!value.focus.matches_basis(&value.source, &value.row, &execution.into()));
     let mut source = value.source.clone();
     let SourceObservation::Activity { snapshot: frame, header: None, scope: None } = &mut source.observation else {

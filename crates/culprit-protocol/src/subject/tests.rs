@@ -207,17 +207,19 @@ fn a_node_of_a_cluster_that_writes_everywhere_names_itself_without_a_role() {
     };
     let (node, instance) = (SharedResourceKind::Node, SharedResourceKind::Instance);
     let started = Some("start");
-    for (kind, role, epoch, with_role, without) in [
-        (node, None, started, false, true),
-        (node, None, None, false, false),
-        (node, Some(true), started, false, false),
-        (instance, Some(true), started, true, false),
-        (instance, Some(false), started, true, false),
-        (instance, None, started, false, false),
+    // Only the engine knows whether a role is missing here or there is none.
+    for (kind, role, epoch, named, asked) in [
+        (node, None, started, [false, true], [false, true]),
+        (node, None, None, [false, false], [false, false]),
+        (node, Some(true), started, [false, false], [true, true]),
+        (instance, Some(true), started, [true, false], [true, true]),
+        (instance, Some(false), started, [true, false], [true, true]),
+        (instance, None, started, [false, false], [false, true]),
     ] {
         let read = read(kind, role, epoch);
-        let named = [true, false].map(|has_role| read.names_its_server(has_role));
-        assert_eq!(named, [with_role, without], "{kind:?} {role:?} {epoch:?}");
+        assert_eq!([true, false].map(|has_role| read.names_its_server(has_role)), named, "{kind:?} {role:?} {epoch:?}");
+        let can_be_asked = [true, false].map(|have_role| read.can_be_asked(have_role, None));
+        assert_eq!(can_be_asked, asked, "{kind:?} {role:?} {epoch:?}");
     }
 
     let first = read(node, None, started);

@@ -691,7 +691,7 @@ fn finite_source_admission_is_question_specific_and_requires_exact_native_cost_s
     let changed = &mut owner.intent;
     let receipt = changed.qualification.measured_mut().unwrap();
     let RecipeCostScope::NativeRead(SourceReadExecutionScope::Local(execution)) = &mut receipt.scope else { panic!() };
-    execution.database_writable = false;
+    execution.database_writable = Some(false);
     assert!(!changed.matches_admission(&enrolled, &recipe, &component, &CollectionBudget::default()));
     assert!(!changed.matches_parent_record(&original.source, &original.row));
     assert!(!changed.matches_result_source(&description(&original, "2020-01-01T12:00:03Z")));

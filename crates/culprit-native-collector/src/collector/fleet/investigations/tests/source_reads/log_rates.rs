@@ -24,7 +24,7 @@ pub(in crate::collector::fleet::investigations) fn frame(
     let execution = NativeReadContext {
         target: focus.target.clone(),
         partition: execution.partition.clone(),
-        database_writable: Some(execution.database_writable),
+        database_writable: execution.database_writable,
         observed_from: snapshot.observed_from.clone(),
         observed_until: snapshot.observed_until.clone(),
     };

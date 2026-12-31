@@ -56,7 +56,7 @@ async fn one_batch_says_who_has_the_workers_and_that_their_requests_ran_on() {
 async fn changed_worker_scope_stops_before_querying_the_population() {
     let context = context_from_owner(3, false).await;
     let mut scope = LocalResourceReadScope::from_context(&context).unwrap();
-    scope.database_writable = !scope.database_writable;
+    scope.database_writable = scope.database_writable.map(|writable| !writable);
     let mut reader = activity_reader(replies(3));
     let refused = reader.capture_worker_starvation(&WorkerReadScope::Local(scope)).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&refused), CollectionStop::SourceChanged);

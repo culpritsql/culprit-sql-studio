@@ -64,7 +64,7 @@ impl QualificationFixture {
         let scope = LocalResourceReadScope {
             target: database.clone(),
             partition: replica_activity_original().0.partition,
-            database_writable: true,
+            database_writable: Some(true),
             without_start: None,
         };
         assert!(scope.is_valid());
@@ -162,11 +162,8 @@ fn compilation_session_work(
 ) -> Box<NativeSessionReadWork> {
     let mut work = native_source_overhead_read_metrics().native_session_work.unwrap();
     let interval = work.session_work_mut().unwrap().interval.as_mut().unwrap();
-    interval.context = source.observation.snapshot().unwrap().read_context(
-        &source.target,
-        &scope.partition,
-        Some(scope.database_writable),
-    );
+    interval.context =
+        source.observation.snapshot().unwrap().read_context(&source.target, &scope.partition, scope.database_writable);
     interval.initial.query_ordinal = 1;
     interval.latest.as_mut().unwrap().query_ordinal = tasks;
     assert!(work.has_settled_measurement_for(source));

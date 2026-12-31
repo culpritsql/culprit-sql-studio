@@ -567,10 +567,11 @@ impl NativeReadContext {
     }
 
     /// Whether a question can go to the server of this read: it says which one it is, in which role, and when it was started
-    /// or that it hides that. What an answer has to show then depends on the question.
-    pub fn can_be_asked(&self, hidden_start: Option<&HiddenStart>) -> bool {
+    /// or that it hides that. What an answer has to show then depends on the question. The servers of an engine in which
+    /// every node writes have no role, and only the engine itself knows whether its own `have_role`.
+    pub fn can_be_asked(&self, have_role: bool, hidden_start: Option<&HiddenStart>) -> bool {
         self.is_valid()
-            && self.missing_role().is_none()
+            && (!have_role || self.missing_role().is_none())
             && matches!(self.partition, SourcePartition::InstanceLocal { .. })
             && self.partition.can_be_followed(hidden_start)
     }

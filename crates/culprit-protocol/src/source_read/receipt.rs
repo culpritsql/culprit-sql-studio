@@ -4,7 +4,7 @@ use super::SameAs;
 use crate::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef, LocalResourceReadScope, NativeReadContext, NativeRecordIdentity,
 };
-use culprit_model::{EngineId, ObservationBounds, SourceState};
+use culprit_model::{EngineId, ObservationBounds, Result, SourceState};
 
 /// Shared input for a native answer. The host authenticates the two exports and coverage.
 /// Each answer still proves its own native scope, timing and participant on construction and replay.
@@ -84,9 +84,98 @@ impl DiagnosticCaptureRef {
         original: &NativeReadContext,
         execution: &NativeReadContext,
     ) -> bool {
+        let place = LocalResourceReadScope::for_question(SameAs::Run, execution);
+        self.follows_read_at(place, (engine, basis), original, execution)
+    }
+
+    /// The same for a node of a cluster in which every node writes. It has no role to know.
+    pub fn follows_node_read(
+        &self,
+        engine: EngineId,
+        basis: &DiagnosticEvidenceRef,
+        original: &NativeReadContext,
+        execution: &NativeReadContext,
+    ) -> bool {
+        let place = LocalResourceReadScope::of_a_node(SameAs::Run, execution);
+        self.follows_read_at(place, (engine, basis), original, execution)
+    }
+
+    fn follows_read_at(
+        &self,
+        place: Result<LocalResourceReadScope>,
+        (engine, basis): (EngineId, &DiagnosticEvidenceRef),
+        original: &NativeReadContext,
+        execution: &NativeReadContext,
+    ) -> bool {
         self.follows_native_read(engine, basis, original, execution)
             && execution.target == original.target
-            && LocalResourceReadScope::for_question(SameAs::Run, execution)
-                .is_ok_and(|scope| scope.matches_original_context(original))
+            && place.is_ok_and(|scope| scope.matches_original_context(original))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{REPRESENTATION_VERSION, SourcePartition, TelemetryStream, batch_id};
+    use culprit_model::{
+        CaptureIdentity, CaptureRevision, DatabaseIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind,
+        plan::digest,
+    };
+
+    const ENGINE: EngineId = EngineId::from_static("primary");
+
+    fn row(read: &str) -> DiagnosticEvidenceRef {
+        let revision = CaptureRevision { outbox_id: "outbox".into(), owner_epoch: "1".into(), sequence: "1".into() };
+        DiagnosticEvidenceRef {
+            origin: Default::default(),
+            batch_id: batch_id(read, TelemetryStream::OperationalSamples).unwrap(),
+            capture: CaptureIdentity { observation_id: read.into(), revision: Some(revision) },
+            manifest_sha256: digest(b"manifest").into(),
+            source_scope_id: digest(read.as_bytes()),
+            stream: TelemetryStream::OperationalSamples,
+            native_key: NativeRecordIdentity::Operational { source: "samples".into(), key: read.into() },
+            record_id: digest(b"record").into(),
+            payload_sha256: digest(b"payload").into(),
+            representation_version: REPRESENTATION_VERSION,
+            row_ordinal: 0,
+        }
+    }
+
+    /// One second of the minute that begins at 12:00.
+    fn read(database: &str, epoch: &str, second: u32, database_writable: Option<bool>) -> NativeReadContext {
+        let member = SharedResourceIdentity {
+            engine: ENGINE,
+            kind: SharedResourceKind::Node,
+            namespace: NativeIdentity::new("cluster"),
+            native: NativeIdentity::new("member"),
+        };
+        NativeReadContext {
+            target: DatabaseIdentity::server(ENGINE, database, "fixture.invalid", 5432, None).into(),
+            partition: SourcePartition::InstanceLocal { member: Some(member), epoch: Some(epoch.into()) },
+            observed_from: format!("2026-11-15T12:00:{second:02}Z"),
+            observed_until: format!("2026-11-15T12:00:{:02}Z", second + 1),
+            database_writable,
+        }
+    }
+
+    #[test]
+    fn an_answer_comes_later_from_the_database_and_the_run_of_the_row() {
+        let (basis, result) = (row("look"), row("answer").capture_ref());
+        type Follows =
+            fn(&DiagnosticCaptureRef, EngineId, &DiagnosticEvidenceRef, &NativeReadContext, &NativeReadContext) -> bool;
+        let kinds: [(Follows, Option<bool>); 2] =
+            [(DiagnosticCaptureRef::follows_local_read, Some(true)), (DiagnosticCaptureRef::follows_node_read, None)];
+        for (follows, role) in kinds {
+            let original = read("orders", "started", 10, role);
+            let answers = |execution: NativeReadContext| follows(&result, ENGINE, &basis, &original, &execution);
+            assert!(answers(read("orders", "started", 20, role)));
+            for (execution, why) in [
+                (read("orders", "started", 5, role), "before the row"),
+                (read("another", "started", 20, role), "another database"),
+                (read("orders", "started again", 20, role), "another run"),
+            ] {
+                assert!(!answers(execution), "{why}");
+            }
+        }
     }
 }

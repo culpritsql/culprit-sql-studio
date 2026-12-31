@@ -73,7 +73,7 @@ pub(super) fn frame(focus: &SourceReadFocus, execution: &LocalResourceReadScope)
                 NativeReadContext {
                     target: focus.target.clone(),
                     partition: execution.partition.clone(),
-                    database_writable: Some(execution.database_writable),
+                    database_writable: execution.database_writable,
                     observed_from: "2020-01-01T12:00:02Z".into(),
                     observed_until: "2020-01-01T12:00:03Z".into(),
                 },

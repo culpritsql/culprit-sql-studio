@@ -43,7 +43,7 @@ impl<'a, Source: OriginalDefinitions> DefinitionCapture<'a, Source> {
             ReadSays::Nothing => None,
             ReadSays::Question(execution) => {
                 let names_its_server = match read.observed_until {
-                    Some(_) => execution.can_be_asked(read.hidden_start),
+                    Some(_) => execution.can_be_asked(true, read.hidden_start),
                     None => execution.has_local_owner(),
                 };
                 let answered = expected.asked_as().is_some_and(|question| source.was_asked(question))

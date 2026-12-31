@@ -111,7 +111,7 @@ impl<N: RequestSession, L: ActivityLock> TransactionMetadataContinuation<Request
         if end != BlockingRequestState::SameStatement
             || self.request.target.database() != Some(&scope.target)
             || self.request.partition != scope.partition
-            || self.request.database_writable != Some(scope.database_writable)
+            || self.request.database_writable != scope.database_writable
         {
             return None;
         }

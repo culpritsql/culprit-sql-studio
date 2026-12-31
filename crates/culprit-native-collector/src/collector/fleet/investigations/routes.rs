@@ -112,7 +112,7 @@ impl RouteBinding {
                                 && QueryIdGeneration::of_scope(scope).owner(&context.target).is_some()
                         }
                         SourcePartition::InstanceLocal { .. } => {
-                            context.can_be_asked(self.source.observation.hidden_start())
+                            self.source.can_be_asked(&context)
                                 && episode.history().can_ask_about_records(&context.partition)
                         }
                     }
@@ -227,8 +227,8 @@ impl RouteBindings {
             })
         });
         // A database is a primary or a replica, and a read has to say which. A whole server has no such role.
-        let native_authority = source.observation.activity().is_some()
-            || context.is_ok_and(|context| context.can_be_asked(source.observation.hidden_start()));
+        let native_authority =
+            source.observation.activity().is_some() || context.is_ok_and(|context| source.can_be_asked(&context));
         native_authority && (local_scope || acquired_history)
     }
 

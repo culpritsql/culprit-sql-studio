@@ -155,7 +155,7 @@ impl RequestOrigin<'_> {
     pub fn matches_execution(&self, scope: &crate::LocalResourceReadScope) -> bool {
         // A valid scope names its server, also if that hides its start.
         let target = CollectionTarget::Database(scope.target.clone());
-        scope.is_valid() && self.is_owned_by(&target, &scope.partition, Some(scope.database_writable))
+        scope.is_valid() && self.is_owned_by(&target, &scope.partition, scope.database_writable)
     }
 
     fn matches_owner(&self, target: &CollectionTarget, partition: &SourcePartition, writable: Option<bool>) -> bool {
@@ -401,6 +401,13 @@ mod tests {
         original.partition = &original_partition;
         original.database_writable = Some(true);
         assert!(original.matches_scope(&current));
+        let scope = crate::LocalResourceReadScope::from_context(&current).unwrap();
+        assert!(original.matches_execution(&scope));
+        let of_a_copy = crate::LocalResourceReadScope { database_writable: Some(false), ..scope.clone() };
+        assert!(!original.matches_execution(&of_a_copy));
+        let without_start = Some(crate::source_read::WithoutStart::SameRequest);
+        let contradictory = crate::LocalResourceReadScope { without_start, ..scope };
+        assert!(!original.matches_execution(&contradictory), "it says its start and that it hides it");
         let mut unknown = current.clone();
         let CollectionTarget::Database(database) = &mut unknown.target else { unreachable!() };
         database.database.clear();

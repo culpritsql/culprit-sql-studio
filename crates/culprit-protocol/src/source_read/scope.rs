@@ -15,6 +15,9 @@ use ts_rs::TS;
 pub enum ReadAuthority {
     /// In the database of the original row, on the server that it was read on.
     Local,
+    /// On the node that the original row was read on. The engine's clusters write on every node, so none has a role. With
+    /// every other authority, a role that isn't recorded keeps the question from going out.
+    Node,
     /// There too, or on a whole server or a pool of these kinds, if the original row is about one.
     LocalOrShared(&'static [SharedResourceKind]),
     ReadableSecondary,
@@ -57,7 +60,8 @@ impl SourceReadExecutionScope {
         }
         // A question can do without the start of a server that hides it, so that is never the reason.
         let of_server = context.partition.missing_part().filter(|part| *part != MissingIdentity::Epoch);
-        match of_server.or_else(|| context.missing_role()) {
+        let has_role = question.policy().authority != ReadAuthority::Node;
+        match of_server.or_else(|| context.missing_role().filter(|_| has_role)) {
             Some(part) => DiagnosticAnalysisIssue::MissingNativeIdentity { part },
             None => DiagnosticAnalysisIssue::SourceChanged,
         }
@@ -80,6 +84,7 @@ impl SourceReadExecutionScope {
             (ReadAuthority::ReadableSecondary, _) if context.database_writable != Some(false) => {
                 Err(culprit_model::locate_error!(invalid_page()))
             }
+            (ReadAuthority::Node, _) => LocalResourceReadScope::of_a_node(needs_same, context).map(Self::Local),
             _ => LocalResourceReadScope::for_question(needs_same, context).map(Self::Local),
         }
     }
@@ -120,7 +125,10 @@ impl SourceReadExecutionScope {
             })
             && match (self, question.policy().authority) {
                 (Self::Local(_), ReadAuthority::ReadableSecondary) => self.database_writable() == Some(false),
-                (Self::Local(_), ReadAuthority::Local | ReadAuthority::LocalOrShared(_)) => true,
+                (Self::Local(_), ReadAuthority::Node) => self.database_writable().is_none(),
+                (Self::Local(_), ReadAuthority::Local | ReadAuthority::LocalOrShared(_)) => {
+                    self.database_writable().is_some()
+                }
                 (Self::Shared(scope), authority) => authority.covers(scope.target.kind),
             }
     }
@@ -150,7 +158,7 @@ impl SourceReadExecutionScope {
     }
     pub fn database_writable(&self) -> Option<bool> {
         match self {
-            Self::Local(scope) => Some(scope.database_writable),
+            Self::Local(scope) => scope.database_writable,
             Self::Shared(_) => None,
         }
     }
@@ -260,6 +268,59 @@ mod tests {
                 assert_eq!(scope.accepts_answer(&context, None), answered, "{authority:?} {role:?}");
             }
         }
+    }
+
+    /// A copy on SQL Server's service is a node too, so the kind of the member can't say whether there is a role.
+    #[test]
+    fn only_a_question_whose_engine_declares_that_there_is_no_role_goes_out_without_one() {
+        use crate::collector_fleet::MissingIdentity::Role;
+        let read = |kind, database_writable| {
+            let mut read = NativeReadContext { database_writable, ..server(None, Some("started"), true) };
+            let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut read.partition else { panic!() };
+            member.kind = kind;
+            read
+        };
+        let (node, instance) = (SharedResourceKind::Node, SharedResourceKind::Instance);
+        let (own, silent) = (Question(ReadAuthority::Node, SameAs::Run), read(node, None));
+        let scope = Scope::from_context(own, &silent).unwrap();
+        assert!(
+            scope.accepts_question(own) && scope.accepts_answer(&silent, None) && scope.database_writable().is_none()
+        );
+        assert!(!scope.is_place_of(&read(node, Some(true))), "it says something else of itself now");
+        for other in [read(node, Some(true)), read(instance, None), read(instance, Some(true))] {
+            assert!(Scope::from_context(own, &other).is_err(), "{other:?}");
+        }
+
+        let unknown = DiagnosticAnalysisIssue::MissingNativeIdentity { part: Role };
+        let anywhere = ReadAuthority::LocalOrShared(&[SharedResourceKind::Instance]);
+        for question in [ReadAuthority::Local, anywhere, ReadAuthority::ReadableSecondary] {
+            let question = Question(question, SameAs::Run);
+            assert!(!scope.accepts_question(question), "{:?}", question.0);
+            for silent in [read(node, None), read(instance, None)] {
+                assert!(Scope::from_context(question, &silent).is_err(), "{:?} {silent:?}", question.0);
+                assert_eq!(Scope::refusal(question, &silent), unknown);
+            }
+            let known = Scope::from_context(question, &read(node, Some(false))).unwrap();
+            assert!(known.accepts_question(question) && !known.accepts_question(own));
+        }
+    }
+
+    /// What a database keeps needs no name of a server, because one server alone takes its writes. A copy has to name itself.
+    #[test]
+    fn a_place_without_a_server_needs_the_id_of_a_database_that_takes_writes() {
+        let mut read = server(Some("id"), None, true);
+        read.partition = SourcePartition::Target;
+        let of_the_database = LocalResourceReadScope::for_question(SameAs::Database, &read).unwrap();
+        for writable in [None, Some(false)] {
+            assert!(!LocalResourceReadScope { database_writable: writable, ..of_the_database.clone() }.is_valid());
+        }
+        let mut nameless = of_the_database;
+        nameless.target.incarnation = None;
+        assert!(!nameless.is_valid());
+        let named = server(None, Some("started"), false);
+        assert!(LocalResourceReadScope::for_question(SameAs::Run, &named).unwrap().is_valid());
+        let backwards = NativeReadContext { observed_until: "2026-11-15T11:59:59Z".into(), ..named };
+        assert!(LocalResourceReadScope::for_question(SameAs::Run, &backwards).is_err());
     }
 
     /// The database of an ordinary server has no identity of its own. The server and its start identify it.

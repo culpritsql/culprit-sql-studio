@@ -6,12 +6,16 @@ use super::{
     SourceReadFocus, SourceReadQuestion, SourceReadStage, SourceReadStageState, SourceReadStages, TelemetryRecord,
     answer_without_rows, completed, digest, original, recipe, result_capture,
 };
-use crate::telemetry::DiagnosticFocusPlan;
-use crate::telemetry::MAX_DIAGNOSTIC_INPUTS;
+use crate::telemetry::source_read::scope::servers_have_role;
+use crate::telemetry::{DiagnosticFocusPlan, MAX_DIAGNOSTIC_INPUTS, SourceReadExecutionScope};
+use culprit_model::{DatabaseIdentity, EngineId, NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_mysql_knowledge::source_question::MysqlQuestion;
+use culprit_portable_roster::engine_ids::{MSSQL, MYSQL, POSTGRES, YUGABYTE};
 use culprit_postgres_portable::capture::PostgresQuestion;
-use culprit_protocol::source_read::ReadQuestion;
+use culprit_protocol::{
+    NativeReadContext, SourcePartition, collector_fleet::MissingIdentity, source_read::ReadQuestion,
+};
 
 fn pending(focus: &SourceReadFocus) -> SourceReadStage {
     SourceReadStage::new(focus.clone(), SourceReadStageState::Pending)
@@ -52,6 +56,43 @@ fn native_question_policies_preserve_each_saved_position_and_the_activity_source
         metadata.selector(),
         RecipeSelector::source(TelemetryCollection::Activity, MYSQL_METADATA_LOCK_CONTEXT_SOURCE)
     );
+}
+
+/// After a failover, a server can hold a copy that nobody may write to. A question goes there only if its role is known,
+/// unless the engine itself says that every server of it writes. A database copy can be a node as well.
+#[test]
+fn a_question_goes_out_without_a_role_only_on_an_engine_whose_servers_have_none() {
+    let asked = |engine: EngineId, kind| {
+        let native = NativeIdentity::new;
+        let member = SharedResourceIdentity {
+            engine: engine.clone(),
+            kind,
+            namespace: native("cluster"),
+            native: native("one"),
+        };
+        NativeReadContext {
+            target: DatabaseIdentity::server(engine, "app", "fixture.invalid", 1000, None).into(),
+            partition: SourcePartition::InstanceLocal { member: Some(member), epoch: Some("started".into()) },
+            database_writable: None,
+            observed_from: "2020-01-01T12:00:00Z".into(),
+            observed_until: "2020-01-01T12:00:01Z".into(),
+        }
+    };
+    let unknown = DiagnosticAnalysisIssue::MissingNativeIdentity { part: MissingIdentity::Role };
+    let mut refused = 0;
+    for (engine, has_role) in [(MSSQL, true), (POSTGRES, true), (MYSQL, true), (YUGABYTE, false)] {
+        let questions: Vec<_> = SourceReadQuestion::all().filter(|question| question.accepts_engine(&engine)).collect();
+        for kind in [SharedResourceKind::Instance, SharedResourceKind::Node] {
+            let silent = asked(engine.clone(), kind);
+            assert_eq!(silent.can_be_asked(servers_have_role(&engine), None), !has_role, "{engine:?} {kind:?}");
+            for question in questions.iter().filter(|_| has_role) {
+                assert!(SourceReadExecutionScope::from_context(*question, &silent).is_err(), "{question:?} {kind:?}");
+                assert_eq!(SourceReadExecutionScope::refusal(*question, &silent), unknown, "{question:?} {kind:?}");
+                refused += 1;
+            }
+        }
+    }
+    assert!(refused >= 2 * 3, "every engine with a role was asked: {refused}");
 }
 
 #[test]
