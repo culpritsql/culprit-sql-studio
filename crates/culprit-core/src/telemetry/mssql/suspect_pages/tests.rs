@@ -1,15 +1,19 @@
+use crate::evidence::NativeProjection;
+use crate::retained_synthesis::checks_synthesis::explanations::IncidentExplanations;
 use crate::telemetry::{
-    CollectionDescription, ExportedRecord, NativeDataset, SnapshotDataset, SourceObservation, StateSnapshotDescription,
-    TelemetryRecord,
+    CollectionDescription, DiagnosticCheckpoint, DiagnosticOriginalRow, ExportedRecord, NativeDataset, SnapshotDataset,
+    SourceObservation, StateSnapshotDescription, TelemetryRecord, observe_diagnostic_original,
 };
+use crate::test_support::captures::ReadOnlyFixture;
+use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_model::plan::digest;
 use culprit_model::{CaptureIdentity, NativeIdentity, SharedResourceIdentity, SourceContinuity, StateSourceCoverage};
 use culprit_model::{Counter, UtcInstant};
 use culprit_model::{SharedResourceKind, coverage::SourceState};
 use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::suspect_pages::{
-    self, CAPTURE_SOURCE as SUSPECT_PAGES_CAPTURE, READ, SuspectPageRow, SuspectPageSample, SuspectPagesRead,
-    SuspectPagesScope, sample, valid_sample,
+    self, CAPTURE_SOURCE as SUSPECT_PAGES_CAPTURE, PageDamage, READ, SuspectPage, SuspectPageRow, SuspectPageSample,
+    SuspectPagesRead, SuspectPagesScope, sample, valid_sample,
 };
 use culprit_protocol::{
     CapturedReadFields, CollectionDescriptionFields, CollectionTarget, ObservationFrame, SourcePartition,
@@ -415,4 +419,47 @@ fn a_declared_row_cannot_replay_as_an_unregistered_operational_sample() {
         ..source
     };
     assert!(record.validate_retained_native_row(&unrelated).is_err());
+}
+
+/// The newest row names every damaged page. Only the row that opened the incident tells which of them are new.
+#[tokio::test]
+async fn an_incident_says_which_pages_were_damaged_since_it_began() {
+    let read = async |sequence, minute: u32, pages: &[u32]| {
+        let at = |second: &str| format!("2020-01-01T00:{minute:02}:{second}Z");
+        let mut source = fixture_source();
+        let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!("one read") };
+        (snapshot.observed_from, snapshot.observed_until) = (at("00"), at("01"));
+        let damaged = pages.iter().map(|page_id| SuspectPage {
+            file_id: 1,
+            page_id: *page_id,
+            damage: PageDamage::BadChecksum,
+            last_reported_time_without_offset: "2019-12-30T15:00:00.123".into(),
+            minutes_ago: None,
+        });
+        let mut found = point();
+        found.row.pages = damaged.collect();
+        found.row.active_rows = Counter::new(pages.len() as u64);
+        found.observed_at = UtcInstant::parse(&at("00.5")).unwrap();
+        let rows = vec![TelemetryRecord::Operational(row(found))];
+        ReadOnlyFixture::capture_selected(source, rows, sequence, &at("01"), &[EvidenceFamily::OperationalSamples])
+            .await
+    };
+    let captures = [read(1, 0, &[100]).await, read(2, 15, &[100, 200]).await];
+    let [first, newest] = captures.each_ref().map(|capture| capture.verified_original().unwrap());
+    let observed = |read: &NativeProjection<'_>, before: Option<&DiagnosticCheckpoint>| {
+        let (reference, record) = (read.reference(0).unwrap(), &read.records()[0].row().record);
+        let rows = [DiagnosticOriginalRow { reference: &reference, record }];
+        let at = "2020-01-01T00:16:00Z";
+        observe_diagnostic_original(read.source(), read.original(), &rows, before, &[], at).unwrap().checkpoint
+    };
+    let roster = culprit_portable_roster::builtin_roster();
+    let said = |checkpoint: &DiagnosticCheckpoint| {
+        let [episode] = checkpoint.episodes.as_slice() else { panic!("one incident: {:?}", checkpoint.episodes) };
+        let answer = IncidentExplanations::new(&[&first, &newest]).for_episode_in(episode, &roster).unwrap();
+        answer.explanation.claims.iter().map(|(_, claim)| claim.render()).collect::<Vec<_>>().join(" ")
+    };
+    let opened = observed(&first, None);
+    assert!(!said(&opened).contains("New since this incident began"), "{}", said(&opened));
+    let later = said(&observed(&newest, Some(&opened)));
+    assert!(later.contains("New since this incident began: 1:200."), "{later}");
 }

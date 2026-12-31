@@ -181,6 +181,14 @@ impl PopulationCase {
         (source, parent, rows)
     }
 
+    /// The next poll sees the same requests, and their tasks are asked about again.
+    fn polled_again(&self) -> Self {
+        let later = self.later(true);
+        let episodes = observe_again(&later).checkpoint.episodes;
+        let (source, _, rows) = later;
+        Self { source, rows, episodes, recipe: self.recipe.clone(), component: self.component.clone() }
+    }
+
     fn result(&self, intent: &DiagnosticInvestigationIntent) -> CollectionDescription {
         let source = "native-page-task-population";
         CollectionDescription {
@@ -569,6 +577,53 @@ fn an_incident_about_a_page_goes_on_with_another_task_that_only_begins_to_wait()
     let again = brief.observe(&case, Some(&opened), Some(&intent)).checkpoint;
     let ([task], [again]) = (opened.episodes.as_slice(), again.episodes.as_slice()) else { panic!("{again:?}") };
     assert_eq!((&again.id, again.last_seen_at.as_str()), (&task.id, "2020-01-01T00:17:01.2Z"));
+}
+
+/// The read for one poll opens such an incident. The one for a later poll goes on with it, because it looks at the same
+/// request.
+#[test]
+fn a_read_of_tasks_may_change_only_incidents_that_such_a_read_shows() {
+    let case = PopulationCase::new();
+    let (intent, next) = (case.intent(0), case.polled_again().intent(0));
+    assert_ne!(intent.focus.parent().capture_ref(), next.focus.parent().capture_ref());
+    let opened = TaskRead::at(&case, &intent, 1, &[42]).observe(&case, None, Some(&intent)).checkpoint;
+    let [task] = opened.episodes.as_slice() else { panic!("{:?}", opened.episodes) };
+    assert!(intent.permits_result_episode(task) && next.permits_result_episode(task));
+    let sibling = case.episodes.iter().find(|episode| !intent.matches_episode(episode)).unwrap();
+    assert!(!intent.permits_result_episode(sibling), "the poll itself shows that one");
+}
+
+/// Its newest row is another one than the row that opened it, and has to come from the same run of the server.
+#[test]
+fn the_newest_row_of_an_incident_about_a_page_counts_only_from_its_own_server() {
+    let case = PopulationCase::new();
+    let intent = case.intent(0);
+    let opened = TaskRead::at(&case, &intent, 1, &[42]).observe(&case, None, Some(&intent)).checkpoint;
+    let read = TaskRead::at(&case, &intent, 17, &[42]);
+    let again = read.observe(&case, Some(&opened), Some(&intent)).checkpoint;
+    let [task] = again.episodes.as_slice() else { panic!("{:?}", again.episodes) };
+    let [(newest, record)] = read.rows.as_slice() else { panic!("one task") };
+    assert!(task.latest == *newest && task.first != *newest);
+    assert_eq!(task.is_contradicted_by(newest, &read.source, record), Some(false));
+    let mut restarted = read.source.clone();
+    let SourcePartition::InstanceLocal { epoch, .. } = &mut restarted.partition else { panic!() };
+    *epoch = Some("another-process".into());
+    assert_eq!(task.is_contradicted_by(newest, &restarted, record), Some(true));
+}
+
+/// The tasks are asked about beside the general question of the same request, and never the other way round.
+#[test]
+fn only_the_main_question_takes_others_along() {
+    let case = PopulationCase::new();
+    let mut intent = case.intent(0);
+    let episode = case.episodes.iter().find(|episode| intent.matches_episode(episode)).unwrap();
+    assert_eq!(intent.lookups(episode).unwrap(), []);
+    let tasks = intent.focus.selector();
+    let general = episode.plan_focus(&case.source, &case.rows[0].1, &case.rows[0].0).unwrap();
+    let DiagnosticFocusPlan::Ready(general) = general else { panic!("{general:?}") };
+    intent.focus = *general;
+    let lookups = intent.lookups(episode).unwrap();
+    assert_eq!(lookups.into_iter().map(|(lookup, _)| lookup).collect::<Vec<_>>(), [tasks]);
 }
 
 /// Whoever opens a saved incident checks its end again. Everything else about these two is right.

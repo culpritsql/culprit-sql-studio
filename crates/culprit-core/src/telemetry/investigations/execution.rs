@@ -3,12 +3,9 @@ use super::{
     CollectionDescription, CollectionRequest, DiagnosticEpisode, DiagnosticFocus, DiagnosticInvestigationIntent,
     RecipeCostScope, Result, SourceReadExecutionScope, invalid,
 };
-use crate::telemetry::{
-    ActivityCaptureHeader, CollectionSelection, ExportedRecord, RecordedExecutionFocus, SourceObservation,
-    TelemetryCollection, TelemetryRecord,
-};
+use crate::telemetry::{CollectionSelection, ExportedRecord, RecordedExecutionFocus, TelemetryRecord};
 use culprit_protocol::{
-    CollectionSubject, DiagnosticEvidenceRef, NativeRecordIdentity, SourcePartition, TelemetryStream,
+    CollectionSubject, DiagnosticEvidenceRef, NativeRecordIdentity, TelemetryStream,
     diagnostic_revision::RevisionEpisode,
 };
 
@@ -170,25 +167,8 @@ impl DiagnosticInvestigationIntent {
 
     fn matches_result_owner(&self, source: &CollectionDescription) -> bool {
         match self.qualification.scope() {
-            RecipeCostScope::NativeRead(execution) => {
-                execution.matches_target(&source.target)
-                    && (if matches!(
-                        &source.observation,
-                        SourceObservation::Activity { header: Some(ActivityCaptureHeader::SourceRead(_)), .. }
-                    ) {
-                        matches!(
-                            &self.focus,
-                            DiagnosticFocus::SourceRead { focus }
-                                if focus.question.collection() == TelemetryCollection::Activity && source.observation.source_read_question() == Some(focus.question)
-                        ) && &source.partition == execution.partition()
-                    } else {
-                        source.partition == SourcePartition::Target
-                    })
-                    && source
-                        .observation
-                        .execution_context()
-                        .is_some_and(|context| execution.accepts_answer(context, source.observation.hidden_start()))
-            }
+            // The match of the request checks the owner of an answer to a source question, down to the run and the role.
+            RecipeCostScope::NativeRead(_) => true,
             scope => source.target == scope.target() && source.partition == *scope.partition(),
         }
     }

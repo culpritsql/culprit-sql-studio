@@ -16,6 +16,7 @@ use culprit_protocol::{
 mod blocking;
 mod broken_parts;
 mod log_rate;
+mod thread_pool;
 
 fn opening(first: &NativeProjection<'_>) -> DiagnosticEpisode {
     let TelemetryRecord::Activity(actor) = &first.records()[0].row().record else { panic!("expected activity") };

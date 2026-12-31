@@ -809,6 +809,55 @@ fn a_fresh_activity_route_can_prove_the_same_execution_owner_but_not_a_logical_s
     assert!(!logical.matches_recipe_scope(&expected));
 }
 
+/// The answer has to come from the database, the run of the server and the role that the question was admitted for.
+#[test]
+fn a_source_question_takes_no_answer_from_another_owner() {
+    let (original, _, intent) = enrolled_collection();
+    let answer = completed(&original);
+    assert!(intent.matches_result_source(&answer));
+    for changed in ["database", "partition", "run", "role"] {
+        let mut other = answer.clone();
+        let SourceObservation::Snapshot { header: Some(SnapshotCaptureHeader::SourceRead(header)), .. } =
+            &mut other.observation
+        else {
+            panic!("a completed read")
+        };
+        match changed {
+            "database" => {
+                let CollectionTarget::Database(database) = &mut other.target else { panic!("a database") };
+                database.incarnation = Some("another".into());
+            }
+            "partition" => other.partition = original.execution.partition.clone(),
+            "run" => {
+                let SourcePartition::InstanceLocal { epoch, .. } = &mut header.execution.partition else { panic!() };
+                *epoch = Some("another".into());
+            }
+            _ => header.execution.database_writable = Some(false),
+        }
+        assert!(!intent.matches_result_source(&other), "{changed}");
+    }
+}
+
+/// Whoever reads the published copy learns that there is a reason, and that it was left out. A question that is asked again
+/// still has the reason of its last try.
+#[test]
+fn a_published_question_says_that_its_reason_was_left_out_only_if_it_has_one() {
+    let original = original();
+    let next = |episode: &DiagnosticEpisode, state| episode.transition_source_read(&original.focus, state).unwrap();
+    let new = original.episode.enroll_source_read(original.focus.clone()).unwrap();
+    let put_off = next(&new, SourceReadStageState::Deferred { issue: DiagnosticAnalysisIssue::BudgetExhausted });
+    let asked_again = next(&put_off, SourceReadStageState::Collecting);
+    let inputs: Vec<_> = original.focus.references().cloned().collect();
+    let says = |episode: &DiagnosticEpisode| {
+        let stage = episode.source_reads.get(original.focus.question).unwrap();
+        let copy = crate::telemetry::publication::question(episode, stage, &inputs).unwrap();
+        let left_out = copy.withheld.contains(&culprit_protocol::diagnostic_revision::WithheldPart::Reason);
+        (stage.state.issue().is_some(), stage.last_try.is_some(), left_out)
+    };
+    let said = [&new, &put_off, &asked_again].map(says);
+    assert_eq!(said, [(false, false, false), (true, false, true), (false, true, true)]);
+}
+
 #[test]
 fn enrolling_separate_source_debt_cannot_reopen_an_analyzed_gateway_question() {
     let mut original = original();

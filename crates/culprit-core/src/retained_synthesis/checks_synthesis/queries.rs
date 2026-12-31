@@ -447,6 +447,11 @@ mod tests {
     async fn a_record_of_several_statements_names_the_affected_one_and_never_just_any() {
         use super::{DerivedStatementIdentity, from_record};
         use crate::{Observation, ObservationBody, telemetry::SourceObservation};
+        use culprit_model::{MeasurementScope, plan::DefinitionPayload, workload::StatementOrigin};
+        use culprit_protocol::{
+            ShownStatements,
+            query_definitions::{NativeDefinitionIdentity, QueryDefinition},
+        };
         let (mut source, rows) = captures::statement_work();
         let rows = rows.iter().map(|row| row.operational().unwrap()).collect::<Vec<_>>();
         let samples = rows.iter().map(|row| match &row.body {
@@ -462,19 +467,38 @@ mod tests {
         let key = block.key().unwrap();
         let body = ObservationBody::StatementCounterBlock(Box::new(block));
         let record = Observation::sample(rows[0].source.as_str(), key, body);
+        // The text of each statement is in another record, beside those of the others.
+        let texts = ["SELECT total FROM orders", "DELETE FROM carts"];
+        let texts = texts.map(|sql| DefinitionPayload::from_redacted_text(sql.into()));
+        let definitions = [&first, &second].into_iter().zip(&texts).map(|(identity, sql)| QueryDefinition {
+            id: identity.definition_id(&source).unwrap(),
+            origin: StatementOrigin::Application,
+            monitoring_template_id: None,
+            identity: identity.clone(),
+            variant_family: None,
+            context: Default::default(),
+            context_available: false,
+            source_text_bytes: None,
+            sql: sql.clone(),
+        });
+        let shown = ShownStatements { scope: MeasurementScope::Database, definitions: definitions.collect() };
+        let body = ObservationBody::ShownStatements(Box::new(shown));
+        let shown = Observation::sample(rows[0].source.as_str(), ShownStatements::KEY, body);
         let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!("one read") };
-        (snapshot.records, snapshot.sources[0].records) = (1, 1);
+        (snapshot.records, snapshot.sources[0].records) = (2, 2);
 
-        let record = vec![TelemetryRecord::Operational(record)];
+        let record = [record, shown].map(TelemetryRecord::Operational).into();
         let families = [EvidenceFamily::OperationalSamples];
         let capture = ReadOnlyFixture::capture_selected(source, record, 496, "2020-01-01T12:00:00Z", &families).await;
         let original = capture.verified_original().unwrap();
         let named = |affected: Option<&_>| {
             let measured = from_record(&original, 0, affected).unwrap()?;
-            measured.statements[0].statement().identity.clone()
+            let statement = measured.statements[0].statement();
+            Some((statement.identity.clone()?, statement.sql.clone()))
         };
-        for affected in [&first, &second] {
-            assert_eq!(named(Some(affected)), Some(DerivedStatementIdentity::StatementCounters(affected.clone())));
+        for (affected, sql) in [&first, &second].into_iter().zip(texts) {
+            let identity = DerivedStatementIdentity::StatementCounters(affected.clone());
+            assert_eq!(named(Some(affected)), Some((identity, sql)));
         }
         let mut gone = first.clone();
         gone.query_id.push_str("-gone");
