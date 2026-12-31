@@ -10,7 +10,10 @@ use culprit_model::{
     message,
     workload::family::FamilyBasis,
 };
-use culprit_protocol::recipes::{OwnCase, OwnTrigger};
+use culprit_protocol::{
+    derived_diagnosis::responsibility::StatementPart,
+    recipes::{OwnCase, OwnTrigger},
+};
 use std::convert::Infallible;
 
 mod failures;
@@ -31,8 +34,6 @@ pub enum ItsOwnWork {
     Yes,
     /// It failed or had to wait, and something else can be the reason. Also if it isn't about a query.
     No,
-    /// It was slow. The record of its run says whether the processor worked on it, or whether it waited for something.
-    IfItsRunSaysSo,
 }
 
 /// Every row says how it is now, so none is about a moment.
@@ -107,18 +108,11 @@ clickhouse_incidents! {
 }
 
 impl ClickHouseIncident {
-    /// What is known about the part of the query in it. The row of the incident comes first, and the record of the run only if
-    /// somebody has asked for it.
-    pub(crate) fn part_of_the_query(
-        self,
-        asked: Option<(&ClickHouseInvestigation, &ClickHouseExecution)>,
-    ) -> QueryPart {
+    /// What is known about the part of the query in it, with what the row of the incident says about its run.
+    pub(crate) fn part_of_the_query(self, mentioned: Option<ClickHouseMention>) -> QueryPart {
         let did_it = match self.declared().words.own_work {
             ItsOwnWork::Yes => true,
-            ItsOwnWork::No => {
-                asked.is_some_and(|(asked, _)| asked.mentioned == Some(ClickHouseMention::SentMalformedRows))
-            }
-            ItsOwnWork::IfItsRunSaysSo => asked.is_some_and(|(_, run)| run.used_the_processor()),
+            ItsOwnWork::No => mentioned.is_some_and(ClickHouseMention::blames_the_query),
         };
         if did_it { QueryPart::DidTheWork { basis: FamilyBasis::VerifiedDefinition } } else { QueryPart::HadTheTrouble }
     }
@@ -303,8 +297,22 @@ impl ClickHouseObservation {
         Some(NativeQueryIdentity { query_id: family.clone(), qualifiers })
     }
 
+    /// What this row says about the run that it names, besides that it was there.
+    pub(crate) fn says_about_its_run(&self) -> Option<ClickHouseMention> {
+        match self {
+            Self::DistributedRegression(row) => {
+                (row.part_of_the_query() == Some(StatementPart::DidTheWork)).then_some(ClickHouseMention::ReadMoreRows)
+            }
+            Self::AsyncInsert(row) => Some(match row.outcome() {
+                Some(AsyncInsertStatus::ParsingError) => ClickHouseMention::SentMalformedRows,
+                _ => ClickHouseMention::Ran,
+            }),
+            Self::ViewEvent(_) => Some(ClickHouseMention::Ran),
+            _ => None,
+        }
+    }
+
     pub fn execution_lookup(&self, target: &DatabaseIdentity) -> Option<ClickHouseInvestigation> {
-        let mut mentioned = None;
         let (request, table, earlier_request) = match self {
             Self::Failure(failure) => {
                 let table = match failure.tables.as_slice() {
@@ -317,19 +325,13 @@ impl ClickHouseObservation {
             }
             Self::DistributedRegression(regression) => (regression.request(), None, regression.earlier_request()),
             Self::ExecutionPressure(row) => (row.request.clone(), None, None),
-            Self::AsyncInsert(row) => {
-                mentioned = Some(match row.outcome() {
-                    Some(AsyncInsertStatus::ParsingError) => ClickHouseMention::SentMalformedRows,
-                    _ => ClickHouseMention::Ran,
-                });
-                (mention(&row.node, &row.database, &row.query_id, row.queued_us), None, None)
-            }
+            Self::AsyncInsert(row) => (mention(&row.node, &row.database, &row.query_id, row.queued_us), None, None),
             Self::ViewEvent(row) => {
-                mentioned = Some(ClickHouseMention::Ran);
                 (mention(&row.node, &row.database, &row.initial_query_id, row.ended_us), None, None)
             }
             _ => return None,
         };
+        let mentioned = self.says_about_its_run();
         let lookup = ClickHouseInvestigation { target: target.clone(), request, mentioned, table, earlier_request };
         lookup.is_valid().then_some(lookup)
     }

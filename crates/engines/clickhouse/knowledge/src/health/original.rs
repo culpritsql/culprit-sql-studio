@@ -168,7 +168,7 @@ pub fn recorded_meaning<'a>(
     };
     let statement = point.query().map(|identity| {
         let text = text_of(&identity);
-        MeantStatement { identity, part: incident.part_of_the_query(None), text }
+        MeantStatement { identity, part: incident.part_of_the_query(point.says_about_its_run()), text }
     });
     let beside = others.iter().filter_map(|(place, other)| Some((*place, context_label(point, other)?)));
     Some(RecordedMeaning {
@@ -370,11 +370,7 @@ pub fn recorded_run(
     let text = run.statement.clone().map(|text| (place, text));
     Some(RecordedRun {
         place,
-        statement: MeantStatement {
-            identity: point.query()?,
-            part: incident.part_of_the_query(Some((asked, run))),
-            text,
-        },
+        statement: MeantStatement { identity: point.query()?, part: incident.part_of_the_query(asked.mentioned), text },
         client: run.client.clone(),
         started_at: moment(run.focus.started_us)?,
         ended_at: moment(run.focus.ended_us)?,
@@ -514,15 +510,15 @@ mod tests {
         assert_eq!(measure("unrelated-source"), None);
     }
 
-    /// The part of the query in an incident whose row leads to this run.
-    fn part_of(incident: ClickHouseIncident, row: serde_json::Value, cpu_us: u64) -> QueryPart {
+    /// The part of the query in an incident whose row leads to this run. The processor worked on it all the time.
+    fn part_of(incident: ClickHouseIncident, row: serde_json::Value) -> QueryPart {
         let row: ClickHouseObservation = serde_json::from_value(row).unwrap();
         assert_eq!(row.incident(), Some(incident));
         let asked = row.execution_lookup(&target()).unwrap();
         let run = serde_json::from_value(serde_json::json!({ "kind": "execution", "observation": {
             "focus": asked.request, "family": "7", "outcome": "QueryFinish", "exception_code": 0,
             "query_duration_ms": 2_000, "read_rows": 0, "read_bytes": 0, "written_rows": 0, "written_bytes": 0,
-            "memory_usage": 0, "profile": { "UserTimeMicroseconds": cpu_us },
+            "memory_usage": 0, "profile": { "UserTimeMicroseconds": 2_000_000 },
         } }))
         .unwrap();
         recorded_run(incident, &asked, &run, 0).unwrap().statement.part
@@ -536,22 +532,43 @@ mod tests {
                 "node": "node", "database": "demo", "table": "events", "query_id": "write", "flush_query_id": null,
                 "status": status, "queued_us": 1_000_000, "flushed_us": 2_000_000, "bytes": 42,
             } });
-            part_of(ClickHouseIncident::AsyncInsertFailure, row, 9_000_000)
+            part_of(ClickHouseIncident::AsyncInsertFailure, row)
         };
         assert_eq!(insert("ParsingError"), did_it, "the server can't read what it sent");
         assert_eq!(insert("FlushError"), QueryPart::HadTheTrouble);
-        let view = |incident, code, cpu_us| {
+        let view = |incident, code| {
             let row = serde_json::json!({ "kind": "view-event", "observation": {
                 "node": "node", "database": "demo", "view_name": "demo.days", "view_target": "demo.totals",
                 "initial_query_id": "write", "ended_us": 1_000_000, "view_duration_ms": 1_500, "exception_code": code,
                 "outcome": if code == 0 { "QueryFinish" } else { "ExceptionWhileProcessing" }, "read_rows": 1,
                 "written_rows": 0,
             } });
-            part_of(incident, row, cpu_us)
+            part_of(incident, row)
         };
-        assert_eq!(view(ClickHouseIncident::MaterializedViewFailure, 6, 9_000_000), QueryPart::HadTheTrouble);
-        assert_eq!(view(ClickHouseIncident::SlowMaterializedView, 0, 1_000_000), did_it);
-        assert_eq!(view(ClickHouseIncident::SlowMaterializedView, 0, 999_999), QueryPart::HadTheTrouble);
+        assert_eq!(view(ClickHouseIncident::MaterializedViewFailure, 6), QueryPart::HadTheTrouble);
+        let slow = view(ClickHouseIncident::SlowMaterializedView, 0);
+        assert_eq!(slow, QueryPart::HadTheTrouble, "the view computed, and the insert only waited for it");
+    }
+
+    #[test]
+    fn a_slower_query_and_its_run_say_the_same_about_its_part() {
+        let parts = |recent_rows: u64| {
+            let row = serde_json::json!({ "kind": "distributed-regression", "observation": {
+                "node": "node", "database": "demo", "family": "7", "from_us": 1_000_000, "boundary_us": 901_000_000,
+                "until_us": 1_801_000_000, "earlier_runs": 75, "recent_runs": 75, "earlier_ms": 75_000,
+                "recent_ms": 225_000, "earlier_rows": 7_500, "recent_rows": recent_rows,
+                "example": ["slow", 1_790_000_000, 1_795_000_000],
+            } });
+            let point: ClickHouseObservation = serde_json::from_value(row.clone()).unwrap();
+            let asked = point.execution_lookup(&target()).unwrap();
+            let times = [1_790_000_000..=1_790_000_000, 1_795_000_000..=1_795_000_000];
+            assert_eq!(asked.times(), times, "the log of queries has the times of the run itself");
+            let shown = recorded_meaning(&point, []).unwrap().statement.unwrap().part;
+            [shown, part_of(ClickHouseIncident::DistributedQueryRegression, row)]
+        };
+        let did_it = QueryPart::DidTheWork { basis: FamilyBasis::VerifiedDefinition };
+        assert_eq!(parts(22_500), [did_it, did_it], "each run read three times as many rows");
+        assert_eq!(parts(7_500), [QueryPart::HadTheTrouble; 2], "one of the servers can have been slow");
     }
 
     #[test]

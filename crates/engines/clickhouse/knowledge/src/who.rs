@@ -42,12 +42,6 @@ pub const FAILED_QUERY: Responsibility = Responsibility::OneOf {
     unknown: || message!("who.clickhouse.failed"),
 };
 
-/// A query was slow, or slower than before.
-pub const SLOW_QUERY: Responsibility = Responsibility::OneOf {
-    who: &[Suspect::Statement(StatementEvidence::MeasuredWork)],
-    unknown: || message!("who.clickhouse.slow"),
-};
-
 /// A query waited for something that others had.
 pub const WAITING_QUERY: Responsibility = Responsibility::OneOf {
     who: &[
@@ -56,6 +50,18 @@ pub const WAITING_QUERY: Responsibility = Responsibility::OneOf {
         Suspect::Session(Role::Contributor),
     ],
     unknown: || message!("who.clickhouse.waiting"),
+};
+
+/// A distributed query got slower.
+pub const SLOWER_QUERY: Responsibility = Responsibility::OneOf {
+    who: &[Suspect::Statement(StatementEvidence::MeasuredWork)],
+    unknown: || message!("who.clickhouse.slower_query"),
+};
+
+/// A materialized view is slow. ClickHouse runs it with every insert into its table, so it holds all of them up.
+pub const SLOW_VIEW: Responsibility = Responsibility::OneOf {
+    who: &[Suspect::Part(DerivedPartKind::Maintenance, PartEvidence::EngineReported)],
+    unknown: || message!("who.clickhouse.slow_view"),
 };
 
 /// A replica doesn't keep up.

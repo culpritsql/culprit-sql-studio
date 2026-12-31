@@ -9,6 +9,7 @@ SELECT hostName() AS node, currentDatabase() AS database, toString(normalized_qu
     countIf(event_time_microseconds < boundary) AS earlier_runs, countIf(event_time_microseconds >= boundary) AS recent_runs,
     sumIf(query_duration_ms, event_time_microseconds < boundary) AS earlier_ms,
     sumIf(query_duration_ms, event_time_microseconds >= boundary) AS recent_ms,
+    sumIf(read_rows, event_time_microseconds < boundary) AS earlier_rows, sumIf(read_rows, event_time_microseconds >= boundary) AS recent_rows,
     tuple(earlier_witness.3, earlier_witness.4, earlier_witness.2) AS earlier_example,
     tuple(recent_witness.3, recent_witness.4, recent_witness.2) AS example
 FROM system.query_log

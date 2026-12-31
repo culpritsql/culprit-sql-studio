@@ -76,7 +76,9 @@
       "provider.clickhouse.replication.faults": "b7cfcaa510a4b4909bb0f4743a8c7d05e6336b49059b151d1e3fc5c6764effbf",
       "provider.clickhouse.replication.observed": "764e09ec598bd70a4878d2cd7164e421720caa3fa19f09b55b283c467717b300",
       "provider.clickhouse.table_summary": "12d4dcdaf90529c99adcd2324ac40ac6b68a0b32d75d39e30a5cb27a37a03a48",
-      "provider.clickhouse.verify": "4257f10964089be46263b039b8e839704d0709d8d5833e81679555a138f2dea7"
+      "provider.clickhouse.verify": "4257f10964089be46263b039b8e839704d0709d8d5833e81679555a138f2dea7",
+      "who.clickhouse.slow_view": "6566c3be53e737128aab707066209121d27c6fbb3f03a5acbfeb564b1a758c7d",
+      "who.clickhouse.slower_query": "3ead5332bc4205abcce07aed6344f5959206c5c022d5786636b4844517825d41"
     }
   },
   "incident.unanswered.clickhouse.long_request": "system.query_log tiene sus ejecuciones anteriores. Compare cuántas filas leyeron y cuánta memoria usaron.",
@@ -154,5 +156,7 @@
   "provider.clickhouse.replication.faults": "ClickHouse informó de una condición de replicación en {affected} réplicas locales.",
   "provider.clickhouse.replication.observed": "ClickHouse informó de {replicas} réplicas locales con {queued} tareas en cola.",
   "provider.clickhouse.table_summary": "El nodo {node} registró esta condición para {table} en {database}. El registro nativo {record} identifica el trabajo afectado.",
-  "provider.clickhouse.verify": "Lee la misma tabla del sistema en {node} y verifica que el trabajo posterior se complete correctamente."
+  "provider.clickhouse.verify": "Lee la misma tabla del sistema en {node} y verifica que el trabajo posterior se complete correctamente.",
+  "who.clickhouse.slow_view": "El tiempo de procesador de la vista no explica cuánto tardó. ClickHouse no indica qué esperaba.",
+  "who.clickhouse.slower_query": "Las filas que leyó la consulta no explican por qué se volvió más lenta. ClickHouse no indica cuál de sus servidores fue lento."
 }

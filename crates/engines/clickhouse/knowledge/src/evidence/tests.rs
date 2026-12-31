@@ -1,7 +1,8 @@
 use super::*;
 use crate::test_capture::{node_statement, sending_stop, task_of};
-use culprit_check_kit::incident_limit::Extent;
-use culprit_model::{ClientName, own_facts::ShareOwn};
+use culprit_check_kit::{incident_limit::Extent, named_parts::named_by};
+use culprit_model::{ClientName, derived_diagnosis::DerivedPartKind, own_facts::ShareOwn};
+use culprit_protocol::derived_diagnosis::responsibility::{Named, NamedPart, PartEvidence, PartName, StatementPart};
 
 fn failed_insert() -> ClickHouseFailure {
     serde_json::from_str(
@@ -338,6 +339,7 @@ fn a_run_that_another_log_names_is_the_one_of_its_id_that_was_there_then() {
         exception_code: 0,
         read_rows: 100,
         written_rows: 8,
+        cpu_us: None,
     });
     let at = source.started_us;
     let run = |started_us, ended_us| ClickHouseRequestIdentity { started_us, ended_us, ..source.request() };
@@ -459,20 +461,6 @@ fn a_stop_with_one_wrong_part_is_refused_whichever_it_is() {
     }
 }
 
-#[test]
-fn a_run_did_the_work_itself_if_the_processor_worked_on_it_for_half_of_its_time() {
-    let spent = |user: u64, system: u64| {
-        let profile = [("UserTimeMicroseconds", user), ("SystemTimeMicroseconds", system)];
-        let profile = profile.map(|(event, spent)| (event.to_owned(), spent)).into();
-        ClickHouseExecution { query_duration_ms: 1_000, profile, ..finished_run(&failed_insert()) }
-    };
-    assert!(spent(400_000, 100_000).used_the_processor());
-    assert!(spent(7_000_000, 0).used_the_processor(), "several of its threads worked at once");
-    assert!(!spent(399_999, 100_000).used_the_processor());
-    let nothing = ClickHouseExecution { query_duration_ms: 0, ..spent(0, 0) };
-    assert!(!nothing.used_the_processor());
-}
-
 fn finished_run(failure: &ClickHouseFailure) -> ClickHouseExecution {
     ClickHouseExecution {
         focus: failure.request(),
@@ -535,6 +523,7 @@ fn shared_execution_examples_and_views_keep_their_names_and_hide_an_unknown_exce
         exception_code: 0,
         read_rows: 100,
         written_rows: 8,
+        cpu_us: Some(700_000),
     });
     let mut failure = ClickHouseObservation::Failure(failure);
     assert!(view.is_valid());
@@ -766,8 +755,54 @@ fn slower(minutes: i64, more_ms: u64) -> ClickHouseDistributedRegression {
         recent_runs: runs,
         earlier_ms: runs * 1_000,
         recent_ms: runs * (1_000 + more_ms),
+        earlier_rows: runs * 500,
+        recent_rows: runs * 500,
         example: ("slow".into(), until_us - 10_000_000, until_us - 5_000_000),
         earlier_example: None,
+    }
+}
+
+#[test]
+fn a_slower_query_did_the_work_itself_only_if_its_servers_read_that_many_rows_more() {
+    let named = |more_rows: u64| {
+        let row = slower(15, 2_000);
+        let recent_rows = row.recent_rows * more_rows;
+        let row = ClickHouseObservation::DistributedRegression(ClickHouseDistributedRegression { recent_rows, ..row });
+        named_by(ClickHouseIncident::DistributedQueryRegression.declared().names, &row)
+    };
+    // Each run takes three times as long.
+    assert_eq!(named(3), [Named::Statement(StatementPart::DidTheWork)]);
+    assert_eq!(named(1), [], "one of the servers can have been slow");
+}
+
+#[test]
+fn a_slow_view_is_named_only_if_it_computed_for_at_least_half_of_its_time() {
+    let named = |cpu_us: Option<u64>| {
+        let row = ClickHouseObservation::ViewEvent(ClickHouseViewEvent {
+            node: "node".into(),
+            database: "demo".into(),
+            view_name: "demo.totals".into(),
+            view_target: "demo.sums".into(),
+            initial_query_id: "write".into(),
+            ended_us: 1_799_880_000_500_000,
+            view_duration_ms: 4_000,
+            outcome: "QueryFinish".into(),
+            exception_code: 0,
+            read_rows: 1,
+            written_rows: 1,
+            cpu_us,
+        });
+        assert_eq!(row.incident(), Some(ClickHouseIncident::SlowMaterializedView));
+        named_by(ClickHouseIncident::SlowMaterializedView.declared().names, &row)
+    };
+    let view = NamedPart {
+        kind: DerivedPartKind::Maintenance,
+        shown_by: PartEvidence::EngineReported,
+        name: PartName::new("demo.totals").on("demo.sums"),
+    };
+    assert_eq!(named(Some(2_000_000)), [Named::Part(view)]);
+    for slept in [Some(1_999_000), Some(0), None] {
+        assert_eq!(named(slept), [], "{slept:?}");
     }
 }
 

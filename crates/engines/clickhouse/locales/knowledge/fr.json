@@ -76,7 +76,9 @@
       "provider.clickhouse.replication.faults": "b7cfcaa510a4b4909bb0f4743a8c7d05e6336b49059b151d1e3fc5c6764effbf",
       "provider.clickhouse.replication.observed": "764e09ec598bd70a4878d2cd7164e421720caa3fa19f09b55b283c467717b300",
       "provider.clickhouse.table_summary": "12d4dcdaf90529c99adcd2324ac40ac6b68a0b32d75d39e30a5cb27a37a03a48",
-      "provider.clickhouse.verify": "4257f10964089be46263b039b8e839704d0709d8d5833e81679555a138f2dea7"
+      "provider.clickhouse.verify": "4257f10964089be46263b039b8e839704d0709d8d5833e81679555a138f2dea7",
+      "who.clickhouse.slow_view": "6566c3be53e737128aab707066209121d27c6fbb3f03a5acbfeb564b1a758c7d",
+      "who.clickhouse.slower_query": "3ead5332bc4205abcce07aed6344f5959206c5c022d5786636b4844517825d41"
     }
   },
   "incident.unanswered.clickhouse.long_request": "system.query_log contient ses exécutions précédentes. Comparez le nombre de lignes qu’elles ont lues et la mémoire qu’elles ont utilisée.",
@@ -154,5 +156,7 @@
   "provider.clickhouse.replication.faults": "ClickHouse a signalé une anomalie de réplication sur {affected} réplicas locaux.",
   "provider.clickhouse.replication.observed": "ClickHouse a signalé {replicas} réplicas locaux avec {queued} tâches en file d’attente.",
   "provider.clickhouse.table_summary": "Le nœud {node} a enregistré cette condition pour {table} dans {database}. L’enregistrement natif {record} identifie le travail concerné.",
-  "provider.clickhouse.verify": "Relisez la même table système sur {node} et vérifiez que les opérations suivantes se terminent sans erreur."
+  "provider.clickhouse.verify": "Relisez la même table système sur {node} et vérifiez que les opérations suivantes se terminent sans erreur.",
+  "who.clickhouse.slow_view": "Le temps processeur de la vue n’explique pas sa durée. ClickHouse ne dit pas ce qu’elle attendait.",
+  "who.clickhouse.slower_query": "Les lignes lues par la requête n’expliquent pas pourquoi elle est devenue plus lente. ClickHouse ne dit pas lequel de ses serveurs était lent."
 }

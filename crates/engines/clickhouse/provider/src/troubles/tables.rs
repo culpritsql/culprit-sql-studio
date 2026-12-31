@@ -175,7 +175,7 @@ pub(super) fn view_events(look: &Look) -> Vec<Value> {
             "node": NODE, "database": look.database(), "view_name": format!("{}.orders_by_day", look.database()),
             "view_target": format!("{}.days", look.database()), "initial_query_id": run.id, "ended_us": run.us().1,
             "view_duration_ms": if fails { 40 } else { slow_ms }, "outcome": outcome, "exception_code": code,
-            "read_rows": 4_096, "written_rows": if fails { 0 } else { 30 },
+            "read_rows": 4_096, "written_rows": if fails { 0 } else { 30 }, "cpu_us": if fails { 9_000 } else { slow_ms * 900 },
         })
     };
     // The others are quick, and nobody asks for them.
@@ -207,6 +207,8 @@ pub(super) fn distributed_regressions(look: &Look) -> Vec<Value> {
         "node": NODE, "database": look.database(), "family": FAMILY, "from_us": from.timestamp_micros(),
         "boundary_us": boundary.timestamp_micros(), "until_us": until.timestamp_micros(), "earlier_runs": earlier.len(),
         "recent_runs": recent.len(), "earlier_ms": sum(&earlier), "recent_ms": sum(&recent),
+        // As the query gets more rows, it needs that much longer.
+        "earlier_rows": sum(&earlier) * 1_000, "recent_rows": sum(&recent) * 1_000,
         "earlier_example": longest(&earlier), "example": longest(&recent),
     })]
 }

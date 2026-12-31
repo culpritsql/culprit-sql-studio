@@ -5,8 +5,8 @@ import type { DatabaseIdentity } from "./DatabaseIdentity";
 
 export type ClickHouseInvestigation = { target: DatabaseIdentity, request: ClickHouseRequestIdentity, 
 /**
- * Set if only another log names the run. Both times of `request` are then the one of its entry, and the log of queries
- * says when the run began and ended.
+ * If only another log names the run, both times of `request` are the one of its entry, and the log of queries says when
+ * the run began and ended.
  */
 mentioned?: ClickHouseMention, 
 /**

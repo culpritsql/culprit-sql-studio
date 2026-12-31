@@ -37,8 +37,9 @@ const INSERTS: &str = "The table is known. Which inserts made so many parts isn'
 const NETWORK: &str = "A server couldn't reach another one or Keeper. No query of this database does that.";
 /// What it says for a query that waited.
 const WAITED: &str = "ClickHouse says how long the query waited. It doesn't say which other query had what it needed.";
-const SLOW: &str =
-    "The log says how long the query took. It doesn't show that the query did this work itself, or what it waited for.";
+/// The log of views has the first two, and the one of queries says who ran the insert. Its database has the name of the
+/// test's connection.
+const VIEW: [&str; 5] = ["Maintenance is responsible: ", ".orders_by_day. It concerned ", HAD_IT, QUERY, BY];
 /// A query that did too much itself, and one that only had the trouble.
 const DID_IT: &str = "This statement is responsible for this work, which the server measured.";
 const HAD_IT: &str = "This statement waited, failed or was slow.";
@@ -284,7 +285,7 @@ const OF_A_RUN: &[Of<OfTables>] = &[
         "DistributedQueryRegression",
         OfTables::QueryGotSlower,
         "A distributed query family took longer on the coordinator",
-        &[SLOW, HAD_IT, QUERY, BY],
+        &[DID_IT, QUERY, BY],
     ),
     ("AsyncInsertFailure", OfTables::InsertsFailLater, "An asynchronous insert failed", &[FAILED, HAD_IT, QUERY, BY]),
     (
@@ -297,7 +298,7 @@ const OF_A_RUN: &[Of<OfTables>] = &[
         "SlowMaterializedView",
         OfTables::ViewIsSlow,
         "A materialized view took at least one second to process an insert",
-        &[DID_IT, QUERY, BY],
+        &VIEW,
     ),
 ];
 

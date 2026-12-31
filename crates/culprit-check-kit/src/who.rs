@@ -98,11 +98,6 @@ pub const SLOWER_STATEMENT: Responsibility = Responsibility::OneOf {
     unknown: || message!("view.case.who.slower_statement"),
 };
 
-/// A statement is slow, or slower than before. The server says by how much, and not whether its own work or somebody else is
-/// the reason.
-pub const SLOW_STATEMENT: Responsibility =
-    Responsibility::Unnamed { missing: || message!("view.case.who.slow_statement") };
-
 /// The history of a statement says that its runs were stopped or failed. It has no error, so it can name a session that held
 /// the statement up in that time, and nothing confirms that this is why the runs failed. The work of the statement itself
 /// doesn't explain it either.

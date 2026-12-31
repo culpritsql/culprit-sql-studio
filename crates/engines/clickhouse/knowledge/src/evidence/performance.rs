@@ -100,11 +100,4 @@ impl ClickHouseExecution {
             }
             && super::validation::valid_profile(&self.profile)
     }
-
-    /// Whether the processor worked on it for at least half of the time that it took. All its threads together count.
-    pub(crate) fn used_the_processor(&self) -> bool {
-        let spent_us = |event| self.profile.get(event).copied().unwrap_or_default();
-        let cpu_us = spent_us("UserTimeMicroseconds").saturating_add(spent_us("SystemTimeMicroseconds"));
-        cpu_us > 0 && cpu_us / 1_000 >= self.query_duration_ms / 2
-    }
 }

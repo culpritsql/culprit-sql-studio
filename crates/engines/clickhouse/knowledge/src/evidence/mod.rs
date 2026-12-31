@@ -470,16 +470,29 @@ pub struct ClickHouseQueryFamily {
     pub bytes_read: u64,
     pub rows_returned: u64,
 }
-/// What another log than the one of queries says about a run.
+/// What the row that leads to a run says about it.
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_clickhouse_portable::ID)]
 pub enum ClickHouseMention {
-    /// The server did something for it.
+    /// Another log than the one of queries says that the server did something for it.
     Ran,
-    /// The server can't read the rows that it sent.
+    /// Another log says that the server can't read the rows that it sent.
     SentMalformedRows,
+    /// The log of queries says that its query got slower because each run read more rows.
+    ReadMoreRows,
+}
+impl ClickHouseMention {
+    /// Whether the query itself did what is wrong.
+    pub(crate) fn blames_the_query(self) -> bool {
+        matches!(self, Self::SentMalformedRows | Self::ReadMoreRows)
+    }
+
+    /// Whether the row has only its own time and not those of the run.
+    fn is_in_another_log(self) -> bool {
+        matches!(self, Self::Ran | Self::SentMalformedRows)
+    }
 }
 
 /// Another log can have its entry some time before the run ends, or just after it.
@@ -493,8 +506,8 @@ const LONGEST_BEFORE_A_MENTION_US: i64 = 60 * 1_000_000;
 pub struct ClickHouseInvestigation {
     pub target: DatabaseIdentity,
     pub request: ClickHouseRequestIdentity,
-    /// Set if only another log names the run. Both times of `request` are then the one of its entry, and the log of queries
-    /// says when the run began and ended.
+    /// If only another log names the run, both times of `request` are the one of its entry, and the log of queries says when
+    /// the run began and ended.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub mentioned: Option<ClickHouseMention>,
@@ -527,7 +540,7 @@ impl ClickHouseInvestigation {
     /// When the run that is asked for can have begun, and when it can have ended.
     pub fn times(&self) -> [RangeInclusive<i64>; 2] {
         let ClickHouseRequestIdentity { started_us, ended_us, .. } = self.request;
-        if self.mentioned.is_none() {
+        if !self.mentioned.is_some_and(ClickHouseMention::is_in_another_log) {
             return [started_us..=started_us, ended_us..=ended_us];
         }
         let earliest = ended_us.saturating_sub(LONGEST_BEFORE_A_MENTION_US).max(0);

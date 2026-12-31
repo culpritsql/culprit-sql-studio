@@ -208,8 +208,15 @@ pub const SLOW_MATERIALIZED_VIEW: ClickHouseKind = ClickHouseKind {
     opened_by: crate::questions::OPERATIONAL,
     asks: RECORDED_EXECUTION,
     limit: IncidentLimit::SAME_EVENT,
-    responsible: who::SLOW_QUERY,
-    names: &[],
+    responsible: who::SLOW_VIEW,
+    names: &[Names::Part {
+        kind: DerivedPartKind::Maintenance,
+        shown_by: PartEvidence::EngineReported,
+        name: |row| {
+            let ClickHouseObservation::ViewEvent(row) = row else { return None };
+            row.did_the_work().then(|| PartName::new(&row.view_name).on(&row.view_target))
+        },
+    }],
     over: IncidentRecovery::Listed(AfterRestart::GoesOn),
     shown_by: |row| {
         let ClickHouseObservation::ViewEvent(row) = row else { return None };
@@ -219,7 +226,7 @@ pub const SLOW_MATERIALIZED_VIEW: ClickHouseKind = ClickHouseKind {
         title: || message!("provider.clickhouse.incident.view_slow.title"),
         next_step: || message!("provider.clickhouse.incident.view_slow.followup"),
         severity: Severity::Medium,
-        own_work: ItsOwnWork::IfItsRunSaysSo,
+        own_work: ItsOwnWork::No,
     },
 };
 
@@ -228,8 +235,11 @@ pub const DISTRIBUTED_QUERY_REGRESSION: ClickHouseKind = ClickHouseKind {
     opened_by: crate::questions::OPERATIONAL,
     asks: RECORDED_EXECUTION,
     limit: IncidentLimit::SLOWER,
-    responsible: who::SLOW_QUERY,
-    names: &[],
+    responsible: who::SLOWER_QUERY,
+    names: &[Names::Statement(|row| {
+        let ClickHouseObservation::DistributedRegression(row) = row else { return None };
+        row.part_of_the_query()
+    })],
     over: IncidentRecovery::Listed(AfterRestart::GoesOn),
     shown_by: |row| {
         let ClickHouseObservation::DistributedRegression(row) = row else { return None };
@@ -239,6 +249,6 @@ pub const DISTRIBUTED_QUERY_REGRESSION: ClickHouseKind = ClickHouseKind {
         title: || message!("provider.clickhouse.incident.regression.title"),
         next_step: || message!("provider.clickhouse.incident.regression.followup"),
         severity: Severity::Medium,
-        own_work: ItsOwnWork::IfItsRunSaysSo,
+        own_work: ItsOwnWork::No,
     },
 };

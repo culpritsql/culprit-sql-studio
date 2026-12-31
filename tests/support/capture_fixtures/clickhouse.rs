@@ -197,6 +197,7 @@ pub fn clickhouse_incident_capture() -> (CollectionDescription, Vec<TelemetryRec
         exception_code: 6,
         read_rows: 1,
         written_rows: 0,
+        cpu_us: None,
     });
     let SourceObservation::Snapshot { snapshot: header, .. } = &mut source.observation else { panic!() };
     header.records += 1;
