@@ -9,11 +9,11 @@ mod fixture;
 mod incidents;
 mod measurements;
 mod plans;
-pub mod profile;
 mod reports;
 
 pub use anybody::ANYBODY;
 pub use counted::counted_for;
+pub use culprit_model::test_support::profile;
 pub use fixture::{FixtureScan, ScanFixture};
 pub use incidents::{
     between_two_reads, extents, opens_from_its_limit_on, saved_cases, saved_conditions, saved_incidents, saved_signals,

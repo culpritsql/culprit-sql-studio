@@ -1,6 +1,6 @@
-//! A synthetic engine that supports every shared check. No production profile is installed.
+//! A made-up engine that supports every shared check. No production profile is installed.
 
-use culprit_model::{
+use crate::{
     CleanupEvidence, ConstraintValidation, Dialect, Engine, EngineAbilities, EngineId, IndexState,
     IndexWriteAccounting, LockCapture, LockHistory, MeasurementScope, PartitionTail, PlanningStep, ProductDescriptor,
     Profile, QueryFamilyGrouping, ReadUnit, ReferencedKeyLockKind, ReplicaLagKind, Roster, SessionIdFormat,
@@ -34,7 +34,7 @@ pub fn sharded_engine() -> Engine {
 struct FixtureDialect;
 
 impl Dialect for FixtureDialect {
-    fn quote(&self, ident: &str) -> Result<String, culprit_model::dialect::EmptyIdentifier> {
+    fn quote(&self, ident: &str) -> Result<String, crate::dialect::EmptyIdentifier> {
         GRAMMAR.quote_strict(ident)
     }
 }
@@ -84,7 +84,7 @@ pub static QUALIFIED_PROFILE: Profile =
     Profile { id: &QUALIFIED_ID, grammar: &QUALIFIED_GRAMMAR, reporting: &QUALIFIED_REPORTING, ..PROFILE };
 
 static CONNECTION: ConnectionProfile = ConnectionProfile {
-    display: culprit_model::profile::ConnectionDisplay::STANDARD,
+    display: crate::profile::ConnectionDisplay::STANDARD,
     selection_aliases: &[],
     connection_options: &[],
     ignored_connection_options: &[],
@@ -95,7 +95,7 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
     session_advice: |_| None,
     connect: ConnectValues {
         choice: "Fixture",
-        file: Some(&culprit_model::profile::FileConnection {
+        file: Some(&crate::profile::FileConnection {
             extensions: &["fixture"],
             prefix: "fixture:",
             prefixed_path: |input| input.strip_prefix("fixture:"),
@@ -112,7 +112,7 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
     waiting_state: "active",
     validates_statements_on_server: false,
     server_read_statements: &["SELECT"],
-    authentication: Some(&culprit_model::profile::ConnectionAuthentication {
+    authentication: Some(&crate::profile::ConnectionAuthentication {
         password_supported: false,
         none_supported: true,
         aws_iam_token_supported: false,
@@ -143,10 +143,10 @@ static PLAN: PlanProfile = PlanProfile {
     plan_export_flavor_labels: &[],
     coverage_wording: PlanCoverageWording { generic_override: None, regular: None },
     leading_wildcard_advice: None,
-    non_sargable_advice: |_| culprit_model::i18n::Message::from(""),
+    non_sargable_advice: |_| crate::i18n::Message::from(""),
     statistics_advice: None,
     spill_advice: None,
-    query_work: &culprit_model::PlanQueryWork::NONE,
+    query_work: &crate::PlanQueryWork::NONE,
     unsupported_format: None,
     deadlock_retry_detail: None,
     dialect: &FixtureDialect,
@@ -178,7 +178,7 @@ static PLAN: PlanProfile = PlanProfile {
     plan_prop_enums: &[],
     plan_fact_enums: &[],
     plan_fact_catalog_keys: &[],
-    plan_text_syntax: culprit_model::plan::PlanTextSyntax::None,
+    plan_text_syntax: crate::plan::PlanTextSyntax::None,
     plan_sensitive_operators: &[],
     plan_synthetic_targets: &[],
     plan_table_operators: &[],
@@ -196,7 +196,7 @@ static CATALOG: CatalogProfile = CatalogProfile {
     default_setting_values: &[],
     database_setting: |_, _, _| None,
     supports_online_rebuild: |_| false,
-    refresh_statistics: |_, _| culprit_model::Fix { summary: String::new(), sql: None, cost: None },
+    refresh_statistics: |_, _| crate::Fix { summary: String::new(), sql: None, cost: None },
     index_advice_sources: |_, _| None,
     metadata_only_type_widening: |_, _, _, _| false,
     force_plan_sql: |_, _| None,
@@ -264,7 +264,7 @@ pub const fn capabilities(requires_sharding_for_index_catalog: bool) -> Capabili
 
 static REPORTING: ReportingProfile = reporting();
 
-pub(crate) const fn reporting() -> ReportingProfile {
+pub const fn reporting() -> ReportingProfile {
     ReportingProfile {
         unavailable_wait_categories: None,
         query_family_grouping: Some(QueryFamilyGrouping::CachedStatements),
@@ -291,9 +291,9 @@ pub(crate) const fn reporting() -> ReportingProfile {
         },
         wait_sampling: None,
         signal_scope: |_, _| MeasurementScope::Database,
-        native_readings: Some(&culprit_model::profile::NativeReadingPresentation {
+        native_readings: Some(&crate::profile::NativeReadingPresentation {
             signal_rules: &[],
-            check_words: &culprit_model::CheckWords::NONE,
+            check_words: &crate::CheckWords::NONE,
             constraints: Some(&ConstraintGuidance {
                 title: FIXTURE_KEY,
                 title_many: FIXTURE_KEY,
@@ -336,20 +336,20 @@ pub(crate) const fn reporting() -> ReportingProfile {
         idle_in_transaction_prevention_advice: TextSpec { key: FIXTURE_KEY, args: &[] },
         prepared_transaction_advice: None,
         reader_lock_advice: None,
-        session_activity: culprit_model::profile::default_session_activity,
-        blocking_lock_kind: culprit_model::profile::no_lock_kind,
-        is_lock_wait_type: culprit_model::profile::no_wait_match,
-        is_reader_lock_wait: culprit_model::profile::no_wait_match,
+        session_activity: crate::profile::default_session_activity,
+        blocking_lock_kind: crate::profile::no_lock_kind,
+        is_lock_wait_type: crate::profile::no_wait_match,
+        is_reader_lock_wait: crate::profile::no_wait_match,
         start_times_round_to_ms: 0,
-        lock_can_belong_to_session: culprit_model::profile::no_session_lock,
+        lock_can_belong_to_session: crate::profile::no_session_lock,
         wait_log_category_meaning: TextSpec { key: FIXTURE_KEY, args: &[] },
         wait_log_category_gist: TextSpec { key: FIXTURE_KEY, args: &[] },
         explain_aggregate_run_variation: false,
         retains_statement_family_entries: false,
-        monitoring: culprit_model::MonitoringProfile::EMPTY,
-        is_public_progress_phase: culprit_model::profile::no_public_progress_text,
-        is_public_progress_phase_basis: culprit_model::profile::no_public_progress_text,
-        is_public_progress_wait: culprit_model::profile::no_public_progress_text,
+        monitoring: crate::MonitoringProfile::EMPTY,
+        is_public_progress_phase: crate::profile::no_public_progress_text,
+        is_public_progress_phase_basis: crate::profile::no_public_progress_text,
+        is_public_progress_wait: crate::profile::no_public_progress_text,
     }
 }
 
@@ -399,16 +399,16 @@ pub const fn base_grammar() -> GrammarProfile {
         predicate_case: PredicateCase::FoldAll,
         bare_predicate_keywords: &[],
         reserved_identifiers: &[],
-        regular_identifier: culprit_model::dialect::RegularIdentifier::ASCII_WORD,
-        dollar_quote: culprit_model::dialect::DollarQuote::Disabled,
+        regular_identifier: crate::dialect::RegularIdentifier::ASCII_WORD,
+        dollar_quote: crate::dialect::DollarQuote::Disabled,
         as_dollar_routine_bodies: false,
         unicode_quotes: None,
         parenthesized_parameter_prefixes: b"",
         e_prefixed_string_escapes: false,
         escape_string_continuation_space: b"",
-        hash_line_comment: culprit_model::dialect::HashLineComment::Disabled,
+        hash_line_comment: crate::dialect::HashLineComment::Disabled,
         slash_line_comments: false,
-        line_comment_end: culprit_model::dialect::LineCommentEnd::Lf,
+        line_comment_end: crate::dialect::LineCommentEnd::Lf,
         read_dash_comment: DashCommentRule::Always,
         span_dash_comment: DashCommentRule::Always,
         nested_block_comments: false,

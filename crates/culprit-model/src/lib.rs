@@ -251,6 +251,10 @@ pub mod json_changes;
 #[doc(hidden)]
 pub mod lookup_observer;
 
+#[cfg(all(feature = "native-profile", feature = "test-support"))]
+#[doc(hidden)]
+pub mod test_support;
+
 /// Shares the native lookup witness with roster and profile probes. Production
 /// builds have no counters, and the empty call inlines away.
 #[doc(hidden)]
