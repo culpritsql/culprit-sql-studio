@@ -3,134 +3,20 @@
 use super::*;
 use crate::{
     activity::reads::held::database_context::fixture::epoch_fields,
-    capture_recipes::CaptureLimit,
-    row::{NativeRow, Val, replace},
-    session::{FrozenDeclaration, Opening, ReadResult, SqlServerSession},
-    sql_parameter::SqlParameter,
+    row::Val,
+    session::Opening,
     test_support::{
-        self,
-        recorded::{Asked, OnlyRead, Recorded},
+        played::{Says, Session, counts, opening_of, take},
+        recorded::{OnlyRead, Recorded},
         saved::{Fact, Source},
     },
 };
-use culprit_model::{Result, SourceState, error::SourceRefusal};
-use culprit_protocol::{
-    CollectionBudget, CollectionSubject, NativeReadContext, SourcePartition, SourceShutdown,
-    collector_fleet::MissingIdentity, recipes::ReadUse,
-};
+use culprit_model::{SourceState, error::SourceRefusal};
+use culprit_protocol::{CollectionSubject, NativeReadContext, SourcePartition, collector_fleet::MissingIdentity};
 use std::{ops::Range, pin::Pin};
 
-/// What the server says in these statements, instead of what it recorded.
-#[derive(Clone)]
-struct Says(Range<usize>, &'static str, Val);
-
-/// The statements of one capture. The server and the connection can change while they go.
-struct Session<'a> {
-    server: &'a Recorded,
-    asked: Asked,
-    /// `None` if nobody knows which connection it is.
-    generation: Option<u64>,
-    /// After so many statements the connection is lost, and the next one gets another.
-    lost_after: usize,
-    says: Vec<Says>,
-    /// Whether a row had one of these columns.
-    said: bool,
-}
-
-impl<'a> Session<'a> {
-    fn new(server: &'a Recorded) -> Self {
-        Self { server, asked: Asked::default(), generation: Some(1), lost_after: usize::MAX, says: vec![], said: false }
-    }
-
-    fn saying(server: &'a Recorded, says: impl IntoIterator<Item = Says>) -> Self {
-        Self { says: says.into_iter().collect(), ..Self::new(server) }
-    }
-
-    fn sent(&self) -> usize {
-        self.asked.sent.len()
-    }
-}
-
-#[async_trait::async_trait]
-impl SqlServerSession for Session<'_> {
-    fn declared_use(&self) -> ReadUse {
-        ReadUse::EVERYTHING
-    }
-
-    fn engine(&self) -> culprit_model::Engine {
-        test_support::engine()
-    }
-
-    async fn query(&mut self, sql: &str, parameters: Vec<SqlParameter>, limit: usize) -> ReadResult<Vec<NativeRow>> {
-        Ok(self.query_results(sql, parameters, &[limit]).await?.remove(0))
-    }
-
-    async fn query_results(
-        &mut self,
-        sql: &str,
-        parameters: Vec<SqlParameter>,
-        limits: &[usize],
-    ) -> ReadResult<Vec<Vec<NativeRow>>> {
-        let statement = self.sent();
-        if statement == self.lost_after {
-            self.generation = self.generation.map(|lost| lost + 1);
-        }
-        let mut results = self.server.answer(&mut self.asked, None, sql, &parameters, limits)?;
-        for Says(_, column, value) in self.says.iter().filter(|says| says.0.contains(&statement)) {
-            for row in results.iter_mut().flatten() {
-                self.said |= row.get(column).is_some();
-                *row = replace(row, &[(column, value.clone())]);
-            }
-        }
-        Ok(results)
-    }
-
-    fn queries(&self) -> u32 {
-        self.sent() as u32
-    }
-
-    fn connection_generation(&self) -> Option<u64> {
-        self.generation.filter(|_| self.sent() != self.lost_after)
-    }
-
-    async fn close(&mut self) -> SourceShutdown {
-        SourceShutdown::Quiescent
-    }
-}
-
-/// A capture that its server answered.
-struct Taken<Frame> {
-    frame: Frame,
-    /// How many statements it took, before the server had to prove itself again.
-    statements: usize,
-    confirmed: Result<bool>,
-}
-
 fn opening<R: Listed>(server: &Recorded) -> Opening {
-    let (CaptureLimit::Source(bound) | CaptureLimit::Inclusive(bound) | CaptureLimit::List(bound)) = R::RECIPE.limit;
-    Opening {
-        subject: server.subject.clone(),
-        budget: bound(&CollectionBudget::default()),
-        host: "fixture.invalid".into(),
-        port: 1433,
-        approval: None,
-    }
-}
-
-async fn take<Request: FrozenRequest>(
-    request: Request,
-    opening: Opening,
-    io: &mut Session<'_>,
-) -> Result<Taken<<Request::Capture as FrozenDeclaration>::Frame>> {
-    let mut capture = request.capture(opening)?;
-    let frame = capture.observe(io).await?;
-    let statements = io.sent();
-    Ok(Taken { frame, statements, confirmed: capture.verify(io).await })
-}
-
-/// Whether somebody may publish the rows.
-fn counts<Frame>(taken: &Result<Taken<Frame>>) -> bool {
-    matches!(taken, Ok(Taken { confirmed: Ok(true), .. }))
+    opening_of(R::RECIPE.limit, server)
 }
 
 type Played = Pin<Box<dyn Future<Output = ()>>>;

@@ -2,6 +2,9 @@
 use super::*;
 use crate::session::FrozenRequest;
 
+mod histories;
+mod own;
+mod pages;
 mod played;
 #[ts_rs::writer]
 mod texts;
