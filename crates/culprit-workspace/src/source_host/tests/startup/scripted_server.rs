@@ -363,6 +363,10 @@ impl Server {
             ("local_started_ticks", Val::Int(50)),
         ];
         changed.extend(of_copy.into_iter().filter(|(name, _)| self.is_copy() && has(name)));
+        if self.edition != AZURE && !self.is_copy() && has("replica_id") {
+            // Only Azure SQL Database says which of its copies answers.
+            changed.push(("replica_id", Val::Null));
+        }
         let hidden = self.lacks.map(|right| match right {
             Right::SeeTasks => ("task_visibility", Val::Bool(false)),
             Right::SeePages => ("page_permission", Val::Int(0)),
@@ -377,6 +381,12 @@ impl Server {
             // Every row that names the server says the same about it.
             let named = server.columns().filter(|(name, _)| ["edition", "major", "server_version"].contains(name));
             changed.extend(named.map(|(name, value)| (name, value.clone())));
+        }
+        // Only Hyperscale has page servers. Every row that names the database says whether a request counts its reads there.
+        const PAGE_SERVERS: &str = "request_page_server_read_capability";
+        if has("database_wide") || has(PAGE_SERVERS) {
+            let tier = self.runs_on.as_ref().map_or("Hyperscale", |runs_on| runs_on.tier);
+            changed.push((PAGE_SERVERS, Val::Int(i64::from(self.edition == AZURE && tier == "Hyperscale"))));
         }
         let its_name = scripted::metadata_of(self.edition);
         if has("machine_name") && has("major") {
@@ -617,7 +627,7 @@ impl Server {
             // Which database this is, for a read that isn't about a running session.
             0 if sql.contains("sys.dm_user_db_resource_governance") => vec![context],
             // A question about a plan goes on after a refused statement, and then its script is gone.
-            0 if sql == Detail::ThreadProfiles.query() => vec![profile::layout(true, true)],
+            0 if sql == Detail::ThreadProfiles.query() => vec![self.row(&profile::layout(true, true), now)],
             0 if sql == RECORDING_SQL => {
                 vec![NativeRow::of(&[("actual_state_desc", text("READ_WRITE"))])]
             }

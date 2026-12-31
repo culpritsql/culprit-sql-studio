@@ -33,7 +33,7 @@ impl RecordedReads {
     /// Those that the collector asks such a server by itself.
     pub(super) fn of(edition: i64, watched: &CollectionSubject) -> Self {
         let mut all = Self { reads: vec![], senders: BTreeMap::new(), proofs: BTreeMap::new() };
-        let is_asked = |read: &&CaptureRead| read.purpose == RecipePurpose::Baseline && read.builtin_safety;
+        let is_asked = |read: &&CaptureRead| read.purpose.serves(RecipePurpose::Baseline) && read.builtin_safety;
         for read in DECLARED.iter().filter(is_asked).filter(|read| read.subjects.iter().any(|one| one.accepts(watched)))
         {
             let is_it = |server: &Recorded| server.product.edition() == edition && server.subject == *watched;
@@ -126,10 +126,16 @@ fn healthy(rows: Vec<NativeRow>) -> Vec<NativeRow> {
         &[("is_suspended", Val::Int(0)), ("suspend_reason", Val::Null), ("native_suspend_reason", Val::Null)];
     const SCHEDULER: &[(&str, Val)] = &[("work_queue_count", Val::Int(0))];
     const DAMAGED: &[(&str, Val)] = &[("pages", Val::Null), ("count", Val::Int(0)), ("last_native_at", Val::Null)];
+    const TASK: &[(&str, Val)] = &[
+        ("user_allocated_pages", Val::Int(0)),
+        ("internal_allocated_pages", Val::Int(0)),
+        ("internal_deallocated_pages", Val::Int(0)),
+    ];
     let is_a_failure = |row: &NativeRow| cell(row, "oom_cause").is_some();
     let is_an_event = |row: &NativeRow| cell(row, "file_offset").is_some() && cell(row, "event_xml").is_some();
     let well = |row: NativeRow| {
-        let own = [QUEUE, COPY, SCHEDULER, DAMAGED].into_iter().find(|columns| cell(&row, columns[0].0).is_some());
+        let own =
+            [QUEUE, COPY, SCHEDULER, DAMAGED, TASK].into_iter().find(|columns| cell(&row, columns[0].0).is_some());
         own.map_or(row.clone(), |columns| replace(&row, columns))
     };
     rows.into_iter().filter(|row| !is_a_failure(row) && !is_an_event(row)).map(well).collect()

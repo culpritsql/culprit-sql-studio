@@ -1,11 +1,5 @@
-//! The kinds of incidents that only one engine has and no test causes in a running collector yet, with the reason.
-//! `dev/budgets.toml` counts them, and that number only goes down.
+//! The kinds of incidents that only one engine has and no test causes in a running collector yet, with the reason. There is
+//! none. `dev/budgets.toml` counts them, and that number only goes down.
 use culprit_model::EngineId;
-use culprit_portable_roster::engine_ids::MSSQL;
 
-pub(super) const WITHOUT_A_PROOF: &[(EngineId, &str, &[&str])] = &[(
-    MSSQL,
-    "Its read is only asked as a question about an old transaction, and Core looks for incidents only in the answers that \
-     nobody asked for. So it never opens.",
-    &["TemporarySpace"],
-)];
+pub(super) const WITHOUT_A_PROOF: &[(EngineId, &str, &[&str])] = &[];

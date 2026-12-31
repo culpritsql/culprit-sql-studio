@@ -23,10 +23,11 @@ struct Runs {
 impl Runs {
     /// How often somebody asked, and everything that a person reads.
     async fn told(self) -> (usize, String) {
-        // The report comes 18 seconds after the trouble has begun, and the collector asks 2 seconds later. Both move by a
+        // The report comes 20 seconds after the trouble has begun, and the collector asks 2 seconds later. Both move by a
         // second when the schedule gets another read.
         let mut reported = where_the_start_is_hidden(a_transaction_stays_open());
-        let between = clock::now() + reported.each() + TimeDelta::milliseconds(18_500);
+        let each = reported.each();
+        let between = clock::now() + each + TimeDelta::milliseconds(20_500);
         let runs_on = reported.server.runs_on.as_mut().unwrap();
         runs_on.tier = self.tier;
         runs_on.connected = (self.connected)(between);
@@ -35,10 +36,12 @@ impl Runs {
         let (collector, _) = reported.collected().await;
 
         let investigated = collector.servers.lock().unwrap()[SHOP].investigated.clone();
-        let asked: BTreeSet<_> =
-            investigated.iter().filter(|(recipe, _)| *recipe == TASK_SPACE).map(|(_, at)| *at).collect();
-        let after: Vec<_> = asked.iter().map(|at| (*at - between).num_milliseconds()).collect();
-        assert!(after.first().is_some_and(|ms| (1..2_000).contains(ms)), "asked {after:?} ms after that moment");
+        let read = investigated.iter().filter(|(recipe, _)| *recipe == TASK_SPACE);
+        let read: BTreeSet<_> = read.map(|(_, at)| (*at - between).num_milliseconds()).collect();
+        // The schedule sends the same read every five minutes. A question comes seconds after a report.
+        let follows_a_report = |ms: &&i64| (1..2_000).contains(&ms.rem_euclid(each.as_millis() as i64));
+        let asked: Vec<_> = read.iter().filter(follows_a_report).copied().collect();
+        assert!(asked.first().is_some_and(|ms| (1..2_000).contains(ms)), "read {read:?} ms after that moment");
         (asked.len(), printed(&collector.told_about(SHOP, 5).await))
     }
 }

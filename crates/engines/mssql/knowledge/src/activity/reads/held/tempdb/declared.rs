@@ -43,7 +43,7 @@ impl DeclaredRecipe for TaskSpace {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.task-space"),
         version: 8,
-        purpose: RecipePurpose::Investigation,
+        purpose: RecipePurpose::Both,
         subjects: &[RecipeSubject::Database],
         editions: &[],
         rights: rights::SERVER_STATE,
@@ -51,7 +51,7 @@ impl DeclaredRecipe for TaskSpace {
         parts: &[MODULE_NAMES],
         limit: CaptureLimit::Source(bounded_budget),
         cost: Cost::Measured(USES),
-        repeats: Repeats::WhenAsked,
+        repeats: Repeats::EverySeconds(300),
         on_standby: OnStandby::Answers,
         builtin_safety: true,
         measured_profile: false,

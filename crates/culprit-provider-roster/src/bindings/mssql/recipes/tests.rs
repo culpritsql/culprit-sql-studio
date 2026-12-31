@@ -935,7 +935,7 @@ fn a_list_and_a_single_catalog_read_each_have_a_limit_and_a_stricter_caller_keep
 }
 
 #[test]
-fn catalog_baseline_purpose_does_not_reclassify_any_existing_focused_or_source_read_recipe() {
+fn only_the_read_of_the_tasks_space_is_a_question_and_also_repeated_by_itself() {
     let declarations = declarations();
     let focused = declarations
         .iter()
@@ -948,7 +948,11 @@ fn catalog_baseline_purpose_does_not_reclassify_any_existing_focused_or_source_r
         .collect::<Vec<_>>();
     assert!(!focused.is_empty());
     for recipe in focused {
-        assert_eq!(recipe.purpose, RecipePurpose::Investigation, "{}", recipe.id);
+        let purpose = match recipe.id.as_str() {
+            "mssql.task-space" => RecipePurpose::Both,
+            _ => RecipePurpose::Investigation,
+        };
+        assert_eq!(recipe.purpose, purpose, "{}", recipe.id);
         let builtin = builtin_safety::builtin_safety_ids().contains(recipe.id.as_str());
         assert_eq!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)), builtin, "{}", recipe.id);
     }

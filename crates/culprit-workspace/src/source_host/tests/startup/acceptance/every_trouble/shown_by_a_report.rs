@@ -35,7 +35,8 @@ pub(super) struct Reported {
     /// The rows of the healthy server in the answer to one statement, and what they are at this moment.
     shows: fn(&str, Vec<NativeRow>, Moment) -> Vec<NativeRow>,
     title: &'static str,
-    who: &'static str,
+    /// Each of these.
+    who: &'static [&'static str],
     /// So many reports show it before it's over.
     pub(super) lasts: u32,
     /// So many quiet reports it takes until its incident ends.
@@ -80,8 +81,10 @@ each_alone![
                 vec![replace(&memory_failures::reads::fixture::row(), &changes)]
             },
             title: "SQL Server ran out of memory",
-            who: "A limit of the service is responsible: committed_memory_target_mb. It was 8192 MB at that time. 8190 MB of \
-                  it was in use.",
+            who: &[
+                "A limit of the service is responsible: committed_memory_target_mb. It was 8192 MB at that time. 8190 MB \
+                    of it was in use.",
+            ],
             lasts: 1,
             quiet: 1,
         }
@@ -107,7 +110,7 @@ each_alone![
                 rows.into_iter().map(|row| if is_it(&row) { replace(&row, &stopped) } else { row }).collect()
             },
             title: "Data movement is suspended on local availability replica",
-            who: "Maintenance is responsible: SUSPEND_FROM_REDO",
+            who: &["Maintenance is responsible: SUSPEND_FROM_REDO"],
             lasts: 1,
             quiet: 1,
         }
@@ -135,8 +138,10 @@ each_alone![
                 rows.into_iter().map(|row| if is_it(&row) { replace(&row, &listed) } else { row }).collect()
             },
             title: "shop has damaged pages",
-            who: "Damaged pages come from the storage, the memory or the operating system. No session and no statement is \
-                  responsible for them.",
+            who: &[
+                "Damaged pages come from the storage, the memory or the operating system. No session and no statement is \
+                    responsible for them.",
+            ],
             lasts: 1,
             quiet: 1,
         }
@@ -144,6 +149,30 @@ each_alone![
     (cleanup_boundary, a_transaction_stays_open()),
     (cleanup_boundary_on_azure, on_azure(a_transaction_stays_open())),
     (cleanup_boundary_where_the_start_is_hidden, where_the_start_is_hidden(a_transaction_stays_open())),
+    // One report is enough. The first of the two tasks of session 42 takes the last page that it needs for a gibibyte.
+    (temporary_space, {
+        let mut server = Server::new(SHOP, vec![]);
+        server.edition = ENTERPRISE;
+        Reported {
+            kind: "TemporarySpace",
+            server,
+            shows: |_, mut rows, at| {
+                let pages = match at.stage() {
+                    Stage::BelowTheLimit => A_GIBIBYTE - 1,
+                    Stage::Lasts => A_GIBIBYTE,
+                    Stage::Over => return rows,
+                };
+                if let Some(task) = rows.first_mut().filter(|row| cell(row, "user_allocated_pages").is_some()) {
+                    *task = replace(task, &[("user_allocated_pages", Val::Int(pages))]);
+                }
+                rows
+            },
+            title: "A task held a lot of space in tempdb",
+            who: &["Session 42"],
+            lasts: 1,
+            quiet: 1,
+        }
+    }),
     // Only the reports of a whole server show this queue. They count who waits at each scheduler and don't know for how
     // long, so five tasks open it if the next report finds as many. Session 42 has a worker.
     (worker_queue, {
@@ -175,7 +204,7 @@ each_alone![
                 rows
             },
             title: "Which observed work held workers",
-            who: "Session 42",
+            who: &["Session 42"],
             lasts: 2,
             // A wait can come back within fifteen minutes.
             quiet: 4,
@@ -199,7 +228,7 @@ each_alone![
                     .collect()
             },
             title: "SQL Server Agent job nightly-report failed in history record 1004.",
-            who: "Job nightly-report is responsible.",
+            who: &["Job nightly-report is responsible."],
             lasts: 1,
             quiet: 1,
         }
@@ -229,6 +258,10 @@ pub(super) fn kinds() -> BTreeSet<&'static str> {
 const HOLDS_CLEANUP: &str =
     "Tempdb question: which native contributors are visible alongside this recorded cleanup boundary?";
 pub(super) const TASK_SPACE: &str = "mssql.task-space";
+/// The schedule has this read too. Only the answer to the question says when it looked at the tasks.
+const ITS_QUESTION_WAS_ANSWERED: &str = "Task observation: ";
+/// So many pages of 8 KB.
+const A_GIBIBYTE: i64 = (1 << 30) / 8_192;
 const FILLS_TEMPDB: &str = "SELECT value FROM dbo.orders WHERE id=42";
 
 /// Session 42 has begun a transaction half an hour ago, and still hasn't ended it.
@@ -238,7 +271,7 @@ pub(super) fn a_transaction_stays_open() -> Reported {
         server: with_an_open_transaction(),
         shows: |sql, rows, at| open_for_half_an_hour(sql, rows, at, AHEAD_OF_UTC),
         title: HOLDS_CLEANUP,
-        who: "Session 42 keeps the server from cleaning up.",
+        who: &["Session 42 keeps the server from cleaning up.", ITS_QUESTION_WAS_ANSWERED],
         lasts: 1,
         quiet: 1,
     }
@@ -268,7 +301,7 @@ fn with_an_open_transaction() -> Server {
     server.scripts = vec![
         script(
             |_, sql| sql.contains("sys.dm_db_task_space_usage"),
-            |server, _, now| vec![Ok(vec![its_task(server, now, (1 << 30) / 8_192 - 1)])],
+            |server, _, now| vec![Ok(vec![its_task(server, now, A_GIBIBYTE - 1)])],
         ),
         script(
             |before, sql| is_of_the_tasks(before) && sql.contains("AS checked_session_id"),
@@ -404,7 +437,7 @@ impl Reported {
         let mut problems = log.0.all_incomplete();
         // Other reads would add to this trouble, so they wait for its end.
         problems.retain(|problem| kind != "WorkerQueue" || !problem.contains(r#"metric: Some("worker_queue")"#));
-        problems.extend(what_is_wrong(&pages, title, &[who.into()]));
+        problems.extend(what_is_wrong(&pages, title, &who.iter().map(|who| who.to_string()).collect::<Vec<_>>()));
         // An answer that comes later says nothing about it.
         let asked = collector.servers.lock().unwrap()[SHOP].investigated.clone();
         let in_time =
