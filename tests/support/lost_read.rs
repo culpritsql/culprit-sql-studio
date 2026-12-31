@@ -87,6 +87,7 @@ async fn cut(
             }
         };
         tokio::time::timeout(Duration::from_secs(30), named).await.expect("the read writes its session down");
+        println!("its session was written down {:?} after the read began", started.elapsed());
         tokio::time::sleep(Duration::from_millis(500)).await;
         cut.send(true).unwrap();
     });
@@ -139,8 +140,11 @@ pub(crate) async fn a_cut_read_ends_at_the_limit_that_its_server_confirmed(
     let longest = LIMIT + sending;
     assert_eq!(sessions.longest_statement(), Some(longest));
     assert_eq!(ask(&sessions).await.end, ReadEnd::Running);
+    let mut longest_question = Duration::ZERO;
     loop {
+        let asked = Instant::now();
         let end = ask(&sessions).await.end;
+        longest_question = longest_question.max(asked.elapsed());
         if end == ReadEnd::Ended {
             break;
         }
@@ -148,7 +152,8 @@ pub(crate) async fn a_cut_read_ends_at_the_limit_that_its_server_confirmed(
         assert!(elapsed < longest + Duration::from_secs(10), "{end:?} after {elapsed:?}, longer than its limit allows");
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
-    println!("ended {:?} after it started, with a limit of {LIMIT:?}", started.elapsed());
+    println!("seen as ended {:?} after the read began, with a limit of {LIMIT:?}", started.elapsed());
+    println!("the longest question about it took {longest_question:?}");
     assert!(started.elapsed() >= LIMIT, "something else ended it");
     sending
 }
