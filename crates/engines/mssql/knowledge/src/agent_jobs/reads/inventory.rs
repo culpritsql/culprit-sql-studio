@@ -1,7 +1,7 @@
 //! A failed or cancelled observation retires its previous epoch proof.
 use super::{ReadSubject, bounded_budget, capture, layout, sql, unsupported};
 use crate::agent_jobs::{CONTEXT, SOURCES, capture::AgentInventory};
-use crate::capture_recipes::{CaptureLimit, Reader, Selects};
+use crate::capture_recipes::{CaptureLimit, Most::AtMost, Reader, Selects, Uses};
 #[cfg(any(test, feature = "native-test-support"))]
 use crate::reads::Answers;
 use crate::reads::{
@@ -37,11 +37,20 @@ impl DeclaredRecipe for AgentJobs {
             lacks: &[Lacking::Field("services"), Lacking::Field("access"), Lacking::RowsOf(CONTEXT)],
         }],
         limit: CaptureLimit::Source(bounded_budget),
-        cost: Cost::Unmeasured("not measured yet"),
+        // The highest number of SQL Server 2017 and 2025, at any size, and the pages are those of 2019, which read the most.
+        // The pages and the log are those of the first read with empty caches. It reserves no query memory. While nobody had
+        // said so, it waited behind others that did, although it could have answered.
+        cost: Cost::Measured(Uses {
+            workers: AtMost(1),
+            data_reads: AtMost(7_372),
+            log_writes: AtMost(3_590),
+            memory_grants: AtMost(0),
+            at_high_cpu: None,
+        }),
         repeats: Repeats::AsForEveryEngine,
         on_standby: OnStandby::Answers,
-        builtin_safety: false,
-        measured_profile: false,
+        builtin_safety: true,
+        measured_profile: true,
         sql: DeclaredSql {
             admission: Admission::State(&[Owner::InstanceEpoch, Owner::AzureIdentity]),
             statements: |_, _| Ok(statements()),

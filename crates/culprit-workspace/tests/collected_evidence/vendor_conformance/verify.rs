@@ -938,6 +938,7 @@ async fn watcher_59_datasets_map_to_registered_recipes_sources_and_canonical_pro
         let builtin = matches!(
             spec.recipe_id,
             "mssql.activity"
+                | "mssql.agent-jobs"
                 | "mssql.blocking"
                 | "mssql.database-native-failures"
                 | "mssql.indexes"

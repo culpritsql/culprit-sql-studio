@@ -1001,9 +1001,13 @@ fn standard_builtin_mssql_enrollment_needs_no_operator_receipt_and_never_constru
         found.map(|entry| entry.every_seconds)
     };
     assert_eq!(shared("mssql.system-health-deadlocks"), Some(MIN_ACTIVITY_POLL_SECONDS));
-    for id in
-        ["mssql.instance-wait-counters", "mssql.memory-failures", "mssql.native-failures", "mssql.shared-operational"]
-    {
+    for id in [
+        "mssql.agent-jobs",
+        "mssql.instance-wait-counters",
+        "mssql.memory-failures",
+        "mssql.native-failures",
+        "mssql.shared-operational",
+    ] {
         assert_eq!(shared(id), Some(STANDARD_PERIOD_SECONDS), "{id}");
     }
     let mut instance_enrolled: Vec<&str> = with_instance
@@ -1017,6 +1021,7 @@ fn standard_builtin_mssql_enrollment_needs_no_operator_receipt_and_never_constru
     assert_eq!(
         instance_enrolled,
         [
+            "mssql.agent-jobs",
             "mssql.instance-wait-counters",
             "mssql.memory-failures",
             "mssql.native-failures",

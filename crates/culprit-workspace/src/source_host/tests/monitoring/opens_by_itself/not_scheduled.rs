@@ -33,6 +33,5 @@ pub(in crate::source_host::tests::monitoring) const NOT_SCHEDULED: &[(EngineId, 
             "PageWait",
         ],
     ),
-    (MSSQL, "mssql.agent-jobs", NOT_MEASURED, &["AgentJobFailed"]),
     (YUGABYTE, NOTHING_YET, NO_LOG, &["Deadlock", "LoggedFailure"]),
 ];

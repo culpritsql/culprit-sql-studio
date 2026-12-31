@@ -288,12 +288,13 @@ fn only_the_components_of_the_log_rate_state_a_use_that_nobody_can_measure() {
     assert!(!only_reads("DECLARE @held TABLE(id int); INSERT @held SELECT 1") && only_reads("SELECT updated FROM t"));
 }
 
-/// What one read of the files of `system_health` may take of the processor, which is what it needs most: the highest number of SQL
-/// Server 2017 to 2025. A new measurement with a higher one needs a new decision.
-const APPROVED_CPU_MS: [(&str, u32); 2] = [("mssql.native-failures", 600), ("mssql.system-health-deadlocks", 248)];
+/// What one read may take of the processor, which is what these need most: the highest number of the measured releases. A
+/// new measurement with a higher one needs a new decision.
+const APPROVED_CPU_MS: [(&str, u32); 3] =
+    [("mssql.agent-jobs", 610), ("mssql.native-failures", 600), ("mssql.system-health-deadlocks", 248)];
 
 #[test]
-fn the_reads_of_the_event_files_take_no_more_of_the_processor_than_somebody_approved() {
+fn a_read_takes_no_more_of_the_processor_than_somebody_approved() {
     let measured: Measured = serde_json::from_str(MEASURED).unwrap();
     for (id, approved) in APPROVED_CPU_MS {
         let most = measured.reads[id].sizes.values().map(|cost| cost.cpu_ms).max().unwrap();

@@ -1977,6 +1977,11 @@ share it wait.
   failures at once and beside other work. A read of the failures took up to 600 ms of CPU, on 2019, and a read of the
   deadlocks up to 248 ms, on 2025. If every read cost that much, the failures would need 0.2 percent of one processor with
   twelve reads an hour, and the deadlocks 0.4 percent with 60. Nobody has measured either on a Managed Instance, where both run.
+- The read of the jobs of SQL Server Agent was measured on 2017 and 2025, on a server with 500 jobs and 100,000 records of
+  their history at most. One read took up to 610 ms of CPU, on 2025. If every read cost that much, it would need 0.2
+  percent of one processor. The first one after a start read up to 7,372 pages, on 2019, and wrote up to 3,590 bytes of
+  log, so the read waits while the server is short of either. It reserves no query memory, so it doesn't wait behind
+  others that do. Nobody has measured it on a Managed Instance, where it runs too.
 - The two event sessions of an Azure SQL database were measured in sessions of SQL Server 2022 and 2025, which keep their
   events in the same way, and never on Azure SQL Database. One read of `culprit_events` took up to 63 ms of CPU and 220 ms
   in all, and one of `culprit_deadlocks` up to 64 ms and 206 ms. Reading the events wrote no log. The question about the
@@ -2638,7 +2643,8 @@ step numbers and names remain historical; current definitions cannot identify th
 A login that may select from `sysjobs`, `sysjobsteps`, `sysjobhistory`, `sysjobactivity` and `syssessions` in `msdb`
 sees the jobs of everybody and needs no role of SQL Server Agent.
 Permission gaps, partial history and native local times remain explicit. This is metadata collection: Culprit does
-not start jobs. Its recipe remains cost-unqualified until the applicable native profile is measured.
+not start jobs. For a target that is a whole server the collector reads them every five minutes by itself, and a run that
+failed after all of its retries opens an incident.
 
 `memory-failures` is a separate opt-in point observation; it takes no historical `--from`/`--until` bounds and is not
 part of the general operational profile. Managed Instance supports the instance route; boxed SQL Server does not

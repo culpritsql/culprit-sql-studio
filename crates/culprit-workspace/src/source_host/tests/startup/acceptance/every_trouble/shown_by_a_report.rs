@@ -145,13 +145,14 @@ each_alone![
             quiet: 4,
         }
     }),
-    // It ran an hour ago, then it fails once, and its next run goes well again.
+    // Only the reports of a whole server show its jobs. This one ran an hour ago, then it fails once, and its next run goes
+    // well again.
     (agent_job_failed, {
         let mut server = Server::new(SHOP, vec![]);
         server.edition = ENTERPRISE;
         Reported {
             kind: "AgentJobFailed",
-            server,
+            server: server.watched_as_a_whole(),
             shows: |sql, rows, at| {
                 if sql.contains("h.run_status,h.run_date") {
                     return its_runs(&rows[0], at);
