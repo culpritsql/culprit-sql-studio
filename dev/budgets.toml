@@ -66,7 +66,7 @@ one-engine-settings = 174
 unproven-incidents = 0
 # The same for the kinds that every engine can have, once for each product where a read opens them.
 # `shared_without_a_proof.rs` lists them.
-unproven-shared-incidents = 2
+unproven-shared-incidents = 1
 # Kinds of incidents that no read of the standard schedule opens. `not_scheduled.rs` lists them, each with the read and the
 # reason. A new kind comes with a read that runs by itself. Two of them no read opens at all: a deadlock and a logged
 # failure of YugabyteDB.
