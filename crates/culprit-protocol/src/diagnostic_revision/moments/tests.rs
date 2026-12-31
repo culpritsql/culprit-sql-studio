@@ -153,6 +153,25 @@ fn only_a_new_sample_with_a_later_time_can_count_on() {
     assert_eq!(once.check_successor(&without_a_sample), refused);
 }
 
+/// Otherwise an incident would say one day that it has every time, although nobody could know it before.
+#[test]
+fn what_an_incident_may_lack_stays_open() {
+    let moments = |since: Option<&MomentTime>, has_gap, times| {
+        let known = failed(&[12]).moments.unwrap();
+        Moments { times, last: run(11 + u64::from(times)), has_gap, read_back_to: since.cloned(), ..known }
+    };
+    let on_the_servers_clock = [1, 2].map(|minute| run(minute).at.unwrap());
+    for [early, late] in [[1, 2].map(|hours| MomentTime::Utc(at(hours))), on_the_servers_clock] {
+        let becomes = |before, after| moments(before, false, 1).may_become(&moments(after, false, 2), true);
+        assert!(
+            becomes(None, Some(&early)) && becomes(Some(&early), Some(&early)) && becomes(Some(&early), Some(&late))
+        );
+        assert!(!becomes(Some(&late), Some(&early)) && !becomes(Some(&early), None));
+    }
+    let gap = |before, after| moments(None, before, 1).may_become(&moments(None, after, 2), true);
+    assert_eq!([gap(false, false), gap(false, true), gap(true, true), gap(true, false)], [true, true, true, false]);
+}
+
 #[test]
 fn a_time_that_the_server_lost_hides_no_later_one() {
     let lost = [None, Some(""), Some("unknown"), Some("2026-10-01 03:12:00 a zone with a far too long name")]
@@ -222,7 +241,12 @@ fn failures_that_count_one_by_one_count_at_the_same_time_too_and_none_counts_twi
     assert!(known.later(&failed(&[1, 1, 1, 0])).is_empty());
     assert_eq!(known.later(&failed(&[2, 1, 1, 1, 0, 2])).len(), 2);
     assert_eq!(known.later(&failed(&[1, 1, 1, 1])).len(), 1, "the first read ended in the middle of that second");
-    assert_eq!(in_order([1, 0, 1, 1].map(|hour| Moment::at(&at(hour))).to_vec()).len(), 2, "one moment, three rows");
+    let moments = |often| of_rows([1, 0, 1, 1].map(|hour| Moment::at(&at(hour))).to_vec(), often).len();
+    assert_eq!(
+        (moments(None), moments(Some(Often::new(2, 1)))),
+        (2, 4),
+        "one moment has three rows, or each row its own"
+    );
 }
 
 #[test]

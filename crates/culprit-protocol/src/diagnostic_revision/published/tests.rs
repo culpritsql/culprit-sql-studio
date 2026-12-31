@@ -8,7 +8,7 @@ use crate::{
         SourceReadStage, SourceReadStageState, SourceReadStages,
         tests::{
             at,
-            episode::{Asked, Episode, Intent, Never, Question, Report, Signal, evidence},
+            episode::{Asked, Episode, Intent, Never, Question, Report, Signal, evidence, report},
             incident,
         },
     },
@@ -27,7 +27,7 @@ fn original() -> DiagnosticRevision<Episode, Intent> {
     let episode = HistoryOf::<Episode> {
         source_reads: SourceReadStages::from_stages(vec![stage]).unwrap(),
         analysis: DiagnosticAnalysisStatus::Analyzed,
-        report: Some(Report(evidence("report"))),
+        report: Some(report(evidence("report"))),
         latest: evidence("latest"),
         last_seen_at: at(1),
         ..incident(Signal::Waits)

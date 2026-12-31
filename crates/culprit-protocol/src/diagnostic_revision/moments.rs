@@ -1,6 +1,6 @@
 //! Troubles that were over before anybody read about them, such as a job that failed. The engine says when each of them
 //! happened, and this decides whether a read shows one that is already known, or that it happened again.
-use super::{AfterRestart, EpisodeHistory, HOURS_TO_COME_BACK, OldMoment, RevisionSignal};
+use super::{AfterRestart, EpisodeHistory, HOURS_TO_COME_BACK, Often, OldMoment, RevisionSignal};
 use crate::{
     DiagnosticEvidenceRef, DiagnosticLifecycle,
     diagnostic_scope::{DiagnosticScope, DiagnosticSource},
@@ -223,7 +223,7 @@ pub(super) fn in_order(mut moments: Vec<Moment>) -> Vec<Moment> {
 
 /// The same if each row is one of its own. Those of the very same time get a number, and it stays the same as long as a
 /// read has all of them. The place of a row in the read doesn't.
-pub(super) fn one_by_one(moments: Vec<Moment>) -> Vec<Moment> {
+fn one_by_one(moments: Vec<Moment>) -> Vec<Moment> {
     let mut moments = moments;
     moments.sort_by(|one, other| one.mark.cmp(&other.mark));
     let mut before: Option<(String, u32)> = None;
@@ -233,6 +233,11 @@ pub(super) fn one_by_one(moments: Vec<Moment>) -> Vec<Moment> {
         before = Some((std::mem::replace(&mut moment.mark, numbered), number));
     }
     moments
+}
+
+/// The moments of these rows, the earliest first. Rows of the same time are the same moment, unless it takes several.
+pub(super) fn of_rows(moments: Vec<Moment>, often: Option<Often>) -> Vec<Moment> {
+    if often.is_some() { one_by_one(moments) } else { in_order(moments) }
 }
 
 /// The ones that a new incident is about, from the first one that is news.

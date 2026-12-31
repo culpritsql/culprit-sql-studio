@@ -152,4 +152,4 @@ impl<Dataset, Settings, Request, Blocking, Source: DiagnosticSource, Fact>
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

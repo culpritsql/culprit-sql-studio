@@ -16,7 +16,7 @@ use culprit_model::{
 };
 
 pub(crate) mod episode;
-use episode::{Answer, Asked, Episode, Question, Report, Signal, database, evidence};
+use episode::{Answer, Asked, Episode, Question, Signal, database, evidence, report};
 
 type State = SourceReadStageState<Answer>;
 
@@ -59,6 +59,23 @@ fn unobserved(before: &HistoryOf<Episode>) -> HistoryOf<Episode> {
 fn accepts(before: &HistoryOf<Episode>, after: &HistoryOf<Episode>) -> bool {
     Episode(before.clone()).accepts_read_transition(&Episode(after.clone()))
 }
+/// Whether this can be the next revision of the incident, if no question was asked or answered in between.
+pub(crate) fn check_next(
+    before: &HistoryOf<Episode>,
+    mut next: HistoryOf<Episode>,
+) -> std::result::Result<(), TransitionViolation> {
+    assert!(next.come_after(before, None::<&DiagnosticInvestigationEvent<episode::Intent>>));
+    let revision = DiagnosticRevision {
+        id: String::new(),
+        controller_version: 1,
+        episode: Episode(next),
+        previous_revision: Some(before.revision),
+        inputs: vec![],
+        analyzed_at: at(2),
+        investigation: None,
+    };
+    revision.check_predecessor(Some(&Episode(before.clone())))
+}
 
 #[test]
 fn an_incident_that_nobody_observes_ends_without_a_word_about_its_trouble() {
@@ -94,17 +111,7 @@ fn an_incident_that_nobody_observed_never_goes_on() {
     let next = |change: &dyn Fn(&mut HistoryOf<Episode>), from: &HistoryOf<Episode>| {
         let mut next = from.clone();
         change(&mut next);
-        assert!(next.come_after(from, None::<&DiagnosticInvestigationEvent<episode::Intent>>));
-        let revision = DiagnosticRevision {
-            id: String::new(),
-            controller_version: 1,
-            episode: Episode(next),
-            previous_revision: Some(from.revision),
-            inputs: vec![],
-            analyzed_at: at(2),
-            investigation: None,
-        };
-        revision.check_predecessor(Some(&Episode(from.clone())))
+        check_next(from, next)
     };
     assert_eq!(next(&|next| next.lifecycle = NoLongerObserved, &before), Ok(()));
     let with_a_sample = |next: &mut HistoryOf<Episode>| {
@@ -169,7 +176,7 @@ fn an_incident_that_nobody_can_follow_ends_with_the_rule_that_broke() {
 #[test]
 fn the_general_question_of_an_unobserved_incident_ends_with_the_best_reason() {
     let start = incident(Signal::Waits);
-    let report = Some(Report(evidence("report")));
+    let report = Some(report(evidence("report")));
     let after = |analysis, issue: Option<Issue>, report, asks_in_general| {
         let mut history = HistoryOf::<Episode> { analysis, issue, report, ..start.clone() };
         history.stop_observing(asks_in_general, &unread()).unwrap();
@@ -250,7 +257,7 @@ fn the_end_of_an_incident_changes_nothing_else_about_its_questions() {
     assert!(changed(&|_| ()));
     assert!(!changed(&|after| after.lifecycle = Uncertain), "nothing proves that it is over");
     assert!(!changed(&|after| after.analysis = Status::Analyzed), "nobody answered it");
-    assert!(!changed(&|after| after.report = Some(Report(evidence("report")))));
+    assert!(!changed(&|after| after.report = Some(report(evidence("report")))));
     let states = |states| asking(states).source_reads;
     assert!(!changed(&|after| after.source_reads = states([State::Recovered, State::Collecting])), "one was asked");
     let collecting = HistoryOf::<Episode> { analysis: Status::Collecting, ..before.clone() };
@@ -275,7 +282,7 @@ fn no_other_change_ends_both_kinds_of_questions_in_one_step() {
     assert!(!changed(&|after| after.source_reads = stop_only(State::Pending)), "one is still open");
     assert!(!changed(&|after| after.source_reads = stop_only(State::Collecting)), "one was asked");
     assert!(!changed(&|after| after.analysis = Status::Analyzed), "nobody answered it");
-    assert!(!changed(&|after| after.report = Some(Report(evidence("report")))));
+    assert!(!changed(&|after| after.report = Some(report(evidence("report")))));
     assert!(changed(&|after| (after.analysis, after.issue) = (Status::Pending, None)), "it may not ask this at all");
     let collecting = HistoryOf::<Episode> { analysis: Status::Collecting, ..before.clone() };
     assert!(!accepts(&collecting, &ended), "its read is on the way");
@@ -289,8 +296,8 @@ fn nothing_is_asked_about_an_unobserved_incident_and_a_part_is_all_that_anybody_
         let recorded = question == Question::Recorded;
         assert_eq!(allowed, [true, true, recorded, recorded, false, false], "{question:?}");
     }
-    let owes = |lifecycle, analysis, report: bool, question| {
-        let report = report.then(|| Report(evidence("report")));
+    let owes = |lifecycle, analysis, has_report: bool, question| {
+        let report = has_report.then(|| report(evidence("report")));
         let history = HistoryOf::<Episode> { lifecycle, analysis, report, ..incident(Signal::Waits) };
         ReadProgress::<Asked, Answer> { question, episode: &Episode(history) }.has_owed_question()
     };
@@ -377,6 +384,19 @@ fn an_answer_that_did_not_count_is_remembered_whatever_the_question_waits_for_ne
     }
     let over = unobserved(&HistoryOf::<Episode> { source_reads: asked, ..incident(Signal::Waits) });
     assert!(over.source_reads.is_valid() && over.source_reads.get_focus(&focus).unwrap().last_try.is_none());
+}
+
+/// Nothing else is worth remembering, and the next answer that doesn't count takes the place of the last one.
+#[test]
+fn a_question_that_waits_remembers_only_an_answer_that_did_not_count() {
+    let hidden = UnplacedAnswer::new("sqlserver_start_time", None).needs("##MS_ServerStateReader##");
+    let unproven = Issue::Refused { refusal: SourceRefusal::unproven_run(&hidden, &at(3), 0) };
+    let is_valid = |issue: Issue, last: &Issue| {
+        let waits = SourceReadStage::new(Asked::new(Question::Live), State::Refused { issue });
+        SourceReadStage { last_try: Some(last.clone()), ..waits }.is_valid()
+    };
+    assert!(is_valid(unread(), &unproven));
+    assert!(!is_valid(unread(), &denied()) && !is_valid(unproven.clone(), &unproven));
 }
 
 /// The questions of an incident with this state.

@@ -177,5 +177,7 @@ mod tests {
                 assert!(!answers(execution), "{why}");
             }
         }
+        let (original, copy) = (read("orders", "started", 10, Some(true)), read("orders", "started", 20, Some(false)));
+        assert!(!result.follows_local_read(ENGINE, &basis, &original, &copy), "another role");
     }
 }

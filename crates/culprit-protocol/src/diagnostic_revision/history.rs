@@ -854,6 +854,11 @@ mod tests {
     use crate::{
         ActivityPopulation, CollectionTarget, SourcePartition,
         diagnostic_scope::{DiagnosticPeriod, DiagnosticPopulation},
+        source_read::tests::{
+            check_next,
+            episode::{Episode, Signal, evidence},
+            incident,
+        },
     };
     use culprit_model::{
         ActivityKey, DatabaseIdentity, EngineId, NativeActivityIdentity, identity::ConfiguredConnectionIdentity,
@@ -1022,5 +1027,13 @@ mod tests {
         for changed in [None, Some(other)] {
             assert_eq!(before.check_successor(&next(&before, changed)), Err(TransitionViolation::RecordedRun));
         }
+    }
+
+    #[test]
+    fn only_an_answer_brings_the_record_of_a_run_and_later_revisions_keep_it() {
+        let recorded = |recorded_run| HistoryOf::<Episode> { recorded_run, ..incident(Signal::Waits) };
+        let record = || recorded(Some(evidence("record").capture_ref()));
+        assert_eq!(check_next(&recorded(None), record()), Err(TransitionViolation::RecordedRun), "nobody asked");
+        assert_eq!(check_next(&record(), record()), Ok(()));
     }
 }

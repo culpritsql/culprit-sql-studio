@@ -1,12 +1,13 @@
 //! An incident of an engine that asks two follow-up questions of its own.
 use super::super::*;
 use crate::{
-    CollectionTarget, DatasetFields, DiagnosticEvidenceRef, NativeRecordIdentity, REPRESENTATION_VERSION,
-    TelemetryStream, batch_id,
+    CollectionTarget, DatasetFields, DiagnosticEvidenceRef, DiagnosticInputs, NativeRecordIdentity,
+    REPRESENTATION_VERSION, TelemetryStream, batch_id,
     custody::EvidenceOrigin,
     diagnostic_revision::{
-        AfterRestart, DiagnosticInvestigationOutcome, DiagnosticReferences, FocusIntent, HistoryOf, OldMoment,
-        OriginalSpan, RecoveryBasis, ReportOrigin, RevisionEvidence, RevisionReport, RevisionSignal,
+        AfterRestart, DiagnosticInvestigationOutcome, DiagnosticReferences, DiagnosticReport, FocusIntent, HistoryOf,
+        NativeAnswer, OldMoment, OriginalSpan, RecoveryBasis, ReportOrigin, RevisionEvidence, RevisionReport,
+        RevisionSignal,
     },
     diagnostic_scope::{DiagnosticPeriod, DiagnosticSource},
     own_focus::SeenByRead,
@@ -287,7 +288,7 @@ impl RevisionSignal for Signal {
         matches!(self, Self::Listed | Self::Compared).then_some(OriginalSpan::Current)
     }
     fn key(&self) -> Result<String> {
-        Ok("waits".into())
+        Ok(Digest::sha256(b"waits").into_string())
     }
     fn statement(&self) -> Option<&StatementId> {
         None
@@ -302,19 +303,31 @@ impl RevisionSignal for Signal {
 
 /// The analysis has its own evidence.
 #[derive(Clone, Debug, PartialEq, Serialize)]
-pub(crate) struct Report(pub(crate) DiagnosticEvidenceRef);
+pub(crate) struct Analysis(DiagnosticEvidenceRef);
 
-impl DiagnosticReferences for Report {
-    fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
-        std::iter::once(&self.0)
+impl NativeAnswer for Analysis {
+    fn inputs(&self) -> DiagnosticInputs<'_> {
+        DiagnosticInputs::from_observation(&self.0, &[])
+    }
+    fn roles_are_valid(&self) -> bool {
+        true
+    }
+    fn came_in_time(&self) -> bool {
+        true
     }
 }
+
+pub(crate) type Report = DiagnosticReport<(), Analysis>;
+pub(crate) fn report(row: DiagnosticEvidenceRef) -> Report {
+    Analysis(row).into()
+}
+
 impl RevisionReport<Signal> for Report {
     fn evidence(&self) -> &DiagnosticEvidenceRef {
-        &self.0
+        Self::evidence(self)
     }
     fn origin_for(&self, _: &Signal) -> Option<ReportOrigin> {
-        Some(ReportOrigin::Analysis)
+        Some(if matches!(self, Self::Native(_)) { ReportOrigin::Analysis } else { ReportOrigin::Original })
     }
 }
 

@@ -198,7 +198,7 @@ impl SourceReadExecutionScope {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::CollectionStop;
     use crate::source_read::{QuestionDefinition, ReadPolicy, ReadSource, SameAs, SnapshotQuestion, SnapshotRows};
@@ -236,7 +236,7 @@ mod tests {
         }
     }
 
-    fn server(incarnation: Option<&str>, epoch: Option<&str>, writable: bool) -> NativeReadContext {
+    pub(crate) fn server(incarnation: Option<&str>, epoch: Option<&str>, writable: bool) -> NativeReadContext {
         let mut database = DatabaseIdentity::server(ENGINE, "orders", "fixture.invalid", 5432, None);
         database.incarnation = incarnation.map(String::from);
         let member = SharedResourceIdentity {
@@ -371,6 +371,20 @@ mod tests {
         }
     }
 
+    /// An answer that didn't count for one look at the trouble says nothing about the next one.
+    #[test]
+    fn a_question_without_the_start_of_its_server_is_about_one_look_at_the_trouble() {
+        let at = |second: u32| UtcInstant::parse(&format!("2026-11-15T12:00:{second:02}Z")).unwrap();
+        let asked = |epoch| {
+            let context = server(Some("id"), epoch, true);
+            let scope = Scope::from_context(Question(ReadAuthority::Local, SameAs::Run), &context).unwrap();
+            let scope = scope.since(&at(5), None);
+            [4, 5, 6].map(|second| scope.asks_about_no_later_look(&at(second)))
+        };
+        assert_eq!(asked(None), [false, true, true]);
+        assert_eq!(asked(Some("started")), [false; 3], "the name of its run says enough");
+    }
+
     /// Each question brings along how many answers to it didn't count, and a question that was refused for another reason
     /// has none.
     #[test]
@@ -429,6 +443,14 @@ mod tests {
         let primary = read(Some("id"), true);
         let scope = Scope::from_context(question(SameAs::Database), &primary).unwrap();
         assert!(scope.accepts_question(question(SameAs::Database)) && scope.accepts_answer(&primary, None));
+        let kept = scope.local().unwrap();
+        assert!(kept.is_valid() && kept.names_only_its_database());
+        let copy = LocalResourceReadScope { database_writable: Some(false), ..kept.clone() };
+        let mut unknown = kept.clone();
+        unknown.target.incarnation = None;
+        assert!(!copy.is_valid() && !unknown.is_valid(), "a saved one can say no less");
+        let on_a_server = Scope::from_context(question(SameAs::Database), &server(Some("id"), None, true)).unwrap();
+        assert!(!on_a_server.local().unwrap().names_only_its_database());
         let others = [read(Some("other"), true), read(Some("id"), false), server(Some("id"), None, true)];
         for other in
             others.into_iter().chain([server(Some("id"), None, false), server(Some("id"), Some("started"), true)])

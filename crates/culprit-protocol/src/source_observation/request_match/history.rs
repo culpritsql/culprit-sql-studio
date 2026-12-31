@@ -74,3 +74,67 @@ impl<D, Settings, Request, Blocking, Scope, Fact: SampleScope>
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        CollectionBudget, CollectionSubject, EventHistoryDescription, SampleHistoryDescription, SourcePartition,
+        source_observation::partition::tests::{NoHeader, Saved, target},
+    };
+
+    type Observation = SourceObservation<DatasetFields<()>, (), (), (), (), NoHeader>;
+    type Selection = CollectionSelection<(), (), (), (), ()>;
+
+    fn at(time: &str) -> String {
+        format!("2026-10-01T{time}:00Z")
+    }
+    fn matches(observation: Observation, selection: Selection) -> bool {
+        let source = Saved { target: target(), partition: SourcePartition::Target, observation };
+        let request =
+            SelectedRequest { subject: CollectionSubject::Database, selection, budget: CollectionBudget::default() };
+        Observation::matches_history_request(&source, &request).is_ok()
+    }
+
+    /// Otherwise the numbers of one window would be saved under another one.
+    #[test]
+    fn retained_samples_have_exactly_the_window_that_was_asked_for() {
+        let read = |from: &str, until: &str| {
+            let history = SampleHistoryDescription {
+                from: at(from),
+                until: at(until),
+                observed_at: at("12:00"),
+                available_from: None,
+                available_until: None,
+                expected_samples: 0,
+                nominal_period_ms: None,
+            };
+            let observation =
+                Observation::SampleHistory { header: SampleHistoryHeader::Retained(history), scope: None };
+            matches(observation, Selection::ResourceHistory { from: at("10:00"), until: at("11:00") })
+        };
+        assert!(read("10:00", "11:00"));
+        assert!(!read("10:01", "11:00") && !read("10:00", "10:59"));
+    }
+
+    /// The end is on the server's clock, so it can be another one.
+    #[test]
+    fn a_log_begins_when_it_was_asked_to_or_earlier() {
+        let read = |from: &str| {
+            let history = EventHistoryDescription {
+                from: at(from),
+                until: at("10:59"),
+                observed_at: at("11:00"),
+                retained_from: None,
+                read_until: None,
+                next: None,
+                history_complete: false,
+                unavailable_error: None,
+            };
+            let asked = Selection::DeadlockHistory { from: at("10:00"), until: at("11:00"), after: None };
+            matches(Observation::EventHistory { history, scope: None }, asked)
+        };
+        assert!(read("10:00") && read("09:59"));
+        assert!(!read("10:01"));
+    }
+}

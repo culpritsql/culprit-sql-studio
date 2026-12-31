@@ -300,7 +300,7 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
                 often: extent.often,
                 crowd_in,
                 sampled: extent.sampled,
-                moments: if extent.often.is_some() { moments::one_by_one(moments) } else { moments::in_order(moments) },
+                moments: moments::of_rows(moments, extent.often),
                 read_back_to,
                 compared_with: None,
             };

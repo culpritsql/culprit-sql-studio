@@ -192,6 +192,40 @@ fn a_read_names_the_server_then_its_start_time_then_the_role_it_lacks() {
     assert_eq!(context(shared, None).missing_part(), None, "a shared resource has no role of its own");
 }
 
+/// Whoever asks has to find the same server again. Once it has answered, its name alone says whose answer that is.
+#[test]
+fn a_question_needs_a_server_with_a_name_a_role_and_its_start_or_the_word_that_it_hides_it() {
+    let answer = culprit_model::UnplacedAnswer::new("start", None).needs("the right");
+    let hidden = HiddenStart { answer, ran_since: None };
+    let on = |named: bool, epoch: Option<&str>| SourcePartition::InstanceLocal {
+        member: named.then(|| resource(SharedResourceKind::Instance, "instance-a")),
+        epoch: epoch.map(str::to_owned),
+    };
+    let (run, writes) = (Some("run"), Some(true));
+    for (partition, database_writable, hidden_start, can_be_asked, has_owner) in [
+        (on(true, run), writes, None, true, true),
+        (on(true, None), writes, Some(&hidden), true, true),
+        (on(true, None), writes, None, false, true),
+        (on(true, run), None, None, false, true),
+        (on(false, run), writes, Some(&hidden), false, false),
+        (SourcePartition::Target, writes, None, false, false),
+    ] {
+        let read = NativeReadContext {
+            target: DatabaseIdentity::server(ENGINE, "app", "fixture.invalid", 1000, None).into(),
+            partition,
+            database_writable,
+            observed_from: "2026-01-01T00:00:00Z".into(),
+            observed_until: "2026-01-01T00:00:01Z".into(),
+        };
+        assert!(read.is_valid());
+        assert_eq!(
+            (read.can_be_asked(true, hidden_start), read.has_local_owner()),
+            (can_be_asked, has_owner),
+            "{read:?}"
+        );
+    }
+}
+
 #[test]
 fn a_node_of_a_cluster_that_writes_everywhere_names_itself_without_a_role() {
     let database = DatabaseIdentity::server(ENGINE, "app", "fixture.invalid", 1000, None);

@@ -1,4 +1,5 @@
 use super::*;
+use crate::diagnostic_revision::Recorded;
 
 const FIVE_AN_HOUR: Often = Often::new(5, 1);
 
@@ -83,6 +84,8 @@ fn a_read_that_shows_none_of_the_known_ones_may_lack_some() {
     let lacks_some = |found: &[i64]| Seldom::joined(&known, &scope(), &"b".repeat(64), &failed(found)).1;
     assert!(!lacks_some(&[2, 6]));
     assert!(lacks_some(&[6]));
+    let another = Seldom::joined(&known, &scope(), &"c".repeat(64), &failed(&[6]));
+    assert_eq!(another, (failed(&[6]), true), "only the same trouble counts");
 }
 
 #[test]
@@ -93,18 +96,21 @@ fn the_ones_that_were_read_first_make_room_and_a_damaged_one_is_refused() {
         moments: failed(&[1]),
         read_at: at(number as i64),
     };
-    let mut all: Vec<_> = (0..=MAX_SELDOM).map(one).collect();
+    let mut all: Vec<_> = (0..65).map(one).collect();
     assert!(!Seldom::are_valid(all.iter()));
     Seldom::follow(&mut all, &at(100));
     assert!(Seldom::are_valid(all.iter()));
-    assert_eq!((all[0].clone(), all.len()), (one(1), MAX_SELDOM));
+    assert_eq!((all[0].clone(), all.len()), (one(1), 64));
+    let so_many = |count: i64| Seldom { moments: failed(&(0..count).collect::<Vec<_>>()), ..one(1) };
+    assert!(Seldom::are_valid([&so_many(15)].into_iter()));
     for damaged in [
         Seldom { scope: "a".into(), ..one(1) },
         Seldom { trouble: "b".into(), ..one(1) },
         Seldom { moments: vec![], ..one(1) },
         Seldom { moments: failed(&[2, 1]), ..one(1) },
-        Seldom { moments: failed(&(0..MAX_TIMES as i64).collect::<Vec<_>>()), ..one(1) },
+        so_many(16),
     ] {
         assert!(!Seldom::are_valid([&damaged].into_iter()), "{damaged:?}");
+        assert!(!Recorded::are_valid(&[Recorded::Seldom(Box::new(damaged))]));
     }
 }

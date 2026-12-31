@@ -22,7 +22,7 @@ impl DiagnosticSource for Waits {
 
 type Capture = SourceObservation<(), (), NoHeader, NoHeader, DiagnosticScope<Waits>, NoHeader>;
 
-fn target() -> CollectionTarget {
+pub(crate) fn target() -> CollectionTarget {
     DatabaseIdentity::server(EngineId::from_static("fixture"), "orders", "db.example.test", 1000, None).into()
 }
 
@@ -89,7 +89,7 @@ fn a_list_is_whole_only_from_a_server_that_names_itself_and_says_its_run_or_that
 }
 
 /// The captures here have no header, so nobody asks for one.
-enum NoHeader {}
+pub(crate) enum NoHeader {}
 
 impl BlockingReceipt for NoHeader {
     fn focus_key(&self) -> Result<String> {
@@ -130,15 +130,15 @@ impl SnapshotProof<()> for NoHeader {
     }
 }
 
-struct Saved {
-    target: CollectionTarget,
-    partition: SourcePartition,
-    observation: Capture,
+pub(crate) struct Saved<Observation> {
+    pub target: CollectionTarget,
+    pub partition: SourcePartition,
+    pub observation: Observation,
 }
 
-impl CollectionSource for Saved {
-    type Observation = Capture;
-    fn observation(&self) -> &Capture {
+impl<Observation> CollectionSource for Saved<Observation> {
+    type Observation = Observation;
+    fn observation(&self) -> &Observation {
         &self.observation
     }
     fn source_name(&self) -> &str {
