@@ -1317,7 +1317,8 @@ def parts(fixture):
     if fixture.engine == "postgres":
         reads = [*live, (provider, "read::native_tests::"), (PROVIDER_ROSTER, "telemetry::native_tests::"),
                  (PROVIDER_ROSTER, "scan::memory::live_"), (PROVIDER_ROSTER, "scan::cleanup::live_"),
-                 (provider, "wire::tests::live_table_preview"), (provider, "interactive_tests::wire::live::")]
+                 (provider, "wire::tests::live_table_preview"), (provider, "interactive_tests::wire::live::"),
+                 (provider, "interactive_tests::live::")]
         if fixture.name == "timescale":
             return {"all tests": [*reads, (PROVIDER_ROSTER, "scan::timescale::live_"),
                                   (PROVIDER_ROSTER, "telemetry::native_tests::jobs::compatibility::"),

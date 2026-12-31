@@ -95,8 +95,8 @@ impl SqlExecutor {
 
     /// Only the server's own answer proves anything.
     fn left_by(&self, statement: &str, error: &Error) -> LeftBehind {
-        let is_undone = is_cancelled_there(error) && (self.connector.policy().undone_if_cancelled)(statement);
-        if is_undone { LeftBehind::Nothing } else { LeftBehind::Unknown }
+        let is_rolled_back = is_cancelled_there(error) && (self.connector.policy().rolled_back_if_cancelled)(statement);
+        if is_rolled_back { LeftBehind::RolledBack } else { LeftBehind::Unknown }
     }
 
     /// Plan or measure one statement. The owner can enrich an estimated plan on the same settled session.
@@ -371,8 +371,9 @@ mod tests {
     async fn a_person_reads_what_their_stopped_statement_left() {
         use culprit_model::error::{DatabaseFailure, FailureClass};
         use culprit_pgwire::scripted_server::{Reply, Server};
-        let (nothing, check) = (
-            "Nothing was written. The server undid the whole statement.",
+        let (rolled_back, check) = (
+            "The server rolled this statement back. Only what it did outside its own transaction can remain, for example \
+             on another server.",
             "The change may have been made, all of it or a part. Check that before you run it again.",
         );
         let stopped = "The statement was stopped before it had finished.";
@@ -385,7 +386,7 @@ mod tests {
             (server, SqlExecutor::with_connector(&ConnectionSpec::default(), connector))
         };
         for (engine, statement, left) in [
-            (engine_ids::POSTGRES, change, nothing),
+            (engine_ids::POSTGRES, change, rolled_back),
             (engine_ids::POSTGRES, "CALL move_stock()", check),
             (engine_ids::YUGABYTE, change, check),
         ] {

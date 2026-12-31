@@ -26,7 +26,7 @@ pub(crate) static POLICY: WirePolicy = WirePolicy {
     // A change of one row isn't a transaction of its own: the storage writes it at once. YSQL looks for a request to stop only
     // when the storage has answered, and then says "cancelled" about a row that is written.
     // https://github.com/yugabyte/yugabyte-db/blob/v2026.1.2.0/src/yb/yql/pggate/pg_client.cc (DoSyncRPCImpl)
-    undone_if_cancelled: |_| false,
+    rolled_back_if_cancelled: |_| false,
     entra_host_refusal,
     database_access: culprit_yugabyte_knowledge::family::rights::DATABASE_ACCESS,
     plan: PlanPolicy {

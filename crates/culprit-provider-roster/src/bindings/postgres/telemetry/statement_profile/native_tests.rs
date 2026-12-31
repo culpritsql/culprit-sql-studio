@@ -8,8 +8,10 @@ use culprit_native_collector::collector::{
     capture::{self},
     outbox::Outbox,
 };
+use culprit_postgres_provider::{PostgresProvider, native_test_support::inspection};
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, OutboxLimits, SourceShutdown, TelemetryRange,
+    connection::ConnectionSpec,
 };
 
 use crate::{TelemetryProvider, TelemetryRequest};
@@ -17,6 +19,7 @@ use std::{
     sync::{Arc, atomic::AtomicBool},
     time::Duration,
 };
+use tokio::sync::OnceCell;
 use tokio_util::sync::CancellationToken;
 
 fn request() -> CollectionRequest {
@@ -34,12 +37,38 @@ fn request() -> CollectionRequest {
         }),
     }
 }
+/// The server, once it has forgotten the statements of the tests before. These tests read all of them in small pages. The
+/// statement that the fixture itself recorded stays, because another test looks for it.
+async fn fresh_server(cancellation: &CancellationToken) -> ConnectionSpec {
+    static FORGOTTEN: OnceCell<()> = OnceCell::const_new();
+    let spec = specification(cancellation).await;
+    FORGOTTEN
+        .get_or_init(|| async {
+            let provider = PostgresProvider::new(&spec).unwrap();
+            let connector = inspection::held_connector(&provider).clone();
+            let owner = connector.connect_unconfigured().await.unwrap().into_fixture_client();
+            owner
+                .batch_execute(
+                    "SELECT public.pg_stat_statements_reset(userid, dbid, queryid)
+                     FROM public.pg_stat_statements WHERE query NOT LIKE '%public.smoke_rows%'",
+                )
+                .await
+                .unwrap();
+            // The number of columns makes a statement another one, so these fill a few pages.
+            for columns in 1..=60 {
+                owner.batch_execute(&format!("SELECT {}", vec!["1"; columns].join(","))).await.unwrap();
+            }
+        })
+        .await;
+    spec
+}
+
 #[tokio::test]
 #[ignore = "requires the nonce-owned PG18/pgss1.12 fixture and deliberate normal counter policy promotion"]
 async fn owned_counter_profile_seals_exact_native_points_with_six_actual_phases_and_no_query_text() {
     let roster = culprit_postgres_provider::native_test_support::inspection::roster();
     let cancellation = CancellationToken::new();
-    let spec = specification(&cancellation).await;
+    let spec = fresh_server(&cancellation).await;
     let request = request();
     let factory = Factory {
         provider: crate::postgres::PostgresBinding::new(&spec).unwrap(),
@@ -151,7 +180,7 @@ async fn owned_counter_profile_seals_exact_native_points_with_six_actual_phases_
 #[ignore = "requires the nonce-owned PG18/pgss1.12 fixture and deliberate normal counter policy promotion"]
 async fn owned_counter_caller_five_and_retirement_never_repair_incomplete_native_ownership() {
     let cancellation = CancellationToken::new();
-    let spec = specification(&cancellation).await;
+    let spec = fresh_server(&cancellation).await;
     let mut limited = request();
     limited.budget.max_queries = 5;
     let factory = Factory {

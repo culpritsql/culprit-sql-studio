@@ -14,8 +14,9 @@ use std::time::{Duration, Instant};
 pub enum LeftBehind {
     /// It could only read.
     OnlyRead,
-    /// The server's answer proves that it undid everything.
-    Nothing,
+    /// The server's answer proves that it rolled the statement's transaction back. Something that the statement did over a
+    /// connection of its own, for example in a trigger, isn't part of that.
+    RolledBack,
     /// The answer doesn't show it, for example because the change can have been done already.
     Unknown,
 }
@@ -85,7 +86,7 @@ impl LeftBehind {
     fn hint(self) -> Message {
         match self {
             Self::OnlyRead => message!("model.statement_end.only_read"),
-            Self::Nothing => message!("model.statement_end.nothing_written"),
+            Self::RolledBack => message!("model.statement_end.rolled_back"),
             Self::Unknown => message!("model.statement_end.may_have_written"),
         }
     }
@@ -114,18 +115,19 @@ mod tests {
     #[test]
     fn a_person_reads_who_ended_the_statement_and_what_it_left() {
         use CollectionStop::{Cancelled, TimedOut};
-        use LeftBehind::{Nothing, OnlyRead, Unknown};
-        let nothing = "Nothing was written. The server undid the whole statement.";
+        use LeftBehind::{OnlyRead, RolledBack, Unknown};
+        let rolled_back = "The server rolled this statement back. Only what it did outside its own transaction can remain, for \
+                           example on another server.";
         let check = "The change may have been made, all of it or a part. Check that before you run it again.";
         let narrow = "Use a more selective query, or try again.";
         let stopped = "The statement was stopped before it had finished.";
         let late = "The statement was still running after 30.0 s, so Culprit stopped it.";
         for (stop, left, expected) in [
             (Cancelled, OnlyRead, stopped.to_owned()),
-            (Cancelled, Nothing, format!("{stopped} {nothing}")),
+            (Cancelled, RolledBack, format!("{stopped} {rolled_back}")),
             (Cancelled, Unknown, format!("{stopped} {check}")),
             (TimedOut, OnlyRead, format!("{late} {narrow}")),
-            (TimedOut, Nothing, format!("{late} {nothing}")),
+            (TimedOut, RolledBack, format!("{late} {rolled_back}")),
             (TimedOut, Unknown, format!("{late} {check}")),
         ] {
             let told = after(LIMIT + Duration::from_secs(1)).ended(stop.error(), false, left);
@@ -161,10 +163,10 @@ mod tests {
                 "30.0 s (code 1317). Somebody may have cancelled it there.",
             ),
         ] {
-            let told = after(ran).ended(ended_there(said, code), true, Nothing);
+            let told = after(ran).ended(ended_there(said, code), true, RolledBack);
             let start =
                 if kind == Kind::Timeout { "The statement " } else { "The server stopped the statement after " };
-            assert_eq!(words(&told), format!("{start}{expected} {nothing}"));
+            assert_eq!(words(&told), format!("{start}{expected} {rolled_back}"));
             assert_eq!(told.diagnostic().unwrap().class, Some(FailureClass::Database { kind, code }));
         }
     }

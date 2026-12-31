@@ -127,7 +127,7 @@ fn expected_words(reason: CollectionStop, left: LeftBehind) -> (String, Option<S
     let hint = match left {
         LeftBehind::OnlyRead if reason == CollectionStop::Cancelled => None,
         LeftBehind::OnlyRead => Some(t!("model.statement_end.only_read")),
-        LeftBehind::Nothing => Some(t!("model.statement_end.nothing_written")),
+        LeftBehind::RolledBack => Some(t!("model.statement_end.rolled_back")),
         LeftBehind::Unknown => Some(t!("model.statement_end.may_have_written")),
     };
     (message, hint)

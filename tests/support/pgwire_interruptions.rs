@@ -101,7 +101,7 @@ impl Engine for Scripted {
 interruptions!(Scripted);
 
 /// The same promises on real servers, in the containers dev/smoke-providers.py owns.
-mod live {
+pub(super) mod live {
     use super::*;
     use crate::leaving::{Leaves, Leaving};
     use culprit_model::{ErrorCode, limits::PREVIEW_TIMEOUT};
@@ -111,7 +111,7 @@ mod live {
         time::{Duration, Instant},
     };
 
-    fn provider() -> Arc<Provider> {
+    pub(crate) fn provider() -> Arc<Provider> {
         let setting = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("set {name} to a disposable server"));
         let spec = ConnectionSpec {
             engine: Some(ENGINE),
