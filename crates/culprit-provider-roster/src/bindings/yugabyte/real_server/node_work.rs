@@ -2,7 +2,7 @@
 //! of the table that a call went to, so this runs on each of them.
 use super::*;
 use culprit_read::NativeFrozenCapture;
-use culprit_yugabyte_knowledge::node_work::{NodeTrouble, NodeWork, NodeWorkRequest};
+use culprit_yugabyte_knowledge::node_work::{NodeTrouble, NodeWork, NodeWorkRequest, NodeWorker};
 use culprit_yugabyte_provider::native_test_support as native;
 use std::{
     sync::{
@@ -61,8 +61,6 @@ async fn a_node_names_who_kept_its_storage_busy_and_who_had_its_memory() {
             client
         }));
     }
-    // The node takes a sample once a second.
-    tokio::time::sleep(Duration::from_secs(10)).await;
 
     let node = native::read_probe(&observer).await.unwrap().node.expect("the node shows its name");
     let [from, until] = ["clock_timestamp()-interval '10 seconds'", "clock_timestamp()"].map(native::timestamp);
@@ -72,11 +70,27 @@ async fn a_node_names_who_kept_its_storage_busy_and_who_had_its_memory() {
         WHERE a.application_name='{SHOP}' AND h.wait_event_component='TServer' AND h.wait_event_aux IS NOT NULL
         ORDER BY h.sample_time DESC LIMIT 1"
     );
-    let row = culprit_pgwire_host::query_one(&observer, &sql).await.unwrap().expect("the node samples the calls");
-    let request =
-        |trouble| NodeWorkRequest { node: node.clone(), from: row.string("begun"), until: row.string("now"), trouble };
-    let storage = asked(&provider, request(NodeTrouble::SlowStorage { request_id: row.string("request") })).await;
-    let memory = asked(&provider, request(NodeTrouble::KilledProcess { query_id: None })).await;
+    let mut looks = 0;
+    let (storage, memory) = loop {
+        // The node takes a sample once a second.
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        let row = culprit_pgwire_host::query_one(&observer, &sql).await.unwrap().expect("the node samples the calls");
+        let request = |trouble| NodeWorkRequest {
+            node: node.clone(),
+            from: row.string("begun"),
+            until: row.string("now"),
+            trouble,
+        };
+        let storage = asked(&provider, request(NodeTrouble::SlowStorage { request_id: row.string("request") })).await;
+        looks += 1;
+        // Not every sample says to which tablet a call went, so in ten seconds the node can have none of the import that does.
+        let is_import = |worker: &&NodeWorker| worker.client.application.as_deref() == Some(IMPORT);
+        let knows_its_tablets =
+            storage.workers.iter().find(is_import).is_some_and(|import| import.same_tablets.is_some());
+        if knows_its_tablets || looks == 6 {
+            break (storage, asked(&provider, request(NodeTrouble::KilledProcess { query_id: None })).await);
+        }
+    };
     ended.store(true, Relaxed);
     for client in clients {
         client.await.unwrap();
