@@ -72,7 +72,7 @@ impl KnownCondition for ClickhouseCondition {
 
     fn title(&self) -> Message {
         let Self::Recorded(condition) = self;
-        condition.investigation_label()
+        condition.title()
     }
 
     fn group_namespace(&self) -> Option<&'static str> {

@@ -49,8 +49,8 @@ impl ClickHouseOriginalCondition {
         }
     }
 
-    pub fn investigation_label(&self) -> Message {
-        (self.incident.declared().words.next_step)()
+    pub fn title(&self) -> Message {
+        (self.incident.declared().words.title)()
     }
 
     pub fn allows_recorded_execution(&self) -> bool {

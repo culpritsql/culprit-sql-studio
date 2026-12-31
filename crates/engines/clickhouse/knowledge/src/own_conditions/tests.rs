@@ -38,6 +38,15 @@ fn a_failed_insert_names_its_own_family_as_context_and_only_a_healthy_row_clears
 }
 
 #[test]
+fn a_case_is_called_what_went_wrong_and_not_what_to_do_about_it() {
+    let condition = ClickHouseOriginalCondition::from_observation(&failed_insert()).unwrap();
+    let words = &condition.incident.declared().words;
+    let called = ClickhouseCondition::Recorded(condition.clone()).title();
+    assert_eq!(called.render(), (words.title)().render());
+    assert_ne!(called.render(), (words.next_step)().render());
+}
+
+#[test]
 fn every_incident_keeps_its_saved_form_and_opens_from_its_limit_on() {
     let shown_by = |_: Option<()>, row: &ClickHouseObservation| {
         let condition = ClickHouseOriginalCondition::from_observation(row)?;
