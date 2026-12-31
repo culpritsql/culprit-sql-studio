@@ -1494,18 +1494,19 @@ statements and 20,000 tables. A read that the server had to answer from its disk
 
 | Read | How often | Processor time | Time in all |
 |---|---|---|---|
-| `mysql.activity` | 1 minute | 0.05 s | 0.05 s |
+| `mysql.activity` | 1 minute | 0.06 s | 0.08 s |
 | `mysql.statement-counters` | 5 minutes | 1.8 s | 1.8 s |
 | `mysql.operational` | 5 minutes | 0.8 s | 0.8 s |
 | `mysql.native-failures` | 5 minutes | 0.1 s | 0.1 s |
-| `mysql.replication`, `mysql.settings`, `mysql.deadlock-history` | 5 minutes | 0.01 s | 0.01 s |
+| `mysql.replication`, `mysql.settings`, `mysql.deadlock-history` | 5 minutes | 0.02 s | 0.02 s |
+| `mysql.group-replication`, with three members | 5 minutes | 0.01 s | 0.02 s |
 | `mysql.sequences` | 1 hour | 3.3 s | 6.7 s |
 | `mysql.tables` | 6 hours | 2.9 s | 6.6 s |
 | `mysql.indexes` | 6 hours | 2.8 s | 6.2 s |
 
-These are numbers of MariaDB 10.11 with 100 to 20,000 tables, MariaDB 11.8 with 100 to 10,000, MySQL 8.0 with 10,000 and
-20,000, and MySQL 8.4 with 100 and 2,000. `mysql.statement-counters` was measured on MariaDB 10.11 and MySQL 8.4 with
-500 to 45,000 kinds of statements. The other releases get the limits of the nearest measured one of the same product.
+These are numbers of MySQL 8.0 and 8.4 and MariaDB 10.11 with 100 to 20,000 tables, and of MariaDB 11.8 with 100 to 10,000.
+`mysql.statement-counters` was measured on MySQL 8.4 and MariaDB 10.11 with 500 to 45,000 kinds of statements. The other
+releases get the limits of the nearest measured one of the same product.
 Culprit's tests send every read to a server of each release in the table except MariaDB 11.4. Nobody has run or measured
 them on that one or on Aurora MySQL 3.
 

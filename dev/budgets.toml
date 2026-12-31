@@ -72,9 +72,9 @@ unproven-shared-incidents = 9
 # failure of YugabyteDB.
 unscheduled-incidents = 15
 # Approved reads whose cost nobody can look up. Each engine's `without_numbers.rs` lists its own with the reason. SQL Server
-# has none, because its rows say it themselves, and PostgreSQL has numbers for all. These five belong to MySQL and MariaDB,
+# has none, because its rows say it themselves, and PostgreSQL has numbers for all. These four belong to MySQL and MariaDB,
 # whose list came later.
-approvals-without-numbers = 5
+approvals-without-numbers = 4
 # Incidents and findings for which somebody is responsible and nothing that Culprit reads says who. A report says what is
 # missing. Each one is work to do, and these are the declarations, with what the server doesn't say or Culprit doesn't ask:
 # - All engines, slow storage: which statements kept it busy.
