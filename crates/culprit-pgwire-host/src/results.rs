@@ -40,8 +40,7 @@ pub async fn collect(
     types: &[Type],
     limit: usize,
 ) -> Result<ResultSet> {
-    let stream = client.send(sql).await.map_err(map_error)?;
-    futures_util::pin_mut!(stream);
+    let mut stream = client.send(sql).await.map_err(map_error)?;
     let mut budget = ResultBudget::new(limit);
     let mut rows = Vec::new();
     let mut affected = 0;

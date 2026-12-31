@@ -415,6 +415,59 @@ mod tests {
         assert_eq!(told(&error), told(&CollectionStop::CancellationUnconfirmed.error()));
     }
 
+    /// The server's error proves that a statement has ended. How long the session then needs says nothing about it.
+    #[tokio::test]
+    async fn a_person_reads_how_their_statement_ended_although_the_session_gets_ready_late_or_never() {
+        use culprit_pgwire::{
+            READY_AFTER_ERROR,
+            scripted_server::{Reply, Server},
+        };
+        use culprit_protocol::SourceShutdown;
+        use std::time::Duration;
+        // Longer than a session has to close after a stop without an answer.
+        const LATER: Duration = Duration::from_millis(1_500);
+        let change = "UPDATE stock SET amount = 1";
+        let check = "The change may have been made, all of it or a part. Check that before you run it again.";
+        for later in [LATER, Duration::MAX] {
+            let server = Server::start(move |sql| match sql {
+                sql if sql.contains("stock") => Reply::ReadyAfter(later, Reply::RunUntilStopped.into()),
+                sql if sql.contains("secret") => Reply::ReadyAfter(later, Reply::Refuse("42501").into()),
+                _ => Reply::Empty,
+            })
+            .await;
+            let connector = crate::connect::loopback_of(engine_ids::YUGABYTE, server.port);
+            let executor = SqlExecutor::with_connector(&ConnectionSpec::default(), connector.clone());
+            let run = executor.execute(change, 10);
+            let error = culprit_read::stoppable(server.statement_started(), run).await.unwrap().unwrap_err();
+            assert_eq!(CollectionStop::from_error(&error), CollectionStop::Cancelled, "{later:?}: {error:?}");
+            assert_eq!(error.message, "The statement was stopped before it had finished.");
+            assert_eq!(error.hint.as_deref(), Some(check), "how it ended says nothing about what it did");
+            assert_eq!(server.stops(), ["asked"], "{later:?}");
+
+            let started = Instant::now();
+            let error = executor.execute("DELETE FROM secret", 10).await.unwrap_err();
+            assert_eq!(error.code, culprit_model::ErrorCode::PermissionDenied, "{later:?}: {error:?}");
+            assert!(started.elapsed() < READY_AFTER_ERROR + Duration::from_secs(1), "{later:?}");
+            assert_eq!(server.stops(), ["asked"], "{later:?}: nothing ran that somebody could stop");
+            if later == Duration::MAX {
+                server.left_behind().await;
+            }
+            assert_eq!(connector.source_shutdown(), SourceShutdown::Quiescent, "{later:?}");
+            executor.run("SELECT 1", 10).await.unwrap();
+        }
+        // A connection that is lost after the error leaves the same doubt as before.
+        let server = Server::start(|sql| match sql.contains("stock") {
+            true => Reply::RefuseAndLeave("57P01"),
+            false => Reply::Empty,
+        })
+        .await;
+        let connector = crate::connect::loopback_of(engine_ids::YUGABYTE, server.port);
+        let executor = SqlExecutor::with_connector(&ConnectionSpec::default(), connector.clone());
+        let error = executor.execute(change, 10).await.unwrap_err();
+        assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
+        assert_eq!(connector.source_shutdown(), SourceShutdown::Unconfirmed);
+    }
+
     #[tokio::test]
     async fn production_explain_analyze_refuses_non_reads_before_dialing_for_every_wire_owner() {
         use culprit_model::{Engine, ErrorCode, plan::NoNativePlanFacts};

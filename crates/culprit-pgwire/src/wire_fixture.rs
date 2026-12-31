@@ -50,7 +50,7 @@ pub async fn capture_sql(
     sql: &str,
 ) -> String {
     let (raw, driver, mut socket) = connected_peer().await;
-    let client = WireClient { raw, suffix };
+    let client = WireClient { raw, suffix, owed: Default::default() };
     let request = async {
         match operation {
             Send::Monitoring => drop(client.send(&crate::rows::monitoring(sql)).await),

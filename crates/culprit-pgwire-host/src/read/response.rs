@@ -81,7 +81,10 @@ fn native_value_bytes(row: &tokio_postgres::Row) -> Result<usize> {
     })
 }
 
-pub(crate) async fn text_projection(stream: tokio_postgres::RowStream, limit: usize) -> Result<Vec<Row>> {
+pub(crate) async fn text_projection(
+    stream: impl futures_util::Stream<Item = std::result::Result<tokio_postgres::Row, tokio_postgres::Error>>,
+    limit: usize,
+) -> Result<Vec<Row>> {
     use futures_util::TryStreamExt;
     tokio::pin!(stream);
     let mut budget = culprit_protocol::ReadBudget::new(limit, culprit_model::limits::MAX_RESULT_BYTES);

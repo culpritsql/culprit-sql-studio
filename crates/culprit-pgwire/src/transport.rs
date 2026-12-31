@@ -1,12 +1,13 @@
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, AtomicU64, Ordering},
+    atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
 };
 use std::{future::Future, time::Duration};
 use tokio::time::Instant;
 
 use culprit_model::{Result as Settled, error_detail::CollectionStop, limits::STOP_CONFIRMATION_TIMEOUT};
 use culprit_read::ReadFence;
+use futures_util::{Stream, StreamExt, stream::BoxStream};
 use tokio_postgres::{AsyncMessage, Client, Config};
 use tokio_postgres_rustls::MakeRustlsConnect;
 
@@ -40,7 +41,14 @@ pub async fn connect(
         }
     });
     let stop = StopRequest { token: raw.cancel_token(), tls };
-    Ok(ObservedSession { client: WireClient { raw, suffix }, notices, connection, fence, stop, server_version })
+    Ok(ObservedSession {
+        client: WireClient { raw, suffix, owed: Owed::default() },
+        notices,
+        connection,
+        fence,
+        stop,
+        server_version,
+    })
 }
 
 /// Send one request to stop. It has no answer, and one that arrives before the statement does is ignored.
@@ -121,7 +129,7 @@ impl ObservedSession {
         fence: ReadFence,
     ) -> Self {
         let stop = StopRequest { token: client.cancel_token(), tls: crate::wire_fixture::tls() };
-        let client = WireClient { raw: client, suffix };
+        let client = WireClient { raw: client, suffix, owed: Owed::default() };
         Self { client, notices: Default::default(), connection, fence, stop, server_version: None }
     }
 
@@ -135,26 +143,73 @@ impl ObservedSession {
     }
 }
 
+/// How many statements of a session still wait for the end of their answer. One whose caller stopped waiting stays in it,
+/// because nobody reads any more how it ended.
+#[derive(Clone, Default)]
+pub(crate) struct Owed(Arc<AtomicUsize>);
+
+impl Owed {
+    fn is_nothing(&self) -> bool {
+        self.0.load(Ordering::Acquire) == 0
+    }
+
+    /// Send a statement and wait for its answer. An error of the server ends it as well. An error of the connection doesn't.
+    async fn answer_to<T>(
+        &self,
+        statement: impl Future<Output = Result<T, tokio_postgres::Error>>,
+    ) -> Result<T, tokio_postgres::Error> {
+        self.0.fetch_add(1, Ordering::AcqRel);
+        let answer = statement.await;
+        if answer.as_ref().err().is_none_or(is_from_the_server) {
+            self.0.fetch_sub(1, Ordering::AcqRel);
+        }
+        answer
+    }
+
+    /// The same for a statement whose rows are still on their way.
+    fn rows_of<T: 'static>(
+        &self,
+        rows: impl Stream<Item = Result<T, tokio_postgres::Error>> + Send + 'static,
+    ) -> BoxStream<'static, Result<T, tokio_postgres::Error>> {
+        self.0.fetch_add(1, Ordering::AcqRel);
+        let (mut rows, mut owed) = (rows.boxed(), Some(self.clone()));
+        futures_util::stream::poll_fn(move |context| {
+            let next = std::task::ready!(rows.poll_next_unpin(context));
+            if next.as_ref().is_none_or(|row| row.as_ref().err().is_some_and(is_from_the_server))
+                && let Some(owed) = owed.take()
+            {
+                owed.0.fetch_sub(1, Ordering::AcqRel);
+            }
+            std::task::Poll::Ready(next)
+        })
+        .boxed()
+    }
+}
+
+fn is_from_the_server(error: &tokio_postgres::Error) -> bool {
+    error.as_db_error().is_some()
+}
+
 /// A live client that applies the admitted owner's decoration immediately before sending.
 pub struct WireClient {
     pub(crate) raw: Client,
     pub(crate) suffix: Option<&'static str>,
+    pub(crate) owed: Owed,
 }
 
 impl WireClient {
-    pub(crate) async fn simple_query_stream(
-        &self,
-        sql: &str,
-    ) -> Result<tokio_postgres::SimpleQueryStream, tokio_postgres::Error> {
-        self.raw.simple_query_raw(&self.decorate(sql)).await
+    pub(crate) async fn simple_query_stream(&self, sql: &str) -> Result<crate::rows::Messages, tokio_postgres::Error> {
+        let messages = self.owed.answer_to(self.raw.simple_query_raw(&self.decorate(sql))).await?;
+        Ok(self.owed.rows_of(messages))
     }
 
     pub async fn query_array(
         &self,
         sql: &str,
         values: &(dyn tokio_postgres::types::ToSql + Sync),
-    ) -> Result<tokio_postgres::RowStream, tokio_postgres::Error> {
-        self.raw.query_raw(self.decorate(sql).as_str(), [values]).await
+    ) -> Result<BoxStream<'static, Result<tokio_postgres::Row, tokio_postgres::Error>>, tokio_postgres::Error> {
+        let rows = self.owed.answer_to(self.raw.query_raw(self.decorate(sql).as_str(), [values])).await?;
+        Ok(self.owed.rows_of(rows))
     }
 
     fn decorate(&self, sql: &str) -> String {
@@ -166,15 +221,15 @@ impl WireClient {
         &self,
         sql: &str,
     ) -> std::result::Result<Vec<tokio_postgres::SimpleQueryMessage>, tokio_postgres::Error> {
-        self.raw.simple_query(&self.decorate(sql)).await
+        self.owed.answer_to(self.raw.simple_query(&self.decorate(sql))).await
     }
 
     pub async fn batch_execute(&self, sql: &str) -> std::result::Result<(), tokio_postgres::Error> {
-        self.raw.batch_execute(&self.decorate(sql)).await
+        self.owed.answer_to(self.raw.batch_execute(&self.decorate(sql))).await
     }
 
     pub async fn prepare(&self, sql: &str) -> std::result::Result<tokio_postgres::Statement, tokio_postgres::Error> {
-        self.raw.prepare(&self.decorate(sql)).await
+        self.owed.answer_to(self.raw.prepare(&self.decorate(sql))).await
     }
 
     pub async fn query(
@@ -182,7 +237,7 @@ impl WireClient {
         sql: &str,
         params: &[&(dyn tokio_postgres::types::ToSql + Sync)],
     ) -> std::result::Result<Vec<tokio_postgres::Row>, tokio_postgres::Error> {
-        self.raw.query(self.decorate(sql).as_str(), params).await
+        self.owed.answer_to(self.raw.query(self.decorate(sql).as_str(), params)).await
     }
 
     pub async fn query_opt(
@@ -190,7 +245,7 @@ impl WireClient {
         sql: &str,
         params: &[&(dyn tokio_postgres::types::ToSql + Sync)],
     ) -> std::result::Result<Option<tokio_postgres::Row>, tokio_postgres::Error> {
-        self.raw.query_opt(self.decorate(sql).as_str(), params).await
+        self.owed.answer_to(self.raw.query_opt(self.decorate(sql).as_str(), params)).await
     }
 }
 
@@ -334,11 +389,25 @@ impl SettledClient {
     }
 
     pub async fn finish<T>(mut self, outcome: Outcome<T>) -> Settled<T> {
+        let nothing_runs = self.client().owed.is_nothing();
         drop(self.client.take());
-        let (driver, stop) = self.open.as_mut().expect("SettledClient used after finish");
-        let limit = if outcome.stopped { CLOSE_AFTER_STOP } else { STOP_CONFIRMATION_TIMEOUT };
-        let closed = stop.until_closed(driver, STOP_INTERVAL, limit).await;
-        self.open = None;
+        let closed = if nothing_runs {
+            // There is nothing to stop. A caller that leaves now leaves no doubt behind either.
+            let (mut driver, _) = self.open.take().expect("SettledClient used after finish");
+            match tokio::time::timeout(READY_AFTER_ERROR, &mut driver).await {
+                Ok(ended) => ended.is_ok(),
+                Err(_) => {
+                    driver.abort();
+                    true
+                }
+            }
+        } else {
+            let (driver, stop) = self.open.as_mut().expect("SettledClient used after finish");
+            let limit = if outcome.stopped { CLOSE_AFTER_STOP } else { STOP_CONFIRMATION_TIMEOUT };
+            let closed = stop.until_closed(driver, STOP_INTERVAL, limit).await;
+            self.open = None;
+            closed
+        };
         if closed && !self.fence.is_uncertain() {
             return outcome.result;
         }
