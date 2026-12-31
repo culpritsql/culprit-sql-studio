@@ -363,7 +363,7 @@ reads! {
     PlanComparison: CLICKHOUSE_PLAN_COMPARISON, catalog_key!("provider.clickhouse.source.plan_comparison"), [],
     "SHOW DATABASES + SELECT ON system.query_log",
     TerminalPlanRow => ClickHousePlanComparison, RecordedRequest, Recorded, 1, Observation,
-    [PLAN_AVAILABILITY_SQL, include_str!("sql/recorded_plans.sql")];
+    [PLAN_AVAILABILITY_SQL, include_str!("sql/recorded_plans.sql")], log(15_000_000);
     QueryFamilies: CLICKHOUSE_QUERY_FAMILIES, catalog_key!("provider.clickhouse.scope"), [],
     "SELECT ON system.query_log",
     FamilyRow => ClickHouseQueryFamily, Database, QueryFamilies, 128, Observation, [include_str!("sql/workload.sql")], log(2_500_000);

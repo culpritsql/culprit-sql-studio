@@ -1,7 +1,8 @@
 //! Record terminal plans only for observations proven to belong to the requested target.
 use super::{
     DeclaredRead, Identity, MAX_SAMPLE_PLAN_BYTES, Parameters, PlanAvailabilityRow, PlanComparison, Session,
-    TerminalPlanRow, compare_terminal_plans, invalid_response, recorded_plan_parameters, select_terminal_plan,
+    TerminalPlanRow, compare_terminal_plans, decode_response, invalid_response, query_rows, recorded_plan_parameters,
+    select_terminal_plan,
 };
 use crate::evidence::{ClickHouseExecution, ClickHousePlanComparison, ClickHouseRequestIdentity};
 use culprit_clickhouse_portable::plan::ClickHousePlanFacts;
@@ -76,9 +77,8 @@ pub(crate) async fn comparison(
     byte_budget: u32,
 ) -> Result<Option<ClickHousePlanComparison>> {
     let max_bytes = MAX_SAMPLE_PLAN_BYTES.min(byte_budget / 2);
-    let rows: Vec<TerminalPlanRow> = client
-        .rows(PlanComparison::READ.statements[1], recorded_plan_parameters(owner, family, earlier, recent, max_bytes)?)
-        .await?;
+    let params = recorded_plan_parameters(owner, family, earlier, recent, max_bytes)?;
+    let rows = query_rows::<PlanComparison>(client, PlanComparison::READ.statements[1], params).await?;
     compare_terminal_plans(&rows, family, earlier, recent, byte_budget)
 }
 
@@ -88,8 +88,8 @@ async fn optional_rows<T: serde::de::DeserializeOwned>(
     sql: &'static str,
     parameters: Parameters,
 ) -> Result<Option<Vec<T>>> {
-    match client.rows(sql, parameters).await {
-        Ok(rows) => Ok(Some(rows)),
+    match client.query(sql, parameters, PlanComparison::READ.reach).await {
+        Ok(response) => Ok(Some(decode_response(&response)?)),
         Err(error) if error.code == ErrorCode::PermissionDenied && client.shutdown() == SourceShutdown::Quiescent => {
             Ok(None)
         }
