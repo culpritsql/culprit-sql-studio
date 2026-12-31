@@ -313,3 +313,50 @@ impl EngineConditionSource {
         rules_of(&source.target.engine())?.cleared(self, source, records)
     }
 }
+
+#[cfg(all(test, engine_owns = "conditions"))]
+mod tests {
+    use super::qualify;
+    use crate::telemetry::{CollectionDescription, SnapshotDataset, SourceObservation};
+    use culprit_model::{
+        NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
+        coverage::{HiddenStart, UnplacedAnswer},
+    };
+    use culprit_portable_roster::engine_ids::MSSQL;
+    use culprit_protocol::{CollectionTarget, DiagnosticInputIneligibility, SourcePartition, StateSnapshotDescription};
+
+    /// The worker queues of an elastic pool.
+    fn capture(epoch: Option<&str>, says_why: bool) -> CollectionDescription {
+        let pool = SharedResourceIdentity {
+            engine: MSSQL,
+            kind: SharedResourceKind::Pool,
+            namespace: NativeIdentity::new("server"),
+            native: NativeIdentity::new("pool"),
+        };
+        let answer = UnplacedAnswer::new("sqlserver_start_time", None).needs("##MS_ServerStateReader##");
+        let hidden = says_why.then_some(HiddenStart { answer, ran_since: None });
+        let schedulers = StateSourceCoverage::observed("schedulers".into(), 0, false).with_hidden_start(hidden);
+        CollectionDescription {
+            target: CollectionTarget::Shared(pool.clone()),
+            partition: SourcePartition::InstanceLocal { member: Some(pool), epoch: epoch.map(str::to_owned) },
+            source: "schedulers".into(),
+            continuity: SourceContinuity::Unverified,
+            observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
+                dataset: SnapshotDataset::Operational,
+                observed_from: "2020-01-01T00:00:00Z".into(),
+                observed_until: "2020-01-01T00:00:01Z".into(),
+                records: 0,
+                sources: vec![StateSourceCoverage::observed("files".into(), 0, true), schedulers],
+            }),
+        }
+    }
+
+    /// The person who opens the incident reads why nobody knows since when the server runs.
+    #[test]
+    fn an_incident_without_the_start_of_its_server_needs_the_reason_for_that() {
+        let ineligible = |source: &CollectionDescription| qualify(source).expect("it can show workers").err();
+        assert_eq!(ineligible(&capture(Some("started"), false)), None);
+        assert_eq!(ineligible(&capture(None, true)), None);
+        assert_eq!(ineligible(&capture(None, false)), Some(DiagnosticInputIneligibility::NativeEpochUnavailable));
+    }
+}
