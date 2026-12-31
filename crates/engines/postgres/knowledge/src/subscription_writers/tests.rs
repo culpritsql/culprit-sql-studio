@@ -176,6 +176,22 @@ fn a_session_and_a_worker_are_named_with_the_tables_that_they_write_to() {
     );
 }
 
+/// A worker writes for its subscription, so both are one candidate. They count as two if the server doesn't list that
+/// subscription.
+#[test]
+fn a_subscription_and_its_worker_are_counted_once() {
+    let which = |worker: &str| {
+        let (writers, _) = read(&[asked(Some("orders")), worker_of(worker), other("returns", "true")]);
+        said(&writers)
+            .iter()
+            .filter(|text| text.starts_with("Nothing shows which of these"))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(which("returns"), [""; 0]);
+    assert_eq!(which("invoices"), ["Nothing shows which of these 2 it was."]);
+}
+
 /// The worker waits for a transaction that is still open, so the row is never from the one that a session has open now.
 #[test]
 fn the_only_session_is_likely_and_its_open_transaction_is_not_to_blame() {

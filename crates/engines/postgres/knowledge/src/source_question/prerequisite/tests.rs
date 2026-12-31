@@ -5,7 +5,11 @@ use crate::transaction_metadata::test_support::{
     request::{Point, continuation},
     waiting_key,
 };
-use culprit_model::{DatabaseIdentity, EngineId, SharedResourceIdentity, SharedResourceKind, plan::digest};
+use culprit_model::{
+    DatabaseIdentity, EngineId, SharedResourceIdentity, SharedResourceKind, SourceContinuity,
+    coverage::StateSourceCoverage, plan::digest,
+};
+use culprit_protocol::{DatasetFields, SourcePartition, StateSnapshotDescription, own_rows::test_support::SavedRead};
 use std::convert::Infallible;
 
 type Proof = PostgresPrerequisite<RequestPoint<Infallible, Infallible>>;
@@ -81,6 +85,60 @@ fn the_next_request_stands_in_for_the_first_only_if_it_waits_for_the_same() {
     assert!(next.matches_signal(&subtransaction));
     assert!(!next.matches_signal(&multixact));
     assert!(PostgresPrerequisite::next_after(&multixact, &request).is_none());
+}
+
+/// The poll that the row comes from. Only its target counts here.
+fn poll(target: CollectionTarget) -> SavedRead<crate::source_question::PostgresDataset> {
+    let at = || "2026-11-15T10:01:00.000003Z".to_owned();
+    SavedRead {
+        target,
+        partition: SourcePartition::Target,
+        source: "postgres-activity".into(),
+        snapshot: StateSnapshotDescription {
+            dataset: DatasetFields::Operational,
+            observed_from: at(),
+            observed_until: at(),
+            records: 1,
+            sources: vec![StateSourceCoverage::collected("postgres-activity".into(), 1)],
+        },
+        continuity: SourceContinuity::Unverified,
+        bare: true,
+    }
+}
+
+/// Otherwise the answer is shown beside a request that nobody asked about.
+#[test]
+fn a_question_starts_only_from_the_row_with_the_request_the_statement_and_the_wait_that_it_names() {
+    let request = later_request();
+    let source = poll(observed_answer().basis_context.target);
+    let basis = receipt("later", NativeRecordIdentity::Activity(request.key.clone()));
+    let signal = PostgresDiagnosticSignal::request(&request).unwrap();
+    let proof = PostgresPrerequisite::from_signal(&signal).unwrap();
+    let starts = |request: &Point, basis: &DiagnosticEvidenceRef| proof.matches_activity(&source, request, basis);
+    assert!(starts(&request, &basis));
+
+    let elsewhere = receipt("later", NativeRecordIdentity::Activity(waiting_key()));
+    assert!(!starts(&request, &elsewhere), "the row of another request");
+    let another = |change: fn(&mut Point)| {
+        let mut request = later_request();
+        change(&mut request);
+        request
+    };
+    for (what, request) in [
+        ("request", another(|request| request.key = waiting_key())),
+        ("statement", another(|request| request.statement_identity = Some(NativeIdentity::new("invoices")))),
+        ("wait", another(|request| request.wait = None)),
+    ] {
+        assert!(!starts(&request, &basis), "another {what}");
+    }
+
+    // The number of a session without a start can belong to another one by now.
+    let nameless = another(|request| request.key.session.generation = "unknown".into());
+    let (key, statement_identity) = (nameless.key.clone(), nameless.statement_identity.clone().unwrap());
+    let basis = receipt("later", NativeRecordIdentity::Activity(key.clone()));
+    let mechanism = signal.mechanism();
+    let proof = PostgresPrerequisite::ObservedTransactionMetadataWait { key, statement_identity, mechanism };
+    assert!(!proof.matches_activity(&source, &nameless, &basis));
 }
 
 /// Otherwise an incident takes the answer that belongs to another moment, or to another incident.

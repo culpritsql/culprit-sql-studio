@@ -1289,3 +1289,16 @@ fn an_answer_shows_the_last_batch_of_an_idle_session_and_says_that_it_is_a_whole
     let waited = (AnsweredStatementKind::Suffered, Some("UPDATE orders SET state = ?".to_owned()));
     assert_eq!(answered(idle(sql(batch))), waited);
 }
+
+/// Then nothing measured what it did, and the case can only say that it was there.
+#[test]
+fn whoever_was_only_at_the_object_was_there_at_every_look() {
+    let there = || head("61").holding(DerivedHolding::OnAffectedObject);
+    let measured = || head("61").holding(DerivedHolding::NotMeasured);
+    assert!(there().was_only_at_affected_object());
+    assert!(!measured().was_only_at_affected_object());
+    assert!(!head("61").was_only_at_affected_object(), "nobody said what it had");
+    let mut both = there();
+    both.sightings.extend(measured().sightings);
+    assert!(!both.was_only_at_affected_object());
+}

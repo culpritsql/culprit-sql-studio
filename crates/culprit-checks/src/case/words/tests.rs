@@ -798,3 +798,18 @@ fn a_share_says_what_is_missing_in_its_counts() {
     assert!(three.contains("3 rows have no usable number for this."), "{three}");
     assert!(three.contains("the share can be smaller"), "{three}");
 }
+
+/// The object is what the others waited for, so whoever waited for it was there too. That says nothing about its part.
+#[test]
+fn only_a_contributor_can_have_been_no_more_than_near() {
+    let told = |role, held| {
+        let mut entry = seen(None, [role]);
+        entry.sightings.push(DerivedSighting::new(AT, None, receipt()));
+        said(&part_in_case(&entry.holding(held)))
+    };
+    let there = || DerivedHolding::OnAffectedObject;
+    let near = message!("view.case.role.at_affected_object").render();
+    assert_eq!(told(Role::Contributor, there()), near);
+    assert_eq!(told(Role::Contributor, DerivedHolding::NotMeasured), role_message(Role::Contributor).render());
+    assert_eq!(told(Role::Affected, there()), role_message(Role::Affected).render());
+}

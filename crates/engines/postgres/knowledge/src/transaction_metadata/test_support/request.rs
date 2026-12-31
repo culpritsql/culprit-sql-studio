@@ -19,6 +19,7 @@ use culprit_protocol::{
     },
 };
 
+#[derive(Clone, PartialEq)]
 pub(crate) struct Backend(BackendSample);
 pub(crate) type Point = RequestPoint<Backend, PostgresLockPoint>;
 
