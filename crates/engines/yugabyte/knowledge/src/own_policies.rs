@@ -9,7 +9,7 @@ use culprit_check_kit::own_policies::{
 use culprit_check_kit::partition_tail::PartitionPolicy;
 use culprit_check_kit::replication::LagAdvice;
 use culprit_check_kit::worker_queue::WorkerPressureWords;
-use culprit_model::reports::dashboard::TileStatus;
+use culprit_model::{message, reports::dashboard::TileStatus};
 
 pub static ENGINE: OwnEngine = OwnEngine {
     analysis: &analysis_policy::ANALYSIS_POLICY,
@@ -34,7 +34,7 @@ pub static ENGINE: OwnEngine = OwnEngine {
         counters: CounterPolicy { owns: None, admits: None, sharing: CounterSharing::Known(|_| false) },
         statement_error: None,
         statement_member: Some(statements::counter_member),
-        only_in_its_log: None,
+        only_in_its_log: Some(|| message!("collection.only_in_log.yugabyte")),
         replication: Some(ReplicationPolicy {
             owns_view: |_| false,
             own_facts_only: false,

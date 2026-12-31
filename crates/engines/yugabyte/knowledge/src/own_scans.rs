@@ -57,14 +57,12 @@ where
                 StatementDefinitions | RetainedPlans | Objects => ScanUse::EvidenceOnly(EvidenceUse::OtherCaptures),
                 MaintenanceProgress => ScanUse::EvidenceOnly(EvidenceUse::Report),
                 Operational => ScanUse::Read(ScanRead::Rows(operational)),
-                Sequences
-                | Cleanup
-                | Replication
-                | CurrentRequestWork
-                | ReadableSecondaryRecovery
-                | NativeFailures
-                | Jobs => ScanUse::NotCollected,
-                Native(YugabyteCaptureDataset::NodeWork) => ScanUse::EvidenceOnly(EvidenceUse::Incidents),
+                Sequences | Cleanup | Replication | CurrentRequestWork | ReadableSecondaryRecovery | Jobs => {
+                    ScanUse::NotCollected
+                }
+                NativeFailures | Native(YugabyteCaptureDataset::NodeWork) => {
+                    ScanUse::EvidenceOnly(EvidenceUse::Incidents)
+                }
             },
         }
     }

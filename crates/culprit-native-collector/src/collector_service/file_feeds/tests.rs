@@ -6,7 +6,7 @@ use crate::collector::{
 };
 use culprit_model::{
     error_detail::CollectionStop,
-    identity::{NativeIdentity, SharedResourceIdentity},
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     plan::digest,
 };
 use culprit_protocol::{CollectionSubject, FileFeedPosition, SourceWorkState, own_logs::LogPage};
@@ -63,6 +63,23 @@ fn failure_replay_requires_the_original_file_feed_member_and_complete_record_ran
     *header = Some(SnapshotCaptureHeader::LocalResource { database_writable: true, shared_with: None });
     for invalid in [renamed, unqualified, wrong_member, truncated, different_read] {
         assert!(NativeFailureRead::bind(&invalid).is_none());
+    }
+}
+
+#[test]
+fn a_log_belongs_to_a_server_of_the_engine_and_of_the_kind_that_writes_it() {
+    use culprit_portable_roster::engine_ids::{POSTGRES, YUGABYTE};
+    let server = Fixture::new().feed.resource;
+    let logs =
+        [(POSTGRES, "json", SharedResourceKind::Instance), (YUGABYTE, "yugabyte-json", SharedResourceKind::Node)];
+    for (engine, format, kind) in logs {
+        let decoder = Decoder::named(&engine, format).unwrap();
+        for asked in [POSTGRES, YUGABYTE] {
+            for other in [SharedResourceKind::Instance, SharedResourceKind::Node, SharedResourceKind::Cluster] {
+                let server = SharedResourceIdentity { engine: asked.clone(), kind: other, ..server.clone() };
+                assert_eq!(decoder.is_written_by(&server), asked == engine && other == kind, "{decoder:?} {server:?}");
+            }
+        }
     }
 }
 

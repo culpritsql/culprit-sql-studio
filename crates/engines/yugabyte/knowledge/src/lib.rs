@@ -18,6 +18,7 @@ pub mod evidence_rules;
 pub mod hints;
 pub mod long_waits;
 pub mod maintenance_progress;
+pub mod native_failures;
 pub mod node_work;
 #[cfg(test)]
 mod operational_fixture;
@@ -25,7 +26,10 @@ mod own_answers;
 pub mod own_catalog;
 pub mod own_checks;
 mod own_commits;
+pub mod own_conditions;
+mod own_failures;
 mod own_incidents;
+mod own_logs;
 mod own_machines;
 pub mod own_node;
 pub mod own_policies;

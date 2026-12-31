@@ -451,6 +451,7 @@ def binding_owners():
             YugabyteDiagnosticIncident YugabyteIncidentFamily YsqlTerminationObservation YugabyteFact
             YugabyteReport YugabyteReportKind
             YugabyteDataset YugabyteQuestion YugabytePrerequisite YugabyteAnswer
+            YugabyteLogDeadlock YugabyteOriginalCondition
             NodeTrouble NodeWorkRequest NodeWorker NodeWork NodeWorkAnswer
         """.split()),
         "clickhouse-knowledge": frozenset({"clickhouse-observation-sources.json"} | {name + ".ts" for name in """

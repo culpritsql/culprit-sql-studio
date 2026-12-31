@@ -10,7 +10,6 @@ const POLL: &[Opener] = &[Opener::Read(
         "CASE WHEN wait_event_type='Lock' THEN 0 WHEN state IN ('idle in transaction','idle in transaction (aborted)') THEN 1 WHEN state IN ('active','fastpath function call') THEN 2",
     ),
 )];
-const NO_LOG: &[Opener] = &[Opener::NotYet { gap: "Culprit doesn't read the log of a YugabyteDB node." }];
 
 /// What a host registers for YugabyteDB.
 pub const QUESTIONS: Questions = Questions {
@@ -25,11 +24,13 @@ pub const QUESTIONS: Questions = Questions {
             opened_by: POLL,
             asks: Asks::Nothing { reason: "Culprit has no read for the work of one running request yet." },
         },
-        SharedTrigger::Deadlock => CaseReads { opened_by: NO_LOG, asks: Asks::OwnReport },
-        SharedTrigger::LoggedFailure => CaseReads {
-            opened_by: NO_LOG,
-            asks: Asks::Nothing { reason: "Culprit doesn't read the log of a YugabyteDB node." },
+        SharedTrigger::Deadlock => CaseReads {
+            opened_by: &[Opener::Nothing {
+                reason: "YugabyteDB writes a deadlock only into its log, where it is a logged failure.",
+            }],
+            asks: Asks::OwnReport,
         },
+        SharedTrigger::LoggedFailure => CaseReads { opened_by: &[Opener::LogFile], asks: Asks::OwnReport },
         SharedTrigger::HeavyStatement => CaseReads {
             opened_by: &[Opener::Read("yugabyte.statement-counters", First::Picked("WHERE s.dbid="))],
             asks: Asks::OwnReport,

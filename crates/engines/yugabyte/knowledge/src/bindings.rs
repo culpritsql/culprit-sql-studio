@@ -20,6 +20,8 @@ fn export_engine_declarations() {
     crate::evidence::YsqlTerminationObservation::export(&config).unwrap();
     crate::evidence::YugabyteFact::<()>::export(&config).unwrap();
     crate::capture_dataset::YugabyteCaptureDataset::export(&config).unwrap();
+    crate::native_failures::YugabyteLogDeadlock::export(&config).unwrap();
+    crate::own_conditions::YugabyteOriginalCondition::export(&config).unwrap();
     crate::node_work::NodeTrouble::export(&config).unwrap();
     crate::node_work::NodeWorkRequest::export(&config).unwrap();
     crate::node_work::NodeWorker::export(&config).unwrap();

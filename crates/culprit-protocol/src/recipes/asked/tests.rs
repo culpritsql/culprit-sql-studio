@@ -5,7 +5,6 @@ const ALL: First = First::All("The ship is small.");
 const LOG: Opener = Opener::Read("ship.log", ALL);
 const PUMPS: Opener = Opener::Read("ship.pumps", ALL);
 const NEVER: Opener = Opener::Nothing { reason: "it can't happen at sea" };
-const NOT_YET: Opener = Opener::NotYet { gap: "nobody looks at the mast" };
 
 const fn case(opened_by: &'static [Opener], asks: Asks) -> CaseReads {
     CaseReads { opened_by, asks }
@@ -96,7 +95,6 @@ fn every_kind_of_case_says_what_opens_it() {
         ("Fog", case(&[], Asks::OwnReport)),
         ("Iceberg", case(&[RADAR, NEVER], Asks::OwnReport)),
         ("Reef", case(&[RADAR, LOG], Asks::OwnReport)),
-        ("Mast", case(&[LOG, NOT_YET], Asks::OwnReport)),
         ("Whale", case(&[LOG, Opener::Read("ship.log", First::Anywhere("Whales come by name."))], Asks::OwnReport)),
         ("Squid", case(&[Opener::Read("ship.log", First::Anywhere("Nobody has looked yet."))], Asks::OwnReport)),
     ];
@@ -105,7 +103,6 @@ fn every_kind_of_case_says_what_opens_it() {
         [
             "Fog: nothing says what opens such a case",
             "Iceberg: a read opens it, and it also says that nothing does",
-            "Mast: a read opens it, and it also says that nothing does",
             "Squid: say which rows are missing, not Read(\"ship.log\", Anywhere(\"Nobody has looked yet.\"))",
             "ship.radar: the engine registers no such read",
         ]
@@ -131,9 +128,7 @@ fn a_kind_opens_by_itself_if_a_scheduled_read_or_the_answer_to_an_open_case_show
         [&of_the_log[..], &[log, rust, (LOG, "Flood")]].concat(),
         "nobody asks without a case"
     );
-    const MAST: OwnCase = ("Mast", case(&[NOT_YET], Asks::OwnReport));
-    let with_a_gap = Questions { own: &[&[MAST, NIGHT]], ..GOOD };
-    assert_eq!(with_a_gap.unopened(|_| true, |_| true), [log, (NOT_YET, "Mast")], "what never happens isn't missing");
+    assert_eq!(GOOD.unopened(|_| true, |_| true), [log], "what never happens isn't missing");
 }
 
 #[test]

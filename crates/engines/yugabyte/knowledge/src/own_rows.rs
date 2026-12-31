@@ -43,10 +43,13 @@ impl<Read, Source: RowSource<Row>, Row> OwnRows<Source, Row> for YugabyteFact<Re
             Self::MaintenanceProgress(_) => false,
             // It answers a question, and only that capture may hold it.
             Self::NodeWork(_) | Self::SourceQuestion(_) => false,
+            // The host's rules for a log compare them with the read that brought them.
+            Self::LoggedFailure(_) => false,
             // Parts of a scan.
             Self::ActivityHistory(_)
             | Self::TerminationHistory(_)
             | Self::NodeResources(_)
+            | Self::LogFailures(_)
             | Self::MaintenanceProgressRead(_) => false,
         }))
     }

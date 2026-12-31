@@ -19,8 +19,8 @@ fn main() {
     capability("engine_answers", "diagnostic_inputs", MSSQL);
     capability("engine_answers", "every", MSSQL || POSTGRES || YUGABYTE || MYSQL || SQLITE || CLICKHOUSE);
     capability("engine_answers", "extents", MSSQL || POSTGRES || YUGABYTE || MYSQL || CLICKHOUSE);
-    capability("engine_answers", "failure_files", MSSQL || POSTGRES);
-    capability("engine_answers", "failures", MSSQL || POSTGRES || MYSQL);
+    capability("engine_answers", "failure_files", MSSQL || POSTGRES || YUGABYTE);
+    capability("engine_answers", "failures", MSSQL || POSTGRES || YUGABYTE || MYSQL);
     capability("engine_answers", "gaps", POSTGRES || YUGABYTE);
     capability("engine_answers", "health", POSTGRES || MYSQL || SQLITE);
     capability("engine_answers", "incident_datasets", MSSQL);
@@ -51,7 +51,7 @@ fn main() {
     capability("engine_answers", "waits", MSSQL || YUGABYTE);
     capability("engine_answers", "wording", MSSQL || YUGABYTE);
 
-    capability("engine_owns", "conditions", MSSQL || POSTGRES || MYSQL || CLICKHOUSE);
+    capability("engine_owns", "conditions", MSSQL || POSTGRES || YUGABYTE || MYSQL || CLICKHOUSE);
     capability("engine_owns", "counted", POSTGRES || YUGABYTE || MYSQL);
     capability("engine_owns", "datasets", MSSQL || POSTGRES || YUGABYTE || MYSQL || SQLITE);
     capability("engine_owns", "focus", MSSQL);

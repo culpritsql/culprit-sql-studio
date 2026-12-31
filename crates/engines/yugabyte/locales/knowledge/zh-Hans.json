@@ -1,6 +1,7 @@
 {
   "_meta": {
     "source_hashes": {
+      "collection.only_in_log.yugabyte": "2f889c6e477a0af9442854169a9d87e096d4fbbb3c3088c76bae84b587b2cd48",
       "common.bring_back.yugabyte": "22012dbc84a70f8b778e640318b00a09cf59495829f04af566def02c02f4bd89",
       "common.new_index.ysql_cost": "c434f8a779cf1ddbf71ae6f8f4fedf6eb1e82b255cb5b8f3c5f5d7fe5ecb67fb",
       "common.new_index.yugabyte_partitioned": "ba425b1e14ab35f0825021b66c381b3affe39ae0db47a29d05c7a1beab061c1e",
@@ -66,6 +67,7 @@
       "waits.yugabyte.unresolved": "27a888c9d5e6c6c2d1530d15680651f4eefc9a98aaba319953362e3cf5a24996"
     }
   },
+  "collection.only_in_log.yugabyte": "只有 YugabyteDB 节点的日志会显示哪些语句失败或因死锁而终止，以及由谁执行。要让 Culprit 读取日志，请在每个 TServer 的 ysql_pg_conf_csv 标志中添加 log_destination=jsonlog 和 log_timezone=UTC。然后在收集器配置的 file_feeds 中指定日志所在的文件夹。",
   "common.bring_back.yugabyte": "{index} 已包含这些键列，但该 DocDB 索引尚未生效；在修复失败的构建前，请先检查所有节点上的回填（backfill）进度，若回填仍在进行中请等待其完成；如果此前是因为无查询读取而将其搁置，那么下方的查询现在将会用到它。",
   "common.new_index.ysql_cost": "独立的有序 YSQL 索引最初可能位于单个范围分片（range tablet）上。部署该索引前，请先评估分片分裂（tablet splitting）、共置（colocation）及写入热点问题。",
   "common.new_index.yugabyte_partitioned": "该表已分区，因此每个分区都有自己的部分，随后附加到整个索引。请在事务之外依次逐条执行这些语句，这样其他人在此期间仍可写入。如果用一条语句创建整个索引，只要有人写入该表就会失败。在全部完成之前，不要对数据库的架构做其他更改，因为这也可能导致构建失败。请先评估分片分裂（tablet splitting）、共置（colocation）及写入热点问题。",

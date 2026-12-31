@@ -367,6 +367,8 @@ macro_rules! ask_engines {
             $($union)+::Mssql($fact) => $answer,
             #[cfg(feature = "postgres")]
             $($union)+::Postgres($fact) => $answer,
+            #[cfg(feature = "yugabyte")]
+            $($union)+::Yugabyte($fact) => $answer,
             #[cfg(feature = "mysql")]
             $($union)+::Mysql($fact) => $answer,
             _ => $none,
@@ -447,6 +449,8 @@ macro_rules! ask_engines {
             $($union)+::Mssql($fact) => $answer,
             #[cfg(feature = "postgres")]
             $($union)+::Postgres($fact) => $answer,
+            #[cfg(feature = "yugabyte")]
+            $($union)+::Yugabyte($fact) => $answer,
             _ => $none,
         }
     };
@@ -701,6 +705,8 @@ macro_rules! each_engine {
             $each($crate::mssql::ID, $($union)+::Mssql),
             #[cfg(feature = "postgres")]
             $each($crate::postgres::ID, $($union)+::Postgres),
+            #[cfg(feature = "yugabyte")]
+            $each($crate::yugabyte::ID, $($union)+::Yugabyte),
             #[cfg(feature = "mysql")]
             $each($crate::mysql::ID, $($union)+::Mysql),
         ]
@@ -731,6 +737,8 @@ macro_rules! each_engine {
             $each($crate::mssql::ID, $($union)+::Mssql),
             #[cfg(feature = "postgres")]
             $each($crate::postgres::ID, $($union)+::Postgres),
+            #[cfg(feature = "yugabyte")]
+            $each($crate::yugabyte::ID, $($union)+::Yugabyte),
         ]
     };
     (gaps, [$($union:tt)+], $each:ident) => {
@@ -867,6 +875,8 @@ macro_rules! each_engine {
             $each($crate::mssql::ID, $($union)+::Mssql),
             #[cfg(feature = "postgres")]
             $each($crate::postgres::ID, $($union)+::Postgres),
+            #[cfg(feature = "yugabyte")]
+            $each($crate::yugabyte::ID, $($union)+::Yugabyte),
             #[cfg(feature = "mysql")]
             $each($crate::mysql::ID, $($union)+::Mysql),
             #[cfg(feature = "clickhouse")]
@@ -2233,6 +2243,8 @@ macro_rules! engine_conditions {
             Mssql($crate::mssql::diagnostic_signal::original::MssqlOriginalCondition),
             #[cfg(feature = "postgres")]
             Postgres($crate::postgres::own_conditions::PostgresOriginalCondition),
+            #[cfg(feature = "yugabyte")]
+            Yugabyte($crate::yugabyte::own_conditions::YugabyteOriginalCondition),
             #[cfg(feature = "mysql")]
             Mysql($crate::mysql::own_conditions::MysqlOriginalCondition),
             #[cfg(feature = "clickhouse")]
@@ -2241,16 +2253,16 @@ macro_rules! engine_conditions {
 
         impl $conditions {
             pub(super) fn known(&self) -> &dyn ::culprit_check_kit::own_conditions::KnownCondition {
-                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => own, #[cfg(feature = "postgres")] Self::Postgres(ref own) => own, #[cfg(feature = "mysql")] Self::Mysql(ref own) => own, #[cfg(feature = "clickhouse")] Self::Clickhouse(ref own) => own, }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => own, #[cfg(feature = "postgres")] Self::Postgres(ref own) => own, #[cfg(feature = "yugabyte")] Self::Yugabyte(ref own) => own, #[cfg(feature = "mysql")] Self::Mysql(ref own) => own, #[cfg(feature = "clickhouse")] Self::Clickhouse(ref own) => own, }
             }
 
             /// `None` for an entry of a server's log, which the host qualifies.
             pub(super) fn family(&self) -> Option<$families> {
-                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_check_kit::own_conditions::OwnCondition::family(own).map($families::from), #[cfg(feature = "postgres")] Self::Postgres(ref own) => ::culprit_check_kit::own_conditions::OwnCondition::family(own).map($families::from), #[cfg(feature = "mysql")] Self::Mysql(ref own) => ::culprit_check_kit::own_conditions::OwnCondition::family(own).map($families::from), #[cfg(feature = "clickhouse")] Self::Clickhouse(ref own) => ::culprit_check_kit::own_conditions::OwnCondition::family(own).map($families::from), }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(ref own) => ::culprit_check_kit::own_conditions::OwnCondition::family(own).map($families::from), #[cfg(feature = "postgres")] Self::Postgres(ref own) => ::culprit_check_kit::own_conditions::OwnCondition::family(own).map($families::from), #[cfg(feature = "yugabyte")] Self::Yugabyte(ref own) => ::culprit_check_kit::own_conditions::OwnCondition::family(own).map($families::from), #[cfg(feature = "mysql")] Self::Mysql(ref own) => ::culprit_check_kit::own_conditions::OwnCondition::family(own).map($families::from), #[cfg(feature = "clickhouse")] Self::Clickhouse(ref own) => ::culprit_check_kit::own_conditions::OwnCondition::family(own).map($families::from), }
             }
 
             pub(super) fn owner(&self) -> ::culprit_model::EngineId {
-                match *self { #[cfg(feature = "mssql")] Self::Mssql(_) => $crate::mssql::ID, #[cfg(feature = "postgres")] Self::Postgres(_) => $crate::postgres::ID, #[cfg(feature = "mysql")] Self::Mysql(_) => $crate::mysql::ID, #[cfg(feature = "clickhouse")] Self::Clickhouse(_) => $crate::clickhouse::ID, }
+                match *self { #[cfg(feature = "mssql")] Self::Mssql(_) => $crate::mssql::ID, #[cfg(feature = "postgres")] Self::Postgres(_) => $crate::postgres::ID, #[cfg(feature = "yugabyte")] Self::Yugabyte(_) => $crate::yugabyte::ID, #[cfg(feature = "mysql")] Self::Mysql(_) => $crate::mysql::ID, #[cfg(feature = "clickhouse")] Self::Clickhouse(_) => $crate::clickhouse::ID, }
             }
         }
 
@@ -2265,6 +2277,13 @@ macro_rules! engine_conditions {
         impl ::culprit_protocol::own_rows::Lends<$crate::postgres::own_conditions::PostgresOriginalCondition> for $conditions {
             fn lend(&self) -> Option<&$crate::postgres::own_conditions::PostgresOriginalCondition> {
                 if let Self::Postgres(own) = self { Some(own) } else { None }
+            }
+        }
+
+        #[cfg(feature = "yugabyte")]
+        impl ::culprit_protocol::own_rows::Lends<$crate::yugabyte::own_conditions::YugabyteOriginalCondition> for $conditions {
+            fn lend(&self) -> Option<&$crate::yugabyte::own_conditions::YugabyteOriginalCondition> {
+                if let Self::Yugabyte(own) = self { Some(own) } else { None }
             }
         }
 
@@ -2355,6 +2374,22 @@ macro_rules! engine_conditions {
             fn from(any: &'a $conditions) -> Self {
                 #[allow(unreachable_patterns, reason = "One engine alone may have some")]
                 match any { $conditions::Postgres(own) => Some(own), _ => None }
+            }
+        }
+
+        #[cfg(feature = "yugabyte")]
+        impl From<$crate::yugabyte::own_conditions::YugabyteOriginalCondition> for $conditions {
+            fn from(own: $crate::yugabyte::own_conditions::YugabyteOriginalCondition) -> Self {
+                Self::Yugabyte(own)
+            }
+        }
+
+        /// Its own, if it is this engine's.
+        #[cfg(feature = "yugabyte")]
+        impl<'a> From<&'a $conditions> for Option<&'a $crate::yugabyte::own_conditions::YugabyteOriginalCondition> {
+            fn from(any: &'a $conditions) -> Self {
+                #[allow(unreachable_patterns, reason = "One engine alone may have some")]
+                match any { $conditions::Yugabyte(own) => Some(own), _ => None }
             }
         }
 

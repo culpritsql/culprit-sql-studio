@@ -3,11 +3,7 @@
 use culprit_model::EngineId;
 use culprit_portable_roster::engine_ids::{POSTGRES, YUGABYTE};
 
-/// The server shows them, and no code opens a case about them.
-pub(super) const NOTHING_YET: &str = "nothing yet";
-const NO_LOG: &str = "Culprit doesn't read the log of a YugabyteDB node.";
+const NO_PATH: &str = "Only an operator knows where the files are.";
 
-pub(in crate::source_host::tests::monitoring) const NOT_SCHEDULED: &[(EngineId, &str, &str, &[&str])] = &[
-    (POSTGRES, "the log file", "Only an operator knows where the files are.", &["LoggedFailure"]),
-    (YUGABYTE, NOTHING_YET, NO_LOG, &["Deadlock", "LoggedFailure"]),
-];
+pub(in crate::source_host::tests::monitoring) const NOT_SCHEDULED: &[(EngineId, &str, &str, &[&str])] =
+    &[(POSTGRES, "the log file", NO_PATH, &["LoggedFailure"]), (YUGABYTE, "the log file", NO_PATH, &["LoggedFailure"])];

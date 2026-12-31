@@ -114,9 +114,6 @@ pub enum Opener {
     LogFile,
     /// The engine doesn't have this trouble, or nothing on its server shows it.
     Nothing { reason: &'static str },
-    /// The server shows this trouble, and Culprit opens no case about it yet. A list counts these, and that number only
-    /// goes down.
-    NotYet { gap: &'static str },
 }
 
 impl Opener {
@@ -125,7 +122,7 @@ impl Opener {
     }
 
     pub fn opens_nothing(self) -> bool {
-        matches!(self, Self::Nothing { .. } | Self::NotYet { .. })
+        matches!(self, Self::Nothing { .. })
     }
 }
 
@@ -225,7 +222,7 @@ impl Questions {
         }
         let is_missing = |opener: &Opener| match opener {
             Opener::Read(id, _) => !read.contains(id),
-            Opener::LogFile | Opener::NotYet { .. } => true,
+            Opener::LogFile => true,
             Opener::Nothing { .. } => false,
         };
         self.openers().filter(|(opener, _)| is_missing(opener)).collect()

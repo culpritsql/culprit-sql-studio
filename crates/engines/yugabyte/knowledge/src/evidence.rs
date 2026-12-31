@@ -1,5 +1,8 @@
 //! Native YugabyteDB observations and their archived measurement scopes.
-use culprit_check_kit::incident_limit::Extent;
+use culprit_check_kit::{
+    incident_limit::{Extent, FailureWeight},
+    sections::failures::{FailureView, RecordedFailure},
+};
 use culprit_model::dialect::GrammarProfile;
 use culprit_model::{
     Counter, LocalizedText, MeasurementScope, ObservationBounds, Result, hide_secrets, plan::digest,
@@ -12,7 +15,9 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
+    family::server_log::words,
     maintenance_progress::YsqlMaintenanceProgressObservation,
+    native_failures::{YugabyteLogFailureObservation, YugabyteLogFailuresSnapshot},
     node_work::{NODE_WORK_SOURCE, NodeWork},
     source_question::YugabyteQuestion,
 };
@@ -230,6 +235,8 @@ pub enum YugabyteFact<Read> {
     NodeResources(Box<NodeResources>),
     MaintenanceProgressRead(Box<Read>),
     NodeWork(Box<NodeWork>),
+    LogFailures(Box<YugabyteLogFailuresSnapshot>),
+    LoggedFailure(Box<YugabyteLogFailureObservation>),
     /// The capture answers this question.
     SourceQuestion(YugabyteQuestion),
 }
@@ -247,9 +254,25 @@ impl<Read> YugabyteFact<Read> {
         if let Self::NodeWork(work) = self { Some(work) } else { None }
     }
 
+    pub fn failure_weight(&self) -> Option<FailureWeight> {
+        let Self::LoggedFailure(row) = self else { return None };
+        words::incident_weight(row)
+    }
+
+    pub fn recorded_failure(&self) -> Option<RecordedFailure<'_>> {
+        let Self::LoggedFailure(row) = self else { return None };
+        Some(words::recorded_failure(row))
+    }
+
+    pub fn native_failure_buffer(&self) -> Option<FailureView<'_, YugabyteLogFailureObservation>> {
+        let Self::LogFailures(buffer) = self else { return None };
+        Some(words::view(buffer))
+    }
+
     /// What this row adds to the trouble that it shows.
     pub fn incident_extent(&self) -> Extent {
-        if matches!(self, Self::Termination(_)) { Extent::times(1) } else { Extent::default() }
+        let happened = matches!(self, Self::Termination(_) | Self::LoggedFailure(_));
+        if happened { Extent::times(1) } else { Extent::default() }
     }
 
     pub fn singleton_envelope(
@@ -266,7 +289,12 @@ impl<Read> YugabyteFact<Read> {
             }
             Self::NodeResources(_) => Some((crate::DocdbRead::NodeResources.source().name, MeasurementScope::Server)),
             Self::MaintenanceProgressRead(v) => Some((maintenance_source(v), MeasurementScope::Database)),
-            Self::Termination(_) | Self::MaintenanceProgress(_) | Self::NodeWork(_) | Self::SourceQuestion(_) => None,
+            Self::LogFailures(v) => Some((v.source.as_str(), MeasurementScope::Node)),
+            Self::Termination(_)
+            | Self::MaintenanceProgress(_)
+            | Self::NodeWork(_)
+            | Self::LoggedFailure(_)
+            | Self::SourceQuestion(_) => None,
         }
     }
 
@@ -286,12 +314,15 @@ impl<Read> YugabyteFact<Read> {
 
     pub fn snapshot_disposition(&self) -> FactShareDisposition {
         match self {
-            Self::Termination(_) | Self::MaintenanceProgress(_) | Self::NodeWork(_) | Self::SourceQuestion(_) => {
-                FactShareDisposition::OutsideSnapshot
-            }
+            Self::Termination(_)
+            | Self::MaintenanceProgress(_)
+            | Self::NodeWork(_)
+            | Self::LoggedFailure(_)
+            | Self::SourceQuestion(_) => FactShareDisposition::OutsideSnapshot,
             Self::ActivityHistory(_)
             | Self::TerminationHistory(_)
             | Self::NodeResources(_)
+            | Self::LogFailures(_)
             | Self::MaintenanceProgressRead(_) => FactShareDisposition::Keep,
         }
     }
@@ -399,10 +430,15 @@ impl<Read> YugabyteFact<Read> {
                 hide_secrets(&mut history.nodes);
                 hide_secrets(history.events.iter_mut().filter_map(|event| event.node.as_mut()));
             }
+            Self::LogFailures(failures) => {
+                hide_secrets([&mut failures.source]);
+                failures.redact_for_sharing();
+            }
             Self::Termination(_)
             | Self::MaintenanceProgress(_)
             | Self::MaintenanceProgressRead(_)
             | Self::NodeWork(_)
+            | Self::LoggedFailure(_)
             | Self::SourceQuestion(_) => {}
         }
     }
@@ -412,7 +448,7 @@ impl<Read> culprit_protocol::SamplePayload for YugabyteFact<Read> {
     fn sample_scope(&self) -> MeasurementScope {
         match self {
             Self::Termination(point) => point.measurement_scope(),
-            Self::NodeWork(_) => MeasurementScope::Node,
+            Self::NodeWork(_) | Self::LoggedFailure(_) => MeasurementScope::Node,
             _ => MeasurementScope::Database,
         }
     }
@@ -422,10 +458,12 @@ impl<Read> culprit_protocol::SamplePayload for YugabyteFact<Read> {
             Self::Termination(point) => source == YB_TERMINATED_QUERIES_SOURCE && point.is_valid(),
             Self::MaintenanceProgress(point) => point.is_valid(),
             Self::NodeWork(work) => source == NODE_WORK_SOURCE && work.is_valid(),
+            Self::LoggedFailure(row) => row.is_valid(),
             Self::ActivityHistory(_)
             | Self::TerminationHistory(_)
             | Self::NodeResources(_)
             | Self::MaintenanceProgressRead(_)
+            | Self::LogFailures(_)
             | Self::SourceQuestion(_) => false,
         }
     }
@@ -435,6 +473,7 @@ impl<Read> culprit_protocol::SamplePayload for YugabyteFact<Read> {
             Self::Termination(point) => point.key().is_ok_and(|expected| expected == key),
             Self::MaintenanceProgress(point) => point.key().is_ok_and(|expected| expected == key),
             Self::NodeWork(work) => work.key().is_ok_and(|expected| expected == key),
+            Self::LoggedFailure(row) => row.key().is_ok_and(|expected| expected == key),
             _ => false,
         }
     }

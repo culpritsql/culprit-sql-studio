@@ -209,9 +209,10 @@ session_of = "postgres"
 # The wire variant stays the same when only this member of the family is selected.
 kept_of = { command = "postgres" }
 over = ["MaintenanceRead"]
-answers = ["samples", "extents", "commits", "maintenance", "wording", "gaps", "retries", "waits", "questions", "machines"]
+answers = ["samples", "extents", "failures", "commits", "maintenance", "failure_files", "wording", "gaps", "retries", "waits", "questions", "machines"]
 datasets = { dataset = "capture_dataset::YugabyteCaptureDataset", question = "source_question::YugabyteQuestion" }
 incidents = { incident = "diagnostic_incident::YugabyteDiagnosticIncident", family = "diagnostic_incident::YugabyteIncidentFamily" }
+conditions = { condition = "own_conditions::YugabyteOriginalCondition" }
 counted = "statement_report::NodeStatements"
 reports = "own_reports::YugabyteReport"
 kept = { table = "catalog_scan::DocdbTable", index = "catalog_scan::DocdbIndex", query = "statement_metrics::DocdbStatementMetrics", retries = "retries::StatementRetryCounts" }

@@ -1263,11 +1263,13 @@ prefixes = [
   "incident.unanswered.ysql.",
   "incident.ysql.",
   "machines.yugabyte.",
+  "view.native_failures.yugabyte.",
   "waits.yugabyte.",
   "who.yugabyte.",
 ]
 keys = [
   "check.large_rows.storage.yugabyte",
+  "collection.only_in_log.yugabyte",
   "common.bring_back.yugabyte",
   "common.new_index.ysql_cost",
   "common.new_index.yugabyte_partitioned",

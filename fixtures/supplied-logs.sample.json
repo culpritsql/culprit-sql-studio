@@ -1830,6 +1830,16 @@
       "csv",
       "postgres-csv",
       "postgres"
+    ],
+    [
+      "yugabyte-json",
+      "yugabyte-json",
+      "yugabyte"
+    ],
+    [
+      "yugabyte-csv",
+      "yugabyte-csv",
+      "yugabyte"
     ]
   ],
   "xel": {

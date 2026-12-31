@@ -3,8 +3,9 @@ import type { ClickhouseCondition } from "./ClickhouseCondition";
 import type { MssqlOriginalCondition } from "./MssqlOriginalCondition";
 import type { MysqlOriginalCondition } from "./MysqlOriginalCondition";
 import type { PostgresOriginalCondition } from "./PostgresOriginalCondition";
+import type { YugabyteOriginalCondition } from "./YugabyteOriginalCondition";
 
 /**
  * A trouble that only one engine's records show. Its fields already say which one it is.
  */
-export type EngineCondition = MssqlOriginalCondition | PostgresOriginalCondition | MysqlOriginalCondition | ClickhouseCondition;
+export type EngineCondition = MssqlOriginalCondition | PostgresOriginalCondition | YugabyteOriginalCondition | MysqlOriginalCondition | ClickhouseCondition;

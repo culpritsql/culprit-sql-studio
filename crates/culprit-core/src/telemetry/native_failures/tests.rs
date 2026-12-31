@@ -150,6 +150,35 @@ fn an_original_incident_must_belong_to_the_declared_native_failure_population() 
     assert!(classify(&source, original).is_none());
 }
 
+/// In SQL Server, a node can be the copy of one database.
+#[test]
+fn an_empty_read_and_an_incident_need_the_kind_of_server_that_writes_the_log() {
+    use crate::facts::NativeFailureRead;
+    use crate::telemetry::diagnostic_original_input_qualification;
+    use culprit_portable_roster::engine_ids::{MSSQL, MYSQL, POSTGRES, YUGABYTE};
+    let accepted = |engine: &culprit_model::EngineId, kind| {
+        let server = SharedResourceIdentity { engine: engine.clone(), kind, ..resource() };
+        let mut source = collection();
+        source.source = crate::source_id::NATIVE_FAILURES.into();
+        source.target = CollectionTarget::Shared(server.clone());
+        source.partition = culprit_protocol::SourcePartition::InstanceLocal {
+            member: Some(server),
+            epoch: Some("2026-11-13T10:00:00Z".into()),
+        };
+        let is_qualified = matches!(
+            diagnostic_original_input_qualification(Some(&source)),
+            culprit_protocol::DiagnosticInputQualification::Qualified { .. }
+        );
+        (NativeFailureRead::bind(&source).is_some(), is_qualified)
+    };
+    use SharedResourceKind::{Cluster, Instance, Node, Pool};
+    for (engine, own) in [(MSSQL, Instance), (MYSQL, Instance), (POSTGRES, Instance), (YUGABYTE, Node)] {
+        for kind in [Instance, Node, Pool, Cluster] {
+            assert_eq!(accepted(&engine, kind), (kind == own, kind == own), "{engine} {kind:?}");
+        }
+    }
+}
+
 #[test]
 fn a_native_failure_read_rejects_an_extra_event_even_with_a_distinct_native_position() {
     use crate::facts::NativeFailureRead;

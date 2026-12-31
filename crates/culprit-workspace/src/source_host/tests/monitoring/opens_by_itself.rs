@@ -7,7 +7,6 @@ use culprit_core::telemetry::{
 use culprit_model::{DatabaseIdentity, EngineId, MeasurementScope};
 use culprit_protocol::{ActivityPopulation, recipes::Opener};
 pub(super) use not_scheduled::NOT_SCHEDULED;
-use not_scheduled::NOTHING_YET;
 use std::collections::BTreeMap;
 
 mod not_scheduled;
@@ -40,7 +39,6 @@ fn unopened(engine: &culprit_model::EngineId) -> BTreeSet<(String, &'static str)
                 Opener::Read(id, _) if of_the_subject(id).is_none() => {}
                 Opener::Read(id, _) => drop(missing.insert((id.to_owned(), kind))),
                 Opener::LogFile => drop(missing.insert(("the log file".to_owned(), kind))),
-                Opener::NotYet { .. } => drop(missing.insert((NOTHING_YET.to_owned(), kind))),
                 Opener::Nothing { .. } => unreachable!("nothing can be missing for it"),
             }
         }
