@@ -223,13 +223,15 @@ MSSQL_PLAN_COMMAND_TEST = ("query_store::native_tests::plan_commands::"
 MSSQL_EVENT_FILES_TEST = "deadlocks::native_tests::flooded_files::"
 MSSQL_CATALOG_TESTS = MSSQL_NATIVE_CAPTURES + "catalog::"
 MSSQL_DATABASE_ID_TEST = "query_store::native_tests::database_ids::"
+MSSQL_INDEX_ASKERS_TEST = "query_store::native_tests::index_askers::"
 MSSQL_INCIDENT_TEST = "source_host::tests::startup::every_release::"
 # The collector is the first one, before the others leave failures and deadlocks for it to read. The history is the last one,
 # because it gives Query Store of this database an interval of one minute.
 MSSQL_RELEASE_TESTS = ((WORKSPACE, MSSQL_INCIDENT_TEST), (PROVIDER_ROSTER, MSSQL_EVERY_READ_TESTS),
                        ("culprit-mssql-provider", MSSQL_PLAN_COMMAND_TEST),
                        ("culprit-mssql-provider", MSSQL_EVENT_FILES_TEST), (PROVIDER_ROSTER, MSSQL_CATALOG_TESTS),
-                       ("culprit-mssql-provider", MSSQL_DATABASE_ID_TEST), (PROVIDER_ROSTER, MSSQL_QUERY_HISTORY_TEST))
+                       ("culprit-mssql-provider", MSSQL_DATABASE_ID_TEST), ("culprit-mssql-provider", MSSQL_INDEX_ASKERS_TEST),
+                       (PROVIDER_ROSTER, MSSQL_QUERY_HISTORY_TEST))
 MSSQL_AGENT_TESTS = MSSQL_NATIVE_CAPTURES + "jobs::"
 MSSQL_CDC_TESTS = MSSQL_NATIVE_CAPTURES + "cdc::"
 # Needs the settings of dev/measure_investigations.py, which runs it on a server of its own.

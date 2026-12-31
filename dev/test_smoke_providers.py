@@ -487,6 +487,7 @@ class SqlServerReleases(unittest.TestCase):
                                          ("culprit-mssql-provider", smoke.MSSQL_EVENT_FILES_TEST),
                                          (smoke.PROVIDER_ROSTER, smoke.MSSQL_CATALOG_TESTS),
                                          ("culprit-mssql-provider", smoke.MSSQL_DATABASE_ID_TEST),
+                                         ("culprit-mssql-provider", smoke.MSSQL_INDEX_ASKERS_TEST),
                                          (smoke.PROVIDER_ROSTER, smoke.MSSQL_QUERY_HISTORY_TEST)])
                 database.commands = Mock()
                 database.sql("SELECT 1;")

@@ -24,6 +24,7 @@ use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown, Telemet
 use std::{sync::Arc, time::Duration};
 
 mod database_ids;
+mod index_askers;
 mod plan_commands;
 
 #[tokio::test]
