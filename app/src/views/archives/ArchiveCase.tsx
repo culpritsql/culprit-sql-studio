@@ -52,7 +52,7 @@ export function Participant({ participant, onArtifacts }: { participant: Derived
   return <article className="operational-card">
     <h4>{participantName(participant)}</h4>
     <p>{partInCase(participant)}</p>
-    {participant.actor && <Client participant={participant} />}
+    {(participant.actor ?? participant.client) && <Client participant={participant} />}
     {participant.sightings.map((seen, index) => <p className="muted" key={index}>{sightingWords(seen)}</p>)}
     {participant.statements.map((known, index) => {
       const statement = statementOf(known);

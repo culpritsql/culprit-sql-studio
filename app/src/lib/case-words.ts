@@ -278,7 +278,9 @@ function shareWords({
   ];
 }
 
-export const participantName = ({ actor }: DerivedParticipant): string => actorName(actor);
+/** The server's log can have one run with who asked for it, and still no session. */
+export const participantName = ({ actor, client }: DerivedParticipant): string =>
+  actor == null && client != null ? t("view.case.who.recorded_run") : actorName(actor);
 
 function actorName(actor: DerivedParticipant["actor"]): string {
   switch (actor?.kind) {

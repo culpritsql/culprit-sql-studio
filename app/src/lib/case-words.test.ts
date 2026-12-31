@@ -52,6 +52,7 @@ import {
   waitWords,
 } from "./case-words";
 import { bytes } from "./format";
+import { t } from "./i18n";
 
 const participant = (): DerivedParticipant => structuredClone(warehouseIncidentCase().report.incidents[0]!.case.participants.entries[0]!);
 
@@ -415,7 +416,9 @@ test("participantName, partInCase and sightingWords cover every actor, role, tim
     recovery: "recovery",
   } satisfies Record<TransactionWaitOwner, TransactionWaitOwner>;
 
-  expectResolvedWords(participantName({ ...base, actor: null }), "actor:null");
+  expect(participantName({ ...base, actor: null, client: null })).toBe(t("view.case.who.measured"));
+  const client = { application: "checkout", user: "shop", host: "10.0.0.7" };
+  expect(participantName({ ...base, actor: null, client })).toBe(t("view.case.who.recorded_run"));
   expect(participantName({ ...base, actor: { kind: "activity", data: activityKey } })).toContain(activityKey.session.id);
   expect(
     participantName({

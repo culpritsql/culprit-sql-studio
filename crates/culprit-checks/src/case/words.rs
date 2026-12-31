@@ -201,7 +201,11 @@ pub fn more_in_ring(more: u32) -> Option<Message> {
 
 /// What a participant is called.
 pub fn who(participant: &DerivedParticipant) -> Message {
-    called(participant.actor.as_ref())
+    match (&participant.actor, &participant.client) {
+        // The server's log has this one run, with who asked for it.
+        (None, Some(_)) => message!("view.case.who.recorded_run"),
+        (actor, _) => called(actor.as_ref()),
+    }
 }
 
 fn called(actor: Option<&DerivedActor>) -> Message {

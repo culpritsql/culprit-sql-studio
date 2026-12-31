@@ -230,6 +230,19 @@ mod tests {
         assert!(text.contains(&words::status(DerivedAttributionStatus::Unestablished).render()), "{text}");
     }
 
+    /// The log of a server has one run with who asked for it, and no session. What is measured over many runs names nobody.
+    #[test]
+    fn a_recorded_run_names_its_client_and_a_measured_statement_names_nobody() {
+        let measured = DerivedParticipant::new(None, DerivedWhen::look("2020-01-01T12:01:00Z"), [Role::Affected]);
+        let recorded = measured.clone().reported_by(Some(client("nightly-import")), evidence("55"));
+        let [measured, recorded] = [measured, recorded].map(|one| written(&engine_ids::CLICKHOUSE, &one));
+        assert!(measured.contains(&t!("view.case.who.measured")) && measured.lines().count() == 2, "{measured}");
+        for shown in [&*t!("view.case.who.recorded_run"), "nightly-import", "orders_job", "worker-7"] {
+            assert!(recorded.contains(shown), "{shown} is missing in {recorded}");
+        }
+        assert!(!recorded.contains(&t!("evidence.cli.page_holders.not_recorded")), "{recorded}");
+    }
+
     #[test]
     fn what_the_machines_had_left_is_shown_and_never_passes_for_the_cause() {
         let mut report = report_of(engine_ids::YUGABYTE, holder("shop"));

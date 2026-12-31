@@ -11819,6 +11819,7 @@
   "view.case.who.measured": "A measured statement that belongs to no single session",
   "view.case.who.measured_statement": "No row that measured this statement can be shown, so its part in the work isn't confirmed.",
   "view.case.who.not_listed": "The server doesn't list who has locks of this kind, or what they are on. Everybody who waits for one counts here, and that can be for more than one table.",
+  "view.case.who.recorded_run": "One recorded run of a statement",
   "view.case.who.repeated_wait": "The polls show how many sessions waited for this at once. They don't show who had it each time.",
   "view.case.who.replica": "The server measures how far the replica is behind. It doesn't say which writes it is behind with.",
   "view.case.who.sampled_statement": "The server only takes samples of its sessions. They show that the statement was active for long. Whether its own work or something that it waited for took the time isn't confirmed.",
