@@ -6,9 +6,9 @@ use super::{
     NativeIdentity, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription,
     StateSourceCoverage, TelemetryRecord, digest, observe_diagnostic_activity,
 };
-use crate::telemetry::{DiagnosticEpisode, DiagnosticReport, observe_diagnostic_original};
+use crate::telemetry::{DiagnosticEpisode, DiagnosticOriginalEvidence, DiagnosticReport};
 use culprit_checks::{
-    blocking::watched,
+    blocking::{OnThisServer, OtherTarget, watched},
     views::incident_history::{ReportedEpisode, shortened_list},
 };
 use culprit_model::{Counter, MeasurementScope, SharedResourceIdentity, SharedResourceKind, UtcInstant};
@@ -36,13 +36,23 @@ fn queue(of_database: Waiting, without_session: Waiting) -> QueueSample {
 }
 
 fn read(minute: u32, queue: QueueSample, before: Option<&DiagnosticCheckpoint>) -> DiagnosticObservationUpdate {
+    read_beside(minute, queue, before, None)
+}
+
+/// The same for a collector that also watches the server of the database.
+fn read_beside(
+    minute: u32,
+    queue: QueueSample,
+    before: Option<&DiagnosticCheckpoint>,
+    others: Option<&OnThisServer<DiagnosticEpisode>>,
+) -> DiagnosticObservationUpdate {
     let database = DatabaseIdentity::server(MSSQL, "db", "fixture.invalid", 1433, None);
     let row = crate::Observation::engine_sample(
         queue.kind.source_id(),
         queue.kind.observation_key(),
         crate::facts::MssqlFact::Queue(queue).into(),
     );
-    observe(minute, Place::served(database.into(), "operational-state"), vec![row], true, before)
+    observe_beside(minute, Place::served(database.into(), "operational-state"), vec![row], true, (before, others))
 }
 
 /// The schedulers of an instance that several databases share. At each one so many tasks wait. Nobody polls it.
@@ -134,6 +144,16 @@ fn observe(
     is_all: bool,
     before: Option<&DiagnosticCheckpoint>,
 ) -> DiagnosticObservationUpdate {
+    observe_beside(minute, place, rows, is_all, (before, None))
+}
+
+fn observe_beside(
+    minute: u32,
+    place: Place,
+    rows: Vec<crate::Observation>,
+    is_all: bool,
+    (before, others): (Option<&DiagnosticCheckpoint>, Option<&OnThisServer<DiagnosticEpisode>>),
+) -> DiagnosticObservationUpdate {
     let read_at = at(minute);
     let count = u32::try_from(rows.len()).unwrap();
     let observation = match place.pool {
@@ -175,7 +195,8 @@ fn observe(
         .collect();
     // The collector hands over every row of the read, also one that says that nobody waits.
     let handed: Vec<_> = rows.iter().map(|(reference, record)| DiagnosticOriginalRow { reference, record }).collect();
-    observe_diagnostic_original(&source, &rows[0].0.capture_ref(), &handed, before, &[], &read_at).unwrap()
+    let original = DiagnosticOriginalEvidence::new(&source, &rows[0].0.capture_ref(), &handed).unwrap();
+    original.with_history(before, &[]).unwrap().beside(others).observe(before, &[], &read_at).unwrap()
 }
 
 /// The open incidents after each read, every five minutes. A restarted collector knows only what the checkpoint says.
@@ -208,6 +229,34 @@ fn one_new_connection_that_waits_a_second_for_a_worker_opens_an_incident() {
     assert_eq!(incidents(&[queue(NOBODY, (1, Some(999)))]), [0]);
     assert_eq!(incidents(&[queue((1, Some(1_000)), NOBODY)]), [1], "a task of this database counts as before");
     assert_eq!(incidents(&[queue(NOBODY, NOBODY), queue(NOBODY, NOBODY)]), [0, 0], "an empty queue is normal");
+}
+
+/// The database and its server count the same queue, each in a read of its own, and nothing says which of them comes first.
+#[test]
+fn a_shortage_that_a_database_counted_first_goes_on_in_the_incident_of_its_server() {
+    let waits = || queue(NOBODY, (1, Some(1_000)));
+    let own = read(0, waits(), None).checkpoint;
+    let first = schedulers(0, &[5, 0], None).checkpoint;
+    let of_the_server = schedulers(5, &[5, 0], Some(&first)).checkpoint.episodes;
+    let [server] = &of_the_server[..] else { panic!("the server has it too") };
+    let watched =
+        |open: &[DiagnosticEpisode]| OnThisServer::Itself(Some(OtherTarget { answers: true, open: open.to_vec() }));
+
+    let still = read_beside(10, waits(), Some(&own), Some(&watched(&[])));
+    let [revision] = &still.revisions[..] else { panic!("{:?}", still.revisions) };
+    assert_eq!((revision.episode.lifecycle, &revision.episode.goes_on_in), (DiagnosticLifecycle::Active, &None));
+
+    let there = watched(&of_the_server);
+    let ended = read_beside(10, waits(), Some(&own), Some(&there));
+    let [revision] = &ended.revisions[..] else { panic!("{:?}", ended.revisions) };
+    assert_eq!(
+        (&revision.episode.id, revision.episode.lifecycle),
+        (&own.episodes[0].id, DiagnosticLifecycle::Resolved)
+    );
+    assert_eq!(revision.episode.goes_on_in.as_ref().map(|other| &other.id), Some(&server.id));
+
+    let opened = read_beside(10, waits(), None, Some(&there));
+    assert!(opened.revisions.is_empty(), "the server has it already");
 }
 
 #[test]
