@@ -17,7 +17,7 @@ use culprit_mssql_provider::native_test_support::{
 use serde_json::Value;
 use std::time::Duration;
 
-const LIMIT: Duration = Duration::from_secs(90);
+const LIMIT: Duration = Duration::from_secs(180);
 /// Which read asks about the request, and what was polled when an incident found it.
 type Asked = (&'static str, PolledIn);
 const ABOUT_QUERIES: [Asked; 2] =

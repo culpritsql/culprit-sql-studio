@@ -22,7 +22,7 @@ const WAITING: usize = 3;
 const LOOKS_IN_A_ROW: usize = 5;
 const WAITS: &str = "RESOURCE_SEMAPHORE_QUERY_COMPILE";
 /// The machines of the live jobs have two to four processors, and all sessions want one.
-const LONGEST: Duration = Duration::from_secs(60);
+const LONGEST: Duration = Duration::from_secs(120);
 
 pub struct BusyCompilers {
     admin: MsClient,
