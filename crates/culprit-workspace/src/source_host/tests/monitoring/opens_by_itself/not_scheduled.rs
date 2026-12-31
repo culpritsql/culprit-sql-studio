@@ -4,8 +4,6 @@ use culprit_model::EngineId;
 use culprit_portable_roster::engine_ids::{MSSQL, MYSQL, POSTGRES, YUGABYTE};
 
 const NOT_MEASURED: &str = "Nobody has measured what it costs.";
-const NOT_REPEATED: &str =
-    "Nobody has measured what it costs, and it is declared as an answer to a question, so no schedule takes it.";
 /// The server shows them, and no code opens a case about them.
 pub(super) const NOTHING_YET: &str = "nothing yet";
 const NO_LOG: &str = "Culprit doesn't read the log of a YugabyteDB node.";
@@ -41,11 +39,11 @@ pub(super) const NOT_SCHEDULED: &[(EngineId, &str, &str, &[&str])] = &[
         ],
     ),
     (MSSQL, "mssql.agent-jobs", NOT_MEASURED, &["AgentJobFailed"]),
-    (MSSQL, "mssql.native-failures", NOT_REPEATED, &["LoggedFailure", "ExtendedEvent"]),
+    (MSSQL, "mssql.native-failures", NOT_MEASURED, &["LoggedFailure", "ExtendedEvent"]),
     (
         MSSQL,
         "mssql.database-native-failures",
-        "Only Azure SQL Database answers it, so no server of ours can measure it, and no schedule takes it.",
+        "Only Azure SQL Database answers it, so no server of ours can measure it.",
         &["LoggedFailure", "ExtendedEvent"],
     ),
     (YUGABYTE, NOTHING_YET, NO_LOG, &["Deadlock", "LoggedFailure"]),

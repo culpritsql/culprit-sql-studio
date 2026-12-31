@@ -1020,6 +1020,13 @@ fn standard_builtin_mssql_enrollment_needs_no_operator_receipt_and_never_constru
             "mssql.system-health-deadlocks",
         ]
     );
+    // Nobody has approved these yet. Without them no error in the log opens an incident, so the collector names them.
+    let database = config.inventory.targets[0].id.as_str();
+    for (target, id) in [("fixture-instance", "mssql.native-failures"), (database, "mssql.database-native-failures")] {
+        let mut gaps = with_instance.summary.gaps.iter();
+        let gap = gaps.find(|gap| gap.target == target && gap.recipe_id.as_deref() == Some(id));
+        assert_eq!(gap.map(|gap| gap.reason), Some(MonitoringGapReason::Unqualified), "{id}");
+    }
     // The recipe says how late its events can be, so each poll covers that time once more.
     let covered_twice = |target: &str| {
         let targets = &with_instance.inventory.as_ref().unwrap().targets;
