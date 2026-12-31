@@ -59,6 +59,16 @@ class RepositoryChecks(unittest.TestCase):
         self.assertTrue(failed)
         self.assertRegex(output, r"(?s)=== endless\n.* timed out after 1s\nbegan\n.*1 of 1 failed: endless")
 
+    def test_no_run_leaves_files_behind_and_none_deletes_those_of_another(self):
+        with mock.patch.object(tempfile, "tempdir", str(self.root)):
+            (killed := self.root / "culprit-checks-killed").mkdir()
+            (killed / "in-use").touch()
+            with repository_checks.scratch_folder() as used:
+                _, output = self.result(checks={"writes": (sys.executable, "-c", "import tempfile; exit(tempfile.mkdtemp())")})
+                self.assertEqual(sorted(self.root.glob("culprit-checks-*")), [Path(used)])
+            self.assertRegex(output, rf"=== writes\n{self.root}/culprit-checks-\w+/")
+            self.assertEqual(list(self.root.glob("culprit-checks-*")), [])
+
     def test_a_class_that_another_file_imports_runs_once(self):
         self.add("test_runner_owner.py", GOOD)
         self.add("test_runner_borrower.py", "from test_runner_owner import Works\n" + GOOD.replace("Works", "Own"))

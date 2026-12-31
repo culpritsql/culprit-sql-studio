@@ -9,10 +9,11 @@ file needs no line anywhere, and a class that another file imports still runs on
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager, suppress
 import importlib
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -74,10 +75,28 @@ def tests(root):
     return found
 
 
+@contextmanager
+def scratch_folder():
+    """A folder for everything that the checks write. A run that is killed can't delete its own, so the next one does."""
+    with suppress(ImportError):  # Windows has no such lock.
+        import fcntl
+        for lock in Path(tempfile.gettempdir()).glob("culprit-checks-*/in-use"):
+            with suppress(OSError), lock.open() as free:
+                fcntl.flock(free, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                shutil.rmtree(lock.parent, ignore_errors=True)
+    with tempfile.TemporaryDirectory(prefix="culprit-checks-") as scratch, Path(scratch, "starts").open("w") as held:
+        with suppress(ImportError):
+            import fcntl
+            fcntl.flock(held, fcntl.LOCK_EX)
+            Path(scratch, "starts").rename(Path(scratch, "in-use"))  # Before that, no other run can find it.
+        yield scratch
+
+
 def run(command, root, scratch):
     started = time.monotonic()
     try:
-        done = run_child([scratch if word == SCRATCH else word for word in command], cwd=root, timeout=LONGEST)
+        done = run_child([scratch if word == SCRATCH else word for word in command], cwd=root, timeout=LONGEST,
+                         env=os.environ | {"TMPDIR": scratch})
     except TimeoutError as late:
         return 1, LONGEST, str(late)
     return done.returncode, time.monotonic() - started, done.stdout + done.stderr
@@ -86,7 +105,7 @@ def run(command, root, scratch):
 def run_all(commands, root, at_once):
     """Print each result as it comes. What failed is printed again at the end, where people look first."""
     failed = {}
-    with tempfile.TemporaryDirectory(prefix="culprit-checks-") as scratch, ThreadPoolExecutor(at_once) as pool, ExitStack() as stop:
+    with scratch_folder() as scratch, ThreadPoolExecutor(at_once) as pool, ExitStack() as stop:
         stop.callback(pool.shutdown, cancel_futures=True)  # After Ctrl-C, start nothing more.
         started = {pool.submit(run, command, root, scratch): name for name, command in commands.items()}
         for done in as_completed(started):
