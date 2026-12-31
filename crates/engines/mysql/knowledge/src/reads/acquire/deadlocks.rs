@@ -30,7 +30,7 @@ use crate::reads::session::{query, query_one, query_with};
 use crate::{
     innodb_transactions::lists::{left_out, was_read},
     reads::Flavor,
-    reads::native::activity::row_waits::read_status,
+    reads::native::activity::{payload, row_waits::read_status},
     reads::native::locks::{self, Blocker, prepared::Prepared, queues::Queues},
 };
 
@@ -312,18 +312,19 @@ pub async fn lock_waits(conn: &mut impl crate::reads::session::QueryRead) -> Res
 
 /// What each connection ran last, by its ID.
 pub struct LastStatements {
-    texts: HashMap<String, String>,
+    texts: HashMap<String, std::result::Result<String, PayloadUnavailable>>,
     /// Why a connection isn't among them.
     otherwise: PayloadUnavailable,
 }
 
 impl LastStatements {
     pub fn of(&self, id: &str) -> std::result::Result<String, PayloadUnavailable> {
-        self.texts.get(id).cloned().ok_or(self.otherwise)
+        self.texts.get(id).cloned().unwrap_or(Err(self.otherwise))
     }
 
     #[cfg(test)]
     pub fn found(texts: HashMap<String, String>) -> Self {
+        let texts = texts.into_iter().map(|(id, text)| (id, Ok(text))).collect();
         Self { texts, otherwise: PayloadUnavailable::Missing }
     }
 }
@@ -336,7 +337,7 @@ pub async fn last_statements(
     grammar: &GrammarProfile,
     notes: &mut Vec<ReportText>,
 ) -> LastStatements {
-    let mut out: HashMap<String, String> = HashMap::new();
+    let mut out = HashMap::new();
     let mut otherwise = PayloadUnavailable::Missing;
     for sql in LAST_STATEMENTS_SQLS {
         let rows = match query(conn, sql).await {
@@ -359,7 +360,9 @@ pub async fn last_statements(
                 r.text("id"),
                 r.text("sql_text").filter(|t| !StatementOrigin::from_sql_for_grammar(t, grammar).0.is_culprit()),
             ) {
-                out.entry(id).or_insert(text);
+                // The newest comes first. If the server didn't understand it, no older one may stand in its place.
+                let is_understood = payload::is_understood(&r).unwrap_or(false);
+                out.entry(id).or_insert(if is_understood { Ok(text) } else { Err(PayloadUnavailable::NotUnderstood) });
             }
         }
     }
@@ -746,7 +749,7 @@ mod tests {
         use culprit_protocol::CollectionStop;
         let refused = || Err(CollectionStop::TimedOut.error());
         let statement = || {
-            let row = vec![("id", Value::UInt(7)), ("sql_text", Value::from("SELECT 1"))];
+            let row = vec![("id", 7u64.into()), ("error", 0u64.into()), ("sql_text", "SELECT 1".into())];
             Ok(vec![Rec::from_values(row)])
         };
         for (replies, found, said) in [
@@ -762,6 +765,28 @@ mod tests {
             let missing = if said == 0 { PayloadUnavailable::Missing } else { PayloadUnavailable::SourceUnavailable };
             assert_eq!(latest.of("8"), Err(missing), "connection 8 isn't in any answer");
         }
+    }
+
+    #[test]
+    fn a_last_statement_that_the_server_did_not_understand_is_left_out_and_no_older_one_shown() {
+        use crate::reads::testing::{Read, complete};
+        let ran = |id: u64, error: u64, sql: &str| {
+            Rec::from_values(vec![("id", id.into()), ("error", error.into()), ("sql_text", sql.into())])
+        };
+        let current = vec![ran(7, 1064, "SELECT 'O'Canary'"), ran(8, 1062, "INSERT INTO people VALUES (1)")];
+        let history = vec![
+            ran(7, 1064, "SELECT 'O'Canary'"),
+            ran(7, 0, "SELECT 1"),
+            ran(9, 1054, "SELECT 1 FROM people WHERE name = Canary"),
+            ran(9, 0, "SELECT 2"),
+        ];
+        let grammar = culprit_mysql_portable::PROFILE.grammar();
+        let latest =
+            complete(last_statements(&mut Read::with(vec![Ok(current), Ok(history)]), grammar, &mut Vec::new()));
+        for id in ["7", "9"] {
+            assert_eq!(latest.of(id), Err(PayloadUnavailable::NotUnderstood), "an older one of session {id}");
+        }
+        assert_eq!(latest.of("8").as_deref(), Ok("INSERT INTO people VALUES (1)"), "a duplicate was understood");
     }
 
     #[test]
