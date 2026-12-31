@@ -40,6 +40,7 @@ pub static ENGINE: OwnEngine = OwnEngine {
         },
         statement_error: Some(failure_advice::shared_error_label),
         statement_member: None,
+        only_in_its_log: None,
         replication: Some(ReplicationPolicy {
             owns_view: |name| name == replication::CHANNEL_ROW,
             own_facts_only: false,

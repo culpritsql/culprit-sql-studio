@@ -28,6 +28,7 @@ const HIDES_FINDINGS: Readonly<Record<WindowGap, boolean>> = {
   "not-visible-yet": true,
   "index-columns-not-read": false, // no finding rests on the list of indexes
   "damaged-rows": true, // any of them can hold the finding
+  "log-not-read": false, // only failures come from the log, and their check says that it had nothing to read
 };
 
 /** Both windows are read again up to the newer report's cutoff, so neither one knows more than the other. */

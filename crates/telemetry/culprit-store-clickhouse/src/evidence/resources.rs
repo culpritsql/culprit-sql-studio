@@ -41,7 +41,8 @@ pub(super) async fn read(
         PublishedResourceContent::All
         | PublishedResourceContent::DerivedDiagnosis
         | PublishedResourceContent::QueryHistory
-        | PublishedResourceContent::Activity => String::new(),
+        | PublishedResourceContent::Activity
+        | PublishedResourceContent::LoggedFailures => String::new(),
     };
     let window = if let Some(window) = &request.selection.window {
         parameters.extend([("from".into(), nanos(&window.from)?), ("until".into(), nanos(&window.until)?)]);

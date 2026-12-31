@@ -34,6 +34,7 @@ pub static ENGINE: OwnEngine = OwnEngine {
         counters: CounterPolicy { owns: None, admits: None, sharing: CounterSharing::Known(|_| false) },
         statement_error: None,
         statement_member: Some(statements::counter_member),
+        only_in_its_log: None,
         replication: Some(ReplicationPolicy {
             owns_view: |_| false,
             own_facts_only: false,

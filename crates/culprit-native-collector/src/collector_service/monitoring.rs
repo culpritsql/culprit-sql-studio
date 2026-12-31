@@ -118,6 +118,7 @@ impl Enrollment {
             MonitoringPolicy::Explicit => {
                 result.inventory = Some(config.inventory.clone());
                 result.name_unusable(config)?;
+                result.name_unread_logs(host, config);
                 return Ok(result);
             }
             MonitoringPolicy::Standard { budget } => budget.as_ref(),
@@ -134,6 +135,7 @@ impl Enrollment {
         result.name_unusable(config)?;
         result.keep_saved(&targets, configured, &known, &mut candidates);
         result.schedule(&mut targets, candidates)?;
+        result.name_unread_logs(host, config);
         targets.retain(|target| !target.schedules.is_empty());
         if !targets.is_empty() {
             let inventory = FleetInventory { targets };
@@ -172,6 +174,26 @@ impl Enrollment {
         match self.unusable.first_key_value() {
             Some((_, error)) if !usable => Err(error.clone()),
             _ => Ok(()),
+        }
+    }
+
+    /// Once for each server, however many of its databases are read. They share an admission group.
+    fn name_unread_logs(&mut self, host: &impl SourceHost, config: &CollectorConfig) {
+        let targets = &config.inventory.targets;
+        let is_followed = |target: &&FleetTarget| config.file_feeds.iter().any(|feed| feed.target == target.id);
+        let followed = targets.iter().filter(is_followed);
+        let mut told: BTreeSet<_> = followed.map(|target| target.admission_group.as_str()).collect();
+        for target in targets.iter().filter(|target| target.shard == config.shard) {
+            if self.unusable.contains_key(&target.connection) || told.contains(target.admission_group.as_str()) {
+                continue;
+            }
+            // Another gap or the first read says what is wrong with a connection that has no declaration.
+            let Ok(source) = host.declared(&target.connection) else { continue };
+            told.insert(&target.admission_group);
+            if let Some(says) = source.only_in_its_log() {
+                let (reason, cause) = (MonitoringGapReason::LogNotRead, Some(says.render()));
+                self.record(MonitoringGap { target: target.id.clone(), recipe_id: None, reason, cause });
+            }
         }
     }
 

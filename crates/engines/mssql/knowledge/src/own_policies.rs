@@ -39,6 +39,7 @@ pub static ENGINE: OwnEngine = OwnEngine {
         },
         statement_error: None,
         statement_member: None,
+        only_in_its_log: None,
         replication: Some(ReplicationPolicy {
             owns_view: replication::samples::owns_view,
             own_facts_only: true,

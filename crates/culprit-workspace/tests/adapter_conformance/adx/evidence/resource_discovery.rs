@@ -165,6 +165,7 @@ async fn window_headers_use_the_existing_kusto_query_with_bound_observation_kind
     for (content, expected) in [
         (PublishedResourceContent::DerivedDiagnosis, "derived-diagnosis"),
         (PublishedResourceContent::QueryHistory, "query-history"),
+        (PublishedResourceContent::LoggedFailures, "file-feed"),
     ] {
         let query = Arc::new(Queries::default());
         let store = Arc::new(AdxReadStore::new(query.clone()).unwrap());

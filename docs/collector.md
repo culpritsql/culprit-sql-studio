@@ -1723,7 +1723,7 @@ start accepts, but that can't say which reads its engine has, is still read, and
 of its reads. Once it can say so, the event `connection-usable` names it and the metric leaves it out. Set an alert on the
 metric `culprit_collector_unusable_connections`: it counts only the connections of which nothing is read, and `/ready`
 doesn't show them. The metric `culprit_collector_monitoring_gaps` counts their targets together with every read that
-isn't enrolled or that a server refuses.
+isn't enrolled or that a server refuses, and with every server whose [log isn't read](#scheduled-postgresql-log-pickup).
 `culprit collect service validate` still fails on the first connection that is wrong.
 
 An inventory may add targets and schedules to a saved state, and it may leave targets out. New ones start like those of a
@@ -3473,6 +3473,10 @@ events, CPU utilization, application parameters and executed plans are not inven
 PostgreSQL shows some troubles only in its server log: a failed statement, and who ran it. No query returns them without
 extra rights, so the collector reads the log's files. It needs to run where it can read them, for example on the server
 itself or with the log folder mounted read-only.
+
+If the configuration names no log for a server, the event `monitoring-enrollment` says that once for the server, with the
+reason `log-not-read`, what Culprit can't see there and what to switch on. A report about the hours of one of its databases
+says the same if nobody read the log in that time. Neither is an incident.
 
 Let the server write a JSON log, which PostgreSQL has since version 15, or a CSV log. Its times have to be in UTC, because
 the collector leaves out an entry whose time zone it doesn't know:

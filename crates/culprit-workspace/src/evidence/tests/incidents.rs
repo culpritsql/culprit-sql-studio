@@ -37,6 +37,7 @@ use tokio_util::sync::CancellationToken;
 
 mod exact_window;
 mod questions;
+mod unread_log;
 mod whole_server;
 
 pub(super) struct Scenario {

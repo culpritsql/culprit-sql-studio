@@ -312,4 +312,8 @@ fn a_publication_hint_cannot_turn_an_observation_into_a_diagnosis() {
         assert!(content.accepts_source(&derived));
         assert!(!content.accepts_source(&original));
     }
+    let logged = StateSnapshotDescription { dataset: DatasetFields::NativeFailures, ..snapshot.clone() };
+    let logged = Publication(Observation::StateSnapshot(&logged));
+    let of_a_log = |source: &Publication<'_>| PublishedResourceContent::LoggedFailures.accepts_source(source);
+    assert_eq!([&original, &derived, &logged].map(of_a_log), [false, false, true]);
 }

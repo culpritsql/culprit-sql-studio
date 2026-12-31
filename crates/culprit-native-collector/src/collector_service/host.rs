@@ -10,7 +10,7 @@ use culprit_core::telemetry::{
     BuiltinCaptureFiles, BuiltinRecipeSafety, RecipeCostReceipt, RecipeDescriptor, RecipeSelector,
 };
 use culprit_evidence::delivery::object_store::provider::RecoveryProvider;
-use culprit_model::{AuthKind, EngineId, Result, Roster};
+use culprit_model::{AuthKind, EngineId, Result, Roster, i18n::Message};
 use std::{future::Future, path::Path, sync::Arc};
 use tokio_util::sync::CancellationToken;
 
@@ -82,6 +82,8 @@ pub trait EnrollableSource {
     fn verify_builtin_safety(&self, policy: &BuiltinRecipeSafety) -> Result<bool>;
     /// The approval installed for this receipt, provider and route.
     fn approval(&self, receipt: &RecipeCostReceipt) -> Result<Option<IssuedQualification>>;
+    /// Which troubles only the log of the server shows, and how to let Culprit read it.
+    fn only_in_its_log(&self) -> Option<Message>;
 }
 
 /// The saved row that authorizes a capture.

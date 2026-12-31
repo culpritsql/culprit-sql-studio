@@ -7,8 +7,9 @@ use crate::{
     published_resources::field,
 };
 use culprit_model::{
-    Result, UtcInstant, changes::QueryChange, derived_diagnosis::CollectedQueryPopulation,
-    error_detail::DeliveryProblem, format::short_when, i18n::MessageValue, message,
+    LocalizedText, Result, SharedResourceIdentity, UtcInstant, changes::QueryChange,
+    derived_diagnosis::CollectedQueryPopulation, error_detail::DeliveryProblem, format::short_when, i18n::MessageValue,
+    message,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -221,6 +222,11 @@ pub enum WarehouseWindowGap {
     /// The answer leaves out so many damaged rows of the archive.
     DamagedRows {
         damaged: DamagedRows,
+    },
+    /// Some troubles of this server are only in its log, and nobody read the log in this window.
+    LogNotRead {
+        server: SharedResourceIdentity,
+        only_there: LocalizedText,
     },
 }
 /// A case whose newest answer this page can't show. Whoever reads the page still learns which one it is, and why.
@@ -455,6 +461,13 @@ impl WarehouseWindowGap {
                 culprit_model::t!("window.reader.index_columns_not_read", n = *indexes, count = count)
             }
             Self::DamagedRows { damaged } => damaged.explanation(),
+            Self::LogNotRead { server, only_there } => {
+                culprit_model::t!(
+                    "window.reader.log_not_read",
+                    server = server.native.id.as_str(),
+                    only_there = only_there.text()
+                )
+            }
         }
     }
 }

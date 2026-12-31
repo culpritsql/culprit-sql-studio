@@ -231,6 +231,7 @@
   "check.xid_age.summary.wraparound": "At about 2 billion PostgreSQL stops accepting writes until a full vacuum completes. {remaining} transactions remain.",
   "check.xid_age.title": "Transaction IDs are {share} of the way to wraparound",
   "check.xid_age.title.course": "Transaction IDs run out in {days}",
+  "collection.only_in_log.postgres": "Only the log of the server shows which statements failed or ended in a deadlock, and who ran them. To let Culprit read it, set logging_collector to on, log_destination to jsonlog and log_timezone to UTC on the server. Then name the folder of the log under file_feeds in the configuration of the collector.",
   "common.bring_back.postgres": "{index} has these keys, but it is invalid (a build that didn't finish), so PostgreSQL never reads it. Rebuilding it makes it usable; if it was set aside because nothing read it, the queries below now would.",
   "common.bring_back.postgres_not_concurrently": "{index} has these keys, but it is invalid (a build that didn't finish), so PostgreSQL never reads it. Rebuilding it makes it usable (this version can't rebuild concurrently: writes to the table wait meanwhile); if it was set aside because nothing read it, the queries below now would.",
   "common.bring_back.postgres_unseen": "{index} has these keys, but it is invalid, and its build may still be running on the primary. Look at pg_stat_progress_create_index there first, and rebuild the index only if nobody is building it.",

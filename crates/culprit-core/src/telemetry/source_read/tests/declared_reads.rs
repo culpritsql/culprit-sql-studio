@@ -17,7 +17,7 @@ use culprit_protocol::{
     ActivityCondition, CollectionTarget, SourcePartition,
     collector_fleet::ActivityPolicy,
     diagnostic_revision::{RecoveryBasis, RevisionSignal as _},
-    recipes::{Questions, SharedTrigger, Trigger},
+    recipes::{Opener, Questions, SharedTrigger, Trigger},
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -176,6 +176,22 @@ fn an_incident_of_a_whole_server_asks_nothing_that_only_a_database_can_answer() 
     let SourcePartition::InstanceLocal { member: Some(server), .. } = context.partition else { panic!("one server") };
     episode.scope.target = CollectionTarget::Shared(server);
     assert_eq!(has(&episode), [true, false]);
+}
+
+/// Whoever starts the collector or reads a report has to hear what is missing until somebody names the files.
+#[test]
+fn an_engine_with_troubles_that_only_its_log_shows_says_so() {
+    for engine in culprit_portable_roster::builtin_roster().engines().map(|owner| owner.id()) {
+        let says = crate::own_policies(&engine).only_in_its_log.is_some();
+        if engine == SQLITE {
+            assert!(!says, "it has no server");
+            continue;
+        }
+        let questions = questions(&engine);
+        let own = questions.own.iter().copied().flatten().map(|(_, case)| case.opened_by);
+        let mut openers = SharedTrigger::ALL.iter().map(|one| (questions.shared)(*one).opened_by).chain(own).flatten();
+        assert_eq!(says, openers.any(|opener| matches!(opener, Opener::LogFile)), "{engine:?}");
+    }
 }
 
 /// Its kind says when it is over. An incident that nothing can end stands among the open ones for ever.

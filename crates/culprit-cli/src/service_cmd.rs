@@ -705,6 +705,10 @@ fn enrollment_gap(gap: &MonitoringGap) -> culprit_model::i18n::Message {
             let cause = gap.cause.as_deref().unwrap_or("");
             culprit_model::message!("service.monitoring.refused", target = target, recipe = recipe, cause = cause)
         }
+        MonitoringGapReason::LogNotRead => {
+            let cause = gap.cause.as_deref().unwrap_or("");
+            culprit_model::message!("service.monitoring.log_not_read", target = target, cause = cause)
+        }
         MonitoringGapReason::Undeclared => {
             culprit_model::message!("service.monitoring.undeclared", target = target)
         }
@@ -1507,6 +1511,15 @@ mod tests {
             enrollment_gap(&unusable).render(),
             "configured-target: nothing is read, because its saved connection can't be used. Correct it and restart the \
              collector. All other targets go on. Reason: No connection named 'orders'"
+        );
+        let unread = MonitoringGap {
+            reason: MonitoringGapReason::LogNotRead,
+            cause: Some("Only the log shows who failed.".into()),
+            ..unusable.clone()
+        };
+        assert_eq!(
+            enrollment_gap(&unread).render(),
+            "configured-target: the log of this server isn't read. Only the log shows who failed."
         );
         let refused = MonitoringGap {
             recipe_id: Some("native.baseline".into()),

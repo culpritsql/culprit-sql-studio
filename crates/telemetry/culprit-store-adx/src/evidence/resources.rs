@@ -50,7 +50,8 @@ pub(super) async fn read(
         PublishedResourceContent::All
         | PublishedResourceContent::DerivedDiagnosis
         | PublishedResourceContent::QueryHistory
-        | PublishedResourceContent::Activity => (String::new(), content),
+        | PublishedResourceContent::Activity
+        | PublishedResourceContent::LoggedFailures => (String::new(), content),
     };
     let window = if let Some(window) = &request.selection.window {
         declarations.extend(["pFrom:datetime", "pUntil:datetime"].map(Into::into));

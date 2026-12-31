@@ -7,7 +7,7 @@ use crate::analytical::{
 };
 use culprit_model::{
     Engine, EngineId, EngineOwners, Result, Roster, SharedResourceKind, TelemetryInterval,
-    derived_diagnosis::DerivedCatalogProvenance, plan::DefinitionPayload,
+    derived_diagnosis::DerivedCatalogProvenance, i18n::Message, plan::DefinitionPayload,
 };
 use culprit_protocol::{
     DefinitionReference, DiagnosticAncestryReference, DiagnosticAncestryRole, DiagnosticCaptureRef,
@@ -305,6 +305,8 @@ pub trait ArchiveDomain:
     /// Those that this build ships.
     fn current_rules() -> AnalysisRules;
     fn ancestry(copy: &Self::PublicCopy) -> Result<Vec<DiagnosticAncestryReference<'_>>>;
+    /// Which troubles only the log of such a server shows, and how to let Culprit read it.
+    fn only_in_its_log(engine: &EngineId) -> Option<Message>;
     /// In the words that the collector saved with each revision.
     fn history<'a>(
         entries: impl ExactSizeIterator<Item = &'a IncidentHistoryEntry>,

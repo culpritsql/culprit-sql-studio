@@ -12,7 +12,7 @@ use culprit_core::{
     telemetry::{BuiltinRecipeSafety, RecipeCostReceipt, RecipeDescriptor, RecipeSelector},
 };
 use culprit_evidence::delivery::object_store::provider::RecoveryProvider;
-use culprit_model::{AuthKind, EngineId, Result, Roster, error_detail::CollectionStop};
+use culprit_model::{AuthKind, EngineId, Result, Roster, error_detail::CollectionStop, i18n::Message};
 use culprit_native_collector::{
     collector::{
         outbox::{CompletedCaptureBudget, IssuedQualification, OutboxDelivery},
@@ -87,6 +87,10 @@ impl EnrollableSource for Declaration<'_> {
             }
             _ => Ok(None),
         }
+    }
+
+    fn only_in_its_log(&self) -> Option<Message> {
+        culprit_core::own_policies(self.registration.engine()).only_in_its_log.map(|says| says())
     }
 }
 

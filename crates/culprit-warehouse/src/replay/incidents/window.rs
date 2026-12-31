@@ -142,10 +142,14 @@ pub(in crate::replay) async fn select<'a, D: ArchiveDomain>(
     let incident_request =
         IncidentRequest::in_window(request.resource.database.clone(), &request.window, &request.as_of, budget);
     // A query history is of one database, so nothing that happened to its server belongs there.
-    if request.view != WarehouseWindowView::QueryHistory {
-        assembly.find_servers(&incident_request).await?;
-    }
     let mut gaps = Vec::new();
+    if request.view != WarehouseWindowView::QueryHistory {
+        let servers = assembly.find_servers(&incident_request).await?;
+        // The first page has said it for all of them.
+        if request.view != WarehouseWindowView::EarlyWarnings && request.after.is_none() {
+            assembly.name_unread_logs(servers, &incident_request, &mut gaps).await?;
+        }
+    }
     let (page, listing, superseded) = match request.view {
         WarehouseWindowView::CompatibleWorkload => {
             let Workload { page, listing, superseded } = workload::read(&mut assembly, request, &mut gaps).await?;

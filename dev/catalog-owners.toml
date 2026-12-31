@@ -931,6 +931,7 @@ keys = [
   "check.unindexed_fk.fix.pattern_postgres",
   "check.unindexed_fk.summary.parent_cold",
   "check.work_comparison.workers",
+  "collection.only_in_log.postgres",
   "common.bring_back.postgres",
   "common.bring_back.postgres_not_concurrently",
   "common.bring_back.postgres_unseen",

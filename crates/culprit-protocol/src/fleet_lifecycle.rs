@@ -328,6 +328,8 @@ pub enum MonitoringGapReason {
     Capacity,
     /// The server was asked, and it is healthy, but this read isn't one that it answers.
     Refused,
+    /// Some troubles of this server are only in its log, and nobody has named the files of it.
+    LogNotRead,
 }
 
 /// Configured names, and why a connection can't be used. Native proof, SQL and credentials never enter enrollment
@@ -339,7 +341,7 @@ pub struct MonitoringGap {
     pub target: String,
     pub recipe_id: Option<String>,
     pub reason: MonitoringGapReason,
-    /// What is wrong with the saved connection, or why the server refuses this read.
+    /// What is wrong with the saved connection, why the server refuses this read, or what only the log of the server shows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub cause: Option<String>,

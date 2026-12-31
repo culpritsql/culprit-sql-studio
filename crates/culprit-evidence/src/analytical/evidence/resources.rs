@@ -42,6 +42,8 @@ pub enum PublishedResourceContent {
     QueryHistory,
     /// The polls of what runs. Each says on which server the database ran.
     Activity,
+    /// The reads of the files of a server's log.
+    LoggedFailures,
 }
 impl PublishedResourceContent {
     pub fn observation_kind(self) -> Option<&'static str> {
@@ -50,18 +52,23 @@ impl PublishedResourceContent {
             Self::DerivedDiagnosis | Self::EarlyWarnings => Some("derived-diagnosis"),
             Self::QueryHistory => Some("query-history"),
             Self::Activity => Some("activity"),
+            Self::LoggedFailures => Some("file-feed"),
         }
     }
     /// A filter on the publication is only a hint. Enforce it again against the
     /// committed, typed source before admitting any evidence from the candidate.
     pub fn accepts_source(self, source: &impl crate::analytical::publication::PublishedSource) -> bool {
-        use culprit_protocol::source_observation::SourceObservationEnvelope;
+        use culprit_protocol::{DatasetFields, source_observation::SourceObservationEnvelope};
 
         match self {
             Self::All => true,
             Self::DerivedDiagnosis | Self::EarlyWarnings => source.observation_envelope().diagnosis().is_some(),
             Self::QueryHistory => matches!(source.observation_envelope(), SourceObservationEnvelope::QueryHistory(_)),
             Self::Activity => matches!(source.observation_envelope(), SourceObservationEnvelope::Activity(_)),
+            Self::LoggedFailures => {
+                matches!(source.observation_envelope(), SourceObservationEnvelope::StateSnapshot(read)
+                if matches!(read.dataset, DatasetFields::NativeFailures))
+            }
         }
     }
     pub fn accepts_publication(self, values: &Map<String, Value>) -> bool {
