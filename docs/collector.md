@@ -3577,6 +3577,71 @@ goes for all errors of class 42 but a missing right (42501), function (42883) or
 (3F000), for a name of four parts (0A000), and for each statement that the server refuses in an aborted transaction
 (25P02). It goes for a supplied log file too.
 
+### Scheduled YugabyteDB log pickup
+
+A YugabyteDB node also shows a failed statement and a deadlock only in its log. YSQL writes that log as PostgreSQL 15 does, so
+the section above counts for it too: the event and the report that name an unread log, the folder and its rules, and the
+inventory. These parts differ.
+
+Let each TServer write a JSON log in UTC. Add this to the flag `ysql_pg_conf_csv`, and restart the TServer:
+
+```text
+--ysql_pg_conf_csv=log_destination=jsonlog,log_timezone=UTC
+```
+
+`yugabyted` takes it as `--tserver_flags="ysql_pg_conf_csv={log_destination=jsonlog,log_timezone=UTC}"`. Choose `csvlog` for a
+CSV log.
+
+Each node has a log of its own, so each needs a target whose subject is the node. Everything else that the collector reads
+from YugabyteDB belongs to a database. Give the node a second target with the connection and the `admission_group` of a database.
+This connection has to lead to that node, because the collector learns from its polls when the node started.
+
+```json
+{
+  "id": "orders-node-1-log",
+  "connection": "orders-node-1",
+  "shard": "orders",
+  "admission_group": "orders-node-1",
+  "subject": {
+    "kind": "shared",
+    "resource": {
+      "engine": "yugabyte",
+      "kind": "node",
+      "namespace": { "id": "yugabyte-tserver-uuid", "qualifiers": {} },
+      "native": { "id": "3d2d9e10555b4ae2a683a8402505e411", "qualifiers": {} }
+    }
+  },
+  "schedules": [
+    {
+      "id": "yugabyte.native-failures",
+      "every_seconds": 60,
+      "jitter_seconds": 5,
+      "collection": { "kind": "snapshot", "dataset": "native-failures" }
+    }
+  ]
+}
+```
+
+The ID is the `uuid` of this TServer in `SELECT host, uuid FROM yb_servers()`, without hyphens. The feed names the target and the
+folder `tserver/logs` in the node's data directory:
+
+```json
+{
+  "target": "orders-node-1-log",
+  "stream": "orders-node-1-json",
+  "files": { "folder": { "path": "/mnt/d0/yb-data/tserver/logs", "names": "postgresql-*.json" } },
+  "decoder": { "engine": "yugabyte", "format": "yugabyte-json" }
+}
+```
+
+Choose `yugabyte-csv` with `postgresql-*.csv` for a CSV log. The same folder always has a `.log` file too, so the names have to end
+in `.json` or `.csv`.
+
+- An incident about a deadlock names the session that the node ended, with its statement, and the IDs of the other transactions.
+  The log doesn't say to which sessions those belonged.
+- A node of 2026.1 logs `YB004` for a deadlock, where the application gets `40P01`. Culprit shows the code of the application.
+  `YB001`, `YB002` and `YB003` are `40001`.
+
 ## Other provider source coverage
 
 All providers use the same capture, outbox, recovery, diagnostic and delivery components. Native readers own SQL,
