@@ -1,5 +1,5 @@
 //! Troubles that were over at once: when that was, and how often the same one came back.
-use crate::{Result, UtcInstant, coverage::UnreadLog, time::parse_clock};
+use crate::{UtcInstant, time::parse_clock};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -33,17 +33,6 @@ impl MomentTime {
             Self::OfServer(time) => is_clock(time),
             Self::Between { after, until } => after < until,
             Self::Utc(_) => true,
-        }
-    }
-
-    /// The time before which a read left out entries of a log. There can be older ones.
-    pub fn read_back_to(unread: &UnreadLog) -> Result<Option<Self>> {
-        match unread {
-            UnreadLog::Before { time } => UtcInstant::parse(time).map(|time| Some(Self::Utc(time))),
-            UnreadLog::BeforeOnTheServersClock { time } => Ok(Some(Self::OfServer(time.clone()))),
-            UnreadLog::Newest { before, .. } => {
-                before.as_deref().map(UtcInstant::parse).transpose().map(|time| time.map(Self::Utc))
-            }
         }
     }
 

@@ -9,6 +9,7 @@ use crate::{
     error::{DeclaredRight, Held, RefusedAnswer, SourceRefusal},
     error_detail::CollectionStop,
     ids::SourceId,
+    moment::MomentTime,
 };
 
 pub use crate::error::UnplacedAnswer;
@@ -1287,6 +1288,17 @@ impl UnreadLog {
             Self::Before { time } => is_time(time),
             Self::BeforeOnTheServersClock { time } => crate::time::valid_local_time(time),
             Self::Newest { after, before, .. } => [after, before].into_iter().flatten().all(|time| is_time(time)),
+        }
+    }
+
+    /// The time before which the read left out entries. There can be older ones.
+    pub fn read_back_to(&self) -> crate::Result<Option<MomentTime>> {
+        match self {
+            Self::Before { time } => UtcInstant::parse(time).map(|time| Some(MomentTime::Utc(time))),
+            Self::BeforeOnTheServersClock { time } => Ok(Some(MomentTime::OfServer(time.clone()))),
+            Self::Newest { before, .. } => {
+                before.as_deref().map(UtcInstant::parse).transpose().map(|time| time.map(MomentTime::Utc))
+            }
         }
     }
 
