@@ -162,6 +162,7 @@ impl Case {
             check: "a",
             revision: analysis.revision,
             lifecycle: analysis.lifecycle,
+            goes_on_in: String::new(),
             seen: [9 * DAY, analysis.ago],
             rules: Rules::Current,
             score: 50,

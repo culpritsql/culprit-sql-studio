@@ -91,6 +91,12 @@ pub struct IncidentAlertInput {
     pub statement: Option<CaseStatement>,
     pub developer_action: String,
     pub verification: String,
+    /// The columns `GoesOnIn` and `GoesOnAt` of the recorded incidents: the incident in which this one goes on, and its
+    /// connection if it has arrived too.
+    #[serde(default)]
+    pub goes_on_in: Option<String>,
+    #[serde(default)]
+    pub goes_on_at: Option<String>,
 }
 
 impl IncidentAlertInput {
@@ -357,6 +363,7 @@ impl AlertEvaluator {
                 environment: regression.environment.as_deref(),
                 statement: regression.query_sql.clone().map(|sql| AlertedStatement::Comparison { sql }),
                 observed_at,
+                course: None,
                 availability: None,
             }));
         }
@@ -400,6 +407,7 @@ fn availability_event(
         statement: None,
         observed_at,
         // Evidence that is current but has a gap is what the status query calls partial.
+        course: None,
         availability: degraded.then_some(if item.state == "observed" { "partial" } else { item.state.as_str() }),
     })
 }

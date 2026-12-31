@@ -81,3 +81,18 @@ fn the_incident_rule_tells_operators_when_both_clocks_matter_and_when_news_expir
     assert!(guidance.contains("10 worst incidents"), "{guidance}");
     assert_eq!(OperatorAlert::DataUnavailable.looks_back_seconds(), 86_400);
 }
+
+/// The rule only finds what is new, so its alarm ends while most incidents still go on. Alerting systems then send
+/// "resolved" with this same text.
+#[test]
+fn the_end_of_an_alarm_is_no_all_clear() {
+    let deployed = culprit_model::i18n::scope("en", || assets(&binding()));
+    let guidance = deployed.alerts["groups"][0]["rules"][0]["annotations"]["description"].as_str().unwrap();
+    for says in [
+        "ends 5 minutes after its incident arrived, whether or not the incident is over",
+        "that is no all-clear: `culprit collect notify` says when an incident is over",
+        "the server's incident has an alarm of its own",
+    ] {
+        assert!(guidance.contains(says), "{guidance}");
+    }
+}

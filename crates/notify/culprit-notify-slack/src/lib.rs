@@ -53,11 +53,7 @@ impl SlackSink {
     }
 
     pub fn format_payload(event: &SanitizedAlertEvent, channel: Option<&str>) -> Value {
-        let prefix = if event.transition.is_resolution() {
-            t!("notify.event.badge_resolved")
-        } else {
-            event.severity.label().into()
-        };
+        let prefix = event.badge();
         let header_text = format!("[{}] {}: {}", prefix.to_ascii_uppercase(), event.resource_alias, event.headline);
         let mut fields = vec![
             labelled_text(&t!("notify.event.field_resource"), &event.resource_alias, "`", FIELD_LIMIT),
@@ -253,6 +249,7 @@ mod tests {
             headline: "Blocking chain on dbo.Orders".into(),
             summary: r#"shop's "orders" in \staging [link](https://example.org) *bold* <!channel>"#.into(),
             statement: Some(responsible("UPDATE dbo.Orders SET Status = ? WHERE Id = ?")),
+            course: None,
             victim_summary: Some("8 victim sessions blocked".into()),
             developer_action: Some("Commit open transaction.".into()),
             verification: Some("Check blocked sessions.".into()),

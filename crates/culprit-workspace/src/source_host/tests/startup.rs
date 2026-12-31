@@ -35,6 +35,8 @@ mod long_chain;
 mod lost_history;
 #[cfg(all(feature = "mssql", debug_assertions))]
 mod not_offered;
+#[cfg(all(feature = "mssql", feature = "notify", debug_assertions))]
+mod notified;
 #[cfg(all(feature = "mssql", debug_assertions))]
 mod one_shortage;
 #[cfg(all(feature = "mssql", debug_assertions))]

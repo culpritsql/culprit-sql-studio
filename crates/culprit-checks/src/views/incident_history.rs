@@ -113,6 +113,7 @@ where
         && episode.issue == entry.issue
         && episode.moments == entry.moments
         && episode.seen() == [entry.first_seen_at.clone(), entry.last_seen_at.clone()]
+        && episode.goes_on_in == entry.goes_on_in
         && revision.analyzed_at == entry.recorded_at
         && revision.inputs.len() == entry.input_references as usize
         && investigation.map(|event| event.lineage.recipe_id.as_str()) == entry.followup_recipe.as_deref()
@@ -316,6 +317,7 @@ fn entry<E: ReportedEpisode>(
         moments: episode.moments.clone(),
         first_seen_at,
         last_seen_at,
+        goes_on_in: episode.goes_on_in.clone(),
         recorded_at: revision.analyzed_at.clone(),
         original: item.original.cloned(),
         evidence,

@@ -102,6 +102,43 @@ fn on_one_line(sql: String, grammar: &GrammarProfile) -> String {
     if shown.chars().any(char::is_control) { REDACTED_PLACEHOLDER.to_owned() } else { shown }
 }
 
+/// How an incident went on. The same trouble has one alert at a time, also if the incident of another connection follows it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "as", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum IncidentCourse {
+    /// The other one follows the trouble from here on. Its connection isn't always known yet.
+    GoesOn {
+        at: Option<String>,
+    },
+    /// This one follows what was reported there before.
+    TakesOver {
+        from: Vec<String>,
+    },
+    TakesOverMany {
+        count: usize,
+    },
+}
+/// A short server can be behind the alert of each of its databases.
+const MOST_NAMED: usize = 5;
+
+impl IncidentCourse {
+    pub(crate) fn takes_over(from: Vec<String>) -> Option<Self> {
+        match from.len() {
+            0 => None,
+            count if count > MOST_NAMED => Some(Self::TakesOverMany { count }),
+            _ => Some(Self::TakesOver { from }),
+        }
+    }
+
+    fn shown(self) -> Self {
+        match self {
+            Self::GoesOn { at } => Self::GoesOn { at: at.as_deref().map(shown_name) },
+            Self::TakesOver { from } => Self::TakesOver { from: from.iter().map(|name| shown_name(name)).collect() },
+            Self::TakesOverMany { .. } => self,
+        }
+    }
+}
+
 /// Untrusted alert fields. Only a sanitized event may enter a delivery route.
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -118,6 +155,8 @@ pub struct RedactedAlertEvent {
     pub headline: String,
     pub summary: String,
     pub statement: Option<AlertedStatement>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub course: Option<IncidentCourse>,
     pub victim_summary: Option<String>,
     pub developer_action: Option<String>,
     pub verification: Option<String>,
@@ -137,6 +176,15 @@ impl RedactedAlertEvent {
         )
     }
 
+    /// What stands before the headline of a message.
+    pub fn badge(&self) -> String {
+        match self.transition {
+            AlertTransition::GoesOn => t!("notify.event.badge_goes_on"),
+            AlertTransition::Resolved | AlertTransition::AvailabilityRecovered => t!("notify.event.badge_resolved"),
+            AlertTransition::Triggered | AlertTransition::AvailabilityDegraded => self.severity.label().into(),
+        }
+    }
+
     /// A caller-provided event has no authority to choose the archive URL or provide product wording.
     pub fn sanitized_in(self, roster: &Roster) -> SanitizedAlertEvent {
         self.facts().publish(roster, None)
@@ -154,6 +202,7 @@ impl RedactedAlertEvent {
             environment: self.environment.as_deref(),
             observed_at: &self.observed_at,
             statement: self.statement.clone(),
+            course: self.course.clone(),
             availability: None,
         }
     }
@@ -184,11 +233,25 @@ impl RedactedAlertEvent {
             AlertCategory::Regression => t!("notify.event.regression_title"),
         };
         let summary = match (self.category, self.transition) {
+            (_, AlertTransition::GoesOn) => match &self.course {
+                Some(IncidentCourse::GoesOn { at: Some(other) }) => {
+                    t!("notify.event.incident_goes_on", alias = alias, other = other)
+                }
+                _ => t!("notify.event.incident_goes_on_elsewhere", alias = alias),
+            },
             (AlertCategory::Incident, AlertTransition::Resolved) => t!("notify.event.incident_resolved", alias = alias),
             (AlertCategory::HighFinding, AlertTransition::Resolved) => {
                 t!("notify.event.finding_resolved", alias = alias)
             }
-            _ => t!("notify.event.review_summary"),
+            _ => match &self.course {
+                Some(IncidentCourse::TakesOver { from }) => {
+                    t!("notify.event.incident_takes_over", others = format::list(from))
+                }
+                Some(IncidentCourse::TakesOverMany { count }) => {
+                    t!("notify.event.incident_takes_over_many", count = format::count(*count as f64))
+                }
+                _ => t!("notify.event.review_summary"),
+            },
         };
         (headline, summary)
     }
@@ -231,6 +294,7 @@ pub(crate) struct AlertFacts<'a> {
     pub environment: Option<&'a str>,
     pub observed_at: &'a str,
     pub statement: Option<AlertedStatement>,
+    pub course: Option<IncidentCourse>,
     /// What the batch calls the state of the evidence.
     pub availability: Option<&'a str>,
 }
@@ -273,6 +337,7 @@ impl AlertFacts<'_> {
             // Only a configured archive origin is public. A path or query could contain the resource alias.
             deep_link: archive_origin.map(str::to_owned),
             statement,
+            course: self.course.map(IncidentCourse::shown),
             headline: String::new(),
             summary: String::new(),
             victim_summary: None,

@@ -169,6 +169,7 @@ mod tests {
                 headline: "THREADPOOL worker starvation".into(),
                 summary: r#"shop's "orders" in \staging [link](https://example.org) *bold* <!channel>"#.into(),
                 statement: None,
+                course: None,
                 victim_summary: Some("24 requests waiting".into()),
                 developer_action: Some("Resolve head blocker.".into()),
                 verification: None,

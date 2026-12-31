@@ -160,6 +160,7 @@ mod tests {
             headline: "Missing index on events(tenant_id)".into(),
             summary: r#"shop's "orders" in \staging [link](https://example.org) *bold* <!channel>"#.into(),
             statement: None,
+            course: None,
             victim_summary: None,
             developer_action: Some("CREATE INDEX CONCURRENTLY ...".into()),
             verification: None,

@@ -11,6 +11,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     DiagnosticRecoveryProof, TelemetryStream,
+    blocking::{CaseLink, KnownBy},
     collector_fleet::DiagnosticAttemptReceipt,
     diagnostic_revision::{DiagnosticInvestigationEvent, Moment, Moments, NotFollowed, ReadLacks, UnseenEnd},
 };
@@ -103,7 +104,7 @@ fn a_saved_entry_belongs_to_one_revision() {
     let once = Moment::at(&at(0));
     let over_at_once =
         Moments { times: 1, first: once.clone(), last: once, has_gap: false, read_back_to: None, before: None };
-    let changes: [(&str, Change); 23] = [
+    let changes: [(&str, Change); 24] = [
         ("original", &|entry| entry.original = None),
         ("controller", &|entry| entry.controller_version += 1),
         ("revision ID", &|entry| entry.revision_id.clone_from(&other)),
@@ -121,6 +122,10 @@ fn a_saved_entry_belongs_to_one_revision() {
         ("moments", &|entry| entry.moments = Some(over_at_once.clone())),
         ("first seen", &|entry| entry.first_seen_at = at(9)),
         ("last seen", &|entry| entry.last_seen_at = at(9)),
+        ("where it goes on", &|entry| {
+            let (id, first_seen_at) = ("another".into(), at(0));
+            entry.goes_on_in = Some(CaseLink { id, first_seen_at, known_by: KnownBy::Server });
+        }),
         ("recorded", &|entry| entry.recorded_at = at(9)),
         ("inputs", &|entry| entry.input_references += 1),
         ("recipe", &|entry| entry.followup_recipe = None),

@@ -37,6 +37,9 @@ pub struct TrackedEpisode {
     pub database_name: Option<String>,
     pub environment: Option<String>,
     pub headline: String,
+    /// The incident that followed this one while its alert was out. The alert of that one says so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goes_on_in: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

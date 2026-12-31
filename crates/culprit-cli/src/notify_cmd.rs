@@ -167,6 +167,8 @@ mod tests {
                 }),
                 developer_action: "Commit open transaction.".into(),
                 verification: "Check blocked sessions.".into(),
+                goes_on_in: None,
+                goes_on_at: None,
             }],
             ..Default::default()
         };

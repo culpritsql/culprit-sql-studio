@@ -27,6 +27,7 @@ fn report() -> IncidentHistoryReport {
         moments: None,
         first_seen_at: culprit_model::UtcInstant::parse("2020-01-01T12:00:00Z").unwrap(),
         last_seen_at: culprit_model::UtcInstant::parse("2020-01-01T12:00:01Z").unwrap(),
+        goes_on_in: None,
         recorded_at: culprit_model::UtcInstant::parse("2020-01-01T12:01:00Z").unwrap(),
         original: None,
         input_references: 3,

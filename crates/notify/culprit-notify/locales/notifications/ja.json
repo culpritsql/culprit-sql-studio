@@ -1,6 +1,11 @@
 {
   "_meta": {
     "source_hashes": {
+      "notify.event.badge_goes_on": "0077daede81f6de0554d2e2a7a2e441e6dc0daea02ba4d82ef24698413249c03",
+      "notify.event.incident_goes_on": "13a7519530330f5e0c86e4f5c6145db94cdd46b2bba9df6e36e4b9600af5a25c",
+      "notify.event.incident_goes_on_elsewhere": "a3daf02c8f91341269f2c5d605db51db239f438ed70e08f483dedba38dab360c",
+      "notify.event.incident_takes_over": "4acabbea32b0a1ac7c29c0216374bcdafc78de9650be2d20fb8118452bd3e81e",
+      "notify.event.incident_takes_over_many": "b9ed586b2ee96090e31062f0439410dc4ab812e85d850d8086f2bc755a288a98",
       "notify.event.statement.in_ring": "80faae4d43736b0f7ed7ed84968165223df3d155c07bdbdc2f2524b00d6876de",
       "notify.event.statement.in_ring_batch": "4f55280f7ca1f3829d691ddb6d2ed181549aec6975c46221a8dc92b35253665b",
       "notify.github.created_unknown": "9730fd1b131f30b0ec9b6dff279d739704204d3d58ccefce04278e506779a427",
@@ -22,6 +27,11 @@
       "notify.store.preserved": "1ab44af7ce141ef4362e564aad85aea62b37ae4d2c428e7046dc69bad9c68754"
     }
   },
+  "notify.event.badge_goes_on": "継続中",
+  "notify.event.incident_goes_on": "{alias} のインシデントは終わっていません。{other} のインシデントとして続いており、Culprit はそちらで追跡します。",
+  "notify.event.incident_goes_on_elsewhere": "{alias} のインシデントは終わっていません。別のインシデントとして続いており、Culprit はそちらで追跡します。",
+  "notify.event.incident_takes_over": "このインシデントは、{others} で報告された問題の続きです。Culprit で保存済みの観測を開き、証拠と次の手順を確認してください。",
+  "notify.event.incident_takes_over_many": "このインシデントは、{count} 件の接続で報告された問題の続きです。Culprit で保存済みの観測を開き、証拠と次の手順を確認してください。",
   "notify.event.statement.in_ring": "このステートメントと少なくとも 1 つの別のステートメントが互いに待ち合い、どれも先に進めませんでした。どれか 1 つだけに責任があるわけではありません",
   "notify.event.statement.in_ring_batch": "このバッチと少なくとも 1 つの別のバッチが互いに待ち合い、どれも先に進めませんでした。どのステートメントが待機していたかは不明です",
   "notify.github.created_unknown": "GitHub はアラートの Issue を作成しましたが、Culprit はその番号を読み取れませんでした。アラートの解決時に Culprit が Issue をクローズできるよう、新しい Issue に {label} ラベルが付いていることを確認してください。",

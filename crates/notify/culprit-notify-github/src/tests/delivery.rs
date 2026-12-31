@@ -73,6 +73,28 @@ async fn assert_finds_and_closes_issue(body_size: usize) {
     );
 }
 
+#[tokio::test]
+async fn an_issue_whose_incident_goes_on_elsewhere_says_so_before_it_closes() {
+    let marker =
+        GitHubIssueSink::fingerprint_marker(&event("shop", AlertTransition::GoesOn, AlertSeverity::Info).dedup_key);
+    let transport = RecordedTransport::with_replies([
+        reply(200, json!([{ "number": 31, "body": marker, "labels": [{ "name": "culprit" }] }])),
+        reply(201, json!({"id":1})),
+        reply(200, json!({"number":31,"state":"closed"})),
+    ]);
+    deliver(AlertTransition::GoesOn, &transport).await.unwrap();
+    assert_requests(
+        &transport,
+        &[(HttpMethod::Get, OPEN_ISSUES), (HttpMethod::Post, "issues/31/comments"), (HttpMethod::Patch, "issues/31")],
+    );
+    let sent = |call: usize| -> Value {
+        serde_json::from_slice(transport.calls()[call].body.as_ref().unwrap().expose_secret()).unwrap()
+    };
+    let said = sent(1)["body"].as_str().unwrap().replace('\\', "");
+    assert!(said.contains("isn't over. It goes on in another incident"), "{said}");
+    assert_eq!(sent(2), json!({ "state": "closed", "state_reason": "not_planned" }));
+}
+
 async fn deliver(transition: AlertTransition, transport: &dyn NotificationTransport) -> Result<SinkDeliveryReceipt> {
     GitHubIssueSink::new()
         .deliver(

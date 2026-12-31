@@ -1118,6 +1118,7 @@ mod leak {
             headline: format!("headline {VALUE} {LOGIN}"),
             summary: format!("summary {VALUE} {TABLE}"),
             statement: Some(culprit_notify::AlertedStatement::Comparison { sql: sql.into() }),
+            course: None,
             victim_summary: Some(format!("victim {VALUE}")),
             developer_action: Some(format!("action {VALUE}")),
             verification: Some(format!("verify {VALUE}")),

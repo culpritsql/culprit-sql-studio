@@ -84,8 +84,16 @@ impl<'a> GitHubIssues<'a> {
         ))
     }
 
-    pub(super) async fn close(&self, number: u64) -> Result<()> {
-        let payload = json!({ "state": "closed", "state_reason": "completed" });
+    /// A closed issue looks as if the trouble were over. `said` stands below it if it isn't.
+    pub(super) async fn close(&self, number: u64, said: Option<&str>) -> Result<()> {
+        if let Some(body) = said {
+            let path = format!("issues/{number}/comments");
+            let comment = json!({ "body": body });
+            let response = self.request(HttpMethod::Post, &path, Some(&comment), ISSUE_RESPONSE_BYTES).await?;
+            expect_status(&response, 201)?;
+        }
+        let reason = if said.is_some() { "not_planned" } else { "completed" };
+        let payload = json!({ "state": "closed", "state_reason": reason });
         let response =
             self.request(HttpMethod::Patch, &format!("issues/{number}"), Some(&payload), ISSUE_RESPONSE_BYTES).await?;
         expect_status(&response, 200)?;

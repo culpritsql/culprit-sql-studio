@@ -1,6 +1,11 @@
 {
   "_meta": {
     "source_hashes": {
+      "notify.event.badge_goes_on": "0077daede81f6de0554d2e2a7a2e441e6dc0daea02ba4d82ef24698413249c03",
+      "notify.event.incident_goes_on": "13a7519530330f5e0c86e4f5c6145db94cdd46b2bba9df6e36e4b9600af5a25c",
+      "notify.event.incident_goes_on_elsewhere": "a3daf02c8f91341269f2c5d605db51db239f438ed70e08f483dedba38dab360c",
+      "notify.event.incident_takes_over": "4acabbea32b0a1ac7c29c0216374bcdafc78de9650be2d20fb8118452bd3e81e",
+      "notify.event.incident_takes_over_many": "b9ed586b2ee96090e31062f0439410dc4ab812e85d850d8086f2bc755a288a98",
       "notify.event.statement.in_ring": "80faae4d43736b0f7ed7ed84968165223df3d155c07bdbdc2f2524b00d6876de",
       "notify.event.statement.in_ring_batch": "4f55280f7ca1f3829d691ddb6d2ed181549aec6975c46221a8dc92b35253665b",
       "notify.github.created_unknown": "9730fd1b131f30b0ec9b6dff279d739704204d3d58ccefce04278e506779a427",
@@ -22,6 +27,11 @@
       "notify.store.preserved": "1ab44af7ce141ef4362e564aad85aea62b37ae4d2c428e7046dc69bad9c68754"
     }
   },
+  "notify.event.badge_goes_on": "ПРОДОЛЖАЕТСЯ",
+  "notify.event.incident_goes_on": "Инцидент на {alias} не завершён. Он продолжается в инциденте {other}, и Culprit следит за ним там.",
+  "notify.event.incident_goes_on_elsewhere": "Инцидент на {alias} не завершён. Он продолжается в другом инциденте, и Culprit следит за ним там.",
+  "notify.event.incident_takes_over": "Этот инцидент продолжает то, о чём сообщалось на {others}. Откройте сохранённое наблюдение в Culprit, чтобы изучить данные и дальнейшие шаги.",
+  "notify.event.incident_takes_over_many": "Этот инцидент продолжает то, о чём уже сообщалось (подключений: {count}). Откройте сохранённое наблюдение в Culprit, чтобы изучить данные и дальнейшие шаги.",
   "notify.event.statement.in_ring": "Эта инструкция и как минимум ещё одна ждали друг друга, поэтому ни одна не могла продолжить. Ни одна из них не отвечает за это в одиночку",
   "notify.event.statement.in_ring_batch": "Этот пакет и как минимум ещё один ждали друг друга, поэтому ни один не мог продолжить. Какая из его инструкций ждала, неизвестно",
   "notify.github.created_unknown": "GitHub создал задачу по оповещению, но Culprit не удалось прочитать её номер. Найдите новую задачу и убедитесь, что у неё есть метка {label}, чтобы Culprit мог закрыть её после устранения проблемы.",

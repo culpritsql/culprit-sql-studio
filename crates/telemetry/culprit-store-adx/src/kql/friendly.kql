@@ -201,11 +201,18 @@ $NHeadBasis(Episodes,asof) | where isnotnull(RecordedAt)
 | project-away InterpretationSignature,CulpritHeadRow,CulpritEpStart,CulpritEpOrd,CulpritSigConflict,CulpritRevRow,CulpritEpEnd,CulpritConflicts
 }
 
+.create-or-alter function $NGoesOnAt(Rows:(GoesOnIn:string)) {
+let Others=toscalar(Rows | where isnotempty(GoesOnIn) | summarize make_set(GoesOnIn));
+CulpritIncidentsV1 | where ContractId == $CONTRACT and EpisodeId in (Others)
+| summarize GoesOnAt=take_any(ConnectionAlias) by GoesOnIn=EpisodeId
+}
+
 .create-or-alter function $NIncidentWindow(window_from:datetime,window_until:datetime,asof:datetime) {
 let Episodes=CulpritIncidentsV1 | where ContractId == $CONTRACT and ((OriginalObservedFrom < window_until and OriginalObservedUntil >= window_from) or (OriginalIntervalFrom < window_until and OriginalIntervalUntil >= window_from) or (OriginalRecordedAt >= window_from and OriginalRecordedAt < window_until)) | distinct EpisodeId;
-$NHeads(Episodes,asof) | where window_from >= $FROM and window_from < window_until and window_until <= asof
-| where (OriginalObservedFrom < window_until and OriginalObservedUntil >= window_from) or (OriginalIntervalFrom < window_until and OriginalIntervalUntil >= window_from) or (OriginalRecordedAt >= window_from and OriginalRecordedAt < window_until)
-| project ResourceId,ConnectionAlias,DatabaseName,DatabaseNameKnown=HasDatabaseName,Environment,EnvironmentKnown=HasEnvironment,Title,Lifecycle,EnrichmentStatus,VictimSummary,AttributionStatus,Participants,WaitEdges,SharedWaits,ResponsibleParts,Headline,HeadlineKnown=HasHeadline,Sql,SqlKnown=HasSql,SqlKind,SqlKindKnown=HasSqlKind,QueryIds,PlanIds,Claims,Score,Waiting,Confidence,ConfidenceReasons,DeveloperAction,Verification,
+let Heads=materialize($NHeads(Episodes,asof) | where window_from >= $FROM and window_from < window_until and window_until <= asof
+| where (OriginalObservedFrom < window_until and OriginalObservedUntil >= window_from) or (OriginalIntervalFrom < window_until and OriginalIntervalUntil >= window_from) or (OriginalRecordedAt >= window_from and OriginalRecordedAt < window_until));
+Heads | lookup kind=leftouter ($NGoesOnAt(Heads)) on GoesOnIn
+| project ResourceId,ConnectionAlias,DatabaseName,DatabaseNameKnown=HasDatabaseName,Environment,EnvironmentKnown=HasEnvironment,Title,Lifecycle,GoesOnIn,GoesOnAt,EnrichmentStatus,VictimSummary,AttributionStatus,Participants,WaitEdges,SharedWaits,ResponsibleParts,Headline,HeadlineKnown=HasHeadline,Sql,SqlKnown=HasSql,SqlKind,SqlKindKnown=HasSqlKind,QueryIds,PlanIds,Claims,Score,Waiting,Confidence,ConfidenceReasons,DeveloperAction,Verification,
     OriginalRecordedAt,OriginalObservedFrom,OriginalObservedUntil,OriginalIntervalFrom,OriginalIntervalUntil,OriginalScope,OriginalScopeId,OriginalSource,TargetId,EpisodeId,ControllerVersion,Revision,RevisionId,
     Details,InterpretationRecordedAt=RecordedAt,RulesVersion,Analyzer,InputReadComplete,OutputCoverage,OutputLimitations,ContextIssues,ConfiguredRules,OtherAnalyses,OtherRulesVersions
 }
@@ -221,7 +228,8 @@ let Episodes=CulpritIncidentsV1 | where ContractId == $CONTRACT and OriginalReco
 let Rows=materialize($NEpisodeRows(Episodes,asof) | where window_from >= $FROM and window_from < window_until and window_until <= asof
     | where OriginalRecordedAt >= window_from and OriginalRecordedAt < window_until);
 Rows | join kind=inner ($NShownAnalyses(Rows)) on ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion,Revision,RevisionId,RecordedAt,AnalysisId
-| project ResourceId,ConnectionAlias,DatabaseName,DatabaseNameKnown=HasDatabaseName,Title,Lifecycle,EnrichmentStatus,OriginalRecordedAt,OriginalObservedFrom,OriginalObservedUntil,OriginalScope,OriginalScopeId,OriginalSource,TargetId,EpisodeId,ControllerVersion,Revision,RevisionId,
+| lookup kind=leftouter ($NGoesOnAt(Rows)) on GoesOnIn
+| project ResourceId,ConnectionAlias,DatabaseName,DatabaseNameKnown=HasDatabaseName,Title,Lifecycle,GoesOnIn,GoesOnAt,EnrichmentStatus,OriginalRecordedAt,OriginalObservedFrom,OriginalObservedUntil,OriginalScope,OriginalScopeId,OriginalSource,TargetId,EpisodeId,ControllerVersion,Revision,RevisionId,
     VictimSummary,AttributionStatus,Participants,WaitEdges,SharedWaits,ResponsibleParts,Headline,HeadlineKnown=HasHeadline,Sql,SqlKnown=HasSql,SqlKind,SqlKindKnown=HasSqlKind,QueryIds,PlanIds,Claims,Score,Waiting,Confidence,ConfidenceReasons,DeveloperAction,Verification,Details,InterpretationRecordedAt=RecordedAt,RulesVersion,Analyzer,InputReadComplete,OutputCoverage,OutputLimitations,ContextIssues,ConfiguredRules,OtherAnalyses,OtherRulesVersions
 }
 
@@ -342,6 +350,7 @@ Rows
 | summarize arg_min(RangeId,*) by ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion
 | join kind=inner New on ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion
 | join kind=inner First on ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion
+| where isempty(GoesOnIn)
 | project ResourceId,EpisodeId,CaseId,ControllerVersion,OriginalScopeId,OriginalSource,TargetId,ArrivedAt,FirstRecordedObservation,IsOpen=Lifecycle !in ($ENDED),SeenFrom=todatetime(NativeFirstSeenAt),SeenUntil=todatetime(NativeLastSeenAt),
     ConnectionAlias,DatabaseName,Title,Lifecycle,EnrichmentStatus,VictimSummary,AttributionStatus,Participants,WaitEdges,SharedWaits,ResponsibleParts,Headline,HeadlineKnown=HasHeadline,Sql,SqlKnown=HasSql,SqlKind,SqlKindKnown=HasSqlKind,QueryIds,PlanIds,Claims,Score,Waiting,Confidence,ConfidenceReasons,DeveloperAction,Verification,
     OriginalRecordedAt,OriginalObservedFrom,OriginalObservedUntil,OriginalIntervalFrom,OriginalIntervalUntil,Revision,RevisionId,InterpretationRecordedAt=RecordedAt,OutputLimitations,ContextIssues,ConfiguredRules,OtherAnalyses,OtherRulesVersions

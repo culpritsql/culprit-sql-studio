@@ -4,7 +4,7 @@ use super::{
     *,
 };
 use crate::adapter_conformance::arrivals::{
-    Alert, DeadlockRow, OVER, Row, Rules, STEPS, alarms, arriving, assert_both_times, assert_heads_at,
+    Alert, DeadlockRow, OVER, Row, Rules, STEPS, alarms, arriving, assert_both_times, assert_goes_on, assert_heads_at,
     assert_new_deadlocks, assert_told, databases, deadlocks_arriving, held_back,
 };
 use culprit_evidence::analytical::query_helpers::operators::{HELD_BACK_INCIDENT, NAMED_INCIDENT, OTHER_INCIDENTS};
@@ -21,7 +21,7 @@ pub(super) fn deliver(server: &Server, template: &str, began: i64, rows: &[Row])
             Rules::ForeignArchive => ("rules of another version", "0000"),
         };
         format!(
-            "('{}','{}','{}','{}',{},'{}',{},'{}',{},'{rules}','{tables}','{}',{},{},{},'{}',{},'{}','{}',{},{})",
+            "('{}','{}','{}','{}',{},'{}',{},'{}',{},'{rules}','{tables}','{}',{},{},{},'{}',{},'{}','{}',{},{},'{}')",
             row.range_id,
             row.resource_id,
             row.alias,
@@ -40,7 +40,8 @@ pub(super) fn deliver(server: &Server, template: &str, began: i64, rows: &[Row])
             row.check,
             json!(row.conclusive_checks),
             began - i64::from(row.seen[0]) * 60,
-            began - i64::from(row.seen[1]) * 60
+            began - i64::from(row.seen[1]) * 60,
+            row.goes_on_in
         )
     };
     let shared = "R.1 AS RangeId,R.16 AS AnalysisId,toDateTime64(R.17,9,'UTC') AS RecordedAt,if(R.10='',P.RulesVersion,R.10) AS RulesVersion,R.2 AS ResourceId,R.3 AS ConnectionAlias,Ended AS JudgedReadUntil,Ended AS CollectedFrom,Ended AS CollectedUntil,if(R.11='',P.SchemaDigest,R.11) AS SchemaDigest,if(R.11='',P.ContractId,R.11) AS ContractId";
@@ -49,7 +50,7 @@ pub(super) fn deliver(server: &Server, template: &str, began: i64, rows: &[Row])
     let own = [
         r#"R.1 AS PublicationId,R.4 AS JudgedSourceId,R.19 AS ConclusiveChecks,now64(9) AS ArrivedAt,replaceAll(P.Batches,'"rows":1,',concat('"rows":',toString(R.15),',')) AS Batches"#.to_owned(),
         format!(
-            "{analysis},Ended AS OriginalObservedFrom,R.6 AS EpisodeId,R.7 AS Revision,concat(R.6,toString(R.7)) AS RevisionId,R.8 AS Lifecycle,Ended AS OriginalRecordedAt,{} AS NativeFirstSeenAt,{} AS NativeLastSeenAt",
+            "{analysis},Ended AS OriginalObservedFrom,R.6 AS EpisodeId,R.7 AS Revision,concat(R.6,toString(R.7)) AS RevisionId,R.8 AS Lifecycle,nullIf(R.22,'') AS GoesOnIn,Ended AS OriginalRecordedAt,{} AS NativeFirstSeenAt,{} AS NativeLastSeenAt",
             text("R.20"),
             text("R.21")
         ),
@@ -131,6 +132,15 @@ async fn assert_fleet_told(server: &Server, steps: &[i64; STEPS + 1]) {
         let new = server.values(query, BTreeMap::new(), &[("EventPosition", "String")]).await;
         assert_new_deadlocks(step, new.iter().map(|row| row[0].as_str().unwrap().to_owned()).collect());
     }
+}
+
+/// Which incidents go on in another one, and at which connection that one is.
+async fn assert_joined(server: &Server, began: i64) {
+    let goes_on = format!(
+        "SELECT ConnectionAlias,assumeNotNull(GoesOnAt) AS Other FROM PilotIncidentWindow(from=toDateTime64({began}-86400,9,'UTC'),until=now64(9),asof=now64(9)) WHERE isNotNull(GoesOnIn)"
+    );
+    let rows = server.values(goes_on, BTreeMap::new(), &[("ConnectionAlias", "String"), ("Other", "String")]).await;
+    assert_goes_on(rows.iter().map(|row| [0, 1].map(|cell| row[cell].as_str().unwrap().to_owned()).into()).collect());
 }
 
 /// What each alert says about each database after each step.
@@ -216,6 +226,7 @@ async fn an_alert_tells_once_what_arrived_whenever_it_happened() {
     assert_eq!(over, [[json!(false), json!(first_seen * 60), json!(last_seen * 60)]], "it says that it's over");
 
     assert_fleet_told(&server, &steps).await;
+    assert_joined(&server, began).await;
     assert_databases_told(&server, &steps).await;
     // The first arrival stays the first when the server merges the parts: every row keeps every value, also its arrival.
     let stored =

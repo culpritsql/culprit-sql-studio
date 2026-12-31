@@ -2001,6 +2001,11 @@ For a finding that needs several windows to trigger, the triggering window suppl
 environment and database presence for both the alert and its resolution. Later observations advance
 the clock without replacing those details. A resolution never carries the opening query.
 
+An incident that ends because it goes on in another one is no resolution. Its row names the other incident, and the
+event says "goes on" with the connection of that one. "Has resolved" comes once, when the other incident ends. The
+journal remembers whose alerts an incident took over, so its first alert says so. Rows that go on elsewhere are evaluated
+before the others of their batch. If one batch brings both, only the incident that goes on alerts.
+
 An alert names a statement as its case does. The batch gives its text, its kind and the status of the case, which are
 the columns `Sql`, `SqlKind` and `AttributionStatus` of the [ranked answers](warehouse-queries.md). The sinks print what
 the statement is before its text, because a statement that only waited isn't the cause. If the batch calls a statement

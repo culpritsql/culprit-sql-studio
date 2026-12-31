@@ -150,6 +150,7 @@ pub(crate) fn incident() -> DerivedIncident {
         moments: None,
         first_seen_at: culprit_model::UtcInstant::parse("2026-11-21T10:00:00Z").unwrap(),
         last_seen_at: culprit_model::UtcInstant::parse("2026-11-21T10:01:00Z").unwrap(),
+        goes_on_in: None,
         recorded_at: culprit_model::UtcInstant::parse("2026-11-21T10:02:00Z").unwrap(),
         original: None,
         evidence: vec![],

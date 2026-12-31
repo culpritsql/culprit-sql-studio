@@ -24,7 +24,7 @@ pub use evaluator::{
     AlertBatchInput, AlertEvaluationPolicy, AlertEvaluator, AvailabilityAlertInput, FindingAlertInput,
     IncidentAlertInput, RegressionAlertInput,
 };
-pub use event::{AlertedStatement, CaseStatement, RedactedAlertEvent, SanitizedAlertEvent};
+pub use event::{AlertedStatement, CaseStatement, IncidentCourse, RedactedAlertEvent, SanitizedAlertEvent};
 pub use store::{
     DeduplicationState, DeduplicationStore, DurableFileDeduplicationStore, MemoryDeduplicationStore,
     PendingRouteDelivery,
@@ -70,13 +70,16 @@ impl AlertCategory {
 pub enum AlertTransition {
     Triggered,
     Resolved,
+    /// Another incident follows the same trouble from here on. This alert closes, and nothing has got better.
+    GoesOn,
     AvailabilityDegraded,
     AvailabilityRecovered,
 }
 
 impl AlertTransition {
+    /// Whether it closes the alert that is out.
     pub fn is_resolution(self) -> bool {
-        matches!(self, Self::Resolved | Self::AvailabilityRecovered)
+        matches!(self, Self::Resolved | Self::GoesOn | Self::AvailabilityRecovered)
     }
 }
 

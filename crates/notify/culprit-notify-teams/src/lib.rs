@@ -46,11 +46,7 @@ impl TeamsSink {
     }
 
     pub fn format_adaptive_card(event: &SanitizedAlertEvent) -> Value {
-        let badge = if event.transition.is_resolution() {
-            t!("notify.event.badge_resolved")
-        } else {
-            event.severity.label().into()
-        };
+        let badge = event.badge();
         let mut facts = vec![
             json!({ "title": t!("notify.event.field_resource"), "value": markdown_text(&event.resource_alias) }),
             json!({ "title": t!("notify.event.field_category"), "value": event.category.slug() }),
@@ -201,6 +197,7 @@ mod tests {
             headline: "Query q12 regressed 3.8x".into(),
             summary: r#"shop's "orders" in \staging [link](https://example.org) *bold* <!channel>"#.into(),
             statement: Some(responsible("SELECT * FROM Orders WHERE CustomerId = ?")),
+            course: None,
             victim_summary: None,
             developer_action: Some("Compare plans 68 and 69.".into()),
             verification: None,
