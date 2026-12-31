@@ -981,6 +981,13 @@ impl Samples {
         self.told.lock().unwrap().iter().map(|(_, _, line)| line.as_str()).collect::<Vec<_>>().join("\n")
     }
 
+    /// How long ago the last read of this kind ended. `None` if there was none.
+    #[cfg(feature = "mssql-native-tests")]
+    pub(super) fn since_the_last(&self, recipe: &str) -> Option<Duration> {
+        let told = self.told.lock().unwrap();
+        told.iter().rev().find(|(_, ended, _)| ended == recipe).map(|(at, ..)| at.elapsed())
+    }
+
     /// How long after the last poll before it the first read of this kind ended. `None` if there was none.
     #[cfg(feature = "mssql-native-tests")]
     pub(super) fn answered_after(&self, poll: &str, recipe: &str) -> Option<Duration> {

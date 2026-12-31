@@ -1293,6 +1293,12 @@ impl Collector {
         self.process(|_| ended() >= enough).await;
     }
 
+    /// One process, for as long as this lasts. A collector that starts again has to find the way to its server again.
+    #[cfg(feature = "mssql-native-tests")]
+    pub(super) async fn works_during<T>(&self, script: impl Future<Output = T>) -> T {
+        shard::during(&self.runtime, &self.config, &self.written_down(), script).await
+    }
+
     /// Nothing may get lost on the way. The collector goes on without a step or an answer that breaks a rule, and without
     /// a capture that the archive refuses, so nothing else would fail a simulation then.
     pub(super) async fn delivers_the_rest(&self) {
