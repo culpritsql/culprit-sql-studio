@@ -186,29 +186,53 @@ class YugabyteDB(unittest.TestCase):
         self.assertEqual([one.seen(records) for one in (there, waiting, named)], [4, 2, 1])
 
     def test_changes_that_the_storage_applies_late_are_told_apart_and_no_session_waits_for_another_one(self):
-        # The names are in this order in an answer.
-        row = lambda event, why="slow-disk", node="node": {"data": {"properties": {"slow-ms": "9000", "slow-node": node, "storage-event": event, "waited-for": why}}}
-        [single, several] = [part for part in yugabyte.planted(yugabyte.SIZES["small"], yugabyte.SLOW)["yugabyte.operational"] if "slow changes" in part.what]
-        rows = [row("TableWrite"), row("TableRead"), row("TableWrite", why="held-row"), row("TableWrite", node="another")]
-        self.assertEqual([part.seen(rows) for part in (single, several)], [1, 0])
+        def row(statement, shown="TableRead", why="slow-disk", node="node"):
+            said = {"slow-ms": "9000", "slow-node": node, "waited-for": why} | ({"storage-event": shown} if shown else {})
+            return {"data": {"identity": {"id": "a-request", "qualifiers": {"query-id": statement}}, "properties": said}}
+        size = yugabyte.SIZES["small"] | {"slow_statements": ("41", "42")}
+        [single, several] = [part for part in yugabyte.planted(size, yugabyte.SLOW)["yugabyte.operational"] if "slow changes" in part.what]
+        others = [row("7"), row("41", why="held-row"), row("41", node="another"), row("41", shown=None)]
+        # A change that reads its row first can wait for the storage in either of the two.
+        self.assertEqual([part.seen([row("41"), row("41", "TableWrite"), row("42", "StorageFlush"), *others]) for part in (single, several)], [2, 1])
         self.assertEqual([part.least for part in (single, several)], [yugabyte.WRITERS] * 2)
         server = yugabyte.Server("an-image", yugabyte.SIZES["small"])
-        with patch.object(server, "inside") as inside, patch.object(server, "sql", return_value="4"), patch.object(yugabyte.Sessions, "__enter__"), \
-                patch.object(yugabyte.Sessions, "__exit__"):
-            with yugabyte.SlowStorage(server) as slow:
-                scripts = [some.script for some in slow.sessions]
-        self.assertEqual([call.args[-1] for call in inside.call_args_list], ["8000", "0"], "the storage is quick again afterwards")
-        self.assertEqual(scripts, ["\\set id 10 + :client_id\nUPDATE app.hot SET changes = changes + 1 WHERE id = :id;",
-                                   "\\set id 20 + 10 * :client_id\nUPDATE app.hot SET changes = changes + 1 WHERE id BETWEEN :id AND :id + 9;"])
+
+        def slowed(statements):
+            told = iter(statements)
+            with patch.object(server, "inside") as inside, patch.object(yugabyte.Sessions, "__enter__"), patch.object(yugabyte.Sessions, "__exit__"), \
+                    patch.object(server, "sql", side_effect=lambda text: next(told) if "query_id" in text else "4"):
+                with yugabyte.SlowStorage(server) as slow:
+                    pass
+            self.assertEqual([call.args[-1] for call in inside.call_args_list], ["8000", "0"], "the storage is quick again afterwards")
+            return slow
+        slow = slowed(("41", "42"))
+        self.assertEqual(slow.statements, ("41", "42"))
+        self.assertEqual([some.script for some in slow.sessions], ["\\set id 10 + :client_id\nUPDATE app.quick SET changes = changes + 1 WHERE id = :id;",
+                                                                   "\\set id 20 + 10 * :client_id\nUPDATE app.quick SET changes = changes + 1 WHERE id BETWEEN :id AND :id + 9;"])
+        for unknown in (("41", "41"), ("41", "")):
+            with self.assertRaisesRegex(RuntimeError, "tell the slow changes apart"):
+                slowed(unknown)
 
     def test_work_on_a_healthy_disk_may_not_count_as_slow_storage(self):
-        slow = {"data": {"source": yugabyte.LONG_WAITS, "properties": {"waited-for": "slow-disk"}}}
+        slow = lambda ms: {"data": {"source": yugabyte.LONG_WAITS, "properties": {"waited-for": "slow-disk", "slow-ms": str(ms)}}}
         answer = {"sources": [{"source": yugabyte.LONG_WAITS, "state": "complete", "records": 1}]}
-        lost = lambda stage: [line for line in read_cost.hidden(yugabyte.planted(yugabyte.SIZES["cluster"], stage)["yugabyte.operational"], answer, [slow])
-                              if "at most" in line]
+        lost = lambda stage, ms: [line for line in read_cost.hidden(yugabyte.planted(yugabyte.SIZES["cluster"], stage)["yugabyte.operational"], answer, [slow(ms)])
+                                  if "at most" in line]
+        self.assertEqual(yugabyte.OPENS_AFTER_MS, 30_000, "it's the limit of the product")
         for stage in ("quiet", yugabyte.QUICK, *yugabyte.BUSY, yugabyte.ELSEWHERE, yugabyte.HANGING):
-            self.assertEqual(lost(stage), ["it shows 1 requests that wait for slow storage in long-request-waits, and there are at most 0"], stage)
-        self.assertEqual([lost(stage) for stage in (yugabyte.SLOW, yugabyte.FULL)], [[], []])
+            self.assertEqual(lost(stage, 30_000), ["it shows 1 requests that open an incident about slow storage in long-request-waits, and there are at most 0"], stage)
+            self.assertEqual(lost(stage, 29_999), [], "one slow call beside a lot of work opens nothing")
+        self.assertEqual([lost(stage, 30_000) for stage in (yugabyte.SLOW, yugabyte.FULL)], [[], []])
+        parts = {part.what: part for part in yugabyte.planted(yugabyte.SIZES["small"], "beside")["yugabyte.operational"]}
+        self.assertEqual([parts[what].seen([slow(5_012), slow(700)]) for what in (yugabyte.SLOW_CALLS, yugabyte.LONGEST_MS)], [2, 5_012])
+        self.assertEqual([parts[what].seen([]) for what in (yugabyte.SLOW_CALLS, yugabyte.LONGEST_MS)], [0, 0])
+
+    def test_the_log_says_how_slow_the_storage_was_beside_healthy_work(self):
+        seen = {f"{what} of {yugabyte.LONG_WAITS}": count for what, count in ((yugabyte.SLOW_CALLS, 6), (yugabyte.LONGEST_MS, 5_012))}
+        runs = [{"used": {}, "elapsed_ms": 1, "faults": [], "seen": seen}, {"used": {}, "elapsed_ms": 1, "faults": [], "seen": {}}]
+        _, said = self.stages("a program", runs)
+        self.assertIn("slow storage: 6 requests, 5012 ms, 0 requests, 0 ms. An incident opens at 30000 ms", said)
+        self.assertNotIn("slow storage:", self.stages("a program", runs[1:])[1])
 
     def test_quick_changes_without_samples_end_the_run_and_none_of_them_waits_for_a_row_or_for_slow_storage(self):
         server = create_autospec(yugabyte.Server, instance=True)
@@ -231,12 +255,12 @@ class YugabyteDB(unittest.TestCase):
             self.assertEqual(looked, [enough], session)
         rows = [int(first) for call in started.call_args_list for first in re.findall(r"change_one\((\d+)", call.args[1])]
         self.assertEqual(rows, [1001, 2001], "one transaction would wait for the rows of the other")
-        wait = lambda why, reason: {"data": {"source": yugabyte.LONG_WAITS, "properties": {why: reason, "storage-event": "TableWrite", "waited-ms": "49000"}}}
+        wait = lambda why, reason: {"data": {"source": yugabyte.LONG_WAITS, "properties": {why: reason, "storage-event": "TableWrite", "waited-ms": "49000", "slow-ms": "49000"}}}
         answer = {"sources": [{"source": yugabyte.LONG_WAITS, "state": "complete", "records": 1}]}
         parts = yugabyte.planted(yugabyte.SIZES["cluster"], yugabyte.QUICK)["yugabyte.operational"]
         wrong = lambda *found: [line for line in read_cost.hidden(parts, answer, [wait(*found)]) if "at most" in line]
         self.assertEqual(wrong("waited-for", "held-row"), ["it shows 1 requests that wait for a row in long-request-waits, and there are at most 0"])
-        self.assertEqual(wrong("waited-for", "slow-disk"), ["it shows 1 requests that wait for slow storage in long-request-waits, and there are at most 0"])
+        self.assertEqual(wrong("waited-for", "slow-disk"), ["it shows 1 requests that open an incident about slow storage in long-request-waits, and there are at most 0"])
         self.assertEqual(wrong("not-known-because", "not-allowed"), [], "it is long, and nobody can say why")
 
     def test_only_the_node_that_is_full_counts_and_with_the_numbers_of_the_server(self):
@@ -276,9 +300,10 @@ class YugabyteDB(unittest.TestCase):
         server.node.return_value, server.waits.return_value = "node", "what the node says about its waits"
         server.processor_seconds.return_value, server.work.return_value, server.memory_used_mb.return_value = 1.0, (1, 1.0), 900
         full = MagicMock(uuid="z", used_and_limit=lambda: [9, 8])
-        full.__enter__.return_value = full
-        played = [patch.object(yugabyte, name, MagicMock()) for name in ("Sessions", "SlowStorage", "WaitsElsewhere", "HangingNode")]
-        played.append(patch.object(yugabyte, "FullNode", MagicMock(return_value=full)))
+        slow = MagicMock(statements=("41", "42"))
+        full.__enter__.return_value, slow.__enter__.return_value = full, slow
+        played = [patch.object(yugabyte, name, MagicMock()) for name in ("Sessions", "WaitsElsewhere", "HangingNode")]
+        played += [patch.object(yugabyte, name, MagicMock(return_value=one)) for name, one in (("FullNode", full), ("SlowStorage", slow))]
         played += [patch.object(yugabyte.postgres, "Statement", MagicMock()), patch.object(yugabyte.time, "sleep"),
                    patch.object(yugabyte, "workload", return_value=(MagicMock(), MagicMock(), MagicMock()))]
         if runs:
@@ -432,6 +457,13 @@ class Sending(unittest.TestCase):
         self.assertEqual((runs["a"][0]["seen"], runs["c"][0]["seen"]), ({"table t_1 of pg_class": 1}, {"table t_2 of pg_class": 0}))
         self.assertEqual(read_cost.why_not(runs["c"][0]), "it shows 0 of 1 table t_2 of pg_class and doesn't say why")
 
+    def test_a_stage_in_which_no_round_shows_who_waits_has_no_numbers(self):
+        late = '{"rows": 1, "elapsed_ms": 2, "sources": [{"source": "pg_class", "state": "collected", "records": 1, "unread_blockers": [{"stopped": "timed-out"}]}]}'
+        waits = lambda count: {"a": [read_cost.Planted("pg_class", 1, "sessions that wait", lambda records: count, blockers=True)]}
+        self.assertEqual([read_cost.why_not(run) for run in self.send(0, planted=self.PLANTED | waits(0), answer=late)[0]["a"]],
+                         [None, "no round shows 1 sessions that wait of pg_class"])
+        self.assertEqual([read_cost.why_not(run) for run in self.send(0, planted=self.PLANTED | waits(1), answer=late)[0]["a"]], [None, None])
+
     def test_a_read_of_which_nobody_says_what_it_has_to_show_isnt_sent(self):
         with self.assertRaisesRegex(RuntimeError, "what it put on the server for b, c"):
             self.send(0, planted={"a": self.PLANTED["a"], "b": []})
@@ -531,6 +563,19 @@ class WhatAnAnswerHasToShow(unittest.TestCase):
         self.assertEqual(rows(unread_values={"column": "last_value", "locked": 1}), [])
         self.assertEqual(len(rows(unread_values={"locked": 1}, records=2)), 1, "a missing row isn't a missing value")
 
+    def test_an_answer_may_say_why_it_lacks_who_waits_for_whom_but_not_in_every_round(self):
+        late = {"records": 9, "unread_blockers": [{"stopped": "timed-out"}]}
+        waits = read_cost.Planted("runs", 4, "sessions that wait", lambda records: 0, even_if_cut=True, blockers=True)
+        self.assertEqual(self.hidden(waits, **late), [])
+        for part, answer in ((waits, {"records": 9}), (read_cost.Planted("runs", 10), late)):
+            self.assertEqual(len(self.hidden(part, **answer)), 1, "it doesn't say why this is missing")
+        rounds = lambda *seen: [{"seen": {"sessions that wait of runs": count}} for count in seen]
+        self.assertEqual(read_cost.never_shown([waits], rounds(0, 4, 0)), [])
+        self.assertEqual(read_cost.never_shown([waits], rounds(0, 3)), ["no round shows 4 sessions that wait of runs"])
+        self.assertEqual(read_cost.never_shown([read_cost.Planted("runs", 4)], rounds(0)), [], "each round says this itself")
+        run = {"sources": [{"source": "runs", "state": "collected", "unread_blockers": late["unread_blockers"]}], "elapsed_ms": 1, "used": {}}
+        self.assertIn("not all of runs: who waits for whom", read_cost.told("beside", "activity", [run]))
+
     def test_a_cut_answer_still_shows_what_comes_first(self):
         cut = {"records": 5, "stopped": "row-limit", "all_rows": 500}
         self.assertEqual(self.hidden(read_cost.Planted("runs", 100), **cut), [])
@@ -570,6 +615,16 @@ class PostgresLogin(unittest.TestCase):
             # What the guide writes for other releases can be a syntax error on this one.
             for since, reach in re.findall(r"PostgreSQL (\d+) and (later|older)", "\n".join(server.said)):
                 self.assertTrue(release >= int(since) if reach == "later" else release <= int(since), f"{release} gets what is for {since} and {reach}")
+
+    def test_an_older_release_of_yugabytedb_gets_no_right_that_it_refuses(self):
+        right = "GRANT SET ON PARAMETER yb_enable_global_views TO culprit_reader;"
+        for has_it, times in (("1", 1), ("0", 0)):
+            server, said = yugabyte.Server("an-image", yugabyte.SIZES["small"]), []
+            server.sql = lambda text: said.append(text) or has_it
+            server.let_the_reader_in()
+            sent = "\n".join(said)
+            self.assertEqual(sent.count(right), times)
+            self.assertIn("GRANT yb_db_admin TO culprit_reader;", sent)
 
     def test_a_stage_without_a_right_ends_if_the_login_has_it_in_another_way(self):
         server = self.server("timescale/timescaledb")

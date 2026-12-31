@@ -320,7 +320,11 @@ class Server(read_cost.Container):
         for theirs, ours in ((r"<strong-password>", self.reader_password), (r"DATABASE \w+", f"DATABASE {DATABASE}"), (r"SCHEMA \w+", "SCHEMA app"),
                              (r"CREATE EXTENSION IF NOT EXISTS hypopg;", ""), (r"\bjob_owner\b", "owner")):
             text = re.sub(theirs, ours, text)
-        self.sql(text)
+        self.sql(self.for_this_release(text))
+
+    def for_this_release(self, text):
+        """The guide says of some lines which releases have what they name."""
+        return text
 
     def reader_may_read(self, view, expected):
         """A stage about a missing right says nothing if the login has the right in another way."""

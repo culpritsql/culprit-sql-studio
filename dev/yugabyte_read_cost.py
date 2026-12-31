@@ -45,6 +45,9 @@ SLOW, WRITERS = "slow_storage", 2
 ELSEWHERE, FAR = "waits_elsewhere", 3
 HANGING, FULL = "a_hanging_node", "a_full_node"
 LONG_WAITS = "long-request-waits"
+SLOW_CALLS, LONGEST_MS = "requests that wait for slow storage", "ms of slow storage"
+# So long the storage of a node has to be slow before an incident opens. The product says it.
+OPENS_AFTER_MS = int(re.search(r"BLOCKED_AFTER_MS: u32 = ([0-9_]+);", (read_cost.ROOT / "crates/culprit-protocol/src/collector_fleet.rs").read_text())[1])
 # Here healthy statements change one row after the other for minutes, each of them at once, and nothing else waits.
 QUICK, MANY = "quick_changes", 1000
 SLEEPS_MS = 8000
@@ -73,11 +76,23 @@ def is_full(node):
     return lambda records: sum(full(record["data"]) for record in records)
 
 
+def slow_storage(row, node=None, statement=None):
+    """Whether a row says that a request waited for the slow storage of a node. Its session can show a read, if the change reads its row first."""
+    said, about = row.get("properties", {}), row.get("identity", {}).get("qualifiers", {})
+    return (said.get("waited-for") == "slow-disk" and node in (None, said.get("slow-node"))
+            and (statement is None or about.get("query-id") == statement and "storage-event" in said))
+
+
+def opens_an_incident(row):
+    return slow_storage(row) and int(row["properties"]["slow-ms"]) >= OPENS_AFTER_MS
+
+
 def planted(size, stage, node="node"):
     """What each read has to show in a stage, because this script put it there."""
     # After a restart the node knows no statement and no ended query, and nobody else is connected.
     cold, busy, tables = stage == "cold", stage in BUSY, size["tables"]
-    slow_changes = lambda event: rows_with(None, rf'"slow-node": "{node}", .*"storage-event": "{event}", "waited-for": "slow-disk"')
+    one_row, many_rows = size.get("slow_statements", ("", ""))
+    slow_changes = lambda statement: lambda records: sum(slow_storage(record["data"], node, statement) for record in records)
     waiting = busy * size["waiting"] + (stage == ELSEWHERE) * FAR
     far = (stage in (ELSEWHERE, HANGING)) * (FAR + 1)
     here = f"ysql-activity-{node}"
@@ -88,9 +103,9 @@ def planted(size, stage, node="node"):
         "yugabyte.activity": [Planted(here, 0 if cold else size["sessions"] + busy * (size["waiting"] + 1) + far, "sessions",
                                       lambda records: who(records, bool)),
                               # An incident opens from these, and it names the one who holds the row.
-                              Planted(here, waiting, "sessions that wait", lambda records: who(records, waits), even_if_cut=True),
+                              Planted(here, waiting, "sessions that wait", lambda records: who(records, waits), even_if_cut=True, blockers=True),
                               Planted(here, waiting, "sessions that name who holds the row", lambda records: who(records, names_somebody),
-                                      even_if_cut=True)],
+                                      even_if_cut=True, blockers=True)],
         "yugabyte.statement-counters": postgres.statements("ysql-node-pg-stat-statements", 0 if cold else tables * size["shapes"],
                                                             None if cold else size.get("costliest")),
         "yugabyte.settings": [Planted("pg_settings", 3, "settings", names(r'"(?:max_connections|work_mem|plan_cache_mode)"'))],
@@ -103,11 +118,15 @@ def planted(size, stage, node="node"):
             Planted(LONG_WAITS, waiting, "requests that wait for a row", rows_with(None, '"waited-for": "held-row"'), even_if_cut=True,
                     most=0 if stage == QUICK else None),
             Planted(LONG_WAITS, (stage == HANGING) * FAR, "requests whose reason nobody knows", rows_with(None, '"not-known-because": "'), even_if_cut=True),
-            Planted(LONG_WAITS, (stage == SLOW) * WRITERS, "slow changes of one row", slow_changes("TableWrite"), even_if_cut=True),
-            Planted(LONG_WAITS, (stage == SLOW) * WRITERS, "slow changes of many rows", slow_changes("StorageFlush"), even_if_cut=True),
+            Planted(LONG_WAITS, (stage == SLOW) * WRITERS, "slow changes of one row", slow_changes(one_row), even_if_cut=True),
+            Planted(LONG_WAITS, (stage == SLOW) * WRITERS, "slow changes of many rows", slow_changes(many_rows), even_if_cut=True),
+            # Nothing has to be there. The log says how many there were, so somebody sees if it grows.
+            Planted(LONG_WAITS, 0, SLOW_CALLS, lambda records: sum(slow_storage(record["data"]) for record in records)),
+            Planted(LONG_WAITS, 0, LONGEST_MS, lambda records: max((int(record["data"]["properties"]["slow-ms"]) for record in records if slow_storage(record["data"])), default=0)),
             # An incident opens from these, and until then the disk is fine. Many of the healthy statements wait for the storage all the time.
-            Planted(LONG_WAITS, 0, "requests that wait for slow storage", rows_with(None, '"waited-for": "slow-disk"'),
-                    most=None if stage in (SLOW, FULL) else 0),
+            # Beside more work than processors a single call can take five seconds. The answer may say that, but it's no incident.
+            Planted(LONG_WAITS, 0, "requests that open an incident about slow storage",
+                    lambda records: sum(opens_an_incident(record["data"]) for record in records), most=None if stage in (SLOW, FULL) else 0),
             Planted("yb_terminated_queries", 0 if cold else size["ended"], "ended queries", rows_with(None, '"temp-file-limit"'))],
     }
 
@@ -124,6 +143,12 @@ class Server(postgres.Server):
 
     def client(self):
         return [f"{HOME}/bin/ysqlsh", "-h", self.name]
+
+    def for_this_release(self, text):
+        """Releases before 2026.1 have no views of the whole cluster, and refuse the right to switch them on."""
+        if self.sql("SELECT count(*) FROM pg_settings WHERE name = 'yb_enable_global_views'") == "1":
+            return text
+        return re.sub(r"(?m)^GRANT SET ON PARAMETER yb_enable_global_views .*\n?", "", text)
 
     def bench(self):
         # The other container has the network and the names of this one.
@@ -329,7 +354,8 @@ class SlowStorage:
     FLAG = "TEST_inject_sleep_before_applying_write_batch_ms"
 
     def __init__(self, server):
-        change = "UPDATE app.hot SET changes = changes + 1 WHERE id"
+        # No other stage has these statements, and an answer goes back five minutes.
+        change = "UPDATE app.quick SET changes = changes + 1 WHERE id"
         self.server = server
         self.sessions = (Sessions(server, f"\\set id 10 + :client_id\n{change} = :id;", WRITERS),
                          Sessions(server, f"\\set id 20 + 10 * :client_id\n{change} BETWEEN :id AND :id + 9;", WRITERS))
@@ -347,6 +373,9 @@ class SlowStorage:
         waited = f"""SELECT count(*) FROM (SELECT FROM yb_active_session_history WHERE wait_event_component = 'YSQL' AND wait_event_type = 'RPCWait'
  AND sample_time > '{since}' GROUP BY root_request_id HAVING max(sample_time) - min(sample_time) >= interval '6 seconds') requests"""
         self.server.wait_for(lambda: int(self.server.sql(waited)) >= 2 * WRITERS, "changes that wait for the storage")
+        self.statements = tuple(self.server.sql(f"SELECT max(query_id) FROM pg_stat_activity WHERE application_name = '{some.name}'") for some in self.sessions)
+        if not all(self.statements) or len(set(self.statements)) < len(self.sessions):
+            raise RuntimeError(f"The server doesn't tell the slow changes apart: {self.statements}")
         return self
 
     def __exit__(self, *_):
@@ -468,6 +497,9 @@ def measure(server, harness, reads, rounds, keep):
         for read, runs in sent.items():
             found.setdefault(read, {})[name] = runs
             print(f"{read_cost.told(name, read, runs)}, {max(run['used'].get('node_cpu_ms') or 0 for run in runs)} ms on the node", flush=True)
+            said = [tuple(run.get("seen", {}).get(read_cost.named(Planted(LONG_WAITS, 0, what)), 0) for what in (SLOW_CALLS, LONGEST_MS)) for run in runs]
+            if any(count for count, _ in said):
+                print("    slow storage: " + ", ".join(f"{count} requests, {ms} ms" for count, ms in said) + f". An incident opens at {OPENS_AFTER_MS} ms", flush=True)
         if any(map(read_cost.why_not, sum(sent.values(), []))):
             print(server.waits(), flush=True)
         keep(found)
@@ -517,7 +549,7 @@ def measure(server, harness, reads, rounds, keep):
                     stage(HANGING, reads, 1)
         print(f"all healthy work is done, and no change was slow:\n{server.waits()}", flush=True)
         with SlowStorage(server) as slow:
-            stage(SLOW, reads, 1)
+            stage(SLOW, reads, 1, slow_statements=slow.statements)
             print(f"the storage has slept {SLEEPS_MS / 1000:.0f} s before each change since {slow.since}, so these calls are slow:\n{server.waits()}", flush=True)
         if is_cluster:
             with FullNode(server) as full:

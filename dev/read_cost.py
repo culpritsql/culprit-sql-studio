@@ -170,6 +170,8 @@ class Planted:
     even_if_cut: bool = False
     # A value of rows that are there. An answer can say why some have none.
     value: bool = False
+    # Who waits for whom. The rows of the sessions are there without it, and an answer can say why nobody could be asked.
+    blockers: bool = False
     # An answer may show no more than this, because the rest would be wrong.
     most: int | None = None
 
@@ -183,7 +185,7 @@ def excused(one, part):
     it there."""
     if part.get("missing_right"):
         return one.optional_right
-    if part.get("error_code") or one.value and part.get("unread_values"):
+    if part.get("error_code") or one.value and part.get("unread_values") or one.blockers and part.get("unread_blockers"):
         return True
     return any(part.get(way) for way in CUT) and (part["state"] == "unavailable" or not one.even_if_cut)
 
@@ -205,6 +207,16 @@ def hidden(planted, answer, records):
         if one.most is not None and count > one.most:
             lost.append(f"it shows {count} {one.what} in {one.source}, and there are at most {one.most}")
     return lost
+
+
+def never_shown(planted, finished):
+    """Who waits for whom, if no round of a stage shows it. Each of them may say why, but then nobody knows what the whole answer costs."""
+    most = lambda one: max((run.get("seen", {}).get(named(one), 0) for run in finished), default=0)
+    return [f"no round shows {one.least} {named(one)}" for one in planted if one.blockers and most(one) < one.least]
+
+
+def named(one):
+    return f"{one.what} of {one.source}"
 
 
 def names(pattern):
@@ -298,12 +310,14 @@ def send_one(server, harness, settings, finished, planted, each):
                     # The records themselves aren't kept.
                     records = [json.loads(line) for line in Path(settings["records"]).read_text().splitlines()] if not why_not(answer) else None
                     lost = [] if records is None else hidden(planted, answer, records)
-                    seen = {} if records is None else {f"{one.what} of {one.source}": count for one, count in zip(planted, shown(planted, answer, records))}
+                    seen = {} if records is None else {named(one): count for one, count in zip(planted, shown(planted, answer, records))}
                     finished.append({**answer, "faults": lost, "seen": seen, "whole_server": asked["whole_server"], "used": cost_of(server, answer)})
                     if each:
                         each(value["read"], began, ended)
                 process.stdin.write("\n")
                 process.stdin.flush()
+            if finished and not any(map(why_not, finished)):
+                finished[-1]["faults"] += never_shown(planted, finished)
         except BrokenPipeError:
             pass  # The test has ended, and says itself why.
         except Exception as error:
@@ -340,6 +354,7 @@ def incomplete(runs):
     """The sources and the parts that an answer is without, as the read says it itself. It still cost what it cost."""
     return sorted({f"{source['source']} {source['state']}" for run in runs for source in run.get("sources") or []
                    if source.get("state") in ("partial", "unavailable")}
+                  | {f"{source['source']}: who waits for whom" for run in runs for source in run.get("sources") or [] if source.get("unread_blockers")}
                   | {f"{part['part']} ({(part.get('reason') or {}).get('kind', 'no reason')})" for run in runs for part in run.get("missing") or []})
 
 
