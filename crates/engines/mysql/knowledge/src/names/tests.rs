@@ -337,16 +337,17 @@ fn a_row_of_the_database_gets_the_name_of_the_catalog_and_no_other_row_does() {
 
 #[test]
 fn the_counters_of_a_table_are_found_under_its_folded_name() {
-    let tables = || ["Stock", "orders"].map(str::to_owned).into_iter();
+    let tables = || ["Stock", "orders", "Stock", "Lines", "lines", "Lines"].map(str::to_owned).into_iter();
     let folded = Spelling::Folded("shop".into());
     let counted = Names { spelling: &folded, ..stored(Flavor::Mysql, "Shop") }.tables(tables());
     assert_eq!(
-        ["stock", "orders", "gone"].map(|name| counted.in_the_catalog(name.into())),
-        ["Stock", "orders", "gone"]
+        ["stock", "orders", "gone", "lines"].map(|name| counted.in_the_catalog(name)),
+        [Some("Stock".into()), Some("orders".into()), None, None],
+        "nobody knows whose counters `lines` has"
     );
     // `stock` can be another table here.
     let exact = stored(Flavor::Mysql, "Shop").tables(tables());
-    assert_eq!(exact.in_the_catalog("stock".into()), "stock");
+    assert_eq!(["stock", "gone"].map(|name| exact.in_the_catalog(name)), [Some("stock".into()), Some("gone".into())]);
 }
 
 /// MariaDB lists who connected as `SHOP` under that name. Asked for `shop`, it would leave out that session without a word.

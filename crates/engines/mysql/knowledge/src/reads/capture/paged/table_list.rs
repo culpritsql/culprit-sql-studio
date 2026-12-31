@@ -52,15 +52,17 @@ pub(super) struct Schema<'a> {
     pub(super) held: HeldTables,
 }
 
+/// The names of all tables and views of a schema, in one answer.
+pub(super) fn names_of_tables(schema: &str, row_limit: usize) -> Statement {
+    let sql = format!("/* culprit */ {TABLE_NAMES} LIMIT {row_limit}");
+    Statement { sql, parameters: vec![Value::from(schema)], row_limit, pause: Default::default() }
+}
+
 /// The rows of these tables, or their names. Each statement has the same limit, whatever the list has already.
 fn query(kind: Kind, ask: Ask<'_, String>, schema: Schema<'_>, limit: usize) -> Statement {
     let of = match ask {
         // All names come at once.
-        Ask::Tables { limit: row_limit, .. } => {
-            let sql = format!("/* culprit */ {TABLE_NAMES} LIMIT {row_limit}");
-            let parameters = vec![Value::from(schema.name)];
-            return Statement { sql, parameters, row_limit, pause: Default::default() };
-        }
+        Ask::Tables { limit: row_limit, .. } => return names_of_tables(schema.name, row_limit),
         Ask::Every => OfTables::Every,
         Ask::Between(first, last) => OfTables::Between(first, last),
         Ask::New(tables) => OfTables::These(tables),

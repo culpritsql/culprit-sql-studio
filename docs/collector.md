@@ -2904,7 +2904,8 @@ ran there. Open-transaction counts remain absent when the native source does not
 MySQL and MariaDB keep `shop` and `Shop` apart, unless `lower_case_table_names` is 1 or 2. With 1 the server stores every name
 in lower case, and Culprit finds the database however somebody writes it. The value 2 is only possible on a disk that ignores
 case, like a Mac's. There the catalog keeps `Shop`, and Culprit also finds its sessions, locks and counters, which the server
-lists as `shop`. MariaDB then counts a statement once for each way in which clients write the name of the database, so Culprit
+lists as `shop`. The counters of a table are kept under the name of the catalog, and a table that can't be found there is left
+out and named. MariaDB then counts a statement once for each way in which clients write the name of the database, so Culprit
 says that it has no statement counters there. For a name with one of a few hundred rare letters, like `ẞ` or a Cherokee one,
 the lists of such a server don't agree with each other, and Culprit says that it can't tell which rows belong to it. It says
 the same on MariaDB, also with 1, if the disk ignores case and the name has one of 17 letters like `ƞ`: a client that writes

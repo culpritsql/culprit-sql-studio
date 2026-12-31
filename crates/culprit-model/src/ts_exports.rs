@@ -127,6 +127,7 @@ fn write_typescript(directory: &std::path::Path) -> Result<(), ts_rs::ExportErro
     crate::coverage::ClosedSources::export(&config)?;
     crate::coverage::ListedTables::export(&config)?;
     crate::coverage::UnopenedTables::export(&config)?;
+    crate::coverage::UnmatchedTables::export(&config)?;
     crate::coverage::OtherMember::export(&config)?;
     crate::coverage::OtherMembers::export(&config)?;
     crate::ActivityKey::export(&config)?;

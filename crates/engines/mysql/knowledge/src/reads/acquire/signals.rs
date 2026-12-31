@@ -4,7 +4,7 @@
 mod connection_outcomes;
 mod replication;
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use crate::reads::session::Value;
 use crate::scan::{
@@ -17,6 +17,7 @@ use crate::scan::{
 use culprit_model::{
     Bounded, Coverage, PostureSnapshot, Result, SnapshotBaseFields,
     catalog::{ColumnHistogram, Setting, TableStat},
+    coverage::UnmatchedTables,
     limits::MAX_RESULT_ROWS,
     resources::FileIo,
     workload::{QueryStat, Workload},
@@ -83,11 +84,7 @@ pub async fn collect(
             coverage.read(&sources::ERROR_CODES, codes);
         }
     }
-    let tables = probe.names().tables(base.tables.iter().map(|table| table.name.clone()));
-    let found = histograms(conn, probe.names(), &tables, &probe.version).await;
-    if let Some(found) = coverage.read(&sources::HISTOGRAMS, found) {
-        base.histograms = found;
-    }
+    base.histograms = histograms(conn, probe, &base.tables, &mut coverage).await;
     attach_table_metadata(conn, &probe.database, &mut base.tables, &mut coverage).await;
     if probe.performance_schema
         && let Some(files) = coverage.read_bounded(&sources::FILE_LATENCY, files(conn).await)
@@ -189,23 +186,43 @@ async fn unencrypted_tcp_sessions(
     rows.first().map_or(Ok(None), |row| row.unsigned("unencrypted_sessions"))
 }
 
+/// The histograms of these tables. One of another table is left out, and `coverage` says so.
 async fn histograms(
+    conn: &mut impl crate::reads::session::QueryRead,
+    probe: &Probe,
+    tables: &[TableStat],
+    coverage: &mut Coverage,
+) -> Option<Vec<ColumnHistogram>> {
+    let tables = probe.names().tables(tables.iter().map(|table| table.name.clone()));
+    let read = histograms_by_table(conn, probe.names(), &tables, &probe.version).await;
+    let (found, unmatched) = coverage.read(&sources::HISTOGRAMS, read)?;
+    if let Some(tables) = unmatched {
+        coverage.partial(&sources::HISTOGRAMS, tables.message(sources::HISTOGRAMS.name));
+    }
+    found
+}
+
+/// The histograms, and the tables that have one but aren't in `tables`.
+async fn histograms_by_table(
     conn: &mut impl crate::reads::session::QueryRead,
     names: Names<'_>,
     tables: &CountedTables,
     version: &str,
-) -> culprit_model::Result<Option<Vec<ColumnHistogram>>> {
+) -> culprit_model::Result<(Option<Vec<ColumnHistogram>>, Option<UnmatchedTables>)> {
     if !declared::histograms_supported(names.flavor, version) {
-        return Ok(None);
+        return Ok((None, None));
     }
     let sql = crate::reads::native::catalog::histogram_query(names.flavor);
     let mut rows = query_with(conn, &sql, vec![Value::from(names.listed()?)]).await?;
     names.as_in_the_catalog(&mut rows, &["schema_name"])?;
-    let mut found = declared::decode_histograms(&rows);
-    for histogram in &mut found {
-        histogram.table = tables.in_the_catalog(std::mem::take(&mut histogram.table));
+    let (mut found, mut unmatched) = (Vec::new(), BTreeSet::new());
+    for histogram in declared::decode_histograms(&rows) {
+        match tables.in_the_catalog(&histogram.table) {
+            Some(table) => found.push(ColumnHistogram { table, ..histogram }),
+            None => _ = unmatched.insert(histogram.table),
+        }
     }
-    Ok(Some(found))
+    Ok((Some(found), UnmatchedTables::of(unmatched, None)))
 }
 
 async fn attach_table_metadata(
@@ -281,6 +298,35 @@ mod tests {
         let mut queries = [recorded("ab")];
         assert!(complete(attach_errors(&mut Read::with(vec![refused()]), shop(), &mut queries)).is_err());
         assert!(complete(attach_errors(&mut Read::with(vec![]), shop(), &mut [])).unwrap().is_ok());
+    }
+
+    /// The server has the histogram of `Stock` under `stock`, and somebody made `gone` after the tables were read.
+    #[test]
+    fn a_histogram_belongs_to_the_table_of_the_catalog_and_one_without_a_table_is_left_out_and_named() {
+        use crate::{
+            names::Spelling,
+            reads::{acquire::catalog::tests::table, session::Rec},
+        };
+        let listed = |table: &str| {
+            let names = [("schema_name", "shop"), ("table_name", table), ("column_name", "day"), ("kind", "singleton")];
+            Rec::from_values(names.map(|(name, value)| (name, value.into())).into())
+        };
+        let read = |spelling| {
+            let mysql = crate::reads::acquire::probe::fixture(crate::reads::Flavor::Mysql, true);
+            let probe = Probe { database: "Shop".into(), version: "8.4.13".into(), spelling, ..mysql };
+            let mut session = Read::with(vec![Ok(vec![listed("stock"), listed("gone")])]);
+            let mut coverage = Coverage::default();
+            let tables = [table("Stock")];
+            let found = complete(histograms(&mut session, &probe, &tables, &mut coverage)).unwrap();
+            let outcome = source_outcome(&coverage.outcomes(), sources::HISTOGRAMS.name).cloned().unwrap();
+            let said = outcome.reason_text().unwrap_or_default().to_owned();
+            (found.into_iter().map(|histogram| histogram.table).collect::<Vec<_>>(), outcome.state, said)
+        };
+        let (tables, state, said) = read(Spelling::Folded("shop".into()));
+        assert_eq!((tables, state), (vec!["Stock".into()], SourceState::Partial));
+        assert!(said.contains("the table gone"), "{said}");
+        let both = vec!["stock".into(), "gone".into()];
+        assert_eq!(read(Spelling::Stored), (both, SourceState::Collected, String::new()), "`stock` is another table");
     }
 
     #[test]

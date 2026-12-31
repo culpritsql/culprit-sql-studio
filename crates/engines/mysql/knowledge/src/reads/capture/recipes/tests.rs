@@ -88,6 +88,8 @@ struct Host {
     waits_for_client: bool,
     /// The login may read the tables and see all sessions, but not what `performance_schema` says of them.
     hides_held: bool,
+    /// Its `lower_case_table_names`. With 2 most of its lists have the names in lower case, and the catalog hasn't.
+    names_case: u64,
     /// Whether an entry of its list of table locks says something that no server should, at the first look and the second.
     unread_lock: [bool; 2],
 }
@@ -98,7 +100,7 @@ const FROM_INSTRUMENTS: [&str; 2] = ["held.its_name", "performance_schema.sessio
 
 impl Host {
     /// Each case takes a branch that sends another statement.
-    fn cases(version: &'static str) -> [Self; 17] {
+    fn cases(version: &'static str) -> [Self; 18] {
         let usual = Self { version, instrumented: true, ..Default::default() };
         [
             usual,
@@ -119,6 +121,7 @@ impl Host {
             Self { hides_held: true, large: true, ..usual },
             Self { waits_for_client: true, ..usual },
             Self { waits_for_client: true, hides_held: true, ..usual },
+            Self { names_case: 2, ..usual },
         ]
     }
 
@@ -421,7 +424,9 @@ impl Session {
     fn point(&self) -> Rec {
         Rec::from_values(vec![
             ("database_name", "shop".into()),
-            ("names_case", 0u64.into()),
+            ("names_case", self.host.names_case.into()),
+            ("folded_name", "shop".into()),
+            ("raised_name", "SHOP".into()),
             ("server_id", 1u64.into()),
             ("server_name", "fixture".into()),
             ("connection_id", 90u64.into()),
@@ -684,6 +689,49 @@ fn every_read_sends_exactly_the_statements_of_its_row() {
     }
 }
 
+/// Only a server that keeps `Stock` in its catalog and counts for `stock` is asked for the names, once right before such a
+/// list. All others get what they would get without this, one statement after the other.
+#[test]
+fn no_server_is_asked_for_the_names_of_tables_that_its_counters_have_as_well() {
+    const HAS_NAMES: &str = "the names of the tables";
+    let is_folded = |sql: &str| {
+        ["table_io_waits_summary_by_table WHERE", "information_schema.COLUMN_STATISTICS", "mysql.column_stats"]
+            .iter()
+            .any(|list| sql.contains(list))
+    };
+    let mut lists = BTreeSet::new();
+    for read in DECLARED {
+        for version in VERSIONS {
+            let sent = |names_case| {
+                let host = Host { version, instrumented: true, large: true, names_case, ..Default::default() };
+                let mut session = Session::within(host, allowed(read));
+                let result = complete(run(read, &mut session, &host)).map_err(|error| error.code);
+                let short = |sql: String| {
+                    if sql.contains(crate::catalog::TABLE_NAMES) { HAS_NAMES.to_owned() } else { sql }
+                };
+                (session.sent.into_iter().map(short).collect::<Vec<_>>(), result)
+            };
+            let (exact, folded) = (sent(0), sent(2));
+            assert_eq!(exact, sent(1), "{} on {version}", read.id);
+            // MariaDB has no whole number for a statement there, so such a read says that instead.
+            if folded.1 != exact.1 {
+                assert_eq!((Flavor::of_version(version), &folded.1), (Flavor::Mariadb, &Err(ErrorCode::Unsupported)));
+                continue;
+            }
+            let mut expected = Vec::new();
+            for sql in &exact.0 {
+                if is_folded(sql) {
+                    lists.insert(read.id);
+                    expected.push(HAS_NAMES);
+                }
+                expected.push(sql);
+            }
+            assert_eq!(folded.0, expected, "{} on {version}", read.id);
+        }
+    }
+    assert_eq!(Vec::from_iter(lists), ["mysql.operational", "mysql.statistics"]);
+}
+
 /// The answer to a question about a lock that may send only so many queries, and how many it counted.
 fn answer_within(limit: u32, host: Host, request: &BlockingRequest) -> Result<(BlockingCapture, u32)> {
     let mut session = Session::within(host, limit);
@@ -913,6 +961,9 @@ fn a_row_names_the_right_that_opens_what_its_statements_read() {
             // A login that may not see who holds a table, or the names of the applications, gets the rest of the answer from
             // the statement without them.
             sent.retain(|sql| !FROM_INSTRUMENTS.iter().any(|name| sql.contains(name)));
+            // Counters whose table the login may not see in the catalog are left out, and their source says so. The lists of
+            // the tables themselves have more statements that need this right.
+            sent.retain(|sql| !sql.contains(crate::catalog::TABLE_NAMES));
             let mut needed: BTreeSet<_> = sent.iter().flat_map(|sql| needed(sql, server.flavor)).collect();
             // They ask the server whether the login has it. Without it their answer isn't complete.
             if matches!(read.kind, ReadKind::Activity | ReadKind::Blocking | ReadKind::MetadataLocks) {

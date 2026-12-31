@@ -908,6 +908,12 @@ pub enum SourcePart {
         tables: UnopenedTables,
         rest: Option<Box<SourcePart>>,
     },
+    /// A list without its rows of some tables, because nobody could tell which ones they are. `rest` is what it lacks
+    /// besides.
+    WithoutUnmatched {
+        tables: Box<UnmatchedTables>,
+        rest: Option<Box<SourcePart>>,
+    },
     /// One statement read this source together with others and ended at its limit of rows. A row that it left out can
     /// belong to any of them, so nobody knows whether this source has more.
     UnknownRest,
@@ -1115,6 +1121,11 @@ impl ListedTables {
     }
 }
 
+/// So many names of tables are kept that a list lacks.
+const MOST_NAMES: usize = 1_000;
+/// A sentence names so many of them. It counts the others.
+const NAMED_IN_A_SENTENCE: usize = 5;
+
 /// Tables that the server lists but couldn't open. Such a server reads the definition of a table from the table itself,
 /// and that has to wait while another session changes it. A read doesn't wait for it.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
@@ -1128,25 +1139,20 @@ pub struct UnopenedTables {
 }
 
 impl UnopenedTables {
-    /// So many names are kept.
-    const MOST_NAMES: usize = 1_000;
-    /// A sentence names so many. It counts the others.
-    const NAMED_IN_A_SENTENCE: usize = 5;
-
     pub fn new(count: u64, names: impl IntoIterator<Item = String>) -> Self {
-        Self { count, names: names.into_iter().take(Self::MOST_NAMES).collect() }
+        Self { count, names: names.into_iter().take(MOST_NAMES).collect() }
     }
 
     fn is_valid(&self) -> bool {
         self.count > 0
             && self.names.len() as u64 <= self.count
-            && self.names.len() <= Self::MOST_NAMES
+            && self.names.len() <= MOST_NAMES
             && self.names.iter().all(|table| !table.is_empty())
     }
 
     pub fn message(&self, source: &str) -> crate::i18n::Message {
         let count = crate::i18n::MessageValue::Count(self.count as f64);
-        let named = &self.names[..self.names.len().min(Self::NAMED_IN_A_SENTENCE)];
+        let named = &self.names[..self.names.len().min(NAMED_IN_A_SENTENCE)];
         let tables = crate::i18n::MessageValue::names(named);
         if named.is_empty() {
             crate::message!("collection.unopened_tables", count = count, source = source)
@@ -1155,6 +1161,58 @@ impl UnopenedTables {
         } else {
             crate::message!("collection.unopened_tables.among", count = count, source = source, tables = tables)
         }
+    }
+}
+
+/// Tables that a list has in lower case, while the database has them as somebody wrote them. If nobody can tell which table
+/// a row is about, the list leaves it out: under its own spelling, it would look like a second table.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = crate)]
+pub struct UnmatchedTables {
+    #[ts(type = "number")]
+    count: u64,
+    /// The first ones, as the list has them.
+    names: Vec<String>,
+    /// Why the read doesn't know the names of all tables. None if it does, and no single one fits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    unread: Option<UnreadAnswer>,
+}
+
+impl UnmatchedTables {
+    /// `None` if there is no such table.
+    pub fn of(tables: impl IntoIterator<Item = String>, unread: Option<UnreadAnswer>) -> Option<Self> {
+        let mut tables = tables.into_iter();
+        let names: Vec<_> = tables.by_ref().take(MOST_NAMES).collect();
+        let count = (names.len() + tables.count()) as u64;
+        (count > 0).then_some(Self { count, names, unread })
+    }
+
+    fn is_valid(&self) -> bool {
+        self.names.len() as u64 == self.count.min(MOST_NAMES as u64)
+            && self.names.iter().all(|table| !table.is_empty())
+            && self.count > 0
+            && self.unread.as_ref().is_none_or(UnreadAnswer::is_valid)
+    }
+
+    pub fn message(&self, source: &str) -> crate::i18n::Message {
+        let count = crate::i18n::MessageValue::Count(self.count as f64);
+        let named = &self.names[..self.names.len().min(NAMED_IN_A_SENTENCE)];
+        let tables = crate::i18n::MessageValue::names(named);
+        let left_out = if named.len() as u64 == self.count {
+            crate::message!("collection.unmatched_tables.named", count = count, source = source, tables = tables)
+        } else {
+            crate::message!("collection.unmatched_tables.among", count = count, source = source, tables = tables)
+        };
+        let why = match &self.unread {
+            Some(UnreadAnswer::Stopped(CollectionStop::RowLimit)) => {
+                crate::message!("collection.unmatched_tables.too_many")
+            }
+            Some(unread) => unread.message(crate::message!("collection.unmatched_tables.unread")),
+            None => crate::message!("collection.unmatched_tables.no_single_one"),
+        };
+        crate::i18n::Message::paragraph(vec![left_out, why])
     }
 }
 
@@ -1169,6 +1227,7 @@ impl SourcePart {
             | Self::Chosen { .. }
             | Self::FirstBytes
             | Self::WithoutUnopened { .. }
+            | Self::WithoutUnmatched { .. }
             | Self::UnknownRest
             | Self::WithoutValue(_)
             | Self::Because(_) => true,
@@ -1530,6 +1589,11 @@ pub struct StateSourceCoverage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub unopened_tables: Option<UnopenedTables>,
+    /// Set when the capture lacks the rows of some tables, because nobody could tell which ones they are. In a box like
+    /// `hidden_start`, because it's as rare.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub unmatched_tables: Option<Box<UnmatchedTables>>,
     /// Set when the rows have counts that each member of the cluster keeps for itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -1710,7 +1774,7 @@ impl StateSourceCoverage {
             _ => None,
         };
         (self.all_rows, self.chosen_by, self.tables) = (None, None, None);
-        (self.unopened_tables, self.unread_values) = (None, None);
+        (self.unopened_tables, self.unmatched_tables, self.unread_values) = (None, None, None);
         (self.costliest, self.calls_without_entry) = match part {
             Some(SourcePart::Costliest(part)) => (Some(part), None),
             Some(SourcePart::CostliestOfMore(part)) => {
@@ -1740,6 +1804,12 @@ impl StateSourceCoverage {
                 self = self.with_part(rest.map(|rest| *rest));
                 (self.state, self.complete_scope) = (SourceState::Partial, false);
                 self.unopened_tables = Some(tables);
+                return self;
+            }
+            Some(SourcePart::WithoutUnmatched { tables, rest }) => {
+                self = self.with_part(rest.map(|rest| *rest));
+                (self.state, self.complete_scope) = (SourceState::Partial, false);
+                self.unmatched_tables = Some(tables);
                 return self;
             }
             Some(SourcePart::WithoutValue(values)) => {
@@ -1783,6 +1853,7 @@ impl StateSourceCoverage {
         let failure_kinds = self.failure_kinds.map(|part| part.message(&self.source));
         let tables = self.tables.as_ref().and_then(|tables| tables.message(&self.source));
         let unopened = self.unopened_tables.as_ref().map(|tables| tables.message(&self.source));
+        let unmatched = self.unmatched_tables.as_ref().map(|tables| tables.message(&self.source));
         let without_entry = self.calls_without_entry.map(|calls| calls.message(&self.source));
         let log = self.unread_log.as_ref().map(|log| log.message(&self.source));
         let refused = self.refused.as_ref().map(RefusedAnswer::message);
@@ -1815,6 +1886,7 @@ impl StateSourceCoverage {
             failure_kinds,
             tables,
             unopened,
+            unmatched,
             without_entry,
             log,
             counts,
@@ -1948,6 +2020,7 @@ impl StateSourceCoverage {
             not_a_replica: false,
             tables: None,
             unopened_tables: None,
+            unmatched_tables: None,
             other_members: None,
             unread_values: None,
             chosen_by: None,
@@ -2042,6 +2115,10 @@ impl StateSourceCoverage {
             })
             && self
                 .unopened_tables
+                .as_ref()
+                .is_none_or(|tables| self.state == SourceState::Partial && tables.is_valid())
+            && self
+                .unmatched_tables
                 .as_ref()
                 .is_none_or(|tables| self.state == SourceState::Partial && tables.is_valid())
             && self
@@ -2385,6 +2462,72 @@ mod tests {
         assert!(tables.is_valid(), "a full list is fine");
         tables.names = names;
         assert!(!tables.is_valid(), "nobody saves more names than that");
+    }
+
+    #[test]
+    fn a_list_names_the_tables_that_nobody_could_tell_and_says_why_whatever_else_it_lacks() {
+        let list = |tables, unread, rest: Option<SourcePart>| {
+            let tables = Box::new(UnmatchedTables::of(tables, unread).unwrap());
+            let part = SourcePart::WithoutUnmatched { tables, rest: rest.map(Box::new) };
+            StateSourceCoverage::observed("counters".into(), 3, true).with_part(Some(part))
+        };
+        let said = |list: &StateSourceCoverage| read_outcome(list, 3, true).unwrap().reason_text().map(String::from);
+        let names = |count| (1..=count).map(|table| format!("t{table:04}")).collect::<Vec<_>>();
+        for (list, words) in [
+            (
+                list(names(1), None, None),
+                "counters has the table t0001 in lower case, and Culprit couldn't tell which table of the database that is. \
+                 What counters says about it is left out. Among the names that the database shows, none fits, or more \
+                 than one does.",
+            ),
+            (
+                list(names(2), None, None),
+                "counters has the tables t0001 and t0002 in lower case, and Culprit couldn't tell which tables of the \
+                 database they are. What counters says about them is left out. Among the names that the database shows, \
+                 none fits, or more than one does.",
+            ),
+            (
+                list(names(6), None, None),
+                "counters has 6 tables in lower case, such as t0001, t0002, t0003, t0004 and t0005, and Culprit couldn't \
+                 tell which tables of the database they are. What counters says about them is left out. Among the names \
+                 that the database shows, none fits, or more than one does.",
+            ),
+        ] {
+            assert!(list.is_valid() && !list.fully_observed(), "{list:?}");
+            assert_eq!(said(&list).unwrap(), words);
+        }
+        for (stopped, why) in [
+            (CollectionStop::RowLimit, "The database has more tables than Culprit reads the names of.".to_owned()),
+            (CollectionStop::TimedOut, CollectionStop::TimedOut.message().render()),
+        ] {
+            let unread = list(names(1), Some(UnreadAnswer::Stopped(stopped)), None);
+            assert!(unread.is_valid());
+            let words = said(&unread).unwrap();
+            assert!(words.ends_with(&why) && !words.contains("none fits"), "{words}");
+        }
+        let both = list(names(1), None, Some(SourcePart::FirstRows { of: Some(9) }));
+        assert_eq!((both.is_valid(), both.all_rows, both.stopped), (true, Some(9), Some(CollectionStop::RowLimit)));
+        assert!(said(&both).unwrap().contains("the table t0001"));
+        let kept = list(names(1_001), None, None).unmatched_tables.unwrap();
+        assert_eq!((kept.count, kept.names.len()), (1_001, 1_000), "a table without its name is still counted");
+        assert_eq!(UnmatchedTables::of([], None), None);
+        let rests = |after| UnreadAnswer::Rests {
+            after: Box::new(after),
+            until: UtcInstant::parse("2026-12-31T05:00:00Z").unwrap(),
+        };
+        let once = rests(UnreadAnswer::Stopped(CollectionStop::TimedOut));
+        assert!(list(names(1), Some(once.clone()), None).is_valid());
+        assert!(!list(names(1), Some(rests(once)), None).is_valid(), "no question rests because of a rest");
+        for (count, names) in [(3, names(1)), (1, vec![String::new()]), (0, vec![])] {
+            let part = SourcePart::WithoutUnmatched {
+                tables: Box::new(UnmatchedTables { count, names, unread: None }),
+                rest: None,
+            };
+            let wrong = StateSourceCoverage::observed("counters".into(), 3, true).with_part(Some(part));
+            assert!(!wrong.is_valid(), "{wrong:?}");
+        }
+        let whole = StateSourceCoverage { state: SourceState::Collected, complete_scope: true, ..both };
+        assert!(!whole.is_valid(), "a whole list has every table");
     }
 
     #[test]

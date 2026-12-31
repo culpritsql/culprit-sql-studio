@@ -1,5 +1,5 @@
 //! What a paged read sends: the context of the server, the digest layout where it needs one, then its sources in order.
-use super::{Recipe, table_list, unopened};
+use super::{Recipe, folded_tables::FoldedTables, table_list, unopened};
 use crate::{
     catalog::{HeldTables, WARNINGS_SQL},
     digest_history::{DigestList, DigestOverview, LeastWork},
@@ -43,8 +43,11 @@ pub(in crate::reads::capture) fn declared(read: &ReadDeclaration, server: Server
         } else {
             &HeldTables::ALL[..1]
         };
+        let limit = budget.max_snapshot_rows as usize;
+        if recipe.column_of_folded_tables().is_some() {
+            statements.push(FoldedTables::declared(limit));
+        }
         if let Some(kind) = recipe.list_in_parts() {
-            let limit = budget.max_snapshot_rows as usize;
             for held in both {
                 statements.extend(table_list::declared(kind, server.flavor, server.version, limit, *held));
             }

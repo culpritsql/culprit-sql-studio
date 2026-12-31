@@ -145,6 +145,7 @@ impl JobExecutionAssessment {
                     all_rows: None,
                     tables: None,
                     unopened_tables: None,
+                    unmatched_tables: None,
                     other_members: None,
                     unread_values: None,
                     chosen_by: None,

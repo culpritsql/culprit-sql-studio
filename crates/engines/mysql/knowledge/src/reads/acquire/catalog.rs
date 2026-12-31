@@ -83,7 +83,7 @@ pub async fn tables(conn: &mut impl QueryRead, probe: &Probe, coverage: &mut Cov
             .read_rows(&sources::TABLE_WRITES, io)
             .unwrap_or_default()
             .into_iter()
-            .map(|r| (counted.in_the_catalog(r.string("name")), Some(r))),
+            .filter_map(|r| Some((counted.in_the_catalog(&r.string("name"))?, Some(r)))),
     );
     // Rows read without any index: performance_schema files full scans under a NULL index name.
     let scans = counters_of(conn, probe, TABLE_FULL_SCAN_SQL).await;
@@ -92,7 +92,7 @@ pub async fn tables(conn: &mut impl QueryRead, probe: &Probe, coverage: &mut Cov
             .read_rows(&sources::FULL_SCANS, scans)
             .unwrap_or_default()
             .into_iter()
-            .map(|r| (counted.in_the_catalog(r.string("name")), r.number("read_rows"))),
+            .filter_map(|r| Some((counted.in_the_catalog(&r.string("name"))?, r.number("read_rows")))),
     );
     rows.iter()
         .map(|r| {
@@ -211,10 +211,10 @@ pub async fn indexes(
     let (usage, missing_usage) = if probe.performance_schema {
         match counters_of(conn, probe, INDEX_USAGE_SQL).await {
             Ok(rows) => (
-                unique_measurements(rows.into_iter().map(|row| {
-                    let key = (counted.in_the_catalog(row.string("t")), row.string("i").to_ascii_lowercase());
+                unique_measurements(rows.into_iter().filter_map(|row| {
+                    let key = (counted.in_the_catalog(&row.string("t"))?, row.string("i").to_ascii_lowercase());
                     let writes = writes.get(key.0.as_str()).copied();
-                    (key, Some(IndexUsage { reads: row.number("read_count"), writes }))
+                    Some((key, Some(IndexUsage { reads: row.number("read_count"), writes })))
                 })),
                 None,
             ),
@@ -462,11 +462,11 @@ async fn userstat_usage(
         counters_of(conn, probe, USERSTAT_TABLE_SQL)
             .await?
             .into_iter()
-            .map(|row| (counted.in_the_catalog(row.string("t")), Some(row.number("changed")))),
+            .filter_map(|row| Some((counted.in_the_catalog(&row.string("t"))?, Some(row.number("changed"))))),
     );
-    let read = unique_measurements(counters_of(conn, probe, USERSTAT_INDEX_SQL).await?.into_iter().map(|row| {
-        let table = counted.in_the_catalog(row.string("t"));
-        ((table, row.string("i").to_ascii_lowercase()), row.number("rows_read"))
+    let read = unique_measurements(counters_of(conn, probe, USERSTAT_INDEX_SQL).await?.into_iter().filter_map(|row| {
+        let table = counted.in_the_catalog(&row.string("t"))?;
+        Some(((table, row.string("i").to_ascii_lowercase()), row.number("rows_read")))
     }));
     let mut out = HashMap::new();
     for row in statistics {
@@ -550,4 +550,4 @@ pub async fn settings(conn: &mut impl crate::reads::session::QueryRead, flavor: 
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

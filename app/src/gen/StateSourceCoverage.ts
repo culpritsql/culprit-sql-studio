@@ -12,6 +12,7 @@ import type { OtherMembers } from "./OtherMembers";
 import type { QueryMemoryGap } from "./QueryMemoryGap";
 import type { RefusedAnswer } from "./RefusedAnswer";
 import type { SourceState } from "./SourceState";
+import type { UnmatchedTables } from "./UnmatchedTables";
 import type { UnopenedTables } from "./UnopenedTables";
 import type { UnplacedAnswer } from "./UnplacedAnswer";
 import type { UnreadAnswer } from "./UnreadAnswer";
@@ -130,6 +131,10 @@ tables?: ListedTables,
  * Set when the server couldn't open some of the tables that it lists. The source says nothing about them.
  */
 unopened_tables?: UnopenedTables, 
+/**
+ * Set when the capture lacks the rows of some tables, because nobody could tell which ones they are.
+ */
+unmatched_tables?: UnmatchedTables, 
 /**
  * Set when the rows have counts that each member of the cluster keeps for itself.
  */

@@ -25,6 +25,7 @@ use std::{sync::Arc, time::Duration};
 
 mod context;
 mod digests;
+mod folded_tables;
 mod joined;
 use digests::DigestRead;
 pub use digests::EarlierDigests;
@@ -268,6 +269,15 @@ impl Recipe {
             Self::Operational(Kind::Tables) | Self::Catalog(Catalog::Histograms) => names.listed(),
             Self::Catalog(Catalog::Objects) => names.of_programs(),
             Self::Catalog(_) | Self::Operational(_) | Self::Settings | Self::Replication => Ok(names.database),
+        }
+    }
+
+    /// The column with the names of tables, if a server that ignores their case has them in lower case here.
+    fn column_of_folded_tables(self) -> Option<&'static str> {
+        match self {
+            Self::Operational(native::operational::Kind::Tables) => Some("name"),
+            Self::Catalog(native::catalog::Kind::Histograms) => Some("table_name"),
+            _ => None,
         }
     }
 

@@ -148,22 +148,43 @@ impl<'a> Names<'a> {
         Ok(())
     }
 
+    /// Whether the counters have its tables in lower case, and the catalog has them as somebody wrote them.
+    pub(crate) fn tables_are_folded(self) -> bool {
+        matches!(self.spelling, Spelling::Folded(_))
+    }
+
     /// The tables of the catalog by the names that the counters have for them.
     pub(crate) fn tables(self, catalog: impl Iterator<Item = String>) -> CountedTables {
-        match self.spelling {
-            Spelling::Folded(_) => CountedTables(catalog.map(|table| (fold(&table), table)).collect()),
-            _ => CountedTables::default(),
-        }
+        if self.tables_are_folded() { CountedTables::folded(catalog) } else { CountedTables::Exact }
     }
 }
 
 /// Without this, `Stock` would look as if nobody had ever used it, because its counters are under `stock`.
-#[derive(Default)]
-pub(crate) struct CountedTables(HashMap<String, String>);
+pub(crate) enum CountedTables {
+    Exact,
+    Folded(HashMap<String, Option<String>>),
+}
 
 impl CountedTables {
-    pub(crate) fn in_the_catalog(&self, counted: String) -> String {
-        self.0.get(&counted).cloned().unwrap_or(counted)
+    pub(crate) fn folded(catalog: impl Iterator<Item = String>) -> Self {
+        let mut tables = HashMap::new();
+        for table in catalog {
+            // Such a server has no `stock` beside `Stock`. If it lists both all the same, nobody knows whose counters
+            // these are. A list of indexes has the same table once for each of them.
+            let only = tables.entry(fold(&table)).or_insert_with(|| Some(table.clone()));
+            if only.as_ref() != Some(&table) {
+                *only = None;
+            }
+        }
+        Self::Folded(tables)
+    }
+
+    /// `None` if no table of the catalog has this name, or more than one.
+    pub(crate) fn in_the_catalog(&self, counted: &str) -> Option<String> {
+        match self {
+            Self::Exact => Some(counted.to_owned()),
+            Self::Folded(tables) => tables.get(counted).cloned().flatten(),
+        }
     }
 }
 

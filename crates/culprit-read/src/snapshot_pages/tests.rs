@@ -1,7 +1,7 @@
 use super::*;
 use culprit_model::{
     SourceState, UnplacedAnswer,
-    coverage::{HiddenRows, UnopenedTables, UnreadAnswer},
+    coverage::{HiddenRows, UnmatchedTables, UnopenedTables, UnreadAnswer},
     error_detail::CollectionStop,
 };
 
@@ -234,6 +234,12 @@ fn a_list_that_was_cut_doesnt_claim_to_be_whole_apart_from_its_gone_tables() {
     assert_eq!(read(2, unopened()), (SourceState::Partial, None, Some(tables.clone())));
     let both = (SourceState::Partial, Some(CollectionStop::RowLimit), Some(tables.clone()));
     assert_eq!(read(1, unopened()), both);
+    let unmatched = || {
+        let tables = Box::new(UnmatchedTables::of(["lines".to_owned()], None).unwrap());
+        SourcePart::WithoutUnmatched { tables, rest: Some(Box::new(gone())) }
+    };
+    assert_eq!(read(2, unmatched()), (SourceState::Partial, None, None));
+    assert_eq!(read(1, unmatched()), (SourceState::Partial, Some(CollectionStop::RowLimit), None));
 }
 
 type Read = Vec<(u32, SourceState, Option<CollectionStop>)>;

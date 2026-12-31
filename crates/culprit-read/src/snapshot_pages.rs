@@ -40,6 +40,10 @@ impl SourceCount {
                 let rest = self.lacks(rest.map(|rest| *rest)).map(Box::new);
                 Some(SourcePart::WithoutUnopened { tables, rest })
             }
+            Some(SourcePart::WithoutUnmatched { tables, rest }) => {
+                let rest = self.lacks(rest.map(|rest| *rest)).map(Box::new);
+                Some(SourcePart::WithoutUnmatched { tables, rest })
+            }
             // A row of this very source didn't fit, so it lacks more than the reader knows.
             Some(SourcePart::UnknownRest | SourcePart::Tables(_) | SourcePart::WithoutValue(_)) | None => {
                 self.cut.clone().or(part)

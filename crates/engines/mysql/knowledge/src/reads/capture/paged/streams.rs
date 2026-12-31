@@ -2,6 +2,7 @@
 //! A statement is issued once, even when its native result spans several batches.
 use super::{
     MysqlSnapshotRow, PagedRead, Recipe, Statement,
+    folded_tables::FoldedTables,
     joined::{Ends, JoinedRows},
     list_limits,
     table_list::{Schema, TableList},
@@ -47,14 +48,37 @@ struct Source {
     way: Way,
     /// The server did without a list that holds up everybody.
     left_out: bool,
+    /// Only if the server has the tables of this list in lower case, and those of the catalog as somebody wrote them.
+    folded: Option<FoldedTables>,
 }
 
 impl Source {
     fn new(recipe: Recipe, only_warns: bool, way: Way, budget: &CollectionBudget) -> Self {
         let list = recipe.list_in_parts().map(|kind| TableList::new(kind, only_warns, list_limits(budget)));
         let (joined, unopened, ended, warnings) = Default::default();
-        let left_out = false;
-        Self { recipe, is_open: false, rows: 0, joined, unopened, only_warns, ended, warnings, list, way, left_out }
+        let (left_out, folded) = (false, None);
+        Self {
+            recipe,
+            is_open: false,
+            rows: 0,
+            joined,
+            unopened,
+            only_warns,
+            ended,
+            warnings,
+            list,
+            way,
+            left_out,
+            folded,
+        }
+    }
+
+    /// These rows with the tables that the catalog has.
+    fn of_the_catalog(&mut self, rows: Vec<Rec>) -> Result<Vec<Rec>> {
+        match &mut self.folded {
+            Some(folded) => folded.matched(rows),
+            None => Ok(rows),
+        }
     }
 
     /// Whether the server may have left out a row of the statement without another word.
@@ -72,6 +96,11 @@ impl Source {
         // A list in parts counts the tables that the server found locked.
         let counts = |code: &u32| self.list.is_some() && *code == FOUND_LOCKED;
         self.warnings.iter().filter(|code| !counts(code)).find_map(|&code| error_of_warning(code))
+    }
+
+    /// Take these rows if they are the names of the catalog's tables.
+    fn takes_names(&mut self, rows: &[Rec]) -> Result<bool> {
+        self.folded.as_mut().map_or(Ok(false), |folded| folded.takes(rows))
     }
 
     /// Take these rows if they are the warnings that the server was asked for.
@@ -98,6 +127,7 @@ impl Source {
             return list.rows(rows, last, database);
         }
         let Recipe::Catalog(kind) = self.recipe else { return Err(native::invalid()) };
+        let rows = self.of_the_catalog(rows)?;
         let ends = match last {
             false => Ends::Later,
             true if self.rows < self.recipe.row_limit(budget) => Ends::Complete,
@@ -122,7 +152,7 @@ impl Source {
     /// The rows of one of the server's own counters or lists.
     fn operational(
         &mut self,
-        rows: &[Rec],
+        mut rows: Vec<Rec>,
         meta: &Metadata,
         budget: &CollectionBudget,
     ) -> Result<Vec<MysqlSnapshotRow>> {
@@ -130,7 +160,8 @@ impl Source {
         let (server, mut saved) = (&meta.connection, Vec::with_capacity(rows.len()));
         // `self.rows` counts these as well.
         let too_many = self.rows.saturating_sub(self.recipe.most_rows(budget)).min(rows.len());
-        for row in &rows[..rows.len() - too_many] {
+        rows.truncate(rows.len() - too_many);
+        for row in &self.of_the_catalog(rows)? {
             let (set, left_out) =
                 kind.answer(row, &server.database_name, server.flavor, meta.member.as_ref(), self.way)?;
             saved.extend(set.map(MysqlSnapshotRow::Operational));
@@ -154,7 +185,7 @@ impl Source {
 
     /// What the list lacks.
     fn part(&self, budget: &CollectionBudget) -> Option<SourcePart> {
-        match (&self.list, self.recipe) {
+        let part = match (&self.list, self.recipe) {
             (Some(list), _) => list.part(),
             (None, Recipe::Catalog(_)) => {
                 let is_cut = self.rows >= self.recipe.row_limit(budget);
@@ -164,6 +195,10 @@ impl Source {
                 (self.rows > self.recipe.most_rows(budget)).then_some(SourcePart::FirstRows { of: None })
             }
             (None, _) => None,
+        };
+        match &self.folded {
+            Some(folded) => folded.part(part),
+            None => part,
         }
     }
 
@@ -182,6 +217,8 @@ impl Source {
 pub(super) struct NativeStreams {
     flavor: Flavor,
     version: String,
+    /// The database in the catalog, if most lists have its tables in lower case.
+    folds_tables_of: Option<String>,
     /// The login may see who holds a table, as long as the server hasn't refused it.
     held: HeldTables,
     performance_schema: bool,
@@ -209,7 +246,19 @@ impl NativeStreams {
         let hidden_sessions =
             HiddenRows::of(rights::EVERY_SESSION, flavor.platforms(), |right| meta.grants.held(right));
         let held = HeldTables::LeftOut;
-        Self { flavor, version, held, performance_schema, hidden_sessions, pending, current: None, scopes }
+        let names = meta.connection.names();
+        let folds_tables_of = names.tables_are_folded().then(|| names.database.to_owned());
+        Self {
+            flavor,
+            version,
+            folds_tables_of,
+            held,
+            performance_schema,
+            hidden_sessions,
+            pending,
+            current: None,
+            scopes,
+        }
     }
 
     /// The process list shows a login without a right only its own sessions, and `performance_schema` shows all.
@@ -246,7 +295,11 @@ impl NativeStreams {
             } else {
                 Way::Usual
             };
-            self.current = Some(Source::new(recipe, unopened::only_warns(self.flavor, &self.version), way, budget));
+            let mut source = Source::new(recipe, unopened::only_warns(self.flavor, &self.version), way, budget);
+            let folded = recipe.column_of_folded_tables().zip(self.folds_tables_of.as_ref());
+            let limit = budget.max_snapshot_rows as usize;
+            source.folded = folded.map(|(column, database)| FoldedTables::new(column, database, limit));
+            self.current = Some(source);
             self.leaves_out_sessions()?;
         }
         let source = self.current.as_mut().ok_or_else(native::invalid)?;
@@ -259,6 +312,10 @@ impl NativeStreams {
         let (flavor, version, held) = (self.flavor, self.version.clone(), self.held);
         let source = self.active()?;
         source.is_open = false;
+        if let Some(folded) = source.folded.as_mut().filter(|folded| folded.statement().is_some()) {
+            folded.ended(result)?;
+            return Ok(false);
+        }
         let may_not_see_them = matches!(&result, Err(error) if error.code == ErrorCode::PermissionDenied);
         if may_not_see_them && held == HeldTables::LeftOut && source.recipe.leaves_out_held(flavor, &version) {
             self.held = HeldTables::Asked;
@@ -322,6 +379,9 @@ impl PagedRead {
         let streams = self.streams.as_mut().ok_or_else(native::invalid)?;
         let held = streams.held;
         let Some(source) = streams.begin(&self.budget)? else { return Ok(None) };
+        if let Some(names) = source.folded.as_ref().and_then(FoldedTables::statement) {
+            return Ok(Some(names));
+        }
         if source.ended.is_some() {
             return Ok(Some(unopened::warnings()));
         }
@@ -342,7 +402,7 @@ impl PagedRead {
         grammar: &GrammarProfile,
     ) -> Result<Vec<SnapshotRecord<MysqlSnapshotRow>>> {
         let source = self.streams.as_mut().ok_or_else(native::invalid)?.active()?;
-        if source.takes_warnings(&rows)? {
+        if source.takes_names(&rows)? || source.takes_warnings(&rows)? {
             return Ok(Vec::new());
         }
         source.rows += rows.len();
@@ -359,7 +419,7 @@ impl PagedRead {
                 read.counters(&rows, last, layout, database)?
             }
             Recipe::Catalog(_) => source.objects(rows, last, database, &self.budget)?,
-            Recipe::Operational(_) => source.operational(&rows, meta, &self.budget)?,
+            Recipe::Operational(_) => source.operational(rows, meta, &self.budget)?,
             _ => rows.iter().map(|row| recipe.decode(row, meta, &self.budget, grammar)).collect::<Result<_>>()?,
         };
         let complete_scope = self.streams.as_ref().is_some_and(|streams| streams.shows_every_row(recipe));
@@ -738,10 +798,11 @@ mod tests {
             let (mut streams, meta) = asked(Flavor::Mysql, "8.4.0", Operational::Files, true);
             let source = streams.active().unwrap();
             assert_eq!(source.recipe.row_limit(&budget), most + 1);
-            let (mut kept, rows) = (0, (0..sent).map(file).collect::<Vec<_>>());
-            for batch in rows.chunks(250) {
+            let mut kept = 0;
+            for batch in (0..sent).collect::<Vec<_>>().chunks(250) {
                 source.rows += batch.len();
-                kept += source.operational(batch, &meta, &budget).unwrap().len();
+                let rows = batch.iter().copied().map(file).collect();
+                kept += source.operational(rows, &meta, &budget).unwrap().len();
             }
             assert_eq!(kept, most);
             assert!(streams.finish(Ok(()), TOOK, &budget).unwrap());
@@ -773,11 +834,13 @@ mod tests {
 
     #[test]
     fn a_long_queue_costs_the_oldest_transaction_only_where_no_text_has_it() {
-        let queue =
-            [Rec::from_values(vec![("id", crate::reads::session::Value::Null), ("row_waits_now", 1_000u64.into())])];
+        let queue = || {
+            let nobody = crate::reads::session::Value::Null;
+            vec![Rec::from_values(vec![("id", nobody), ("row_waits_now", 1_000u64.into())])]
+        };
         let left_out = |flavor, version| {
             let (mut streams, meta) = asked(flavor, version, Operational::ReadViews, true);
-            assert!(streams.active().unwrap().operational(&queue, &meta, &budget()).unwrap().is_empty());
+            assert!(streams.active().unwrap().operational(queue(), &meta, &budget()).unwrap().is_empty());
             let is_over = streams.finish(Ok(()), TOOK, &budget()).unwrap();
             (streams, meta, is_over)
         };
@@ -788,8 +851,8 @@ mod tests {
         let (mut streams, meta, is_over) = left_out(Flavor::Mariadb, "11.8.9-MariaDB");
         assert!(!is_over);
         assert!(streams.begin(&budget()).unwrap().is_some_and(|source| source.way == Way::StatusText));
-        let text = [Rec::from_values(vec![("Status", "LIST OF TRANSACTIONS FOR EACH SESSION:".into())])];
-        assert!(streams.active().unwrap().operational(&text, &meta, &budget()).unwrap().is_empty());
+        let text = vec![Rec::from_values(vec![("Status", "LIST OF TRANSACTIONS FOR EACH SESSION:".into())])];
+        assert!(streams.active().unwrap().operational(text, &meta, &budget()).unwrap().is_empty());
         assert!(streams.finish(Ok(()), TOOK, &budget()).unwrap());
         assert!(matches!(&streams.scopes[..], [SnapshotScope::Available { complete: true, .. }]));
     }

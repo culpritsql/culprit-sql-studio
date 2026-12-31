@@ -61,7 +61,7 @@ fn shop() -> Probe {
     Probe { database: "shop".into(), ..crate::reads::acquire::probe::fixture(Flavor::Mysql, true) }
 }
 
-fn table(name: &str) -> TableStat {
+pub fn table(name: &str) -> TableStat {
     let rows = vec![Ok(vec![table_row(name)]), Ok(vec![]), Ok(vec![])];
     let mut tables =
         crate::reads::testing::complete(super::tables(&mut Read::with(rows), &shop(), &mut Coverage::default()));
@@ -129,13 +129,16 @@ fn a_table_whose_counters_have_its_name_in_lower_case_keeps_them() {
     let from_instruments = vec![Ok(vec![counted(&[("read_count", 3)])])];
     let from_userstat = vec![Ok(vec![counted(&[("changed", 18)])]), Ok(vec![counted(&[("rows_read", 3)])])];
     for (performance_schema, counters) in [(true, from_instruments), (false, from_userstat)] {
-        let mut replies = vec![Ok(vec![index("Stock", "By_Day")]), Ok(vec![table_engine("Stock")])];
+        // The list of indexes has the table once for each of them.
+        let list = vec![index("Stock", "By_Day"), index("Stock", "By_Id")];
+        let mut replies = vec![Ok(list), Ok(vec![table_engine("Stock")])];
         replies.extend(counters);
         let probe = on(performance_schema);
         let read = &mut Read::with(replies);
         let (indexes, missing) = crate::reads::testing::complete(indexes(read, "Shop", &probe, &writes)).unwrap();
         assert!(missing.is_none());
-        let used = indexes.iter().map(|index| (index.table.as_str(), index.reads, index.writes)).collect::<Vec<_>>();
+        let used = indexes.iter().filter(|index| index.name == "By_Day");
+        let used = used.map(|index| (index.table.as_str(), index.reads, index.writes)).collect::<Vec<_>>();
         assert_eq!(used, [("Stock", Some(3.0), Some(18.0))], "{performance_schema}");
     }
 }

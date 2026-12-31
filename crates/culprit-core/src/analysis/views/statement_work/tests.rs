@@ -330,6 +330,7 @@ fn report_for(
             all_rows: None,
             tables: None,
             unopened_tables: None,
+            unmatched_tables: None,
             time_limit_ms: None,
             only_writer: false,
             hidden_start: None,
