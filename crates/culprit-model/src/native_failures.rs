@@ -80,6 +80,7 @@ impl<Event: NativeFailureEvent> NativeFailureBatch<Event> {
         }
     }
 
+    #[cfg(not(culprit_browser_catalog))]
     pub fn redact_for_sharing(&mut self) {
         for row in &mut self.observations {
             row.redact_event_for_sharing();
