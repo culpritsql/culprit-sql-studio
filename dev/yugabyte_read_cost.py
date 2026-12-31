@@ -438,8 +438,9 @@ class WaitsElsewhere:
         time.sleep(15)
 
     def __exit__(self, *_):
-        self.waiting.__exit__()
+        # 2025.2 ends a session only once it has what it waits for.
         self.holder.__exit__()
+        self.waiting.__exit__()
 
 
 class HangingNode:
