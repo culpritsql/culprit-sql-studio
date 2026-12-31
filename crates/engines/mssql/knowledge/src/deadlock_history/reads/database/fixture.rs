@@ -1,5 +1,6 @@
 use crate::deadlock_history::reads::database::read_with_parser;
 use crate::deadlock_history::reads::native::{self, Event};
+use crate::event_files::played::at;
 use crate::reads::{Answers, CUSTOMER_VALUE};
 use crate::row::{NativeRow, Val, replace};
 use culprit_model::Result;
@@ -10,7 +11,8 @@ pub async fn read<R: crate::session::SqlServerSession>(
     from: &str,
     until: &str,
 ) -> Result<Vec<Event>> {
-    read_with_parser(io, database, from, until).await.map_err(|failure| failure.error)
+    let window = (at(from), at(until));
+    read_with_parser(io, database, window).await.map(|(newest, _)| newest.events).map_err(|failure| failure.error)
 }
 
 pub fn configuration() -> NativeRow {
@@ -49,6 +51,7 @@ pub fn target_xml(xml: &str) -> NativeRow {
         ("target_bytes", Val::Int(xml.encode_utf16().count() as i64 * 2)),
         ("target_xml", Val::Text(xml.into())),
         ("execution_count", Val::Int(0)),
+        ("counted_at", Val::Text("2020-01-01T07:00:00Z".into())),
         ("dropped_event_count", Val::Int(0)),
         ("dropped_buffer_count", Val::Int(0)),
     ])
@@ -71,6 +74,9 @@ pub fn recorded() -> Answers {
     vec![
         (&[native::SERVER], vec![server]),
         (&["AS session_key"], vec![configuration()]),
-        (&["AS target_xml"], vec![target(&[recorded_event()])]),
+        (
+            &["AS target_xml"],
+            vec![replace(&target(&[recorded_event()]), &[("counted_at", Val::Text("2020-01-01T06:00:00Z".into()))])],
+        ),
     ]
 }

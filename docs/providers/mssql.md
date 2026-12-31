@@ -185,6 +185,10 @@ running session and bounded target before reading events. A missing, stopped or 
 leaves coverage unavailable. The ring buffer clears on restart and overwrites older events, so an
 empty buffer only describes the currently retained events.
 
+SQL Server puts all deadlocks that it finds at the same moment into one report. From about 25 of them on, the report can
+be too large for this session, which then drops it. The session counts what it drops, and Culprit compares the counter
+with the one of its last read. So the answer says when deadlocks can be missing.
+
 ### Azure SQL failures
 
 Azure SQL Database has no `system_health` session that Culprit can read. A second event session, `culprit_events`, is

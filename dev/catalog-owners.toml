@@ -565,6 +565,7 @@ keys = [
   "provider.mssql.deadlocks.configured_file_recent",
   "provider.mssql.deadlocks.configured_file_unavailable",
   "provider.mssql.deadlocks.database_session",
+  "provider.mssql.deadlocks.database_session_lost",
   "provider.mssql.deadlocks.database_session_recent",
   "provider.mssql.deadlocks.database_session_unreadable",
   "provider.mssql.deadlocks.files_unreadable",

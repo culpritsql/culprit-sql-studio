@@ -1,5 +1,6 @@
 //! Native retained event reads. A successful bounded read does not establish the retention horizon.
 use crate::row::invalid_data;
+use chrono::{DateTime, Utc};
 
 use culprit_model::plan::digest;
 use culprit_model::{Deadlock, Digest, OriginalDigest};
@@ -37,6 +38,15 @@ pub struct Covered {
     pub read_until: Option<String>,
     /// Where the next read goes on.
     pub next: Option<String>,
+}
+
+/// Something is missing before this time. What an answer that ends at `end` says of that, and what is left for the next one.
+pub(super) fn tell(
+    missing: Option<DateTime<Utc>>,
+    end: DateTime<Utc>,
+) -> (Option<DateTime<Utc>>, Option<DateTime<Utc>>) {
+    let told = missing.map(|missing| missing.min(end));
+    (told, missing.filter(|_| told < missing))
 }
 
 #[derive(Debug)]

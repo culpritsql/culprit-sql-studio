@@ -359,8 +359,12 @@ pub(super) mod tests {
             .unwrap();
             let header = source.observe().await.unwrap();
             assert!(!header.history.history_complete);
-            let left = Some("2020-01-01T06:00:30.153333300Z");
-            assert_eq!(header.history.retained_from.as_deref(), left, "the ring overwrote what happened before it");
+            let whole_window = Some("2020-01-01T06:01:00+00:00");
+            assert_eq!(
+                header.history.retained_from.as_deref(),
+                whole_window,
+                "nobody knows when the session dropped one"
+            );
             let EventPage::Page { records, .. } =
                 source.read_page(TelemetryStream::DeadlockEvents, None).await.unwrap()
             else {
@@ -495,9 +499,17 @@ pub(super) mod tests {
             1433,
         )
         .unwrap();
-        source.observe().await.unwrap();
-        let error = source.read_page(TelemetryStream::DeadlockEvents, None).await.err().unwrap();
-        assert_eq!(CollectionStop::from_error(&error), CollectionStop::RowLimit);
+        let history = source.observe().await.unwrap().history;
+        // Both happened in the same moment. No window can tell them apart, so the next one begins behind both.
+        let behind_both = Some("2020-01-01T06:00:30.153333400+00:00");
+        assert_eq!((history.retained_from.as_deref(), history.read_until.as_deref()), (behind_both, behind_both));
+        assert!(!history.history_complete);
+        let EventPage::Page { records, next_cursor } =
+            source.read_page(TelemetryStream::DeadlockEvents, None).await.unwrap()
+        else {
+            panic!("the first one has room")
+        };
+        assert_eq!((records.len(), next_cursor), (1, None));
     }
 
     #[tokio::test]

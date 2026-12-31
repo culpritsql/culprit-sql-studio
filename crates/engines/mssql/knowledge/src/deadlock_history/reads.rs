@@ -89,20 +89,19 @@ pub async fn recent<R: SqlServerSession>(io: &mut R, since_hours: f64) -> Result
         report.source = database_session();
         scope = MeasurementScope::Database;
         recent = message!("provider.mssql.deadlocks.database_session_recent");
-        let events = database::read_with_parser(io, &database, &cutoff.to_rfc3339(), &until).await;
-        newest = events.map(|events| Newest { events, unread: None });
+        newest = database::read_with_parser(io, &database, (cutoff, now)).await;
     } else {
         report.source = system_health_files();
         scope = MeasurementScope::Server;
         recent = message!("provider.mssql.deadlocks.configured_file_recent");
-        newest = system_health::newest(io, (cutoff, now), READ_LIMIT).await;
+        newest = system_health::newest(io, (cutoff, now), READ_LIMIT).await.map(|newest| (newest, None));
     }
     match newest {
-        Ok(newest) => {
+        Ok((newest, dropped)) => {
             let (deadlocks, left_out) = first_of(newest, &report.source)?;
             report.scope = Some(scope);
             report.deadlocks = deadlocks;
-            report.note = Some(Message::sequence(once(recent).chain(left_out).collect(), "\n").into());
+            report.note = Some(Message::sequence(once(recent).chain(dropped).chain(left_out).collect(), "\n").into());
             report.recent_only = true;
         }
         Err(ReadFailure { error, parser }) => {

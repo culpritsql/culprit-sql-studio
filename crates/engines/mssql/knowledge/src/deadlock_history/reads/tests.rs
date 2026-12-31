@@ -175,11 +175,14 @@ async fn database_report_requires_an_active_intact_target_before_showing_empty_r
     assert!(report.note.unwrap().contains(&t!("provider.mssql.deadlocks.session_required")));
     assert_eq!(missing.calls.len(), 2);
 
-    for (row, scope) in [(ring(&[], 0, 1), None), (target(&[]), Some(MeasurementScope::Database))] {
+    // Nobody knows what a session has lost, so the report says that some can be missing.
+    let lost = "The event session has lost events since it started at 2020-01-01T05:00:00.1533333Z, so deadlocks can be missing.";
+    for (row, loses) in [(ring(&[], 0, 1), true), (target(&[]), false)] {
         let mut io = FakeRead::new(vec![Ok(vec![server.clone()]), Ok(vec![configuration()]), Ok(vec![row])]);
         let report = recent(&mut io, 1.0).await.unwrap();
-        assert_eq!(report.scope, scope);
+        assert_eq!(report.scope, Some(MeasurementScope::Database));
         assert!(report.recent_only && report.deadlocks.is_empty());
+        assert_eq!(note(&report).contains(lost), loses, "{}", note(&report));
     }
 }
 

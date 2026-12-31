@@ -115,8 +115,7 @@ pub(super) async fn read<R: SqlServerSession>(io: &mut R, request: &Request<'_>)
     let unread = walker.unread_since().map(|at| at.clamp(from, until)).filter(|at| *at < until);
     // The time before it counts as a gap, and the next window begins where the unread ones do. So the part of the gap in
     // front of that has to be told now, and only the rest can wait until nothing before it can still come.
-    let told = missing.map(|missing| unread.unwrap_or(until).min(missing));
-    let missing = missing.filter(|_| told < missing);
+    let (told, missing) = native::tell(missing, unread.unwrap_or(until));
     // While newer ones keep coming, the same ones wait read after read, and the part in front of them stays the same, too.
     let is_news = told > before.told;
     let told_so_far = told.filter(|_| missing.is_some());

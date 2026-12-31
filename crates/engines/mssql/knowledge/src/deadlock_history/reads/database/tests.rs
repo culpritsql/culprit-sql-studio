@@ -1,7 +1,9 @@
 use super::fixture::{configuration, event, read, ring, target, target_xml};
 use super::*;
+use crate::event_files::{histories::none_goes_wrong, played::at};
 use crate::row::{NativeRow, Val, replace};
 use crate::session::scripted::FakeRead;
+use chrono::TimeDelta;
 
 const FROM: &str = "2020-01-01T06:00:00Z";
 const UNTIL: &str = "2020-01-01T07:00:00Z";
@@ -137,46 +139,231 @@ async fn oversized_or_truncated_buffer_cannot_become_complete_empty_evidence() {
     }
 }
 
+/// What one read of this ring says: how many deadlocks it has, before which time some can be missing, how far it got, and
+/// what the next one has to know.
+async fn covered(row: NativeRow, after: Option<&str>, room: usize) -> Covered {
+    let mut io = FakeRead::new(vec![Ok(vec![configuration()]), Ok(vec![row])]);
+    let mut session = ConfiguredSession::probe(&mut io).await.unwrap().unwrap();
+    session.events(&mut io, "db", (at(FROM), at(UNTIL)), after, room).await.unwrap()
+}
+
+fn event_at(sequence: u64, time: &str) -> String {
+    event(sequence).replace("2020-01-01T06:00:30.1533333Z", time)
+}
+
+fn dropped(row: &NativeRow, counter: &str) -> NativeRow {
+    replace(row, &[(counter, Val::Int(1))])
+}
+
+/// Nobody knows when the session dropped something. So the answer can't say that any part of its time is whole.
 #[tokio::test]
-async fn ring_loss_does_not_invent_an_empty_interval_or_hide_observed_graphs() {
-    let latest = event(2).replace("06:00:30.1533333Z", "07:00:00Z");
+async fn a_session_that_dropped_events_never_has_everything() {
+    let until = Some(at(UNTIL).to_rfc3339());
+    let nothing = target(&[]);
     for row in [
         ring(&[], 0, 1),
-        ring(&[latest], 2, 0),
-        replace(&target(&[]), &[("dropped_event_count", Val::Int(1))]),
-        replace(&target(&[]), &[("dropped_buffer_count", Val::Int(1))]),
+        ring(&[event_at(2, UNTIL)], 2, 0),
+        dropped(&nothing, "dropped_event_count"),
+        dropped(&nothing, "dropped_buffer_count"),
     ] {
-        let mut io = FakeRead::new(vec![Ok(vec![configuration()]), Ok(vec![row])]);
-        assert_eq!(CollectionStop::from_error(&capture(&mut io).await.err().unwrap()), CollectionStop::RetentionGap);
+        let covered = covered(row, None, 50).await;
+        assert_eq!((covered.events.len(), covered.retained_from), (0, until.clone()));
     }
-    let mut io = FakeRead::new(vec![Ok(vec![configuration()]), Ok(vec![ring(&[event(2)], 3, 1)])]);
-    assert_eq!(capture(&mut io).await.unwrap()[0].offset, "2");
-    let older = event(2).replace("06:00:30.1533333Z", "05:59:59Z");
-    let mut io = FakeRead::new(vec![Ok(vec![configuration()]), Ok(vec![ring(&[older], 3, 1)])]);
-    assert!(capture(&mut io).await.unwrap().is_empty(), "old losses do not invalidate every later window");
+    // One from before the window is still there. The answer once took that for a sign that nothing newer was lost.
+    let older = event_at(1, "2020-01-01T05:59:59Z");
+    let both = target(&[older.clone(), event(2)]);
+    for row in
+        [dropped(&both, "dropped_event_count"), dropped(&both, "dropped_buffer_count"), ring(&[older, event(2)], 2, 1)]
+    {
+        let covered = covered(row, None, 50).await;
+        assert_eq!((covered.events.len(), covered.retained_from), (1, until.clone()));
+    }
 }
 
 /// The ring keeps the newest events, so what it lost from this window is older than all that is left.
 #[tokio::test]
 async fn a_partly_overwritten_ring_names_the_lost_time_and_still_gives_the_events_that_are_left() {
-    let covered = async |row| {
-        let mut io = FakeRead::new(vec![Ok(vec![configuration()]), Ok(vec![row])]);
-        let mut session = ConfiguredSession::probe(&mut io).await.unwrap().unwrap();
-        let covered = session.events(&mut io, "db", FROM, UNTIL).await.unwrap();
-        (covered.events.len(), covered.retained_from)
-    };
-    let left = Some("2020-01-01T06:00:30.153333300Z".to_owned());
-    let dropped = |counter| replace(&target(&[event(2)]), &[(counter, Val::Int(1))]);
-    let overwritten = ring(&[event(2)], 3, 0);
-    for lost in [overwritten, ring(&[event(2)], 1, 1), dropped("dropped_event_count"), dropped("dropped_buffer_count")]
-    {
-        assert_eq!(covered(lost).await, (1, left.clone()));
-    }
+    // It can also have lost one of the very same time.
+    let left = Some(at("2020-01-01T06:00:30.1533334Z").to_rfc3339());
+    let overwritten = covered(ring(&[event(2)], 3, 0), None, 50).await;
+    assert_eq!((overwritten.events.len(), overwritten.retained_from), (1, left));
     // Without a sign of loss, there may simply have been nothing before it.
-    assert_eq!(covered(target(&[event(2)])).await, (1, None));
+    let whole = covered(target(&[event(2)]), None, 50).await;
+    assert_eq!((whole.events.len(), whole.retained_from), (1, None));
     // An event from before the window is left, so what was lost is older still.
-    let older = event(1).replace("06:00:30.1533333Z", "05:59:59Z");
-    assert_eq!(covered(ring(&[older, event(2)], 4, 0)).await, (1, None));
+    let older = event_at(1, "2020-01-01T05:59:59Z");
+    let whole = covered(ring(&[older, event(2)], 4, 0), None, 50).await;
+    assert_eq!((whole.events.len(), whole.retained_from), (1, None));
+}
+
+/// More than there was room for once made every read fail as long as the ring had them.
+#[tokio::test]
+async fn deadlocks_without_room_wait_for_the_next_read() {
+    let events: Vec<_> = (1..=7).map(|nth| event_at(nth, &format!("2020-01-01T06:00:0{nth}Z"))).collect();
+    let first = covered(target(&events), None, 3).await;
+    let offsets = |covered: &Covered| covered.events.iter().map(|event| event.offset.clone()).collect::<Vec<_>>();
+    assert_eq!(offsets(&first), ["1", "2", "3"]);
+    assert_eq!(first.read_until, Some(at("2020-01-01T06:00:04Z").to_rfc3339()));
+    assert_eq!(first.retained_from, None);
+    // If one moment has too many, the others would never come.
+    let events: Vec<_> = (1..=5).map(event).collect();
+    let crowded = covered(target(&events), None, 3).await;
+    let next = Some(at("2020-01-01T06:00:30.1533334Z").to_rfc3339());
+    assert_eq!((crowded.events.len(), crowded.read_until, crowded.retained_from), (3, next.clone(), next));
+}
+
+/// A session of a database, and a collector that reads it every minute.
+struct Session {
+    now: DateTime<Utc>,
+    started: DateTime<Utc>,
+    starts: u64,
+    kept: Vec<(u64, DateTime<Utc>)>,
+    came: u64,
+    dropped: u64,
+    /// Everything that happened, also what the session lost.
+    happened: Vec<DateTime<Utc>>,
+    told: Vec<DateTime<Utc>>,
+    gaps: Vec<(DateTime<Utc>, DateTime<Utc>)>,
+    last_until: DateTime<Utc>,
+    position: Option<String>,
+}
+
+impl Session {
+    const MOST_KEPT: usize = 6;
+
+    fn new() -> Self {
+        let now = at(FROM);
+        Self {
+            now,
+            started: now,
+            starts: 1,
+            kept: vec![],
+            came: 0,
+            dropped: 0,
+            happened: vec![],
+            told: vec![],
+            gaps: vec![],
+            last_until: now,
+            position: None,
+        }
+    }
+
+    fn deadlock(&mut self, is_lost: bool) {
+        self.now += TimeDelta::milliseconds(7);
+        self.happened.push(self.now);
+        if is_lost {
+            self.dropped += 1;
+            return;
+        }
+        self.came += 1;
+        self.kept.push((self.came, self.now));
+        if self.kept.len() > Self::MOST_KEPT {
+            self.kept.remove(0);
+        }
+    }
+
+    fn restart(&mut self) {
+        self.now += TimeDelta::seconds(1);
+        (self.started, self.came, self.dropped) = (self.now, 0, 0);
+        self.starts += 1;
+        self.kept.clear();
+    }
+
+    /// `meanwhile` happens between the question for the time and the one for the ring.
+    async fn poll(&mut self, room: usize, meanwhile: impl FnOnce(&mut Self)) {
+        let (from, until) = (self.last_until, self.now);
+        meanwhile(self);
+        let events: Vec<_> = self.kept.iter().map(|(nth, at)| event_at(*nth, &utc(*at))).collect();
+        let row = replace(
+            &ring(&events, self.came, 0),
+            &[("dropped_event_count", Val::Int(self.dropped as i64)), ("counted_at", Val::Text(utc(self.now)))],
+        );
+        let started = utc(self.started).trim_end_matches("00Z").to_owned();
+        let configuration = replace(
+            &configuration(),
+            &[
+                ("created", Val::Text(started)),
+                ("session_key", Val::Text(format!("{:064x}", u128::from(self.starts) << 100))),
+            ],
+        );
+        let mut io = FakeRead::new(vec![Ok(vec![configuration]), Ok(vec![row])]);
+        let mut session = ConfiguredSession::probe(&mut io).await.unwrap().unwrap();
+        let after = self.position.take();
+        let covered = session.events(&mut io, "db", (from, until), after.as_deref(), room).await.unwrap();
+        self.told.extend(covered.events.iter().map(|event| at(&event.at)));
+        self.gaps.extend(covered.retained_from.as_deref().map(|end| (from, at(end))));
+        self.last_until = covered.read_until.as_deref().map_or(until, at);
+        self.position = covered.next;
+        self.check();
+    }
+
+    fn check(&self) {
+        for time in self.happened.iter().filter(|time| **time < self.last_until) {
+            let told = self.told.iter().filter(|told| *told == time).count();
+            let is_in_a_gap = self.gaps.iter().any(|(from, until)| from <= time && time < until);
+            assert!(told == 1 || told == 0 && is_in_a_gap, "{time} came {told} times, the gaps are {:?}", self.gaps);
+        }
+    }
+}
+
+#[test]
+fn whatever_the_session_loses_is_told_or_named() {
+    none_goes_wrong(300, 0, &[], async |history, _| {
+        let mut chance = history.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        let mut below = |limit: u64| {
+            chance = chance.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (chance >> 33) % limit
+        };
+        let mut session = Session::new();
+        for _ in 0..12 {
+            session.now += TimeDelta::seconds(60);
+            for _ in 0..below(4) {
+                (0..below(5)).for_each(|_| session.deadlock(false));
+                match below(6) {
+                    0 => session.deadlock(true),
+                    1 => session.restart(),
+                    _ => {}
+                }
+            }
+            session.now += TimeDelta::milliseconds(1);
+            let (room, meanwhile) = ([50, 3][below(2) as usize], below(6));
+            let change = |session: &mut Session| match meanwhile {
+                0 => session.deadlock(false),
+                1 => session.deadlock(true),
+                2 => (0..7).for_each(|_| session.deadlock(false)),
+                _ => {}
+            };
+            session.poll(room, change).await;
+        }
+    });
+}
+
+/// A counter that stands still says that nothing was lost since the last read.
+#[tokio::test]
+async fn an_old_loss_is_only_told_once() {
+    let mut session = Session::new();
+    let minute = async |session: &mut Session, lose: bool| {
+        session.now += TimeDelta::seconds(60);
+        session.deadlock(lose);
+        session.now += TimeDelta::seconds(1);
+        let known = session.gaps.len();
+        session.poll(50, |session| session.now += TimeDelta::milliseconds(300)).await;
+        session.gaps[known..].iter().map(|(from, until)| (*until - *from).num_milliseconds()).collect::<Vec<_>>()
+    };
+    assert!(minute(&mut session, false).await.is_empty());
+    assert_eq!(
+        minute(&mut session, true).await,
+        [61_307],
+        "the session can have dropped it at any time since the last read"
+    );
+    assert_eq!(minute(&mut session, false).await, [300], "or while the last read asked for the ring");
+    for _ in 0..10 {
+        assert!(minute(&mut session, false).await.is_empty());
+    }
+    session.restart();
+    let after_the_start = minute(&mut session, false).await;
+    assert_eq!(after_the_start, [1_300], "the ring was empty when the session started again");
+    assert!(minute(&mut session, false).await.is_empty(), "a smaller counter isn't a loss");
 }
 
 #[tokio::test]

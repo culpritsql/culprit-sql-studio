@@ -175,7 +175,7 @@ impl<R: SqlServerSession> EventRead<R> {
             EventOwner::Database { owner, session: Some(session) } => {
                 admit_resources(&mut self.io).await.map_err(ReadError::into_error)?;
                 session
-                    .events(&mut self.io, owner.physical()?, &from.to_rfc3339(), &until.to_rfc3339())
+                    .events(&mut self.io, owner.physical()?, (from, until), self.request.after.as_deref(), deadlocks)
                     .await
                     .map_err(|failure| failure.error)?
             }
