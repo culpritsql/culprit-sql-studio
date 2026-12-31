@@ -24,6 +24,7 @@ use culprit_mssql::{
     row::{NativeRow, Val},
     sql_parameter::SqlParameter,
 };
+use culprit_mssql_provider::native_test_support::scripted::compilation;
 use culprit_mysql_provider::troubles as mysql;
 use culprit_portable_roster::engine_ids::{CLICKHOUSE, MSSQL, MYSQL, POSTGRES, YUGABYTE};
 use culprit_postgres_provider::native_test_support::troubles as postgres;
@@ -40,6 +41,7 @@ mod at_the_wire;
 mod loopback;
 #[cfg(all(feature = "mysql-native-tests", feature = "postgres-native-tests"))]
 mod on_each_product;
+mod run_unknown;
 mod seen_by_a_poll;
 #[cfg(all(feature = "mysql-native-tests", feature = "postgres-native-tests"))]
 mod shared_without_a_proof;
@@ -155,7 +157,16 @@ async fn caused(trigger: SharedTrigger) -> Caused {
             who: is_responsible(CLOSES_DAYS_MASKED),
         },
         SharedTrigger::FailingStatement => Caused {
-            server: with_one_hour_of(Work { failed: true, ..ran(CLOSES_DAYS.id, 100, 1_000, 0) }).await,
+            server: {
+                let failed = Work { failed: true, ..ran(CLOSES_DAYS.id, 100, 1_000, 0) };
+                let mut server = with_one_hour_of(failed).await;
+                server.scripts = vec![Script {
+                    recipe: "mssql.query-compilation",
+                    asks: |_, sql| sql == compilation::selected_sql(),
+                    answers: |_, _, _| vec![Ok(vec![with(&compilation::row(), &[("query_id", Val::Int(CLOSES_DAYS.id))])])],
+                }];
+                server
+            },
             lasts: Lasts::Hours(4),
             title: "One statement failed in 100 of its 1.1K runs in an hour",
             who: suffered_and_nobody_is_known(),
@@ -193,13 +204,13 @@ fn polled_in(session: i64, kind: &'static str, ms: i64) -> Server {
             asks: |before, sql| sql.contains("work_elapsed_ms") && !after_the_counters_of_requests(before),
             answers: general,
         },
-        Script {
-            recipe: "mssql.current-request-memory",
-            asks: |_, sql| sql.contains("AS grant_sql_handle"),
-            answers: its_memory,
+        // Whoever waits for its client keeps its memory meanwhile. Of all others the question is how far their plan is.
+        if kind == "ASYNC_NETWORK_IO" {
+            let recipe = "mssql.current-request-memory";
+            Script { recipe, asks: |_, sql| sql.contains("AS grant_sql_handle"), answers: its_memory }
+        } else {
+            Script { recipe: live_plan::PROFILE, asks: live_plan::PROFILES, answers: live_plan::progress }
         },
-        // A request that waits for its client for so long also runs for long, and that asks how far its plan is.
-        Script { recipe: live_plan::PROFILE, asks: live_plan::PROFILES, answers: live_plan::progress },
     ];
     server
 }
@@ -274,25 +285,35 @@ fn suffered_and_nobody_is_known() -> Vec<String> {
 impl Caused {
     /// In an elastic pool, where the login has rights on its database alone. There only a role shows what a session did
     /// before others waited for it. So the polls name the session, and nobody names its statement.
-    fn without_a_role(mut self) -> Self {
+    fn in_a_pool(mut self, shows_the_rest: bool) -> Self {
         let server = &mut self.server;
         if !server.chains.is_empty() {
             self.who = vec![format!("Session {OURS} kept 1 request waiting.")];
         }
-        // The text of a running request comes in one statement with the finished runs of its plan, which need the role.
-        self.who.retain(|who| who != FROM_THE_CACHE);
-        let from_the_cache = format!("\n\n{SUFFERED}\n\n{FROM_THE_CACHE}");
-        for who in &mut self.who {
-            if let Some(without) = who.strip_suffix(&from_the_cache) {
-                *who = without.to_owned();
-            }
-        }
         server.edition = AZURE;
-        server.runs_on = Some(RunsOn::a_pool(server.since, false));
+        server.runs_on = Some(RunsOn::a_pool(server.since, shows_the_rest));
         if let Some(hours) = &mut server.hours {
             hours.on_own_server = false;
         }
         self
+    }
+
+    /// This pool hides when its server was started, and nothing else.
+    fn without_a_start(self) -> Self {
+        self.in_a_pool(true)
+    }
+
+    fn without_a_role(self) -> Self {
+        let mut caused = self.in_a_pool(false);
+        // The text of a running request comes in one statement with the finished runs of its plan, which need the role.
+        caused.who.retain(|who| who != FROM_THE_CACHE);
+        let from_the_cache = format!("\n\n{SUFFERED}\n\n{FROM_THE_CACHE}");
+        for who in &mut caused.who {
+            if let Some(without) = who.strip_suffix(&from_the_cache) {
+                *who = without.to_owned();
+            }
+        }
+        caused
     }
 
     async fn tells_its_incident(self) {
@@ -304,6 +325,9 @@ impl Caused {
     async fn problems(self) -> Vec<String> {
         let Self { server, lasts, title, who } = self;
         let lacks_a_role = server.runs_on.is_some() && !server.chains.is_empty();
+        let answers = server.runs_on.as_ref().is_none_or(|on| on.shows_the_rest);
+        let mut questions: BTreeSet<_> =
+            server.scripts.iter().filter(|_| answers).map(|script| script.recipe).collect();
         let collector = Collector::new(vec![server.on_the_standard_schedule()]).await;
         collector.has_the_schedule_of_a_user();
         let log = Log::with_all_incomplete(is_a_poll);
@@ -313,6 +337,10 @@ impl Caused {
         }
 
         let mut problems = log.0.all_incomplete();
+        for (recipe, _) in &collector.servers.lock().unwrap()[SHOP].investigated {
+            questions.remove(recipe);
+        }
+        problems.extend(questions.iter().map(|recipe| format!("nobody asked {recipe}")));
         let pages = collector.told_about(SHOP, 5).await;
         problems.extend(what_is_wrong(&pages, title, &who));
         let printed = printed(&pages);
@@ -382,9 +410,20 @@ async fn each_trouble_is_told_the_same_in_a_pool_that_shows_most_of_its_server_t
     each_is_told(|lasts| matches!(lasts, Lasts::Minutes { .. }), Caused::without_a_role).await;
 }
 
+/// A session is still the same one there, so whatever is asked about it gets its answer.
+#[tokio::test(start_paused = true)]
+async fn each_trouble_is_told_the_same_in_a_pool_that_hides_only_its_start() {
+    each_is_told(|lasts| matches!(lasts, Lasts::Minutes { .. }), Caused::without_a_start).await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn each_trouble_that_shows_after_hours_is_told_the_same_in_such_a_pool() {
     each_is_told(|lasts| matches!(lasts, Lasts::Hours(_)), Caused::without_a_role).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn each_trouble_that_shows_after_hours_is_told_the_same_in_a_pool_that_hides_only_its_start() {
+    each_is_told(|lasts| matches!(lasts, Lasts::Hours(_)), Caused::without_a_start).await;
 }
 
 /// The server had no memory for the statement. That counts even once.

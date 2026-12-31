@@ -49,8 +49,8 @@ fn troubles() -> Vec<Vec<Wait>> {
 fn server(name: &str, tier: &'static str, shows_its_start: bool, stays_connected: bool) -> Server {
     let mut server = Server::new(name, troubles());
     let started = server.since - TimeDelta::hours(1);
-    let connected = stays_connected.then_some(server.since);
-    server.runs_on = Some(RunsOn { tier, shows_its_start, shows_the_rest: false, started, connected });
+    let connected = stays_connected.then_some(server.since).into_iter().collect();
+    server.runs_on = Some(RunsOn { tier, shows_its_start, shows_the_rest: false, started, connected, restarts: None });
     server.as_polled = long_chain::as_polled;
     let asks = |before: &str, sql: &str| sql.contains("work_elapsed_ms") && !after_the_counters_of_requests(before);
     server.scripts = long_chain::scripts();
@@ -187,7 +187,7 @@ async fn after_a_restart_only_the_page_goes_on_and_it_says_that_nobody_knows() {
     let now = clock::now();
     for server in collector.servers.lock().unwrap().values_mut() {
         let runs_on = server.runs_on.as_mut().unwrap();
-        (runs_on.started, runs_on.connected) = (now - TimeDelta::seconds(20), Some(now - TimeDelta::seconds(5)));
+        (runs_on.started, runs_on.connected) = (now - TimeDelta::seconds(20), vec![now - TimeDelta::seconds(5)]);
         server.since = now - TimeDelta::seconds(10);
         (server.waits, server.censuses, server.first_census) = (troubles(), 0, None);
         for wait in server.waits.iter_mut().flatten() {

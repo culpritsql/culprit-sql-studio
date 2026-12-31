@@ -705,7 +705,7 @@ async fn a_question_of_a_collector_is_answered_by_every_server_or_names_the_righ
         ("mssql.current-execution-profile", &["its answer", NO_QUESTION]),
         ("mssql.query-compilation", &["its answer", "its answer without the right"]),
         ("mssql.readable-secondary-recovery", &["its answer"]),
-        ("mssql.retained-plans", &["its answer"]),
+        ("mssql.retained-plans", &["its answer", NO_QUESTION]),
         ("mssql.statement-definitions", &["its answer", HIDDEN]),
         ("mssql.worker-starvation", &["its answer", HIDDEN]),
     ];

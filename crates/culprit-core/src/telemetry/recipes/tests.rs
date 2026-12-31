@@ -3,13 +3,17 @@ use super::{
     TelemetryCollection,
 };
 use crate::telemetry::NativeDataset;
-use crate::telemetry::{CollectionSelection, SnapshotDataset};
+use crate::telemetry::{CollectionSelection, SnapshotDataset, SourceReadExecutionScope, SourceReadQuestion};
 use culprit_model::identity::SharedResourceKind;
-use culprit_model::{NativeIdentity, SharedResourceIdentity};
+use culprit_model::{DatabaseIdentity, NativeIdentity, SharedResourceIdentity};
 use culprit_mssql::dataset::MssqlDataset;
 use culprit_protocol::CollectionBudget;
 use culprit_protocol::RecipePurpose;
-use culprit_protocol::recipes::{MAX_TELEMETRY_RECIPES, RecipeSubject, recipe_catalog_is_valid};
+use culprit_protocol::recipes::{
+    MAX_TELEMETRY_RECIPES, RecipeCostScope, RecipeSelection as _, RecipeSubject, recipe_catalog_is_valid,
+};
+use culprit_protocol::source_read::{ReadAuthority, ReadQuestion};
+use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 
 fn descriptor() -> RecipeDescriptor {
     RecipeDescriptor {
@@ -175,4 +179,52 @@ fn resource_pool_settings_do_not_overlap_ordinary_database_settings_or_accept_in
         },
     };
     assert!(request.validate().is_err());
+}
+
+/// Such a server is known by its name, and the question says what its answer has to show. A question that nobody sends
+/// leaves an incident without its cause, and the page would only say that its cost isn't approved.
+#[test]
+fn every_question_of_every_engine_can_go_to_a_server_that_hides_its_start() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let mut asked = 0;
+    for question in SourceReadQuestion::all() {
+        let authority = question.policy().authority;
+        let of_server = if let ReadAuthority::LocalOrShared(kinds) = authority { kinds } else { &[] };
+        let engines = roster.engines().map(|engine| engine.id()).filter(|engine| question.accepts_engine(engine));
+        for (engine, shared) in engines.flat_map(|engine| {
+            [None].into_iter().chain(of_server.iter().map(Some)).map(move |kind| (engine.clone(), kind))
+        }) {
+            let server = SharedResourceIdentity {
+                engine: engine.clone(),
+                kind: shared.copied().unwrap_or(SharedResourceKind::Instance),
+                namespace: NativeIdentity::new("fixture.invalid"),
+                native: NativeIdentity::new("one"),
+            };
+            let mut database = DatabaseIdentity::server(engine, "app", "fixture.invalid", 1, None);
+            database.incarnation = Some("one".into());
+            let goes = |member: Option<&SharedResourceIdentity>, epoch: Option<&str>| {
+                let context = NativeReadContext {
+                    target: match shared {
+                        Some(_) => CollectionTarget::Shared(server.clone()),
+                        None => database.clone().into(),
+                    },
+                    partition: SourcePartition::InstanceLocal {
+                        member: member.cloned(),
+                        epoch: epoch.map(str::to_owned),
+                    },
+                    observed_from: "2026-07-12T12:00:00Z".into(),
+                    observed_until: "2026-07-12T12:00:01Z".into(),
+                    database_writable: shared.is_none().then_some(authority != ReadAuthority::ReadableSecondary),
+                };
+                assert!(context.is_valid(), "{question:?}: {context:?}");
+                SourceReadExecutionScope::from_context(question, &context)
+                    .is_ok_and(|scope| question.selector().accepts_execution(&RecipeCostScope::NativeRead(scope)))
+            };
+            assert!(goes(Some(&server), Some("started")), "{question:?}: {shared:?}");
+            assert!(goes(Some(&server), None), "{question:?}: {shared:?}, where the start is hidden");
+            assert!(!goes(None, None) && !goes(None, Some("started")), "{question:?}: nobody knows which server it is");
+            asked += 1;
+        }
+    }
+    assert!(asked >= SourceReadQuestion::all().count(), "{asked}");
 }

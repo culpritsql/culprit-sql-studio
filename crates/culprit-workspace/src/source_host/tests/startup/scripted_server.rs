@@ -63,15 +63,21 @@ pub(super) struct RunsOn {
     /// Some pools are less strict than that and hide nothing else.
     pub(super) shows_the_rest: bool,
     pub(super) started: DateTime<Utc>,
-    /// Since when the connection of the collector is open. `None` if each read opens another one.
-    pub(super) connected: Option<DateTime<Utc>>,
+    /// Each time the collector connected. Without any, each read opens a connection of its own.
+    pub(super) connected: Vec<DateTime<Utc>>,
+    /// Then everybody has to log in again.
+    pub(super) restarts: Option<DateTime<Utc>>,
 }
 
 impl RunsOn {
     /// A pool that shows its start only to a role, and maybe the rest too.
     pub(super) fn a_pool(since: DateTime<Utc>, shows_the_rest: bool) -> Self {
-        let (started, connected) = (since - TimeDelta::hours(1), Some(since));
-        Self { tier: "GeneralPurpose", shows_its_start: false, shows_the_rest, started, connected }
+        let (started, connected) = (since - TimeDelta::hours(1), vec![since]);
+        Self { tier: "GeneralPurpose", shows_its_start: false, shows_the_rest, started, connected, restarts: None }
+    }
+
+    fn login_of_the_collector(&self, now: DateTime<Utc>) -> DateTime<Utc> {
+        self.connected.iter().copied().filter(|at| *at <= now).max().unwrap_or(now)
     }
 
     /// What it says of itself in the rows that ask for it, and in the others only about its tier.
@@ -87,7 +93,7 @@ impl RunsOn {
                 ("local_now_ticks", shown(Val::Int(1_000 + (now - self.started).num_milliseconds()))),
                 ("local_started_without_offset", shown(text(local(self.started, 0)))),
                 ("collector_session_id", Val::Int(71)),
-                ("collector_login_without_offset", text(local(self.connected.unwrap_or(now), 0))),
+                ("collector_login_without_offset", text(local(self.login_of_the_collector(now), 0))),
             ]);
         }
         says
@@ -146,6 +152,8 @@ pub(super) const ENTERPRISE: i64 = 3;
 
 /// One answer of the server, or its refusal.
 pub(super) type Reply = std::result::Result<Vec<NativeRow>, ScriptError>;
+/// One set of rows for each result of the statement.
+type Answered = std::result::Result<Vec<Vec<NativeRow>>, ScriptError>;
 
 /// One reply per result set, in dispatch order. A batch consumes all its replies in a single call.
 pub(super) type Answers = fn(&Server, &[SqlParameter], DateTime<Utc>) -> Vec<Reply>;
@@ -201,8 +209,8 @@ pub(super) struct Server {
     pub(super) deadlocks: Option<Vec<ScriptedDeadlock>>,
     /// The first statement that fits runs into its time limit. The server confirms its end.
     pub(super) stalls: Option<Stall>,
-    /// The rest of what a follow-up reads about a request that still waits.
-    followup: VecDeque<Reply>,
+    /// With the connection whose statement it answers now.
+    talk: Talk,
     pub(super) scripts: Vec<Script>,
     pub(super) lacks: Option<Right>,
     /// The login may not read this view at all.
@@ -231,10 +239,18 @@ pub(super) struct Server {
     pub(super) reports: Option<Reports>,
 }
 
+/// What the server has said to one connection. Several reads ask it at the same moment.
+#[derive(Default)]
+struct Talk {
+    /// The last statement.
+    before: String,
+    /// The rest of what a follow-up reads about a request that still waits.
+    followup: VecDeque<Reply>,
+}
+
 impl Server {
     pub(super) fn new(database: &str, waits: Vec<Vec<Wait>>) -> Self {
         let since = clock::now() - TimeDelta::hours(1);
-        let (followup, statements) = (VecDeque::new(), vec![]);
         Self {
             database: database.into(),
             connection: database.into(),
@@ -255,7 +271,7 @@ impl Server {
             seen: vec![],
             deadlocks: None,
             stalls: None,
-            followup,
+            talk: Talk::default(),
             scripts: vec![],
             lacks: None,
             refuses: None,
@@ -265,7 +281,7 @@ impl Server {
             work: None,
             plans: BTreeMap::new(),
             investigated: vec![],
-            statements,
+            statements: vec![],
             page_questions: 0,
             watched: CollectionSubject::Database,
             recorded: None,
@@ -302,12 +318,14 @@ impl Server {
     }
 
     pub(super) fn row(&self, row: &NativeRow, now: DateTime<Utc>) -> NativeRow {
+        let restarted = self.runs_on.as_ref().and_then(|runs_on| runs_on.restarts).filter(|at| *at <= now);
+        let logged_in = text(self.native(restarted.unwrap_or(self.since)));
         let mut changed = vec![
             ("observed_at", text(now.format("%Y-%m-%dT%H:%M:%S%.6fZ").to_string())),
             ("native_observed_at", text(self.native(now))),
-            ("session_generation", text(self.native(self.since))),
-            ("last_request_start", text(self.native(self.since))),
-            ("last_request_end", text(self.native(self.since))),
+            ("session_generation", logged_in.clone()),
+            ("last_request_start", logged_in.clone()),
+            ("last_request_end", logged_in),
         ];
         let has = |name: &str| row.columns().any(|(column, _)| column == name);
         // A row without a name is of something that no single database has, such as the log of tempdb.
@@ -362,6 +380,15 @@ impl Server {
         with(row, &changed)
     }
 
+    /// A script plays a server that says who it is. This one says it in each row as in its other answers.
+    fn without_what_it_hides(&self, mut rows: Vec<NativeRow>, now: DateTime<Utc>) -> Vec<NativeRow> {
+        let Some(runs_on) = &self.runs_on else { return rows };
+        for row in rows.iter_mut().filter(|row| recorded_reads::cell(row, "local_epoch_visible").is_some()) {
+            *row = with(row, &runs_on.says(now, true));
+        }
+        rows
+    }
+
     /// A request that the last poll found, as the server shows it now.
     pub(super) fn found(&self, session: i64, now: DateTime<Utc>) -> Option<NativeRow> {
         let last = self.waits.get(self.censuses.checked_sub(1)?)?;
@@ -409,26 +436,28 @@ impl Server {
         )
     }
 
-    fn answer(
-        &mut self,
-        sql: &str,
-        parameters: &[SqlParameter],
-        results: usize,
-    ) -> std::result::Result<Vec<Vec<NativeRow>>, ScriptError> {
+    fn answer(&mut self, talk: &mut Talk, sql: &str, parameters: &[SqlParameter], results: usize) -> Answered {
+        std::mem::swap(&mut self.talk, talk);
+        let answered = self.answered(sql, parameters, results);
+        self.talk.before = sql.into();
+        std::mem::swap(&mut self.talk, talk);
+        answered
+    }
+
+    fn answered(&mut self, sql: &str, parameters: &[SqlParameter], results: usize) -> Answered {
         let now = clock::now();
         if self.away.is_some_and(|(from, until)| (from..until).contains(&now)) {
-            self.followup.clear();
+            self.talk.followup.clear();
             let nobody =
                 culprit_model::Error::new(culprit_model::ErrorCode::ConnectionFailed, "nobody answers at this address");
             let why = culprit_model::ErrorDetail::CollectionStopped(CollectionStop::NoConnection);
             return Err(ScriptError::Source(nobody.with_detail(why)));
         }
-        let before = self.statements.last().map_or("", |(sql, _)| sql.as_str());
-        let script = self.scripts.iter().copied().find(|script| (script.asks)(before, sql));
+        let script = self.scripts.iter().copied().find(|script| (script.asks)(&self.talk.before, sql));
         self.statements.push((sql.into(), parameters.len()));
         if self.refuses.is_some_and(|view| sql.contains(view)) || self.wants_a_role(sql) {
             // The read ends here, so what its script has left isn't for the next one.
-            self.followup.clear();
+            self.talk.followup.clear();
             return Err(scripted::refusal(culprit_model::ErrorCode::PermissionDenied, 300));
         }
         if self.stalls.take_if(|stalls| stalls(sql, parameters, now)).is_some() {
@@ -438,20 +467,21 @@ impl Server {
         // part of, has replies left then, and none of them says that.
         let says_who_answers =
             |rows: &Vec<NativeRow>| rows.iter().any(|row| recorded_reads::cell(row, "local_epoch_visible").is_some());
-        let is_left = matches!(self.followup.front(), Some(Ok(rows)) if !says_who_answers(rows));
+        let is_left = matches!(self.talk.followup.front(), Some(Ok(rows)) if !says_who_answers(rows));
         if is_left && sql.contains("local_epoch_visible") {
-            self.followup.clear();
+            self.talk.followup.clear();
         }
-        if self.followup.is_empty()
+        if self.talk.followup.is_empty()
             && let Some(script) = script
         {
             self.investigated.push((script.recipe, now));
-            self.followup = (script.answers)(self, parameters, now).into();
+            let replies = (script.answers)(self, parameters, now).into_iter();
+            self.talk.followup = replies.map(|rows| Ok(self.without_what_it_hides(rows?, now))).collect();
         }
         if sql.contains("/activity/row") && sql.contains("0 AS no_current_request") {
             self.find_writers(parameters, now);
         }
-        if self.followup.is_empty() {
+        if self.talk.followup.is_empty() {
             let mut sets = Vec::new();
             // An instance can repeat both unparameterized checks before the database row in one final call.
             if results == 3 && AUTHORITY_CHECKS.iter().all(|check| sql.contains(*check)) {
@@ -464,8 +494,9 @@ impl Server {
             sets.push(self.unscripted(sql, parameters, now));
             return Ok(sets);
         }
-        let replies: std::result::Result<Vec<_>, _> = self.followup.drain(..results.min(self.followup.len())).collect();
-        let sets = replies.inspect_err(|_| self.followup.clear())?;
+        let replies: std::result::Result<Vec<_>, _> =
+            self.talk.followup.drain(..results.min(self.talk.followup.len())).collect();
+        let sets = replies.inspect_err(|_| self.talk.followup.clear())?;
         let observed = |row: &NativeRow| self.row(row, now);
         Ok(sets.iter().map(|rows| rows.iter().map(observed).collect()).collect())
     }
@@ -635,7 +666,7 @@ impl Server {
                 }
                 let mut replies = page_targets::coordinator_replies(vec![row]).into_iter();
                 let focused = replies.nth(2).unwrap().unwrap();
-                self.followup = replies.collect();
+                self.talk.followup = replies.collect();
                 focused
             }
             _ => panic!("nobody expected {sql}"),
@@ -682,7 +713,7 @@ impl Server {
             sessions(parameters).into_iter().map(|session| self.found(session, now).unwrap_or_else(|| ended(session)));
         let requests = requests.collect::<Vec<_>>();
         for reply in page_targets::writer_checks(&requests, &self.database).into_iter().rev() {
-            self.followup.push_front(Ok(reply));
+            self.talk.followup.push_front(Ok(reply));
         }
     }
 
@@ -712,7 +743,7 @@ fn the_final_instance_check_proves_the_same_process_and_database_in_one_call() {
     let [identity, epoch] = AUTHORITY_CHECKS;
     let database = local_source::query(IdentityDetail::Endpoint, local_source::Detail::Authority);
     let proof = format!("{identity};\n{epoch};\n{database}");
-    let sets = server.answer(&proof, &[SqlParameter::Integer(1)], 3).unwrap();
+    let sets = server.answer(&mut Talk::default(), &proof, &[SqlParameter::Integer(1)], 3).unwrap();
     assert_eq!(server.statements, [(proof, 1)]);
     let [platform, start, context] = sets.as_slice() else { panic!("{sets:?}") };
     assert_eq!(integer(&platform[0], "edition").unwrap(), ENTERPRISE);
@@ -767,14 +798,15 @@ fn installed(servers: &Servers) -> ProviderRegistration {
         let database = connection.database.clone().unwrap();
         let to_copy = connection.options.get("applicationIntent").is_some_and(|intent| intent == "ReadOnly");
         let (servers, server) = (servers.clone(), if to_copy { database + COPY } else { database });
-        let answer: scripted::BatchHandler = Arc::new(move |sql, parameters, limits| {
-            (servers.lock().unwrap().get_mut(&server).unwrap().answer(sql, parameters, limits.len()), None)
+        let connects: scripted::ConnectionHandler = Arc::new(move || {
+            let (servers, server, talk) = (servers.clone(), server.clone(), Mutex::new(Talk::default()));
+            Arc::new(move |sql, parameters, limits| {
+                let (mut servers, mut talk) = (servers.lock().unwrap(), talk.lock().unwrap());
+                (servers.get_mut(&server).unwrap().answer(&mut talk, sql, parameters, limits.len()), None)
+            })
         });
-        Ok(culprit_provider_roster::mssql::test_support::bind(scripted::batch_provider(
-            "fixture.invalid",
-            1433,
-            answer,
-        )?))
+        let provider = scripted::connected_provider("fixture.invalid", 1433, connects)?;
+        Ok(culprit_provider_roster::mssql::test_support::bind(provider))
     };
     if is_standard {
         return with_every_read(Arc::new(factory));

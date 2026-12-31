@@ -203,7 +203,8 @@ pub mod scripted {
     }
 
     pub use crate::read::scripted::{
-        BatchHandler, ScanHandler, batch_provider, provider, provider_in_environment, scan_provider,
+        BatchHandler, ConnectionHandler, ScanHandler, batch_provider, connected_provider, provider,
+        provider_in_environment, scan_provider,
     };
     pub use culprit_mssql_knowledge::session::scripted::{Call, traced::ReadTrace};
     pub use culprit_mssql_knowledge::session::{ReadError as ScriptError, scripted::refusal};

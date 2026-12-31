@@ -20,17 +20,17 @@ use culprit_mssql::{
 use culprit_read::scripted_trouble::{Moment, Stage};
 
 /// Each of the three parts of a trouble has at least one report.
-const EACH: Duration = Duration::from_secs(STANDARD_PERIOD_SECONDS as u64);
+pub(super) const EACH: Duration = Duration::from_secs(STANDARD_PERIOD_SECONDS as u64);
 
-struct Reported {
+pub(super) struct Reported {
     kind: &'static str,
-    server: Server,
+    pub(super) server: Server,
     /// The rows of the healthy server in the answer to one statement, and what they are at this moment.
     shows: fn(&str, Vec<NativeRow>, Moment) -> Vec<NativeRow>,
     title: &'static str,
     who: &'static str,
     /// So many reports show it before it's over.
-    lasts: u32,
+    pub(super) lasts: u32,
     /// So many quiet reports it takes until its incident ends.
     quiet: u32,
 }
@@ -192,11 +192,11 @@ pub(super) fn kinds() -> BTreeSet<&'static str> {
 
 const HOLDS_CLEANUP: &str =
     "Tempdb question: which native contributors are visible alongside this recorded cleanup boundary?";
-const TASK_SPACE: &str = "mssql.task-space";
+pub(super) const TASK_SPACE: &str = "mssql.task-space";
 const FILLS_TEMPDB: &str = "SELECT value FROM dbo.orders WHERE id=42";
 
 /// Session 42 has begun a transaction half an hour ago, and still hasn't ended it.
-fn a_transaction_stays_open() -> Reported {
+pub(super) fn a_transaction_stays_open() -> Reported {
     Reported {
         kind: "CleanupBoundary",
         server: with_an_open_transaction(),
@@ -215,7 +215,7 @@ fn on_azure(mut reported: Reported) -> Reported {
 }
 
 /// There nobody may see when the server was started. The trouble is there now, whenever that was.
-fn where_the_start_is_hidden(reported: Reported) -> Reported {
+pub(super) fn where_the_start_is_hidden(reported: Reported) -> Reported {
     let mut reported = on_azure(reported);
     reported.server.runs_on = Some(RunsOn::a_pool(reported.server.since, true));
     Reported { shows: |sql, rows, at| open_for_half_an_hour(sql, rows, at, 0), ..reported }
@@ -325,26 +325,38 @@ fn its_runs(recorded: &NativeRow, at: Moment) -> Vec<NativeRow> {
 }
 
 impl Reported {
-    async fn reaches_a_person(self) {
-        let Self { kind, mut server, shows, title, who, lasts, quiet } = self;
-        if !can_be_seen(kind) {
-            let waits = WITHOUT_A_PROOF.iter().any(|(engine, _, kinds)| *engine == MSSQL && kinds.contains(&kind));
-            assert!(waits, "nobody can see {kind}, and nobody says why");
-            let reads: Vec<_> = shown_by(kind).into_iter().map(|(read, _)| read).collect();
-            return proves_nothing(kind, &format!("waits for the approval of {}", reads.join(" or ")));
-        }
-        let start = clock::now();
-        let at = move |now| Moment { now, lasts_from: start + EACH, over_from: start + EACH * (1 + lasts) };
+    /// When it began and when it's over, for a collector that starts now.
+    fn moments(&self, start: DateTime<Utc>) -> impl Fn(DateTime<Utc>) -> Moment + use<> {
+        let over_from = start + EACH * (1 + self.lasts);
+        move |now| Moment { now, lasts_from: start + EACH, over_from }
+    }
+
+    /// The collector works until its incident has ended.
+    pub(super) async fn collected(self) -> (Collector, Log) {
+        let at = self.moments(clock::now());
+        let Self { mut server, shows, lasts, quiet, .. } = self;
         let reports: Reports = Box::new(move |sql, rows, now| shows(sql, rows, at(now)));
-        let mut questions: BTreeSet<_> = server.scripts.iter().map(|script| script.recipe).collect();
-        // The question of a report is about one run of the server. Where nobody knows the run, nobody asks it yet.
-        questions.retain(|_| server.runs_on.as_ref().is_none_or(|runs_on| runs_on.shows_its_start));
         server.reports = Some(reports);
         let collector = Collector::new(vec![server.on_the_standard_schedule()]).await;
         collector.has_the_schedule_of_a_user();
         // The poll of a whole server isn't on the schedule yet, but these reports are.
         let log = Log::with_all_incomplete(|_| true);
         works_with(&collector, (EACH * (1 + lasts + quiet)).as_secs(), &log).await;
+        (collector, log)
+    }
+
+    async fn reaches_a_person(self) {
+        let kind = self.kind;
+        if !can_be_seen(kind) {
+            let waits = WITHOUT_A_PROOF.iter().any(|(engine, _, kinds)| *engine == MSSQL && kinds.contains(&kind));
+            assert!(waits, "nobody can see {kind}, and nobody says why");
+            let reads: Vec<_> = shown_by(kind).into_iter().map(|(read, _)| read).collect();
+            return proves_nothing(kind, &format!("waits for the approval of {}", reads.join(" or ")));
+        }
+        let questions: BTreeSet<_> = self.server.scripts.iter().map(|script| script.recipe).collect();
+        let (title, who, start) = (self.title, self.who, clock::now());
+        let at = self.moments(start);
+        let (collector, log) = self.collected().await;
 
         let pages = collector.told_about(SHOP, 5).await;
         let mut problems = log.0.all_incomplete();
