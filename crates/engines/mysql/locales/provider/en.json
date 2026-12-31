@@ -258,6 +258,7 @@
   "provider.mysql.workload.digest_status_partial": "Some server digest counters or instrumentation settings were unavailable. Their values remain unknown.",
   "provider.mysql.workload.digests_full": "performance_schema's digest table is full (performance_schema_digests_size), so {time} of statement time across the server went into one catch-all row and isn't in these totals: shares are of the time it could attribute.",
   "provider.mysql.workload.distributions_partial": "Some runtime distribution observations could not be read or validated. Independent statement statistics and valid distribution observations are retained.",
+  "provider.mysql.workload.other_database": "Culprit asked for the statements of {database}, and the server also sent one of {found}. So Culprit used none of them, because their numbers could belong to the other database.",
   "provider.native_failures.not_requested": "Native failure details were not requested.",
   "provider.session_memory.not_requested": "Tracked session allocations were not requested for this scan."
 }

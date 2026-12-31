@@ -248,6 +248,7 @@
       "provider.mysql.wait_sample.whole_server": "d89e6ed5da5ffb5f85b437438858588e67d83656cca0bd153c727c4cab5628da",
       "provider.mysql.workload.digests_full": "372e014618edfc562c772928a66cde325a1f883b65c6a35586ae727508472392",
       "provider.mysql.workload.distributions_partial": "d9877dd665a6e8d9a5d5cdfa524eea50de9ea04b47d0ab1c7afcc50593469785",
+      "provider.mysql.workload.other_database": "f983ea22182d6c395b0ebf14318daf462558098cc8c248067604e3004976d12e",
       "provider.native_failures.not_requested": "a0b9a09c61c71958b16e8b4ad8647a673e83791ad280ccddcf51d0908c6510bf",
       "provider.session_memory.not_requested": "9ceda1a8f210c8f6dbd22324c7f12db58836d4093810125d818525737f20a1f1"
     }
@@ -499,6 +500,7 @@
   "provider.mysql.wait_sample.whole_server": "Diese Warte- und Verbindungszähler umfassen den gesamten Server einschließlich anderer Datenbanken. Sie belegen keinen Druck in der ausgewählten Datenbank.",
   "provider.mysql.workload.digests_full": "Die Digest-Tabelle von performance_schema ist voll (performance_schema_digests_size), daher sind {time} Anweisungszeit im gesamten Server in eine Sammelzeile geflossen und fehlen in diesen Summen: Die Anteile beziehen sich auf die Zeit, die sich zuordnen ließ.",
   "provider.mysql.workload.distributions_partial": "Einige Laufzeitverteilungen konnten nicht gelesen oder validiert werden. Unabhängige Anweisungsstatistiken und gültige Verteilungsbeobachtungen bleiben erhalten.",
+  "provider.mysql.workload.other_database": "Culprit hat nach den Anweisungen von {database} gefragt, und der Server hat auch eine von {found} geschickt. Deshalb hat Culprit keine davon verwendet, denn ihre Zahlen könnten zur anderen Datenbank gehören.",
   "provider.native_failures.not_requested": "Details zu nativen Fehlern wurden nicht angefordert.",
   "provider.session_memory.not_requested": "Erfasste Sitzungsspeicherzuweisungen wurden für diesen Scan nicht angefordert."
 }

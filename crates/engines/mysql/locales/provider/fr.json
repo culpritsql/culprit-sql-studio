@@ -248,6 +248,7 @@
       "provider.mysql.wait_sample.whole_server": "d89e6ed5da5ffb5f85b437438858588e67d83656cca0bd153c727c4cab5628da",
       "provider.mysql.workload.digests_full": "372e014618edfc562c772928a66cde325a1f883b65c6a35586ae727508472392",
       "provider.mysql.workload.distributions_partial": "d9877dd665a6e8d9a5d5cdfa524eea50de9ea04b47d0ab1c7afcc50593469785",
+      "provider.mysql.workload.other_database": "f983ea22182d6c395b0ebf14318daf462558098cc8c248067604e3004976d12e",
       "provider.native_failures.not_requested": "a0b9a09c61c71958b16e8b4ad8647a673e83791ad280ccddcf51d0908c6510bf",
       "provider.session_memory.not_requested": "9ceda1a8f210c8f6dbd22324c7f12db58836d4093810125d818525737f20a1f1"
     }
@@ -499,6 +500,7 @@
   "provider.mysql.wait_sample.whole_server": "Ces compteurs d’attentes et de connexions couvrent le serveur entier, y compris les autres bases. Ils n’établissent pas de pression sur la base sélectionnée.",
   "provider.mysql.workload.digests_full": "La table des digests de performance_schema est pleine (performance_schema_digests_size) ; {time} de temps d’instructions à l’échelle du serveur a donc été regroupé dans une seule ligne générique et n’est pas inclus dans ces totaux. Les parts sont calculées sur le temps qui a pu être attribué.",
   "provider.mysql.workload.distributions_partial": "Certaines observations de distribution des durées n’ont pas pu être lues ou validées. Les statistiques indépendantes des instructions et les observations valides sont conservées.",
+  "provider.mysql.workload.other_database": "Culprit a demandé les instructions de {database} et le serveur en a aussi envoyé une de {found}. Culprit n'en a donc utilisé aucune, car leurs chiffres pourraient appartenir à l'autre base de données.",
   "provider.native_failures.not_requested": "Les détails des défaillances natives n’ont pas été demandés.",
   "provider.session_memory.not_requested": "Les allocations de mémoire de session suivies n’ont pas été demandées pour cette analyse."
 }
