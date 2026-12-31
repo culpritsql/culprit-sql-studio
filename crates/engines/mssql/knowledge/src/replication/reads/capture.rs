@@ -52,7 +52,7 @@ impl DeclaredRecipe for Replication {
             ],
         }],
         limit: CaptureLimit::Source(bounded_budget),
-        cost: Cost::Unmeasured("measured only on a server without replicas, where it has nothing to read"),
+        cost: Cost::ApprovedUnmeasured("measured only on a server without replicas, where it has nothing to read"),
         repeats: Repeats::AsForEveryEngine,
         on_standby: OnStandby::Answers,
         builtin_safety: true,

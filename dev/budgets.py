@@ -28,6 +28,8 @@ GUARD = re.compile(r"dev/(?:(?:check-boundaries|boundary_\w+|warehouse-read-boun
                    r"|rule_mutation|\w+_trial|seventh_engine_touchpoints))\.py")
 # How far this count may stay below its limit. A deleted guard leaves so much room for the next one.
 ROOM = {"guard-lines": 300}
+# How a declaration says that its read was approved without numbers. After it comes the reason.
+UNMEASURED = r"\bCost::(?:ApprovedUnmeasured|UnmeasuredButWritesNoLog)\(\s*+"
 NAME_LOOKUP = re.compile(r'\.(?:optional_)?saved_route\((?!")')
 # Characters of a text may be cut: that hides no case.
 CUT_LIST = re.compile(r"\.truncate\(|(?<!chars\(\))\.take\((?:\d+|[A-Z][A-Z_]+)\)")
@@ -372,7 +374,8 @@ def listed(pattern):
                             for names in re.findall(r"&\[([^][]*)\]", path.read_text(encoding="utf-8")))
 
 
-COUNTS = {"approvals-without-numbers": listed("crates/engines/*/knowledge/src/**/without_numbers.rs"), "borrowed-texts": borrowed_texts,
+COUNTS = {"approvals-only-azure-can-measure": said(re.compile(UNMEASURED + r"ONLY_AZURE\b"), "crates/engines"),
+          "approvals-without-numbers": said(re.compile(UNMEASURED + r"(?!ONLY_AZURE\b|[a-z_])"), "crates/engines"), "borrowed-texts": borrowed_texts,
           "check-names-as-text": check_names_as_text, "clock-files": clock_files, "credentials-outside-secret": credentials_outside_secret,
           "cut-lists": said(CUT_LIST, "crates", within="Diagnosis for"), "engine-lines": engine_lines, "engine-packages": engine_packages,
           "engine-texts": engine_texts, "guard-lines": guard_lines,

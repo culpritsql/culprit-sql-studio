@@ -156,7 +156,7 @@ impl CaptureRead {
             on_standby: recipe.on_standby,
             uses: match recipe.cost {
                 Cost::Measured(uses) => uses,
-                Cost::Unmeasured(_) => Uses::UNMEASURED,
+                Cost::Unmeasured(_) | Cost::ApprovedUnmeasured(_) => Uses::UNMEASURED,
                 Cost::UnmeasuredButWritesNoLog(reason) => {
                     Uses { log_writes: StatedNone { reason }, ..Uses::UNMEASURED }
                 }

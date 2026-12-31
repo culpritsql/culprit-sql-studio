@@ -25,8 +25,8 @@ pub use culprit_protocol::declared_reads::{
     MaskedText, NestedTexts, OnStandby, ReadId, ReadRow, Repeats, Shared, Texts,
 };
 pub use declaration::{
-    Asked, Cost, DatasetRead, DeclaredRecipe, Hidden, Lacking, Listed, PartWithRights, Process, Recipe, Saved,
-    WithoutRights,
+    Asked, Cost, DatasetRead, DeclaredRecipe, Hidden, Lacking, Listed, ONLY_AZURE, PartWithRights, Process, Recipe,
+    Saved, WithoutRights,
 };
 #[cfg(any(test, feature = "native-test-support"))]
 pub use fixture::{

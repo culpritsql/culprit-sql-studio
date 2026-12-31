@@ -40,7 +40,7 @@ impl DeclaredRecipe for QueryCompilation {
         without_rights: WithoutRights::Refused,
         parts: &[],
         limit: CaptureLimit::Inclusive(bounded_budget),
-        cost: Cost::Unmeasured("not measured yet"),
+        cost: Cost::ApprovedUnmeasured("not measured yet"),
         repeats: Repeats::WhenAsked,
         on_standby: OnStandby::Answers,
         builtin_safety: true,

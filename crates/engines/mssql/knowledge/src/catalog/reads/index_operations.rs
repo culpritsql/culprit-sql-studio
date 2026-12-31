@@ -67,7 +67,9 @@ impl DeclaredRecipe for IndexOperations {
         without_rights: WithoutRights::ObjectsHidden,
         parts: &[],
         limit: CaptureLimit::Source(limits::index_operations),
-        cost: Cost::Unmeasured("from 2,000 tables on it stops at its limit, so the cost of a whole answer isn't known"),
+        cost: Cost::ApprovedUnmeasured(
+            "from 2,000 tables on it stops at its limit, so the cost of a whole answer isn't known",
+        ),
         repeats: Repeats::EverySeconds(300),
         on_standby: OnStandby::Answers,
         builtin_safety: true,

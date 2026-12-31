@@ -9,7 +9,7 @@ use crate::platform::ENGINE_EDITION_MANAGED_INSTANCE;
 use crate::read_sources::resources::MANAGED_INSTANCE_RESOURCES;
 #[cfg(any(test, feature = "native-test-support"))]
 use crate::reads::Answers;
-use crate::reads::{Cost, DeclaredRecipe, OnStandby, OwnRead, ReadId, Recipe, Repeats, WithoutRights};
+use crate::reads::{Cost, DeclaredRecipe, ONLY_AZURE, OnStandby, OwnRead, ReadId, Recipe, Repeats, WithoutRights};
 use crate::resources::managed_instance::{
     MAX_MSSQL_MANAGED_INSTANCE_RESOURCE_ROWS, MssqlManagedInstanceResourceSample,
 };
@@ -39,7 +39,7 @@ impl DeclaredRecipe for ManagedInstanceResourceHistory {
         without_rights: WithoutRights::Refused,
         parts: &[],
         limit: CaptureLimit::Inclusive(bounded_budget),
-        cost: Cost::Unmeasured("only a managed instance answers it"),
+        cost: Cost::Unmeasured(ONLY_AZURE),
         repeats: Repeats::WhenAsked,
         on_standby: OnStandby::Answers,
         builtin_safety: false,

@@ -140,7 +140,7 @@ impl DeclaredRecipe for Tables {
         without_rights: WithoutRights::ObjectsHidden,
         parts: &[],
         limit: CaptureLimit::List(limits::catalog_list),
-        cost: Cost::Unmeasured(
+        cost: Cost::ApprovedUnmeasured(
             "a read of 10,000 tables took 6.1 seconds of processor time, so it has to become cheaper first",
         ),
         repeats: Repeats::AsForEveryEngine,

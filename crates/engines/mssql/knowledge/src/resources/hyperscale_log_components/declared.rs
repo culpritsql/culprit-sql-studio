@@ -6,8 +6,8 @@ use crate::{
     dataset::{DatabaseAnalysis, MssqlDataset, PlainSubject, SAMPLES, Unscoped, UnscopedRead},
     platform::ENGINE_EDITION_AZURE_SQL_DATABASE,
     reads::{
-        Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, Hidden, Lacking, OnStandby, OwnRead, PartWithRights,
-        ReadId, ReadRow, Recipe, Repeats, Shared, Texts, WithoutRights,
+        Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, Hidden, Lacking, ONLY_AZURE, OnStandby, OwnRead,
+        PartWithRights, ReadId, ReadRow, Recipe, Repeats, Shared, Texts, WithoutRights,
     },
     resources::hyperscale_log_components::{
         HYPERSCALE_LOG_COMPONENTS_SOURCE, HyperscaleLogComponent, LAYOUT, bounded_budget, components_sql,
@@ -37,7 +37,7 @@ impl DeclaredRecipe for HyperscaleLogComponents {
             lacks: &[Lacking::ServerOf(HYPERSCALE_LOG_COMPONENTS_SOURCE)],
         }],
         limit: CaptureLimit::Source(bounded_budget),
-        cost: Cost::UnmeasuredButWritesNoLog("only Hyperscale on Azure SQL Database answers it"),
+        cost: Cost::UnmeasuredButWritesNoLog(ONLY_AZURE),
         repeats: Repeats::WhenAsked,
         on_standby: OnStandby::Nothing(catalog_key!("view.hyperscale_log_components.primary_only")),
         builtin_safety: true,

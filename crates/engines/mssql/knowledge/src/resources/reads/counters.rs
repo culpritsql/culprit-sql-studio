@@ -7,7 +7,7 @@ use crate::platform::{ENGINE_EDITION_AZURE_SQL_DATABASE, INSTANCE_RESOURCE_EDITI
 #[cfg(any(test, feature = "native-test-support"))]
 use crate::reads::Answers;
 use crate::reads::{
-    Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, OnStandby, OwnRead, ReadId, Recipe, Repeats,
+    Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, ONLY_AZURE, OnStandby, OwnRead, ReadId, Recipe, Repeats,
     WithoutRights,
 };
 use crate::resources::pool::{MssqlPoolCurrentAuthority, MssqlPoolScopeQualification};
@@ -79,7 +79,7 @@ impl DeclaredRecipe for WaitCounters {
             subject: &[RecipeSubject::Database],
             editions: &[ENGINE_EDITION_AZURE_SQL_DATABASE],
             rights: rights::AZURE_STATE,
-            cost: Cost::Unmeasured("not measured yet"),
+            cost: Cost::ApprovedUnmeasured(ONLY_AZURE),
             sql: DeclaredSql {
                 admission: Admission::State(&[Owner::AzureDatabase]),
                 statements: |_, _| Ok(vec![waits_sql(WaitScope::Database)]),
@@ -163,7 +163,7 @@ impl DeclaredRecipe for PoolWaitCounters {
             subject: &[RecipeSubject::Shared(SharedResourceKind::Pool)],
             editions: &[ENGINE_EDITION_AZURE_SQL_DATABASE],
             rights: rights::POOL_STATE,
-            cost: Cost::Unmeasured("only Azure SQL Database answers it"),
+            cost: Cost::ApprovedUnmeasured(ONLY_AZURE),
             sql: DeclaredSql {
                 admission: Admission::State(&[Owner::CurrentPool]),
                 statements: |_, _| Ok(vec![waits_sql(WaitScope::ElasticPool)]),

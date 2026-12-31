@@ -58,7 +58,9 @@ impl DeclaredRecipe for QueryHistory {
         limit: CaptureLimit::Inclusive(bounded_budget),
         // An interval with more than 10,000 plans stays a gap: the read ends at its limit, and neither a heavy nor a failing
         // statement opens an incident from it. The largest size of the measurement is such an interval.
-        cost: Cost::Unmeasured("an interval with very many plans has no complete answer, so its cost isn't known"),
+        cost: Cost::ApprovedUnmeasured(
+            "an interval with very many plans has no complete answer, so its cost isn't known",
+        ),
         repeats: Repeats::AsForEveryEngine,
         on_standby: OnStandby::Answers,
         builtin_safety: true,

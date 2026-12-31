@@ -7,7 +7,7 @@ use crate::read_sources::query_store::PLAN_CACHE_USE;
 #[cfg(any(test, feature = "native-test-support"))]
 use crate::reads::Answers;
 use crate::reads::{
-    Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, OnStandby, OwnRead, ReadId, Recipe, Repeats,
+    Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, ONLY_AZURE, OnStandby, OwnRead, ReadId, Recipe, Repeats,
     WithoutRights,
 };
 use crate::rights;
@@ -31,7 +31,7 @@ impl DeclaredRecipe for CacheTotals {
         without_rights: WithoutRights::Refused,
         parts: &[],
         limit: CaptureLimit::Source(limits::catalog),
-        cost: Cost::Unmeasured("not measured yet"),
+        cost: Cost::ApprovedUnmeasured(ONLY_AZURE),
         repeats: Repeats::EverySeconds(300),
         on_standby: OnStandby::Answers,
         builtin_safety: true,

@@ -1,6 +1,6 @@
 use super::*;
 use crate::capture_recipes::{CaptureRead, DECLARED};
-use crate::platform::ENGINE_EDITION_ENTERPRISE;
+use crate::platform::{ENGINE_EDITION_AZURE_SQL_DATABASE, ENGINE_EDITION_ENTERPRISE, ENGINE_EDITION_MANAGED_INSTANCE};
 use crate::reads::{self, Tried};
 use Most::{AtMost, StatedNone, Unmeasured};
 use culprit_protocol::measured_cost;
@@ -96,7 +96,9 @@ fn judged(says: Most, measured: Option<u32>) -> Option<String> {
 /// Why nobody measured a read, as its row says it.
 fn unmeasured(read: &CaptureRead) -> Option<&'static str> {
     match Tried::of(read).cost {
-        reads::Cost::Unmeasured(reason) | reads::Cost::UnmeasuredButWritesNoLog(reason) => Some(reason),
+        reads::Cost::Unmeasured(reason)
+        | reads::Cost::ApprovedUnmeasured(reason)
+        | reads::Cost::UnmeasuredButWritesNoLog(reason) => Some(reason),
         reads::Cost::Measured(_) => None,
     }
 }
@@ -443,4 +445,15 @@ fn a_read_that_costs_too_much_each_time_or_at_first_doesnt_go_out_while_the_proc
     let calm = Busy { server_cpu_percent: 69, ..small };
     assert_eq!(too_dear(&[calm]), ["never measured on a busy server"]);
     assert_eq!(too_dear(&[]), ["never measured on a busy server"]);
+}
+
+/// Nobody has to measure these on a server of our own, so the reason has to be true.
+#[test]
+fn only_azure_is_the_reason_exactly_where_no_other_server_answers() {
+    let azure = [ENGINE_EDITION_AZURE_SQL_DATABASE, ENGINE_EDITION_MANAGED_INSTANCE];
+    for read in DECLARED {
+        let Some(reason) = unmeasured(read) else { continue };
+        let only_azure = !read.editions.is_empty() && read.editions.iter().all(|edition| azure.contains(edition));
+        assert_eq!(reason == reads::ONLY_AZURE, only_azure, "{} says: {reason}", read.id);
+    }
 }

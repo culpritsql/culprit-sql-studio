@@ -48,7 +48,7 @@ impl DeclaredRecipe for CurrentRequestMemory {
         without_rights: WithoutRights::Refused,
         parts: &[MODULE_NAMES, LIMITS_OF_GROUPS],
         limit: CaptureLimit::Source(bounded_budget),
-        cost: Cost::Unmeasured("not measured yet"),
+        cost: Cost::ApprovedUnmeasured("not measured yet"),
         repeats: Repeats::WhenAsked,
         on_standby: OnStandby::Answers,
         builtin_safety: true,

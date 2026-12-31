@@ -43,7 +43,7 @@ impl DeclaredRecipe for RetainedPlans {
             lacks: &[Lacking::Field("current_type_schema")],
         }],
         limit: CaptureLimit::Inclusive(bounded_budget),
-        cost: Cost::Unmeasured("not measured yet"),
+        cost: Cost::ApprovedUnmeasured("not measured yet"),
         repeats: Repeats::WhenAsked,
         on_standby: OnStandby::Answers,
         builtin_safety: true,

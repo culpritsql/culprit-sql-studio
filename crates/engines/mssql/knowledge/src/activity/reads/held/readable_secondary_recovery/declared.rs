@@ -56,7 +56,7 @@ impl DeclaredRecipe for ReadableSecondaryRecovery {
             ],
         }],
         limit: CaptureLimit::Source(bounded_budget),
-        cost: Cost::Unmeasured("not measured yet"),
+        cost: Cost::ApprovedUnmeasured("not measured yet"),
         repeats: Repeats::WhenAsked,
         on_standby: OnStandby::Answers,
         builtin_safety: true,

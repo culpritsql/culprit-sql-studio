@@ -45,7 +45,7 @@ impl DeclaredRecipe for PageTaskHolders {
         // what it runs are known all the same.
         parts: &[MODULE_NAMES, OBJECTS],
         limit: CaptureLimit::Source(bounded_budget),
-        cost: Cost::Unmeasured("not measured yet"),
+        cost: Cost::ApprovedUnmeasured("not measured yet"),
         repeats: Repeats::WhenAsked,
         on_standby: OnStandby::Answers,
         builtin_safety: true,

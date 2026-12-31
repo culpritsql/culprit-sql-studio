@@ -17,8 +17,8 @@ use crate::query_store::reads::catalog_sql;
 #[cfg(any(test, feature = "native-test-support"))]
 use crate::reads::Answers;
 use crate::reads::{
-    Cost, DeclaredRecipe, ForeignRow, MaskedText, OnStandby, OwnRead, ReadId, ReadRow, Recipe, Repeats, Shared, Texts,
-    WithoutRights,
+    Cost, DeclaredRecipe, ForeignRow, MaskedText, ONLY_AZURE, OnStandby, OwnRead, ReadId, ReadRow, Recipe, Repeats,
+    Shared, Texts, WithoutRights,
 };
 use crate::rights;
 use crate::row::{integer, invalid_data, optional_integer, optional_text, text};
@@ -138,7 +138,7 @@ impl DeclaredRecipe for DatabaseNativeFailures {
         without_rights: WithoutRights::Refused,
         parts: &[],
         limit: CaptureLimit::Source(bounded_budget),
-        cost: Cost::Unmeasured("only Azure SQL Database answers it"),
+        cost: Cost::ApprovedUnmeasured(ONLY_AZURE),
         repeats: Repeats::AsForEveryEngine,
         on_standby: OnStandby::Answers,
         builtin_safety: true,

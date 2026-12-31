@@ -7,7 +7,8 @@ use crate::operations::reads::{Kind, cleanup, log, queues};
 #[cfg(any(test, feature = "native-test-support"))]
 use crate::reads::Answers;
 use crate::reads::{
-    Cost, DeclaredRecipe, Hidden, Lacking, OnStandby, OwnRead, PartWithRights, ReadId, Recipe, Repeats, WithoutRights,
+    Cost, DeclaredRecipe, Hidden, Lacking, ONLY_AZURE, OnStandby, OwnRead, PartWithRights, ReadId, Recipe, Repeats,
+    WithoutRights,
 };
 use crate::resources::performance::{CounterRead, counter_query};
 use crate::resources::reads::{
@@ -221,7 +222,7 @@ impl DeclaredRecipe for PoolOperational {
         without_rights: WithoutRights::Refused,
         parts: &[],
         limit: CaptureLimit::Source(pool::bounded_budget),
-        cost: Cost::Unmeasured("only Azure SQL Database answers it"),
+        cost: Cost::ApprovedUnmeasured(ONLY_AZURE),
         repeats: Repeats::AsForEveryEngine,
         on_standby: OnStandby::Answers,
         builtin_safety: true,

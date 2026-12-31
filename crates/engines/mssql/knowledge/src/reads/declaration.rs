@@ -80,6 +80,10 @@ impl<Read> Recipe<Read> {
             matches!(self.without_rights, WithoutRights::ObjectsHidden) == self.rights.show_every_object(),
             "a read of objects declares the right to see them, and only such a read says that they can be hidden"
         );
+        assert!(
+            self.builtin_safety != matches!(self.cost, Cost::Unmeasured(_)),
+            "`Cost::Unmeasured` is for a read without an approval, and only for that"
+        );
         let mut at = 0;
         while at < self.parts.len() {
             let PartWithRights { rights, lacks, .. } = &self.parts[at];
@@ -109,10 +113,15 @@ pub enum Cost {
     Measured(Uses),
     /// It counts as using everything, so every limit stops it. With the reason why nobody measured it.
     Unmeasured(&'static str),
+    /// The same, but it was approved before anybody asked for numbers. `dev/budgets.py` counts these, and they only get fewer.
+    ApprovedUnmeasured(&'static str),
     /// Nobody measured it either, but its SQL shows that it writes no log. So only the limit of the log lets it through. Only
     /// for a read that can't be measured, because no server that answers it can be set up for that. With that reason.
     UnmeasuredButWritesNoLog(&'static str),
 }
+
+/// Why nobody can measure a read before a customer's server answers it. `dev/budgets.py` counts these by themselves.
+pub const ONLY_AZURE: &str = "only Azure answers it";
 
 /// What a login gets that lacks a right of the read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

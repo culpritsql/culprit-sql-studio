@@ -8,7 +8,7 @@ use crate::dataset::PlainSubject;
 use crate::event_files::utc;
 #[cfg(any(test, feature = "native-test-support"))]
 use crate::reads::Answers;
-use crate::reads::{Cost, DeclaredRecipe, OnStandby, OwnRead, ReadId, Recipe, Repeats, WithoutRights};
+use crate::reads::{Cost, DeclaredRecipe, ONLY_AZURE, OnStandby, OwnRead, ReadId, Recipe, Repeats, WithoutRights};
 use crate::rights;
 use crate::row::{NativeRow, integer, invalid_data, text};
 use crate::safety::{Admission, DeclaredSql, Owner};
@@ -42,7 +42,7 @@ impl DeclaredRecipe for DatabaseDeadlocks {
         without_rights: WithoutRights::Refused,
         parts: &[],
         limit: CaptureLimit::Source(budget),
-        cost: Cost::Unmeasured("only Azure SQL Database answers it"),
+        cost: Cost::ApprovedUnmeasured(ONLY_AZURE),
         repeats: Repeats::AsForEveryEngine,
         on_standby: OnStandby::Answers,
         builtin_safety: true,

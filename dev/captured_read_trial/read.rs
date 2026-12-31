@@ -81,7 +81,7 @@ impl DeclaredRecipe for SecurityPredicates {
         cost: Cost::Unmeasured("not measured yet"),
         repeats: Repeats::EverySeconds(300),
         on_standby: OnStandby::Answers,
-        builtin_safety: true,
+        builtin_safety: false,
         measured_profile: false,
         sql: DeclaredSql {
             admission: Admission::State(&[Owner::AzureDatabase, Owner::LocalDatabase]),

@@ -8,7 +8,7 @@ use crate::dataset::PlainSubject;
 use crate::query_store::options::OptionNature;
 #[cfg(any(test, feature = "native-test-support"))]
 use crate::reads::Answers;
-use crate::reads::{Cost, DeclaredRecipe, OnStandby, OwnRead, ReadId, Recipe, Repeats, WithoutRights};
+use crate::reads::{Cost, DeclaredRecipe, ONLY_AZURE, OnStandby, OwnRead, ReadId, Recipe, Repeats, WithoutRights};
 use crate::resources::pool::settings::{MSSQL_POOL_SETTING_NAMES, MssqlPoolSettingsMembership, MssqlPoolSettingsPoint};
 use crate::resources::pool::settings::{MSSQL_POOL_SETTINGS_SOURCE, bounded_budget};
 use crate::resources::pool::settings::{
@@ -38,7 +38,7 @@ impl DeclaredRecipe for PoolSettings {
         without_rights: WithoutRights::Refused,
         parts: &[],
         limit: CaptureLimit::Inclusive(bounded_budget),
-        cost: Cost::Unmeasured("only Azure SQL Database answers it"),
+        cost: Cost::Unmeasured(ONLY_AZURE),
         repeats: Repeats::WhenAsked,
         on_standby: OnStandby::Answers,
         builtin_safety: false,

@@ -58,7 +58,7 @@ impl DeclaredRecipe for PageWaitWriters {
         without_rights: WithoutRights::Refused,
         parts: &[MODULE_NAMES, PAGE],
         limit: CaptureLimit::Source(writer_budget),
-        cost: Cost::Unmeasured("not measured yet"),
+        cost: Cost::ApprovedUnmeasured("not measured yet"),
         repeats: Repeats::WhenAsked,
         on_standby: OnStandby::Answers,
         builtin_safety: true,

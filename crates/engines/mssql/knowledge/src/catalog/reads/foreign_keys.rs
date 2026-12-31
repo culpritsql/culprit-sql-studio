@@ -44,7 +44,9 @@ impl DeclaredRecipe for ForeignKeys {
         without_rights: WithoutRights::ObjectsHidden,
         parts: &[],
         limit: CaptureLimit::List(limits::catalog_list),
-        cost: Cost::Unmeasured("measured only on a database without foreign keys, where it has nothing to read"),
+        cost: Cost::ApprovedUnmeasured(
+            "measured only on a database without foreign keys, where it has nothing to read",
+        ),
         repeats: Repeats::AsForEveryEngine,
         on_standby: OnStandby::Answers,
         builtin_safety: true,
