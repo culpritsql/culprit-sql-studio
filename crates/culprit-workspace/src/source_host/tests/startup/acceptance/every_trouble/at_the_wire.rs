@@ -48,6 +48,7 @@ each_alone! {
     postgresql_archive_failure: POSTGRES, "ArchiveFailure", "postgres.instance-operational";
     timescaledb_materialization_late: POSTGRES, "TimescaleMaterializationLate", "postgres.timescale-jobs";
     timescaledb_job_failed: POSTGRES, "TimescaleJobFailed", "postgres.timescale-jobs";
+    mysql_client_wait: MYSQL, "ClientWait", "mysql.activity";
     mysql_channel_stopped: MYSQL, "ChannelStopped", "mysql.replication";
     mysql_digest_regression: MYSQL, "MysqlDigestRegression", "mysql.statement-counters";
     mysql_heavy_statement: MYSQL, "HeavyStatement", "mysql.statement-counters";

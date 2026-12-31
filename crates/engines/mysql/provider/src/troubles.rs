@@ -44,6 +44,18 @@ const SYNTAX_ERROR: u16 = 1064;
 pub fn troubles() -> Vec<Trouble> {
     vec![
         Trouble {
+            title: "A request waited for its client to take the rows",
+            who: &[
+                "1 request with the application name exporter waited because its client didn't take the rows.",
+                "SELECT `id`, `name` FROM `orders` WHERE `customer_id` = ?",
+                "application exporter; user report; host 10.0.0.7",
+            ],
+            asks: &["mysql.current-request-work"],
+            // Nobody may have seen it for a quarter of an hour.
+            stages: [6 * MINUTE, 6 * MINUTE, 21 * MINUTE],
+            ..trouble("ClientWait", "mysql.activity", MYSQL)
+        },
+        Trouble {
             title: "Channel orders has a stopped applier. Its last SQL error was 1062.",
             who: &["The channel and its error are known. Which change or setting led to the error isn't confirmed."],
             ..trouble("ChannelStopped", "mysql.replication", MYSQL)
@@ -75,12 +87,12 @@ pub fn troubles() -> Vec<Trouble> {
         }),
         Trouble {
             title: "This instance recorded at least 10 connection refusals at its connection limit between",
-            who: &["Setting max_connections is responsible."],
+            who: &["The application import is responsible."],
             ..trouble("ConnectionRefusals", "mysql.operational", MYSQL)
         },
         Trouble {
             title: "InnoDB undo history grew from 1000000 to 1000001 committed undo logs between",
-            who: &["The server counts old row versions. No reading shows the transaction that keeps them."],
+            who: &["Session 42 keeps the server from cleaning up."],
             ..trouble("InnodbPurgeBacklog", "mysql.operational", MYSQL)
         },
         Trouble {

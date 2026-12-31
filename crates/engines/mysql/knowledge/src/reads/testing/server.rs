@@ -15,10 +15,14 @@ use crate::{
         },
         session::{Rec, VERSION_SQL, Value},
     },
-    thread_pool, workload,
+    request_work, thread_pool, workload,
 };
 use culprit_model::{UtcInstant, resources::LowSequenceHeadroom};
 
+mod export;
+
+/// How a statement writes the name of the only database.
+const DATABASE: &str = "'shop'";
 /// So many reads with so many minutes between them show every trouble. Some of them need three lists.
 pub const READS: u64 = 4;
 const SECONDS_APART: u64 = 5 * 60;
@@ -34,11 +38,12 @@ const MANY: u64 = culprit_check_kit::incident_limit::NEW_ERRORS;
 /// InnoDB has three such counters, and each is an incident of its own. A server with one trouble only has the first.
 const MORE_INNODB_WAITS: &str = "InnodbWaits of another counter";
 /// A part of each statement that finds nothing. The database has no tables, nobody works in it, and no deadlock has a time.
-const FINDS_NOTHING: [&str; 20] = [
+const FINDS_NOTHING: [&str; 21] = [
     "FROM information_schema.TABLES",
     "FROM information_schema.STATISTICS",
     "SHOW WARNINGS",
     " AS statement_event,",
+    "FROM (SELECT ID,STATE,TIME FROM ",
     "FROM information_schema.INNODB_LOCK_WAITS",
     "FROM performance_schema.data_lock_waits",
     "FROM performance_schema.events_waits_summary_global_by_event_name",
@@ -178,6 +183,17 @@ impl Server {
             _ if sql == member_log::query() => self.removals(at),
             _ if sql.contains("SHOW GLOBAL ") => self.variables(sql, at),
             _ if sql == activity::consumers_query(false) => consumers(true),
+            // A new server records no stages.
+            _ if sql == activity::consumers_query(true) => {
+                let stages = [("name", "events_stages_current".into()), ("enabled", "NO".into())];
+                consumers(true).into_iter().chain([Rec::from_values(stages.into())]).collect()
+            }
+            _ if sql == request_work::statement_query() => self.its_statement(at),
+            // A poll names its database. A statement without the name finds none of its sessions.
+            _ if sql.contains(" AS statement_event,") && sql.contains(DATABASE) => self.sessions(at),
+            _ if sql.contains("FROM (SELECT ID,STATE,TIME FROM ") && sql.contains(DATABASE) => {
+                self.waits_for_clients(at)
+            }
             _ if table_queues::is_the_question(sql) => table_queues::nobody(),
             LATEST_INNODB_STATUS_SQL => {
                 vec![Rec::from_values(vec![("status", "INNODB MONITOR OUTPUT\nTRANSACTIONS\n".into())])]

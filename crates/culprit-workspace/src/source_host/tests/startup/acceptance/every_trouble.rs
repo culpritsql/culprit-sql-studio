@@ -399,6 +399,7 @@ fn a_kind_that_only_one_engine_has_is_proven_or_says_why_not() {
         (POSTGRES, SharedTrigger::LongRequest),
         (POSTGRES, SharedTrigger::ClientWait),
         (YUGABYTE, SharedTrigger::ClientWait),
+        (MYSQL, SharedTrigger::ClientWait),
         (MYSQL, SharedTrigger::HeavyStatement),
         (MYSQL, SharedTrigger::FailingStatement),
         (MYSQL, SharedTrigger::LoggedFailure),
