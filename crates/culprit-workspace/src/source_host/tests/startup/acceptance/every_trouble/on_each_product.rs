@@ -25,7 +25,7 @@ fn can_open() -> BTreeSet<(&'static str, &'static str)> {
         let reads = registration.questions().shared;
         let opens = |trigger: &SharedTrigger| !reads(*trigger).opened_by.iter().all(|opener| opener.opens_nothing());
         for kind in SharedTrigger::ALL.iter().copied().filter(opens).map(SharedTrigger::name) {
-            found.extend(engine.products().iter().map(|product| (product.id, kind)));
+            found.extend(engine.spec().products().iter().map(|product| (product.id, kind)));
         }
     }
     for (part, whole) in PART_OF {
