@@ -21,18 +21,31 @@ fn a_report_says_what_it_could_not_establish() {
     assert_eq!(limits(SourceState::Unavailable, NotRead), [false, true, true]);
 }
 
-/// Nothing is missing from the answer that a database is no secondary, so the report has no limits and asks for no replay.
+/// Nothing is missing from the answer that a database is in no group, so the report has no limits. Whether it's a standby is
+/// open, and then a reader does hold up the next restore.
 #[test]
-fn a_report_about_a_database_that_is_no_secondary_is_a_whole_answer() {
+fn a_report_about_a_database_in_no_group_says_what_waits_if_it_is_a_standby() {
     let mut report = baseline::<()>(SourceState::NotApplicable);
-    assert_eq!(report.summary.as_str(), message!("view.secondary_recovery.no_secondary").render());
     assert!(report.limitations.is_empty());
     qualify(&mut report, BlockingRequestState::SameStatement);
-    let told = answer_reasons(SourceState::NotApplicable, false).iter().map(Message::render).collect::<Vec<_>>();
-    assert!(told.contains(&report.summary.as_str().to_owned()), "{told:?}");
-    assert!(!told.contains(&message!("view.secondary_recovery.unavailable").render()), "{told:?}");
+    let summary = "The database takes no writes and belongs to no availability group. If it's a log shipping standby, its next \
+                   restore waits for this request.";
+    assert_eq!(report.summary.as_str(), summary);
+    assert_eq!(report.investigation.as_str(), "If it isn't a standby, look for another cause.");
+}
+
+/// The incident says the same as the report, and only about such a database.
+#[test]
+fn the_reasons_of_an_incident_never_say_that_nothing_waits_for_its_request() {
+    let expected = [
+        message!("view.secondary_recovery.question"),
+        message!("view.secondary_recovery.in_no_group"),
+        message!("view.secondary_recovery.in_no_group_action"),
+    ];
+    assert_eq!(answer_reasons(SourceState::NotApplicable, false), expected);
     let unread = answer_reasons(SourceState::Unavailable, false);
     assert!(unread.contains(&message!("view.secondary_recovery.unavailable")));
+    assert!(!unread.contains(&message!("view.secondary_recovery.in_no_group")));
 }
 
 /// A reader named by the server needs the read that saw it. Without either, the report stands alone.

@@ -110,8 +110,8 @@ pub type RecoveryRead = SecondaryRecoveryPoint<NativeRequestOrigin, MssqlRecover
 /// What the server says about the replay in a database that takes no writes.
 pub enum RecoveryAnswer {
     Secondary(Box<RecoveryRead>),
-    /// The database is in no availability group of this server. Somebody set it to read-only, or it's a snapshot. So nothing
-    /// is replayed there that a reader could hold up.
+    /// The database is in no availability group of this server. Somebody set it to read-only, or it's a snapshot or the standby
+    /// of a log shipping.
     NoSecondary(Box<NativeReadContext>),
 }
 impl RecoveryAnswer {

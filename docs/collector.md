@@ -1414,7 +1414,8 @@ the sessions of the primary.
 
 About a request that runs for long in a database without writes, the collector asks SQL Server whether it holds up the
 replay of an availability group. The poll can't tell a secondary from a database that somebody set to read-only. The
-answer can: then it says that the database is no secondary, and that no replica falls behind because of the request.
+answer can: then it says that the database is in no availability group. It doesn't know whether the database is a log
+shipping standby, whose next restore would wait for the request, so it says that too.
 
 The fleet view of a warehouse has one row for a database, and it shows the newest analysis of any connection to it. If
 you observe a primary and its replica, the row can therefore show the replica while the primary has an open incident.
