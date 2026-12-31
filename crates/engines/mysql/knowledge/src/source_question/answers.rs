@@ -68,9 +68,10 @@ where
     ) -> Result<()> {
         let matches = match answer {
             MysqlAnswer::MetadataLockContext(answer) => Self::still_says(answer, read, complete)?,
-            // Its only row can be out of the archive by now. The answer has kept what it said.
             MysqlAnswer::GroupMemberLog(_) | MysqlAnswer::ReplicaWriters(_) | MysqlAnswer::ConflictLosers(_) => {
-                read.rows.missing_singleton() || Self::found_in(answer.question(), read)? == *answer
+                let is_gone = read.rows.missing_singleton();
+                let again = if is_gone { None } else { Some(Self::found_in(answer.question(), read)?) };
+                answer.still_holds(again.as_ref())
             }
         };
         matches.then_some(()).ok_or_else(|| locate_error!(invalid()))

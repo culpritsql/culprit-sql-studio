@@ -77,6 +77,18 @@ fn who_lost_is_likely_and_the_winner_stays_unknown() {
     }
 }
 
+#[test]
+fn only_the_row_of_a_saved_answer_can_disprove_it() {
+    let read = |login| {
+        let answer = answer_of(Flavor::Mysql, "start", &[(login, "10.0.0.7")], SourceState::Collected);
+        MysqlAnswer::from(answer.unwrap())
+    };
+    let saved = read("app");
+    assert!(saved.still_holds(Some(&read("app"))));
+    assert!(!saved.still_holds(Some(&read("report"))), "the archive names somebody else");
+    assert!(saved.still_holds(None), "the row has left the archive, and the answer has kept it");
+}
+
 /// MariaDB counts every COMMIT that failed since it started, so the report must not say more than that.
 #[test]
 fn each_product_says_what_it_knows_and_since_when() {

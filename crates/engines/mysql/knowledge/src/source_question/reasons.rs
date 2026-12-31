@@ -75,5 +75,12 @@ impl<Focus: PartialEq> MysqlPrerequisite<Focus> {
     }
 }
 
+impl MysqlAnswer {
+    /// Its only row can be out of the archive by now. The answer has kept what it said, and only that row can disprove it.
+    pub(crate) fn still_holds(&self, read_again: Option<&Self>) -> bool {
+        read_again.is_none_or(|again| again == self)
+    }
+}
+
 #[cfg(test)]
 mod tests;
