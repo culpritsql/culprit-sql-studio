@@ -3,7 +3,7 @@ use crate::{
     derived_diagnosis::participants::{DerivedParticipant, DerivedParticipantStatement},
     source_read::tests::episode::evidence,
 };
-use culprit_model::{ActivityKey, NativeActivityIdentity};
+use culprit_model::{ActivityKey, NativeActivityIdentity, message};
 
 fn session(ran: WhenItRan) -> NamedSession {
     let session = NativeActivityIdentity { id: "42".into(), generation: "2026-10-01T09:00:00Z".into() };
@@ -35,4 +35,13 @@ fn a_statement_is_responsible_only_if_its_transaction_began_with_it() {
         let blamed = matches!(statement, DerivedParticipantStatement::Responsible { .. });
         assert_eq!(blamed, is_responsible, "{ran:?}");
     }
+}
+
+/// It's measured how much each of them needed, and that's no proof that one of them is the reason.
+#[test]
+fn nobody_who_only_contributed_can_be_confirmed() {
+    let rule = Responsibility::Contributors { open: || message!("view.case.who.storage") };
+    assert!(!rule.expects(Suspect::Statement(StatementEvidence::MeasuredWork)));
+    assert!(!rule.expects(Suspect::Session(Role::Contributor)));
+    assert_eq!(rule.suspects(), []);
 }

@@ -1599,6 +1599,8 @@ prefixes = [
   "check.slow_storage.label.",
   "check.slow_storage.metric.",
   "check.slow_storage.name.",
+  "check.slow_storage.nobody.",
+  "check.slow_storage.statements.",
   "check.slow_storage.summary.",
   "check.slow_storage.title.",
   "check.stale_stats.info.",

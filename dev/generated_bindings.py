@@ -144,7 +144,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     ConstraintKind RequestEvidence NodeProgress NodeState Timeline TimelineSource NoRemoteReads PlanVariant QueryTrend Spread
     StatementCost StatementActivity RecordedTotals RecordedWaits
     FamilyBasis FamilyDifference FamilyMember OmittedMembers RecordedPeriod RecordedWork UnreadWork StatementFamily StatementId
-    WorkExtent TextRules HeavyMeasure HeavyStatement HeavyWork ReadPart OmittedStatements RankedStatements CallPattern ComparedStatement ContendedTime ContendedWait LongestWaiter GrowingWork GrownDay CallsCompared FollowedAs FollowedStatement EarlierHours HourCompared RecordedShare SampledHour SampledTime ShareOf WorkMeasure CounterSet CounterScope PlanHistoryKind PeriodStats
+    WorkExtent TextRules HeavyMeasure HeavyStatement HeavyWork ReadPart OmittedStatements RankedStatements CallPattern ComparedStatement ContendedTime ContendedWait LongestWaiter GrowingWork GrownDay CallsCompared FollowedAs FollowedStatement EarlierHours HourCompared RecordedShare SampledHour SampledTime ShareOf StorageUse StorageWork WorkMeasure CounterSet CounterScope PlanHistoryKind PeriodStats
     CheckInfo LockedCheck DashboardSignalSlot IndexAdviceRole PortableFinding PortableFindingFacts FindingStatement OriginalRow NativeValue Outlook FindingMessages
     RetainedFailureExplanation
     LocalizedText ReportText GenericSection SectionHeader SectionProvenance SectionStatus SectionSource SectionReason

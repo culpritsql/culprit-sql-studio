@@ -37,6 +37,7 @@ import type { RecordedShare } from "../gen/RecordedShare";
 import type { ResponsiblePart } from "../gen/ResponsiblePart";
 import type { TransactionWaitOwner } from "../gen/TransactionWaitOwner";
 import type { WaitClass } from "../gen/WaitClass";
+import type { StorageWork } from "../gen/StorageWork";
 import type { WorkMeasure } from "../gen/WorkMeasure";
 import type { UnplacedAnswer } from "../gen/UnplacedAnswer";
 import { nativeTextPreview } from "../components/NativeObservationFields";
@@ -118,7 +119,7 @@ const ANSWERED: Record<AnsweredStatementKind, string> = {
   current: STATEMENT.current,
   previous: STATEMENT.previous,
 };
-const SUPPORT: Record<Exclude<DerivedStatementSupport["kind"], "in-last-request">, string> = {
+const SUPPORT: Record<Exclude<DerivedStatementSupport["kind"], "in-last-request" | "used-storage">, string> = {
   "writes-blocked-object": key("view.case.support.writes_blocked_object"),
   "own-transaction": key("view.case.support.own_transaction"),
   "in-request": key("view.case.support.in_request"),
@@ -130,6 +131,10 @@ const SUPPORT: Record<Exclude<DerivedStatementSupport["kind"], "in-last-request"
   "own-plan": key("view.case.support.own_plan"),
   "measured-work": key("view.case.support.measured_work"),
   "found-by-check": key("view.case.support.found_by_check"),
+};
+const USED_STORAGE: Record<StorageWork, { words: string; amount: (value: number) => string }> = {
+  "pages-read": { words: key("view.case.support.read_from_storage"), amount: count },
+  "log-bytes": { words: key("view.case.support.wrote_to_log"), amount: bytes },
 };
 const PROOF: Record<Exclude<DerivedStatementProof["kind"], "statement-transaction">, string> = {
   "measured-work": key("view.case.proof.measured_work"),
@@ -386,6 +391,11 @@ export function sightingWords(seen: DerivedSighting): string {
 
 function supportWords(reason: DerivedStatementSupport): string {
   if (reason.kind === "in-last-request") return t(LAST_REQUEST[reason.basis]);
+  if (reason.kind === "used-storage") {
+    const { work, own, listed } = reason.used;
+    const { words, amount } = USED_STORAGE[work];
+    return t(words, { own: amount(own), listed: amount(listed) });
+  }
   return t(SUPPORT[reason.kind], reason.kind === "seen-on-object" ? { at: reason.observed_at } : {});
 }
 

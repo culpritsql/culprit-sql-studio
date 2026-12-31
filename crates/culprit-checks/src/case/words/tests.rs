@@ -9,7 +9,7 @@ use culprit_model::{
     identity::NativeActivityIdentity,
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     wait_resources::{ObservedWaitResource, WaitResourceKind},
-    workload::share::{ShareOf, WorkMeasure},
+    workload::share::{ShareOf, StorageUse, WorkMeasure},
 };
 use culprit_protocol::{
     DiagnosticEvidenceRef, TransactionWaitOwner, UnknownWaitOwner,
@@ -198,6 +198,7 @@ fn a_statement_says_what_its_sql_may_be_used_for() {
         let support = vec![DerivedReason { why, relations: relations() }];
         said(&statement(&Statement::Supported { statement: ran.clone(), support }, &of))
     };
+    let used = |work| DerivedStatementSupport::UsedStorage { used: StorageUse { work, own: 2_048.0, listed: 4_096.0 } };
     let supports = [
         DerivedStatementSupport::WritesBlockedObject,
         DerivedStatementSupport::OwnTransaction,
@@ -212,10 +213,15 @@ fn a_statement_says_what_its_sql_may_be_used_for() {
         DerivedStatementSupport::OwnPlan,
         DerivedStatementSupport::MeasuredWork,
         DerivedStatementSupport::FoundByCheck,
+        used(StorageWork::PagesRead),
+        used(StorageWork::LogBytes),
     ];
     let supports = all_differ(supports.map(|reason| Message::from(supported(reason))));
     assert!(supports.iter().all(|text| text.starts_with("This statement may be responsible. ")), "{supports:#?}");
     assert!(supports[5].contains(AT));
+    let read = "It read 2.0K pages from storage in this time. All listed statements together read 4.1K.";
+    let wrote = "It wrote 2.0 KB to the log in this time. All listed statements together wrote 4.0 KB.";
+    assert!(supports[13].contains(read) && supports[14].contains(wrote), "{supports:#?}");
 
     let proven = |proof: DerivedStatementProof| {
         let identity = DerivedStatementIdentity::Native(NativeIdentity::new("0xab"));

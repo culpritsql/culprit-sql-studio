@@ -29,6 +29,7 @@ import type { SourceRefusal } from "../gen/SourceRefusal";
 import type { SwitchOn } from "../gen/SwitchOn";
 import type { TransactionWaitOwner } from "../gen/TransactionWaitOwner";
 import type { WaitClass } from "../gen/WaitClass";
+import type { StorageWork } from "../gen/StorageWork";
 import type { WorkMeasure } from "../gen/WorkMeasure";
 import { warehouseIncidentCase } from "../test/warehouse-incidents";
 import {
@@ -115,6 +116,18 @@ test("a statement whose own work was measured is responsible for this work and n
   expect(proven("measured-work")).toStartWith("This statement is responsible for this work, which the server measured.");
   expect(proven("measured-work")).not.toContain("This statement is responsible. ");
   expect(proven("running-task")).toStartWith("This statement is responsible. ");
+});
+
+test("a statement that needed much of the storage says how much and stays a candidate", () => {
+  const session = participant();
+  const known = session.statements[0]!;
+  if (known.kind !== "suffered") throw new Error("Expected the statement that waited");
+  const used = (work: StorageWork) => statementWords({
+    kind: "supported", statement: known.statement,
+    support: [{ why: { kind: "used-storage", used: { work, own: 2_048, listed: 4_096 } }, relations: [] }],
+  }, session);
+  expect(used("pages-read")).toStartWith("This statement may be responsible. It read 2.0K pages from storage in this time. All listed statements together read 4.1K.");
+  expect(used("log-bytes")).toStartWith("This statement may be responsible. It wrote 2.0 KB to the log in this time. All listed statements together wrote 4.0 KB.");
 });
 
 test("a statement that stood in line made the others wait and isn't responsible", () => {
@@ -593,11 +606,13 @@ test("statementWords, answeredStatement, memberOfRing and historyWords cover eve
     "own-plan": { kind: "own-plan" },
     "measured-work": { kind: "measured-work" },
     "found-by-check": { kind: "found-by-check" },
+    "used-storage": { kind: "used-storage", used: { work: "pages-read", own: 2_048, listed: 4_096 } },
   } satisfies Record<DerivedStatementSupport["kind"], DerivedStatementSupport>;
 
   const supportList = [
     ...Object.values(supports),
     { kind: "in-last-request" as const, basis: lockBases["concluded-from-transaction"] },
+    { kind: "used-storage" as const, used: { work: "log-bytes" as const, own: 2_048, listed: 4_096 } },
   ].map((why) => ({ why, relations: rel, evidence: [] }));
 
   const proofs = {

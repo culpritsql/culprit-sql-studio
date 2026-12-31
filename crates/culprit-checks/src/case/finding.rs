@@ -25,7 +25,7 @@ use culprit_model::{
     workload::{
         family::{FamilyBasis, StatementFamily},
         heavy::HeavyStatement,
-        share::{CallPattern, WorkMeasure},
+        share::{CallPattern, StorageUse, WorkMeasure},
     },
 };
 use culprit_protocol::{
@@ -51,18 +51,42 @@ pub fn has_room_for(recorded: &FindingStatement) -> bool {
     json_size(&recorded.statement, MAX_STATEMENT_BYTES).is_ok()
 }
 
-/// `text` is the statement's own, and `measured` is the row that says most about it. `looked_at` is the time from
-/// which the check had its evidence, and `rule` is what the check declared. `seen` has the waits that polls saw in the time
-/// of the finding, each with the recorded query that every participant was running.
+/// The rows that show what a finding says.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RowsOfFinding {
+    /// The text of the statement that it's about.
+    pub text: Option<DefinedQuery>,
+    /// The row that says most about that statement, or about the setting that the finding is about.
+    pub measured: Option<DiagnosticEvidenceRef>,
+    /// The statements that needed the most of the storage, if it's about that.
+    pub used_storage: Vec<StorageUser>,
+}
+
+impl RowsOfFinding {
+    pub fn of_one(text: Option<DefinedQuery>, measured: Option<DiagnosticEvidenceRef>) -> Self {
+        Self { text, measured, used_storage: Vec::new() }
+    }
+}
+
+/// A statement with the row that says how much of the storage it needed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StorageUser {
+    pub text: DefinedQuery,
+    pub measured: DiagnosticEvidenceRef,
+    pub used: StorageUse,
+}
+
+/// `looked_at` is the time from which the check had its evidence, and `rule` is what the check declared. `seen` has the
+/// waits that polls saw in the time of the finding, each with the recorded query that every participant was running.
 pub fn of_finding<Facts>(
     finding: &Finding<Facts>,
     facts: &FindingFacts,
-    text: Option<DefinedQuery>,
-    measured: Option<DiagnosticEvidenceRef>,
+    rows: RowsOfFinding,
     looked_at: &DerivedWhen,
     rule: Responsibility,
     seen: &[SeenWait],
 ) -> Result<DerivedCase> {
+    let RowsOfFinding { text, measured, used_storage } = rows;
     let mut case = Case::default();
     let mut claims = Vec::new();
     let (mut shares, mut over_day) = (Vec::new(), Vec::new());
@@ -92,6 +116,9 @@ pub fn of_finding<Facts>(
             case.add(found_query(text, None, Some(QueryPart::HadTheTrouble), looked_at)?)?;
         }
         (None, None) => {}
+    }
+    for user in used_storage {
+        case.add(storage_user(user, looked_at)?)?;
     }
     // Only the row of the setting itself shows its value.
     let value = measured.filter(|row| matches!(row.native_key, NativeRecordIdentity::Setting { .. }));
@@ -200,10 +227,7 @@ fn taking_part(
     evidence: Vec<DiagnosticEvidenceRef>,
 ) -> Result<DerivedParticipant> {
     let statement = DerivedStatement { identity: Some(identity.clone()), ..statement };
-    let supported = |statement, why| Statement::Supported {
-        statement,
-        support: vec![DerivedReason { why, relations: vec![DerivedRelation::at(when.clone())] }],
-    };
+    let supported = |statement, why| supported_at(&when, statement, why);
     let (role, known) = match part {
         Some(QueryPart::HadTheTrouble) => (Role::Affected, Statement::Suffered { statement }),
         Some(QueryPart::DidTheWork { basis: FamilyBasis::VerifiedDefinition }) => {
@@ -219,6 +243,24 @@ fn taking_part(
     };
     let mut participant = DerivedParticipant::new(None, when, [role]);
     participant.statements.push(known);
+    participant.evidence = evidence;
+    Ok(participant)
+}
+
+fn supported_at(when: &DerivedWhen, statement: DerivedStatement, why: DerivedStatementSupport) -> Statement {
+    let relations = vec![DerivedRelation::at(when.clone())];
+    Statement::Supported { statement, support: vec![DerivedReason { why, relations }] }
+}
+
+/// It needed much of the storage. Nothing shows that it's the reason why the storage was slow.
+fn storage_user(user: StorageUser, looked_at: &DerivedWhen) -> Result<DerivedParticipant> {
+    let StorageUser { text, measured, used } = user;
+    let mut evidence = vec![measured];
+    let identity = known_as(&text);
+    let sql = add_definition(Some(text), &mut evidence);
+    let statement = DerivedStatement { identity: Some(identity), ..DerivedStatement::new(sql) };
+    let mut participant = DerivedParticipant::new(None, looked_at.clone(), [Role::Contributor]);
+    participant.statements.push(supported_at(looked_at, statement, DerivedStatementSupport::UsedStorage { used }));
     participant.evidence = evidence;
     Ok(participant)
 }

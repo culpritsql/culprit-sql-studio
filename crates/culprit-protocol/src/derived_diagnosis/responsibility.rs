@@ -17,6 +17,9 @@ use ts_rs::TS;
 pub enum Responsibility {
     /// One of these, or several of them. `unknown` says what is missing as long as none is confirmed.
     OneOf { who: &'static [Suspect], unknown: fn() -> Message },
+    /// Many need the same thing, and it can be measured who needed the most of it. That shows who had a part in the
+    /// trouble, and never that one of them is the reason. `open` says so, whether somebody is named or not.
+    Contributors { open: fn() -> Message },
     /// What a finding is about is itself what has to change, such as an index or a setting. Its title names it.
     ItsSubject,
     /// Somebody is, and nothing that this incident reads says who. `missing` tells a reader what does.
@@ -269,7 +272,7 @@ impl Responsibility {
             Self::ItsSubject => {
                 matches!(suspect, Suspect::Part(_, PartEvidence::FoundByCheck))
             }
-            Self::Unnamed { .. } | Self::Nobody { .. } => false,
+            Self::Contributors { .. } | Self::Unnamed { .. } | Self::Nobody { .. } => false,
         }
     }
 
@@ -277,7 +280,7 @@ impl Responsibility {
     pub fn suspects(&self) -> &'static [Suspect] {
         match *self {
             Self::OneOf { who, .. } => who,
-            Self::ItsSubject | Self::Unnamed { .. } | Self::Nobody { .. } => &[],
+            Self::Contributors { .. } | Self::ItsSubject | Self::Unnamed { .. } | Self::Nobody { .. } => &[],
         }
     }
 }

@@ -260,8 +260,8 @@ pub fn says_what_it_must(kind: &str, limit: IncidentLimit, responsible: &Respons
             assert!(!who.is_empty(), "{kind} names nobody");
             says_something(kind, &unknown());
         }
-        Responsibility::Unnamed { missing } => {
-            says_something(kind, &missing());
+        Responsibility::Contributors { open: said } | Responsibility::Unnamed { missing: said } => {
+            says_something(kind, &said());
         }
         Responsibility::ItsSubject => {}
         Responsibility::Nobody { reason } => {

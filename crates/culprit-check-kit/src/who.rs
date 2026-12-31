@@ -159,8 +159,8 @@ pub fn unnamed_writer() -> Message {
     message!("view.case.who.replica")
 }
 
-/// The storage answers slowly.
-pub const STORAGE: Responsibility = Responsibility::Unnamed { missing: || message!("view.case.who.storage") };
+/// The storage answers slowly. Statements ask for too much, or the storage gives too little.
+pub const STORAGE: Responsibility = Responsibility::Contributors { open: || message!("view.case.who.storage") };
 
 /// There are no workers left.
 pub const WORKERS: Responsibility = Responsibility::OneOf {

@@ -3,6 +3,7 @@
 use super::{Finding, ReportPartsBuilder, ResolvedSnapshot, Result, RetainedAccess};
 use crate::{Report, analysis::cases::with_its_case};
 use culprit_checks::{
+    case::RowsOfFinding,
     cause::{self, Places},
     ledger::{ReadInterval, page_of_levels},
 };
@@ -70,7 +71,8 @@ impl FindingContext<'_> {
                 queries.iter().find(|query| query.id == id).map(Into::into)
             })?;
             let rule = self.pipeline.responsible(&finding.check)?;
-            let (projected, case) = with_its_case(public, text, measured, &self.looked_at, rule, &self.seen)?;
+            let (projected, case) =
+                with_its_case(public, RowsOfFinding::of_one(text, measured), &self.looked_at, rule, &self.seen)?;
             self.rows.admit(finding, identity, projected, case, links)?;
         }
         Ok(())

@@ -121,13 +121,16 @@ fn reasons(case: &Case, status: Status, waits: &Waits, rule: Responsibility) -> 
         }
         (
             Status::Unestablished,
-            Responsibility::OneOf { unknown, .. } | Responsibility::Unnamed { missing: unknown },
+            Responsibility::OneOf { unknown, .. }
+            | Responsibility::Contributors { open: unknown }
+            | Responsibility::Unnamed { missing: unknown },
         ) => {
             vec![words::status(status), why_nobody_is_named(&case.participants).map_or_else(unknown, |(_, why)| why)]
         }
         (Status::Unestablished, Responsibility::Nobody { reason }) => vec![reason()],
         // Its title names what has to change.
         (Status::Unestablished, Responsibility::ItsSubject) => Vec::new(),
+        (_, Responsibility::Contributors { open }) => vec![words::status(status), open()],
         (Status::CandidatesOnly, _) if case.likely_part().is_some() => vec![message!("view.case.status.part_likely")],
         _ if is_about_its_work => words::did_the_work(somebody_waited(&case.participants, waits)),
         _ => vec![contributed(&case.participants, &ends, status).unwrap_or_else(|| words::status(status))],
@@ -149,7 +152,9 @@ fn reasons(case: &Case, status: Status, waits: &Waits, rule: Responsibility) -> 
         }
         // If its work is all that confirms somebody, the first sentence says it.
         let proven = known.proven.iter().filter(|_| !is_about_its_work);
-        let statements = proven.chain(&known.disputed).chain(&known.supported);
+        // An amount says nothing without its statement. So it's only told beside it.
+        let supported = known.supported.iter().filter(|known| !words::is_only_an_amount(known));
+        let statements = proven.chain(&known.disputed).chain(supported);
         let statements = statements.flat_map(|known| words::why(known, entry));
         let narrowed = known.narrowed.iter().map(|few| words::narrowed(few));
         let gaps = entry.unproven.iter().filter(|gap| gap.when.contains(when));

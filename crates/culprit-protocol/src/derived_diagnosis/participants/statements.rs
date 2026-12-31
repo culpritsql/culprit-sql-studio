@@ -18,7 +18,10 @@ use culprit_model::{
     locate_error,
     plan::{DefinitionPayload, sanitize_deadlock_identifier},
     redact::{REDACTED_PLACEHOLDER, public},
-    workload::family::{StatementFamily, StatementId},
+    workload::{
+        family::{StatementFamily, StatementId},
+        share::StorageUse,
+    },
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -543,6 +546,8 @@ pub enum DerivedStatementSupport {
     OwnPlan,
     /// Most of the measured work has its hash. Whether all of it is this one statement isn't known.
     MeasuredWork,
+    /// It's one of the statements that needed the most of a storage that answered slowly.
+    UsedStorage { used: StorageUse },
     /// A check found the problem in this statement.
     FoundByCheck,
 }
@@ -562,6 +567,7 @@ impl DerivedStatementSupport {
             | Self::FoundByCheck => {}
             Self::InLastRequest { basis } => public(basis),
             Self::SeenOnObject { observed_at, evidence } => public((observed_at, evidence)),
+            Self::UsedStorage { used } => public(used),
         }
     }
 
@@ -579,6 +585,7 @@ impl DerivedStatementSupport {
             | Self::MeasuredWork
             | Self::FoundByCheck => true,
             Self::SeenOnObject { observed_at, evidence } => super::utc(observed_at) && cited(evidence),
+            Self::UsedStorage { used } => used.is_valid(),
         }
     }
 }

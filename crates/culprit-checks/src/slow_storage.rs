@@ -1,5 +1,8 @@
 //! Assess observed storage operations in their native population and reset window.
 
+mod statements;
+
+use statements::Statements;
 use std::sync::LazyLock;
 
 use culprit_check_kit::{
@@ -311,6 +314,8 @@ pub struct SlowFiles {
     shared: bool,
     severity: Severity,
     host: StorageHost,
+    /// Who needed the most of this storage.
+    statements: Statements,
 }
 
 fn slow_files(scan: &Scan<'_>) -> Vec<SlowFiles> {
@@ -362,6 +367,7 @@ fn slow_files(scan: &Scan<'_>) -> Vec<SlowFiles> {
             shared,
             severity,
             host,
+            statements: statements::that_used(scan, g.sample),
         };
         // Counters that started over at different times can't be added up. The files are still one subject, and the
         // counters with the most time speak for it.
@@ -375,7 +381,11 @@ fn slow_files(scan: &Scan<'_>) -> Vec<SlowFiles> {
 }
 
 fn decision(case: SlowFiles) -> Decision<SlowFiles> {
-    let facts = FindingFacts { storage_files: case.references.clone(), ..Default::default() };
+    let used_storage = match &case.statements {
+        Statements::Named { needed, .. } => needed.clone(),
+        Statements::Nobody(_) => Vec::new(),
+    };
+    let facts = FindingFacts { storage_files: case.references.clone(), used_storage, ..Default::default() };
     let evidence = Evidence { metrics: metric_evidence(&case), ..Default::default() };
     Decision {
         subject_key: case.key.clone(),
@@ -463,6 +473,7 @@ fn words(slow: &SlowFiles) -> Words {
     if slow.shared {
         words.caveats.push(t!("check.slow_storage.caveat.shared"));
     }
+    words.caveats.extend(slow.statements.caveat(op));
     words.metric_labels = vec![
         t!("check.slow_storage.metric.average", operation = op),
         t!("check.slow_storage.metric.count", operation = op),

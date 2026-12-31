@@ -21,6 +21,7 @@ use culprit_model::{
     finding::Confidence,
     identity::{CaptureIdentity, CaptureRevision, SessionLifecycle},
     plan::{DefinitionPayload, PayloadUnavailable, digest},
+    workload::share::{StorageUse, StorageWork},
 };
 use std::convert::Infallible;
 
@@ -495,6 +496,10 @@ fn a_candidate_needs_a_reason_and_running_is_none() {
     assert!(add(on_object(FIRST, vec![])).is_err());
     assert!(add(on_object("yesterday", vec![receipt("61")])).is_err());
     assert!(add(on_object(FIRST, vec![receipt("61")])).is_ok());
+    let used = |own, listed| {
+        vec![DerivedStatementSupport::UsedStorage { used: StorageUse { work: StorageWork::PagesRead, own, listed } }]
+    };
+    assert!(add(used(3.0, 3.0)).is_ok() && add(used(4.0, 3.0)).is_err());
 }
 
 #[test]

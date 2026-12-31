@@ -320,3 +320,12 @@ fn hours_that_were_joined_to_one_period_all_count_and_a_shorter_one_leaves_no_ga
     let of_shorter = share(&shorter, LOCKS).unwrap();
     assert_eq!((of_shorter.periods, of_shorter.expected_periods), (2, 2));
 }
+
+#[test]
+fn a_statement_needed_some_of_the_storage_and_no_more_than_all_together() {
+    let is_valid = |own, listed| StorageUse { work: StorageWork::PagesRead, own, listed }.is_valid();
+    assert!(is_valid(1.0, 2.0) && is_valid(2.0, 2.0));
+    for (own, listed) in [(0.0, 2.0), (3.0, 2.0), (f64::NAN, 2.0), (1.0, f64::NAN), (1.0, f64::INFINITY)] {
+        assert!(!is_valid(own, listed), "{own} of {listed}");
+    }
+}

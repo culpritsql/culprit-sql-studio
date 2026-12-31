@@ -1,4 +1,4 @@
-use super::{has_room_for, of_a_record, of_finding, of_recorded_work};
+use super::{RowsOfFinding, has_room_for, of_a_record, of_finding, of_recorded_work};
 use crate::{
     blocking::made_up_engine::{self, ANYBODY},
     case::{CaseExplanation, JudgedExplanation, Originals, Role, Status, words},
@@ -112,7 +112,7 @@ fn hour() -> DerivedWhen {
 }
 
 fn judged(finding: &Finding, text: Option<DefinedQuery>) -> DerivedCase {
-    of_finding(finding, &finding.facts, text, Some(measured()), &hour(), ANYBODY, &[]).unwrap()
+    of_finding(finding, &finding.facts, RowsOfFinding::of_one(text, Some(measured())), &hour(), ANYBODY, &[]).unwrap()
 }
 
 fn only(case: &DerivedCase) -> (Vec<Role>, &Statement) {
@@ -202,7 +202,7 @@ fn a_statement_whose_server_only_counts_is_named_with_the_text_of_another_read()
     let text = DefinedQuery { reference: listed.clone(), ..definition("41") };
     let judged = |text: Option<DefinedQuery>| {
         let measured = Some(measured.clone());
-        of_finding(&finding, &finding.facts, text, measured, &hour(), ANYBODY, &[]).unwrap()
+        of_finding(&finding, &finding.facts, RowsOfFinding::of_one(text, measured), &hour(), ANYBODY, &[]).unwrap()
     };
     let named = judged(Some(text));
     let (roles, statement) = only(&named);
@@ -406,7 +406,15 @@ fn a_query_that_a_check_names_for_something_else_than_its_work_is_only_what_the_
 fn a_query_whose_own_work_was_measured_is_confirmed_without_the_rest_of_its_statement() {
     let mut finding = about(SubjectKind::Query, "41");
     let judged_as = |finding: &Finding, measured: Option<DiagnosticEvidenceRef>| {
-        of_finding(finding, &finding.facts, Some(counted("41")), measured, &hour(), who::HEAVY_STATEMENT, &[]).unwrap()
+        of_finding(
+            finding,
+            &finding.facts,
+            RowsOfFinding::of_one(Some(counted("41")), measured),
+            &hour(),
+            who::HEAVY_STATEMENT,
+            &[],
+        )
+        .unwrap()
     };
     finding.facts.query_part = Some(QueryPart::DidTheWork { basis: FamilyBasis::VerifiedDefinition });
     let case = judged_as(&finding, Some(measured()));
@@ -441,17 +449,30 @@ fn a_query_whose_own_work_was_measured_is_confirmed_without_the_rest_of_its_stat
 fn a_statement_that_a_finding_about_something_else_names_is_shown_and_not_blamed() {
     for kind in [SubjectKind::Table, SubjectKind::Index, SubjectKind::Database, SubjectKind::Setting] {
         let finding = Finding { confidence: Confidence::High, ..about(kind, "app.orders") };
-        let case =
-            of_finding(&finding, &finding.facts, Some(counted("41")), Some(measured()), &hour(), ANYBODY, &[]).unwrap();
+        let case = of_finding(
+            &finding,
+            &finding.facts,
+            RowsOfFinding::of_one(Some(counted("41")), Some(measured())),
+            &hour(),
+            ANYBODY,
+            &[],
+        )
+        .unwrap();
         let (roles, known) = only(&case);
         assert_eq!((case.status, roles), (Status::Unestablished, vec![Role::Affected]), "{kind:?}");
         let Statement::Suffered { statement } = known else { panic!("{known:?}") };
         assert_eq!(statement.sql, counted("41").sql);
         assert_eq!(case.participants.entries[0].evidence, [counted("41").reference], "only the row that has its text");
         let of_its_subject = Responsibility::ItsSubject;
-        let case =
-            of_finding(&finding, &finding.facts, Some(counted("41")), Some(measured()), &hour(), of_its_subject, &[])
-                .unwrap();
+        let case = of_finding(
+            &finding,
+            &finding.facts,
+            RowsOfFinding::of_one(Some(counted("41")), Some(measured())),
+            &hour(),
+            of_its_subject,
+            &[],
+        )
+        .unwrap();
         assert!(case.confidence.reasons.is_empty(), "nobody asked who is responsible");
     }
 }
@@ -460,7 +481,7 @@ fn a_statement_that_a_finding_about_something_else_names_is_shown_and_not_blamed
 fn a_setting_is_responsible_only_by_its_own_row_and_with_high_confidence() {
     let setting = |confidence, read: DiagnosticEvidenceRef| {
         let finding = Finding { confidence, ..about(SubjectKind::Setting, "work_memory") };
-        of_finding(&finding, &finding.facts, None, Some(read), &hour(), ANYBODY, &[]).unwrap()
+        of_finding(&finding, &finding.facts, RowsOfFinding::of_one(None, Some(read)), &hour(), ANYBODY, &[]).unwrap()
     };
     let own = || {
         let key = NativeRecordIdentity::Setting {
@@ -477,7 +498,15 @@ fn a_setting_is_responsible_only_by_its_own_row_and_with_high_confidence() {
     assert!(setting(Confidence::Medium, own()).participants.is_empty());
     assert!(setting(Confidence::High, measured()).participants.is_empty());
     let finding = Finding { confidence: Confidence::High, ..about(SubjectKind::Setting, "work_memory") };
-    let slowed = of_finding(&finding, &finding.facts, Some(counted("41")), Some(own()), &hour(), ANYBODY, &[]).unwrap();
+    let slowed = of_finding(
+        &finding,
+        &finding.facts,
+        RowsOfFinding::of_one(Some(counted("41")), Some(own())),
+        &hour(),
+        ANYBODY,
+        &[],
+    )
+    .unwrap();
     assert_eq!(slowed.status, Status::PartConfirmed, "also if it says which statement had the trouble");
     assert!(matches!(only(&slowed), (_, Statement::Suffered { .. })));
 }
@@ -492,7 +521,15 @@ fn a_statement_without_its_text_is_still_named_by_its_hash_and_its_queries() {
         if family.members.len() == 2 && family.id.label() == "0A"));
     // Without any row that measured it, nothing can be shown as evidence.
     let finding = insert(|_| {});
-    let unlinked = of_finding(&finding, &finding.facts, Some(definition("41")), None, &hour(), ANYBODY, &[]).unwrap();
+    let unlinked = of_finding(
+        &finding,
+        &finding.facts,
+        RowsOfFinding::of_one(Some(definition("41")), None),
+        &hour(),
+        ANYBODY,
+        &[],
+    )
+    .unwrap();
     assert!(unlinked.participants.is_empty() && unlinked.impact.shares.len() == 1);
 }
 
@@ -503,7 +540,8 @@ fn a_statement_can_have_its_text_in_the_row_that_measured_it() {
     let finding = insert(|_| {});
     let text = counted("41");
     let row = text.reference.clone();
-    let logged = of_finding(&finding, &finding.facts, Some(text), Some(row.clone()), &hour(), ANYBODY, &[]).unwrap();
+    let rows = RowsOfFinding::of_one(Some(text), Some(row.clone()));
+    let logged = of_finding(&finding, &finding.facts, rows, &hour(), ANYBODY, &[]).unwrap();
     assert_eq!(logged.first_whole_sql(), Some(INSERT));
     let (_, known) = only(&logged);
     let Some(DerivedHistoryMatch::Recorded { evidence, .. }) = &known.statement().history else { panic!("{known:?}") };

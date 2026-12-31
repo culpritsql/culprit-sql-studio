@@ -87,6 +87,14 @@ pub(super) fn every_fact() -> FindingFacts {
         large_rows: Some(FindingLargeRows { rows: 1.0, size: 2.0, large: 3.0 }),
         query_part: Some(culprit_model::finding::QueryPart::HadTheTrouble),
         query_share: None,
+        used_storage: vec![culprit_model::finding::StatementStorage {
+            query: "2041".into(),
+            used: culprit_model::workload::share::StorageUse {
+                work: culprit_model::workload::share::StorageWork::PagesRead,
+                own: 1.0,
+                listed: 2.0,
+            },
+        }],
         storage_point: Some(StoragePointRef { source: "files".into(), key: "orders_data".into() }),
         storage_files: vec![FileReference {
             name: "orders_data".into(),

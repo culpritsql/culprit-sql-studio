@@ -88,6 +88,7 @@ fn share_facts(facts: &mut FindingFacts, grammar: &GrammarProfile) {
         storage_point,
         query_part,
         query_share,
+        used_storage,
         storage_files,
         cleanup_holder,
         cleanup_horizon,
@@ -127,6 +128,7 @@ fn share_facts(facts: &mut FindingFacts, grammar: &GrammarProfile) {
         large_rows,
         query_part,
         query_share,
+        used_storage,
         storage_files, // The host names each file as the shared scan does.
         cleanup_horizon,
         cleanup_visibility_complete,

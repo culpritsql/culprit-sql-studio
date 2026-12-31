@@ -5,7 +5,7 @@ use crate::{
         made_up_engine::{ENGINE, Point, index, receipt, request, session_owner, waits_on},
         taking_part,
     },
-    case::{FoundStatement, Role, Status, who, with_later_history},
+    case::{FoundStatement, Role, RowsOfFinding, Status, who, with_later_history},
     work_share::WorkShareDiagnosis,
 };
 use culprit_check_kit::test_support::{ScanFixture, findings};
@@ -116,8 +116,15 @@ fn text(sql: &str) -> DefinedQuery {
 fn case_of(finding: &Finding, sql: &str, seen: &[SeenWait]) -> DerivedCase {
     let measured = row(TelemetryStream::QueryRuntime, NativeRecordIdentity::Runtime(NativeIdentity::new("51-7")));
     let hour = DerivedWhen::measured("2026-11-13T10:00:00Z", "2026-11-13T11:00:00Z").unwrap();
-    let case = of_finding(finding, &finding.facts, Some(text(sql)), Some(measured), &hour, who::HEAVY_STATEMENT, seen)
-        .unwrap();
+    let case = of_finding(
+        finding,
+        &finding.facts,
+        RowsOfFinding::of_one(Some(text(sql)), Some(measured)),
+        &hour,
+        who::HEAVY_STATEMENT,
+        seen,
+    )
+    .unwrap();
     assert!(case.is_valid(), "{case:#?}");
     case
 }

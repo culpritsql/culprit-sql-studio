@@ -15,7 +15,7 @@ use culprit_model::{
     message,
     workload::{
         family::{StatementFamily, WorkExtent},
-        share::RecordedShare,
+        share::{RecordedShare, StorageWork},
     },
 };
 use culprit_protocol::{
@@ -26,10 +26,10 @@ use culprit_protocol::{
         DerivedCase, DerivedClaim, DerivedConfidence, DerivedImpact, DerivedWaiting, ListedMember,
         participants::{
             DerivedActor, DerivedHistoryMatch, DerivedHolding, DerivedInnerLock, DerivedNarrowing, DerivedPartProof,
-            DerivedParticipant, DerivedParticipantStatement as Statement, DerivedParticipants, DerivedRelation,
-            DerivedSharedWait, DerivedSighting, DerivedSmallHolders, DerivedStatement, DerivedStatementIdentity,
-            DerivedStatementProof, DerivedStatementSupport, DerivedUnproven, DerivedWaitBlocker, DerivedWaitEdge,
-            DerivedWhen, HeldAmount, HeldUnit, ResponsiblePart,
+            DerivedParticipant, DerivedParticipantStatement as Statement, DerivedParticipants, DerivedReason,
+            DerivedRelation, DerivedSharedWait, DerivedSighting, DerivedSmallHolders, DerivedStatement,
+            DerivedStatementIdentity, DerivedStatementProof, DerivedStatementSupport, DerivedUnproven,
+            DerivedWaitBlocker, DerivedWaitEdge, DerivedWhen, HeldAmount, HeldUnit, ResponsiblePart,
         },
     },
 };
@@ -540,7 +540,25 @@ fn support_message(support: &DerivedStatementSupport) -> Message {
         DerivedStatementSupport::OwnPlan => message!("view.case.support.own_plan"),
         DerivedStatementSupport::MeasuredWork => message!("view.case.support.measured_work"),
         DerivedStatementSupport::FoundByCheck => message!("view.case.support.found_by_check"),
+        DerivedStatementSupport::UsedStorage { used } => match used.work {
+            StorageWork::PagesRead => message!(
+                "view.case.support.read_from_storage",
+                own = MessageValue::Count(used.own),
+                listed = MessageValue::Count(used.listed)
+            ),
+            StorageWork::LogBytes => message!(
+                "view.case.support.wrote_to_log",
+                own = MessageValue::Bytes(used.own),
+                listed = MessageValue::Bytes(used.listed)
+            ),
+        },
     }
+}
+
+/// Whether all that is known about it is how much it needed of something that others needed too.
+pub(super) fn is_only_an_amount(known: &Statement) -> bool {
+    let is_amount = |reason: &DerivedReason| matches!(reason.why, DerivedStatementSupport::UsedStorage { .. });
+    matches!(known, Statement::Supported { support, .. } if support.iter().all(is_amount))
 }
 
 fn proof_message(proof: &DerivedStatementProof) -> Message {

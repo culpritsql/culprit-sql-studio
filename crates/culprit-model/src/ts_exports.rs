@@ -73,6 +73,8 @@ fn write_typescript(directory: &std::path::Path) -> Result<(), ts_rs::ExportErro
     crate::workload::sampled::SampledTime::export(&config)?;
     crate::workload::share::ShareOf::export(&config)?;
     crate::workload::share::WorkMeasure::export(&config)?;
+    crate::workload::share::StorageUse::export(&config)?;
+    crate::workload::share::StorageWork::export(&config)?;
     crate::workload::StatementTemporaryWork::export(&config)?;
     crate::workload::ParallelWorkerCounts::export(&config)?;
     crate::workload::StatementWorkBaseline::export(&config)?;

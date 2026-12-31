@@ -3,35 +3,32 @@
 use super::Pipeline;
 use crate::{Finding, Report, SnapshotDraft};
 use culprit_checks::{
-    case::{
-        self,
-        scan::{ScanEvidence, ScanRows},
-    },
+    case::{self, RowsOfFinding, scan::ScanRows},
     work_share::room::make_room,
 };
 use culprit_model::Result;
 use culprit_protocol::{
-    DiagnosticEvidenceRef, Look,
+    Look,
     blocking::SeenWait,
-    derived_diagnosis::{DefinedQuery, DerivedCase, participants::DerivedWhen, responsibility::Responsibility},
+    derived_diagnosis::{DerivedCase, participants::DerivedWhen, responsibility::Responsibility},
 };
 
 /// The case has the statement with its queries and shares, so the finding doesn't have them a second time. `seen` has the
 /// waits that polls saw in the time of the finding.
 pub(crate) fn with_its_case(
     mut finding: Finding,
-    text: Option<DefinedQuery>,
-    measured: Option<DiagnosticEvidenceRef>,
+    rows: RowsOfFinding,
     looked_at: &DerivedWhen,
     rule: Responsibility,
     seen: &[SeenWait],
 ) -> Result<(Finding, DerivedCase)> {
     make_room(&mut finding, &case::has_room_for);
-    let mut case = case::of_finding(&finding, &finding.facts.base, text, measured, looked_at, rule, seen)?;
+    let mut case = case::of_finding(&finding, &finding.facts.base, rows, looked_at, rule, seen)?;
     case.name_kept(seen.iter().map(|wait| &wait.capture));
     finding.facts.base.recorded_statement = None;
     finding.facts.base.query_part = None;
     finding.facts.base.query_share = None;
+    finding.facts.base.used_storage = Vec::new();
     Ok((finding, case))
 }
 
@@ -65,9 +62,9 @@ fn answered(
         settings: &snapshot.settings,
         grammar,
     };
-    let ScanEvidence { text, measured } = rows.evidence(finding, &finding.facts.base)?;
+    let shown = rows.evidence(finding, &finding.facts.base)?;
     // A scan looks once, so no poll saw anything for it.
-    let (mut answered, case) = with_its_case(finding.clone(), text, measured, &rows.looked_at(), rule, &[])?;
+    let (mut answered, case) = with_its_case(finding.clone(), shown, &rows.looked_at(), rule, &[])?;
     answered.facts.case = Some(Box::new(case));
     Ok(answered)
 }

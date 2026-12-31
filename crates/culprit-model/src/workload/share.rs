@@ -29,6 +29,32 @@ pub enum WorkMeasure {
     Wait { class: WaitClass },
 }
 
+/// The ways in which a source measures for each statement how much of the storage it needed.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[serde(rename_all = "kebab-case")]
+#[engine_owners(api = crate)]
+pub enum StorageWork {
+    PagesRead,
+    LogBytes,
+}
+
+/// How much one statement needed of the storage. `listed` is what all listed statements needed together. That's a part of
+/// what the storage did, because nobody lists every statement.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, crate::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = crate)]
+pub struct StorageUse {
+    pub work: StorageWork,
+    pub own: f64,
+    pub listed: f64,
+}
+
+impl StorageUse {
+    pub fn is_valid(&self) -> bool {
+        self.own > 0.0 && self.own <= self.listed && self.listed.is_finite()
+    }
+}
+
 impl WorkMeasure {
     pub const WITHOUT_WAITS: [Self; 10] = [
         Self::Elapsed,
