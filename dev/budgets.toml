@@ -73,9 +73,9 @@ unproven-shared-incidents = 0
 unscheduled-incidents = 2
 # Approved reads whose cost nobody can look up. The declaration of each one says so with `Cost::ApprovedUnmeasured` and the
 # reason. PostgreSQL, YugabyteDB, MySQL and MariaDB have none. A new read is measured before it's approved.
-approvals-without-numbers = 25
+approvals-without-numbers = 24
 # The same for the reads that only Azure answers. No server of our own can say what they cost.
-approvals-only-azure-can-measure = 10
+approvals-only-azure-can-measure = 11
 # Incidents and findings for which somebody is responsible and nothing that Culprit reads says who. A report says what is
 # missing. Each one is work to do, and none is left.
 unnamed-culprits = 0
@@ -213,6 +213,7 @@ unnamed-culprits = 0
 ]
 
 [loosened]
+approvals-only-azure-can-measure = { to = 11, reason = "The read of a cache entry's memory was among the others, although its statements only admit Azure. The sum of both counts stays the same." }
 approvals-without-numbers = { to = 25, reason = "SQL Server's are counted now, from its declarations. All of them were approved before, and nobody counted them until then." }
 guard-lines = { to = 18220, reason = "The engine isolation checks now follow transitive, target, build and test dependencies, check each product selection and verify ownership of the provider bindings (189 additional lines). The guard for changed rules goes on with what the last run of a pull request left. Before, a large one never got to its largest packages. And only culprit-checks may decide how far a cause is known. That guard and its tests are 72 lines. And only tests may switch on what leads past the usual start of an engine's adapter: 18 lines. And only culprit-checks and Core may build the answer to a case, so that no surface has a second one: 24 lines. And only an engine's adapter may build captures through Core: 32 lines. And nobody counts the rows of a capture by hand: 20 lines. And that guard has to know an empty value of each new type that a rule returns: one line. And one test needs somebody who makes a wait on a real server: two lines. And a digest that could confirm a guess withholds itself or has a reason not to, and only a surface writes for a reader: 134 lines. And the guard that silences the answers of an engine has to find them in that engine's own package: five lines. And an ID that somebody is shown never covers a digest, on which a hidden value could be guessed: 55 lines. And a handle of SQL Server, which holds a hash of a text with its values, always has the type that withholds it: 36 lines. And no stored sentence holds a finished text, because a masked copy hides it and with it the missing right: 71 lines. They go once the type of an argument allows nothing else. And boundary_driver_reads.py checks SQLite and ClickHouse too, boundary_sentences.py follows nested functions and tuple bindings, rule_mutation.py masks string literals, and shared_check_trial.py matches re-indented anchors: 150 lines." }
 one-engine-code = { to = 126, reason = "Only SQL Server names a request before it names a statement of it, so only its incidents go on from one to the other." }
