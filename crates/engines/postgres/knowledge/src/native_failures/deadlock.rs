@@ -1,6 +1,6 @@
 //! What PostgreSQL's log says of a deadlock: the processes, and the locks on which each waited for the next.
 use super::PostgresLogFailureObservation;
-use crate::family::server_log::{LogRecord, OwnDeadlock, native_identifier, native_text, process_id};
+use crate::family::server_log::{LogRecord, OwnDeadlock, native_identifier, native_text};
 use culprit_model::{
     Digest, EngineOwners, GrammarProfile, Result,
     i18n::Message,
@@ -15,7 +15,6 @@ use culprit_model::{
 use culprit_postgres_portable::{
     ID, PRIMARY_PRODUCT, PROFILE,
     plan::{
-        MAX_POSTGRES_DEADLOCK_EDGES,
         deadlocks::{DeadlockLogContext, parse_deadlock_details},
         postgres_deadlock_cycle_is_valid, postgres_log_lock_mode_is_valid,
     },
@@ -28,10 +27,6 @@ use ts_rs::TS;
 const MAX_LABEL_BYTES: usize = 1024;
 const MAX_STATEMENT_BYTES: usize = 64 * 1024;
 const MAX_GRAPH_BYTES: usize = 256 * 1024;
-
-fn is_process(value: &str) -> bool {
-    process_id(value) && value != "0"
-}
 
 /// Only native graph inputs are retained. Translated explanations and fixes are derived on read.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -59,34 +54,28 @@ impl PostgresLogDeadlock {
         }
     }
 
+    /// The log describes one closed circle, in which each process waits for one lock. So the circle says everything about
+    /// the numbers of the processes, and [`OwnDeadlock::fits`] says which of them is the victim.
     fn is_valid(&self) -> bool {
-        let participants: BTreeSet<_> = self.processes.iter().map(|process| process.process_id.as_str()).collect();
-        !self.processes.is_empty()
-            && self.processes.len() <= MAX_POSTGRES_DEADLOCK_EDGES
-            && participants.len() == self.processes.len()
-            && self.processes.iter().filter(|process| process.victim).count() <= 1
-            && self.processes.iter().all(|process| {
-                is_process(&process.process_id)
-                    && process.wait_mode.as_deref().is_none_or(postgres_log_lock_mode_is_valid)
-                    && process.statement.as_ref().is_none_or(|sql| process.victim && sql.len() <= MAX_STATEMENT_BYTES)
-            })
-            && self.resources.len() == self.processes.len()
+        let processes: BTreeSet<_> = self.processes.iter().map(|process| process.process_id.as_str()).collect();
+        let waits = self.resources.iter().map(|resource| (resource.waiter.as_str(), resource.holder.as_str()));
+        postgres_deadlock_cycle_is_valid(waits)
             && self.resources.iter().all(|resource| {
                 native_text(&resource.native_id, MAX_LABEL_BYTES)
                     && native_text(&resource.kind, 128)
                     && resource.relation.as_deref().is_none_or(|value| native_identifier(value, MAX_LABEL_BYTES))
-                    && participants.contains(resource.holder.as_str())
-                    && participants.contains(resource.waiter.as_str())
                     && postgres_log_lock_mode_is_valid(&resource.wait_mode)
             })
+            && processes.len() == self.processes.len()
+            && self.resources.len() == self.processes.len()
             && self.processes.iter().all(|process| {
-                let mut waits = self.resources.iter().filter(|resource| resource.waiter == process.process_id);
-                matches!((waits.next(), waits.next()), (Some(wait), None)
-                    if process.wait_mode.as_deref() == Some(wait.wait_mode.as_str()))
+                let wait = (Some(process.process_id.as_str()), process.wait_mode.as_deref());
+                process.statement.as_ref().is_none_or(|sql| sql.len() <= MAX_STATEMENT_BYTES)
+                    && self
+                        .resources
+                        .iter()
+                        .any(|lock| (Some(lock.waiter.as_str()), Some(lock.wait_mode.as_str())) == wait)
             })
-            && postgres_deadlock_cycle_is_valid(
-                self.resources.iter().map(|resource| (resource.waiter.as_str(), resource.holder.as_str())),
-            )
             && self.context_bytes() <= MAX_GRAPH_BYTES
     }
 

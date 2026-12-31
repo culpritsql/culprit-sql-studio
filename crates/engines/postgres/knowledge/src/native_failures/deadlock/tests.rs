@@ -4,7 +4,7 @@ use culprit_model::{
     native_failures::NativeFailureEvent,
     plan::{ActivityClient, REDACTION_VERSION},
 };
-use culprit_postgres_portable::plan::deadlocks::parse_deadlock_log;
+use culprit_postgres_portable::plan::{MAX_POSTGRES_DEADLOCK_EDGES, deadlocks::parse_deadlock_log};
 use serde_json::{Value, json};
 
 const DETAIL: &str = "Process 539 waits for ShareLock on transaction 838; blocked by process 545.\nProcess 545 waits for ShareLock on transaction 837; blocked by process 539.\nProcess 539: UPDATE customers SET id = id WHERE id = 1\nProcess 545: UPDATE orders SET id = id WHERE id = 1";
@@ -317,6 +317,70 @@ fn deadlock_graphs_keep_only_reported_participants_and_separately_attributed_sta
     assert!(!row.is_valid(), "error text cannot give an allocation failure a deadlock graph");
     row.deadlock = None;
     assert!(row.is_valid());
+}
+
+/// The longest statement that a failure from a server's log keeps.
+const LONGEST_STATEMENT: usize = 65_536;
+
+/// An archive can be damaged. A deadlock counts only if each part of it can be true.
+#[test]
+fn a_deadlock_with_a_part_that_cannot_be_true_is_refused() {
+    type Change = fn(&mut PostgresLogDeadlock);
+    let changes: [(&str, Change); 13] = [
+        ("a lock without a name", |graph| graph.resources[0].native_id.clear()),
+        ("a long name", |graph| graph.resources[0].native_id = "x".repeat(MAX_LABEL_BYTES + 1)),
+        ("a lock of no kind", |graph| graph.resources[1].kind.clear()),
+        ("a long kind", |graph| graph.resources[1].kind = "x".repeat(129)),
+        ("a table without a name", |graph| graph.resources[0].relation = Some(String::new())),
+        ("a table with a long name", |graph| graph.resources[0].relation = Some("x".repeat(MAX_LABEL_BYTES + 1))),
+        ("an unknown mode", |graph| {
+            graph.resources[1].wait_mode = "FutureLock".into();
+            graph.processes[1].wait_mode = Some("FutureLock".into());
+        }),
+        ("another mode than the lock", |graph| graph.processes[1].wait_mode = Some("ShareUpdateExclusiveLock".into())),
+        ("a process that waits for nothing", |graph| {
+            graph.processes[1].process_id = "546".into();
+            graph.processes[1].wait_mode = None;
+        }),
+        ("a process that isn't in the list", |graph| {
+            graph.processes.pop();
+        }),
+        ("a process that is there twice", |graph| {
+            let third = PostgresLogDeadlockResource {
+                holder: "600".into(),
+                waiter: "545".into(),
+                ..graph.resources[0].clone()
+            };
+            graph.resources[0].holder = "545".into();
+            graph.resources[1].waiter = "600".into();
+            graph.resources.push(third);
+            graph.processes.push(graph.processes[1].clone());
+        }),
+        ("a long statement", |graph| {
+            graph.processes[0].statement = Some("x".repeat(LONGEST_STATEMENT + 1));
+        }),
+        ("no process", |graph| {
+            graph.processes.clear();
+            graph.resources.clear();
+        }),
+    ];
+    let whole = deadlock().deadlock.unwrap();
+    assert!(whole.is_valid());
+    for (what, change) in changes {
+        let mut graph = whole.clone();
+        change(&mut graph);
+        assert!(!graph.is_valid(), "{what}");
+    }
+    let mut longest = whole;
+    longest.resources[0].native_id = "x".repeat(MAX_LABEL_BYTES);
+    longest.resources[0].kind = "x".repeat(128);
+    longest.processes[0].statement = Some("x".repeat(LONGEST_STATEMENT));
+    assert!(longest.is_valid());
+
+    let mut row = deadlock();
+    let processes = &mut row.deadlock.as_mut().unwrap().processes;
+    processes[1].statement = processes[0].statement.clone();
+    assert!(!row.is_valid(), "the log has the statement of the failed session only");
 }
 
 #[test]
