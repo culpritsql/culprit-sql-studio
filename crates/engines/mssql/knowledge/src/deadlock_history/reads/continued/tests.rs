@@ -915,6 +915,20 @@ async fn somebody_who_looks_waits_for_the_newest_deadlocks_and_for_no_older_ones
     assert!(took < Duration::from_millis(2_500), "{took:?} for {} deadlocks", found.events.len());
 }
 
+/// There was one every ten seconds. The first round also brings some that lie before a part that nobody has read yet.
+#[tokio::test]
+async fn somebody_who_looks_gets_as_many_deadlocks_as_wanted_without_a_gap_between_them() {
+    for wanted in [5, 20] {
+        let mut polls = Polls::new();
+        polls.server.returning = Duration::from_millis(25);
+        polls.storm(TimeDelta::minutes(50), 300, 1);
+        let (found, _) = somebody_looks(&mut polls.server, wanted).await;
+        let Some(UnreadLog::Before { time }) = &found.unread else { panic!("{:?}", found.unread) };
+        let without_a_gap = found.events.iter().filter(|event| at(&event.at) >= at(time)).count();
+        assert!(without_a_gap >= wanted, "{without_a_gap} of {wanted} since {time}");
+    }
+}
+
 #[tokio::test]
 async fn somebody_who_wants_more_deadlocks_than_there_is_time_for_waits_for_six_rounds() {
     let mut polls = Polls::new();
