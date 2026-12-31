@@ -352,7 +352,7 @@ async fn two_connections_to_one_database_do_not_write_over_the_reason_of_each_ot
     }
 }
 
-fn server(name: &str, start: Option<String>) -> SourcePartition {
+pub(super) fn server(name: &str, start: Option<String>) -> SourcePartition {
     SourcePartition::InstanceLocal {
         member: Some(SharedResourceIdentity {
             engine: culprit_model::EngineId::from_static("mssql"),

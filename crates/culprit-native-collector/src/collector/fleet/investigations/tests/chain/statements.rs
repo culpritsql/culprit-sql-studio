@@ -19,7 +19,7 @@ use tokio_util::sync::CancellationToken;
 
 const STATEMENTS: &str = "fixture.blocking-statements";
 
-async fn both_questions() -> Runtime {
+pub(in crate::collector::fleet::investigations::tests) async fn both_questions() -> Runtime {
     waiting_for_lock("020000004B6C2D11").await
 }
 

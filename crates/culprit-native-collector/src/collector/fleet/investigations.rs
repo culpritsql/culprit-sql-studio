@@ -114,7 +114,13 @@ impl Investigations {
             && let (Some(source), Some(revision)) = (&result.source, route)
             && RouteBindings::accepts_source(source)
         {
-            self.bindings.observe(&job.target, source, revision)?;
+            // Only a poll knows who was connected. If a regular read took its place, a question about a session that waits
+            // for its turn would find no way any more.
+            if self.bindings.get(&job.target).is_some_and(|bound| bound.stays_after(source)) {
+                self.bindings.answered(&job.target, source);
+            } else {
+                self.bindings.observe(&job.target, source, revision)?;
+            }
         }
         Ok(())
     }

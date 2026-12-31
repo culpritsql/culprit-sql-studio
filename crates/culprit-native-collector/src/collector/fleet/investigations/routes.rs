@@ -15,7 +15,7 @@ use culprit_model::{ErrorCode, Result};
 use culprit_model::{error_detail::CollectionStop, time::ObservationBounds};
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionTarget, DiagnosticEvidenceRef, LocalResourceReadScope,
-    QueryIdGeneration, SourcePartition, TelemetryStream, collector_fleet::DiagnosticAnalysisIssue,
+    NativeReadContext, QueryIdGeneration, SourcePartition, TelemetryStream, collector_fleet::DiagnosticAnalysisIssue,
     diagnostic_revision::RevisionEpisode, source_read::SameAs,
 };
 use std::{
@@ -138,6 +138,20 @@ impl RouteBinding {
         let reached = |until: &str| ObservationBounds::new(at, until).is_some();
         self.answered_until.as_deref().is_some_and(reached)
             || self.source.source_read_context().is_ok_and(|context| reached(&context.observed_until))
+    }
+
+    /// Whether a poll found this way, and a later regular read of the same server and role came back over it.
+    pub fn stays_after(&self, read: &CollectionDescription) -> bool {
+        self.source.observation.activity().is_some()
+            && read.observation.activity().is_none()
+            && !RouteBindings::recorded_baseline(read)
+            && self.came_before(read).is_some()
+    }
+
+    /// What a later read of the same server says about itself.
+    fn came_before(&self, read: &CollectionDescription) -> Option<NativeReadContext> {
+        let (bound, current) = (self.source.source_read_context().ok()?, read.source_read_context().ok()?);
+        current.matches_earlier_scope(&bound).then_some(current)
     }
 
     /// Whether a poll failed without a sign that another server may answer now. Such a sign is a server that can't be
@@ -270,9 +284,7 @@ impl RouteBindings {
     /// A follow-up that came back over the bound route says as well as a poll that the same source still answers there.
     pub(super) fn answered(&mut self, target: &str, source: &CollectionDescription) {
         let Some(binding) = self.routes.get_mut(target) else { return };
-        if let (Ok(bound), Ok(current)) = (binding.source.source_read_context(), source.source_read_context())
-            && current.matches_earlier_scope(&bound)
-        {
+        if let Some(current) = binding.came_before(source) {
             binding.answered_until = Some(current.observed_until);
         }
     }
