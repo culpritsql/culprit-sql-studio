@@ -1402,11 +1402,11 @@ are enrolled. A bounded safety policy is distinct from measured native CPU, I/O 
 unqualified, retired, conflicting or unavailable profiles remain coverage gaps; a small fixture or a returned-row
 cap never promotes one. The same policy applies to every provider, including injected registrations.
 
-The current built-in Standard baselines include Activity and Settings on MySQL 8.4 and MariaDB 11.8, and on the
-releases of PostgreSQL in the table below. On YugabyteDB they include Activity.
+The current built-in Standard baselines include Activity and Settings on PostgreSQL, MySQL and MariaDB. On YugabyteDB
+they include Activity.
 
-On PostgreSQL and YugabyteDB, a read that the collector starts by itself goes to every release, also to one that is
-newer than Culprit. Such a server gets the statements of the newest release in the table and the limits of the nearest one that was measured.
+On PostgreSQL, YugabyteDB, MySQL and MariaDB, a read that the collector starts by itself goes to every release, also to one
+that is newer than Culprit. Such a server gets the statements of the newest release in the table and the limits of the nearest one that was measured.
 A read that would cost more than its limits stops. Two kinds of reads leave servers out: those that need something that
 came with a later release, and those whose cost nobody has measured. On the other engines, a read goes only to the
 releases that it was run on: it was complete there, it named the same rows as on the others, and its cost was measured.
@@ -1458,21 +1458,21 @@ PostgreSQL 14 and later bring one, and an upgraded server that still has an olde
 Versions 1.9 and 1.10 don't say since when the server has counted a statement. It may then have been evicted and come
 back between two reads, so its work in between is at least the difference.
 
-| Read | MySQL 8.0 | MySQL 8.4 | MariaDB 10.6 from 10.6.19 | MariaDB 10.11 from 10.11.9 | MariaDB 11.8 |
-|---|---|---|---|---|---|
-| `mysql.activity` | yes | yes | yes | yes | yes |
-| `mysql.blocking` | yes | yes | yes | yes | yes |
-| `mysql.metadata-lock-context` | yes | yes | yes | yes | yes |
-| `mysql.deadlock-history` | yes | yes | yes | yes | yes |
-| `mysql.settings` | yes | yes | yes | yes | yes |
-| `mysql.group-replication` | yes | yes | no | no | no |
-| `mysql.group-member-log` | from 8.0.22 | yes | no | no | no |
-| `mysql.current-request-work` | yes | yes | yes | yes | yes |
-| `mysql.tables` | yes | yes | yes | yes | yes |
-| `mysql.indexes` | yes | yes | yes | yes | yes |
+| Read | MySQL 8.0 | MySQL 8.4 | MySQL 9.7 | MariaDB 10.6 from 10.6.19 | MariaDB 10.11 from 10.11.9 | MariaDB 11.4 from 11.4.3 | MariaDB 11.8 | MariaDB 12.3 |
+|---|---|---|---|---|---|---|---|---|
+| `mysql.activity` | yes | yes | yes | yes | yes | yes | yes | yes |
+| `mysql.blocking` | yes | yes | yes | yes | yes | yes | yes | yes |
+| `mysql.metadata-lock-context` | yes | yes | yes | yes | yes | yes | yes | yes |
+| `mysql.deadlock-history` | yes | yes | yes | yes | yes | yes | yes | yes |
+| `mysql.settings` | yes | yes | yes | yes | yes | yes | yes | yes |
+| `mysql.group-replication` | yes | yes | yes | no | no | no | no | no |
+| `mysql.group-member-log` | from 8.0.22 | yes | yes | no | no | no | no | no |
+| `mysql.current-request-work` | yes | yes | yes | yes | yes | yes | yes | yes |
+| `mysql.tables` | yes | yes | yes | yes | yes | yes | yes | yes |
+| `mysql.indexes` | yes | yes | yes | yes | yes | yes | yes | yes |
 
-Earlier versions of MariaDB 10.6 and 10.11 don't have `server_uid`, which tells one server from another, so they are
-refused.
+Earlier versions of MariaDB 10.6, 10.11 and 11.4 don't have `server_uid`, which tells one server from another, so they are
+refused. So are releases older than those in the table.
 
 | Read | YugabyteDB 2025.2 | YugabyteDB 2026.1 |
 |---|---|---|

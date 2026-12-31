@@ -6,7 +6,7 @@ use crate::{
 };
 use culprit_mysql_knowledge::activity::MysqlActivityPoint;
 #[cfg(test)]
-use culprit_mysql_knowledge::reads::capture::profile::measured;
+use culprit_mysql_knowledge::reads::capture::profile::Approved;
 use culprit_protocol::connection::ConnectionSpec;
 #[cfg(test)]
 use culprit_protocol::{CollectionReadFields, SourcePartition};
@@ -264,7 +264,7 @@ fn admitted(reader: &mut ActivityReader<Read>) {
         },
     }));
     reader.connector = Arc::new(
-        reader.connector.with_profile(NativeProfile::builtin(guard, || Ok(true)).approved_for(measured::EVERY)),
+        reader.connector.with_profile(NativeProfile::builtin(guard, || Ok(true)).approved_for(Approved::EVERY)),
     );
 }
 

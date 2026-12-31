@@ -3,7 +3,7 @@
 use crate::{
     blocking_capture::BlockingDetail,
     paged_capture::MysqlSnapshotKind,
-    reads::capture::{member_log::MemberLog, profile::Releases, recipes::Server},
+    reads::capture::{member_log::MemberLog, profile::Approved, recipes::Server},
     resource_discovery::InstanceRead,
 };
 use culprit_model::{ActivityKey, NativeIdentity, Result, SharedResourceIdentity};
@@ -45,8 +45,8 @@ pub struct ReadDeclaration {
     pub version: u32,
     pub purpose: culprit_protocol::RecipePurpose,
     pub kind: ReadKind,
-    /// The releases on which the built-in safety policy covers this read. It signs the statements of each of them.
-    pub approved: Releases,
+    /// The releases on which the built-in safety policy covers this read. It signs the statements of each one that is known.
+    pub approved: Approved,
     pub(crate) limit: fn(&CollectionBudget) -> CollectionBudget,
     /// What the login needs. A refusal names it.
     pub rights: &'static [culprit_model::error::DeclaredRight],
@@ -111,7 +111,7 @@ impl CaptureSelection {
     }
 
     /// The releases that a built-in profile may read this on. None if no profile covers it.
-    pub fn approved(&self) -> Releases {
+    pub fn approved(&self) -> Approved {
         self.kind().declared().approved
     }
 

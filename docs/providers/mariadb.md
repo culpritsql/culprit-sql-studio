@@ -143,7 +143,7 @@ The profile keeps only groups with waiting requests or a stalled worker, up to 5
 
 ## Verification
 
-Verified across **MariaDB 10.5.29, 10.6.28, 10.11 and 11.8**—exercising `performance_schema` on and off, `mysql.slow_log` + `userstat` fallback, `ANALYZE FORMAT=JSON` plans, `IGNORED` indexes, blocking chains, InnoDB deadlocks and `SHOW ANALYZE` live progress.
+Verified across **MariaDB 10.5.29, 10.6.28, 10.11, 11.8 and 12.3**—exercising `performance_schema` on and off, `mysql.slow_log` + `userstat` fallback, `ANALYZE FORMAT=JSON` plans, `IGNORED` indexes, blocking chains, InnoDB deadlocks and `SHOW ANALYZE` live progress.
 
 - Reproducible Docker fixture: [`dev/mysql/README.md`](../../dev/mysql/README.md)
 - Declared MySQL/MariaDB sources: [`culprit-mysql/src/sources.rs`](../../crates/engines/mysql/provider/src/sources.rs)

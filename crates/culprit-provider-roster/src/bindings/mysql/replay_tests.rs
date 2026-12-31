@@ -51,9 +51,16 @@ use culprit_read::{
 };
 use std::{collections::BTreeSet, sync::Arc, time::Duration};
 
-/// One of each release that a read can have an approval for.
-const VERSIONS: [&str; 5] =
-    ["8.0.46", "8.4.13", "10.6.28-MariaDB-ubu2204", "10.11.20-MariaDB-ubu2204", "11.8.9-MariaDB-ubu2404"];
+/// The oldest and the newest release that a read can have an approval for, and those between them whose cost was measured.
+const VERSIONS: [&str; 7] = [
+    "8.0.46",
+    "8.4.13",
+    "9.7.1",
+    "10.6.28-MariaDB-ubu2204",
+    "10.11.20-MariaDB-ubu2204",
+    "11.8.9-MariaDB-ubu2404",
+    "12.3.2-MariaDB-ubu2404",
+];
 
 #[derive(Clone, Copy)]
 struct Host {

@@ -9,7 +9,7 @@ use super::{
     instance::{InstanceQuery, NativeFailures, SessionMemory},
     member_log::MemberLog,
     paged,
-    profile::measured,
+    profile::Approved,
     progress,
     runtime_distributions::RuntimeDistributions,
     settings_profile, thread_pool,
@@ -68,35 +68,35 @@ macro_rules! reads {
 
 // Recipe ID and version, purpose, read, the releases that the built-in safety policy covers, budget, rights, statements.
 reads! {
-    "mysql.activity", 6, Baseline, [ReadKind::Activity], measured::EVERY, activity::bounded_budget, rights::EVERY_SESSION, statements::activity;
-    "mysql.blocking", 5, Investigation, [ReadKind::Blocking], measured::EVERY, blocking::bounded_budget, rights::EVERY_SESSION, statements::blocking;
-    "mysql.metadata-lock-context", 5, Investigation, [ReadKind::MetadataLocks], measured::EVERY, blocking::metadata_budget, rights::EVERY_SESSION, statements::metadata_locks;
-    "mysql.deadlock-history", 3, Baseline, [ReadKind::DeadlockHistory], measured::EVERY, DeadlockHistory::budget, rights::PROCESS, statements::deadlocks;
-    "mysql.statement-counters", 3, Baseline, [Snapshot(StatementCounters)], measured::NONE, paged::ordinary_budget, rights::INSTRUMENTS, paged::statements::declared;
-    "mysql.operational", 7, Baseline, [Snapshot(Operational)], measured::NONE, paged::ordinary_budget, rights::COUNTERS, paged::statements::declared;
-    "mysql.replication", 2, Baseline, [Snapshot(Replication)], measured::NONE, paged::ordinary_budget, rights::REPLICATION, paged::statements::declared;
-    "mysql.settings", 2, Baseline, [Snapshot(Settings)], measured::EVERY, settings_profile::bounded_budget, rights::OPEN, paged::statements::declared;
-    "mysql.native-failures", 1, Baseline, [Instance(InstanceRead::NativeFailures)], measured::NONE, NativeFailures::budget, rights::INSTRUMENTS, statements::error_log;
-    "mysql.runtime-distributions", 1, Investigation, [ReadKind::RuntimeDistributions], measured::NONE, RuntimeDistributions::budget, rights::INSTRUMENTS, statements::runtime_distributions;
-    "mysql.session-memory", 1, Investigation, [Instance(InstanceRead::SessionMemory)], measured::NONE, SessionMemory::budget, rights::INSTRUMENTS, statements::session_memory;
-    "mysql.group-replication", 2, Baseline, [Instance(InstanceRead::GroupReplication)], measured::MYSQL, GroupReplication::budget, rights::INSTRUMENTS, statements::group_replication;
-    "mysql.group-member-log", 1, Investigation, [ReadKind::GroupMemberLog], measured::MYSQL_ERROR_LOG, MemberLog::budget, rights::INSTRUMENTS, statements::member_log;
-    "mariadb.galera", 1, Baseline, [Instance(InstanceRead::Galera)], measured::NONE, Galera::budget, rights::OPEN, statements::galera;
-    "mariadb.thread-pool", 2, Baseline, [Instance(InstanceRead::ThreadPool)], measured::NONE, ThreadPool::budget, rights::PROCESS, statements::thread_pool;
-    "mysql.jobs", 1, Investigation, [ReadKind::Jobs], measured::NONE, ScheduledEvents::budget, rights::EVENTS, statements::jobs;
-    "mysql.current-request-work", 3, Investigation, [ReadKind::CurrentRequestWork], measured::EVERY, progress::bounded_budget, rights::INSTRUMENTS, statements::current_request;
-    "mysql.statement-definitions", 3, Investigation, [Snapshot(StatementDefinitions)], measured::NONE, CollectionBudget::clone, rights::INSTRUMENTS, paged::statements::declared;
-    "mysql.cleanup", 2, Investigation, [Snapshot(Cleanup)], measured::NONE, CollectionBudget::clone, rights::PROCESS, paged::statements::declared;
-    "mysql.tables", 2, Baseline, [Snapshot(Catalog(Kind::Tables))], measured::EVERY, paged::catalog_budget, rights::TABLES, paged::statements::declared;
-    "mysql.indexes", 2, Baseline, [Snapshot(Catalog(Kind::Indexes))], measured::EVERY, paged::catalog_budget, rights::TABLES, paged::statements::declared;
-    "mysql.columns", 1, Investigation, [Snapshot(Catalog(Kind::Columns))], measured::NONE, CollectionBudget::clone, rights::TABLES, paged::statements::declared;
-    "mysql.foreign-keys", 1, Investigation, [Snapshot(Catalog(Kind::ForeignKeys))], measured::NONE, CollectionBudget::clone, rights::FOREIGN_KEYS, paged::statements::declared;
-    "mysql.check-constraints", 1, Investigation, [Snapshot(Catalog(Kind::Checks))], measured::NONE, CollectionBudget::clone, rights::TABLES, paged::statements::declared;
-    "mysql.objects", 1, Investigation, [Snapshot(Catalog(Kind::Objects))], measured::NONE, CollectionBudget::clone, rights::ROUTINES, paged::statements::declared;
-    "mysql.triggers", 1, Investigation, [Snapshot(Catalog(Kind::Triggers))], measured::NONE, CollectionBudget::clone, rights::TRIGGERS, paged::statements::declared;
-    "mysql.partitions", 1, Investigation, [Snapshot(Catalog(Kind::Partitions))], measured::NONE, CollectionBudget::clone, rights::TABLES, paged::statements::declared;
-    "mysql.statistics", 2, Investigation, [Snapshot(Catalog(Kind::Statistics))] or [Snapshot(Catalog(Kind::Histograms))], measured::NONE, CollectionBudget::clone, rights::TABLES, paged::statements::declared;
-    "mysql.sequences", 1, Baseline, [Snapshot(Catalog(Kind::Sequences))], measured::NONE, paged::sequences_budget, rights::TABLES, paged::statements::declared;
+    "mysql.activity", 6, Baseline, [ReadKind::Activity], Approved::EVERY, activity::bounded_budget, rights::EVERY_SESSION, statements::activity;
+    "mysql.blocking", 5, Investigation, [ReadKind::Blocking], Approved::EVERY, blocking::bounded_budget, rights::EVERY_SESSION, statements::blocking;
+    "mysql.metadata-lock-context", 5, Investigation, [ReadKind::MetadataLocks], Approved::EVERY, blocking::metadata_budget, rights::EVERY_SESSION, statements::metadata_locks;
+    "mysql.deadlock-history", 3, Baseline, [ReadKind::DeadlockHistory], Approved::EVERY, DeadlockHistory::budget, rights::PROCESS, statements::deadlocks;
+    "mysql.statement-counters", 3, Baseline, [Snapshot(StatementCounters)], Approved::NONE, paged::ordinary_budget, rights::INSTRUMENTS, paged::statements::declared;
+    "mysql.operational", 7, Baseline, [Snapshot(Operational)], Approved::NONE, paged::ordinary_budget, rights::COUNTERS, paged::statements::declared;
+    "mysql.replication", 2, Baseline, [Snapshot(Replication)], Approved::NONE, paged::ordinary_budget, rights::REPLICATION, paged::statements::declared;
+    "mysql.settings", 2, Baseline, [Snapshot(Settings)], Approved::EVERY, settings_profile::bounded_budget, rights::OPEN, paged::statements::declared;
+    "mysql.native-failures", 1, Baseline, [Instance(InstanceRead::NativeFailures)], Approved::NONE, NativeFailures::budget, rights::INSTRUMENTS, statements::error_log;
+    "mysql.runtime-distributions", 1, Investigation, [ReadKind::RuntimeDistributions], Approved::NONE, RuntimeDistributions::budget, rights::INSTRUMENTS, statements::runtime_distributions;
+    "mysql.session-memory", 1, Investigation, [Instance(InstanceRead::SessionMemory)], Approved::NONE, SessionMemory::budget, rights::INSTRUMENTS, statements::session_memory;
+    "mysql.group-replication", 2, Baseline, [Instance(InstanceRead::GroupReplication)], Approved::MYSQL, GroupReplication::budget, rights::INSTRUMENTS, statements::group_replication;
+    "mysql.group-member-log", 1, Investigation, [ReadKind::GroupMemberLog], Approved::MYSQL_ERROR_LOG, MemberLog::budget, rights::INSTRUMENTS, statements::member_log;
+    "mariadb.galera", 1, Baseline, [Instance(InstanceRead::Galera)], Approved::NONE, Galera::budget, rights::OPEN, statements::galera;
+    "mariadb.thread-pool", 2, Baseline, [Instance(InstanceRead::ThreadPool)], Approved::NONE, ThreadPool::budget, rights::PROCESS, statements::thread_pool;
+    "mysql.jobs", 1, Investigation, [ReadKind::Jobs], Approved::NONE, ScheduledEvents::budget, rights::EVENTS, statements::jobs;
+    "mysql.current-request-work", 3, Investigation, [ReadKind::CurrentRequestWork], Approved::EVERY, progress::bounded_budget, rights::INSTRUMENTS, statements::current_request;
+    "mysql.statement-definitions", 3, Investigation, [Snapshot(StatementDefinitions)], Approved::NONE, CollectionBudget::clone, rights::INSTRUMENTS, paged::statements::declared;
+    "mysql.cleanup", 2, Investigation, [Snapshot(Cleanup)], Approved::NONE, CollectionBudget::clone, rights::PROCESS, paged::statements::declared;
+    "mysql.tables", 2, Baseline, [Snapshot(Catalog(Kind::Tables))], Approved::EVERY, paged::catalog_budget, rights::TABLES, paged::statements::declared;
+    "mysql.indexes", 2, Baseline, [Snapshot(Catalog(Kind::Indexes))], Approved::EVERY, paged::catalog_budget, rights::TABLES, paged::statements::declared;
+    "mysql.columns", 1, Investigation, [Snapshot(Catalog(Kind::Columns))], Approved::NONE, CollectionBudget::clone, rights::TABLES, paged::statements::declared;
+    "mysql.foreign-keys", 1, Investigation, [Snapshot(Catalog(Kind::ForeignKeys))], Approved::NONE, CollectionBudget::clone, rights::FOREIGN_KEYS, paged::statements::declared;
+    "mysql.check-constraints", 1, Investigation, [Snapshot(Catalog(Kind::Checks))], Approved::NONE, CollectionBudget::clone, rights::TABLES, paged::statements::declared;
+    "mysql.objects", 1, Investigation, [Snapshot(Catalog(Kind::Objects))], Approved::NONE, CollectionBudget::clone, rights::ROUTINES, paged::statements::declared;
+    "mysql.triggers", 1, Investigation, [Snapshot(Catalog(Kind::Triggers))], Approved::NONE, CollectionBudget::clone, rights::TRIGGERS, paged::statements::declared;
+    "mysql.partitions", 1, Investigation, [Snapshot(Catalog(Kind::Partitions))], Approved::NONE, CollectionBudget::clone, rights::TABLES, paged::statements::declared;
+    "mysql.statistics", 2, Investigation, [Snapshot(Catalog(Kind::Statistics))] or [Snapshot(Catalog(Kind::Histograms))], Approved::NONE, CollectionBudget::clone, rights::TABLES, paged::statements::declared;
+    "mysql.sequences", 1, Baseline, [Snapshot(Catalog(Kind::Sequences))], Approved::NONE, paged::sequences_budget, rights::TABLES, paged::statements::declared;
 }
 
 impl ReadDeclaration {
@@ -105,12 +105,11 @@ impl ReadDeclaration {
         (self.statements)(self, server)
     }
 
-    /// Everything that the read can send to any release that Culprit was tested with.
+    /// Everything that the read can send to any release that the statements are written for.
     pub fn every_statement(&self) -> Result<Vec<String>> {
-        let sent = measured::EVERY.iter().map(|release| {
-            let version = release.first_version();
-            self.statements(Server { flavor: release.flavor(), version: &version })
-        });
+        let sent = Approved::EVERY
+            .known()
+            .map(|release| self.statements(Server { flavor: release.flavor, version: &release.first_version }));
         Ok(sent.collect::<Result<Vec<_>>>()?.concat())
     }
 
@@ -119,15 +118,15 @@ impl ReadDeclaration {
         !self.approved.is_empty()
     }
 
-    /// What the built-in safety policy signs: the statements for each approved release.
+    /// What the built-in safety policy signs: the statements for each approved release that is known.
     pub fn guarded_templates(&self) -> Result<Vec<String>> {
         if !self.is_guarded() {
             return Err(crate::invalid());
         }
         let mut templates = Vec::new();
-        for release in self.approved {
-            let version = release.first_version();
-            for statement in self.statements(Server { flavor: release.flavor(), version: &version })? {
+        for release in self.approved.known() {
+            let server = Server { flavor: release.flavor, version: &release.first_version };
+            for statement in self.statements(server)? {
                 if !templates.contains(&statement) {
                     templates.push(statement);
                 }

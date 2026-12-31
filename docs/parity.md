@@ -10,7 +10,7 @@ Culprit runs one analysis pipeline, workspace model, execution-plan viewer, migr
 | [PostgreSQL](providers/postgres.md) | PostgreSQL 15–19, Amazon RDS, Aurora and Azure Flexible Server | `pg_stat_statements`, catalog and I/O views, `EXPLAIN`, `hypopg` and JSON/CSV logs |
 | [TimescaleDB](providers/timescale.md) | PostgreSQL connection; `timescaledb` detected automatically | PostgreSQL sources plus logical hypertable storage, chunk compression and background job views |
 | [YugabyteDB](providers/yugabyte.md) | Dedicated `yugabyte://` / YSQL over DocDB provider | Native YSQL/DocDB RPC counters, `DIST` plans, `yb_pg_stat_plans`, ASH and tablet metadata |
-| [MySQL](providers/mysql.md) | MySQL 5.7–8.4, Amazon RDS, Aurora and Azure Flexible Server | `performance_schema` digests and histograms, `sys`, JSON/tree `EXPLAIN` and slow query log |
+| [MySQL](providers/mysql.md) | MySQL 5.7–9.7, Amazon RDS, Aurora and Azure Flexible Server | `performance_schema` digests and histograms, `sys`, JSON/tree `EXPLAIN` and slow query log |
 | [MariaDB](providers/mariadb.md) | MySQL / MariaDB connection; MariaDB detected automatically | `performance_schema`, `slow_log` table, `userstat`, `ANALYZE FORMAT=JSON` and Galera status |
 | [ClickHouse](providers/clickhouse.md) | ClickHouse HTTP(S), one database and node per source | Logged initial queries, MergeTree parts and merges, mutations, replication and insert failures |
 | [SQLite](providers/sqlite.md) | Local read-only SQLite file (`query_only`) | Catalog pragmas, bounded `dbstat`, `sqlite_stat1`, `EXPLAIN QUERY PLAN` and framework query logs |

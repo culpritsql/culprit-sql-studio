@@ -2,7 +2,7 @@
 
 [Engine parity](../parity.md)
 
-Culprit inspects self-hosted MySQL (5.7–8.4), Amazon RDS for MySQL, Amazon Aurora MySQL, Azure Database for MySQL Flexible Server and Google Cloud SQL using `performance_schema`, `sys`, `information_schema` and `EXPLAIN`. When `performance_schema` digests are disabled, a readable `mysql.slow_log` table supplies a no-restart workload fallback. [MariaDB](mariadb.md) shares the wire transport with its own dedicated plan, statistics and Galera handling.
+Culprit inspects self-hosted MySQL (5.7–9.7), Amazon RDS for MySQL, Amazon Aurora MySQL, Azure Database for MySQL Flexible Server and Google Cloud SQL using `performance_schema`, `sys`, `information_schema` and `EXPLAIN`. When `performance_schema` digests are disabled, a readable `mysql.slow_log` table supplies a no-restart workload fallback. [MariaDB](mariadb.md) shares the wire transport with its own dedicated plan, statistics and Galera handling.
 
 ## Connecting
 

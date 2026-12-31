@@ -18,7 +18,7 @@ use crate::{
             blocking::tests::{edge, only_numbers, row_edge, updating, waiter, without_the_list},
             events::tests::STATUS,
             paged::PagedRead,
-            profile::{CaptureHost, CaptureProfile, Release, Releases, check_release},
+            profile::{CaptureHost, CaptureProfile, check_release},
             progress::test_support as request,
         },
         native::{
@@ -49,7 +49,7 @@ use culprit_protocol::{
     list_parts::Took,
     request_work::RequestOrigin,
 };
-use std::{collections::BTreeSet, slice::from_ref, sync::Arc, time::Duration};
+use std::{collections::BTreeSet, sync::Arc, time::Duration};
 
 mod measured_cost;
 
@@ -57,8 +57,17 @@ const AT: &str = request::POINT;
 const FIRST_SEEN_US: u64 = 1_500_000_000_000_000;
 /// What is left of a question about a lock after the driver has set up its session.
 const LOCK_QUERIES: u32 = blocking::MAX_QUERIES - SESSION_SETUP_QUERIES;
-const VERSIONS: [&str; 7] =
-    ["8.4.6", "11.8.9-MariaDB", "5.7.44", "10.6.18-MariaDB", "8.0.46", "10.6.24-MariaDB", "10.11.15-MariaDB"];
+const VERSIONS: [&str; 9] = [
+    "8.4.6",
+    "11.8.9-MariaDB",
+    "5.7.44",
+    "10.6.18-MariaDB",
+    "8.0.46",
+    "10.6.24-MariaDB",
+    "10.11.15-MariaDB",
+    "9.7.1",
+    "12.3.2-MariaDB",
+];
 
 #[derive(Clone, Copy, Default)]
 struct Host {
@@ -1029,10 +1038,9 @@ fn a_question_about_a_lock_is_no_regular_read_and_has_a_limit_of_its_own() {
 fn an_approved_read_that_opens_incidents_covers_every_release_that_has_what_it_asks_for() {
     for (id, kinds) in &DECLARED_READS.questions.opening_reads() {
         let read = DECLARED.iter().find(|read| read.id == *id).unwrap_or_else(|| panic!("nobody declares {id}"));
-        for release in measured::EVERY.iter().filter(|_| read.is_guarded()) {
-            let first = release.first_version();
+        for release in Approved::EVERY.known().filter(|_| read.is_guarded()) {
             // A release that got something in one of its versions has it.
-            let (numbers, version) = first.rsplit_once('.').unwrap();
+            let (numbers, version) = release.first_version.rsplit_once('.').unwrap();
             let suffix = version.trim_start_matches(|letter: char| letter.is_ascii_digit());
             let version: &'static str = format!("{numbers}.99{suffix}").leak();
             let server = server::Server { version, is_replica: false, troubles: server::Troubles::None };
@@ -1042,7 +1050,7 @@ fn an_approved_read_that_opens_incidents_covers_every_release_that_has_what_it_a
                 Instance(kind) => instance_reads(&platform).contains(&kind),
                 _ => true,
             };
-            let is_approved = check_release(read.approved, release.flavor(), version).is_ok();
+            let is_approved = check_release(read.approved, release.flavor, version).is_ok();
             assert_eq!(is_approved, is_there, "{id} on {version}, which opens {kinds:?}");
         }
     }
@@ -1053,10 +1061,10 @@ fn an_approved_read_that_opens_incidents_covers_every_release_that_has_what_it_a
 fn the_scripted_server_answers_every_statement_of_the_reads_that_a_schedule_can_have() {
     let mut unanswered = std::collections::BTreeMap::<_, BTreeSet<_>>::new();
     for read in DECLARED.iter().filter(|read| read.purpose == RecipePurpose::Baseline) {
-        for release in measured::EVERY {
-            let version: &'static str = release.first_version().leak();
+        for release in Approved::EVERY.known() {
+            let version: &'static str = release.first_version.leak();
             let server = server::Server { version, is_replica: false, troubles: server::Troubles::None };
-            for sql in read.statements(Server { flavor: release.flavor(), version }).unwrap() {
+            for sql in read.statements(Server { flavor: release.flavor, version }).unwrap() {
                 if server.answer(&sql, server::Moment::default()).is_none() {
                     unanswered.entry(sql).or_default().insert(read.id);
                 }
@@ -1066,29 +1074,57 @@ fn the_scripted_server_answers_every_statement_of_the_reads_that_a_schedule_can_
     assert!(unanswered.is_empty(), "nobody has said what the server answers to {unanswered:#?}");
 }
 
+/// Nobody has seen the next release yet. Its server gets the statements of the newest one that is known.
+#[test]
+fn a_later_release_gets_the_statements_of_the_newest_known_one() {
+    let newest = |flavor| Approved::EVERY.known().filter(|known| known.flavor == flavor).last().unwrap().first_version;
+    for (flavor, later) in [(Flavor::Mysql, "99.0.0"), (Flavor::Mariadb, "99.0.0-MariaDB")] {
+        for read in DECLARED {
+            let sent = |version| read.statements(Server { flavor, version }).unwrap();
+            assert_eq!(sent(later), sent(&newest(flavor)), "{}", read.id);
+        }
+    }
+}
+
+/// The policy signs the statements of the known releases. Those between them and all their builds get no other ones.
+#[test]
+fn every_version_that_a_read_goes_to_gets_only_signed_statements() {
+    let mysql = (8..=10).flat_map(|major| (0..=9).map(move |minor| (Flavor::Mysql, major, minor, "")));
+    let mariadb = (10..=13).flat_map(|major| (0..=11).map(move |minor| (Flavor::Mariadb, major, minor, "-MariaDB")));
+    let mut covered = 0;
+    let versions: Vec<_> = mysql
+        .chain(mariadb)
+        .flat_map(|(flavor, major, minor, suffix)| {
+            (0..=46).map(move |build| (flavor, format!("{major}.{minor}.{build}{suffix}")))
+        })
+        .collect();
+    for read in DECLARED.iter().filter(|read| read.is_guarded()) {
+        let signed: BTreeSet<_> = read.guarded_templates().unwrap().into_iter().collect();
+        for (flavor, version) in versions.iter().filter(|(flavor, version)| read.approved.covers(*flavor, version)) {
+            let sent = read.statements(Server { flavor: *flavor, version }).unwrap();
+            assert!(sent.iter().all(|sql| signed.contains(sql)), "{} on {version}", read.id);
+            covered += 1;
+        }
+    }
+    assert!(covered > 0);
+}
+
 /// `docs/collector.md` names the releases of each read, in the same words as the refusal of another one.
 #[test]
 fn the_docs_name_the_releases_that_each_read_is_approved_for() {
-    let mut table = format!("| Read | {} |\n", names(measured::EVERY).join(" | "));
-    table.push_str(&format!("|---|{}\n", "---|".repeat(measured::EVERY.len())));
+    let line = |cells: Vec<String>| format!("| {} |\n", cells.join(" | "));
+    let every: Vec<_> = Approved::EVERY.known().collect();
+    let mut table = line(std::iter::once("Read".into()).chain(every.iter().map(ToString::to_string)).collect());
+    table.push_str(&format!("|---|{}\n", "---|".repeat(every.len())));
     for read in DECLARED.iter().filter(|read| read.is_guarded()) {
-        let approved = measured::EVERY.iter().map(|release| {
-            let first = |own: &&Release| check_release(from_ref(release), own.flavor(), &own.first_version()).is_ok();
-            match read.approved.iter().find(first) {
-                Some(own) if own == release => "yes".into(),
-                Some(own) => format!("from {}", own.first_version()),
-                None => "no".into(),
-            }
+        let known: Vec<_> = read.approved.known().collect();
+        let approved = every.iter().map(|release| match known.iter().find(|own| own.release == release.release) {
+            Some(own) if own == release => "yes".into(),
+            Some(own) => format!("from {}", own.first_version),
+            None => "no".into(),
         });
-        let approved = approved.collect::<Vec<_>>();
-        let columns = approved.iter().filter(|column| *column != "no").count();
-        assert_eq!(columns, read.approved.len(), "{} is approved for a release that has no column", read.id);
-        table.push_str(&format!("| `{}` | {} |\n", read.id, approved.join(" | ")));
+        table.push_str(&line(std::iter::once(format!("`{}`", read.id)).chain(approved).collect()));
     }
     let docs = include_str!("../../../../../../../../docs/collector.md");
     assert!(docs.contains(&table), "docs/collector.md needs this table:\n{table}");
-}
-
-fn names(releases: Releases) -> Vec<String> {
-    releases.iter().map(ToString::to_string).collect()
 }

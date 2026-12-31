@@ -171,7 +171,7 @@ async fn reader(
         active: active.clone(),
         allows_context: move |context: &NativeReadContext| scope.matches_context(context),
     }));
-    let approved = culprit_mysql_knowledge::reads::capture::profile::measured::EVERY;
+    let approved = culprit_mysql_knowledge::reads::capture::profile::Approved::EVERY;
     let admitted = crate::native_profile::NativeProfile::new(profile.clone(), None).approved_for(approved);
     let connector = Arc::new(original.with_profile(admitted));
     (

@@ -472,7 +472,7 @@ class TheRecord(unittest.TestCase):
 
     def test_the_files_in_the_repository_look_as_the_script_writes_them(self):
         files = sorted(mysql.RECORDS.glob("*.json"))
-        self.assertEqual([path.stem for path in files], ["mariadb-10.11", "mariadb-10.6", "mariadb-11.8", "mysql-8.0", "mysql-8.4"])
+        self.assertEqual([path.stem for path in files], ["mariadb-10.11", "mariadb-11.8", "mysql-8.0", "mysql-8.4"])
         for path in files:
             with tempfile.TemporaryDirectory() as folder:
                 record = read_cost.Record(path)

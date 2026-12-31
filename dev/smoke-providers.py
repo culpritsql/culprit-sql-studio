@@ -66,7 +66,8 @@ FIXTURES = (
     # Oracle has ended MySQL 8.0, but Amazon still maintains Aurora MySQL 3, which reports 8.0.
     Fixture("mysql-8.0", "mysql:8.0", "mysql", 3306, "culprit_smoke", "root", "2g"),
     *(Fixture(f"mariadb-{version}", f"mariadb:{version}", "mysql", 3306, "culprit_smoke", "root")
-      for version in ("10.6", "10.11", "11.8")),
+      for version in ("10.6", "10.11", "11.8", "12.3")),
+    Fixture("mysql-9.7", "mysql:9.7", "mysql", 3306, "culprit_smoke", "root", "2g"),
     Fixture("mssql", "mcr.microsoft.com/mssql/server:2022-latest", "mssql", 1433,
             "culprit_smoke", "sa", "4g", "linux/amd64"),
     # These digests name the image for both x64 and arm64.
@@ -223,6 +224,8 @@ MSSQL_CDC_TESTS = MSSQL_NATIVE_CAPTURES + "cdc::"
 MSSQL_INVESTIGATION_COST_TEST = (MSSQL_NATIVE_CAPTURES + "investigation_cost::"
                                  "every_declared_read_is_sent_through_its_installed_source")
 MYSQL_OPERATIONAL_TESTS = "real_server::operational::"
+# These get every read once. All other live tests run on the releases before them.
+NEWEST_MYSQL_FIXTURES = ("mysql-9.7", "mariadb-12.3")
 
 
 @dataclass(frozen=True)
@@ -1338,6 +1341,8 @@ def parts(fixture):
         return {"incidents": [(WORKSPACE, selection) for selection in POSTGRES_INCIDENT_TESTS],
                 "counted work": [(WORKSPACE, selection) for selection in POSTGRES_COUNTED_WORK_TESTS],
                 "reads": reads, "restart": [restart]}
+    if fixture.name in NEWEST_MYSQL_FIXTURES:
+        return {"every read": [(PROVIDER_ROSTER, MYSQL_OPERATIONAL_TESTS)]}
     if fixture.engine == "mysql":
         collector = [*live, (PROVIDER_ROSTER, MYSQL_OPERATIONAL_TESTS), (PROVIDER_ROSTER, "real_server::scheduled_events::")]
         if fixture.name in ("mysql", "mysql-8.0", "mariadb-11.8"):

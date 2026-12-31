@@ -294,6 +294,7 @@ pub async fn open_operational_control(specification: &ConnectionSpec, owner: &st
 
 pub async fn require_owned_settings(specification: &ConnectionSpec, owner: &str) -> Result<()> {
     use crate::{connect::Scope, native::metadata, read::ReadSession};
+    use culprit_mysql_knowledge::reads::capture::profile::Approved;
     use culprit_protocol::{CollectionBudget, SourceShutdown};
     let connector = Arc::new(Connector::new(specification)?);
     let mut reader = ReadSession::new(connector.clone(), CollectionBudget::default(), Scope::Server);
@@ -305,7 +306,7 @@ pub async fn require_owned_settings(specification: &ConnectionSpec, owner: &str)
         || context.server_name != format!("culprit-smoke-mysql-{owner}")
         || context.database_name != "culprit_smoke"
         || context.read_only
-        || !culprit_mysql_knowledge::reads::capture::profile::supported(context.flavor, &context.version)
+        || !Approved::EVERY.covers(context.flavor, &context.version)
     {
         return Err(CollectionStop::SourceChanged.error());
     }

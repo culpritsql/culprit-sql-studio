@@ -493,14 +493,18 @@ class SqlServerReleases(unittest.TestCase):
 class MysqlReleases(unittest.TestCase):
     root = Path(smoke.ROOT)
 
-    def test_every_release_that_a_scheduled_read_is_approved_for_has_a_server_in_ci(self):
+    def test_every_release_that_the_statements_are_written_for_has_a_server_in_ci(self):
         profile = (self.root / "crates/engines/mysql/knowledge/src/reads/capture/profile.rs").read_text(encoding="utf-8")
-        approved = re.search(r"pub const EVERY: Releases = &\[([A-Z0-9_, ]+)\];", profile)[1].split(", ")
-        self.assertIn("MYSQL_8_0", approved)
+        known = [f"{product.lower()}:{release}" for product in ("MYSQL", "MARIADB")
+                 for release in re.findall(r'release\("([\d.]+)"', re.search(rf"\nconst {product}: &\[Release\] = &\[(.*?)\];", profile, re.DOTALL)[1])]
+        self.assertLessEqual({"mysql:8.0", "mysql:9.7", "mariadb:12.3"}, {*known})
         images = {fixture.image for fixture in smoke.FIXTURES if fixture.name in fixtures_in_ci()}
-        for release in approved:
-            product, major, minor = release.lower().split("_")
-            self.assertIn(f"{product}:{major}.{minor}", images)
+        # It gets the statements that 10.11 and 11.8 get, and both have a server.
+        self.assertEqual({*known} - images, {"mariadb:11.4"})
+
+    def test_the_newest_releases_get_every_read_once(self):
+        for name in smoke.NEWEST_MYSQL_FIXTURES:
+            self.assertEqual(tests_of(name), [(smoke.PROVIDER_ROSTER, smoke.MYSQL_OPERATIONAL_TESTS)])
 
     def test_mysql_8_0_runs_every_test_of_8_4(self):
         self.assertGreater(len(tests_of("mysql")), 8)
@@ -1754,7 +1758,7 @@ class FilesInMemory(unittest.TestCase):
 
     def test_the_servers_that_sync_most_keep_their_files_in_memory(self):
         self.assertEqual([fixture.name for fixture in self.fixtures], [
-            "postgres", "mysql", "mysql-8.0", "mariadb-10.6", "mariadb-10.11", "mariadb-11.8", "yugabyte", "yugabyte-2025.2"])
+            "postgres", "mysql", "mysql-8.0", "mariadb-10.6", "mariadb-10.11", "mariadb-11.8", "mariadb-12.3", "mysql-9.7", "yugabyte", "yugabyte-2025.2"])
 
     def test_only_the_test_of_a_restart_needs_the_files_of_its_server_on_disk(self):
         for fixture in self.fixtures:

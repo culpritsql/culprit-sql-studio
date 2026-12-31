@@ -98,7 +98,7 @@ async fn a_session_that_ended_keeps_saying_why() {
     ] {
         let server = Server::start(behavior).await;
         let profile = culprit_read::NativeProfileGuard::new(Arc::new(Approved));
-        let approved = culprit_mysql_knowledge::reads::capture::profile::measured::EVERY;
+        let approved = culprit_mysql_knowledge::reads::capture::profile::Approved::EVERY;
         let connector = Connector::new(&ConnectionSpec {
             engine: Some(culprit_mysql_knowledge::ID),
             host: "127.0.0.1".into(),

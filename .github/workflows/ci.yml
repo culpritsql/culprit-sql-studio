@@ -387,11 +387,11 @@ jobs:
           # need a server of their own are spread over the jobs. mssql-scalar-grant and mssql-worker-starvation want quick
           # answers from a full server, so they come when the groups that compute most have ended.
           - servers: MySQL and SQL Servers of their own
-            fixtures: "--parallel 7 mysql mysql-8.0 mysql-row-owners mssql-empty-catalog mysql-moving-replication mysql-replication mssql-fresh-server mysql-automatic-row-lock mysql-settings mssql-hadr mysql-metadata-context mysql-automatic-recovery mysql-automatic-blocking mysql-group-replication mysql-settings-healthy mysql-no-performance-schema mysql-lower-case-names mssql-2017"
+            fixtures: "--parallel 7 mysql mysql-8.0 mysql-row-owners mssql-empty-catalog mysql-moving-replication mysql-replication mssql-fresh-server mysql-automatic-row-lock mysql-settings mssql-hadr mysql-metadata-context mysql-automatic-recovery mysql-automatic-blocking mysql-group-replication mysql-settings-healthy mysql-no-performance-schema mysql-lower-case-names mysql-9.7 mssql-2017"
             receipts: native-feature-server-cost-receipts
             agent: true
           - servers: MariaDB and small SQL Servers
-            fixtures: "--parallel 7 mariadb-settings-healthy mssql-replication-profile mariadb-11.8 mariadb-row-owners mariadb-galera mariadb-automatic-blocking mssql-replication mariadb-10.11 mariadb-replication mariadb-metadata-context mariadb-10.6 mssql-database-counters mssql-fulltext mariadb-automatic-row-lock mariadb-settings mssql-query-history mariadb-no-performance-schema mariadb-lower-case-names mssql-scalar-grant mariadb-automatic-recovery mssql-2025"
+            fixtures: "--parallel 7 mariadb-settings-healthy mssql-replication-profile mariadb-11.8 mariadb-row-owners mariadb-galera mariadb-automatic-blocking mssql-replication mariadb-10.11 mariadb-replication mariadb-metadata-context mariadb-10.6 mssql-database-counters mssql-fulltext mariadb-automatic-row-lock mariadb-settings mssql-query-history mariadb-no-performance-schema mariadb-lower-case-names mssql-scalar-grant mariadb-automatic-recovery mariadb-12.3 mssql-2025"
             receipts: native-own-server-cost-receipts
           - servers: PostgreSQL 18 and 19, ClickHouse and YugabyteDB
             fixtures: "--parallel 6 postgres-readable-secondary postgres-vacuum-horizon postgres-replication postgres yugabyte postgres-short-blocker postgres-19 postgres-18 yugabyte-cluster yugabyte-2025.2 yugabyte-2025.2-cluster ssh postgres-subscription-errors postgres-output-consumer clickhouse-source postgres-standby-errors mssql-2019"

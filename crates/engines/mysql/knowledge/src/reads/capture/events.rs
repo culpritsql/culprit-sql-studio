@@ -1,6 +1,6 @@
 use super::{
     database::DatabaseQuery,
-    profile::{CaptureHost, Releases},
+    profile::{Approved, CaptureHost},
 };
 use crate::{
     frozen_capture::FrozenCapture,
@@ -22,7 +22,7 @@ const MAX_DEADLOCK_QUERIES: u32 =
 const MAX_PAGE_BYTES: u32 = 512 * 1024;
 const MAX_TOTAL_BYTES: u32 = 4 * 1024 * 1024;
 
-fn approved() -> Releases {
+fn approved() -> Approved {
     ReadKind::DeadlockHistory.declared().approved
 }
 

@@ -6,7 +6,7 @@ use crate::{native::activity::test_support as actor, read::test_support::Read};
 #[cfg(test)]
 use culprit_model::{Counter, plan::DefinitionPayload};
 #[cfg(test)]
-use culprit_mysql_knowledge::reads::capture::profile::measured;
+use culprit_mysql_knowledge::reads::capture::profile::Approved;
 #[cfg(test)]
 use culprit_protocol::{
     CollectionReadFields,
@@ -782,7 +782,7 @@ async fn source_owned_admission_binds_compiled_profile_and_refuses_a_foreign_epo
             allows_context: move |context: &NativeReadContext| scope.matches_context(context),
         }));
         native.connector = Arc::new(
-            native.connector.with_profile(NativeProfile::builtin(guard, || Ok(true)).approved_for(measured::EVERY)),
+            native.connector.with_profile(NativeProfile::builtin(guard, || Ok(true)).approved_for(Approved::EVERY)),
         );
         if admitted {
             let capture = observe_blocking(&mut native).await.unwrap();
@@ -806,7 +806,7 @@ async fn source_owned_admission_binds_compiled_profile_and_refuses_a_foreign_epo
     }));
     let mut native = reader(&request);
     native.connector = Arc::new(
-        native.connector.with_profile(NativeProfile::builtin(guard, || Ok(true)).approved_for(measured::EVERY)),
+        native.connector.with_profile(NativeProfile::builtin(guard, || Ok(true)).approved_for(Approved::EVERY)),
     );
     assert!(native.observe().await.is_err());
     assert_eq!(native.query_count(), 7, "the only charges are the fixture's already accounted setup");
