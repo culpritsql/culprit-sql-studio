@@ -100,6 +100,10 @@ KEPT_VERSIONS = 100
 NEXT_STATEMENT, KEPT_ROWS, KEPT_CHARACTERS = "next_statement", 40, 20_000
 STALLED_QUEUE = 6
 OPEN_FILES = ("--ulimit", "nofile=65536:65536")
+# So many connections may wait at once until the server takes them. The other sessions all come in the same moment, and MariaDB has room for 900 at
+# most by itself. Linux drops whatever comes on top, and a client whose last packet it dropped waits for a greeting that never comes: with 4,000 of
+# them, some were still missing after five minutes.
+ROOM_TO_CONNECT = 8192
 # A migration holds so many tables for itself while it waits for one more.
 RENAMED = 20
 # Whoever changes a row or adds a column to a table doesn't wait for one of these.
@@ -341,7 +345,7 @@ class Server(read_cost.Container):
         # A connection that ends before its login counts as an error of the client, and after a hundred of them the server refuses its address.
         options = {"max-connect-errors": 1000000, "performance-schema": "ON", "performance-schema-instrument": "wait/lock/metadata/sql/mdl=ON", "performance-schema-digests-size": size["places"],
                    "performance-schema-consumer-events-statements-current": "ON",
-                   "max-connections": size["connections"], "innodb-buffer-pool-size": "1G", "innodb-flush-log-at-trx-commit": 2, "server-id": 1}
+                   "max-connections": size["connections"], "back-log": ROOM_TO_CONNECT, "innodb-buffer-pool-size": "1G", "innodb-flush-log-at-trx-commit": 2, "server-id": 1}
         if self.product == "mysql":
             options |= {"log-error": ERROR_LOG, "log-error-verbosity": 3, "performance-schema-consumer-events-statements-cpu": "ON"}
         else:
@@ -358,7 +362,7 @@ class Server(read_cost.Container):
 
     def start(self):
         self.run(self.image, *self.options(), port=3306, environment={"MYSQL_ROOT_PASSWORD": self.password, "MYSQL_DATABASE": DATABASE},
-                 options=("--stop-timeout", "120", *OPEN_FILES))
+                 options=("--stop-timeout", "120", "--sysctl", f"net.core.somaxconn={ROOM_TO_CONNECT}", *OPEN_FILES))
 
     def wait_until_ready(self):
         # While the image prepares its data, the server only listens on its socket.
@@ -670,14 +674,19 @@ class Sessions:
             if started.returncode:
                 raise RuntimeError(f"{OTHERS_IMAGE} can't start {OTHERS_PROGRAM}: {self.server.redacted(started.stderr)}")
             self.server.wait_for(while_it_runs(self.name, self.are_there), f"{self.clients} sessions of {self.user}")
-        except (RuntimeError, TimeoutError):
+        except (RuntimeError, TimeoutError) as error:
+            if isinstance(error, TimeoutError):
+                print(f"  {self.count()} sessions of {self.user} are there", flush=True)
             self.server.show(["docker", "logs", "--tail", "20", self.name])
             self.__exit__()
             raise
         return self
 
+    def count(self):
+        return len(self.server.sessions_of(f"USER = '{self.user}'"))
+
     def are_there(self):
-        return len(self.server.sessions_of(f"USER = '{self.user}'")) >= self.clients
+        return self.count() >= self.clients
 
     def __exit__(self, *_):
         subprocess.run(["docker", "rm", "--force", "--volumes", self.name], check=False, stdout=subprocess.DEVNULL)
