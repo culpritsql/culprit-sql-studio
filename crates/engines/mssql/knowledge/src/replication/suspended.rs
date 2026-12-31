@@ -127,6 +127,20 @@ mod tests {
         assert!(!shown(ORDERS, Some("")) && !shown("", None) && !shown("", Some("SUSPEND_FROM_USER")));
     }
 
+    /// If a person did it, the server isn't to blame.
+    #[test]
+    fn the_server_is_named_only_if_it_suspended_the_copy_itself() {
+        let named = |reason: Option<&str>| {
+            let [group, database, replica] = ["orders", "shop", "secondary"].map(str::to_owned);
+            let case = SuspendedCopy { group, database, replica, reason: reason.map(Into::into) };
+            let [Names::Part { name, .. }] = SuspendedCopy::KIND.names else { panic!("one part") };
+            name(&case)
+        };
+        let by_the_server = Some(PartName::new("SUSPEND_FROM_REDO").on("shop"));
+        assert_eq!(named(Some("SUSPEND_FROM_REDO")), by_the_server);
+        assert_eq!((named(Some("SUSPEND_FROM_USER")), named(None)), (None, None));
+    }
+
     #[test]
     fn a_shared_copy_shows_why_a_later_sql_server_suspended_a_database() {
         let shown = |reason: &str| {

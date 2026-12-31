@@ -6,7 +6,10 @@ use crate::memory_failures::{
 use crate::memory_failures::{MemoryFailureSnapshot, explain};
 use crate::test_support::memory_failures::observation;
 use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceId, SourceOutcome, SourceState};
-use culprit_protocol::{DiagnosticInputQualification, reports::retained_failure_report::RetainedFailureReport};
+use culprit_protocol::{
+    DiagnosticInputQualification, derived_diagnosis::responsibility::PartName,
+    reports::retained_failure_report::RetainedFailureReport,
+};
 use serde_json::json;
 
 #[test]
@@ -189,4 +192,18 @@ fn an_empty_view_never_reads_as_enough_memory() {
         assert!(empty.entries.is_empty());
         assert_eq!(empty.summary.to_string(), words, "{state:?}");
     }
+}
+
+/// SQL Server names one of several causes. Only when it ran out of its own memory is that limit what was reached.
+#[test]
+fn an_incident_names_the_memory_limit_only_if_the_server_had_reached_it() {
+    let limit = |oom_cause, committed_memory_target_mb, committed_memory_mb| {
+        let row =
+            MssqlOutOfMemoryObservation { oom_cause, committed_memory_target_mb, committed_memory_mb, ..observation() };
+        row.limit()
+    };
+    let reached = PartName::new("committed_memory_target_mb").at("20000 MB").reached("19990 MB");
+    assert_eq!(limit(2, 20_000, 19_990), Some(reached));
+    assert_eq!(limit(1, 20_000, 19_990), None, "others on the same machine used it up");
+    assert_eq!((limit(2, 0, 19_990), limit(2, 20_000, 0)), (None, None), "the server gave no number");
 }

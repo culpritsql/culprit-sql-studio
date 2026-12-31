@@ -97,3 +97,18 @@ fn only_an_answer_about_those_whom_the_question_named_belongs_to_it() {
     result.waiters = None;
     assert!(result.answers(None) && !result.answers(Some(&asked)));
 }
+
+/// The queue for compiling is there all the same, so a reader has to learn that nobody saw the request in it.
+#[test]
+fn a_request_that_ended_before_the_read_is_named_as_the_reason() {
+    let said = |membership| {
+        let context = writer().1;
+        let read =
+            CompilerRead { context, membership, waiter: None, gateways: vec![], gateway_failure: None, texts: None };
+        read.coverage().unwrap().why_partial
+    };
+    assert_eq!(said(FocusedRequestMembership::Observed), None);
+    for membership in [FocusedRequestMembership::NotObserved, FocusedRequestMembership::Unavailable] {
+        assert_eq!(said(membership), Some(WhyPartial::RequestsGone), "{membership:?}");
+    }
+}

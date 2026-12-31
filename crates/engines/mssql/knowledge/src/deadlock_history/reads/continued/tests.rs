@@ -404,6 +404,20 @@ async fn a_deadlock_without_room_waits_and_one_that_never_fits_is_named_as_unrea
     assert_eq!((position.after, position.delivered.len()), (Some(1024), 1));
 }
 
+/// The file isn't in the order of time. A deadlock that got no room can be earlier than one that did, and whoever reads the
+/// answer has to learn that everything from there on is still open.
+#[tokio::test]
+async fn an_answer_is_complete_only_up_to_the_earliest_deadlock_that_got_no_room() {
+    let up_to = |waiting: &str| {
+        let row = deadlock("12:01:01", 1024);
+        replace(&row, &[("waiting_from", Val::Text(format!("2026-10-11T{waiting}Z")))])
+    };
+    for (waiting, expected) in [("12:01:00", "12:01:00"), ("12:01:30", "12:01:01"), ("12:01:55", "12:01:01")] {
+        let (covered, _) = Poll::new(vec![up_to(waiting)], None, ("11:56:00", "12:01:50")).run().await;
+        assert_eq!((times(&covered), &covered.read_until), (vec!["12:01:01"], &at(expected)), "{waiting}");
+    }
+}
+
 /// A deadlock of this second may have others behind it that aren't written yet, so it waits for the next window.
 #[tokio::test]
 async fn a_deadlock_after_the_window_stays_in_the_file_for_the_next_poll() {

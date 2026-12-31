@@ -270,11 +270,12 @@ mod tests {
             assert_eq!(session.transaction_age_ms, Some(Counter::new(599_000)));
             let DerivedActor::Activity(key) = session.actor else { panic!("the row has its session") };
             assert_eq!(key.session, holder().session);
-            session.state
+            (session.state, key.transaction)
         };
-        assert_eq!(of("sleeping"), Some(DerivedSessionState::IdleInTransaction));
-        assert_eq!(of("running"), Some(DerivedSessionState::Running));
-        assert_eq!(of("dormant"), None);
+        // A session that sleeps runs no request. Only the transaction that it left open says which work is meant.
+        assert_eq!(of("sleeping"), (Some(DerivedSessionState::IdleInTransaction), Some(holder().transaction.id)));
+        assert_eq!(of("running"), (Some(DerivedSessionState::Running), None));
+        assert_eq!(of("dormant"), (None, None));
 
         // Nobody confirmed that this one keeps anything.
         let unconfirmed =

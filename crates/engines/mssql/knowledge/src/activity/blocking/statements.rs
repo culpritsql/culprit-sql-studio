@@ -199,5 +199,8 @@ mod tests {
         );
         let late = without_texts(MissingReason::NotInTime);
         assert_eq!((late.state, late.failure()), (SourceState::Partial, None));
+        // Texts that got no room are a reason of their own. Next to a missing right they would only hide it.
+        let reasons = [refused, late, coverage(&ChainAnswers::default())].map(|source| source.why_partial);
+        assert_eq!(reasons, [None, Some(WhyPartial::LeftOut), None]);
     }
 }

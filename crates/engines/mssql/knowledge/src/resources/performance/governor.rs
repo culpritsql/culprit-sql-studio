@@ -229,6 +229,32 @@ mod tests {
         }
     }
 
+    /// A server has 64 pools at most, and one read takes as many groups. A saved read with more rows, or with a number that
+    /// no server writes like this, isn't one of ours.
+    #[test]
+    fn a_saved_read_has_no_more_rows_than_one_read_can_bring() {
+        let rows = |value: String| {
+            let mut sample = group();
+            let kind = "sql-server-performance-counters";
+            sample.identity.qualifiers.insert("kind".into(), kind.into());
+            let start = digest(b"epoch");
+            sample.properties = [
+                (MSSQL_RESOURCE_GOVERNOR_REQUEST_PROPERTY, "true".to_owned()),
+                ("resource_governor_native_rows", value),
+                ("resource_governor_instance_id", digest(b"instance")),
+                ("resource_governor_instance_epoch", start),
+            ]
+            .map(|(name, value)| (name.to_owned(), value))
+            .into();
+            resource_governor_requested_rows(&sample)
+        };
+        let most = 64 * PROFILE.investigation_fields.len();
+        assert_eq!(rows(most.to_string()).unwrap(), Some(most as u32));
+        assert!(rows((most + 1).to_string()).is_err());
+        assert!(rows("007".into()).is_err() && rows("+7".into()).is_err());
+        assert_eq!(rows("7".into()).unwrap(), Some(7));
+    }
+
     #[test]
     fn the_counters_of_a_group_are_its_own_and_start_at_a_time_it_can_have() {
         let accepted = |change: &dyn Fn(&mut NativeCounterSet)| {

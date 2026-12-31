@@ -10,6 +10,7 @@ use culprit_model::{MeasurementScope, ResetMarker};
 mod common;
 mod detailed;
 mod locks;
+mod pool;
 
 /// What the statement may answer with room for `MAX_COUNTERS` sets: one is the server's own, and 63 groups and 63 pools
 /// share the others. Another row says that there are more.

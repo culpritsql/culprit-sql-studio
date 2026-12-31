@@ -314,3 +314,31 @@ async fn a_late_or_refused_text_costs_only_the_texts_and_never_the_grants() {
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }
+
+/// Two different things can be missing: who the server is, or a request that ended during the read. Whoever is told the wrong
+/// one asks the administrator for a right that is there, or waits for a request that was never gone.
+#[test]
+fn a_read_of_the_queue_says_whether_the_server_or_a_request_is_missing() {
+    let found = |id: &str| {
+        let mut row = crate::test_support::request_memory::observation(id, super::super::ExecutionGrantState::Waiting);
+        crate::test_support::request_memory::associated(&mut row);
+        row
+    };
+    let gone = crate::test_support::request_memory::observation("43", super::super::ExecutionGrantState::Waiting);
+    let why = |grants, complete_scope| {
+        let read = GrantRead {
+            context: crate::test_support::request_memory::context(),
+            complete_scope,
+            hidden: HiddenServer::default(),
+            participants: None,
+            choice: None,
+            grants,
+            unread_counts: vec![],
+            texts: None,
+        };
+        read.coverage().unwrap().why_partial
+    };
+    assert_eq!(why(vec![found("42"), gone], false), Some(WhyPartial::RequestsGone));
+    assert_eq!(why(vec![found("42"), found("44")], false), Some(WhyPartial::UnknownServer));
+    assert_eq!(why(vec![found("42")], true), None);
+}

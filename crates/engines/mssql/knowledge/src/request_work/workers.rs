@@ -604,6 +604,24 @@ mod tests {
         assert!(!projected.get());
     }
 
+    /// Each list has a limit of its own. A reader who isn't told takes the first tasks for all of them.
+    #[test]
+    fn a_list_of_tasks_or_waits_that_was_cut_says_so() {
+        let said = |tasks_limited, waits_limited, change: fn(&mut MssqlWorkerStarvationPoint<MssqlActivityPoint>)| {
+            let mut point = MssqlWorkerStarvationPoint { tasks_limited, waits_limited, ..base_point() };
+            change(&mut point);
+            let source = point.coverage();
+            (source.stopped, source.why_partial)
+        };
+        for (tasks_limited, waits_limited) in [(true, false), (false, true), (true, true)] {
+            let cut = (Some(CollectionStop::RowLimit), None);
+            assert_eq!(said(tasks_limited, waits_limited, |_| ()), cut, "{tasks_limited} {waits_limited}");
+        }
+        assert_eq!(said(false, false, |_| ()), (None, None));
+        let gone = (None, Some(WhyPartial::RequestsGone));
+        assert_eq!(said(false, false, |point| point.requests[0].before_check = None), gone);
+    }
+
     #[test]
     fn worker_starvation_complete_scope_checks_limits_requests_and_task_worker_bindings() {
         assert!(base_point().is_complete_scope());

@@ -339,6 +339,23 @@ mod tests {
         assert_eq!(on_a_busy_server(FakeRead::new(once)).await, (None, 7));
     }
 
+    /// "The server changed" would send somebody to look for a failover.
+    #[tokio::test]
+    async fn a_repeated_read_names_the_right_that_its_login_lost_on_the_way() {
+        let owner = || [vec![metadata()], vec![epoch(100)], vec![row(3)]].map(Ok);
+        let lost = [
+            Ok(vec![metadata()]),
+            Err(crate::session::scripted::refusal(ErrorCode::PermissionDenied, 300)),
+            Ok(vec![row(3)]),
+        ];
+        let replies = owner().into_iter().chain([Ok(vec![instance_pressure_row()])]);
+        let replies = replies.chain([Ok(vec![layout(Val::Int(0), 0)])]).chain(lost).collect();
+        let mut capture = Capture { limit: 100, host: "fixture.invalid".into(), port: 1433, original: None };
+        let mut io = FakeRead::new(replies).with_binding(Pinned);
+        let read = crate::session::FrozenDeclaration::observe(&mut capture, &mut io).await;
+        assert_eq!(read.err().unwrap().code, ErrorCode::PermissionDenied);
+    }
+
     #[tokio::test]
     async fn an_answer_has_its_place_without_the_start_unless_several_copies_can_have_given_it() {
         for tier in ["GeneralPurpose", "Hyperscale"] {

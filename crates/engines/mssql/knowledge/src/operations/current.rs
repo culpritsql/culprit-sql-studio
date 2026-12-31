@@ -178,6 +178,15 @@ mod tests {
         }
     }
 
+    /// Whoever sees a cut list has to learn how long it is. And one that is whole keeps what else its read says.
+    #[test]
+    fn a_list_says_how_many_it_left_out_and_only_then() {
+        let hidden = Some(SourcePart::Because(culprit_model::coverage::WhyPartial::UnknownDatabase));
+        let among = |of| OperationalBatch::new("files", OperationalPopulation::Files(vec![]), hidden.clone()).among(of);
+        assert_eq!(among(0).part, hidden);
+        assert_eq!(among(1).part, Some(SourcePart::FirstRows { of: Some(1) }));
+    }
+
     #[test]
     fn capture_source_distinguishes_pool_shared_and_database_operational_frames() {
         let database: CollectionTarget = DatabaseIdentity::server(crate::ID, "shop", "sql.internal", 1433, None).into();
