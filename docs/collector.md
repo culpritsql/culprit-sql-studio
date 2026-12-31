@@ -2179,18 +2179,23 @@ If the work exceeds it, intervals between polls can exceed 75 seconds. Check the
 `culprit_collector_schedule_overdue` before assigning more databases to a pool.
 
 For a SQL Server lock wait, the poll records who waited for whom, when it happened and the available
-request and session identifiers. The collector saves this observation before it asks for SQL. The
-first lookup asks only for client SQL that the recorded handles of the waiter and its chain can still
-identify. If no participant has such a handle, the collector skips this lookup and keeps the separate
-lock investigation. That investigation can also read procedure text. A request elsewhere in the same
-poll cannot stand in for a participant. A session number alone cannot identify a request after it ends.
+request and session identifiers. The collector saves this observation before it asks anything else. Who has
+the lock can be asked only while somebody waits for it, so that question goes first. It checks locks and
+object names, and it reads the SQL of the whole chain by the handles that the poll recorded, also that of
+procedures. The server can still have these texts when the wait is over.
 
-The collector saves any statements it can verify, even if other statements are missing. A separate
-read can then check locks and object names and look up missing statements. It keeps every participant
-in the chain and can skip a text lookup only for the same recorded work. Once the first lookup has
-saved SQL, the lock read waits its turn behind due polls. A timeout, a missing right or a disappeared
-request can leave the case incomplete. The original observation still stands. Knowing who blocked a
-request does not by itself prove which statement acquired the lock.
+If that question has no answer, for example because nobody has approved it for the release or because it
+took too long, a smaller lookup follows. It asks only for client SQL that the recorded handles of the waiter
+and its chain can still identify. If no participant has such a handle, the collector skips it. A question
+about the lock that took too long comes up again after the lookup. While the server is too busy to be asked,
+both wait. A request elsewhere in the same poll cannot stand in for a participant. A session number alone
+cannot identify a request after it ends.
+
+The collector saves any statements it can verify, even if other statements are missing. The lookup leaves
+what the incident says about the lock as it was. If the lock question is asked again later, it keeps every
+participant in the chain, skips a text only for the same recorded work and waits its turn behind due polls.
+A timeout, a missing right or a disappeared request can leave the case incomplete. The original observation
+still stands. Knowing who blocked a request does not by itself prove which statement acquired the lock.
 
 The full cost of a lookup includes opening the session and verifying the source and current load.
 Under storage pressure the collector holds both follow-ups, even if the statement query alone would

@@ -38,7 +38,7 @@ const QUERY_HISTORY: &[Opener] = &[Opener::Read(
 pub const QUESTIONS: Questions = Questions {
     shared: |trigger| match trigger {
         SharedTrigger::LockWait => {
-            CaseReads { opened_by: POLLS, asks: Asks::Reads(&["mssql.blocking-statements", "mssql.blocking"]) }
+            CaseReads { opened_by: POLLS, asks: Asks::Reads(&["mssql.blocking", "mssql.blocking-statements"]) }
         }
         // The waiting tasks come first, because each of them waits only for a moment. The plan needs the answer about the
         // request's work.

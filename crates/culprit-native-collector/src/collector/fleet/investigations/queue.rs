@@ -119,12 +119,12 @@ impl Investigations {
             if state.status.is_completed() {
                 continue;
             }
+            let episode = checkpoint.episodes.iter().find(|episode| episode.id == intent.episode_id);
             // Only what still owes something stays in the checkpoint. The poll saw the others end. A question that the
             // server refuses, whose last try failed, or that had its one chance makes room for the next one of its incident.
-            let episode = checkpoint.episodes.iter().find(|episode| episode.id == intent.episode_id);
             let over = state.job.target == target.id
                 && (self.bindings.refusal(&state.job).is_some()
-                    || had_its_answer(&state) && why_not_again(&intent, episode).is_some()
+                    || self.why_not_again(owners.backend, owners.journal, &intent, &state, episode).await?.is_some()
                     || held_back(owners.storage.outbox, &intent, &state.job)?.is_some()
                     || intent.focus.activity_participant().is_some() && episode.is_none());
             let may_go = !round.stopped.is_cancelled() && !records.waits(Stage::AskedQuestions, &key);
@@ -474,13 +474,14 @@ impl Investigations {
             }
             (None, None) => DiagnosticAnalysisIssue::PolicyChanged,
             (None, Some(episode)) => {
-                let tried = || owners.scheduler.focused_state(&job.key).filter(had_its_answer);
                 match self.metadata_issue(owners.backend, owners.storage.outbox, job, intent, episode)? {
                     Some(issue) => issue,
-                    None => match tried().and_then(|_| why_not_again(intent, Some(episode))) {
-                        Some(issue) => issue,
-                        None => return Ok(()),
-                    },
+                    None => {
+                        let Some(state) = owners.scheduler.focused_state(&job.key) else { return Ok(()) };
+                        let why = self.why_not_again(owners.backend, owners.journal, intent, &state, Some(episode));
+                        let Some(issue) = why.await? else { return Ok(()) };
+                        issue
+                    }
                 }
             }
         };
@@ -492,6 +493,37 @@ impl Investigations {
         }
         cancel(owners, started, &job.key, issue).await?;
         Ok(())
+    }
+
+    /// Why a settled attempt frees its slot, although its incident still has the question open. A lookup has one try. One of
+    /// the main read makes room for a lookup that has had no turn yet, because what that one asks for can be gone before the
+    /// next try. Then the main read comes up again. An uncertain cancellation still owns the slot and the source until the
+    /// server confirms the stop.
+    async fn why_not_again(
+        &self,
+        backend: &dyn FleetBackend<BuiltinCaptureFiles>,
+        journal: &FleetJournal,
+        intent: &DiagnosticInvestigationIntent,
+        state: &FocusedRuntimeState,
+        episode: Option<&DiagnosticEpisode>,
+    ) -> Result<Option<DiagnosticAnalysisIssue>> {
+        if state.status != FocusStatus::Pending || state.source_work != SourceWorkState::Quiescent {
+            return Ok(None);
+        }
+        if intent.focus.selector().is_preliminary() {
+            return Ok(Some(DiagnosticAnalysisIssue::EvidenceUnavailable));
+        }
+        if let Some(unproven) = unproven_answer(intent, episode) {
+            return Ok(Some(unproven));
+        }
+        let target = self.targets.iter().find(|target| target.id == state.job.target);
+        let (Some(target), Some(binding), Some(episode)) = (target, self.bindings.get(&state.job.target), episode)
+        else {
+            return Ok(None);
+        };
+        let owes = planning::owes_a_lookup(backend, journal, (target, binding), intent, episode).await?;
+        // The incident knows already what the try of its main question came to.
+        Ok(owes.then(|| episode.issue.clone().unwrap_or(DiagnosticAnalysisIssue::EvidenceUnavailable)))
     }
 
     fn metadata_issue(
@@ -687,21 +719,11 @@ enum Use {
     Impossible(DiagnosticAnalysisIssue),
 }
 
-/// A settled attempt frees the slot for the main read. An uncertain cancellation
-/// still owns the slot and the source until the server confirms the stop.
-fn had_its_answer(state: &FocusedRuntimeState) -> bool {
-    state.status == FocusStatus::Pending && state.source_work == SourceWorkState::Quiescent
-}
-
-/// Why nobody asks a question again that had its answer, although its incident still has it open. If nobody knows which run
-/// of the server that answer was from, the next question like it is about a later look at the trouble.
-fn why_not_again(
+/// If nobody knows which run of the server an answer was from, the next question like it is about a later look at the trouble.
+fn unproven_answer(
     intent: &DiagnosticInvestigationIntent,
     episode: Option<&DiagnosticEpisode>,
 ) -> Option<DiagnosticAnalysisIssue> {
-    if intent.focus.selector().is_preliminary() {
-        return Some(DiagnosticAnalysisIssue::EvidenceUnavailable);
-    }
     let DiagnosticFocus::SourceRead { focus } = &intent.focus else { return None };
     let dropped = episode?.source_reads.get_focus(focus)?.unproven_try()?;
     let is_its_own = intent.native_execution()?.asks_about_no_later_look(dropped.waits_for_a_look_after()?);

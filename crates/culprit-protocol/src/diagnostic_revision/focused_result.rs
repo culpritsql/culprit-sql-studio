@@ -97,8 +97,13 @@ impl<Report> FocusResult<Report> {
         self,
         state: &mut super::EpisodeHistory<Source, Signal, Stored, Stages>,
     ) {
-        state.analysis = self.analysis;
-        state.issue = self.issue;
+        // A preliminary lookup can also come after a try of the primary question. What that one came to stays.
+        let after_a_try =
+            matches!(state.analysis, DiagnosticAnalysisStatus::Deferred | DiagnosticAnalysisStatus::Partial);
+        if self.analysis != DiagnosticAnalysisStatus::Pending || !after_a_try {
+            state.analysis = self.analysis;
+            state.issue = self.issue;
+        }
         let is_late = state.issue.as_ref().is_some_and(DiagnosticAnalysisIssue::is_not_in_time);
         if let Some(report) = self.report
             && !(self.has_gaps && state.report.is_some())

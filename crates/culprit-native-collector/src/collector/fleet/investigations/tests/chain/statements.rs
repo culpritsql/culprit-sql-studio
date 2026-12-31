@@ -1,9 +1,13 @@
-//! The volatile lookup and the later lock read share the incident but have independent outcomes.
+//! The lock question and the lookup of recorded SQL share the incident but have independent outcomes. Who has the lock
+//! is gone with the wait, so that question goes first.
 use super::{
     Frame, Runtime, incident, investigation_fixture, run, session, waits_behind_the_blocker, with_lock_recipe,
 };
 use crate::capture_fixtures::mssql_test_ext::MssqlFact;
-use crate::collector::{diagnostics::analyze_pending, fleet::scheduler::Outcome};
+use crate::collector::{
+    diagnostics::analyze_pending,
+    fleet::{admission_state::FocusedJob, scheduler::Outcome},
+};
 use culprit_core::telemetry::*;
 use culprit_model::{
     ErrorCode,
@@ -14,10 +18,14 @@ use culprit_mssql::activity::blocking::statements::{BlockingStatements, SOURCE};
 use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlFocusedRecipeKind;
 use culprit_protocol::activity::{AskedChain, ChainAnswer, ChainAnswers, ChainMember};
+use culprit_protocol::collector_fleet::DiagnosticAnalysisIssue;
 use culprit_protocol::{DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticLifecycle, SourceWorkState};
 use tokio_util::sync::CancellationToken;
 
 const STATEMENTS: &str = "fixture.blocking-statements";
+const LOCKS: RecipeSelector = RecipeSelector::Focused(FocusedRecipeKind::Blocking);
+const SQL: RecipeSelector =
+    RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::BlockingStatements));
 
 pub(in crate::collector::fleet::investigations::tests) async fn both_questions() -> Runtime {
     waiting_for_lock("020000004B6C2D11").await
@@ -79,18 +87,36 @@ pub(in crate::collector::fleet::investigations::tests) fn answer(
 }
 
 #[tokio::test]
-async fn a_procedure_alone_goes_directly_to_the_lock_question() {
+async fn a_procedure_alone_has_only_the_lock_question() {
     let mut runtime = waiting_for_lock("03000500E1A3B20E").await;
+    deny_the_lock_question(&mut runtime).await;
+    assert!(!runtime.enroll().await, "no client sent a text that could be looked up");
+}
+
+/// The incident's next question fails like the backend says, and must be the one of this recipe.
+async fn fail_next(runtime: &mut Runtime, recipe: &str) -> FocusedJob {
     assert!(runtime.enroll().await);
     let read = runtime.take_focus().await;
-    assert_eq!(read.recipe_id, runtime.fixture.backend.recipe.id);
+    assert_eq!(read.recipe_id, recipe);
+    assert!(read.live.as_ref().unwrap().before_polls);
+    let result = runtime.execute(&read).await;
+    runtime.finish(result.outcome).await;
+    runtime.reconcile().await;
+    let backend = &mut runtime.fixture.backend;
+    (backend.focus_failure, backend.focus_refusal) = (None, None);
+    read
+}
+
+async fn deny_the_lock_question(runtime: &mut Runtime) {
+    let locks = runtime.fixture.backend.recipe.id.clone();
+    runtime.fixture.backend.focus_refusal = Some(ErrorCode::PermissionDenied);
+    fail_next(runtime, &locks).await;
 }
 
 async fn capture_statements(runtime: &mut Runtime) -> DiagnosticCaptureRef {
     assert!(runtime.enroll().await);
     let read = runtime.take_focus().await;
     assert_eq!(read.recipe_id, STATEMENTS);
-    assert!(read.live.as_ref().unwrap().before_polls);
     let result = runtime.execute(&read).await;
     let Outcome::FocusedComplete { result: capture } = result.outcome else { panic!("statement capture failed") };
     runtime.finish(Outcome::FocusedComplete { result: capture.clone() }).await;
@@ -103,97 +129,97 @@ async fn capture_statements(runtime: &mut Runtime) -> DiagnosticCaptureRef {
 }
 
 #[tokio::test]
-async fn the_statement_capture_is_durable_before_the_lock_question_gets_its_turn() {
+async fn a_denied_lock_question_leaves_the_sql_for_the_same_wait_and_stays_the_reason() {
     let mut runtime = both_questions().await;
     let original = incident(&runtime).await;
+    assert_eq!(original.primary_questions(), [LOCKS, SQL]);
+    deny_the_lock_question(&mut runtime).await;
+    let denied = incident(&runtime).await;
+    assert_eq!(denied.analysis, DiagnosticAnalysisStatus::Deferred);
     let capture = capture_statements(&mut runtime).await;
     let saved = incident(&runtime).await;
-    assert_eq!(saved.first, original.first);
-    assert_eq!(saved.id, original.id);
-    assert_eq!(saved.analysis, DiagnosticAnalysisStatus::Pending);
+    assert_eq!((&saved.id, &saved.first), (&original.id, &original.first));
     assert_eq!(saved.answers.len(), 1);
     assert_eq!(saved.answers[0].capture, capture);
-    assert!(saved.has_owed_question());
-    runtime.reconcile().await;
-    assert!(runtime.enroll().await);
-    let context = runtime.take_focus().await;
-    assert_eq!(context.recipe_id, runtime.fixture.backend.recipe.id);
-    assert!(context.live.is_none(), "read the remaining context at normal priority");
+    assert_eq!((saved.analysis, &saved.issue), (denied.analysis, &denied.issue), "why nobody knows who has the lock");
+    assert_eq!(saved.primary_questions(), [LOCKS]);
 }
 
 #[tokio::test]
-async fn a_wait_that_ends_after_the_statement_capture_still_gets_its_first_lock_question() {
+async fn a_wait_that_ends_before_anybody_asked_still_gets_both_questions() {
     let mut runtime = both_questions().await;
-    let capture = capture_statements(&mut runtime).await;
-    runtime.reconcile().await;
     let before = incident(&runtime).await;
-    assert!(before.can_be_named_later && before.has_owed_question());
+    assert!(before.can_be_named_later);
 
     runtime.baseline_after(chrono::Duration::minutes(1), vec![]).await;
     let revisions = runtime.revisions_of_last_poll().await;
     let [resolved] = revisions.as_slice() else { panic!("one wait ended") };
     let ended = &resolved.episode;
-    assert_eq!(ended.id, before.id);
-    assert_eq!(ended.lifecycle, DiagnosticLifecycle::Resolved);
-    let [statement] = ended.answers.as_slice() else { panic!("only the statement lookup ran") };
-    assert_eq!(statement.capture, capture);
-    assert_eq!(ended.primary_questions(), [RecipeSelector::Focused(FocusedRecipeKind::Blocking)]);
-    assert!(ended.has_owed_question(), "the SQL lookup left the lock question unanswered");
+    assert_eq!((&ended.id, ended.lifecycle), (&before.id, DiagnosticLifecycle::Resolved));
+    assert_eq!(ended.primary_questions(), [LOCKS, SQL]);
+    assert!(ended.has_owed_question());
 
     runtime.reconcile().await;
+    let locks = runtime.fixture.backend.recipe.id.clone();
+    runtime.fixture.backend.focus_failure = Some(CollectionStop::TimedOut);
+    fail_next(&mut runtime, &locks).await;
+    let capture = capture_statements(&mut runtime).await;
+    let saved = incident(&runtime).await;
+    assert_eq!(saved.lifecycle, DiagnosticLifecycle::Resolved);
+    let [sql] = saved.answers.as_slice() else { panic!("only the SQL lookup had an answer") };
+    assert_eq!(sql.capture, capture);
     assert!(runtime.enroll().await);
-    let context = runtime.take_focus().await;
-    assert_eq!(context.recipe_id, runtime.fixture.backend.recipe.id);
-    assert!(context.live.is_none());
+    assert_eq!(runtime.take_focus().await.recipe_id, locks, "it comes up again after the lookup");
+}
+
+/// The statement can leave the plan cache before a slow server is asked for the second time who has the lock.
+#[tokio::test]
+async fn a_lock_question_that_ran_out_of_time_lets_the_sql_go_first_once() {
+    let mut runtime = both_questions().await;
+    let locks = runtime.fixture.backend.recipe.id.clone();
+    for next in [STATEMENTS, &locks] {
+        runtime.fixture.backend.focus_failure = Some(CollectionStop::TimedOut);
+        fail_next(&mut runtime, &locks).await;
+        let slow = incident(&runtime).await;
+        assert_eq!(slow.analysis, DiagnosticAnalysisStatus::Deferred);
+        let has_failed = matches!(&slow.issue, Some(DiagnosticAnalysisIssue::SourceUnavailable { .. }));
+        assert!(has_failed, "{:?}", slow.issue);
+        if next == STATEMENTS {
+            runtime.fixture.backend.focus_failure = Some(CollectionStop::TimedOut);
+            fail_next(&mut runtime, STATEMENTS).await;
+            assert_eq!(
+                incident(&runtime).await.issue,
+                slow.issue,
+                "the incident says why nobody knows who has the lock"
+            );
+        }
+    }
+    assert!(!runtime.enroll().await, "the question about the lock keeps its place now");
+    assert_eq!(runtime.take_focus().await.recipe_id, locks);
 }
 
 #[tokio::test]
-async fn a_statement_timeout_keeps_the_wait_and_does_not_consume_the_lock_question() {
+async fn a_statement_timeout_keeps_the_wait_and_what_the_lock_question_came_to() {
     let mut runtime = both_questions().await;
-    let original = incident(&runtime).await;
-    assert!(runtime.enroll().await);
-    let read = runtime.take_focus().await;
-    assert_eq!(read.recipe_id, STATEMENTS);
+    deny_the_lock_question(&mut runtime).await;
+    let denied = incident(&runtime).await;
     runtime.fixture.backend.focus_failure = Some(CollectionStop::TimedOut);
-    let result = runtime.execute(&read).await;
-    runtime.finish(result.outcome).await;
-    runtime.reconcile().await;
+    fail_next(&mut runtime, STATEMENTS).await;
     let saved = incident(&runtime).await;
-    assert_eq!(saved.first, original.first);
-    assert_eq!(saved.lifecycle, DiagnosticLifecycle::Active);
+    assert_eq!((&saved.first, saved.lifecycle), (&denied.first, DiagnosticLifecycle::Active));
     assert!(saved.report.is_none() && saved.answers.is_empty());
     assert!(saved.has_owed_question(), "{:?}", saved.issue);
     assert!(saved.investigation_event.is_some(), "the timed out attempt has a receipt");
-    assert_eq!(saved.analysis, original.analysis, "the main question has not run");
-    assert!(runtime.enroll().await);
-    let next = runtime.take_focus().await;
-    assert_eq!(next.recipe_id, runtime.fixture.backend.recipe.id);
-}
-
-#[tokio::test]
-async fn a_denied_statement_read_leaves_the_main_question_for_the_same_wait() {
-    let mut runtime = both_questions().await;
-    assert!(runtime.enroll().await);
-    let read = runtime.take_focus().await;
-    assert_eq!(read.recipe_id, STATEMENTS);
-    runtime.fixture.backend.focus_refusal = Some(ErrorCode::PermissionDenied);
-    let result = runtime.execute(&read).await;
-    runtime.finish(result.outcome).await;
-    runtime.follow_read().await;
-    let [intent] = runtime.fixture.journal.focused_intents().await.unwrap().try_into().unwrap();
-    assert_eq!(intent.episode_id, incident(&runtime).await.id);
-    assert_eq!(intent.focus.selector(), RecipeSelector::Focused(FocusedRecipeKind::Blocking));
+    assert_ne!(saved.investigation_event, denied.investigation_event, "and one of its own");
+    assert_eq!((saved.analysis, &saved.issue), (denied.analysis, &denied.issue));
 }
 
 #[tokio::test]
 async fn an_uncertain_stop_retains_the_original_read_and_prevents_a_second_one() {
     let mut runtime = both_questions().await;
-    assert!(runtime.enroll().await);
-    let read = runtime.take_focus().await;
+    deny_the_lock_question(&mut runtime).await;
     runtime.fixture.backend.focus_failure = Some(CollectionStop::CancellationUnconfirmed);
-    let result = runtime.execute(&read).await;
-    runtime.finish(result.outcome).await;
-    runtime.reconcile().await;
+    let read = fail_next(&mut runtime, STATEMENTS).await;
     runtime.follow_read().await;
     let state = runtime.scheduler.focused_state(&read.key).unwrap();
     assert_eq!(state.source_work, SourceWorkState::Unconfirmed);

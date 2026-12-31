@@ -1,4 +1,4 @@
-//! A request and its blocker can both disappear in the time it takes to resolve the lock.
+//! A request and its blocker can both be gone before anybody has asked about the lock.
 use super::{
     CaptureIdentity, CaptureRevision, CollectionDescription, DefinitionPayload, DiagnosticAnalysisStatus,
     DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticFocus, MssqlDataset, NativeDataset,
@@ -124,7 +124,7 @@ fn captured(question: &DiagnosticFocus, partial: bool) -> (CollectionDescription
 }
 
 #[test]
-fn only_a_readable_participant_can_justify_the_early_lookup() {
+fn only_a_readable_participant_can_justify_the_lookup_of_sql() {
     for (waiter, blocker, can_read) in [
         (Some(MODULE), Some(MODULE), false),
         (Some(MODULE), None, false),
@@ -136,12 +136,12 @@ fn only_a_readable_participant_can_justify_the_early_lookup() {
         let frame = frame(&poll);
         let checkpoint = observe(&poll, None).checkpoint;
         let episode = &checkpoint.episodes[0];
-        let early = episode.plan_from_poll(&statements(), &frame).unwrap();
+        let lookup = episode.plan_from_poll(&statements(), &frame).unwrap();
         if can_read {
-            let DiagnosticFocusPlan::Ready(asked) = early else { panic!("expected participant SQL") };
+            let DiagnosticFocusPlan::Ready(asked) = lookup else { panic!("expected participant SQL") };
             assert!(is_proven(asked.as_ref(), &frame, None).unwrap());
         } else {
-            assert_eq!(early, DiagnosticFocusPlan::NotRequired);
+            assert_eq!(lookup, DiagnosticFocusPlan::NotRequired);
         }
         let context = question(episode, &locks(), &frame);
         let (parent, waiter) = &poll.2[0];
@@ -152,12 +152,12 @@ fn only_a_readable_participant_can_justify_the_early_lookup() {
 }
 
 #[test]
-fn the_first_read_saves_sql_without_finishing_the_investigation_even_across_a_restart() {
+fn the_lookup_saves_sql_without_finishing_the_investigation_even_across_a_restart() {
     let poll = polling();
     let frame = frame(&poll);
     let checkpoint = observe(&poll, None).checkpoint;
     let original = &checkpoint.episodes[0];
-    assert_eq!(original.primary_questions(), [statements(), locks()]);
+    assert_eq!(original.primary_questions(), [locks(), statements()]);
     let asked = question(original, &statements(), &frame);
     assert!(asked.cannot_wait(original) && is_proven(&asked, &frame, None).unwrap());
     for partial in [true, false] {

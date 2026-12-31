@@ -843,9 +843,9 @@ pub(super) struct Samples {
     pub(super) taken: Mutex<BTreeMap<String, Vec<(Instant, String)>>>,
     /// The recipes of the reads of each database that have ended, also when the server refused one.
     ended: Mutex<BTreeMap<String, Vec<String>>>,
-    /// When each of them ended, by the clock, and where its time went. For a test on a real server that prints it.
+    /// When each of them ended and where its time went. For a test on a real server.
     #[cfg(feature = "mssql-native-tests")]
-    told: Mutex<Vec<String>>,
+    told: Mutex<Vec<(Instant, String, String)>>,
     pub(super) refused: Mutex<Vec<(String, DiagnosisRefusal, u64)>>,
     pub(super) quarantined: Mutex<Vec<QuarantinedCapture>>,
     /// Every message about the archive.
@@ -876,7 +876,7 @@ impl ServiceReporter for Samples {
         }
         self.ended.lock().unwrap().entry(event.connection.clone()).or_default().push(event.schedule.clone());
         #[cfg(feature = "mssql-native-tests")]
-        self.told.lock().unwrap().push(timeline_of(event));
+        self.told.lock().unwrap().push((Instant::now(), event.schedule.clone(), timeline_of(event)));
         if let (Some(rights), Some(refused)) = (&mut *self.missing_rights.lock().unwrap(), &event.refused_followup) {
             let refusal = event.diagnostic.as_ref().unwrap().refusal.as_ref().unwrap();
             let (recipe, says) = (event.schedule.clone(), refusal.message().render());
@@ -972,7 +972,16 @@ impl Samples {
     /// A line about each read in the order in which they ended.
     #[cfg(feature = "mssql-native-tests")]
     pub(super) fn timeline(&self) -> String {
-        self.told.lock().unwrap().join("\n")
+        self.told.lock().unwrap().iter().map(|(_, _, line)| line.as_str()).collect::<Vec<_>>().join("\n")
+    }
+
+    /// How long after the last poll before it the first read of this kind ended. `None` if there was none.
+    #[cfg(feature = "mssql-native-tests")]
+    pub(super) fn answered_after(&self, poll: &str, recipe: &str) -> Option<Duration> {
+        let told = self.told.lock().unwrap();
+        let first = told.iter().position(|(_, ended, _)| ended == recipe)?;
+        let polled = told[..first].iter().rev().find(|(_, ended, _)| ended == poll)?;
+        Some(told[first].0 - polled.0)
     }
 
     /// A poll is due every minute and may start this much later.

@@ -41,6 +41,20 @@ fn a_preliminary_timeout_after_recovery_leaves_the_primary_question_pending() {
 }
 
 #[test]
+fn a_lookup_after_the_primary_question_keeps_what_that_one_came_to() {
+    let refused = Issue::EvidenceUnavailable;
+    for state in [Status::Deferred, Status::Partial] {
+        for missing in [None, Some(Issue::not_in_time())] {
+            let mut wait = incident(Signal::Waits);
+            (wait.analysis, wait.issue) = (state, Some(refused.clone()));
+            Answer::awaiting_context(missing).with_answer(texts("later", &["blocker"])).install(&mut wait);
+            assert_eq!((wait.analysis, wait.issue), (state, Some(refused.clone())));
+            assert!(wait.answers[0].has_text_of_a_blocker);
+        }
+    }
+}
+
+#[test]
 fn unavailable_evidence_does_not_mean_the_lookup_came_too_late() {
     let mut wait = incident(Signal::Waits);
     resolve(&mut wait);

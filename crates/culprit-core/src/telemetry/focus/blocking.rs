@@ -12,8 +12,8 @@ use culprit_protocol::{
 };
 
 impl DiagnosticEpisode {
-    /// One fast question per case. A retained answer keeps its SQL while the more
-    /// expensive question can still ask about missing statements, locks and names.
+    /// The question who has the lock also brings the SQL of everybody in the chain, even after the wait. So the lookup of
+    /// that SQL alone is for a server that hasn't answered the other one, because it may not or because it took too long.
     pub(super) fn needs_blocking_statements(&self) -> bool {
         matches!(self.signal, DiagnosticSignal::LockWait { .. })
             && !self.has_every_text

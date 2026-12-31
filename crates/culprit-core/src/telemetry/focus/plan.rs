@@ -59,19 +59,18 @@ impl DiagnosticEpisode {
         if let Some(selector) = self.signal.recorded_execution_selector() {
             return vec![selector];
         }
-        let shared = if self.signal.asks_about_those_involved() {
-            if !self.needs_blocking_statements() {
-                return vec![RecipeSelector::Focused(FocusedRecipeKind::Blocking)];
-            }
-            vec![FocusedRecipeKind::Blocking]
+        let own = || EngineFocus::next(&self.scope.target.engine(), self);
+        let questions = if self.signal.asks_about_those_involved() {
+            // Who has the lock is gone with the wait. The SQL that the poll recorded can be looked up later as well.
+            let recorded = if self.needs_blocking_statements() { own() } else { vec![] };
+            [FocusedRecipeKind::Blocking].into_iter().chain(recorded).collect::<Vec<_>>()
         } else if self.signal.asks_about_its_work() {
             let statement = self.needs_its_statement().then_some(FocusedRecipeKind::Blocking);
-            statement.into_iter().chain([FocusedRecipeKind::CurrentRequestWork]).collect()
+            own().into_iter().chain(statement).chain([FocusedRecipeKind::CurrentRequestWork]).collect()
         } else {
-            vec![]
+            own()
         };
-        let own = EngineFocus::next(&self.scope.target.engine(), self);
-        own.into_iter().chain(shared).map(RecipeSelector::Focused).collect()
+        questions.into_iter().map(RecipeSelector::Focused).collect()
     }
 
     /// A question about something that no poll shows, or one that follows from an answer, starts from that read. For any
