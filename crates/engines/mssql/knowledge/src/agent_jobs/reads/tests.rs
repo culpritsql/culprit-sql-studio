@@ -1,4 +1,6 @@
-use super::fixture::{MSSQL_AGENT_HISTORY_SOURCE, azure, context_row, history_row, job_row, layout_rows, replies};
+use super::fixture::{
+    MSSQL_AGENT_HISTORY_SOURCE, azure, context_row, history_row, job_row, layout_rows, replies, step_row,
+};
 use super::*;
 use crate::agent_jobs::reads::MAX_SOURCE_QUERIES;
 use crate::agent_jobs::{MssqlAgentAvailability, MssqlAgentMetadataRecheck, MssqlAgentObject};
@@ -8,7 +10,7 @@ use crate::row::{Val, integer, replace, text};
 use crate::scan::areas::jobs::collect_from;
 use crate::session::scripted::{FakeRead, refusal};
 use crate::session::{ReadError, SqlServerSession};
-use culprit_model::{ErrorCode, SourceState};
+use culprit_model::{ErrorCode, SourceState, coverage::WhyPartial};
 use culprit_protocol::{CollectionBudget, CollectionStop, CollectionSubject, SourceShutdown};
 
 mod permissions;
@@ -287,6 +289,73 @@ async fn a_long_list_ends_with_its_own_places_and_says_how_many_rows_there_are()
     let mut io = FakeRead::new(replies());
     capture(&mut io, ReadSubject::Connected, &budget, "fixture.invalid", 1433).await.unwrap();
     assert_eq!([6, 7, 8].map(|call| io.calls[call].limit), [65, 129, 129]);
+}
+
+/// An incident of a failed job needs only the record that says so. The first of these records is of a server with change data
+/// capture, whose job never ends.
+#[tokio::test]
+async fn a_failed_run_counts_although_a_time_or_duration_makes_no_sense() {
+    let (failed, running) = (0, 4);
+    let odd = [
+        (running, "run_duration", 191, (true, false)),
+        (running, "run_duration", 131, (true, false)),
+        (failed, "run_duration", 131, (true, true)),
+        (failed, "run_duration", 191, (true, false)),
+        (failed, "run_duration", 6100, (true, false)),
+        (failed, "run_duration", -1, (true, false)),
+        (failed, "run_time", 250000, (false, true)),
+        (failed, "run_date", 0, (false, true)),
+    ];
+    let runs = odd.iter().zip(1..).map(|((status, column, value, _), id)| {
+        let same = [("instance_id", Val::Int(id)), ("run_status", Val::Int(*status)), (*column, Val::Int(*value))];
+        replace(&history_row(), &same)
+    });
+    let mut inputs = replies();
+    inputs[8] = Ok(runs.collect());
+    let budget = bounded_budget(&CollectionBudget::upper_limits());
+    let read =
+        capture(&mut FakeRead::new(inputs), ReadSubject::Connected, &budget, "fixture.invalid", 1433).await.unwrap();
+    let runs: Vec<_> = read
+        .observations
+        .iter()
+        .filter_map(|sample| match &sample.row {
+            crate::agent_jobs::AgentRow::History(run) => Some(run),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(runs.len(), odd.len());
+    for (run, (status, column, value, known)) in runs.iter().zip(odd) {
+        let shown = (run.local_start().is_some(), run.duration_seconds().is_some());
+        assert_eq!((i64::from(run.run_status), shown), (status, known), "{column} {value}");
+    }
+    assert_eq!(runs[0].run_duration, "191", "as the Agent wrote it");
+    let history = read.sources.iter().find(|source| source.source == MSSQL_AGENT_HISTORY_SOURCE).unwrap();
+    assert_eq!((history.records as usize, history.why_partial), (odd.len(), Some(WhyPartial::KeptHistory)));
+}
+
+#[tokio::test]
+async fn an_entry_that_nobody_understands_costs_only_itself() {
+    let lists = [
+        (6, job_row(), MSSQL_AGENT_JOBS_SOURCE),
+        (7, step_row(), MSSQL_AGENT_STEPS_SOURCE),
+        (8, history_row(), MSSQL_AGENT_HISTORY_SOURCE),
+    ];
+    for (place, row, name) in lists {
+        let broken = replace(&row, &[("job_id", Val::Text("no job".into()))]);
+        for (rows, state, records, why) in [
+            (vec![broken.clone(), row], SourceState::Partial, 1, Some(WhyPartial::NotUnderstood)),
+            (vec![broken], SourceState::Unavailable, 0, None),
+        ] {
+            let mut inputs = replies();
+            inputs[place] = Ok(rows);
+            let budget = bounded_budget(&CollectionBudget::upper_limits());
+            let mut io = FakeRead::new(inputs);
+            let read = capture(&mut io, ReadSubject::Connected, &budget, "fixture.invalid", 1433).await.unwrap();
+            let source = read.sources.iter().find(|source| source.source == name).unwrap();
+            assert_eq!((source.state, source.records, source.why_partial), (state, records, why), "{name}");
+            assert!(!source.complete_scope);
+        }
+    }
 }
 
 /// The jobs whose last run failed, their steps and that run come before everything else.

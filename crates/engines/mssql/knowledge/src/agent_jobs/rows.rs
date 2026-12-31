@@ -120,6 +120,8 @@ pub struct MssqlAgentHistory {
     pub stored_step_name: Option<String>,
     pub run_status: i32,
     /// Native integer date/time/duration encodings. Zero is preserved without interpreting it as missing or success.
+    // One that stands for no time or duration stays too, because the record still says how the run ended. SQL Server itself
+    // writes some: `191` as the duration of the step that captures changes and never ends.
     pub run_date: String,
     pub run_time: String,
     pub run_duration: String,
@@ -161,16 +163,10 @@ impl MssqlAgentHistory {
             })
             && nonnegative_i32(&self.step_id)
             && self.stored_step_name.as_ref().is_none_or(|value| native_text(value, MAX_LABEL_BYTES))
-            && [self.run_date.as_str(), &self.run_time, &self.run_duration, &self.retries_attempted]
+            && [&self.run_date, &self.run_time, &self.run_duration, &self.retries_attempted]
                 .into_iter()
-                .all(nonnegative_i32)
-            && signed_i32(&self.sql_message_id)
-            && signed_i32(&self.sql_severity)
-            && self
-                .run_time
-                .parse::<u32>()
-                .is_ok_and(|value| value / 10000 <= 23 && value / 100 % 100 <= 59 && value % 100 <= 59)
-            && self.run_duration.parse::<u32>().is_ok_and(|value| value / 100 % 100 <= 59 && value % 100 <= 59)
+                .chain([&self.sql_message_id, &self.sql_severity])
+                .all(|number| signed_i32(number))
             && self.reported_server.as_ref().is_none_or(|value| native_text(value, MAX_LABEL_BYTES))
     }
 }

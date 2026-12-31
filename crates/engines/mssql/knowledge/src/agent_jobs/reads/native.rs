@@ -279,23 +279,32 @@ async fn read_family<R: SqlServerSession>(
             let limited = rows.len() > limit as usize;
             let of = rows.first().map(|row| optional_integer(row, sql::ALL_ROWS)).transpose()?.flatten();
             let part = limited.then(|| SourcePart::FirstRows { of: of.and_then(|of| u64::try_from(of).ok()) });
-            let values = rows
-                .into_iter()
-                .take(limit as usize)
-                .map(|row| {
-                    let sample = family.decode(&row)?.into_sample().map_err(|_| invalid_data())?;
-                    if let AgentRow::Job(point) = &sample.row {
-                        let matches_selected_session = point.activity.as_ref().is_none_or(|actual| {
-                            session.is_some_and(|expected| expected.session_id == actual.agent_session_id)
-                        });
-                        if !matches_selected_session {
-                            return Err(CollectionStop::SourceChanged.error());
-                        }
+            let (mut values, mut refused) = (Vec::new(), None);
+            for row in rows.into_iter().take(limit as usize) {
+                let entry = family.decode(&row).and_then(|entry| entry.into_sample().map_err(|_| invalid_data()));
+                let sample = match entry {
+                    Ok(sample) => sample,
+                    // One entry that nobody understands doesn't cost the others.
+                    Err(error) => {
+                        refused = Some(error);
+                        continue;
                     }
-                    Ok(sample)
-                })
-                .collect::<Result<Vec<_>>>()?;
-            Ok((part, values))
+                };
+                if let AgentRow::Job(point) = &sample.row {
+                    let matches_selected_session = point.activity.as_ref().is_none_or(|actual| {
+                        session.is_some_and(|expected| expected.session_id == actual.agent_session_id)
+                    });
+                    if !matches_selected_session {
+                        return Err(CollectionStop::SourceChanged.error());
+                    }
+                }
+                values.push(sample);
+            }
+            match refused {
+                Some(error) if values.is_empty() => Err(error),
+                Some(_) => Ok((Some(SourcePart::Because(WhyPartial::NotUnderstood)), values)),
+                None => Ok((part, values)),
+            }
         });
     match result {
         Ok((part, values)) => {

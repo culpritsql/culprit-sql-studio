@@ -144,7 +144,7 @@ fn context_with(sessions: bool, services: bool) -> String {
         "v.servicename,v.status AS service_status,v.started_with_offset"
     };
     format!(
-        "/* culprit */ DECLARE @observed_at datetime2(7)=SYSUTCDATETIME(); SELECT /* culprit */ CONVERT(varchar(40),@observed_at,127)+'Z' AS observed_at,{session_columns},{service_columns} FROM (VALUES(1)) base(only_row) {session} {services}"
+        "/* culprit */ DECLARE @observed_at datetime2(7)=SYSUTCDATETIME(); SELECT /* culprit */ CONVERT(varchar(40),@observed_at,127)+'Z' AS observed_at,{session_columns},{service_columns} FROM (VALUES(1)) base(only_row) {session} {services} OPTION(MAXDOP 1)"
     )
 }
 

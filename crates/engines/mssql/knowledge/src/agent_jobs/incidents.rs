@@ -312,7 +312,7 @@ mod tests {
         let metadata = metadata(8);
         let original = AgentOriginal { metadata: &metadata, bounds: ObservationBounds::new(AT, AT).unwrap() };
         let (whole_job, one_step) = ("0", "1");
-        let (failed, succeeded) = (0, 1);
+        let (failed, succeeded, running) = (0, 1, 4);
 
         assert!(original.failed_run(&row(whole_job, failed)).is_some());
         assert!(original.failed_run(&row(whole_job, succeeded)).is_none());
@@ -321,6 +321,10 @@ mod tests {
         assert!(original.work(&row(whole_job, succeeded)).is_some_and(|(_, work)| work.went_well.is_some()));
         assert!(original.work(&row(whole_job, failed)).is_none());
         assert!(original.work(&row(one_step, succeeded)).is_none());
+
+        for record in [row(whole_job, running), row(one_step, running)] {
+            assert!(original.failed_run(&record).is_none() && original.work(&record).is_none(), "it goes on");
+        }
     }
 
     /// The run of a job that failed in its first step, the step, and a step of another job at the same time.

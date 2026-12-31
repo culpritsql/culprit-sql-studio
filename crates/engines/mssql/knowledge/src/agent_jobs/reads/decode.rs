@@ -79,12 +79,12 @@ pub(super) fn history(row: &NativeRow) -> Result<AgentRow> {
         step_id: count(row, "step_id")?,
         stored_step_name: optional_text(row, "step_name")?.map(|name| without_secrets(&name).into_owned()),
         run_status: crate::row::code::<i32>(row, "run_status")?,
-        run_date: count(row, "run_date")?,
-        run_time: count(row, "run_time")?,
-        run_duration: count(row, "run_duration")?,
+        run_date: signed_code(row, "run_date")?,
+        run_time: signed_code(row, "run_time")?,
+        run_duration: signed_code(row, "run_duration")?,
         sql_message_id: signed_code(row, "sql_message_id")?,
         sql_severity: signed_code(row, "sql_severity")?,
-        retries_attempted: count(row, "retries_attempted")?,
+        retries_attempted: signed_code(row, "retries_attempted")?,
         reported_server: optional_text(row, "server")?,
     }))
 }
