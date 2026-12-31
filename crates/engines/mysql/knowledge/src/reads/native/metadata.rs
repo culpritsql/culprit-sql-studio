@@ -206,7 +206,7 @@ async fn read_identity<R: QueryRead>(
     };
     let grants = match before.filter(|before| before.connection.connection_id == connection.connection_id) {
         Some(before) => before.grants.clone(),
-        None => Grants::read(reader, &connection.database_name).await?,
+        None => Grants::read(reader, connection.names()).await?,
     };
     Ok(Metadata { connection, grants, started_second, member })
 }

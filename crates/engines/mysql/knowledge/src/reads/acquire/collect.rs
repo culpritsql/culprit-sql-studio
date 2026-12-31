@@ -73,7 +73,7 @@ async fn acquire_with_event_validation(
         Ok(probe) => probe,
         Err(error) => return crate::reads::session::confirmed_result(&mut reader, Err(error)).await,
     };
-    let probe = match Grants::read(&mut reader, &probe.database).await {
+    let probe = match Grants::read(&mut reader, probe.names()).await {
         Ok(grants) => Probe { grants, ..probe },
         Err(error) => return crate::reads::session::confirmed_result(&mut reader, Err(error)).await,
     };

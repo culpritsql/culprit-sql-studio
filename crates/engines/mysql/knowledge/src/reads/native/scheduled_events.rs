@@ -56,7 +56,7 @@ impl Context {
         }
         let grants = match before.filter(|before| before.connection.connection_id == connection.connection_id) {
             Some(before) => before.grants.clone(),
-            None => Grants::read(reader, &connection.database_name).await?,
+            None => Grants::read(reader, connection.names()).await?,
         };
         Ok(Self { connection, identity, configuration, grants, observed_at })
     }

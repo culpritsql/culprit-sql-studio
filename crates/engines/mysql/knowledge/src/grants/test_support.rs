@@ -1,5 +1,11 @@
 use super::Grants;
-use crate::reads::session::{Rec, Value};
+use crate::{
+    names::stored,
+    reads::{
+        Flavor,
+        session::{Rec, Value},
+    },
+};
 
 /// What the server answers a login with these rights on every database.
 pub fn answer(rights: &str) -> Vec<Rec> {
@@ -11,5 +17,5 @@ pub fn lines(lines: &[&str]) -> Vec<Rec> {
 }
 
 pub fn login(rights: &str) -> Grants {
-    Grants::of_rows(&answer(rights), "shop")
+    Grants::of_rows(&answer(rights), stored(Flavor::Mysql, "shop"))
 }

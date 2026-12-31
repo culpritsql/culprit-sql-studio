@@ -6,10 +6,13 @@
 //! tables of `information_schema` don't.
 //!
 //! A session keeps the rights on every database that it had when it connected, so one answer is enough for it.
-use crate::reads::{
-    ScanRow,
-    capture::recipes::rights::{READ_ROUTINES, SEE_SESSIONS, SHOW_ROUTINE, SHOW_VIEW},
-    session::{QueryRead, missing_reason, query},
+use crate::{
+    names::Names,
+    reads::{
+        ScanRow,
+        capture::recipes::rights::{READ_ROUTINES, SEE_SESSIONS, SHOW_ROUTINE, SHOW_VIEW},
+        session::{QueryRead, missing_reason, query},
+    },
 };
 use culprit_model::{Result, error::Held};
 
@@ -41,15 +44,17 @@ struct Line {
 }
 
 impl Grants {
-    /// What this login has in `database`. If only this answer is missing, nothing is known.
-    pub async fn read(reader: &mut impl QueryRead, database: &str) -> Result<Self> {
+    /// What this login has in the database of `names`. If only this answer is missing, nothing is known.
+    pub(crate) async fn read(reader: &mut impl QueryRead, names: Names<'_>) -> Result<Self> {
         match query(reader, SHOW_GRANTS_SQL).await {
-            Ok(rows) => Ok(Self::of_rows(&rows, database)),
+            Ok(rows) => Ok(Self::of_rows(&rows, names)),
             Err(error) => missing_reason(error).map(|_| Self::default()),
         }
     }
 
-    fn of_rows(rows: &[impl ScanRow], database: &str) -> Self {
+    fn of_rows(rows: &[impl ScanRow], names: Names<'_>) -> Self {
+        // A server that ignores the case of names keeps these in lower case, also in a pattern.
+        let database = names.listed().ok();
         let lines: Vec<_> = rows.iter().filter_map(ScanRow::first_text).collect();
         let mut grants = Self { complete: !lines.is_empty() && lines.len() == rows.len(), ..Self::default() };
         for line in &lines {
@@ -62,12 +67,23 @@ impl Grants {
         grants
     }
 
-    fn add(&mut self, line: Line, database: &str) {
+    /// `None` if nobody knows the name of the database in this list.
+    fn add(&mut self, line: Line, database: Option<&str>) {
         let Some(pattern) = line.database else { return self.everywhere.extend(line.rights) };
         if let Some(table) = line.table {
             // One that lies in this database shows only itself, and no right of this list.
             self.on_tables.extend(line.rights.iter().map(|right| format!("{right} ON {pattern}.{table}")));
-        } else if line.taken_back {
+            return;
+        }
+        let Some(database) = database else {
+            // The line may be about it.
+            self.complete = false;
+            if line.taken_back {
+                self.taken_back.extend(line.rights);
+            }
+            return;
+        };
+        if line.taken_back {
             if pattern == database {
                 self.taken_back.extend(line.rights);
             }
