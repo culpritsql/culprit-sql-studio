@@ -68,7 +68,7 @@ fn registered_source_versions_include_native_acquisition_policy_revisions() {
             ("mssql.columnstore-rowgroups", 3),
             ("mssql.cdc", 3),
             ("mssql.backup-history", 3),
-            ("mssql.operational", 15),
+            ("mssql.operational", 16),
             ("mssql.shared-operational", 14),
             ("mssql.pool-operational", 4),
             ("mssql.memory-failures", 5),
