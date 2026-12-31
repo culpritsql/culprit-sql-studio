@@ -24,10 +24,10 @@ use culprit_model::{
     error_detail::{CollectionStop, DeliveryProblem, OutboxProblem},
 };
 use culprit_protocol::{
-    CollectionBudget, CollectionStatus, DiagnosticCaptureRef, FleetCollectionEvent, FleetWork, SourceWorkState,
+    CollectionBudget, CollectionStatus, DiagnosticCaptureRef, FleetCollectionEvent, FleetWork, SourceWorkState, boxed,
     collector_fleet::{DiagnosticAnalysisIssue, DiagnosticAttemptReceipt},
 };
-use std::sync::OnceLock;
+use std::{pin::Pin, sync::OnceLock};
 use tokio_util::sync::CancellationToken;
 
 /// A question that may be asked, as long as nothing of this changes until the read starts.
@@ -63,7 +63,7 @@ impl Investigations {
         job: &FocusedJob,
         cancellation: &CancellationToken,
     ) -> Result<WorkResult> {
-        let asked = Box::pin(self.ask(backend, admitted, journal, storage, job, cancellation)).await;
+        let asked = boxed(|| self.ask(backend, admitted, journal, storage, job, cancellation)).await;
         storage.outbox.finish_step(asked).await
     }
 
@@ -81,11 +81,12 @@ impl Investigations {
         if !crate::collector::fleet::schedule::matches_intent(job, &intent) {
             return Err(locate_error!(DeliveryProblem::Integrity.error()));
         }
-        let ready = match self.revalidate(backend, storage, job, &intent, cancellation).await? {
+        let ready = match boxed(|| self.revalidate(backend, storage, job, &intent, cancellation)).await? {
             Revalidation::Ready(ready) => ready,
             Revalidation::Withheld(issue) => {
-                let question =
-                    resolve_question(storage.outbox, &job.connection, &intent.focus, storage.recovery, cancellation);
+                let question = boxed(|| {
+                    resolve_question(storage.outbox, &job.connection, &intent.focus, storage.recovery, cancellation)
+                });
                 match question.await? {
                     Some(_) => {
                         record_attempt(
@@ -448,35 +449,38 @@ async fn distrust(
 /// capture has to be kept, so it waits for the archive beside this fleet to make room.
 ///
 /// Only what is written down is released. If the incident can't take the receipt of a read that failed, the read counts
-/// as unconfirmed work of its source until the source's own record shows that it has ended.
-async fn record_attempt(
+/// as unconfirmed work of its source until the source's own record shows that it has ended. Many places end with this, so it
+/// comes in a box.
+fn record_attempt(
     storage: &mut CaptureStorage<'_, NativeRange>,
     cancellation: &CancellationToken,
     intent: &DiagnosticInvestigationIntent,
     attempt: Option<DiagnosticAttemptReceipt>,
     source_work: SourceWorkState,
     outcome: DiagnosticInvestigationOutcome,
-) -> Result<Option<Doubt>> {
-    let waits = attempt.is_some() && storage.recovery.is_some();
-    let event = intent.record_attempt(attempt, source_work, outcome)?;
-    let mut freed = storage.outbox.room_freed();
-    let captured = event.attempt.as_ref().map(|attempt| attempt.capture.clone());
-    loop {
-        match record_investigation(storage.outbox, event.clone()).await {
-            Err(error) if waits && !cancellation.is_cancelled() && storage.outbox.refused_for_room(&error) => {
-                tokio::select! { biased; _ = cancellation.cancelled() => {}, _ = freed.changed() => {} }
-            }
-            result => {
-                let recorded = result?;
-                let Some(capture) = &captured else { return Ok(None) };
-                if recorded {
-                    storage.outbox.release_attempt(capture).await?;
-                    return Ok(None);
+) -> Pin<Box<impl Future<Output = Result<Option<Doubt>>>>> {
+    Box::pin(async move {
+        let waits = attempt.is_some() && storage.recovery.is_some();
+        let event = intent.record_attempt(attempt, source_work, outcome)?;
+        let mut freed = storage.outbox.room_freed();
+        let captured = event.attempt.as_ref().map(|attempt| attempt.capture.clone());
+        loop {
+            match record_investigation(storage.outbox, event.clone()).await {
+                Err(error) if waits && !cancellation.is_cancelled() && storage.outbox.refused_for_room(&error) => {
+                    tokio::select! { biased; _ = cancellation.cancelled() => {}, _ = freed.changed() => {} }
                 }
-                return Ok(storage.outbox.doubt_attempt(capture).await?.then_some(Doubt::NoReceipt));
+                result => {
+                    let recorded = result?;
+                    let Some(capture) = &captured else { return Ok(None) };
+                    if recorded {
+                        storage.outbox.release_attempt(capture).await?;
+                        return Ok(None);
+                    }
+                    return Ok(storage.outbox.doubt_attempt(capture).await?.then_some(Doubt::NoReceipt));
+                }
             }
         }
-    }
+    })
 }
 
 /// A recovered row may lack local authority for a saved route. Only a refusal before

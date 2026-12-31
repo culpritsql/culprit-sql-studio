@@ -4,7 +4,7 @@ use culprit_protocol::lost_read::{ReadEnd, RecordedSessions};
 use culprit_protocol::recipes::{Asks, Trigger, WhenBusy};
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, FleetCollectionEvent, FleetSummary, FleetWork,
-    SourceWorkState,
+    SourceWorkState, boxed,
     collector_fleet::{DiagnosticAttemptReceipt, IntervalDiscoveryPage, IntervalDiscoveryRequest},
 };
 mod admission;
@@ -295,7 +295,7 @@ impl<'a> FleetRunner<'a> {
             return Err(Ended::at_start(locate_error!(admission_state::state_failed())));
         }
         let asker = self.holds.begin(self.backend);
-        let result = asker.beside(self.run_ready(cancellation, max_work, planned, notice, report)).await;
+        let result = asker.beside(boxed(|| self.run_ready(cancellation, max_work, planned, notice, report))).await;
         if result.is_err() {
             self.stopped = true;
         }
@@ -370,7 +370,7 @@ impl<'a> FleetRunner<'a> {
                 told(notice(&SourceNotice::Unusable { connection, cause }))?;
             }
         }
-        self.initialize(is_service, |retry| planned(PlannedWait::Retry(retry))).await?;
+        boxed(|| self.initialize(is_service, |retry| planned(PlannedWait::Retry(retry)))).await?;
         self.check_holds(max_work, None, &mut notice).await?;
         self.look_again();
         let mut freed = self.storage.outbox.room_freed();
@@ -387,7 +387,7 @@ impl<'a> FleetRunner<'a> {
             let records = self.storage.outbox.records().clone();
             let turn = records.turn(Stage::Schedule, is_service, turn).await?.unwrap_or_else(room::Turn::unknown);
             if let Some(piece) = self.next_piece(&turn) {
-                self.do_piece(piece, is_service, cancellation).await?;
+                boxed(|| self.do_piece(piece, is_service, cancellation)).await?;
                 continue;
             }
             let next = self.take_work(&turn, self.started.elapsed()).map_err(Ended::unrecorded)?;
@@ -419,7 +419,7 @@ impl<'a> FleetRunner<'a> {
                     },
                 };
                 self.scheduler.finish(self.started.elapsed(), outcome).map_err(Ended::unrecorded)?;
-                self.save_completion().await.map_err(Ended::unrecorded)?;
+                boxed(|| self.save_completion()).await.map_err(Ended::unrecorded)?;
                 break;
             }
             let maintain_investigations = matches!(&job, Work::Focused(_))
@@ -437,7 +437,7 @@ impl<'a> FleetRunner<'a> {
                 selected,
                 stages: Default::default(),
             };
-            let read = self.execute_work(&job, &mut times.stages, is_service, cancellation).await?;
+            let read = boxed(|| self.execute_work(&job, &mut times.stages, is_service, cancellation)).await?;
             // The receipt of this read never found room. A saved admission stands, as after a crash.
             let Some(mut result) = read else { break };
             let finished = self.started.elapsed();
@@ -472,7 +472,7 @@ impl<'a> FleetRunner<'a> {
                 // Without a wait of its own it goes on as soon as the queue has room, which no time can tell.
                 result.event.next_allowed_seconds = self.scheduler.rest(finished).filter(|seconds| *seconds > 0);
             }
-            self.save_completion().await.map_err(Ended::unrecorded)?;
+            boxed(|| self.save_completion()).await.map_err(Ended::unrecorded)?;
             result.event.times = times.until_now();
             let usable = records.turn(Stage::Schedule, is_service, self.ask_again(&job)).await?;
             if let Some(connection) = usable.flatten() {
@@ -532,7 +532,7 @@ impl<'a> FleetRunner<'a> {
             }
         }
         if max_work.is_some() {
-            self.do_the_rest(is_service, cancellation).await?;
+            boxed(|| self.do_the_rest(is_service, cancellation)).await?;
         }
         if max_work.is_some() && !cancellation.is_cancelled() && !self.holds.is_empty() {
             return Err(Ended::unconfirmed(locate_error!(self.holds.unsettled())));
@@ -590,7 +590,9 @@ impl<'a> FleetRunner<'a> {
         let result = match job {
             Work::Scheduled(job) => {
                 let now = culprit_collector::clock::now();
-                match work::execute(&backend, self.journal, &mut self.storage, job, cancellation, now).await {
+                let read =
+                    boxed(|| work::execute(&backend, self.journal, &mut self.storage, job, cancellation, now)).await;
+                match read {
                     Ok(result) => self
                         .investigations
                         .completed_baseline(job, &result, backend.used_route_revision(), self.storage.outbox)
@@ -600,10 +602,8 @@ impl<'a> FleetRunner<'a> {
                 }
             }
             Work::Focused(job) => {
-                let asked = self
-                    .investigations
-                    .execute(self.backend, &backend, self.journal, &mut self.storage, job, cancellation)
-                    .await;
+                let (owner, journal, storage) = (&self.investigations, self.journal, &mut self.storage);
+                let asked = boxed(|| owner.execute(self.backend, &backend, journal, storage, job, cancellation)).await;
                 match asked {
                     Ok(mut result) => {
                         let now = self.started.elapsed();

@@ -14,6 +14,7 @@ use crate::request_work::page_waits::holders::{
 };
 use crate::rights;
 use culprit_model::SourceFailure;
+use culprit_protocol::boxed;
 use decode::HolderRead;
 
 const HOLDER_POINT_ROWS: usize = (MAX_PAGE_TASK_HOLDER_ROWS as usize) * 2 + 1;
@@ -60,21 +61,15 @@ impl<R: SqlServerSession> ActivityReader<R> {
             && checked.wait == PageWaitRelation::OriginalObserved
             && before.task.is_some()
         {
-            self.capture_selected_page_wait_targets(
-                task_waits::Population {
-                    frame: ActivityFrame {
-                        context: before.frame.context.clone(),
-                        records: before.frame.records.clone(),
-                    },
-                    tasks: vec![before.task.clone()],
-                    limited: false,
-                    unread: before.unread_tasks(),
-                    refusal: None,
-                },
-                initial,
-                LookupAdmission::OriginalFocus,
-            )
-            .await?
+            let population = task_waits::Population {
+                frame: ActivityFrame { context: before.frame.context.clone(), records: before.frame.records.clone() },
+                tasks: vec![before.task.clone()],
+                limited: false,
+                unread: before.unread_tasks(),
+                refusal: None,
+            };
+            boxed(|| self.capture_selected_page_wait_targets(population, initial, LookupAdmission::OriginalFocus))
+                .await?
         } else {
             self.finish_page_capture(
                 ActivityFrame { context: before.frame.context.clone(), records: Vec::new() },

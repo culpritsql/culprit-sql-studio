@@ -28,6 +28,8 @@ mod admission;
 mod archive_metrics;
 mod archive_outbox;
 mod archive_selector;
+mod boxed;
+pub use boxed::boxed;
 mod budget;
 mod capture;
 mod capture_files;

@@ -6,6 +6,7 @@ use crate::activity::reads::held::participants::Check;
 use crate::request_work::asked_texts::AskedTexts;
 use crate::request_work::page_waits::RequestPageEvidence;
 use crate::request_work::page_waits::capture::{PageWaitFocusCheck, PageWaitLookup};
+use culprit_protocol::boxed;
 
 /// What to do if the request can't be followed to its page.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -21,7 +22,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         lookup: &PageWaitLookup,
         resource: Option<(&SharedResourceIdentity, &SourcePartition)>,
     ) -> Result<(PageWaitCapture, PageWaitFocusCheck)> {
-        let (capture, mut check) = self.follow_page_wait(lookup, resource, Otherwise::ReadPage).await?;
+        let (capture, mut check) = boxed(|| self.follow_page_wait(lookup, resource, Otherwise::ReadPage)).await?;
         // The page has its whole answer here. What those ran who waited is only added to it.
         if let Some(ran) = &lookup.ran {
             let (answers, failed) = self.read_recorded_texts(ran).await?;
@@ -93,12 +94,9 @@ impl<R: SqlServerSession> ActivityReader<R> {
         let capture = if still_waits && !elsewhere {
             // This focus is the original request/coordinator point, not permission to discover other tasks.
             let tasks = vec![None; frame.records.len()];
-            self.capture_selected_page_wait_targets(
-                task_waits::Population { frame, tasks, limited: false, unread: None, refusal: None },
-                initial,
-                LookupAdmission::OriginalFocus,
-            )
-            .await?
+            let population = task_waits::Population { frame, tasks, limited: false, unread: None, refusal: None };
+            boxed(|| self.capture_selected_page_wait_targets(population, initial, LookupAdmission::OriginalFocus))
+                .await?
         } else {
             let is_known = still_waits || request.ends_wait(wait);
             if let Some(address) = address.filter(|_| is_known && otherwise == Otherwise::ReadPage) {

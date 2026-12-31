@@ -57,7 +57,10 @@ use culprit_mssql_portable::reports::page_writers::PageWriterRelation;
 use culprit_protocol::activity::ActivityDetailStatus;
 use culprit_protocol::{CollectionBudget, CollectionStop, CollectionTarget, NativeReadContext, SourcePartition};
 use rows::{HeaderRecord, PageAddress};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    pin::Pin,
+};
 
 pub(crate) const MAX_PAGES: usize = 8;
 const MAX_SQL_BYTES: u32 = 16 * 1024;
@@ -447,23 +450,25 @@ impl<R: SqlServerSession> ActivityReader<R> {
             && chronological(&[&guard.0.authority.activity.at, &checked.authority.activity.at]))
     }
 
-    async fn finish_page_capture(
+    /// Many places end with this, so it comes in a box.
+    fn finish_page_capture(
         &mut self,
         frame: ActivityFrame,
         candidates: Vec<Candidate>,
         limited: bool,
-        initial: context::LookupContext,
-    ) -> Result<PageWaitCapture> {
-        let checked = context::read(self, &initial).await?;
-        if !initial.same_observed_source(&checked)
-            || !chronological(&[&initial.authority.activity.at, &frame.context.at, &checked.authority.activity.at])
-        {
-            return Err(CollectionStop::SourceChanged.error());
-        }
-        let until = checked.observed_until().to_owned();
-        let mut initial = initial;
-        initial.shared = checked.shared;
-        finish(frame, candidates, limited, initial, until)
+        mut initial: context::LookupContext,
+    ) -> Pin<Box<impl Future<Output = Result<PageWaitCapture>>>> {
+        Box::pin(async move {
+            let checked = context::read(self, &initial).await?;
+            if !initial.same_observed_source(&checked)
+                || !chronological(&[&initial.authority.activity.at, &frame.context.at, &checked.authority.activity.at])
+            {
+                return Err(CollectionStop::SourceChanged.error());
+            }
+            let until = checked.observed_until().to_owned();
+            initial.shared = checked.shared;
+            finish(frame, candidates, limited, initial, until)
+        })
     }
 
     pub async fn page_headers(

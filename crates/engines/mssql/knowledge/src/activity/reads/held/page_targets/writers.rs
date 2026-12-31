@@ -18,6 +18,7 @@ use crate::request_work::page_waits::writers::{
     PageWaitWriterRequest, WriterLookup, WriterRead, WriterWireSize,
 };
 use culprit_model::plan::digest;
+use culprit_protocol::boxed;
 
 use crate::request_work::page_waits::budget::{record_limit, writer_record_limit};
 const PROOF_BYTES_PER_CANDIDATE: usize = 4096;
@@ -46,7 +47,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         wire_size: WriterWireSize,
     ) -> Result<PageWaitWriterCapture> {
         validate_native_selectors(focus)?;
-        let (captured, _) = self.follow_page_wait(&focus.waiter, None, Otherwise::Stop).await?;
+        let (captured, _) = boxed(|| self.follow_page_wait(&focus.waiter, None, Otherwise::Stop)).await?;
         let context = NativeReadContext {
             target: captured.collection_target(),
             partition: captured.source_partition()?,
