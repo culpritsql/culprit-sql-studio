@@ -3,8 +3,9 @@ use crate::{
     evidence::YugabyteFact,
     family::server_log::{FailureKind, StructuredFormat, words},
 };
-use culprit_model::plan::NativeLogLimits;
+use culprit_model::{AdviceDisclosure, plan::NativeLogLimits};
 use culprit_protocol::{
+    SamplePayload,
     own_failures::OwnFailures,
     own_logs::{LogPage, OwnLogs},
 };
@@ -48,6 +49,7 @@ fn failure(line: &Value) -> YugabyteLogFailureObservation {
     let [(key, fact)] = page.rows.as_slice() else { panic!("one failure") };
     let failure = fact.event().unwrap();
     assert_eq!(*key, failure.key().unwrap());
+    assert!(fact.matches_sample_key(key) && !fact.matches_sample_key("another"));
     failure.clone()
 }
 
@@ -79,6 +81,10 @@ fn a_deadlock_names_the_session_that_was_ended_and_the_transactions_of_the_other
         let graph = deadlock.graph(&failure);
         let [ended] = graph.processes.as_slice() else { panic!("nobody knows the sessions of the others") };
         assert!(ended.victim && graph.resources.is_empty());
+        let participant =
+            |(victim, id): (bool, &str)| DeadlockParticipant { victim, numbers: vec![("transaction", id.to_owned())] };
+        let participants = [(true, ENDED), (false, FIRST), (false, SECOND)].map(participant).into();
+        assert_eq!(graph.id, DeadlockIdentity { at: None, participants, locks: Vec::new() }.id());
         let who = [&ended.login, &ended.application, &ended.host].map(|name| name.as_deref().unwrap());
         assert_eq!(who, ["batch", "nightly-import", "10.0.0.9"]);
         let where_it_was = [&ended.database, &ended.session].map(|name| name.as_deref().unwrap());
@@ -165,5 +171,27 @@ fn both_layouts_say_when_the_file_began() {
     for (format, file) in formats.iter().zip([json, csv]) {
         let began = (format.follow.as_ref().unwrap().began)(file.as_bytes());
         assert_eq!(began, Some("2026-12-31 12:00:00.123 UTC"), "{}", format.names.option);
+    }
+}
+
+/// Whoever shares a log that somebody supplied shares nothing that a collector read on a node.
+#[test]
+fn only_a_supplied_log_is_shared_as_a_file() {
+    let original = failure(&line("deadlock detected", Some(&circle(&[ENDED, FIRST]))));
+    let resource = crate::statements::node_member("aaaaaaaa111122223333bbbbbbbbbbbb");
+    assert!(resource.is_some());
+    let batch = |resource| YugabyteLogFailuresSnapshot {
+        source: "server-log".into(),
+        observed_from: "2026-12-31T12:00:00Z".into(),
+        observed_until: "2026-12-31T12:01:00Z".into(),
+        observations: vec![original.clone()],
+        resource,
+    };
+    for disclosure in [AdviceDisclosure::Granted, AdviceDisclosure::Redacted] {
+        let share = |resource| {
+            let mut fact = Own::LogFailures(Box::new(batch(resource)));
+            <Own as OwnLogs<()>>::share_log_file(&mut fact, disclosure)
+        };
+        assert_eq!([share(None), share(resource.clone())], [true, false], "{disclosure:?}");
     }
 }
