@@ -331,9 +331,13 @@ impl Server {
             ("native_observed_at", text(self.native(now))),
             ("session_generation", logged_in.clone()),
             ("last_request_start", logged_in.clone()),
-            ("last_request_end", logged_in),
+            ("last_request_end", logged_in.clone()),
         ];
         let has = |name: &str| row.columns().any(|(column, _)| column == name);
+        if has("checked_session_generation") {
+            // The check of a request says the same about its session as the row before it.
+            changed.push(("checked_session_generation", logged_in));
+        }
         // A row without a name is of something that no single database has, such as the log of tempdb.
         let is_named = |name: &str| row.columns().any(|(column, value)| column == name && *value != Val::Null);
         for name in ["database_name", "catalog_database_name", "session_database", "session_database_name"] {
@@ -363,8 +367,8 @@ impl Server {
             ("local_started_ticks", Val::Int(50)),
         ];
         changed.extend(of_copy.into_iter().filter(|(name, _)| self.is_copy() && has(name)));
-        if self.edition != AZURE && !self.is_copy() && has("replica_id") {
-            // Only Azure SQL Database says which of its copies answers.
+        if self.edition != AZURE && !self.is_copy() && has("database_wide") && has("replica_id") {
+            // Only Azure SQL Database says which of its copies answers. The copies of an availability group keep their names.
             changed.push(("replica_id", Val::Null));
         }
         let hidden = self.lacks.map(|right| match right {
