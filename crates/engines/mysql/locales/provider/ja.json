@@ -22,6 +22,8 @@
       "provider.mysql.source.partitions": "55f04705aafe36dd3c683863750c6d73fb865fadbd7b87afac31ee33e410563e",
       "provider.mysql.source.routines": "6e0cdf67163f45017bbe6f7e06bc85fb3920ca487406a2c797efe5bde1ef146e",
       "provider.mysql.source.triggers": "51936fd380f6c8ca4dffd578c0b486e8fa4f1029ddd7af00eb680c2aea77a688",
+      "provider.mysql.switched_off.login_counts": "5d0e39f49a19d92c24b2df4806491c7d480710c97ba26f16ee260dacd581a038",
+      "provider.mysql.switched_off.login_errors": "e69bc6aff32fa3ce0bdcaf13c2cc5e75a4a9acf96380f09c8a5cd7edde6c98e0",
       "provider.mysql.wait_sample.instruments_unread": "27c3e40555a031291b380100be850c330a3ee88810c9d4f597235c77f875312f",
       "provider.mysql.workload.other_database": "f983ea22182d6c395b0ebf14318daf462558098cc8c248067604e3004976d12e"
     }
@@ -47,6 +49,8 @@
   "provider.mysql.source.partitions": "パーティション",
   "provider.mysql.source.routines": "プロシージャと関数",
   "provider.mysql.source.triggers": "トリガー",
+  "provider.mysql.switched_off.login_counts": "ここでは、どのログインがこのサーバーで行を変更したかを Culprit は確認できません。サーバーがそれを数えるのは {setting} を有効にして起動した場合だけで、現在は無効です。サーバーの設定に次を追加してください: {configuration}。次回の起動から有効になります。Culprit が自分で設定を変更することはありません。",
+  "provider.mysql.switched_off.login_errors": "ここでは、誰の変更が取り消されたかを Culprit は確認できません。サーバーがログインのエラーを残すのは {setting} を有効にして起動した場合だけで、現在は無効です。サーバーの設定に次を追加してください: {configuration}。次回の起動から有効になります。Culprit が自分で設定を変更することはありません。",
   "provider.mysql.wait_sample.instruments_unread": "performance_schema の待機の合計を読み取れなかったため、これらは処理中の各セッションの動作を 1 秒ごとにサンプリングした値です。",
   "provider.mysql.workload.other_database": "Culprit は {database} のステートメントを求めましたが、サーバーは {found} のステートメントも送ってきました。数値が別のデータベースのものである可能性があるため、Culprit はどれも使用していません。"
 }

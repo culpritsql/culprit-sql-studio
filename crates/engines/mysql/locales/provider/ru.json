@@ -22,6 +22,8 @@
       "provider.mysql.source.partitions": "55f04705aafe36dd3c683863750c6d73fb865fadbd7b87afac31ee33e410563e",
       "provider.mysql.source.routines": "6e0cdf67163f45017bbe6f7e06bc85fb3920ca487406a2c797efe5bde1ef146e",
       "provider.mysql.source.triggers": "51936fd380f6c8ca4dffd578c0b486e8fa4f1029ddd7af00eb680c2aea77a688",
+      "provider.mysql.switched_off.login_counts": "5d0e39f49a19d92c24b2df4806491c7d480710c97ba26f16ee260dacd581a038",
+      "provider.mysql.switched_off.login_errors": "e69bc6aff32fa3ce0bdcaf13c2cc5e75a4a9acf96380f09c8a5cd7edde6c98e0",
       "provider.mysql.wait_sample.instruments_unread": "27c3e40555a031291b380100be850c330a3ee88810c9d4f597235c77f875312f",
       "provider.mysql.workload.other_database": "f983ea22182d6c395b0ebf14318daf462558098cc8c248067604e3004976d12e"
     }
@@ -47,6 +49,8 @@
   "provider.mysql.source.partitions": "секции",
   "provider.mysql.source.routines": "процедуры и функции",
   "provider.mysql.source.triggers": "триггеры",
+  "provider.mysql.switched_off.login_counts": "Здесь Culprit не видит, какие учётные записи меняли строки на этом сервере. Сервер считает это, только если он запущен с включённым {setting}, а сейчас этот параметр выключен. Добавьте это в конфигурацию сервера: {configuration}. Изменение вступит в силу при следующем запуске. Culprit никогда не меняет конфигурацию сам.",
+  "provider.mysql.switched_off.login_errors": "Здесь Culprit не видит, от чьих изменений пришлось отказаться. Сервер хранит ошибки своих учётных записей, только если он запущен с включённым {setting}, а сейчас этот параметр выключен. Добавьте это в конфигурацию сервера: {configuration}. Изменение вступит в силу при следующем запуске. Culprit никогда не меняет конфигурацию сам.",
   "provider.mysql.wait_sample.instruments_unread": "Не удалось прочитать суммарные ожидания performance_schema, поэтому эти данные получены ежесекундной выборкой того, что делал каждый занятый сеанс.",
   "provider.mysql.workload.other_database": "Culprit запросил инструкции базы данных {database}, а сервер прислал и инструкцию базы данных {found}. Поэтому Culprit не использовал ни одну из них: их числа могут относиться к другой базе данных."
 }

@@ -22,6 +22,8 @@
       "provider.mysql.source.partitions": "55f04705aafe36dd3c683863750c6d73fb865fadbd7b87afac31ee33e410563e",
       "provider.mysql.source.routines": "6e0cdf67163f45017bbe6f7e06bc85fb3920ca487406a2c797efe5bde1ef146e",
       "provider.mysql.source.triggers": "51936fd380f6c8ca4dffd578c0b486e8fa4f1029ddd7af00eb680c2aea77a688",
+      "provider.mysql.switched_off.login_counts": "5d0e39f49a19d92c24b2df4806491c7d480710c97ba26f16ee260dacd581a038",
+      "provider.mysql.switched_off.login_errors": "e69bc6aff32fa3ce0bdcaf13c2cc5e75a4a9acf96380f09c8a5cd7edde6c98e0",
       "provider.mysql.wait_sample.instruments_unread": "27c3e40555a031291b380100be850c330a3ee88810c9d4f597235c77f875312f",
       "provider.mysql.workload.other_database": "f983ea22182d6c395b0ebf14318daf462558098cc8c248067604e3004976d12e"
     }
@@ -47,6 +49,8 @@
   "provider.mysql.source.partitions": "分区",
   "provider.mysql.source.routines": "存储过程和函数",
   "provider.mysql.source.triggers": "触发器",
+  "provider.mysql.switched_off.login_counts": "Culprit 在此处看不到哪些登录名更改过此服务器上的行。服务器只有在启动时已启用 {setting} 的情况下才会统计，而它现在是关闭的。请将以下内容加入服务器的配置：{configuration}。它会在下次启动时生效。Culprit 绝不会自行更改配置。",
+  "provider.mysql.switched_off.login_errors": "Culprit 在此处看不到是谁的更改被放弃。服务器只有在启动时已启用 {setting} 的情况下才会保留其登录名的错误，而它现在是关闭的。请将以下内容加入服务器的配置：{configuration}。它会在下次启动时生效。Culprit 绝不会自行更改配置。",
   "provider.mysql.wait_sample.instruments_unread": "无法读取 performance_schema 的等待总计，因此这些数据来自每秒对各忙碌会话正在执行的操作进行一次采样。",
   "provider.mysql.workload.other_database": "Culprit 请求的是 {database} 的语句，但服务器还发来了 {found} 的一条语句。因此 Culprit 没有使用其中任何一条，因为它们的数字可能属于另一个数据库。"
 }

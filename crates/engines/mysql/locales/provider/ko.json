@@ -22,6 +22,8 @@
       "provider.mysql.source.partitions": "55f04705aafe36dd3c683863750c6d73fb865fadbd7b87afac31ee33e410563e",
       "provider.mysql.source.routines": "6e0cdf67163f45017bbe6f7e06bc85fb3920ca487406a2c797efe5bde1ef146e",
       "provider.mysql.source.triggers": "51936fd380f6c8ca4dffd578c0b486e8fa4f1029ddd7af00eb680c2aea77a688",
+      "provider.mysql.switched_off.login_counts": "5d0e39f49a19d92c24b2df4806491c7d480710c97ba26f16ee260dacd581a038",
+      "provider.mysql.switched_off.login_errors": "e69bc6aff32fa3ce0bdcaf13c2cc5e75a4a9acf96380f09c8a5cd7edde6c98e0",
       "provider.mysql.wait_sample.instruments_unread": "27c3e40555a031291b380100be850c330a3ee88810c9d4f597235c77f875312f",
       "provider.mysql.workload.other_database": "f983ea22182d6c395b0ebf14318daf462558098cc8c248067604e3004976d12e"
     }
@@ -47,6 +49,8 @@
   "provider.mysql.source.partitions": "파티션",
   "provider.mysql.source.routines": "프로시저와 함수",
   "provider.mysql.source.triggers": "트리거",
+  "provider.mysql.switched_off.login_counts": "여기서는 어떤 로그인이 이 서버에서 행을 변경했는지 Culprit이 볼 수 없습니다. 서버는 {setting}이(가) 켜진 상태로 시작했을 때만 이를 집계하는데, 지금은 꺼져 있습니다. 서버의 구성에 다음을 추가하세요: {configuration}. 다음 시작부터 적용됩니다. Culprit은 구성을 스스로 바꾸지 않습니다.",
+  "provider.mysql.switched_off.login_errors": "여기서는 누구의 변경이 취소되었는지 Culprit이 볼 수 없습니다. 서버는 {setting}이(가) 켜진 상태로 시작했을 때만 로그인의 오류를 보관하는데, 지금은 꺼져 있습니다. 서버의 구성에 다음을 추가하세요: {configuration}. 다음 시작부터 적용됩니다. Culprit은 구성을 스스로 바꾸지 않습니다.",
   "provider.mysql.wait_sample.instruments_unread": "performance_schema의 대기 합계를 읽을 수 없어, 이 값은 작업 중인 각 세션이 하던 일을 1초마다 샘플링한 것입니다.",
   "provider.mysql.workload.other_database": "Culprit이 {database}의 구문을 요청했는데 서버가 {found}의 구문도 보냈습니다. 숫자가 다른 데이터베이스의 것일 수 있으므로 Culprit은 그중 어느 것도 사용하지 않았습니다."
 }
