@@ -1,4 +1,4 @@
-//! Real PG18 physical recovery, normal default enrollment, selected source and canonical Gold publication.
+//! Real physical recovery, normal default enrollment, selected source and canonical Gold publication.
 
 use culprit_core::telemetry::{ActivityRequestFocus, RequestFocusPolicy};
 use culprit_postgres_knowledge::secondary_recovery::{
@@ -26,7 +26,7 @@ type ReplicaPoint =
 
 const QUESTION: SourceReadQuestion = SourceReadQuestion::ReadableSecondaryRecovery;
 const ACTIVITY: &str = "postgres.activity";
-/// The only release on which the question about a standby's recovery is approved.
+/// The release that gets the whole case. The short test runs on others as well.
 const MEASURED: i32 = 18;
 /// The operator of this server wants to know about a long request after two seconds, so the test needn't wait for five
 /// minutes. The server's clock counts them, and nobody can move that one on.
@@ -45,9 +45,10 @@ async fn real_physical_standby_reader_conflict_uses_normal_controller_and_gold_w
     Box::pin(ReadableSecondaryFixture::run("readable-secondary", MEASURED, |fixture| Box::pin(prove(fixture)))).await;
 }
 #[tokio::test]
-#[ignore = "requires the explicit ownedPG18 physical pair; short actual endpoint check without an adverse wait"]
+#[ignore = "requires the explicit owned physical pair; short actual endpoint check without an adverse wait"]
 async fn real_physical_standby_endpoint_decodes_actual_union_columns_before_adverse_waits() {
-    Box::pin(ReadableSecondaryFixture::run("readable-secondary-endpoint", MEASURED, |fixture| {
+    let release = std::env::var("CULPRIT_PG_RECOVERY_RELEASE").unwrap().parse().unwrap();
+    Box::pin(ReadableSecondaryFixture::run("readable-secondary-endpoint", release, |fixture| {
         Box::pin(prove_endpoint(fixture))
     }))
     .await;

@@ -1414,7 +1414,7 @@ A server that is left out is refused, and the refusal names the releases that th
 
 | Read | PostgreSQL 14 | PostgreSQL 15 | PostgreSQL 16 | PostgreSQL 17 | PostgreSQL 18 | PostgreSQL 19 |
 |---|---|---|---|---|---|---|
-| `postgres.readable-secondary-recovery` | no | no | no | no | yes | no |
+| `postgres.readable-secondary-recovery` | no | yes | yes | yes | yes | yes |
 | `postgres.transaction-metadata` | no | no | yes | yes | yes | yes |
 | `postgres.timescale-jobs` | yes | yes | yes | yes | yes | yes |
 | `postgres.activity` | yes | yes | yes | yes | yes | yes |
@@ -1430,8 +1430,8 @@ A server that is left out is refused, and the refusal names the releases that th
 | `postgres.sequences` | yes | yes | yes | yes | yes | yes |
 | `postgres.cleanup` | yes | yes | yes | yes | yes | yes |
 
-Three reads leave out releases. `postgres.readable-secondary-recovery` has only been run and measured on PostgreSQL 18, so
-it goes only there. `postgres.transaction-metadata` needs `pg_stat_get_backend_subxact` from
+Three reads leave out releases. `postgres.readable-secondary-recovery` needs the setting
+`stats_fetch_consistency` from PostgreSQL 15. `postgres.transaction-metadata` needs `pg_stat_get_backend_subxact` from
 PostgreSQL 16. `postgres.statement-counters` needs the columns that `pg_stat_statements` has since PostgreSQL 14.
 
 Those that were measured last cost a server this much, at most. The smallest server had 100 tables and the largest 20,000,

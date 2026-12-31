@@ -96,8 +96,13 @@ POSTGRES_REPLICATION_IMAGES = {"postgres-replication": NEWEST_POSTGRES, "postgre
 # One server of every release that the statements are written for (`RELEASES` in PostgreSQL's recipes).
 POSTGRES_RELEASE_IMAGES = {**{f"postgres-{release}": f"postgres:{release}" for release in range(14, 18)},
                            "postgres-18": "postgres:18.6", "postgres-19": NEWEST_POSTGRES}
-# Nobody has measured what the question about a standby's recovery costs, so it is approved for this release alone.
-POSTGRES_RECOVERY_IMAGE = POSTGRES_RELEASE_IMAGES["postgres-18"]
+POSTGRES_RECOVERY_TESTS = "source_host::tests::monitoring::native_tests::readable_secondary::"
+# One release gets the whole case of a standby whose recovery waits. The oldest and the newest release that the question goes
+# to are only asked once.
+POSTGRES_RECOVERY = {"postgres-readable-secondary": (POSTGRES_RELEASE_IMAGES["postgres-18"], POSTGRES_RECOVERY_TESTS),
+                     **{f"{release}-readable-secondary": (POSTGRES_RELEASE_IMAGES[release],
+                                                          POSTGRES_RECOVERY_TESTS + "real_physical_standby_endpoint_")
+                        for release in ("postgres-15", "postgres-19")}}
 # The releases of SQL Server beside 2022, which every other live test uses. Each gets every read and every command about a
 # plan once.
 MSSQL_RELEASE_IMAGES = {f"mssql-{release}": f"mcr.microsoft.com/mssql/server:{release}-latest" for release in (2017, 2019, 2025)}
@@ -1472,7 +1477,7 @@ def images(name):
         return [runpy.run_path(str(ROOT / "dev/smoke-clickhouse-source.py"))["IMAGE"]]
     others = {**POSTGRES_RELEASE_IMAGES, **POSTGRES_REPLICATION_IMAGES, **MSSQL_RELEASE_IMAGES, "mariadb-galera": MARIADB_GALERA_IMAGE,
               "mssql-fulltext": MSSQL_FULL_TEXT_IMAGE, "mssql-replication": SQL_SERVER_AG_IMAGE,
-              "postgres-readable-secondary": POSTGRES_RECOVERY_IMAGE,
+              **{name: image for name, (image, _) in POSTGRES_RECOVERY.items()},
               **{name: fixture_named(release).image for name, release in YUGABYTE_CLUSTERS.items()}}
     if name in others:
         return [others[name]]
@@ -1518,9 +1523,9 @@ SPECIAL_FIXTURES = {
        for name, image in POSTGRES_RELEASE_IMAGES.items()},
     **{name: ("postgres", 2, lambda tests, image=image: postgres_pair(PostgresReplication, "pg-repl", image, tests))
        for name, image in POSTGRES_REPLICATION_IMAGES.items()},
-    "postgres-readable-secondary": ("postgres", 2, lambda tests: postgres_pair(
-        PostgresReadableRecovery, "pg-recovery", POSTGRES_RECOVERY_IMAGE,
-        tests or [(WORKSPACE, "source_host::tests::monitoring::native_tests::readable_secondary::")])),
+    **{name: ("postgres", 2, lambda tests, image=image, own=own: postgres_pair(
+        PostgresReadableRecovery, "pg-recovery", image, tests or [(WORKSPACE, own)]))
+       for name, (image, own) in POSTGRES_RECOVERY.items()},
     # It needs the cancelled queries and nothing that happens before that, so its standby cancels them early.
     "postgres-standby-errors": ("postgres", 2, lambda tests: postgres_pair(
         PostgresReadableRecovery, "pg-errors", NEWEST_POSTGRES,

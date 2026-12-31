@@ -644,9 +644,12 @@ class ReadableSecondaryOwnership(unittest.TestCase):
         self.assertEqual(default.slot[:13], selected.slot[:13])
 
     def test_each_recovery_test_gets_a_pair_of_its_own_and_learns_how_long_that_standby_waits(self):
-        for name, delay, test in (
-                ("postgres-readable-secondary", "30", (smoke.WORKSPACE, "source_host::tests::monitoring::native_tests::readable_secondary::")),
-                ("postgres-standby-errors", "5", (smoke.PROVIDER_ROSTER, "telemetry::native_tests::standby_errors::"))):
+        recovery = "source_host::tests::monitoring::native_tests::readable_secondary::"
+        for name, release, delay, test in (
+                ("postgres-readable-secondary", "18", "30", (smoke.WORKSPACE, recovery)),
+                ("postgres-15-readable-secondary", "15", "30", (smoke.WORKSPACE, recovery + "real_physical_standby_endpoint_")),
+                ("postgres-19-readable-secondary", "19", "30", (smoke.WORKSPACE, recovery + "real_physical_standby_endpoint_")),
+                ("postgres-standby-errors", "19", "5", (smoke.PROVIDER_ROSTER, "telemetry::native_tests::standby_errors::"))):
             pairs = []
             with self.subTest(fixture=name), patch.object(smoke.PostgresReadableRecovery, "__enter__", lambda pair: pairs.append(pair) or pair), \
                     patch.object(smoke.Database, "test") as run:
@@ -659,6 +662,7 @@ class ReadableSecondaryOwnership(unittest.TestCase):
                 self.assertEqual(environment["CULPRIT_PG_REPLICATION_NONCE"], pair.primary.owner)
                 self.assertEqual(environment["CULPRIT_PG_RECOVERY_FIXTURE"], "owned-physical-standby")
                 self.assertEqual(environment["CULPRIT_PG_RECOVERY_DELAY_SECONDS"], delay)
+                self.assertEqual(environment["CULPRIT_PG_RECOVERY_RELEASE"], release)
                 self.assertIn(f"max_standby_streaming_delay={delay}s", pair.standby.launch_configuration[1])
 
     def test_failed_recovery_standby_setup_keeps_existing_exact_reverse_cleanup(self):

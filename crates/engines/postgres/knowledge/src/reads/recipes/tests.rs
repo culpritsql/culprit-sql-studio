@@ -625,9 +625,11 @@ fn a_read_refuses_only_a_release_that_it_cannot_go_to_and_names_it() {
     for version in [160_000, 190_000, 200_001] {
         assert!(check_release(Some(SINCE_16), version).is_ok(), "{version}");
     }
-    let since_16 = &["PostgreSQL 16", "PostgreSQL 17", "PostgreSQL 18", "PostgreSQL 19"][..];
+    let since_15 = &["PostgreSQL 15", "PostgreSQL 16", "PostgreSQL 17", "PostgreSQL 18", "PostgreSQL 19"][..];
+    const ONLY_18: Releases = Releases::Only(&[release("18", &[18])]);
     for (approved, version, found, named) in [
-        (SINCE_16, 159_999, "PostgreSQL 15", since_16),
+        (SINCE_15, 149_999, "PostgreSQL 14", since_15),
+        (SINCE_16, 159_999, "PostgreSQL 15", &since_15[1..]),
         (ONLY_18, 170_006, "PostgreSQL 17", &["PostgreSQL 18"]),
         (ONLY_18, 190_000, "PostgreSQL 19", &["PostgreSQL 18"]),
     ] {

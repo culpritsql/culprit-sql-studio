@@ -39,10 +39,11 @@ pub const RELEASES: &[Release] = &[
 
 /// The counters are complete since version 1.9 of `pg_stat_statements`, which came with 14.
 const SINCE_14: Releases = Releases::Since(release("14", &[14]));
+/// Two readings of a standby's conflicts can only be compared if the server says how it fetches its statistics. 15 was the
+/// first to say it.
+const SINCE_15: Releases = Releases::Since(release("15", &[15]));
 /// `pg_stat_get_backend_subxact` came with 16.
 const SINCE_16: Releases = Releases::Since(release("16", &[16]));
-/// The recovery of a standby has only been run and measured on 18.
-const ONLY_18: Releases = Releases::Only(&[release("18", &[18])]);
 
 /// What the server says for this release, without a minor one.
 pub fn version_of(release: &Release) -> u32 {
@@ -181,7 +182,7 @@ const CLEANUP: CollectionBudget =
 
 // Recipe ID and version, purpose, subject, read, the releases that the built-in safety policy covers, budget, rights, statements.
 recipes! {
-    "postgres.readable-secondary-recovery", 2, Investigation, Database, [Route::ReadableSecondaryRecovery], ONLY_18, native::readable_secondary_recovery::acquire::LIMIT, ALL_STATS, statements::recovery;
+    "postgres.readable-secondary-recovery", 2, Investigation, Database, [Route::ReadableSecondaryRecovery], SINCE_15, native::readable_secondary_recovery::acquire::LIMIT, ALL_STATS, statements::recovery;
     "postgres.transaction-metadata", 5, Investigation, Database, [Route::TransactionMetadata], SINCE_16, native::transaction_metadata::LIMIT, ALL_STATS, statements::transactions;
     // The standard period of five minutes finds a failed job soon, and the most that the read took is 0.3% of one core then.
     "postgres.timescale-jobs", 6, Baseline, Database, [Route::Jobs], Releases::Every, native::jobs::LIMIT, native::jobs::RIGHTS, native::jobs::statements;

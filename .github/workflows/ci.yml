@@ -397,9 +397,9 @@ jobs:
             fixtures: "--parallel 7 mariadb-settings-healthy mssql-replication-profile mariadb-11.8 mariadb-row-owners mariadb-galera mariadb-automatic-blocking mssql-replication mariadb-10.11 mariadb-replication mariadb-metadata-context mariadb-10.6 mssql-database-counters mssql-fulltext mariadb-automatic-row-lock mariadb-settings mssql-query-history mariadb-no-performance-schema mariadb-lower-case-names mssql-scalar-grant mariadb-automatic-recovery mariadb-12.3 mssql-2025"
             receipts: native-own-server-cost-receipts
           - servers: PostgreSQL 18 and 19, ClickHouse and YugabyteDB
-            fixtures: "--parallel 6 postgres-readable-secondary postgres-vacuum-horizon postgres-replication postgres yugabyte postgres-short-blocker postgres-19 postgres-18 yugabyte-cluster yugabyte-2025.2 yugabyte-2025.2-cluster ssh postgres-subscription-errors postgres-output-consumer clickhouse-source postgres-standby-errors mssql-2019"
+            fixtures: "--parallel 6 postgres-readable-secondary postgres-vacuum-horizon postgres-replication postgres yugabyte postgres-short-blocker postgres-19 postgres-18 yugabyte-cluster yugabyte-2025.2 yugabyte-2025.2-cluster ssh postgres-subscription-errors postgres-output-consumer clickhouse-source postgres-standby-errors postgres-19-readable-secondary mssql-2019"
           - servers: SQL Server and older PostgreSQL
-            fixtures: "--parallel 5 mssql timescale mssql-worker-starvation postgres-14 postgres-15 postgres-17 postgres-16 postgres-16-replication"
+            fixtures: "--parallel 5 mssql timescale mssql-worker-starvation postgres-14 postgres-15 postgres-17 postgres-16 postgres-16-replication postgres-15-readable-secondary"
             receipts: native-provider-cost-receipts
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
