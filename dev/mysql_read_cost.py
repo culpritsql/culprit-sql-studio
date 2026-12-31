@@ -120,8 +120,7 @@ def planted(size, stage):
     busy, changing = stage in BUSY, stage == "waits_for_a_change"
     # Migrations have some of the tables locked then, and nobody can open those.
     tables, used = size["tables"] - changing * (1 + RENAMED), min(size["tables"], size["digests"])
-    names, rows_with = read_cost.names, read_cost.rows_with
-    bodies = lambda records, kind: [record["data"]["body"]["data"] for record in records if record["data"].get("body", {}).get("kind") == kind]
+    names, rows_with, bodies = read_cost.names, read_cost.rows_with, read_cost.bodies
     sessions = lambda fits: lambda records: len({record["data"]["key"]["session"]["id"] for record in records if fits(record["data"])})
     # Nobody else here has a transaction for so long.
     holds = lambda session: not session["waiting_on_lock"] and int(session["transaction_age_ms"] or 0) > 10_000

@@ -215,6 +215,12 @@ def never_shown(planted, finished):
     return [f"no round shows {one.least} {named(one)}" for one in planted if one.blockers and most(one) < one.least]
 
 
+def blind(limited, runs):
+    """The checks that found nothing in any of these runs, and one of them has it. A check that looks in the wrong place finds nothing
+    either, so "there is none" only counts beside a stage in which the same check sees it."""
+    return [f"nothing proves that the script can see {name}" for name in sorted(limited) if not any(run.get("seen", {}).get(name) for run in runs)]
+
+
 def named(one):
     return f"{one.what} of {one.source}"
 
@@ -227,6 +233,11 @@ def names(pattern):
 def rows_with(source, pattern):
     """Counts the rows of one part of an answer that have this pattern in them. Without a part, all rows of the answer."""
     return lambda records: sum(source in (None, record["data"].get("source")) and bool(re.search(pattern, json.dumps(record))) for record in records)
+
+
+def bodies(records, kind):
+    """What the rows of an operational answer hold, if they're of this kind. The product's records have it in here, and nowhere else."""
+    return [body["data"] for record in records if (body := record["data"].get("body", {})).get("kind") == kind]
 
 
 def guide_sql(guide, found_in=ROOT / "docs/providers"):

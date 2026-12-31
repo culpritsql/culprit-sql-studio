@@ -51,6 +51,8 @@ OPENS_AFTER_MS = int(re.search(r"BLOCKED_AFTER_MS: u32 = ([0-9_]+);", (read_cost
 # Here healthy statements change one row after the other for minutes, each of them at once, and nothing else waits.
 QUICK, MANY = "quick_changes", 1000
 SLEEPS_MS = 8000
+# Not every sample of a slow call says that it waits for the storage, so this takes longer than the limit.
+SLOW_FOR_SECONDS = 2 * OPENS_AFTER_MS // 1000
 
 
 # The node with the table of `waits_elsewhere`, and the one that hangs.
@@ -66,19 +68,23 @@ def image():
     return re.search(r'"(yugabytedb/yugabyte@sha256:[0-9a-f]{64})"', (read_cost.ROOT / "dev/smoke-providers.py").read_text())[1]
 
 
+def counters(records):
+    return read_cost.bodies(records, "counter-set")
+
+
 def is_full(node):
-    """Whether a record says that this node uses all the memory that it may. The names are those of the server."""
-    def full(record):
-        if record.get("identity", {}).get("id") != node:
+    """How many rows say that this node uses all the memory that it may. The names are those of the server."""
+    def full(row):
+        if row["identity"]["id"] != node:
             return False
-        values = {counter["native_name"]: int(counter["value"]["value"]) for counter in record.get("counters", ())}
+        values = {counter["native_name"]: int(counter["value"]["value"]) for counter in row["counters"]}
         return values.get("tracked", 0) >= values.get("hard_limit", sys.maxsize)
-    return lambda records: sum(full(record["data"]) for record in records)
+    return lambda records: sum(map(full, counters(records)))
 
 
 def slow_storage(row, node=None, statement=None):
     """Whether a row says that a request waited for the slow storage of a node. Its session can show a read, if the change reads its row first."""
-    said, about = row.get("properties", {}), row.get("identity", {}).get("qualifiers", {})
+    said, about = row.get("properties", {}), row["identity"].get("qualifiers", {})
     return (said.get("waited-for") == "slow-disk" and node in (None, said.get("slow-node"))
             and (statement is None or about.get("query-id") == statement and "storage-event" in said))
 
@@ -92,7 +98,7 @@ def planted(size, stage, node="node"):
     # After a restart the node knows no statement and no ended query, and nobody else is connected.
     cold, busy, tables = stage == "cold", stage in BUSY, size["tables"]
     one_row, many_rows = size.get("slow_statements", ("", ""))
-    slow_changes = lambda statement: lambda records: sum(slow_storage(record["data"], node, statement) for record in records)
+    slow_changes = lambda statement: lambda records: sum(slow_storage(row, node, statement) for row in counters(records))
     waiting = busy * size["waiting"] + (stage == ELSEWHERE) * FAR
     far = (stage in (ELSEWHERE, HANGING)) * (FAR + 1)
     here = f"ysql-activity-{node}"
@@ -121,12 +127,12 @@ def planted(size, stage, node="node"):
             Planted(LONG_WAITS, (stage == SLOW) * WRITERS, "slow changes of one row", slow_changes(one_row), even_if_cut=True),
             Planted(LONG_WAITS, (stage == SLOW) * WRITERS, "slow changes of many rows", slow_changes(many_rows), even_if_cut=True),
             # Nothing has to be there. The log says how many there were, so somebody sees if it grows.
-            Planted(LONG_WAITS, 0, SLOW_CALLS, lambda records: sum(slow_storage(record["data"]) for record in records)),
-            Planted(LONG_WAITS, 0, LONGEST_MS, lambda records: max((int(record["data"]["properties"]["slow-ms"]) for record in records if slow_storage(record["data"])), default=0)),
+            Planted(LONG_WAITS, 0, SLOW_CALLS, lambda records: sum(map(slow_storage, counters(records)))),
+            Planted(LONG_WAITS, 0, LONGEST_MS, lambda records: max((int(row["properties"]["slow-ms"]) for row in counters(records) if slow_storage(row)), default=0)),
             # An incident opens from these, and until then the disk is fine. Many of the healthy statements wait for the storage all the time.
             # Beside more work than processors a single call can take five seconds. The answer may say that, but it's no incident.
-            Planted(LONG_WAITS, 0, "requests that open an incident about slow storage",
-                    lambda records: sum(opens_an_incident(record["data"]) for record in records), most=None if stage in (SLOW, FULL) else 0),
+            Planted(LONG_WAITS, int(stage == SLOW), "requests that open an incident about slow storage",
+                    lambda records: sum(map(opens_an_incident, counters(records))), even_if_cut=True, most=None if stage in (SLOW, FULL) else 0),
             Planted("yb_terminated_queries", 0 if cold else size["ended"], "ended queries", rows_with(None, '"temp-file-limit"'))],
     }
 
@@ -318,7 +324,11 @@ CREATE TABLE app.hot(id int PRIMARY KEY, changes int NOT NULL); INSERT INTO app.
             return f"nobody knows the calls: {self.redacted(str(error))[-300:]}"
 
     def node(self):
-        return self.sql("SELECT replace(uuid, '-', '') FROM yb_servers()")
+        """The one that gets every read, and whose storage is slow for a while. Those that join it have an address of their own."""
+        found = self.sql("SELECT replace(uuid, '-', '') FROM yb_servers() WHERE host NOT LIKE '127.0.0.%'").split()
+        if len(found) != 1:
+            raise RuntimeError(f"{len(found)} nodes could be the first one")
+        return found[0]
 
     def memory_used_mb(self):
         return int(self.inside("cat", "/sys/fs/cgroup/memory.current", check=True).stdout) >> 20
@@ -364,7 +374,7 @@ class SlowStorage:
         self.server.inside(f"{HOME}/bin/yb-ts-cli", f"--server_address={self.server.name}:9100", "--force", "set_flag", self.FLAG, str(milliseconds), check=True)
 
     def __enter__(self):
-        self.since = self.server.sql("SELECT clock_timestamp()::time(0)")
+        self.since, began = self.server.sql("SELECT clock_timestamp()::time(0)"), time.monotonic()
         self.sleep(SLEEPS_MS)
         for some in self.sessions:
             some.__enter__()
@@ -376,6 +386,7 @@ class SlowStorage:
         self.statements = tuple(self.server.sql(f"SELECT max(query_id) FROM pg_stat_activity WHERE application_name = '{some.name}'") for some in self.sessions)
         if not all(self.statements) or len(set(self.statements)) < len(self.sessions):
             raise RuntimeError(f"The server doesn't tell the slow changes apart: {self.statements}")
+        time.sleep(max(0, began + SLOW_FOR_SECONDS - time.monotonic()))
         return self
 
     def __exit__(self, *_):
@@ -484,7 +495,7 @@ def change_of_a_table():
 
 def measure(server, harness, reads, rounds, keep):
     """All stages of one size."""
-    found, node = {}, server.node()
+    found, limited, node = {}, {}, server.node()
     now = time.time()
     window = [time.strftime("%Y-%m-%dT%H:%M:00Z", time.gmtime(at)) for at in (now - 3600, now)]
 
@@ -493,13 +504,15 @@ def measure(server, harness, reads, rounds, keep):
             server.end_queries()
         connection = {"engine": "yugabyte", "port": server.port, "database": postgres.DATABASE, "user": READER, "options": {"sslmode": "disable"}}
         size = server.size | {"costliest": server.costliest} | more
-        sent = read_cost.send(server, harness, connection, some, times, window, planted(size, name, node))
+        parts = planted(size, name, node)
+        sent = read_cost.send(server, harness, connection, some, times, window, parts)
         for read, runs in sent.items():
             found.setdefault(read, {})[name] = runs
             print(f"{read_cost.told(name, read, runs)}, {max(run['used'].get('node_cpu_ms') or 0 for run in runs)} ms on the node", flush=True)
             said = [tuple(run.get("seen", {}).get(read_cost.named(Planted(LONG_WAITS, 0, what)), 0) for what in (SLOW_CALLS, LONGEST_MS)) for run in runs]
             if any(count for count, _ in said):
                 print("    slow storage: " + ", ".join(f"{count} requests, {ms} ms" for count, ms in said) + f". An incident opens at {OPENS_AFTER_MS} ms", flush=True)
+            limited.setdefault(read, set()).update(read_cost.named(one) for one in parts[read] if one.most == 0)
         if any(map(read_cost.why_not, sum(sent.values(), []))):
             print(server.waits(), flush=True)
         keep(found)
@@ -555,6 +568,9 @@ def measure(server, harness, reads, rounds, keep):
             with FullNode(server) as full:
                 stage(FULL, reads, 1, full=full.uuid)
                 print("the full node uses {} of {} bytes".format(*full.used_and_limit()), flush=True)
+    for read, names in limited.items():
+        found[read][SLOW][-1]["faults"] += read_cost.blind(names, sum(found[read].values(), []))
+    keep(found)
     return {"cpu_percent_without_reads": round(100 * usual / read_cost.PROCESSORS), "cpu_percent_beside": round(busy),
             "steady_statement_ms": workload_took, "reads": found}
 
