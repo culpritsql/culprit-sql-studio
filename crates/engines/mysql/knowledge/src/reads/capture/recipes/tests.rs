@@ -3,6 +3,7 @@ use super::*;
 use crate::{
     activity::SOURCE as ACTIVITY,
     blocking_capture::BlockingCapture,
+    frozen_capture::FrozenCapture,
     grants::{self, SHOW_GRANTS_SQL},
     innodb_transactions::{
         gaps::{self, EarlierPolls},
@@ -40,7 +41,7 @@ use crate::{
     },
     session_memory, thread_pool, workload,
 };
-use culprit_model::{Counter, Error, ErrorCode, plan::DefinitionPayload};
+use culprit_model::{Counter, Error, ErrorCode, coverage::WhyPartial, plan::DefinitionPayload};
 use culprit_protocol::{
     CollectionStop, LocalResourceReadScope, NativeReadContext, QueryAllowance, SnapshotRecheck, SnapshotScope,
     SourceShutdown,
@@ -1155,6 +1156,50 @@ fn every_version_that_a_read_goes_to_gets_only_signed_statements() {
         }
     }
     assert!(covered > 0);
+}
+
+#[test]
+fn the_work_of_a_request_says_whether_the_request_ended_meanwhile() {
+    let host = Host { version: "8.4.0", ..Default::default() };
+    let why = |last: &[(&str, Value)]| {
+        let after = request::bound(request::AFTER, host.version, Some(request::UUID), false, 100, true);
+        let mut session = request::reader(after, Ok(vec![request::stage(&[])]), request::statement(last));
+        let budget = progress::bounded_budget(&CollectionBudget::default());
+        let read = complete(progress::current_request(&mut session, &host, 7, None, &budget)).unwrap();
+        read.snapshot.coverage.why_partial
+    };
+    assert_eq!(why(&[]), None, "nothing is missing");
+    assert_eq!(why(&[("event_id", 5u64.into())]), Some(WhyPartial::RequestsGone), "it runs another statement now");
+}
+
+/// The first half of the rows is for the summaries, and the histograms have the room that is left.
+#[test]
+fn a_list_of_distributions_says_when_the_server_had_more() {
+    let host = Host { version: "8.4.0", ..Default::default() };
+    let is_cut = |most: u32, found: u32| {
+        let of = |number: u32, fields: &[(&str, Value)]| {
+            let digest = named("digest", format!("{number:032x}"));
+            digest.with_fields(&[("schema_name", "shop".into()), ("observed_at", AT.into())]).with_fields(fields)
+        };
+        let context = |at| request::bound(at, host.version, Some(request::UUID), false, 100, true).remove(0);
+        let columns = workload::known_digest_columns().into_iter().map(|name| named("name", name)).collect();
+        let half = most.div_ceil(2);
+        let quantiles = [("quantile_95", 10u64.into()), ("quantile_99", 20u64.into())];
+        let summaries = (0..found.min(half + 1)).map(|number| of(number, &quantiles)).collect();
+        let bins = [("low_ps", 0u64.into()), ("high_ps", 10u64.into()), ("runs", 1u64.into())];
+        let listed = found.min(half);
+        let histograms = (0..listed.min(most - listed)).map(|number| of(number, &bins)).collect();
+        let replies = [context(request::BEFORE), Ok(columns), Ok(summaries), Ok(histograms), context(request::AFTER)];
+        let budget = CollectionBudget { max_snapshot_rows: most, ..Default::default() };
+        let mut session = Read::with(replies.into());
+        let (read, _) = complete(RuntimeDistributions.observe(&mut session, &host, &budget)).unwrap();
+        let FrozenCapture::RuntimeDistributions { points, coverage, .. } = read else { panic!() };
+        assert!(points.len() <= most as usize && coverage.len() == 2);
+        coverage.iter().all(|source| source.stopped == Some(CollectionStop::RowLimit))
+    };
+    assert!(!is_cut(4, 2));
+    assert!(is_cut(4, 3), "there are more digests than half of the rows");
+    assert!(is_cut(3, 2), "the histogram of one digest has no room");
 }
 
 /// `docs/collector.md` names the releases of each read, in the same words as the refusal of another one.

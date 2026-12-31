@@ -110,8 +110,6 @@ impl DatabaseQuery for RuntimeDistributions {
                 Err(error) => return Err(error),
             }
         }
-        let output_truncated = points.len() > budget.max_snapshot_rows as usize;
-        points.truncate(budget.max_snapshot_rows as usize);
         let after = metadata::connection_context(reader, host.target()).await?;
         if !before.same_source(&after) {
             return Err(CollectionStop::SourceChanged.error());
@@ -132,7 +130,7 @@ impl DatabaseQuery for RuntimeDistributions {
             } else {
                 // Native containers, independent resets and monitoring-session membership are not fully qualified.
                 // A bounded successful read is retained as partial evidence, never complete workload coverage.
-                let is_cut = !selected_complete || histogram_limited || output_truncated;
+                let is_cut = !selected_complete || histogram_limited;
                 let recorded = SourcePart::Because(WhyPartial::FilteredLog);
                 let part = if is_cut { SourcePart::FirstRows { of: None } } else { recorded };
                 StateSourceCoverage::collected(source.into(), count).with_part(Some(part))

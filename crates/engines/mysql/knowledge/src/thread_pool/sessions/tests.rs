@@ -1,6 +1,18 @@
 use super::*;
-use crate::reads::session::{Rec, Value};
+use crate::{
+    capture_dataset::MysqlCaptureDataset,
+    facts::MysqlFact,
+    frozen_capture::{GroupSessionsRead, InstanceCapture, instance::InstanceHeader},
+    instance,
+    reads::{
+        Flavor,
+        capture::progress::test_support::UID,
+        session::{Rec, Value},
+    },
+    thread_pool::MARIADB_THREAD_POOL_GROUPS,
+};
 use culprit_model::{Error, ErrorCode, SourceFailure};
+use culprit_protocol::{CollectionSubject, SamplePayload};
 
 const fn group(group: u32, queued: u64) -> MariadbThreadGroup {
     MariadbThreadGroup { group, active: 1, standby: 0, queued, stalled: true }
@@ -77,6 +89,38 @@ fn a_report_says_why_it_names_nobody() {
     assert!(text.contains("the list of them is missing") && text.contains("PROCESS"), "{text}");
     let another = said(&Listed::of([].iter(), Some(&whole)).in_group(2, &[1]));
     assert!(another.contains("the 16 groups with the longest queues"), "{another}");
+}
+
+#[test]
+fn a_saved_session_is_from_the_list_of_the_sessions_and_has_its_number() {
+    let holds = |row: ThreadGroupSession, source: &str| {
+        MysqlFact::<(), (), ()>::ThreadGroupSession(Box::new(row)).valid_sample_from(source)
+    };
+    let mut without_a_number = read(5, 10);
+    without_a_number.seen.session = "0".into();
+    assert!(holds(read(5, 10), SOURCE));
+    assert!(!holds(read(5, 10), MARIADB_THREAD_POOL_GROUPS), "the groups are another list");
+    assert!(!holds(without_a_number, SOURCE));
+}
+
+#[test]
+fn a_capture_isnt_saved_with_a_session_of_a_group_that_works() {
+    let member = instance::resource(Flavor::Mariadb, UID).unwrap();
+    let subject = CollectionSubject::Shared { resource: member.clone() };
+    let header = |row| {
+        let owner = InstanceCapture {
+            member: member.clone(),
+            process_epoch: "observed-process".into(),
+            observed_from: "2020-01-01T00:00:00Z".into(),
+            observed_until: "2020-01-01T00:00:01Z".into(),
+        };
+        let groups = StateSourceCoverage::collected(MARIADB_THREAD_POOL_GROUPS.into(), 1);
+        let coverage = StateSourceCoverage::collected(SOURCE.into(), 1);
+        let running = GroupSessionsRead { sessions: vec![row], coverage };
+        InstanceHeader::<MysqlCaptureDataset>::thread_pool(&subject, owner, &[group(1, 5)], groups, Some(&running))
+    };
+    assert_eq!(header(read(5, 10)).unwrap().snapshot.records, 2);
+    assert!(header(read(6, 10)).is_err());
 }
 
 /// A byte too many would end the connection. So the statements are cut in the query, and not when the answer is there.
