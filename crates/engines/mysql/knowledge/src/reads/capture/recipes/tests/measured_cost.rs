@@ -5,9 +5,6 @@ use culprit_model::releases::Release as MeasuredRelease;
 use culprit_protocol::measured_cost::{
     Approved, Measured, entries, fault, mistaken_approvals, statements_fingerprint, without_an_origin,
 };
-use without_numbers::WITHOUT_NUMBERS;
-
-mod without_numbers;
 
 /// What was measured on each release. A read can send other statements to each of them. A release without a file gets the
 /// limits of the nearest one of its product.
@@ -39,7 +36,6 @@ fn files_of(product: Flavor) -> Vec<Measured> {
 /// A release of MySQL never gets the limits of one of MariaDB, so each product is asked about by itself.
 #[test]
 fn every_approved_read_has_numbers_of_the_statements_that_it_sends() {
-    let mut unneeded: BTreeSet<_> = WITHOUT_NUMBERS.iter().flat_map(|(_, reads)| reads.iter().copied()).collect();
     for product in [Flavor::Mysql, Flavor::Mariadb] {
         let of = |read: &ReadDeclaration| {
             let known = read.approved.known().filter(|known| known.flavor == product);
@@ -48,18 +44,9 @@ fn every_approved_read_has_numbers_of_the_statements_that_it_sends() {
         };
         let approved: Vec<_> = DECLARED.iter().map(of).filter(|read| !read.sends.is_empty()).collect();
         assert!(!approved.is_empty());
-        let here: Vec<_> = approved.iter().map(|read| read.id).collect();
-        let without: Vec<Vec<_>> = WITHOUT_NUMBERS
-            .iter()
-            .map(|(_, reads)| reads.iter().copied().filter(|read| here.contains(read)).collect())
-            .collect();
-        let without: Vec<_> =
-            WITHOUT_NUMBERS.iter().zip(&without).map(|((why, _), reads)| (*why, reads.as_slice())).collect();
-        let mistakes = mistaken_approvals(&approved, &files_of(product), &without);
+        let mistakes = mistaken_approvals(&approved, &files_of(product), &[]);
         assert_eq!(mistakes, [""; 0], "measure {} with dev/mysql_read_cost.py", product.name());
-        unneeded.retain(|read| !here.contains(read));
     }
-    assert_eq!(unneeded, BTreeSet::new(), "nobody approves these any more. Take them off the list");
 }
 
 #[test]
