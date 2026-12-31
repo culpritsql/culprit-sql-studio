@@ -1405,8 +1405,8 @@ cap never promotes one. The same policy applies to every provider, including inj
 The current built-in Standard baselines include Activity and Settings on MySQL 8.4 and MariaDB 11.8, and on the
 releases of PostgreSQL in the table below. On YugabyteDB they include Activity.
 
-On PostgreSQL, a read that the collector starts by itself goes to every release, also to one that is newer than Culprit.
-Such a server gets the statements of the newest release in the table and the limits of the nearest one that was measured.
+On PostgreSQL and YugabyteDB, a read that the collector starts by itself goes to every release, also to one that is
+newer than Culprit. Such a server gets the statements of the newest release in the table and the limits of the nearest one that was measured.
 A read that would cost more than its limits stops. Two kinds of reads leave servers out: those that need something that
 came with a later release, and those whose cost nobody has measured. On the other engines, a read goes only to the
 releases that it was run on: it was complete there, it named the same rows as on the others, and its cost was measured.
@@ -1474,12 +1474,12 @@ back between two reads, so its work in between is at least the difference.
 Earlier versions of MariaDB 10.6 and 10.11 don't have `server_uid`, which tells one server from another, so they are
 refused.
 
-| Read | YugabyteDB 2026.1 |
-|---|---|
-| `yugabyte.activity` | yes |
-| `yugabyte.statement-counters` | yes |
-| `yugabyte.tables` | yes |
-| `yugabyte.indexes` | yes |
+| Read | YugabyteDB 2025.2 | YugabyteDB 2026.1 |
+|---|---|---|
+| `yugabyte.activity` | yes | yes |
+| `yugabyte.statement-counters` | yes | yes |
+| `yugabyte.tables` | yes | yes |
+| `yugabyte.indexes` | yes | yes |
 
 `yugabyte.activity` reads the sessions of one node and asks who waits for whom. It says which node that was. Releases
 before 2026.1 have no function for it (`yb_get_local_tserver_uuid`), so Culprit takes the name from the node's own session
@@ -1497,6 +1497,7 @@ asks the view once more after 1.5 seconds. So such a moment doesn't end an incid
 
 Each node counts its own statements, so `yugabyte.statement-counters` is about the node that answered. Its tables and
 indexes are those of the whole database, and only how often an index was read is about that node. Such a read costs 0.3 to 0.6 seconds of CPU, and most of that is the new session.
+All of this was measured on YugabyteDB 2026.1. Nobody has measured YugabyteDB 2025.2 yet, so it gets the same limits.
 The settings of YugabyteDB aren't in the table, because no saved settings can be compared for it yet.
 
 The question who waits for whom comes last. If it alone runs out of its second, the poll keeps its sessions, says that

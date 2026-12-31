@@ -508,7 +508,7 @@ mod tests {
     use crate::{
         YugabyteProvider,
         approval::ReadApproval,
-        recipes::{MAINTAINED, REGISTRATIONS, Registration, Route},
+        recipes::{REGISTRATIONS, RELEASES, Registration, Route},
     };
     use culprit_model::{Result, coverage::SourcePart};
     use culprit_protocol::{
@@ -521,7 +521,7 @@ mod tests {
     #[tokio::test]
     async fn the_driver_gets_an_answer_from_each_node_to_every_read_that_a_schedule_can_have() {
         let mut wrong = vec![];
-        let versions = MAINTAINED.iter().map(|series| &*format!("15.12-YB-{series}.0.0-b1").leak());
+        let versions = RELEASES.iter().map(|release| &*format!("15.12-YB-{}.0.0-b1", release.name).leak());
         for (version, trouble) in
             versions.flat_map(|version| troubles_of(version).into_iter().map(move |t| (version, t)))
         {

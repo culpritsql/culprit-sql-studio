@@ -380,42 +380,36 @@ fn a_read_that_nobody_asked_for_has_short_deadlines_and_counted_questions() {
 }
 
 #[test]
-fn an_approval_covers_all_builds_of_its_release_and_no_other_one() {
-    let approved = approved("yugabyte.activity");
-    assert!(check_release(None, "2025.2.0.0-b0").is_ok());
+fn a_release_covers_all_builds_of_it_and_a_later_release_is_read_like_the_newest_known_one() {
+    let later = ["2026.10.0.0-b1", "2027.1.0.0-b1"];
+    for version in ["2025.2.0.0-b0", "2026.1.2.0-b0", "2026.1.10.1-b7", "2026.1"].into_iter().chain(later) {
+        assert!(check_release(None, version).is_ok(), "{version}");
+        assert!(check_release(Some(approved("yugabyte.activity")), version).is_ok(), "{version}");
+    }
     for version in ["2026.1.2.0-b0", "2026.1.10.1-b7", "2026.1"] {
-        assert!(check_release(Some(approved), version).is_ok(), "{version}");
+        assert!(check_release(Some(Releases::Only(&[NEWEST])), version).is_ok(), "{version}");
     }
     for (version, found) in [("2025.2.0.0-b0", "2025.2"), ("2026.10.0.0-b1", "2026.10"), ("2.20.1.0-b0", "2.20")] {
-        let refused = check_release(Some(approved), version).unwrap_err();
+        let refused = check_release(Some(Releases::Only(&[NEWEST])), version).unwrap_err();
         let expected = SourceRefusal::unapproved_release(&format!("YugabyteDB {found}"), &["YugabyteDB 2026.1"]);
         assert_eq!(refused.diagnostic().unwrap().refusal, Some(expected));
     }
     for read in ["yugabyte.operational", "yugabyte.unknown"] {
-        assert!(super::approved(read).is_empty(), "{read}");
+        assert!(approved(read).is_empty(), "{read}");
     }
-}
-
-/// Nobody measures a read on a release that the live jobs don't start.
-#[test]
-fn a_read_is_approved_only_for_a_release_that_is_still_maintained() {
-    let approved: BTreeSet<_> =
-        REGISTRATIONS.iter().flat_map(|read| read.approved).map(|release| release.series).collect();
-    assert!(approved.is_subset(&MAINTAINED.iter().copied().collect()), "{approved:?}");
 }
 
 /// `docs/collector.md` names the releases of each read, in the same words as the refusal of another one.
 #[test]
 fn the_docs_name_the_releases_that_each_read_is_approved_for() {
     let reads: Vec<_> = REGISTRATIONS.iter().filter(|read| read.is_guarded()).collect();
-    let releases: BTreeSet<_> = reads.iter().flat_map(|read| read.approved).map(|release| release.series).collect();
     let line = |cells: Vec<String>| format!("| {} |\n", cells.join(" | "));
-    let named = releases.iter().map(|series| format!("YugabyteDB {series}"));
+    let named = RELEASES.iter().map(|release| format!("YugabyteDB {}", release.name));
     let mut table = line(std::iter::once("Read".to_owned()).chain(named).collect());
-    table.push_str(&format!("|---|{}\n", "---|".repeat(releases.len())));
+    table.push_str(&format!("|---|{}\n", "---|".repeat(RELEASES.len())));
     for read in reads {
-        let covers = |series: &&str| read.approved.iter().any(|release| release.series == *series);
-        let cells = releases.iter().map(|series| if covers(series) { "yes" } else { "no" }.to_owned());
+        let covers = |release: &Release| if read.approved.covers(release.numbers) { "yes" } else { "no" };
+        let cells = RELEASES.iter().map(|release| covers(release).to_owned());
         table.push_str(&line(std::iter::once(format!("`{}`", read.id)).chain(cells).collect()));
     }
     let docs = include_str!("../../../../../../../docs/collector.md");

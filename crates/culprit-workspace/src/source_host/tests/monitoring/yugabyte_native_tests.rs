@@ -5,10 +5,9 @@ use super::native_support::{configured_workspace, default_period, watch::Watch};
 use super::*;
 use crate::checks_synthesis::case_reading::{Ran, TakingPart};
 use culprit_check_kit::incident_limit::WaitLimit;
-use culprit_model::{Environment, derived_diagnosis::DerivedParticipantRole as Role, error::SourceRefusal};
+use culprit_model::{Environment, derived_diagnosis::DerivedParticipantRole as Role};
 use culprit_portable_roster::engine_ids::YUGABYTE;
 use culprit_protocol::connection::ConnectionSpec;
-use culprit_yugabyte_knowledge::reads::recipes::approved;
 use std::time::Duration;
 use tokio_postgres::Client;
 
@@ -60,18 +59,6 @@ fn configured(directory: &Path) -> (CollectorConfig, Workspace, Enrollment) {
     (config, workspace, plan)
 }
 
-/// This server's release, if nobody has approved yet what the collector reads there by itself.
-async fn unapproved_release(client: &Client) -> Option<String> {
-    let version: String = client.query_one("SHOW server_version", &[]).await.unwrap().get(0);
-    let (_, build) = version.split_once("-YB-").unwrap();
-    let is_approved =
-        |source| approved(source).iter().any(|release| build.starts_with(&format!("{}.", release.series)));
-    let approvals = BASELINES.map(is_approved);
-    assert!(approvals.iter().all(|approval| *approval == approvals[0]), "{version}: {approvals:?}");
-    let series: Vec<_> = build.split('.').take(2).collect();
-    (!approvals[0]).then(|| format!("YugabyteDB {}", series.join(".")))
-}
-
 /// The transaction of the holder is open and does nothing. A poll asks the cluster itself who waits for whom, so there is
 /// no question afterwards. The incident says who had the row and who waited, with their applications.
 #[tokio::test]
@@ -97,22 +84,10 @@ async fn normal_builtin_yugabyte_row_wait_names_who_had_the_row_and_who_waited_f
     let directory = tempfile::tempdir().unwrap();
     let cancellation = CancellationToken::new();
     let mut watch = Box::pin(Watch::start(directory.path(), configured(directory.path()), &cancellation)).await;
-    let unapproved = unapproved_release(&holder).await;
-    if unapproved.is_some() {
-        BASELINES.map(|source| watch.may_not_read(source));
-    }
     let ends = async { holder.batch_execute("ROLLBACK").await.unwrap() };
     let mut read = Box::pin(watch.read_everything(ends)).await;
     waits.await.unwrap().unwrap();
     holder.batch_execute(&format!("DROP TABLE {TABLE}")).await.unwrap();
-    if let Some(release) = unapproved {
-        eprintln!("the collector may not start its reads on {release}: {:?}", watch.refusals());
-        assert_eq!(watch.refusals().len(), BASELINES.len());
-        for why in watch.refusals() {
-            assert!(matches!(why, SourceRefusal::UnapprovedRelease { found, .. } if *found == release), "{why:?}");
-        }
-        return;
-    }
     assert_eq!(read[0], "yugabyte.activity");
     read.sort_unstable();
     assert_eq!(read, BASELINES, "the poll has the answer already, so nobody asks a second time");
