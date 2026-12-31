@@ -85,14 +85,6 @@ fn request(recipe: &RecipeDescriptor) -> CollectionRequest {
     };
     CollectionRequest {
         subject: match recipe.subjects.as_slice() {
-            [RecipeSubject::Shared(SharedResourceKind::Instance)] if recipe.id == "mariadb.thread-pool" => {
-                let resource = culprit_mysql_knowledge::instance::resource(
-                    culprit_mysql_knowledge::reads::Flavor::Mariadb,
-                    "q83hHHfky00d9QAi5bwmy+JVlfE=",
-                )
-                .unwrap();
-                CollectionSubject::Shared { resource }
-            }
             [RecipeSubject::Database] => CollectionSubject::Database,
             [RecipeSubject::Shared(kind)] => CollectionSubject::Shared { resource: resource(*kind, engine_ids::MYSQL) },
             _ => panic!("unexpected recipe subject"),

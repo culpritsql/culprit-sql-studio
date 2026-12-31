@@ -38,16 +38,14 @@ use crate::{
     },
 };
 use crate::{
-    galera::MARIADB_SERVER_UID_NAMESPACE,
     thread_pool::{
         CONFIGURATION_QUERY, GROUPS_QUERY, MARIADB_THREAD_POOL_GROUPS, MariadbThreadGroup,
         sessions::{self, SOURCE, ThreadGroupSession},
     },
 };
 use culprit_model::{
-    Error, ErrorCode, ErrorDetail, NativeIdentity, SourceFailure, StateSourceCoverage,
+    Error, ErrorCode, ErrorDetail, SourceFailure, StateSourceCoverage,
     coverage::{SourcePart, WhyPartial},
-    error::SourceRefusal,
 };
 use culprit_model::{ObservationBounds, Result, SharedResourceIdentity};
 use culprit_protocol::CollectionStop;
@@ -164,12 +162,6 @@ impl InstanceQuery for ThreadPool {
     type Context = (Pool, String);
     fn budget(requested: &CollectionBudget) -> CollectionBudget {
         bounded_budget(requested)
-    }
-    fn validate(expected: &SharedResourceIdentity) -> Result<()> {
-        if expected.namespace != NativeIdentity::new(MARIADB_SERVER_UID_NAMESPACE) {
-            return Err(SourceRefusal::NOT_OFFERED.into_error());
-        }
-        Ok(())
     }
     async fn observe(
         reader: &mut impl QueryRead,

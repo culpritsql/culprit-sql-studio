@@ -669,7 +669,6 @@ async fn database<Q: DatabaseQuery>(
 
 async fn instance<Q: InstanceQuery>(session: &mut Session, host: &Host, budget: &CollectionBudget) -> Result<()> {
     let member = identity::resource(host.flavor(), host.member())?;
-    Q::validate(&member)?;
     let (_, before) = Q::observe(session, &member, Q::row_limit(budget)).await?;
     verified(Q::verify(session, &before).await)
 }

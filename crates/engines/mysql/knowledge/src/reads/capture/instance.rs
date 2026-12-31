@@ -10,9 +10,6 @@ pub trait InstanceQuery: Send + 'static {
     fn row_limit(budget: &CollectionBudget) -> usize {
         budget.max_snapshot_rows as usize
     }
-    fn validate(_expected: &SharedResourceIdentity) -> Result<()> {
-        Ok(())
-    }
     fn observe(
         reader: &mut impl QueryRead,
         expected: &SharedResourceIdentity,
