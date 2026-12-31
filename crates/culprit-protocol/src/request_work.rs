@@ -146,6 +146,12 @@ impl RequestOrigin<'_> {
             && self.matches_owner(&context.target, &context.partition, context.database_writable)
     }
 
+    /// Whether the poll said enough about the place to ask there again: which server answered, and of a database also its
+    /// role. When the server started may be hidden, see [`Self::follows_scope`].
+    pub fn is_placed(&self) -> bool {
+        self.partition.member().is_some() && self.database_writable.is_some() == self.target.database().is_some()
+    }
+
     /// Like [`Self::matches_scope`], also if the server hid both times when it started. Whoever reads there has to know that
     /// a session of this server can be found again without that.
     pub fn follows_scope(&self, context: &NativeReadContext) -> bool {

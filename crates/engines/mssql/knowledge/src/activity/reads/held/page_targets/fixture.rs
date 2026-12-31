@@ -1,4 +1,4 @@
-use super::{MAX_PAGES, fields, rows::PageAddress, task_waits};
+use super::{MAX_PAGES, fields, rows::PageAddress, shared_tempdb::fixture::on_a_server, task_waits};
 use crate::activity::reads::held::fixture::{details, metadata, of_procedure, procedure};
 use crate::activity::reads::held::{ActivityReader, IdentityDetail, ReadOptions};
 use crate::activity::reads::roster::fixture::poll;
@@ -42,14 +42,38 @@ fn with_a_task() -> Answers {
     answers
 }
 
-/// The same after a poll that saw the requests. One of the servers refuses to show tasks.
+/// The same after a poll that saw the requests. One of the servers refuses to show tasks. The last page is in a database that
+/// only a poll of the whole server is about.
 pub fn recordings_of_tasks() -> Vec<Answers> {
-    let after_a_poll = |answers: Answers| [poll(waits_in(&answers)), answers].concat();
     let mut recordings: Vec<_> = recordings().into_iter().map(after_a_poll).collect();
     let mut refusing = recordings[0].clone();
     refusing.insert(0, (&["sys.dm_os_waiting_tasks", "LIKE 'PAGELATCH"], refused()));
-    recordings.push(refusing);
+    let elsewhere = after_a_poll(waits_elsewhere(on_a_server(&waiting_task(42, ELSEWHERE))));
+    recordings.extend([refusing, super::shared_tempdb::fixture::recording_of_tasks(), elsewhere]);
     recordings
+}
+
+/// A read about a whole server also proves which tempdb it has.
+pub fn after_a_poll(answers: Answers) -> Answers {
+    let of_tempdb: Answers = vec![(&["tempdb_database_id"], vec![super::shared_tempdb::fixture::tempdb(None)])];
+    [poll(waits_in(&answers)), answers, of_tempdb].concat()
+}
+
+/// The number of a database that the connection isn't in, and one of its pages.
+pub const OTHER_DATABASE: i64 = 9;
+pub const ELSEWHERE: &str = "9:1:500";
+
+/// The answers about a page in a database whose catalog isn't at hand.
+pub fn waits_elsewhere(wait: NativeRow) -> Answers {
+    let mut answers: Answers = vec![(&["sys.dm_db_page_info("], vec![header_elsewhere()])];
+    answers.extend(answers_about(vec![wait]));
+    answers
+}
+
+pub fn header_elsewhere() -> NativeRow {
+    let nameless = super::sql::FROM_THE_CATALOG.map(|(name, _)| (name, Val::Null));
+    let there = [("target_database_id", Val::Int(OTHER_DATABASE)), ("database_id", Val::Int(OTHER_DATABASE))];
+    replace(&replace(&header(0, 500), &nameless), &there)
 }
 
 /// A poll saw one request wait for a page. A client sent the text of the first one, and the second one runs a procedure. The

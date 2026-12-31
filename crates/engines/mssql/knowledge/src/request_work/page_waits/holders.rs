@@ -14,7 +14,8 @@ pub struct HolderLookup {
     pub key: String,
     pub address: PageWaitAddress,
     pub task: MssqlPageTaskWait,
-    pub target: Box<MappedPageTarget>,
+    /// What the page belonged to. `None` for a question about a whole server, for a page of tempdb and before SQL Server 2019.
+    pub target: Option<Box<MappedPageTarget>>,
     pub original_observed_until: String,
 }
 
@@ -80,7 +81,6 @@ pub fn validates_scope_header(
     records == 1
         && sources.len() == 1
         && !sources[0].complete_scope
-        && database_writable.is_some()
         && database_writable == participant_writable
         && ObservationBounds::new(original_observed_until, observed_from).is_some()
 }
@@ -337,6 +337,10 @@ impl<Request: PageWaitRequest> PageTaskHolderObservation<Request> {
                     })
             })
             && (self.target_state != PageWriterTargetState::NoLongerObserved || self.after.original_wait_not_observed())
+            && (self.target_state != PageWriterTargetState::NotCompared
+                || (of_a_server || self.page.as_ref().is_some_and(|page| page.target.is_none()))
+                    && self.final_target.is_none()
+                    && self.after.wait == PageWaitRelation::OriginalObserved)
             && (self.target_state != PageWriterTargetState::CurrentMapped
                 || self.page.as_ref().is_some_and(|page| {
                     page.target

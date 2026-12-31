@@ -139,11 +139,20 @@ impl<Request: PageWaitRequest> PageWaitObservation<Request> {
         if self.resolution != PageWaitResolution::ReadOnce {
             return self.read_once.is_none();
         }
-        self.task_wait.is_none()
-            && self.before_check.is_some()
-            && self.observed_address.is_some_and(|address| match &self.read_once {
-                Some(read) => read.is_valid(address, bounds),
-                None => space_page(address.page_id).is_some(),
+        // A task is followed to its page, except when that can belong to any database: a server was asked, or everybody
+        // shares the page.
+        let is_followed = |address: PageWaitAddress| {
+            self.task_wait.is_some()
+                && self.request.scope() != ActivityScopeBasis::InstanceMember
+                && address.database_id != TEMPDB
+        };
+        self.before_check.is_some()
+            && self.observed_address.is_some_and(|address| {
+                !is_followed(address)
+                    && match &self.read_once {
+                        Some(read) => read.is_valid(address, bounds),
+                        None => space_page(address.page_id).is_some(),
+                    }
             })
     }
 }

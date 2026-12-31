@@ -78,11 +78,13 @@ impl Layout {
             .map(|column| format!("COALESCE(MAX(CASE WHEN c.object_id=@operational_id AND c.name=N'{column}' THEN 1 ELSE 0 END),0) AS {column}"))
             .collect::<Vec<_>>()
             .join(",");
+        // The questions about a full tempdb ask this too, and SQL Server would sort a list of two objects there.
+        let columns_of = "SELECT object_id,name FROM sys.system_columns WHERE object_id=";
         format!(
             "DECLARE @operational_id int=OBJECT_ID(N'{RELATION}'), @indexes_id int=OBJECT_ID(N'sys.indexes');
  SELECT /* culprit */ {HAS_DEFINITION} AS metadata_visibility,
  COALESCE(MAX(CASE WHEN c.object_id=@indexes_id AND c.name=N'optimize_for_sequential_key' THEN 1 ELSE 0 END),0) AS sequential_option,{presence}
- FROM sys.system_columns c WHERE c.object_id IN (@operational_id,@indexes_id) OPTION(MAXDOP 1)"
+ FROM ({columns_of}@operational_id UNION ALL {columns_of}@indexes_id) c OPTION(MAXDOP 1)"
         )
     }
 

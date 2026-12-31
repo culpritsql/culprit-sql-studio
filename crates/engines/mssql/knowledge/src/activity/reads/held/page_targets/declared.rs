@@ -183,10 +183,10 @@ impl DeclaredRecipe for SharedTempdbPageWaitTargets {
     }
     #[cfg(any(test, feature = "native-test-support"))]
     fn saves() -> serde_json::Value {
-        serde_json::json!({
-            "observed_address": { "database_id": 2, "page_id": 4144 },
-            "target": { "header": { "page_type": 11 } },
-        })
+        serde_json::json!([
+            { "original_activity": null, "database_writable": null },
+            { "observed_address": { "database_id": 2, "page_id": 4144 }, "task_wait": { "session_id": 42 } },
+        ])
     }
 }
 

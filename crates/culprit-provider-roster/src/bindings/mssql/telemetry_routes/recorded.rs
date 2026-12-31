@@ -371,8 +371,8 @@ async fn a_read_sends_what_it_declares_and_its_rows_keep_their_promises() {
             let played = play(read, &request, (server, opened_by), None).await;
             let (capture, records) = played.answer.unwrap_or_else(|error| panic!("{on}: {error:?}"));
             // The collector would keep the answer, and nothing would ever open.
-            let on_azure = server.product.edition() == 5;
-            let excused = OPENS_NOTHING_ON_AZURE.iter().find(|(read, _)| on_azure && *read == id).map(|(_, why)| why);
+            let excused = OPENS_NOTHING_ON_AZURE.iter().filter(|_| server.product.edition() == 5);
+            let excused = excused.clone().find(|(read, _)| *read == id).map(|(_, why)| why);
             match (is_searched_for_incidents(&DECLARED_READS.questions, id, &capture), excused) {
                 (Some(false), None) => {
                     wrong.push(format!("{on} shows incidents first, and nobody looks for them in its answer"));
@@ -1004,11 +1004,11 @@ async fn a_missing_right_leaves_a_gap_that_names_it() {
                     let declares_it =
                         !matches!(lacks.needed, Needed::InAPool { .. }) || !server.declared_in_a_pool(read).is_empty();
                     if declares_it {
-                        idle.insert((server.product.with_the_same_rights(), lacks.right));
+                        idle.insert((server.product.with_the_same(lacks.right), lacks.right));
                     }
                     continue;
                 }
-                needed.insert((server.product.with_the_same_rights(), lacks.right));
+                needed.insert((server.product.with_the_same(lacks.right), lacks.right));
                 withheld += 1;
                 if let Needed::ByParts(parts) | Needed::InAPool { parts, for_all: false } = &lacks.needed {
                     never_played.retain(|other| !parts.iter().any(|part| std::ptr::eq(*other, *part)));
@@ -1017,7 +1017,7 @@ async fn a_missing_right_leaves_a_gap_that_names_it() {
                         Ok(answer) => {
                             let (missing, wrong) =
                                 parts::check(&seen(&whole), &seen(answer), &declared, lacks.right.name());
-                            let at = (server.product.with_the_same_rights(), lacks.right);
+                            let at = (server.product.with_the_same(lacks.right), lacks.right);
                             let (_, seen) = found.entry(at).or_insert_with(|| (declared, BTreeSet::new()));
                             seen.extend(missing);
                             wrong

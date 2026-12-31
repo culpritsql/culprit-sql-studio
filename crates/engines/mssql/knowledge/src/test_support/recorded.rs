@@ -129,8 +129,9 @@ impl Product {
         (self == Self::SqlServer).then_some(release)
     }
 
-    /// The one whose rights are declared. SQL Server has called them the same since 2022.
-    pub fn with_the_same_rights(self) -> Self {
+    /// The one that shows what this right is for. SQL Server has other names for some of them since 2022. An older release can
+    /// have less to say, and then it can't show either what a right with the same name everywhere hides.
+    pub fn with_the_same(self, right: Permission) -> Self {
         match self {
             Self::SqlServer2025 => Self::SqlServer,
             Self::SqlServer2017 | Self::SqlServer2019 => Self::SqlServer2012,
@@ -449,7 +450,7 @@ const MORE_THAN_A_FLAG: [&str; 2] = ["page_server_read_availability", "variants"
 
 /// Then the whole answer is about the server.
 fn asks_for_nothing_else(sql: &str) -> bool {
-    let mut views = sql.split("FROM ").skip(1).peekable();
+    let mut views = sql.split("FROM ").skip(1).filter(|view| !view.starts_with("(SELECT ")).peekable();
     views.peek().is_some() && views.all(|view| COLUMNS.iter().any(|columns| view.starts_with(columns)))
 }
 

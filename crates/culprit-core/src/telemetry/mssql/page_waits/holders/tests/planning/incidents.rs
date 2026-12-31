@@ -704,17 +704,7 @@ fn own_holder_result_finishes_only_the_task_question_and_keeps_all_original_rece
 fn a_task_whose_page_the_login_may_not_see_opens_an_incident_that_names_the_missing_right() {
     use culprit_checks::views::incident_history::ReportedEpisode;
     use culprit_mssql::request_work::page_waits::PageWaitResolution;
-    let hidden = |resolution| {
-        let mut scenario = Scenario::new();
-        let page = &mut scenario.page;
-        (page.resolution, page.target, page.statement_identity) = (resolution, None, None);
-        (page.plan_identity, page.index_operations) = (None, None);
-        (page.before_check, page.after_check) = (None, None);
-        scenario.rebind_page();
-        assert!(scenario.page.is_valid());
-        scenario
-    };
-    let scenario = hidden(PageWaitResolution::PermissionDenied);
+    let scenario = Scenario::new().hiding_the_page(PageWaitResolution::PermissionDenied);
     let update = observe(&scenario, None).unwrap();
     assert!(update.focuses.is_empty(), "there is no page to ask about");
     let [revision] = update.revisions.as_slice() else { panic!("{:?}", update.revisions) };
@@ -761,7 +751,6 @@ fn a_task_whose_page_the_login_may_not_see_opens_an_incident_that_names_the_miss
     let replay = observe(&scenario, Some(&update.checkpoint)).unwrap();
     assert!(replay.revisions.is_empty(), "the same capture says nothing new");
 
-    for known in [PageWaitResolution::Unavailable, PageWaitResolution::Unsupported] {
-        assert!(observe(&hidden(known), None).unwrap().revisions.is_empty(), "{known:?}");
-    }
+    let too_late = Scenario::new().hiding_the_page(PageWaitResolution::Unavailable);
+    assert!(observe(&too_late, None).unwrap().revisions.is_empty());
 }

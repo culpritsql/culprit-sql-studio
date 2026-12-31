@@ -1,3 +1,4 @@
+use super::super::busy_page::TEMPDB;
 use super::super::holders::{HolderLookup, MssqlPageTaskHolderPoint, PageTaskHolderObservation};
 use super::super::writers::PageWriterTargetState;
 use super::*;
@@ -7,24 +8,50 @@ use culprit_protocol::activity::ActivityRequestFocus;
 
 impl<Request: PageWaitRequest> PageWaitObservation<Request> {
     pub fn supports_task_holders(&self, target: &CollectionTarget) -> bool {
-        self.task_wait.as_ref().is_some_and(|task| task.resource.kind == WaitResourceKind::MemoryPage)
-            && target.database().is_some()
-            && self.resolution == PageWaitResolution::ObservedAtBothBounds
-            && self.target.as_ref().is_some_and(|target| target.is_identified())
+        self.has_task_in_memory()
+            && Place::of(target).is_some_and(|place| match place {
+                Place::Database(_) if self.target.is_some() => {
+                    self.resolution == PageWaitResolution::ObservedAtBothBounds
+                        && self.target.as_ref().is_some_and(|target| target.is_identified())
+                }
+                // SQL Server says who holds a page without saying what the page is. In tempdb it's looked at once, or never
+                // by a login that sees only its own database. An older server never says what a page is.
+                Place::Database(_) => {
+                    let in_tempdb = self.observed_address.is_some_and(|page| page.database_id == TEMPDB);
+                    place.holds(&self.request)
+                        && match self.resolution {
+                            PageWaitResolution::ReadOnce => self.statement_identity.is_some(),
+                            PageWaitResolution::PermissionDenied => in_tempdb,
+                            resolution => resolution == PageWaitResolution::Unsupported,
+                        }
+                }
+                // It says so for a page of any database, also if the login may not see what the page is.
+                Place::Server => {
+                    place.holds(&self.request) && (self.statement_identity.is_some() || self.has_unread_task_page())
+                }
+            })
     }
 }
 
 impl<Request> PageWaitObservation<Request> {
     /// A task waits for a page in memory, and the login may not see what that page is.
     pub fn hides_task_page(&self) -> bool {
+        self.has_task_in_memory() && self.resolution == PageWaitResolution::PermissionDenied
+    }
+
+    /// The same, or the server is too old to say what a page is. Either way nothing was checked again.
+    fn has_unread_task_page(&self) -> bool {
+        self.hides_task_page() || self.has_task_in_memory() && self.resolution == PageWaitResolution::Unsupported
+    }
+
+    fn has_task_in_memory(&self) -> bool {
         self.task_wait.as_ref().is_some_and(|task| task.resource.kind == WaitResourceKind::MemoryPage)
-            && self.resolution == PageWaitResolution::PermissionDenied
     }
 }
 
-impl<N, L> PageWaitObservation<RequestPoint<N, L>> {
-    /// The statement that ran while the task waited. Nothing is checked again behind a hidden page, so there the
-    /// request's own row of the same read names it.
+impl<Request: PageWaitRequest> PageWaitObservation<Request> {
+    /// The statement that ran while the task waited. Nothing is checked again for a page that nobody could look at, so there
+    /// the request's own row of the same read names it.
     pub fn waiting_statement(&self) -> Option<&NativeIdentity> {
         let own = || self.request.statement_identity().filter(|_| self.has_unread_task_page());
         self.statement_identity.as_ref().or_else(own)

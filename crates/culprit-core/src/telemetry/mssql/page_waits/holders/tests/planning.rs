@@ -1,4 +1,4 @@
-use super::fixture;
+use super::{Fixture, fixture, fixture_in_tempdb, fixture_of_a_server};
 use crate::telemetry::EngineFocus;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{
@@ -12,7 +12,7 @@ use culprit_model::{
     CaptureIdentity, CaptureRevision, MeasurementScope, NativeIdentity, SourceContinuity, StateSourceCoverage,
 };
 use culprit_model::{identity::SessionLifecycle, plan::digest};
-use culprit_mssql::dataset::MssqlDataset;
+use culprit_mssql::{dataset::MssqlDataset, request_work::page_waits::PageWaitResolution};
 use culprit_protocol::collector_fleet::MissingIdentity;
 use culprit_protocol::{ActivityPopulation, ActivitySnapshotDescription, collector_fleet::DiagnosticAnalysisIssue};
 use culprit_protocol::{CollectionTarget, DiagnosticEvidenceRef, SourcePartition};
@@ -30,7 +30,31 @@ struct Scenario {
 
 impl Scenario {
     fn new() -> Self {
-        let (focus, _, value) = fixture();
+        Self::of(fixture())
+    }
+
+    /// The same after a poll of a whole server.
+    fn of_a_server() -> Self {
+        Self::of(fixture_of_a_server())
+    }
+
+    /// The task waits for a page of tempdb, which belongs to no database.
+    fn in_tempdb() -> Self {
+        Self::of(fixture_in_tempdb())
+    }
+
+    /// Nobody could look at the page, so nothing was checked again either.
+    fn hiding_the_page(mut self, resolution: PageWaitResolution) -> Self {
+        let page = &mut self.page;
+        (page.resolution, page.target, page.read_once) = (resolution, None, None);
+        (page.statement_identity, page.plan_identity, page.index_operations) = (None, None, None);
+        (page.before_check, page.after_check) = (None, None);
+        self.rebind_page();
+        assert!(self.page.is_valid());
+        self
+    }
+
+    fn of((focus, context, value): Fixture) -> Self {
         let mut page = *value.page.unwrap();
         page.observed_from = focus.task.observed_at.clone();
         page.observed_until = focus.original_observed_until.clone();

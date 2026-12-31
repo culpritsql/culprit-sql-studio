@@ -149,6 +149,9 @@ struct Candidate {
 }
 enum LookupState {
     Pending,
+    /// A page of any database, for a question about a server, or a page of tempdb. Nobody can say of which incarnation of
+    /// the database it is, so it's read once.
+    Elsewhere,
     Unresolved(PageWaitResolution),
     /// Without anything read if the number of the page says what it is.
     Once(Option<Box<PageReadOnce>>),

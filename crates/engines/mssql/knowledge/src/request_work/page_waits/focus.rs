@@ -59,7 +59,8 @@ struct MappedWait<'a> {
     reference: &'a DiagnosticEvidenceRef,
     resource: &'a ObservedWaitResource,
     address: PageWaitAddress,
-    target: &'a MappedPageTarget,
+    /// What the page belonged to, if it was compared with the catalog of its database.
+    target: Option<&'a MappedPageTarget>,
 }
 
 impl<'a> MappedWait<'a> {

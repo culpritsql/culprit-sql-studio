@@ -1,7 +1,7 @@
 //! The holder of a page is what the server names for one task at one moment, not whoever held the latch before or after.
 use super::*;
 use crate::request_work::page_waits::holders::{NativeHolderObservation, PageTaskHolderRelation};
-use crate::test_support::page_waits::{holder as fixture, shared_target};
+use crate::test_support::page_waits::{holder as fixture, holder_in_tempdb, holder_of_a_server, shared_target, target};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 
 type PageTaskHolderObservation = NativeHolderObservation;
@@ -205,6 +205,60 @@ fn a_holder_is_asked_for_only_while_a_task_waits_for_a_known_page_of_a_database(
     assert!(!without(|page| page.resolution = PageWaitResolution::PermissionDenied));
     assert!(!without(|page| page.target = None));
     assert!(!without(|page| page.target.as_mut().unwrap().header.object_id = None), "nobody can tell it again");
+}
+
+/// Only a question that goes without the page's table has an answer that says that nobody compared it.
+#[test]
+fn an_answer_without_the_table_of_the_page_is_only_for_a_question_without_it() {
+    for (focus, context, value) in [holder_of_a_server(), holder_in_tempdb()] {
+        let mut with_a_table = focus.clone();
+        with_a_table.target = Some(Box::new(target()));
+        assert!(focus.is_valid() && !with_a_table.is_valid());
+        for state in [PageWriterTargetState::CurrentMapped, PageWriterTargetState::ChangedTarget] {
+            let changed = PageTaskHolderObservation { target_state: state, ..value.clone() };
+            assert!(!focus.accepts_observation(&context, &changed), "{state:?}");
+        }
+    }
+
+    let (mut focus, context, mut value) = fixture();
+    (value.target_state, value.final_target) = (PageWriterTargetState::NotCompared, None);
+    assert!(!value.is_valid() && !focus.accepts_observation(&context, &value), "the answer has the table");
+    let key = focus.key().unwrap();
+    focus.target = None;
+    assert_ne!(focus.key().unwrap(), key, "that would be another question");
+}
+
+/// SQL Server says who holds a page without saying what the page is. So a task can be asked about wherever nobody could have
+/// known that, and nowhere where the answer only came too late.
+#[test]
+fn a_task_can_be_asked_about_wherever_nobody_can_say_what_its_page_is() {
+    use PageWaitResolution::{OutsideDatabase, PermissionDenied, ReadOnce, Unavailable, Unsupported};
+    let page = |(focus, _, value): (PageTaskHolderFocus<_>, NativeReadContext, PageTaskHolderObservation),
+                resolution| {
+        let mut page = *value.page.unwrap();
+        if resolution != ReadOnce {
+            (page.resolution, page.target, page.read_once) = (resolution, None, None);
+            (page.statement_identity, page.plan_identity) = (None, None);
+            (page.before_check, page.after_check) = (None, None);
+        }
+        assert!(page.is_valid(), "{resolution:?}");
+        let is_asked = page.supports_task_holders(&focus.participant.target);
+        let names_its_statement = is_asked || page.hides_task_page();
+        assert_eq!(page.waiting_statement().is_some(), names_its_statement, "{resolution:?}");
+        let original = focus.participant.request_origin();
+        assert_eq!(page.continues(original.work()), names_its_statement, "{resolution:?}");
+        is_asked
+    };
+    for (resolution, of_its_database, in_tempdb, of_a_server) in [
+        (Unsupported, true, true, true),
+        (PermissionDenied, false, true, true),
+        (OutsideDatabase, false, false, false),
+        (Unavailable, false, false, false),
+    ] {
+        let asked = [fixture(), holder_in_tempdb(), holder_of_a_server()].map(|holder| page(holder, resolution));
+        assert_eq!(asked, [of_its_database, in_tempdb, of_a_server], "{resolution:?}");
+    }
+    assert!([holder_in_tempdb(), holder_of_a_server()].into_iter().all(|holder| page(holder, ReadOnce)));
 }
 
 #[test]

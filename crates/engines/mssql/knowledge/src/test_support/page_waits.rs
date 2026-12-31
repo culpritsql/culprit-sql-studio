@@ -525,6 +525,74 @@ pub fn holder() -> (PageTaskHolderFocus<MssqlActivityPoint>, NativeReadContext, 
     (focus, context, observation)
 }
 
+/// The same after a poll of a whole server. The connection has the catalog of one database only, so the page was read once, and
+/// nobody compares later what it belongs to.
+pub fn holder_of_a_server() -> (PageTaskHolderFocus<MssqlActivityPoint>, NativeReadContext, NativeHolderObservation) {
+    let (mut focus, mut context, mut row) = holder();
+    let server = SharedResourceIdentity {
+        engine: crate::ID,
+        kind: SharedResourceKind::Instance,
+        namespace: NativeIdentity::new("native-machine"),
+        native: NativeIdentity::new("native-instance"),
+    };
+    let partition =
+        SourcePartition::InstanceLocal { member: Some(server.clone()), epoch: focus.participant.epoch.clone() };
+    let of_a_server = |request: &mut MssqlActivityPoint| request.scope = ActivityScopeBasis::InstanceMember;
+
+    let participant = &mut focus.participant;
+    participant.target = CollectionTarget::Shared(server.clone());
+    participant.partition = partition.clone();
+    participant.database_writable = None;
+    of_a_server(&mut participant.original);
+
+    of_a_server(&mut row.page.as_mut().unwrap().request);
+    look_once(&mut focus, &mut row);
+
+    (context.target, context.partition, context.database_writable) =
+        (CollectionTarget::Shared(server), partition, None);
+    for point in [&mut row.before, &mut row.after] {
+        point.database_writable = None;
+        of_a_server(point.holder.request.as_mut().unwrap());
+    }
+    row.focus_key = focus.key().unwrap();
+    assert!(focus.accepts_observation(&context, &row));
+    (focus, context, row)
+}
+
+/// The question belongs to one database, and the page is in tempdb, which everybody shares. So it was read once too.
+pub fn holder_in_tempdb() -> (PageTaskHolderFocus<MssqlActivityPoint>, NativeReadContext, NativeHolderObservation) {
+    let (mut focus, context, mut row) = holder();
+    let page = row.page.as_mut().unwrap();
+    let tasks = [&mut focus.task, page.task_wait.as_mut().unwrap(), row.after_task.as_mut().unwrap()];
+    for resource in tasks.map(|task| &mut task.resource).into_iter().chain([&mut page.resource]) {
+        resource.native.id = "2:1:42".into();
+    }
+    for address in [&mut focus.address, page.observed_address.as_mut().unwrap()] {
+        address.database_id = 2;
+    }
+    look_once(&mut focus, &mut row);
+    row.focus_key = focus.key().unwrap();
+    assert!(focus.accepts_observation(&context, &row));
+    (focus, context, row)
+}
+
+/// The page was read once, and nobody compares later what it belongs to.
+fn look_once(focus: &mut PageTaskHolderFocus<MssqlActivityPoint>, row: &mut NativeHolderObservation) {
+    let table = focus.target.take().and_then(|target| target.object);
+    assert!(table.is_some());
+    let page = row.page.as_mut().unwrap();
+    let read_at = page.after_check.as_ref().unwrap().observed_at.clone();
+    (page.target, page.resolution) = (None, PageWaitResolution::ReadOnce);
+    page.read_once = Some(PageReadOnce::new(focus.address, read_at.clone(), read_at, table));
+    let mut original = (**page).clone();
+    original.observed_from = focus.task.observed_at.clone();
+    original.observed_until = focus.original_observed_until.clone();
+    original.task_wait = Some(focus.task.clone());
+    focus.page.native_key =
+        NativeRecordIdentity::Operational { source: original.source.clone(), key: original.key().unwrap() };
+    (row.target_state, row.final_target) = (PageWriterTargetState::NotCompared, None);
+}
+
 /// The page wait together with the counters of the index that the page belongs to.
 pub fn with_index_operations() -> NativePageWait {
     let mut row = observation();

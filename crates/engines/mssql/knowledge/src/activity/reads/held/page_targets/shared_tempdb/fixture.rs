@@ -1,10 +1,11 @@
 use crate::activity::reads::held::fixture::{details, procedure};
 use crate::activity::reads::held::page_targets::fixture::{
-    answers_about, boxed_context, header, page_wait, participant, waiting_task, waits_in,
+    ELSEWHERE, after_a_poll, answers_about, boxed_context, header, page_wait, participant, recordings_of, waiting_task,
+    waits_elsewhere, waits_in,
 };
 use crate::activity::reads::roster::fixture::poll;
 use crate::instance::fixture::{epoch, metadata};
-use crate::reads::Answers;
+use crate::reads::{Answers, refused};
 use crate::row::{NativeRow, Val, replace};
 use crate::session::ReadResult;
 use crate::session::scripted::FakeRead;
@@ -12,14 +13,18 @@ use culprit_model::SharedResourceIdentity;
 
 pub const AT: &str = "2020-01-01T06:00:00Z";
 
-/// A request waits for the page of a table in tempdb, and a task for one that says which pages are free.
+/// A request waits for the page of a table in tempdb, and a task for one that says which pages are free. The last server
+/// refuses to say anything about its tempdb.
 pub fn recordings() -> Vec<Answers> {
-    let request = page_wait(42, "PAGELATCH_EX", "2:1:4144");
+    let request = on_a_server(&page_wait(42, "PAGELATCH_EX", "2:1:4144"));
     let task = replace(&waiting_task(42, "2:1:4144"), &[("sql_handle", procedure())]);
-    vec![waits_for(table_of_everybody(), request), waits_for(tempdb_header(0), task)]
+    let of_request = waits_for(table_of_everybody(), request);
+    let refusing = refuses_tempdb(of_request.clone());
+    vec![of_request, waits_for(tempdb_header(0), on_a_server(&task)), refusing]
 }
 
-/// A poll saw one request wait for the page of a table in tempdb. The second one runs a procedure.
+/// A poll saw one request wait for the page of a table in tempdb. The second one runs a procedure, and the third one has a
+/// server that says nothing about its tempdb. A poll of the whole server also sees who waits for a page of any database.
 pub fn recordings_of_one_request() -> Vec<Answers> {
     let request = page_wait(42, "PAGELATCH_EX", "2:1:4144");
     let in_procedure = replace(&request, &[("sql_handle", procedure())]);
@@ -27,7 +32,31 @@ pub fn recordings_of_one_request() -> Vec<Answers> {
         let answers = waits_for(table_of_everybody(), request);
         [poll(waits_in(&answers)), answers].concat()
     };
-    vec![of(request), of(in_procedure)]
+    let of_a_server = |page| on_a_server(&page_wait(42, "PAGELATCH_EX", page));
+    vec![
+        of(request.clone()),
+        of(in_procedure),
+        refuses_tempdb(of(request)),
+        after_a_poll(recordings_of(of_a_server("7:1:4144"))),
+        after_a_poll(waits_elsewhere(of_a_server(ELSEWHERE))),
+    ]
+}
+
+/// A poll saw the task of a request wait for the page that says which are free.
+pub fn recording_of_tasks() -> Answers {
+    let answers = of_a_task(waiting_task(42, "2:1:4144"));
+    [poll(waits_in(&answers)), answers].concat()
+}
+
+/// The answers about a page of tempdb that says which are free.
+pub fn of_a_task(wait: NativeRow) -> Answers {
+    waits_for(tempdb_header(0), wait)
+}
+
+fn refuses_tempdb(mut answers: Answers) -> Answers {
+    answers.retain(|(parts, _)| parts.first() != Some(&TEMPDB));
+    answers.push((&[TEMPDB], refused()));
+    answers
 }
 
 const TEMPDB: &str = "tempdb_database_id";
@@ -38,8 +67,8 @@ const FIRST_FILE: &str = "\n    1";
 fn waits_for(header: NativeRow, wait: NativeRow) -> Answers {
     let mut answers: Answers = vec![
         (&["sys.dm_db_page_info("], vec![header]),
-        (&["tempdb_database_id", "<file id="], vec![tempdb(Some(1))]),
-        (&["tempdb_database_id"], vec![tempdb(None)]),
+        (&[TEMPDB, FIRST_FILE], vec![tempdb(Some(1))]),
+        (&[TEMPDB], vec![tempdb(None)]),
     ];
     answers.extend(answers_about(vec![wait]));
     answers
