@@ -11,6 +11,8 @@ pub(super) enum ReadDispatch {
     Array(ArrayParameter),
 }
 pub(super) struct ReadRequest {
+    /// What the policy puts in front of a read. The setup of the session goes without it.
+    pub before: Option<&'static str>,
     pub sql: String,
     pub row_limit: usize,
     pub byte_limit: usize,
@@ -156,7 +158,7 @@ async fn drain(
         ReadDispatch::Simple => None,
         ReadDispatch::Array(values) => Some(super::array_value(values)),
     };
-    match send_read(client, &request.sql, policy.statement_suffix, parameter).await? {
+    match send_read(client, request.before, &request.sql, policy.statement_suffix, parameter).await? {
         Response::Text(stream) => {
             let stream = stream.map(|message| {
                 message.map(|message| match message {
@@ -223,7 +225,8 @@ async fn drain_messages(
                 // Both native protocols return ErrorResponse before ReadyForQuery. Preserve the exact original
                 // SQLSTATE while draining; a transport error has no such completion proof.
                 let database_error = error.as_db_error().is_some();
-                let error = NativeReadFailure::from(error);
+                let mut error = NativeReadFailure::from(error);
+                error.rows_arrived = progress.counters.rows.load(Ordering::Relaxed) > 0;
                 if !database_error {
                     return Err(error);
                 }

@@ -25,13 +25,16 @@ pub enum Reply {
     Empty,
     /// An error with this SQLSTATE.
     Refuse(&'static str),
+    /// The same after a first row.
+    RefuseAfterRow(&'static str),
     /// Ends the statement itself after this time, as it does with a `statement_timeout`.
     TimeOutAfter(std::time::Duration),
     LoseConnection,
     LoseAfterRow,
     RunUntilStopped,
     NeverConfirm,
-    /// Runs until stopped, but the first request arrives before the statement does.
+    /// Runs until stopped, but the first request arrives before the statement does. YugabyteDB does the same with a
+    /// request that arrives after a change of its catalog: it stops the statement and runs it once more by itself.
     MissFirstStop,
     /// Runs until stopped, but the first connection that asks for it gets no answer. Needs `sslmode=prefer`.
     HangFirstStop,
@@ -271,6 +274,10 @@ impl Session {
             }
             Reply::Empty => self.send(b'C', b"SELECT 0\0").await,
             Reply::Refuse(state) => self.error(state, "scripted refusal").await,
+            Reply::RefuseAfterRow(state) => {
+                self.row("id", "7", described).await?;
+                self.error(state, "scripted refusal").await
+            }
             Reply::TimeOutAfter(limit) => {
                 tokio::time::sleep(limit).await;
                 self.error("57014", "canceling statement due to statement timeout").await

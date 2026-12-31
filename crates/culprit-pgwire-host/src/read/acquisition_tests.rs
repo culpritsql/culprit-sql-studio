@@ -382,6 +382,155 @@ async fn a_read_that_its_caller_gave_up_doesnt_cost_the_next_one() {
     }
 }
 
+/// The messages that a server got, without the number of their session.
+fn messages(server: &culprit_pgwire::scripted_server::Server) -> Vec<String> {
+    server.log().iter().map(|sent| sent.split_once(": ").unwrap().1.to_owned()).collect()
+}
+
+#[tokio::test]
+async fn only_an_engine_that_asks_for_it_gets_a_statement_in_front_of_each_read_without_a_parameter() {
+    use culprit_pgwire::{
+        rows::{TAG, monitoring, tagged},
+        scripted_server::{Reply, Server},
+    };
+    let read = |sql: &str| tagged(&monitoring(sql));
+    for (engine, before) in [
+        (engine_ids::POSTGRES, String::new()),
+        (engine_ids::YUGABYTE, format!("SET default_transaction_read_only = on\n{TAG}; ")),
+    ] {
+        let server = Server::start(|_| Reply::Empty).await;
+        let connector = crate::connect::loopback_of(engine, server.port);
+        let scope = ApplicationReadScope::new();
+        for mut reader in [
+            ReadSession::new(connector.clone(), CollectionBudget::default()),
+            ReadSession::application(connector.clone(), crate::connect::COLLECTOR, scope),
+        ] {
+            let earlier = server.log().len();
+            let setup = tagged(&monitoring(&reader.setup_sql()));
+            reader.query("SELECT 1", 1).await.unwrap();
+            reader.query_array_rows("SELECT $1", ArrayParameter::Text(vec![]), 1).await.unwrap();
+            reader.begin_stream("SELECT 2", 1).await.unwrap();
+            assert!(reader.next_batch().await.unwrap().complete);
+            assert_eq!(reader.queries, 4, "the setup and three reads");
+            let expected = [
+                setup,
+                format!("{before}{}", read("SELECT 1")),
+                read("SELECT $1"),
+                format!("{before}{}", read("SELECT 2")),
+            ];
+            assert_eq!(messages(&server)[earlier..], expected);
+            assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+        }
+    }
+}
+
+/// How often the server got a read whose answers are these, and what the caller got.
+async fn asked(
+    engine: culprit_model::EngineId,
+    session: impl Fn(Connector) -> ReadSession,
+    answers: [culprit_pgwire::scripted_server::Reply; 2],
+) -> (usize, std::result::Result<usize, Option<String>>) {
+    use culprit_pgwire::scripted_server::{Reply, Server};
+    let answers = Mutex::new(answers.into_iter());
+    let server = Server::start(move |sql| match sql.contains("sizes") {
+        true => answers.lock().unwrap().next().unwrap(),
+        false => Reply::Empty,
+    })
+    .await;
+    let mut reader = session(crate::connect::loopback_of(engine, server.port));
+    let answer = reader.query_with_state("sizes", 5).await;
+    assert!(reader.query("next", 1).await.is_ok() || reader.queries == reader.budget.max_queries);
+    assert_eq!(reader.connection_generation(), Some(1), "all on one session");
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    let times = messages(&server).iter().filter(|sent| sent.contains("sizes")).count();
+    (times, answer.map(|rows| rows.len()).map_err(|failure| failure.sql_state.map(|state| state.code().into())))
+}
+
+#[tokio::test]
+async fn a_read_is_sent_once_more_only_after_an_error_that_its_engine_names() {
+    use culprit_pgwire::scripted_server::Reply::{Refuse, RefuseAfterRow, Row};
+    use engine_ids::{POSTGRES, YUGABYTE};
+    let row = || Row("total", "8".into());
+    let scan = |connector| ReadSession::new(connector, CollectionBudget::default()).continuing_after_a_stop();
+    let error = |state: &str| Err(Some(state.to_owned()));
+    assert_eq!(asked(YUGABYTE, scan, [Refuse("XX000"), row()]).await, (2, Ok(1)));
+    // Never a third time, and the reason is the first one.
+    assert_eq!(asked(YUGABYTE, scan, [Refuse("XX000"), Refuse("42501")]).await, (2, error("XX000")));
+    // Here it can mean damaged data.
+    assert_eq!(asked(POSTGRES, scan, [Refuse("XX000"), row()]).await, (1, error("XX000")));
+    assert_eq!(asked(YUGABYTE, scan, [Refuse("42501"), row()]).await, (1, error("42501")));
+    assert_eq!(asked(YUGABYTE, scan, [RefuseAfterRow("XX000"), row()]).await, (1, error("XX000")));
+    // Every query of a collector's read is planned, and so is the last one that any read may send.
+    let collector = |connector| ReadSession::new(connector, CollectionBudget::default());
+    assert_eq!(asked(YUGABYTE, collector, [Refuse("XX000"), row()]).await, (1, error("XX000")));
+    let two = CollectionBudget { max_queries: 2, ..Default::default() };
+    let last = |connector| ReadSession::new(connector, two.clone()).continuing_after_a_stop();
+    assert_eq!(asked(YUGABYTE, last, [Refuse("XX000"), row()]).await, (1, error("XX000")));
+}
+
+/// All sessions of an operation share one number of queries. One too many would end the operation with another reason.
+#[tokio::test]
+async fn a_read_without_a_query_left_for_a_second_time_ends_with_its_own_error() {
+    use culprit_pgwire::scripted_server::{Reply, Server};
+    for (left, times) in [(2, 1), (3, 2)] {
+        let server = Server::start(|sql| match sql.contains("sizes") {
+            true => Reply::Refuse("XX000"),
+            false => Reply::Empty,
+        })
+        .await;
+        let connector = crate::connect::loopback_of(engine_ids::YUGABYTE, server.port);
+        let scope = ApplicationReadScope::new();
+        for _ in left..application::APPLICATION_QUERY_LIMIT {
+            scope.start().unwrap();
+        }
+        let mut reader = ReadSession::application(connector, crate::connect::COLLECTOR, scope.clone());
+        let answer = reader.query("sizes", 5).await;
+        assert_eq!(messages(&server).iter().filter(|sent| sent.contains("sizes")).count(), times);
+        let error = reader.finish(answer).await.unwrap_err();
+        assert!(error.message.contains("XX000"), "{left} queries left: {error:?}");
+        assert!(scope.finish().is_ok(), "the other sessions of the operation go on");
+    }
+}
+
+/// The server refuses every other statement of a block that has failed.
+#[tokio::test]
+async fn a_read_in_a_block_of_ours_is_never_sent_once_more() {
+    use culprit_pgwire::scripted_server::{Reply, Server};
+    let server = Server::start(|sql| match sql {
+        sql if sql.contains("sizes") => Reply::Refuse("XX000"),
+        _ => Reply::Empty,
+    })
+    .await;
+    let connector = crate::connect::loopback_of(engine_ids::YUGABYTE, server.port);
+    let mut reader = ReadSession::new(connector, CollectionBudget::default()).continuing_after_a_stop();
+    let error = crate::trust::on_catalog(&mut reader, |reader| Box::pin(reader.query("sizes", 5))).await.unwrap_err();
+    assert!(error.message.contains("XX000"), "{error:?}");
+    let sent: Vec<_> = messages(&server).iter().map(|sent| sent.contains("sizes")).collect();
+    assert_eq!(sent, [false, false, true, false], "the setup, the block, one read and the end of the block");
+    assert_eq!(reader.queries, 4);
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+}
+
+#[tokio::test]
+async fn a_read_that_is_sent_once_more_has_only_the_time_that_is_left() {
+    use culprit_pgwire::scripted_server::{Reply, Server};
+    let answers = Mutex::new([Reply::Refuse("XX000"), Reply::RunUntilStopped].into_iter());
+    let server = Server::start(move |sql| match sql.contains("sizes") {
+        true => answers.lock().unwrap().next().unwrap(),
+        false => Reply::Empty,
+    })
+    .await;
+    let connector = crate::connect::loopback_of(engine_ids::YUGABYTE, server.port);
+    let budget = CollectionBudget { statement_timeout_ms: 60_000, total_timeout_ms: 1_000, ..Default::default() };
+    let mut reader = ReadSession::new(connector, budget).continuing_after_a_stop();
+    let started = Instant::now();
+    let error = reader.query("sizes", 5).await.unwrap_err();
+    assert!(started.elapsed() < Duration::from_secs(30), "{:?}", started.elapsed());
+    assert!(error.message.contains("XX000"), "the first error says what happened: {error:?}");
+    assert_eq!(server.stops(), ["asked"]);
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+}
+
 /// Nobody knows whether the first statement still runs. That must never look like an ordinary timeout, after which the
 /// caller may ask again.
 #[tokio::test]

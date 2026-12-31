@@ -3480,6 +3480,9 @@ be in the record that was written before the read was sent:
   | MariaDB | `max_statement_time` | every statement that runs, but not one that is still being prepared |
   | MySQL | `max_execution_time` | only a `SELECT` that runs. `SHOW` and a statement that is still being prepared have no limit |
 
+  YugabyteDB can run a statement a second time, with a new limit, if the schema has changed meanwhile. Culprit sends its
+  reads in a way that [keeps the server from doing that](providers/yugabyte.md#limits-and-evidence).
+
 - Every connection of the read had confirmed its settings. If they were sent and never answered, nobody knows which limit
   that session has, so only an answer or an acknowledgement ends the hold.
 - No proxy or connection pooler stands between the collector and the server. Behind one, the session that confirmed the

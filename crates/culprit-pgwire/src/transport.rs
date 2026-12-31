@@ -52,9 +52,11 @@ pub enum Response {
     Typed(tokio_postgres::RowStream),
 }
 
-/// Issue one owned read. Parameters are sent separately from the statement and its monitoring tag.
+/// Issue one owned read. Parameters are sent separately from the statement and its monitoring tag. `before` is a
+/// statement without rows that goes in front, in the same message. A message with a parameter has no room for one.
 pub async fn send_read(
     client: &Client,
+    before: Option<&str>,
     sql: &str,
     suffix: Option<&str>,
     parameter: Option<&(dyn tokio_postgres::types::ToSql + Sync)>,
@@ -62,7 +64,11 @@ pub async fn send_read(
     let sql = crate::rows::decorate(&crate::rows::monitoring(sql), suffix);
     match parameter {
         Some(value) => client.query_raw(sql.as_str(), [value]).await.map(Response::Typed),
-        None => client.simple_query_raw(&sql).await.map(Response::Text),
+        None => {
+            let sql = before
+                .map_or_else(|| sql.clone(), |before| format!("{}; {sql}", crate::rows::decorate(before, suffix)));
+            client.simple_query_raw(&sql).await.map(Response::Text)
+        }
     }
 }
 

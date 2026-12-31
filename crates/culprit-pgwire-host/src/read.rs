@@ -32,17 +32,19 @@ pub(crate) struct CompletedRead {
 pub struct NativeReadFailure {
     pub error: culprit_model::Error,
     pub sql_state: Option<tokio_postgres::error::SqlState>,
+    /// Whether the server had already sent rows.
+    pub rows_arrived: bool,
 }
 pub type NativeResult<T> = std::result::Result<T, NativeReadFailure>;
 impl From<culprit_model::Error> for NativeReadFailure {
     fn from(error: culprit_model::Error) -> Self {
-        Self { error, sql_state: None }
+        Self { error, sql_state: None, rows_arrived: false }
     }
 }
 impl From<tokio_postgres::Error> for NativeReadFailure {
     fn from(error: tokio_postgres::Error) -> Self {
         let sql_state = error.as_db_error().map(|error| error.code().clone());
-        Self { error: crate::connect::map_error(error), sql_state }
+        Self { error: crate::connect::map_error(error), sql_state, rows_arrived: false }
     }
 }
 
@@ -155,6 +157,8 @@ pub struct ReadSession {
     refused: Option<culprit_model::Error>,
     /// Whether it opens another connection after a statement that has stopped.
     continues: bool,
+    /// Whether it has sent a batch. That is how a read opens a transaction block.
+    may_be_in_a_block: bool,
     /// Whoever no longer wants the read waits until this session is closed.
     _unanswered: culprit_read::Unanswered,
 }
@@ -198,6 +202,7 @@ impl ReadSession {
             login: None,
             refused: None,
             continues: false,
+            may_be_in_a_block: false,
             _unanswered: culprit_read::Unanswered::begin(),
         }
     }
@@ -412,6 +417,7 @@ impl ReadSession {
                 client,
                 connector: self.connector.clone(),
                 request: owned::ReadRequest {
+                    before: self.connector.policy().before_each_read.filter(|_| self.initialized),
                     sql: sql.to_owned(),
                     row_limit,
                     byte_limit,
@@ -434,6 +440,31 @@ impl ReadSession {
         self.execute_text(sql, row_limit).await.map_err(|failure| failure.error)
     }
     async fn execute_text(&mut self, sql: &str, row_limit: usize) -> NativeResult<Vec<Row>> {
+        let failure = match self.execute_once(sql, row_limit).await {
+            Err(failure) if self.may_send_again(&failure) => failure,
+            result => return result,
+        };
+        // It is another query of this read, and has only the time that the read has left.
+        self.execute_once(sql, row_limit).await.map_err(|again| {
+            // The first error says what happened, unless nobody knows whether the second statement still runs.
+            if self.fence.is_uncertain() { again } else { failure }
+        })
+    }
+    /// A read of the collector has a counted number of queries, all of them planned, and the next poll asks again. In a
+    /// block that has failed the server refuses every statement, so there it would only cost a query.
+    fn may_send_again(&self, failure: &NativeReadFailure) -> bool {
+        let state = failure.sql_state.as_ref().map(tokio_postgres::error::SqlState::code);
+        let has_room = self.queries < self.budget.max_queries
+            && self.application_scope.as_ref().is_none_or(ApplicationReadScope::has_room);
+        self.continues
+            && has_room
+            && !self.may_be_in_a_block
+            && self.initialized
+            && self.client.is_some()
+            && !failure.rows_arrived
+            && state.is_some_and(|state| self.connector.policy().once_more_after.contains(&state))
+    }
+    async fn execute_once(&mut self, sql: &str, row_limit: usize) -> NativeResult<Vec<Row>> {
         let owner = self
             .start_dispatch(
                 sql,
@@ -578,6 +609,10 @@ impl QueryRead for ReadSession {
     async fn query(&mut self, sql: &str, row_limit: usize) -> Result<Vec<Row>> {
         self.initialize().await?;
         self.execute(sql, row_limit).await
+    }
+    async fn batch_execute(&mut self, sql: &str) -> Result<()> {
+        self.may_be_in_a_block = true;
+        self.query(sql, culprit_model::limits::MAX_RESULT_ROWS).await.map(drop)
     }
     async fn query_array_rows(&mut self, sql: &str, values: ArrayParameter, row_limit: usize) -> Result<Vec<Row>> {
         match self.execute_array(sql, values, row_limit, ReadOutput::Text(RowOutput::buffered())).await? {

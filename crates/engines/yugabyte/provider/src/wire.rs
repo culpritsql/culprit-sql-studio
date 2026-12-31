@@ -16,6 +16,12 @@ pub(crate) static POLICY: WirePolicy = WirePolicy {
     owner: ID,
     statement_suffix: Some(culprit_yugabyte_knowledge::hints::PLAN_HISTORY_SKIP_COMMENT),
     own_setting: Some(probe::LEAVE_MEMORY_UNMEASURED),
+    // When the catalog has changed while a statement ran, and the statement then fails, the server runs it again. It does
+    // that after a time limit and after a request to stop, too, and the second run gets a whole new limit. It looks only
+    // at the first statement of a message, and doesn't repeat one that isn't SELECT, INSERT, UPDATE or DELETE.
+    before_each_read: Some(culprit_pgwire_host::connect::READ_ONLY),
+    // What the server would have repeated: a table that is gone since the read began, and a read that has to start again.
+    once_more_after: &["XX000", "40001"],
     entra_host_refusal,
     database_access: culprit_yugabyte_knowledge::family::rights::DATABASE_ACCESS,
     plan: PlanPolicy {
@@ -89,7 +95,7 @@ async fn wire_applies_owner_decoration_once_to_setup_reads_preparation_and_clean
         (Send::Prepare, "SELECT $1::integer"),
         (Send::Batch, "ROLLBACK"),
     ] {
-        let captured = capture_sql(POLICY.statement_suffix, operation, sql).await;
+        let captured = capture_sql(None, POLICY.statement_suffix, operation, sql).await;
         if matches!(operation, Send::Monitoring) {
             let digest = culprit_model::plan::digest(sql.as_bytes());
             assert!(captured.contains(&format!("/* culprit:monitor */ /* culprit:template:{digest} */")));
@@ -97,6 +103,22 @@ async fn wire_applies_owner_decoration_once_to_setup_reads_preparation_and_clean
         assert!(captured.ends_with("/* __YB_STAT_PLANS_SKIP */ /* culprit */"));
         assert_eq!(captured.matches("__YB_STAT_PLANS_SKIP").count(), 1);
         assert!(captured.starts_with(sql.strip_suffix(culprit_pgwire::rows::TAG).unwrap_or(sql).trim_end()));
+    }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn a_statement_that_this_server_never_repeats_goes_in_front_of_each_read() {
+    use culprit_pgwire::wire_fixture::{Send, capture_sql};
+    use culprit_pgwire_host::{connect::session_setup, read::telemetry_setup};
+    let before = POLICY.before_each_read.unwrap();
+    let sent = capture_sql(Some(before), POLICY.statement_suffix, Send::OwnedRead, "SELECT 1").await;
+    let mark = "/* __YB_STAT_PLANS_SKIP */ /* culprit */";
+    assert!(sent.starts_with(&format!("SET default_transaction_read_only = on\n{mark}; SELECT 1\n")), "{sent}");
+    assert_eq!(sent.matches(mark).count(), 2, "the server counts them apart: {sent}");
+    // An approval signs the setup, so nothing unsigned is sent, and the statement changes nothing.
+    for setup in [telemetry_setup(&Default::default()), session_setup(culprit_pgwire_host::INTERACTIVE)] {
+        assert!(setup.starts_with(before), "{setup}");
     }
 }
 

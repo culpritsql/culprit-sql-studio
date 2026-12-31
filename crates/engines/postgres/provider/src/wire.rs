@@ -107,6 +107,8 @@ pub(crate) static POLICY: WirePolicy = WirePolicy {
     owner: ID,
     statement_suffix: None,
     own_setting: None,
+    before_each_read: None,
+    once_more_after: &[],
     entra_host_refusal,
     database_access: culprit_postgres_knowledge::family::rights::DATABASE_ACCESS,
     plan: PlanPolicy {
@@ -193,7 +195,7 @@ async fn wire_applies_owner_decoration_once_to_setup_reads_preparation_and_clean
         (Send::Prepare, "SELECT $1::integer"),
         (Send::Batch, "ROLLBACK"),
     ] {
-        let captured = capture_sql(POLICY.statement_suffix, operation, sql).await;
+        let captured = capture_sql(None, POLICY.statement_suffix, operation, sql).await;
         if matches!(operation, Send::Monitoring) {
             let digest = culprit_model::plan::digest(sql.as_bytes());
             assert!(captured.contains(&format!("/* culprit:monitor */ /* culprit:template:{digest} */")));

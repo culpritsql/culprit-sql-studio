@@ -47,6 +47,10 @@ impl ApplicationReadScope {
         state.queries += 1;
         Ok(())
     }
+    /// Whether one more query may start. A query that starts without room ends the whole operation, and asking doesn't.
+    pub(super) fn has_room(&self) -> bool {
+        self.state.lock().is_ok_and(|state| state.stopped.is_none() && state.queries < APPLICATION_QUERY_LIMIT)
+    }
     pub fn finish(&self) -> Result<()> {
         let state = self.state.lock().map_err(|_| CollectionStop::CancellationUnconfirmed.error())?;
         if let Some(stop) = state.stopped {

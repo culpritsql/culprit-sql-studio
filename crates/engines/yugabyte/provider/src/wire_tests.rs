@@ -93,6 +93,150 @@ async fn live_ysql_session_goes_on_after_a_statement_that_the_server_ended_at_th
     culprit_pgwire_host::read::native_acceptance::timeout_confirmed(&login(Admin, server())).await;
 }
 
+/// A session that changes the catalog of the server. When a statement fails after such a change, the server runs it again.
+struct Catalog(culprit_pgwire::ObservedSession);
+
+impl Catalog {
+    async fn open() -> Self {
+        let session = login(Admin, server()).connect_observed(culprit_pgwire_host::COLLECTOR).await.unwrap();
+        let catalog = Self(session);
+        // A test that failed leaves its table behind, and the next one has to show its own result.
+        for sql in [
+            "SET default_transaction_read_only = off",
+            "DROP TABLE IF EXISTS public.changes",
+            "CREATE TABLE public.changes(id int)",
+        ] {
+            catalog.run(sql).await;
+        }
+        catalog
+    }
+    async fn run(&self, sql: &str) {
+        self.0.fixture_client().batch_execute(&tagged(sql)).await.unwrap_or_else(|error| panic!("{sql}: {error:?}"));
+    }
+    async fn count(&self, sql: &str) -> u64 {
+        query_one(self.0.fixture_client(), sql).await.unwrap().unwrap().text("count").unwrap().parse().unwrap()
+    }
+    async fn change(&self) {
+        const VERSION: &str = "SELECT sum(current_version) AS count FROM pg_catalog.pg_yb_catalog_version";
+        let before = self.count(VERSION).await;
+        self.run("ALTER TABLE public.changes ADD COLUMN more int").await;
+        self.run("ALTER TABLE public.changes DROP COLUMN more").await;
+        assert!(self.count(VERSION).await > before, "the catalog has to change, or the test shows nothing");
+    }
+    /// How many sessions run a statement with this text.
+    async fn running(&self, text: &str) -> u64 {
+        self.count(&format!(
+            "SELECT count(*) FROM pg_catalog.pg_stat_activity
+             WHERE state = 'active' AND pid <> pg_catalog.pg_backend_pid() AND query LIKE '%{text}%'"
+        ))
+        .await
+    }
+    async fn until_running(&self, texts: &[&str]) {
+        for text in texts {
+            while self.running(text).await == 0 {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        }
+    }
+    async fn close(self) {
+        self.run("DROP TABLE public.changes").await;
+    }
+}
+
+/// Without the statement in front, the server runs each of them again, with a whole new limit. Our own stop ends that second
+/// run and with it the session.
+#[tokio::test]
+#[ignore = "requires dev/yugabyte and CULPRIT_YSQL_TEST_PORT"]
+async fn live_ysql_read_ends_at_its_limit_although_the_catalog_has_changed_meanwhile() {
+    let (catalog, connector) = (Catalog::open().await, login(Admin, server()));
+    let changes = async {
+        loop {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            catalog.change().await;
+        }
+    };
+    tokio::select! {
+        biased;
+        _ = culprit_pgwire_host::read::native_acceptance::timeout_confirmed(&connector) => (),
+        () = changes => unreachable!(),
+    }
+    catalog.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires dev/yugabyte and CULPRIT_YSQL_TEST_PORT"]
+async fn live_ysql_statement_in_front_of_a_read_has_our_mark_and_takes_none_of_its_time() {
+    use culprit_model::workload::StatementOrigin;
+    let budget = CollectionBudget { statement_timeout_ms: 2_000, ..Default::default() };
+    let mut reader = ReadSession::new(login(Admin, server()), budget);
+    let observer = Catalog(login(Admin, server()).connect_observed(INTERACTIVE).await.unwrap());
+    reader.query("SELECT 1", 1).await.unwrap();
+    let read = reader.query("SELECT pg_catalog.pg_sleep(1.5) AS fronted", 1);
+    let shown = async {
+        observer.until_running(&["fronted"]).await;
+        let sql = "SELECT query FROM pg_catalog.pg_stat_activity
+                   WHERE state = 'active' AND pid <> pg_catalog.pg_backend_pid() AND query LIKE '%fronted%'";
+        query_one(observer.0.fixture_client(), sql).await.unwrap().unwrap().text("query").unwrap()
+    };
+    let (answer, shown) = tokio::join!(read, shown);
+    assert_eq!(answer.unwrap().len(), 1);
+    let origin = |text: &str| StatementOrigin::from_sql_for_grammar(text, crate::DRIVER.owner().grammar());
+    let template = culprit_model::Digest::sha256(b"SELECT pg_catalog.pg_sleep(1.5) AS fronted");
+    assert!(shown.starts_with("SET default_transaction_read_only = on"), "{shown}");
+    assert_eq!(origin(&shown), (StatementOrigin::CulpritMonitoring, Some(template)), "{shown}");
+    let setting = reader.query("SELECT pg_catalog.current_setting('default_transaction_read_only') AS own", 1).await;
+    assert_eq!(setting.unwrap()[0].text("own").as_deref(), Some("on"));
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+
+    let ours = "FROM pg_stat_statements WHERE query LIKE 'SET default_transaction_read_only = on%__YB_STAT_PLANS_SKIP%'
+                OR query LIKE '%AS fronted%culprit:monitor%'";
+    let kept =
+        culprit_pgwire_host::rows::checked_query(observer.0.fixture_client(), &format!("SELECT query {ours}"), 100)
+            .await
+            .unwrap();
+    let kept: Vec<_> = kept.iter().map(|row| row.text("query").unwrap()).collect();
+    println!("{kept:#?}");
+    assert!(kept.iter().any(|text| text.starts_with("SET")) && kept.iter().any(|text| text.contains("fronted")));
+    for text in &kept {
+        assert!(origin(text).0.is_culprit(), "{text}");
+        assert!(text.trim_end().ends_with(culprit_pgwire::rows::TAG), "a scan leaves it out by its end: {text}");
+    }
+}
+
+/// It names a table at its start and asks for its size later. By then the table is gone.
+#[tokio::test]
+#[ignore = "requires dev/yugabyte and CULPRIT_YSQL_TEST_PORT"]
+async fn live_ysql_read_of_a_table_that_was_dropped_meanwhile_is_sent_once_more() {
+    let catalog = Catalog::open().await;
+    let sql = "SELECT pg_table_size(c.oid) AS early, pg_sleep(2), pg_table_size(c.oid) AS late
+               FROM pg_class c WHERE c.relname = 'dropped_meanwhile'";
+    let limited = || ReadSession::new(login(Admin, server()), CollectionBudget::default());
+    for (mut reader, asked) in [(limited(), 2), (limited().continuing_after_a_stop(), 3)] {
+        catalog.run("CREATE TABLE public.dropped_meanwhile(id int)").await;
+        reader.query("SELECT 1", 1).await.unwrap();
+        let drops = async {
+            catalog.until_running(&["dropped_meanwhile"]).await;
+            catalog.run("DROP TABLE public.dropped_meanwhile").await;
+        };
+        let (answer, ()) = tokio::join!(reader.query_with_state(sql, 10), drops);
+        let answer = answer.map(|rows| rows.len()).map_err(|failure| {
+            println!("{:?}", failure.error);
+            (failure.sql_state.map(|state| state.code().to_owned()), failure.error.message.to_string())
+        });
+        println!("{answer:?}");
+        assert_eq!(culprit_protocol::text_query::MeteredQuery::queries(&reader), asked + 1, "{answer:?}");
+        match asked {
+            2 => assert_eq!(
+                answer.unwrap_err(),
+                (Some("XX000".into()), "Database operation failed: Other failure (code XX000)".into())
+            ),
+            _ => assert_eq!(answer.unwrap(), 0, "the table is gone"),
+        }
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    }
+    catalog.close().await;
+}
+
 #[tokio::test]
 #[ignore = "requires dev/yugabyte and CULPRIT_YSQL_TEST_PORT"]
 async fn live_ysql_question_about_a_cut_read_is_answered_for_a_login_without_extra_rights() {

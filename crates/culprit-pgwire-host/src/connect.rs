@@ -378,9 +378,12 @@ pub(crate) fn loopback_of(engine: culprit_model::EngineId, port: u16) -> Connect
     Connector::new_in(&spec, owner, crate::policy::fixture(owner.id())).unwrap()
 }
 
+/// The first thing that every session of ours sets.
+pub const READ_ONLY: &str = "SET default_transaction_read_only = on";
+
 pub fn session_setup(limits: SessionLimits) -> String {
     let mut setup = vec![
-        "SET default_transaction_read_only = on".to_string(),
+        READ_ONLY.to_string(),
         format!("SET statement_timeout = '{}ms'", limits.statement_timeout.as_millis()),
         "SET lock_timeout = '2s'".to_string(),
         "SET idle_in_transaction_session_timeout = '30s'".to_string(),
