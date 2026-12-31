@@ -93,7 +93,8 @@ pub fn decode(row: &NativeRow, at: &str) -> Result<Option<MssqlPageTaskWait>, Ro
         return Ok(None);
     };
     let wait_type = crate::row::text(row, "task_wait_type")?;
-    let native_resource = crate::row::text(row, "task_resource_description")?;
+    // SQL Server can list a task for a page and name no page. Then nobody can say what it waits for.
+    let Some(native_resource) = optional_text(row, "task_resource_description")? else { return Ok(None) };
     let resource = resource(&wait_type, &native_resource).ok_or_else(invalid_data)?;
     let number = |name| crate::row::code::<u32>(row, name);
     let signed = |name| crate::row::optional_number_id::<i32>(row, name);
@@ -179,7 +180,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
             (!all.listed).then_some(UnreadTasks::ManyLockWaits)
         };
         let context = all.context.clone();
-        let limited = all.waits.len() > limit;
+        let limited = rows.len() > limit;
         let (mut lists, mut long_waits_failure) = (vec![all], None);
         // A cut list can have left out those who have waited for long, and they are what matters. If only this question
         // fails, the first list is still true. It says that it was cut.
@@ -224,6 +225,10 @@ impl<R: SqlServerSession> ActivityReader<R> {
             }
             let read = super::super::rows::request_with(row, engine, |row| decode(row, &context.at))?;
             let Some((record, task)) = read else { continue };
+            // A request that waits for a page itself has a row of its own, so this task is all that is left out.
+            if task.is_none() && optional_text(row, "task_address")?.is_some() {
+                continue;
+            }
             if task.is_some() && !listed {
                 return Err(invalid_data());
             }

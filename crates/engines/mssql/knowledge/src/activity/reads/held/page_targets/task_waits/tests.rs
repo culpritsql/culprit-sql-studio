@@ -507,6 +507,30 @@ async fn one_population_cannot_choose_between_duplicate_task_slots_with_differen
     }
 }
 
+/// It isn't in the answer, and the others are. The list is still a cut one if it's full without this task.
+#[tokio::test]
+async fn a_task_without_a_page_costs_only_itself() {
+    let task = |number: usize| task_row(&format!("{:016X}", 0x100 + number), number as i64);
+    let without_a_page = replace(&task(1), &[("task_resource_description", Val::Null)]);
+    let mut answers = replies(vec![task(2)]);
+    answers[1] = Ok(vec![without_a_page.clone(), task(2)]);
+    let mut native = crate::activity::reads::held::page_targets::fixture::reader(answers);
+    let capture = native.capture_page_wait_targets().await.unwrap();
+    assert!(!capture.limited && capture.snapshot.is_valid());
+    let [other] = capture.snapshot.observations.as_slice() else { panic!("{:?}", capture.snapshot) };
+    assert_eq!(other.task_wait.as_ref().unwrap().execution_context_id, 2);
+
+    let others: Vec<_> = (2..=MAX_PAGE_WAIT_OBSERVATIONS + 1).map(task).collect();
+    let mut answers = replies(others.clone());
+    answers[1] = Ok([vec![without_a_page], others].concat());
+    // Nobody has waited for long.
+    answers.insert(2, Ok(vec![context()]));
+    let mut native = crate::activity::reads::held::page_targets::fixture::reader(answers);
+    let capture = native.capture_page_wait_targets().await.unwrap();
+    assert!(capture.limited);
+    assert_eq!(capture.snapshot.observations.len(), MAX_PAGE_WAIT_OBSERVATIONS);
+}
+
 /// The read looks at every waiting request of the database, so one bad number of any of them must not end it.
 #[tokio::test]
 async fn a_number_that_can_not_be_right_costs_only_itself() {
