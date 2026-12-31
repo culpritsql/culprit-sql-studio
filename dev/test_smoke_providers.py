@@ -1688,6 +1688,21 @@ class ClusterOwnership(unittest.TestCase):
         self.assertIn(["docker", "unpause", "owned-container"], calls)
         self.assertEqual(calls[-1], cluster.compose("down", "--volumes", "--remove-orphans"))
 
+    def test_a_cluster_that_fails_to_start_shows_what_its_servers_wrote(self):
+        """Once `CREATE DATABASE` took two minutes on a cluster that was ready, and nothing in the job said why."""
+        for error, asked in [(TimeoutError("120 s"), 3), (KeyboardInterrupt(), 0)]:
+            cluster = self.cluster()
+            # The nodes may be what doesn't answer. The error that counts is still the first one.
+            cluster.commands.run.side_effect = lambda args, **_: (_ for _ in ()).throw(TimeoutError("10 s")) if "exec" in args else (0, "")
+            with patch.object(cluster, "start", side_effect=error), redirect_stdout(io.StringIO()):
+                with self.assertRaises(type(error)) as raised, cluster:
+                    self.fail("a cluster that didn't start must not enter the fixture")
+            self.assertIs(raised.exception, error)
+            calls = [" ".join(call.args[0]) for call in cluster.commands.run.call_args_list]
+            self.assertEqual(sum("pg_stat_activity" in call for call in calls), asked)
+            self.assertEqual(sum("yb-*.INFO" in call for call in calls), asked)
+            self.assertIn("down --volumes", calls[-1])
+
 
 class FilesInMemory(unittest.TestCase):
     fixtures = [fixture for fixture in smoke.FIXTURES if smoke.memory_for_files(fixture)]

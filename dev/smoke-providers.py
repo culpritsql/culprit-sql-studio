@@ -1196,14 +1196,30 @@ class YugabyteCluster:
         try:
             self.start()
             return self
-        except BaseException:
+        except BaseException as error:
             if self.config.exists():
                 self.commands.run(self.compose("logs", "--no-color", "--tail", "80"), check=False, echo=True)
+                # Whoever interrupts it wants it gone.
+                if isinstance(error, Exception):
+                    self.tell()
             self.close()
             raise
 
     def __exit__(self, *exception):
         self.close()
+
+    def tell(self):
+        """Why it isn't ready. The containers print only that they have started. The servers write the rest to files, which go
+        away with them, and only a session shows what a statement still waits for."""
+        waits = "SELECT pid,state,wait_event_type,wait_event,now()-query_start AS runs,left(query,80) AS query FROM pg_stat_activity"
+        logs = 'for log in var/data/yb-data/*/logs/{yb-*.INFO,postgresql-*.log}; do echo "== $log"; tail -n 60 "$log"; done'
+        for index in (1, 2, 3):
+            for asks in (["bin/ysqlsh", "-h", f"culprit-yb-cluster-{index}", "-U", "yugabyte", "-d", "yugabyte", "-X", "-c", waits],
+                         ["bash", "-c", logs]):
+                try:
+                    self.commands.run(self.compose("exec", "-T", f"yb{index}", *asks), check=False, echo=True, timeout=10)
+                except TimeoutError as silent:
+                    print(f"yb{index}: {silent}", flush=True)
 
     def start(self):
         print(f"Starting owned three-node cluster {self.project}", flush=True)
