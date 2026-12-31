@@ -116,7 +116,7 @@ jobs:
           compression-level: 0
           retention-days: 1
 
-  # dev/gated_tests.py fails over a test that no job runs.
+  # dev/gated_tests.py fails over a test that no part runs, or two of them.
   shared-tests:
     name: Tests (${{ matrix.part }})
     needs: programs
@@ -136,9 +136,12 @@ jobs:
           # Each trouble is caused once while the collector runs. Their number grows with every kind of incident.
           - part: proofs of the incidents
             tests: "-p culprit-workspace --lib --features culprit-workspace/adapter-conformance,culprit-workspace/notify-all,culprit-workspace/store-adx,culprit-workspace/store-clickhouse,culprit-workspace/recovery-azure,culprit-workspace/recovery-s3,culprit-workspace/mssql-native-tests,culprit-workspace/mysql-native-tests,culprit-workspace/postgres-native-tests,culprit-workspace/yugabyte-native-tests,culprit-workspace/connection-tls-tests -- source_host::tests::startup::acceptance::every_trouble:: --skip source_host::tests::startup::acceptance::every_trouble::at_the_wire::"
-          # Here the engine's own driver reads from a server that speaks its protocol, and that takes the most time.
-          - part: proofs at a scripted server
-            tests: "-p culprit-workspace --lib --features culprit-workspace/adapter-conformance,culprit-workspace/notify-all,culprit-workspace/store-adx,culprit-workspace/store-clickhouse,culprit-workspace/recovery-azure,culprit-workspace/recovery-s3,culprit-workspace/mssql-native-tests,culprit-workspace/mysql-native-tests,culprit-workspace/postgres-native-tests,culprit-workspace/yugabyte-native-tests,culprit-workspace/connection-tls-tests -- source_host::tests::startup::acceptance::every_trouble::at_the_wire::"
+          # Here the engine's own driver reads from a server that speaks its protocol, and that takes the most time. A new
+          # engine is in the second part by itself.
+          - part: proofs at a scripted MySQL or YugabyteDB
+            tests: "-p culprit-workspace --lib --features culprit-workspace/adapter-conformance,culprit-workspace/notify-all,culprit-workspace/store-adx,culprit-workspace/store-clickhouse,culprit-workspace/recovery-azure,culprit-workspace/recovery-s3,culprit-workspace/mssql-native-tests,culprit-workspace/mysql-native-tests,culprit-workspace/postgres-native-tests,culprit-workspace/yugabyte-native-tests,culprit-workspace/connection-tls-tests -- source_host::tests::startup::acceptance::every_trouble::at_the_wire::mysql_ source_host::tests::startup::acceptance::every_trouble::at_the_wire::yugabytedb_"
+          - part: proofs at the other scripted servers
+            tests: "-p culprit-workspace --lib --features culprit-workspace/adapter-conformance,culprit-workspace/notify-all,culprit-workspace/store-adx,culprit-workspace/store-clickhouse,culprit-workspace/recovery-azure,culprit-workspace/recovery-s3,culprit-workspace/mssql-native-tests,culprit-workspace/mysql-native-tests,culprit-workspace/postgres-native-tests,culprit-workspace/yugabyte-native-tests,culprit-workspace/connection-tls-tests -- source_host::tests::startup::acceptance::every_trouble::at_the_wire:: --skip source_host::tests::startup::acceptance::every_trouble::at_the_wire::mysql_ --skip source_host::tests::startup::acceptance::every_trouble::at_the_wire::yugabytedb_"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -153,6 +156,10 @@ jobs:
         env:
           TMPDIR: /dev/shm
         run: python3 -B dev/shared_tests.py run ${{ matrix.hours }}
+      # Only a program knows the tests that a macro writes. One part looks for all of them.
+      - name: Every test is in exactly one part
+        if: ${{ !cancelled() && matrix.hours }}
+        run: python3 -B dev/gated_tests.py "$CULPRIT_TEST_PROGRAMS"
 
   # The packages that hold the types of the interface. Only they are compiled with what writes its contracts, which takes a
   # quarter longer, so everything else is tested in another job.

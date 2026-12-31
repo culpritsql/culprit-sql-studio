@@ -7,6 +7,9 @@ workflows. For the live databases, dev/smoke-providers.py itself says what each 
 started. The reasons stand in dev/gated_tests.toml. A test that only a later workflow runs needs one too.
 
     python3 -B dev/gated_tests.py
+    python3 -B dev/gated_tests.py FOLDER   # that each test of these compiled programs is in exactly one part of a job
+
+The source doesn't show the names of tests that a macro writes, and a program does.
 """
 import ast
 import contextlib
@@ -23,12 +26,14 @@ from typing import NamedTuple
 from unittest import mock
 
 from boundary_rust import BRACES, BRACKETS, TEST_ATTR, after_balanced, comma_separated, mask_tokens, production_source
+from telemetry_fixture import SHARED_LIST
 
 ROOT = Path(__file__).resolve().parent.parent
 RUNNER = "dev/smoke-providers.py"
 ITEM = re.compile(r"\bmod\s+(\w+)\s*([;{])|\bfn\s+(\w+)|#\s*!?\s*\[|[;{}]")
 
 REASONS = "dev/gated_tests.toml"
+CI = ".github/workflows/ci.yml"
 SYSTEM = re.compile(r"\bcfg!?\s*\([^\]]*?\b(?:windows|unix|target_os)\b")
 WINDOWS = re.compile(r'os: windows-latest\n\s+platform_tests: "([^"]*)"')
 # `#[ts_rs::writer]` keeps an item only where the contracts of the interface are written.
@@ -303,7 +308,24 @@ def untested_modules(package, tests, taken):
                 yield package["name"], module
 
 
-def main():
+def not_in_one_part(folder, lines):
+    """The tests in the programs of dev/shared_tests.py that none of these command lines runs, or more than one."""
+    parts = [step for line in lines if "dev/shared_tests.py run" in line for step in steps({}, [line])]
+    for package, target, program, _ in json.loads((folder / SHARED_LIST).read_text(encoding="utf-8"))["programs"]:
+        every, ignored = (subprocess.run([folder / program, "--list", "--format", "terse", *only], check=True, text=True,
+                                         stdout=subprocess.PIPE).stdout.splitlines() for only in ([], ["--ignored"]))
+        if not every:
+            yield f"{package} {target}: it has no tests"
+        for name in sorted(line.removesuffix(": test") for line in {*every} - {*ignored}):
+            if (count := sum(step.runs(Test(package, target, name)) for step in parts)) != 1:
+                yield f"{package} {name}: {count} parts of a job in ci.yml run it, and it has to be one"
+
+
+def main(folder=None):
+    if folder:
+        problems = list(not_in_one_part(Path(folder), workflow_lines((ROOT / CI).read_text(encoding="utf-8"))))
+        print("\n".join(problems) or "Each test of these programs is in one part")
+        return bool(problems)
     metadata = subprocess.run(["cargo", "metadata", "--locked", "--no-deps", "--format-version", "1"], cwd=ROOT,
                               check=True, capture_output=True, encoding="utf-8").stdout
     packages = {package["name"]: package for package in json.loads(metadata)["packages"]}
@@ -338,4 +360,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(*sys.argv[1:]))

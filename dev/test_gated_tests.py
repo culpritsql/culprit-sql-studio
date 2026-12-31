@@ -142,6 +142,17 @@ class GatedTests(unittest.TestCase):
                 [step] = gated_tests.script_steps({"app": package("app")}, script, arguments)
                 self.assertEqual((step.packages, step.targets, step.filters, step.exact), (("app",), ("all",), names, True))
 
+    def test_each_test_of_a_program_is_in_one_part_also_one_that_a_macro_writes(self):
+        part = "python3 -B dev/shared_tests.py run -p app --lib -- "
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            write(folder, {gated_tests.SHARED_LIST: '{"programs": [["app", "lib", "app-lib", ""]]}', "app-lib":
+                           '#!/bin/sh\n[ "$4" ] || printf "a::one: test\\na::two: test\\n"\necho "a::live: test"\n'})
+            (folder / "app-lib").chmod(0o700)
+            for parts, wrong in ((["a:: --skip a::one", "a::one"], {}), (["a::one"], {"two": 0}), (["a::", "a::"], {"one": 2, "two": 2})):
+                found = list(gated_tests.not_in_one_part(folder, [part + each for each in parts]))
+                self.assertEqual([line.split(" parts")[0] for line in found], [f"app a::{name}: {count}" for name, count in wrong.items()])
+
 
 if __name__ == "__main__":
     unittest.main()
