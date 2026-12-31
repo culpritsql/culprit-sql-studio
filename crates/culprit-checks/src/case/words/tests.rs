@@ -741,6 +741,11 @@ fn what_is_responsible_without_being_a_statement_is_named_with_its_proof() {
         listed.starts_with("The application nightly is responsible. A list of the server showed it at "),
         "{listed}"
     );
+    let likely = |kind| text(&part(kind, DerivedPartProof::Likely));
+    assert_eq!(likely(DerivedPartKind::Login), "The login nightly likely had a part in it.");
+    assert_eq!(likely(DerivedPartKind::Application), "The application nightly likely had a part in it.");
+    assert_eq!(likely(DerivedPartKind::Setting), "Setting nightly likely had a part in it.");
+    assert_eq!(likely(DerivedPartKind::Job), "nightly likely had a part in it.");
     let job = DerivedPartProof::RanAsParticipant { participant: "61".into(), when: vec![DerivedWhen::look(AT)] };
     let job = part(DerivedPartKind::Job, job).on("sales.orders").unwrap();
     assert!(text(&job).ends_with("It concerned sales.orders. Session 61 worked for it."), "{}", text(&job));

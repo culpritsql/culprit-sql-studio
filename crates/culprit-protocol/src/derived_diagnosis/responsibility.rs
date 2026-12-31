@@ -50,6 +50,7 @@ pub enum PartEvidence {
     ReachedLimit,
     FoundByCheck,
     Listed,
+    Likely,
     RanAsParticipant,
 }
 
@@ -227,6 +228,7 @@ impl NamedPart {
             (PartEvidence::Listed, Some(Listed { at, row })) => {
                 (DerivedPartProof::Listed { at: at.clone() }, row.clone())
             }
+            (PartEvidence::Likely, None) => (DerivedPartProof::Likely, opening),
             (PartEvidence::RanAsParticipant | PartEvidence::Listed, None) | (_, Some(_)) => {
                 return Err(locate_error!(DeliveryProblem::InvalidContract.error()));
             }
@@ -253,6 +255,7 @@ impl DerivedPartProof {
             Self::ReachedLimit => PartEvidence::ReachedLimit,
             Self::FoundByCheck => PartEvidence::FoundByCheck,
             Self::Listed { .. } => PartEvidence::Listed,
+            Self::Likely => PartEvidence::Likely,
             Self::RanAsParticipant { .. } => PartEvidence::RanAsParticipant,
         }
     }

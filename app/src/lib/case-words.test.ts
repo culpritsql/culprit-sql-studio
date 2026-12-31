@@ -277,9 +277,10 @@ test("caseInShort, claimWords and confidenceWords cover every claim kind, confid
     "reached-limit": partKinds["service-limit"].proof,
     "found-by-check": partKinds.setting.proof,
     listed: partKinds.application.proof,
+    likely: { kind: "likely" },
     "ran-as-participant": partKinds["schema-change"].proof,
   } satisfies Record<DerivedPartProof["kind"], DerivedPartProof>;
-  expect(Object.keys(proofCoverage)).toHaveLength(5);
+  expect(Object.keys(proofCoverage)).toHaveLength(6);
 
   const parts = Object.values(partKinds).map(({ kind, proof }, index) => ({
     kind,

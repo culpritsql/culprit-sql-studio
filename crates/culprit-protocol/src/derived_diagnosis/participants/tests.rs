@@ -575,6 +575,8 @@ fn what_a_list_names_stands_on_the_row_of_the_list_and_not_on_the_one_that_opene
     let part = named(PartEvidence::Listed, listed()).unwrap();
     assert_eq!(part.proof(), &DerivedPartProof::Listed { at: FIRST.into() });
     assert_eq!(part.evidence(), [receipt("client")]);
+    let likely = named(PartEvidence::Likely, shop()).unwrap();
+    assert_eq!((likely.proof(), likely.evidence()), (&DerivedPartProof::Likely, &[receipt("counter")][..]));
     assert_eq!(named(PartEvidence::EngineReported, shop()).unwrap().evidence(), [receipt("counter")]);
     assert!(named(PartEvidence::Listed, shop()).is_err(), "no row shows it");
     assert!(named(PartEvidence::EngineReported, listed()).is_err(), "two rows would show it");
@@ -939,6 +941,14 @@ fn a_status_needs_somebody_who_can_carry_it() {
     );
     limited.blame(limit.unwrap()).unwrap();
     assert_eq!(can_carry(&limited), [Status::Unestablished, Status::PartConfirmed]);
+    let mut likely = DerivedParticipants::default();
+    likely
+        .blame(
+            ResponsiblePart::new(DerivedPartKind::Login, "shop", DerivedPartProof::Likely, vec![receipt("part")])
+                .unwrap(),
+        )
+        .unwrap();
+    assert_eq!(can_carry(&likely), [Status::Unestablished, Status::CandidatesOnly]);
 }
 
 fn verdict(status: Status) -> CaseVerdict {

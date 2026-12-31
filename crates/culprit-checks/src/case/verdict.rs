@@ -128,6 +128,7 @@ fn reasons(case: &Case, status: Status, waits: &Waits, rule: Responsibility) -> 
         (Status::Unestablished, Responsibility::Nobody { reason }) => vec![reason()],
         // Its title names what has to change.
         (Status::Unestablished, Responsibility::ItsSubject) => Vec::new(),
+        (Status::CandidatesOnly, _) if case.likely_part().is_some() => vec![message!("view.case.status.part_likely")],
         _ if is_about_its_work => words::did_the_work(somebody_waited(&case.participants, waits)),
         _ => vec![contributed(&case.participants, &ends, status).unwrap_or_else(|| words::status(status))],
     };
@@ -344,8 +345,9 @@ fn headline(judged: &Case, status: Status, waits: &Waits) -> Option<Message> {
     if let Some(untaken) = untaken_rows(case) {
         return Some(untaken);
     }
+    let proven = || case.parts.iter().find(|part| !part.is_only_likely());
     if status == Status::PartConfirmed
-        && let Some(part) = case.parts.first()
+        && let Some(part) = proven()
     {
         return words::responsible_part(part, case).into_iter().next();
     }
@@ -356,6 +358,9 @@ fn headline(judged: &Case, status: Status, waits: &Waits) -> Option<Message> {
             let said = words::ring(&ring, when, names(&ring, exactly(ring.len())));
             if others { words::with_other_rings(said) } else { said }
         });
+    }
+    if let Some(part) = judged.likely_part() {
+        return words::responsible_part(part, case).into_iter().next();
     }
     let ends = judged.ends();
     if ends.is_empty()

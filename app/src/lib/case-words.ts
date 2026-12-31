@@ -630,7 +630,8 @@ function resourceWords(wait: DerivedSharedWait, args: { n: number; count: string
 }
 
 export function partWords(part: ResponsiblePart, participants: DerivedParticipants): string {
-  const words = [t(PART[part.kind], { name: name(part.name) })];
+  const isLikely = part.proof.kind === "likely";
+  const words = [t(isLikely ? "view.case.part.likely" : PART[part.kind], { kind: part.kind, name: name(part.name) })];
   if (part.value != null) words.push(t("view.case.part.value", { value: name(part.value) }));
   if (part.reached != null) words.push(t("view.case.part.used", { used: name(part.reached) }));
   if (part.object != null) words.push(t("view.case.part.object", { object: name(part.object) }));

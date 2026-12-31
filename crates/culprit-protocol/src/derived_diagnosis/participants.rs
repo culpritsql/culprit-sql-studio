@@ -830,22 +830,25 @@ impl DerivedParticipants {
                 .iter()
                 .any(|entry| entry.is_identified() && entry.roles.iter().any(|at| had_part_of(entry, at))),
             Status::Ring => self.entries.iter().any(|entry| entry.roles.iter().any(|at| in_ring(entry, at))),
-            Status::CandidatesOnly => self.entries.iter().any(|entry| {
-                let had_part = |at: &DerivedRolesAt| had_part_of(entry, at);
-                entry.statements.iter().any(|known| match known {
-                    Known::Supported { support, .. } => support
-                        .iter()
-                        .any(|reason| self.counts_in(entry, &reason.relations, reason.why.shown_for(), had_part)),
-                    Known::Responsible { statement } | Known::Disputed { statement, .. } => {
-                        self.counts_in(entry, statement.relations(), statement.proof().shown_for(), had_part)
-                    }
-                    Known::Suffered { .. }
-                    | Known::Current { .. }
-                    | Known::Previous { .. }
-                    | Known::InRing { .. }
-                    | Known::InLine { .. } => false,
-                })
-            }),
+            Status::CandidatesOnly => {
+                self.parts.iter().any(ResponsiblePart::is_only_likely)
+                    || self.entries.iter().any(|entry| {
+                        let had_part = |at: &DerivedRolesAt| had_part_of(entry, at);
+                        entry.statements.iter().any(|known| match known {
+                            Known::Supported { support, .. } => support.iter().any(|reason| {
+                                self.counts_in(entry, &reason.relations, reason.why.shown_for(), had_part)
+                            }),
+                            Known::Responsible { statement } | Known::Disputed { statement, .. } => {
+                                self.counts_in(entry, statement.relations(), statement.proof().shown_for(), had_part)
+                            }
+                            Known::Suffered { .. }
+                            | Known::Current { .. }
+                            | Known::Previous { .. }
+                            | Known::InRing { .. }
+                            | Known::InLine { .. } => false,
+                        })
+                    })
+            }
             Status::Narrowed => self.entries.iter().any(|entry| {
                 let had_part = |at: &DerivedRolesAt| had_part_of(entry, at);
                 entry.narrowed.iter().any(|few| self.counts_in(entry, &few.relations, few.shown_for(), had_part))
@@ -860,6 +863,7 @@ impl DerivedParticipants {
                 | DerivedPartProof::ReachedLimit
                 | DerivedPartProof::FoundByCheck
                 | DerivedPartProof::Listed { .. } => true,
+                DerivedPartProof::Likely => false,
             }),
             Status::StatementConfirmed => self.entries.iter().any(|entry| {
                 let ends = |at: &DerivedRolesAt| {

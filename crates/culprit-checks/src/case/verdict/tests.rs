@@ -24,7 +24,7 @@ use culprit_protocol::derived_diagnosis::{
     participants::{
         DerivedActor, DerivedPartProof, DerivedParticipant, DerivedParticipantStatement as Statement,
         DerivedSharedWait, DerivedSightingWait, DerivedStatement, DerivedStatementProof, DerivedUnproven,
-        DerivedWaitCount,
+        DerivedWaitCount, ResponsiblePart,
     },
     responsibility::{NamedSession, Responsibility, SeenSession, SeenStatement, StatementEvidence, Suspect, WhenItRan},
 };
@@ -240,6 +240,32 @@ fn a_cut_case_says_that_more_of_them_waited() {
     };
     assert_eq!(judged(32), (32, false));
     assert_eq!(judged(40), (40, false), "they were counted before some of them were left out");
+}
+
+/// A list of the server says that they did what can be the reason, so they are named, and never as the ones who did it.
+#[test]
+fn whoever_only_likely_had_a_part_is_named_and_not_called_responsible() {
+    let likely = |name: &str| {
+        let evidence = vec![made_up_engine::receipt(&made_up_engine::request("75"))];
+        ResponsiblePart::new(DerivedPartKind::Login, name, DerivedPartProof::Likely, evidence).unwrap()
+    };
+    let blaming = |mut case: Case, parts: &[ResponsiblePart]| {
+        parts.iter().for_each(|part| case.blame(part.clone()).unwrap());
+        case.judge(ANYBODY).verdict
+    };
+    let two = blaming(case([affected("75")]), &[likely("shop"), likely("batch")]);
+    assert_eq!((two.status, two.confidence.level), (Status::CandidatesOnly, Confidence::Medium));
+    assert_eq!(two.headline.unwrap().render(), "The login shop likely had a part in it.");
+    let reasons: Vec<_> = two.confidence.reasons.iter().map(|reason| reason.message().render()).collect();
+    assert_eq!(reasons, ["Who or what likely had a part in it is known. Nothing confirms that it was the reason."]);
+    // Whoever is known comes first, and so does a part that is proven.
+    let known = blaming(case([head("61")]), &[likely("shop")]);
+    assert_eq!(known.status, Status::ActorOnly);
+    assert!(known.headline.unwrap().render().contains("61"));
+    let proven = part(DerivedPartKind::ServiceLimit, DerivedPartProof::ReachedLimit);
+    let limit = blaming(case([affected("75")]), &[likely("shop"), proven]);
+    assert_eq!((limit.status, limit.confidence.level), (Status::PartConfirmed, Confidence::High));
+    assert!(limit.headline.unwrap().render().starts_with("A limit of the service is responsible"));
 }
 
 #[test]

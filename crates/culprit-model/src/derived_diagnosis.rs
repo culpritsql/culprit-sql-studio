@@ -407,7 +407,8 @@ pub enum DerivedAttributionStatus {
     ActorOnly,
     /// Several waited for each other in a ring, such as a deadlock. Each of them had a part, and none is the one to blame.
     Ring,
-    /// Statements that may be responsible, each with a reason. None of them is confirmed.
+    /// Statements that may be responsible, each with a reason, or something else that likely had a part, such as a login. None
+    /// of them is confirmed.
     CandidatesOnly,
     /// By text and plan, only 1 to 16 named statements can have taken the lock. The server doesn't say that one of them did.
     Narrowed,

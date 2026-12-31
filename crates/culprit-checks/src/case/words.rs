@@ -795,6 +795,15 @@ pub fn shared_wait(wait: &DerivedSharedWait) -> Message {
 pub fn responsible_part(part: &ResponsiblePart, case: &DerivedParticipants) -> Vec<Message> {
     let name = MessageValue::name(part.name());
     let mut words = vec![match part.kind() {
+        kind if part.is_only_likely() => {
+            let kind = match kind {
+                DerivedPartKind::Login => "login",
+                DerivedPartKind::Application => "application",
+                DerivedPartKind::Setting => "setting",
+                _ => "other",
+            };
+            message!("view.case.part.likely", kind = MessageValue::keyword(kind), name = name)
+        }
         DerivedPartKind::Job => message!("view.case.part.job", name = name),
         DerivedPartKind::Setting => message!("view.case.part.setting", name = name),
         DerivedPartKind::SchemaChange => message!("view.case.part.schema_change", name = name),
@@ -808,6 +817,8 @@ pub fn responsible_part(part: &ResponsiblePart, case: &DerivedParticipants) -> V
     words.extend(part.used().map(|used| message!("view.case.part.used", used = MessageValue::name(used))));
     words.extend(part.object().map(|object| message!("view.case.part.object", object = MessageValue::name(object))));
     words.push(match part.proof() {
+        // The first sentence says it.
+        DerivedPartProof::Likely => return words,
         DerivedPartProof::EngineReported => message!("view.case.part.engine_reported"),
         DerivedPartProof::ReachedLimit => message!("view.case.part.reached_limit"),
         DerivedPartProof::FoundByCheck => message!("view.case.part.found_by_check"),

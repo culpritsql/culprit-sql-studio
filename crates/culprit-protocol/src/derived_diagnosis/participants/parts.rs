@@ -57,6 +57,8 @@ pub enum DerivedPartProof {
     FoundByCheck,
     /// A list of the server showed it at this time, and what the list says of it is enough.
     Listed { at: String },
+    /// The server shows that it did what can be the reason. Nothing shows that it was the reason, so it never confirms a case.
+    Likely,
     /// This participant worked for it, as seen at these times.
     RanAsParticipant { participant: String, when: Vec<DerivedWhen> },
 }
@@ -106,7 +108,10 @@ impl ResponsiblePart {
         let Self { kind, name, identity, object, value, reached, proof, evidence } = self;
         public((kind, identity, evidence));
         match proof {
-            DerivedPartProof::EngineReported | DerivedPartProof::ReachedLimit | DerivedPartProof::FoundByCheck => {}
+            DerivedPartProof::EngineReported
+            | DerivedPartProof::ReachedLimit
+            | DerivedPartProof::FoundByCheck
+            | DerivedPartProof::Likely => {}
             DerivedPartProof::Listed { at } => public(at),
             DerivedPartProof::RanAsParticipant { participant, when } => public((participant, when)),
         }
@@ -150,12 +155,18 @@ impl ResponsiblePart {
                     !when.is_empty() && when.iter().all(DerivedWhen::is_valid)
                 }
                 DerivedPartProof::Listed { at } => utc(at),
-                DerivedPartProof::EngineReported | DerivedPartProof::ReachedLimit | DerivedPartProof::FoundByCheck => {
-                    true
-                }
+                DerivedPartProof::EngineReported
+                | DerivedPartProof::ReachedLimit
+                | DerivedPartProof::FoundByCheck
+                | DerivedPartProof::Likely => true,
             }
             && cited(&self.evidence);
         valid.then_some(self).ok_or_else(|| locate_error!(DeliveryProblem::InvalidContract.error()))
+    }
+
+    /// Whether it can be the reason, and nothing confirms that it is.
+    pub fn is_only_likely(&self) -> bool {
+        self.proof == DerivedPartProof::Likely
     }
 
     /// The participant that worked for it.
@@ -165,7 +176,8 @@ impl ResponsiblePart {
             DerivedPartProof::EngineReported
             | DerivedPartProof::ReachedLimit
             | DerivedPartProof::FoundByCheck
-            | DerivedPartProof::Listed { .. } => None,
+            | DerivedPartProof::Listed { .. }
+            | DerivedPartProof::Likely => None,
         }
     }
 }
