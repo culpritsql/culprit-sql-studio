@@ -8,14 +8,14 @@ use crate::{
 use culprit_model::{Error, ErrorCode, Result};
 use std::{collections::BTreeMap, time::Duration};
 use tokio::{
-    task::JoinHandle,
+    task::{JoinError, JoinHandle},
     time::{Instant, sleep},
 };
 
 const TABLES: usize = 59;
-/// So many sessions of each kind. SQL Server lets as many of them go on as it has processors, and those of the live jobs have
-/// up to four. All others wait, so there has to be somebody left at every moment.
-const OF_EACH: usize = 8;
+/// So many sessions compile for each processor. SQL Server lets one for each of them go on, so the others wait at every
+/// moment. Four would take all places at the gateway before that one, and a new statement of Culprit needs one there too.
+const PER_PROCESSOR: usize = 3;
 /// The case is ready when so many wait in each of so many looks in a row. One look with one of them says nothing about the
 /// next moment.
 const WAITING: usize = 3;
@@ -26,7 +26,9 @@ const LONGEST: Duration = Duration::from_secs(60);
 
 pub struct BusyCompilers {
     admin: MsClient,
-    sessions: Vec<JoinHandle<()>>,
+    compilers: Vec<JoinHandle<()>>,
+    /// They compile nothing. A look at them shows what tells a request that compiles from the others.
+    others: Vec<JoinHandle<()>>,
 }
 
 /// What the server shows about one request at one moment.
@@ -74,7 +76,8 @@ impl BusyCompilers {
     /// These two run one statement for a while and compile it only once.
     pub const READS: &str = "culprit-only-reads";
     pub const WRITES: &str = "culprit-inserts-what-it-reads";
-    const APPLICATIONS: [&str; 5] = [Self::AGAIN, Self::NEW, Self::WITHOUT_A_PLAN, Self::READS, Self::WRITES];
+    const COMPILERS: [&str; 2] = [Self::AGAIN, Self::NEW];
+    const OTHERS: [&str; 3] = [Self::WITHOUT_A_PLAN, Self::READS, Self::WRITES];
 
     pub async fn prepare(fixture: &OwnedSourceFixture) -> Result<Self> {
         // On a slow machine it takes longer than a connection of the tests waits until it's the turn of each of them.
@@ -99,7 +102,7 @@ END"
             ),
         )
         .await;
-        let mut busy = Self { admin, sessions: Vec::new() };
+        let mut busy = Self { admin, compilers: Vec::new(), others: Vec::new() };
         batch(&mut busy.admin, "CREATE TABLE dbo.culprit_joined_result(id int NOT NULL)").await;
         // Each of them compares 125 million rows and finds none.
         let slow = "SELECT a.id FROM dbo.culprit_joined_1 a CROSS JOIN dbo.culprit_joined_2 b \
@@ -108,23 +111,28 @@ END"
             [(Self::READS, slow.to_owned()), (Self::WRITES, format!("INSERT dbo.culprit_joined_result(id) {slow}"))]
         {
             let mut runs = connect(&login(application), SessionKind::User).await?;
-            busy.sessions.push(tokio::spawn(async move {
+            busy.others.push(tokio::spawn(async move {
                 loop {
                     batch(&mut runs, &statement).await;
                 }
             }));
         }
         let text = Self::text();
-        for session in 0..OF_EACH {
+        const PROCESSORS: &str =
+            "SELECT /* culprit fixture */ CONVERT(bigint,cpu_count) AS processors FROM sys.dm_os_sys_info";
+        let rows = query(&mut busy.admin, PROCESSORS).await.map_err(map_error)?;
+        let processors = rows.first().map_or(Ok(1), |row| integer(row, "processors"))? as usize;
+        // Every second one compiles a known statement, and the others a new one.
+        for session in 0..(processors * PER_PROCESSOR).div_ceil(2) {
             let mut again = connect(&login(Self::AGAIN), SessionKind::User).await?;
             let known = format!("{text} OPTION(RECOMPILE,MAXDOP 1)");
-            busy.sessions.push(tokio::spawn(async move {
+            busy.compilers.push(tokio::spawn(async move {
                 loop {
                     batch(&mut again, &known).await;
                 }
             }));
             let (mut new, text) = (connect(&login(Self::NEW), SessionKind::User).await?, text.clone());
-            busy.sessions.push(tokio::spawn(async move {
+            busy.compilers.push(tokio::spawn(async move {
                 let mut round = 0u64;
                 loop {
                     batch(&mut new, &format!("/* {session}.{round} */ {text} OPTION(MAXDOP 1)")).await;
@@ -133,7 +141,7 @@ END"
             }));
         }
         let mut checks = connect(&login(Self::WITHOUT_A_PLAN), SessionKind::User).await?;
-        busy.sessions.push(tokio::spawn(async move {
+        busy.others.push(tokio::spawn(async move {
             loop {
                 batch(&mut checks, "DBCC CHECKDB WITH NO_INFOMSGS").await;
             }
@@ -170,9 +178,19 @@ END"
         format!("DROP TABLE IF EXISTS dbo.culprit_joined_result,{tables}")
     }
 
+    fn sessions_of(applications: &[&str]) -> String {
+        format!("s.program_name IN(N'{}')", applications.join("',N'"))
+    }
     /// The sessions of this case.
     fn own_sessions() -> String {
-        format!("s.program_name IN(N'{}')", Self::APPLICATIONS.join("',N'"))
+        Self::sessions_of(&[Self::COMPILERS.as_slice(), &Self::OTHERS].concat())
+    }
+
+    /// Leaves the processors to those who compile and to who asks about them.
+    pub async fn end_others(&mut self) -> Result<()> {
+        let ended = ended_by_itself(&mut self.others).await;
+        assert!(ended.is_empty(), "a session of the case ended by itself: {ended:?}");
+        until_requests(&mut self.admin, &Self::sessions_of(&Self::OTHERS), 0).await
     }
 
     pub async fn look(&mut self) -> Result<CompileLook> {
@@ -209,17 +227,24 @@ END"
 
     /// Nobody waits until the last statement has its plan. A session that hangs up ends its statement.
     pub async fn end(mut self) {
-        for session in &self.sessions {
-            session.abort();
-        }
-        let mut failed = Vec::new();
-        for session in self.sessions {
-            failed.extend(session.await.err().filter(|error| !error.is_cancelled()));
-        }
+        let mut failed = ended_by_itself(&mut self.compilers).await;
+        failed.extend(ended_by_itself(&mut self.others).await);
         let ended = until_requests(&mut self.admin, &Self::own_sessions(), 0).await;
         batch(&mut self.admin, &Self::drop_tables()).await;
         self.admin.close().await.unwrap();
         ended.unwrap();
         assert!(failed.is_empty(), "a session of the case ended by itself: {failed:?}");
     }
+}
+
+/// Ends these sessions, and returns the errors of those that had ended before.
+async fn ended_by_itself(sessions: &mut Vec<JoinHandle<()>>) -> Vec<JoinError> {
+    for session in sessions.iter() {
+        session.abort();
+    }
+    let mut failed = Vec::new();
+    for session in sessions.drain(..) {
+        failed.extend(session.await.err().filter(|error| !error.is_cancelled()));
+    }
+    failed
 }

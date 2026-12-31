@@ -41,6 +41,7 @@ async fn who_waits_to_compile_is_found_with_the_gateway_that_lets_nobody_in() {
             show(&busy.look().await.unwrap());
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
+        busy.end_others().await.unwrap();
         let waiting = async || Ok(busy.look().await?.waiting() as i64);
         let answers = all_asked(&fixture, server, login, &ABOUT_COMPILERS, waiting, waits_at_a_gateway).await;
         busy.end().await;
@@ -105,7 +106,8 @@ async fn all_asked(
     answers
 }
 
-/// A statement can get its memory between the poll and the question. Then the next poll finds another one. `waiting` counts
+/// A statement can get its memory between the poll and the question. Then the next poll finds another one. So few processors
+/// can also keep a question waiting until its time is over, and like the collector it asks again then. `waiting` counts
 /// in a session of the scene who waits, so an error says whether the scene or the question was wrong.
 async fn one_waiter(
     fixture: &OwnedSourceFixture,
@@ -135,7 +137,15 @@ async fn one_waiter(
         };
         let request = CollectionRequest { subject, selection, budget: recipe.budget.clone() };
         let before = waiting().await?;
-        let answer = Box::pin(captures.capture_request(request.clone(), &CancellationToken::new())).await?;
+        let answer = Box::pin(captures.capture_request(request.clone(), &CancellationToken::new())).await;
+        let answer = match answer {
+            Err(error) if error.code == culprit_model::ErrorCode::Timeout => {
+                println!("{id}: question {tries} had no more time while {before} waited");
+                last = error;
+                continue;
+            }
+            answer => answer?,
+        };
         if finds(&answer)? {
             let whole = answer.source()?;
             return Ok((tries, Box::pin(login.untold(&mut captures, &recipe, request, whole)).await));
