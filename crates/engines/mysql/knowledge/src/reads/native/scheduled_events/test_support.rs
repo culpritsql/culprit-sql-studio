@@ -9,6 +9,7 @@ pub fn context(at: &str, rights: Option<&str>) -> Vec<Result<Vec<Rec>>> {
     let mut rows = vec![
         Ok(vec![Rec::from_values(vec![
             ("database_name", Value::from("shop")),
+            ("names_case", 0u64.into()),
             ("server_id", Value::UInt(1)),
             ("server_name", Value::from("native-server")),
             ("connection_id", Value::UInt(55)),

@@ -97,6 +97,49 @@ fn a_table_without_its_counters_says_which_of_them_could_not_be_read() {
     }
 }
 
+/// The catalog has `Stock` with the setting 2, and every counter is under `stock`. Without its counters the table and its index
+/// would look as if nobody had ever used them.
+#[test]
+fn a_table_whose_counters_have_its_name_in_lower_case_keeps_them() {
+    use crate::names::Spelling;
+    let counted = |fields: &[(&str, u64)]| {
+        let names = [("name", "stock".into()), ("t", "stock".into()), ("i", "By_Day".into())];
+        let fields = fields.iter().map(|(name, value)| (*name, Value::from(*value)));
+        Rec::from_values(names.into_iter().chain(fields).collect())
+    };
+    let on = |performance_schema: bool| Probe {
+        database: "Shop".into(),
+        spelling: Spelling::Folded("shop".into()),
+        userstat: (!performance_schema).then_some(true),
+        ..crate::reads::acquire::probe::fixture(Flavor::Mariadb, performance_schema)
+    };
+    let writes = counted(&[("inserts", 5), ("updates", 6), ("deletes", 7)]);
+    let mut read =
+        Read::with(vec![Ok(vec![table_row("Stock")]), Ok(vec![writes]), Ok(vec![counted(&[("read_rows", 9)])])]);
+    let mut coverage = Coverage::default();
+    let tables = crate::reads::testing::complete(tables(&mut read, &on(true), &mut coverage)).unwrap();
+    assert_eq!(
+        tables.iter().map(|t| (t.name.as_str(), t.inserts, t.seq_rows_read)).collect::<Vec<_>>(),
+        [("Stock", Some(5.0), Some(9.0))]
+    );
+    let bound = read.queries.iter().map(|(_, values, _)| values[0].clone()).collect::<Vec<_>>();
+    assert_eq!(bound, ["Shop", "shop", "shop"].map(Value::from), "the catalog and the counters by their own name");
+
+    let writes = writes_by_table(&tables);
+    let from_instruments = vec![Ok(vec![counted(&[("read_count", 3)])])];
+    let from_userstat = vec![Ok(vec![counted(&[("changed", 18)])]), Ok(vec![counted(&[("rows_read", 3)])])];
+    for (performance_schema, counters) in [(true, from_instruments), (false, from_userstat)] {
+        let mut replies = vec![Ok(vec![index("Stock", "By_Day")]), Ok(vec![table_engine("Stock")])];
+        replies.extend(counters);
+        let probe = on(performance_schema);
+        let read = &mut Read::with(replies);
+        let (indexes, missing) = crate::reads::testing::complete(indexes(read, "Shop", &probe, &writes)).unwrap();
+        assert!(missing.is_none());
+        let used = indexes.iter().map(|index| (index.table.as_str(), index.reads, index.writes)).collect::<Vec<_>>();
+        assert_eq!(used, [("Stock", Some(3.0), Some(18.0))], "{performance_schema}");
+    }
+}
+
 /// The row of such a table says that it has no primary key, whatever it has.
 #[test]
 fn a_table_that_the_server_could_not_open_is_named_and_never_judged() {

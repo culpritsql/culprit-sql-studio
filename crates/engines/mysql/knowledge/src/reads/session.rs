@@ -277,6 +277,12 @@ impl Rec {
         Ok(row)
     }
 
+    pub(crate) fn replace(&mut self, name: &str, value: Value) -> Result<()> {
+        let index = self.index_of(name).ok_or_else(invalid_native_row)?;
+        self.values[index] = value;
+        Ok(())
+    }
+
     fn native_value(&self, name: &str) -> Result<Option<&Value>> {
         let index = self.index_of(name).ok_or_else(invalid_native_row)?;
         Ok(self.values.get(index).filter(|value| !matches!(value, Value::Null)))

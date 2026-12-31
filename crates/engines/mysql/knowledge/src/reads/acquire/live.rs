@@ -105,7 +105,7 @@ pub async fn live_rows<R: QueryRead>(
             culprit_model::limits::MAX_RESULT_ROWS,
         )
         .await;
-    let (rows, before) = match rows {
+    let (mut rows, before) = match rows {
         Ok(rows) => (rows, before),
         Err(error) if before.is_some() && context::optional(&error) => {
             // Missing instrumentation visibility must not hide ordinary process-list diagnostics.
@@ -122,6 +122,9 @@ pub async fn live_rows<R: QueryRead>(
         }
         Err(error) => return Err(error),
     };
+    if let Some(before) = &before {
+        before.connection.names().as_in_the_catalog(&mut rows, native::activity::DATABASES)?;
+    }
     let instrumented = before.as_ref().is_some_and(|context| context.instrumented);
     let context = match before {
         Some(before) => Context::read(reader, target).await?.and_then(|after| before.completed(&after)),
@@ -148,13 +151,11 @@ pub async fn validate_signal(
     let before = Context::read(reader, endpoint).await?.ok_or_else(SessionActionTarget::unavailable)?;
     let after = Context::read(reader, endpoint).await?.ok_or_else(SessionActionTarget::unavailable)?;
     let mut context = before.completed(&after).ok_or_else(SessionActionTarget::changed)?;
-    let rows = reader
-        .read(
-            &native::activity::target_query(),
-            vec![Value::from(id), Value::from(before.connection.database_name.clone())],
-            1,
-        )
+    let names = before.connection.names();
+    let mut rows = reader
+        .read(&native::activity::target_query(names.flavor), vec![Value::from(id), Value::from(names.listed()?)], 1)
         .await?;
+    names.as_in_the_catalog(&mut rows, native::activity::DATABASES)?;
     let [row] = rows.as_slice() else { return Err(SessionActionTarget::changed()) };
     context.observed_until = canonical_time(&native::text(row, "observed_at")?)?;
     let current = observed_target(row, &context, before.instrumented)?.ok_or_else(SessionActionTarget::changed)?;

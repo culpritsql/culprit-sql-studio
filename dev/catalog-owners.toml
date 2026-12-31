@@ -776,6 +776,7 @@ prefixes = [
   "provider.mysql.error_name.",
   "provider.mysql.indexes.",
   "provider.mysql.live.",
+  "provider.mysql.names.",
   "provider.mysql.native_failures.",
   "provider.mysql.operations.",
   "provider.mysql.plans.no_text.",

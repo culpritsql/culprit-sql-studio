@@ -86,6 +86,10 @@ REPLICATION_FIXTURES = (
     Fixture("mariadb-no-performance-schema", "mariadb:11.8", "mysql", 3306, "culprit_smoke", "root",
             options=("--performance-schema=OFF",)),
 )
+# Servers that keep every name in lower case. That can only be chosen before the first start.
+LOWER_CASE_FIXTURES = tuple(Fixture(f"{server}-lower-case-names", image, "mysql", 3306, "culprit_smoke", "root", memory,
+                                    options=("--lower-case-table-names=1",))
+                            for server, image, memory in (("mysql", "mysql:8.4", "2g"), ("mariadb", "mariadb:10.11", "1g")))
 POSTGRES_REPLICATION_IMAGES = {"postgres-replication": "postgres:18.6", "postgres-16-replication": "postgres:16"}
 # One server of every release that a scheduled read is approved for (`mod measured` of PostgreSQL's recipes).
 POSTGRES_RELEASE_IMAGES = {**{f"postgres-{release}": f"postgres:{release}" for release in range(14, 18)},
@@ -1458,7 +1462,7 @@ def images(name):
         return [others[name]]
     if name in MYSQL_ACCEPTANCE_CASES:
         name = MYSQL_ACCEPTANCE_CASES[name][0]
-    known = {fixture.name: fixture for fixture in (*FIXTURES, *REPLICATION_FIXTURES)}
+    known = {fixture.name: fixture for fixture in (*FIXTURES, *REPLICATION_FIXTURES, *LOWER_CASE_FIXTURES)}
     engine = SPECIAL_FIXTURES[name][0] or "postgres" if name in SPECIAL_FIXTURES else None
     return [(known.get(name) or fixture_named(engine)).image]
 
@@ -1518,6 +1522,9 @@ SPECIAL_FIXTURES = {
        for name, (source, policy) in MYSQL_ACCEPTANCE_CASES.items()},
     **{fixture.name: ("mysql", gigabytes(fixture), lambda tests, fixture=fixture: verified(MySqlReplication(Database(fixture)), tests))
        for fixture in REPLICATION_FIXTURES},
+    **{fixture.name: ("mysql", gigabytes(fixture), lambda tests, fixture=fixture: seeded(
+        Database(fixture), tests or [("culprit-mysql-provider", "telemetry::lower_case_names::")]))
+       for fixture in LOWER_CASE_FIXTURES},
     "mariadb-galera": ("mysql", 1, lambda tests: verified(
         MariaDbGalera(Database(fixture_named("mariadb-11.8", name="mariadb-galera", image=MARIADB_GALERA_IMAGE))), tests)),
     "mysql-moving-replication": ("mysql", 4, lambda tests: verified(

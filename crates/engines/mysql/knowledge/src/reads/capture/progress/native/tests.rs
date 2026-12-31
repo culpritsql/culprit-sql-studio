@@ -9,6 +9,9 @@ use culprit_model::{
     time::canonical_time,
 };
 
+const SHOP: Names<'static> =
+    Names { database: "shop", flavor: Flavor::Mysql, spelling: &crate::names::Spelling::Stored };
+
 fn request() -> MysqlCurrentRequestWork {
     MysqlCurrentRequestWork {
         thread_id: "107".into(),
@@ -29,7 +32,7 @@ fn current_statement_counters_use_the_shared_native_actor_projection_and_preserv
     crate::reads::testing::complete(async {
         let mut io = Read::with(vec![Ok(vec![statement_row(&[])])]);
         let StatementRead::Observed(point) =
-            super::statement(&mut io, 7, "shop", true, 16 * 1024, culprit_mysql_portable::PROFILE.grammar())
+            super::statement(&mut io, 7, SHOP, true, 16 * 1024, culprit_mysql_portable::PROFILE.grammar())
                 .await
                 .unwrap()
         else {
@@ -140,7 +143,7 @@ fn malformed_counters_and_duplicate_points_fail_without_scalar_or_zero_fallbacks
         ] {
             let mut io = Read::with(vec![Ok(vec![row])]);
             assert!(
-                super::statement(&mut io, 7, "shop", true, 16 * 1024, culprit_mysql_portable::PROFILE.grammar())
+                super::statement(&mut io, 7, SHOP, true, 16 * 1024, culprit_mysql_portable::PROFILE.grammar())
                     .await
                     .is_err()
             );
@@ -148,7 +151,7 @@ fn malformed_counters_and_duplicate_points_fail_without_scalar_or_zero_fallbacks
         }
         let mut io = Read::with(vec![Ok(vec![statement_row(&[]), statement_row(&[])])]);
         assert!(
-            super::statement(&mut io, 7, "shop", true, 16 * 1024, culprit_mysql_portable::PROFILE.grammar())
+            super::statement(&mut io, 7, SHOP, true, 16 * 1024, culprit_mysql_portable::PROFILE.grammar())
                 .await
                 .is_err()
         );
@@ -162,7 +165,7 @@ fn foreign_schema_is_unavailable_and_oversized_sql_does_not_discard_native_work_
     crate::reads::testing::complete(async {
         let mut io = Read::with(vec![Ok(vec![statement_row(&[("request_db", "foreign".into())])])]);
         assert!(matches!(
-            super::statement(&mut io, 7, "shop", true, 16 * 1024, culprit_mysql_portable::PROFILE.grammar())
+            super::statement(&mut io, 7, SHOP, true, 16 * 1024, culprit_mysql_portable::PROFILE.grammar())
                 .await
                 .unwrap(),
             StatementRead::Foreign
@@ -170,7 +173,7 @@ fn foreign_schema_is_unavailable_and_oversized_sql_does_not_discard_native_work_
         let mut io =
             Read::with(vec![Ok(vec![statement_row(&[("sql_text", Value::Null), ("sql_text_bytes", 1000u64.into())])])]);
         let StatementRead::Observed(point) =
-            super::statement(&mut io, 7, "shop", true, 100, culprit_mysql_portable::PROFILE.grammar()).await.unwrap()
+            super::statement(&mut io, 7, SHOP, true, 100, culprit_mysql_portable::PROFILE.grammar()).await.unwrap()
         else {
             panic!()
         };
@@ -188,7 +191,7 @@ fn zero_native_statement_timer_origin_does_not_require_a_duration_or_become_a_ut
         let mut io =
             Read::with(vec![Ok(vec![statement_row(&[("timer_start", 0u64.into()), ("elapsed_ps", Value::Null)])])]);
         let StatementRead::Observed(point) =
-            super::statement(&mut io, 7, "shop", true, 16 * 1024, culprit_mysql_portable::PROFILE.grammar())
+            super::statement(&mut io, 7, SHOP, true, 16 * 1024, culprit_mysql_portable::PROFILE.grammar())
                 .await
                 .unwrap()
         else {

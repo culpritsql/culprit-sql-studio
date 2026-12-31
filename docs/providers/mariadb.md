@@ -95,6 +95,8 @@ MySQL 8.0 and 8.4 start with all three on, and MySQL 5.7 without the last one.
 
 In the hour that repeats when clocks go back, a local time of the server doesn't name one moment. The age of a transaction that began in that hour is unknown, and a run in the slow log can be off by an hour.
 
+On a server with `lower_case_table_names = 2`, MariaDB counts a statement once for each way in which clients write the name of the database (`Shop`, `shop`, `SHOP`). No counter then has the whole number, so Culprit shows none and says why. The slow query log, sessions, locks and the counters of tables aren't affected.
+
 ## Live activity and waits
 
 Live combines `information_schema.PROCESSLIST` (including MariaDB's sub-second `TIME_MS` precision and `STAGE` / `MAX_STAGE` progress for `ALTER TABLE` and `LOAD DATA`), `INNODB_TRX`, `INNODB_LOCK_WAITS` and `INNODB_LOCKS`.

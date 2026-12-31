@@ -1,5 +1,6 @@
 use super::*;
 use crate::grants::Grants;
+use crate::names::{Names, Spelling};
 use crate::reads::capture::recipes::rights;
 use crate::reads::session::Value;
 use crate::reads::{
@@ -30,6 +31,8 @@ pub fn no_performance_schema() -> SourceRefusal {
 pub struct ConnectionContext {
     pub database: DatabaseIdentity,
     pub database_name: String,
+    /// How the server's lists have that name, see [`Names`].
+    pub spelling: Spelling,
     pub server_id: u64,
     pub server_name: String,
     pub connection_id: u64,
@@ -41,9 +44,14 @@ pub struct ConnectionContext {
     pub read_only: bool,
 }
 impl ConnectionContext {
+    pub(crate) fn names(&self) -> Names<'_> {
+        Names { database: &self.database_name, flavor: self.flavor, spelling: &self.spelling }
+    }
+
     pub fn same_source(&self, other: &Self) -> bool {
         self.database == other.database
             && self.database_name == other.database_name
+            && self.spelling == other.spelling
             && self.server_id == other.server_id
             && self.server_name == other.server_name
             && self.connection_id == other.connection_id
@@ -60,6 +68,7 @@ impl ConnectionContext {
         let Self {
             database,
             database_name,
+            spelling: _,
             server_id,
             server_name,
             connection_id: _,
@@ -223,6 +232,7 @@ pub async fn connection_context<R: QueryRead>(reader: &mut R, target: Target<'_>
     let flavor = Flavor::of_version(&version);
     Ok(ConnectionContext {
         database: DatabaseIdentity::server(crate::ID, &database_name, target.host, target.port, None),
+        spelling: Spelling::of(&row, &database_name),
         database_name,
         server_id: integer(&row, "server_id")?,
         server_name: text(&row, "server_name")?,

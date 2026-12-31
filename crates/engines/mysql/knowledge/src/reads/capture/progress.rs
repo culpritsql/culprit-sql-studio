@@ -88,7 +88,7 @@ async fn capture_from<R: QueryRead>(
         match native::statement(
             reader,
             session,
-            &before.connection.database_name,
+            before.connection.names(),
             before.instrumented,
             budget.max_sql_bytes as usize,
             host.owner().grammar(),
@@ -157,7 +157,7 @@ async fn capture_from<R: QueryRead>(
         let rechecked = native::statement(
             reader,
             session,
-            &before.connection.database_name,
+            before.connection.names(),
             before.instrumented,
             budget.max_sql_bytes as usize,
             host.owner().grammar(),

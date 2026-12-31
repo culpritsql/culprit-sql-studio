@@ -225,8 +225,11 @@ pub fn decode_consumer_status_settings(rows: &[impl ScanRow]) -> Vec<culprit_mod
 
 /// Resolve one configured database to its catalog spelling under the server's identifier rules.
 /// The scalar result refuses an ambiguous lookup before exact native joins use the selected identity.
+///
+/// `LOWER()` folds a letter by the table of its collation. This one has the same table as the catalog. With the usual one a
+/// name like `ẞ` wasn't found, because it became `ß` here and not in the catalog.
 pub const RESOLVE_SCHEMA: &str = "SELECT s.SCHEMA_NAME FROM information_schema.SCHEMATA s
-    JOIN (SELECT CONVERT(? USING utf8mb4) AS name) requested ON
+    JOIN (SELECT CONVERT(? USING utf8mb4) COLLATE utf8mb4_general_ci AS name) requested ON
     CASE WHEN @@lower_case_table_names = 0 THEN CAST(s.SCHEMA_NAME AS BINARY) = CAST(requested.name AS BINARY)
          ELSE CAST(LOWER(s.SCHEMA_NAME) AS BINARY) = CAST(LOWER(requested.name) AS BINARY) END";
 

@@ -109,6 +109,7 @@ pub async fn capture<R: QueryRead>(reader: &mut R, target: Target<'_>, budget: &
     }
     let before = Context::read(reader, target, None).await?;
     let hidden = before.hidden_events();
+    let names = before.connection.names();
     let mut metadata = MysqlEventsMetadata {
         scheduler_setting: before.configuration.scheduler,
         scheduler_observed_at: before.observed_at.clone(),
@@ -123,12 +124,13 @@ pub async fn capture<R: QueryRead>(reader: &mut R, target: Target<'_>, budget: &
         Ok(true) => match reader
             .read(
                 &jobs::events_query(before.connection.flavor),
-                vec![Value::from(before.connection.database_name.clone()), Value::from((limit + 1) as u64)],
+                vec![Value::from(names.of_programs()?), Value::from((limit + 1) as u64)],
                 limit + 1,
             )
             .await
         {
-            Ok(rows) => {
+            Ok(mut rows) => {
+                names.as_in_the_catalog(&mut rows, &["event_schema"])?;
                 if rows.is_empty() {
                     return Err(invalid());
                 }

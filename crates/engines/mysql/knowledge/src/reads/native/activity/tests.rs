@@ -587,7 +587,7 @@ fn the_poll_reads_each_list_of_the_server_once_and_not_again_for_every_session()
 #[test]
 fn a_session_inside_a_procedure_is_listed_once() {
     let poll = crate::activity::instrumented_query(Flavor::Mysql, "8.4.0", 501, true);
-    let request = selected_request_query("NULL AS info", 2);
+    let request = selected_request_query(Flavor::Mysql, "NULL AS info", 2);
     let chain = selected_participants_query(2, 3, InnodbLists::Cheap).unwrap();
     let live = crate::activity::live_query(Flavor::Mysql, "8.4.0", true);
     for sql in [poll, request, chain, live] {
@@ -816,4 +816,39 @@ fn the_name_of_a_database_is_written_as_one_text_into_its_only_place() {
     for (sql, name) in [("SELECT 1", "shop"), (&twice, "shop"), (as_the_server_compares, "shop"), (sql, "sh\0p")] {
         assert!(crate::activity::of_database(sql, name).is_err(), "{sql} {name:?}");
     }
+}
+
+/// The catalog has `Shop` with the setting 2. MySQL lists its sessions under `shop`, and MariaDB as each client wrote it.
+#[test]
+fn a_poll_finds_the_sessions_of_a_database_that_the_server_lists_under_another_spelling() {
+    use crate::names::Spelling;
+    let as_listed = |id: u64, db: &str| row_with(id, "Query", true, &[("db", db.into()), ("request_db", db.into())]);
+    for (flavor, version, listed) in
+        [(Flavor::Mysql, "8.4.0", ["shop", "shop"]), (Flavor::Mariadb, "11.8.0", ["Shop", "SHOP"])]
+    {
+        let mut meta = metadata();
+        (meta.connection.flavor, meta.connection.version) = (flavor, version.into());
+        (meta.connection.database_name, meta.connection.spelling) = ("Shop".into(), Spelling::Folded("shop".into()));
+        let sessions = vec![as_listed(7, listed[0]), as_listed(8, listed[1])];
+        let mut reader = Read::with(vec![Ok(consumers(true)), Ok(sessions)]);
+        let budget = CollectionBudget::default();
+        let polled = observe(&mut reader, &meta, &budget);
+        let frame = crate::reads::testing::complete(polled).unwrap();
+        let shown = frame.observations.iter().map(|row| (row.key.session.id.as_str(), row.database.as_deref()));
+        assert_eq!(shown.collect::<Vec<_>>(), [("7", Some("Shop")), ("8", Some("Shop"))], "{version}");
+        assert!(reader.queries[1].0.contains("=CAST('shop' AS BINARY)"), "{}", reader.queries[1].0);
+    }
+}
+
+/// An empty list would look as if nobody were connected.
+#[test]
+fn a_poll_that_cannot_tell_who_is_in_the_database_says_so_and_shows_no_empty_list() {
+    let mut meta = metadata();
+    (meta.connection.database_name, meta.connection.spelling) = ("ẞtore".into(), crate::names::Spelling::RareLetter);
+    let mut reader = Read::with(vec![Ok(consumers(true))]);
+    let budget = CollectionBudget::default();
+    let polled = observe(&mut reader, &meta, &budget);
+    let unknown = crate::reads::testing::complete(polled).err().expect("nobody can say who is connected to it");
+    assert_eq!(unknown.code, ErrorCode::Unsupported);
+    assert!(unknown.message.starts_with("The name ẞtore has a letter"), "{}", unknown.message);
 }

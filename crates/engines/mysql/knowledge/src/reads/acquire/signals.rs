@@ -11,7 +11,7 @@ use crate::scan::{
     ScanOperations, ScanOriginals, needs_replica_privilege,
     signals::{
         self as declared, HISTORY_ERROR_TABLES, SERVER_VARIABLE_NAMES, TABLE_PARTITIONS_SQL, TABLE_TRIGGERS_SQL,
-        UNENCRYPTED_TCP_SESSIONS_SQL,
+        unencrypted_tcp_sessions_sql,
     },
 };
 use culprit_model::{
@@ -24,6 +24,7 @@ use culprit_model::{
 use culprit_protocol::{CollectionTarget, SourceShutdown};
 
 use crate::grants::Grants;
+use crate::names::{CountedTables, Names};
 use crate::probe::Probe;
 use crate::reads::session::{query, query_with};
 use crate::reads::sources;
@@ -77,12 +78,13 @@ pub async fn collect(
     if probe.performance_schema
         && let Some(workload) = workload
     {
-        let codes = attach_errors(conn, &probe.database, &mut workload.queries).await;
+        let codes = attach_errors(conn, probe.names(), &mut workload.queries).await;
         if let Some(codes) = coverage.read(&sources::QUERY_ERRORS, codes) {
             coverage.read(&sources::ERROR_CODES, codes);
         }
     }
-    let found = histograms(conn, &probe.database, probe.flavor, &probe.version).await;
+    let tables = probe.names().tables(base.tables.iter().map(|table| table.name.clone()));
+    let found = histograms(conn, probe.names(), &tables, &probe.version).await;
     if let Some(found) = coverage.read(&sources::HISTOGRAMS, found) {
         base.histograms = found;
     }
@@ -93,7 +95,7 @@ pub async fn collect(
         base.pressure.get_or_insert_default().keep_files(files);
     }
     let unencrypted_sessions = if probe.performance_schema {
-        let sessions = unencrypted_tcp_sessions(conn, &probe.database).await;
+        let sessions = unencrypted_tcp_sessions(conn, probe.names()).await;
         let name = culprit_model::message!("provider.mysql.source.unencrypted_sessions");
         coverage.read_value(&sources::SIGNALS, name, sessions).flatten()
     } else {
@@ -140,15 +142,16 @@ pub async fn collect(
 /// Count each statement's errors. The inner result is the read of their codes: without it the counts still stand.
 async fn attach_errors(
     conn: &mut impl crate::reads::session::QueryRead,
-    database: &str,
+    names: Names<'_>,
     queries: &mut [QueryStat],
 ) -> culprit_model::Result<culprit_model::Result<()>> {
     let digests: Vec<String> = queries.iter().filter_map(|q| q.query_hash.clone()).collect();
     if digests.is_empty() {
         return Ok(Ok(()));
     }
+    let database = names.of_statements()?;
     let params = || {
-        let mut p = vec![Value::from(database.to_string())];
+        let mut p = vec![Value::from(database)];
         p.extend(digests.iter().cloned().map(Value::from));
         p
     };
@@ -179,28 +182,30 @@ async fn server_variables(
 
 async fn unencrypted_tcp_sessions(
     conn: &mut impl crate::reads::session::QueryRead,
-    database: &str,
+    names: Names<'_>,
 ) -> culprit_model::Result<Option<u64>> {
-    let rows = query_with(conn, UNENCRYPTED_TCP_SESSIONS_SQL, vec![Value::from(database.to_string())]).await?;
+    let sql = unencrypted_tcp_sessions_sql(names.flavor);
+    let rows = query_with(conn, &sql, vec![Value::from(names.listed()?)]).await?;
     rows.first().map_or(Ok(None), |row| row.unsigned("unencrypted_sessions"))
 }
 
 async fn histograms(
     conn: &mut impl crate::reads::session::QueryRead,
-    database: &str,
-    flavor: crate::reads::Flavor,
+    names: Names<'_>,
+    tables: &CountedTables,
     version: &str,
 ) -> culprit_model::Result<Option<Vec<ColumnHistogram>>> {
-    if !declared::histograms_supported(flavor, version) {
+    if !declared::histograms_supported(names.flavor, version) {
         return Ok(None);
     }
-    let rows = query_with(
-        conn,
-        &crate::reads::native::catalog::histogram_query(flavor),
-        vec![Value::from(database.to_string())],
-    )
-    .await?;
-    Ok(Some(declared::decode_histograms(&rows)))
+    let sql = crate::reads::native::catalog::histogram_query(names.flavor);
+    let mut rows = query_with(conn, &sql, vec![Value::from(names.listed()?)]).await?;
+    names.as_in_the_catalog(&mut rows, &["schema_name"])?;
+    let mut found = declared::decode_histograms(&rows);
+    for histogram in &mut found {
+        histogram.table = tables.in_the_catalog(std::mem::take(&mut histogram.table));
+    }
+    Ok(Some(found))
 }
 
 async fn attach_table_metadata(
@@ -251,6 +256,7 @@ mod tests {
     fn error_counts_stand_without_the_codes_that_could_not_be_read() {
         use crate::reads::{acquire::workload::tests::recorded, session::Rec};
         let refused = || Err(CollectionStop::TimedOut.error());
+        let shop = || crate::names::stored(crate::reads::Flavor::Mysql, "shop");
         let counts = || {
             let row = vec![("digest", "ab".into()), ("errors", Value::UInt(4)), ("warnings", Value::UInt(1))];
             Ok(vec![Rec::from_values(row)])
@@ -266,15 +272,15 @@ mod tests {
             (vec![counts(), refused(), refused()], false, false),
         ] {
             let mut queries = [recorded("ab")];
-            let read = complete(attach_errors(&mut Read::with(replies), "shop", &mut queries)).unwrap();
+            let read = complete(attach_errors(&mut Read::with(replies), shop(), &mut queries)).unwrap();
             assert_eq!(read.is_ok(), readable);
             let costs = queries[0].costs.as_ref().unwrap();
             assert_eq!(costs.failed, Some(4.0));
             assert_eq!(costs.top_error.is_some(), coded);
         }
         let mut queries = [recorded("ab")];
-        assert!(complete(attach_errors(&mut Read::with(vec![refused()]), "shop", &mut queries)).is_err());
-        assert!(complete(attach_errors(&mut Read::with(vec![]), "shop", &mut [])).unwrap().is_ok());
+        assert!(complete(attach_errors(&mut Read::with(vec![refused()]), shop(), &mut queries)).is_err());
+        assert!(complete(attach_errors(&mut Read::with(vec![]), shop(), &mut [])).unwrap().is_ok());
     }
 
     #[test]

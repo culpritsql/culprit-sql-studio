@@ -76,7 +76,7 @@ pub(super) fn activity(read: &ReadDeclaration, server: Server<'_>) -> Statements
     if list == RowLockList::InnoDb {
         statements.push(lock_capture::LATEST_INNODB_STATUS_SQL.into());
     }
-    statements.extend([true, false].map(client_waits::query));
+    statements.extend([true, false].map(|applications| client_waits::query(server.flavor, applications)));
     Ok(statements)
 }
 
@@ -98,7 +98,7 @@ fn who_blocks_whom(read: &ReadDeclaration, server: Server<'_>) -> Statements {
     let participants = read.budget().max_snapshot_rows;
     let edges = locks::edge_limit(participants) + 1;
     let mut statements = instrumented_context(server);
-    statements.push(sessions::selected_request_query(native::activity::payload::COLUMNS, 2));
+    statements.push(sessions::selected_request_query(server.flavor, native::activity::payload::COLUMNS, 2));
     statements.push(lock_capture::METADATA_INSTRUMENT_SQL.into());
     for family in [SelectedLockFamily::Data, SelectedLockFamily::Metadata { waiters: participants as usize }] {
         statements.push(lock_capture::selected_lock_query(server.flavor, server.version, family, edges)?);
@@ -127,7 +127,7 @@ pub(super) fn current_request(_: &ReadDeclaration, server: Server<'_>) -> Statem
     statements.extend([
         server.started(),
         sessions::consumers_query(true).into(),
-        request_work::statement_query(),
+        request_work::statement_query(server.flavor),
         request_work::stage_query(server.flavor, server.version),
     ]);
     Ok(statements)

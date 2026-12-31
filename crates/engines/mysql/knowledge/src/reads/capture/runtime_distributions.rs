@@ -54,7 +54,8 @@ impl DatabaseQuery for RuntimeDistributions {
             return Err(native::invalid());
         }
         let digest_limit = (budget.max_snapshot_rows as usize).div_ceil(2).min(distributions::MAX_DIGESTS);
-        let mut selected = distributions::read_summary(reader, &before.database_name, &columns, digest_limit).await?;
+        let names = before.names();
+        let mut selected = distributions::read_summary(reader, names, &columns, digest_limit).await?;
         let selected_complete = selected.len() <= digest_limit;
         selected.truncate(digest_limit);
         let mut digests = BTreeSet::new();
@@ -88,13 +89,7 @@ impl DatabaseQuery for RuntimeDistributions {
         let histogram_limited = histogram_supported && histogram_digests.len() < digests.len();
         let mut histogram_failure = None;
         if histogram_supported && !histogram_digests.is_empty() {
-            match distributions::read_histograms(
-                reader,
-                &before.database_name,
-                histogram_digests,
-                distributions::MAX_TOTAL_BINS,
-            )
-            .await
+            match distributions::read_histograms(reader, names, histogram_digests, distributions::MAX_TOTAL_BINS).await
             {
                 Ok(histograms) => {
                     for point in histograms {

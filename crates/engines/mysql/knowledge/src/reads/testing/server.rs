@@ -188,7 +188,7 @@ impl Server {
                 let stages = [("name", "events_stages_current".into()), ("enabled", "NO".into())];
                 consumers(true).into_iter().chain([Rec::from_values(stages.into())]).collect()
             }
-            _ if sql == request_work::statement_query() => self.its_statement(at),
+            _ if sql == request_work::statement_query(self.flavor()) => self.its_statement(at),
             // A poll names its database. A statement without the name finds none of its sessions.
             _ if sql.contains(" AS statement_event,") && sql.contains(DATABASE) => self.sessions(at),
             _ if sql.contains("FROM (SELECT ID,STATE,TIME FROM ") && sql.contains(DATABASE) => {
@@ -232,6 +232,8 @@ impl Server {
             ("limit_ms", 20_000u64.into()),
             ("sending_seconds", 60u64.into()),
             ("database_name", "shop".into()),
+            ("names_case", 0u64.into()),
+            ("folded_name", "shop".into()),
             ("server_id", 1u64.into()),
             ("server_name", "db-1".into()),
             ("connection_id", 90u64.into()),

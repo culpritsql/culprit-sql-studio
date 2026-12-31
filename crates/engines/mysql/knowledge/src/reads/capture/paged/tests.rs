@@ -194,3 +194,41 @@ fn a_cut_list_names_no_table_that_it_did_not_come_to() {
     let Some(SourcePart::WithoutUnopened { tables, .. }) = unopened(100, 4, 2) else { panic!("a list to its end") };
     assert_eq!(tables, without(&["b", "d"]));
 }
+
+/// A server that ignores the case of names has the counters of `Shop` under `shop`, and MariaDB also its routines.
+#[test]
+fn each_source_is_asked_for_the_name_that_its_list_has() {
+    use crate::names::Spelling;
+    use native::operational::Kind as Operational;
+    let mut meta = native::activity::test_support::metadata();
+    meta.connection.database_name = "Shop".into();
+    let name = |meta: &Metadata, recipe: Recipe| recipe.database(&meta.connection).map(str::to_owned).ok();
+    let sources = [
+        Recipe::Statements,
+        Recipe::Definitions,
+        Recipe::Operational(Operational::Tables),
+        Recipe::Catalog(Kind::Histograms),
+        Recipe::Catalog(Kind::Objects),
+        Recipe::Catalog(Kind::Tables),
+        Recipe::Operational(Operational::Waits),
+    ];
+    let (stored, folded) = (Some("Shop"), Some("shop"));
+    for (flavor, spelling, expected) in [
+        (Flavor::Mysql, Spelling::Stored, [stored; 7]),
+        (Flavor::Mysql, Spelling::Folded("shop".into()), [folded, folded, folded, folded, stored, stored, stored]),
+        (Flavor::Mariadb, Spelling::Folded("shop".into()), [None, None, folded, folded, folded, stored, stored]),
+        (Flavor::Mariadb, Spelling::RareLetter, [None, None, None, None, None, stored, stored]),
+    ] {
+        (meta.connection.flavor, meta.connection.spelling) = (flavor, spelling);
+        let names = sources.map(|source| name(&meta, source));
+        assert_eq!(names.each_ref().map(Option::as_deref), expected, "{:?}", meta.connection.spelling);
+    }
+
+    // The counters of tables are one source among others, and the others are read. The statements are the whole read.
+    let of_tables = Recipe::Operational(Operational::Tables);
+    assert!(matches!(of_tables.scope(&meta), SnapshotScope::Unavailable { .. }));
+    let read = |kind| PagedRead::new(kind, &CollectionBudget::default()).require_a_known_name(&meta.connection);
+    read(MysqlSnapshotKind::Operational).unwrap();
+    let reason = read(MysqlSnapshotKind::StatementCounters).unwrap_err().message;
+    assert!(reason.contains("doesn't turn into lower case everywhere"), "{reason}");
+}

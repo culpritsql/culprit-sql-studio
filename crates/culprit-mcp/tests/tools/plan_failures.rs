@@ -640,6 +640,8 @@ mod mysql_progress_peer {
         let fields: &[(&str, Option<&str>)] = if sql.contains("AS database_name") {
             &[
                 ("database_name", Some("db")),
+                ("names_case", Some("0")),
+                ("folded_name", Some("db")),
                 ("server_id", Some("1")),
                 ("server_name", Some("fixture")),
                 ("connection_id", Some("1")),

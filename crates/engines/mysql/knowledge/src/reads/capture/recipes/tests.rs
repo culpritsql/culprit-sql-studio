@@ -236,7 +236,7 @@ impl Session {
             lock_capture::selected_lock_query(self.host.flavor(), self.host.version, family, 1)
                 .is_ok_and(|query| shape(&query) == shape(sql))
         };
-        let clients = |applications| shape(sql) == shape(&client_waits::query(applications));
+        let clients = |applications| shape(sql) == shape(&client_waits::query(self.host.flavor(), applications));
         let without_list = self.host.in_get_lock && !self.host.late_list;
         let in_get_lock = |edge: Rec| edge.with_fields(&[("blocker_state", "User lock".into())]);
         Ok(match sql {
@@ -283,7 +283,7 @@ impl Session {
                         .with_fields(&[("observed_at", AT.into())]),
                 ]
             }
-            _ if sql == crate::request_work::statement_query() => vec![request::statement(&[])],
+            _ if sql == crate::request_work::statement_query(self.host.flavor()) => vec![request::statement(&[])],
             _ if sql.contains("events_stages_current") => vec![request::stage(&[])],
             lock_capture::LATEST_INNODB_STATUS_SQL if self.host.left_out => {
                 let product = if self.host.flavor() == Flavor::Mysql { "MySQL" } else { "MariaDB" };
@@ -318,7 +318,7 @@ impl Session {
                 let unread = is_unread.then(|| ticket(4, 4, "", "GRANTED"));
                 endpoint(AT).into_iter().chain(unread).collect()
             }
-            _ if sql == crate::activity::selected_request_query(payload::COLUMNS, 2) => {
+            _ if sql == crate::activity::selected_request_query(self.host.flavor(), payload::COLUMNS, 2) => {
                 let waits_for_a_row = without_list || self.host.left_out || self.host.prepared_owner;
                 vec![if waits_for_a_row { updating() } else { waiter() }]
             }
@@ -421,6 +421,7 @@ impl Session {
     fn point(&self) -> Rec {
         Rec::from_values(vec![
             ("database_name", "shop".into()),
+            ("names_case", 0u64.into()),
             ("server_id", 1u64.into()),
             ("server_name", "fixture".into()),
             ("connection_id", 90u64.into()),
