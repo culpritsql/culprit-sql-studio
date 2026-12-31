@@ -36,8 +36,9 @@ const PVS_READ: usize = 18;
 const FULL_QUERIES: u32 = 24;
 
 /// The properties of the database and its clock. With an `error` the server gave only the clock.
-fn properties(ed: i64, error: i64) -> NativeRow {
+fn properties(ed: i64, writable: bool, error: i64) -> NativeRow {
     let (name, id) = (Val::Text("shop".into()), Val::Int(7));
+    let updateability = if writable { "READ_WRITE" } else { "READ_ONLY" };
     let values = [
         ("property_error_number", Val::Int(error)),
         ("database_name", name.clone()),
@@ -46,6 +47,7 @@ fn properties(ed: i64, error: i64) -> NativeRow {
         ("catalog_database_id", id.clone()),
         ("local_role_catalog_id", id),
         ("native_engine_edition", Val::Int(ed)),
+        ("updateability", Val::Text(updateability.into())),
     ];
     replace(&database_properties_row("2020-01-01T06:02:00Z"), &values)
 }
@@ -59,7 +61,7 @@ fn local_file_replies(ed: i64, writable: bool) -> Replies {
         Ok(vec![platform.clone()]),
         Ok(vec![instance_epoch(100)]),
         Ok(vec![local_authority(ed, "2020-01-01T06:00:00Z", writable)]),
-        Ok(vec![properties(ed, 208)]),
+        Ok(vec![properties(ed, writable, 208)]),
         Ok(vec![pressure()]),
         unsupported(),
         Ok(vec![pressure()]),
@@ -81,7 +83,7 @@ fn local_file_replies(ed: i64, writable: bool) -> Replies {
 
 fn full_local_replies(ed: i64, writable: bool) -> Replies {
     let mut full = local_file_replies(ed, writable);
-    full[PROPERTIES] = Ok(vec![properties(ed, 0)]);
+    full[PROPERTIES] = Ok(vec![properties(ed, writable, 0)]);
     full[LOG_READ] = Ok(vec![replace(&space_row(), &[("database_name", Val::Text("shop".into()))])]);
     full[SEQUENCES_READ] = Ok(vec![sequence_row()]);
     let io_data = replace(&storage_io_row(), &[("database_id", Val::Int(7)), ("engine_edition", Val::Int(ed))]);
