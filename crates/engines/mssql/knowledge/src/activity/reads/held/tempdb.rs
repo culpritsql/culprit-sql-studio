@@ -7,7 +7,7 @@ pub mod fixture;
 pub mod sql;
 pub use declared::TaskSpace;
 
-use super::participants::{Check, RequestState};
+use super::participants::{Check, RequestState, withhold_conflicting_locators};
 use super::{
     ActivityContext, ActivityFrame, ActivityReader, ActivityRecord, NativeStatement, rows, visibility::refused,
 };
@@ -27,7 +27,7 @@ use culprit_check_kit::incident_limit::IncidentLimit;
 use culprit_model::plan::PayloadUnavailable;
 use culprit_model::{ActivityKey, ObservationBounds, Result, SourceFailure, coverage::UnreadCount};
 use culprit_protocol::{ActivityDetailStatus, CollectionStop, LocalResourceReadScope, SourcePartition};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 pub const MAX_NATIVE_ROWS: usize = 200;
 const NATIVE_PAGE_BYTES: u32 = 8192;
@@ -291,9 +291,9 @@ impl ListedTasks {
         rows: impl IntoIterator<Item = &'r NativeRow>,
         decode: impl FnMut(&NativeRow) -> Result<Option<ListedTask>, RowError>,
     ) -> Result<()> {
-        let named_before: BTreeSet<_> = self.requests.keys().cloned().collect();
-        let tasks = decode_rows(rows, &mut self.unread_counts, decode)?;
-        for (task, request) in tasks.into_iter().flatten() {
+        let mut tasks: Vec<_> = decode_rows(rows, &mut self.unread_counts, decode)?.into_iter().flatten().collect();
+        withhold_conflicting_locators(tasks.iter_mut().filter_map(|(_, request)| request.as_mut()));
+        for (task, request) in tasks {
             if self.tasks.iter().any(|listed| listed.task == task.task) {
                 return Err(invalid_data());
             }
@@ -301,9 +301,7 @@ impl ListedTasks {
                 let key = request.facts.key.clone();
                 match self.requests.get(&key) {
                     Some(previous) if same_statement(previous, &request) => {}
-                    Some(_) if named_before.contains(&key) => continue,
-                    // Independently read parallel rows cannot silently select conflicting statement locators.
-                    Some(_) => return Err(CollectionStop::SourceChanged.error()),
+                    Some(_) => continue,
                     None => _ = self.requests.insert(key, request),
                 }
             }

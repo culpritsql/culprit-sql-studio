@@ -9,6 +9,7 @@ use crate::source_read::named_statement::NamedStatement;
 use culprit_model::Counter;
 use culprit_model::ErrorCode;
 use culprit_model::plan::DefinitionPayload;
+use std::collections::BTreeSet;
 
 fn without_the_right() -> NativeRow {
     replace(&context(), &[("task_space_permission", Val::Int(0))])
@@ -126,6 +127,37 @@ async fn a_request_that_begins_a_statement_after_the_list_keeps_its_task_and_tho
         assert!(!request.statement.is_available());
         assert!(request.code.as_ref().and_then(|code| code.batch()).is_some_and(DefinitionPayload::is_available));
         assert!(other.statement_identity.is_some() && other.request.as_ref().unwrap().statement.is_available());
+    }
+}
+
+/// One request went on to its next statement between the rows of its two tasks. That refused the tasks of every other
+/// request too.
+#[tokio::test]
+async fn a_request_that_goes_on_while_its_tasks_are_listed_keeps_them_and_names_no_statement() {
+    let other = replace(&task(0), &[("session_id", Val::Int(43)), ("task_session_id", Val::Int(43))]);
+    for next in [("sql_handle", Val::Text("EF".repeat(64))), ("statement_start", Val::Int(8))] {
+        let next = replace(&task(1), &[next]);
+        let mut sequence = replies(vec![task(0), next.clone(), other.clone()]);
+        for check in [2, 4] {
+            sequence[check] = Ok(vec![participant(0, &next), participant(1, &other)]);
+        }
+        let mut reader = reader(sequence);
+        let captured = reader.capture_task_space().await.unwrap();
+        assert!(!captured.context_complete, "the coverage says that a request went on");
+        let [first, second, other] = captured.snapshot.observations.as_slice() else { panic!("the tasks of both") };
+        for (row, execution) in [(first, "0"), (second, "1")] {
+            assert_eq!((&*row.task.session_id, &*row.task.execution_context_id), ("42", execution));
+            assert_eq!(row.user_allocated_pages, Some(Counter::new(9_223_372_036_854_775_807)));
+            assert_eq!(row.request_context(), TaskRequestContext::Unverified);
+            assert!(row.statement_identity.is_none() && row.plan_identity.is_none());
+            let request = row.request.as_ref().unwrap();
+            assert_eq!(request.key.session.id, "42");
+            assert!(request.statement_identity.is_none() && request.code.is_none());
+            assert!(!request.statement.is_available());
+        }
+        assert_eq!(other.request_context(), TaskRequestContext::CheckedAtBounds);
+        assert!(other.statement_identity.is_some() && other.request.as_ref().unwrap().statement.is_available());
+        assert_eq!(reader.session().calls[3].limit, 1, "nobody asks for the text of the one that went on");
     }
 }
 

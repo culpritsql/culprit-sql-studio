@@ -211,10 +211,13 @@ impl Check {
     }
 }
 
-pub fn withhold_conflicting_locators(records: &mut [ActivityRecord]) {
+/// For a list that names a request once for each of its tasks. A request can go on to another statement between two rows.
+/// Then nobody knows which one its tasks ran, so it names none. The tasks themselves are still true.
+pub fn withhold_conflicting_locators<'a>(records: impl IntoIterator<Item = &'a mut ActivityRecord>) {
+    let mut records: Vec<_> = records.into_iter().collect();
     let mut locators = BTreeMap::new();
     let mut conflicting = BTreeSet::new();
-    for record in records.iter() {
+    for record in &records {
         let locator = record.current_locator.as_ref().map(|locator| (locator.statement(), locator.code()));
         if let Some(previous) = locators.insert(record.facts.key.clone(), locator.clone())
             && previous != locator
@@ -222,7 +225,7 @@ pub fn withhold_conflicting_locators(records: &mut [ActivityRecord]) {
             conflicting.insert(record.facts.key.clone());
         }
     }
-    for record in records {
+    for record in &mut records {
         if conflicting.contains(&record.facts.key) {
             record.current_locator = None;
             record.facts.statement_identity = None;
