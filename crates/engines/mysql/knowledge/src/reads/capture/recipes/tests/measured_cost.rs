@@ -14,6 +14,7 @@ mod without_numbers;
 const MEASURED: &[(Flavor, MeasuredRelease, &str)] = &[
     (Flavor::Mysql, measured("8.0", &[8, 0]), include_str!("../measured_cost/mysql-8.0.json")),
     (Flavor::Mysql, measured("8.4", &[8, 4]), include_str!("../measured_cost/mysql-8.4.json")),
+    (Flavor::Mysql, measured("9.7", &[9, 7]), include_str!("../measured_cost/mysql-9.7.json")),
     (Flavor::Mariadb, measured("10.11", &[10, 11]), include_str!("../measured_cost/mariadb-10.11.json")),
     (Flavor::Mariadb, measured("11.8", &[11, 8]), include_str!("../measured_cost/mariadb-11.8.json")),
 ];

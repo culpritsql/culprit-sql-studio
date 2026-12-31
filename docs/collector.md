@@ -1551,8 +1551,8 @@ measured one of the same product.
 
 Four reads are questions that an open incident asks, so they have no schedule: `mysql.blocking`,
 `mysql.metadata-lock-context`, `mysql.current-request-work` and `mysql.group-member-log`. The first three were measured on
-MySQL 8.4 and MariaDB 10.11 while each of these troubles was there, on servers with up to 5,500 connections and 10,000
-tables. `mysql.blocking` cost the most, 0.15 s of processor time and in all on the largest MariaDB. The others cost at most
+MySQL 8.4 and 9.7 and MariaDB 10.11 while each of these troubles was there, on servers with up to 5,500 connections and
+10,000 tables. `mysql.blocking` cost the most, 0.15 s of processor time and in all on the largest MariaDB. The others cost at most
 0.03 s. What they wrote to the server's log isn't known, because the planted load writes to it at the same time.
 
 Culprit's tests send every read to a server of each release in the table except MariaDB 11.4. Nobody has run or measured
