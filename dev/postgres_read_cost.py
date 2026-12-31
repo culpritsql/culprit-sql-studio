@@ -504,7 +504,10 @@ CREATE OR REPLACE PROCEDURE measuring.fill(most bigint) LANGUAGE plpgsql AS $$ D
         print("no read costs nothing", flush=True)
 
     def end_sessions(self, name):
-        self.sql(f"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = '{name}'")
+        # The end of a session ends its parallel workers too. YugabyteDB starts the whole node's server again if one of them gets a second signal
+        # just then, because a thread that may not handle it can receive that.
+        # https://github.com/yugabyte/yugabyte-db/blob/2025.2/src/yb/yql/pggate/ybc_pggate.cc
+        self.sql(f"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = '{name}' AND leader_pid IS NULL")
         self.wait_for(lambda: self.sql(f"SELECT count(*) FROM pg_stat_activity WHERE application_name = '{name}'") == "0", "the end of other sessions")
 
     def work(self):

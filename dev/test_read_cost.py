@@ -77,6 +77,12 @@ class TheServersOwnNumbers(unittest.TestCase):
             server.settled()
         self.assertIn("pg_terminate_backend", asked.call_args.args[0])
 
+    def test_the_end_of_a_session_is_never_asked_of_its_parallel_workers(self):
+        server = postgres.Server(postgres.IMAGE, postgres.SIZES["small"])
+        with patch.object(server, "sql", return_value="0") as asked:
+            server.end_sessions("culprit-beside")
+        self.assertTrue(asked.call_args_list[0].args[0].endswith("application_name = 'culprit-beside' AND leader_pid IS NULL"))
+
     def test_a_script_that_counts_its_own_work_stops(self):
         server = postgres.Server(postgres.IMAGE, postgres.SIZES["small"])
         with patch.object(server, "start_counting"), patch.object(server, "read_log", return_value=[]), patch.object(server, "sql", return_value="1"), \
