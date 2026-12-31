@@ -1,0 +1,307 @@
+//! The kinds of incidents that a read of ClickHouse opens, each with a server that has its trouble. A test of the whole
+//! collector causes them all.
+use culprit_clickhouse_knowledge::evidence::ClickHousePressureEvent;
+use culprit_protocol::CollectionSubject;
+use culprit_read::scripted_trouble::{Clock, Dialled, Moment, Running, ServerTime, Trouble, UnknownStatements};
+use minutes::Shortage;
+use node::{Look, SQL, Wrong};
+use serde_json::Value;
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tables::OfTables;
+use tokio::{net::TcpListener, task::JoinHandle};
+
+#[cfg(test)]
+pub(crate) mod asked;
+mod http;
+mod minutes;
+mod node;
+mod tables;
+
+const MINUTE: Duration = Duration::from_secs(60);
+const OPERATIONAL: &str = "clickhouse.operational";
+/// The log of queries says it in its own row of the run.
+const ONE_RUN: &str = "clickhouse.recorded-execution";
+
+/// What the page says for a query that ended with an error.
+const FAILED: &str =
+    "The error names the query that failed. Whether other work on the node used what it lacked isn't confirmed.";
+const INSERTS: &str = "The table is known. Which inserts made so many parts isn't confirmed.";
+const NETWORK: &str = "A server couldn't reach another one or Keeper. No query of this database does that.";
+/// What it says for a query that waited.
+const WAITED: &str = "ClickHouse says how long the query waited. It doesn't say which other query had what it needed.";
+/// What it says for a query that did too much itself, as long as the incident has no text of it.
+const NO_STATEMENT: &str = "No row that measured this statement can be shown, so its part in the work isn't confirmed.";
+
+/// The kind, the number and the name of its error, whether one failure is enough, the title, and who is responsible.
+type Failure = (&'static str, u32, &'static str, bool, &'static str, &'static [&'static str]);
+/// <https://clickhouse.com/docs/operations/system-tables/errors>
+pub(crate) const FAILURES: &[Failure] = &[
+    ("MemoryLimit", 241, "MEMORY_LIMIT_EXCEEDED", false, "Query exceeded its memory limit", &[FAILED]),
+    ("PartsLimit", 252, "TOO_MANY_PARTS", false, "ClickHouse rejected an insert because of part count", &[INSERTS]),
+    ("ConcurrencyLimit", 202, "TOO_MANY_SIMULTANEOUS_QUERIES", false, "ClickHouse refused concurrent work", &[FAILED]),
+    (
+        "TaskSchedulingFailure",
+        439,
+        "CANNOT_SCHEDULE_TASK",
+        false,
+        "ClickHouse could not schedule a task for this request",
+        &[FAILED],
+    ),
+    ("DeadlockAvoided", 473, "DEADLOCK_AVOIDED", false, "ClickHouse stopped a request to avoid a deadlock", &[FAILED]),
+    ("Timeout", 159, "TIMEOUT_EXCEEDED", false, "A query reached its execution deadline", &[FAILED]),
+    ("DiskSpace", 243, "NOT_ENOUGH_SPACE", true, "ClickHouse could not reserve disk space", &[FAILED]),
+    ("Keeper", 999, "KEEPER_EXCEPTION", false, "ClickHouse reported a coordination failure", &[NETWORK]),
+    ("RejectedQuery", 60, "UNKNOWN_TABLE", false, "ClickHouse recorded a failed query", &[FAILED]),
+    ("QueryLimit", 158, "TOO_MANY_ROWS", false, "A query exceeded a configured limit", &[FAILED]),
+    (
+        "ReplicaUnavailable",
+        369,
+        "ALL_REPLICAS_ARE_STALE",
+        false,
+        "ClickHouse could not select enough eligible replicas",
+        &[NETWORK],
+    ),
+    ("NetworkFailure", 279, "ALL_CONNECTION_TRIES_FAILED", false, "A query encountered a network failure", &[NETWORK]),
+    ("ReadOnlyWrite", 242, "TABLE_IS_READ_ONLY", false, "ClickHouse refused a write as read-only", &[FAILED]),
+];
+
+/// The kind, the counter of the query that shows it, the title, and who is responsible.
+type SlowRun = (&'static str, ClickHousePressureEvent, &'static str, &'static [&'static str]);
+/// <https://clickhouse.com/docs/operations/system-tables/events>
+const SLOW_RUNS: &[SlowRun] = {
+    use ClickHousePressureEvent::*;
+    &[
+        (
+            "ExternalSort",
+            ExternalSortCompressedBytes,
+            "A slow query wrote sort data to temporary storage",
+            &[NO_STATEMENT],
+        ),
+        (
+            "ExternalAggregation",
+            ExternalAggregationCompressedBytes,
+            "A slow query wrote aggregation data to temporary storage",
+            &[NO_STATEMENT],
+        ),
+        (
+            "ExternalJoin",
+            ExternalJoinCompressedBytes,
+            "A slow query wrote join data to temporary storage",
+            &[NO_STATEMENT],
+        ),
+        (
+            "ExternalDistinct",
+            ExternalDistinctCompressedBytes,
+            "A slow query wrote DISTINCT keys to temporary storage",
+            &[NO_STATEMENT],
+        ),
+        (
+            "ExternalSet",
+            ExternalSetCompressedBytes,
+            "A slow query wrote an IN set to temporary storage",
+            &[NO_STATEMENT],
+        ),
+        (
+            "PackedPartWriterSpill",
+            ExternalPackedPartWriterCompressedBytes,
+            "A slow query wrote buffered part data to temporary storage",
+            &[NO_STATEMENT],
+        ),
+        (
+            "MemoryOvercommitWait",
+            MemoryOvercommitWaitTimeMicroseconds,
+            "A slow query waited for memory to be released",
+            &[WAITED],
+        ),
+        (
+            "WorkerQueueWait",
+            GlobalThreadPoolJobWaitTimeMicroseconds,
+            "A slow query accumulated worker queue time",
+            &[WAITED],
+        ),
+        ("CpuSlotWait", ConcurrencyControlWaitMicroseconds, "A slow query waited for CPU scheduling slots", &[WAITED]),
+        (
+            "ThreadPoolLockWait",
+            GlobalThreadPoolLockWaitMicroseconds,
+            "A slow query waited on internal thread-pool locks",
+            &[WAITED],
+        ),
+        (
+            "ReadWriteLockWait",
+            RWLockReadersWaitMilliseconds,
+            "A slow query accumulated internal read/write lock waits",
+            &[WAITED],
+        ),
+    ]
+};
+
+/// What the counters of a node say about it.
+const NODE: &str = "The counters of the node show this. They don't say which statement or merge used the most.";
+const MERGES: &str = "The table is known. Which inserts made so many parts isn't confirmed.";
+const UNFINISHED: &str = "The table is known. What keeps ClickHouse from finishing the work stands in its own message.";
+
+type Of<What> = (&'static str, What, &'static str, &'static [&'static str]);
+
+const SHORTAGES: &[Of<Shortage>] = &[
+    (
+        "SustainedCpu",
+        Shortage::Cpu,
+        "Sustained CPU use on the shared ClickHouse node",
+        &["A limit of the service is responsible: CGroupMaxCPU.", "90% of it was in use."],
+    ),
+    (
+        "LowMemoryHeadroom",
+        Shortage::Memory,
+        "Low memory headroom on the shared ClickHouse node",
+        &["A limit of the service is responsible: CGroupMemoryTotal.", "95% of it was in use."],
+    ),
+    ("GrowingMergeQueue", Shortage::Merges, "The replicated merge queue is growing", &[MERGES]),
+    ("GlobalWorkerQueueDelay", Shortage::Workers, "Jobs waited in the node\u{2019}s global worker queue", &[NODE]),
+];
+
+const OF_TABLES: &[Of<OfTables>] = &[
+    (
+        "MutationFailure",
+        OfTables::MutationFails,
+        "An unfinished mutation recorded a failed part",
+        &["Maintenance is responsible: mutation_", "The server itself names it as the reason."],
+    ),
+    ("ReplicationRetry", OfTables::ReplicaRetries, "A replication task recorded an exception", &[UNFINISHED]),
+    ("ReplicaReadOnly", OfTables::ReplicaIsReadOnly, "A replica reported read-only state", &[NETWORK]),
+    ("ReplicaSessionExpired", OfTables::ReplicaLostItsSession, "A replica lost its Keeper session", &[NETWORK]),
+    ("ReplicaDelay", OfTables::ReplicaIsLate, "A replica reported at least five minutes of delay", &[UNFINISHED]),
+    ("DistributedSendBlocked", OfTables::SendingIsBlocked, "A distributed insert queue is blocked", &[UNFINISHED]),
+    ("AsyncInsertFailure", OfTables::InsertsFailLater, "An asynchronous insert failed", &[FAILED]),
+    ("MaterializedViewFailure", OfTables::ViewFails, "A materialized view failed during an insert", &[FAILED]),
+    (
+        "SlowMaterializedView",
+        OfTables::ViewIsSlow,
+        "A materialized view took at least one second to process an insert",
+        &[NO_STATEMENT],
+    ),
+];
+
+pub fn troubles() -> Vec<Trouble> {
+    let failed = FAILURES.iter().map(|&(kind, code, name, is_enough, title, who)| Trouble {
+        title,
+        who,
+        asks: &[ONE_RUN],
+        // The regular report has the text of the family, and nobody brings the two together.
+        left_out: Some(SQL),
+        ..trouble(kind, OPERATIONAL, Wrong::Fails { code, name, is_enough })
+    });
+    let slow = SLOW_RUNS.iter().map(|&(kind, event, title, who)| Trouble {
+        title,
+        who,
+        asks: &[ONE_RUN],
+        left_out: Some(SQL),
+        ..trouble(kind, OPERATIONAL, Wrong::Slow(event))
+    });
+    let of_the_node = SHORTAGES.iter().map(|&(kind, shortage, title, who)| Trouble {
+        title,
+        who,
+        subject: CollectionSubject::Shared { resource: node::resource() },
+        ..trouble(kind, "clickhouse.node-health", Wrong::Short(shortage))
+    });
+    let of_tables = OF_TABLES.iter().map(|&(kind, wrong, title, who)| Trouble {
+        title,
+        who,
+        ..trouble(kind, OPERATIONAL, Wrong::Tables(wrong))
+    });
+    let slower = Trouble {
+        title: "A distributed query family took longer on the coordinator",
+        who: &[NO_STATEMENT],
+        asks: &[ONE_RUN],
+        left_out: Some(SQL),
+        ..trouble("DistributedQueryRegression", OPERATIONAL, Wrong::Tables(OfTables::QueryGotSlower))
+    };
+    failed.chain(slow).chain(of_the_node).chain(of_tables).chain([slower]).collect()
+}
+
+fn trouble(kind: &'static str, shown_by: &'static str, wrong: Wrong) -> Trouble {
+    Trouble {
+        kind,
+        shown_by,
+        subject: CollectionSubject::Database,
+        options: vec![("sslmode", "disable".into())],
+        title: "",
+        who: &[],
+        left_out: None,
+        asks: &[],
+        // Each report has the last quarter of an hour of a log, so that much longer it still shows the trouble.
+        stages: [20 * MINUTE, 20 * MINUTE, 45 * MINUTE],
+        start: Box::new(move |clock| Box::pin(start(wrong, clock))),
+    }
+}
+
+async fn start(wrong: Wrong, clock: Clock) -> Running {
+    let (unknown, answered) = (UnknownStatements::default(), Answered::default());
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let served =
+        Arc::new(Served { wrong, clock, unknown: unknown.clone(), answered: answered.clone(), last: Mutex::default() });
+    let accepts = tokio::spawn(async move {
+        while let Ok((socket, _)) = listener.accept().await {
+            let served = Arc::clone(&served);
+            tokio::spawn(async move {
+                // The client can leave at any time.
+                drop(http::serve(socket, |statement| served.answer(statement)).await);
+            });
+        }
+    });
+    let server = Scripted {
+        accepts,
+        #[cfg(test)]
+        answered,
+    };
+    Running { port, dialled: Dialled::ByItself, unknown, server: Box::new(server) }
+}
+
+/// Each statement, with the values that it had the last time, and its answer to them.
+type Answers = BTreeMap<String, (BTreeMap<String, String>, Vec<Value>)>;
+type Answered = Arc<Mutex<Answers>>;
+
+/// A server that has a trouble.
+struct Scripted {
+    accepts: JoinHandle<()>,
+    #[cfg(test)]
+    answered: Answered,
+}
+
+impl Drop for Scripted {
+    fn drop(&mut self) {
+        self.accepts.abort();
+    }
+}
+
+struct Served {
+    wrong: Wrong,
+    clock: Clock,
+    unknown: UnknownStatements,
+    answered: Answered,
+    last: Mutex<ServerTime>,
+}
+
+impl Served {
+    fn answer(&self, asked: &http::Statement) -> Option<Vec<Value>> {
+        let look = Look { wrong: self.wrong, asked, at: self.now() };
+        let Some(rows) = node::answer(&look) else {
+            self.unknown.note(&asked.sql);
+            return None;
+        };
+        self.answered.lock().unwrap().insert(asked.sql.clone(), (asked.values(), rows.clone()));
+        Some(rows)
+    }
+
+    /// The clock of a test stands still during a read, but a server needs a moment for each statement.
+    fn now(&self) -> Moment {
+        let mut last = self.last.lock().unwrap();
+        let clock = (self.clock)();
+        *last = clock.now.max(*last + Duration::from_millis(1));
+        Moment { now: *last, ..clock }
+    }
+}

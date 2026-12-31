@@ -72,9 +72,19 @@ pub struct Trouble {
 
 pub type Starting = Pin<Box<dyn Future<Output = Running> + Send>>;
 
+/// How the driver of an engine gets to a server that nobody else has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dialled {
+    /// Its connection says who dials. So the test stands between both, and holds the clock while they talk.
+    ByTheTest,
+    /// It dials the address of the connection itself. A thread of its own waits for the answer, and the clock for that.
+    ByItself,
+}
+
 /// It ends when nobody has it any more.
 pub struct Running {
     pub port: u16,
+    pub dialled: Dialled,
     pub unknown: UnknownStatements,
     pub server: Box<dyn Any + Send>,
 }

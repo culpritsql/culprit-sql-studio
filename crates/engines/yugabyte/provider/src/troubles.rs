@@ -8,7 +8,7 @@
 use crate::wire::POLICY;
 use culprit_pgwire::scripted_server::{Product, Reply, Server};
 use culprit_protocol::CollectionSubject;
-use culprit_read::scripted_trouble::{Moment, Running, ServerTime, Stage, Trouble, UnknownStatements};
+use culprit_read::scripted_trouble::{Dialled, Moment, Running, ServerTime, Stage, Trouble, UnknownStatements};
 use culprit_yugabyte_knowledge::{docdb, own_node::OwnNode, probe};
 use std::{iter, time::Duration};
 
@@ -150,7 +150,7 @@ fn trouble(version: &'static str, kind: &'static str, node: &'static str, change
                     })
                 });
                 let server = server.await;
-                Running { port: server.port, unknown, server: Box::new(server) }
+                Running { port: server.port, dialled: Dialled::ByTheTest, unknown, server: Box::new(server) }
             })
         }),
     }

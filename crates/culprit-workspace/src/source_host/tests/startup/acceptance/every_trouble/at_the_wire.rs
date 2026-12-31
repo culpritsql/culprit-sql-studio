@@ -9,7 +9,7 @@ use culprit_protocol::{
     CollectionSubject,
     connection::{AuthKind, ConnectionSpec, ConnectionTransport},
 };
-use culprit_read::scripted_trouble::{Moment, Trouble, UnknownStatements};
+use culprit_read::scripted_trouble::{Dialled, Moment, Trouble, UnknownStatements};
 use std::iter;
 
 /// Those whose read the collector of a user asks. The others wait for an approval, and `WITHOUT_A_PROOF` has them.
@@ -66,6 +66,44 @@ each_alone! {
     yugabytedb_memory_limit: YUGABYTE, "TserverMemoryLimit", "yugabyte.operational";
     yugabytedb_temp_file_limit: YUGABYTE, "TempFileLimit", "yugabyte.operational";
     yugabytedb_termination: YUGABYTE, "YsqlTermination", "yugabyte.operational";
+    clickhouse_memory_limit: CLICKHOUSE, "MemoryLimit", "clickhouse.operational";
+    clickhouse_parts_limit: CLICKHOUSE, "PartsLimit", "clickhouse.operational";
+    clickhouse_concurrency_limit: CLICKHOUSE, "ConcurrencyLimit", "clickhouse.operational";
+    clickhouse_task_scheduling_failure: CLICKHOUSE, "TaskSchedulingFailure", "clickhouse.operational";
+    clickhouse_deadlock_avoided: CLICKHOUSE, "DeadlockAvoided", "clickhouse.operational";
+    clickhouse_timeout: CLICKHOUSE, "Timeout", "clickhouse.operational";
+    clickhouse_disk_space: CLICKHOUSE, "DiskSpace", "clickhouse.operational";
+    clickhouse_keeper: CLICKHOUSE, "Keeper", "clickhouse.operational";
+    clickhouse_rejected_query: CLICKHOUSE, "RejectedQuery", "clickhouse.operational";
+    clickhouse_query_limit: CLICKHOUSE, "QueryLimit", "clickhouse.operational";
+    clickhouse_replica_unavailable: CLICKHOUSE, "ReplicaUnavailable", "clickhouse.operational";
+    clickhouse_network_failure: CLICKHOUSE, "NetworkFailure", "clickhouse.operational";
+    clickhouse_read_only_write: CLICKHOUSE, "ReadOnlyWrite", "clickhouse.operational";
+    clickhouse_external_sort: CLICKHOUSE, "ExternalSort", "clickhouse.operational";
+    clickhouse_external_aggregation: CLICKHOUSE, "ExternalAggregation", "clickhouse.operational";
+    clickhouse_external_join: CLICKHOUSE, "ExternalJoin", "clickhouse.operational";
+    clickhouse_external_distinct: CLICKHOUSE, "ExternalDistinct", "clickhouse.operational";
+    clickhouse_external_set: CLICKHOUSE, "ExternalSet", "clickhouse.operational";
+    clickhouse_packed_part_writer_spill: CLICKHOUSE, "PackedPartWriterSpill", "clickhouse.operational";
+    clickhouse_memory_overcommit_wait: CLICKHOUSE, "MemoryOvercommitWait", "clickhouse.operational";
+    clickhouse_worker_queue_wait: CLICKHOUSE, "WorkerQueueWait", "clickhouse.operational";
+    clickhouse_cpu_slot_wait: CLICKHOUSE, "CpuSlotWait", "clickhouse.operational";
+    clickhouse_thread_pool_lock_wait: CLICKHOUSE, "ThreadPoolLockWait", "clickhouse.operational";
+    clickhouse_read_write_lock_wait: CLICKHOUSE, "ReadWriteLockWait", "clickhouse.operational";
+    clickhouse_sustained_cpu: CLICKHOUSE, "SustainedCpu", "clickhouse.node-health";
+    clickhouse_low_memory_headroom: CLICKHOUSE, "LowMemoryHeadroom", "clickhouse.node-health";
+    clickhouse_growing_merge_queue: CLICKHOUSE, "GrowingMergeQueue", "clickhouse.node-health";
+    clickhouse_global_worker_queue_delay: CLICKHOUSE, "GlobalWorkerQueueDelay", "clickhouse.node-health";
+    clickhouse_mutation_failure: CLICKHOUSE, "MutationFailure", "clickhouse.operational";
+    clickhouse_replication_retry: CLICKHOUSE, "ReplicationRetry", "clickhouse.operational";
+    clickhouse_replica_read_only: CLICKHOUSE, "ReplicaReadOnly", "clickhouse.operational";
+    clickhouse_replica_session_expired: CLICKHOUSE, "ReplicaSessionExpired", "clickhouse.operational";
+    clickhouse_replica_delay: CLICKHOUSE, "ReplicaDelay", "clickhouse.operational";
+    clickhouse_distributed_send_blocked: CLICKHOUSE, "DistributedSendBlocked", "clickhouse.operational";
+    clickhouse_async_insert_failure: CLICKHOUSE, "AsyncInsertFailure", "clickhouse.operational";
+    clickhouse_materialized_view_failure: CLICKHOUSE, "MaterializedViewFailure", "clickhouse.operational";
+    clickhouse_slow_materialized_view: CLICKHOUSE, "SlowMaterializedView", "clickhouse.operational";
+    clickhouse_distributed_query_regression: CLICKHOUSE, "DistributedQueryRegression", "clickhouse.operational";
 }
 
 #[test]
@@ -105,12 +143,16 @@ async fn problems_of(engine: &EngineId, trouble: Trouble) -> Vec<String> {
     let own = told.connection.as_str();
     let beside = told.database_beside();
     let databases: Vec<_> = iter::once((own, own)).chain(beside.as_deref().map(|beside| (beside, own))).collect();
-    let mut collector = Collector::at_servers(&databases, dialling(engine, server.port)).await;
+    let relay = (server.dialled == Dialled::ByTheTest).then(|| Loopback::new(server.port));
+    let mut collector = Collector::at_servers(&databases, dialling(engine, relay)).await;
     let workspace = collector.runtime.host(&collector.config.workspace);
     collector.config.source_credentials.clear();
     for target in &mut collector.config.inventory.targets {
         let mut stored = workspace.store.get(&target.connection).unwrap();
         (stored.engine, stored.host) = (engine.clone(), host(own));
+        if server.dialled == Dialled::ByItself {
+            (stored.host, stored.port) = ("127.0.0.1".into(), Some(server.port));
+        }
         (stored.auth, stored.user) = (AuthKind::PASSWORD, Some("monitor".into()));
         stored.password_env = Some("PATH".into());
         stored.options = options.iter().map(|(name, value)| ((*name).into(), value.clone())).collect();
@@ -141,13 +183,13 @@ fn host(connection: &str) -> String {
 }
 
 /// The installed engine with all its reads. Its driver dials the server of this test.
-fn dialling(engine: &EngineId, port: u16) -> ProviderRegistration {
+fn dialling(engine: &EngineId, relay: Option<Loopback>) -> ProviderRegistration {
     let declared = registry::declared(engine).unwrap();
     let (open, engine) = (declared.open, engine.clone());
-    let transport: Arc<dyn ConnectionTransport> = Arc::new(Loopback::new(port));
+    let transport = relay.map(|relay| Arc::new(relay) as Arc<dyn ConnectionTransport>);
     let factory = move |spec: &ConnectionSpec, context: crate::ProviderReadContext| {
         let owner = registry::driver_owner(spec, &context, engine.clone())?;
-        let dialled = ConnectionSpec { transport: Some(Arc::clone(&transport)), ..spec.copy_with_credentials() };
+        let dialled = ConnectionSpec { transport: transport.clone(), ..spec.copy_with_credentials() };
         open(&dialled, owner, context)
     };
     ProviderRegistration::declared_with(declared, Arc::new(factory)).unwrap()

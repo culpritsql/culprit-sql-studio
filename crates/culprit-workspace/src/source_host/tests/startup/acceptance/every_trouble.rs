@@ -12,6 +12,7 @@ use crate::source_host::tests::startup::{
     live_plan, parallel_tasks,
     scripted_server::{Answers, COMPILE_QUEUE, Reply, RunsOn, SLOW_MS, Script, text, with},
 };
+use culprit_clickhouse_provider::troubles as clickhouse;
 use culprit_core::telemetry::RecipeAdmission;
 use culprit_mssql::{
     activity::reads::held::memory,
@@ -23,7 +24,7 @@ use culprit_mssql::{
     sql_parameter::SqlParameter,
 };
 use culprit_mysql_provider::troubles as mysql;
-use culprit_portable_roster::engine_ids::{MSSQL, MYSQL, POSTGRES, YUGABYTE};
+use culprit_portable_roster::engine_ids::{CLICKHOUSE, MSSQL, MYSQL, POSTGRES, YUGABYTE};
 use culprit_postgres_provider::native_test_support::troubles as postgres;
 use culprit_protocol::{
     RecipePurpose,
@@ -41,8 +42,12 @@ mod shown_by_a_report;
 mod without_a_proof;
 
 /// The engines whose servers speak their own protocol here, and the troubles that these servers have.
-const AT_THE_WIRE: &[(EngineId, Troubles)] =
-    &[(POSTGRES, postgres::troubles), (MYSQL, mysql::troubles), (YUGABYTE, yugabyte::troubles)];
+const AT_THE_WIRE: &[(EngineId, Troubles)] = &[
+    (POSTGRES, postgres::troubles),
+    (MYSQL, mysql::troubles),
+    (YUGABYTE, yugabyte::troubles),
+    (CLICKHOUSE, clickhouse::troubles),
+];
 type Troubles = fn() -> Vec<Trouble>;
 
 /// The session with the trouble.

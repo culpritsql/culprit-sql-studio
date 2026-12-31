@@ -13,7 +13,7 @@ use culprit_mysql_knowledge::{
     },
 };
 use culprit_protocol::CollectionSubject;
-use culprit_read::scripted_trouble::{self, Clock, Running, Trouble, UnknownStatements};
+use culprit_read::scripted_trouble::{self, Clock, Dialled, Running, Trouble, UnknownStatements};
 use std::{
     collections::BTreeMap,
     sync::{
@@ -202,7 +202,7 @@ async fn start(server: Server, clock: Clock) -> Running {
             });
         }
     });
-    Running { port, unknown, server: Box::new(Scripted { accepts, answered }) }
+    Running { port, dialled: Dialled::ByTheTest, unknown, server: Box::new(Scripted { accepts, answered }) }
 }
 
 /// A server that has a trouble. A test on a real server compares what this one answered with what a real one has.

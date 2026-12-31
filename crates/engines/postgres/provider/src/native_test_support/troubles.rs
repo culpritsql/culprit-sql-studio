@@ -3,7 +3,7 @@
 //! the whole collector causes them all.
 use culprit_pgwire::scripted_server::{Reply, Server};
 use culprit_protocol::CollectionSubject;
-use culprit_read::scripted_trouble::{Running, Stage, Trouble, UnknownStatements};
+use culprit_read::scripted_trouble::{Dialled, Running, Stage, Trouble, UnknownStatements};
 use database::{ADDRESS, Database, PORT, in_its_zone, some, system_of};
 use jobs::Jobs;
 use serde_json::json;
@@ -242,7 +242,7 @@ fn trouble(kind: &'static str, shown_by: &'static str, changes: fn(&mut Database
                     })
                 });
                 let server = server.await;
-                Running { port: server.port, unknown, server: Box::new(server) }
+                Running { port: server.port, dialled: Dialled::ByTheTest, unknown, server: Box::new(server) }
             })
         }),
     }

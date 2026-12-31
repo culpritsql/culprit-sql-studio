@@ -735,7 +735,8 @@ def verify(image, provider_test, question_test, cli):
                 verify_stopped_statement(db)
                 # It stops two more statements, so it comes after the check that counts them.
                 verify_lost_read_question(question_test, env, password,
-                                          "native_tests::a_statement_ends_with_its_caller_and_whoever_stays_is_told")
+                                          "native_tests::a_statement_ends_with_its_caller_and_whoever_stays_is_told",
+                                          "native_tests::scripted_rows::a_real_server_has_every_column_and_every_error_that_the_scripted_ones_answer_with")
                 report_pressure_read_cost(db)
         verify_distributed_regression(db)
         verify_cpu_slot_contention(db)

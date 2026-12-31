@@ -1,7 +1,7 @@
 //! The kinds of incidents that no test causes in a running collector yet, with the reason. `dev/budgets.toml` counts them,
 //! and that number only goes down.
 use culprit_model::EngineId;
-use culprit_portable_roster::engine_ids::{CLICKHOUSE, MSSQL, MYSQL, YUGABYTE};
+use culprit_portable_roster::engine_ids::{MSSQL, MYSQL, YUGABYTE};
 
 const NOBODY_ASKS: &str = "No standard schedule has the read that shows it, because nobody has approved its cost yet. The proof is written and \
                            waits for that.";
@@ -33,48 +33,4 @@ pub(super) const WITHOUT_A_PROOF: &[(EngineId, &str, &[&str])] = &[
         ],
     ),
     (YUGABYTE, NOBODY_ASKS, &["YsqlStorageWait", "TserverMemoryLimit", "TempFileLimit", "YsqlTermination"]),
-    (
-        CLICKHOUSE,
-        "No scripted server speaks as ClickHouse does, and no test lets the collector run with a real one.",
-        &[
-            "SustainedCpu",
-            "LowMemoryHeadroom",
-            "GrowingMergeQueue",
-            "GlobalWorkerQueueDelay",
-            "MemoryLimit",
-            "PartsLimit",
-            "ConcurrencyLimit",
-            "TaskSchedulingFailure",
-            "DeadlockAvoided",
-            "Timeout",
-            "DiskSpace",
-            "Keeper",
-            "RejectedQuery",
-            "QueryLimit",
-            "ReplicaUnavailable",
-            "NetworkFailure",
-            "ReadOnlyWrite",
-            "MutationFailure",
-            "ReplicaReadOnly",
-            "ReplicaSessionExpired",
-            "ReplicationRetry",
-            "DistributedSendBlocked",
-            "ReplicaDelay",
-            "AsyncInsertFailure",
-            "MaterializedViewFailure",
-            "SlowMaterializedView",
-            "DistributedQueryRegression",
-            "ExternalSort",
-            "ExternalAggregation",
-            "ExternalJoin",
-            "ExternalDistinct",
-            "ExternalSet",
-            "PackedPartWriterSpill",
-            "MemoryOvercommitWait",
-            "WorkerQueueWait",
-            "CpuSlotWait",
-            "ThreadPoolLockWait",
-            "ReadWriteLockWait",
-        ],
-    ),
 ];

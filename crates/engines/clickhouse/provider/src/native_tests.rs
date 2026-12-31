@@ -31,6 +31,8 @@ mod lost_read;
 #[path = "../../../../../tests/support/leaving.rs"]
 mod leaving;
 
+mod scripted_rows;
+
 fn server() -> u16 {
     lost_read::environment("CULPRIT_TEST_CLICKHOUSE_PORT").parse().unwrap()
 }
