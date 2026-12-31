@@ -7,7 +7,7 @@ use super::{
     partitions::partition,
     waits::{idle, session, waiter},
 };
-use culprit_model::{Counter, UnplacedAnswer, UtcInstant, coverage::HiddenStart};
+use culprit_model::{Counter, StateSourceCoverage, UnplacedAnswer, UtcInstant, coverage::HiddenStart};
 use culprit_portable_roster::engine_ids::MSSQL;
 use culprit_protocol::ActivityWaitOwner;
 
@@ -21,8 +21,10 @@ enum Run {
     /// The server hides the start. One of its sessions has been there since then.
     HiddenSince(u64),
     Hidden,
+    /// The read stopped before it knew the start.
+    NotRead,
 }
-use Run::{Hidden, HiddenSince, Started};
+use Run::{Hidden, HiddenSince, NotRead, Started};
 
 type Frame = (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ActivityObservation)>);
 
@@ -46,6 +48,7 @@ fn poll_of(member: &str, at: u64, run: Run, rows: Vec<ActivityObservation>) -> F
             Started(_, started) => coverage.with_server_start(Some(minute(started))),
             HiddenSince(since) => coverage.with_hidden_start(hidden(Some(since))),
             Hidden => coverage.with_hidden_start(hidden(None)),
+            NotRead => StateSourceCoverage::observed(coverage.source, coverage.records, false),
         };
     })
 }
@@ -254,6 +257,19 @@ fn a_restart_that_the_granted_role_shows_ends_the_incident() {
     let proof = ended.episode.recovery.as_ref();
     assert!(matches!(proof, Some(DiagnosticRecoveryProof::ServerRestarted { at, .. }) if *at == minute(2)));
     assert_eq!(opened.episode.lifecycle, DiagnosticLifecycle::Active);
+}
+
+/// Its sessions can be those of the next run, so it doesn't even make the incident uncertain.
+#[test]
+fn a_poll_that_does_not_know_which_run_it_saw_changes_no_incident() {
+    for before in [Started("start", 0), HiddenSince(0)] {
+        let first = observe(&poll(1, before, blocked(session("70"), 1)), None);
+        for rows in [vec![], blocked(session("70"), 2)] {
+            let next = observe(&poll(2, NotRead, rows), Some(&first.checkpoint));
+            assert!(next.revisions.is_empty(), "{before:?}: {:#?}", next.revisions);
+            assert_eq!(only(&next), only(&first), "{before:?}");
+        }
+    }
 }
 
 #[test]

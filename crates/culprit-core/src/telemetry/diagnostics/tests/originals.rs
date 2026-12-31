@@ -15,7 +15,8 @@ use culprit_clickhouse_knowledge::{
     health::original::ClickHouseOriginalCondition,
 };
 use culprit_model::{
-    EngineId, MeasurementScope, NativeIdentity, SharedResourceIdentity, SharedResourceKind, identity::DatabaseIdentity,
+    EngineId, MeasurementScope, NativeIdentity, SharedResourceIdentity, SharedResourceKind, UnplacedAnswer,
+    coverage::HiddenStart, identity::DatabaseIdentity,
 };
 use culprit_mssql::agent_jobs::incidents::FailedRun;
 use culprit_mssql::dataset::IncidentFamily;
@@ -67,6 +68,11 @@ fn database_queue(
         only_writer: false,
         hidden_start: None,
     };
+    queue_in(scope, source)
+}
+
+/// Tasks waited for a worker there.
+fn queue_in(scope: DiagnosticScope, source: &str) -> culprit_model::Result<DiagnosticEpisode> {
     let mut point = reference("queue");
     point.source_scope_id = scope.receipt_scope_id()?;
     point.stream = TelemetryStream::OperationalSamples;
@@ -113,6 +119,47 @@ fn operational_input(
             records: 1,
             sources: vec![culprit_model::StateSourceCoverage::collected(measured.into(), 1)],
         }),
+    }
+}
+
+/// Azure SQL Database shows only to some logins when its server was started. The incident says which right is missing. Without
+/// that, the next read would open a second one for the same trouble as soon as somebody grants the right or takes it away.
+#[test]
+fn a_hidden_start_stays_with_its_incident_and_the_next_read_goes_on_with_it() {
+    const QUEUES: &str = culprit_mssql::source_read::WORKER_QUEUE_SOURCE;
+    let answer = UnplacedAnswer::new("sqlserver_start_time", None).needs("##MS_ServerStateReader##");
+    let database = DatabaseIdentity {
+        incarnation: Some("logical-guid".into()),
+        ..DatabaseIdentity::server(MSSQL, "db", "fixture.invalid", 1433, None)
+    };
+    let copy = SharedResourceIdentity {
+        engine: MSSQL,
+        kind: SharedResourceKind::Node,
+        namespace: NativeIdentity::new("logical-guid").qualified("kind", "azure-sql-logical-database"),
+        native: NativeIdentity::new("dc394046-b438-420d-bf2d-dece80b81270")
+            .qualified("kind", "azure-sql-hyperscale-replica"),
+    };
+    let read = |epoch: Option<&str>| {
+        let place = SourcePartition::InstanceLocal { member: Some(copy.clone()), epoch: epoch.map(str::to_owned) };
+        let mut source = operational_input(database.clone(), place, QUEUES, QUEUES);
+        let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!("one read") };
+        let hidden = HiddenStart { answer: answer.clone(), ran_since: None };
+        snapshot.sources[0] = snapshot.sources[0].clone().with_hidden_start(Some(hidden));
+        source.diagnostic_scope().unwrap()
+    };
+    let (hides, shows) = (read(None), read(Some("startup")));
+    assert_eq!(hides.hidden_start.as_ref().map(|start| &start.answer), Some(&answer));
+    assert_eq!(
+        (shows.native_epoch.as_deref(), &shows.hidden_start),
+        (Some("startup"), &None),
+        "nothing is missing here"
+    );
+
+    for opened_in in [&hides, &shows] {
+        let open = queue_in(opened_in.clone(), QUEUES).unwrap();
+        for next in [&hides, &shows] {
+            assert!(open.is_known_in(next), "from {:?} to {:?}", opened_in.native_epoch, next.native_epoch);
+        }
     }
 }
 
