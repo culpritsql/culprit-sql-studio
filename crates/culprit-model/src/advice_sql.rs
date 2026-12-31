@@ -2499,4 +2499,19 @@ pub(crate) mod tests {
             assert_eq!(for_the_store(|| withheld_number("handle-z")), None);
         });
     }
+
+    /// Whoever reads a replica is told where to run a statement. If this were wrong, they would run a change where nobody can
+    /// write, or go to the primary for a statement that works right there.
+    #[test]
+    fn a_statement_goes_to_the_primary_unless_its_engine_says_that_it_changes_no_data() {
+        let fragments = TEST_FRAGMENTS.changing_no_data(&[SET_FILLFACTOR]);
+        let runs_on_the_primary = |sql: &AdviceSql| fragments.changes_data(sql);
+        assert!(runs_on_the_primary(&AdviceSql::from_fragment(VACUUM_ANALYZE)));
+        assert!(!runs_on_the_primary(&AdviceSql::from_fragment(SET_FILLFACTOR)));
+        let mut with_a_name = AdviceSql::builder();
+        with_a_name.identifier("orders", AdviceIdentifierQuote::Engine).fragment(SET_FILLFACTOR);
+        assert!(!runs_on_the_primary(&with_a_name.build()));
+        let only_a_name = vec![AdvicePart::identifier("orders", AdviceIdentifierQuote::Engine)];
+        assert!(runs_on_the_primary(&AdviceSql::from_parts(only_a_name)), "nobody said that it changes nothing");
+    }
 }

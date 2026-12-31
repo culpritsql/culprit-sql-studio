@@ -133,7 +133,10 @@ pub enum PresentationAspect {
 
 #[cfg(test)]
 mod tests {
-    use super::{PresentationAspect, RefinementDecision, RefinementOutcome};
+    use super::{
+        PresentationAspect, READ_ONLY_SETTING, REPLICA_SETTING, RefinementDecision, RefinementOutcome, Setting,
+        WhereToChange,
+    };
 
     #[test]
     fn a_decision_requires_a_finding_even_when_only_presentation_changed() {
@@ -150,5 +153,25 @@ mod tests {
         assert!(serde_json::from_value::<RefinementDecision>(decision.clone()).is_err());
         decision.as_object_mut().unwrap().remove("finding");
         assert!(serde_json::from_value::<RefinementDecision>(decision).is_err());
+    }
+
+    /// On a replica somebody has to go to the primary. A database that is only set to read-only has no other place, so it has
+    /// to be made writable first.
+    #[test]
+    fn a_fix_says_where_it_works_if_it_does_not_work_here() {
+        let recorded = |names: &[&str]| {
+            let setting = |name: &&str| Setting {
+                name: (*name).into(),
+                value: "on".into(),
+                default_value: None,
+                scope: "database".into(),
+            };
+            WhereToChange::of(&names.iter().map(setting).collect::<Vec<_>>())
+        };
+        assert_eq!(recorded(&[]), None);
+        assert_eq!(recorded(&["max_connections"]), None);
+        assert_eq!(recorded(&["max_connections", REPLICA_SETTING]), Some(WhereToChange::Primary));
+        assert_eq!(recorded(&["max_connections", READ_ONLY_SETTING]), Some(WhereToChange::WritableDatabase));
+        assert_eq!(recorded(&[READ_ONLY_SETTING, REPLICA_SETTING]), Some(WhereToChange::Primary));
     }
 }
