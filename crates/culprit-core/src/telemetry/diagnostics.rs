@@ -366,8 +366,7 @@ impl DiagnosticSignal {
     fn matches_reference(&self, reference: &DiagnosticEvidenceRef) -> bool {
         if let Some(seen) = self.seen_by_read() {
             // Another read of the same kind can show it again. What such a row is about, only the row itself says.
-            return seen.row == reference
-                || later_reads::is_of_the_same_read(&seen.row.native_key, &reference.native_key);
+            return later_reads::is_of_the_same_read(&seen.row.native_key, &reference.native_key);
         }
         match self {
             Self::OriginalObservation { condition, native_key } => {

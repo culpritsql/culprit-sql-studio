@@ -416,6 +416,17 @@ struct TaskRead {
 impl TaskRead {
     /// In this minute one task waits for each of these pages.
     fn at(case: &PopulationCase, intent: &DiagnosticInvestigationIntent, minute: u32, pages: &[u32]) -> Self {
+        Self::of_tasks(case, intent, minute, pages, |_| {})
+    }
+
+    /// The same with something else about each of the tasks.
+    fn of_tasks(
+        case: &PopulationCase,
+        intent: &DiagnosticInvestigationIntent,
+        minute: u32,
+        pages: &[u32],
+        change: impl Fn(&mut PageWaitObservation),
+    ) -> Self {
         let at = |second: &str| format!("2020-01-01T00:{minute:02}:0{second}Z");
         let mut source = case.result(intent);
         source.source = PAGE_WAIT_TARGETS.id.into();
@@ -438,7 +449,8 @@ impl TaskRead {
         let roster = culprit_portable_roster::builtin_roster();
         let owner = crate::test_support::engine(&roster, &source.target.engine());
         let rows = pages.iter().zip(0..).map(|(page, ordinal)| {
-            let page = waiting_task(&case.rows[0].1, *page, at);
+            let mut page = waiting_task(&case.rows[0].1, *page, at);
+            change(&mut page);
             let record = TelemetryRecord::Operational(crate::Observation::engine_sample(
                 page.source.clone(),
                 page.key().unwrap(),
@@ -539,6 +551,24 @@ fn a_page_that_no_task_waits_for_any_more_is_over_after_the_quiet_time_of_every_
         too_soon.last_seen_at = UtcInstant::parse("2020-01-01T00:05:00Z").unwrap();
         assert!(!fits(&too_soon));
     }
+}
+
+/// The tasks of one request take turns, and the newest has often waited for a moment only.
+#[test]
+fn an_incident_about_a_page_goes_on_with_another_task_that_only_begins_to_wait() {
+    let case = PopulationCase::new();
+    let intent = case.intent(0);
+    let opened = TaskRead::at(&case, &intent, 1, &[42]).observe(&case, None, Some(&intent)).checkpoint;
+    let brief = TaskRead::of_tasks(&case, &intent, 17, &[42], |page| {
+        let task = page.task_wait.as_mut().unwrap();
+        (task.execution_context_id, task.wait_duration_ms) = (7, Some(culprit_model::Counter::new(5)));
+    });
+    let alone = brief.observe(&case, None, Some(&intent)).checkpoint;
+    assert!(alone.episodes.is_empty(), "such a wait opens no incident");
+
+    let again = brief.observe(&case, Some(&opened), Some(&intent)).checkpoint;
+    let ([task], [again]) = (opened.episodes.as_slice(), again.episodes.as_slice()) else { panic!("{again:?}") };
+    assert_eq!((&again.id, again.last_seen_at.as_str()), (&task.id, "2020-01-01T00:17:01.2Z"));
 }
 
 /// Whoever opens a saved incident checks its end again. Everything else about these two is right.
