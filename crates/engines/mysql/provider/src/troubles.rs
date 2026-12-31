@@ -90,7 +90,12 @@ fn of_the_server() -> Vec<Trouble> {
         deadlock(&MARIADB_PRODUCT),
         Trouble {
             title: "Channel orders has a stopped applier. Its last SQL error was 1062.",
-            who: &["The channel and its error are known. Which change or setting led to the error isn't confirmed."],
+            who: &[
+                "these logins have changed rows on this server: import.",
+                "read_only is off on this replica",
+                "The login import likely had a part in it.",
+            ],
+            asks: &["mysql.replica-writers"],
             ..trouble("ChannelStopped", "mysql.replication", &PRIMARY_PRODUCT)
         },
         Trouble {

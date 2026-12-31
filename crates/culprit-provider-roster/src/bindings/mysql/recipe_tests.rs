@@ -1,5 +1,7 @@
 use super::*;
-use crate::mysql::captures::{member_log_tests::member_log_question, own_proof};
+use crate::mysql::captures::{
+    member_log_tests::member_log_question, own_proof, replica_writers_tests::replica_writers_question,
+};
 use culprit_core::telemetry::SnapshotInput;
 use culprit_core::telemetry::*;
 use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
@@ -65,6 +67,9 @@ fn foreign_dataset(name: &str) -> SnapshotDataset {
 fn request(recipe: &RecipeDescriptor) -> CollectionRequest {
     if recipe.selector == SourceReadQuestion::Mysql(MysqlQuestion::GroupMemberLog).selector() {
         return CollectionRequest { budget: CollectionBudget::default(), ..member_log_question() };
+    }
+    if recipe.selector == SourceReadQuestion::Mysql(MysqlQuestion::ReplicaWriters).selector() {
+        return CollectionRequest { budget: CollectionBudget::default(), ..replica_writers_question() };
     }
     let selection = match &recipe.selector {
         RecipeSelector::Focused(FocusedRecipeKind::Blocking) => CollectionSelection::focused_blocking(original_focus()),
@@ -239,6 +244,9 @@ fn profiles_reuse_native_caps_and_preserve_every_stricter_caller_dimension() {
     assert!(matches!(log.admission, RecipeAdmission::BuiltinSafety(_)));
     assert_eq!((log.budget.max_queries, log.budget.max_snapshot_rows), (24, 16));
     assert_eq!((log.budget.statement_timeout_ms, log.budget.total_timeout_ms), (1000, 5000));
+    let writers = declarations().into_iter().find(|recipe| recipe.id == "mysql.replica-writers").unwrap();
+    assert_eq!((writers.budget.max_queries, writers.budget.max_snapshot_rows), (20, 8));
+    assert_eq!((writers.budget.statement_timeout_ms, writers.budget.total_timeout_ms), (1000, 5000));
     let group = declarations().into_iter().find(|recipe| recipe.id == "mysql.group-replication").unwrap();
     assert!(matches!(group.admission, RecipeAdmission::BuiltinSafety(_)));
     assert_eq!((group.budget.max_queries, group.budget.max_snapshot_rows), (23, 256));

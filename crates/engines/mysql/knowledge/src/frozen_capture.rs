@@ -6,6 +6,7 @@ use crate::{
     jobs::EventAcquisition,
     member_log::GroupMemberLog,
     native_failures::error_log::MysqlErrorLogSnapshot,
+    replica_writers::ReplicaWriters,
     request_work::MysqlCurrentRequestRead,
     session_memory::SessionMemorySnapshot,
     thread_pool::{MariadbThreadGroup, sessions::ThreadGroupSession},
@@ -15,7 +16,7 @@ use culprit_model::{
 };
 
 use crate::activity::MysqlActivityPoint;
-use culprit_protocol::{DeadlockEvent, EventHistoryDescription, activity::ActivityFrame};
+use culprit_protocol::{DeadlockEvent, EventHistoryDescription, NativeReadContext, activity::ActivityFrame};
 
 pub enum FrozenCapture {
     Blocking(Box<crate::blocking_capture::BlockingCapture>),
@@ -51,6 +52,11 @@ pub enum FrozenCapture {
     MemberLog {
         owner: InstanceCapture,
         log: Box<GroupMemberLog>,
+        coverage: StateSourceCoverage,
+    },
+    ReplicaWriters {
+        execution: NativeReadContext,
+        found: Box<ReplicaWriters>,
         coverage: StateSourceCoverage,
     },
     ScheduledEvents(Box<EventAcquisition>),

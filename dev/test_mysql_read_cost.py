@@ -374,7 +374,7 @@ class WhatTheScriptPutThere(unittest.TestCase):
 
     def test_a_question_has_to_name_who_has_the_lock_and_who_waits_for_it(self):
         there = lambda read, stage="open_case": [one.least for one in mysql.planted(mysql.SIZES["group"], stage)[read]]
-        self.assertEqual([there(read) for read in (*mysql.QUESTIONS, "mysql.group-member-log")], [[1, 1], [2], [1], [1]])
+        self.assertEqual([there(read) for read in (*mysql.QUESTIONS, "mysql.group-member-log")], [[1, 1], [2], [1], [1], [1]])
         self.assertEqual(there("mysql.group-replication", "quiet"), [3], "all members of the group")
 
     def test_the_session_that_locked_a_table_is_in_the_way_without_a_transaction(self):
@@ -400,12 +400,32 @@ class WhatTheScriptPutThere(unittest.TestCase):
         with patch.object(mysql, "workload", return_value=(Trouble("row"), Trouble("wants the row"), None)), \
                 patch.object(mysql, "locked_table", return_value=Trouble("table")), patch.object(mysql, "Sessions", return_value=Trouble("wants the table")), \
                 patch.object(mysql, "Statement", return_value=Trouble("long")), patch.object(mysql, "Watch", return_value=Trouble("watch")), \
-                patch.object(mysql.time, "sleep"):
-            mysql.ask_about_cases(one, lambda name, some, *_, **__: asked.append((name, *some, "row" in there, "table" in there)), mysql.QUESTIONS, 5)
-        blocking, table, long = mysql.QUESTIONS
-        self.assertEqual(asked, [("open_case", blocking, True, False), ("detail", blocking, True, False), ("open_case", table, False, True), ("detail", table, False, True),
-                                 (mysql.TABLE_CASE, blocking, False, True), ("open_case", long, False, False), ("detail", long, False, False)])
+                patch.object(mysql, "StoppedReplica", return_value=Trouble("replica")), patch.object(mysql.time, "sleep"):
+            mysql.ask_about_cases(one, lambda name, some, *_, **__: asked.append((name, *some, *({"row", "table", "replica"} & {*there}))), mysql.QUESTIONS, 5)
+        blocking, table, long, writers = mysql.QUESTIONS
+        self.assertEqual(asked, [("open_case", blocking, "row"), ("detail", blocking, "row"), ("open_case", table, "table"), ("detail", table, "table"),
+                                 (mysql.TABLE_CASE, blocking, "table"), ("open_case", long), ("detail", long), ("open_case", writers, "replica"), ("detail", writers, "replica")])
         self.assertEqual(there, [])
+
+    def test_a_replica_stops_with_a_duplicate_key_and_leaves_nothing_behind(self):
+        for image, words in (("mysql:8.4", ("CHANGE REPLICATION SOURCE TO ", "FOR CHANNEL 'stopped'")), ("mariadb:11.8", ("CHANGE MASTER 'stopped' TO ",))):
+            one, sent = server("small", image), []
+
+            def client(text, *options, **_):
+                sent.append(text)
+                if "BINARY LOG" in text:
+                    return done(1, error="You have an error in your SQL syntax") if "mariadb" in image else done(out="File\tPosition\nsource.000002\t157\n")
+                if "MASTER STATUS" in text:
+                    return done(out="File\tPosition\nsource.000002\t157\n")
+                return done(out="Last_SQL_Errno\n1062\n" if text.startswith("SHOW") else "")
+
+            with patch.object(one, "client", side_effect=client), patch.object(mysql.subprocess, "run") as docker:
+                with mysql.StoppedReplica(one):
+                    copies = next(text for text in sent if text.startswith("CHANGE"))
+                    self.assertTrue(all(word in copies for word in (*words, "'source.000002'", "157")), copies)
+                    self.assertEqual(sum("SET state" in text for text in sent), 20, "the server counts for each login")
+            self.assertIn("RESET", sent[-1])
+            self.assertEqual(docker.call_args.args[0][:3], ["docker", "rm", "--force"])
 
     def test_a_server_that_saw_no_deadlock_stops_the_run(self):
         one = server()

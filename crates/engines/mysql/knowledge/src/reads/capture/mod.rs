@@ -9,6 +9,7 @@ pub mod member_log;
 pub mod paged;
 pub mod progress;
 pub mod recipes;
+pub mod replica_writers;
 pub mod runtime_distributions;
 pub mod settings_profile;
 pub mod thread_pool;

@@ -22,6 +22,7 @@ pub enum ReadKind {
     Jobs,
     Instance(InstanceRead),
     GroupMemberLog,
+    ReplicaWriters,
     CurrentRequestWork,
     Snapshot(MysqlSnapshotKind),
 }
@@ -84,6 +85,7 @@ pub enum CaptureSelection {
     Jobs,
     Instance { identity: SharedResourceIdentity, read: InstanceRead },
     GroupMemberLog(Box<MemberLog>),
+    ReplicaWriters,
     Paged(MysqlSnapshotKind),
 }
 
@@ -99,6 +101,7 @@ impl CaptureSelection {
             | Self::Blocking(_)
             | Self::CurrentRequestWork(_)
             | Self::RuntimeDistributions
+            | Self::ReplicaWriters
             | Self::Jobs
             | Self::Paged(_) => return target.requested_database().map(drop),
         };
@@ -125,6 +128,7 @@ impl CaptureSelection {
             Self::Jobs => ReadKind::Jobs,
             Self::Instance { read, .. } => ReadKind::Instance(*read),
             Self::GroupMemberLog(_) => ReadKind::GroupMemberLog,
+            Self::ReplicaWriters => ReadKind::ReplicaWriters,
             Self::Paged(kind) => ReadKind::Snapshot(*kind),
         }
     }

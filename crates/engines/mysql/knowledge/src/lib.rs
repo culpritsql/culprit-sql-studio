@@ -109,6 +109,7 @@ pub mod member_history;
 pub mod member_log;
 pub mod member_loss;
 pub mod metadata_locks;
+pub mod replica_writers;
 
 pub mod failure_advice;
 pub mod recorded_statements;

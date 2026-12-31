@@ -74,8 +74,8 @@ impl Place {
                 },
                 DiagnosticSourceKind::Provider(ProviderIncidentSource::Mysql(family)) => match family {
                     MysqlIncidentFamily::Group => return Some(Self::Group),
+                    MysqlIncidentFamily::Channels => Self::DatabaseRead,
                     MysqlIncidentFamily::Allocators
-                    | MysqlIncidentFamily::Channels
                     | MysqlIncidentFamily::Digests
                     | MysqlIncidentFamily::GlobalStatus
                     | MysqlIncidentFamily::ThreadPool

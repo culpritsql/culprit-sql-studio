@@ -2,6 +2,7 @@ use super::progress::focus_from_frame;
 use crate::mysql::captures::{
     bind_mysql_frozen,
     member_log_tests::{member_log_capture, member_log_question},
+    replica_writers_tests::{replica_writers_capture, replica_writers_question},
 };
 use culprit_core::{
     blocking::{NativeLockResource, metadata_queue},
@@ -55,13 +56,14 @@ async fn case_of(question: MysqlQuestion, version: &str) -> (FrozenCapture, Coll
     match question {
         MysqlQuestion::MetadataLockContext => held_blocking(version, None).await,
         MysqlQuestion::GroupMemberLog => (member_log_capture("start"), member_log_question()),
+        MysqlQuestion::ReplicaWriters => (replica_writers_capture("start"), replica_writers_question()),
     }
 }
 
 fn servers_with(question: MysqlQuestion) -> &'static [&'static str] {
     match question {
         MysqlQuestion::MetadataLockContext => &["8.4.6", "11.8.9-MariaDB-ubu2404"],
-        MysqlQuestion::GroupMemberLog => &["8.4.6"],
+        MysqlQuestion::GroupMemberLog | MysqlQuestion::ReplicaWriters => &["8.4.6"],
     }
 }
 

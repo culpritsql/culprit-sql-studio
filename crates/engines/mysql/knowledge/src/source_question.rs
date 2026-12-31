@@ -2,9 +2,11 @@
 use crate::{
     capture_dataset::MysqlCaptureDataset,
     facts::MysqlFact,
+    incidents::MysqlChannelFailure,
     member_log::{MEMBER_LOG_SOURCE, MemberLogAnswer},
     member_loss::GroupMemberLoss,
     metadata_locks::queue::{MetadataQueueCandidate, valid_projection},
+    replica_writers::{REPLICA_WRITERS_SOURCE, ReplicaWritersAnswer},
 };
 use culprit_model::{ActivityKey, NativeIdentity, SharedResourceKind, SourceState, i18n::Message, message};
 use culprit_protocol::activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession};
@@ -34,10 +36,13 @@ pub enum MysqlQuestion {
     MetadataLockContext,
     /// What the server logged about a member that its group lacks.
     GroupMemberLog,
+    /// Which logins have changed rows on a replica whose rows aren't its source's.
+    ReplicaWriters,
 }
 
 impl<Row, Read, Focus> OwnQuestions for MysqlFact<Row, Read, Focus> {
-    const QUESTIONS: &'static [MysqlQuestion] = &[MysqlQuestion::MetadataLockContext, MysqlQuestion::GroupMemberLog];
+    const QUESTIONS: &'static [MysqlQuestion] =
+        &[MysqlQuestion::MetadataLockContext, MysqlQuestion::GroupMemberLog, MysqlQuestion::ReplicaWriters];
 
     fn definition(question: MysqlQuestion) -> QuestionDefinition<DatasetFields<MysqlCaptureDataset>> {
         match question {
@@ -66,6 +71,21 @@ impl<Row, Read, Focus> OwnQuestions for MysqlFact<Row, Read, Focus> {
                     without_answer: |why| message!("incident.mysql.group.log.without_answer", why = why),
                 },
             }),
+            MysqlQuestion::ReplicaWriters => QuestionDefinition::Snapshot(SnapshotQuestion {
+                dataset: DatasetFields::Native(MysqlCaptureDataset::ReplicaWriters),
+                rows: SnapshotRows::Restricted,
+                policy: ReadPolicy {
+                    order: 14,
+                    authority: ReadAuthority::Local,
+                    needs_same: SameAs::Run,
+                    source: ReadSource::Selected(REPLICA_WRITERS_SOURCE),
+                    // The server counts on when the channel runs again.
+                    needs_live_episode: false,
+                    prompt: Some(|| message!("incident.mysql.replica_writers.question")),
+                    missing_right: Some(|| message!("incident.mysql.replica_writers.missing_right")),
+                    without_answer: |why| message!("incident.mysql.replica_writers.without_answer", why = why),
+                },
+            }),
         }
     }
 
@@ -89,6 +109,10 @@ pub enum MysqlPrerequisite<Focus> {
     MemberGone {
         loss: Box<GroupMemberLoss>,
     },
+    /// A change of the source didn't fit the rows of the replica.
+    ReplicaDiffers {
+        failure: Box<MysqlChannelFailure>,
+    },
 }
 
 impl<Focus> MysqlPrerequisite<Focus> {
@@ -96,6 +120,7 @@ impl<Focus> MysqlPrerequisite<Focus> {
         match self {
             Self::ObservedMetadataLockWait { .. } => MysqlQuestion::MetadataLockContext,
             Self::MemberGone { .. } => MysqlQuestion::GroupMemberLog,
+            Self::ReplicaDiffers { .. } => MysqlQuestion::ReplicaWriters,
         }
     }
 
@@ -103,14 +128,21 @@ impl<Focus> MysqlPrerequisite<Focus> {
     pub fn waiting_request(&self) -> Option<&Focus> {
         match self {
             Self::ObservedMetadataLockWait { request } => Some(request),
-            Self::MemberGone { .. } => None,
+            Self::MemberGone { .. } | Self::ReplicaDiffers { .. } => None,
         }
     }
 
     pub fn member_loss(&self) -> Option<&GroupMemberLoss> {
         match self {
             Self::MemberGone { loss } => Some(loss),
-            Self::ObservedMetadataLockWait { .. } => None,
+            Self::ObservedMetadataLockWait { .. } | Self::ReplicaDiffers { .. } => None,
+        }
+    }
+
+    pub fn stopped_channel(&self) -> Option<&MysqlChannelFailure> {
+        match self {
+            Self::ReplicaDiffers { failure } => Some(failure),
+            Self::ObservedMetadataLockWait { .. } | Self::MemberGone { .. } => None,
         }
     }
 }
@@ -199,9 +231,10 @@ culprit_protocol::own_answers! {
     pub enum MysqlAnswer to MysqlQuestion {
         MetadataLockContext(MetadataLockContextAnswer) => MetadataLockContext,
         GroupMemberLog(MemberLogAnswer) => GroupMemberLog,
+        ReplicaWriters(ReplicaWritersAnswer) => ReplicaWriters,
     }
     {
-        /// One is about a request that waits for a lock, and the other about a member of the group.
+        /// They are about a request that waits for a lock, a member of the group and the rows of a replica.
         fn came_too_late(&self) -> bool {
             false
         }
@@ -211,17 +244,18 @@ culprit_protocol::own_answers! {
         }
 
         fn history(&self) -> Vec<Message> {
-            vec![match self {
-                Self::MetadataLockContext(_) => crate::incident_history::metadata_lock_context(),
-                Self::GroupMemberLog(answer) => answer.words(),
-            }]
+            match self {
+                Self::MetadataLockContext(_) => vec![crate::incident_history::metadata_lock_context()],
+                Self::GroupMemberLog(answer) => vec![answer.words()],
+                Self::ReplicaWriters(answer) => answer.words(),
+            }
         }
 
-        /// The answer about a member has what the log said.
+        /// The others have what the server said.
         fn without_capture(&self) -> Option<Message> {
             match self {
                 Self::MetadataLockContext(_) => Some(crate::incident_history::missing_metadata_lock_context()),
-                Self::GroupMemberLog(_) => None,
+                Self::GroupMemberLog(_) | Self::ReplicaWriters(_) => None,
             }
         }
     }

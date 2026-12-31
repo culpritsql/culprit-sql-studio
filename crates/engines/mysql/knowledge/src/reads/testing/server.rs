@@ -15,7 +15,7 @@ use crate::{
         },
         session::{Rec, VERSION_SQL, Value},
     },
-    request_work, thread_pool, workload,
+    replica_writers, request_work, thread_pool, workload,
 };
 use culprit_model::{UtcInstant, resources::LowSequenceHeadroom};
 
@@ -195,6 +195,8 @@ impl Server {
             }
             _ if sql == error_log::query() => self.failures(at),
             _ if sql == member_log::query() => self.removals(at),
+            // Somebody wrote to the replica, and so the source's row was there already.
+            replica_writers::LOGINS_SQL => vec![Rec::from_values(vec![("login", "import".into())])],
             _ if sql.contains("SHOW GLOBAL ") => self.variables(sql, at),
             _ if sql == activity::consumers_query(false) => consumers(true),
             // A new server records no stages.
@@ -310,6 +312,8 @@ impl Server {
         };
         Some(match name {
             "max_connections" => "151".into(),
+            "read_only" => if self.is_replica { "ON" } else { "OFF" }.into(),
+            "super_read_only" if self.flavor() == Flavor::Mysql => "OFF".into(),
             operations::REFUSALS => self.count("ConnectionRefusals", at).to_string(),
             "wsrep_local_cert_failures" => self.count("ReplicationMemberChange", at).to_string(),
             operations::FLUSH_AGE | "Uptime" => at.up.to_string(),

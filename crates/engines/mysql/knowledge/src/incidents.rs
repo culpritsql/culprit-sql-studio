@@ -22,6 +22,7 @@ use crate::{
     diagnostic_incident::MysqlDiagnosticIncident,
     galera::{MARIADB_GALERA_SOURCE, MARIADB_SERVER_UID_NAMESPACE},
     group_replication::MYSQL_GROUP_REPLICATION_SOURCE,
+    replica_writers::{DUPLICATE_KEY, MISSING_ROW},
     replication_trends::{ChannelMeasurements, ChannelUnit, channel_name, owns_channel_capture},
 };
 
@@ -186,7 +187,7 @@ impl DeclaredCase for MysqlChannelFailure {
     const KIND: CaseKind<Self> = CaseKind {
         of: TroubleOf::Server,
         opened_by: &[Opener::Read("mysql.replication", First::All("The server shows every channel that it has."))],
-        asks: Asks::OwnReport,
+        asks: Asks::Reads(&["mysql.replica-writers"]),
         limit: IncidentLimit::Once("the replica gets no more changes"),
         responsible: crate::who::CHANNEL,
         names: &[
@@ -291,8 +292,8 @@ impl MysqlChannelFailure {
 
     fn next_step(&self) -> Message {
         match (self.receiver, self.applier) {
-            (_, Some(1062)) => message!("incident.native.channel.duplicate"),
-            (_, Some(1032)) => message!("incident.native.channel.missing"),
+            (_, Some(DUPLICATE_KEY)) => message!("incident.mysql.channel.duplicate"),
+            (_, Some(MISSING_ROW)) => message!("incident.mysql.channel.missing"),
             (Some(REFUSED), _) => message!("incident.native.channel.denied"),
             _ => message!("incident.native.channel.next"),
         }

@@ -226,6 +226,8 @@ impl<'a> Culprits<'a> {
             let can_only_be_in_the_row = |suspect: &&Suspect| match suspect {
                 // Whoever works for a job or for maintenance is a session, and the polls find it.
                 Suspect::Part(_, PartEvidence::RanAsParticipant) => false,
+                // A further question can find what likely had a part.
+                Suspect::Part(_, PartEvidence::Likely) => asks == Some(Asks::OwnReport),
                 Suspect::Part(..) => true,
                 // The polls show who had a lock, also for a record that says only who didn't get it.
                 _ if is_about_a_lock && had_the_lock(suspect) => false,

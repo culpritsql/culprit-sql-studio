@@ -13,7 +13,7 @@ use culprit_protocol::{
     ActivityCondition, CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, QueryIdGeneration,
     own_followups::{
         AnswersQuestion, AskedSessions, FollowupCapture, FollowupCause, FollowupHost, FollowupIncident, FollowupRecord,
-        FoundRequest, ShowsIncident, ShowsSignal, StartsFrom,
+        FoundRequest, RecordsIncident, ShowsIncident, ShowsSignal, StartsFrom,
     },
     own_rows::Lends,
     secondary_recovery::SecondaryRecovery,
@@ -154,6 +154,19 @@ where
             return None;
         };
         incident.into()
+    }
+}
+
+impl<Own: Clone + 'static> RecordsIncident<Own, TelemetryRecord> for CollectionDescription
+where
+    for<'a> Option<&'a Own>: From<&'a EngineIncident>,
+{
+    fn recorded_incident(&self, record: &TelemetryRecord) -> Option<Own> {
+        let condition = DiagnosticOriginalCondition::from_record(self, record)?;
+        let DiagnosticOriginalCondition::Provider { incident: ProviderIncident::Engine(incident) } = &condition else {
+            return None;
+        };
+        Option::<&Own>::from(incident).cloned()
     }
 }
 

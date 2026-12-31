@@ -7,7 +7,7 @@ use super::{
     runtime::Runtime,
     source_reads::{
         answered_gateways, group_members, log_rates, node_work, output_grants, query_history, statement_plans,
-        subscription_writers, temporary, that_answers, transaction_metadata, workers,
+        stopped_replicas, subscription_writers, temporary, that_answers, transaction_metadata, workers,
     },
     support::{Frame, Harness, boxed},
 };
@@ -33,6 +33,7 @@ pub(super) fn incidents_that_ask(question: SourceReadQuestion) -> Vec<LocalBoxFu
         Mysql(MysqlQuestion::MetadataLockContext) => boxed(|| async move { from(metadata_lock(question).await).await }),
         Mysql(MysqlQuestion::GroupMemberLog) => boxed(|| async move { from(group_members::fixture().await).await }),
         Yugabyte(YugabyteQuestion::NodeWork) => boxed(|| async move { from(node_work::fixture().await).await }),
+        Mysql(MysqlQuestion::ReplicaWriters) => boxed(|| async move { from(stopped_replicas::fixture().await).await }),
         Mssql(question) => match question {
             MssqlQuestion::CompilationHistory => {
                 return vec![

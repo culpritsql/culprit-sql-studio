@@ -17,7 +17,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     CollectionStatus, CollectionSubject, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, OutboxLimits,
-    collector_fleet::ActivityPolicy,
+    collector_fleet::{ActivityPolicy, MissingIdentity},
 };
 use std::{
     collections::BTreeMap,
@@ -352,7 +352,7 @@ impl Captured {
         for stage in incident.source_reads.iter() {
             let Some(row) = row(&stage.focus.basis) else { continue };
             let question = stage.focus.question;
-            let execution = SourceReadExecutionScope::from_context(question, &source.source_read_context()?)?;
+            let execution = SourceReadExecutionScope::from_context(question, &place_of(source)?)?;
             let plan = incident.plan_source_read_for_execution(&stage.focus, source, row, &execution)?;
             if let DiagnosticFocusPlan::Ready(focus) = plan
                 && let DiagnosticFocus::SourceRead { focus } = *focus
@@ -370,6 +370,17 @@ impl Captured {
         let ordinal = self.records[..index].iter().filter(|prior| prior.record.stream() == row.record.stream()).count();
         DiagnosticEvidenceRef::from_export(self.source()?, &self.manifest_sha256, row, ordinal as u32)
     }
+}
+
+/// The server that a question goes to. The rows of a read can leave out whether it lets clients write. The collector knows
+/// that from its poll of the same server, and here the read itself says it.
+fn place_of(source: &CollectionDescription) -> Result<NativeReadContext> {
+    let of_rows = source.source_read_context()?;
+    let of_read = source.observation.snapshot_acquisition_context();
+    Ok(match of_read.filter(|_| of_rows.missing_part() == Some(MissingIdentity::Role)) {
+        Some(of_read) => of_read.clone(),
+        None => of_rows,
+    })
 }
 
 fn bounded_read(path: &Path, limit: usize) -> Result<Vec<u8>> {

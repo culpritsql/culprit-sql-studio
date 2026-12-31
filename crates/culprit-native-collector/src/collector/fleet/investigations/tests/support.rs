@@ -594,6 +594,9 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                             SourceReadQuestion::Yugabyte(YugabyteQuestion::NodeWork) => {
                                 super::source_reads::node_work::frame(focus, execution)
                             }
+                            SourceReadQuestion::Mysql(MysqlQuestion::ReplicaWriters) => {
+                                super::source_reads::stopped_replicas::frame(focus, execution)
+                            }
                             SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors) => {
                                 super::source_reads::temporary::frame(focus, execution)
                             }

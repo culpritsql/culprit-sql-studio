@@ -105,6 +105,11 @@ pub trait ShowsIncident<Own> {
     fn own_incident(&self) -> Option<&Own>;
 }
 
+/// A capture with a row that shows by itself an incident which an engine finds.
+pub trait RecordsIncident<Own, Record> {
+    fn recorded_incident(&self, record: &Record) -> Option<Own>;
+}
+
 pub trait FollowupIncident<Host: FollowupHost> {
     /// The row that opened it.
     fn first(&self) -> &DiagnosticEvidenceRef;

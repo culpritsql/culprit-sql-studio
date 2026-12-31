@@ -19,7 +19,7 @@ use crate::{
         member_expression,
         native::{self, activity::client_waits},
     },
-    request_work, session_memory as memory, thread_pool as pool, workload,
+    replica_writers as writers, request_work, session_memory as memory, thread_pool as pool, workload,
 };
 use culprit_model::Result;
 
@@ -171,6 +171,16 @@ pub(super) fn member_log(_: &ReadDeclaration, _: Server<'_>) -> Statements {
     let mut statements = instance_context(log::CONTEXT_SQL, Flavor::Mysql);
     statements.push(crate::member_log::query());
     Ok(statements)
+}
+
+pub(super) fn replica_writers(_: &ReadDeclaration, server: Server<'_>) -> Statements {
+    Ok(vec![
+        instance::connection_context_sql(),
+        server.started_member(),
+        SHOW_GRANTS_SQL.into(),
+        writers::LOGINS_SQL.into(),
+        writers::WHO_MAY_WRITE_SQL.into(),
+    ])
 }
 
 pub(super) fn session_memory(_: &ReadDeclaration, _: Server<'_>) -> Statements {

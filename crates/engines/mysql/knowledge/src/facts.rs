@@ -18,6 +18,7 @@ use crate::{
     member_log::{GroupMemberLog, MEMBER_LOG_SOURCE},
     metadata_locks::MetadataLockContextDescription,
     native_failures::error_log::{MysqlErrorLogObservation, MysqlErrorLogSnapshot},
+    replica_writers::{REPLICA_WRITERS_SOURCE, ReplicaWriters},
     request_work::MysqlCurrentRequestWorkObservation,
     session_memory::{SessionMemoryObservation, SessionMemorySnapshot},
     source_question::MysqlQuestion,
@@ -58,6 +59,7 @@ pub enum MysqlFact<Row, Read, Focus> {
     /// What a read was asked, if the question alone says it.
     SourceQuestion(MysqlQuestion),
     GroupMemberLog(Box<GroupMemberLog>),
+    ReplicaWriters(Box<ReplicaWriters>),
     ThreadGroupSession(Box<ThreadGroupSession>),
 }
 
@@ -147,6 +149,7 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
             Self::MysqlGroupReplication(point) => point.source(),
             Self::MariadbGalera(point) => point.source(),
             Self::GroupMemberLog(_) => MEMBER_LOG_SOURCE,
+            Self::ReplicaWriters(_) => REPLICA_WRITERS_SOURCE,
             Self::ThreadGroupSession(_) => sessions::SOURCE,
             _ => return Err(crate::invalid()),
         };
@@ -162,6 +165,7 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
             Self::SessionMemory(obs) => obs.key(),
             Self::CurrentRequestWork(point) => point.key(),
             Self::GroupMemberLog(log) => log.key(),
+            Self::ReplicaWriters(found) => found.key(),
             Self::ThreadGroupSession(session) => Ok(session.key().into()),
             _ => Err(crate::invalid()),
         }
@@ -178,6 +182,7 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
             Self::MysqlScheduledEvent(_)
             | Self::MysqlGroupReplication(_)
             | Self::GroupMemberLog(_)
+            | Self::ReplicaWriters(_)
             | Self::MariadbGalera(_)
             | Self::SessionMemory(_) => {}
             // What a read was asked. The request in it comes from a row that is already in the archive.
@@ -242,6 +247,10 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
         if let Self::GroupMemberLog(log) = self { Some(log) } else { None }
     }
 
+    pub fn replica_writers(&self) -> Option<&ReplicaWriters> {
+        if let Self::ReplicaWriters(found) = self { Some(found) } else { None }
+    }
+
     pub fn thread_group_session(&self) -> Option<&ThreadGroupSession> {
         if let Self::ThreadGroupSession(session) = self { Some(session) } else { None }
     }
@@ -267,6 +276,7 @@ impl<Row, Read, Focus> culprit_protocol::SamplePayload for MysqlFact<Row, Read, 
             | Self::MysqlGroupReplication(_)
             | Self::MariadbGalera(_)
             | Self::GroupMemberLog(_)
+            | Self::ReplicaWriters(_)
             | Self::ThreadGroupSession(_)
             | Self::SessionMemory(_) => MeasurementScope::Server,
             _ => MeasurementScope::Database,
@@ -282,6 +292,7 @@ impl<Row, Read, Focus> culprit_protocol::SamplePayload for MysqlFact<Row, Read, 
             Self::SessionMemory(obs) => obs.source == source && obs.is_valid(),
             Self::CurrentRequestWork(point) => point.is_valid(),
             Self::GroupMemberLog(log) => source == MEMBER_LOG_SOURCE && log.is_valid(),
+            Self::ReplicaWriters(found) => source == REPLICA_WRITERS_SOURCE && found.is_valid(),
             Self::ThreadGroupSession(session) => source == sessions::SOURCE && session.is_valid(),
             _ => false,
         }

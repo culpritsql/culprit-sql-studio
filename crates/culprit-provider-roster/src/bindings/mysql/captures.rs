@@ -38,6 +38,7 @@ use culprit_protocol::{
 };
 
 const MEMBER_LOG: SourceReadQuestion = SourceReadQuestion::Mysql(MysqlQuestion::GroupMemberLog);
+const REPLICA_WRITERS: SourceReadQuestion = SourceReadQuestion::Mysql(MysqlQuestion::ReplicaWriters);
 
 pub fn prepare_mysql_capture(request: &CollectionRequest) -> Result<(CaptureSelection, CollectionRequest)> {
     request.validate()?;
@@ -69,6 +70,7 @@ fn mysql_read_selector(kind: ReadKind) -> culprit_core::telemetry::RecipeSelecto
         ReadKind::Blocking => RecipeSelector::Focused(FocusedRecipeKind::Blocking),
         ReadKind::MetadataLocks => SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext).selector(),
         ReadKind::GroupMemberLog => MEMBER_LOG.selector(),
+        ReadKind::ReplicaWriters => REPLICA_WRITERS.selector(),
         ReadKind::CurrentRequestWork => RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork),
         ReadKind::Activity
         | ReadKind::DeadlockHistory
@@ -361,6 +363,12 @@ pub fn bind_mysql_frozen(capture: FrozenCapture, request: &CollectionRequest) ->
             let description = culprit_core::adapter_capture::read_description(focus, MEMBER_LOG, context, coverage)?;
             Ok(FrozenObservation { description, records: vec![instance_record(MysqlFact::GroupMemberLog(log))?] })
         }
+        FrozenCapture::ReplicaWriters { execution, found, coverage } => {
+            let focus = request.selection.captured_read(&execution, None)?;
+            let asked = culprit_core::adapter_capture::read_description;
+            let description = asked(focus, REPLICA_WRITERS, execution, coverage)?;
+            Ok(FrozenObservation { description, records: vec![instance_record(MysqlFact::ReplicaWriters(found))?] })
+        }
         FrozenCapture::ScheduledEvents(acquisition) => {
             let bound = bind_event_acquisition(*acquisition)?;
             bound.check_complete_wire(&request.budget)?;
@@ -465,6 +473,8 @@ fn instance_record(fact: FactIn<Observation>) -> Result<TelemetryRecord> {
 
 #[cfg(test)]
 pub(crate) mod member_log_tests;
+#[cfg(test)]
+pub(crate) mod replica_writers_tests;
 #[cfg(test)]
 pub(crate) mod replication_tests;
 #[cfg(test)]

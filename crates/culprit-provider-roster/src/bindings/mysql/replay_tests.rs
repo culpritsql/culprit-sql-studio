@@ -355,8 +355,20 @@ const ONLY_IN: [(&str, Flavor); 4] = [
 /// The script that measures what a question costs gets it the same way.
 #[tokio::test]
 async fn an_open_incident_asks_what_its_engine_declares_for_it() {
-    let declared = DECLARED.iter().find(|declared| declared.id == "mysql.group-replication").unwrap();
-    let server = Server { version: "8.4.13", is_replica: false, troubles: Troubles::Every };
+    assert_eq!(
+        asked_after("mysql.group-replication", false).await,
+        [("GroupMemberGone", "mysql.group-member-log".into())].into()
+    );
+    assert_eq!(
+        asked_after("mysql.replication", true).await,
+        [("ChannelStopped", "mysql.replica-writers".into())].into()
+    );
+}
+
+/// The incidents that open with this read, and the reads that they ask for.
+async fn asked_after(read: &str, is_replica: bool) -> BTreeSet<(&'static str, String)> {
+    let declared = DECLARED.iter().find(|declared| declared.id == read).unwrap();
+    let server = Server { version: "8.4.13", is_replica, troubles: Troubles::Every };
     let (request, mut captures) = (request(declared, &server), OwnedCaptures::new().unwrap());
     let reads = Reads { host: Host { server, is_approved: true }, kind: declared.kind, last: LastRead::default() };
     let mut asked = BTreeSet::new();
@@ -371,7 +383,7 @@ async fn an_open_incident_asks_what_its_engine_declares_for_it() {
             }
         }
     }
-    assert_eq!(asked, [("GroupMemberGone", "mysql.group-member-log".into())].into());
+    asked
 }
 
 /// The incidents that open with these reads, or why there is no answer.

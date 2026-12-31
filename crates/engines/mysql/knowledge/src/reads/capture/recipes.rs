@@ -11,6 +11,7 @@ use super::{
     paged,
     profile::Approved,
     progress,
+    replica_writers::ReplicaWritersRead,
     runtime_distributions::RuntimeDistributions,
     settings_profile, thread_pool,
     thread_pool::ThreadPool,
@@ -81,6 +82,7 @@ reads! {
     "mysql.session-memory", 1, Investigation, [Instance(InstanceRead::SessionMemory)], Approved::NONE, SessionMemory::budget, rights::INSTRUMENTS, statements::session_memory;
     "mysql.group-replication", 2, Baseline, [Instance(InstanceRead::GroupReplication)], Approved::MYSQL, GroupReplication::budget, rights::INSTRUMENTS, statements::group_replication;
     "mysql.group-member-log", 1, Investigation, [ReadKind::GroupMemberLog], Approved::MYSQL_ERROR_LOG, MemberLog::budget, rights::INSTRUMENTS, statements::member_log;
+    "mysql.replica-writers", 1, Investigation, [ReadKind::ReplicaWriters], Approved::NONE, ReplicaWritersRead::budget, rights::INSTRUMENTS, statements::replica_writers;
     "mariadb.galera", 1, Baseline, [Instance(InstanceRead::Galera)], Approved::MARIADB, Galera::budget, rights::OPEN, statements::galera;
     "mariadb.thread-pool", 2, Baseline, [Instance(InstanceRead::ThreadPool)], Approved::MARIADB, ThreadPool::budget, rights::PROCESS, statements::thread_pool;
     "mysql.jobs", 1, Investigation, [ReadKind::Jobs], Approved::NONE, ScheduledEvents::budget, rights::EVENTS, statements::jobs;

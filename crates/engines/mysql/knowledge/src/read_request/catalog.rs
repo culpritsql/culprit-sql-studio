@@ -56,6 +56,7 @@ impl ReadKind {
             | Self::DeadlockHistory
             | Self::CurrentRequestWork
             | Self::RuntimeDistributions
+            | Self::ReplicaWriters
             | Self::Jobs
             | Self::Snapshot(_) => RecipeSubject::Database,
         }
@@ -73,6 +74,9 @@ impl ReadKind {
             Self::Instance(read) => TelemetryCollection::Snapshot(read.dataset()),
             Self::GroupMemberLog => {
                 TelemetryCollection::Snapshot(DatasetFields::Native(MysqlCaptureDataset::GroupMemberLog.into()))
+            }
+            Self::ReplicaWriters => {
+                TelemetryCollection::Snapshot(DatasetFields::Native(MysqlCaptureDataset::ReplicaWriters.into()))
             }
             Self::Snapshot(kind) => TelemetryCollection::Snapshot(kind.dataset()),
         }

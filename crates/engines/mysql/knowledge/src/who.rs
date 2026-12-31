@@ -8,6 +8,7 @@ use culprit_protocol::derived_diagnosis::responsibility::{PartEvidence, Responsi
 pub const CHANNEL: Responsibility = Responsibility::OneOf {
     who: &[
         Suspect::Part(DerivedPartKind::Login, PartEvidence::EngineReported),
+        Suspect::Part(DerivedPartKind::Login, PartEvidence::Likely),
         Suspect::Part(DerivedPartKind::Setting, PartEvidence::Likely),
     ],
     unknown: || message!("who.mysql.channel"),

@@ -53,6 +53,10 @@ impl ReadKind {
                 let asked = MemberLogRequest::about(loss).ok_or_else(invalid)?;
                 Ok(CaptureSelection::GroupMemberLog(Box::new(MemberLog { server: resource.clone(), asked })))
             }
+            (Self::ReplicaWriters, CollectionSelection::SourceRead { focus, .. }) => {
+                own_proof(focus).and_then(MysqlPrerequisite::stopped_channel).ok_or_else(invalid)?;
+                Ok(CaptureSelection::ReplicaWriters)
+            }
             (Self::CurrentRequestWork, _) => {
                 let focus = selection.database_request_focus(DatasetFields::CurrentRequestWork).ok_or_else(invalid)?;
                 if !focus.is_valid()

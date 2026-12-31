@@ -70,6 +70,9 @@ fn export_engine_declarations() {
     crate::member_log::MemberLogAnswer::export(&config).unwrap();
     crate::member_log::MemberLogEntry::export(&config).unwrap();
     crate::member_log::MemberLogEvent::export(&config).unwrap();
+    crate::replica_writers::ReplicaClientWrites::export(&config).unwrap();
+    crate::replica_writers::ReplicaWriters::export(&config).unwrap();
+    crate::replica_writers::ReplicaWritersAnswer::export(&config).unwrap();
     crate::member_loss::GroupListRead::export(&config).unwrap();
     crate::member_loss::GroupMemberLoss::export(&config).unwrap();
     crate::replication_reports::galera::GaleraOrigin::export(&config).unwrap();

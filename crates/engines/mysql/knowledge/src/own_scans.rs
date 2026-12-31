@@ -78,7 +78,9 @@ where
                     | MysqlCaptureDataset::GroupReplication
                     | MysqlCaptureDataset::ThreadPool
                     | MysqlCaptureDataset::GroupMemberLog => ScanUse::NotCollected,
-                    MysqlCaptureDataset::SessionMemory => ScanUse::EvidenceOnly(EvidenceUse::Incidents),
+                    MysqlCaptureDataset::SessionMemory | MysqlCaptureDataset::ReplicaWriters => {
+                        ScanUse::EvidenceOnly(EvidenceUse::Incidents)
+                    }
                     MysqlCaptureDataset::RuntimeDistributions => ScanUse::EvidenceOnly(EvidenceUse::Report),
                 },
             },

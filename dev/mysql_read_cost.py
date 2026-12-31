@@ -47,19 +47,19 @@ READS = ("mysql.activity", "mysql.deadlock-history", "mysql.statement-counters",
 # Those that only one of the two products has.
 OWN_READS = {"mysql": ("mysql.native-failures", "mysql.group-replication"), "mariadb": ("mariadb.galera", "mariadb.thread-pool")}
 # These need the name of a session or a member, so the collector asks them about an open incident. The script makes the trouble.
-QUESTIONS = ("mysql.blocking", "mysql.metadata-lock-context", "mysql.current-request-work")
+QUESTIONS = ("mysql.blocking", "mysql.metadata-lock-context", "mysql.current-request-work", "mysql.replica-writers")
 GROUP_READS = ("mysql.group-replication", "mysql.group-member-log")
 # These look into files. All others only ask what the server has in its memory anyway.
 CATALOGS = ("mysql.tables", "mysql.indexes", "mysql.sequences")
 # `digests` are the statements that the server knows apart, and `places` how many it has room for. By default it's 10,000 or fewer. Each
 # table has a column that counts by itself. `log` is the number of lines in the error log. The last two sizes are for what needs other
-# options of the server, and for its reads only. MariaDB is one member of a Galera cluster there and has a pool of threads, and MySQL is
+# options of the server, and for its reads only. `logins` have changed rows, because the server counts that for each. MariaDB is one member of a Galera cluster there and has a pool of threads, and MySQL is
 # one of three members of a group.
 SIZES = {
-    "small": dict(tables=100, digests=500, places=10000, sessions=20, others=100, waiting=4, connections=151, channels=2, log=200, memory_gb=4, answers=True),
-    "medium": dict(tables=2000, digests=9000, places=10000, sessions=200, others=1000, waiting=40, connections=1500, channels=6, log=5000, memory_gb=4),
-    "large": dict(tables=10000, digests=45000, places=50000, sessions=1000, others=4000, waiting=200, connections=5500, channels=30, log=30000, memory_gb=8),
-    "sequences": dict(tables=20000, digests=500, places=10000, sessions=20, others=100, waiting=4, connections=151, channels=0, log=200, memory_gb=4),
+    "small": dict(tables=100, digests=500, places=10000, sessions=20, others=100, waiting=4, connections=151, channels=2, log=200, memory_gb=4, logins=20, answers=True),
+    "medium": dict(tables=2000, digests=9000, places=10000, sessions=200, others=1000, waiting=40, connections=1500, channels=6, log=5000, memory_gb=4, logins=200),
+    "large": dict(tables=10000, digests=45000, places=50000, sessions=1000, others=4000, waiting=200, connections=5500, channels=30, log=30000, memory_gb=8, logins=1000),
+    "sequences": dict(tables=20000, digests=500, places=10000, sessions=20, others=100, waiting=4, connections=151, channels=0, log=200, memory_gb=4, logins=20),
     "cluster": dict(tables=100, digests=500, places=10000, sessions=1000, waiting=200, connections=1500, channels=0, log=200, memory_gb=8,
                     groups=128, product="mariadb", reads=OWN_READS["mariadb"], answers=True),
     "group": dict(tables=100, digests=500, places=10000, sessions=20, waiting=4, connections=151, channels=0, log=30000, memory_gb=4,
@@ -178,6 +178,8 @@ def planted(size, stage, product="mysql"):
                            Planted("mysql-blocking", asked, "session that waits", sessions(waits), even_if_cut=True)],
         "mysql.metadata-lock-context": [Planted("mysql-metadata-lock-context", 2 * asked, "sessions at the locked table", sessions(lambda _: True))],
         "mysql.current-request-work": [Planted("mysql-current-request-work", asked, "request")],
+        # Those with the most rows come first, and the answer says so if it has no room for more.
+        "mysql.replica-writers": [Planted("mysql-replica-writers", asked, "login that changed rows", rows_with(None, r'"app_\d+"'), even_if_cut=True)],
         "mysql.group-member-log": [Planted("mysql-group-member-log", int(stage == "open_case"), "member that left", rows_with(None, '"removed"'))],
         "mariadb.galera": [Planted("mariadb-galera", int("groups" in size), "member")],
         # A group that takes its work isn't in the list.
@@ -953,6 +955,74 @@ class ClusterMember:
         subprocess.run(["docker", "rm", "--force", "--volumes", self.name], check=False, stdout=subprocess.DEVNULL)
 
 
+class StoppedReplica:
+    """The measured server copies the changes of a second one, and has a row already that this one adds. So the copy stops with a duplicate key.
+    Before that, many logins have changed rows on the measured server itself."""
+
+    PORT, CHANNEL, DUPLICATE_KEY = 3399, "stopped", "1062"
+
+    def __init__(self, server):
+        self.server, self.name, self.is_mysql = server, f"{server.name}-source", server.product == "mysql"
+
+    def source(self, text):
+        return self.server.sql(text, f"--port={self.PORT}")
+
+    def end_of_its_log(self):
+        """From here on the replica copies. MySQL 8.4 asks for it with other words than those before it and MariaDB."""
+        said = self.server.client("SHOW BINARY LOG STATUS;", f"--port={self.PORT}")
+        now = table(said.stdout if said.returncode == 0 else self.source("SHOW MASTER STATUS;"))[0]
+        return now["FILE"], int(now["POSITION"])
+
+    def let_logins_change_rows(self):
+        """Each changes a few hundred rows, one after the other in tables of their own, so nobody waits for anybody."""
+        names = [f"app_{number}" for number in range(self.server.size["logins"])]
+        self.server.sql("\n".join(f"CREATE USER '{name}'@'%' IDENTIFIED BY '{self.server.password}'; GRANT SELECT, UPDATE ON {DATABASE}.* TO '{name}'@'%';" for name in names))
+        # The script itself uses the tables with lower numbers.
+        change = lambda place: f"UPDATE t_{31 + place % 70} SET state = 1 - state;" * 20
+        with ThreadPoolExecutor(read_cost.PROCESSORS) as sessions:
+            changed = list(sessions.map(lambda place: self.server.client(change(place), f"--user={names[place]}"), range(len(names))))
+        if failed := [one.stderr for one in changed if one.returncode]:
+            raise RuntimeError(f"{len(failed)} logins couldn't change rows: {self.server.redacted(failed[0])}")
+
+    def __enter__(self):
+        server = self.server
+        self.let_logins_change_rows()
+        subprocess.run(["docker", "run", "--detach", "--name", self.name, "--network", f"container:{server.name}", "--memory", "2g", "-e", "MYSQL_ROOT_PASSWORD",
+                        "-e", f"MYSQL_DATABASE={DATABASE}", server.image, "--log-bin=source", "--server-id=2", f"--port={self.PORT}", *(["--mysqlx=OFF"] if self.is_mysql else [])],
+                       check=True, stdout=subprocess.DEVNULL, env={**os.environ, "MYSQL_ROOT_PASSWORD": server.password})
+        try:
+            there = lambda: server.client("SELECT 1;", f"--port={self.PORT}").returncode == 0
+            server.wait_for(while_it_runs(self.name, there), "the source of the replica")
+            copied = "CREATE TABLE copied(id INT PRIMARY KEY);"
+            self.source(copied)
+            server.sql(f"{copied} INSERT INTO copied VALUES (1);")
+            file, position = self.end_of_its_log()
+            if self.is_mysql:
+                server.sql(f"CHANGE REPLICATION SOURCE TO SOURCE_HOST='127.0.0.1', SOURCE_PORT={self.PORT}, SOURCE_USER='root', SOURCE_PASSWORD='{server.password}', "
+                           f"SOURCE_LOG_FILE='{file}', SOURCE_LOG_POS={position}, GET_SOURCE_PUBLIC_KEY=1 FOR CHANNEL '{self.CHANNEL}'; START REPLICA FOR CHANNEL '{self.CHANNEL}';")
+            else:
+                server.sql(f"CHANGE MASTER '{self.CHANNEL}' TO MASTER_HOST='127.0.0.1', MASTER_PORT={self.PORT}, MASTER_USER='root', MASTER_PASSWORD='{server.password}', "
+                           f"MASTER_LOG_FILE='{file}', MASTER_LOG_POS={position}; START SLAVE '{self.CHANNEL}';")
+            self.source("INSERT INTO copied VALUES (1);")
+            server.wait_for(lambda: self.error() == self.DUPLICATE_KEY, "a replica that has stopped")
+        except (RuntimeError, TimeoutError):
+            server.show(["docker", "logs", "--tail", "40", self.name])
+            self.__exit__()
+            raise
+        return self
+
+    def error(self):
+        asks = f"SHOW REPLICA STATUS FOR CHANNEL '{self.CHANNEL}';" if self.is_mysql else f"SHOW SLAVE '{self.CHANNEL}' STATUS;"
+        return table(self.server.sql(asks))[0]["LAST_SQL_ERRNO"]
+
+    def __exit__(self, *_):
+        subprocess.run(["docker", "rm", "--force", "--volumes", self.name], check=False, stdout=subprocess.DEVNULL)
+        forgets = (f"STOP REPLICA FOR CHANNEL '{self.CHANNEL}'; RESET REPLICA ALL FOR CHANNEL '{self.CHANNEL}';" if self.is_mysql
+                   else f"STOP SLAVE '{self.CHANNEL}'; RESET SLAVE '{self.CHANNEL}' ALL;")
+        # It may have stopped before there was a channel.
+        self.server.client(forgets)
+
+
 class StalledGroup:
     """One group of the thread pool computes, and others wait behind it for a thread that the pool may not start. Whoever connects next comes
     into another group, for as many connections as there are groups."""
@@ -1051,6 +1121,10 @@ def ask_about_cases(server, stage, reads, rounds):
             if "mysql.blocking" in reads:
                 stage(TABLE_CASE, ["mysql.blocking"], 1, polls=CASE_POLLS, answers=True)
         ask("mysql.current-request-work", started, LONG_REQUEST_SECONDS)
+    if "mysql.replica-writers" in reads:
+        # For each login the server also goes over the sessions that are there now.
+        with Sessions(server, "idle", "SELECT SLEEP(86400)", server.size["sessions"]), StoppedReplica(server):
+            ask("mysql.replica-writers", time.monotonic(), 0)
 
 
 def measure_group(server, stage, reads, rounds):

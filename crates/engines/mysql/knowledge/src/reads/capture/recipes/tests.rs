@@ -39,7 +39,7 @@ use crate::{
         sources,
         testing::{Read, complete, server},
     },
-    session_memory, thread_pool, workload,
+    replica_writers, session_memory, thread_pool, workload,
 };
 use culprit_model::{Counter, Error, ErrorCode, coverage::WhyPartial, plan::DefinitionPayload};
 use culprit_protocol::{
@@ -297,6 +297,12 @@ impl Session {
                     memory::thread_row(120, Value::UInt(75), true, Value::UInt(1))
                         .with_fields(&[("observed_at", AT.into())]),
                 ]
+            }
+            replica_writers::LOGINS_SQL => vec![named("login", "import")],
+            replica_writers::WHO_MAY_WRITE_SQL => {
+                let may_write = |name: &str| named("variable_name", name).with_fields(&[("value", "OFF".into())]);
+                let mysql_only = (self.host.flavor() == Flavor::Mysql).then_some("super_read_only");
+                std::iter::once("read_only").chain(mysql_only).map(may_write).collect()
             }
             _ if sql == crate::request_work::statement_query(self.host.flavor()) => vec![request::statement(&[])],
             _ if sql.contains("events_stages_current") => vec![request::stage(&[])],
@@ -583,6 +589,7 @@ async fn run(read: &ReadDeclaration, session: &mut Session, host: &Host) -> Resu
             let server = identity::resource(host.flavor(), host.member())?;
             database(MemberLog { server, asked }, session, host, &budget).await
         }
+        ReadKind::ReplicaWriters => database(ReplicaWritersRead, session, host, &budget).await,
         ReadKind::CurrentRequestWork => progress::current_request(session, host, 7, None, &budget).await.map(drop),
         ReadKind::Instance(InstanceRead::NativeFailures) => instance::<NativeFailures>(session, host, &budget).await,
         ReadKind::Instance(InstanceRead::SessionMemory) => instance::<SessionMemory>(session, host, &budget).await,
@@ -740,6 +747,21 @@ fn every_read_sends_exactly_the_statements_of_its_row() {
             finished |= complete_here;
         }
         assert!(finished, "{} completed on no server, so its row is not proven", read.id);
+    }
+}
+
+/// MariaDB counts nothing for its logins until somebody switches it on. The report has to say so, and not that nobody wrote.
+#[test]
+fn a_replica_that_counts_nothing_for_its_logins_says_what_to_switch_on() {
+    let read = DECLARED.iter().find(|read| matches!(read.kind, ReadKind::ReplicaWriters)).unwrap();
+    for version in ["8.4.6", "11.8.9-MariaDB-ubu2404"] {
+        let host = Host { version, instrumented: false, ..Default::default() };
+        let mut session = Session::within(host, allowed(read));
+        let refused = complete(run(read, &mut session, &host)).unwrap_err();
+        let said = refused.to_string();
+        assert!(said.contains("which logins have changed rows on this server"), "{said}");
+        assert!(said.contains("performance_schema=ON"), "{said}");
+        assert!(!session.sent.iter().any(|sql| sql == replica_writers::LOGINS_SQL), "{version}");
     }
 }
 
