@@ -1,6 +1,5 @@
 //! What a shared copy of PostgreSQL's and TimescaleDB's own facts says.
 
-use culprit_model::redact::redact_resource_identity;
 use culprit_model::{NativeIdentity, Result, error_detail::CollectionStop, hide_secrets, message};
 use culprit_protocol::redact::{FactShareDisposition, redact_read_context};
 
@@ -8,7 +7,6 @@ use crate::facts::{
     PostgresFact,
     rows::{FactIn, OwnRow},
 };
-use crate::native_failures::PostgresLogFailuresSnapshot;
 use crate::retention::RetentionCoverage;
 use crate::timescale::jobs::evidence::{
     SchedulerRow, TIMESCALE_JOBS_SOURCE, TimescaleContinuousAggregate, TimescaleJobLastRun, TimescaleJobPoint,
@@ -67,7 +65,7 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Ac
             }
             Self::LogFailures(evidence) => {
                 hide_secrets([&mut evidence.source]);
-                redact_log_failures(evidence);
+                evidence.redact_for_sharing();
             }
             Self::RetentionRead(read) => {
                 if read.share_for_database(database).is_err() {
@@ -223,13 +221,6 @@ pub fn redact_timescale_continuous_aggregate(point: &mut TimescaleContinuousAggr
     point.key()
 }
 
-pub fn redact_log_failures(evidence: &mut PostgresLogFailuresSnapshot) {
-    evidence.redact_for_sharing();
-    if let Some(resource) = &mut evidence.resource {
-        redact_resource_identity(resource);
-    }
-}
-
 fn redact_procedure(value: &mut TimescaleJobProcedure) {
     hide_secrets([&mut value.schema, &mut value.name]);
 }
@@ -239,6 +230,7 @@ mod tests {
     use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 
     use super::*;
+    use crate::native_failures::PostgresLogFailuresSnapshot;
     use crate::timescale::jobs::evidence::{TimescaleJobStatistics, TimescaleRelationLabel};
 
     #[test]
@@ -312,7 +304,7 @@ mod tests {
         .unwrap();
         let named = failures.resource.clone();
         assert!(named.is_some());
-        redact_log_failures(&mut failures);
+        failures.redact_for_sharing();
         assert_eq!(failures.resource, named);
     }
 }

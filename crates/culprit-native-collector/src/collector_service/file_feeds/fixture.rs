@@ -5,7 +5,7 @@ use crate::collector::{
     capture::{CollectionAdmissionWindow, ReadAdmission},
     outbox::Outbox,
 };
-use culprit_model::identity::NativeIdentity;
+use culprit_model::identity::{NativeIdentity, SharedResourceKind};
 use culprit_protocol::{CollectionStatus, FileFeedPosition, OutboxLimits};
 use serde_json::json;
 use std::{fs, path::PathBuf};

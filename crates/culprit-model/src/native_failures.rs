@@ -13,6 +13,9 @@ use ts_rs::TS;
 /// Native identity and disclosure policy for a retained event. The row owns its
 /// event clock. A batch supplies only its independent acquisition bounds.
 pub trait NativeFailureEvent: crate::EngineOwners<crate::EngineId> {
+    /// What writes the log. For another engine, the same kind can stand for a single database or for several servers.
+    const LOGGED_BY: SharedResourceKind = SharedResourceKind::Instance;
+
     fn position(&self) -> u32;
     fn valid_event(&self) -> bool;
     fn redact_event(&mut self);
@@ -64,7 +67,7 @@ impl<Event: NativeFailureEvent> NativeFailureBatch<Event> {
         }
         let mut positions = BTreeSet::new();
         self.resource.as_ref().is_none_or(|resource| {
-            resource.is_valid() && resource.kind == SharedResourceKind::Instance && resource.engine == engine
+            resource.is_valid() && resource.kind == Event::LOGGED_BY && resource.engine == engine
         }) && self.observations.iter().all(|row| {
             let position = row.position();
             (position as usize) < MAX_NATIVE_FAILURE_OBSERVATIONS && positions.insert(position) && row.valid_event()
@@ -80,6 +83,9 @@ impl<Event: NativeFailureEvent> NativeFailureBatch<Event> {
     pub fn redact_for_sharing(&mut self) {
         for row in &mut self.observations {
             row.redact_event_for_sharing();
+        }
+        if let Some(resource) = &mut self.resource {
+            crate::redact::redact_resource_identity(resource);
         }
     }
 

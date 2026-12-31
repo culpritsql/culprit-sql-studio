@@ -9,8 +9,11 @@ use culprit_model::native_failures::{NativeFailureBatch, NativeFailureEvent};
 pub trait OwnFailures: FactOwner {
     type Event: NativeFailureEvent + Clone + 'static;
 
-    /// Whether a capture of this target from this source can hold them.
-    fn recorded_on(target: &CollectionTarget, source: &str) -> bool;
+    /// Whether a capture of this target from this source can hold them. An engine says it if not only the log of a server
+    /// can.
+    fn recorded_on(target: &CollectionTarget, _source: &str) -> bool {
+        matches!(target, CollectionTarget::Shared(resource) if resource.kind == Self::Event::LOGGED_BY)
+    }
     /// The failure, if this fact is one row of the log.
     fn event(&self) -> Option<&Self::Event>;
     /// The rows of one read as one fact.

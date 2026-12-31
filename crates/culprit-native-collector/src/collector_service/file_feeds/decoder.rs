@@ -4,7 +4,7 @@ use culprit_core::{
     source_id::NATIVE_FAILURES,
     supplied_logs::{FollowedLog, PageRecords},
 };
-use culprit_model::{EngineId, Result};
+use culprit_model::{EngineId, Result, identity::SharedResourceIdentity};
 use culprit_protocol::own_logs::{EndOfRecord, LogPage};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use std::{borrow::Cow, fmt};
@@ -25,8 +25,8 @@ impl Decoder {
         FollowedLog::all().find(|log| log.engine() == engine && log.option() == format).map(Self)
     }
 
-    pub(super) fn engine(self) -> &'static EngineId {
-        self.0.engine()
+    pub(super) fn is_written_by(self, server: &SharedResourceIdentity) -> bool {
+        self.0.is_written_by(server)
     }
 
     pub(super) fn read(self, page: &LogPage<'_>) -> Result<PageRecords> {
@@ -49,7 +49,7 @@ impl Decoder {
 
 impl PartialEq for Decoder {
     fn eq(&self, other: &Self) -> bool {
-        (self.engine(), self.0.option()) == (other.engine(), other.0.option())
+        (self.0.engine(), self.0.option()) == (other.0.engine(), other.0.option())
     }
 }
 
@@ -57,7 +57,7 @@ impl Eq for Decoder {}
 
 impl fmt::Debug for Decoder {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(out, "{} {}", self.engine(), self.0.option())
+        write!(out, "{} {}", self.0.engine(), self.0.option())
     }
 }
 

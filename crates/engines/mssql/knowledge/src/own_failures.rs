@@ -4,7 +4,7 @@ use crate::{
     facts::MssqlFact,
     native_failures::extended_events::{MssqlExtendedEventObservation, owns_database_events},
 };
-use culprit_model::native_failures::NativeFailureBatch;
+use culprit_model::native_failures::{NativeFailureBatch, NativeFailureEvent};
 use culprit_protocol::{CollectionTarget, own_failures::OwnFailures};
 
 impl<Request, Source, Row> OwnFailures for MssqlFact<Request, Source, Row> {
@@ -12,7 +12,7 @@ impl<Request, Source, Row> OwnFailures for MssqlFact<Request, Source, Row> {
 
     fn recorded_on(target: &CollectionTarget, source: &str) -> bool {
         match target {
-            CollectionTarget::Shared(_) => true,
+            CollectionTarget::Shared(resource) => resource.kind == Self::Event::LOGGED_BY,
             CollectionTarget::Database(database) => owns_database_events(database, source),
             CollectionTarget::ConfiguredConnection(_) => false,
         }

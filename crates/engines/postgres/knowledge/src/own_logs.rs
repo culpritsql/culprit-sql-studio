@@ -3,7 +3,6 @@
 use crate::{
     facts::PostgresFact,
     family::server_log::{StructuredFormat, decode_supplied, follow},
-    redact::redact_log_failures,
 };
 use culprit_model::AdviceDisclosure;
 use culprit_protocol::own_logs::{Follow, LogFormat, LogNames, OwnLogs};
@@ -55,7 +54,7 @@ where
             return false;
         }
         if !disclosure.allows_original() {
-            redact_log_failures(failures);
+            failures.redact_for_sharing();
         }
         true
     }

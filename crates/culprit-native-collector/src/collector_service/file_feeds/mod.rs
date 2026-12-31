@@ -4,7 +4,7 @@ use culprit_model::{
     UtcInstant,
     coverage::{StateSourceCoverage, UnreadFiles, UnreadLog},
     error_detail::CollectionStop,
-    identity::{SharedResourceIdentity, SharedResourceKind},
+    identity::SharedResourceIdentity,
     plan::digest,
     time::SourceContinuity,
 };
@@ -66,8 +66,7 @@ impl FileFeedConfig {
         if !self.files.is_valid()
             || !label(&self.stream)
             || !resource.is_valid()
-            || resource.engine != *self.decoder.engine()
-            || resource.kind != SharedResourceKind::Instance
+            || !self.decoder.is_written_by(resource)
             || target.schedules.iter().filter(|s| s.collection.collection() == COLLECTION).count() != 1
         {
             return Err(invalid());

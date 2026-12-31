@@ -6,8 +6,8 @@
 use crate::Observation;
 use crate::{JobExecutionIdentity, facts::EngineFact, telemetry::TelemetryRecord};
 #[cfg(engine_answers = "failure_files")]
-use culprit_model::native_failures::NativeFailureBatch;
-use culprit_model::{EngineId, Result};
+use culprit_model::native_failures::{NativeFailureBatch, NativeFailureEvent};
+use culprit_model::{EngineId, Result, SharedResourceIdentity, SharedResourceKind};
 use culprit_protocol::own_logs::{EndOfRecord, LogNames, LogPage, LogRecords, SuppliedLog};
 #[cfg(engine_answers = "failure_files")]
 use culprit_protocol::own_logs::{LogFormat, OwnLogs, PageRows};
@@ -36,6 +36,7 @@ type Next = dyn Fn(&LogPage<'_>, &str) -> Result<PageRecords> + Send + Sync;
 pub struct LogInput {
     pub engine: EngineId,
     pub names: LogNames,
+    logged_by: SharedResourceKind,
     read: Box<Read>,
     follow: Option<Follow>,
 }
@@ -77,6 +78,11 @@ impl FollowedLog {
         &self.input.engine
     }
 
+    /// Whether this server writes such a log.
+    pub fn is_written_by(self, server: &SharedResourceIdentity) -> bool {
+        server.engine == self.input.engine && server.kind == self.input.logged_by
+    }
+
     /// What the configuration of a collector calls the format.
     pub fn option(self) -> &'static str {
         self.input.names.option
@@ -105,6 +111,7 @@ where
     let input = |format: &'static LogFormat<Own, JobExecutionIdentity>| LogInput {
         engine: engine.clone(),
         names: format.names,
+        logged_by: Own::Event::LOGGED_BY,
         read: Box::new(move |log, observed_from, now| {
             (format.read)(log).map(|observations| {
                 let fact = fact(Own::of_batch(NativeFailureBatch {

@@ -3,7 +3,7 @@
 use super::FailureKind;
 use culprit_model::redact::public;
 use culprit_model::{
-    EngineId, EngineOwners, GrammarProfile, Result,
+    EngineId, EngineOwners, GrammarProfile, Result, SharedResourceKind,
     i18n::Message,
     plan::{
         ActivityClient, DefinitionPayload, MAX_NATIVE_FAILURE_OBSERVATIONS, deadlock::Deadlock, failure_position_key,
@@ -19,6 +19,9 @@ pub(super) const MAX_STATEMENT_BYTES: usize = 64 * 1024;
 
 /// What an engine's log says of a deadlock, beside what it says of every failure. It also stands for the engine.
 pub trait OwnDeadlock: EngineOwners<EngineId> + Sized {
+    /// See [`culprit_model::native_failures::NativeFailureEvent::LOGGED_BY`].
+    const LOGGED_BY: SharedResourceKind = SharedResourceKind::Instance;
+
     /// Who writes the log, as the texts for people name it.
     fn product() -> &'static str;
     fn grammar() -> &'static GrammarProfile;
@@ -74,6 +77,8 @@ pub struct LogFailure<Own> {
     pub deadlock: Option<Own>,
 }
 impl<Own: OwnDeadlock> culprit_model::native_failures::NativeFailureEvent for LogFailure<Own> {
+    const LOGGED_BY: SharedResourceKind = Own::LOGGED_BY;
+
     fn position(&self) -> u32 {
         self.position
     }

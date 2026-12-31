@@ -77,7 +77,7 @@ where
             }
             Self::ExtendedEvents(evidence) => {
                 hide_secrets([&mut evidence.source]);
-                crate::redact::redact_extended_events(evidence);
+                evidence.redact_for_sharing();
                 FactShareDisposition::Keep
             }
             // `redact_for_sharing` answers for these before it asks here.

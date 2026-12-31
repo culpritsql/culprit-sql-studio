@@ -17,7 +17,6 @@ use culprit_protocol::redact::{SharingGap, redact_read_context};
 use culprit_protocol::{CollectionStop, ObservationReadContext};
 
 use crate::memory_failures::MemoryFailureSnapshot;
-use crate::native_failures::extended_events::MssqlExtendedEventsSnapshot;
 use crate::read_sources::resources::{MEMORY_CLERKS, PERFORMANCE_COUNTERS};
 use crate::replication::hyperscale::MssqlHyperscaleReplica;
 use crate::replication::samples::{AvailabilityReplicaSample, GeoReplicationSample};
@@ -264,13 +263,6 @@ pub fn redact_memory_failures(evidence: &mut MemoryFailureSnapshot) {
     for row in &mut evidence.observations {
         row.redact_for_sharing();
     }
-    if let Some(resource) = &mut evidence.resource {
-        redact_resource_identity(resource);
-    }
-}
-
-pub fn redact_extended_events(evidence: &mut MssqlExtendedEventsSnapshot) {
-    evidence.redact_for_sharing();
     if let Some(resource) = &mut evidence.resource {
         redact_resource_identity(resource);
     }
