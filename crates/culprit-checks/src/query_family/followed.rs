@@ -81,6 +81,13 @@ fn says_more(one: &StatementId, other: &StatementId) -> bool {
     known(one) > known(other) && can_be_one_statement(one, other, true)
 }
 
+pub(crate) fn hash(id: &StatementId) -> Option<&str> {
+    match id {
+        StatementId::HashAndText { hash, .. } | StatementId::HashOnly { hash, .. } => Some(hash),
+        StatementId::Text { .. } => None,
+    }
+}
+
 pub(crate) fn has_text(id: &StatementId) -> bool {
     !matches!(id, StatementId::HashOnly { .. })
 }
@@ -91,10 +98,7 @@ pub fn subject_key(id: &StatementId, followed: &FollowedAs) -> Result<String> {
         FollowedAs::Statement { id } => (id, true),
         FollowedAs::OneOfSeveral => (id, false),
     };
-    let hash = match id {
-        StatementId::HashAndText { hash, .. } | StatementId::HashOnly { hash, .. } => hash.as_str(),
-        StatementId::Text { .. } => "text",
-    };
+    let hash = hash(id).unwrap_or("text");
     let digest = Digest::json(&(id, is_certain)).map_err(|_| locate_error!(CollectionStop::InvalidPage.error()))?;
     Ok(format!("{hash}-{}", &digest.as_str()[..DIGEST_PART]))
 }

@@ -24,7 +24,7 @@ use culprit_model::{
     locate_error,
     workload::{
         family::RecordedInterval,
-        share::{RankedStatements, RecognizedStatements},
+        share::{RankedStatements, RecognizedStatements, StatementsWithoutText},
     },
 };
 use culprit_model::{Result, Roster, derived_diagnosis::runtime::CapturedTotals, error_detail::DeliveryProblem};
@@ -234,12 +234,13 @@ fn finish_population(
         query_inputs,
         mut workload,
         mut ranked,
+        without_text,
         partial,
         limitations: observations,
     } = prepared;
     let runtime_totals = totals.as_ref().map(CapturedTotals::report);
     let ranked = ranked_of(workload.as_mut(), ranked.as_mut());
-    let mut hour = hour_of(capture, &population, ranked, policy.earlier)?;
+    let mut hour = hour_of(capture, &population, (ranked, without_text.as_ref()), policy.earlier)?;
     let mut plans_of_day = None;
     if let (Some(hour), Some(work)) = (&mut hour, &workload) {
         let ids = source.lasting_ids(&population, &query_inputs)?;
@@ -297,7 +298,7 @@ fn ranked_of<'r>(
 fn hour_of(
     capture: &NativeProjection<'_>,
     population: &CollectedQueryPopulation,
-    ranked: Option<&mut RankedStatements>,
+    (ranked, without_text): (Option<&mut RankedStatements>, Option<&StatementsWithoutText>),
     earlier: Option<&EarlierPages>,
 ) -> Result<Option<AnalyzedHour>> {
     let Some(ranked) = ranked else { return Ok(None) };
@@ -313,7 +314,7 @@ fn hour_of(
         recording: recorded.recording,
         ..own::read_of(capture)?
     };
-    let Some(mut page) = ledger::page_of(read, ranked)? else { return Ok(None) };
+    let Some(mut page) = ledger::page_of(read, ranked, without_text)? else { return Ok(None) };
     let Some(hour) = page.hour.start() else { return Ok(None) };
     let read = UtcInstant::parse(&period.interval.until).map_err(|_| locate_error!(invalid()))?;
     let until = page.hour.end().map_or(read.clone(), |end| read.min(end));

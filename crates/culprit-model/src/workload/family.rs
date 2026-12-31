@@ -39,12 +39,22 @@ pub struct RecordedQuery<'a> {
     pub work: RecordedWork,
 }
 
+/// The work of a query of which nobody knows the text, or whether it's one of the application.
+#[derive(Clone, Debug)]
+pub struct UndescribedQuery<'a> {
+    /// `None` if the source didn't even name it.
+    pub query: Option<&'a NativeQueryIdentity>,
+    pub work: RecordedWork,
+    /// Others called it, so its work is in theirs too.
+    pub is_nested: bool,
+}
+
 /// Everything that a source recorded for the application's statements in one closed interval.
 pub struct RecordedInterval<'a> {
     pub whole: RecordedPeriod,
     pub queries: Vec<RecordedQuery<'a>>,
-    /// The work of each query that the source counted without saying what it is.
-    pub undescribed: Vec<RecordedWork>,
+    /// The queries that the source counted without their definition.
+    pub undescribed: Vec<UndescribedQuery<'a>>,
     /// The statements of which the read has only the sum.
     pub unlisted: Option<OmittedStatements>,
 }

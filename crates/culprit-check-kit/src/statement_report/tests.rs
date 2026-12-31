@@ -234,7 +234,10 @@ fn read(
     let ranked = RefCell::new((vec![], vec![]));
     let rank = |hour: RecordedInterval<'_>| {
         assert!(hour.queries.iter().all(|query| query.work.is_valid() && query.work.extent == WorkExtent::Exact));
-        ranked.replace((hour.queries.into_iter().map(|query| query.work).collect(), hour.undescribed));
+        let named = hour.undescribed.iter().all(|query| query.query.is_some() && !query.is_nested);
+        assert!(named, "the page of the hour needs the ID");
+        let undescribed = hour.undescribed.into_iter().map(|query| query.work).collect();
+        ranked.replace((hour.queries.into_iter().map(|query| query.work).collect(), undescribed));
         None
     };
     let scoped = |identity: &NativeQueryIdentity| Ok(identity.query_id.clone());

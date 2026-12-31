@@ -88,14 +88,21 @@ pub fn analyze_statement_counters_in<'a>(
     let Some(projected) = projected.flatten() else {
         return Ok(StatementCounterOutcome::CounterOnly { limitations: counter_only });
     };
-    let RetainedStatements { mut workload, mut ranked, limitations: mut observed, gap, mut query_evidence } = projected;
+    let RetainedStatements {
+        mut workload,
+        mut ranked,
+        without_text,
+        limitations: mut observed,
+        gap,
+        mut query_evidence,
+    } = projected;
     if let (Some(kept), Some(workload)) = (report.and_then(|report| report.kept_plans()), &mut workload) {
         let plans = kept_plans::Attached { kept, counters: &counters, originals, engine };
         plans.attach(workload, &mut query_evidence, &mut observed)?;
     }
     let ranked = super::ranked_of(workload.as_mut(), ranked.as_mut());
     let mut hour = match primary.source().counted_history() {
-        Some(history) => super::hour_of(primary, &history.population, ranked, earlier)?,
+        Some(history) => super::hour_of(primary, &history.population, (ranked, without_text.as_ref()), earlier)?,
         None => None,
     };
     if let Some(recorded) = hour.as_mut().and_then(|hour| hour.recorded.as_mut()) {

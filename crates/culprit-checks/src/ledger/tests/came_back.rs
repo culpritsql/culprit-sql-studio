@@ -85,7 +85,7 @@ impl Replayed {
             read_at: until.clone(),
             input: Digest::sha256(until.as_str().as_bytes()),
         };
-        let mut page = page_of(read, &ranked).unwrap().unwrap();
+        let mut page = page_of(read, &ranked, None).unwrap().unwrap();
         let history = CollectedQueryPopulation::Unpartitioned;
         let mut recorded = RecordedHour::new(history, hour.start().unwrap(), until.clone());
         let was_large = || self.hours.last().is_some_and(|page| page.hour == hour && !page.large_so_far.is_empty());

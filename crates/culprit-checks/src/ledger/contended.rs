@@ -4,7 +4,10 @@ use culprit_model::{
     cause::CauseSubject,
     ledger::{LedgerKey, LedgerMeasure, Reading, UtcHour},
     waits::WaitClass,
-    workload::share::{ContendedTime, ContendedWait, LongestWaiter, WorkMeasure},
+    workload::{
+        family::StatementId,
+        share::{ContendedTime, ContendedWait, LongestWaiter, WorkMeasure},
+    },
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -17,7 +20,9 @@ fn of_all(measure: WorkMeasure) -> LedgerKey {
 }
 
 /// Of the last 24 hours of the ledger. An hour counts only if its run time and all of these waits were read as a whole.
-pub(super) fn contended(ledger: &Ledger) -> ContendedTime {
+///
+/// The one that waited longest stays without a name if it isn't known to be a statement of the application.
+pub(super) fn contended(ledger: &Ledger, is_known: impl Fn(&StatementId) -> bool) -> ContendedTime {
     let day = |key: &LedgerKey| ledger.hours(key).rev().take(HOURS).collect::<BTreeMap<UtcHour, Reading>>();
     let elapsed = day(&of_all(WorkMeasure::Elapsed));
     let waits = CLASSES.map(|class| (class, day(&of_all(WorkMeasure::Wait { class }))));
@@ -38,7 +43,9 @@ pub(super) fn contended(ledger: &Ledger) -> ContendedTime {
             let key = LedgerKey { subject: CauseSubject::Statement { id: id.clone() }, by: None, measure };
             LongestWaiter { statement: id, waited_ms: waited(&day(&key)) }
         });
-        statements.filter(|one| one.waited_ms > 0.0).max_by(|one, other| one.waited_ms.total_cmp(&other.waited_ms))
+        let waited = statements.filter(|one| one.waited_ms > 0.0);
+        let longest = waited.max_by(|one, other| one.waited_ms.total_cmp(&other.waited_ms));
+        longest.filter(|one| is_known(&one.statement))
     };
     ContendedTime {
         hours: HOURS as u16,

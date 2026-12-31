@@ -12,6 +12,7 @@ use culprit_model::{
 
 mod came_back;
 mod one_statement;
+mod without_text;
 
 pub(super) const LOCKS: LedgerMeasure = LedgerMeasure::Work(WorkMeasure::Wait { class: WaitClass::Lock });
 pub(super) const AT_ONCE: LedgerMeasure = LedgerMeasure::WaitingAtOnce;

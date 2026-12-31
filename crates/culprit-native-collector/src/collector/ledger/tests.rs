@@ -238,7 +238,7 @@ fn read_of(
         read_at: UtcInstant::parse(&interval.until).unwrap(),
         input: Digest::sha256(interval.native_id.as_bytes()),
     };
-    let page = rules::page_of(read, &ranked).unwrap().unwrap();
+    let page = rules::page_of(read, &ranked, None).unwrap().unwrap();
     (ranked, page)
 }
 

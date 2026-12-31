@@ -7,7 +7,7 @@ use culprit_model::{
     ledger::{Covered, HourPage, LedgerKey, LedgerMeasure, LedgerValue, LeftOut, UtcHour},
     workload::{
         family::RecordedWork,
-        share::{RankedStatements, WorkMeasure},
+        share::{RankedStatements, StatementsWithoutText, WorkMeasure},
     },
 };
 use culprit_protocol::{IntervalRecording, QueryIdGeneration};
@@ -57,7 +57,11 @@ pub struct ReadInterval {
 const MOST_OVER_THE_END: i64 = 600;
 
 /// `None` for an interval that is about more than one hour, because nobody knows in which hour the work was done.
-pub fn page_of(read: ReadInterval, ranked: &RankedStatements) -> Result<Option<HourPage>> {
+pub fn page_of(
+    read: ReadInterval,
+    ranked: &RankedStatements,
+    without_text: Option<&StatementsWithoutText>,
+) -> Result<Option<HourPage>> {
     let [period] = ranked.whole.as_slice() else { return Ok(None) };
     let Some(PartOfHour { hour, covered, .. }) = part_of_hour(&period.interval) else { return Ok(None) };
     // What isn't known of the whole isn't known of each statement either.
@@ -83,7 +87,7 @@ pub fn page_of(read: ReadInterval, ranked: &RankedStatements) -> Result<Option<H
         followed: BTreeMap::new(),
         events: BTreeMap::new(),
     };
-    if let Some(rest) = &ranked.omitted {
+    if let Some(rest) = without_text.map_or(&ranked.omitted, |known| &known.others) {
         // A statement without an entry can be one of those that others called, too.
         let mut all = rest.work.clone();
         all.add(&rest.nested);
@@ -116,6 +120,9 @@ pub fn page_of(read: ReadInterval, ranked: &RankedStatements) -> Result<Option<H
     add(CauseSubject::Database, &period.work);
     for statement in &ranked.statements {
         add(CauseSubject::Statement { id: statement.id.clone() }, &statement.work());
+    }
+    for (id, work) in without_text.iter().flat_map(|known| &known.statements) {
+        add(CauseSubject::Statement { id: id.clone() }, work);
     }
     for statement in &ranked.statements {
         let matching = call_pattern::matching(statement)?;

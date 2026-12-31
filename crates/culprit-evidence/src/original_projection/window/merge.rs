@@ -201,6 +201,7 @@ impl<'a, Pages: RuntimePageStatistics> WindowRuntime<'a, Pages> {
             workload,
             // The statements of a window are ranked over all its intervals, and not here.
             ranked: None,
+            without_text: None,
             partial,
             limitations,
         })

@@ -17,7 +17,7 @@ use culprit_model::{
     workload::{
         QueryStat, StatementOrigin, Workload,
         family::{RecordedInterval, WorkExtent},
-        share::{RankedStatements, RecognizedStatements},
+        share::{RankedStatements, RecognizedStatements, StatementsWithoutText},
     },
 };
 use culprit_protocol::{StatementContribution, StatementCounterSample, StatementQueryMetrics, UnlistedStatements};
@@ -27,6 +27,8 @@ pub struct Population<Costs> {
     pub workload: Option<Workload>,
     /// The ranking of an interval that has no workload, such as one in which nothing ran.
     pub ranked: Option<RankedStatements>,
+    /// What only the page of the hour says.
+    pub without_text: Option<StatementsWithoutText>,
     /// One for each query of the workload.
     pub costs: Vec<Option<Costs>>,
     pub limitations: Vec<CollectedAnalysisLimitation>,
@@ -158,13 +160,14 @@ pub fn project_population<Server: CountedServer>(
         None
     };
 
-    let mut ranked = None;
+    let (mut ranked, mut without_text) = (None, None);
     if let Some(interval) = &intervals.current
         && let Some(recorded) = recorded::<Server>(interval, definitions)?
     {
         let totals = recorded.whole.work.totals.clone();
         let identities: Vec<_> = recorded.queries.iter().map(|query| query.query).collect();
-        let found = rank(recorded);
+        let mut found = rank(recorded);
+        without_text = found.as_mut().and_then(|found| found.without_text.take());
         if let Some(workload) = &mut workload {
             workload.recorded_totals = Some(totals);
             if let Some(found) = found {
@@ -181,7 +184,7 @@ pub fn project_population<Server: CountedServer>(
     if workload.is_none() {
         costs.clear();
     }
-    Ok(Population { workload, ranked, costs, limitations, partial, removed, evidence })
+    Ok(Population { workload, ranked, without_text, costs, limitations, partial, removed, evidence })
 }
 
 #[derive(Default)]

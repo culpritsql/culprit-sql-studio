@@ -114,7 +114,7 @@ impl Collector {
             read_at: UtcInstant::parse(&start(until).replace(":00:00", &format!(":{minute:02}:00"))).unwrap(),
             input: Digest::sha256(format!("{} {minute}", hour.0).as_bytes()),
         };
-        let mut page = page_of(read, &ranked).unwrap().unwrap();
+        let mut page = page_of(read, &ranked, None).unwrap().unwrap();
         let earlier = read_earlier(&Saved(self.pages.clone(), vec![]), ["database-1"], hour).unwrap();
         let heavy = compare(&mut ranked, &mut page, &earlier).unwrap().heavy;
         assert!(ranked.is_valid() && page.is_valid());

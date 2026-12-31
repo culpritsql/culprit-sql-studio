@@ -81,7 +81,7 @@ pub fn families(
 }
 
 /// `text` is `None` when it isn't known which text the queries have, or which tables its names mean.
-fn statement_id(hash: StatementHash<'_>, text: Option<&str>) -> Option<StatementId> {
+pub(crate) fn statement_id(hash: StatementHash<'_>, text: Option<&str>) -> Option<StatementId> {
     let (hash, schema) = match hash {
         StatementHash::OfTables(hash) => (hash, None),
         StatementHash::OfText { hash, schema } => (hash, schema),

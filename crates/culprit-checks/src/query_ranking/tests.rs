@@ -12,12 +12,15 @@ use culprit_model::{
 use std::collections::BTreeMap;
 
 /// Every query that has a hash is a statement of its own.
-pub(super) struct OneQueryPerStatement;
+pub(crate) struct OneQueryPerStatement;
 
 impl RecordedStatements for OneQueryPerStatement {
     fn identify<'q>(&self, query: &RecordedQuery<'q>) -> Option<StatementIdentity<'q>> {
         Some(StatementIdentity {
-            hash: StatementHash::OfTables(query.context.get("fingerprint")?.shown()?),
+            hash: StatementHash::OfTables(match query.query.qualifiers.get(HASH) {
+                Some(hash) => hash,
+                None => query.context.get("fingerprint")?.shown()?,
+            }),
             text_key: TextKey::NotKept,
             text: query.text,
             told_apart_by: BTreeMap::new(),
@@ -38,6 +41,13 @@ impl RecordedStatements for OneQueryPerStatement {
     fn plan_of<'p>(&self, _: &SeenRunning<'_>, _: &'p NativePlanIdentity) -> Option<RecordedPlan<'p>> {
         None
     }
+}
+
+/// Known without the definition of the query.
+const HASH: &str = "hash";
+
+pub(crate) fn known_by_its_hash(hash: &str) -> NativeQueryIdentity {
+    NativeQueryIdentity { query_id: hash.into(), qualifiers: [(HASH.into(), hash.into())].into() }
 }
 
 struct Query {
@@ -69,15 +79,24 @@ fn ranked(queries: &[Query]) -> RankedStatements {
     ranked_with(queries, vec![], None)
 }
 
-fn ranked_with(
+fn ranked_with(queries: &[Query], unnamed: Vec<RecordedWork>, unlisted: Option<OmittedStatements>) -> RankedStatements {
+    let unnamed = unnamed.into_iter().map(|work| UndescribedQuery { query: None, work, is_nested: false });
+    let RecognizedStatements { ranked, without_text, .. } = recorded_with(queries, unnamed.collect(), unlisted);
+    let without_text = without_text.unwrap();
+    assert!(without_text.statements.is_empty() && without_text.others == ranked.omitted);
+    ranked
+}
+
+fn recorded_with(
     queries: &[Query],
-    undescribed: Vec<RecordedWork>,
+    undescribed: Vec<UndescribedQuery<'_>>,
     unlisted: Option<OmittedStatements>,
-) -> RankedStatements {
+) -> RecognizedStatements {
     let mut whole = RecordedWork::nothing();
     let rest = unlisted.iter().map(|rest| &rest.work);
     let own = queries.iter().filter(|query| !query.context.contains_key("called")).map(|query| &query.work);
-    own.chain(&undescribed).chain(rest).for_each(|work| whole.add(work));
+    let undescribed_work = undescribed.iter().filter(|query| !query.is_nested).map(|query| &query.work);
+    own.chain(undescribed_work).chain(rest).for_each(|work| whole.add(work));
     let interval = TelemetryInterval {
         native_id: "71".into(),
         from: "2030-05-06T04:00:00Z".into(),
@@ -95,9 +114,9 @@ fn ranked_with(
         .collect();
     let whole = RecordedPeriod::one(interval, whole);
     let recorded = RecordedInterval { whole, queries, undescribed, unlisted };
-    let RecognizedStatements { ranked, .. } = rank_statements(&OneQueryPerStatement, recorded);
-    assert!(ranked.is_valid());
-    ranked
+    let recognized = rank_statements(&OneQueryPerStatement, recorded);
+    assert!(recognized.ranked.is_valid());
+    recognized
 }
 
 fn ids(ranked: &RankedStatements) -> Vec<&str> {
@@ -249,6 +268,57 @@ fn work_that_the_source_did_not_describe_counts_as_left_out() {
 }
 
 #[test]
+fn work_without_a_text_can_only_be_of_a_statement_with_the_same_hash() {
+    let [same, other] = ["1", "2"].map(known_by_its_hash);
+    let without_text = |query, work, is_nested| UndescribedQuery { query: Some(query), work, is_nested };
+    let read = || {
+        vec![
+            without_text(&same, work(3.0, 30.0), false),
+            without_text(&other, work(4.0, 600.0), false),
+            without_text(&other, work(5.0, 50.0), true),
+        ]
+    };
+    let RecognizedStatements { ranked, without_text, .. } = recorded_with(&[query("1", work(1.0, 10.0))], read(), None);
+    assert_eq!(ids(&ranked), ["1"], "a report doesn't list what may not be the application's");
+    let rest = ranked.omitted.unwrap();
+    assert_eq!((rest.statements, &rest.work, &rest.nested), (2, &work(7.0, 630.0), &work(5.0, 50.0)));
+    assert_eq!((&rest.unidentified, &rest.unidentified_nested), (&work(3.0, 30.0), &RecordedWork::nothing()));
+    assert_eq!((rest.highest.calls, rest.highest.elapsed_ms), (9.0, Some(650.0)));
+    let page = without_text.unwrap();
+    let id = StatementId::HashOnly { hash: "2".into(), schema: None };
+    assert_eq!(page.statements, [(id, work(9.0, 650.0))]);
+    let others = page.others.unwrap();
+    assert_eq!((others.statements, others.work, others.nested), (1, work(3.0, 30.0), RecordedWork::nothing()));
+
+    // Another hour of the same window can have its text, and then this is the work of a listed statement.
+    let whole = RecordedPeriod::one(ranked.whole[0].interval.clone(), work(7.0, 630.0));
+    let window = RecordedInterval { whole, queries: vec![], undescribed: read(), unlisted: None };
+    let RecognizedStatements { ranked, without_text, .. } = recognize_statements(&OneQueryPerStatement, window);
+    let rest = ranked.omitted.unwrap();
+    assert_eq!((&rest.unidentified, &rest.unidentified_nested), (&work(7.0, 630.0), &work(5.0, 50.0)));
+    assert_eq!(without_text, None);
+}
+
+#[test]
+fn a_page_names_only_the_main_statements_without_a_text() {
+    let names: Vec<_> = (0..20).map(|n| known_by_its_hash(&format!("hash {n}"))).collect();
+    let read = |time: fn(usize) -> f64| {
+        let queries = names.iter().enumerate();
+        queries.map(move |(n, name)| UndescribedQuery { query: Some(name), work: work(1.0, time(n)), is_nested: false })
+    };
+    let named = |time| {
+        let recognized = recorded_with(&busy(20), read(time).collect(), None);
+        assert_eq!(ids(&recognized.ranked), ["busy 1", "busy 2", "busy 3", "busy 4", "busy 5"]);
+        let rest = recognized.ranked.omitted.unwrap();
+        assert_eq!((rest.statements, rest.unidentified), (35, RecordedWork::nothing()));
+        recognized.without_text.unwrap().statements.len()
+    };
+    assert_eq!(named(|_| 1.0), 0, "each of the others has more work");
+    assert_eq!(named(|n| if n == 0 { 2_000_000.0 } else { 1.0 }), 1);
+    assert_eq!(named(|n| 2_000_000.0 + n as f64), PER_MEASURE);
+}
+
+#[test]
 fn a_sum_of_many_statements_counts_all_of_them_as_left_out() {
     let at_least = |calls, elapsed_ms| RecordedWork { extent: WorkExtent::AtLeast, ..work(calls, elapsed_ms) };
     let many = at_least(50.0, 500.0);
@@ -289,4 +359,22 @@ fn a_statement_that_did_nothing_or_has_no_known_time_comes_last_or_not_at_all() 
     let unknown_time = RecordedWork { elapsed_ms: None, ..work(2.0, 0.0) };
     let ranked = ranked(&[query("1", unknown_time), query("2", work(1.0, 5.0)), query("3", work(0.0, 0.0))]);
     assert_eq!(ids(&ranked), ["2", "1"]);
+}
+
+/// Two schemas can have a statement each with one hash, and a row without a schema can be of both.
+#[test]
+fn a_hash_without_its_schema_can_be_the_one_of_several_statements() {
+    let id = |schema: Option<&str>| StatementId::HashOnly { hash: "1".into(), schema: schema.map(Into::into) };
+    let query = known_by_its_hash("1");
+    let found = |schemas: &[Option<&str>]| {
+        let queries = schemas.iter().map(|schema| {
+            let query = UndescribedQuery { query: Some(&query), work: work(1.0, 1.0), is_nested: false };
+            (Some(id(*schema)), query)
+        });
+        let (found, unknown) = known_by_hash(&[], queries.collect());
+        (found.into_iter().map(|one| (one.id, one.own.calls)).collect::<Vec<_>>(), unknown.len())
+    };
+    let [shop, archive] = [Some("shop"), Some("archive")];
+    assert_eq!(found(&[shop, shop, archive]), (vec![(id(archive), 1.0), (id(shop), 2.0)], 0));
+    assert_eq!(found(&[shop, None, None]), (vec![], 3));
 }

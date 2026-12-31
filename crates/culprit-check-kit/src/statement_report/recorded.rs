@@ -7,7 +7,7 @@ use culprit_model::{
     time::canonical_time,
     workload::{
         RecordedTotals,
-        family::{RecordedInterval, RecordedPeriod, RecordedQuery, RecordedWork, WorkExtent},
+        family::{RecordedInterval, RecordedPeriod, RecordedQuery, RecordedWork, UndescribedQuery, WorkExtent},
         share::OmittedStatements,
     },
 };
@@ -21,7 +21,7 @@ pub fn recorded<'a, Server: CountedServer>(
     interval: &'a StatementInterval<'_>,
     definitions: &Definitions<'a>,
 ) -> Result<Option<RecordedInterval<'a>>> {
-    let Some(mut unlisted) = not_listed::<Server>(interval) else { return Ok(None) };
+    let Some(unlisted) = not_listed::<Server>(interval) else { return Ok(None) };
     let mut whole = RecordedWork { extent: interval.extent, ..RecordedWork::nothing() };
     whole.add(&unlisted.work);
     let (mut queries, mut undescribed) = (vec![], vec![]);
@@ -46,8 +46,7 @@ pub fn recorded<'a, Server: CountedServer>(
                 plans: vec![],
                 work,
             }),
-            None if top_level => undescribed.push(work),
-            None => unlisted.add_nested(&work, false),
+            None => undescribed.push(UndescribedQuery { query: Some(&sample.identity), work, is_nested: !top_level }),
         }
     }
     let (from, until) = (canonical_time(interval.from.as_str())?, canonical_time(interval.until.as_str())?);

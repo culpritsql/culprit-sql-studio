@@ -13,7 +13,7 @@ use culprit_evidence::original_projection::coverage::RetainedCoverage;
 use culprit_model::EngineId;
 use culprit_model::workload::{
     family::RecordedInterval,
-    share::{RankedStatements, RecognizedStatements},
+    share::{RankedStatements, RecognizedStatements, StatementsWithoutText},
 };
 #[cfg(engine_owns = "counted")]
 use std::marker::PhantomData;
@@ -30,6 +30,8 @@ pub(crate) struct RetainedStatements {
     pub workload: Option<crate::Workload>,
     /// The ranking of an interval that has no workload, such as one in which nothing ran.
     pub ranked: Option<RankedStatements>,
+    /// What only the page of the hour says.
+    pub without_text: Option<StatementsWithoutText>,
     pub limitations: Vec<culprit_model::derived_diagnosis::CollectedAnalysisLimitation>,
     /// Why some of the work isn't in it.
     pub gap: Option<culprit_model::LocalizedText>,
@@ -92,7 +94,7 @@ where
         let Some(point) = counters.capture().and_then(CounterPoint::<Server>::guarded) else { return Ok(None) };
         let Some(selected) = counters.definitions::<NativeRange>(originals)? else { return Ok(None) };
         let preceding = selected.preceding().and_then(|roster| roster.capture()).and_then(CounterPoint::guarded);
-        let Population { workload, ranked, costs, limitations, partial, removed, evidence } =
+        let Population { workload, ranked, without_text, costs, limitations, partial, removed, evidence } =
             point.project(selected.entries(), preceding, |identity| counters.entry_id(identity), rank)?;
         let query_evidence = selected.bind(evidence)?;
         let mut native = crate::WorkloadNative::default();
@@ -103,6 +105,6 @@ where
         }
         let gap = RetainedCoverage::gap(partial, removed);
         let workload = native.join(workload)?;
-        Ok(Some(RetainedStatements { workload, ranked, limitations, gap, query_evidence }))
+        Ok(Some(RetainedStatements { workload, ranked, without_text, limitations, gap, query_evidence }))
     }
 }

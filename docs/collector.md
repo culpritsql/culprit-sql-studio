@@ -203,7 +203,8 @@ of one kind of wait are findings. One of them opens an incident only if all of t
 - That is at least twice as much as in its highest hour of the 24 hours before. Hours in which an incident of the
   statement was open aren't normal, so they don't count here. Culprit must have read three of the others. For a statement
   that had none of it, 20 of the 24 are needed. The three from 22 to 24 hours before must be among them, because a daily
-  job ran in one of these.
+  job ran in one of these. An earlier hour can have work of a statement without a known text. It counts as if it could be
+  this statement's own, unless the server named it with another hash.
 - It isn't a planned job. A job comes at the same time, so Culprit looks for about as much work one to four weeks before,
   on the same day of the month before, and for the last day of a month on the last day of the month before. A daily job
   has to have started at that time on both days before. Culprit allows two hours more or less. Any other earlier time
