@@ -1,9 +1,12 @@
 //! One native waiting-task projection/decoder. Original request facts are never rewritten from task waits.
 //! Permissions and native fields: https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-objects/sys-dm-os-waiting-tasks-transact-sql
 use super::*;
+use crate::activity::reads::held::ActivityRecord;
 use crate::activity::reads::held::participants::withhold_conflicting_locators;
-use crate::activity::reads::roster::{SessionNumber, named_in_a_parameter};
+use crate::activity::reads::roster::SessionNumber;
 use crate::diagnostic_signal::PAGE_TASK_WAIT;
+use crate::numbers_in_a_text::names;
+use crate::request_work::works_there;
 use crate::row::{NativeRow, Val};
 use crate::row::{RowError, optional_count, optional_text};
 use culprit_check_kit::incident_limit::IncidentLimit;
@@ -129,13 +132,16 @@ impl<R: SqlServerSession> ActivityReader<R> {
         wanted: TaskRows,
         asked: Option<&BTreeSet<SessionNumber>>,
         limit: usize,
+        shortest_wait_ms: i64,
     ) -> Result<Vec<NativeRow>> {
-        let sql = sql::observation(self.options.identity, self.request_page_server_read_capability, wanted);
-        let sessions = asked.map(|sessions| SqlParameter::Text(named_in_a_parameter(sessions.iter().copied())));
+        let (identity, reads) = (self.options.identity, self.request_page_server_read_capability);
+        let sql = sql::observation(identity, reads, wanted);
+        let sessions = asked.map(|sessions| names(sessions.iter()));
         let parameters = vec![
             SqlParameter::Integer(limit as i64 + 1),
             sessions.unwrap_or(SqlParameter::NullText),
-            SqlParameter::Integer(long_wait_ms()),
+            SqlParameter::Integer(shortest_wait_ms),
+            SqlParameter::Integer(self.census_scope.native_parameter()),
         ];
         self.io.query(&sql, parameters, limit + 1).await.map_err(ReadError::into_error)
     }
@@ -153,30 +159,60 @@ impl<R: SqlServerSession> ActivityReader<R> {
         let limit = self.options.budget.max_snapshot_rows.min(MAX_PAGE_WAIT_OBSERVATIONS as u32) as usize;
         let connection = self.connection_generation();
         let asked = requests.map(sessions_of).transpose()?;
-        let (rows, refusal) = match self.page_rows(wanted, asked.as_ref(), limit).await {
+        let (mut wanted, mut refusal) = (wanted, None);
+        let rows = match self.page_rows(wanted, asked.as_ref(), limit, 0).await {
             Err(error) if wanted == TaskRows::Asked && self.only_refused(connection, &error) => {
-                (self.page_rows(TaskRows::Refused, asked.as_ref(), limit).await?, Some(error))
+                (wanted, refusal) = (TaskRows::Refused, Some(error));
+                self.page_rows(wanted, asked.as_ref(), limit, 0).await?
             }
-            rows => (rows?, None),
+            rows => rows?,
         };
         if rows.len() > limit + 1 {
             return Err(invalid_data());
         }
+        let all = self.page_list(&rows)?;
+        let unread = if refusal.is_some() || !all.documented {
+            Some(UnreadTasks::RightMissing)
+        } else {
+            (!all.listed).then_some(UnreadTasks::ManyLockWaits)
+        };
+        let context = all.context.clone();
+        let limited = all.waits.len() > limit;
+        let (mut lists, mut long_waits_failure) = (vec![all], None);
+        // A cut list can have left out those who have waited for long, and they are what matters. If only this question
+        // fails, the first list is still true. It says that it was cut.
+        if limited {
+            match self.page_rows(wanted, asked.as_ref(), limit, long_wait_ms()).await {
+                Ok(rows) => {
+                    let long = self.page_list(&rows)?;
+                    if !context.same_source(&long.context) || !chronological(&[&context.at, &long.context.at]) {
+                        return Err(CollectionStop::SourceChanged.error());
+                    }
+                    lists.insert(0, long);
+                }
+                Err(error) if stops_remaining_reads(&error) => return Err(error),
+                Err(error) => long_waits_failure = Some(SourceFailure::of(&error, crate::rights::SERVER_STATE.named)),
+            }
+        }
+        let mut identities = BTreeSet::new();
+        let found = lists.into_iter().flat_map(|list| list.waits);
+        let (mut records, tasks): (Vec<_>, Vec<_>) =
+            found.filter(|(record, task)| identities.insert(identity(record, task.as_ref()))).take(limit).unzip();
+        withhold_conflicting_locators(&mut records);
+        let frame = ActivityFrame { context, records };
+        Ok(Population { frame, tasks, limited, unread, refusal, long_waits_failure })
+    }
+
+    /// One answer. All of its rows are from the same moment and the same place, and it names nobody twice.
+    fn page_list(&self, rows: &[NativeRow]) -> Result<PageList> {
         let first = rows.first().ok_or_else(invalid_data)?;
         let context = ActivityContext::decode(first, &self.host, self.port, self.options.identity)?;
         let documented = crate::row::boolean(first, "task_visibility")?;
         let listed = crate::row::boolean(first, "waits_listed")?;
-        let unread = if refusal.is_some() || !documented {
-            Some(UnreadTasks::RightMissing)
-        } else {
-            (!listed).then_some(UnreadTasks::ManyLockWaits)
-        };
-        let mut records = Vec::new();
-        let mut tasks = Vec::new();
-        let mut limited = false;
+        let mut waits = Vec::new();
         let mut identities = BTreeSet::new();
         let engine = self.io.engine();
-        for row in &rows {
+        for row in rows {
             let checked = ActivityContext::decode(row, &self.host, self.port, self.options.identity)?;
             if context != checked
                 || crate::row::boolean(row, "task_visibility")? != documented
@@ -186,10 +222,6 @@ impl<R: SqlServerSession> ActivityReader<R> {
             }
             let read = super::super::rows::request_with(row, engine, |row| decode(row, &context.at))?;
             let Some((record, task)) = read else { continue };
-            if records.len() == limit {
-                limited = true;
-                continue;
-            }
             if task.is_some() && !listed {
                 return Err(invalid_data());
             }
@@ -200,15 +232,10 @@ impl<R: SqlServerSession> ActivityReader<R> {
             }) {
                 return Err(invalid_data());
             }
-            let identity = (
-                record.facts.key.clone(),
-                task.as_ref().map(|task| (task.task_address.clone(), task.execution_context_id)),
-            );
-            if !identities.insert(identity) {
+            if !identities.insert(identity(&record, task.as_ref())) {
                 return Err(invalid_data());
             }
-            records.push(record);
-            tasks.push(task);
+            waits.push((record, task));
         }
         withhold_conflicting_locators(&mut records);
         Ok(Population { frame: ActivityFrame { context, records }, tasks, limited, unread, refusal })
@@ -224,7 +251,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
             unique.entry(record.facts.key.clone()).or_insert_with(|| record.clone());
         }
         let mut selected = ActivityFrame { context: frame.context.clone(), records: unique.into_values().collect() };
-        self.enrich(&mut selected, keys, false, MAX_SQL_BYTES).await?;
+        self.enrich(&mut selected, keys, MAX_SQL_BYTES).await?;
         for record in &mut frame.records {
             if let Some(enriched) = selected.records.iter().find(|selected| selected.facts.key == record.facts.key) {
                 record.current_sql = enriched.current_sql.clone();
@@ -233,6 +260,19 @@ impl<R: SqlServerSession> ActivityReader<R> {
         }
         Ok(())
     }
+}
+
+struct PageList {
+    context: ActivityContext,
+    documented: bool,
+    listed: bool,
+    waits: Vec<(ActivityRecord, Option<MssqlPageTaskWait>)>,
+}
+
+/// A request, or one of its tasks.
+fn identity(record: &ActivityRecord, task: Option<&MssqlPageTaskWait>) -> (ActivityKey, Option<(String, u32)>) {
+    let task = task.map(|task| (task.task_address.clone(), task.execution_context_id));
+    (record.facts.key.clone(), task)
 }
 
 /// A task that has waited for so long is worth an incident, so no list may leave it out.

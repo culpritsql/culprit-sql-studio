@@ -18,8 +18,8 @@ use culprit_protocol::activity::{ActivityLock, ActivityRequestFocus, RequestPoin
 use culprit_protocol::derived_diagnosis::{explanation::IncidentExplanation, participants::DerivedParticipant};
 use culprit_protocol::source_read::{SeenWork, SnapshotReceipts};
 use culprit_protocol::{
-    CollectionStop, DiagnosticCaptureRef, DiagnosticEvidenceRef, LocalResourceReadScope, NativeReadContext,
-    NativeRecordIdentity, TelemetryStream,
+    CollectionStop, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity,
+    TelemetryStream,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;

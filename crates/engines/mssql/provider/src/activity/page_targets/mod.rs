@@ -12,7 +12,6 @@ use std::collections::BTreeSet;
 #[cfg(test)]
 pub(crate) mod rows;
 #[cfg(any(test, feature = "native-test-support"))]
-pub(crate) mod task_waits;
 #[cfg(test)]
 pub(crate) mod writers;
 

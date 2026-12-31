@@ -1001,6 +1001,7 @@ fn standard_builtin_mssql_enrollment_needs_no_operator_receipt_and_never_constru
         found.map(|entry| entry.every_seconds)
     };
     assert_eq!(shared("mssql.system-health-deadlocks"), Some(MIN_ACTIVITY_POLL_SECONDS));
+    assert_eq!(shared("mssql.instance-activity"), Some(MIN_ACTIVITY_POLL_SECONDS));
     for id in [
         "mssql.agent-jobs",
         "mssql.instance-wait-counters",
@@ -1022,6 +1023,7 @@ fn standard_builtin_mssql_enrollment_needs_no_operator_receipt_and_never_constru
         instance_enrolled,
         [
             "mssql.agent-jobs",
+            "mssql.instance-activity",
             "mssql.instance-wait-counters",
             "mssql.memory-failures",
             "mssql.native-failures",

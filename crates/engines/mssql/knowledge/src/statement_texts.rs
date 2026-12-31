@@ -16,9 +16,15 @@ use crate::sql_time::native_time;
 use culprit_model::plan::PayloadUnavailable;
 use culprit_model::{NativeActivityIdentity, NativeIdentity, Result};
 use culprit_protocol::activity::{CodeIdentity, MissingReason};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
+mod by_handle;
+#[cfg(any(test, feature = "native-test-support"))]
+pub use by_handle::BEFORE_THE_HANDLE;
+#[cfg(any(test, feature = "native-test-support"))]
+pub(crate) use by_handle::question as question_by_handle;
 mod participants;
+pub(crate) use by_handle::{query as query_by_handle, texts_by_handle};
 pub(crate) use participants::{client_query, client_texts, participant_texts};
 
 /// A scripted server can distinguish the preliminary read from the one that also resolves module names.
@@ -228,7 +234,7 @@ SET LOCK_TIMEOUT {LOCK_WAIT_AFTER_A_GUARD_MS}"#,
 pub async fn statement_texts<R: SqlServerSession>(reader: &mut R, wanted: &[WantedText]) -> Result<StatementTexts> {
     let asked = distinct(wanted);
     let mut remaining = MOST_QUERIES;
-    let read = ask(reader, &asked, &query(), &mut remaining).await?;
+    let read = ask(reader, &asked, &query(), all_in_one(&asked), &mut remaining).await?;
     Ok(restore_order(wanted, &asked, read))
 }
 
@@ -252,23 +258,21 @@ fn restore_order(wanted: &[WantedText], asked: &Order<'_>, read: StatementTexts)
     StatementTexts { texts, failed }
 }
 
-/// The parameter of the read, for a test that runs the statement alone.
-#[cfg(any(test, feature = "native-test-support"))]
-pub fn selectors(wanted: &[WantedText]) -> String {
-    format!("<texts>{}</texts>", wanted.iter().enumerate().map(|(at, text)| text.selector(at)).collect::<String>())
+fn all_in_one(asked: &Order<'_>) -> Vec<SqlParameter> {
+    let selectors = asked.iter().map(|(text, ordinal)| text.selector(*ordinal)).collect::<String>();
+    vec![SqlParameter::Text(format!("<texts>{selectors}</texts>"))]
 }
 
 async fn ask<R: SqlServerSession>(
     reader: &mut R,
     asked: &Order<'_>,
     sql: &str,
+    parameters: Vec<SqlParameter>,
     remaining: &mut u32,
 ) -> Result<StatementTexts> {
     if asked.is_empty() {
         return Ok(StatementTexts::default());
     }
-    let selectors = asked.iter().map(|(text, ordinal)| text.selector(*ordinal)).collect::<String>();
-    let parameters = vec![SqlParameter::Text(format!("<texts>{selectors}</texts>"))];
     let connection = reader.connection_generation();
     let result = loop {
         if *remaining == 0 {

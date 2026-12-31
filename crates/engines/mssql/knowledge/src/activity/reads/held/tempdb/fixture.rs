@@ -44,7 +44,7 @@ pub fn recordings() -> Vec<Answers> {
     let answers = |handle: Val, text| {
         let task = |execution| replace(&task(execution), &[("sql_handle", handle.clone())]);
         vec![
-            (&["@targets.nodes("] as &[_], vec![participant(0, &task(0))]),
+            (&["checked_session_id"] as &[_], vec![participant(0, &task(0))]),
             (&["sys.dm_exec_sql_text("], vec![text]),
             (&["sys.dm_db_task_space_usage"], vec![task(0), task(1)]),
         ]

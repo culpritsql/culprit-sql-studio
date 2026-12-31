@@ -760,7 +760,16 @@ Most waits for a page in memory are over within milliseconds, before the questio
 reads the page once and says which table or index it belongs to, and how long after the poll it was read. During the wait
 it can still have belonged to another table, so this makes nobody responsible, and after two minutes the page isn't read
 any more. In tempdb, pages change hands so quickly that only a system table counts. The question does the same for a
-request that waits for a page of tempdb while it works in another database.
+request that waits for a page of tempdb while it works in another database, also if only one of its parallel tasks waits.
+If the poll was one of the whole server, the page can be in any database. The question then reads its header from the
+database that Culprit is connected to, and gives the number of the table and the database instead of a name.
+When one task of a parallel request waits, another question asks who holds the page. It compares the wait of the task, so
+it needs no table. That is why it's also asked after the poll of a whole server, for a page of tempdb, and before SQL
+Server 2019, which doesn't say what a page belongs to. Who writes to the page can only be asked in its own database. After
+the poll of a whole server nobody asks that, and the answer says why.
+None of the questions about pages, and also not the list of who uses tempdb, keeps anything in tempdb itself. They answer
+also when tempdb is full or when everybody waits for its pages. Only the names of indexes and the load of an Azure SQL
+database still take a sort of a few rows.
 The question also names up to 12 more sessions that waited for the same page in that poll, one for each statement. Once
 the page is stored, one last statement reads from the plan cache what all of them ran, and the incident says which
 procedures the wait hit most often. That makes them affected, not responsible. If this statement is refused or too late,

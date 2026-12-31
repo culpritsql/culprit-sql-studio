@@ -94,6 +94,14 @@ impl<R: NativeRead> SqlServerSession for GatedRead<R> {
         }
         result
     }
+    async fn query_results(
+        &mut self,
+        sql: &str,
+        parameters: Vec<Parameter>,
+        row_limits: &[usize],
+    ) -> ReadResult<Vec<Vec<Rec>>> {
+        self.inner.query_results(sql, parameters, row_limits).await
+    }
     fn queries(&self) -> u32 {
         self.inner.queries()
     }

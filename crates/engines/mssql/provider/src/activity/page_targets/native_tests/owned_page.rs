@@ -1,5 +1,9 @@
 //! The driver owns the admitted page fixture, its original actor clients and their retirement.
 use super::fixture::{self, Fixture, invalid};
+use crate::test_support::{
+    batch,
+    owned_source::limited_login::{LOGIN, LoginChange, signs_in},
+};
 use culprit_model::Result;
 use futures_util::future::LocalBoxFuture;
 use std::time::Instant;
@@ -20,6 +24,16 @@ impl PageFixture<'_> {
             environment: culprit_model::Environment::Development,
             pool: pool.clone(),
         })
+    }
+
+    /// The case has a database of its own, and the restricted login doesn't have a user there yet.
+    pub async fn for_the_smaller_login(&self) -> Result<crate::MssqlProvider> {
+        let mut admin = self.0.client("page-fixture-smaller-login").await?;
+        let lets_in = format!("CREATE USER {LOGIN} FOR LOGIN {LOGIN}; {}", LoginChange::LetReadItsDatabase.sql());
+        batch(&mut admin, &lets_in).await;
+        crate::test_support::owned_case::retire(admin).await?;
+        let pool = crate::conn::Pool::new(signs_in(self.0.connection_config("culprit-smaller-login")), None);
+        Ok(crate::MssqlProvider { pool: std::sync::Arc::new(pool), ..self.provider()? })
     }
 
     pub async fn prepare_writer_pages(&mut self) -> Result<()> {

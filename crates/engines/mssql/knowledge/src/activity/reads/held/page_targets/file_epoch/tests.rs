@@ -1,7 +1,9 @@
 use super::*;
 use crate::activity::reads::held::page_targets::context;
 use crate::activity::reads::held::page_targets::fixture::{boxed_context, page_wait, participant};
-use crate::activity::reads::held::page_targets::shared_tempdb::fixture::{replies, resource, tempdb, tempdb_header};
+use crate::activity::reads::held::page_targets::shared_tempdb::fixture::{
+    replies_about_a_server, resource, tempdb, tempdb_header,
+};
 use crate::activity::reads::held::{ActivityReader, IdentityDetail, ReadOptions, page_targets};
 use crate::instance::fixture::{epoch, metadata};
 use crate::request_work::page_waits::{MappedPageIdentity, PageWaitResolution};
@@ -26,6 +28,14 @@ impl SqlServerSession for ConnectionRead {
     }
     async fn query(&mut self, sql: &str, parameters: Vec<SqlParameter>, limit: usize) -> ReadResult<Vec<NativeRow>> {
         self.native.query(sql, parameters, limit).await
+    }
+    async fn query_results(
+        &mut self,
+        sql: &str,
+        parameters: Vec<SqlParameter>,
+        limits: &[usize],
+    ) -> ReadResult<Vec<Vec<NativeRow>>> {
+        self.native.query_results(sql, parameters, limits).await
     }
     fn queries(&self) -> u32 {
         self.native.queries()
@@ -198,11 +208,9 @@ async fn shared_capture_and_final_file_verification_use_the_same_null_preserving
     assert_eq!(row.request.database.as_deref(), Some("shop"));
     assert_eq!(row.target.as_ref().unwrap().identity_basis, PageTargetIdentityBasis::LocalTempdbPrimaryFileEpoch);
     assert!(verified.unwrap());
-    assert_eq!(reader.query_count(), 18);
-    let SqlParameter::Text(files) = &reader.session().native.calls.last().unwrap().parameters[0] else {
-        panic!("file roster")
-    };
-    assert_eq!(files, "<files><file id=\"1\"/></files>");
+    assert_eq!(reader.query_count(), 12);
+    let asked = &reader.session().native.calls.last().unwrap().parameters;
+    assert_eq!(asked[1], SqlParameter::Text("    1".into()), "the file of the page");
 }
 
 #[tokio::test]

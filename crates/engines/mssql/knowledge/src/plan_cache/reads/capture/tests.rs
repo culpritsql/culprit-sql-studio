@@ -17,8 +17,15 @@ async fn names_its_server<D: CacheRecipe>(recipe: D, selected: Option<CacheSelec
     let focus = selected
         .map(|selected| CacheFocus { selected, owner: LocalResourceReadScope::from_context(&context).unwrap() });
     let mut capture = CacheCapture::new(recipe, CollectionBudget::default(), focus, "fixture.invalid".into(), 1433);
-    capture.observed =
-        Some(ObservedCache { owner, layout: None, unread_counts: vec![], goes_on: false, twins: Twins::default() });
+    capture.observed = Some(ObservedCache {
+        owner,
+        scope: CensusScope::Database,
+        target: context.target.clone(),
+        layout: None,
+        unread_counts: vec![],
+        goes_on: false,
+        twins: Twins::default(),
+    });
     let checked = capture.recheck(&mut FakeRead::new(local_replies(AT))).await.unwrap();
     if let Some(execution) = &checked.execution {
         assert_eq!(**execution, context);

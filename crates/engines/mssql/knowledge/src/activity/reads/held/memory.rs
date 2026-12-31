@@ -237,7 +237,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
     pub async fn enrich_memory(&mut self, frame: &mut MemoryFrame) -> Result<ActivityDetailStatus> {
         let selected = frame.activity.keys();
         let limit = self.options.budget.max_sql_bytes.min(16 * 1024);
-        self.enrich(&mut frame.activity, &selected, false, limit).await
+        self.enrich(&mut frame.activity, &selected, limit).await
     }
     pub async fn verify_memory_context(&mut self, initial: &crate::local_source::Context) -> Result<NativeReadContext> {
         let (current, native_context) = crate::local_source::read_again(

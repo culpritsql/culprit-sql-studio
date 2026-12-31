@@ -4,10 +4,7 @@ use super::CacheRecipe;
 use crate::capture_recipes::{CaptureLimit, Most::AtMost, Reader, Selects, Uses};
 use crate::capture_room::{CaptureRoom, PageRoom};
 use crate::local_source::Detail;
-use crate::plan_cache::reads::{
-    cached_definitions::{Limits, listed},
-    statement_plans,
-};
+use crate::plan_cache::reads::{cached_definitions::Limits, statement_plans};
 use crate::plan_cache::runtime::CachedStatementIdentity;
 use crate::plan_cache::runtime::CachedStatementLocator;
 use crate::plan_capture::PlanInputOrigin;
@@ -40,7 +37,7 @@ pub struct StatementPlans;
 impl DeclaredRecipe for StatementPlans {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.statement-definitions"),
-        version: 1,
+        version: 2,
         purpose: RecipePurpose::Investigation,
         subjects: &[RecipeSubject::Database],
         editions: &[],

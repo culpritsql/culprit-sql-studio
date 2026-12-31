@@ -41,7 +41,8 @@ async fn output_question_reuses_exact_native_memory_rows_queries_scopes_and_orig
 #[tokio::test]
 async fn foreign_execution_stops_before_layout_or_grants_and_a_final_clock_or_member_change_cannot_verify() {
     let mut lookup = output_lookup().await;
-    lookup.execution.as_mut().unwrap().database_writable = Some(false);
+    let Some(SourceReadExecutionScope::Local(scope)) = &mut lookup.execution else { panic!() };
+    scope.database_writable = Some(false);
     let mut wrong = reader(lookup, replies(vec![output()], true));
     assert!(wrong.observe().await.is_err());
     assert_eq!(wrong.query_count(), 2);
@@ -156,7 +157,7 @@ async fn an_answer_from_a_server_that_hides_its_start_says_so_whether_or_not_the
     let seen = poll.observe().await.unwrap();
     assert_eq!(poll.close().await, SourceShutdown::Quiescent);
     let scope = LocalResourceReadScope::for_question(SameAs::Request, &seen.context).unwrap();
-    let asked = || GrantLookup { execution: Some(scope.clone()), ..lookup(&seen, false) };
+    let asked = || GrantLookup { execution: Some(scope.clone().into()), ..lookup(&seen, false) };
     let without_memory = replace(&output(), &[("grant_session_id", Val::Null), ("grant_request_id", Val::Null)]);
     for (rows, enrich, grants) in [(vec![output()], true, 1), (vec![without_memory], false, 0)] {
         let mut source =

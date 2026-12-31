@@ -1,12 +1,14 @@
-use super::fixture::{buffer_resource, checked, replies, task_row};
+use super::fixture::{apart, buffer_resource, checked, checks_of, replies, task_row};
 use super::*;
 use crate::activity::reads::held::fixture::details;
-use crate::activity::reads::held::page_targets::fixture::{CHECK_AFTER, FINAL_CONTEXT, HEADER_BEFORE, SQL_TEXT};
+use crate::activity::reads::held::page_targets::fixture::{
+    CHECK_AFTER, FINAL_CONTEXT, HEADER_AFTER, HEADER_BEFORE, SQL_TEXT, context,
+};
 use crate::activity::reads::held::{ActivityReader, NativeStatement};
 use crate::request_work::page_waits::{PageWaitAddress, PageWaitRelation, PageWaitRequestState, PageWaitResolution};
 use crate::row::{lacks, names, replace};
 use crate::session::ReadError;
-use crate::session::scripted::FakeRead;
+use crate::session::scripted::{FakeRead, refusal};
 use culprit_model::i18n::Message;
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_model::wait_resources::WaitResourceKind;
@@ -44,19 +46,86 @@ async fn parallel_task_waiters_are_preserved_while_their_coordinator_waits_elsew
     assert_eq!(native.close().await, SourceShutdown::Quiescent);
 }
 
-/// The list holds 64 rows. The tasks that have waited for long open an incident, so they come first, and without a sort.
+/// The list holds 64 rows. The tasks that have waited for long open an incident, so a cut list asks for them alone. That needs
+/// no sort. Their wait begins at the moment of the second list.
 #[tokio::test]
 async fn the_tasks_that_have_waited_for_long_come_before_everybody_else() {
-    let mut native =
-        crate::activity::reads::held::page_targets::fixture::reader(replies(vec![task_row("0000000000000101", 1)]));
-    native.capture_page_wait_targets().await.unwrap();
-    let sql = &native.session().calls[1].sql;
-    let with_tasks = sql.split_once("\nELSE\n").unwrap().0;
-    let place = |part: &str| with_tasks.find(part).unwrap_or_else(|| panic!("{part} isn't in {with_tasks}"));
-    let requests = place("(r.wait_type LIKE 'PAGELATCH[_]%'");
-    assert!(place("ISNULL(w.wait_duration_ms,0)>=@P3") < requests);
-    assert!(requests < place("ISNULL(w.wait_duration_ms,0)<@P3"));
-    assert!(!sql.contains("ORDER BY"));
+    const LATER: &str = "2020-01-01T06:00:00.500000000Z";
+    let task = |number: usize| task_row(&format!("{:016X}", 0x100 + number), number as i64);
+    let everybody: Vec<_> = (0..=MAX_PAGE_WAIT_OBSERVATIONS).map(task).collect();
+    let waits_long = replace(&task(900), &[("observed_at", Val::Text(LATER.into()))]);
+    let found = [std::slice::from_ref(&waits_long), &everybody[..MAX_PAGE_WAIT_OBSERVATIONS - 1]].concat();
+    let mut answers = replies(found.clone());
+    answers[1] = Ok(everybody);
+    answers.insert(2, Ok(vec![waits_long.clone()]));
+    let mut later = [CHECK_AFTER, FINAL_CONTEXT].map(|at| at + 1).to_vec();
+    later.extend([3, HEADER_BEFORE + 1, HEADER_AFTER + 1]);
+    for at in later {
+        let rows = answers[at].as_ref().unwrap();
+        answers[at] = Ok(rows.iter().map(|row| seen_at(row, LATER)).collect());
+    }
+    let mut native = crate::activity::reads::held::page_targets::fixture::reader(answers);
+    let capture = native.capture_page_wait_targets().await.unwrap();
+    assert!(capture.limited && capture.snapshot.is_valid());
+    let first = &capture.snapshot.observations[0];
+    assert_eq!(first.task_wait.as_ref().unwrap().execution_context_id, 900);
+    assert_eq!(first.observed_from, LATER);
+    assert_eq!(capture.snapshot.observations.len(), MAX_PAGE_WAIT_OBSERVATIONS);
+    let [everybody, long] = [1, 2].map(|call| &native.session().calls[call]);
+    assert_eq!(everybody.sql, long.sql, "one statement, so it has one plan");
+    assert!(!everybody.sql.contains("ORDER BY"));
+    let list = |shortest| {
+        let limit = MAX_PAGE_WAIT_OBSERVATIONS as i64 + 1;
+        [
+            SqlParameter::Integer(limit),
+            SqlParameter::NullText,
+            SqlParameter::Integer(shortest),
+            SqlParameter::Integer(1),
+        ]
+    };
+    assert_eq!(everybody.parameters, list(0));
+    assert_eq!(long.parameters, list(1_000));
+}
+
+/// The first list is true, whatever happens to the second one.
+#[tokio::test]
+async fn a_refused_question_about_long_waits_costs_only_itself() {
+    let task = |number: usize| task_row(&format!("{:016X}", 0x100 + number), number as i64);
+    let everybody: Vec<_> = (0..=MAX_PAGE_WAIT_OBSERVATIONS).map(task).collect();
+    let mut answers = replies(everybody[..MAX_PAGE_WAIT_OBSERVATIONS].to_vec());
+    answers[1] = Ok(everybody);
+    answers.insert(2, Err(refusal(ErrorCode::Unsupported, 8_651)));
+    let mut native = crate::activity::reads::held::page_targets::fixture::reader(answers);
+    let capture = native.capture_page_wait_targets().await.unwrap();
+    assert!(capture.limited);
+    assert_eq!(capture.snapshot.observations.len(), MAX_PAGE_WAIT_OBSERVATIONS);
+    let coverage = capture.into_population(None).unwrap().0.coverage().unwrap();
+    assert_eq!(coverage.stopped, Some(CollectionStop::RowLimit));
+    assert_eq!(coverage.error_code, Some(ErrorCode::Unsupported), "the coverage says that nobody could ask for them");
+}
+
+/// The second list only adds to the first one if both show the same server, one after the other.
+#[tokio::test]
+async fn two_lists_of_different_servers_or_in_the_wrong_order_are_no_answer() {
+    let task = |number: usize| task_row(&format!("{:016X}", 0x100 + number), number as i64);
+    let everybody: Vec<_> = (0..=MAX_PAGE_WAIT_OBSERVATIONS).map(task).collect();
+    for changed in
+        [("observed_at", Val::Text("2020-01-01T05:59:59Z".into())), ("updateability", Val::Text("READ_ONLY".into()))]
+    {
+        let long = replace(&task(900), std::slice::from_ref(&changed));
+        let mut native = crate::activity::reads::held::page_targets::fixture::reader(vec![
+            Ok(vec![context()]),
+            Ok(everybody.clone()),
+            Ok(vec![long]),
+        ]);
+        let error = native.capture_page_wait_targets().await.err().unwrap();
+        assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged, "{}", changed.0);
+        assert_eq!(native.query_count(), 3);
+    }
+}
+
+fn seen_at(row: &NativeRow, at: &str) -> NativeRow {
+    if row.get("observed_at").is_some() { replace(row, &[("observed_at", Val::Text(at.into()))]) } else { row.clone() }
 }
 
 #[tokio::test]
@@ -77,7 +146,7 @@ async fn a_reused_or_ended_task_tuple_withholds_sql_association_but_retains_its_
     ] {
         let row = task_row("0000000000000101", 1);
         let mut replies = replies(vec![row.clone()]);
-        replies[CHECK_AFTER] = Ok(vec![replace(&checked(0, &row), &[(field, value)])]);
+        replies[CHECK_AFTER] = Ok(apart(&[replace(&checked(0, &row), &[(field, value)])]));
         let capture = crate::activity::reads::held::page_targets::fixture::reader(replies)
             .capture_page_wait_targets()
             .await
@@ -106,7 +175,7 @@ async fn a_wait_is_gone_only_if_sql_server_was_asked_for_it_again() {
             ("checked_task_resource", Val::Null),
             ("waits_listed", Val::Bool(listed)),
         ];
-        replies[CHECK_AFTER] = Ok(vec![replace(&checked(0, &row), &looked)]);
+        replies[CHECK_AFTER] = Ok(apart(&[replace(&checked(0, &row), &looked)]));
         let mut native = crate::activity::reads::held::page_targets::fixture::reader(replies);
         let capture = native.capture_page_wait_targets().await.unwrap();
         assert_eq!(capture.snapshot.observations[0].after_check.as_ref().unwrap().wait, relation, "{listed}");
@@ -343,8 +412,10 @@ async fn while_many_wait_for_locks_requests_keep_their_pages_and_the_answer_says
 async fn task_population_sentinel_preserves_only_the_admitted_point_without_querying_overflow_requests() {
     let rows = vec![task_row("0000000000000101", 1), task_row("0000000000000102", 2)];
     let mut replies = replies(rows.clone());
-    replies[2] = Ok(vec![checked(0, &rows[0])]);
-    replies[CHECK_AFTER] = Ok(vec![checked(0, &rows[0])]);
+    replies[2] = Ok(checks_of(&rows[..1]));
+    replies[CHECK_AFTER] = Ok(checks_of(&rows[..1]));
+    // The list was cut, and nobody has waited for long.
+    replies.insert(2, Ok(vec![crate::activity::reads::held::page_targets::fixture::context()]));
     let io = FakeRead::new(replies);
     let mut native = ActivityReader::new(
         io,
@@ -360,8 +431,8 @@ async fn task_population_sentinel_preserves_only_the_admitted_point_without_quer
     assert_eq!(capture.snapshot.observations.len(), 1);
     assert_eq!(capture.snapshot.observations[0].task_wait.as_ref().unwrap().execution_context_id, 1);
     assert_eq!(native.session().calls[1].limit, 2);
-    assert_eq!(native.session().calls[2].limit, 1);
-    assert_eq!(native.session().calls[SQL_TEXT].limit, 1);
+    assert_eq!(native.session().calls[3].limit, 2, "the request and its task");
+    assert_eq!(native.session().calls[SQL_TEXT + 1].limit, 1);
 }
 
 #[tokio::test]
@@ -370,7 +441,7 @@ async fn changing_buffer_diagnostics_preserves_the_exact_task_page_and_original_
     let current = buffer_resource(4144, "0000000B96434109");
     let row = replace(&task_row("0000000000000101", 1), &[("task_resource_description", Val::Text(original.clone()))]);
     let mut supplied = replies(vec![row.clone()]);
-    supplied[CHECK_AFTER] = Ok(vec![replace(&checked(0, &row), &[("checked_task_resource", Val::Text(current))])]);
+    supplied[CHECK_AFTER] = Ok(apart(&[replace(&checked(0, &row), &[("checked_task_resource", Val::Text(current))])]));
     let mut native = crate::activity::reads::held::page_targets::fixture::reader(supplied);
     let captured = native.capture_page_wait_targets().await.unwrap();
     let page = &captured.snapshot.observations[0];
@@ -392,7 +463,7 @@ fn unsupported_original_page_or_native_provenance_withholds_relation_instead_of_
     let original = crate::activity::reads::held::rows::record(&row).unwrap().unwrap();
     let task = decode(&row, &crate::row::text(&row, "observed_at").unwrap()).unwrap().unwrap();
     let checked =
-        crate::activity::reads::held::page_targets::participants::CheckedParticipant::decode(&checked(0, &row), true)
+        crate::activity::reads::held::page_targets::participants::CheckedParticipant::with_its_task(&checked(0, &row))
             .unwrap();
     for defect in ["unknown-address", "unknown-diagnostics", "different-source", "extra-provenance", "different-kind"] {
         let mut unqualified = task.clone();

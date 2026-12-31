@@ -50,6 +50,60 @@ END;
     )
 }
 
+/// Declares `@waits_listed` for a statement that reads the view with [`only_if_listed`].
+pub const UNLISTED: &str = "DECLARE @waits_listed bit=0;\n";
+
+/// Sets `@waits_listed` unless many tasks wait for locks.
+pub fn list_them() -> String {
+    format!(
+        "IF(SELECT COUNT(*) FROM sys.dm_os_workers worker WHERE {WAITS} AND worker.last_wait_type LIKE N'LCK[_]%')<={MAX_LOCK_WAITERS} SET @waits_listed=1;\n"
+    )
+}
+
+/// The waiting tasks that `wanted` chooses, with the names of `@waiting`. A table needs pages of tempdb, and those can be what
+/// everybody waits for. So a question about pages reads the view itself, as its first relation.
+pub fn relation(wanted: &str) -> String {
+    format!(
+        "(SELECT waiting_task_address AS task_address,session_id,exec_context_id,wait_type,wait_duration_ms,resource_address,
+  resource_description,blocking_task_address,blocking_session_id,blocking_exec_context_id
+  FROM sys.dm_os_waiting_tasks WHERE {wanted})"
+    )
+}
+
+/// Nobody, for a statement that needs the same columns while the view isn't asked.
+pub fn nobody() -> String {
+    const COLUMNS: [(&str, &str); 10] = [
+        ("task_address", "varbinary(8)"),
+        ("session_id", "smallint"),
+        ("exec_context_id", "int"),
+        ("wait_type", "nvarchar(60)"),
+        ("wait_duration_ms", "bigint"),
+        ("resource_address", "varbinary(8)"),
+        ("resource_description", "nvarchar(3072)"),
+        ("blocking_task_address", "varbinary(8)"),
+        ("blocking_session_id", "smallint"),
+        ("blocking_exec_context_id", "int"),
+    ];
+    let columns = COLUMNS.map(|(name, kind)| format!("CAST(NULL AS {kind}) AS {name}")).join(",");
+    format!("(SELECT {columns} WHERE 1=0)")
+}
+
+/// The statement with [`relation`], or another one that doesn't read the view.
+pub fn only_if_listed(listed: &str, otherwise: &str) -> String {
+    format!("IF @waits_listed=1\nBEGIN\n{listed}\nEND\nELSE\nBEGIN\n{otherwise}\nEND")
+}
+
+/// The request `r` that the waiting task `w` belongs to. The view doesn't name it. Mostly the session says it, and
+/// `sys.dm_os_tasks`, which lists every task of the server for each look, is only read for one with several requests.
+///
+/// Compared with `=`, its rows would first go into an index in tempdb, and no documented hint forbids that one. The reads that
+/// use this have to answer without a page there.
+pub const OF_REQUEST: &str = "r.session_id=w.session_id AND r.request_id=CASE WHEN r.task_address=w.task_address
+  OR NOT EXISTS(SELECT 1 FROM sys.dm_exec_requests other WHERE other.session_id=r.session_id AND other.request_id<>r.request_id)
+  THEN r.request_id ELSE (SELECT TOP(1) task.request_id FROM sys.dm_os_tasks task
+   WHERE CONVERT(bigint,task.task_address)^CONVERT(bigint,w.task_address)=0 AND task.session_id^w.session_id=0
+    AND task.exec_context_id^w.exec_context_id=0) END";
+
 /// Of the `sys.dm_os_tasks` with this name: nobody runs it yet.
 pub fn without_worker(task: &str) -> String {
     format!("{task}.worker_address IS NULL AND {task}.task_state=N'PENDING'")

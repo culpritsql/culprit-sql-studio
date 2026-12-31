@@ -57,7 +57,7 @@ fn verified_detail(first: &StatementText, detail: StatementText) -> StatementTex
 pub(crate) async fn client_texts<R: SqlServerSession>(reader: &mut R, wanted: &[WantedText]) -> Result<StatementTexts> {
     let asked = distinct(wanted);
     let mut remaining = 1;
-    let read = ask(reader, &asked, &client_query(), &mut remaining).await?;
+    let read = ask(reader, &asked, &client_query(), all_in_one(&asked), &mut remaining).await?;
     Ok(restore_order(wanted, &asked, read))
 }
 
@@ -70,7 +70,7 @@ pub(crate) async fn participant_texts<R: SqlServerSession>(
     }
     let asked = distinct(wanted);
     let mut remaining = MOST_QUERIES;
-    let mut captured = ask(reader, &asked, &client_query(), &mut remaining).await?;
+    let mut captured = ask(reader, &asked, &client_query(), all_in_one(&asked), &mut remaining).await?;
     if captured.failed.is_none() {
         let mut modules = BTreeMap::new();
         for (&text, &position) in &asked {
@@ -79,7 +79,7 @@ pub(crate) async fn participant_texts<R: SqlServerSession>(
             }
         }
         if !modules.is_empty() {
-            let details = ask(reader, &modules, &query(), &mut remaining).await?;
+            let details = ask(reader, &modules, &query(), all_in_one(&modules), &mut remaining).await?;
             captured.failed = details.failed;
             for (text, at) in modules {
                 let first = &mut captured.texts[asked[text]];

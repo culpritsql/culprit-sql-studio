@@ -42,7 +42,7 @@ pub struct TaskSpace;
 impl DeclaredRecipe for TaskSpace {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.task-space"),
-        version: 8,
+        version: 9,
         purpose: RecipePurpose::Both,
         subjects: &[RecipeSubject::Database],
         editions: &[],

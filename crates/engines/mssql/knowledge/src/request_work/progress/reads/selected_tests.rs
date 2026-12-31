@@ -14,7 +14,7 @@ fn both_projection_modes_share_native_request_ownership_while_thread_mode_retain
     for predicate in [
         "r.session_id=@P1",
         "r.request_id=@P2",
-        "r.database_id=DB_ID() AND r.database_id=@P9",
+        "r.request_id=@P2 AND r.database_id=@P9",
         "CAST(s.login_time AS datetime2(7))=CONVERT(datetime2(7),@P3,126)",
         "CAST(r.start_time AS datetime2(7))=CONVERT(datetime2(7),@P4,126)",
         "r.sql_handle=CONVERT(varbinary(64),@P5,2)",
@@ -32,11 +32,8 @@ fn both_projection_modes_share_native_request_ownership_while_thread_mode_retain
             && threads.contains("p.task_address")
             && threads.contains("p.actual_read_row_count")
     );
-    assert!(threads.contains("ar.database_id=DB_ID() AND ar.request_id=@P2"));
-    assert!(
-        nodes.contains("ar.database_id=DB_ID()) AS request_count"),
-        "ordinary one-session MARS refusal stays strict"
-    );
+    assert!(threads.contains("ar.database_id=@P9 AND ar.request_id=@P2"));
+    assert!(nodes.contains("ar.database_id=@P9) AS request_count"), "ordinary one-session MARS refusal stays strict");
 }
 #[tokio::test]
 async fn held_profile_read_uses_original_nine_bound_parameters_and_final_guard_even_when_empty() {

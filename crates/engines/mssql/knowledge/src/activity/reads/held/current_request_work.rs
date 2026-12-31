@@ -29,10 +29,7 @@ use culprit_model::dialect::GrammarProfile;
 use culprit_model::identity::{FocusedRequestBinding, FocusedRequestMembership};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_model::time::canonical_time;
-use culprit_model::workload::StatementOrigin;
-use culprit_model::{
-    ActivityKey, ActivityScopeBasis, Error, ErrorCode, NativeIdentity, ObservationBounds, Result, StateSourceCoverage,
-};
+use culprit_model::{ActivityKey, Error, ErrorCode, NativeIdentity, ObservationBounds, Result, StateSourceCoverage};
 use culprit_protocol::request_work::{FocusedRequestOutcome, RequestOrigin};
 use culprit_protocol::{CollectionBudget, CollectionStop};
 use std::time::Duration;

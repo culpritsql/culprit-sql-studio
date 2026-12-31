@@ -1,6 +1,9 @@
 //! Page-specific wait rechecks use the shared native request/statement qualification.
-use super::super::participants::{Check, RequestState};
+use super::super::participants::{self as requests, Check, RequestState};
 use super::*;
+use crate::activity::reads::sql::NO_SPOOLS;
+use crate::activity::waiting_tasks;
+use crate::numbers_in_a_text::{is_named, names};
 use crate::request_work::page_waits::{PageWaitRecheck, PageWaitRelation, PageWaitRequestState};
 use crate::row::NativeRow;
 use crate::row::{optional_counter, optional_text};
@@ -9,7 +12,12 @@ use culprit_protocol::activity::RequestWork;
 
 pub struct CheckedParticipant {
     pub request: Check,
-    task: Option<TaskPoint>,
+    task: CheckedTask,
+}
+
+enum CheckedTask {
+    Seen(TaskPoint),
+    NotSeen(PageWaitRelation),
 }
 
 struct TaskPoint {
@@ -79,8 +87,10 @@ impl TaskPoint {
 }
 
 impl CheckedParticipant {
-    pub fn decode(row: &NativeRow, task_expected: bool) -> Result<Self> {
-        Ok(Self { request: Check::decode(row)?, task: if task_expected { TaskPoint::decode(row)? } else { None } })
+    /// A row that names the task itself, whether it waits or not. If it doesn't, the task has ended.
+    pub fn with_its_task(row: &NativeRow) -> Result<Self> {
+        let ended = CheckedTask::NotSeen(PageWaitRelation::NoLongerObserved);
+        Ok(Self { request: Check::decode(row)?, task: TaskPoint::decode(row)?.map_or(ended, CheckedTask::Seen) })
     }
 
     pub fn recheck(
@@ -112,7 +122,10 @@ impl CheckedParticipant {
         if let Some(task) = task
             && checked.request == PageWaitRequestState::SameStatement
         {
-            checked.wait = self.task.as_ref().map_or(PageWaitRelation::NoLongerObserved, |point| point.relation(task));
+            checked.wait = match &self.task {
+                CheckedTask::Seen(point) => point.relation(task),
+                CheckedTask::NotSeen(relation) => *relation,
+            };
         }
         checked
     }
@@ -130,50 +143,75 @@ impl<R: SqlServerSession> ActivityReader<R> {
             .filter_map(|candidate| candidate.task_wait.as_ref().map(|task| (candidate.record, task)))
             .collect::<BTreeMap<_, _>>();
         if tasks.is_empty() {
-            return self.request_participants(frame, indices).await.map(|checks| {
-                checks
-                    .into_iter()
-                    .map(|(ordinal, request)| (ordinal, CheckedParticipant { request, task: None }))
-                    .collect()
-            });
+            let gone = || CheckedTask::NotSeen(PageWaitRelation::NoLongerObserved);
+            let checks = self.listed_participants(frame, indices).await?;
+            return Ok(checks
+                .into_iter()
+                .map(|(index, request)| (index, CheckedParticipant { request, task: gone() }))
+                .collect());
         }
-        let mut selectors = String::from("<tasks>");
-        for (&ordinal, task) in &tasks {
-            selectors.push_str(&format!(
-                "<task ordinal=\"{ordinal}\" address=\"{}\" session=\"{}\" request=\"{}\" context=\"{}\"/>",
-                task.task_address, task.session_id, task.request_id, task.execution_context_id
-            ));
-        }
-        selectors.push_str("</tasks>");
-        let rows = self
-            .io
-            .query(
-                &participants_sql(),
-                vec![
-                    SqlParameter::Text(super::super::participants::selectors(frame, indices)?),
-                    SqlParameter::Text(selectors),
-                ],
-                indices.len(),
-            )
-            .await
-            .map_err(ReadError::into_error)?;
-        if rows.len() != indices.len() {
-            return Err(invalid_data());
-        }
-        let mut checked = BTreeMap::new();
+        let addresses = names(tasks.values().map(|task| &task.task_address));
+        let parameters = vec![requests::listed_requests(frame, indices)?, addresses];
+        let sql = checks_with_tasks();
+        let rows = self.io.query(&sql, parameters, indices.len() + tasks.len()).await.map_err(ReadError::into_error)?;
+        let listed = crate::row::boolean(rows.first().ok_or_else(invalid_data)?, "waits_listed")?;
+        let (mut checks, mut points) = (Vec::new(), BTreeMap::new());
         for row in &rows {
-            let ordinal = crate::row::code::<usize>(row, "ordinal")?;
-            let participant = CheckedParticipant::decode(row, tasks.contains_key(&ordinal))?;
-            if !indices.contains(&ordinal) || checked.insert(ordinal, participant).is_some() {
+            if optional_counter(row, "ordinal")?.is_some() {
+                let check = Check::decode(row)?;
+                checks.push((check.ordinal, check));
+            }
+            if let Some(point) = TaskPoint::decode(row)?
+                && points.insert(point.address.clone(), point).is_some()
+            {
                 return Err(invalid_data());
             }
         }
-        Ok(checked)
+        // A task that isn't in a complete list doesn't wait for a page any more.
+        let not_seen = if listed { PageWaitRelation::NoLongerObserved } else { PageWaitRelation::Unqualified };
+        let of_request = |(index, request)| {
+            let point = tasks.get(&index).and_then(|task| points.remove(&task.task_address));
+            (
+                index,
+                CheckedParticipant { request, task: point.map_or(CheckedTask::NotSeen(not_seen), CheckedTask::Seen) },
+            )
+        };
+        Ok(requests::by_index(indices, checks)?.into_iter().map(of_request).collect())
     }
 }
 
-pub(crate) fn participants_sql() -> String {
-    crate::activity::checked_page_wait_participants(super::super::participants::CHECK_COLUMNS)
+const TASK: [(&str, &str, &str); 6] = [
+    ("checked_task_address", "varchar(16)", "CONVERT(varchar(16),w.task_address,2)"),
+    ("checked_task_session_id", "smallint", "w.session_id"),
+    ("checked_task_request_id", "int", "r.request_id"),
+    ("checked_task_execution_context_id", "int", "w.exec_context_id"),
+    ("checked_task_wait_type", "nvarchar(60)", "w.wait_type"),
+    ("checked_task_resource", "nvarchar(3072)", "w.resource_description"),
+];
+
+/// Each request that `@P1` lists, and as a row of its own each task that `@P2` names and that still waits for a page. The view
+/// comes first in its part, because every look at it costs the same again.
+pub(crate) fn checks_with_tasks() -> String {
+    let columns = |of: fn(&(&str, &str, &str)) -> String| TASK.iter().map(of).collect::<Vec<_>>().join(",");
+    let no_task = columns(|(name, kind, _)| format!("CAST(NULL AS {kind}) AS {name}"));
+    let task = columns(|(name, _, value)| format!("{value} AS {name}"));
+    let requests = requests::listed_checks(&format!(",@waits_listed AS waits_listed,{no_task}"));
+    let asked = is_named("CONVERT(varchar(16),waiting_task_address,2)", "@P2");
+    let tasks = format!(
+        "SELECT {no_check},@waits_listed,{task}\nFROM {waiting} w\nJOIN sys.dm_exec_requests r ON {of_request}",
+        no_check = requests::no_check(),
+        of_request = waiting_tasks::OF_REQUEST,
+        waiting = waiting_tasks::relation(&format!("{} AND {asked}", waiting_tasks::FOR_A_PAGE)),
+    );
+    format!(
+        "DECLARE /* culprit */ @at datetime2=SYSUTCDATETIME();\n{}{}{}",
+        waiting_tasks::UNLISTED,
+        waiting_tasks::list_them(),
+        waiting_tasks::only_if_listed(
+            &format!("{requests}\nUNION ALL\n{tasks}\n{NO_SPOOLS}"),
+            &format!("{requests}\n{NO_SPOOLS}"),
+        ),
+    )
 }
 
 impl Check {

@@ -42,11 +42,11 @@ const HEAP: &str = "page_fixture_topology_heap";
 const LOCKED_TARGETS: usize = 3;
 const TARGETS: usize = 4;
 #[cfg(feature = "native-test-support")]
-const HEADER_QUERIES: u32 = 10;
-// Boxed authority 3, population 1, capture-end authority 3 and frozen final verification 3.
+const HEADER_QUERIES: u32 = 8;
+// Boxed authority 3, population 1, capture-end authority 1 and frozen final verification 1.
 // A capture-end point does not replace the delivery owner's independent final verification.
 #[cfg(feature = "native-test-support")]
-pub const QUIET_QUERIES: u32 = 10;
+pub const QUIET_QUERIES: u32 = 6;
 #[cfg(feature = "native-test-support")]
 const SETUP_TIMEOUT: Duration = Duration::from_secs(5);
 

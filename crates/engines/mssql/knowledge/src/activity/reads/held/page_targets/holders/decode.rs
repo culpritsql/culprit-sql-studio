@@ -52,7 +52,7 @@ impl HolderRead {
             let ordinal = crate::row::integer(row, "ordinal")?;
             match ordinal {
                 0 => {
-                    let checked = CheckedParticipant::decode(row, true)?;
+                    let checked = CheckedParticipant::with_its_task(row)?;
                     let read = rows::request_with(row, engine, |row| task_waits::decode(row, &context.at))?;
                     let (record, task) = match read {
                         Some((record, task)) => (Some(record), task),

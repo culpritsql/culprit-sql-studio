@@ -168,10 +168,19 @@ pub async fn read<R: SqlServerSession>(
     reader: &mut ActivityReader<R>,
     initial: &LookupContext,
 ) -> Result<LookupContext> {
-    let (authority, row) = database_context::read_again(reader, &initial.authority, Detail::PageLookup).await?;
-    let shared = match &initial.shared {
-        Some(shared) => Some(shared.recheck(&mut reader.io, &authority).await?),
-        None => None,
+    // The right can also go while the read runs.
+    let refused = |error| initial.authority.refused(error);
+    let ((authority, row), shared) = match (&initial.shared, &initial.authority.instance) {
+        (Some(shared), _) => {
+            let (proof, checked) = shared.recheck(reader).await.map_err(refused)?;
+            (proof, Some(checked))
+        }
+        (None, Some(_)) => {
+            let (host, port) = (&reader.host, reader.port);
+            let proof = instance_batch::recheck(&mut reader.io, host, port, Detail::PageLookup).await;
+            (proof.map_err(refused)?, None)
+        }
+        (None, None) => (database_context::read_again(reader, &initial.authority, Detail::PageLookup).await?, None),
     };
     let mut context = qualify(authority, &row)?;
     context.shared = shared;

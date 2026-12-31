@@ -59,7 +59,7 @@ pub struct CurrentExecutionProfile;
 impl DeclaredRecipe for CurrentExecutionProfile {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.current-execution-profile"),
-        version: 5,
+        version: 6,
         purpose: RecipePurpose::Investigation,
         subjects: &[RecipeSubject::Database],
         editions: CATALOG_EDITIONS,

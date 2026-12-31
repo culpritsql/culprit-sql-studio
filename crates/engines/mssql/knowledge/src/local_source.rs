@@ -231,13 +231,19 @@ impl Context {
     pub fn require_server(&self) -> Result<()> {
         match self.qualification_error.as_ref().map(SourceFailure::code) {
             Some(ErrorCode::PermissionDenied) => {
-                let refused = Error::database(ErrorCode::PermissionDenied, DatabaseFailure::Permission, None);
-                let ActivityContext { edition, major, .. } = self.activity;
-                Err(instance::without_server_state(refused, edition, major, self.login.as_deref()))
+                Err(self.refused(Error::database(ErrorCode::PermissionDenied, DatabaseFailure::Permission, None)))
             }
             Some(_) => Err(CollectionStop::SourceUnavailable.error()),
             None => Ok(()),
         }
+    }
+    /// The server said who asks before it refused, so the error can say what this login lacks.
+    pub fn refused(&self, error: Error) -> Error {
+        if !error.is_about_a_right() {
+            return error;
+        }
+        let ActivityContext { edition, major, .. } = self.activity;
+        instance::without_server_state(error, edition, major, self.login.as_deref())
     }
     /// For a read about the requests of other logins.
     pub fn require_other_logins(&self) -> Result<()> {

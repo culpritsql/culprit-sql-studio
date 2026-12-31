@@ -44,6 +44,9 @@ const fn request_fields(page_server_reads: Availability) -> sql::RequestFields {
 }
 
 /// Azure SQL Database is asked for the request in the plain form too. The proof around the read names the database.
-pub(crate) fn page_requests(admission: Admission, build: fn(IdentityDetail, Availability) -> String) -> Vec<String> {
+pub(crate) fn page_requests(
+    admission: Admission,
+    build: impl Fn(IdentityDetail, Availability) -> String,
+) -> Vec<String> {
     page_servers(admission).iter().map(|&availability| build(IdentityDetail::Endpoint, availability)).collect()
 }

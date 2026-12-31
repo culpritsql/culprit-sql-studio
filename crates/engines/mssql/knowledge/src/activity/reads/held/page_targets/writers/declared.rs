@@ -50,7 +50,7 @@ pub struct PageWaitWriters;
 impl DeclaredRecipe for PageWaitWriters {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.focused-page-wait-writers"),
-        version: 7,
+        version: 8,
         purpose: RecipePurpose::Investigation,
         subjects: &[RecipeSubject::Database],
         editions: &[],

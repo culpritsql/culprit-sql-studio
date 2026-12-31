@@ -26,12 +26,9 @@ impl<R: SqlServerSession> ActivityReader<R> {
             Err(unavailable) => return Ok(answer(unavailable, None)),
         };
         self.admit_page_headers(context).await?;
-        let selected = format!(
-            "<pages><page ordinal=\"0\" database=\"{}\" file=\"{}\" page=\"{}\"/></pages>",
-            address.database, address.file, address.page
-        );
-        let rows = match self.io.query(&sql, vec![SqlParameter::Text(selected)], 1).await.map_err(ReadError::into_error)
-        {
+        let page_alone = vec![sql::pages(&[address])?];
+        let read = self.io.query(&sql::headers(of), page_alone, 1).await;
+        let rows = match read.map_err(ReadError::into_error) {
             Ok(rows) => rows,
             Err(error) if stops_remaining_reads(&error) => return Err(error),
             Err(error) => return Ok(answer(error_resolution(error.code), None)),

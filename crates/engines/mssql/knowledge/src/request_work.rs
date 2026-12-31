@@ -14,12 +14,12 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 mod identity;
-pub(crate) use identity::own_object_lookup;
 pub use identity::{
     StatementLocator, decode_statement_identity, matches_identity, mssql_code_phase, mssql_module, mssql_module_around,
     mssql_module_of_handle, mssql_request_code, mssql_request_code_identity, mssql_request_statement_identity,
     mssql_text_identity, name_lookup, object_lookup,
 };
+pub(crate) use identity::{names_a_statement, own_object_lookup, works_there};
 mod run_key;
 pub(crate) use run_key::run_keys;
 

@@ -32,6 +32,6 @@ fn lookup(captured: &GrantRead, with_execution: bool) -> GrantLookup {
         code: original.code.as_ref().map(|code| &code.identity),
     }
     .into_owned();
-    let execution = with_execution.then(|| LocalResourceReadScope::from_context(&captured.context).unwrap());
+    let execution = with_execution.then(|| LocalResourceReadScope::from_context(&captured.context).unwrap().into());
     GrantLookup { origin, epoch: captured.context.partition.native_epoch().map(str::to_owned), execution, ran: None }
 }

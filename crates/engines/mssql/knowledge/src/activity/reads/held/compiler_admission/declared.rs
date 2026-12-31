@@ -32,7 +32,7 @@ pub struct CompilerAdmission;
 impl DeclaredRecipe for CompilerAdmission {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.focused-compiler-admission"),
-        version: 6,
+        version: 7,
         purpose: RecipePurpose::Investigation,
         subjects: &[RecipeSubject::Database],
         editions: &[],
@@ -70,7 +70,7 @@ pub struct SharedCompilerAdmission;
 impl DeclaredRecipe for SharedCompilerAdmission {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.focused-shared-compiler-admission"),
-        version: 6,
+        version: 7,
         purpose: RecipePurpose::Investigation,
         subjects: &[RecipeSubject::Shared(SharedResourceKind::Instance)],
         editions: &[],

@@ -240,7 +240,7 @@ async fn a_read_that_may_describe_one_request_describes_the_asked_one_and_counts
     let calls = &reader.session().calls;
     assert_eq!((calls[3].limit, calls[5].limit), (2, 2), "one native allowance plus its overflow sentinel");
     assert_eq!(calls[4].limit, 26, "the list is longer, and it ends too");
-    assert_eq!(calls[5].parameters[1], SqlParameter::Text(",42:0,".into()));
+    assert_eq!(calls[5].parameters[2], SqlParameter::Text(",42:0,".into()));
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 
@@ -258,7 +258,7 @@ async fn the_second_query_asks_for_those_who_were_chosen_and_one_who_has_ended_i
     let (capture, participants, _) = reader.capture_grant_participants(&with_two_others()).await.unwrap();
     let GrantParticipants::Observed { peers, resource, .. } = participants else { panic!() };
     assert_eq!((capture.observations.len(), peers), (3, 2));
-    let SqlParameter::Text(asked) = &reader.session().calls[5].parameters[1] else { panic!() };
+    let SqlParameter::Text(asked) = &reader.session().calls[5].parameters[2] else { panic!() };
     assert_eq!(asked, ",42:0,43:0,44:0,200:0,250:0,");
     // The list ends at 125 rows. Two of them were chosen, and sessions 43 and 44 aren't among them.
     let part = CostliestPart { read: 3, of: 3 + 123 };

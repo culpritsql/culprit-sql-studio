@@ -31,7 +31,7 @@ pub struct CurrentRequestWork;
 impl DeclaredRecipe for CurrentRequestWork {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.current-request-work"),
-        version: 3,
+        version: 4,
         purpose: RecipePurpose::Investigation,
         subjects: &[RecipeSubject::Database],
         editions: &[],

@@ -16,9 +16,10 @@ const WAITING: [&str; 8] = [
 ];
 
 /// The guard itself, and the reads behind it.
-const GUARDED: [(&str, usize); 9] = [
+const GUARDED: [(&str, usize); 10] = [
     ("changing_modules.rs", 4),
     ("statement_texts.rs", 1),
+    ("statement_texts/by_handle.rs", 1),
     ("plan_cache/reads/cache_entry_memory/sql.rs", 1),
     ("request_work/progress/reads/sql.rs", 1),
     // Only names of other databases.

@@ -30,6 +30,11 @@ pub fn recordings_of_one_request() -> Vec<Answers> {
     vec![of(request), of(in_procedure)]
 }
 
+const TEMPDB: &str = "tempdb_database_id";
+
+/// The parameter that names the only file of these pages.
+const FIRST_FILE: &str = "\n    1";
+
 fn waits_for(header: NativeRow, wait: NativeRow) -> Answers {
     let mut answers: Answers = vec![
         (&["sys.dm_db_page_info("], vec![header]),
@@ -98,6 +103,18 @@ pub fn tempdb_header(ordinal: usize) -> NativeRow {
     )
 }
 
+/// The same request in an answer about the whole server.
+pub fn on_a_server(wait: &NativeRow) -> NativeRow {
+    replace(wait, &[("scope_basis", Val::Int(6))])
+}
+
+pub fn replies_about_a_server() -> Vec<ReadResult<Vec<NativeRow>>> {
+    let mut replies = replies();
+    replies[4] = Ok(vec![on_a_server(&wait())]);
+    replies
+}
+
+/// The first proof is four calls, and the last one has the same four answers in one.
 pub fn replies() -> Vec<ReadResult<Vec<NativeRow>>> {
     let wait = wait();
     vec![

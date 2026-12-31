@@ -45,8 +45,28 @@ pub fn checked(ordinal: usize, row: &NativeRow) -> NativeRow {
     NativeRow::of(&fields)
 }
 
+/// The check of several requests at once. Each task that still waits for a page has a row of its own.
+pub fn checks_of(rows: &[NativeRow]) -> Vec<NativeRow> {
+    apart(&rows.iter().enumerate().map(|(index, row)| checked(index, row)).collect::<Vec<_>>())
+}
+
+/// The same rows as SQL Server sends them for several requests: first the requests, and then the tasks.
+pub fn apart(checked: &[NativeRow]) -> Vec<NativeRow> {
+    let is_of_a_task = |name: &str| name.starts_with("checked_task_");
+    let is_of_both = |name: &str| name == "waits_listed";
+    let without = |row: &NativeRow, hidden: &dyn Fn(&str) -> bool| {
+        NativeRow::new(row.columns().map(|(name, value)| (name, if hidden(name) { Val::Null } else { value.clone() })))
+    };
+    let waits = |row: &&NativeRow| {
+        ["checked_task_address", "checked_task_wait_type"].iter().all(|name| row.get(name) != Some(&Val::Null))
+    };
+    let requests = checked.iter().map(|row| without(row, &is_of_a_task));
+    let tasks = checked.iter().filter(waits).map(|row| without(row, &|name| !is_of_a_task(name) && !is_of_both(name)));
+    requests.chain(tasks).collect()
+}
+
 pub fn replies(rows: Vec<NativeRow>) -> Vec<ReadResult<Vec<NativeRow>>> {
-    let checks = rows.iter().enumerate().map(|(index, row)| checked(index, row)).collect::<Vec<_>>();
+    let checks = checks_of(&rows);
     let mut replies = crate::activity::reads::held::page_targets::fixture::successful_replies(rows);
     replies[2] = Ok(checks.clone());
     replies[HEADER_BEFORE] = Ok(vec![crate::activity::reads::held::page_targets::fixture::header(0, 4144)]);

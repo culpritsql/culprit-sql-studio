@@ -17,7 +17,9 @@ use culprit_model::{
     coverage::{SourcePart, UnreadCount, WhyPartial},
 };
 use culprit_mssql_portable::reports::statements::Twins;
-use culprit_protocol::{CollectionBudget, CollectionStop, SnapshotRecheck, SnapshotScope, SourcePartition};
+use culprit_protocol::{
+    CollectionBudget, CollectionStop, CollectionTarget, SnapshotRecheck, SnapshotScope, SourcePartition,
+};
 use std::{convert::Infallible, time::Duration};
 pub mod cached_definitions;
 pub mod retained_definitions;
@@ -221,9 +223,9 @@ impl<D: CacheRecipe> crate::session::StreamDeclaration for CacheCapture<D> {
         let ObservedCache { owner, layout, unread_counts, twins, .. } =
             self.observed.as_mut().ok_or_else(invalid_data)?;
         let layout = layout.as_mut().ok_or_else(invalid_data)?;
-        D::AUTHORITY.check_rows(rows, owner)?;
+        D::AUTHORITY
+            .check_rows(rows, owner, |row| Ok(self.recipe.asked_database(row, layout)?.unwrap_or(owner.database_id)))?;
         self.recipe.observe_batch(rows, layout)?;
-        let target = owner.activity.database.clone().into();
         let partition = if self.focus.is_some() { SourcePartition::Target } else { owner.source_partition()? };
         let origin = || PlanInputOrigin::OriginalCapture { target: &target, partition: &partition };
         let mut kept = Vec::with_capacity(rows.len());

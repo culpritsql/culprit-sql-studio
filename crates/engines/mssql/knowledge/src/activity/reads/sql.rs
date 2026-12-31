@@ -16,6 +16,10 @@ pub fn frame_query(rows: &str, identity: IdentityDetail) -> String {
 
 /// Context columns remain present even when OUTER APPLY returns no activity rows.
 pub fn frame_select_with_context(rows: &str, identity: IdentityDetail, context_columns: &str) -> String {
+    frame_select(rows, identity, context_columns, LOOP_JOINS_ONLY)
+}
+
+fn frame_select(rows: &str, identity: IdentityDetail, context_columns: &str, hints: &str) -> String {
     let (identity_columns, identity_join) = match identity {
         IdentityDetail::Endpoint => {
             ("CAST(NULL AS varchar(36)) AS incarnation,CAST(NULL AS varchar(36)) AS physical_incarnation", "")
@@ -44,7 +48,7 @@ pub fn frame_select_with_context(rows: &str, identity: IdentityDetail, context_c
 FROM (SELECT {current_database_name} AS database_name) d
 {identity_join}
 OUTER APPLY ({rows}) a
- {LOOP_JOINS_ONLY}"#,
+ {hints}"#,
         replica_id = crate::replica::ID_EXPRESSION,
         catalog_predicate = crate::database_identity::catalog::predicate(""),
         current_database_name = crate::database_identity::catalog::CURRENT_DATABASE_NAME
@@ -58,8 +62,7 @@ pub fn request_frame_query(rows: &str, identity: IdentityDetail) -> String {
 }
 
 pub fn request_frame_select_with_context(rows: &str, identity: IdentityDetail, context_columns: &str) -> String {
-    let context = format!("{} AS request_page_server_read_capability,{context_columns}", page_server_reads::CAPABILITY);
-    frame_select_with_context(rows, identity, &context)
+    frame_select_with_context(rows, identity, &with_capability(context_columns))
 }
 
 /// What the statement of a poll may ask for, and not every server has.
@@ -105,3 +108,6 @@ pub fn chosen_rows(fields: RequestFields, extra_columns: &str, extra_relation: &
         session_context = super::session_context::columns(fields.statement_names),
     )
 }
+
+#[cfg(test)]
+mod tests;

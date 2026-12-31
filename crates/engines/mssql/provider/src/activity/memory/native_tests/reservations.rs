@@ -8,8 +8,12 @@ use crate::{
     test_support::{assert_no_execution_grant, owned_case::until_cancelled, save_cost_receipt},
 };
 use culprit_model::{Result, plan::DefinitionPayload};
-use culprit_mssql_knowledge::request_work::memory::{
-    ExecutionGrantState, GrantStatementRelationship, NativeExecutionGrant, RequestGrantAssociation,
+use culprit_mssql_knowledge::{
+    activity::reads::CURRENT_DATABASE_SCOPE,
+    request_work::{
+        memory::{ExecutionGrantState, GrantStatementRelationship, NativeExecutionGrant, RequestGrantAssociation},
+        participant::Place,
+    },
 };
 use culprit_protocol::CollectionStop;
 use futures_util::FutureExt;
@@ -90,10 +94,10 @@ fn require_holder(holder: &NativeExecutionGrant) -> Result<()> {
 }
 
 fn require_pair(point: &NativePoint, holder: &NativeExecutionGrant, waiter: &NativeExecutionGrant) -> Result<()> {
-    let database = &point.context.target.database().ok_or_else(invalid_data)?.database;
+    let place = Place::of(&point.context.target).ok_or_else(invalid_data)?;
     if waiter.state != ExecutionGrantState::Waiting
         || waiter.granted_kibibytes.is_some_and(|amount| amount.get() > 0)
-        || !holder.shares_admission_resource(waiter, database)
+        || !holder.shares_admission_resource(waiter, place)
         || point.queries != SOURCE_QUERY_LIMIT
     {
         return Err(invalid_data());
@@ -153,17 +157,14 @@ async fn verify_metadata(fixture: &mut Fixture, pair: &ReservationPair) -> Resul
         let observation_plans = assert_no_execution_grant(
             &mut client,
             &pair.point.metadata.observation,
-            vec![Parameter::Integer(i64::from(SOURCE_ROW_LIMIT) + 1)],
+            vec![Parameter::Integer(i64::from(SOURCE_ROW_LIMIT) + 1), Parameter::Integer(CURRENT_DATABASE_SCOPE)],
         )
         .await
         .len();
-        let enrichment_plans = assert_no_execution_grant(
-            &mut client,
-            &culprit_mssql_knowledge::statement_texts::query(),
-            vec![Parameter::Text(pair.point.metadata.selectors.clone())],
-        )
-        .await
-        .len();
+        let enrichment_plans =
+            assert_no_execution_grant(&mut client, &pair.point.metadata.texts.0, pair.point.metadata.texts.1.clone())
+                .await
+                .len();
         let capacity = native_capacity(&mut client, &pair.holder).await?;
         compare_native_reservation(&mut client, &pair.holder, &pair.waiter).await?;
         Ok(serde_json::json!({

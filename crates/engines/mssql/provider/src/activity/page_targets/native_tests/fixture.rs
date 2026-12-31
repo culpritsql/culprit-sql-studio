@@ -117,7 +117,7 @@ impl Fixture {
         self.setup_elapsed_ms = self.setup_started.elapsed().as_secs_f64() * 1000.0;
         Ok(())
     }
-    fn connection_config(&self, application: &str) -> tiberius::Config {
+    pub(super) fn connection_config(&self, application: &str) -> tiberius::Config {
         config(self.port, &self.name, self.password.expose_secret(), application)
     }
 

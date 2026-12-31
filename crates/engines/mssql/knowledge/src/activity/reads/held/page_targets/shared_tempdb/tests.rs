@@ -1,4 +1,4 @@
-use super::fixture::{replies, resource, tempdb, tempdb_header, wait};
+use super::fixture::{on_a_server, replies, replies_about_a_server, resource, tempdb, tempdb_header, wait};
 use super::*;
 use crate::activity::reads::held::fixture::details;
 use crate::activity::reads::held::page_targets::{
@@ -11,6 +11,7 @@ use crate::request_work::page_waits::{PageIndexOperations, PageTargetScope, Page
 use crate::row::{NativeRow, Val, replace};
 use crate::session::scripted::{FakeRead, refusal};
 use crate::session::{ReadError, ReadResult};
+use crate::sql_parameter::SqlParameter;
 use culprit_protocol::{CollectionBudget, SourceShutdown};
 
 fn native_reader(replies: Vec<ReadResult<Vec<NativeRow>>>) -> ActivityReader<FakeRead> {
@@ -25,11 +26,11 @@ fn native_reader(replies: Vec<ReadResult<Vec<NativeRow>>>) -> ActivityReader<Fak
 #[tokio::test]
 async fn shared_tempdb_headers_keep_the_original_application_request_and_verify_the_selected_file_before_publication() {
     let resource = resource().await;
-    let mut scripted = replies();
+    let mut scripted = replies_about_a_server();
     scripted.extend([Ok(vec![metadata()]), Ok(vec![epoch(100)]), Ok(vec![boxed_context()]), Ok(vec![tempdb(Some(1))])]);
     let mut reader = native_reader(scripted);
     let captured = reader.capture_shared_tempdb_page_wait_targets(&resource).await.unwrap();
-    assert_eq!(reader.query_count(), 14);
+    assert_eq!(reader.query_count(), 11);
     assert_eq!(captured.collection_target(), CollectionTarget::Shared(resource.clone()));
     assert_eq!(captured.context.writable, Some(true), "the connected application has its own native role");
     assert_eq!(captured.database_writable(), None, "that role is not an independently scoped tempdb fact");
@@ -49,7 +50,7 @@ async fn shared_tempdb_headers_keep_the_original_application_request_and_verify_
     assert!(!reader.session().calls.iter().any(|call| call.sql.contains("FROM sys.dm_db_page_info(DB_ID()")));
     assert!(!reader.session().calls.iter().any(|call| call.sql.contains("sys.dm_db_index_operational_stats")));
     assert!(reader.verify_page_wait_context(&captured.guard).await.unwrap());
-    assert_eq!(reader.query_count(), 18);
+    assert_eq!(reader.query_count(), 12);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     assert_eq!(reader.session().closed, 1);
 }
@@ -91,16 +92,16 @@ async fn a_server_that_refuses_its_start_time_lacks_a_right_for_its_tempdb_pages
 async fn tempdb_database_recreation_and_file_replacement_cannot_pass_the_existing_source_guard() {
     let resource = resource().await;
     for field in ["tempdb_created_without_offset", "tempdb_database_guid", "tempdb_recovery_fork_guid"] {
-        let mut scripted = replies();
+        let mut scripted = replies_about_a_server();
         let value =
             if field == "tempdb_created_without_offset" { "2020-01-01T04:01:00" } else { "replaced-native-identity" };
         scripted[13] = Ok(vec![replace(&tempdb(None), &[(field, Val::Text(value.into()))])]);
         let mut reader = native_reader(scripted);
         let error = reader.capture_shared_tempdb_page_wait_targets(&resource).await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged, "{field}");
-        assert_eq!(reader.query_count(), 14);
+        assert_eq!(reader.query_count(), 11);
     }
-    let mut scripted = replies();
+    let mut scripted = replies_about_a_server();
     scripted.extend([
         Ok(vec![metadata()]),
         Ok(vec![epoch(100)]),
@@ -120,19 +121,18 @@ async fn shared_permission_gaps_keep_observed_waits_without_running_a_header_fun
         Ok(vec![metadata()]),
         Ok(vec![epoch(100)]),
         Ok(vec![boxed_context()]),
-        Ok(vec![denied.clone()]),
-        Ok(vec![wait()]),
+        Ok(vec![denied]),
+        Ok(vec![on_a_server(&wait())]),
         Ok(vec![details(0, "INSERT dbo.work VALUES(1)")]),
         Ok(vec![metadata()]),
         Ok(vec![epoch(100)]),
         Ok(vec![boxed_context()]),
-        Ok(vec![denied]),
     ]);
     let captured = reader.capture_shared_tempdb_page_wait_targets(&resource).await.unwrap();
     assert_eq!(captured.snapshot.observations[0].resolution, PageWaitResolution::PermissionDenied);
     assert!(captured.snapshot.observations[0].target.is_none());
     assert!(reader.session().calls.iter().all(|call| !call.sql.contains("FROM sys.dm_db_page_info")));
-    assert_eq!(reader.query_count(), 10);
+    assert_eq!(reader.query_count(), 7, "nobody asks again for facts that weren't there");
 }
 
 #[tokio::test]
@@ -144,13 +144,12 @@ async fn missing_tempdb_database_identity_keeps_the_application_wait_without_rea
             Ok(vec![metadata()]),
             Ok(vec![epoch(100)]),
             Ok(vec![boxed_context()]),
-            Ok(vec![missing.clone()]),
-            Ok(vec![wait()]),
+            Ok(vec![missing]),
+            Ok(vec![on_a_server(&wait())]),
             Ok(vec![details(0, "INSERT dbo.work VALUES(1)")]),
             Ok(vec![metadata()]),
             Ok(vec![epoch(100)]),
             Ok(vec![boxed_context()]),
-            Ok(vec![missing]),
         ]);
         let captured = reader.capture_shared_tempdb_page_wait_targets(&resource).await;
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
@@ -160,7 +159,7 @@ async fn missing_tempdb_database_identity_keeps_the_application_wait_without_rea
         assert_eq!(row.resolution, PageWaitResolution::UnverifiedSource, "{field}");
         assert!(row.target.is_none(), "{field}");
         assert!(reader.session().calls.iter().all(|call| !call.sql.contains("FROM sys.dm_db_page_info")), "{field}");
-        assert_eq!(reader.query_count(), 10, "{field}");
+        assert_eq!(reader.query_count(), 7, "{field}");
     }
 }
 
@@ -168,7 +167,7 @@ async fn missing_tempdb_database_identity_keeps_the_application_wait_without_rea
 async fn missing_tempdb_file_identity_cannot_map_a_page_or_verify_a_previously_mapped_file() {
     let resource = resource().await;
     for missing_at in [vec![6], vec![8], vec![6, 8]] {
-        let mut scripted = replies();
+        let mut scripted = replies_about_a_server();
         for index in missing_at {
             scripted[index] = Ok(vec![replace(&tempdb_header(0), &[("file_guid", Val::Null)])]);
         }
@@ -180,9 +179,9 @@ async fn missing_tempdb_file_identity_cannot_map_a_page_or_verify_a_previously_m
         assert_eq!(row.request.database.as_deref(), Some("shop"));
         assert_eq!(row.resolution, PageWaitResolution::UnverifiedSource);
         assert!(row.target.is_none());
-        assert_eq!(reader.query_count(), 14);
+        assert_eq!(reader.query_count(), 11);
     }
-    let mut scripted = replies();
+    let mut scripted = replies_about_a_server();
     scripted.extend([
         Ok(vec![metadata()]),
         Ok(vec![epoch(100)]),
@@ -195,13 +194,13 @@ async fn missing_tempdb_file_identity_cannot_map_a_page_or_verify_a_previously_m
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     assert!(captured.snapshot.observations[0].target.is_some());
     assert!(!verified.unwrap());
-    assert_eq!(reader.query_count(), 18);
+    assert_eq!(reader.query_count(), 12);
 }
 
 #[tokio::test]
 async fn a_cancelled_shared_header_read_stops_followup_and_unconfirmed_shutdown_is_not_quiet() {
     let resource = resource().await;
-    let mut scripted = replies();
+    let mut scripted = replies_about_a_server();
     scripted[6] = Err(ReadError::Stopped(CollectionStop::Cancelled));
     let mut reader = native_reader(scripted);
     reader.fixture_session_mut().shutdown = SourceShutdown::Unconfirmed;
@@ -218,9 +217,9 @@ async fn one_scan_population_can_preserve_app_pages_and_shared_tempdb_pages_with
     let mut scripted = replies();
     scripted[4] = Ok(vec![wait(), app.clone()]);
     scripted[5] = Ok(vec![participant(0, &wait()), participant(1, &app)]);
-    scripted[6] = Ok(vec![tempdb_header(0), header(1, 4145)]);
+    scripted[6] = Ok(vec![tempdb_header(0), header(0, 4145)]);
     scripted[7] = Ok(vec![details(0, "INSERT dbo.work VALUES(1)")]);
-    scripted[8] = Ok(vec![tempdb_header(0), header(1, 4145)]);
+    scripted[8] = Ok(vec![tempdb_header(0), header(0, 4145)]);
     scripted[9] = Ok(vec![participant(0, &wait()), participant(1, &app)]);
     let mut reader = native_reader(scripted);
     let captured = reader.capture_scan_page_wait_targets(true).await.unwrap();
@@ -244,16 +243,11 @@ async fn one_scan_population_can_preserve_app_pages_and_shared_tempdb_pages_with
         assert!(call.sql.contains("sys.dm_db_page_info(DB_ID()"));
         assert!(call.sql.contains("sys.dm_db_page_info(2,"));
         assert!(call.sql.contains("LEFT JOIN tempdb.sys.all_objects"));
-        assert!(call.sql.contains("@targets.nodes('/pages/request_database/page')"));
-        assert!(call.sql.contains("@targets.nodes('/pages/shared_tempdb/page')"));
-        let [crate::sql_parameter::SqlParameter::Text(xml)] = call.parameters.as_slice() else { panic!() };
-        assert_eq!(
-            xml,
-            "<pages><request_database><page ordinal=\"1\" database=\"7\" file=\"1\" page=\"4145\"/></request_database><shared_tempdb><page ordinal=\"0\" database=\"2\" file=\"1\" page=\"4144\"/></shared_tempdb></pages>"
-        );
+        let asked = ["    7    1       4145", "    2    1       4144"].map(|page| SqlParameter::Text(page.into()));
+        assert_eq!(call.parameters, asked, "each database has a parameter of its own");
         assert!(call.limit <= 8);
     }
-    assert_eq!(reader.query_count(), 14);
+    assert_eq!(reader.query_count(), 11);
 }
 
 #[tokio::test]
@@ -285,7 +279,7 @@ async fn an_explicit_shared_focus_keeps_its_original_request_and_never_discovers
     ));
     assert!(reader.session().calls[4].sql.contains("r.session_id=@P2 AND r.request_id=@P3"));
     assert!(!reader.session().calls[4].sql.contains("sys.dm_os_waiting_tasks"));
-    assert_eq!(reader.query_count(), 14);
+    assert_eq!(reader.query_count(), 11);
 }
 
 #[tokio::test]
@@ -333,7 +327,7 @@ async fn a_shared_subject_is_not_permission_to_inspect_other_foreign_databases()
         Ok(vec![epoch(100)]),
         Ok(vec![boxed_context()]),
         Ok(vec![tempdb(None)]),
-        Ok(vec![foreign]),
+        Ok(vec![on_a_server(&foreign)]),
         Ok(vec![details(0, "INSERT dbo.work VALUES(1)")]),
         Ok(vec![metadata()]),
         Ok(vec![epoch(100)]),
@@ -349,18 +343,18 @@ async fn a_shared_subject_is_not_permission_to_inspect_other_foreign_databases()
 #[tokio::test]
 async fn native_process_changes_and_total_query_exhaustion_never_publish_a_shared_target() {
     let resource = resource().await;
-    let mut scripted = replies();
+    let mut scripted = replies_about_a_server();
     scripted[11] = Ok(vec![epoch(101)]);
     let mut reader = native_reader(scripted);
     let error = reader.capture_shared_tempdb_page_wait_targets(&resource).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
-    assert_eq!(reader.query_count(), 13);
+    assert_eq!(reader.query_count(), 11);
 
-    let mut reader = native_reader(replies());
-    reader = reader.map_fixture_session(|session| session.with_query_limit(13));
+    let mut reader = native_reader(replies_about_a_server());
+    reader = reader.map_fixture_session(|session| session.with_query_limit(10));
     let error = reader.capture_shared_tempdb_page_wait_targets(&resource).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::QueryLimit);
-    assert_eq!(reader.query_count(), 13);
+    assert_eq!(reader.query_count(), 10);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 
@@ -369,14 +363,14 @@ async fn unavailable_shared_proof_does_not_remove_readable_application_pages_fro
     let app = replace(&page_wait(43, "PAGELATCH_EX", "7:1:4145"), &[("edition", Val::Int(3)), ("major", Val::Int(16))]);
     let denied = replace(&tempdb(None), &[("tempdb_page_permission", Val::Int(0))]);
     let mut scripted = replies();
-    scripted[3] = Ok(vec![denied.clone()]);
+    scripted[3] = Ok(vec![denied]);
     scripted[4] = Ok(vec![wait(), app.clone()]);
-    scripted[5] = Ok(vec![participant(1, &app)]);
+    scripted[5] = Ok(vec![participant(0, &app)]);
     scripted[6] = Ok(vec![header(0, 4145)]);
     scripted[7] = Ok(vec![details(0, "INSERT dbo.work VALUES(1)")]);
     scripted[8] = Ok(vec![header(0, 4145)]);
-    scripted[9] = Ok(vec![participant(1, &app)]);
-    scripted[13] = Ok(vec![denied]);
+    scripted[9] = Ok(vec![participant(0, &app)]);
+    scripted.truncate(13);
     let mut reader = native_reader(scripted);
     let captured = reader.capture_scan_page_wait_targets(true).await.unwrap();
     assert_eq!(captured.snapshot.observations.len(), 2);
@@ -412,14 +406,14 @@ async fn managed_instance_product_version_twelve_uses_observed_function_support_
     let platform = replace(&metadata(), &[("edition", Val::Int(8)), ("major", Val::Text("12".into()))]);
     let context = replace(&boxed_context(), &[("edition", Val::Int(8)), ("major", Val::Int(12))]);
     let waiting = replace(&wait(), &[("edition", Val::Int(8)), ("major", Val::Int(12))]);
-    let mut supplied = replies();
+    let mut supplied = replies_about_a_server();
     for index in [0, 10] {
         supplied[index] = Ok(vec![platform.clone()]);
     }
     for index in [2, 12] {
         supplied[index] = Ok(vec![context.clone()]);
     }
-    supplied[4] = Ok(vec![waiting.clone()]);
+    supplied[4] = Ok(vec![on_a_server(&waiting)]);
     for index in [5, 9] {
         supplied[index] = Ok(vec![participant(0, &waiting)]);
     }
@@ -428,7 +422,7 @@ async fn managed_instance_product_version_twelve_uses_observed_function_support_
     let captured = native.capture_shared_tempdb_page_wait_targets(&resource).await.unwrap();
     assert_eq!(captured.snapshot.observations[0].target.as_ref().unwrap().kind, PageWaitTargetKind::Pfs);
     assert!(matches!(captured.collection_target(), CollectionTarget::Shared(_)));
-    assert_eq!(native.query_count(), 14);
+    assert_eq!(native.query_count(), 11);
 
     let waiting =
         replace(&page_wait(42, "PAGELATCH_EX", "7:1:4144"), &[("edition", Val::Int(8)), ("major", Val::Int(12))]);
@@ -451,7 +445,7 @@ async fn managed_instance_product_version_twelve_uses_observed_function_support_
         captured.snapshot.observations[0].target.as_ref().unwrap().scope,
         PageTargetScope::RequestDatabase
     ));
-    assert_eq!(native.query_count(), 12);
+    assert_eq!(native.query_count(), 10);
 }
 
 #[tokio::test]

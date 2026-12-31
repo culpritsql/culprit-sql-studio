@@ -39,6 +39,7 @@ async fn a_question_about_one_plan_names_it_to_the_server_and_takes_no_other() {
             named(&context.identity.sql_handle),
             SqlParameter::Integer(context.identity.statement_start_bytes.into()),
             SqlParameter::Integer(context.identity.statement_end_bytes.into()),
+            SqlParameter::Integer(context.database_id.into()),
         ]
     );
     assert!(decode(&row(), &one).is_ok());

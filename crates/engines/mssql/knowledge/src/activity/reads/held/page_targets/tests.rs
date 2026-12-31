@@ -5,7 +5,7 @@ use super::fixture::{
 use super::*;
 use crate::activity::reads::held::IdentityDetail;
 use crate::activity::reads::held::fixture::details;
-use crate::activity::reads::held::page_targets::{fields, sql};
+use crate::activity::reads::held::page_targets::{fields, sql, sql::PagesOf};
 use crate::request_work::page_waits::PageTargetIdentityBasis;
 use crate::row::{NativeRow, Val, replace};
 use crate::session::ReadError;
@@ -49,6 +49,7 @@ async fn boxed_native_recovery_and_file_context_qualify_local_mapping_without_a_
         Ok(vec![details(0, "SELECT 1")]),
         Ok(vec![native_header]),
         Ok(vec![participant]),
+        // The last proof is one call.
         Ok(vec![native_instance]),
         Ok(vec![native_epoch]),
         Ok(vec![selected]),
@@ -70,7 +71,7 @@ async fn boxed_native_recovery_and_file_context_qualify_local_mapping_without_a_
     assert!(capture.context.database.incarnation.is_none());
     assert_eq!(target.database.qualifiers["database_guid"], "native-database-guid");
     assert_eq!(target.database.qualifiers["recovery_fork_guid"], "native-recovery-fork");
-    assert_eq!(reader.query_count(), 12);
+    assert_eq!(reader.query_count(), 10);
 }
 
 #[tokio::test]
@@ -387,8 +388,8 @@ async fn distinct_page_and_participant_limits_are_partial_without_querying_overf
     assert_eq!(capture.snapshot.observations.len(), 9);
     assert_eq!(capture.snapshot.observations[8].resolution, PageWaitResolution::Limit);
     assert_eq!(reader.session().calls[HEADER_BEFORE].limit, 8);
-    let SqlParameter::Text(xml) = &reader.session().calls[HEADER_BEFORE].parameters[0] else { panic!() };
-    assert!(!xml.contains("page=\"4152\""));
+    let SqlParameter::Text(pages) = &reader.session().calls[HEADER_BEFORE].parameters[0] else { panic!() };
+    assert!(pages.contains("4151") && !pages.contains("4152"), "{pages}");
 
     let rows = (0..65).map(|index| page_wait(42 + index, "PAGELATCH_EX", "7:1:4144")).collect::<Vec<_>>();
     let mut replies = successful_replies(rows.clone());
@@ -396,13 +397,18 @@ async fn distinct_page_and_participant_limits_are_partial_without_querying_overf
     replies[2] = Ok(admitted.clone());
     replies[CHECK_AFTER] = Ok(admitted);
     replies[SQL_TEXT] = Ok(vec![details(0, "SELECT 1")]);
+    // Nobody among those that a cut list left out has waited for long.
+    replies.insert(2, Ok(vec![context()]));
     let mut reader = crate::activity::reads::held::page_targets::fixture::reader(replies);
     let (snapshot, coverage) = crate::scan::areas::page_waits::collect_from(&mut reader, false).await;
     assert_eq!(snapshot.unwrap().observations.len(), 64);
     assert_eq!(coverage.outcomes()[0].state, SourceState::Partial);
     let asked = &reader.session().calls[1].parameters[..];
     assert!(
-        matches!(asked, [SqlParameter::Integer(65), SqlParameter::NullText, SqlParameter::Integer(1_000)]),
+        matches!(
+            asked,
+            [SqlParameter::Integer(65), SqlParameter::NullText, SqlParameter::Integer(0), SqlParameter::Integer(1)]
+        ),
         "nobody asked about single sessions"
     );
     assert_eq!(reader.session().closed, 1);
@@ -655,11 +661,14 @@ fn address_and_native_field_decoding_preserve_signed_ids_and_reject_overflow_or_
     }
 }
 
+/// Each statement about pages, and in how many databases it looks for them.
+fn every_header() -> impl Iterator<Item = (String, usize)> {
+    PagesOf::ALL.into_iter().map(|of| (sql::headers(of), if of == PagesOf::Both { 2 } else { 1 }))
+}
+
 #[test]
 fn a_page_has_one_header_so_the_statement_needs_no_memory_grant() {
-    for (statement, pages) in
-        [(sql::headers(), 1), (sql::shared_tempdb_headers(), 1), (sql::headers_with_shared_tempdb(), 2)]
-    {
+    for (statement, pages) in every_header() {
         assert_eq!(statement.matches("sys.dm_db_page_info(").count(), pages);
         // Without the TOP SQL Server reserves up to 17 MB, and in a memory incident the read never gets them.
         assert_eq!(statement.matches("SELECT TOP (1) i.* FROM sys.dm_db_page_info(").count(), pages, "{statement}");
@@ -668,9 +677,7 @@ fn a_page_has_one_header_so_the_statement_needs_no_memory_grant() {
 
 #[test]
 fn a_page_that_is_not_there_does_not_take_the_headers_of_the_others_with_it() {
-    for (statement, pages) in
-        [(sql::headers(), 1), (sql::shared_tempdb_headers(), 1), (sql::headers_with_shared_tempdb(), 2)]
-    {
+    for (statement, pages) in every_header() {
         let calls: Vec<_> = statement.split("sys.dm_db_page_info(").skip(1).collect();
         assert_eq!(calls.len(), pages);
         for call in calls {

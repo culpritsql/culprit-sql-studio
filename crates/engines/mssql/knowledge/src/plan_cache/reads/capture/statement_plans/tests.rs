@@ -23,7 +23,7 @@ async fn one_query_asks_for_the_runs_of_every_statement_of_the_question_and_one_
     assert!(runs.sql.contains("sys.dm_exec_query_stats"));
     assert_eq!((&runs.parameters, runs.limit), (&vec![listed::parameter(&layout.asked).unwrap()], 3));
     let query = StatementPlans.next(&layout, 33).unwrap().unwrap();
-    assert_eq!((query.parameters, query.row_limit), (vec![listed::parameter(&layout.asked).unwrap()], 3));
+    assert_eq!((query.parameters, query.row_limit), (statement_plans::parameters(&layout.asked).unwrap(), 3));
     // The server has removed the plan of the one in the middle. That is an answer, and there is nothing left to ask.
     assert!(keep(&mut layout, 0) && keep(&mut layout, 2));
     assert!(StatementPlans.part(&layout).is_none());

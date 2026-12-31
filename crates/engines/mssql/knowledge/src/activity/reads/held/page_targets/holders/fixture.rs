@@ -73,8 +73,11 @@ pub fn point(task: &NativeRow, owners: &[NativeRow]) -> Vec<NativeRow> {
 }
 
 pub fn replies() -> Vec<ReadResult<Vec<NativeRow>>> {
-    let task = task_row();
-    let owner = metadata(43);
+    replies_of(task_row(), metadata(43))
+}
+
+/// The task that waits, and the request that the server names as the holder of its page.
+pub fn replies_of(task: NativeRow, owner: NativeRow) -> Vec<ReadResult<Vec<NativeRow>>> {
     let mut replies = crate::activity::reads::held::page_targets::task_waits::fixture::replies(vec![task.clone()]);
     let healthy = replies[3].as_ref().unwrap().clone();
     replies[1] = Ok(point(&task, std::slice::from_ref(&owner)));

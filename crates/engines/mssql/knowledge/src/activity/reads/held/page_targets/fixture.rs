@@ -79,7 +79,8 @@ fn here(page: i64) -> String {
 /// The proof of the owner names the view too, without this alias.
 const WAITS: &[&str] = &["sys.dm_exec_requests r"];
 /// The requests are checked with their tasks if one of them has some.
-const CHECKED_REQUESTS: &[&str] = &["/activity/row"];
+const CHECKED_REQUESTS: &[&str] = &["checked_session_id"];
+const CHECKED_TASKS: &[&str] = &["checked_session_id", "checked_task_address"];
 
 pub fn waits_in(answers: &Answers) -> Vec<NativeRow> {
     answers.iter().find(|(parts, _)| *parts == WAITS).unwrap().1.clone()
@@ -95,7 +96,7 @@ pub fn answers_about(waits: Vec<NativeRow>) -> Answers {
     let text = if is_procedure { of_procedure(0, &sql) } else { details(0, &sql) };
     vec![
         (&["sys.dm_exec_sql_text("], vec![text]),
-        (&["@tasks.nodes("], numbered(task_waits::fixture::checked)),
+        (CHECKED_TASKS, task_waits::fixture::checks_of(&waits)),
         (CHECKED_REQUESTS, numbered(participant)),
         (WAITS, waits),
     ]

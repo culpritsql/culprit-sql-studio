@@ -71,7 +71,12 @@ pub fn selected_statements(selected: bool) -> String {
     let mut sql = format!(
         "SELECT TOP (@P1) qs.plan_handle,qs.sql_handle,qs.statement_start_offset,qs.statement_end_offset,qs.creation_time,qs.plan_generation_num,qs.query_hash,qs.query_plan_hash,qs.execution_count,qs.last_execution_time,CAST(pa.value AS int) AS compilation_database_id,st.text,st.dbid,st.objectid,st.number,st.encrypted {} WHERE {}",
         relation(),
-        DATABASE_PREDICATE
+        // The database of a statement that somebody asks for stands in the question.
+        if selected {
+            "pa.attribute='dbid' AND pa.value=CONVERT(sql_variant,CONVERT(int,@P6))"
+        } else {
+            DATABASE_PREDICATE
+        }
     );
     if selected {
         // Known native handle/offset tokens only. Keep creation/generation in the returned original so a

@@ -71,7 +71,7 @@ async fn both_memory_questions_are_answered_with_300_and_with_more_than_5_000_re
             assert!(
                 asked
                     .sql
-                    .contains("CONCAT(',',mg.session_id,':',mg.request_id,',') COLLATE Latin1_General_100_BIN2,@P2)>0")
+                    .contains("CONCAT(',',mg.session_id,':',mg.request_id,',') COLLATE Latin1_General_100_BIN2,@P3)>0")
             );
         }
     }

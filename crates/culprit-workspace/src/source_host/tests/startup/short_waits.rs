@@ -300,7 +300,7 @@ async fn a_short_page_wait_keeps_its_evidence_until_its_last_revision_is_deliver
     let poll = |database: &str| servers[database].statements[..5].to_vec();
     assert_eq!(poll(SHOP), poll(STORE));
     for server in [&servers[SHOP], &servers[STORE]] {
-        let texts = server.statements.iter().filter(|(sql, _)| *sql == statement_texts::query()).count();
+        let texts = server.statements.iter().filter(|(_, asked)| *asked == statement_texts::MAX_TEXTS + 1).count();
         assert!((1..=server.page_questions).contains(&texts), "{texts}");
         assert_eq!(server.statements.len(), 5 * server.censuses + 7 * server.page_questions + texts);
     }

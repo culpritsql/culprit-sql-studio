@@ -67,7 +67,7 @@ async fn a_scan_of_a_long_queue_shows_the_most_memory_and_says_how_many_requests
     let outcomes = coverage.outcomes();
     let said = outcomes.iter().find_map(|outcome| outcome.reason_text()).unwrap();
     assert!(said.starts_with("300 requests had query memory or waited for it"), "{said}");
-    let SqlParameter::Text(asked) = &reader.session().calls[5].parameters[1] else { panic!("the chosen requests") };
+    let SqlParameter::Text(asked) = &reader.session().calls[5].parameters[2] else { panic!("the chosen requests") };
     assert!(asked.starts_with(",101:0,") && asked.ends_with(",300:0,"), "{asked}");
 }
 

@@ -3,8 +3,9 @@
 #[cfg(any(test, feature = "native-test-support"))]
 use super::{fixture, shared_tempdb};
 use super::{
-    participants::participants_sql as checked_tasks,
-    sql::{self, TaskRows},
+    participants::checks_with_tasks,
+    shared_tempdb::{metadata_sql, proof_sql},
+    sql::{self, PagesOf, TaskRows},
 };
 #[cfg(any(test, feature = "native-test-support"))]
 use crate::reads::Answers;
@@ -81,7 +82,7 @@ pub struct PageWaitTargets;
 impl DeclaredRecipe for PageWaitTargets {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.page-wait-targets"),
-        version: 7,
+        version: 8,
         purpose: RecipePurpose::Investigation,
         subjects: &[RecipeSubject::Database],
         editions: &[],
@@ -118,7 +119,7 @@ pub struct PageWaitTasks;
 impl DeclaredRecipe for PageWaitTasks {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.page-wait-tasks"),
-        version: 8,
+        version: 9,
         purpose: RecipePurpose::Investigation,
         subjects: &[RecipeSubject::Database],
         editions: &[],
@@ -155,7 +156,7 @@ pub struct SharedTempdbPageWaitTargets;
 impl DeclaredRecipe for SharedTempdbPageWaitTargets {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.shared-tempdb-page-wait-targets"),
-        version: 7,
+        version: 8,
         purpose: RecipePurpose::Investigation,
         subjects: &[RecipeSubject::Shared(SharedResourceKind::Instance)],
         editions: &[],
@@ -192,7 +193,7 @@ pub struct FocusedPageWait;
 impl DeclaredRecipe for FocusedPageWait {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.focused-page-wait"),
-        version: 6,
+        version: 7,
         purpose: RecipePurpose::Investigation,
         subjects: &[RecipeSubject::Database],
         editions: &[],
@@ -230,7 +231,7 @@ pub struct FocusedSharedTempdbPageWait;
 impl DeclaredRecipe for FocusedSharedTempdbPageWait {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.focused-shared-tempdb-page-wait"),
-        version: 7,
+        version: 8,
         purpose: RecipePurpose::Investigation,
         subjects: &[RecipeSubject::Shared(SharedResourceKind::Instance)],
         editions: &[],
@@ -263,15 +264,14 @@ impl DeclaredRecipe for FocusedSharedTempdbPageWait {
 }
 
 fn waiting_pages(admission: Admission) -> Vec<String> {
-    let mut statements = page_requests(admission, every_wait);
+    let mut statements = every_wait(admission, TaskRows::Documented);
     statements.extend(found_waits());
     statements.extend(mapped_pages(admission, super::MAX_PAGES));
     statements
 }
 
-/// A regular read of the waits of everybody.
-fn every_wait(identity: IdentityDetail, availability: Availability) -> String {
-    sql::observation(identity, availability, TaskRows::Documented)
+fn every_wait(admission: Admission, wanted: TaskRows) -> Vec<String> {
+    page_requests(admission, |identity, reads| sql::observation(identity, reads, wanted))
 }
 
 /// The tasks of known requests. If SQL Server refuses them, the requests are asked for alone.
@@ -301,9 +301,14 @@ pub(super) fn mapped_pages(admission: Admission, pages: usize) -> Vec<String> {
     statements
 }
 
-pub(super) fn focused_page(admission: Admission) -> Vec<String> {
+fn one_request(admission: Admission) -> Vec<String> {
     let mut statements = page_requests(admission, sql::focused_observation);
-    statements.push(participants_sql());
+    statements.push(listed_checks_sql());
+    statements
+}
+
+pub(super) fn focused_page(admission: Admission) -> Vec<String> {
+    let mut statements = one_request(admission);
     statements.extend(mapped_pages(admission, 1));
     statements
 }
@@ -316,15 +321,14 @@ fn page_of_one_request(admission: Admission) -> Vec<String> {
 }
 
 fn waiting_tempdb_pages(admission: Admission) -> Vec<String> {
-    let mut statements = page_requests(admission, every_wait);
+    let mut statements = every_wait(admission, TaskRows::Documented);
     statements.extend(found_waits());
     statements.extend(tempdb_pages());
     statements
 }
 
 fn focused_tempdb_page(admission: Admission) -> Vec<String> {
-    let mut statements = page_requests(admission, sql::focused_observation);
-    statements.push(participants_sql());
+    let mut statements = one_request(admission);
     statements.extend(tempdb_pages());
     statements
 }

@@ -15,9 +15,7 @@ use crate::{
         participant::MssqlRequestFocus,
     },
 };
-use culprit_model::{
-    ActivityScopeBasis, NativeActivityIdentity, NativeQueryIdentity, ObservationBounds, i18n::Message,
-};
+use culprit_model::{NativeActivityIdentity, NativeQueryIdentity, ObservationBounds, i18n::Message};
 use culprit_protocol::{
     ActivityWaitClass, CollectionTarget, DiagnosticEvidenceRef, QueryIdGeneration, SourcePartition, TelemetryStream,
     activity::{ActivityFocusSource, ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession, RequestWork},

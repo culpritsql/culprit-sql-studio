@@ -66,7 +66,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         let frame = self
             .read_frame(
                 &sql::focused_observation(self.options.identity, self.request_page_server_read_capability),
-                vec![SqlParameter::Integer(1), SqlParameter::Integer(session), SqlParameter::Integer(request)],
+                [1, session, request, self.census_scope.native_parameter()].map(SqlParameter::Integer).to_vec(),
             )
             .await?;
         if !initial.matches_initial(&frame) || frame.records.len() > 1 {

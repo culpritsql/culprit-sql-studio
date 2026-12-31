@@ -2,6 +2,7 @@ use super::fixture::{columns, context, reader, row, successful};
 use super::*;
 use crate::activity::reads::held::ReadOptions;
 use crate::activity::reads::held::fixture::details;
+use crate::request_work::participant::Place;
 use crate::row::{Val, lacks, replace};
 use crate::session::scripted::FakeRead;
 use culprit_model::plan::PayloadUnavailable;
@@ -200,7 +201,7 @@ async fn native_grant_probe_reuses_request_generations_exact_counters_and_guarde
     assert_eq!(reader.query_count(), 6);
     for index in [2, 3, 4] {
         assert!(
-            reader.session().calls[index].sql.replace(", ", ",").contains("OPTION(MAXDOP 1,LOOP JOIN)"),
+            reader.session().calls[index].sql.replace(", ", ",").contains("OPTION(MAXDOP 1,LOOP JOIN"),
             "columns, grant rows and guarded SQL retain the diagnostic policy"
         );
     }
@@ -554,13 +555,13 @@ async fn decoded_output_wait_and_shared_request_reference_keep_the_same_native_g
     assert!(context.has_qualified_local_owner());
     let grant = &captured.observations[0];
     assert!(grant.is_valid());
-    assert!(grant.is_admission_participant("shop"));
+    assert!(grant.is_admission_participant(Place::Database("shop")));
     assert_eq!(grant.request.as_ref().unwrap().wait.as_ref().unwrap().native_type.as_deref(), Some("ASYNC_NETWORK_IO"));
     let mut unresourced = grant.clone();
     unresourced.resource = None;
     assert!(unresourced.is_valid());
-    assert!(unresourced.is_admission_participant("shop"));
-    assert!(!unresourced.shares_admission_resource(grant, "shop"));
+    assert!(unresourced.is_admission_participant(Place::Database("shop")));
+    assert!(!unresourced.shares_admission_resource(grant, Place::Database("shop")));
 }
 
 /// One grant with an impossible number doesn't hide the others, and what isn't kept isn't counted.

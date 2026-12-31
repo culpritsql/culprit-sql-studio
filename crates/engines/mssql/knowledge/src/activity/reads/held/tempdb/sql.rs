@@ -34,5 +34,6 @@ fn tasks(identity: IdentityDetail, availability: Availability, wanted: &str) -> 
     );
     // Unsorted native task counters only: no session totals, net sums, SQL text, plans or task-address joins.
     // TOP limits returned records; native DMV traversal/join cost remains subject to separate qualification.
-    request_frame_query(&rows, identity)
+    // It says who fills tempdb, so it has to answer when no page is left there.
+    format!("{FRAME_CLOCK}{}", request_frame_without_tempdb(&rows, identity, ""))
 }

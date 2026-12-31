@@ -141,8 +141,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
             .filter(|(index, check)| check.request_state(&frame.records[**index]) == RequestState::SameStatement)
             .map(|(index, _)| frame.records[*index].facts.key.clone())
             .collect();
-        let details =
-            self.enrich(&mut frame, &selected, false, self.options.budget.max_sql_bytes.min(16 * 1024)).await?;
+        let details = self.enrich(&mut frame, &selected, self.options.budget.max_sql_bytes.min(16 * 1024)).await?;
         let after = self.task_space_checks(&frame, &indices).await?;
         attach_requests(&mut observations, frame, &before.rows, &after.rows)?;
         let (final_context, _) = self.task_space_context(Some(&initial)).await?;
@@ -195,7 +194,8 @@ impl<R: SqlServerSession> ActivityReader<R> {
         cut: &ActivityContext,
         limit: usize,
     ) -> Result<Option<SourceFailure>> {
-        let sql = sql::with_much_space(self.options.identity, initial.activity.request_page_server_read_capability);
+        let reads = initial.activity.request_page_server_read_capability;
+        let sql = sql::with_much_space(self.options.identity, reads);
         let asked = vec![SqlParameter::Integer(limit as i64), SqlParameter::Integer(much_space())];
         let rows = match self.io.query(&sql, asked, limit).await.map_err(ReadError::into_error) {
             Ok(rows) => rows,
@@ -219,7 +219,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
     }
 
     async fn task_space_checks(&mut self, frame: &ActivityFrame, indices: &[usize]) -> Result<RequestChecks> {
-        match self.request_participants(frame, indices).await {
+        match self.listed_participants(frame, indices).await {
             Ok(rows) => Ok(RequestChecks { rows, failure: None }),
             Err(error) if stops_remaining_reads(&error) => Err(error),
             Err(error)

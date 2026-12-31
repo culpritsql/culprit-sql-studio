@@ -35,7 +35,7 @@ use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 
 use crate::activity::MssqlActivityPoint;
-use crate::statement_texts::{StatementText, StatementTexts, WantedText, statement_texts};
+use crate::statement_texts::{StatementText, StatementTexts, WantedText, statement_texts, texts_by_handle};
 use culprit_model::coverage::{HiddenRows, QueryMemoryGap, SourcePart, UnreadCount};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_model::{ActivityKey, Error, ErrorCode, Result, SourceFailure, StateSourceCoverage};
@@ -235,11 +235,12 @@ impl ActivityFrame {
     pub fn validate(&self) -> Result<()> {
         NativeActivityIndex::new(self.records.iter().map(|record| &record.facts)).map(|_| ())
     }
-    /// What the read of the texts is given for these rows.
+    /// The statement that reads the texts of these rows, and what it is given.
     #[cfg(any(test, feature = "native-test-support"))]
-    pub fn text_selectors(&self, targets: &[usize], largest: u32) -> Result<String> {
+    pub fn asks_for_texts(&self, targets: &[usize], largest: u32) -> Result<(String, Vec<SqlParameter>)> {
         let wanted = targets.iter().map(|&index| self.records[index].wanted_text(largest));
-        Ok(crate::statement_texts::selectors(&wanted.collect::<Option<Vec<_>>>().ok_or_else(invalid_data)?))
+        let wanted = wanted.collect::<Option<Vec<_>>>().ok_or_else(invalid_data)?;
+        Ok(crate::statement_texts::question_by_handle(&wanted))
     }
 
     pub fn keys(&self) -> BTreeSet<ActivityKey> {
@@ -281,20 +282,9 @@ pub struct ActivityReader<R> {
     /// What the login may not see of that record.
     hidden: Option<HiddenRows>,
     request_page_server_read_capability: page_server_reads::Availability,
-    /// Unknown before the source is read, and then the poll doesn't ask for them.
-    statement_names: bool,
     census_scope: census_scope::CensusScope,
     asks_for_a_replica: bool,
 }
-impl<R> ActivityReader<R> {
-    fn request_fields(&self) -> sql::RequestFields {
-        sql::RequestFields {
-            page_server_reads: self.request_page_server_read_capability,
-            statement_names: self.statement_names,
-        }
-    }
-}
-
 impl<R: SqlServerSession> ActivityReader<R> {
     pub fn new(io: R, options: ReadOptions, host: String, port: u16) -> Self {
         Self {
@@ -499,16 +489,15 @@ impl<R: SqlServerSession> ActivityReader<R> {
         let restriction = (!database_wide).then(|| ActivityContext::visibility_error(first, &context)).transpose()?;
         Ok((context, restriction))
     }
-    /// Adds the texts of the selected rows of this frame: of a request its statement, or the batch that SQL Server names no
-    /// statement of, and of an idle session its last batch, if the caller asks for those. One query reads all of them.
+    /// Adds the texts of the selected requests of this frame: the statement of each, or the batch that SQL Server names no
+    /// statement of. One query reads all of them, and it needs no page of tempdb.
     pub async fn enrich(
         &mut self,
         frame: &mut ActivityFrame,
         selected: &BTreeSet<ActivityKey>,
-        previous_batches: bool,
         max_sql_bytes: u32,
     ) -> Result<ActivityDetailStatus> {
-        let targets = self.wanted_texts(frame, selected, previous_batches, max_sql_bytes)?;
+        let targets = self.wanted_texts(frame, selected, false, max_sql_bytes)?;
         if targets.wanted.is_empty() {
             return Ok(ActivityDetailStatus::NotNeeded);
         }

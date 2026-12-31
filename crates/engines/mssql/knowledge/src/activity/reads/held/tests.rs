@@ -38,7 +38,7 @@ async fn enriched(reader: &mut ActivityReader<FakeRead>) -> (ActivityDetailStatu
         .and_then(crate::activity::reads::held::ActivityBaseline::into_complete)
         .unwrap();
     let keys = frame.keys();
-    let status = reader.enrich(&mut frame, &keys, false, 16 * 1024).await.unwrap();
+    let status = reader.enrich(&mut frame, &keys, 16 * 1024).await.unwrap();
     (status, crate::activity::reads::held::census::redacted_points(frame.records))
 }
 
@@ -108,8 +108,10 @@ async fn a_text_belongs_to_the_statement_that_the_poll_saw() {
             let missing = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing };
             assert_eq!(observations[0].statement, missing);
         }
-        let SqlParameter::Text(xml) = &reader.session().calls[2].parameters[0] else { panic!() };
-        assert!(xml.contains(&format!("handle=\"{}\" begin=\"0\" end=\"-1\"", "AB".repeat(64))), "{xml}");
+        let SqlParameter::Text(asked) = &reader.session().calls[2].parameters[0] else { panic!() };
+        let (numbers, handle) = asked.split_at(crate::statement_texts::BEFORE_THE_HANDLE);
+        assert_eq!(numbers.split_whitespace().take(2).collect::<Vec<_>>(), ["0", "-1"], "{asked}");
+        assert_eq!(handle, "AB".repeat(64));
     }
 }
 /// The first thing that a person asks about a statement is where it stands. A batch has no name, so nothing is said there.

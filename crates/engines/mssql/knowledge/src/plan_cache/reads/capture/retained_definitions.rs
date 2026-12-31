@@ -19,6 +19,7 @@ use crate::sql_parameter::SqlParameter;
 use crate::sql_parameter::limit_parameter;
 use culprit_model::Result;
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
+use culprit_model::{Result, SharedResourceKind};
 use culprit_mssql_portable::Handle;
 use culprit_protocol::CollectionBudget;
 use culprit_protocol::CollectionStop;
@@ -29,7 +30,7 @@ pub struct RetainedPlans;
 impl DeclaredRecipe for RetainedPlans {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.retained-plans"),
-        version: 10,
+        version: 11,
         purpose: RecipePurpose::Investigation,
         subjects: &[RecipeSubject::Database],
         editions: &[],

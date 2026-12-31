@@ -1,5 +1,5 @@
 use crate::activity::reads::held::IdentityDetail;
-use crate::activity::reads::held::page_targets::sql::{TASK_COLUMNS, declared};
+use crate::activity::reads::held::page_targets::sql::{TASK_COLUMNS, task_visibility};
 use crate::activity::reads::held::sql as activity;
 use crate::activity::waiting_tasks;
 
@@ -10,9 +10,8 @@ pub fn point(
     availability: crate::activity::reads::held::page_server_reads::Availability,
 ) -> String {
     let task = super::super::task_waits::gated_projection("w.wait_type LIKE 'PAGELATCH[_]%'");
-    let rows = actors(
-        availability,
-        &format!(
+    let rows = |waiting: &str| {
+        let native_task = format!(
             r#"OUTER APPLY(
  SELECT TOP (2) {task},
   CONVERT(varchar(16),task.task_address,2) AS checked_task_address,
@@ -22,7 +21,7 @@ pub fn point(
   w.blocking_task_address AS reported_address,w.blocking_session_id AS reported_session,
   w.blocking_exec_context_id AS reported_context
  FROM sys.dm_os_tasks task
- LEFT JOIN @waiting w ON w.task_address=task.task_address
+ LEFT JOIN {waiting} w ON w.task_address=task.task_address
   AND w.session_id=task.session_id AND w.exec_context_id=task.exec_context_id
  WHERE task.task_address=CONVERT(varbinary(8),@P4,2)
   AND task.session_id=@P2 AND task.request_id=@P3 AND task.exec_context_id=@P5
@@ -32,16 +31,19 @@ OUTER APPLY(
  FROM sys.dm_os_tasks holder
  WHERE holder.task_address=CASE WHEN selected.reported_session>0
   AND selected.reported_address<>CONVERT(varbinary(8),@P4,2) THEN selected.reported_address END
-) holder"#,
-        ),
-    );
-    let select = |rows: &str| activity::request_frame_select_with_context(rows, identity, TASK_COLUMNS);
+) holder"#
+        );
+        let rows = actors(availability, &native_task);
+        activity::request_frame_without_tempdb(&rows, identity, TASK_COLUMNS)
+    };
+    let of_the_task = waiting_tasks::relation("waiting_task_address=CONVERT(varbinary(8),@P4,2)");
     format!(
-        "{clock}{declared}{listed}{rows}",
-        clock = activity::FRAME_CLOCK,
-        declared = declared(),
-        listed = waiting_tasks::list("waiting_task_address=CONVERT(varbinary(8),@P4,2)"),
-        rows = select(&rows),
+        "{}{}{}{}{}",
+        activity::FRAME_CLOCK,
+        task_visibility(),
+        waiting_tasks::UNLISTED,
+        waiting_tasks::list_them(),
+        waiting_tasks::only_if_listed(&rows(&of_the_task), &rows(&waiting_tasks::nobody())),
     )
 }
 

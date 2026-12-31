@@ -1,8 +1,14 @@
-//! Targeted header/catalog reads only. The provided XML contains at most the admitted native page addresses.
+//! Targeted header/catalog reads only. The provided text contains at most the admitted native page addresses.
 //! Page-header access can itself read or latch pages: the small input set is not a latency/physical-I/O guarantee.
+//!
+//! Everybody can be waiting for a page of tempdb when these questions are asked. So none of them needs one itself: they have
+//! no table, no xml and no sort, and nothing that keeps rows for a second look.
 use super::super::IdentityDetail;
 use super::fields;
 use crate::activity::waiting_tasks;
+use crate::numbers_in_a_text::{NumbersInAText, is_named};
+use crate::sql_parameter::SqlParameter;
+use culprit_model::Result;
 
 /// Which tasks the statement asks for, besides the requests that wait for a page themselves.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -15,11 +21,11 @@ pub enum TaskRows {
     Refused,
 }
 
-/// Whoever waits for a page. `@P2` names the sessions that somebody asked about, as a 1 at the position of each number, or
-/// is NULL for all of them. So a list about one request has no room for the waits of others.
+/// Whoever waits for a page. `@P2` names the sessions that somebody asked about, or is NULL for all of them. So a list about
+/// one request has no room for the waits of others. `@P4` is 0 for a whole server.
 ///
-/// A list can be cut. The tasks that have waited for `@P3` milliseconds come first, because they are worth an incident.
-/// Nothing sorts them, because a sort needs memory that the server can lack right now.
+/// A list can be cut. Those who have waited for long are worth an incident, so they are then asked for alone: `@P3` is the
+/// shortest wait in milliseconds that the list takes. A sort would need memory that the server can lack right now.
 ///
 /// Only active user requests already reporting page waits are sampled. Reuse the shared request columns/decoder,
 /// without idle-transaction probes, SQL text, plans, grouping or ordering in this opt-in diagnostic.
@@ -28,68 +34,64 @@ pub fn observation(
     availability: crate::activity::reads::held::page_server_reads::Availability,
     wanted: TaskRows,
 ) -> String {
+    let columns = super::super::sql::request_columns(availability);
+    let scope = super::super::sql::scope_of_request("@P4=0");
+    let asked = is_asked_about("r.session_id");
+    let others = "JOIN sys.dm_exec_sessions s ON s.session_id=r.session_id
+ LEFT JOIN sys.dm_exec_sessions b ON b.session_id=r.blocking_session_id
+ WHERE r.session_id<>@@SPID AND s.is_user_process=1 AND (@P4=0 OR r.database_id=DB_ID())";
     let requests = format!(
-        r#"SELECT {request},
+        r#"SELECT {columns},
  CASE WHEN r.request_id IS NULL THEN 1 ELSE 0 END AS no_current_request,
- CASE WHEN r.database_id=DB_ID() THEN 1 ELSE 5 END AS scope_basis,
+ {scope},
  {task}
  FROM sys.dm_exec_requests r
- JOIN sys.dm_exec_sessions s ON s.session_id=r.session_id
- LEFT JOIN sys.dm_exec_sessions b ON b.session_id=r.blocking_session_id
- WHERE r.session_id<>@@SPID AND s.is_user_process=1 AND r.database_id=DB_ID()
-  AND (r.wait_type LIKE 'PAGELATCH[_]%' OR r.wait_type LIKE 'PAGEIOLATCH[_]%') AND {asked}"#,
-        asked = is_asked_about("r.session_id"),
-        request = super::super::sql::request_columns(availability),
+ {others}
+  AND (r.wait_type LIKE 'PAGELATCH[_]%' OR r.wait_type LIKE 'PAGEIOLATCH[_]%') AND r.wait_time>=@P3 AND {asked}"#,
         task = super::task_waits::empty_projection(),
     );
-    // SQL Server lists all of its tasks for each read of them. TOP bounds only what comes back, and this entire explicit
-    // profile stays CostUnqualified. The list of waiting tasks has no request_id: dm_os_tasks supplies that native
-    // association, including MARS requests.
-    // https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-objects/sys-dm-os-tasks-transact-sql
-    let of_tasks = |waited: &str| {
-        format!(
-            r#"SELECT {request},0 AS no_current_request,1 AS scope_basis,
+    // A page wait of a request says nothing about its other tasks, and the list of waiting tasks doesn't name the request.
+    // https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-objects/sys-dm-os-waiting-tasks-transact-sql
+    let tasks = format!(
+        r#"SELECT {columns},0 AS no_current_request,
+ {scope},
  {task}
- FROM @waiting w
- JOIN sys.dm_os_tasks task ON task.task_address=w.task_address
-  AND task.session_id=w.session_id AND task.exec_context_id=w.exec_context_id
- JOIN sys.dm_exec_requests r ON r.session_id=task.session_id AND r.request_id=task.request_id
- JOIN sys.dm_exec_sessions s ON s.session_id=r.session_id
- LEFT JOIN sys.dm_exec_sessions b ON b.session_id=r.blocking_session_id
- WHERE r.session_id<>@@SPID AND s.is_user_process=1 AND r.database_id=DB_ID() AND ISNULL(w.wait_duration_ms,0){waited}"#,
-            request = super::super::sql::request_columns(availability),
-            task = super::task_waits::projection(),
-        )
-    };
-    let rows = [of_tasks(">=@P3"), requests.clone(), of_tasks("<@P3")].join("\nUNION ALL\n");
-    let select = |rows: &str| super::super::sql::request_frame_select_with_context(rows, identity, TASK_COLUMNS);
+ FROM {waiting} w
+ JOIN sys.dm_exec_requests r ON {of_request}
+ CROSS APPLY(SELECT r.request_id) task(request_id)
+ {others} AND ISNULL(w.wait_duration_ms,0)>=@P3"#,
+        of_request = waiting_tasks::OF_REQUEST,
+        task = super::task_waits::projection(),
+        waiting =
+            waiting_tasks::relation(&format!("{} AND {}", waiting_tasks::FOR_A_PAGE, is_asked_about("session_id"))),
+    );
+    let select = |rows: &str| super::super::sql::request_frame_without_tempdb(rows, identity, TASK_COLUMNS);
     // Azure's role-specific documentation demonstrates this membership function in user databases, while
     // the general function documentation says it can return 0 there. Only a positive result grants admission;
     // 0/NULL never establish task absence. No virtual-master or owner-name probe is made.
     // https://learn.microsoft.com/azure/azure-sql/database/security-server-roles#c-complete-example-add-a-login-to-a-server-level-role-retrieve-metadata-for-role-membership-and-permissions-and-run-a-test-query
-    let listed = format!("{} AND {}", waiting_tasks::FOR_A_PAGE, is_asked_about("session_id"));
-    let tasks = || format!("{}{}", waiting_tasks::list(&listed), select(&rows));
-    let statement = match wanted {
-        TaskRows::Documented => {
-            let (tasks, requests) = (tasks(), select(&requests));
-            format!("IF @task_visibility=1\nBEGIN\n{tasks}\nEND\nELSE\nBEGIN\n{requests}\nEND")
-        }
-        TaskRows::Asked => tasks(),
-        TaskRows::Refused => select(&requests),
+    let listed = match wanted {
+        TaskRows::Documented => format!("IF @task_visibility=1 {}", waiting_tasks::list_them()),
+        TaskRows::Asked => waiting_tasks::list_them(),
+        TaskRows::Refused => String::new(),
     };
-    format!("{}{}{statement}", super::super::sql::FRAME_CLOCK, declared())
+    let statement = match wanted {
+        TaskRows::Refused => select(&requests),
+        _ => waiting_tasks::only_if_listed(&select(&format!("{tasks}\nUNION ALL\n{requests}")), &select(&requests)),
+    };
+    format!("{}{}{}{listed}{statement}", super::super::sql::FRAME_CLOCK, task_visibility(), waiting_tasks::UNLISTED)
 }
 
 fn is_asked_about(session: &str) -> String {
-    format!("(@P2 IS NULL OR SUBSTRING(@P2,{session},1)='1')")
+    format!("(@P2 IS NULL OR {})", is_named(&format!("CONVERT(varchar(11),{session})"), "@P2"))
 }
 
-/// What each row says about the tasks as a whole. [`declared`] has the values.
+/// What each row says about the tasks as a whole.
 pub const TASK_COLUMNS: &str = "@task_visibility AS task_visibility,@waits_listed AS waits_listed,";
 
-pub fn declared() -> String {
-    let permission = super::super::visibility::SERVER_STATE;
-    format!("DECLARE /* culprit */ @task_visibility bit={permission};\n{}", waiting_tasks::DECLARED)
+/// Whether the login has the documented right to see tasks.
+pub fn task_visibility() -> String {
+    format!("DECLARE /* culprit */ @task_visibility bit={};\n", super::super::visibility::SERVER_STATE)
 }
 
 /// A durable focus admits only its original native request. It never selects a replacement population.
@@ -110,21 +112,36 @@ pub fn focused_observation(
     super::super::sql::request_frame_query(&rows, identity)
 }
 
-pub fn headers() -> String {
-    headers_in("DB_ID()", "sys", "a.database_id=DB_ID()")
+/// The pages of one statement, in one text parameter.
+const PAGES: NumbersInAText<3> =
+    NumbersInAText::new(super::MAX_PAGES, [("database_id", 5), ("file_id", 5), ("page_id", 11)]);
+
+/// Whose pages a statement asks for. Each database has a parameter of its own. A condition alone can't promise that a
+/// function never sees a page of the other one, because SQL Server may call it before it filters.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PagesOf {
+    RequestDatabase,
+    SharedTempdb,
+    Both,
+    /// Of any database of the server. Its catalog would need a connection there, so nothing here has a name.
+    AnyDatabase,
 }
 
-pub fn shared_tempdb_headers() -> String {
-    headers_in("2", "tempdb.sys", "a.database_id=2 AND DB_ID(N'tempdb')=2")
+impl PagesOf {
+    pub const ALL: [Self; 4] = [Self::RequestDatabase, Self::SharedTempdb, Self::Both, Self::AnyDatabase];
 }
 
-pub fn headers_with_shared_tempdb() -> String {
-    // Distinct XML populations fence the function arguments before relational optimization. WHERE alone
-    // cannot guarantee that a function will never see a foreign page from the other branch.
-    let request = header_select("DB_ID()", "sys", "a.database_id=DB_ID()", "/pages/request_database/page");
-    let shared =
-        header_select("2", "tempdb.sys", "a.database_id=2 AND DB_ID(N'tempdb')=2", "/pages/shared_tempdb/page");
-    format!("{}\n{request}\nUNION ALL\n{shared}\nOPTION(MAXDOP 1,LOOP JOIN)", header_clock())
+/// Only a server since 2019 has the function.
+pub fn headers(of: PagesOf) -> String {
+    let request = |parameter| header_select("DB_ID()", "sys", "a.database_id=DB_ID()", parameter);
+    let shared = |parameter| header_select("2", "tempdb.sys", "a.database_id=2 AND DB_ID(N'tempdb')=2", parameter);
+    let selected = match of {
+        PagesOf::RequestDatabase => request("@P1"),
+        PagesOf::SharedTempdb => shared("@P1"),
+        PagesOf::Both => format!("{}\nUNION ALL\n{}", request("@P1"), shared("@P2")),
+        PagesOf::AnyDatabase => header_select_without_catalog("@P1"),
+    };
+    format!("DECLARE /* culprit */ @at datetime2=SYSUTCDATETIME();\n{selected}\n{NO_SPOOLS}")
 }
 
 fn headers_in(database: &str, catalog: &str, guard: &str) -> String {
@@ -144,7 +161,7 @@ fn header_clock() -> &'static str {
 ///
 /// The function fails for a page that isn't there, and would take the headers of all other pages with it. Such a page gets
 /// an empty header instead. The arguments are guarded as well, because SQL Server may call the function before it filters.
-fn header_select(database: &str, catalog: &str, guard: &str, path: &str) -> String {
+fn header_select(database: &str, catalog: &str, guard: &str, parameter: &str) -> String {
     let present = "f.type=0 AND f.state=0 AND a.page_id<f.size";
     format!(
         r#"
@@ -160,9 +177,7 @@ SELECT /* culprit */
  i.index_id AS catalog_index_id,i.name AS index_name,i.type AS index_type,
  part.partition_id AS catalog_partition_id,part.hobt_id AS catalog_hobt_id,
  part.partition_number AS catalog_partition_number
-FROM @targets.nodes('{path}') t(n)
-CROSS APPLY(SELECT t.n.value('@ordinal[1]','int') AS ordinal,t.n.value('@database[1]','int') AS database_id,
- t.n.value('@file[1]','int') AS file_id,t.n.value('@page[1]','int') AS page_id) a
+FROM {pages} a
 LEFT JOIN {catalog}.database_files f ON f.file_id=a.file_id
 OUTER APPLY(SELECT TOP (1) i.* FROM sys.dm_db_page_info({database},CASE WHEN {present} THEN a.file_id ELSE 1 END,
   CASE WHEN {present} THEN a.page_id ELSE 0 END,'LIMITED') i WHERE {present}) p
@@ -171,6 +186,7 @@ LEFT JOIN {catalog}.schemas s ON s.schema_id=o.schema_id
 LEFT JOIN {catalog}.indexes i ON i.object_id=p.object_id AND i.index_id=p.index_id
 LEFT JOIN {catalog}.partitions part ON part.object_id=p.object_id AND part.index_id=p.index_id AND part.partition_id=p.partition_id
 WHERE {guard}"#,
-        header = fields::projection()
+        header = fields::projection(),
+        pages = PAGES.relation(parameter),
     )
 }

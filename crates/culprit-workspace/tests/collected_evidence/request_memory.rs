@@ -447,7 +447,12 @@ async fn wrong_scope_database_dataset_and_observation_bounds_cannot_acquire_requ
             }
             "dataset" => native(&mut source).dataset = SnapshotDataset::Operational,
             "database" => grant.request.as_mut().unwrap().database = Some("another-db".into()),
-            "scope" => grant.scope = Some(culprit_model::MeasurementScope::Server),
+            // A request of the whole server, which is a valid row there.
+            "scope" => {
+                *scope = culprit_model::MeasurementScope::Server;
+                grant.scope = Some(*scope);
+                grant.request.as_mut().unwrap().scope = culprit_model::ActivityScopeBasis::InstanceMember;
+            }
             "outside-observation" => grant.observed_at = "2020-01-01T12:00:02Z".into(),
             "wrong-family" => {}
             "mixed-points" => grant.observed_at = "2020-01-01T12:00:00.500Z".into(),

@@ -36,8 +36,8 @@ async fn focus_uses_only_the_original_native_request_and_retains_baseline_contex
     let query = &native.session().calls[1];
     assert!(query.sql.contains("r.session_id=@P2 AND r.request_id=@P3"));
     assert!(!query.sql.contains("LIKE 'PAGELATCH"));
-    assert_eq!(query.parameters.len(), 3);
-    for (parameter, expected) in query.parameters.iter().zip([1, 42, 0]) {
+    assert_eq!(query.parameters.len(), 4);
+    for (parameter, expected) in query.parameters.iter().zip([1, 42, 0, 1]) {
         assert!(matches!(parameter, SqlParameter::Integer(value) if *value == expected));
     }
     assert_eq!(native.query_count(), 10, "same bounded deep phases, without a broad population read");
@@ -119,7 +119,7 @@ async fn boxed_baseline_native_recovery_epoch_is_accepted_by_the_same_focused_re
         capture.snapshot.observations[0].target.as_ref().unwrap().database.qualifiers["database_guid"],
         "native-database-guid"
     );
-    assert_eq!(native.query_count(), 12);
+    assert_eq!(native.query_count(), 10);
     assert!(native.session().calls.iter().all(|call| !call.sql.contains("sys.dm_user_db_resource_governance")));
     assert_eq!(native.close().await, SourceShutdown::Quiescent);
 }

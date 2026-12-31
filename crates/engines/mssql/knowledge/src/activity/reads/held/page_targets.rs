@@ -20,8 +20,8 @@ pub mod sql;
 pub use declared::{
     FocusedPageWait, FocusedSharedTempdbPageWait, PageWaitTargets, PageWaitTasks, SharedTempdbPageWaitTargets,
 };
-use sql::TaskRows;
 pub use sql::focused_observation;
+use sql::{PagesOf, TaskRows};
 pub mod task_waits;
 
 #[cfg(any(test, feature = "native-test-support"))]
@@ -508,12 +508,14 @@ impl<R: SqlServerSession> ActivityReader<R> {
                 xml.push_str(&format!("</{name}>"));
             }
         }
-        xml.push_str("</pages>");
-        let sql = match (shared, request_database) {
-            (true, true) => sql::headers_with_shared_tempdb(),
-            (true, false) => sql::shared_tempdb_headers(),
-            _ => sql::headers(),
+        let is_shared = |address: &PageAddress| context.shared_for(*address).is_some();
+        let (shared, own): (Vec<_>, Vec<_>) = addresses.iter().copied().partition(is_shared);
+        let (of, asked) = match (own.is_empty(), shared.is_empty()) {
+            (false, false) => (PagesOf::Both, vec![&own, &shared]),
+            (true, _) => (PagesOf::SharedTempdb, vec![&shared]),
+            (_, true) => (PagesOf::RequestDatabase, vec![&own]),
         };
+        let parameters = asked.into_iter().map(|pages| sql::pages(pages)).collect::<Result<Vec<_>>>()?;
         let rows =
             self.io.query(&sql, vec![SqlParameter::Text(xml)], addresses.len()).await.map_err(ReadError::into_error)?;
         if rows.len() != addresses.len() {
@@ -524,8 +526,8 @@ impl<R: SqlServerSession> ActivityReader<R> {
         for row in &rows {
             let mut header = HeaderRecord::decode(row)?;
             header.file_epoch = file_epoch::FileEpoch::select(context, &header);
-            if expected.get(header.ordinal) != Some(&header.address) || headers.insert(header.address, header).is_some()
-            {
+            let asked = if is_shared(&header.address) { &shared } else { &own };
+            if asked.get(header.ordinal) != Some(&header.address) || headers.insert(header.address, header).is_some() {
                 return Err(invalid_data());
             }
         }
@@ -537,6 +539,7 @@ fn select(
     frame: &ActivityFrame,
     tasks: &[Option<MssqlPageTaskWait>],
     context: &context::LookupContext,
+    admission: LookupAdmission,
 ) -> (Vec<Candidate>, bool) {
     let mut candidates = Vec::new();
     let mut addresses = BTreeSet::new();
@@ -673,7 +676,8 @@ fn finish(
             }
             Ok(NativePageWait {
                 source: crate::sources::PAGE_WAIT_TARGETS.name.into(),
-                observed_from: frame.context.at.clone(),
+                // A task can come from the second list, which is later than the first one.
+                observed_from: candidate.task_wait.as_ref().map_or(&frame.context.at, |task| &task.observed_at).clone(),
                 observed_until: until.clone(),
                 request,
                 task_wait: candidate.task_wait,

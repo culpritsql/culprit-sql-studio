@@ -290,6 +290,12 @@ macro_rules! checked_columns {
 }
 pub const CHECK_COLUMNS: &str = concat!("a.ordinal,", checked_columns!("@at"));
 
+/// The columns of a check for a row that has none.
+pub(crate) fn no_check() -> String {
+    let columns = CHECK_COLUMNS.matches(" AS checked_").count() + ["ordinal", "observed_at"].len();
+    vec!["NULL"; columns].join(",")
+}
+
 /// The lock snapshot can share a batch with a subsequent, independently timed source proof.
 pub(crate) const LOCK_CHECK_COLUMNS: &str = concat!("a.ordinal,", checked_columns!("@lock_at"));
 
@@ -353,7 +359,47 @@ OPTION(MAXDOP 1,LOOP JOIN)"#
     )
 }
 
+/// The requests of one check in a text parameter, for a server whose tempdb has no page to give.
+const REQUESTS: NumbersInAText<2> = NumbersInAText::new(MOST_REQUESTS, [("session_id", 5), ("request_id", 11)]);
+const MOST_REQUESTS: usize = 200;
+
+/// The same check without xml. The caller adds the hints.
+pub(crate) fn listed_checks(more_columns: &str) -> String {
+    format!("SELECT /* culprit */ {CHECK_COLUMNS}{more_columns}\nFROM {} a\n{CHECKED}", REQUESTS.relation("@P1"))
+}
+
+pub(crate) fn listed_checks_sql() -> String {
+    format!("DECLARE /* culprit */ @at datetime2=SYSUTCDATETIME();\n{}\n{NO_SPOOLS}", listed_checks(""))
+}
+
+/// The parameter with these requests. The statement gives each one its place in it.
+pub(crate) fn listed_requests(frame: &ActivityFrame, indices: &[usize]) -> Result<SqlParameter> {
+    let request = |&index: &usize| {
+        let key = &frame.records.get(index).ok_or_else(invalid_data)?.facts.key;
+        let request = &key.request.as_ref().ok_or_else(invalid_data)?.id;
+        let number = |id: &str| id.parse::<i64>().map_err(|_| invalid_data());
+        Ok([number(&key.session.id)?, number(request)?])
+    };
+    REQUESTS.parameter(indices.iter().map(request).collect::<Result<Vec<_>>>()?)
+}
+
 impl<R: SqlServerSession> ActivityReader<R> {
+    /// The same as [`Self::request_participants`] for a read that has to answer while tempdb has no page to give.
+    pub(super) async fn listed_participants(
+        &mut self,
+        frame: &ActivityFrame,
+        indices: &[usize],
+    ) -> Result<BTreeMap<usize, Check>> {
+        if indices.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let sql = listed_checks_sql();
+        let requests = vec![listed_requests(frame, indices)?];
+        let rows = self.io.query(&sql, requests, indices.len()).await.map_err(ReadError::into_error)?;
+        let checks = rows.iter().map(Check::decode).collect::<Result<Vec<_>>>()?;
+        by_index(indices, checks.into_iter().map(|check| (check.ordinal, check)))
+    }
+
     pub async fn request_participants(
         &mut self,
         frame: &ActivityFrame,
@@ -380,6 +426,21 @@ impl<R: SqlServerSession> ActivityReader<R> {
         }
         Ok(checked)
     }
+}
+
+/// One answer for each index that was asked about. The server counts the places in the list.
+pub(super) fn by_index<T>(
+    indices: &[usize],
+    answers: impl IntoIterator<Item = (usize, T)>,
+) -> Result<BTreeMap<usize, T>> {
+    let mut checked = BTreeMap::new();
+    for (place, answer) in answers {
+        let index = *indices.get(place).ok_or_else(invalid_data)?;
+        if checked.insert(index, answer).is_some() {
+            return Err(invalid_data());
+        }
+    }
+    if checked.len() == indices.len() { Ok(checked) } else { Err(invalid_data()) }
 }
 
 pub fn matches_owner(

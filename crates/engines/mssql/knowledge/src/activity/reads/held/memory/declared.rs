@@ -40,7 +40,7 @@ pub struct CurrentRequestMemory;
 impl DeclaredRecipe for CurrentRequestMemory {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.current-request-memory"),
-        version: 9,
+        version: 10,
         purpose: RecipePurpose::Investigation,
         subjects: &[RecipeSubject::Database],
         editions: &[],
@@ -78,7 +78,7 @@ pub struct FocusedRequestMemory;
 impl DeclaredRecipe for FocusedRequestMemory {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.focused-request-memory"),
-        version: 10,
+        version: 11,
         purpose: RecipePurpose::Investigation,
         subjects: &[RecipeSubject::Database],
         editions: &[],

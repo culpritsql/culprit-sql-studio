@@ -99,7 +99,7 @@ async fn a_question_about_a_statement_of_another_database_is_refused_before_the_
         answers.extend::<[Answer; 2]>([(&["AS ran_at_place"], vec![]), (&[], vec![row.clone()])]);
         let focus = CacheFocus {
             selected: CacheSelection::Statements(vec![CachedStatementLocator { database_id, ..own.clone() }]),
-            owner: LocalResourceReadScope::from_context(&context.completed(&context).unwrap()).unwrap(),
+            owner: LocalResourceReadScope::from_context(&context.completed(&context).unwrap()).unwrap().into(),
         };
         let capture = CacheCapture::new(StatementPlans, CollectionBudget::default(), Some(focus), HOST.into(), PORT);
         let mut source = StreamReader::bind(server.answering(answers), capture);

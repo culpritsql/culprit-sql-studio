@@ -16,16 +16,40 @@ pub(crate) fn sql(detail: &str) -> String {
     format!("{detail};\n{}", proof(Detail::Activity))
 }
 
+/// The proof first and then a question that belongs to the same moment. It can use `@at`, and its parameters start at @P2.
+pub(crate) fn with_a_question(detail: Detail, question: &str) -> String {
+    format!("{};\n{FRAME_CLOCK_AGAIN}{question}", proof(detail))
+}
+
 pub(crate) async fn recheck<R: SqlServerSession>(
     reader: &mut R,
     host: &str,
     port: u16,
     detail: Detail,
-) -> Result<Context> {
+) -> Result<(Context, NativeRow)> {
     reader.observe_session_work(crate::session_work::Observation::Started);
     let response =
         results(reader, &proof(detail), vec![SqlParameter::Integer(1)], [1, 1, 1]).await.map_err(ReadError::into_error);
     finish(reader, host, port, response)
+}
+
+/// The proof and the answer of [`with_a_question`].
+pub(crate) async fn recheck_and_ask<R: SqlServerSession>(
+    reader: &mut R,
+    host: &str,
+    port: u16,
+    statement: &str,
+    parameter: SqlParameter,
+    limit: usize,
+) -> Result<((Context, NativeRow), Vec<NativeRow>)> {
+    reader.observe_session_work(crate::session_work::Observation::Started);
+    let parameters = vec![SqlParameter::Integer(1), parameter];
+    let response = results(reader, statement, parameters, [1, 1, 1, limit]).await.map_err(ReadError::into_error);
+    let (proof, answer) = match response {
+        Ok([platform, epoch, database, answer]) => (Ok([platform, epoch, database]), answer),
+        Err(error) => (Err(error), Vec::new()),
+    };
+    Ok((finish(reader, host, port, proof)?, answer))
 }
 
 pub(crate) async fn read<R: SqlServerSession>(
@@ -43,7 +67,7 @@ pub(crate) async fn read<R: SqlServerSession>(
         Ok([detail, platform, epoch, database]) => (detail, Ok([platform, epoch, database])),
         Err(error) => (Vec::new(), Err(error)),
     };
-    Ok((detail, finish(reader, host, port, proof)?))
+    Ok((detail, finish(reader, host, port, proof)?.0))
 }
 
 fn finish<R: SqlServerSession>(
@@ -51,10 +75,10 @@ fn finish<R: SqlServerSession>(
     host: &str,
     port: u16,
     proof: Result<[Vec<NativeRow>; 3]>,
-) -> Result<Context> {
+) -> Result<(Context, NativeRow)> {
     let owner = proof
         .and_then(|[platform, epoch, database]| decode(reader, Address { host, port }, &platform, &epoch, database));
-    observe_context_result(reader, owner).map(|(owner, _)| owner)
+    observe_context_result(reader, owner)
 }
 
 fn decode<R: SqlServerSession>(

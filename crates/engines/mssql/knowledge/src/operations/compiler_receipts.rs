@@ -5,6 +5,7 @@ use crate::request_work::compiler::{
     CompilationWaitRequest, CompilerGatewayFacts, CompilerParticipants, CompilerWaiterObservation,
     MAX_FOCUSED_COMPILER_GATEWAYS,
 };
+use crate::request_work::participant::Place;
 use culprit_model::{ObservationBounds, Result, native_counters::NativeCounterSet};
 use culprit_protocol::{CollectionStop, DiagnosticEvidenceRef, NativeRecordIdentity, request_work::RequestOrigin};
 use serde::{Deserialize, Serialize};
