@@ -164,7 +164,18 @@ async fn drain(
         ReadDispatch::Simple => None,
         ReadDispatch::Array(values) => Some(super::array_value(values)),
     };
-    match send_read(client, request.before, &request.sql, policy.statement_suffix, parameter).await? {
+    let response = match send_read(client, request.before, &request.sql, policy.statement_suffix, parameter).await {
+        Ok(response) => response,
+        Err(error) => {
+            // The server refused it before it began to run, and the driver kept nothing of the answer. An empty message
+            // has its answer only after everything that the server still owed.
+            if error.as_db_error().is_some() && client.check_connection().await.is_ok() {
+                progress.counters.drained.store(true, Ordering::Release);
+            }
+            return Err(error.into());
+        }
+    };
+    match response {
         Response::Text(stream) => {
             let stream = stream.map(|message| {
                 message.map(|message| match message {

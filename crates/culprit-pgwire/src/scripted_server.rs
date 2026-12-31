@@ -42,6 +42,8 @@ pub enum Reply {
     RefuseAfterRow(&'static str),
     /// Ends the statement itself after this time, as it does with a `statement_timeout`.
     TimeOutAfter(std::time::Duration),
+    /// An error with this SQLSTATE before the statement begins to run. Only for a read with a list.
+    RefuseToPrepare(&'static str),
     LoseConnection,
     LoseAfterRow,
     RunUntilStopped,
@@ -283,6 +285,17 @@ impl Session {
                 b'P' => {
                     let name = text(&body);
                     prepared = text(&body[name.len() + 1..]);
+                    if let Reply::RefuseToPrepare(state) = (self.script)(&prepared, &[]) {
+                        self.error(state, "scripted refusal").await?;
+                        // The rest of this message is skipped.
+                        while self.socket.read_u8().await? != b'S' {
+                            let mut skipped = vec![0; self.socket.read_u32().await? as usize - 4];
+                            self.socket.read_exact(&mut skipped).await?;
+                        }
+                        self.socket.read_u32().await?;
+                        self.ready().await?;
+                        continue;
+                    }
                     self.send(b'1', &[]).await?;
                 }
                 b'D' => {
@@ -358,7 +371,7 @@ impl Session {
                 self.send(b'C', format!("SELECT {}\0", rows.len()).as_bytes()).await
             }
             Reply::Empty => self.send(b'C', b"SELECT 0\0").await,
-            Reply::Refuse(state) => self.error(state, "scripted refusal").await,
+            Reply::Refuse(state) | Reply::RefuseToPrepare(state) => self.error(state, "scripted refusal").await,
             Reply::RefuseAfterRow(state) => {
                 self.row("id", "7", described).await?;
                 self.error(state, "scripted refusal").await

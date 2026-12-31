@@ -326,6 +326,24 @@ async fn a_session_goes_on_after_a_statement_that_the_server_ended_at_its_own_li
     assert_eq!(reader.connection_generation(), None);
 }
 
+/// The server refuses a read with a list before it begins to run, for example for a function that it doesn't have.
+#[tokio::test]
+async fn a_session_goes_on_after_a_read_that_the_server_didnt_even_begin() {
+    use culprit_pgwire::scripted_server::{Reply, Server};
+    let server = Server::start(|sql| match sql.contains("unknown") {
+        true => Reply::RefuseToPrepare("42883"),
+        false => Reply::Empty,
+    })
+    .await;
+    let mut reader = ReadSession::new(crate::connect::loopback(server.port), CollectionBudget::default());
+    let list = || ArrayParameter::Text(vec!["a".into()]);
+    let error = reader.query_array_rows("unknown $1", list(), 1).await.unwrap_err();
+    assert_eq!(error.code, culprit_model::ErrorCode::Unsupported);
+    assert!(reader.query_array_rows("known $1", list(), 1).await.unwrap().is_empty());
+    assert_eq!(reader.connection_generation(), Some(1));
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+}
+
 /// The server doesn't end its statement at the limit, as on a connection that hangs. The session stops it a tenth later,
 /// and that request to stop could still arrive late. So the session ends.
 #[tokio::test]
