@@ -302,7 +302,38 @@ pub fn decode_slrus(raw: &str, version: u32) -> Result<Vec<PostgresSlruCounters>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::retention::RetentionCoverage;
     use serde_json::json;
+
+    /// Otherwise the report says that rows are missing although the request had ended, or the other way round.
+    #[test]
+    fn an_answer_that_lacks_something_says_whether_the_request_had_already_ended() {
+        let said = |request_end| {
+            let point = NativeTransactionPoint {
+                observed_at: "2020-01-01T12:00:00Z".into(),
+                database_oid: "42".into(),
+                database: "shop".into(),
+                focus: test_support::waiting_key(),
+                request_end,
+                caches: vec![],
+                cache_rows: 0,
+                cache_limited: false,
+                slrus: vec![],
+                retention: RetentionSnapshot {
+                    holders: vec![],
+                    sources: vec![],
+                    coverage: RetentionCoverage { native_sources: vec![], qualified_horizons: vec![] },
+                },
+                retainer_rows: 0,
+                retainer_limited: false,
+            };
+            NativeTransactionPoint::coverage(Some(&point)).why_partial
+        };
+        assert_eq!(said(BlockingRequestState::SameStatement), Some(WhyPartial::LeftOut));
+        for ended in [BlockingRequestState::Changed, BlockingRequestState::Missing] {
+            assert_eq!(said(ended), Some(WhyPartial::RequestsGone));
+        }
+    }
 
     #[test]
     fn original_slru_uses_its_native_names_clocks_and_exact_counter_digits() {

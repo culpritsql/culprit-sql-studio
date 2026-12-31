@@ -43,6 +43,27 @@ async fn maintenance_and_copy_membership_count_only_their_own_observation() {
     }
 }
 
+/// Otherwise a report about a request says that it saw everything, or names a reason that isn't true.
+#[tokio::test]
+async fn only_a_copy_that_was_found_on_a_known_server_is_all_there_is_to_say() {
+    let copy = || Some(copy_progress(&[]));
+    let mut unknown_server = progress_reader(180_000, 0, copy());
+    unknown_server.replies[1] = Err(Error::new(ErrorCode::PermissionDenied, "denied"));
+    for (reader, mode, why) in [
+        (progress_reader(180_000, 0, copy()), Mode::CurrentWork, None),
+        (unknown_server, Mode::CurrentWork, Some(WhyPartial::UnknownServer)),
+        (progress_reader(180_000, 1, None), Mode::CurrentWork, Some(WhyPartial::OnlyAsked)),
+        (scripted_reader(), Mode::Retained, Some(WhyPartial::OnlyAsked)),
+        (progress_reader(180_000, 4, None), Mode::Retained, Some(WhyPartial::OnlyAsked)),
+    ] {
+        let coverage = match selected(reader, mode).await {
+            PostgresProgressFrame::Maintenance(read) => read.coverage,
+            PostgresProgressFrame::CurrentWork(read) => read.coverage,
+        };
+        assert_eq!((coverage.why_partial, coverage.complete_scope), (why, why.is_none()));
+    }
+}
+
 #[tokio::test]
 async fn denied_maintenance_visibility_survives_later_unsupported_views() {
     let mut reader = progress_reader(180_000, 4, None);

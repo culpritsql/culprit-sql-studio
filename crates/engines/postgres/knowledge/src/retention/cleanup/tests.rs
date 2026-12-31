@@ -96,6 +96,19 @@ fn whoever_keeps_old_rows_is_named_with_the_program_and_the_statement_that_the_s
     assert_eq!(reader.client.unwrap().application.as_deref(), Some("search-indexer"));
 }
 
+/// Otherwise the session stands in the incident twice: once as the polls saw it, and once as whoever keeps the rows.
+#[test]
+fn a_session_that_keeps_old_rows_has_the_key_that_the_polls_give_it() {
+    let began = "2026-11-13T07:30:00.000000Z";
+    let later = "2026-11-13T07:45:00.000000Z";
+    let key = |state| match session(state, later).seen_session().unwrap().actor {
+        DerivedActor::Activity(key) => (key.request.map(|request| request.generation), key.transaction),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(key("active"), (Some(later.into()), None), "the statement that runs");
+    assert_eq!(key("idle in transaction"), (None, Some(began.into())), "the transaction, because no statement runs");
+}
+
 fn snapshot() -> StateSnapshotDescription<()> {
     let sources = read::sources()
         .into_iter()
