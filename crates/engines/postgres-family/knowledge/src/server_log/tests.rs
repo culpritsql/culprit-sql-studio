@@ -253,6 +253,25 @@ fn malformed_duplicate_and_out_of_range_fields_are_explicit_issues_not_healthy_z
 }
 
 #[test]
+fn an_entry_with_too_many_fields_or_a_long_name_of_one_is_refused() {
+    let limits = NativeLogLimits { field_bytes: 40, ..NativeLogLimits::default() };
+    let problems = |names: &[String]| {
+        let others: String = names.iter().map(|name| format!(",\"{name}\":1")).collect();
+        let time = "2026-11-13 12:00:01.123 UTC";
+        let entry = format!(r#"{{"timestamp":"{time}","error_severity":"ERROR","state_code":"53200"{others}}}"#);
+        let read = parse(entry.as_bytes(), StructuredFormat::Json, limits).unwrap();
+        assert_eq!(read.records.len() + read.issues.len(), 1);
+        read.issues.into_iter().map(|issue| issue.problem).collect::<Vec<_>>()
+    };
+    // A later release can add some.
+    let names = |count| (0..count).map(|number| format!("new_{number}")).collect::<Vec<_>>();
+    assert_eq!(problems(&names(125)), []);
+    assert_eq!(problems(&names(126)), [NativeLogProblem::FieldBytes]);
+    assert_eq!(problems(&["n".repeat(40)]), []);
+    assert_eq!(problems(&["n".repeat(41)]), [NativeLogProblem::FieldBytes]);
+}
+
+#[test]
 fn json_rejection_keeps_earlier_and_later_valid_observations_without_resolving_bad_native_identity() {
     let one = native("53200").to_string();
     let input = format!("{one}\n{{broken\n{one}");

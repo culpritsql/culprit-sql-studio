@@ -1,5 +1,5 @@
 use super::failure::{MAX_STATEMENT_BYTES, qualified_timestamp};
-use super::{FailureKind, LogFailure, NativeLogLimits, NativeLogProblem, OwnDeadlock};
+use super::{LogFailure, NativeLogLimits, NativeLogProblem, OwnDeadlock};
 use culprit_model::{
     ClientName, GrammarProfile, Result,
     plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
@@ -75,9 +75,8 @@ impl LogRecord {
     pub fn into_failure<Own: OwnDeadlock>(self) -> Result<LogFailure<Own>> {
         let statement = self.statement_payload(Own::grammar());
         let sql_state = Own::sql_state(&self.sql_state).to_owned();
-        let is_deadlock = FailureKind::from_sql_state(&sql_state) == FailureKind::Deadlock;
         // Missing or unparsed native DETAIL retains the deadlock condition without inventing graph participants.
-        let deadlock = if is_deadlock { Own::read(&self) } else { None };
+        let deadlock = Own::read(&self);
         let mut observation = LogFailure {
             position: self.position,
             timestamp: self.timestamp,
@@ -103,8 +102,9 @@ impl LogRecord {
         }
         observation.deadlock = deadlock;
         if !observation.is_valid() {
-            // Graph qualification is separate from the positive native SQLSTATE. Unsupported DETAIL must never
-            // discard a valid failure condition, its native context or its separately redacted statement.
+            // Only a deadlock has a graph. Graph qualification is separate from the positive native SQLSTATE.
+            // Unsupported DETAIL must never discard a valid failure condition, its native context or its separately
+            // redacted statement.
             observation.deadlock = None;
         }
         Ok(observation)
