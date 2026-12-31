@@ -46,7 +46,15 @@ impl DeclaredRecipe for DatabaseOperational {
             cleanup::PERSISTENT_VERSIONS_IN_A_POOL,
         ],
         limit: CaptureLimit::Inclusive(bounded_budget),
-        cost: Cost::Unmeasured("not measured yet"),
+        // The highest number of the measured releases, at any size. After a start, the first read of a very large database can
+        // reach its limit of a second for one statement. Then the next one comes five minutes later.
+        cost: Cost::Measured(Uses {
+            workers: AtMost(1),
+            data_reads: AtMost(5_271),
+            log_writes: AtMost(1_728),
+            memory_grants: AtMost(0),
+            ..Uses::UNMEASURED
+        }),
         repeats: Repeats::AsForEveryEngine,
         on_standby: OnStandby::Answers,
         builtin_safety: true,

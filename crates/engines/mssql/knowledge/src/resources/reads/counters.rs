@@ -1,6 +1,6 @@
 //! The waits of a database, of a server and of an elastic pool, each with its own proof.
 use crate::activity::{WaitSample, WaitScope, profile::ActivityBinding, waits_sql};
-use crate::capture_recipes::{CaptureLimit, Reader, Selects};
+use crate::capture_recipes::{CaptureLimit, Most::AtMost, Reader, Selects, Uses};
 use crate::database_identity::{GovernanceProjection, profile};
 use crate::dataset::{DatabaseAnalysis, MssqlDataset, PlainSubject, Unscoped};
 use crate::platform::{ENGINE_EDITION_AZURE_SQL_DATABASE, INSTANCE_RESOURCE_EDITIONS};
@@ -38,12 +38,12 @@ struct Waits {
     subject: &'static [RecipeSubject],
     editions: &'static [i64],
     rights: rights::Rights,
-    unmeasured: &'static str,
+    cost: Cost,
     sql: DeclaredSql,
 }
 
 const fn recipe<Read>(id: ReadId<Read>, version: u32, waits: Waits) -> Recipe<Read> {
-    let Waits { subject, editions, rights, unmeasured, sql } = waits;
+    let Waits { subject, editions, rights, cost, sql } = waits;
     Recipe {
         id,
         version,
@@ -54,7 +54,7 @@ const fn recipe<Read>(id: ReadId<Read>, version: u32, waits: Waits) -> Recipe<Re
         without_rights: WithoutRights::Refused,
         parts: &[],
         limit: CaptureLimit::Inclusive(wait_budget),
-        cost: Cost::Unmeasured(unmeasured),
+        cost,
         repeats: Repeats::EverySeconds(300),
         on_standby: OnStandby::Answers,
         builtin_safety: true,
@@ -79,7 +79,7 @@ impl DeclaredRecipe for WaitCounters {
             subject: &[RecipeSubject::Database],
             editions: &[ENGINE_EDITION_AZURE_SQL_DATABASE],
             rights: rights::AZURE_STATE,
-            unmeasured: "not measured yet",
+            cost: Cost::Unmeasured("not measured yet"),
             sql: DeclaredSql {
                 admission: Admission::State(&[Owner::AzureDatabase]),
                 statements: |_, _| Ok(vec![waits_sql(WaitScope::Database)]),
@@ -124,7 +124,14 @@ impl DeclaredRecipe for InstanceWaitCounters {
             subject: &[RecipeSubject::Shared(SharedResourceKind::Instance)],
             editions: INSTANCE_RESOURCE_EDITIONS,
             rights: rights::INSTANCE_STATE,
-            unmeasured: "not measured yet",
+            // The highest number of the measured releases, at any size.
+            cost: Cost::Measured(Uses {
+                workers: AtMost(1),
+                data_reads: AtMost(40),
+                log_writes: AtMost(0),
+                memory_grants: AtMost(0),
+                ..Uses::UNMEASURED
+            }),
             sql: DeclaredSql {
                 admission: Admission::State(&[Owner::Instance]),
                 statements: |_, _| Ok(vec![waits_sql(WaitScope::Server)]),
@@ -156,7 +163,7 @@ impl DeclaredRecipe for PoolWaitCounters {
             subject: &[RecipeSubject::Shared(SharedResourceKind::Pool)],
             editions: &[ENGINE_EDITION_AZURE_SQL_DATABASE],
             rights: rights::POOL_STATE,
-            unmeasured: "only Azure SQL Database answers it",
+            cost: Cost::Unmeasured("only Azure SQL Database answers it"),
             sql: DeclaredSql {
                 admission: Admission::State(&[Owner::CurrentPool]),
                 statements: |_, _| Ok(vec![waits_sql(WaitScope::ElasticPool)]),

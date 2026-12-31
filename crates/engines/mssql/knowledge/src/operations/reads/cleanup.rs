@@ -1,6 +1,6 @@
 //! Cleanup observations must retain their original authority and process through final verification.
 use crate::activity::profile::ActivityBinding;
-use crate::capture_recipes::{CaptureLimit, Reader, Selects};
+use crate::capture_recipes::{CaptureLimit, Most::AtMost, Reader, Selects, Uses};
 use crate::cleanup::capture::CleanupRead;
 use crate::cleanup::capture::CleanupRow;
 use crate::dataset::PlainSubject;
@@ -66,7 +66,14 @@ impl DeclaredRecipe for Cleanup {
         without_rights: WithoutRights::Refused,
         parts: &[OPEN_TRANSACTIONS_IN_A_POOL, PERSISTENT_VERSIONS_IN_A_POOL],
         limit: CaptureLimit::Source(bounded_budget),
-        cost: Cost::Unmeasured("not measured yet"),
+        // The highest number of the measured releases, at any size.
+        cost: Cost::Measured(Uses {
+            workers: AtMost(1),
+            data_reads: AtMost(152),
+            log_writes: AtMost(0),
+            memory_grants: AtMost(0),
+            ..Uses::UNMEASURED
+        }),
         repeats: Repeats::AsForEveryEngine,
         on_standby: OnStandby::Answers,
         builtin_safety: true,

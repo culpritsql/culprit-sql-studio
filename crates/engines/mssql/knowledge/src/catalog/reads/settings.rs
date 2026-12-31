@@ -1,6 +1,6 @@
 //! Native setting families own queries and interpretation once; app and export project the same observations.
 pub mod capture;
-use crate::capture_recipes::{CaptureLimit, Reader, Selects};
+use crate::capture_recipes::{CaptureLimit, Most::AtMost, Reader, Selects, Uses};
 use crate::catalog::database_properties::DatabasePropertiesObservation;
 use crate::catalog::settings::{SettingRow, SettingsCatalog};
 use crate::dataset::PlainSubject;
@@ -41,7 +41,14 @@ impl DeclaredRecipe for Settings {
         without_rights: WithoutRights::Refused,
         parts: &[],
         limit: CaptureLimit::Inclusive(crate::catalog::settings::bounded_budget),
-        cost: Cost::Unmeasured("not measured yet"),
+        // The highest number of the measured releases, at any size.
+        cost: Cost::Measured(Uses {
+            workers: AtMost(1),
+            data_reads: AtMost(455),
+            log_writes: AtMost(5_206),
+            memory_grants: AtMost(5_464),
+            ..Uses::UNMEASURED
+        }),
         repeats: Repeats::AsForEveryEngine,
         on_standby: OnStandby::Answers,
         builtin_safety: true,

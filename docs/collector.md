@@ -2053,7 +2053,7 @@ share it wait.
   server. It stops a read only if the read adds to that resource, and the wait that follows holds up only such reads.
   Every read uses CPU and memory of the server, so these two stop every read that asks for its load. What else a read
   uses was measured on a real server. One that nobody has measured counts as using everything. Among them are the reads of
-  the settings, of the operational state and of what cleans up old row versions.
+  the query history and of the replicas.
 - The measurements come from a standalone server, most of them from SQL Server 2022. They include 300 sessions behind one
   lock. The limits are the same on every release. For the space of each task, the statements of an incident, and the
   memory and the work of one request, they are the most that SQL Server 2017, 2019, 2022 or 2025 needed.
@@ -2076,6 +2076,14 @@ share it wait.
   209 ms of CPU, on 2025, which is 0.023 percent of one processor with four reads an hour. The first one after a start read
   up to 815 pages and wrote up to 2,494 bytes of log. What it says can be 15 minutes old, because that is how often it
   runs.
+- Four more regular reads were measured on 2017 and 2025, on servers with up to 10,000 tables. Nobody has measured them
+  on Azure. A read of the operational state took up to 536 ms of CPU the first time and 431 ms later. On an overloaded
+  server, where the collector doesn't ask, its statements took 1.7 seconds. It read up to 5,271 pages from disk the
+  first time. After a start, the first read of a very large database can reach its limit of a second for one statement.
+  Then the next one comes five minutes later. A read of the settings took up to 270 ms the first time and 15 ms later.
+  It reserves 5 MiB of query memory on 2025, so it waits behind others that need some. A read of what cleans up old row
+  versions took up to 96 ms, and one of the waits of a server up to 5 ms. These two write no log and reserve no query
+  memory.
 - The two event sessions of an Azure SQL database were measured in sessions of SQL Server 2022 and 2025, which keep their
   events in the same way, and never on Azure SQL Database. One read of `culprit_events` took up to 63 ms of CPU and 220 ms
   in all, and one of `culprit_deadlocks` up to 64 ms and 206 ms. Reading the events wrote no log. The question about the
