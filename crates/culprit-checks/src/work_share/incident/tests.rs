@@ -30,8 +30,11 @@ fn opened(work: Vec<HeavyWork>) -> HeavyStatement {
     }
 }
 
+/// An incident with a sentence that doesn't fit its recipe is refused.
 fn english(message: &Message) -> String {
-    message.render()
+    let said = message.render();
+    assert!(message.matches_rendering(&said), "{message:?}");
+    said
 }
 
 #[test]
