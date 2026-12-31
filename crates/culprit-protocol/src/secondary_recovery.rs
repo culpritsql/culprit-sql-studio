@@ -6,7 +6,8 @@ use crate::own_rows::{FactOwner, MemberReads};
 use crate::request_work::NativeRequestOrigin;
 use crate::required_answers::ReplacedPart;
 use crate::source_read::{
-    QuestionDefinition, ReadAuthority, ReadPolicy, ReadSource, SnapshotQuestion, SnapshotRows, SourceReadExecutionScope,
+    QuestionDefinition, ReadAuthority, ReadPolicy, ReadSource, SameAs, SnapshotQuestion, SnapshotRows,
+    SourceReadExecutionScope,
 };
 use crate::{DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity, TelemetryStream};
 use culprit_model::{
@@ -36,6 +37,7 @@ impl OwnQuestions for SecondaryRecovery {
             policy: ReadPolicy {
                 order: 4,
                 authority: ReadAuthority::ReadableSecondary,
+                needs_same: SameAs::Run,
                 source: ReadSource::Fixed(crate::READABLE_SECONDARY_RECOVERY_SOURCE),
                 needs_live_episode: true,
                 prompt: Some(|| culprit_model::message!("view.secondary_recovery.question")),
@@ -170,7 +172,7 @@ impl<N: RequestSession, L: ActivityLock, Endpoint: RecoveryEndpoint>
                 "evidence.worker_projection.secondary_recovery"
             )
         })?;
-        let read = SourceReadExecutionScope::under(ReadAuthority::ReadableSecondary, window.context())?;
+        let read = SourceReadExecutionScope::under(SecondaryRecovery::definition(()).policy(), window.context())?;
         Ok(vec![
             ReplacedPart::read_context(read.key()?, window.context()),
             ReplacedPart::request_focus(window.focus())?,

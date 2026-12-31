@@ -66,7 +66,7 @@ fn native() -> Vec<ReadResult<Vec<Rec>>> {
 async fn original_module_and_same_request_plan_use_the_shared_parser_and_one_independent_binding_read() {
     let focus = selected_focus().await;
     let mut reader = reader(culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::io(native()));
-    let point = reader.read_current_execution_profile(&focus).await.unwrap();
+    let point = reader.read_current_execution_profile(&focus).await.unwrap().point;
     assert!(point.is_valid());
     assert_eq!(reader.query_count(), 15);
     let inputs = point.relational_inputs.as_ref().unwrap();
@@ -131,7 +131,7 @@ async fn missing_truncated_foreign_or_changed_original_header_never_mints_a_type
         if defect == "changed" {
             assert_eq!(CollectionStop::from_error(&result.err().unwrap()), CollectionStop::SourceChanged);
         } else {
-            let point = result.unwrap();
+            let point = result.unwrap().point;
             assert!(point.relational_inputs.is_none(), "{defect}");
             assert!(!CurrentExecutionProfileEvidence::from_point(&point).unwrap().has_relational_input_context());
             if let MssqlExecutionProfiles::Observed { operators, .. } = &point.profiles {

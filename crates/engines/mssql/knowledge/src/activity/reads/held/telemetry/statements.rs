@@ -33,8 +33,7 @@ impl HeldRequest for NativeExecutionFocus {
     type Frame = ExecutionProfileRead;
     type Proof = ();
     async fn observe<S: SqlServerSession>(&self, reader: &mut ActivityReader<S>) -> Result<(Self::Frame, Self::Proof)> {
-        let point = reader.read_current_execution_profile(self).await?;
-        Ok((ExecutionProfileRead { point, unread_counts: reader.unread_of_record() }, ()))
+        Ok((reader.read_current_execution_profile(self).await?, ()))
     }
 }
 const MAX_READER_QUERIES: u32 = 10;

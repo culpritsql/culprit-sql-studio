@@ -4,8 +4,8 @@ use std::collections::BTreeSet;
 use culprit_model::{
     ObservationBounds, Result, UnplacedAnswer, UtcInstant,
     coverage::{
-        HiddenRows, OtherMembers, SourceFailure, SourcePart, SourceState, StateSourceCoverage, UnreadAnswer,
-        UnreadCount,
+        HiddenRows, HiddenStart, OtherMembers, SourceFailure, SourcePart, SourceState, StateSourceCoverage,
+        UnreadAnswer, UnreadCount,
     },
     parse_utc_instant,
 };
@@ -51,6 +51,8 @@ pub enum SnapshotScope {
         unproven_right: Option<&'static str>,
         /// Set when nobody could say which run of the server the rows are from. Every row is there.
         unplaced: Option<Box<UnplacedAnswer>>,
+        /// Set when the server hides only when it was started.
+        hidden_start: Option<Box<HiddenStart>>,
     },
     NotApplicable {
         source: String,
@@ -72,6 +74,7 @@ impl SnapshotScope {
             other_members: None,
             unproven_right: None,
             unplaced: None,
+            hidden_start: None,
         }
     }
     /// The server may have left out rows of this source and said nothing.

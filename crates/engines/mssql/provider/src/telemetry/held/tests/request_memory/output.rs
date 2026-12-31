@@ -1,8 +1,10 @@
 use super::*;
 use crate::read::ReadError;
 use culprit_model::Counter;
+use culprit_mssql_knowledge::activity::reads::held::database_context::fixture::epoch_fields;
 use culprit_mssql_knowledge::activity::reads::held::memory::fixture::{context, reader_with_identity, row};
 use culprit_mssql_knowledge::request_work::memory::capture::fixture::replies;
+use culprit_protocol::source_read::SameAs;
 
 fn output() -> Rec {
     replace(&row(), &[("wait_type", Val::Text("ASYNC_NETWORK_IO".into())), ("blocking_session_id", Val::Int(0))])
@@ -138,4 +140,32 @@ async fn native_partial_coverage_and_caller_caps_survive_the_same_reader_path() 
     assert_eq!(actual.max_snapshot_rows, 1);
     assert_eq!(actual.statement_timeout_ms, 23);
     assert_eq!(actual.total_timeout_ms, 230);
+}
+
+/// The question is about a request, so the answer counts if its server is known. That stands in its coverage.
+#[tokio::test]
+async fn an_answer_from_a_server_that_hides_its_start_says_so_whether_or_not_the_request_has_memory() {
+    let hides = |row: Rec| replace(&row, &epoch_fields(false));
+    let answers = |rows: Vec<Rec>, enrich| {
+        let mut native = replies(rows, enrich);
+        native[1] = Ok(vec![hides(context())]);
+        *native.last_mut().unwrap() = Ok(vec![hides(context())]);
+        native
+    };
+    let mut poll = from_reader(reader_with_identity(answers(vec![output()], true), IdentityDetail::Endpoint), None);
+    let seen = poll.observe().await.unwrap();
+    assert_eq!(poll.close().await, SourceShutdown::Quiescent);
+    let scope = LocalResourceReadScope::for_question(SameAs::Request, &seen.context).unwrap();
+    let asked = || GrantLookup { execution: Some(scope.clone()), ..lookup(&seen, false) };
+    let without_memory = replace(&output(), &[("grant_session_id", Val::Null), ("grant_request_id", Val::Null)]);
+    for (rows, enrich, grants) in [(vec![output()], true, 1), (vec![without_memory], false, 0)] {
+        let mut source =
+            from_reader(reader_with_identity(answers(rows, enrich), IdentityDetail::Endpoint), Some(asked()));
+        let read = source.observe().await.unwrap();
+        assert_eq!(read.grants.len(), grants);
+        let coverage = read.coverage().unwrap();
+        scope.check_answer(&read.context, coverage.hidden_start.as_deref()).unwrap();
+        assert!(source.verify().await.unwrap());
+        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    }
 }

@@ -48,7 +48,7 @@ impl CaptureBinding for TaskSpaceRequest {
         let TaskSpaceRead { context, snapshot, .. } = read;
         let description = match &request.selection {
             CollectionSelection::SourceRead { .. } => {
-                let focus = request.selection.captured_read(&context)?;
+                let focus = request.selection.captured_read(&context, coverage.hidden_start.as_deref())?;
                 culprit_core::adapter_capture::read_description(focus, QUESTION, context, coverage)?
             }
             CollectionSelection::Snapshot {

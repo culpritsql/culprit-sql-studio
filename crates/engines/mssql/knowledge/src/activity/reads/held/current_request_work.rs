@@ -425,11 +425,7 @@ pub fn admit(context: &Context, origin: RequestOrigin<'_>) -> Result<()> {
     if !context.activity.version()?.supports_catalog() {
         return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
     }
-    // What was asked about a known run of the server needs to know it again.
-    match origin.partition.hidden_part() {
-        Some(_) => context.require_sessions()?,
-        None => context.require_run()?,
-    }
+    context.require_session_of(origin.partition)?;
     if context.connection_generation().is_none_or(|n| n == 0) {
         return Err(CollectionStop::SourceUnavailable.error());
     }

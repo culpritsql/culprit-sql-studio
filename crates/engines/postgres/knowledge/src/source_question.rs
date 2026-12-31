@@ -5,7 +5,7 @@ use culprit_protocol::{
     CollectionSubject, DatasetFields, RetainedPointFamily, TelemetryStream,
     own_datasets::{OwnDatasets, OwnQuestions, ReadHeader},
     source_observation::CollectionSource,
-    source_read::{QuestionDefinition, ReadAuthority, ReadPolicy, ReadSource, SnapshotQuestion, SnapshotRows},
+    source_read::{QuestionDefinition, ReadAuthority, ReadPolicy, ReadSource, SameAs, SnapshotQuestion, SnapshotRows},
 };
 
 mod scopes;
@@ -89,6 +89,7 @@ pub const fn definition(question: PostgresQuestion) -> SnapshotQuestion<Postgres
             policy: ReadPolicy {
                 order: 3,
                 authority: ReadAuthority::Local,
+                needs_same: SameAs::Run,
                 source: ReadSource::Fixed(crate::transaction_metadata::POSTGRES_TRANSACTION_METADATA_SOURCE),
                 needs_live_episode: true,
                 prompt: Some(|| message!("view.transaction_metadata.title")),

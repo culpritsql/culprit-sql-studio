@@ -122,6 +122,7 @@ impl ReadQuestion for Question {
         QuestionDefinition::Activity(ReadPolicy {
             order: self as usize,
             authority: ReadAuthority::Local,
+            needs_same: SameAs::Run,
             source: ReadSource::Collection,
             needs_live_episode: self == Self::Live,
             prompt: None,

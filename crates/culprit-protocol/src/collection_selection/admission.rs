@@ -70,11 +70,13 @@ where
 
     /// The frozen result must have been collected on the admitted owner.
     /// The reader still names its actual operation when describing the snapshot.
-    pub fn captured_read(&self, context: &crate::NativeReadContext) -> Result<&Focus> {
+    pub fn captured_read(
+        &self,
+        context: &crate::NativeReadContext,
+        hidden_start: Option<&culprit_model::coverage::HiddenStart>,
+    ) -> Result<&Focus> {
         let Self::SourceRead { focus, execution } = self else { return Err(invalid_page()) };
-        if !execution.matches_context(context) {
-            return Err(crate::CollectionStop::SourceChanged.error());
-        }
+        execution.check_answer(context, hidden_start)?;
         Ok(focus)
     }
 }

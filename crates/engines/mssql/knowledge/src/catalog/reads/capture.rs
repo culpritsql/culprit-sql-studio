@@ -309,6 +309,7 @@ impl<D: CatalogRecipe> crate::session::StreamDeclaration for CatalogCapture<D> {
                 other_members: None,
                 unproven_right: None,
                 unplaced: None,
+                hidden_start: None,
             }],
         })
     }

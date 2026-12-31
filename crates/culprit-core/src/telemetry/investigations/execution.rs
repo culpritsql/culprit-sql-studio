@@ -184,7 +184,10 @@ impl DiagnosticInvestigationIntent {
                     } else {
                         source.partition == SourcePartition::Target
                     })
-                    && source.observation.execution_context().is_some_and(|context| execution.matches_context(context))
+                    && source
+                        .observation
+                        .execution_context()
+                        .is_some_and(|context| execution.accepts_answer(context, source.observation.hidden_start()))
             }
             scope => source.target == scope.target() && source.partition == *scope.partition(),
         }

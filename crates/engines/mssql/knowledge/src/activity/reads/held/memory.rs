@@ -147,10 +147,8 @@ impl<R: SqlServerSession> ActivityReader<R> {
         if let Some(focus) = focus {
             super::participants::matches_owner(focus.origin.as_origin(), focus.epoch.as_deref(), &initial)?;
         }
-        if let Some(expected) = focus.and_then(|focus| focus.execution.as_ref())
-            && !expected.matches_context(&initial.completed(&initial)?)
-        {
-            return Err(CollectionStop::SourceChanged.error());
+        if let Some(expected) = focus.and_then(|focus| focus.execution.as_ref()) {
+            initial.require_place(expected)?;
         }
         let layout = fields::Layout::read(&mut self.io, &initial).await?;
         let limit = (self.options.budget.max_snapshot_rows as usize).min(MAX_REQUEST_MEMORY_OBSERVATIONS);

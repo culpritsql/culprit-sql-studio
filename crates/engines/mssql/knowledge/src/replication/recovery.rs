@@ -226,6 +226,7 @@ mod tests {
             target: focus.target.database().unwrap().clone(),
             partition: focus.partition.clone(),
             database_writable: false,
+            without_start: None,
         };
         assert!(recovery_origin(&focus, &scope).is_ok());
         let elsewhere = ActivityRequestFocus { source: "another read".into(), ..focus.clone() };

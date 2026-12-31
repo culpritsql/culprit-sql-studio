@@ -288,7 +288,7 @@ fn local_scope_uses_original_native_generation_without_inventing_global_history_
     assert!(original.source.target.database().unwrap().incarnation.is_none());
     let context = original.source.snapshot_read_context().unwrap();
     assert!(!SourcePartition::Target.identifies_database(&context.target));
-    assert!(original.execution.matches_context(&context));
+    assert!(original.execution.is_place_of(&context));
     assert!(original.focus.matches_basis(&original.source, &original.original, &original.execution));
     assert!(DiagnosticFocus::SourceRead { focus: Box::new(original.focus) }.activity_participant().is_none());
     for defect in ["member", "epoch", "role"] {
@@ -307,7 +307,7 @@ fn local_scope_uses_original_native_generation_without_inventing_global_history_
             "role" => changed.database_writable = None,
             _ => unreachable!(),
         }
-        assert!(!original.execution.matches_context(&changed), "{defect}");
+        assert!(!original.execution.is_place_of(&changed), "{defect}");
     }
 }
 #[test]

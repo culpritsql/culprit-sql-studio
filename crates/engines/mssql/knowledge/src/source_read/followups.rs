@@ -20,8 +20,7 @@ use crate::{
 };
 use culprit_model::{Result, locate_error};
 use culprit_protocol::{
-    CollectionStop, CollectionTarget, DiagnosticEvidenceRef, DiagnosticOriginalRow, ExportedRecord,
-    LocalResourceReadScope, RetainedRecord,
+    CollectionStop, CollectionTarget, DiagnosticEvidenceRef, DiagnosticOriginalRow, ExportedRecord, RetainedRecord,
     activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession},
     own_focus::AskingIncident,
     own_followups::{
@@ -164,7 +163,7 @@ where
         rows: &[DiagnosticOriginalRow<'_, Host::Record>],
     ) -> Option<bool> {
         let context = original_source.read_context().ok();
-        let context = context.filter(|context| LocalResourceReadScope::from_context(context).is_ok());
+        let context = context.filter(|context| context.has_local_owner() && context.database_writable.is_some());
         let asked: Option<&Self> = source.lend();
         Some(match (proof, asked.zip(context.as_ref())) {
             (

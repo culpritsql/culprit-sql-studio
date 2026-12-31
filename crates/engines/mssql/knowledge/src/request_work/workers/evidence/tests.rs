@@ -1,14 +1,14 @@
 //! Which workers count as assigned, to whom, and which requests a full worker queue holds up.
 use super::{
-    super::{MssqlWorkerWait, NativeWorkerStarvationPoint},
+    super::{MssqlWorkerWait, NativeWorkerStarvationPoint, WorkerReadScope},
     *,
 };
 use crate::{
     request_work::task_space::TaskRequestState,
     test_support::workers::{native_point as point, request},
 };
-use culprit_model::Counter;
-use culprit_protocol::SourcePartition;
+use culprit_model::{Counter, UnplacedAnswer, UtcInstant, coverage::HiddenStart};
+use culprit_protocol::{LocalResourceReadScope, SourcePartition, source_read::SameAs};
 
 #[test]
 fn native_task_rows_do_not_become_occupied_workers_without_reciprocal_generation_and_state_facts() {
@@ -78,13 +78,13 @@ fn changed_or_missing_native_requests_withhold_query_contributions_without_erasi
 
 #[test]
 fn native_member_epoch_role_clocks_and_contradictory_task_worker_rows_refuse_without_name_repair() {
-    for defect in ["member", "epoch", "clock", "duplicate-task", "duplicate-worker", "request", "scope"] {
+    for defect in ["member", "unnamed-member", "clock", "duplicate-task", "duplicate-worker", "request", "scope"] {
         let mut point = point();
         match defect {
             "member" => point.worker_scope.native.id = "different-member".into(),
-            "epoch" => {
-                let SourcePartition::InstanceLocal { epoch, .. } = &mut point.context.partition else { panic!() };
-                *epoch = None;
+            "unnamed-member" => {
+                let SourcePartition::InstanceLocal { member, .. } = &mut point.context.partition else { panic!() };
+                *member = None;
             }
             "clock" => point.requests[0].after_check.as_mut().unwrap().observed_at = "2020-01-01T12:00:02Z".into(),
             "duplicate-task" => point.tasks.push(point.tasks[0].clone()),
@@ -98,6 +98,31 @@ fn native_member_epoch_role_clocks_and_contradictory_task_worker_rows_refuse_wit
             _ => point.context.database_writable = None,
         }
         assert!(!point.is_valid(), "{defect}");
+    }
+}
+
+/// Only the read of such a point can say since when its server has certainly been running.
+#[test]
+fn a_point_of_a_server_that_hides_its_start_is_no_answer_until_its_read_says_since_when_that_ran() {
+    let mut point = point();
+    let asked = WorkerReadScope::Local(LocalResourceReadScope::from_context(&point.context).unwrap());
+    asked.check_answer(&point.context, None).unwrap();
+    let SourcePartition::InstanceLocal { epoch, .. } = &mut point.context.partition else { panic!() };
+    *epoch = None;
+    assert!(point.is_valid());
+    assert!(asked.check_answer(&point.context, None).is_err(), "the question knows which run it is about");
+
+    let place = LocalResourceReadScope::for_question(SameAs::Run, &point.context).unwrap();
+    let asked = WorkerReadScope::Local(place);
+    let start = |ran_since: Option<&str>| HiddenStart {
+        answer: UnplacedAnswer::new("sqlserver_start_time", Some("Hyperscale")).needs("##MS_ServerStateReader##"),
+        ran_since: ran_since.map(|at| UtcInstant::parse(at).unwrap()),
+    };
+    assert!(asked.check_answer(&point.context, None).is_err(), "nobody said that it hides its start");
+    for (ran_since, counts) in
+        [(None, false), (Some(point.context.observed_until.as_str()), false), (Some("2000-01-01T00:00:00Z"), true)]
+    {
+        assert_eq!(asked.check_answer(&point.context, Some(&start(ran_since))).is_ok(), counts, "{ran_since:?}");
     }
 }
 

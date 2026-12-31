@@ -169,6 +169,7 @@ impl OperationalCapture {
                         other_members: None,
                         unproven_right: None,
                         unplaced: None,
+                        hidden_start: None,
                     };
                     let complete_scope = scope.is_whole();
                     let record = |record| SnapshotRecord { source: source.into(), record, complete_scope };

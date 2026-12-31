@@ -328,6 +328,33 @@ fn a_question_belongs_only_to_the_poll_of_the_same_run_that_showed_its_request()
     assert!(silent.snapshot.is_valid() && !is_from(&hidden, &silent));
 }
 
+/// An answer that hides its start had to show before that it's from the same run. Work that a copy has to redo keeps no
+/// session that could show it.
+#[test]
+fn an_answer_about_a_request_comes_from_its_server_which_can_hide_its_start_both_times() {
+    let read_at = |partition: SourcePartition| NativeReadContext {
+        target: request("orders", None, None, None).target,
+        partition,
+        observed_from: "2026-11-13T10:01:00Z".into(),
+        observed_until: "2026-11-13T10:01:01Z".into(),
+        database_writable: Some(true),
+    };
+    let (known, hidden) = (server("one", Some("started")), server("one", None));
+    let about_known = asked(&poll(known.clone(), Some("started"))).unwrap();
+    let about_hidden = asked(&poll(hidden.clone(), None)).unwrap();
+
+    assert!(about_known.matches_original_scope(&read_at(known.clone())));
+    assert!(about_hidden.matches_original_scope(&read_at(hidden.clone())));
+    assert!(about_known.original_recovery_request(&read_at(known.clone())).is_some());
+    assert!(about_hidden.original_recovery_request(&read_at(hidden.clone())).is_none());
+
+    assert!(!about_known.matches_original_scope(&read_at(hidden.clone())));
+    assert!(!about_hidden.matches_original_scope(&read_at(known)));
+    assert!(!about_hidden.matches_original_scope(&read_at(server("another", None))));
+    let copy = NativeReadContext { database_writable: Some(false), ..read_at(hidden) };
+    assert!(!about_hidden.matches_original_scope(&copy));
+}
+
 fn request_row() -> Point {
     request("orders", Some("query"), Some("plan"), Some(60_000)).original
 }

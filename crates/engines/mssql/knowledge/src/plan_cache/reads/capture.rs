@@ -183,17 +183,20 @@ impl<D: CacheRecipe> crate::session::StreamDeclaration for CacheCapture<D> {
             return Err(invalid_data());
         }
         let owner = Context::read(io, &self.host, self.port).await?;
-        D::AUTHORITY.admit(&owner)?;
+        match &self.focus {
+            Some(focus) => owner.require_place(&focus.owner)?,
+            None => D::AUTHORITY.admit(&owner)?,
+        }
         self.recipe.require_platform(&owner)?;
         let context = owner.completed(&owner)?;
-        if self.focus.as_ref().is_some_and(|focus| !focus.owner.matches_context(&context)) {
-            return Err(CollectionStop::SourceChanged.error());
-        }
         if let Some(CacheFocus { selected: CacheSelection::Statements(statements), .. }) = &self.focus
             && statements.iter().any(|statement| statement.database_id != owner.database_id)
         {
             // This database would answer that it doesn't have the statement, and another one may have it.
             return Err(invalid_data());
+        }
+        if self.focus.is_some() {
+            owner.tell_approval(io, &context)?;
         }
         admit(io, &owner).await?;
         let layout = self.recipe.layout(io, &self.budget, self.focus.as_ref().map(|focus| &focus.selected)).await?;
@@ -246,20 +249,26 @@ impl<D: CacheRecipe> crate::session::StreamDeclaration for CacheCapture<D> {
         }
         let before = &original.owner;
         let after = before.recheck(io, &self.host, self.port).await?;
-        if !D::AUTHORITY.confirms(before, &after) {
+        let is_same = match &self.focus {
+            Some(_) => before.same_sessions(&after),
+            None => D::AUTHORITY.confirms(before, &after),
+        };
+        if !is_same {
             return Ok(SnapshotRecheck::changed());
         }
         let context = before.completed(&after)?;
         let initial = before.completed(before)?;
-        let matches = match &self.focus {
-            Some(focus) => focus.owner.matches_context(&context),
-            None => initial.target == context.target && initial.partition == context.partition,
-        };
-        if !matches {
-            return Err(CollectionStop::SourceChanged.error());
+        let hidden = before.hides(&after, &[], &context.partition)?;
+        match &self.focus {
+            Some(focus) => focus.owner.check_answer(&context, hidden.start())?,
+            None if initial.target != context.target || initial.partition != context.partition => {
+                return Err(CollectionStop::SourceChanged.error());
+            }
+            None => (),
         }
         let source = D::SOURCE.into();
-        let is_unplaced = !context.partition.is_qualified();
+        // An answer has just shown whose it is.
+        let is_unplaced = !context.partition.is_qualified() && self.focus.is_none();
         let scope = match &original.layout {
             None => SnapshotScope::NotApplicable { source },
             Some(layout) => SnapshotScope::Available {
@@ -276,6 +285,7 @@ impl<D: CacheRecipe> crate::session::StreamDeclaration for CacheCapture<D> {
                 other_members: None,
                 unproven_right: None,
                 unplaced: None,
+                hidden_start: hidden.start().filter(|_| self.focus.is_some()).cloned().map(Box::new),
             },
         };
         Ok(SnapshotRecheck {

@@ -3,7 +3,7 @@
 use super::{LogicalFocus, LogicalHeader, LogicalRead, LogicalRow, RecordedQuery};
 use crate::activity::reads::IdentityDetail;
 use crate::database_identity::{GovernanceProjection, azure::AzureDatabase, profile};
-use crate::local_source::Context;
+use crate::local_source::{Context, HiddenServer};
 use crate::query_store::identity::query_id_generation;
 use crate::query_store::reads::compilation::{CompilationLayout, Recording, recording};
 use crate::resources::hyperscale_log_components::{Layout, read_layout};
@@ -19,8 +19,8 @@ use culprit_model::{
     t,
 };
 use culprit_protocol::{
-    CollectionBudget, CollectionStop, LocalResourceReadScope, QueryIdGeneration, SnapshotRecheck, SnapshotScope,
-    SourcePartition,
+    CollectionBudget, CollectionStop, LocalResourceReadScope, NativeReadContext, QueryIdGeneration, SnapshotRecheck,
+    SnapshotScope, SourcePartition,
 };
 use std::convert::Infallible;
 enum Authority {
@@ -102,6 +102,13 @@ impl LogicalCapture {
         self.purpose == SnapshotPurpose::NativeCostMeasurement
             || self.focus.is_some() && self.read == LogicalRead::QueryCompilation
     }
+    /// Where and when it was read, as whoever asked needs it.
+    fn read_from(&self, before: &Context, after: &Context) -> Result<NativeReadContext> {
+        match &self.focus {
+            Some(focus) => before.answered(&focus.owner, after),
+            None => before.completed(after),
+        }
+    }
     async fn original_authority(&self, io: &mut impl SqlServerSession) -> Result<(Authority, LogicalHeader)> {
         // The edition decides which identity the server has. Ask for it before that identity and before a measurement of
         // the session.
@@ -135,16 +142,19 @@ impl LogicalCapture {
             crate::local_source::Detail::Authority,
         )
         .await?;
-        if one_server || self.focus.is_some() {
-            context.require_shown_run()?;
+        match &self.focus {
+            Some(focus) => context.require_place(&focus.owner)?,
+            None if one_server => context.require_shown_run()?,
+            None => (),
         }
-        let actual = context.completed(&context)?;
+        let actual = self.read_from(&context, &context)?;
         if let Some(focus) = &self.focus {
             let has_query =
                 |query: &RecordedQuery| -> Result<bool> { Ok(query_id_generation(&context)? == query.query_ids) };
-            if !focus.owner.matches_context(&actual) || !focus.query.as_ref().map_or(Ok(true), has_query)? {
+            if !focus.query.as_ref().map_or(Ok(true), has_query)? {
                 return Err(CollectionStop::SourceChanged.error());
             }
+            context.tell_approval(io, &actual)?;
         } else if one_server {
             LocalResourceReadScope::from_context(&actual)?;
         }
@@ -216,39 +226,50 @@ impl crate::session::StreamDeclaration for LogicalCapture {
             NativeLayout::LogComponents(_) => true,
         };
         let all_kept = original.most_kept(self.limit).is_none_or(|most| self.rows <= most);
-        let (observed_until, unplaced, is_placed, shows_everybody, execution) = match &original.authority {
+        let (observed_until, hidden, is_placed, shows_everybody, execution) = match &original.authority {
             Authority::Azure(owner) => {
                 if *owner != owner.recheck(io, &self.host, self.port).await? {
                     return Ok(SnapshotRecheck::changed());
                 }
-                let unplaced = owner.unplaced().map(Box::new);
+                let unplaced = owner.unplaced();
                 let is_placed = unplaced.is_none();
-                (native_clock(io).await?.0, unplaced, is_placed, true, None)
+                (native_clock(io).await?.0, HiddenServer::of_unknown_run(unplaced), is_placed, true, None)
             }
             Authority::Server(before) => {
                 let after = before.recheck(io, &self.host, self.port).await?;
-                let context = match before.completed(&after) {
+                let context = match self.read_from(before, &after) {
                     Ok(context) => context,
                     Err(error) if CollectionStop::from_error(&error) == CollectionStop::SourceChanged => {
                         return Ok(SnapshotRecheck::changed());
                     }
                     Err(error) => return Err(error),
                 };
-                let original = before.completed(before)?;
-                let matches = match &self.focus {
-                    Some(focus) => focus.owner.matches_context(&context),
-                    None => original.target == context.target && original.partition == context.partition,
+                let original = self.read_from(before, before)?;
+                let hidden = match &self.focus {
+                    Some(focus) => {
+                        let hidden = match context.partition {
+                            // The database is all that such an answer names, so it lacks nothing.
+                            SourcePartition::Target => HiddenServer::default(),
+                            _ => before.hides(&after, &[], &context.partition)?,
+                        };
+                        focus.owner.check_answer(&context, hidden.start())?;
+                        hidden
+                    }
+                    None if original.target != context.target || original.partition != context.partition => {
+                        return Err(CollectionStop::SourceChanged.error());
+                    }
+                    // Nobody asked about an earlier read, so its rows count for their own time only.
+                    None if context.partition.is_qualified() => HiddenServer::default(),
+                    None => HiddenServer::of_unknown_run(before.unplaced()),
                 };
-                if !matches {
-                    return Err(CollectionStop::SourceChanged.error());
-                }
-                let is_placed = context.partition.is_qualified();
-                let unplaced = if is_placed { None } else { before.unplaced().map(Box::new) };
+                // The database keeps what a question asks for, or the answer has just shown whose it is.
+                let is_placed = context.partition.is_qualified() || self.focus.is_some();
                 let shows_everybody = before.database_wide && after.database_wide;
                 let at = context.observed_until.clone();
-                (at, unplaced, is_placed, shows_everybody, self.focus.as_ref().map(|_| Box::new(context)))
+                (at, hidden, is_placed, shows_everybody, self.focus.as_ref().map(|_| Box::new(context)))
             }
         };
+        let (hidden_start, unplaced) = hidden.into_parts();
         let part = if !all_kept {
             Some(SourcePart::FirstRows { of: None })
         } else if !recorded {
@@ -270,6 +291,7 @@ impl crate::session::StreamDeclaration for LogicalCapture {
                 other_members: None,
                 unproven_right: None,
                 unplaced,
+                hidden_start,
             }
         };
         Ok(SnapshotRecheck { unchanged: true, observed_until, execution, settings_context: None, scopes: vec![scope] })

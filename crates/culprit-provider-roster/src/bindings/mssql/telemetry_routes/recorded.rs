@@ -80,7 +80,15 @@ async fn play(
     let binding = MssqlBinding::bind(provider);
     let source = match opened_by {
         OpenedBy::Somebody => binding.telemetry_source(TelemetryRequest::Ordinary(request)),
-        OpenedBy::ACollector => super::scheduled_source(&binding, request, &builtin_admission(request, || true)),
+        OpenedBy::ACollector => {
+            let profile = &builtin_admission(request, || true);
+            match &request.selection {
+                CollectionSelection::SourceRead { .. } => {
+                    binding.telemetry_source(TelemetryRequest::Profiled { request, profile })
+                }
+                _ => super::scheduled_source(&binding, request, profile),
+            }
+        }
     };
     let source = match source {
         Ok(source) => source,
@@ -589,10 +597,12 @@ fn is_compared(capture: &CollectionDescription) -> bool {
     counter_history_source(capture) || context.is_some_and(|context| context.has_qualified_local_owner())
 }
 
-/// Whether an incident goes on or ends with this capture alone, as the one about a queue does. It can only end with a source
-/// that has every row, so such a source may be complete, as long as it says that the start is hidden.
-fn is_followed(capture: &CollectionDescription) -> bool {
-    diagnostic_original_source_kind(capture).is_some() && !counter_history_source(capture)
+/// Whether nobody compares this capture with the one before. An incident goes on or ends with it alone, as the one about a
+/// queue does, or it answers a question, and then the question decides whether it counts. The incident can only end with a
+/// source that has every row, so such a source may be complete, as long as it says that the start is hidden.
+fn stands_alone(capture: &CollectionDescription) -> bool {
+    capture.observation.source_read_header().is_some()
+        || diagnostic_original_source_kind(capture).is_some() && !counter_history_source(capture)
 }
 
 /// A login without a role on the server is the usual one in Azure SQL Database, and a pool hides from it when the server was
@@ -618,9 +628,9 @@ async fn a_copy_in_a_pool_tells_a_login_without_a_role_as_much_as_the_primary() 
                         if is_copy && COUNT_FROM_THE_START.contains(&read.id) {
                             counted.insert(read.id);
                             let mut all = sources(&capture).into_iter().filter_map(|(_, source)| source);
-                            let is_followed = is_followed(&capture);
+                            let stands_alone = stands_alone(&capture);
                             let says_all = |source: &StateSourceCoverage| {
-                                source.complete_scope && !(is_followed && source.hidden_start.is_some())
+                                source.complete_scope && !(stands_alone && source.hidden_start.is_some())
                             };
                             let is_compared = is_compared(&capture) || all.any(says_all);
                             wrong.extend(
@@ -649,6 +659,57 @@ async fn a_copy_in_a_pool_tells_a_login_without_a_role_as_much_as_the_primary() 
     assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
     assert_eq!(needs_the_role, BTreeSet::new(), "only the primary answers these without the role");
     assert!(counted.into_iter().eq(COUNT_FROM_THE_START), "each of these answers on a copy");
+}
+
+/// A collector asks a question under an approval for the place of the report. A read in pages describes itself before its
+/// rows, so it has to say by itself which server answers and why that hides its start.
+#[tokio::test]
+async fn a_question_of_a_collector_is_answered_by_every_server_or_names_the_right_that_is_missing() {
+    const HIDDEN: &str = "the right that is missing";
+    // The question is about the plan that an earlier answer names, and that answer is refused already.
+    const NO_QUESTION: &str = "no question without the right";
+    let (mut wrong, mut told) = (Vec::new(), BTreeMap::<_, BTreeSet<_>>::new());
+    for (read, servers) in recorded().filter(|(read, _)| read.builtin_safety) {
+        for server in servers.iter().flat_map(|server| [server.clone(), server.read_only(IsACopy)]) {
+            let hides_its_start = |lacks: &Lacks| matches!(lacks.needed, Needed::InAPool { .. });
+            let rights = server.rights(read).into_iter().filter(hides_its_start).map(Some);
+            match question_of(read, &server, None).await.map(|request| request.selection) {
+                Ok(CollectionSelection::SourceRead { .. }) => {}
+                Ok(_) => continue,
+                Err(error) => {
+                    wrong.push(format!("{} on {:?} leads to no question: {error:?}", read.id, server.product));
+                    continue;
+                }
+            }
+            for lacks in std::iter::once(None).chain(rights) {
+                let Ok(request) = question_of(read, &server, lacks.as_ref()).await else {
+                    told.entry(read.id).or_default().insert(NO_QUESTION);
+                    continue;
+                };
+                let answer = play(read, &request, (&server, OpenedBy::ACollector), lacks.as_ref()).await.answer;
+                let tells = match (answer, &lacks) {
+                    (Ok(_), None) => "its answer",
+                    (Ok(_), Some(_)) => "its answer without the right",
+                    (Err(error), Some(lacks)) if names(&error, lacks) => HIDDEN,
+                    (Err(error), _) => {
+                        wrong.push(format!("{} on {:?} without {lacks:?}: {error:?}", read.id, server.product));
+                        continue;
+                    }
+                };
+                told.entry(read.id).or_default().insert(tells);
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
+    let expected: [(&str, &[&str]); 6] = [
+        ("mssql.current-execution-profile", &["its answer", NO_QUESTION]),
+        ("mssql.query-compilation", &["its answer", "its answer without the right"]),
+        ("mssql.readable-secondary-recovery", &["its answer"]),
+        ("mssql.retained-plans", &["its answer"]),
+        ("mssql.statement-definitions", &["its answer", HIDDEN]),
+        ("mssql.worker-starvation", &["its answer", HIDDEN]),
+    ];
+    assert_eq!(told, expected.map(|(read, tells)| (read, tells.iter().copied().collect())).into());
 }
 
 #[tokio::test]
@@ -996,7 +1057,11 @@ fn is_bare(error: &Error) -> bool {
 
 fn names(error: &Error, lacks: &Lacks) -> bool {
     let refusal = error.diagnostic().and_then(|diagnostic| diagnostic.refusal.as_ref());
-    matches!(refusal, Some(SourceRefusal::MissingRight { rights, .. }) if has(rights, lacks))
+    match refusal {
+        Some(SourceRefusal::MissingRight { rights, .. }) => has(rights, lacks),
+        Some(SourceRefusal::UnprovenRun { right: Some(right), .. }) => has(std::slice::from_ref(right), lacks),
+        _ => false,
+    }
 }
 
 fn has(rights: &[String], lacks: &Lacks) -> bool {

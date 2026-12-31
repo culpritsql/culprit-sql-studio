@@ -10,9 +10,11 @@ use ts_rs::TS;
 
 mod progress;
 pub use progress::{EpisodeQuestion, FollowupOrigin, ReadProgress};
+mod hidden_start;
 mod policy;
 mod receipt;
-pub use policy::{QuestionDefinition, ReadPolicy, ReadSource, SnapshotQuestion, SnapshotRows};
+pub use hidden_start::WithoutStart;
+pub use policy::{QuestionDefinition, ReadPolicy, ReadSource, SameAs, SnapshotQuestion, SnapshotRows};
 pub use receipt::SnapshotReceipts;
 mod scope;
 pub use scope::{ReadAuthority, SourceReadExecutionScope};
@@ -157,7 +159,8 @@ pub struct SourceReadStage<Focus, Answer> {
     #[ts(optional)]
     pub asked_as: Option<Box<Focus>>,
     pub state: SourceReadStageState<Answer>,
-    /// Why its last try had no answer, while it is asked again.
+    /// Why its last try had no answer, while it is asked again. An answer that didn't count stays here until the question is
+    /// over, because such answers are counted, and the next one is worth something only after another look at the trouble.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub last_try: Option<DiagnosticAnalysisIssue>,
@@ -238,10 +241,40 @@ impl<Focus: ReadFocus<Answer>, Answer> SourceReadStage<Focus, Answer> {
         self.state.issue().or(self.last_try.as_ref())
     }
 
+    /// Its last answer that didn't count, because nobody knows whether it is from the run of the trouble. Whatever has kept
+    /// the question waiting since then doesn't change that.
+    pub fn unproven_try(&self) -> Option<&DiagnosticAnalysisIssue> {
+        let known = [self.state.issue(), self.last_try.as_ref()];
+        known.into_iter().flatten().find(|issue| issue.waits_for_a_look_after().is_some())
+    }
+
     /// Why it had no answer so far, once it is in this state.
     fn last_try_in(&self, state: &SourceReadStageState<Answer>) -> Option<DiagnosticAnalysisIssue> {
-        let is_asked = matches!(state, SourceReadStageState::Collecting);
-        is_asked.then(|| DiagnosticAnalysisIssue::while_asked(self.reason())).flatten()
+        let unproven = self.unproven_try().cloned();
+        match state {
+            SourceReadStageState::Collecting => {
+                unproven.or_else(|| DiagnosticAnalysisIssue::while_asked(self.reason()))
+            }
+            SourceReadStageState::Deferred { issue } | SourceReadStageState::Refused { issue } => {
+                unproven.filter(|_| issue.waits_for_a_look_after().is_none())
+            }
+            _ => None,
+        }
+    }
+
+    fn accepts_last_try(&self) -> bool {
+        self.last_try.as_ref().is_none_or(|last| match &self.state {
+            SourceReadStageState::Collecting => true,
+            SourceReadStageState::Deferred { issue } | SourceReadStageState::Refused { issue } => {
+                last.waits_for_a_look_after().is_some() && issue.waits_for_a_look_after().is_none()
+            }
+            _ => false,
+        })
+    }
+
+    fn enter(&mut self, state: SourceReadStageState<Answer>) {
+        self.last_try = self.last_try_in(&state);
+        self.state = state;
     }
 
     /// Whether a reader learns nothing from the next state of this question. A new field has to be decided here.
@@ -260,7 +293,7 @@ impl<Focus: ReadFocus<Answer>, Answer> SourceReadStage<Focus, Answer> {
     }
 
     pub fn is_valid(&self) -> bool {
-        if self.last_try.is_some() && !matches!(self.state, SourceReadStageState::Collecting) {
+        if !self.accepts_last_try() {
             return false;
         }
         let Some(asked) = &self.asked_as else { return self.state.accepts_focus(&self.focus) };

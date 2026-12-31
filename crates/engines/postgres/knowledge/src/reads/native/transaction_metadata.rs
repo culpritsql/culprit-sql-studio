@@ -88,7 +88,7 @@ pub async fn capture<R: QueryRead>(
     );
     {
         let initial = owner.read_context()?;
-        if !execution.matches_context(&initial) {
+        if !execution.accepts_answer(&initial, None) {
             return Err(CollectionStop::SourceChanged.error());
         }
         if let Some((at, _)) = selection.continuation
@@ -110,7 +110,7 @@ pub async fn capture<R: QueryRead>(
     let completion = Box::pin(local_context::complete(reader, host, port, &before, Some(&owner))).await?;
     let context = completion.context;
     if !completion.full_visibility
-        || !execution.matches_context(&context)
+        || !execution.accepts_answer(&context, None)
         || reader.connection_generation() != Some(generation)
     {
         return Err(CollectionStop::SourceChanged.error());

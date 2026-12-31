@@ -56,7 +56,7 @@ impl MemberLogAnswer {
     pub fn is_valid(&self) -> bool {
         self.result.follows_native_read(crate::ID, &self.basis, &self.basis_context, &self.result_context)
             && SharedResourceReadScope::from_context(&self.result_context)
-                .is_ok_and(|server| server.matches_context(&self.basis_context))
+                .is_ok_and(|server| server.accepts_answer(&self.basis_context, None))
             && self.result.admits_operational_singleton(MEMBER_LOG_SOURCE, self.source_state, Some(&self.observation))
             && self
                 .observation

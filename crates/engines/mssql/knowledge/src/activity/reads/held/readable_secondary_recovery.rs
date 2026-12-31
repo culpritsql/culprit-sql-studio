@@ -44,7 +44,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         let before = Box::new(Box::pin(Context::read(&mut self.io, &self.host, self.port)).await?);
         validate_native(&before)?;
         let initial = before.completed(&before)?;
-        if !execution.matches_context(&initial) || !original.matches_scope(&initial) {
+        if !execution.accepts_answer(&initial, None) || !original.matches_scope(&initial) {
             return Err(CollectionStop::SourceChanged.error());
         }
         if let Some(profile) = profile {
@@ -83,7 +83,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         validate_native(&after)?;
         let context = before.completed(&after)?;
         if !before.same_source(&after)
-            || !execution.matches_context(&context)
+            || !execution.accepts_answer(&context, None)
             || self.io.connection_generation() != before.connection_generation()
         {
             return Err(CollectionStop::SourceChanged.error());

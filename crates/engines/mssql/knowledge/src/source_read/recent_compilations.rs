@@ -1,5 +1,6 @@
 //! The queries that needed the most memory to compile in the hour before a compile wait was explained. Query Store
 //! records a compilation when it has ended, so it can't show who held the compile memory at that moment.
+use super::{MssqlQuestion, is_from_the_server_of};
 use crate::{
     query_store::{
         compilation::{MssqlQueryCompilation, baseline::CompilationCounterPoint},
@@ -9,8 +10,8 @@ use crate::{
 };
 use culprit_model::{Result, SourceState, locate_error, resources::CompilationMemory};
 use culprit_protocol::{
-    CollectionStop, DiagnosticCaptureRef, DiagnosticEvidenceRef, LocalResourceReadScope, NativeReadContext,
-    NativeRecordIdentity, source_read::SnapshotReceipts,
+    CollectionStop, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity,
+    source_read::SnapshotReceipts,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -67,8 +68,7 @@ impl RecentCompilationsAnswer {
 
     pub fn is_valid(&self) -> bool {
         self.result.follows_native_read(crate::ID, &self.basis, &self.basis_context, &self.result_context)
-            && LocalResourceReadScope::from_context(&self.result_context)
-                .is_ok_and(|scope| scope.matches_original_context(&self.basis_context))
+            && is_from_the_server_of(MssqlQuestion::CompilationHistory, &self.result_context, &self.basis_context)
             && self.queries as usize <= HEAVIEST_COMPILATIONS
             && self.heaviest.len() == MAX_HEAVIEST.min(self.queries as usize)
             && (self.queries == 0 || matches!(self.source_state, SourceState::Collected | SourceState::Partial))

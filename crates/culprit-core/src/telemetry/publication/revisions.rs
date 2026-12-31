@@ -65,18 +65,14 @@ pub fn question(
     let SourceReadFocus { basis: _, target: _, question, prerequisite: _ } = focus;
     let mut withheld = vec![WithheldPart::Target, WithheldPart::Proof];
     withheld.extend(asked_as.is_some().then_some(WithheldPart::SharedQuestion));
-    withheld.extend(last_try.is_some().then_some(WithheldPart::Reason));
+    withheld.extend((last_try.is_some() || state.issue().is_some()).then_some(WithheldPart::Reason));
     let mut answered_from = InputPositions::default();
     let state = match state {
         SourceReadStageState::Pending => PublishedQuestionState::Pending,
         SourceReadStageState::Collecting => PublishedQuestionState::Collecting,
         SourceReadStageState::Recovered => PublishedQuestionState::Recovered,
-        SourceReadStageState::Deferred { issue: _ } => {
-            withheld.push(WithheldPart::Reason);
-            PublishedQuestionState::Deferred
-        }
+        SourceReadStageState::Deferred { issue: _ } => PublishedQuestionState::Deferred,
         SourceReadStageState::Stopped { issue: _ } | SourceReadStageState::Refused { issue: _ } => {
-            withheld.push(WithheldPart::Reason);
             PublishedQuestionState::Stopped
         }
         SourceReadStageState::Answered { answer } => {

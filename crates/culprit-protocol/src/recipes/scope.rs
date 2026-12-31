@@ -127,11 +127,15 @@ impl<Source: RecipeDiagnostic> RecipeCostScope<Source> {
         }
     }
 
-    /// Whether the server that is asked is known. If it hides its start, that's enough for a question about a session.
+    /// Whether the server that is asked is known. If it hides its start, that's enough for a question about a session, and
+    /// for one that says what its answer has to show instead.
     pub fn names_its_server(&self) -> bool {
         match self {
             Self::Activity(scope) => scope.follows_sessions(),
-            _ => self.native_epoch().is_some() && self.partition().is_qualified(),
+            Self::NativeRead(scope) => scope.is_valid(),
+            Self::RecordedExecution(_) | Self::SharedResource { .. } => {
+                self.native_epoch().is_some() && self.partition().is_qualified()
+            }
         }
     }
 }

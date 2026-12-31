@@ -553,14 +553,34 @@ impl NativeReadContext {
 
     /// A shared resource has no role of its own.
     pub fn missing_part(&self) -> Option<MissingIdentity> {
-        let role_unknown = self.database_writable.is_none() && self.target.database().is_some();
-        self.partition.missing_part().or(role_unknown.then_some(MissingIdentity::Role))
+        self.partition.missing_part().or_else(|| self.missing_role())
+    }
+
+    pub(crate) fn missing_role(&self) -> Option<MissingIdentity> {
+        (self.database_writable.is_none() && self.target.database().is_some()).then_some(MissingIdentity::Role)
     }
 
     pub fn has_qualified_local_owner(&self) -> bool {
         self.is_valid()
             && matches!(self.partition, SourcePartition::InstanceLocal { .. })
             && self.partition.is_qualified()
+    }
+
+    /// Whether a question can go to the server of this read: it says which one it is, in which role, and when it was started
+    /// or that it hides that. What an answer has to show then depends on the question.
+    pub fn can_be_asked(&self, hidden_start: Option<&HiddenStart>) -> bool {
+        self.is_valid()
+            && self.missing_role().is_none()
+            && matches!(self.partition, SourcePartition::InstanceLocal { .. })
+            && self.partition.can_be_followed(hidden_start)
+    }
+
+    /// The read says which server it came from. Maybe it hides since when that runs. The answer to a question has already
+    /// shown then that it can do without that.
+    pub fn has_local_owner(&self) -> bool {
+        self.is_valid()
+            && matches!(self.partition, SourcePartition::InstanceLocal { .. })
+            && self.partition.places_events()
     }
 
     /// The read came from an instance that is known, not only from a member of some shared resource.

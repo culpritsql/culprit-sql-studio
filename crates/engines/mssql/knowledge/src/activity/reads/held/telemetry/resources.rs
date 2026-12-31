@@ -11,7 +11,9 @@ use culprit_model::{
     ObservationBounds, Result,
     coverage::{SourcePart, WhyPartial},
 };
-use culprit_protocol::{CollectionBudget, CollectionStop, LocalResourceReadScope, NativeReadContext};
+use culprit_protocol::{
+    CollectionBudget, CollectionStop, LocalResourceReadScope, NativeReadContext, source_read::SameAs,
+};
 
 pub fn compiler_budget(caller: &CollectionBudget) -> CollectionBudget {
     caller.intersection(&CollectionBudget {
@@ -72,8 +74,8 @@ impl HeldRequest for WorkerReadScope {
     type Frame = WorkerStarvationRead;
     type Proof = ();
     async fn observe<S: SqlServerSession>(&self, reader: &mut ActivityReader<S>) -> Result<(Self::Frame, Self::Proof)> {
-        let point = reader.capture_worker_starvation(self).await?;
-        Ok((WorkerStarvationRead { point, unread_counts: reader.unread_of_record() }, ()))
+        let (point, hidden) = reader.capture_worker_starvation(self).await?;
+        Ok((WorkerStarvationRead { point, hidden, unread_counts: reader.unread_of_record() }, ()))
     }
 }
 pub struct TaskSpaceRequest(pub Option<LocalResourceReadScope>);
@@ -99,8 +101,8 @@ impl HeldRequest for TaskSpaceRequest {
             observed_until: snapshot.observed_until.clone(),
             database_writable: captured.context.activity.writable,
         };
-        if self.0.as_ref().is_some_and(|scope| !scope.matches_context(&context)) {
-            return Err(culprit_protocol::CollectionStop::SourceChanged.error());
+        if let Some(asked) = &self.0 {
+            asked.check_answer(&context, captured.hidden.start())?;
         }
         let proof = TaskProof { owner: captured.context, until: snapshot.observed_until.clone() };
         Ok((
@@ -180,7 +182,8 @@ impl HeldProof for GrantProof {
         let proof = proof.ok_or_else(invalid_data)?;
         match reader.verify_memory_context(&proof.owner).await {
             Ok(current) => match &proof.output_context {
-                Some(original) => Ok(LocalResourceReadScope::from_context(original)?.matches_context(&current)
+                Some(original) => Ok(LocalResourceReadScope::for_question(SameAs::Request, original)?
+                    .is_place_of(&current)
                     && ObservationBounds::new(&original.observed_until, &current.observed_until).is_some()),
                 None => Ok(true),
             },

@@ -135,6 +135,7 @@ impl<D: 'static> HeaderSource for SavedRead<D> {
             dataset: &self.snapshot.dataset,
             observed_from: &self.snapshot.observed_from,
             observed_until: Some(&self.snapshot.observed_until),
+            hidden_start: None,
             says: if self.bare { ReadSays::Nothing } else { ReadSays::More },
         })
     }

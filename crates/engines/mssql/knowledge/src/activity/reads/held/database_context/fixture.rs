@@ -27,6 +27,20 @@ pub fn row(edition: i64) -> NativeRow {
     replace(&replace(&NativeRow::of(&values), &own), &[("session_id", Val::Null)])
 }
 
+/// A database of Azure whose server hides its start, read at this moment over a connection of this age.
+#[cfg(test)]
+pub fn row_without_a_start(at: &str, login: &str) -> NativeRow {
+    let said = [
+        ("observed_at", Val::Text(at.into())),
+        ("native_observed_at", Val::Text(at.trim_end_matches('Z').into())),
+        ("collector_login_without_offset", Val::Text(login.into())),
+    ];
+    let hidden = replace(&row(5), &epoch_fields(false));
+    let others = hidden.columns().map(|(name, value)| (name, value.clone()));
+    let others = others.filter(|(name, _)| said.iter().all(|(said, _)| said != name)).collect::<Vec<_>>();
+    NativeRow::of(&[&others[..], &said].concat())
+}
+
 pub fn epoch_fields(visible: bool) -> Vec<(&'static str, Val)> {
     vec![
         ("local_process_id", if visible { Val::Int(11) } else { Val::Null }),

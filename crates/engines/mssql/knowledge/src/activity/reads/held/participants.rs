@@ -387,7 +387,7 @@ pub fn matches_owner(
     epoch: Option<&str>,
     owner: &crate::local_source::Context,
 ) -> Result<()> {
-    owner.require_run()?;
+    owner.require_session_of(focus.partition)?;
     if focus.database_writable.is_none() {
         return Err(CollectionStop::SourceUnavailable.error());
     }

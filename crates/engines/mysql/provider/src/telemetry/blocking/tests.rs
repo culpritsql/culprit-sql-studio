@@ -779,7 +779,7 @@ async fn source_owned_admission_binds_compiled_profile_and_refuses_a_foreign_epo
         let mut native = reader(&request);
         let guard = NativeProfileGuard::new(Arc::new(Approval {
             active: active.clone(),
-            allows_context: move |context: &NativeReadContext| scope.matches_context(context),
+            allows_context: move |context: &NativeReadContext| scope.is_place_of(context),
         }));
         native.connector = Arc::new(
             native.connector.with_profile(NativeProfile::builtin(guard, || Ok(true)).approved_for(Approved::EVERY)),

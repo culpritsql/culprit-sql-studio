@@ -6,8 +6,9 @@ use super::participants::{Check, RequestState};
 use super::{ActivityReader, IdentityDetail, current_request_work as request_work};
 use crate::plan_capture::layout::{Availability, Layout};
 use crate::request_work::execution_profile::{
-    MAX_EXECUTION_PROFILE_ROWS, MssqlExecutionOperators, MssqlExecutionOperatorsUnavailable, MssqlExecutionProfiles,
-    MssqlExecutionProfilesUnavailable, MssqlSelectedWorkers, NativeExecutionFocus, NativeExecutionPoint,
+    ExecutionProfileRead, MAX_EXECUTION_PROFILE_ROWS, MssqlExecutionOperators, MssqlExecutionOperatorsUnavailable,
+    MssqlExecutionProfiles, MssqlExecutionProfilesUnavailable, MssqlSelectedWorkers, NativeExecutionFocus,
+    NativeExecutionPoint,
 };
 use crate::request_work::original::MssqlCurrentRequestWork;
 use crate::request_work::progress::reads as progress;
@@ -43,14 +44,13 @@ impl<R: SqlServerSession> ActivityReader<R> {
     pub async fn read_current_execution_profile(
         &mut self,
         focus: &NativeExecutionFocus,
-    ) -> Result<Box<NativeExecutionPoint>> {
+    ) -> Result<ExecutionProfileRead> {
         if self.observed {
             return Err(invalid_data());
         }
         self.observed = true;
         let origin = focus.origin.as_origin();
         let before = Box::new(super::database_context::initial(self).await?);
-        before.require_run()?;
         request_work::admit(&before, origin)?;
         self.options.identity = IdentityDetail::for_native_edition(before.activity.edition);
         let first = Box::new(self.current_work_point(origin.actor, before.activity.writable).await?);
@@ -58,9 +58,10 @@ impl<R: SqlServerSession> ActivityReader<R> {
         let selected = self.execution_profile_detail(origin, &before, first).await?;
         let after = Box::new(super::database_context::recheck(self, &before).await?);
         let context = before.completed(&after)?;
-        if !before.same_source(&after) || self.io.connection_generation() != before.connection_generation() {
+        if !before.same_sessions(&after) || self.io.connection_generation() != before.connection_generation() {
             return Err(CollectionStop::SourceChanged.error());
         }
+        let hidden = before.hides(&after, &[], &context.partition)?;
         let (work, statement, workers, profiles, original_inputs, request_query_hash) = match selected.detail {
             Some(detail) => (
                 Some(detail.work),
@@ -105,7 +106,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         if !point.is_valid() {
             return Err(invalid_data());
         }
-        Ok(point)
+        Ok(ExecutionProfileRead { point, hidden, unread_counts: self.unread_of_record() })
     }
     async fn execution_profile_detail(
         &mut self,

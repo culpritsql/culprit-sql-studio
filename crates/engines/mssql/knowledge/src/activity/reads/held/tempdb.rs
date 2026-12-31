@@ -91,10 +91,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         let (initial, documented) = self.task_space_context(None).await?;
         admit_profile(&initial, profile)?;
         if let Some(expected) = expected {
-            initial.require_shown_run()?;
-            if !expected.matches_context(&initial.completed(&initial)?) {
-                return Err(CollectionStop::SourceChanged.error());
-            }
+            initial.require_place(expected)?;
         }
         self.options.identity = super::IdentityDetail::for_native_edition(initial.activity.edition);
         let limit = (self.options.budget.max_snapshot_rows as usize).min(MAX_NATIVE_ROWS);

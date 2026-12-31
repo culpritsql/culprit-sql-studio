@@ -90,7 +90,7 @@ impl<N: RequestSession, L: ActivityLock> ExecutionFocus for ActivityRequestFocus
                 .statement_identity
                 .as_ref()
                 .is_some_and(|statement| super::matches_identity(&self.original.key, self.original.scope, statement))
-            && self.request_origin().matches_scope(context)
+            && self.request_origin().follows_scope(context)
     }
 }
 
@@ -124,7 +124,7 @@ impl ExecutionFocus for NativeExecutionFocus {
     }
 
     fn fits_original_source(&self, context: &NativeReadContext) -> bool {
-        self.origin.as_origin().matches_scope(context)
+        self.origin.as_origin().follows_scope(context)
     }
 }
 
@@ -160,12 +160,13 @@ pub const CURRENT_EXECUTION_PROFILE_SOURCE: &str = "current-execution-profile";
 /// The answer to a question about a running plan, with the numbers that it lacks.
 pub struct ExecutionProfileRead {
     pub point: Box<NativeExecutionPoint>,
+    pub hidden: crate::local_source::HiddenServer,
     pub unread_counts: Vec<culprit_model::coverage::UnreadCount>,
 }
 
 impl ExecutionProfileRead {
     pub fn coverage(&self) -> culprit_model::StateSourceCoverage {
-        observed_coverage().with_unread_counts(self.unread_counts.clone())
+        self.hidden.mark(observed_coverage().with_unread_counts(self.unread_counts.clone()))
     }
 }
 
@@ -492,7 +493,7 @@ impl<Focus: ExecutionFocus> MssqlCurrentExecutionProfilePoint<Focus> {
         let Some(bounds) = ObservationBounds::new(&self.context.observed_from, &self.context.observed_until) else {
             return false;
         };
-        self.context.has_qualified_local_owner()
+        self.context.has_local_owner()
             && self.context.target.engine() == crate::ID
             && self.context.database_writable.is_some()
             && self.focus.fits_original_source(&self.context)
@@ -642,5 +643,24 @@ mod tests {
         let mut another_row = focus.clone();
         another_row.parent.row_ordinal += 1;
         assert!(another_row.is_valid() && !bound(&another_row));
+    }
+
+    #[test]
+    fn a_server_that_hides_its_start_both_times_answers_about_its_own_request() {
+        let mut asked = page_waits::identified_request();
+        let mut answered = page_waits::writer().1;
+        let mut another = answered.clone();
+        for partition in [&mut asked.partition, &mut answered.partition] {
+            let culprit_protocol::SourcePartition::InstanceLocal { epoch, .. } = partition else { unreachable!() };
+            *epoch = None;
+        }
+        asked.epoch = None;
+        let recorded = NativeExecutionFocus::from_original(&asked).unwrap();
+        assert!(asked.fits_original_source(&answered) && recorded.fits_original_source(&answered));
+        // One that says since when it runs isn't known to be the one that hid it.
+        assert!(!asked.fits_original_source(&another) && !recorded.fits_original_source(&another));
+        another.partition = answered.partition.clone();
+        another.database_writable = Some(false);
+        assert!(!asked.fits_original_source(&another) && !recorded.fits_original_source(&another));
     }
 }

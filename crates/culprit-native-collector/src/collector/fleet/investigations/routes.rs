@@ -16,7 +16,7 @@ use culprit_model::{error_detail::CollectionStop, time::ObservationBounds};
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionTarget, DiagnosticEvidenceRef, LocalResourceReadScope,
     QueryIdGeneration, SourcePartition, TelemetryStream, collector_fleet::DiagnosticAnalysisIssue,
-    diagnostic_revision::RevisionEpisode,
+    diagnostic_revision::RevisionEpisode, source_read::SameAs,
 };
 use std::{
     collections::BTreeMap,
@@ -103,20 +103,19 @@ impl RouteBinding {
         // An activity poll has the scope of another population, but it knows the server that recorded this one.
         if !matches!(&scope.population, DiagnosticPopulation::Activity { .. }) {
             return self.source.source_read_context().is_ok_and(|context| {
-                if !context.has_qualified_local_owner()
-                    || context.database_writable.is_none()
-                    || context.target != scope.target
-                {
-                    return false;
-                }
-                match scope.partition {
-                    // Historical logical data has no proven executor. Its independently qualified acquisition
-                    // owner may route a new read without becoming that historical population's member/clock.
-                    SourcePartition::Target => QueryIdGeneration::of_scope(scope).owner(&context.target).is_some(),
-                    SourcePartition::InstanceLocal { .. } => {
-                        episode.history().can_ask_about_records(&context.partition)
+                context.target == scope.target
+                    && match scope.partition {
+                        // Historical logical data has no proven executor. Its independently qualified acquisition
+                        // owner may route a new read without becoming that historical population's member/clock.
+                        SourcePartition::Target => {
+                            LocalResourceReadScope::for_question(SameAs::Database, &context).is_ok()
+                                && QueryIdGeneration::of_scope(scope).owner(&context.target).is_some()
+                        }
+                        SourcePartition::InstanceLocal { .. } => {
+                            context.can_be_asked(self.source.observation.hidden_start())
+                                && episode.history().can_ask_about_records(&context.partition)
+                        }
                     }
-                }
             });
         }
         self.source.diagnostic_scope().is_ok_and(|current| {
@@ -209,13 +208,13 @@ impl RouteBindings {
         let context = source.source_read_context();
         let acquired_history = source.query_history().is_some_and(|history| {
             context.as_ref().is_ok_and(|context| {
-                LocalResourceReadScope::from_context(context).is_ok()
+                LocalResourceReadScope::for_question(SameAs::Database, context).is_ok()
                     && history.query_id_owner(&context.target).is_some()
             })
         });
         // A database is a primary or a replica, and a read has to say which. A whole server has no such role.
         let native_authority = source.observation.activity().is_some()
-            || context.is_ok_and(|context| context.has_qualified_local_owner() && context.missing_part().is_none());
+            || context.is_ok_and(|context| context.can_be_asked(source.observation.hidden_start()));
         native_authority && (local_scope || acquired_history)
     }
 

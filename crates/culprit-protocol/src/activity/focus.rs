@@ -231,9 +231,10 @@ impl<N: RequestSession, L: ActivityLock> ActivityRequestFocus<RequestPoint<N, L>
         }
     }
 
-    /// The current read's native owner cannot fill a missing original member.
+    /// The current read's native owner cannot fill a missing original member. If the poll and this read hide when the
+    /// server was started, the session names the server.
     pub fn matches_original_scope(&self, context: &NativeReadContext) -> bool {
-        self.is_valid() && self.request_origin().matches_scope(context)
+        self.is_valid() && self.request_origin().follows_scope(context)
     }
 
     /// Unlike a later execution, a saved basis must identify the exact original
@@ -465,7 +466,8 @@ impl<Row: StatementPayload> StatementPayload for ActivityRequestFocus<Row> {
 impl<N: RequestSession, L: ActivityLock> RecoveryFocus for ActivityRequestFocus<RequestPoint<N, L>> {
     fn original_recovery_request(&self, context: &NativeReadContext) -> Option<RecoveryRequest<'_>> {
         let statement = self.statement_identity.as_ref()?;
-        self.matches_original_scope(context).then_some(RecoveryRequest {
+        let is_same_run = self.is_valid() && self.request_origin().matches_scope(context);
+        is_same_run.then_some(RecoveryRequest {
             parent: &self.parent,
             key: &self.original.key,
             statement,

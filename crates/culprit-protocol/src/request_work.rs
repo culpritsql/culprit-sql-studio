@@ -153,12 +153,9 @@ impl RequestOrigin<'_> {
     /// Reject a contradictory lookup before opening a reader. A matching
     /// execution declaration does not replace the live context check.
     pub fn matches_execution(&self, scope: &crate::LocalResourceReadScope) -> bool {
-        scope.is_valid()
-            && self.matches_owner(
-                &CollectionTarget::Database(scope.target.clone()),
-                &scope.partition,
-                Some(scope.database_writable),
-            )
+        // A valid scope names its server, also if that hides its start.
+        let target = CollectionTarget::Database(scope.target.clone());
+        scope.is_valid() && self.is_owned_by(&target, &scope.partition, Some(scope.database_writable))
     }
 
     fn matches_owner(&self, target: &CollectionTarget, partition: &SourcePartition, writable: Option<bool>) -> bool {

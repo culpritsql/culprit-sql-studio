@@ -13,8 +13,8 @@ use crate::{
 use culprit_model::{ObservationBounds, Result, locate_error, plan::facts::PlanParameterContext};
 use culprit_mssql_portable::{capture::MssqlQuestion, plan::MssqlCurrentTypeSchema};
 use culprit_protocol::{
-    LocalResourceReadScope, NativeReadContext, SourcePartition, own_followups::AnswersQuestion,
-    query_definitions::DefinitionSource, source_observation::ReadSays,
+    NativeReadContext, SourcePartition, own_followups::AnswersQuestion, query_definitions::DefinitionSource,
+    source_observation::ReadSays,
 };
 
 pub(crate) const CACHED: CacheRead = CacheRead::Definitions;
@@ -42,11 +42,15 @@ impl<'a, Source: OriginalDefinitions> DefinitionCapture<'a, Source> {
         let execution = match read.says {
             ReadSays::Nothing => None,
             ReadSays::Question(execution) => {
+                let names_its_server = match read.observed_until {
+                    Some(_) => execution.can_be_asked(read.hidden_start),
+                    None => execution.has_local_owner(),
+                };
                 let answered = expected.asked_as().is_some_and(|question| source.was_asked(question))
                     && source.partition_is_consistent()
                     && partition == &SourcePartition::Target
                     && execution.target == *target
-                    && LocalResourceReadScope::from_context(execution).is_ok();
+                    && names_its_server;
                 Some(answered.then_some(execution)?)
             }
             ReadSays::DatabaseRole | ReadSays::More => return None,
@@ -66,7 +70,8 @@ impl<'a, Source: OriginalDefinitions> DefinitionCapture<'a, Source> {
     fn proof_scope(&self, domain: &'static str) -> Result<String> {
         let (target, partition) = self.source.target_partition();
         let partition = self.execution.map_or(partition, |execution| &execution.partition);
-        if !matches!(partition, SourcePartition::InstanceLocal { .. }) || !partition.is_qualified_for(target) {
+        let is_known = partition.is_qualified() || self.execution.is_some_and(NativeReadContext::has_local_owner);
+        if !matches!(partition, SourcePartition::InstanceLocal { .. }) || !partition.is_valid_for(target) || !is_known {
             return Err(locate_error!(invalid()));
         }
         self.source.scoped_definition(domain, &())

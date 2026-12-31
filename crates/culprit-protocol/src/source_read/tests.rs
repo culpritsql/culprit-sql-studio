@@ -10,7 +10,10 @@ use crate::{
     diagnostic_scope::{DiagnosticPopulation, DiagnosticScope},
 };
 use DiagnosticLifecycle::{Active, Happened, NoLongerObserved, Resolved, Uncertain};
-use culprit_model::{ErrorCode, MeasurementScope, UtcInstant, error::PressureReading};
+use culprit_model::{
+    ErrorCode, MeasurementScope, UnplacedAnswer, UtcInstant,
+    error::{PressureReading, SourceRefusal},
+};
 
 pub(crate) mod episode;
 use episode::{Answer, Asked, Episode, Question, Report, Signal, database, evidence};
@@ -316,6 +319,64 @@ fn a_busy_server_is_asked_for_an_hour_after_the_trouble() {
     for (lifecycle, issue) in [(Active, busy()), (Happened, busy()), (Resolved, denied()), (Resolved, Issue::Queued)] {
         assert!(!after(lifecycle, issue.clone(), 24 * 60), "{lifecycle:?} {issue:?}");
     }
+}
+
+/// A server that hides its start answered, and nobody could say whether it was restarted since the trouble was seen. The same
+/// question at once would get the same answer.
+#[test]
+fn a_question_whose_answer_did_not_count_waits_until_the_trouble_is_seen_again() {
+    let hidden = UnplacedAnswer::new("sqlserver_start_time", None).needs("##MS_ServerStateReader##");
+    let unproven = |seen_at: &UtcInstant| Issue::Refused { refusal: SourceRefusal::unproven_run(&hidden, seen_at, 0) };
+    let is_due = |lifecycle, last_seen_at: UtcInstant, issue: Issue| {
+        let history = asking([State::Refused { issue }, State::Pending]);
+        let episode = Episode(HistoryOf::<Episode> { lifecycle, last_seen_at, ..history });
+        let progress = ReadProgress::<Asked, Answer> { question: EpisodeQuestion::Primary, episode: &episode };
+        let focus = Asked::new(Question::Live);
+        assert_eq!(progress.needs_question(&focus), lifecycle == Active, "it stays open as long as its incident");
+        progress.needs_admission(&focus)
+    };
+    assert!(!is_due(Active, at(3), unproven(&at(3))));
+    assert!(is_due(Active, at(4), unproven(&at(3))));
+    assert!(!is_due(Resolved, at(4), unproven(&at(3))), "nobody will see it again");
+    assert!(is_due(Active, at(3), denied()), "the connection says when it may ask again");
+}
+
+/// Between two tries a question can wait for a busy server, and a try can end without any answer. Otherwise both would start
+/// the count anew, and a server that never shows its run would be asked for as long as the trouble goes on.
+#[test]
+fn an_answer_that_did_not_count_is_remembered_whatever_the_question_waits_for_next() {
+    let hidden = UnplacedAnswer::new("sqlserver_start_time", None).needs("##MS_ServerStateReader##");
+    let unproven = |before| Issue::Refused { refusal: SourceRefusal::unproven_run(&hidden, &at(3), before) };
+    let busy = Issue::PutOff { load: PressureReading::without_sample(MeasurementScope::Server, None) };
+    let focus = Asked::new(Question::Live);
+    let mut asked = stages(vec![(focus.clone(), State::Refused { issue: unproven(0) })]);
+    let waits = [State::Deferred { issue: busy.clone() }, State::Deferred { issue: Issue::Queued }];
+    let fails = [State::Collecting, State::Refused { issue: unread() }, State::Deferred { issue: busy }];
+    for state in waits.into_iter().chain(fails) {
+        let before = asked.clone();
+        asked.transition(&focus, state.clone(), Active).unwrap();
+        assert!(before.accepts_transition(&asked, Active), "{state:?}");
+        assert_eq!(asked.get_focus(&focus).unwrap().unproven_try(), Some(&unproven(0)), "{state:?}");
+        for (last_seen_at, is_due) in [(at(3), false), (at(4), !matches!(state, State::Collecting))] {
+            let history = HistoryOf::<Episode> { source_reads: asked.clone(), last_seen_at, ..incident(Signal::Waits) };
+            let episode = Episode(history);
+            let progress = ReadProgress::<Asked, Answer> { question: EpisodeQuestion::Primary, episode: &episode };
+            assert_eq!(progress.needs_admission(&focus), is_due, "{state:?}");
+        }
+    }
+    let state = asked.get_focus(&focus).unwrap().state.clone();
+    let forgotten = stages(vec![(focus.clone(), state)]);
+    assert!(!asked.accepts_transition(&forgotten, Active), "nobody may lose the count");
+    // The next answer that doesn't count replaces it, and one that does ends it.
+    for state in [State::Refused { issue: unproven(1) }, answered(false)] {
+        let mut next = asked.clone();
+        next.transition(&focus, State::Collecting, Active).unwrap();
+        next.transition(&focus, state.clone(), Active).unwrap();
+        let next = next.get_focus(&focus).unwrap();
+        assert_eq!((&next.last_try, next.unproven_try()), (&None, state.issue()), "{state:?}");
+    }
+    let over = unobserved(&HistoryOf::<Episode> { source_reads: asked, ..incident(Signal::Waits) });
+    assert!(over.source_reads.is_valid() && over.source_reads.get_focus(&focus).unwrap().last_try.is_none());
 }
 
 /// The questions of an incident with this state.

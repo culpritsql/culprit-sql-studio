@@ -232,6 +232,7 @@ impl HeaderSource for Source {
             dataset: &header.dataset,
             observed_from: &header.observed_from,
             observed_until: Some(&header.observed_until),
+            hidden_start: None,
             says: if self.is_bare() { ReadSays::Nothing } else { ReadSays::More },
         })
     }

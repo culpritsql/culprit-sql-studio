@@ -479,7 +479,8 @@ mod tests {
             (&operational, NODE, late, false),
         ] {
             let says = ReadSays::Nothing;
-            let shown = StateRead { dataset, observed_from: late, observed_until: Some(until), says };
+            let shown =
+                StateRead { dataset, observed_from: late, observed_until: Some(until), hidden_start: None, says };
             let fits = row.fits_read(&read.target, &read.partition, &ysql_operational_source(node), shown);
             assert_eq!(fits, expected, "{dataset:?} of {node} until {until}");
         }

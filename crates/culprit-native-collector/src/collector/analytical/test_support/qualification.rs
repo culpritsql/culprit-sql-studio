@@ -65,6 +65,7 @@ impl QualificationFixture {
             target: database.clone(),
             partition: replica_activity_original().0.partition,
             database_writable: true,
+            without_start: None,
         };
         assert!(scope.is_valid());
         source.partition = scope.partition.clone();

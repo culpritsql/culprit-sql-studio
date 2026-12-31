@@ -5,16 +5,16 @@ use super::{
     task_space::{TaskRequestCheck, TaskRequestContext},
 };
 use crate::row::{is_address, is_bigint, is_nonzero_address};
-use culprit_model::Counter;
 use culprit_model::{
     ActivityKey, NativeActivityIdentity, Result, SharedResourceIdentity, SharedResourceKind, SourceFailure,
     coverage::{SourcePart, WhyPartial},
     plan::digest,
     time::ObservationBounds,
 };
+use culprit_model::{Counter, coverage::HiddenStart};
 use culprit_protocol::source_read::SourceReadExecutionScope;
 use culprit_protocol::{
-    CollectionStop, CollectionTarget, NativeReadContext, SourcePartition,
+    CollectionStop, CollectionTarget, NativeReadContext,
     activity::{ActivityFrameEntry, ActivityIndex, RequestWork},
 };
 use serde::{Deserialize, Serialize};
@@ -66,10 +66,17 @@ impl WorkerReadScope {
         }
     }
 
-    pub fn matches_context(&self, context: &NativeReadContext) -> bool {
+    pub fn is_place_of(&self, context: &NativeReadContext) -> bool {
         match self {
-            Self::Local(scope) => scope.matches_context(context),
-            Self::Shared(scope) => scope.matches_context(context),
+            Self::Local(scope) => scope.is_place_of(context),
+            Self::Shared(scope) => scope.is_place_of(context),
+        }
+    }
+
+    pub fn check_answer(&self, context: &NativeReadContext, start: Option<&HiddenStart>) -> Result<()> {
+        match self {
+            Self::Local(scope) => scope.check_answer(context, start),
+            Self::Shared(scope) => scope.check_answer(context, start),
         }
     }
 }
@@ -338,12 +345,13 @@ impl<Request> MssqlWorkerStarvationPoint<Request> {
 /// The answer to a question about workers, with the numbers that it lacks.
 pub struct WorkerStarvationRead {
     pub point: NativeWorkerStarvationPoint,
+    pub hidden: crate::local_source::HiddenServer,
     pub unread_counts: Vec<culprit_model::coverage::UnreadCount>,
 }
 
 impl WorkerStarvationRead {
     pub fn coverage(&self) -> culprit_model::StateSourceCoverage {
-        self.point.coverage().with_unread_counts(self.unread_counts.clone())
+        self.hidden.mark(self.point.coverage().with_unread_counts(self.unread_counts.clone()))
     }
 }
 
@@ -374,10 +382,10 @@ impl<Request: WorkerRequestObservation> MssqlWorkerStarvationPoint<Request> {
         let mut waits = BTreeSet::new();
         let mut workers = BTreeSet::new();
         let mut requests = BTreeSet::new();
-        self.context.has_qualified_local_owner()
+        self.context.has_local_owner()
             && self.worker_scope.is_valid()
             && self.worker_scope.engine == crate::ID
-            && matches!(&self.context.partition,SourcePartition::InstanceLocal{member:Some(member),epoch:Some(_)} if member==&self.worker_scope)
+            && self.context.partition.member() == Some(&self.worker_scope)
             && match &self.context.target {
                 // The workers of a pool belong to the pool, whichever database the question was asked in.
                 CollectionTarget::Database(_) => {
@@ -438,7 +446,10 @@ mod tests {
         ActivityScopeBasis, DatabaseIdentity, NativeIdentity,
         plan::{DefinitionPayload, PayloadUnavailable},
     };
-    use culprit_protocol::activity::{ActivityBlockingStatus, ActivityCounters, ActivityPoint};
+    use culprit_protocol::{
+        SourcePartition,
+        activity::{ActivityBlockingStatus, ActivityCounters, ActivityPoint},
+    };
 
     fn qualified_request() -> NativeWorkerRequest {
         let check =

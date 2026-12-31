@@ -65,7 +65,11 @@ impl GrantRead {
         .with_part(part)
         .with_query_memory(unlisted)
         .with_unread_counts(self.unread_counts.clone());
-        Ok(self.hidden.mark(coverage))
+        Ok(match self.participants {
+            // Whoever asked about one request has to know the server, whether or not that request has memory.
+            Some(_) => coverage.with_hidden_start(self.hidden.start().cloned()),
+            None => self.hidden.mark(coverage),
+        })
     }
 }
 

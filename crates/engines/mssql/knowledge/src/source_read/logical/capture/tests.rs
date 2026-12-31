@@ -13,7 +13,7 @@ use crate::{
     session::{StreamDeclaration, scripted::FakeRead},
 };
 use culprit_model::{UnplacedAnswer, error::SourceRefusal};
-use culprit_protocol::{NativeReadContext, QueryIdGeneration};
+use culprit_protocol::{NativeReadContext, QueryIdGeneration, source_read::SameAs};
 
 const HOST: &str = "fixture.invalid";
 const PORT: u16 = 1433;
@@ -195,6 +195,42 @@ async fn a_database_in_a_pool_keeps_its_log_components_and_names_the_right_that_
     assert_eq!(read(true).await, (true, None));
     let missing = UnplacedAnswer::new("sqlserver_start_time", Some("Hyperscale")).needs("##MS_ServerStateReader##");
     assert_eq!(read(false).await, (false, Some(missing)));
+}
+
+/// The question is about a report of another moment, and the server hides whether it was restarted since then. Its answer is
+/// only kept as a whole if the connection was there before that report.
+#[tokio::test]
+async fn an_answer_about_the_log_components_counts_only_if_the_server_was_already_running_at_the_report() {
+    use crate::resources::hyperscale_log_components::fixture::{layout_row, native_row};
+    let answer = |login: &'static str| async move {
+        let database = |at: &str| vec![database_context::fixture::row_without_a_start(at, login)];
+        let platform = || Ok(vec![crate::local_source::fixture::azure_platform()]);
+        let reported =
+            Context::read(&mut FakeRead::new(vec![platform(), Ok(database(BEFORE))]), HOST, PORT).await.unwrap();
+        let owner = LocalResourceReadScope::for_question(SameAs::Run, &reported.completed(&reported).unwrap()).unwrap();
+        let mut io = FakeRead::new(vec![
+            Ok(one("edition", Val::Int(AZURE))),
+            Ok(database(BEFORE)),
+            Ok(calm(AZURE)),
+            Ok(vec![layout_row()]),
+            Ok(calm(AZURE)),
+            Ok(vec![layout_row()]),
+            Ok(database(AFTER)),
+        ]);
+        let (read, budget) = (LogicalRead::HyperscaleLogComponents, CollectionBudget::default());
+        let focus = Some(LogicalFocus { owner, query: None });
+        let mut capture = LogicalCapture::new(read, &budget, focus, HOST.into(), PORT, SnapshotPurpose::Dataset);
+        capture.describe(&mut io).await.unwrap();
+        capture.begin(&mut io).await.unwrap().unwrap();
+        assert_eq!(capture.decode(&[native_row()]).unwrap().len(), 1);
+        capture.recheck(&mut io).await
+    };
+    let scope = answer("2020-01-01T08:00:59").await.unwrap().scopes.pop().unwrap();
+    assert!(scope.is_whole(), "every row of the run that the question is about");
+    assert!(matches!(scope, SnapshotScope::Available { unplaced: None, hidden_start: Some(_), .. }));
+    let dropped = answer("2020-01-01T08:01:00.5").await.err().unwrap();
+    let why = dropped.diagnostic().and_then(|said| said.refusal.clone()).unwrap();
+    assert_eq!(why.labels(), ("unproven-run", "##MS_ServerStateReader##".to_owned()));
 }
 
 /// Without the start of the server, nobody knows which run of it an answer is from. The right is what's missing.

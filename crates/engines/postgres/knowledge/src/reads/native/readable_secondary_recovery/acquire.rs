@@ -83,7 +83,7 @@ pub async fn capture<R: QueryRead>(
         Box::pin(Context::observe(reader, &meta)).await?.ok_or_else(|| CollectionStop::SourceUnavailable.error())?,
     );
     let initial = owner.read_context()?;
-    if !execution.matches_context(&initial) || !original.matches_scope(&initial) {
+    if !execution.accepts_answer(&initial, None) || !original.matches_scope(&initial) {
         return Err(CollectionStop::SourceChanged.error());
     }
     if let Some(profile) = profile {
@@ -101,7 +101,7 @@ pub async fn capture<R: QueryRead>(
     };
     let completion = Box::pin(local_context::complete(reader, host, port, &meta, Some(&owner))).await?;
     if !completion.full_visibility
-        || !execution.matches_context(&completion.context)
+        || !execution.accepts_answer(&completion.context, None)
         || reader.connection_generation() != Some(generation)
     {
         return Err(CollectionStop::SourceChanged.error());

@@ -8,6 +8,7 @@ export type SourceReadStage<Focus, Answer> = { focus: Focus,
  */
 asked_as?: Focus, state: SourceReadStageState<Answer>, 
 /**
- * Why its last try had no answer, while it is asked again.
+ * Why its last try had no answer, while it is asked again. An answer that didn't count stays here until the question is
+ * over, because such answers are counted, and the next one is worth something only after another look at the trouble.
  */
 last_try?: DiagnosticAnalysisIssue, };

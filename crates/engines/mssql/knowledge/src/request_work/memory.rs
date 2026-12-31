@@ -319,7 +319,7 @@ impl<Request: RequestObservation> ExecutionGrantObservation<Request> {
     /// Every output follow-up has its own point clock and database boundary, even when the
     /// optional workload-group observation was unavailable.
     pub fn fits_output_read(&self, execution: &NativeReadContext, target: &CollectionTarget) -> bool {
-        execution.has_qualified_local_owner()
+        execution.has_local_owner()
             && execution.database_writable.is_some()
             && execution.target.same_resource(target)
             && target.database().is_some_and(|database| self.fits_database_capture(&database.database))

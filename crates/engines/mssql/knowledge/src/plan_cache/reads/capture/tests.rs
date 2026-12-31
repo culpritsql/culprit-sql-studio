@@ -1,11 +1,12 @@
 //! What a capture of the plan cache says about the server that it asked.
 use super::*;
 use crate::{
-    local_source::fixture::{local_owner, local_replies},
+    activity::reads::held::database_context::fixture::row_without_a_start,
+    local_source::fixture::{azure_platform, local_owner, local_replies},
     plan_cache::reads::{cached_runtime::CachedRuntime, statement_plans::fixture::locator},
     session::{StreamDeclaration as _, scripted::FakeRead},
 };
-use culprit_protocol::LocalResourceReadScope;
+use culprit_protocol::{LocalResourceReadScope, source_read::SameAs};
 
 const AT: &str = "2020-01-01T06:00:00Z";
 
@@ -31,4 +32,30 @@ async fn a_capture_names_its_server_for_a_question_and_when_its_rows_need_the_ro
     assert!(!names_its_server(statement_plans::StatementPlans, None).await);
     let one = CacheSelection::Statements(vec![locator()]);
     assert!(names_its_server(statement_plans::StatementPlans, Some(one)).await);
+}
+
+/// The cache ends with the process. If the server hides its start, an answer counts only if the connection was there before
+/// the report that the question is about, and then nothing of it is missing.
+#[tokio::test]
+async fn an_answer_from_the_cache_counts_only_if_the_server_was_already_running_at_the_report() {
+    let answer = |login: &'static str| async move {
+        let says = |at: &str| Ok(vec![row_without_a_start(at, login)]);
+        let mut io = FakeRead::new(vec![Ok(vec![azure_platform()]), says(AT), says("2020-01-01T06:00:01Z")]);
+        let owner = Context::read(&mut io, "fixture.invalid", 1433).await.unwrap();
+        let asked = LocalResourceReadScope::for_question(SameAs::Run, &owner.completed(&owner).unwrap()).unwrap();
+        let focus = CacheFocus { selected: CacheSelection::Statements(vec![locator()]), owner: asked };
+        let recipe = statement_plans::StatementPlans;
+        let layout = recipe.layout(&mut io, &CollectionBudget::default(), Some(&focus.selected)).await.unwrap();
+        let mut capture =
+            CacheCapture::new(recipe, CollectionBudget::default(), Some(focus), "fixture.invalid".into(), 1433);
+        capture.observed =
+            Some(ObservedCache { owner, layout, unread_counts: vec![], goes_on: false, twins: Twins::default() });
+        capture.recheck(&mut io).await
+    };
+    let scope = answer("2020-01-01T05:59:59").await.unwrap().scopes.pop().unwrap();
+    assert!(scope.is_whole(), "every row of the run that the question is about");
+    assert!(matches!(scope, SnapshotScope::Available { hidden_start: Some(_), .. }));
+    let dropped = answer("2020-01-01T06:00:00.5").await.err().unwrap();
+    let why = dropped.diagnostic().and_then(|said| said.refusal.clone()).unwrap();
+    assert_eq!(why.labels(), ("unproven-run", "##MS_ServerStateReader##".to_owned()));
 }

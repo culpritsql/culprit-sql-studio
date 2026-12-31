@@ -3,16 +3,17 @@ use super::super::current_execution_profile_fixture::{native_focus, replies};
 use super::super::current_request_work_fixture::{Io, io, without_finished_run};
 use super::super::{ActivityReader, IdentityDetail, ReadOptions};
 use crate::activity::reads::held::telemetry::HeldRequest;
+use crate::local_source::HiddenServer;
 use crate::request_work::execution_profile::{
-    CurrentExecutionProfileEvidence, ExecutionTaskContext, MssqlExecutionOperators, MssqlExecutionProfiles,
-    MssqlExecutionProfilesUnavailable, MssqlSelectedWorkers, NativeExecutionPoint, ParallelOperatorContext,
-    ParallelOperatorContextGap,
+    CurrentExecutionProfileEvidence, ExecutionProfileRead, ExecutionTaskContext, MssqlExecutionOperators,
+    MssqlExecutionProfiles, MssqlExecutionProfilesUnavailable, MssqlSelectedWorkers, NativeExecutionPoint,
+    ParallelOperatorContext, ParallelOperatorContextGap,
 };
 use crate::request_work::{MssqlCurrentPlanUnavailable, original::MssqlCurrentRequestPlan};
 use crate::row::{NativeRow, Val, lacks, replace};
 use crate::session::ReadResult;
 use crate::session::scripted::refusal;
-use culprit_model::{Counter, Error, ErrorCode, Result, t};
+use culprit_model::{Counter, Error, ErrorCode, Result, UnplacedAnswer, t};
 use culprit_protocol::{CollectionBudget, CollectionStop};
 use std::sync::atomic::Ordering;
 
@@ -44,7 +45,7 @@ async fn read(refused: &[usize], unasked: &[usize]) -> (NativeExecutionPoint, u3
         assert!(native.remove(*index).is_ok());
     }
     let mut reader = reader(io(native));
-    let point = reader.read_current_execution_profile(&native_focus().await).await.unwrap();
+    let point = reader.read_current_execution_profile(&native_focus().await).await.unwrap().point;
     assert_eq!(reader.session().trace.reads_requiring_replacement.load(Ordering::SeqCst), 0);
     (*point, reader.query_count())
 }
@@ -147,6 +148,17 @@ fn only_a_refusal_on_the_same_known_connection_is_part_of_an_answer() {
     assert!(on(None).unless_refused(None, refused(ErrorCode::PermissionDenied)).is_err());
 }
 
+/// The question is about a request. Its answer counts only if the server is known, and nothing else in it says that.
+#[tokio::test]
+async fn an_answer_says_that_its_server_hides_the_start() {
+    let read = reader(io(replies())).read_current_execution_profile(&native_focus().await).await.unwrap();
+    assert_eq!(read.coverage().hidden_start, None);
+    let answer = UnplacedAnswer::new("sqlserver_start_time", None).needs("##MS_ServerStateReader##");
+    let hidden = HiddenServer::without_its_start(answer.clone());
+    let coverage = ExecutionProfileRead { hidden, ..read }.coverage();
+    assert_eq!(coverage.hidden_start.unwrap().answer, answer);
+}
+
 #[tokio::test]
 async fn a_profile_needs_workers_around_it_or_the_reason_why_there_are_none() {
     let (point, _) = read(&[], &[]).await;
@@ -180,7 +192,7 @@ async fn a_first_run_gets_its_operators_and_says_that_nothing_can_be_compared() 
     // Without a finished run, nothing asks where the parameters came from.
     assert!(native.remove(MODULE).is_ok());
     let mut reader = reader(io(native));
-    let point = *reader.read_current_execution_profile(&native_focus().await).await.unwrap();
+    let point = *reader.read_current_execution_profile(&native_focus().await).await.unwrap().point;
     assert_eq!(reader.query_count(), 14);
     assert!(matches!(point.work.as_ref().unwrap().current_plan, MssqlCurrentRequestPlan::NoFinishedRun { .. }));
     assert_eq!(profiled_rows(&point), 2);

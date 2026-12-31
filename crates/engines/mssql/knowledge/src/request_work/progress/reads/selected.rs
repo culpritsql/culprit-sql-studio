@@ -31,7 +31,7 @@ pub async fn read<R: SqlServerSession>(
     plan: &NativeIdentity,
     limit: usize,
 ) -> Result<SelectedProfiles> {
-    owner.require_run()?;
+    owner.require_sessions()?;
     if limit == 0 || limit > MAX_EXECUTION_PROFILE_ROWS {
         return Err(invalid_data());
     }

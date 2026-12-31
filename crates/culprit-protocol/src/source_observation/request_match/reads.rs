@@ -88,7 +88,12 @@ where
         if !expected.accepts_question(question) {
             return Err(locate_error!(invalid_page(), "telemetry.request.snapshot_read_execution_question_matches"));
         }
-        if !expected.matches_context(&header.execution) {
+        // A provisional page doesn't say yet what its server hides.
+        let is_answer = match rows {
+            Some(_) => expected.accepts_answer(&header.execution, self.hidden_start()),
+            None => expected.is_place_of(&header.execution),
+        };
+        if !is_answer {
             return Err(locate_error!(invalid_page(), "telemetry.request.snapshot_read_execution_context_matches"));
         }
         if !expected.matches_target(target) {
@@ -128,7 +133,7 @@ where
         Self::validate_activity_read_source(source)?;
         observation.validate_activity_read_coverage()?;
         expected.validate_activity_read_question(question)?;
-        if !expected.matches_context(&header.execution) {
+        if !expected.accepts_answer(&header.execution, observation.hidden_start()) {
             return Err(locate_error!(invalid_page(), "telemetry.request.activity_read_execution_context_matches"));
         }
         let (target, partition) = source.target_partition();

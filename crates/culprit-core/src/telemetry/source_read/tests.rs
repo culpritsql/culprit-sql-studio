@@ -248,7 +248,7 @@ fn original_in_epoch(epoch: Option<&str>) -> Original {
 fn original_native_owner_requires_real_database_incarnation_member_process_and_updateability() {
     let original = original();
     let context = original.source.activity_read_context().unwrap();
-    assert!(original.execution.matches_context(&context));
+    assert!(original.execution.is_place_of(&context));
     for missing in ["database-incarnation", "member", "epoch", "updateability", "target"] {
         let mut changed = context.clone();
         match missing {
@@ -274,13 +274,13 @@ fn scope_matches_native_database_aliases_without_borrowing_new_member_epoch_or_u
     let CollectionTarget::Database(database) = &mut context.target else { panic!() };
     let culprit_model::identity::DatabaseLocation::Server { host, .. } = &mut database.location else { panic!() };
     *host = "another-owned-route.invalid".into();
-    assert!(original.execution.matches_context(&context));
+    assert!(original.execution.is_place_of(&context));
     context.database_writable = Some(false);
-    assert!(!original.execution.matches_context(&context));
+    assert!(!original.execution.is_place_of(&context));
     context.database_writable = Some(true);
     let SourcePartition::InstanceLocal { epoch, .. } = &mut context.partition else { panic!() };
     *epoch = Some("replacement-process".into());
-    assert!(!original.execution.matches_context(&context));
+    assert!(!original.execution.is_place_of(&context));
 }
 
 #[test]
@@ -462,7 +462,7 @@ fn typed_result_keeps_logical_counter_scope_separate_from_qualified_execution_up
     assert_eq!(dataset_context.partition, SourcePartition::Target);
     assert_eq!(dataset_context.database_writable, None);
     assert!(!dataset_context.has_qualified_local_owner());
-    assert!(original.execution.matches_context(source.observation.execution_context().unwrap()));
+    assert!(original.execution.is_place_of(source.observation.execution_context().unwrap()));
     let mut wrong_partition = source.clone();
     wrong_partition.partition = original.execution.partition.clone();
     let mut wrong_context = source.clone();
@@ -1002,7 +1002,7 @@ fn no_question_is_answered_by_a_database_that_has_changed_its_role() {
         assert!(execution.matches_original_context(&original), "{question:?}");
         original.database_writable = Some(!writable);
         assert!(!execution.matches_original_context(&original), "{question:?}");
-        assert!(!execution.matches_context(&original), "{question:?}");
+        assert!(!execution.is_place_of(&original), "{question:?}");
     }
 }
 

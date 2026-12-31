@@ -13,7 +13,7 @@ use culprit_model::{
     coverage::HiddenStart,
     error::{DatabaseFailure, SourceRefusal},
 };
-use culprit_protocol::{CollectionStop, NativeReadContext, SourcePartition};
+use culprit_protocol::{CollectionStop, LocalResourceReadScope, NativeReadContext, SourcePartition};
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
 mod hidden;
@@ -108,6 +108,26 @@ impl Context {
         self.require_server()?;
         (self.is_qualified() || self.follows_sessions()).then_some(()).ok_or_else(|| self.hidden_server())
     }
+    /// For a question about a session that another read has named. If that read says when the server was started, this one
+    /// has to say it too.
+    pub fn require_session_of(&self, original: &SourcePartition) -> Result<()> {
+        match original.hidden_part() {
+            Some(_) => self.require_sessions(),
+            None => self.require_run(),
+        }
+    }
+    /// For a question about another read of this server. It names the right for the start if the question knows the start of
+    /// its server and this one hides it now.
+    pub fn require_place(&self, asked: &LocalResourceReadScope) -> Result<()> {
+        self.require_server()?;
+        if asked.is_place_of(&self.answered(asked, self)?) {
+            return Ok(());
+        }
+        if asked.without_start.is_none() {
+            self.require_shown_run()?;
+        }
+        Err(CollectionStop::SourceChanged.error())
+    }
     /// The same server, and a session that it named before is still the same one.
     pub fn same_sessions(&self, after: &Self) -> bool {
         let follows = self.follows_sessions() && after.follows_sessions();
@@ -129,6 +149,12 @@ impl Context {
             && self.source_partition().is_ok_and(|partition| {
                 crate::replica::names_one_copy(&self.activity.database.clone().into(), &partition)
             })
+    }
+    /// The place and the time of an answer that was read from here to `after`. A question about what the database keeps
+    /// can be about the only one that takes writes, and then its answer names no server either.
+    pub fn answered(&self, asked: &LocalResourceReadScope, after: &Self) -> Result<NativeReadContext> {
+        let read = self.completed(after)?;
+        if asked.names_only_its_database() { self.database_read(&read.observed_until) } else { Ok(read) }
     }
     /// What such a read records as its place and time.
     pub fn database_read(&self, observed_until: &str) -> Result<NativeReadContext> {
@@ -321,6 +347,14 @@ impl Context {
         Ok(self.unplaced().map(|answer| HiddenStart { answer, ran_since }))
     }
 
+    /// Tell whoever approved a question which server answers it, and why that hides its start. The description of a read in
+    /// pages can't say the reason, because it comes before the rows.
+    pub fn tell_approval(&self, reader: &impl SqlServerSession, read: &NativeReadContext) -> Result<()> {
+        reader.read_binding().map_or(Ok(()), |approval| {
+            approval.bind_server(read, self.unplaced().as_ref(), reader.connection_generation())
+        })
+    }
+
     /// What Azure SQL Database didn't say about the member or its process.
     pub fn unplaced(&self) -> Option<UnplacedAnswer> {
         if self.activity.edition != crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE {
@@ -355,7 +389,7 @@ impl Context {
     /// This database's server read as the process of its pool. A process serves one pool, and a database that leaves the
     /// pool gets another process, so the start of the process says whether it is still the same pool.
     pub fn partition_of_pool(&self, pool: &SharedResourceIdentity) -> Result<SourcePartition> {
-        let process = self.process.as_ref().ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
+        let process = self.process.as_ref().ok_or_else(|| self.hidden_server())?;
         Ok(crate::resources::pool::partition_of(pool, Some(&process.key()?)))
     }
 

@@ -345,7 +345,7 @@ pub fn bind_mysql_frozen(capture: FrozenCapture, request: &CollectionRequest) ->
         }
         FrozenCapture::MemberLog { owner, log, coverage } => {
             let context = owner.context();
-            let focus = request.selection.captured_read(&context)?;
+            let focus = request.selection.captured_read(&context, None)?;
             let description = culprit_core::adapter_capture::read_description(focus, MEMBER_LOG, context, coverage)?;
             Ok(FrozenObservation { description, records: vec![instance_record(MysqlFact::GroupMemberLog(log))?] })
         }

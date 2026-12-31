@@ -121,12 +121,12 @@ impl Investigations {
             }
             // Only what still owes something stays in the checkpoint. The poll saw the others end. A question that the
             // server refuses, whose last try failed, or that had its one chance makes room for the next one of its incident.
+            let episode = checkpoint.episodes.iter().find(|episode| episode.id == intent.episode_id);
             let over = state.job.target == target.id
                 && (self.bindings.refusal(&state.job).is_some()
-                    || had_its_chance(&intent, &state)
+                    || had_its_answer(&state) && why_not_again(&intent, episode).is_some()
                     || held_back(owners.storage.outbox, &intent, &state.job)?.is_some()
-                    || intent.focus.activity_participant().is_some()
-                        && !checkpoint.episodes.iter().any(|episode| episode.id == intent.episode_id));
+                    || intent.focus.activity_participant().is_some() && episode.is_none());
             let may_go = !round.stopped.is_cancelled() && !records.waits(Stage::AskedQuestions, &key);
             let has_left = if over && is_idle(&state) && may_go {
                 let cancelled = self.cancel_stale(owners, started, round, &intent, &state.job).await;
@@ -474,16 +474,13 @@ impl Investigations {
             }
             (None, None) => DiagnosticAnalysisIssue::PolicyChanged,
             (None, Some(episode)) => {
+                let tried = || owners.scheduler.focused_state(&job.key).filter(had_its_answer);
                 match self.metadata_issue(owners.backend, owners.storage.outbox, job, intent, episode)? {
                     Some(issue) => issue,
-                    None if owners
-                        .scheduler
-                        .focused_state(&job.key)
-                        .is_some_and(|state| had_its_chance(intent, &state)) =>
-                    {
-                        DiagnosticAnalysisIssue::EvidenceUnavailable
-                    }
-                    None => return Ok(()),
+                    None => match tried().and_then(|_| why_not_again(intent, Some(episode))) {
+                        Some(issue) => issue,
+                        None => return Ok(()),
+                    },
                 }
             }
         };
@@ -692,10 +689,23 @@ enum Use {
 
 /// A settled attempt frees the slot for the main read. An uncertain cancellation
 /// still owns the slot and the source until the server confirms the stop.
-fn had_its_chance(intent: &DiagnosticInvestigationIntent, state: &FocusedRuntimeState) -> bool {
-    intent.focus.selector().is_preliminary()
-        && state.status == FocusStatus::Pending
-        && state.source_work == SourceWorkState::Quiescent
+fn had_its_answer(state: &FocusedRuntimeState) -> bool {
+    state.status == FocusStatus::Pending && state.source_work == SourceWorkState::Quiescent
+}
+
+/// Why nobody asks a question again that had its answer, although its incident still has it open. If nobody knows which run
+/// of the server that answer was from, the next question like it is about a later look at the trouble.
+fn why_not_again(
+    intent: &DiagnosticInvestigationIntent,
+    episode: Option<&DiagnosticEpisode>,
+) -> Option<DiagnosticAnalysisIssue> {
+    if intent.focus.selector().is_preliminary() {
+        return Some(DiagnosticAnalysisIssue::EvidenceUnavailable);
+    }
+    let DiagnosticFocus::SourceRead { focus } = &intent.focus else { return None };
+    let dropped = episode?.source_reads.get_focus(focus)?.unproven_try()?;
+    let is_its_own = intent.native_execution()?.asks_about_no_later_look(dropped.waits_for_a_look_after()?);
+    is_its_own.then(|| dropped.clone())
 }
 
 /// A question is only about the record that raised it.

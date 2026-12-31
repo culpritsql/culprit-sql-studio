@@ -12,7 +12,9 @@ use culprit_mssql_knowledge::activity::reads::held::current_execution_profile_fi
 pub(crate) use culprit_mssql_knowledge::activity::reads::held::current_execution_profile_fixture::{
     layout, native_focus, profile, replies, task,
 };
-use culprit_mssql_knowledge::request_work::execution_profile::{CurrentExecutionProfileEvidence, ExecutionTaskContext};
+use culprit_mssql_knowledge::request_work::execution_profile::{
+    CurrentExecutionProfileEvidence, ExecutionProfileRead, ExecutionTaskContext,
+};
 use culprit_protocol::{CollectionBudget, SourceShutdown};
 use std::sync::atomic::Ordering;
 
@@ -47,7 +49,7 @@ async fn exact_held_request_threads_and_selected_parser_context_reuse_native_own
         }
         let mut reader =
             reader(culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::io(native));
-        let point = reader.read_current_execution_profile(&focus).await.unwrap();
+        let point = reader.read_current_execution_profile(&focus).await.unwrap().point;
         assert!(point.is_valid());
         assert_eq!(reader.query_count(), 15);
         assert!(CurrentExecutionProfileEvidence::from_point(&point).unwrap().has_relational_input_context());
@@ -97,7 +99,7 @@ async fn empty_hidden_and_absent_profiling_preserve_request_work_without_healthy
         }
         let mut reader =
             reader(culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::io(native));
-        let point = reader.read_current_execution_profile(&native_focus().await).await.unwrap();
+        let point = reader.read_current_execution_profile(&native_focus().await).await.unwrap().point;
         assert_eq!(point.work.as_ref().unwrap().reads, Some(Counter::new(9_007_199_254_740_993)));
         let evidence = CurrentExecutionProfileEvidence::from_point(&point).unwrap();
         assert!(evidence.nodes.is_empty());
@@ -161,7 +163,7 @@ async fn replaced_actor_plan_or_cache_generation_never_becomes_a_bound_operator_
         }
         let mut reader =
             reader(culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::io(native));
-        let point = reader.read_current_execution_profile(&native_focus().await).await.unwrap();
+        let point = reader.read_current_execution_profile(&native_focus().await).await.unwrap().point;
         if matches!(defect, "login" | "request" | "statement") {
             assert_eq!(point.membership, FocusedRequestMembership::NotObserved);
             assert!(point.work.is_none());
@@ -212,7 +214,7 @@ async fn reused_worker_tokens_and_unaligned_endpoint_clocks_withhold_attribution
         if matches!(defect, "clock" | "database" | "generation") {
             assert!(result.is_err(), "{defect}");
         } else {
-            let point = result.unwrap();
+            let point = result.unwrap().point;
             let evidence = CurrentExecutionProfileEvidence::from_point(&point).unwrap();
             assert_eq!(evidence.nodes[0].threads[0].task_context, ExecutionTaskContext::Changed);
             assert!(evidence.nodes[0].threads[0].endpoint_wait.is_none());
@@ -246,7 +248,7 @@ async fn profile_native_null_negative_width_duplicate_and_lookahead_have_explici
         if matches!(defect, "width" | "duplicate") {
             assert!(result.is_err(), "{defect}");
         } else {
-            let point = result.unwrap();
+            let point = result.unwrap().point;
             let evidence = CurrentExecutionProfileEvidence::from_point(&point).unwrap();
             if defect == "lookahead" {
                 assert!(evidence.profiles_limited);
@@ -273,7 +275,7 @@ fn selected_native_future_is_bounded_without_opening_or_polling_a_client() {
         },
     );
     assert!(size <= 4096, "selected held native future: {size}");
-    assert!(std::mem::size_of::<Result<Box<NativeExecutionPoint>>>() <= 4096);
+    assert!(std::mem::size_of::<Result<ExecutionProfileRead>>() <= 4096);
 }
 
 mod relational_inputs;
@@ -292,7 +294,7 @@ async fn unknown_or_internal_selected_origin_keeps_native_profiles_but_never_spe
         native.remove(11).unwrap(); // The genuine source predicate refuses provenance before requesting its independent verifier.
         let mut reader =
             reader(culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::io(native));
-        let point = reader.read_current_execution_profile(&native_focus().await).await.unwrap();
+        let point = reader.read_current_execution_profile(&native_focus().await).await.unwrap().point;
         assert!(point.is_valid());
         assert!(matches!(point.profiles, MssqlExecutionProfiles::Observed { .. }));
         assert!(point.relational_inputs.is_none());

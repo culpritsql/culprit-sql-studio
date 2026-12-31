@@ -39,7 +39,8 @@ pub(super) fn without_answer(issue: DiagnosticAnalysisIssue) -> DiagnosticInvest
 
 /// What the next incidents are told without asking again, if this one was refused for a reason that lasts. A failed
 /// login and a busy server give no such reason. Only the server itself can say that a login lacks a right, so a refusal
-/// before the read was sent doesn't count for that.
+/// before the read was sent doesn't count for that. An answer that can't be tied to one run of the server says something
+/// about its own incident only.
 pub(super) fn lasting(result: &WorkResult) -> Option<DiagnosticAnalysisIssue> {
     let Outcome::FocusedRetry { reason, source_work, .. } = &result.outcome else { return None };
     let lasts = match result.event.error_code? {
@@ -50,7 +51,8 @@ pub(super) fn lasting(result: &WorkResult) -> Option<DiagnosticAnalysisIssue> {
         }
         _ => false,
     };
-    lasts.then(|| super::execution::event_issue(&result.event)).flatten()
+    let issue = lasts.then(|| super::execution::event_issue(&result.event)).flatten()?;
+    issue.waits_for_a_look_after().is_none().then_some(issue)
 }
 
 /// The start and the role of the server that answered. Another version comes with another start.

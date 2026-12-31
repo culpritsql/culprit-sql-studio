@@ -11,7 +11,7 @@ use culprit_protocol::activity::{ActivityLock, ActivityRequestFocus, RequestPoin
 use culprit_protocol::blocking::queue::MetadataQueueEvidence;
 use culprit_protocol::own_datasets::OwnQuestions;
 use culprit_protocol::source_read::{
-    QuestionDefinition, ReadAuthority, ReadPolicy, ReadSource, SnapshotQuestion, SnapshotReceipts, SnapshotRows,
+    QuestionDefinition, ReadAuthority, ReadPolicy, ReadSource, SameAs, SnapshotQuestion, SnapshotReceipts, SnapshotRows,
 };
 use culprit_protocol::{
     CollectionStop, DatasetFields, DiagnosticCaptureRef, DiagnosticEvidenceRef, MAX_BLOCKING_PARTICIPANTS,
@@ -44,6 +44,7 @@ impl<Row, Read, Focus> OwnQuestions for MysqlFact<Row, Read, Focus> {
             MysqlQuestion::MetadataLockContext => QuestionDefinition::Activity(ReadPolicy {
                 order: 9,
                 authority: ReadAuthority::Local,
+                needs_same: SameAs::Run,
                 source: ReadSource::Selected(MYSQL_METADATA_LOCK_CONTEXT_SOURCE),
                 needs_live_episode: true,
                 prompt: None,
@@ -56,6 +57,7 @@ impl<Row, Read, Focus> OwnQuestions for MysqlFact<Row, Read, Focus> {
                 policy: ReadPolicy {
                     order: 11,
                     authority: ReadAuthority::LocalOrShared(&[SharedResourceKind::Instance]),
+                    needs_same: SameAs::Run,
                     source: ReadSource::Selected(MEMBER_LOG_SOURCE),
                     // The entries stay in the log when the member is back.
                     needs_live_episode: false,

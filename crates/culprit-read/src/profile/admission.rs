@@ -240,7 +240,9 @@ impl<S: ProfileSelection> NativeProfileApproval for OriginalProfile<S> {
                 None => true,
                 // Given for one run of a server, it doesn't hold for a run that says less about itself.
                 Some(RecipeCostScope::Activity(scope)) => is_run_of(scope, context),
-                Some(_) => false,
+                // The question itself says what its answer has to show instead of the start.
+                Some(RecipeCostScope::NativeRead(scope)) => scope.is_place_of(context),
+                Some(RecipeCostScope::SharedResource { .. } | RecipeCostScope::RecordedExecution(_)) => false,
             }
     }
 
@@ -251,7 +253,7 @@ impl<S: ProfileSelection> NativeProfileApproval for OriginalProfile<S> {
         }
         match &self.approval {
             SourceProfileApproval::Measured(receipt) => match &receipt.scope {
-                RecipeCostScope::NativeRead(scope) => scope.matches_context(context),
+                RecipeCostScope::NativeRead(scope) => scope.is_place_of(context),
                 RecipeCostScope::SharedResource { target, partition, .. } => {
                     context.target == CollectionTarget::Shared(target.clone()) && context.partition == *partition
                 }
@@ -264,7 +266,7 @@ impl<S: ProfileSelection> NativeProfileApproval for OriginalProfile<S> {
                         && context.database_writable.is_some()
                         && is_run_of(scope, context)
                 }
-                Some(RecipeCostScope::NativeRead(scope)) => scope.matches_context(context),
+                Some(RecipeCostScope::NativeRead(scope)) => scope.is_place_of(context),
                 Some(RecipeCostScope::SharedResource { target, partition, .. }) => {
                     context.has_qualified_local_owner()
                         && context.database_writable.is_none()

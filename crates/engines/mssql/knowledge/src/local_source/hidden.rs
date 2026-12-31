@@ -23,6 +23,16 @@ impl HiddenServer {
         Self { start: None, place }
     }
 
+    pub fn start(&self) -> Option<&HiddenStart> {
+        self.start.as_ref()
+    }
+
+    /// For a read that says it with its rows. The start comes first, because the rows can still be followed then.
+    pub fn into_parts(self) -> (Option<Box<HiddenStart>>, Option<Box<UnplacedAnswer>>) {
+        let place = self.place.filter(|_| self.start.is_none());
+        (self.start.map(Box::new), place.map(Box::new))
+    }
+
     pub fn mark(&self, source: StateSourceCoverage) -> StateSourceCoverage {
         let has_rows = source.complete_scope || source.records > 0;
         match &self.start {

@@ -5,6 +5,7 @@ use super::participants::{Check, RequestState, checks_in_a_batch, withhold_confl
 use super::{
     ActivityContext, ActivityFrame, ActivityReader, ActivityRecord, NativeStatement, rows, visibility::refused,
 };
+use crate::local_source::HiddenServer;
 use crate::request_work::execution_profile::MssqlSelectedWorkerPoint;
 use crate::request_work::task_space::{TaskRequestCheck, TaskRequestContext, TaskRequestState};
 use crate::request_work::workers::{
@@ -56,27 +57,30 @@ impl<R: SqlServerSession> ActivityReader<R> {
     pub async fn capture_worker_starvation(
         &mut self,
         expected: &WorkerReadScope,
-    ) -> Result<NativeWorkerStarvationPoint> {
+    ) -> Result<(NativeWorkerStarvationPoint, HiddenServer)> {
         if self.observed || !expected.is_valid() {
             return Err(invalid_data());
         }
         self.observed = true;
         let owner = super::database_context::initial(self).await?;
-        owner.require_run()?;
+        if let WorkerReadScope::Local(asked) = expected {
+            owner.require_place(asked)?;
+        }
+        owner.require_sessions()?;
         if owner.connection_generation().is_none_or(|generation| generation == 0) {
             return Err(CollectionStop::SourceUnavailable.error());
         }
         if !owner.activity.version()?.supports_worker_starvation() {
             return Err(Error::new(ErrorCode::Unsupported, t!("collection.unsupported")));
         }
-        let initial = execution_context(&owner, &owner, expected)?;
-        if !expected.matches_context(&initial) {
-            return Err(CollectionStop::SourceChanged.error());
-        }
+        execution_context(&owner, &owner, expected)?;
         self.admit_investigation(&owner).await?;
         self.options.identity = super::IdentityDetail::for_native_edition(owner.activity.edition);
         let Answer { mut population, before, after, owner: final_owner } = self.worker_answer(&owner).await?;
         let context = execution_context(&owner, &final_owner, expected)?;
+        let sessions = population.frame.records.iter().map(|record| &record.facts.key.session);
+        let hidden = owner.hides(&final_owner, &sessions.collect::<Vec<_>>(), &context.partition)?;
+        expected.check_answer(&context, hidden.start())?;
         let selected = population
             .frame
             .records
@@ -112,7 +116,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         if !point.is_valid() {
             return Err(invalid_data());
         }
-        Ok(point)
+        Ok((point, hidden))
     }
     async fn worker_answer(&mut self, owner: &crate::local_source::Context) -> Result<Answer> {
         let cap = self.worker_cap(2)?;
@@ -269,7 +273,7 @@ fn execution_context(
         context.partition = partition;
         context.database_writable = None;
     }
-    if !expected.matches_context(&context) {
+    if !expected.is_place_of(&context) {
         return Err(CollectionStop::SourceChanged.error());
     }
     Ok(context)

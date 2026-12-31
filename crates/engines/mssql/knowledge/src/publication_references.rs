@@ -146,8 +146,7 @@ fn answered_read(question: MssqlQuestion, context: &NativeReadContext) -> Result
     if context.target.engine() != crate::ID {
         return Err(locate_error!(CollectionStop::InvalidPage.error()));
     }
-    let authority = crate::source_read::definition(question).policy.authority;
-    let read = SourceReadExecutionScope::under(authority, context)?;
+    let read = SourceReadExecutionScope::under(crate::source_read::definition(question).policy, context)?;
     Ok(ReplacedPart::read_context(read.key()?, context))
 }
 

@@ -1,5 +1,6 @@
 //! A source read is a new acquisition. Its focused source scope includes the question key,
 //! so neither the original capture nor the original scope can be the result's receipt.
+use super::SameAs;
 use crate::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef, LocalResourceReadScope, NativeReadContext, NativeRecordIdentity,
 };
@@ -74,7 +75,8 @@ impl DiagnosticCaptureRef {
             && ObservationBounds::new(&original.observed_until, &execution.observed_from).is_some()
     }
 
-    /// The answer comes from the database, member and process of the original. Only the answer has to know the role.
+    /// The answer comes from the database, member and process of the original. Only the answer has to know the role. If the
+    /// server hides its start, the answer had to show when it came in that it's still the same process.
     pub fn follows_local_read(
         &self,
         engine: EngineId,
@@ -83,8 +85,8 @@ impl DiagnosticCaptureRef {
         execution: &NativeReadContext,
     ) -> bool {
         self.follows_native_read(engine, basis, original, execution)
-            && execution.same_local_database_owner(original)
-            && LocalResourceReadScope::from_context(execution)
+            && execution.target == original.target
+            && LocalResourceReadScope::for_question(SameAs::Run, execution)
                 .is_ok_and(|scope| scope.matches_original_context(original))
     }
 }

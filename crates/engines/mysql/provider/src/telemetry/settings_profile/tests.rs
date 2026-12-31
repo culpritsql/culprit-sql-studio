@@ -169,7 +169,7 @@ async fn reader(
     let scope = LocalResourceReadScope::from_context(&expected).unwrap();
     let profile = NativeProfileGuard::new(Arc::new(Approval {
         active: active.clone(),
-        allows_context: move |context: &NativeReadContext| scope.matches_context(context),
+        allows_context: move |context: &NativeReadContext| scope.is_place_of(context),
     }));
     let approved = culprit_mysql_knowledge::reads::capture::profile::Approved::EVERY;
     let admitted = crate::native_profile::NativeProfile::new(profile.clone(), None).approved_for(approved);

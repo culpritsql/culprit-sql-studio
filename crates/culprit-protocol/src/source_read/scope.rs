@@ -1,10 +1,12 @@
 //! The scope admitted for a read is independent of historical execution populations.
-use super::ReadQuestion;
+use super::{ReadPolicy, ReadQuestion, WithoutStart};
 use crate::{
     CollectionSubject, CollectionTarget, LocalResourceReadScope, NativeReadContext, SharedResourceReadScope,
-    SourcePartition, capture_id, collector_fleet::DiagnosticAnalysisIssue, invalid_page,
+    SourcePartition, capture_id,
+    collector_fleet::{DiagnosticAnalysisIssue, MissingIdentity},
+    invalid_page,
 };
-use culprit_model::{Result, SharedResourceKind};
+use culprit_model::{Result, SharedResourceKind, UtcInstant, coverage::HiddenStart};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -53,7 +55,9 @@ impl SourceReadExecutionScope {
         if !Self::supports_target(question, &context.target) {
             return DiagnosticAnalysisIssue::Unsupported;
         }
-        match context.missing_part() {
+        // A question can do without the start of a server that hides it, so that is never the reason.
+        let of_server = context.partition.missing_part().filter(|part| *part != MissingIdentity::Epoch);
+        match of_server.or_else(|| context.missing_role()) {
             Some(part) => DiagnosticAnalysisIssue::MissingNativeIdentity { part },
             None => DiagnosticAnalysisIssue::SourceChanged,
         }
@@ -63,19 +67,42 @@ impl SourceReadExecutionScope {
         if !Self::supports_target(question, &context.target) {
             return Err(culprit_model::locate_error!(invalid_page()));
         }
-        Self::under(question.policy().authority, context)
+        Self::under(question.policy(), context)
     }
 
     /// The scope of a read that ran, for an engine that knows what its own question needs.
-    pub fn under(authority: ReadAuthority, context: &NativeReadContext) -> Result<Self> {
+    pub fn under(policy: ReadPolicy, context: &NativeReadContext) -> Result<Self> {
+        let ReadPolicy { authority, needs_same, .. } = policy;
         match (authority, &context.target) {
             (_, CollectionTarget::Shared(resource)) if authority.covers(resource.kind) => {
-                SharedResourceReadScope::from_context(context).map(Self::Shared)
+                SharedResourceReadScope::for_question(needs_same, context).map(Self::Shared)
             }
             (ReadAuthority::ReadableSecondary, _) if context.database_writable != Some(false) => {
                 Err(culprit_model::locate_error!(invalid_page()))
             }
-            _ => LocalResourceReadScope::from_context(context).map(Self::Local),
+            _ => LocalResourceReadScope::for_question(needs_same, context).map(Self::Local),
+        }
+    }
+
+    /// The same place for a question about a report that showed the trouble at this time. An answer of a server that hides
+    /// its start has to show that it was already running then. `before` is why the question has no answer so far.
+    pub fn since(mut self, report: &UtcInstant, before: Option<&DiagnosticAnalysisIssue>) -> Self {
+        match &mut self {
+            Self::Local(scope) => WithoutStart::since(&mut scope.without_start, report, before),
+            Self::Shared(scope) => WithoutStart::since(&mut scope.without_start, report, before),
+        }
+        self
+    }
+
+    /// Whether the question is about this look at the trouble or an earlier one, on a server that hides its start.
+    pub fn asks_about_no_later_look(&self, seen_at: &UtcInstant) -> bool {
+        matches!(self.without_start(), Some(WithoutStart::SameRun { at, .. }) if at <= seen_at)
+    }
+
+    fn without_start(&self) -> Option<&WithoutStart> {
+        match self {
+            Self::Local(scope) => scope.without_start.as_ref(),
+            Self::Shared(scope) => scope.without_start.as_ref(),
         }
     }
     pub fn is_valid(&self) -> bool {
@@ -86,6 +113,7 @@ impl SourceReadExecutionScope {
     }
     pub fn accepts_question(&self, question: impl ReadQuestion) -> bool {
         self.is_valid()
+            && WithoutStart::allows(self.without_start(), question.policy().needs_same)
             && question.accepts_engine(match self {
                 Self::Local(scope) => &scope.target.engine,
                 Self::Shared(scope) => &scope.target.engine,
@@ -132,16 +160,28 @@ impl SourceReadExecutionScope {
         }
         capture_id(&("source-read-execution-scope-v1", self))
     }
-    pub fn matches_context(&self, context: &NativeReadContext) -> bool {
+    /// See [`LocalResourceReadScope::is_place_of`].
+    pub fn is_place_of(&self, context: &NativeReadContext) -> bool {
         match self {
-            Self::Local(scope) => scope.matches_context(context),
-            Self::Shared(scope) => scope.matches_context(context),
+            Self::Local(scope) => scope.is_place_of(context),
+            Self::Shared(scope) => scope.is_place_of(context),
+        }
+    }
+    /// Whether this read, which said this about its start, can answer the question.
+    pub fn accepts_answer(&self, context: &NativeReadContext, start: Option<&HiddenStart>) -> bool {
+        self.check_answer(context, start).is_ok()
+    }
+    /// The same, and why it can't.
+    pub fn check_answer(&self, context: &NativeReadContext, start: Option<&HiddenStart>) -> Result<()> {
+        match self {
+            Self::Local(scope) => scope.check_answer(context, start),
+            Self::Shared(scope) => scope.check_answer(context, start),
         }
     }
     pub fn matches_original_context(&self, context: &NativeReadContext) -> bool {
         match self {
             Self::Local(scope) => scope.matches_original_context(context),
-            Self::Shared(scope) => scope.matches_context(context),
+            Self::Shared(scope) => scope.is_place_of(context),
         }
     }
     pub fn matches_target(&self, target: &CollectionTarget) -> bool {
@@ -152,13 +192,17 @@ impl SourceReadExecutionScope {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::source_read::{QuestionDefinition, ReadPolicy, ReadSource, SnapshotQuestion, SnapshotRows};
-    use culprit_model::{DatabaseIdentity, EngineId, NativeIdentity, SharedResourceIdentity};
+    use crate::CollectionStop;
+    use crate::source_read::{QuestionDefinition, ReadPolicy, ReadSource, SameAs, SnapshotQuestion, SnapshotRows};
+    use culprit_model::{
+        DatabaseIdentity, EngineId, ErrorCode, NativeIdentity, SharedResourceIdentity, UnplacedAnswer,
+        error::SourceRefusal,
+    };
 
     const ENGINE: EngineId = EngineId::from_static("primary");
 
     #[derive(Clone, Copy, PartialEq, Eq)]
-    struct Question(ReadAuthority);
+    struct Question(ReadAuthority, SameAs);
     type Scope = SourceReadExecutionScope;
 
     impl ReadQuestion for Question {
@@ -170,6 +214,7 @@ mod tests {
             let policy = ReadPolicy {
                 order: 0,
                 authority: self.0,
+                needs_same: self.1,
                 source: ReadSource::Collection,
                 needs_live_episode: false,
                 prompt: None,
@@ -207,12 +252,12 @@ mod tests {
         let anywhere = ReadAuthority::LocalOrShared(&[SharedResourceKind::Instance]);
         for authority in [ReadAuthority::Local, anywhere, ReadAuthority::ReadableSecondary] {
             let now = server(None, Some("started"), false);
-            let scope = Scope::from_context(Question(authority), &now).unwrap();
+            let scope = Scope::from_context(Question(authority, SameAs::Run), &now).unwrap();
             for (role, asked, answered) in [(Some(false), true, true), (Some(true), false, false), (None, true, false)]
             {
                 let context = NativeReadContext { database_writable: role, ..now.clone() };
                 assert_eq!(scope.matches_original_context(&context), asked, "{authority:?} {role:?}");
-                assert_eq!(scope.matches_context(&context), answered, "{authority:?} {role:?}");
+                assert_eq!(scope.accepts_answer(&context, None), answered, "{authority:?} {role:?}");
             }
         }
     }
@@ -220,16 +265,176 @@ mod tests {
     /// The database of an ordinary server has no identity of its own. The server and its start identify it.
     #[test]
     fn a_question_goes_to_a_database_with_and_without_an_identity_of_its_own() {
-        use crate::collector_fleet::MissingIdentity::Epoch;
-        let (local, secondary) = (Question(ReadAuthority::Local), Question(ReadAuthority::ReadableSecondary));
-        let without_start = DiagnosticAnalysisIssue::MissingNativeIdentity { part: Epoch };
+        let (local, secondary) =
+            (Question(ReadAuthority::Local, SameAs::Run), Question(ReadAuthority::ReadableSecondary, SameAs::Run));
         for incarnation in [None, Some("id")] {
             assert!(Scope::from_context(local, &server(incarnation, Some("started"), true)).is_ok());
-            assert!(Scope::from_context(local, &server(incarnation, None, true)).is_err());
-            assert_eq!(Scope::refusal(local, &server(incarnation, None, true)), without_start);
+            assert!(Scope::from_context(local, &server(incarnation, None, true)).is_ok(), "it hides its start");
             let writable = server(incarnation, Some("started"), true);
             assert_eq!(Scope::refusal(secondary, &writable), DiagnosticAnalysisIssue::SourceChanged);
         }
+    }
+
+    /// The report showed the trouble at 12:00:01. The server hides its start and names itself.
+    #[test]
+    fn an_answer_without_the_start_of_its_server_needs_what_the_question_is_about() {
+        let read = server(Some("id"), None, true);
+        let report = UtcInstant::parse(&read.observed_until).unwrap();
+        let says = |since: Option<&str>| HiddenStart {
+            answer: UnplacedAnswer::new("start", None).needs("the right"),
+            ran_since: since.map(|since| UtcInstant::parse(since).unwrap()),
+        };
+        let [before, at, after] = ["2026-11-15T11:59:00Z", "2026-11-15T12:00:01Z", "2026-11-15T12:00:30Z"];
+        for (needs, silent, unproven) in
+            [(SameAs::Run, false, false), (SameAs::Request, false, true), (SameAs::Database, true, true)]
+        {
+            let question = Question(ReadAuthority::Local, needs);
+            let scope = Scope::from_context(question, &read).unwrap().since(&report, None);
+            assert!(scope.is_place_of(&read) && scope.accepts_question(question));
+            for start in [None, Some(at), Some(after)] {
+                assert_eq!(scope.accepts_answer(&read, Some(&says(start))), unproven, "{needs:?} {start:?}");
+            }
+            assert!(scope.accepts_answer(&read, Some(&says(Some(before)))), "{needs:?}");
+            assert_eq!(scope.accepts_answer(&read, None), silent, "{needs:?}");
+            // Whoever dropped the answer tells the person which right would have shown it, and it's no missing right.
+            let dropped = scope.check_answer(&read, Some(&says(None))).err();
+            let why = dropped.map(|error| (error.code, error.diagnostic().unwrap().refusal.as_ref().unwrap().labels()));
+            let right = || (ErrorCode::Unsupported, ("unproven-run", "the right".to_owned()));
+            assert_eq!(why, (!unproven).then(right), "{needs:?}");
+            // The start that this server hides can't be the one of a server that says it.
+            let named = server(Some("id"), Some("started"), true);
+            assert!(!scope.is_place_of(&named) && scope.check_answer(&named, None).is_err());
+            for other in [SameAs::Run, SameAs::Request, SameAs::Database] {
+                assert_eq!(scope.accepts_question(Question(ReadAuthority::Local, other)), other == needs);
+            }
+        }
+    }
+
+    /// Each question brings along how many answers to it didn't count, and a question that was refused for another reason
+    /// has none.
+    #[test]
+    fn a_question_is_asked_three_times_if_no_answer_shows_the_run() {
+        use DiagnosticAnalysisIssue::Refused;
+        let read = server(Some("id"), None, true);
+        let report = UtcInstant::parse(&read.observed_until).unwrap();
+        let start = HiddenStart { answer: UnplacedAnswer::new("start", None).needs("the right"), ran_since: None };
+        let refused = |before: Option<&DiagnosticAnalysisIssue>| {
+            let scope = Scope::from_context(Question(ReadAuthority::Local, SameAs::Run), &read).unwrap();
+            let error = scope.since(&report, before).check_answer(&read, Some(&start)).unwrap_err();
+            Refused { refusal: error.diagnostic().unwrap().refusal.clone().unwrap() }
+        };
+        let mut before = Some(Refused { refusal: SourceRefusal::NOT_OFFERED });
+        for (answers, again) in [(1, true), (2, true), (3, false)] {
+            let why = refused(before.as_ref());
+            assert_eq!((why.unproven_answers(), why.may_be_asked_again()), (answers, again));
+            assert!(why.outlasts_polls(), "a poll knows nothing new about it");
+            before = Some(why);
+        }
+    }
+
+    /// A copy has the same rows of Query Store as its primary, but the question was planned for one of them. If they change
+    /// places, the incident goes on at the other one, with a question of its own.
+    #[test]
+    fn the_answer_of_a_copy_is_never_taken_for_its_primarys() {
+        let copy = |writable| {
+            let mut other = server(Some("id"), None, writable);
+            let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut other.partition else { panic!() };
+            member.native = NativeIdentity::new("copy");
+            other
+        };
+        let start = HiddenStart { answer: UnplacedAnswer::new("start", None).needs("the right"), ran_since: None };
+        let question = Question(ReadAuthority::Local, SameAs::Database);
+        // Both in both roles.
+        let all = [true, false].map(|writable| [server(Some("id"), None, writable), copy(writable)]).concat();
+        for asked in &all {
+            let scope = Scope::from_context(question, asked).unwrap();
+            for answered in &all {
+                let changed = scope.check_answer(answered, Some(&start)).err();
+                let expected = (asked != answered).then_some(CollectionStop::SourceChanged);
+                assert_eq!(changed.as_ref().map(CollectionStop::from_error), expected, "{asked:?} {answered:?}");
+            }
+        }
+    }
+
+    /// The history of a database can say only which database it is from. One server alone takes its writes, so nobody has to
+    /// say which one that is, or since when it runs.
+    #[test]
+    fn a_question_about_what_a_database_keeps_needs_only_the_database_that_takes_its_writes() {
+        let question = |needs| Question(ReadAuthority::Local, needs);
+        let read = |incarnation, writable| NativeReadContext {
+            partition: SourcePartition::Target,
+            ..server(incarnation, None, writable)
+        };
+        let primary = read(Some("id"), true);
+        let scope = Scope::from_context(question(SameAs::Database), &primary).unwrap();
+        assert!(scope.accepts_question(question(SameAs::Database)) && scope.accepts_answer(&primary, None));
+        let others = [read(Some("other"), true), read(Some("id"), false), server(Some("id"), None, true)];
+        for other in
+            others.into_iter().chain([server(Some("id"), None, false), server(Some("id"), Some("started"), true)])
+        {
+            assert!(!scope.accepts_answer(&other, None), "{other:?}");
+        }
+        let unknown = [read(None, true), read(Some("id"), false)].map(|read| (SameAs::Database, read));
+        for (needs, read) in
+            unknown.into_iter().chain([SameAs::Run, SameAs::Request].map(|needs| (needs, primary.clone())))
+        {
+            assert!(Scope::from_context(question(needs), &read).is_err(), "{needs:?} {read:?}");
+        }
+    }
+
+    /// The regular read of what a database keeps says no more than which database it is. Its question goes over a connection
+    /// whose polls also name the server, so the two never say the same.
+    #[test]
+    fn whoever_takes_the_writes_can_be_asked_about_a_report_of_what_the_database_keeps() {
+        let report = |incarnation, writable| NativeReadContext {
+            partition: SourcePartition::Target,
+            ..server(incarnation, None, writable)
+        };
+        let asked_at = |needs, writable| {
+            let route = server(Some("id"), None, writable);
+            Scope::from_context(Question(ReadAuthority::Local, needs), &route).unwrap()
+        };
+        let writer = asked_at(SameAs::Database, true);
+        assert!(writer.matches_original_context(&report(Some("id"), true)));
+        assert!(!writer.accepts_answer(&report(Some("id"), true), None), "an answer names the server that was asked");
+        for other in [report(Some("other"), true), report(Some("id"), false), report(None, true)] {
+            assert!(!writer.matches_original_context(&other), "{other:?}");
+        }
+        for (needs, writable) in [(SameAs::Database, false), (SameAs::Run, true), (SameAs::Request, true)] {
+            let scope = asked_at(needs, writable);
+            assert!(!scope.matches_original_context(&report(Some("id"), true)), "{needs:?} {writable}");
+        }
+    }
+
+    /// The incident goes on after the collector had to connect again, so the next report is younger than its login.
+    #[test]
+    fn a_new_report_makes_an_answer_count_that_the_one_before_it_did_not() {
+        let read = server(Some("id"), None, true);
+        let at = |time: &str| UtcInstant::parse(&format!("2026-11-15T12:{time}Z")).unwrap();
+        let answer = UnplacedAnswer::new("start", None).needs("the right");
+        let connected_again = HiddenStart { answer, ran_since: Some(at("05:00")) };
+        let scope = Scope::from_context(Question(ReadAuthority::Local, SameAs::Run), &read).unwrap();
+        for (report, counts) in [("04:00", false), ("06:00", true)] {
+            assert_eq!(scope.clone().since(&at(report), None).accepts_answer(&read, Some(&connected_again)), counts);
+        }
+    }
+
+    /// A member that nobody knows can be another server each time.
+    #[test]
+    fn a_question_never_goes_to_a_server_without_a_name() {
+        let mut read = server(Some("id"), None, true);
+        read.partition = SourcePartition::InstanceLocal { member: None, epoch: Some("started".into()) };
+        for needs in [SameAs::Run, SameAs::Request, SameAs::Database] {
+            let question = Question(ReadAuthority::Local, needs);
+            assert!(Scope::from_context(question, &read).is_err());
+            let part = MissingIdentity::Member;
+            assert_eq!(Scope::refusal(question, &read), DiagnosticAnalysisIssue::MissingNativeIdentity { part });
+        }
+        let unknown_role = NativeReadContext { database_writable: None, ..server(Some("id"), None, true) };
+        let question = Question(ReadAuthority::Local, SameAs::Run);
+        assert!(Scope::from_context(question, &unknown_role).is_err());
+        let part = MissingIdentity::Role;
+        assert_eq!(Scope::refusal(question, &unknown_role), DiagnosticAnalysisIssue::MissingNativeIdentity { part });
     }
 
     /// The incident is about the server, and so is the question. Only the engine knows which of its questions fit that.
@@ -239,12 +444,12 @@ mod tests {
         let SourcePartition::InstanceLocal { member: Some(whole), .. } = &database.partition else { panic!() };
         let target = CollectionTarget::Shared(whole.clone());
         let context = NativeReadContext { target, database_writable: None, ..database.clone() };
-        let of = |kinds| Question(ReadAuthority::LocalOrShared(kinds));
+        let of = |kinds| Question(ReadAuthority::LocalOrShared(kinds), SameAs::Run);
         let asked = of(&[SharedResourceKind::Instance]);
         let scope = Scope::from_context(asked, &context).unwrap();
-        assert!(scope.accepts_question(asked) && scope.matches_context(&context));
+        assert!(scope.accepts_question(asked) && scope.accepts_answer(&context, None));
         assert_eq!(scope.target(), context.target);
-        for other in [of(&[SharedResourceKind::Pool]), of(&[]), Question(ReadAuthority::Local)] {
+        for other in [of(&[SharedResourceKind::Pool]), of(&[]), Question(ReadAuthority::Local, SameAs::Run)] {
             assert!(!Scope::supports_target(other, &context.target) && !scope.accepts_question(other));
             assert!(Scope::from_context(other, &context).is_err());
             assert_eq!(Scope::refusal(other, &context), DiagnosticAnalysisIssue::Unsupported);

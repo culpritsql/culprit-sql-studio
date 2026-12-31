@@ -107,6 +107,7 @@ fn a_source_without_some_of_its_rows_is_partial_and_says_which_column_cost_them(
             other_members: None,
             unproven_right: None,
             unplaced: None,
+            hidden_start: None,
         };
         let snapshot = pages.completion(&declaration(), "2026-10-01T10:01:00Z".into(), vec![scope]).unwrap();
         assert!(snapshot.is_valid());
@@ -131,6 +132,7 @@ fn a_source_whose_statements_have_no_sql_is_complete_and_says_why() {
         other_members: None,
         unproven_right: None,
         unplaced: None,
+        hidden_start: None,
     };
     let snapshot = pages.completion(&declaration(), "2026-10-01T10:01:00Z".into(), vec![scope]).unwrap();
     assert!(snapshot.is_valid() && snapshot.sources[0].fully_observed());
@@ -218,6 +220,7 @@ fn a_list_that_was_cut_doesnt_claim_to_be_whole_apart_from_its_gone_tables() {
             other_members: None,
             unproven_right: None,
             unplaced: None,
+            hidden_start: None,
         };
         let snapshot = pages.completion(&declaration(), "2026-10-01T10:01:00Z".into(), vec![scope]).unwrap();
         assert!(snapshot.is_valid());
@@ -336,6 +339,7 @@ fn of_the_sources_of_a_cut_statement_only_the_one_that_lost_a_row_surely_has_mor
         other_members: None,
         unproven_right: None,
         unplaced: None,
+        hidden_start: None,
     });
     let snapshot = pages.completion(&declared, "2026-10-01T10:01:00Z".into(), scopes.into()).unwrap();
     let told = snapshot.sources.iter().map(|source| (source.records, source.stopped, source.unknown_rest));

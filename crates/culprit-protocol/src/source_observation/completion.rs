@@ -108,7 +108,7 @@ where
                     snapshot.sources.iter().map(|source| source.source.as_str()),
                     &initial.execution,
                 )?;
-                if !owner.matches_context(&execution) {
+                if !owner.is_place_of(&execution) {
                     return Ok(None);
                 }
                 if !execution.preserves_read_window(&initial.execution) {

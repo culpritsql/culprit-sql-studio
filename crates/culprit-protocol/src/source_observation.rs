@@ -111,6 +111,8 @@ pub struct StateRead<'a, Dataset> {
     pub observed_from: &'a str,
     /// `None` while pages are still to come.
     pub observed_until: Option<&'a str>,
+    /// What it says if its server hides when it was started. An open page doesn't say that yet.
+    pub hidden_start: Option<&'a culprit_model::coverage::HiddenStart>,
     pub says: ReadSays<'a>,
 }
 
@@ -263,7 +265,7 @@ impl<Dataset, Settings, Request, Blocking, Scope, Fact>
             }
             _ => return None,
         };
-        Some(StateRead { dataset, observed_from, observed_until, says })
+        Some(StateRead { dataset, observed_from, observed_until, hidden_start: self.hidden_start(), says })
     }
 
     /// Whether the capture of a state says nothing more about its reading, or only whether its database was writable.
@@ -342,6 +344,13 @@ impl<Dataset, Settings, Request, Blocking, Scope, Fact>
     }
     pub fn execution_context(&self) -> Option<&NativeReadContext> {
         self.source_read_header().map(|header| header.execution.as_ref())
+    }
+
+    /// What one of its sources says about the start of a server that hides it.
+    pub fn hidden_start(&self) -> Option<&culprit_model::coverage::HiddenStart> {
+        let of_state = self.snapshot().into_iter().flat_map(|snapshot| &snapshot.sources);
+        let of_sessions = self.activity().map(|sessions| &sessions.coverage);
+        of_state.chain(of_sessions).find_map(|source| source.hidden_start.as_deref())
     }
 
     /// Completed original acquisition facts only. The caller still authenticates this source and its rows;

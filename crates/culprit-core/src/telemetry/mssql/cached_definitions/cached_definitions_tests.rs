@@ -380,6 +380,21 @@ fn selected_retained_parser_refuses_changed_focus_or_unknown_native_context_and_
         }
         assert!(parse_retained_definition(definition, &source).is_err(), "{defect}");
     }
+    let mut hidden = source.clone();
+    let SourceObservation::Snapshot {
+        snapshot,
+        header: Some(SnapshotCaptureHeader::SourceRead(SourceReadHeader { execution, .. })),
+        ..
+    } = &mut hidden.observation
+    else {
+        panic!()
+    };
+    let SourcePartition::InstanceLocal { epoch, .. } = &mut execution.partition else { panic!() };
+    *epoch = None;
+    let answer =
+        culprit_model::coverage::UnplacedAnswer::new("sqlserver_start_time", Some("GeneralPurpose")).needs("the right");
+    snapshot.sources[0].hidden_start = Some(Box::new(culprit_model::coverage::HiddenStart { answer, ran_since: None }));
+    assert!(parse_retained_definition(definition, &hidden).is_ok(), "the server says that it hides its start");
     let definition = cached(&document(&statement(HASH, 1, false)));
     assert!(parse_cached_definition(&definition, &source).is_err());
 }

@@ -76,7 +76,7 @@ impl CaptureBinding for GrantRequest {
                 )
             }
             CollectionSelection::SourceRead { .. } => {
-                let focus = request.selection.captured_read(&context)?;
+                let focus = request.selection.captured_read(&context, coverage.hidden_start.as_deref())?;
                 participants.ok_or_else(invalid)?.bind(
                     focus.output_request().ok_or_else(invalid)?,
                     &context,

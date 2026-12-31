@@ -33,7 +33,7 @@ fn reader_with_io(io: FakeRead) -> ActivityReader<FakeRead> {
 async fn one_batch_says_who_has_the_workers_and_that_their_requests_ran_on() {
     let expected = expected_from_owner().await;
     let mut reader = activity_reader(replies(3));
-    let point = reader.capture_worker_starvation(&expected).await.unwrap();
+    let (point, _) = reader.capture_worker_starvation(&expected).await.unwrap();
     assert_eq!(point.tasks.len(), 1);
     assert_eq!(point.requests.len(), 1);
     assert!(point.requests[0].is_qualified());
@@ -119,7 +119,7 @@ async fn an_error_in_a_question_that_the_answer_needs_ends_it_there() {
 async fn texts_that_come_too_late_or_are_refused_cost_only_the_texts() {
     use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
     let expected = expected_from_owner().await;
-    let whole = activity_reader(replies(3)).capture_worker_starvation(&expected).await.unwrap();
+    let (whole, _) = activity_reader(replies(3)).capture_worker_starvation(&expected).await.unwrap();
     let late = || Err(ReadError::Stopped(CollectionStop::TimedOut));
     let being_changed = || Err(refusal(ErrorCode::Timeout, 1222));
     for (texts, reason, queries) in [
@@ -133,7 +133,7 @@ async fn texts_that_come_too_late_or_are_refused_cost_only_the_texts() {
         answers.splice(TEXTS..=TEXTS, texts);
         let io = FakeRead::new(answers).with_generation(1).with_binding(Pinned).with_query_limit(MAX_WORKER_QUERIES);
         let mut reader = reader_with_io(io);
-        let point = reader.capture_worker_starvation(&expected).await.unwrap();
+        let (point, _) = reader.capture_worker_starvation(&expected).await.unwrap();
         assert_eq!(reader.query_count(), queries, "{reason:?}");
         assert_eq!(point.requests[0].observation.statement, DefinitionPayload::Unavailable { reason });
         assert_ne!(point, whole);
@@ -170,7 +170,7 @@ async fn a_request_that_the_batch_did_not_check_ends_the_answer_and_one_more_cha
             let mut answers = replies(3);
             answers[check] = Ok(rows.clone());
             let answer = activity_reader(answers).capture_worker_starvation(&expected).await;
-            assert_eq!(answer.is_ok_and(|point| point.requests[0].is_qualified()), read);
+            assert_eq!(answer.is_ok_and(|(point, _)| point.requests[0].is_qualified()), read);
         }
     }
 }
@@ -188,7 +188,7 @@ async fn changed_generation_statement_or_missing_request_keeps_raw_assignment_an
         replies[CHECKED_AFTER] = Ok(vec![replace(&checked, &changes)]);
         let expected = expected_from_owner().await;
         let mut reader = activity_reader(replies);
-        let point = reader.capture_worker_starvation(&expected).await.unwrap();
+        let (point, _) = reader.capture_worker_starvation(&expected).await.unwrap();
         assert!(!point.requests[0].is_qualified());
         assert!(!point.requests[0].observation.statement.is_available());
         let evidence = WorkerStarvationEvidence::from_point(&point).unwrap();
@@ -223,7 +223,7 @@ async fn a_request_that_goes_on_while_its_tasks_are_listed_keeps_them_and_names_
             answers[check] = Ok(vec![checked(&next), checked(&other)]);
         }
         let mut reader = activity_reader(answers);
-        let point = reader.capture_worker_starvation(&expected).await.unwrap();
+        let (point, _) = reader.capture_worker_starvation(&expected).await.unwrap();
         assert_eq!(point.tasks.len() + point.threadpool_waits.len(), 3);
         assert!(!point.is_complete_scope(), "the coverage says that a request went on");
         let [request, other] = point.requests.as_slice() else { panic!("both requests") };
@@ -289,7 +289,7 @@ async fn a_pool_is_asked_only_in_the_process_that_was_read_as_its_own() {
         WorkerReadScope::Shared(culprit_protocol::SharedResourceReadScope::from_context(context).unwrap())
     };
     let mut reader = activity_reader(replies(5));
-    let point = reader.capture_worker_starvation(&asked(&served)).await.unwrap();
+    let (point, _) = reader.capture_worker_starvation(&asked(&served)).await.unwrap();
     assert_eq!((&point.worker_scope, &point.context.target), (&pool, &served.target));
     assert_eq!(point.context.partition, served.partition);
     assert_eq!(point.tasks.len(), 1);
@@ -331,7 +331,7 @@ async fn workers_shown_without_the_documented_right_are_kept_as_a_part() {
         let mut answered = replies(3);
         answered[TASKS] = Ok(vec![replace(&row(3), &[("worker_visibility", Val::Int(right))])]);
         let mut reader = activity_reader(answered);
-        let point = reader.capture_worker_starvation(&expected).await.unwrap();
+        let (point, _) = reader.capture_worker_starvation(&expected).await.unwrap();
         assert_eq!(point.tasks.len(), 1);
         assert_eq!(point.partly_visible, !complete);
         assert_eq!(point.is_complete_scope(), complete);
@@ -346,7 +346,7 @@ async fn workers_shown_without_the_documented_right_are_kept_as_a_part() {
     empty[CHECKED_BEFORE] = Ok(vec![]);
     empty[CHECKED_AFTER] = Ok(vec![]);
     let _no_texts = empty.remove(TEXTS);
-    let point = activity_reader(empty).capture_worker_starvation(&expected).await.unwrap();
+    let (point, _) = activity_reader(empty).capture_worker_starvation(&expected).await.unwrap();
     assert!(point.tasks.is_empty() && point.is_complete_scope());
 }
 #[test]
@@ -537,7 +537,7 @@ async fn the_longest_way_takes_all_of_the_statements_that_the_read_may_send() {
     answers.splice(TEXTS..=TEXTS, texts);
     let io = FakeRead::new(answers).with_generation(1).with_binding(Pinned).with_query_limit(MAX_WORKER_QUERIES);
     let mut reader = reader_with_io(io);
-    let point = reader.capture_worker_starvation(&expected).await.unwrap();
+    let (point, _) = reader.capture_worker_starvation(&expected).await.unwrap();
     assert_eq!(reader.query_count(), MAX_WORKER_QUERIES);
     let text = &point.requests[0].observation.statement;
     assert_eq!(*text, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotInTime });

@@ -313,8 +313,7 @@ impl<Focus: ReadFocus<Answer>, Answer: PartialEq> SourceReadStages<Focus, Answer
             .find(|stage| stage.focus == *focus)
             .ok_or_else(|| culprit_model::locate_error!(invalid_page()))?;
         stage.check_transition(&state, lifecycle)?;
-        stage.last_try = stage.last_try_in(&state);
-        stage.state = state;
+        stage.enter(state);
         Ok(())
     }
 
@@ -328,7 +327,7 @@ impl<Focus: ReadFocus<Answer>, Answer: PartialEq> SourceReadStages<Focus, Answer
             stage.check_transition(&SourceReadStageState::Recovered, lifecycle)?;
         }
         for stage in self.0.iter_mut().filter(|stage| stage.awaits_recovery(lifecycle)) {
-            stage.state = SourceReadStageState::Recovered;
+            stage.enter(SourceReadStageState::Recovered);
         }
         Ok(())
     }
@@ -337,7 +336,7 @@ impl<Focus: ReadFocus<Answer>, Answer: PartialEq> SourceReadStages<Focus, Answer
         for stage in self.0.iter_mut().filter(|stage| stage.needs_admission()) {
             let stopped = SourceReadStageState::Stopped { issue: issue.unless_refused(stage.state.issue()) };
             stage.check_transition(&stopped, lifecycle)?;
-            stage.state = stopped;
+            stage.enter(stopped);
         }
         Ok(())
     }

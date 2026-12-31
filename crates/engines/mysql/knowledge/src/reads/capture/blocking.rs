@@ -143,7 +143,7 @@ pub async fn capture<R: QueryRead>(
     if !metadata_locks && matches!(detail, Detail::MetadataLocks) {
         return Err(without_metadata_locks());
     }
-    if selection.execution.as_ref().is_some_and(|execution| !execution.matches_context(&initial)) {
+    if selection.execution.as_ref().is_some_and(|execution| !execution.accepts_answer(&initial, None)) {
         return Err(CollectionStop::SourceChanged.error());
     }
     let owner = host.owner();
@@ -162,7 +162,7 @@ pub async fn capture<R: QueryRead>(
     if let Some(profile) = host.profile() {
         profile.verify_final(&context, held.connection_generation())?;
     }
-    if selection.execution.as_ref().is_some_and(|execution| !execution.matches_context(&context)) {
+    if selection.execution.as_ref().is_some_and(|execution| !execution.accepts_answer(&context, None)) {
         return Err(CollectionStop::SourceChanged.error());
     }
     // Who waits for whom is complete and checked from here on. What follows only adds to it.
