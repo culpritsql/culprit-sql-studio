@@ -375,18 +375,37 @@ mod tests {
         }
     }
 
+    /// The incident of the statement that these queries belong to. It needed most of an hour.
+    fn heavy(queries: Vec<super::NativeQueryIdentity>) -> super::HeavyStatement {
+        use culprit_model::workload::{
+            family::{StatementId, WorkExtent},
+            heavy::{HeavyMeasure, HeavyWork},
+        };
+        let work = HeavyWork {
+            measure: HeavyMeasure::Elapsed,
+            own: 900,
+            whole: 1_000,
+            extent: WorkExtent::Exact,
+            highest_before: 20,
+            hours_read: 24,
+            last: None,
+            is_unusual: true,
+        };
+        super::HeavyStatement {
+            statement: StatementId::HashOnly { hash: "0123456789ABCDEF".into(), schema: None },
+            text_rules: culprit_checks::query_family::recorded::TEXT_RULES,
+            hour: culprit_model::UtcInstant::parse("2020-01-01T11:00:00Z").unwrap(),
+            so_far: None,
+            queries,
+            work: vec![work],
+        }
+    }
+
     /// The incident of a statement and the finding of the same hour can't say two different things.
     #[tokio::test]
     async fn the_incident_of_an_expensive_hour_names_its_statement_as_the_finding_does() {
-        use super::{HeavyStatement, Recorded, RetainedAccess, case, of_hour};
-        use culprit_model::{
-            UtcInstant,
-            derived_diagnosis::DerivedAttributionStatus,
-            workload::{
-                family::{StatementId, WorkExtent},
-                heavy::{HeavyMeasure, HeavyWork},
-            },
-        };
+        use super::{Recorded, RetainedAccess, case, of_hour};
+        use culprit_model::derived_diagnosis::DerivedAttributionStatus;
         use culprit_protocol::query_definitions::StatementReferencesExt;
 
         let (source, rows) = captures::orders_history();
@@ -409,24 +428,7 @@ mod tests {
                 _ => None,
             })
             .unwrap();
-        let work = HeavyWork {
-            measure: HeavyMeasure::Elapsed,
-            own: 900,
-            whole: 1_000,
-            extent: WorkExtent::Exact,
-            highest_before: 20,
-            hours_read: 24,
-            last: None,
-            is_unusual: true,
-        };
-        let opened = HeavyStatement {
-            statement: StatementId::HashOnly { hash: "0123456789ABCDEF".into(), schema: None },
-            text_rules: culprit_checks::query_family::recorded::TEXT_RULES,
-            hour: UtcInstant::parse("2020-01-01T11:00:00Z").unwrap(),
-            so_far: None,
-            queries: vec![query],
-            work: vec![work],
-        };
+        let opened = heavy(vec![query]);
         let engine = RetainedAccess::resolve(&roster, original.source().target.engine()).unwrap();
 
         let recorded = Recorded { original: &original, definitions: None, history: &population };
@@ -440,6 +442,90 @@ mod tests {
         assert!(!verdict.impact.shares.is_empty() && verdict.impact.score > 0.0, "{:?}", verdict.impact);
         let [statement] = explanation.participants.entries[0].statements.as_slice() else { panic!("one statement") };
         assert!(statement.statement().sql.is_available());
+    }
+
+    /// The report of a server's log has a row for each statement that ran.
+    #[tokio::test]
+    async fn the_hour_of_a_statement_in_a_log_shows_the_row_and_the_text_of_that_statement() {
+        use super::{Recorded, RetainedAccess, ranking};
+        use crate::telemetry::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription};
+        use culprit_clickhouse_knowledge::evidence::{
+            CLICKHOUSE_OPERATIONAL_SOURCE, ClickHouseLoggedWork, ClickHouseObservation, ClickHousePopulation,
+            ClickHousePopulationPart, ClickHouseQueryFamily, ClickhouseFact,
+        };
+        use culprit_model::{DatabaseIdentity, SourceContinuity, StateSourceCoverage, plan::DefinitionPayload};
+        use culprit_protocol::SourcePartition;
+
+        // The log has two full parts of the hour.
+        const REPORT: &str = "2020-01-01T12:04:00Z";
+        let roster = culprit_portable_roster::builtin_roster();
+        let clickhouse = roster.require(&culprit_portable_roster::engine_ids::CLICKHOUSE).unwrap();
+        let ran = |executions, elapsed_ms| ClickHouseLoggedWork { executions, elapsed_ms, ..Default::default() };
+        let texts = [("11", "SELECT total FROM orders"), ("12", "SELECT name FROM carts")];
+        let points = texts.map(|(family, sql)| {
+            ClickHouseObservation::QueryFamily(ClickHouseQueryFamily {
+                resources: None,
+                node: "node-a".into(),
+                database: "shop".into(),
+                family: family.into(),
+                from: "2020-01-01T11:49:00Z".into(),
+                until: REPORT.into(),
+                population: ClickHousePopulation {
+                    executions: 8,
+                    elapsed_ms: 8_000,
+                    families: 2,
+                    parts: vec![ClickHousePopulationPart { families: 2, work: ran(4, 4_000) }; 2],
+                },
+                parts: vec![ran(2, 2_000); 2],
+                first_seen: "2020-01-01T11:51:00Z".into(),
+                last_seen: "2020-01-01T11:59:00Z".into(),
+                sample: DefinitionPayload::sql_with_grammar(sql, clickhouse.grammar()),
+                executions: 4,
+                failures: 0,
+                elapsed_ms: 4_000,
+                max_ms: 1_000,
+                rows_read: 0,
+                bytes_read: 0,
+                rows_returned: 0,
+            })
+        });
+        let queries = texts.map(|(family, _)| super::NativeQueryIdentity {
+            query_id: family.into(),
+            qualifiers: [("node".into(), "node-a".into()), ("database".into(), "shop".into())].into(),
+        });
+        let name = points[0].source_name();
+        let source = CollectionDescription {
+            target: DatabaseIdentity::server(clickhouse.id(), "shop", "db.invalid", 8443, Some("node-a".into())).into(),
+            partition: SourcePartition::Target,
+            source: CLICKHOUSE_OPERATIONAL_SOURCE.into(),
+            continuity: SourceContinuity::Unverified,
+            observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
+                dataset: SnapshotDataset::Operational,
+                observed_from: REPORT.into(),
+                observed_until: "2020-01-01T12:04:01Z".into(),
+                records: 2,
+                sources: vec![StateSourceCoverage::collected(name.into(), 2)],
+            }),
+        };
+        let rows = points.map(|point| {
+            let key = point.identity().key().unwrap();
+            let fact = ClickhouseFact::Observation(Box::new(point)).into();
+            TelemetryRecord::Operational(crate::Observation::engine_sample(name, key, fact))
+        });
+        let families = [EvidenceFamily::OperationalSamples];
+        let capture = ReadOnlyFixture::capture_selected(source, rows.into(), 1, REPORT, &families).await;
+        let original = capture.verified_original().unwrap();
+        let history = original.source().counted_history().unwrap().population;
+        let recorded = Recorded { original: &original, definitions: None, history: &history };
+        let engine = RetainedAccess::resolve(&roster, clickhouse.id()).unwrap();
+        let pipeline = crate::analysis::Pipeline::builtin();
+        for (at, (query, (_, sql))) in queries.into_iter().zip(texts).enumerate() {
+            let opened = heavy(vec![query.clone()]);
+            let (_, found) = recorded.in_report(&opened, engine, ranking(&pipeline, engine)).unwrap().unwrap();
+            assert_eq!(found.measured, Some(original.reference(at).unwrap()));
+            let text = found.text.unwrap();
+            assert_eq!((text.identity, text.sql.whole_text()), (query, Some(sql)));
+        }
     }
 
     /// One record can carry the counters of up to a hundred statements.

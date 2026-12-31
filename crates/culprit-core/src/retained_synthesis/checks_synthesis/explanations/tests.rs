@@ -16,6 +16,7 @@ use culprit_protocol::{
 mod blocking;
 mod broken_parts;
 mod log_rate;
+mod slower_statement;
 mod thread_pool;
 
 fn opening(first: &NativeProjection<'_>) -> DiagnosticEpisode {

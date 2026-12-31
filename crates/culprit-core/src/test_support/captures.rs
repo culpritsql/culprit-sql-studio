@@ -7,6 +7,10 @@ use crate::telemetry::{
 #[path = "../../../../tests/support/capture_fixtures/yugabyte_nodes.rs"]
 pub(crate) mod yugabyte_nodes;
 
+#[allow(dead_code, reason = "The tests of the collector and of Workspace also use its other readings")]
+#[path = "../../../../tests/support/capture_fixtures/mysql_digest.rs"]
+pub(crate) mod mysql_digest;
+
 type Original = (CollectionDescription, Vec<TelemetryRecord>);
 
 /// A complete follow-up inventory has its own identity and retains the original scope.
