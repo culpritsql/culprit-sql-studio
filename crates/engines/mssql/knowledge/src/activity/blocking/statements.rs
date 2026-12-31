@@ -26,16 +26,15 @@ pub const SOURCE: &str = "mssql-blocking-statements";
 pub(crate) fn accepts_focus<N: RequestSession, L: ActivityLock>(
     focus: &ActivityRequestFocus<RequestPoint<N, L>>,
 ) -> bool {
-    focus.target.database().is_some()
-        && validate_blocking_focus(
-            focus.is_blocking_focus(),
-            &focus.source,
-            &focus.target,
-            focus.original.has_session_generation_authority_for_profile(&culprit_mssql_portable::PROFILE),
-            focus.database_writable,
-            &focus.partition,
-        )
-        .is_ok()
+    validate_blocking_focus(
+        focus.is_blocking_focus(),
+        &focus.source,
+        &focus.target,
+        focus.original.has_session_generation_authority_for_profile(&culprit_mssql_portable::PROFILE),
+        focus.database_writable,
+        &focus.partition,
+    )
+    .is_ok()
 }
 
 pub(crate) fn accepts<N: RequestSession, L: ActivityLock>(

@@ -1,6 +1,7 @@
 //! Read one cache layout, carry its statement witnesses and qualify the same physical owner at EOF.
 use crate::plan_cache::runtime::CachedStatementIdentity;
 use crate::{
+    activity::reads::census_scope::CensusScope,
     dataset::LocalResourceRead,
     local_source::Context,
     plan_capture::{
@@ -46,7 +47,13 @@ impl CacheAuthority {
             Self::AzureDatabase => owner.require_azure(),
         }
     }
-    fn check_rows(self, rows: &[NativeRow], owner: &Context) -> Result<()> {
+    /// `database` is the one that a row has to be of. A question about a whole server names it with each statement.
+    fn check_rows(
+        self,
+        rows: &[NativeRow],
+        owner: &Context,
+        database: impl Fn(&NativeRow) -> Result<u32>,
+    ) -> Result<()> {
         if matches!(self, Self::StatementFrame) {
             for row in rows {
                 crate::plan_cache::reads::cached_statements::acquisition_frame::require_role(
@@ -54,7 +61,7 @@ impl CacheAuthority {
                     owner.activity.writable,
                 )?;
                 let database_id = crate::row::code::<u32>(row, "database_id")?;
-                if database_id != owner.database_id {
+                if database_id != database(row)? {
                     return Err(CollectionStop::SourceChanged.error());
                 }
             }
@@ -103,6 +110,10 @@ pub trait CacheRecipe: Send + Sync {
     fn records_role() -> bool;
     /// The name of a row that the cache can have twice. A question names each of its statements once.
     fn counted_statement(row: &mut Self::Row) -> Option<&mut CachedStatementIdentity>;
+    /// The database that the question names for this row. `None` if the read has no question.
+    fn asked_database(&self, _: &NativeRow, _: &Self::Layout) -> Result<Option<u32>> {
+        Ok(None)
+    }
     /// Whether it can answer for these statements alone.
     fn answers(_: &CacheSelection) -> bool {
         false
@@ -146,6 +157,8 @@ fn is_pressure(error: &culprit_model::Error) -> bool {
 }
 struct ObservedCache<L> {
     owner: Context,
+    scope: CensusScope,
+    target: CollectionTarget,
     layout: Option<L>,
     unread_counts: Vec<UnreadCount>,
     /// Another statement follows one that ended.
@@ -186,13 +199,18 @@ impl<D: CacheRecipe> crate::session::StreamDeclaration for CacheCapture<D> {
         }
         let owner = Context::read(io, &self.host, self.port).await?;
         match &self.focus {
-            Some(focus) => owner.require_place(&focus.owner)?,
+            Some(focus) => owner.require_source(&focus.owner)?,
             None => D::AUTHORITY.admit(&owner)?,
         }
         self.recipe.require_platform(&owner)?;
-        let context = owner.completed(&owner)?;
+        let scope = match &self.focus {
+            Some(focus) => CensusScope::from_subject(&focus.owner.subject())?,
+            None => CensusScope::Database,
+        };
+        let context = scope.native_context(&owner, &owner)?;
         if let Some(CacheFocus { selected: CacheSelection::Statements(statements), .. }) = &self.focus
-            && statements.iter().any(|statement| statement.database_id != owner.database_id)
+            && let Some(connected) = scope.only_database(owner.database_id)
+            && statements.iter().any(|statement| statement.database_id != connected)
         {
             // This database would answer that it doesn't have the statement, and another one may have it.
             return Err(invalid_data());
@@ -202,8 +220,15 @@ impl<D: CacheRecipe> crate::session::StreamDeclaration for CacheCapture<D> {
         }
         admit(io, &owner).await?;
         let layout = self.recipe.layout(io, &self.budget, self.focus.as_ref().map(|focus| &focus.selected)).await?;
-        self.observed =
-            Some(ObservedCache { owner, layout, unread_counts: Vec::new(), goes_on: false, twins: Twins::default() });
+        self.observed = Some(ObservedCache {
+            owner,
+            scope,
+            target: context.target.clone(),
+            layout,
+            unread_counts: Vec::new(),
+            goes_on: false,
+            twins: Twins::default(),
+        });
         Ok(CacheHeader { context })
     }
 
@@ -220,14 +245,14 @@ impl<D: CacheRecipe> crate::session::StreamDeclaration for CacheCapture<D> {
         }
     }
     fn decode(&mut self, rows: &[NativeRow]) -> Result<Vec<D::Row>> {
-        let ObservedCache { owner, layout, unread_counts, twins, .. } =
+        let ObservedCache { owner, target, layout, unread_counts, twins, .. } =
             self.observed.as_mut().ok_or_else(invalid_data)?;
         let layout = layout.as_mut().ok_or_else(invalid_data)?;
         D::AUTHORITY
             .check_rows(rows, owner, |row| Ok(self.recipe.asked_database(row, layout)?.unwrap_or(owner.database_id)))?;
         self.recipe.observe_batch(rows, layout)?;
         let partition = if self.focus.is_some() { SourcePartition::Target } else { owner.source_partition()? };
-        let origin = || PlanInputOrigin::OriginalCapture { target: &target, partition: &partition };
+        let origin = || PlanInputOrigin::OriginalCapture { target, partition: &partition };
         let mut kept = Vec::with_capacity(rows.len());
         for mut row in decode_rows(rows, unread_counts, |row| self.recipe.decode(row, layout, origin()))? {
             if self.recipe.keep(&row, layout)? {
@@ -258,7 +283,7 @@ impl<D: CacheRecipe> crate::session::StreamDeclaration for CacheCapture<D> {
         if !is_same {
             return Ok(SnapshotRecheck::changed());
         }
-        let context = before.completed(&after)?;
+        let context = original.scope.native_context(before, &after)?;
         let initial = before.completed(before)?;
         let hidden = before.hides(&after, &[], &context.partition)?;
         match &self.focus {

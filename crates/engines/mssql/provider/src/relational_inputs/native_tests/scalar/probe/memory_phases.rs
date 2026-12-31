@@ -8,7 +8,7 @@ use crate::{
     value::Rec,
 };
 use culprit_model::{Error, ErrorCode, Result, plan::DefinitionPayload};
-use culprit_mssql_knowledge::session::SqlServerSession;
+use culprit_mssql_knowledge::{activity::reads::census_scope::CensusScope, session::SqlServerSession};
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 use serde::Serialize;
 use serde_json::json;
@@ -314,7 +314,7 @@ impl Probe {
             let mut spans = Vec::new();
             let outcome = AssertUnwindSafe(async {
                 let first = reader.query_count();
-                let observed = reader.observe_memory().await;
+                let observed = reader.observe_memory(CensusScope::Database).await;
                 spans.push(PhaseSpan {
                     phase: MemoryPhase::ObservationContextLayoutAndGrants,
                     first_exclusive: first,
@@ -330,7 +330,7 @@ impl Probe {
                 });
                 enriched?;
                 let first = reader.query_count();
-                let verified = reader.verify_memory_context(&frame.owner).await;
+                let verified = reader.verify_memory_context(&frame.owner, &frame.scope).await;
                 spans.push(PhaseSpan {
                     phase: MemoryPhase::FinalContext,
                     first_exclusive: first,

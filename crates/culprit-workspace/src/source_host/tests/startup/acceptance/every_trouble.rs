@@ -11,7 +11,7 @@ use crate::registry;
 use crate::source_host::tests::startup::{
     investigation_case::{GENERAL, after_the_counters_of_requests, columns, general},
     live_plan, parallel_tasks,
-    scripted_server::{Answers, COMPILE_QUEUE, Reply, RunsOn, SLOW_MS, Script, text, with},
+    scripted_server::{Answers, COMPILE_QUEUE, Reply, RunsOn, SLOW_MS, Script, over, text, with},
 };
 use culprit_clickhouse_provider::troubles as clickhouse;
 use culprit_core::telemetry::RecipeAdmission;
@@ -71,7 +71,7 @@ fn is_asked_by_itself(engine: &EngineId, read: &str) -> bool {
 
 /// The reads that no standard schedule has, as far as a proof is written for what they show. Its test runs as soon as the
 /// read is approved, and not before.
-const NOT_APPROVED: &[&str] = &["mssql.instance-activity"];
+const NOT_APPROVED: &[&str] = &[];
 
 /// Whether the test of what this read shows has nothing to do yet. The log then says so.
 fn waits_for_its_approval(engine: &EngineId, kind: &str, read: &str) -> bool {
@@ -215,7 +215,7 @@ fn polled_in(session: i64, kind: &'static str, ms: i64) -> Server {
 }
 
 fn its_memory(server: &Server, _: &[SqlParameter], now: DateTime<Utc>) -> Vec<Reply> {
-    let session = server.waits[0][0].session;
+    let session = server.waits.iter().flatten().next().unwrap().session;
     let request = server.found(session, now).unwrap();
     let began = columns(&request).into_iter().find(|(name, _)| *name == "request_generation").unwrap().1;
     let grant = with(&memory::fixture::row(), &columns(&request));
@@ -302,17 +302,9 @@ impl Caused {
         self.in_a_pool(true)
     }
 
+    /// It also hides the operators of a plan and the finished runs. The text of a running request needs neither.
     fn without_a_role(self) -> Self {
-        let mut caused = self.in_a_pool(false);
-        // The text of a running request comes in one statement with the finished runs of its plan, which need the role.
-        caused.who.retain(|who| who != FROM_THE_CACHE);
-        let from_the_cache = format!("\n\n{SUFFERED}\n\n{FROM_THE_CACHE}");
-        for who in &mut caused.who {
-            if let Some(without) = who.strip_suffix(&from_the_cache) {
-                *who = without.to_owned();
-            }
-        }
-        caused
+        self.in_a_pool(false)
     }
 
     async fn tells_its_incident(self) {

@@ -263,11 +263,7 @@ impl<S: ProfileSelection> NativeProfileApproval for OriginalProfile<S> {
             },
             SourceProfileApproval::Builtin { scope, .. } => match scope.as_deref() {
                 Some(RecipeCostScope::RecordedExecution(_)) => false,
-                Some(RecipeCostScope::Activity(scope)) => {
-                    context.has_qualified_local_owner()
-                        && context.database_writable.is_some()
-                        && is_run_of(scope, context)
-                }
+                Some(RecipeCostScope::Activity(scope)) => serves_poll(scope, context),
                 Some(RecipeCostScope::NativeRead(scope)) => scope.is_place_of(context),
                 Some(RecipeCostScope::SharedResource { target, partition, .. }) => {
                     context.has_qualified_local_owner()
@@ -291,6 +287,21 @@ impl<S: ProfileSelection> NativeProfileApproval for OriginalProfile<S> {
             },
         }
     }
+}
+
+/// Whether a follow-up reaches what the poll saw: the same database or the same server, in the same run. A database says
+/// whether it takes writes. A server has databases of both kinds, so nobody knows that of it.
+fn serves_poll<Source>(scope: &DiagnosticScope<Source>, context: &NativeReadContext) -> bool {
+    let is_answering = match &context.target {
+        CollectionTarget::Database(_) => context.database_writable.is_some(),
+        CollectionTarget::Shared(server) => {
+            server.kind == SharedResourceKind::Instance
+                && context.database_writable.is_none()
+                && serves_shared(server, &context.partition)
+        }
+        CollectionTarget::ConfiguredConnection(_) => false,
+    };
+    is_answering && context.has_qualified_local_owner() && is_run_of(scope, context)
 }
 
 /// Whether the server answers that the case is about, in the same run.
@@ -321,9 +332,16 @@ impl<S: ProfileSelection> std::fmt::Debug for SourceProfileAdmission<S> {
 
 #[cfg(test)]
 mod tests {
-    use super::serves_shared;
-    use culprit_model::{EngineId, NativeIdentity, identity::SharedResourceIdentity, identity::SharedResourceKind};
-    use culprit_protocol::SourcePartition;
+    use super::{serves_poll, serves_shared};
+    use culprit_model::{
+        DatabaseIdentity, EngineId, MeasurementScope, NativeIdentity, identity::SharedResourceIdentity,
+        identity::SharedResourceKind,
+    };
+    use culprit_protocol::{
+        CollectionTarget, NativeReadContext, SourcePartition,
+        activity::ActivityPopulation,
+        diagnostic_scope::{DiagnosticPopulation, DiagnosticScope},
+    };
 
     fn owner(kind: SharedResourceKind) -> SharedResourceIdentity {
         SharedResourceIdentity {
@@ -350,6 +368,86 @@ mod tests {
             (SharedResourceKind::Node, process(SharedResourceKind::Node), false),
         ] {
             assert_eq!(serves_shared(&owner(kind), &partition), allowed, "{kind:?} {partition:?}");
+        }
+    }
+
+    #[test]
+    fn a_followup_reaches_the_same_run_of_what_the_poll_saw_and_only_a_database_has_a_role() {
+        let server = owner(SharedResourceKind::Instance);
+        let another = SharedResourceIdentity { native: NativeIdentity::new("another"), ..server.clone() };
+        let pool = owner(SharedResourceKind::Pool);
+        let run = |member: &SharedResourceIdentity, start: Option<&str>| SourcePartition::InstanceLocal {
+            member: Some(member.clone()),
+            epoch: start.map(Into::into),
+        };
+        let everybody = |resource: &SharedResourceIdentity| CollectionTarget::Shared(resource.clone());
+        let app = |name| DatabaseIdentity::server(EngineId::from_static("fixture"), name, "server", 1433, None);
+        let app = |name| CollectionTarget::Database(app(name));
+        // The poll and the follow-up see the same, except where a case says what was polled.
+        let served = |polled: Option<(CollectionTarget, SourcePartition)>, target, partition, database_writable| {
+            let at = String::from("2026-12-30T10:00:00Z");
+            let context = NativeReadContext {
+                target,
+                partition,
+                observed_from: at.clone(),
+                observed_until: at,
+                database_writable,
+            };
+            let (target, partition) = polled.unwrap_or_else(|| (context.target.clone(), context.partition.clone()));
+            let scope = DiagnosticScope::<()> {
+                native_epoch: partition.native_epoch().map(Into::into),
+                target,
+                partition,
+                source: "sessions".into(),
+                population: DiagnosticPopulation::Activity {
+                    population: ActivityPopulation::UserSessionsCurrentRequestsAndBlockers,
+                },
+                measurement_scope: MeasurementScope::Server,
+                only_writer: false,
+                hidden_start: None,
+            };
+            serves_poll(&scope, &context)
+        };
+        let here = run(&server, Some("start"));
+        for (what, polled, target, partition, writable, allowed) in [
+            ("a server", None, everybody(&server), here.clone(), None, true),
+            ("a server that hides its start", None, everybody(&server), run(&server, None), None, false),
+            ("a server that nobody names", None, everybody(&server), SourcePartition::Target, None, false),
+            ("the process of another server", None, everybody(&server), run(&another, Some("start")), None, false),
+            (
+                "a server that has restarted",
+                Some((everybody(&server), run(&server, Some("earlier")))),
+                everybody(&server),
+                here.clone(),
+                None,
+                false,
+            ),
+            (
+                "a server for a poll of one database",
+                Some((app("app"), here.clone())),
+                everybody(&server),
+                here.clone(),
+                None,
+                false,
+            ),
+            ("a server that is said to take writes", None, everybody(&server), here.clone(), Some(true), false),
+            ("a server that is said to take none", None, everybody(&server), here.clone(), Some(false), false),
+            ("a pool by name", None, everybody(&pool), SourcePartition::Target, None, false),
+            ("a pool in its own process", None, everybody(&pool), run(&pool, Some("start")), None, false),
+            ("a database that takes writes", None, app("app"), here.clone(), Some(true), true),
+            ("a replica of a database", None, app("app"), here.clone(), Some(false), true),
+            ("a database without a role", None, app("app"), here.clone(), None, false),
+            ("another database", Some((app("other"), here.clone())), app("app"), here.clone(), Some(true), false),
+            (
+                "a database for a poll of its server",
+                Some((everybody(&server), here.clone())),
+                app("app"),
+                here,
+                Some(true),
+                false,
+            ),
+        ] {
+            assert_eq!(served(polled, target, partition, writable), allowed, "{what}");
         }
     }
 }

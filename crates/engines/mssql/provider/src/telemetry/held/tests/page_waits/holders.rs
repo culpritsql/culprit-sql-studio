@@ -37,7 +37,7 @@ pub(super) fn holder_lookup(captured: &PagePopulationRead) -> HolderLookup {
         key: page.key().unwrap(),
         address: page.observed_address.unwrap(),
         task: page.task_wait.clone().unwrap(),
-        target: page.target.clone().unwrap(),
+        target: Some(page.target.clone().unwrap()),
         original_observed_until: page.observed_until.clone(),
     }
 }

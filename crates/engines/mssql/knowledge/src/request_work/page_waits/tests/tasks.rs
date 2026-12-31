@@ -150,3 +150,32 @@ fn a_look_at_one_waiter_takes_neither_its_parallel_tasks_nor_another_waiter() {
     earlier.observed_from = "2026-11-13T10:00:59Z".into();
     assert!(!result.accepts_observation(&earlier));
 }
+
+#[test]
+fn the_tasks_of_a_request_are_asked_about_only_where_it_was_seen_at_work() {
+    use crate::{
+        activity::MssqlActivityPoint,
+        request_work::participant::MssqlRequestFocus,
+        test_support::page_waits::{identified_request, writer},
+    };
+    use culprit_protocol::{NativeReadContext, activity::ActivityRequestFocus};
+
+    let (request, mut context) = (identified_request(), writer().1);
+    (context.observed_from, context.observed_until) =
+        (request.original_observed_at.clone(), request.original_observed_at.clone());
+    let asked = |change: fn(&mut ActivityRequestFocus<MssqlActivityPoint>, &mut NativeReadContext)| {
+        let (mut request, mut context) = (request.clone(), context.clone());
+        change(&mut request, &mut context);
+        assert!(request.is_valid() && context.is_valid());
+        request.is_page_wait_tasks_focus(&context)
+    };
+    assert!(asked(|_, _| ()));
+    assert!(
+        !asked(|request, _| request.original.scope = ActivityScopeBasis::SessionDatabase),
+        "only its session was there"
+    );
+    let without_role = asked(|request, context| {
+        (request.database_writable, context.database_writable) = (None, None);
+    });
+    assert!(!without_role, "nobody knows which copy of the database it was");
+}

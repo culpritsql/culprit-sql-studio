@@ -2,7 +2,9 @@ use super::fixture::{locator, plan, ran, row, runs};
 use super::*;
 use crate::rights;
 use crate::row::{Val, replace};
-use culprit_model::Counter;
+use crate::session::scripted::{self, FakeRead, Pinned};
+use culprit_model::{Counter, ErrorCode, error::SourceRefusal};
+use culprit_protocol::CollectionStop;
 
 const LIMITS: Limits = Limits { sql: 4_096, plan: 8_192 };
 
@@ -132,6 +134,18 @@ fn the_question_takes_its_time_and_memory_once() {
     for sorts in ["ORDER BY", "GROUP BY", "DISTINCT", "OVER("] {
         assert!(!runs.contains(sorts) && !of_the_texts.contains(sorts), "{sorts}");
     }
-    assert!(sql.starts_with("DECLARE /* culprit */ @culprit_cache_updateability"));
-    assert!(sql.contains("plan_of.database_id=DB_ID() AND plan_of.sql_handle=b.sql_handle"));
+    assert!(runs.starts_with("DECLARE /* culprit */ @wanted"));
+    assert!(texts.starts_with("DECLARE /* culprit */ @culprit_cache_updateability"));
+    // A handle alone can belong to the same text in another database.
+    assert!(texts.contains("plan_of.database_id=CONVERT(int,SUBSTRING(@P2,"));
+    assert!(texts.contains(" AND plan_of.sql_handle=b.sql_handle"));
+}
+
+/// A question about a whole server names statements of several databases.
+#[test]
+fn the_statement_finds_the_database_of_each_place() {
+    let last = CachedStatementLocator { database_id: 32_767, ..locator() };
+    let asked = parameters(&[locator(), last]).unwrap();
+    assert_eq!(asked[1], SqlParameter::Text("0000732767".into()));
+    assert!(sql(&LIMITS).contains("plan_of.database_id=CONVERT(int,SUBSTRING(@P2,5*b.ordinal+1,5))"));
 }

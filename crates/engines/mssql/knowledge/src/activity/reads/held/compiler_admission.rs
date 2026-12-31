@@ -1,4 +1,5 @@
 //! Reuse the original native owner, request decoder and SQL guard before reading independent gateway context.
+use super::census_scope::CensusScope;
 use super::participants::{Check, RequestState};
 use super::{ActivityReader, RequestLocator, database_context, invalid_data};
 use crate::request_work::compiler::{
@@ -25,9 +26,10 @@ impl<R: SqlServerSession> ActivityReader<R> {
         if RequestLocator::of(origin.work()).is_none() {
             return Err(invalid_data());
         }
-        if origin.database_writable.is_none() {
+        if !origin.is_placed() {
             return Err(CollectionStop::SourceUnavailable.error());
         }
+        let scope = CensusScope::of_request(&origin)?;
         let owner = database_context::initial(self).await?;
         owner.require_run()?;
         if !owner.activity.version()?.supports_optimizer_gateways() {
@@ -51,7 +53,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
                         self.options.identity,
                         self.request_page_server_read_capability,
                     ),
-                    vec![SqlParameter::Integer(1), SqlParameter::Integer(session), SqlParameter::Integer(request)],
+                    [1, session, request, scope.native_parameter()].map(SqlParameter::Integer).to_vec(),
                 )
                 .await?;
             if !owner.matches_frame(&frame.context) || frame.records.len() > 1 {

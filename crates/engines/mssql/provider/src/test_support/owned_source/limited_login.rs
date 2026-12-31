@@ -10,7 +10,7 @@ use culprit_model::Result;
 use std::sync::Arc;
 
 /// `dev/smoke-providers.py` creates it on every fixture.
-const LOGIN: &str = "smoke_reader";
+pub(crate) const LOGIN: &str = "smoke_reader";
 const HELD: &str = "SELECT /* culprit fixture */
  CASE WHEN ISNULL(HAS_PERMS_BY_NAME(NULL,NULL,'VIEW SERVER PERFORMANCE STATE'),HAS_PERMS_BY_NAME(NULL,NULL,'VIEW SERVER STATE'))=1
  THEN 1 ELSE 0 END AS server_state,
@@ -36,6 +36,16 @@ pub enum LoginChange {
 /// After [`LoginChange::LetReadItsDatabase`].
 pub const ON_ITS_DATABASE: [&str; 2] = ["VIEW DATABASE STATE", "SHOWPLAN"];
 
+/// The same connection for the restricted login instead of the administrator.
+pub(crate) fn signs_in(mut connection: tiberius::Config) -> tiberius::Config {
+    let of_the_fixture = |name| std::env::var(name).expect("the restricted login of the fixture");
+    connection.authentication(tiberius::AuthMethod::sql_server(
+        of_the_fixture("CULPRIT_SMOKE_LIMITED_USER"),
+        of_the_fixture("CULPRIT_SMOKE_LIMITED_PASSWORD"),
+    ));
+    connection
+}
+
 impl LoginChange {
     /// Only a session in master can change what a login may do on the server.
     fn database(self, fixture: &OwnedSourceFixture) -> &str {
@@ -45,7 +55,7 @@ impl LoginChange {
         }
     }
 
-    fn sql(self) -> String {
+    pub(crate) fn sql(self) -> String {
         let on_its_database = ON_ITS_DATABASE.join(",");
         let change = match self {
             Self::LetMonitor => on_the_server("GRANT", "TO"),

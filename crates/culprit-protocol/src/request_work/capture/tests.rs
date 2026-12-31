@@ -137,3 +137,21 @@ fn a_list_of_requests_is_whole_only_from_a_server_that_names_itself_and_its_run(
     assert!(read(None, false, true) && read(Some("started"), false, true));
     assert!(!read(Some("started"), true, false), "another copy of the database answered");
 }
+
+/// Work of a server that is shown as that of a database would count against somebody who has nothing to do with it.
+#[test]
+fn an_answer_is_about_the_server_only_if_the_question_was() {
+    use crate::activity::focused_requests::{Point, named_request, request_of_a_server};
+    let accepts = |focus: Option<ActivityRequestFocus<Point>>, membership, scope| {
+        let focus = focus.map(Box::new);
+        let result = FocusedRequestResult { focus, database_writable: None, binding: Matched, membership };
+        result.accepts_sample("work", crate::ObservedSample::plain(&"work".into(), "51", scope))
+    };
+    let (of_a_database, of_a_server) = (|| Some(named_request(true)), || Some(request_of_a_server("started")));
+    assert!(accepts(None, Observed, MeasurementScope::Database));
+    assert!(accepts(of_a_database(), Observed, MeasurementScope::Database));
+    assert!(!accepts(of_a_database(), Observed, MeasurementScope::Server));
+    assert!(accepts(of_a_server(), Observed, MeasurementScope::Server));
+    assert!(!accepts(of_a_server(), Observed, MeasurementScope::Database));
+    assert!(!accepts(of_a_database(), NotObserved, MeasurementScope::Database), "nobody saw it");
+}

@@ -10,7 +10,7 @@ use crate::{
     ActivitySnapshotDescription, DiagnosticCaptureRef, NativeReadContext, request_work::FocusedRequestOutcome,
 };
 use culprit_model::{
-    ActivityScopeBasis, ObservationBounds,
+    ObservationBounds,
     error::ErrorCode,
     identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
 };
@@ -133,11 +133,7 @@ impl<N: RequestSession, L: ActivityLock> ActivityBlockingFocusResult<RequestPoin
         row.is_valid()
             && self.membership == FocusedRequestMembership::Observed
             && if row.key == self.focus.original.key {
-                self.focus.original.work().goes_on_as(row.work())
-                    && self.focus.target.database().is_some_and(|database| {
-                        matches!(row.scope, ActivityScopeBasis::RequestDatabase | ActivityScopeBasis::SessionDatabase)
-                            && row.database.as_deref() == Some(database.database.as_str())
-                    })
+                self.focus.original.work().goes_on_as(row.work()) && self.focus.keeps_its_subject(row)
             } else {
                 true
             }
@@ -229,3 +225,6 @@ where
         })
     }
 }
+
+#[cfg(test)]
+mod tests;

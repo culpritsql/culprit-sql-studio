@@ -9,5 +9,10 @@ pub(crate) fn is_searched_for_incidents(
     read: &str,
     answer: &CollectionDescription,
 ) -> Option<bool> {
-    questions.opening_reads().contains_key(read).then(|| eligible_source(answer, None).unwrap())
+    questions.opening_reads().contains_key(read).then(|| reaches_an_incident(answer))
+}
+
+/// Whether the collector gives the answer to an open incident, or looks in it for a new one.
+pub(crate) fn reaches_an_incident(answer: &CollectionDescription) -> bool {
+    eligible_source(answer, None).unwrap()
 }

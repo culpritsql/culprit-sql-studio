@@ -277,7 +277,7 @@ fn focus(original: &PageWriterFixture, page: &PageWaitObservation, task: MssqlPa
         page: reference(&pages, &original.page_rows[0], 0),
         address: page.observed_address.unwrap(),
         task,
-        target: page.target.clone().unwrap(),
+        target: Some(page.target.clone().unwrap()),
         original_observed_until: page.observed_until.clone(),
     };
     assert!(focus.matches_page(&original.page_source, page, &focus.page));

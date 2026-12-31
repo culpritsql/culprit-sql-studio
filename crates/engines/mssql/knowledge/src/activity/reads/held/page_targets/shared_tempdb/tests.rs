@@ -83,7 +83,7 @@ async fn a_server_that_refuses_its_start_time_lacks_a_right_for_its_tempdb_pages
     says_the_right(context::initial_shared_focus(&mut reader, &resource, &run).await.err().unwrap());
     assert_eq!(reader.query_count(), 3);
     // The right can also go while the read runs.
-    let mut scripted = replies();
+    let mut scripted = replies_about_a_server();
     scripted[11] = refused();
     says_the_right(native_reader(scripted).capture_shared_tempdb_page_wait_targets(&resource).await.err().unwrap());
 }

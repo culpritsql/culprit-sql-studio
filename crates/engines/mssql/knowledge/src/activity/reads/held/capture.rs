@@ -94,7 +94,7 @@ impl PendingActivityFrame {
         profile: Option<super::ActivityApproval>,
     ) -> Result<Self> {
         let census_scope = reader.census_scope.clone();
-        if !matches!(&projection, MetadataProjection::Census) && !census_scope.is_database() {
+        if matches!(&projection, MetadataProjection::Standard) && !census_scope.is_database() {
             return Err(crate::row::invalid_data());
         }
         let before = if let Some(profile) = &profile {
@@ -192,7 +192,7 @@ impl PendingActivityFrame {
         let action_context = if authority == ActivityAuthorityPolicy::AdministrativeCandidates {
             match (&before.context, &after.context) {
                 (Some(before), Some(after)) => {
-                    let context = before.completed(after)?;
+                    let context = census_scope.native_context(before, after)?;
                     (before.is_qualified() && after.is_qualified()).then_some(context)
                 }
                 _ => None,

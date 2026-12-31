@@ -7,6 +7,7 @@ use crate::activity::reads::held::database_context::fixture::epoch_fields;
 use crate::activity::reads::held::{IdentityDetail, ReadOptions, telemetry::statements::request_budget};
 use crate::instance::fixture::{azure_metadata, epoch, metadata};
 use crate::local_source::Context;
+use crate::plan_cache::runtime::CachedStatementIdentity;
 use crate::request_work::MssqlCurrentPlanUnavailable;
 use crate::request_work::original::{
     MssqlCurrentRequestPlan, MssqlCurrentRequestWork, MssqlCurrentRequestWorkObservation, MssqlRunsMissing,
@@ -530,4 +531,37 @@ async fn a_count_that_can_not_be_right_costs_only_itself_and_only_in_an_answer_t
     rows.drain(4..8);
     let read = read_native(rows, &origin).await.0.unwrap();
     assert!(read.observations.is_empty() && read.coverage.unread_counts.is_empty());
+}
+
+/// The plan cache keeps the runs of other plans and other statements too.
+#[tokio::test]
+async fn the_finished_runs_of_another_plan_or_statement_are_never_taken_for_those_of_the_request() {
+    let origin = native_origin().await;
+    for column in ["plan_handle", "sql_handle"] {
+        let mut rows = replies();
+        rows[7] = Ok(vec![replace(&finished_runs(4), &[(column, Val::Text("0xEEFF".into()))])]);
+        let (read, mut reader) = read_native(rows, &origin).await;
+        assert_eq!(CollectionStop::from_error(&read.err().unwrap()), CollectionStop::SourceChanged, "{column}");
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    }
+}
+
+/// The counters of the cache belong to a statement only through both of its handles.
+#[tokio::test]
+async fn finished_runs_without_the_names_of_the_statement_are_refused() {
+    let read = read_native(replies(), &native_origin().await).await.0.unwrap();
+    let MssqlCurrentRequestPlan::Observed { context, observed_from, observed_until, plan } = &work(&read).current_plan
+    else {
+        panic!("a statement with a finished run")
+    };
+    let valid = |change: fn(&mut CachedStatementIdentity)| {
+        let mut context = context.clone();
+        change(&mut context.identity);
+        assert!(context.is_valid(), "zeros are a handle, and they name nothing");
+        let (observed_from, observed_until, plan) = (observed_from.clone(), observed_until.clone(), plan.clone());
+        MssqlCurrentRequestPlan::Observed { observed_from, observed_until, context, plan }.is_valid()
+    };
+    assert!(valid(|_| ()));
+    assert!(!valid(|statement| statement.plan_handle = "0x00".into()));
+    assert!(!valid(|statement| statement.sql_handle = "0x00".into()));
 }

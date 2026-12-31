@@ -3,7 +3,7 @@
 use culprit_mssql::catalog::reads::table_memory::TableMemory;
 use culprit_mssql::operations::table_memory::{self, MssqlTableMemory, TableMemoryCoverage};
 
-use super::{Captured, OwnedCaptures};
+use super::{Captured, OwnedCaptures, smaller_login::tells_a_smaller_login};
 use crate::mssql::telemetry::*;
 use culprit_model::error::{Error, Result};
 use culprit_model::error_detail::CollectionStop;
@@ -30,6 +30,7 @@ async fn owned_selected_table_memory_is_real_factory_data_and_old_object_identit
     let transfer = AssertUnwindSafe(async {
         let target = command.create(&cancellation).await?;
         let original = capture(&mut captures, &cancellation, &target).await?;
+        tells_a_smaller_login("mssql.table-memory", &mut captures, &original).await?;
         let replacement = command.recreate(&cancellation).await?;
         if replacement == target {
             return Err(invalid_data());

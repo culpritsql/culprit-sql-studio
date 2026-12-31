@@ -19,6 +19,9 @@ pub const REQUEST_GROUP: &str = "request_group_id";
 /// SQL Server's own sessions have this column. The first statement lists their requests, but not them.
 pub const OF_THE_SERVER: &str = "session_of_the_server";
 
+/// The part of a poll's last statement that picks the sessions of the roster. Its rows say what the poll was about.
+pub const SHOWS_THEM: &str = "WHERE SUBSTRING(@P3,s.session_id,1)='1'";
+
 /// Whether this is the first statement of a poll.
 pub fn asks_who_is_there(sql: &str) -> bool {
     sql.starts_with(&format!("DECLARE /* culprit */ @{AT}"))
@@ -44,7 +47,7 @@ pub fn poll(rows: Vec<NativeRow>) -> Answers {
     vec![
         (&["DECLARE /* culprit */ @native_observed_at"], vec![of(&rows)]),
         (&["AS memory_grants"], vec![query_memory::fixture::answer("")]),
-        (&["WHERE SUBSTRING(@P3,s.session_id,1)='1'"], rows),
+        (&[SHOWS_THEM], rows),
     ]
 }
 

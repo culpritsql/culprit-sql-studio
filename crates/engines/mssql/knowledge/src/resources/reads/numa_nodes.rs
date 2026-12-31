@@ -70,6 +70,7 @@ impl OwnRead for NumaNodes {
     const SELECTS: Selects = Selects::Dataset(DatasetFields::Native(MssqlDataset::NumaNodes));
     const SOURCES: &'static [&'static str] = &[MSSQL_CPU_NODES_SOURCE, MSSQL_MEMORY_NODES_SOURCE];
     const READER: Reader = Reader::Processors;
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Any;
 }
 
 impl FillsDataset for NumaNodes {

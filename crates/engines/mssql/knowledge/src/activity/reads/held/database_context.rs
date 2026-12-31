@@ -1,5 +1,5 @@
 //! Activity and page lookups reuse the shared native source authority without creating another reader.
-use super::{ActivityContext, ActivityReader};
+use super::{ActivityContext, ActivityReader, IdentityDetail};
 pub use crate::local_source::{Context, Detail};
 use crate::row::NativeRow;
 use crate::session::SqlServerSession;
@@ -44,12 +44,18 @@ pub async fn read_initial<R: SqlServerSession>(
     reader: &mut ActivityReader<R>,
     detail: Detail,
 ) -> Result<(Context, NativeRow)> {
-    let result =
-        crate::local_source::read_initial(&mut reader.io, &reader.host, reader.port, reader.options.identity, detail)
-            .await?;
+    read_initial_as(reader, reader.options.identity, detail).await
+}
+
+/// The first proof of the source. From it the reader knows what this release can be asked.
+pub async fn read_initial_as<R: SqlServerSession>(
+    reader: &mut ActivityReader<R>,
+    identity: IdentityDetail,
+    detail: Detail,
+) -> Result<(Context, NativeRow)> {
+    let result = crate::local_source::read_initial(&mut reader.io, &reader.host, reader.port, identity, detail).await?;
     let observed = &result.0.activity;
     reader.request_page_server_read_capability = observed.request_page_server_read_capability;
-    reader.statement_names = crate::activity::reads::session_context::has_statement_names(observed.major);
     Ok(result)
 }
 pub async fn read_again<R: SqlServerSession>(

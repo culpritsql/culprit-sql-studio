@@ -2,7 +2,7 @@
 //! continuous page identity, an allocation's origin or the request that owns a transient latch.
 pub mod budget;
 pub mod busy_page;
-use super::participant::RequestObservation;
+use super::{participant::RequestObservation, works_there};
 use crate::catalog::index_operations::MssqlIndexOperations;
 use crate::reads::ReadRow;
 use culprit_model::{
@@ -330,10 +330,13 @@ impl PageIndexOperations {
         bounds: &ObservationBounds,
     ) -> bool {
         let Some(address) = observation.observed_address else { return false };
-        if observation.request.scope() != ActivityScopeBasis::RequestDatabase {
+        if !works_there(observation.request.scope()) {
             return false;
         }
         let Self::Observed { observed_at, counters, partition_id, object, relation } = self else { return true };
+        if observation.request.scope() != ActivityScopeBasis::RequestDatabase {
+            return false;
+        }
         let identity = &counters.identity;
         counters.is_valid()
             && identity.database_id == address.database_id
@@ -677,10 +680,10 @@ impl<Request: PageWaitRequest> PageWaitObservation<Request> {
             && (self.resolution == PageWaitResolution::ObservedAtBothBounds) == self.target.is_some()
             && self.target.as_ref().is_none_or(|target| {
                 target.is_valid()
-                    && self.request.scope() == ActivityScopeBasis::RequestDatabase
+                    && works_there(self.request.scope())
                     && self.observed_address.as_ref().is_some_and(|address| address.matches_header(&target.header))
                     && match &target.scope {
-                        PageTargetScope::RequestDatabase => true,
+                        PageTargetScope::RequestDatabase => self.request.scope() == ActivityScopeBasis::RequestDatabase,
                         PageTargetScope::SharedResource { context } => {
                             let Some(shared) = ObservationBounds::new(&context.observed_from, &context.observed_until)
                             else {

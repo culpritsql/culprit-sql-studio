@@ -3,6 +3,7 @@
 //! internal `dl` session, and never starts or alters an Extended Events session.
 use crate::capture_recipes::{CaptureLimit, Most::AtMost, Reader, Selects, Uses};
 use crate::database_identity::{self, GovernanceProjection, profile};
+use crate::dataset::PlainSubject;
 use crate::deadlock_history::reads::database as deadlock_session;
 use crate::event_files::{
     self, Log, read_back_to, utc,
@@ -123,6 +124,7 @@ impl OwnRead for NativeFailures {
     const SELECTS: Selects = Selects::Dataset(DatasetFields::NativeFailures);
     const SOURCES: &'static [&'static str] = &[sources::NATIVE_FAILURES.name];
     const READER: Reader = Reader::NativeFailures;
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Any;
 }
 
 impl DeclaredRecipe for DatabaseNativeFailures {
@@ -171,6 +173,7 @@ impl OwnRead for DatabaseNativeFailures {
     const SELECTS: Selects = Selects::Dataset(DatasetFields::NativeFailures);
     const SOURCES: &'static [&'static str] = &[sources::NATIVE_FAILURES.name];
     const READER: Reader = Reader::NativeFailures;
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Any;
 }
 
 impl ReadRow for ForeignRow<MssqlExtendedEventObservation> {
@@ -182,7 +185,7 @@ impl ReadRow for ForeignRow<MssqlExtendedEventObservation> {
         mask: |event, _| event.redact(),
     }]);
     const SHARED: Shared = Shared::Never;
-    const SCOPE: MeasurementScope = MeasurementScope::Server;
+    const SCOPE: fn(&Self) -> MeasurementScope = |_| MeasurementScope::Server;
     fn key(&self) -> Result<String> {
         self.0.key()
     }

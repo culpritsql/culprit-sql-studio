@@ -15,7 +15,6 @@ use culprit_protocol::{
 };
 
 fn participants(request: &CollectionRequest) -> Result<(&ActivityRequestFocus, &AskedChain)> {
-    request.subject.require_database()?;
     let CollectionSelection::Snapshot {
         dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::BlockingStatements)),
         input:
@@ -27,7 +26,7 @@ fn participants(request: &CollectionRequest) -> Result<(&ActivityRequestFocus, &
     else {
         return Err(CollectionStop::InvalidPage.error());
     };
-    if !focus.is_blocking_focus() {
+    if !focus.was_seen_in(&request.subject) || !focus.is_blocking_focus() {
         return Err(CollectionStop::InvalidPage.error());
     }
     Ok((focus, others))

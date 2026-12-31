@@ -32,17 +32,19 @@ type Interpret = fn(&FocusedAnalysisInput<'_>, &DiagnosticCheckpoint) -> Result<
 pub struct FocusedAnalysis {
     interpret: Interpret,
     admits_shared_owner: bool,
+    /// The poll of a whole server saw the request, and the answer comes from the same run of that server.
+    is_from_its_server: bool,
 }
 
 impl FocusedAnalysis {
     fn database(interpret: Interpret) -> Self {
-        Self { interpret, admits_shared_owner: false }
+        Self { interpret, admits_shared_owner: false, is_from_its_server: false }
     }
 
     pub fn admits(&self, target: &CollectionTarget, intent: Option<&DiagnosticInvestigationIntent>) -> bool {
         match target {
             CollectionTarget::Database(_) => true,
-            CollectionTarget::Shared(_) => self.admits_shared_owner && intent.is_some(),
+            CollectionTarget::Shared(_) => self.is_from_its_server || self.admits_shared_owner && intent.is_some(),
             CollectionTarget::ConfiguredConnection(_) => false,
         }
     }
@@ -90,6 +92,27 @@ impl CollectionDescription {
     }
 
     pub(in crate::telemetry) fn focused_analysis(&self) -> Option<FocusedAnalysis> {
+        let is_from_its_server =
+            self.answers_about_a_request_of_its_server() || self.looks_again_at_a_poll_of_its_server();
+        self.interpreted_answer().map(|analysis| FocusedAnalysis { is_from_its_server, ..analysis })
+    }
+
+    fn answers_about_a_request_of_its_server(&self) -> bool {
+        let focus = self.diagnostic_focus();
+        let request = focus.as_ref().and_then(|focus| focus.activity_participant());
+        matches!(self.target, CollectionTarget::Shared(_))
+            && request.is_some_and(|request| request.target == self.target && request.matches_capture_scope(self))
+    }
+
+    /// It asked for more about everybody in a poll and names that one. Whoever loads the poll compares the two servers, so
+    /// this one has to say who it is and since when it runs.
+    fn looks_again_at_a_poll_of_its_server(&self) -> bool {
+        matches!(&self.target, CollectionTarget::Shared(server) if self.partition.epoch_for_member(server).is_some())
+            && self.partition_is_consistent()
+            && self.finds_incidents()
+    }
+
+    fn interpreted_answer(&self) -> Option<FocusedAnalysis> {
         if self.observation.focused_blocking_result().is_some() {
             return Some(FocusedAnalysis::database(blocking));
         }

@@ -105,10 +105,7 @@ impl<'a> CompilerPoint<'a> {
                 waiter.is_valid()
                     && waiter.request.key() == original.actor
                     && original.work().goes_on_as(waiter.request.work())
-                    && original
-                        .target
-                        .database()
-                        .is_some_and(|database| waiter.request.fits_database(&database.database))
+                    && Place::of(original.target).is_some_and(|place| place.holds(&waiter.request))
                     && self.bounds.contains(&waiter.observed_at)
             }
             CompilerInput::Gateway(counters) => {
@@ -155,7 +152,9 @@ impl<'a> CompilerPoint<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::page_waits::writer;
+    use crate::{activity::MssqlActivityPoint, test_support::page_waits::writer};
+    use culprit_model::ActivityScopeBasis;
+    use culprit_protocol::ActivityWaitClass;
 
     const AT: &str = "2099-01-01T00:00:00Z";
 
@@ -172,5 +171,22 @@ mod tests {
         assert!(accepted(true, false, 0) && accepted(false, false, 0));
         assert!(!accepted(false, true, 0), "nobody can wait in a read of another server");
         assert!(CompilerPoint::new(Some(origin), "2000-01-01T00:00:00Z", AT, true, 0).is_none(), "read before it");
+    }
+
+    /// The session of a request can come from a database that the request itself has left.
+    #[test]
+    fn only_the_request_that_was_seen_waiting_in_this_database_waits_for_the_compilers() {
+        let mut focus = writer().0.waiter.participant;
+        focus.original.wait.as_mut().unwrap().class = Some(ActivityWaitClass::CompilationAdmission);
+        let origin = focus.request_origin();
+        let point = CompilerPoint::new(Some(origin), AT, AT, true, 0).unwrap();
+        let waits = |change: fn(&mut MssqlActivityPoint)| {
+            let mut waiter = CompilerWaiterObservation { observed_at: AT.into(), request: focus.original.clone() };
+            change(&mut waiter.request);
+            (waiter.is_valid(), point.accepts(&CompilerInput::Waiter(&waiter)))
+        };
+        assert_eq!(waits(|_| ()), (true, true));
+        assert_eq!(waits(|request| request.database = Some("another".into())), (true, false));
+        assert_eq!(waits(|request| request.scope = ActivityScopeBasis::SessionDatabase), (false, false));
     }
 }

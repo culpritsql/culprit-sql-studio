@@ -11,9 +11,9 @@ pub(crate) use statements::{accepts, accepts_focus};
 
 pub const SOURCE: &str = "mssql-blocking";
 
-/// A chain needs a server that is known, and sessions that can be told apart. It can be on a copy that only can be read:
-/// there the queries hold up the thread that applies the changes of the primary. A server that hides its start has the
-/// right that is missing named by the read.
+/// A chain needs a server that is known, and sessions that can be told apart. The poll was about one of its databases, or
+/// about the whole server. A database can be on a copy that only can be read: there the queries hold up the thread that
+/// applies the changes of the primary. A server that hides its start has the right that is missing named by the read.
 pub fn validate_blocking_focus(
     has_others_to_ask_about: bool,
     source: &str,
@@ -26,8 +26,10 @@ pub fn validate_blocking_focus(
         || source != ACTIVITY_SESSIONS_SOURCE
         || target.engine() != crate::ID
         || !has_session_generation_authority
-        || database_writable.is_none()
-        || !(partition.is_qualified() || partition.hidden_part() == Some(MissingIdentity::Epoch))
+        || database_writable.is_some() != target.database().is_some()
+        || matches!(target, CollectionTarget::ConfiguredConnection(_))
+        || !(partition.is_qualified()
+            || target.database().is_some() && partition.hidden_part() == Some(MissingIdentity::Epoch))
     {
         return Err(CollectionStop::InvalidPage.error());
     }

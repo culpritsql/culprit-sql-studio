@@ -2,12 +2,12 @@
 pub mod focus;
 pub mod reads;
 pub mod snapshot;
-use super::{asked_texts::AskedTexts, participant::RequestObservation};
+use super::{asked_texts::AskedTexts, participant::RequestObservation, works_there};
 use crate::activity::reads::held::blocking::RecordedWork;
 use crate::row::{NativeRow, boolean, invalid_data, signed_integer, text};
 use culprit_model::identity::FocusedRequestMembership;
 use culprit_model::{
-    ActivityScopeBasis, Error, MeasurementScope, NativeIdentity, Result, SharedResourceIdentity,
+    Error, MeasurementScope, NativeIdentity, Result, SharedResourceIdentity,
     native_counters::{CounterNature, CounterUnit, MeasurementValue, NativeCounterSample, NativeCounterSet},
     plan::digest,
     policy_values::SignalScope,
@@ -103,7 +103,7 @@ impl<Request: CompilationWaitRequest> CompilerWaiterObservation<Request> {
         canonical_time(&self.observed_at).is_ok()
             && self.request.is_valid()
             && self.request.key().request.is_some()
-            && self.request.scope() == ActivityScopeBasis::RequestDatabase
+            && works_there(self.request.scope())
             && self.request.waiting_for_compilation()
     }
 

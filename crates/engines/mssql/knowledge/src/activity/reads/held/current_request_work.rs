@@ -6,6 +6,7 @@ mod declared;
 pub use declared::{CurrentRequestWork, FINISHED_RUNS};
 
 use super::ActivityReader;
+use super::census_scope::CensusScope;
 use super::participants;
 use super::participants::{Check, RequestState, payloads};
 use crate::local_source::Context;
@@ -38,6 +39,8 @@ pub const SOURCE: &str = crate::read_sources::activity::MSSQL_CURRENT_REQUEST_WO
 pub struct Point {
     pub check: Check,
     pub work: Option<MssqlCurrentRequestWork>,
+    /// The database that the request works in. One that the login can't see has only its number.
+    pub database: Option<String>,
     /// The columns whose number the work lacks.
     pub unread: Vec<String>,
 }
@@ -104,7 +107,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         }
         self.observed = true;
         let before = Box::new(Context::read(&mut self.io, &self.host, self.port).await?);
-        admit(&before, origin)?;
+        let scope = admit(&before, origin)?;
         let recorded = origin.recorded_statement()?;
         let first = self.current_work_point(origin.actor, before.activity.writable).await?;
         let first_state = first.check.selector_state(origin.actor, recorded);
@@ -138,8 +141,8 @@ impl<R: SqlServerSession> ActivityReader<R> {
                 observations.push(MssqlCurrentRequestWorkObservation {
                     observed_at: first.check.at,
                     actor: origin.actor.clone(),
-                    database: before.activity.database.database.clone(),
-                    scope: ActivityScopeBasis::RequestDatabase,
+                    database: first.database.ok_or_else(invalid_data)?,
+                    scope: scope.of_a_request(),
                     statement_identity: recorded.clone(),
                     statement,
                     work: Box::new(work),
@@ -147,7 +150,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
             }
         }
         let after = Box::new(before.recheck(&mut self.io, &self.host, self.port).await?);
-        let context = before.completed(&after)?;
+        let context = scope.native_context(&before, &after)?;
         if !before.same_sessions(&after)
             || self.io.connection_generation() != before.connection_generation()
             || observations.iter().any(|row| {
@@ -247,9 +250,11 @@ impl<R: SqlServerSession> ActivityReader<R> {
         if check.ordinal != 0 {
             return Err(invalid_data());
         }
-        let (work, unread) = decode_row(row, |row| {
-            let Some(native_database_id) = optional_number_id(row, "work_database_id")? else { return Ok(None) };
-            Ok(Some(MssqlCurrentRequestWork {
+        let (found, unread) = decode_row(row, |row| {
+            let Some(native_database_id) = optional_number_id::<u32>(row, "work_database_id")? else { return Ok(None) };
+            let name = crate::row::optional_text(row, "work_database_name")?;
+            let database = name.unwrap_or_else(|| native_database_id.to_string());
+            let work = MssqlCurrentRequestWork {
                 native_database_id,
                 checked_until: check.at.clone(),
                 elapsed_ms: optional_code(row, "work_elapsed_ms")?,
@@ -262,8 +267,10 @@ impl<R: SqlServerSession> ActivityReader<R> {
                 current_plan: MssqlCurrentRequestPlan::Unavailable {
                     reason: MssqlCurrentPlanUnavailable::NotCollected,
                 },
-            }))
+            };
+            Ok(Some((work, database)))
         })?;
+        let (work, database) = found.unzip();
         if let Some(work) = &work
             && check.selector().is_some_and(|(_, statement)| {
                 statement.qualifiers.get("database_id") != Some(&work.native_database_id.to_string())
@@ -271,7 +278,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         {
             return Err(CollectionStop::SourceChanged.error());
         }
-        Ok(Point { check, work, unread })
+        Ok(Point { check, work, database, unread })
     }
 
     async fn current_work_cache_pair(
@@ -452,12 +459,14 @@ fn focused_binding(state: RequestState) -> FocusedRequestBinding {
         RequestState::Changed => FocusedRequestBinding::ParticipantChanged,
     }
 }
+/// What the question looks at, if the read came to where the poll saw the request.
+///
 /// A managed instance has all of these views and columns, and wants `VIEW SERVER STATE` for them:
 /// https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-objects/sys-dm-exec-requests-transact-sql
 /// https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-objects/sys-dm-exec-query-stats-transact-sql
 /// https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-objects/sys-dm-exec-query-profiles-transact-sql
 /// https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-objects/sys-dm-os-workers-transact-sql
-pub fn admit(context: &Context, origin: RequestOrigin<'_>) -> Result<()> {
+pub fn admit(context: &Context, origin: RequestOrigin<'_>) -> Result<CensusScope> {
     if !context.activity.version()?.supports_catalog() {
         return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
     }
@@ -465,14 +474,16 @@ pub fn admit(context: &Context, origin: RequestOrigin<'_>) -> Result<()> {
     if context.connection_generation().is_none_or(|n| n == 0) {
         return Err(CollectionStop::SourceUnavailable.error());
     }
-    let current = context.completed(context)?;
+    let scope = CensusScope::of_request(&origin)?;
+    let current = scope.native_context(context, context)?;
+    let runs_in = origin.recorded_statement()?.qualifiers.get("database_id");
     if !origin.follows_scope(&current)
-        || origin.recorded_statement()?.qualifiers.get("database_id") != Some(&context.database_id.to_string())
+        || scope.only_database(context.database_id).is_some_and(|id| runs_in != Some(&id.to_string()))
         || ObservationBounds::new(origin.observed_at, &current.observed_from).is_none()
     {
         return Err(CollectionStop::SourceChanged.error());
     }
-    Ok(())
+    Ok(scope)
 }
 pub(crate) fn point_sql() -> String {
     participants::participant_query_with_declarations(

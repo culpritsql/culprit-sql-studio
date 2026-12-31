@@ -4,6 +4,7 @@ use super::continued::Newest;
 use super::event_budget;
 use super::native::{self, Covered, Event, EventRead, ReadFailure};
 use crate::capture_recipes::{CaptureLimit, Reader, Selects};
+use crate::dataset::PlainSubject;
 use crate::event_files::utc;
 #[cfg(any(test, feature = "native-test-support"))]
 use crate::reads::Answers;
@@ -65,6 +66,7 @@ impl OwnRead for DatabaseDeadlocks {
     const SELECTS: Selects = Selects::DeadlockHistory { late_by_seconds: LATE_BY_SECONDS };
     const SOURCES: &'static [&'static str] = &[DEADLOCKS];
     const READER: Reader = Reader::Deadlocks;
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Any;
 }
 
 fn budget(requested: &CollectionBudget) -> CollectionBudget {

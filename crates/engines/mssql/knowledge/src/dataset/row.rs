@@ -1,7 +1,7 @@
 //! What the collection path and the checks have to know about a dataset. The read that fills it says so.
 use super::{DatabaseAnalysis, LocalResourceRead, UnscopedRead};
 use culprit_model::SharedResourceKind;
-use culprit_protocol::{TelemetryStream, recipes::RecipeSubject, saved_scan::ScanUse};
+use culprit_protocol::{CollectionSubject, TelemetryStream, recipes::RecipeSubject, saved_scan::ScanUse};
 
 /// Every column is required, so a new dataset answers each question before it compiles.
 pub struct DatasetFacts {
@@ -37,6 +37,7 @@ impl DatasetFacts {
     }
 }
 
+#[derive(Clone, Copy)]
 pub enum PlainSubject {
     Any,
     Database,
@@ -45,6 +46,18 @@ pub enum PlainSubject {
 }
 
 impl PlainSubject {
+    pub fn admits(self, subject: &CollectionSubject) -> bool {
+        match self {
+            Self::Any => true,
+            Self::Nobody => false,
+            Self::Database => subject.require_database().is_ok(),
+            Self::Instance => {
+                matches!(subject, CollectionSubject::Shared { resource }
+                    if resource.engine == crate::ID && resource.kind == SharedResourceKind::Instance)
+            }
+        }
+    }
+
     fn among(subjects: &[RecipeSubject]) -> Self {
         match subjects {
             [RecipeSubject::Database] => Self::Database,

@@ -285,7 +285,8 @@ LEFT JOIN sys.database_recovery_status rs ON rs.database_id=d.database_id
 OUTER APPLY(SELECT chosen.file_id FROM {files} chosen) selected
 LEFT JOIN tempdb.sys.database_files f ON f.file_id=selected.file_id
 WHERE d.database_id=DB_ID(N'tempdb') AND d.database_id=2 AND d.name=N'tempdb'
-OPTION(MAXDOP 1,LOOP JOIN)"#,
+{NO_SPOOLS}"#,
+        files = FILES.relation(files),
     )
 }
 

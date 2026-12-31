@@ -1,4 +1,5 @@
 //! A cache-selection answer preserves the distinction between an observed input, an empty observation and a replaced incarnation.
+use super::MssqlQuestion;
 use super::current_work::{admits_relational_input, valid_work_receipt};
 use super::prerequisite::MssqlPrerequisite;
 use crate::{
@@ -161,7 +162,8 @@ impl RelationalInputAnswer {
     }
 
     pub fn is_valid(&self) -> bool {
-        self.result.follows_local_read(crate::ID, &self.basis, &self.basis_context, &self.result_context)
+        let authority = super::authority(MssqlQuestion::RelationalInputContext);
+        self.result.follows_local_read(crate::ID, authority, &self.basis, &self.basis_context, &self.result_context)
             && self.basis.stream == TelemetryStream::ActivityObservations
             && valid_work_receipt(&self.work)
             && self.work.capture != self.basis.capture

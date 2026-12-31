@@ -1,6 +1,8 @@
 //! Page capability is separate from the shared native database authority.
 use super::super::database_context::{Context, Detail};
 use super::super::{ActivityFrame, ActivityReader, database_context};
+use crate::instance;
+use crate::local_source::instance_batch;
 use crate::request_work::page_waits::{PageTargetIdentityBasis, PageWaitResolution, UnreadTasks};
 use crate::row::boolean;
 use crate::session::SqlServerSession;
@@ -63,6 +65,11 @@ impl LookupContext {
     pub fn capture_context(&self) -> Result<super::ActivityContext> {
         self.authority.capture_context()
     }
+    /// Whose answer it is, if the question was about a whole server. An older one doesn't say what a page of tempdb belongs
+    /// to, and the answer is still about all of it.
+    pub fn server(&self) -> Option<&instance::Context> {
+        self.authority.instance.as_ref().filter(|_| self.shared_only)
+    }
     pub fn unavailable(&self) -> Option<PageWaitResolution> {
         self.unavailable
             .or_else(|| self.authority.require_database().is_err().then_some(PageWaitResolution::UnverifiedSource))
@@ -74,9 +81,17 @@ impl LookupContext {
         (self.shared_requested && super::shared_tempdb::Context::accepts(address))
             || (!self.shared_only && address.database == self.authority.database_id)
     }
+    /// Only the catalog of the connected database is at hand, so only its tables have a name in an answer about a server.
+    pub fn is_connected_to(&self, address: super::PageAddress) -> bool {
+        address.database == self.authority.database_id
+    }
+    /// Why nobody can read a page of any database. Whether the login may do it, SQL Server decides for each database.
+    pub fn unavailable_elsewhere(&self) -> Option<PageWaitResolution> {
+        self.unavailable.filter(|reason| *reason == PageWaitResolution::Unsupported)
+    }
     pub fn unavailable_for(&self, address: super::PageAddress) -> Option<PageWaitResolution> {
         if self.shared_requested && super::shared_tempdb::Context::accepts(address) {
-            return self.unavailable.filter(|reason| *reason == PageWaitResolution::Unsupported).or_else(|| {
+            return self.unavailable_elsewhere().or_else(|| {
                 self.shared.as_ref().map_or(Some(PageWaitResolution::UnverifiedSource), |shared| shared.unavailable())
             });
         }
@@ -93,6 +108,22 @@ pub async fn initial<R: SqlServerSession>(reader: &mut ActivityReader<R>) -> Res
     let (authority, row) = database_context::read_initial(reader, Detail::PageLookup).await?;
     qualify(authority, &row)
 }
+/// The pages of a whole server. An older one can't name them, and still says who waits for which one.
+pub async fn initial_of_a_server<R: SqlServerSession>(
+    reader: &mut ActivityReader<R>,
+    resource: &culprit_model::SharedResourceIdentity,
+) -> Result<LookupContext> {
+    let (authority, row) = database_context::read_initial(reader, Detail::PageLookup).await?;
+    let activity = &authority.activity;
+    if supports_page_info(activity.edition, activity.major, boolean(&row, "page_info_available")?) {
+        return shared_context(reader, resource, authority, row).await;
+    }
+    authority.require_server()?;
+    if authority.source_instance().as_ref() != Some(resource) {
+        return Err(CollectionStop::SourceChanged.error());
+    }
+    Ok(LookupContext { shared_requested: true, shared_only: true, ..qualify(authority, &row)? })
+}
 pub async fn initial_shared<R: SqlServerSession>(
     reader: &mut ActivityReader<R>,
     resource: &culprit_model::SharedResourceIdentity,
@@ -108,11 +139,7 @@ pub async fn initial_shared_focus<R: SqlServerSession>(
     let (authority, row) = database_context::read_initial(reader, Detail::PageLookup).await?;
     authority.require_server()?;
     let instance = authority.instance.as_ref().ok_or_else(|| CollectionStop::SourceChanged.error())?;
-    let current = SourcePartition::InstanceLocal {
-        member: Some(instance.identity.clone()),
-        epoch: Some(instance.capture_epoch()?),
-    };
-    if current != *expected {
+    if instance.partition()? != *expected {
         return Err(CollectionStop::SourceChanged.error());
     }
     shared_context(reader, resource, authority, row).await

@@ -95,7 +95,7 @@ impl WriterSelection<'_> {
                 &row.observed_until,
             )
             || row.candidates.len() != self.candidates.len()
-            || row.page.as_deref().is_some_and(|page| !self.wait.in_original_database(page))
+            || row.page.as_deref().is_some_and(|page| !self.wait.in_original_place(page))
         {
             return false;
         }
@@ -115,7 +115,10 @@ impl WriterSelection<'_> {
                     .request
                     .as_ref()
                     .is_none_or(|request| original.matches_request(self.wait.origin.target, request))
-                && current.binding.as_ref().is_none_or(|proof| proof.matches(self.wait.target, current))
+                && current
+                    .binding
+                    .as_ref()
+                    .is_none_or(|proof| self.wait.target.is_some_and(|target| proof.matches(target, current)))
         })
     }
 }

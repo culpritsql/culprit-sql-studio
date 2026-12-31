@@ -39,6 +39,15 @@ const OF_THE_LAST_RUN: [(&str, &str); 5] = [
     ("last_rows", "last_rows"),
 ];
 
+const DATABASE_DIGITS: usize = 5;
+
+/// The statements that [`sql`] asks for, and the database of each. A question about a whole server names statements of
+/// several databases.
+pub fn parameters(asked: &[CachedStatementLocator]) -> Result<Vec<SqlParameter>> {
+    let databases = asked.iter().map(|statement| format!("{:0DATABASE_DIGITS$}", statement.database_id)).collect();
+    Ok(vec![listed::parameter(asked)?, SqlParameter::Text(databases)])
+}
+
 /// One row for each statement whose plan is still there. Nothing here sorts or hashes: that takes memory from the same
 /// queue that the incident can be about.
 pub fn sql(limits: &Limits) -> String {

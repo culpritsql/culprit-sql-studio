@@ -122,6 +122,7 @@ impl OwnRead for BackupHistory {
     const SELECTS: Selects = Selects::Dataset(DatasetFields::Native(MssqlDataset::BackupHistory));
     const SOURCES: &'static [&'static str] = &[SOURCE];
     const READER: Reader = Reader::BackupHistory;
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Any;
 }
 
 impl FillsDataset for BackupHistory {
@@ -139,7 +140,7 @@ impl FillsDataset for BackupHistory {
 impl ReadRow for MssqlBackupHistoryObservation {
     const TEXTS: Texts<Self> = Texts::None;
     const SHARED: Shared = Shared::Never;
-    const SCOPE: MeasurementScope = MeasurementScope::Database;
+    const SCOPE: fn(&Self) -> MeasurementScope = |_| MeasurementScope::Database;
     fn key(&self) -> Result<String> {
         self.key()
     }

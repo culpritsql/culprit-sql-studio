@@ -83,16 +83,35 @@ pub(in crate::collector::fleet) struct RouteBinding {
 
 impl RouteBinding {
     pub fn matches_scope(&self, scope: &RecipeCostScope) -> bool {
-        self.source.matches_recipe_scope(scope)
+        self.source.matches_recipe_scope(scope) || self.found_the_server_of(scope)
+    }
+
+    /// Another read than the poll of everybody found this server, in the same run. A question about one of its requests
+    /// can go there too.
+    fn found_the_server_of(&self, scope: &RecipeCostScope) -> bool {
+        matches!((scope, &self.source.target), (RecipeCostScope::Activity(polled), CollectionTarget::Shared(_))
+            if polled.target == self.source.target && polled.partition == self.source.partition)
+            && scope.is_valid()
+            && self.source.is_partition_qualified()
+    }
+
+    /// The operational read of a server that found the way for an incident of one of its databases.
+    pub fn owner_for(&self, episode: &DiagnosticEpisode) -> Option<&DiagnosticEvidenceRef> {
+        self.shared_owner.as_ref().filter(|_| episode.scope.target != self.source.target)
     }
 
     pub fn matches_episode(&self, episode: &DiagnosticEpisode) -> bool {
         let scope = &episode.scope;
         if let CollectionTarget::Shared(resource) = &self.source.target {
-            // Only the operational read of a server knows its databases. Another one finds the way for the server's own.
+            // Only the operational read of a server knows its databases. Another one finds the way for the server's own,
+            // and the poll of everybody only for the requests that it saw.
+            let finds_the_way = match self.source.observation.activity() {
+                Some(_) => matches!(&scope.population, DiagnosticPopulation::Activity { .. }),
+                None => self.source.observation.snapshot().is_some(),
+            };
             return (self.shared_owner.is_some() || scope.target == self.source.target)
                 && self.source.is_partition_qualified()
-                && self.source.observation.snapshot().is_some()
+                && finds_the_way
                 && matches!(&scope.partition, SourcePartition::InstanceLocal { member: Some(member), .. }
                     if member == resource);
         }
@@ -129,15 +148,12 @@ impl RouteBinding {
         })
     }
 
-    pub fn observed_after(&self, at: &str) -> bool {
-        if self.shared_owner.is_some() || RouteBindings::recorded_baseline(&self.source) {
-            return self
-                .source
-                .observation
-                .snapshot()
-                .is_some_and(|snapshot| ObservationBounds::new(at, &snapshot.observed_until).is_some());
+    /// Whether the way was found, or used, after the incident was seen for the last time.
+    pub fn observed_after(&self, episode: &DiagnosticEpisode) -> bool {
+        let reached = |until: &str| ObservationBounds::new(episode.last_seen_at.as_str(), until).is_some();
+        if self.owner_for(episode).is_some() || RouteBindings::recorded_baseline(&self.source) {
+            return self.source.observation.snapshot().is_some_and(|snapshot| reached(&snapshot.observed_until));
         }
-        let reached = |until: &str| ObservationBounds::new(at, until).is_some();
         self.answered_until.as_deref().is_some_and(reached)
             || self.source.source_read_context().is_ok_and(|context| reached(&context.observed_until))
     }
@@ -284,6 +300,7 @@ impl RouteBindings {
     }
 
     /// A follow-up that came back over the bound route says as well as a poll that the same source still answers there.
+    /// So does the poll of everybody on a server whose operational read found the way.
     pub(super) fn answered(&mut self, target: &str, source: &CollectionDescription) {
         let Some(binding) = self.routes.get_mut(target) else { return };
         if let Some(current) = binding.came_before(source) {

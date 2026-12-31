@@ -150,7 +150,7 @@ impl ReadRow for MssqlCachedDefinition {
         },
     ]);
     const SHARED: Shared = Shared::Never;
-    const SCOPE: MeasurementScope = MeasurementScope::Database;
+    const SCOPE: fn(&Self) -> MeasurementScope = |_| MeasurementScope::Database;
 
     fn key(&self) -> Result<String> {
         self.context.identity.row_name().map(RowName::into_text)
@@ -206,7 +206,7 @@ impl ReadRow for MssqlRetainedPlanDefinition {
         },
     ]);
     const SHARED: Shared = Shared::Never;
-    const SCOPE: MeasurementScope = MeasurementScope::Database;
+    const SCOPE: fn(&Self) -> MeasurementScope = |_| MeasurementScope::Database;
 
     fn key(&self) -> Result<String> {
         self.context.identity.row_name().map(RowName::into_text)

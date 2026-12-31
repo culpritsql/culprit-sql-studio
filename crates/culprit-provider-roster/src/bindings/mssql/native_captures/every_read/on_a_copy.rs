@@ -37,29 +37,23 @@ async fn ask_each(
     let mut asked = Asked::default();
     let server = Box::pin(this_server(|| fixture.provider())).await.unwrap();
     let mut administrator = Administrator::of(fixture);
-    let mut recipes = crate::mssql::recipes::declarations();
-    recipes.sort_by_key(|recipe| recipe.id == ASKED_LAST);
-    for recipe in recipes {
-        let id = recipe.id.as_str();
-        if !answered.contains(id) {
-            continue;
-        }
+    for (recipe, polled) in after_each_poll().filter(|(recipe, _)| answered.contains(recipe.id.as_str())) {
+        let (id, told) = (recipe.id.as_str(), told(&recipe, polled));
         if id == ASKED_LAST {
             row.has_waited(MssqlRequestExecution::KEEPS_PLAN_HANDLE_AFTER_MS).await;
         }
         let declared = DECLARED.iter().find(|read| read.id == id).unwrap().on_standby;
         let about = (&server, release, Some(declared));
-        let Some((_, whole)) = Box::pin(asked.ask_all(&mut administrator, &recipe, about, cancellation)).await else {
-            continue;
-        };
+        let found = Box::pin(asked.ask_all(&mut administrator, (&recipe, polled), about, cancellation)).await;
+        let Some((_, whole)) = found else { continue };
         let whole = whole.source().unwrap();
         let said: Vec<_> = sources(whole).into_iter().filter_map(|(_, coverage)| coverage).collect();
         println!(
-            "the copy: {id} has {:?}",
+            "the copy: {told} has {:?}",
             said.iter().map(|source| (&source.source, source.records)).collect::<Vec<_>>()
         );
         if FINDS_ROWS_THERE.contains(&id) && said.iter().all(|source| source.records == 0) {
-            asked.wrong.push(format!("{id} finds nothing, although this case has something for it"));
+            asked.wrong.push(format!("{told} finds nothing, although this case has something for it"));
         }
         // A poll of the whole server is about databases that can be written and others that can't.
         let of_a_database =

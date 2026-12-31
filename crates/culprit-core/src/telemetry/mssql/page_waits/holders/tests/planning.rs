@@ -8,7 +8,9 @@ use crate::telemetry::{
 use crate::telemetry::{CollectionDescription, PageWaitObservation, SnapshotDataset};
 use culprit_model::error::Result;
 use culprit_model::wait_resources::WaitResourceKind;
-use culprit_model::{CaptureIdentity, CaptureRevision, NativeIdentity, SourceContinuity, StateSourceCoverage};
+use culprit_model::{
+    CaptureIdentity, CaptureRevision, MeasurementScope, NativeIdentity, SourceContinuity, StateSourceCoverage,
+};
 use culprit_model::{identity::SessionLifecycle, plan::digest};
 use culprit_mssql::dataset::MssqlDataset;
 use culprit_protocol::collector_fleet::MissingIdentity;
@@ -35,10 +37,18 @@ impl Scenario {
         page.task_wait = Some(focus.task.clone());
         page.before_check.as_mut().unwrap().observed_at = "2026-11-13T10:00:00.3Z".into();
         page.after_check.as_mut().unwrap().observed_at = "2026-11-13T10:00:00.7Z".into();
+        if let Some(read) = &mut page.read_once {
+            (read.wait_seen_at, read.observed_at) =
+                (page.observed_from.clone(), page.after_check.as_ref().unwrap().observed_at.clone());
+        }
         let mut original = focus.participant.original;
         original.wait.as_mut().unwrap().native_type = Some("CXCONSUMER".into());
         original.wait.as_mut().unwrap().identified_resources.clear();
         page.request = original.clone();
+        let (scope, population) = match context.database_writable {
+            Some(_) => (MeasurementScope::Database, ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers),
+            None => (MeasurementScope::Server, ActivityPopulation::UserSessionsCurrentRequestsAndBlockers),
+        };
         let source = CollectionDescription {
             target: focus.participant.target.clone(),
             partition: focus.participant.partition.clone(),
@@ -50,8 +60,8 @@ impl Scenario {
                 observed_from: focus.participant.original_observed_at.clone(),
                 at: focus.participant.original_observed_at,
                 observed_until: "2026-11-13T09:59:59.1Z".into(),
-                scope: culprit_model::MeasurementScope::Database,
-                population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
+                scope,
+                population,
                 native_rows: 1,
                 counted: Default::default(),
                 observations: 1,

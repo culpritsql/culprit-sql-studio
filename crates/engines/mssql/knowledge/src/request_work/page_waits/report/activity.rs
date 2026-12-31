@@ -2,9 +2,12 @@
 //! recover the incident even when no page is still waiting at the time of the lookup.
 
 use super::{PageWaitBlockingParticipation, PageWaitObservation, PageWaitRecordedIncident, PageWaitRecordedRequest};
-use crate::{page_wait_blocking::participation, request_work::participant::RequestObservation};
+use crate::{
+    page_wait_blocking::participation,
+    request_work::{participant::RequestObservation, works_there},
+};
 use culprit_model::{
-    ActivityKey, ActivityScopeBasis, NativeActivityIdentity, Result, dialect::GrammarProfile, plan::ActivityClient,
+    ActivityKey, NativeActivityIdentity, Result, dialect::GrammarProfile, plan::ActivityClient,
     wait_resources::ObservedWaitResource,
 };
 use culprit_protocol::{
@@ -58,13 +61,13 @@ impl<N: NativeSessionDetails, L: ActivityLock> PageWaitObservation<RequestPoint<
     ) -> Option<(&'a RequestPoint<N, L>, &'a DiagnosticEvidenceRef)> {
         if self.task_wait.is_none()
             || !frame.native().coverage.complete_scope
-            || self.request.scope != ActivityScopeBasis::RequestDatabase
+            || !works_there(self.request.scope)
             || !self.request.has_established_session()
         {
             return None;
         }
         let (row, receipt) = frame.established_row(&self.request.key)?;
-        (row.scope == ActivityScopeBasis::RequestDatabase
+        (row.scope == self.request.scope
             && row.work() != RequestWork::Unnamed
             && row.work().goes_on_as(self.request.work()))
         .then_some((row, receipt))

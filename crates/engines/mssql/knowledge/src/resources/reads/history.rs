@@ -2,6 +2,7 @@
 pub mod capture;
 use crate::activity::reads::IdentityDetail;
 use crate::capture_recipes::{CaptureLimit, Reader, Selects};
+use crate::dataset::PlainSubject;
 use crate::local_source::{self, Detail};
 use crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE;
 use crate::read_sources::resources::{POOL_RESOURCES, RESOURCES};
@@ -80,6 +81,7 @@ impl OwnRead for ResourceHistory {
     const SELECTS: Selects = Selects::ResourceHistory { keeps_seconds: 3_600 };
     const SOURCES: &'static [&'static str] = &[RESOURCES.id, MSSQL_READABLE_RESOURCE_HISTORY_SOURCE];
     const READER: Reader = Reader::ResourceHistory;
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Any;
 }
 
 impl DeclaredRecipe for PoolResourceHistory {
@@ -118,6 +120,7 @@ impl OwnRead for PoolResourceHistory {
     const SELECTS: Selects = Selects::ResourceHistory { keeps_seconds: 40 * 60 };
     const SOURCES: &'static [&'static str] = &[POOL_RESOURCES.id];
     const READER: Reader = Reader::ResourceHistory;
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Any;
 }
 
 fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {

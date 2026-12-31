@@ -195,6 +195,8 @@ pub fn point(at: &str) -> NativeRow {
         ("checked_wait_type", Val::Null),
         ("checked_wait_resource", Val::Null),
         ("work_database_id", Val::Int(7)),
+        ("work_database_name", Val::Text("shop".into())),
+        ("work_updateability", Val::Text("READ_WRITE".into())),
         ("work_elapsed_ms", Val::Int(60000)),
         ("work_cpu_ms", Val::Int(3200)),
         ("work_reads", Val::Int(9007199254740993)),

@@ -19,12 +19,12 @@ pub(crate) struct CacheBinding {
 impl CacheBinding {
     pub fn admit(request: &CollectionRequest, read: CacheRead) -> Result<(Self, Option<CacheFocus>)> {
         request.validate()?;
-        request.subject.require_database()?;
         if request.selection == CollectionSelection::plain_snapshot(cache_dataset(read)) {
+            request.subject.require_database()?;
             return Ok((Self { read, focus_key: None }, None));
         }
         let question = read.question().map(SourceReadQuestion::Mssql).ok_or_else(culprit_mssql::row::invalid_data)?;
-        let (focus, owner) = request.selection.local_read(question)?;
+        let (focus, owner) = request.selection.selected_read(question)?;
         let SourceReadPrerequisite::Mssql(proof) = &focus.prerequisite else {
             return Err(culprit_mssql::row::invalid_data());
         };

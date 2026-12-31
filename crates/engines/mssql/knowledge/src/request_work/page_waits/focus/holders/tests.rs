@@ -172,6 +172,10 @@ fn the_page_a_holder_was_asked_for_is_the_one_from_that_moment_and_task() {
     let mut another_task = original.clone();
     another_task.task_wait.as_mut().unwrap().execution_context_id += 1;
     assert!(!selected.matches_page(&another_task));
+    let mut another_table = original.clone();
+    let object = another_table.target.as_mut().unwrap().object.as_mut().unwrap();
+    object.native.qualifiers.insert("modified_without_offset".into(), "2020-02-01T00:00:00".into());
+    assert!(!selected.matches_page(&another_table));
     original.task_wait = None;
     assert!(!selected.matches_page(&original));
 }
@@ -211,4 +215,30 @@ fn a_page_changed_hands_only_if_one_of_the_two_looks_shows_it() {
     let mut at_once = value;
     rebuilt(at_once.page.as_mut().unwrap().target.as_mut().unwrap());
     assert!(focus.accepts_observation(&context, &at_once));
+}
+
+/// After a failover the same numbers can stand for something else.
+#[test]
+fn a_question_about_a_page_of_a_database_says_whether_that_took_writes() {
+    let (mut focus, _, _) = fixture();
+    assert!(focus.is_valid());
+    focus.participant.database_writable = None;
+    assert!(!focus.is_valid());
+}
+
+#[test]
+fn a_holder_is_asked_for_only_for_a_request_that_a_poll_saw_at_work_there() {
+    let (focus, _, _) = fixture();
+    let asked = |change: fn(&mut ActivityRequestFocus<_>)| {
+        let mut focus = focus.clone();
+        change(&mut focus.participant);
+        assert!(focus.participant.is_valid());
+        focus.is_valid()
+    };
+    assert!(asked(|_| ()));
+    assert!(!asked(|request| request.source = "another-read".into()));
+    assert!(
+        !asked(|request| request.original.scope = ActivityScopeBasis::SessionDatabase),
+        "only its session was there"
+    );
 }

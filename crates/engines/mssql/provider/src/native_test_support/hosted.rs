@@ -107,6 +107,7 @@ pub mod replica_script;
 pub use handles::Handles;
 pub use held_row::{HeldRow, leave_a_failure};
 pub use held_statement::HeldStatement;
+pub use kept_rows::{KeptRows, kept_rows};
 
 /// Script rows at the native reader boundary of an isolated installed provider.
 pub mod scripted {

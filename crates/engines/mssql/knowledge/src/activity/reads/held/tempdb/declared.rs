@@ -83,6 +83,7 @@ impl OwnRead for TaskSpace {
     const SELECTS: Selects = Selects::Dataset(DatasetFields::Native(MssqlDataset::TaskSpace));
     const SOURCES: &'static [&'static str] = &[TASK_SPACE.id];
     const READER: Reader = Reader::TaskSpace;
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Any;
 }
 
 impl FillsDataset for TaskSpace {
@@ -109,7 +110,7 @@ impl<Session: RequestSession, Lock: ActivityLock> ReadRow for TaskSpaceObservati
         mask: |task, grammar| task.redact_for_grammar(grammar),
     });
     const SHARED: Shared = Shared::Never;
-    const SCOPE: MeasurementScope = MeasurementScope::Server;
+    const SCOPE: fn(&Self) -> MeasurementScope = |_| MeasurementScope::Server;
     fn key(&self) -> Result<String> {
         self.key()
     }

@@ -32,7 +32,8 @@
       "provider.mssql.source.pool_governance_settings": "1dc2a4c184694fff9f906c95f41d8dee4894eb672520eb6607eed1949aec8cc4",
       "provider.mssql.source.sessions": "c33687aafb2b1b9f63ccd3bc7d991529776f726f731196340dcb5449c9d156a5",
       "provider.mssql.source.table_memory": "92c677de8582fc0c1e5780c02136b06a17e837cf167b2d0f0e31ea601bb21ccd",
-      "provider.mssql.source.tempdb_metadata_memory": "2e8c6ddd1308258d40f4bc456c5795b42369b54da1537ef80e6affc960242934"
+      "provider.mssql.source.tempdb_metadata_memory": "2e8c6ddd1308258d40f4bc456c5795b42369b54da1537ef80e6affc960242934",
+      "provider.mssql.tuning.which_replica": "2317a739620d0793abda8e6548fdf84e4d5eb399565b140c85f4832613f4b7e0"
     }
   },
   "provider.mssql.capability.permission_unknown": "SQL Server에서 유효한 {permission} 권한을 확인할 수 없었습니다.",
@@ -66,5 +67,6 @@
   "provider.mssql.source.pool_governance_settings": "검증된 멤버를 통해 확인한 현재 네이티브 사용자 리소스 풀 설정",
   "provider.mssql.source.sessions": "연결된 세션과 실행 중인 작업",
   "provider.mssql.source.table_memory": "선택한 메모리 최적화 테이블 하나와 그 인덱스의 현재 할당 및 사용 메모리입니다.",
-  "provider.mssql.source.tempdb_metadata_memory": "tempdb 메타데이터 메모리 기능 및 소비자"
+  "provider.mssql.source.tempdb_metadata_memory": "tempdb 메타데이터 메모리 기능 및 소비자",
+  "provider.mssql.tuning.which_replica": "여기의 Query Store에는 둘 이상의 복제본 데이터가 있을 수 있으며, SQL Server는 이 데이터가 어느 복제본의 것인지 알려 주지 않습니다."
 }

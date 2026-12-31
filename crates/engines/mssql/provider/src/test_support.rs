@@ -14,7 +14,7 @@ pub(crate) mod idle_sessions;
 pub(crate) mod owned_case;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod owned_control;
-mod owned_source;
+pub(crate) mod owned_source;
 #[cfg(feature = "native-test-support")]
 pub use owned_source::agent::AgentJob;
 #[cfg(feature = "native-test-support")]

@@ -131,7 +131,7 @@ impl Selection {
         .await?;
         reader.require_blocking_connection(connection)?;
         let last = Snapshot::decode(last, frame, self.limit)?;
-        let verified = self.owner.completed(&owner)?;
+        let verified = reader.census_scope.native_context(&self.owner, &owner)?;
         let interval = ObservationBounds::new(&completed.context.observed_until, &verified.observed_until)
             .ok_or_else(|| CollectionStop::SourceChanged.error())?;
         if !owner.database_wide

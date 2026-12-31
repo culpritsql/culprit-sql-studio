@@ -7,9 +7,9 @@ use crate::reads::Answers;
 use crate::{
     activity::reads::{
         IdentityDetail, held::telemetry::participants::blocking_budget, page_server_reads::Availability, roster,
-        sql::RequestFields,
     },
     capture_recipes::{CaptureLimit, Most::AtMost, Reader, Selects, Uses},
+    dataset::PlainSubject,
     local_source::Detail,
     platform::CATALOG_EDITIONS,
     reads::{
@@ -22,6 +22,7 @@ use crate::{
     safety::{Admission, DeclaredSql, activity::chosen_sessions},
     statement_texts,
 };
+use culprit_model::SharedResourceKind;
 use culprit_protocol::{RecipePurpose, recipes::RecipeSubject};
 
 /// What the locked objects and the modules are called. An answer without a name has the statement that shows it to a login
@@ -40,7 +41,7 @@ impl DeclaredRecipe for BlockingChain {
         id: ReadId::new("mssql.blocking"),
         version: 7,
         purpose: RecipePurpose::Investigation,
-        subjects: &[RecipeSubject::Database],
+        subjects: &[RecipeSubject::Database, RecipeSubject::Shared(SharedResourceKind::Instance)],
         editions: CATALOG_EDITIONS,
         rights: rights::ONE_RUN,
         without_rights: WithoutRights::Refused,
@@ -103,4 +104,5 @@ impl OwnRead for BlockingChain {
     const SELECTS: Selects = Selects::Blocking;
     const SOURCES: &'static [&'static str] = &[SOURCE];
     const READER: Reader = Reader::Blocking;
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Any;
 }

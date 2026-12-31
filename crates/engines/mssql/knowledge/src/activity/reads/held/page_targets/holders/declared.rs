@@ -67,7 +67,7 @@ impl DeclaredRecipe for PageTaskHolders {
 
 fn statements(admission: Admission) -> Vec<String> {
     let mut statements = page_requests(admission, sql::point);
-    statements.push(participants::participants_sql());
+    statements.push(participants::checks_with_tasks());
     statements.extend(mapped_pages(admission, 1));
     statements
 }
@@ -76,6 +76,7 @@ impl OwnRead for PageTaskHolders {
     const SELECTS: Selects = Selects::Focused(MssqlFocusedRecipeKind::PageTaskHolders);
     const SOURCES: &'static [&'static str] = &[PAGE_WAIT_TARGETS.id];
     const READER: Reader = Reader::PageHolders;
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Any;
 }
 
 impl FillsDataset for PageTaskHolders {
@@ -98,7 +99,7 @@ impl<Session: RequestSession, Lock: ActivityLock> ReadRow for PageTaskHolderObse
         mask: |holders, grammar| holders.redact_for_grammar(grammar),
     });
     const SHARED: Shared = Shared::Never;
-    const SCOPE: MeasurementScope = MeasurementScope::Database;
+    const SCOPE: fn(&Self) -> MeasurementScope = Self::measured_in;
     fn key(&self) -> Result<String> {
         self.key()
     }

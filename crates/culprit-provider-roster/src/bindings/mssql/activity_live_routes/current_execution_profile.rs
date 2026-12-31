@@ -13,7 +13,10 @@ use culprit_mssql::request_work::{
 
 use culprit_mssql_portable::capture::MssqlQuestion;
 
-use super::{current_request_work as current, *};
+use super::{
+    current_request_work::{self as current, finished_runs, runs_in, text_only},
+    *,
+};
 use crate::mssql::{EngineFact, MssqlFact};
 use culprit_core::{Observation, ObservationBody};
 use culprit_model::{

@@ -97,7 +97,9 @@ fn name(_: &Server, _: &[SqlParameter], now: DateTime<Utc>) -> Vec<Reply> {
 
 pub(super) fn scripts() -> Vec<Script> {
     vec![
-        Script { recipe: TEXTS, asks: |_, sql| sql.contains("AS last_handle"), answers: texts },
+        // Every statement that takes the texts it wants as one list. The question about a page names a handle in each
+        // parameter, and the server itself answers that.
+        Script { recipe: TEXTS, asks: |_, sql| sql.contains("@wanted.nodes('/texts/text')"), answers: texts },
         Script { recipe: LOCKS, asks: |_, sql| asks_about_heads(sql), answers: lock },
         Script { recipe: NAMES, asks: |_, sql| sql.contains("/locks/lock"), answers: name },
     ]

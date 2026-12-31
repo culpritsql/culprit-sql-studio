@@ -325,6 +325,7 @@ impl ReadableSecondaryRecoveryAnswer {
     pub fn is_valid_for(&self, supports_engine: impl FnOnce(culprit_model::EngineId) -> bool) -> bool {
         self.result.follows_local_read(
             self.basis_context.target.engine(),
+            ReadAuthority::ReadableSecondary,
             &self.basis,
             &self.basis_context,
             &self.result_context,
@@ -362,3 +363,6 @@ impl ReadableSecondaryRecoveryAnswer {
         std::iter::once(&self.basis).chain(self.observation.iter())
     }
 }
+
+#[cfg(test)]
+mod tests;

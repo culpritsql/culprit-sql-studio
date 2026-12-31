@@ -2,6 +2,7 @@
 use super::{ReadSubject, bounded_budget, capture, layout, sql, unsupported};
 use crate::agent_jobs::{CONTEXT, SOURCES, capture::AgentInventory};
 use crate::capture_recipes::{CaptureLimit, Most::AtMost, Reader, Selects, Uses};
+use crate::dataset::PlainSubject;
 #[cfg(any(test, feature = "native-test-support"))]
 use crate::reads::Answers;
 use crate::reads::{
@@ -71,6 +72,7 @@ impl OwnRead for AgentJobs {
     const SELECTS: Selects = Selects::Dataset(DatasetFields::Jobs);
     const SOURCES: &'static [&'static str] = &SOURCES;
     const READER: Reader = Reader::AgentJobs;
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Any;
 }
 
 /// The question about the tables names the right that the release of the server has.

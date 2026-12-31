@@ -5,6 +5,7 @@ use crate::reads::Answers;
 use crate::{
     activity::reads::held::{participants::selected_sql, telemetry::recovery::bounded_budget},
     capture_recipes::{CaptureLimit, Reader, Selects},
+    dataset::PlainSubject,
     local_source::Detail,
     platform::ENGINE_EDITION_ENTERPRISE,
     reads::{
@@ -86,6 +87,8 @@ impl OwnRead for ReadableSecondaryRecovery {
     const SELECTS: Selects = Selects::Dataset(DatasetFields::ReadableSecondaryRecovery);
     const SOURCES: &'static [&'static str] = &[READABLE_SECONDARY_RECOVERY_SOURCE];
     const READER: Reader = Reader::ReadableSecondaryRecovery;
+    /// The redo is asked about for one request that may be in its way.
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Nobody;
 }
 
 impl<Session: RequestSession, Lock: ActivityLock> ReadRow
@@ -98,7 +101,7 @@ impl<Session: RequestSession, Lock: ActivityLock> ReadRow
         mask: |point, grammar| point.focus.redact_original(grammar),
     });
     const SHARED: Shared = Shared::Never;
-    const SCOPE: MeasurementScope = MeasurementScope::Database;
+    const SCOPE: fn(&Self) -> MeasurementScope = |row| row.0.context.target.measurement_scope();
     fn key(&self) -> Result<String> {
         self.0.key()
     }

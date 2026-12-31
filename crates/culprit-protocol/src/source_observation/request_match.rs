@@ -8,8 +8,8 @@ use super::{
     ScopeProof, SnapshotProof, SourceObservation,
 };
 use crate::{
-    ActivityCaptureHeader, CollectionRequestFields, CollectionSubject, CollectionTarget, PagedCaptureHeader,
-    SnapshotCaptureHeader, SourcePartition,
+    ActivityCaptureHeader, CollectionRequestFields, CollectionTarget, PagedCaptureHeader, SnapshotCaptureHeader,
+    SourcePartition,
     activity::{
         ActivityBlockingFocusResult, ActivityFocusSource, ActivityLock, ActivityRequestFocus, RequestPoint,
         RequestSession, SnapshotSelectionFocus,
@@ -292,8 +292,8 @@ where
         ) {
             return Err(locate_error!(invalid_page(), "telemetry.request.focused_blocking_focus_matches"));
         }
-        if request.subject != CollectionSubject::Database {
-            return Err(locate_error!(invalid_page(), "telemetry.request.focused_blocking_database_subject"));
+        if !result.focus.was_seen_in(&request.subject) {
+            return Err(locate_error!(invalid_page(), "telemetry.request.focused_blocking_subject"));
         }
         if snapshot.coverage.source != source.source_name() {
             return Err(locate_error!(invalid_page(), "telemetry.request.focused_blocking_coverage_source_matches"));
@@ -330,8 +330,8 @@ where
             } if *dataset == snapshot.dataset && result.focus.as_ref() == Some(focus) => focus,
             _ => return Err(locate_error!(invalid_page(), "telemetry.request.focused_snapshot_focus_matches")),
         };
-        if request.subject != CollectionSubject::Database {
-            return Err(locate_error!(invalid_page(), "telemetry.request.focused_snapshot_database_subject"));
+        if !focus.was_seen_in(&request.subject) {
+            return Err(locate_error!(invalid_page(), "telemetry.request.focused_snapshot_subject"));
         }
         focus.validate_snapshot_target(source)?;
         if snapshot.records > request.budget.max_snapshot_rows {

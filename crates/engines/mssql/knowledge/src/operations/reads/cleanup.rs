@@ -3,6 +3,7 @@ use crate::activity::profile::ActivityBinding;
 use crate::capture_recipes::{CaptureLimit, Reader, Selects};
 use crate::cleanup::capture::CleanupRead;
 use crate::cleanup::capture::CleanupRow;
+use crate::dataset::PlainSubject;
 use crate::facts::{MssqlFact, snapshot::SnapshotSample};
 use crate::local_source::Context;
 use crate::local_source::Detail;
@@ -106,6 +107,7 @@ impl OwnRead for Cleanup {
     const SOURCES: &'static [&'static str] =
         &[sources::OPEN_TRANSACTIONS.name, sources::VERSION_STORE.name, sources::PERSISTENT_VERSION_STORE.name];
     const READER: Reader = Reader::Cleanup;
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Any;
 }
 
 /// What the three families ask. The operational read of a database asks the same.

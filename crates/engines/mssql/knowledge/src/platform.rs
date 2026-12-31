@@ -205,11 +205,6 @@ impl SqlServerVersion {
         self.is_azure_database() || self.is_instance_since(13)
     }
 
-    /// The census shows who waits for whom. This read adds the text and the output of those sessions.
-    pub const fn supports_blocking(self) -> bool {
-        self.engine_edition().is_managed() || self.is_boxed_since(16)
-    }
-
     /// The product and its release, as a person knows them.
     pub fn product(self) -> String {
         let major = self.major.get();
@@ -231,10 +226,6 @@ impl SqlServerVersion {
         format!("SQL Server {release}")
     }
 }
-
-/// What [`SqlServerVersion::supports_blocking`] accepts, for whoever reads why another release was refused.
-pub const BLOCKING_RELEASES: &[&str] =
-    &["SQL Server 2022", "SQL Server 2025", "Azure SQL Database", "Azure SQL Managed Instance"];
 
 /// The list of schema locks and local recovery were read on this server only.
 pub const fn qualified_enterprise_2022(edition: i64, major: u32) -> bool {

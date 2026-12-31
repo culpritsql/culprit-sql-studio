@@ -1,6 +1,6 @@
 //! Capture the exact native columnstore target before deletion, after deletion and after truncation.
 
-use super::{Captured, OwnedCaptures};
+use super::{Captured, OwnedCaptures, smaller_login::tells_a_smaller_login};
 use crate::mssql::telemetry::*;
 use crate::{TelemetryProvider, TelemetryRequest};
 use culprit_model::coverage::SourceState;
@@ -60,6 +60,7 @@ async fn owned_selected_rowgroups_keep_compressed_deleted_empty_and_native_targe
                 "the real index build must supply a compressed native two-row group"
             );
             assert!(points(&initial).iter().all(|point| point.delta_store_hobt_id.is_none()));
+            tells_a_smaller_login("mssql.columnstore-rowgroups", &mut captures, &initial).await.unwrap();
             fixture.prove_native_denial(&target).await;
             fixture.delete_row().await;
             let deleted = capture(&mut captures, &target).await;

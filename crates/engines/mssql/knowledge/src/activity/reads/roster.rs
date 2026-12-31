@@ -224,6 +224,7 @@ impl Presence {
         let scope = match integer(row, "scope_basis")? {
             1 => ActivityScopeBasis::RequestDatabase,
             5 => ActivityScopeBasis::OtherDatabase,
+            6 => ActivityScopeBasis::InstanceMember,
             _ => return Err(invalid_data()),
         };
         let has_request = !boolean(row, "no_current_request")?;

@@ -165,9 +165,16 @@ pub fn decode_statement_identity(identity: &NativeIdentity) -> Option<StatementL
 }
 
 pub fn matches_identity(actor: &ActivityKey, scope: ActivityScopeBasis, statement: &NativeIdentity) -> bool {
-    scope == ActivityScopeBasis::RequestDatabase
-        && actor_is_valid(actor)
-        && decode_statement_identity(statement).is_some()
+    works_there(scope) && names_a_statement(actor, statement)
+}
+
+/// Whether the request itself works where the poll looked. That only its session came from there isn't enough.
+pub(crate) fn works_there(scope: ActivityScopeBasis) -> bool {
+    matches!(scope, ActivityScopeBasis::RequestDatabase | ActivityScopeBasis::InstanceMember)
+}
+
+pub(crate) fn names_a_statement(actor: &ActivityKey, statement: &NativeIdentity) -> bool {
+    actor_is_valid(actor) && decode_statement_identity(statement).is_some()
 }
 
 fn actor_is_valid(actor: &ActivityKey) -> bool {
@@ -239,5 +246,22 @@ mod tests {
         for begins in ["00000201040302010000", "01000201040302010000"] {
             assert!(mssql_request_code(begins, 7).is_none(), "the request gets another handle");
         }
+    }
+
+    #[test]
+    fn a_statement_belongs_to_a_request_that_works_where_the_poll_looked() {
+        let seen = crate::test_support::page_waits::identified_request().original;
+        let (actor, statement) = (seen.key, seen.statement_identity.unwrap());
+        for (scope, belongs) in [
+            (ActivityScopeBasis::RequestDatabase, true),
+            (ActivityScopeBasis::InstanceMember, true),
+            (ActivityScopeBasis::SessionDatabase, false),
+            (ActivityScopeBasis::OtherDatabase, false),
+        ] {
+            assert_eq!(matches_identity(&actor, scope, &statement), belongs, "{scope:?}");
+        }
+        let nothing_runs = ActivityKey { request: None, ..actor.clone() };
+        assert!(!names_a_statement(&nothing_runs, &statement));
+        assert!(!names_a_statement(&actor, &NativeIdentity::new("no handle")));
     }
 }

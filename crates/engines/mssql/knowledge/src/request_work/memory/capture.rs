@@ -18,7 +18,9 @@ use culprit_mssql_portable::reports::focus::{FocusSourceState, RequestMemoryMemb
 use culprit_protocol::activity::{
     ACTIVITY_SESSIONS_SOURCE, ActivityLock, ActivityRequestFocus, AskedChain, RequestPoint, RequestSession,
 };
-use culprit_protocol::{CollectionStop, LocalResourceReadScope, NativeReadContext, request_work::NativeRequestOrigin};
+use culprit_protocol::{
+    CollectionStop, NativeReadContext, request_work::NativeRequestOrigin, source_read::SourceReadExecutionScope,
+};
 
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
@@ -27,8 +29,8 @@ pub struct GrantLookup {
     pub origin: NativeRequestOrigin,
     /// `None` if the server hid it from the poll.
     pub epoch: Option<String>,
-    /// The output-wait investigation also requires this qualified local execution owner.
-    pub execution: Option<LocalResourceReadScope>,
+    /// The output-wait investigation also requires this qualified owner.
+    pub execution: Option<SourceReadExecutionScope>,
     /// What the poll had recorded of everybody whom the question names. `None` if it asks for no texts of others.
     pub ran: Option<Vec<RecordedWork>>,
 }
@@ -105,11 +107,11 @@ impl GrantLookup {
     pub fn for_request<N: RequestSession, L: ActivityLock>(
         focus: &ActivityRequestFocus<RequestPoint<N, L>>,
         others: Option<&AskedChain>,
-        execution: Option<&LocalResourceReadScope>,
+        execution: Option<&SourceReadExecutionScope>,
     ) -> Result<Self> {
         if focus.source != ACTIVITY_SESSIONS_SOURCE
             || !focus.is_request_memory_focus()
-            || focus.database_writable.is_none()
+            || !focus.request_origin().is_placed()
             || execution.is_some_and(|scope| {
                 !focus.request_origin().matches_execution(scope)
                     || !focus.output_memory_wait().is_some_and(is_result_output)

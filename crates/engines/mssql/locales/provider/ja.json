@@ -32,7 +32,8 @@
       "provider.mssql.source.pool_governance_settings": "1dc2a4c184694fff9f906c95f41d8dee4894eb672520eb6607eed1949aec8cc4",
       "provider.mssql.source.sessions": "c33687aafb2b1b9f63ccd3bc7d991529776f726f731196340dcb5449c9d156a5",
       "provider.mssql.source.table_memory": "92c677de8582fc0c1e5780c02136b06a17e837cf167b2d0f0e31ea601bb21ccd",
-      "provider.mssql.source.tempdb_metadata_memory": "2e8c6ddd1308258d40f4bc456c5795b42369b54da1537ef80e6affc960242934"
+      "provider.mssql.source.tempdb_metadata_memory": "2e8c6ddd1308258d40f4bc456c5795b42369b54da1537ef80e6affc960242934",
+      "provider.mssql.tuning.which_replica": "2317a739620d0793abda8e6548fdf84e4d5eb399565b140c85f4832613f4b7e0"
     }
   },
   "provider.mssql.capability.permission_unknown": "SQL Server は有効な {permission} 権限を確認できませんでした。",
@@ -66,5 +67,6 @@
   "provider.mssql.source.pool_governance_settings": "検証済みメンバー経由の現在のネイティブユーザーリソースプール設定",
   "provider.mssql.source.sessions": "接続中のセッションとその実行内容",
   "provider.mssql.source.table_memory": "選択された 1 つのメモリ最適化テーブルとそのインデックスの現在の割り当て済み・使用中メモリ。",
-  "provider.mssql.source.tempdb_metadata_memory": "tempdb メタデータメモリ機能とそのコンシューマー"
+  "provider.mssql.source.tempdb_metadata_memory": "tempdb メタデータメモリ機能とそのコンシューマー",
+  "provider.mssql.tuning.which_replica": "ここの Query Store には複数のレプリカのデータが含まれている可能性があり、SQL Server はこれがどのレプリカのものかを示しません。"
 }

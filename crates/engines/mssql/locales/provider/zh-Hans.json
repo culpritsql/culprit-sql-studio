@@ -32,7 +32,8 @@
       "provider.mssql.source.pool_governance_settings": "1dc2a4c184694fff9f906c95f41d8dee4894eb672520eb6607eed1949aec8cc4",
       "provider.mssql.source.sessions": "c33687aafb2b1b9f63ccd3bc7d991529776f726f731196340dcb5449c9d156a5",
       "provider.mssql.source.table_memory": "92c677de8582fc0c1e5780c02136b06a17e837cf167b2d0f0e31ea601bb21ccd",
-      "provider.mssql.source.tempdb_metadata_memory": "2e8c6ddd1308258d40f4bc456c5795b42369b54da1537ef80e6affc960242934"
+      "provider.mssql.source.tempdb_metadata_memory": "2e8c6ddd1308258d40f4bc456c5795b42369b54da1537ef80e6affc960242934",
+      "provider.mssql.tuning.which_replica": "2317a739620d0793abda8e6548fdf84e4d5eb399565b140c85f4832613f4b7e0"
     }
   },
   "provider.mssql.capability.permission_unknown": "SQL Server 无法确定 {permission} 的有效权限。",
@@ -66,5 +67,6 @@
   "provider.mssql.source.pool_governance_settings": "通过已验证成员获取的当前原生用户资源池设置",
   "provider.mssql.source.sessions": "已连接的会话及其执行的内容",
   "provider.mssql.source.table_memory": "单个选定内存优化表及其索引的当前已分配和已使用内存。",
-  "provider.mssql.source.tempdb_metadata_memory": "tempdb 元数据内存特性及占用方"
+  "provider.mssql.source.tempdb_metadata_memory": "tempdb 元数据内存特性及占用方",
+  "provider.mssql.tuning.which_replica": "这里的 Query Store 可能包含多个副本的数据，而 SQL Server 没有说明这些数据属于哪个副本。"
 }

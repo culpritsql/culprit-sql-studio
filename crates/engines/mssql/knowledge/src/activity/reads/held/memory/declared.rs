@@ -19,7 +19,7 @@ use crate::{
     sources,
     statement_texts::{self, MODULE_NAMES},
 };
-use culprit_model::{MeasurementScope, Result, derived_diagnosis::EvidenceUse};
+use culprit_model::{MeasurementScope, Result, SharedResourceKind, derived_diagnosis::EvidenceUse};
 use culprit_protocol::{
     DatasetFields, RecipePurpose,
     activity::{ActivityLock, RequestPoint, RequestSession},
@@ -42,7 +42,7 @@ impl DeclaredRecipe for CurrentRequestMemory {
         id: ReadId::new("mssql.current-request-memory"),
         version: 10,
         purpose: RecipePurpose::Investigation,
-        subjects: &[RecipeSubject::Database],
+        subjects: &[RecipeSubject::Database, RecipeSubject::Shared(SharedResourceKind::Instance)],
         editions: &[],
         rights: rights::STATE,
         without_rights: WithoutRights::Refused,
@@ -80,7 +80,7 @@ impl DeclaredRecipe for FocusedRequestMemory {
         id: ReadId::new("mssql.focused-request-memory"),
         version: 11,
         purpose: RecipePurpose::Investigation,
-        subjects: &[RecipeSubject::Database],
+        subjects: &[RecipeSubject::Database, RecipeSubject::Shared(SharedResourceKind::Instance)],
         editions: &[],
         rights: rights::ONE_RUN,
         without_rights: WithoutRights::Refused,
@@ -140,12 +140,14 @@ impl OwnRead for CurrentRequestMemory {
     const SELECTS: Selects = Selects::Dataset(DatasetFields::Native(MssqlDataset::CurrentRequestMemory));
     const SOURCES: &'static [&'static str] = &[sources::CURRENT_REQUEST_MEMORY.name];
     const READER: Reader = Reader::RequestMemory;
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Any;
 }
 
 impl OwnRead for FocusedRequestMemory {
     const SELECTS: Selects = Selects::Focused(MssqlFocusedRecipeKind::RequestMemory);
     const SOURCES: &'static [&'static str] = CurrentRequestMemory::SOURCES;
     const READER: Reader = CurrentRequestMemory::READER;
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Any;
 }
 
 impl FillsDataset for CurrentRequestMemory {
@@ -173,7 +175,8 @@ impl<Session: RequestSession, Lock: ActivityLock> ReadRow for ExecutionGrantObse
         mask: |grant, grammar| grant.redact_for_grammar(grammar),
     });
     const SHARED: Shared = Shared::Never;
-    const SCOPE: MeasurementScope = MeasurementScope::Database;
+    // The request of a reservation can be unknown.
+    const SCOPE: fn(&Self) -> MeasurementScope = |row| row.scope.unwrap_or(MeasurementScope::Database);
     fn key(&self) -> Result<String> {
         self.key()
     }

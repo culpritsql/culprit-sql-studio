@@ -59,6 +59,7 @@ impl OwnRead for CacheTotals {
     const SELECTS: Selects = Selects::Dataset(DatasetFields::Native(MssqlDataset::PlanCacheSummary));
     const SOURCES: &'static [&'static str] = &[PLAN_CACHE_USE.id];
     const READER: Reader = Reader::QueryPlan;
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Any;
 }
 
 impl FillsDataset for CacheTotals {

@@ -2,7 +2,9 @@
 use super::elastic_pool;
 use crate::{
     activity::reads::{
-        IdentityDetail, held::database_context::fixture::epoch_fields, roster::fixture::asks_who_is_there,
+        IdentityDetail,
+        held::database_context::fixture::epoch_fields,
+        roster::fixture::{SHOWS_THEM, asks_who_is_there},
         visibility::SERVER_STATE,
     },
     backup_history::fixture::{DATABASE, PHYSICAL, azure_authority, local},
@@ -49,7 +51,6 @@ pub const RECORDED_AT: &str = AT;
 pub enum Product {
     SqlServer,
     /// Other releases than the usual one. A recording is played on them if it says so, or if somebody asks for them.
-    SqlServer2012,
     SqlServer2017,
     SqlServer2019,
     SqlServer2025,
@@ -402,6 +403,13 @@ pub struct Asked {
     questions: Vec<String>,
 }
 
+/// Where the poll looked that saw the request of a question. A question looks in the same place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PolledIn {
+    Database,
+    Server,
+}
+
 /// Why nobody can write to a database.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OnlyRead {
@@ -418,6 +426,7 @@ pub enum OnlyRead {
 pub struct Recorded {
     pub product: Product,
     pub subject: CollectionSubject,
+    pub polled: PolledIn,
     proofs: Vec<Answer>,
     answers: Vec<Answer>,
     parts: &'static [PartWithRights],
@@ -487,18 +496,31 @@ impl Recorded {
         assert!(!recordings.is_empty(), "{} has no recording", read.id);
         let (recordings, plays) = (&recordings, &plays);
         let servers = admitted(read).into_iter().flat_map(|(product, subject)| {
-            recordings.iter().filter_map(move |recording| {
-                let product = plays(product, recording)?;
-                let answer = |(parts, rows): &Answer| (*parts, rows.iter().map(|row| on(product, row)).collect());
-                let answers = recording.iter().map(answer).collect();
-                Some(Self {
-                    product,
-                    subject: subject.clone(),
-                    proofs: proofs(product),
-                    answers,
-                    parts: tried.parts,
-                    columns: RealColumns::new(),
-                })
+            recordings.iter().flat_map(move |recording| {
+                let Some(played) = plays(product, recording) else { return Vec::new() };
+                let mut polls = vec![(subject.clone(), PolledIn::Database)];
+                polls.retain(|_| !polled_a_server(recording));
+                let of_a_server = read.subjects.contains(&RecipeSubject::Shared(SharedResourceKind::Instance));
+                // Some reads answer about a server only what a request that a poll found leads to.
+                let is_asked = has_a_poll(recording)
+                    || subject == CollectionSubject::Database && read.plain_subject.admits(&instance_subject());
+                if of_a_server && is_asked && SERVERS.contains(&product) {
+                    polls.push((instance_subject(), PolledIn::Server));
+                }
+                let server = |(subject, polled)| {
+                    let row = |row: &NativeRow| where_polled(polled, on(played, row));
+                    let answer = |(parts, rows): &Answer| (*parts, rows.iter().map(row).collect());
+                    Self {
+                        product: played,
+                        subject,
+                        polled,
+                        proofs: proofs(played),
+                        answers: recording.iter().map(answer).collect(),
+                        parts: tried.parts,
+                        columns: RealColumns::new(),
+                    }
+                };
+                polls.into_iter().map(server).collect()
             })
         });
         servers.collect()
@@ -674,7 +696,8 @@ impl Recorded {
         let fits = |(parts, _): &&Answer| !parts.is_empty() && parts.iter().all(|part| asked.contains(part));
         let mut named = Vec::<&Answer>::new();
         for answer in self.answers.iter().filter(fits) {
-            if !named.iter().any(|(parts, _)| *parts == answer.0) {
+            // One that says less about the same question is for a statement without the rest.
+            if !named.iter().any(|(parts, _)| answer.0.iter().all(|part| parts.contains(part))) {
                 named.push(self.in_turn(answer, before));
             }
         }
@@ -683,8 +706,12 @@ impl Recorded {
         let named = named.into_iter().map(|answer| (is_proof, answer));
         let proofs = self.proofs.iter().filter(fits).map(|answer| (true, answer));
         let other = self.answers.iter().filter(|(parts, _)| parts.is_empty()).map(|answer| (false, answer));
-        let found: Vec<_> = named.chain(proofs).chain(other).take(count).collect();
+        let mut found: Vec<_> = named.chain(proofs).chain(other).take(count).collect();
         assert_eq!(found.len(), count, "the recording has no answer for:\n{asked}");
+        // A batch that proves the owner and asks something has its results in the order of its text.
+        if found.iter().any(|(proof, _)| *proof) {
+            found.sort_by_key(|(_, (parts, _))| parts.iter().filter_map(|part| asked.find(part)).min());
+        }
         (found.iter().all(|(proof, _)| *proof), found.into_iter().map(|(_, (_, rows))| rows.clone()).collect())
     }
 
@@ -709,7 +736,7 @@ impl Recorded {
 
     /// Whether the recording begins with a poll, so that a question can be about a request that it saw.
     pub fn has_a_poll(&self) -> bool {
-        self.answers.iter().any(|(parts, _)| parts.first().is_some_and(|part| asks_who_is_there(part)))
+        has_a_poll(&self.answers)
     }
 
     /// Whether the server said this text in the recording.
@@ -721,6 +748,24 @@ impl Recorded {
     pub fn everything_said(&self) -> String {
         let rows = self.answers.iter().flat_map(|(_, rows)| rows);
         rows.flat_map(|row| row.columns().filter_map(|(name, _)| row.str(name))).collect::<Vec<_>>().join("\n")
+    }
+}
+
+fn has_a_poll(answers: &[Answer]) -> bool {
+    answers.iter().any(|(parts, _)| parts.first().is_some_and(|part| asks_who_is_there(part)))
+}
+
+/// Whether the poll was one of a whole server, so that the recording leads to no question about a database.
+fn polled_a_server(answers: &[Answer]) -> bool {
+    let mut polled = answers.iter().filter(|(parts, _)| parts.first() == Some(&SHOWS_THEM)).flat_map(|(_, rows)| rows);
+    polled.any(|row| row.get("scope_basis") == Some(&Val::Int(6)))
+}
+
+/// In an answer about a whole server every request belongs to it, whatever its database.
+fn where_polled(polled: PolledIn, row: NativeRow) -> NativeRow {
+    match (polled, row.get("scope_basis")) {
+        (PolledIn::Server, Some(Val::Int(1 | 5))) => replace(&row, &[("scope_basis", Val::Int(6))]),
+        _ => row,
     }
 }
 
@@ -760,8 +805,10 @@ fn admitted(read: &CaptureRead) -> Vec<(Product, CollectionSubject)> {
     servers
 }
 
+/// They have more than one database and can be asked as a whole.
+const SERVERS: [Product; 2] = [Product::SqlServer, Product::ManagedInstance];
+
 fn of_owner(owner: Owner, subjects: &[RecipeSubject]) -> Vec<(Product, CollectionSubject)> {
-    const SERVERS: [Product; 2] = [Product::SqlServer, Product::ManagedInstance];
     match owner {
         Owner::InstanceEpoch if subjects.contains(&RecipeSubject::Shared(SharedResourceKind::Instance)) => {
             SERVERS.map(|product| (product, instance_subject())).into()
@@ -898,5 +945,22 @@ fn value_on(product: Product, column: &str, recorded: &Val) -> Val {
         // The rows of the catalog come from a database with another number.
         "database_id" if *recorded == Val::Int(5) => Val::Int(RECORDED_DATABASE),
         _ => recorded.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::activity::reads::{
+        held::{fixture::metadata as metadata_of_session, page_targets::shared_tempdb::fixture::on_a_server},
+        roster::fixture::poll,
+    };
+
+    /// Such a request can be in any database, so nobody can ask about it in this one.
+    #[test]
+    fn a_poll_of_a_whole_server_is_known_by_its_requests() {
+        let request = metadata_of_session(42);
+        assert!(!polled_a_server(&poll(vec![request.clone()])));
+        assert!(polled_a_server(&poll(vec![request.clone(), on_a_server(&request)])));
     }
 }

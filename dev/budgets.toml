@@ -70,7 +70,7 @@ unproven-shared-incidents = 1
 # Kinds of incidents that no read of the standard schedule opens. `not_scheduled.rs` lists them, each with the read and the
 # reason. A new kind comes with a read that runs by itself. Two of them no read opens at all: a deadlock and a logged
 # failure of YugabyteDB.
-unscheduled-incidents = 11
+unscheduled-incidents = 3
 # Approved reads whose cost nobody can look up. Each engine's `without_numbers.rs` lists its own with the reason. SQL Server
 # has none, because its rows say it themselves, and PostgreSQL has numbers for all. These four belong to MySQL and MariaDB,
 # whose list came later.

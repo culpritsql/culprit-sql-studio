@@ -7,7 +7,10 @@ mod parts;
 mod query_store;
 
 use super::{scheduled::capture, *};
-use crate::{mssql::MssqlFact, searched::is_searched_for_incidents};
+use crate::{
+    mssql::MssqlFact,
+    searched::{is_searched_for_incidents, reaches_an_incident},
+};
 use asked::{asks_about_a_poll, question_of, request};
 use culprit_core::{
     facts::EngineFact,
@@ -25,6 +28,7 @@ use culprit_mssql::{
     row::{NativeRow, Val, replace},
     session::stops_remaining_reads,
     sources,
+    test_support::recorded::PolledIn,
 };
 use culprit_mssql_provider::{
     MssqlProvider,
@@ -40,6 +44,7 @@ use culprit_protocol::{
     collector_fleet::IntervalDiscoveryRequest,
     declared_reads::test_support::{Answered, Decisions, Promises, is_at, texts_in},
     own_rows::OwnStateRow,
+    recipes::RecipeSubject,
 };
 use futures_util::FutureExt;
 use parts::{Seen, found_out};
@@ -142,6 +147,18 @@ async fn closed_intervals(binding: &MssqlBinding) -> culprit_model::Result<()> {
 /// Each read of the table with its servers.
 fn recorded() -> impl Iterator<Item = (&'static CaptureRead, Vec<Recorded>)> {
     DECLARED.iter().map(|read| (read, Recorded::of(read)))
+}
+
+/// What an incident asks about a request that the poll of a whole server saw. `None` for a read without such a question.
+pub(in crate::bindings::mssql) async fn asked_after_a_server(
+    recipe: &RecipeDescriptor,
+    kind: RecipeSubject,
+) -> Option<CollectionRequest> {
+    let (read, servers) = recorded().find(|(read, _)| read.id == recipe.id).unwrap();
+    let is_polled =
+        |server: &&Recorded| server.polled == PolledIn::Server && kind.accepts(&server.subject) && server.has_a_poll();
+    let server = servers.iter().find(is_polled).filter(|_| recipe.purpose == RecipePurpose::Investigation)?;
+    Some(CollectionRequest { budget: recipe.budget.clone(), ..Box::pin(request(read, server)).await })
 }
 
 /// What every read sends to a server of one release while its recordings are played.
@@ -347,6 +364,7 @@ async fn a_read_sends_what_it_declares_and_its_rows_keep_their_promises() {
         let (mut sent, mut filled, mut masked) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
         let all: BTreeSet<_> = read.sources.iter().copied().collect();
         let (mut reported, mut captures) = (BTreeSet::new(), Vec::new());
+        let (mut in_a_database, mut on_a_server) = (false, Vec::new());
         for (server, opened_by) in opened(read, &servers) {
             let on = format!("{id} on {:?} for {opened_by:?}", server.product);
             let request = request(read, server).await;
@@ -361,6 +379,11 @@ async fn a_read_sends_what_it_declares_and_its_rows_keep_their_promises() {
                 }
                 (Some(true), Some(why)) => wrong.push(format!("{on} opens incidents, so {why:?} isn't true any more")),
                 _ => {}
+            }
+            match server.polled {
+                PolledIn::Database => in_a_database |= reaches_an_incident(&capture),
+                PolledIn::Server if excused.is_none() && !reaches_an_incident(&capture) => on_a_server.push(on.clone()),
+                PolledIn::Server => {}
             }
             captures.push(serde_json::to_value((&capture, &records)).unwrap());
             let unused = unreadable_for_the_checks(&capture, &records);
@@ -428,6 +451,12 @@ async fn a_read_sends_what_it_declares_and_its_rows_keep_their_promises() {
         }
         if !reported.iter().map(String::as_str).eq(all.iter().copied()) {
             wrong.push(format!("{id} declares {all:?}, and its servers report {reported:?}"));
+        }
+        if in_a_database {
+            // The same question after the poll of the whole server would be asked for nothing.
+            wrong.extend(
+                on_a_server.iter().map(|on| format!("{on} answers a question, and no incident gets the answer")),
+            );
         }
         for statement in declared.iter().filter(|statement| !sent.contains(*statement)) {
             wrong.push(format!("{id} declares a statement that no server is sent:\n{statement}"));
@@ -538,7 +567,6 @@ const NOT_ON: &[(&str, &[&str], &[i64], &str)] = &[
     (
         SOMEBODY,
         &[
-            "mssql.focused-page-task-holders",
             "mssql.focused-page-wait-writers",
             "mssql.focused-shared-tempdb-page-wait",
             "mssql.shared-tempdb-page-wait-targets",
@@ -914,7 +942,12 @@ async fn a_missing_right_leaves_a_gap_that_names_it() {
             // Both answers are to one question.
             let request = request(read, server).await;
             let Played { answer, asked } = play(read, &request, (server, opened_by), None).await;
-            let whole = answer.unwrap();
+            let whole = answer.unwrap_or_else(|error| {
+                panic!(
+                    "{} on {:?} for {opened_by:?}, polled in {:?}: {error:?}",
+                    read.id, server.product, server.polled
+                )
+            });
             if server.is_a_database_in_a_pool() {
                 asked_in_a_pool
                     .extend(asked.sent.iter().flat_map(|sent| elastic_pool::read_by(&sent.sql)).map(str::to_owned));

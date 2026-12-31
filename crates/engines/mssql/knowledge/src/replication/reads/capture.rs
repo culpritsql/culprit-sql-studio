@@ -17,6 +17,7 @@ use crate::session::FrozenRequest;
 use crate::session::Opening;
 use crate::sources;
 use crate::{
+    dataset::PlainSubject,
     local_source::Context,
     row::invalid_data,
     session::{ReadError, SqlServerSession},
@@ -118,6 +119,7 @@ impl OwnRead for Replication {
         MSSQL_AZURE_REPLICA_STATE_SOURCE,
     ];
     const READER: Reader = Reader::Replication;
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Any;
 }
 
 /// What the newest server says about its availability groups.

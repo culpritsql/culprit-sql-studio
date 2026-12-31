@@ -92,6 +92,7 @@ impl OwnRead for WorkerStarvation {
     const SELECTS: Selects = Selects::Question(MssqlQuestion::WorkerStarvation);
     const SOURCES: &'static [&'static str] = &[WORKER_QUEUE.id];
     const READER: Reader = Reader::WorkerStarvation;
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Any;
 }
 
 impl FillsDataset for WorkerStarvation {
@@ -123,7 +124,7 @@ impl<Session: RequestSession, Lock: ActivityLock> ReadRow for MssqlWorkerStarvat
         },
     });
     const SHARED: Shared = Shared::Never;
-    const SCOPE: MeasurementScope = MeasurementScope::Server;
+    const SCOPE: fn(&Self) -> MeasurementScope = |_| MeasurementScope::Server;
     fn key(&self) -> Result<String> {
         self.key()
     }

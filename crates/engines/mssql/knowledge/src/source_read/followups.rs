@@ -20,7 +20,7 @@ use crate::{
 };
 use culprit_model::{Result, locate_error};
 use culprit_protocol::{
-    CollectionStop, CollectionTarget, DiagnosticEvidenceRef, DiagnosticOriginalRow, ExportedRecord, NativeReadContext, RetainedRecord, SharedResourceKind,
+    CollectionStop, CollectionTarget, DiagnosticEvidenceRef, DiagnosticOriginalRow, ExportedRecord, RetainedRecord,
     activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession},
     own_focus::AskingIncident,
     own_followups::{
@@ -163,12 +163,6 @@ where
         rows: &[DiagnosticOriginalRow<'_, Host::Record>],
     ) -> Option<bool> {
         let context = original_source.read_context().ok();
-        // A database says whether it takes writes. A whole server has no such role.
-        let has_its_role = |context: &NativeReadContext| match &context.target {
-            CollectionTarget::Shared(server) => server.kind == SharedResourceKind::Instance,
-            _ => context.database_writable.is_some(),
-        };
-        let context = context.filter(|context| context.has_local_owner() && has_its_role(context));
         let asked: Option<&Self> = source.lend();
         Some(match (proof, asked.zip(context.as_ref())) {
             (

@@ -94,6 +94,6 @@ async fn asked_after_a_poll(
         _ => None,
     };
     let mut case = OwnedCaptures::new(connected()).unwrap();
-    let (subject, selection) = question(&mut case, recipe, whole.as_ref(), &Value::Null).await?;
+    let (subject, selection) = question(&mut case, recipe, whole.as_ref(), server.polled, &Value::Null).await?;
     Ok(CollectionRequest { subject, selection, budget: CollectionBudget::default().intersection(&recipe.budget) })
 }

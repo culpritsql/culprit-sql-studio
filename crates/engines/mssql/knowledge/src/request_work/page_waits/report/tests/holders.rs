@@ -193,12 +193,7 @@ fn without_a_mapped_page(mut row: NativeHolderObservation) -> NativeHolderObserv
     row.page = None;
     row.final_target = None;
     row.before.wait = PageWaitRelation::NoLongerObserved;
-    row.before.holder = MssqlPageTaskHolder {
-        relation: PageTaskHolderRelation::Unavailable,
-        matching_owner_rows: 0,
-        task: None,
-        request: None,
-    };
+    row.before.holder = nobody_known();
     row.target_state = PageWriterTargetState::Unavailable;
     row
 }

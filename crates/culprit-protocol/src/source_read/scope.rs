@@ -1,5 +1,5 @@
 //! The scope admitted for a read is independent of historical execution populations.
-use super::{ReadPolicy, ReadQuestion, WithoutStart};
+use super::{ReadPolicy, ReadQuestion, SameAs, WithoutStart};
 use crate::{
     CollectionSubject, CollectionTarget, LocalResourceReadScope, NativeReadContext, SharedResourceReadScope,
     SourcePartition, capture_id,
@@ -76,7 +76,11 @@ impl SourceReadExecutionScope {
 
     /// The scope of a read that ran, for an engine that knows what its own question needs.
     pub fn under(policy: ReadPolicy, context: &NativeReadContext) -> Result<Self> {
-        let ReadPolicy { authority, needs_same, .. } = policy;
+        Self::at(policy.authority, policy.needs_same, context)
+    }
+
+    /// Where such a question can be asked, if that is where this read ran.
+    pub(super) fn at(authority: ReadAuthority, needs_same: SameAs, context: &NativeReadContext) -> Result<Self> {
         match (authority, &context.target) {
             (_, CollectionTarget::Shared(resource)) if authority.covers(resource.kind) => {
                 SharedResourceReadScope::for_question(needs_same, context).map(Self::Shared)
@@ -201,7 +205,7 @@ impl SourceReadExecutionScope {
 pub(super) mod tests {
     use super::*;
     use crate::CollectionStop;
-    use crate::source_read::{QuestionDefinition, ReadPolicy, ReadSource, SameAs, SnapshotQuestion, SnapshotRows};
+    use crate::source_read::{QuestionDefinition, ReadPolicy, ReadSource, SnapshotQuestion, SnapshotRows};
     use culprit_model::{
         DatabaseIdentity, EngineId, ErrorCode, NativeIdentity, SharedResourceIdentity, UnplacedAnswer,
         error::SourceRefusal,

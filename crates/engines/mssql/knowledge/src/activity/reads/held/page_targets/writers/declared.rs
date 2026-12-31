@@ -92,6 +92,7 @@ impl OwnRead for PageWaitWriters {
     const SELECTS: Selects = Selects::Focused(MssqlFocusedRecipeKind::PageWaitWriters);
     const SOURCES: &'static [&'static str] = &[PAGE_WAIT_TARGETS.id];
     const READER: Reader = Reader::PageWriters;
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Any;
 }
 
 impl FillsDataset for PageWaitWriters {
@@ -124,7 +125,7 @@ impl<Session: RequestSession, Lock: ActivityLock> ReadRow for PageWaitWriterObse
         mask: |writers, _| writers.redact(),
     });
     const SHARED: Shared = Shared::Never;
-    const SCOPE: MeasurementScope = MeasurementScope::Database;
+    const SCOPE: fn(&Self) -> MeasurementScope = |_| MeasurementScope::Database;
     fn key(&self) -> Result<String> {
         self.key()
     }

@@ -1,6 +1,6 @@
 //! A page of tempdb belongs to the instance. Its identity holds only together with the instance it was read from.
 use super::*;
-use crate::test_support::page_waits::{bind_target, primary_file_observation, shared_observation};
+use crate::test_support::page_waits::{bind_target, primary_file_observation, shared_observation, writer};
 
 #[test]
 fn shared_identity_bindings_reject_changed_member_epoch_database_or_file_without_claiming_a_native_generation() {
@@ -203,4 +203,19 @@ fn a_page_of_tempdb_belongs_to_the_server_and_the_moment_it_was_read_from() {
 
     assert!(!fits(&context.target, &context.partition, "2026-11-13T10:00:00.15Z", until), "read before the capture");
     assert!(!fits(&context.target, &context.partition, from, "2026-11-13T10:00:00.75Z"), "read after the capture");
+}
+
+/// Then only its request says where the page was seen.
+#[test]
+fn a_page_that_nobody_compared_belongs_to_where_a_poll_saw_its_request() {
+    let (mut row, context) = (observation(), writer().1);
+    (row.target, row.resolution) = (None, PageWaitResolution::OutsideDatabase);
+    let bounds = ObservationBounds::new(&context.observed_from, &context.observed_until).unwrap();
+    let fits = |row: &PageWaitObservation, target: &_| row.fits_capture(target, &context.partition, &bounds);
+    assert!(fits(&row, &context.target));
+    let CollectionTarget::Database(mut another) = context.target.clone() else { unreachable!() };
+    another.database = "another".into();
+    assert!(!fits(&row, &CollectionTarget::Database(another)));
+    row.request.scope = ActivityScopeBasis::InstanceMember;
+    assert!(row.is_valid() && !fits(&row, &context.target), "a poll of the whole server saw it");
 }

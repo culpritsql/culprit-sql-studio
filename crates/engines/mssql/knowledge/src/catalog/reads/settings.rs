@@ -3,6 +3,7 @@ pub mod capture;
 use crate::capture_recipes::{CaptureLimit, Reader, Selects};
 use crate::catalog::database_properties::DatabasePropertiesObservation;
 use crate::catalog::settings::{SettingRow, SettingsCatalog};
+use crate::dataset::PlainSubject;
 use crate::query_store::options::OptionNature;
 #[cfg(any(test, feature = "native-test-support"))]
 use crate::reads::Answers;
@@ -69,6 +70,7 @@ impl OwnRead for Settings {
         crate::sources::QUERY_STORE_SETTINGS.name,
     ];
     const READER: Reader = Reader::Settings;
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Any;
 }
 
 /// Azure SQL Database has no settings of a server, and its rows need no frame that names their database.

@@ -86,7 +86,7 @@ async fn every_declared_read_is_sent_through_its_installed_source() {
             let mut asked = Err(missing("never tried"));
             for _ in 0..TRIES {
                 let mut incident = OwnedCaptures::new(settings.provider("sa")).unwrap();
-                asked = Box::pin(question(&mut incident, &recipe, Some(&server), &settings.0)).await;
+                asked = Box::pin(question(&mut incident, &recipe, Some(&server), polled, &settings.0)).await;
                 if asked.is_ok() {
                     break;
                 }

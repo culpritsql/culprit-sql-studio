@@ -3,14 +3,15 @@ use super::*;
 use crate::{
     activity::MssqlActivityPoint,
     request_work::page_waits::{
-        NativePageWait, PageWaitRelation, PageWaitRequestState, focus::ActivityWaitFocusResult,
+        NativePageWait, PageWaitRelation, PageWaitRequestState,
+        focus::{ActivityWaitFocusResult, plan::coordinator},
     },
     test_support::{
         activity::{ActivitySource, frame, receipts},
         page_waits::{holder, writer},
     },
 };
-use culprit_model::{MeasurementScope, plan::digest};
+use culprit_model::{ActivityScopeBasis, MeasurementScope, NativeIdentity, plan::digest};
 use culprit_mssql_portable::reports::focus::FocusSourceState;
 use culprit_protocol::{
     DiagnosticEvidenceRef, activity::ActivityWaitFocus, collector_fleet::DiagnosticAnalysisIssue,
@@ -193,6 +194,44 @@ fn who_can_have_written_the_page_is_asked_only_in_the_run_that_saw_the_waiter() 
     assert!(plan(&cut).is_err());
 }
 
+/// The page names the task, and only the poll knows its request.
+#[test]
+fn a_task_belongs_to_the_request_that_the_poll_saw_at_its_statement() {
+    let poll = Poll::new();
+    let read = holders(&poll).1;
+    let asked = |poll: &Poll, read: &PageRead| {
+        let Fact::PageWait(page) = &read.fact else { unreachable!() };
+        coordinator(&read.source, page, &frame(&poll.source, &poll.rows, &poll.receipts, poll.complete))
+    };
+    let FocusPlan::Ready(request) = asked(&poll, &read).unwrap() else { panic!("the poll has the request") };
+    assert_eq!((&request.original, &request.parent), (&poll.rows[0], &poll.receipts[0]));
+
+    for (in_the_poll, at_the_page) in [(None, Some(true)), (Some(true), None), (None, None)] {
+        let (mut poll, mut read) = (poll.clone(), read.clone());
+        poll.source.snapshot.database_writable = in_the_poll;
+        read.source.snapshot.database_writable = at_the_page;
+        let unknown = asked(&poll, &read).unwrap();
+        let expected = FocusPlan::Unavailable(DiagnosticAnalysisIssue::EvidenceUnavailable);
+        assert_eq!(unknown, expected, "{in_the_poll:?} {at_the_page:?}");
+    }
+    let mut on_a_secondary = read.clone();
+    on_a_secondary.source.snapshot.database_writable = Some(false);
+    assert_eq!(asked(&poll, &on_a_secondary).unwrap(), FocusPlan::Unavailable(DiagnosticAnalysisIssue::SourceChanged));
+
+    let with = |change: fn(&mut MssqlActivityPoint)| {
+        let mut poll = poll.clone();
+        change(&mut poll.rows[0]);
+        poll.receipts = receipts(&poll.source, &poll.rows);
+        asked(&poll, &holders(&poll).1)
+    };
+    assert!(matches!(with(|_| ()), Ok(FocusPlan::Ready(_))));
+    assert!(with(|row| row.scope = ActivityScopeBasis::SessionDatabase).is_err(), "only its session was there");
+    let another_statement = |row: &mut MssqlActivityPoint| {
+        row.statement_identity = Some(NativeIdentity::new("the-next-statement"));
+    };
+    assert!(with(another_statement).is_err());
+}
+
 #[test]
 fn a_page_counts_for_a_waiter_only_if_its_read_was_for_that_waiter() {
     let poll = Poll::new();
@@ -313,7 +352,7 @@ fn an_answer_about_one_request_names_the_poll_that_says_who_blocked_it() {
     assert_eq!((from.poll, from.selection.later_row()), (poll.capture(), None));
     assert!(poll.proves(&read.scope, None));
     let mut next_statement = poll.clone();
-    next_statement.rows[0].statement_identity = Some(culprit_model::NativeIdentity::new("the-next-statement"));
+    next_statement.rows[0].statement_identity = Some(NativeIdentity::new("the-next-statement"));
     next_statement.receipts = receipts(&next_statement.source, &next_statement.rows);
     assert!(!next_statement.proves(&read.scope, None));
 
@@ -322,4 +361,30 @@ fn an_answer_about_one_request_names_the_poll_that_says_who_blocked_it() {
     assert!(!poll.proves(&asked, None));
     let alone = read.paired_with(None).scope;
     assert!(alone.built_from().is_none(), "nobody asked for a poll");
+}
+
+/// The collector opens an incident from this signal, and the read of the page and the poll have to show the same task.
+#[test]
+fn a_waiting_task_opens_an_incident_only_with_the_page_and_the_poll_that_show_it() {
+    let poll = Poll::new();
+    let (focus, read) = holders(&poll);
+    let signal = MssqlDiagnosticSignal::from_task(&focus).unwrap();
+    assert!(poll.proves(&signal, Some(&read)));
+    let mut on_a_secondary = poll.clone();
+    on_a_secondary.source.snapshot.database_writable = Some(false);
+    assert!(!on_a_secondary.proves(&signal, Some(&read)), "the poll saw the database in another role");
+    let mut other = poll.capture();
+    other.manifest_sha256 = digest(b"another poll").into();
+    assert!(!poll.proves(&signal, Some(&read.paired_with(Some(other)))), "the page was read after another poll");
+}
+
+/// The session of a request can come from another database than the request itself.
+#[test]
+fn only_the_requests_that_work_where_the_poll_looked_are_asked_about() {
+    let mut poll = Poll::new();
+    let asked = |poll: &Poll| poll.tasks().2.named.iter().map(|one| one.key.session.id.clone()).collect::<Vec<_>>();
+    assert_eq!(asked(&poll), ["42", "43"]);
+    poll.rows[1].scope = culprit_model::ActivityScopeBasis::SessionDatabase;
+    poll.receipts = receipts(&poll.source, &poll.rows);
+    assert_eq!(asked(&poll), ["42"]);
 }

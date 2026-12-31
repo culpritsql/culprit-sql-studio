@@ -80,7 +80,7 @@ async fn the_original_generation_and_statement_are_filtered_before_sql_enrichmen
     let [SqlParameter::Text(selectors), ..] = reader.session().calls[4].parameters.as_slice() else { panic!() };
     assert!(selectors.contains(&"AB".repeat(64)));
     assert!(!selectors.contains(&"EF".repeat(64)));
-    assert!(reader.verify_memory_context(&capture.owner).await.unwrap().has_qualified_local_owner());
+    assert!(reader.verify_memory_context(&capture.owner, &capture.scope).await.unwrap().has_qualified_local_owner());
     assert_eq!(reader.query_count(), 6, "same query count as the original snapshot reader");
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
@@ -121,7 +121,7 @@ async fn a_recycled_request_changed_statement_or_unverified_handle_never_gets_re
         assert!(matches!(participants, GrantParticipants::Unverified));
         assert!(capture.observations.is_empty());
         assert_eq!(reader.query_count(), 4, "no SQL detail read for an unqualified replacement");
-        reader.verify_memory_context(&capture.owner).await.unwrap();
+        reader.verify_memory_context(&capture.owner, &capture.scope).await.unwrap();
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }
@@ -341,4 +341,42 @@ fn a_read_of_the_queue_says_whether_the_server_or_a_request_is_missing() {
     assert_eq!(why(vec![found("42"), gone], false), Some(WhyPartial::RequestsGone));
     assert_eq!(why(vec![found("42"), found("44")], false), Some(WhyPartial::UnknownServer));
     assert_eq!(why(vec![found("42")], true), None);
+}
+
+/// What a question about one request saves is only true if the last look at the server came after everything else.
+#[tokio::test]
+async fn an_answer_whose_server_was_checked_before_it_was_read_is_refused() {
+    use crate::activity::reads::held::telemetry::{HeldProof, HeldRequest, resources::GrantRequest};
+    use culprit_protocol::source_read::{ReadAuthority, SameAs};
+    let lookup = native_lookup();
+    let original = lookup.origin.as_origin();
+    let read = NativeReadContext {
+        target: original.target.clone(),
+        partition: original.partition.clone(),
+        observed_from: original.observed_at.into(),
+        observed_until: original.observed_at.into(),
+        database_writable: original.database_writable,
+    };
+    let execution = SourceReadExecutionScope::at(ReadAuthority::Local, SameAs::Request, &read).unwrap();
+    for (execution, is_true) in [(None, true), (Some(execution), false)] {
+        let mut answers = replies(vec![native_row()], true);
+        // The grants are from a later moment than both looks at the server.
+        let later = [("observed_at", Val::Text("2020-01-01T06:00:01Z".into()))];
+        answers[3] = Ok(vec![replace(&native_row(), &later)]);
+        let mut reader = reader_with_identity(answers, IdentityDetail::AzureDatabase);
+        let question = GrantRequest::About(Box::new(GrantLookup { execution, ..native_lookup() }));
+        let (_, proof) = question.observe(&mut reader).await.unwrap();
+        assert_eq!(HeldProof::verify(Some(&proof), &mut reader).await.unwrap(), is_true);
+    }
+}
+
+#[test]
+fn memory_is_asked_about_only_for_a_request_whose_place_is_known() {
+    let (writer, ..) = crate::test_support::page_waits::writer();
+    let mut focus = writer.waiter.participant;
+    focus.original.wait.as_mut().unwrap().class = Some(ActivityWaitClass::ExecutionGrant);
+    assert!(GrantLookup::for_request(&focus, None, None).is_ok());
+    focus.database_writable = None;
+    assert!(focus.is_valid(), "a poll can miss the role of its database");
+    assert!(GrantLookup::for_request(&focus, None, None).is_err());
 }

@@ -73,6 +73,7 @@ impl OwnRead for DatabasePerformanceCounters {
     const SELECTS: Selects = Selects::Dataset(DatasetFields::Native(MssqlDataset::DatabasePerformanceCounters));
     const SOURCES: &'static [&'static str] = &[crate::read_sources::resources::PERFORMANCE_COUNTERS.id];
     const READER: Reader = Reader::LocalPoint;
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Any;
 }
 
 impl FillsDataset for DatabasePerformanceCounters {

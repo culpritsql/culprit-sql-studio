@@ -187,7 +187,7 @@ pub async fn read_selected<R: SqlServerSession>(reader: &mut R, edition: i64, li
         if remaining == 0 {
             return Err(CollectionStop::RowLimit.error());
         }
-        let read = read_for_scope(reader, edition, *selection, remaining, false).await;
+        let read = read_for_scope(reader, edition, *selection, remaining, None).await;
         let (part, _) = Part::of_family(*selection, read)?;
         if let Part::Observed { facts, .. } = &part {
             remaining -= facts.len();

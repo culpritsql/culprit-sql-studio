@@ -119,6 +119,7 @@ impl crate::reads::OwnRead for SuspectPages {
     const SELECTS: Selects = Selects::Dataset(DatasetFields::Native(MssqlDataset::SuspectPages));
     const SOURCES: &'static [&'static str] = &[SOURCE];
     const READER: Reader = Reader::LocalPoint;
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Any;
 }
 
 impl FillsDataset for SuspectPages {
@@ -143,7 +144,7 @@ impl<Request, Source, Row> From<SuspectPageSample> for MssqlFact<Request, Source
 impl ReadRow for ForeignRow<SuspectPageSample> {
     const TEXTS: Texts<Self> = Texts::None;
     const SHARED: Shared = Shared::Never;
-    const SCOPE: MeasurementScope = MeasurementScope::Database;
+    const SCOPE: fn(&Self) -> MeasurementScope = |_| MeasurementScope::Database;
     fn key(&self) -> Result<String> {
         Ok(self.0.key.clone())
     }

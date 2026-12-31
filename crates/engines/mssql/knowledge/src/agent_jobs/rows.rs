@@ -266,7 +266,7 @@ macro_rules! rows_of_the_server {
         $(impl ReadRow for $row {
             const TEXTS: Texts<Self> = Texts::None;
             const SHARED: Shared = Shared::Never;
-            const SCOPE: MeasurementScope = MeasurementScope::Server;
+            const SCOPE: fn(&Self) -> MeasurementScope = |_| MeasurementScope::Server;
             fn key(&self) -> Result<String> {
                 self.key()
             }

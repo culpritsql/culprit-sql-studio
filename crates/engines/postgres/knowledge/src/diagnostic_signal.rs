@@ -8,7 +8,7 @@ use culprit_check_kit::{
     },
 };
 use culprit_model::{
-    ActivityKey, ActivityScopeBasis, NativeIdentity, Result,
+    ActivityKey, NativeIdentity, Result,
     error_detail::DeliveryProblem,
     i18n::{CatalogKey, Message, MessageValue},
     key, locate_error, message,
@@ -46,10 +46,7 @@ const TRANSACTION_METADATA_WAIT: SignalKind<PostgresDiagnosticSignal> = SignalKi
     // A request waits, and no request survives the server's processes.
     over: IncidentRecovery::CompleteScope(AfterRestart::Over),
     shown_by: |wait| {
-        let SeenWait::Of(class, ActivityScopeBasis::RequestDatabase | ActivityScopeBasis::SessionDatabase) = wait
-        else {
-            return None;
-        };
+        let SeenWait::Of(class) = wait else { return None };
         TransactionMetadataWait::from_class(*class).map(|_| Extent::default())
     },
     words: SignalWords {
@@ -82,7 +79,7 @@ impl PostgresDiagnosticSignal {
 
     pub(crate) fn observed_wait<S, L>(point: &ActivityPoint<S, L>) -> Option<TransactionMetadataWait> {
         let class = point.request_wait()?.class?;
-        (TRANSACTION_METADATA_WAIT.shown_by)(&SeenWait::Of(class, point.scope))?;
+        (TRANSACTION_METADATA_WAIT.shown_by)(&SeenWait::Of(class))?;
         TransactionMetadataWait::from_class(class)
     }
 

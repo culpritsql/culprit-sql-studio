@@ -282,10 +282,7 @@ impl<'a> FocusedSnapshot<'a> {
                 subject.require_database()?;
                 request.is_valid()
             }
-            Self::CurrentWork(request) => {
-                subject.require_database()?;
-                request.is_current_request_work_focus()
-            }
+            Self::CurrentWork(request) => request.was_seen_in(subject) && request.is_current_request_work_focus(),
         };
         eligible.then_some(()).ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
     }

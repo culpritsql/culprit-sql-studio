@@ -6,6 +6,7 @@ pub(super) use culprit_mssql::activity::reads::held::current_request_work_fixtur
     SQL, cache, finished_runs, point, runs_in, text_of, text_only,
 };
 use culprit_mssql::request_work::original::{MssqlCurrentRequestPlan, MssqlCurrentRequestWorkObservation};
+use culprit_mssql::session::ReadResult;
 
 use super::*;
 use crate::mssql::{EngineFact, MssqlFact};

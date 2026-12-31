@@ -6,7 +6,7 @@ use culprit_mssql_portable::reports::focus::FocusSourceState;
 
 use culprit_mssql::dataset::MssqlDataset;
 
-use super::{Captured, OwnedCaptures, require_readable_capture};
+use super::{Captured, OwnedCaptures, require_readable_capture, smaller_login::SmallerLogin};
 use crate::mssql::{
     MssqlInvestigationSourceExt as _, MssqlObservationBodyExt as _, page_waits::PageWaitActivityEvidence, telemetry::*,
 };
@@ -38,6 +38,7 @@ async fn a_retained_native_baseline_survives_work_ending_before_its_focused_look
 async fn prove(fixture: &mut PageFixture<'_>) -> Result<()> {
     let directory = receipt_directory();
     let mut captures = OwnedCaptures::new(fixture.provider()?)?;
+    let login = SmallerLogin::in_its_database(fixture).await?;
     let cancellation = CancellationToken::new();
     let preparing = Instant::now();
     let work = fixture.start_page_writers().await?;
@@ -67,6 +68,12 @@ async fn prove(fixture: &mut PageFixture<'_>) -> Result<()> {
                     "native_latch_holder_proved":false,"page_aba_excluded":false,"native_cost_qualified":false,
                 }),
             )?;
+            let asked = CollectionSelection::focused_wait_snapshot(
+                SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
+                focus.clone(),
+            );
+            let at_work = captures.capture(asked, &cancellation).await?;
+            login.is_told("mssql.focused-page-wait", &mut captures, &at_work).await?;
             selected = Some((captured, focus, waiters));
             break;
         }

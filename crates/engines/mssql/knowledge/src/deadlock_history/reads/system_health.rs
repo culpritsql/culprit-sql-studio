@@ -4,6 +4,7 @@ use super::continued::{self, DEADLOCK, Newest, Room};
 use super::event_budget;
 use super::native::{Covered, EventRead};
 use crate::capture_recipes::{CaptureLimit, Most::AtMost, Reader, Selects, Uses};
+use crate::dataset::PlainSubject;
 use crate::event_files::{
     self, LATE_BY_SECONDS, Log,
     walk::{self, BEHIND_THE_LAST_STEP, FIRST_EVENT, events_sql},
@@ -83,6 +84,7 @@ impl OwnRead for SystemHealthDeadlocks {
     const SELECTS: Selects = Selects::DeadlockHistory { late_by_seconds: LATE_BY_SECONDS };
     const SOURCES: &'static [&'static str] = &[DEADLOCKS];
     const READER: Reader = Reader::Deadlocks;
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Any;
 }
 
 pub(super) fn budget(requested: &CollectionBudget) -> CollectionBudget {

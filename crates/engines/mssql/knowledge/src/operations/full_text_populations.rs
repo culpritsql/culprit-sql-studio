@@ -121,7 +121,7 @@ impl MssqlFullTextPopulation {
 impl ReadRow for MssqlFullTextPopulation {
     const TEXTS: Texts<Self> = Texts::None;
     const SHARED: Shared = Shared::Never;
-    const SCOPE: MeasurementScope = MeasurementScope::Database;
+    const SCOPE: fn(&Self) -> MeasurementScope = |_| MeasurementScope::Database;
 
     fn key(&self) -> Result<String> {
         self.key()

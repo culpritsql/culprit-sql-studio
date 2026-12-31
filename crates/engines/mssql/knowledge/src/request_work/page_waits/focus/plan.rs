@@ -42,7 +42,7 @@ where
             page: reference.clone(),
             address: page.observed_address.ok_or_else(|| culprit_model::locate_error!(invalid()))?,
             task: task.clone(),
-            target: page.target.clone().ok_or_else(|| culprit_model::locate_error!(invalid()))?,
+            target: page.target_known_in(source.target_partition().0).cloned().map(Box::new),
             original_observed_until: page.observed_until.clone(),
         };
         if !focus.matches_page(source, page, reference) || !focus.matches_activity_frame(frame) {

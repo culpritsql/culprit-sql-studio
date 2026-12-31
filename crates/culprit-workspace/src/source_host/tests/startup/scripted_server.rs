@@ -2,8 +2,9 @@
 //! warehouse are stand-ins, and a test reads back what they got.
 
 use super::every_analysis::WrittenDown;
+use super::investigation_case::columns;
 use super::recorded_reads::{self, RecordedReads};
-use super::scripted_chain::{Chain, attribute};
+use super::scripted_chain::{Chain, State, attribute};
 use super::scripted_deadlock::ScriptedDeadlock;
 use super::shard::{self, Archive, COPY, Samples, Warehouse, schedule};
 use super::*;
@@ -15,7 +16,9 @@ use culprit_core::telemetry::{ExportedRecord, RecipeDescriptor, RecipeSelector};
 use culprit_evidence::analytical::{catalog::LogicalCatalog, envelope::Envelope};
 use culprit_evidence::delivery::recovery::{TypedRecoveryRecords, reopen};
 use culprit_mssql::activity::reads::held::fixture::{awaiting_command, census_row, details, without_statement};
-use culprit_mssql::activity::reads::held::{current_execution_profile_fixture as profile, memory};
+use culprit_mssql::activity::reads::held::{
+    current_execution_profile_fixture as profile, memory, page_targets::shared_tempdb,
+};
 use culprit_mssql::activity::reads::{query_memory, roster};
 use culprit_mssql::instance::AUTHORITY_CHECKS;
 use culprit_mssql::plan_capture::layout::Detail;
@@ -340,7 +343,13 @@ impl Server {
         }
         // A row without a name is of something that no single database has, such as the log of tempdb.
         let is_named = |name: &str| row.columns().any(|(column, value)| column == name && *value != Val::Null);
-        for name in ["database_name", "catalog_database_name", "session_database", "session_database_name"] {
+        for name in [
+            "database_name",
+            "catalog_database_name",
+            "session_database",
+            "session_database_name",
+            "work_database_name",
+        ] {
             if is_named(name) {
                 changed.push((name, text(self.database.as_str())));
             }
@@ -496,10 +505,14 @@ impl Server {
         {
             self.investigated.push((script.recipe, now));
             let replies = (script.answers)(self, parameters, now).into_iter();
+            let replies = replies.filter(|reply| !self.says_it_by_itself(reply));
             self.talk.followup = replies.map(|rows| Ok(self.without_what_it_hides(rows?, now))).collect();
         }
         if sql.contains("/activity/row") && sql.contains("0 AS no_current_request") {
             self.find_writers(parameters, now);
+        }
+        if let Some(sets) = self.about_itself(sql, parameters, results, now) {
+            return Ok(sets);
         }
         if self.talk.followup.is_empty() {
             let mut sets = Vec::new();
@@ -514,11 +527,67 @@ impl Server {
             sets.push(self.unscripted(sql, parameters, now));
             return Ok(sets);
         }
+        self.bring_forward(sql);
         let replies: std::result::Result<Vec<_>, _> =
             self.talk.followup.drain(..results.min(self.talk.followup.len())).collect();
         let sets = replies.inspect_err(|_| self.talk.followup.clear())?;
         let observed = |row: &NativeRow| self.row(row, now);
         Ok(sets.iter().map(|rows| rows.iter().map(observed).collect()).collect())
+    }
+
+    /// What a server of its own says about itself, its load and its tempdb in the middle of a question about a page. The
+    /// scripts have the order of Azure SQL Database, and a server of its own is asked other things at other places.
+    fn about_itself(
+        &mut self,
+        sql: &str,
+        parameters: &[SqlParameter],
+        results: usize,
+        now: DateTime<Utc>,
+    ) -> Option<Vec<Vec<NativeRow>>> {
+        if self.edition == AZURE {
+            return None;
+        }
+        if !sql.contains("AS tempdb_page_permission") {
+            let is_load = !self.talk.followup.is_empty() && self.idle_load(sql, now).is_some();
+            return is_load.then(|| vec![self.unscripted(sql, parameters, now)]);
+        }
+        let Some(SqlParameter::Text(files)) = parameters.last() else { panic!("{parameters:?}") };
+        let files: Vec<_> = files.split_whitespace().map(|file| Some(file.parse().unwrap())).collect();
+        let files = if files.is_empty() { vec![None] } else { files };
+        let tempdb = files.into_iter().map(|file| self.row(&shared_tempdb::fixture::tempdb(file), now)).collect();
+        if results == 1 {
+            return Some(vec![tempdb]);
+        }
+        // The question ends with this and with who answers, in one call.
+        assert_eq!((results, AUTHORITY_CHECKS.iter().all(|check| sql.contains(*check))), (4, true), "{sql}");
+        self.talk.followup.clear();
+        let [platform, start] = AUTHORITY_CHECKS.map(|check| self.unscripted(check, &[], now));
+        let database = self.row(&scripted::database_context(self.edition), now);
+        Some(vec![platform, start, vec![with(&database, &may_see_pages())], tempdb])
+    }
+
+    /// A server of its own is asked about a request and its page in another order than Azure SQL Database. So the next reply
+    /// is the first one with what this statement asks for.
+    fn bring_forward(&mut self, sql: &str) {
+        let asked = ["target_database_id", "checked_session_id"];
+        let Some(column) = asked.into_iter().find(|column| sql.contains(&format!("AS {column}"))) else { return };
+        let has_it = |row: &NativeRow| recorded_reads::cell(row, column).is_some();
+        let fits = |reply: &Reply| reply.as_ref().is_ok_and(|rows| rows.iter().any(has_it));
+        if self.edition != AZURE
+            && let Some(at) = self.talk.followup.iter().position(fits)
+        {
+            let reply = self.talk.followup.remove(at).unwrap();
+            self.talk.followup.push_front(reply);
+        }
+    }
+
+    /// Whether this reply of a script is one that [`Self::about_itself`] gives.
+    fn says_it_by_itself(&self, reply: &Reply) -> bool {
+        let is_load = |row: &NativeRow| recorded_reads::cell(row, "avg_instance_cpu_percent").is_some();
+        let who_answers = page_targets::context();
+        let is_who_answers = |row: &NativeRow| row.columns().eq(who_answers.columns());
+        let is_its_own = |rows: &Vec<NativeRow>| matches!(&rows[..], [row] if is_load(row) || is_who_answers(row));
+        self.edition != AZURE && reply.as_ref().is_ok_and(is_its_own)
     }
 
     /// Whether the statement ends with an error, because the login has rights on its database alone. The question who
@@ -674,19 +743,21 @@ impl Server {
                 let [_, SqlParameter::Integer(session), _] = parameters else { panic!("{parameters:?}") };
                 let last =
                     self.waits.get(self.censuses - 1).into_iter().flatten().find(|wait| wait.session == *session);
-                let Some(wait) = last.filter(|wait| wait.ms >= LASTING_MS) else {
+                let alone = last.filter(|wait| wait.ms >= LASTING_MS);
+                let alone = alone.map(|wait| (wait.kind, wait.page, self.polled(wait, now)));
+                let Some((kind, page, waiting)) = alone.or_else(|| self.waits_for_a_page_in_the_chain(*session, now))
+                else {
                     return vec![with(&context, &[("session_id", Val::Null)])];
                 };
-                let waiting = self.polled(wait, now);
                 let columns = waiting.columns().map(|(name, value)| (name, value.clone())).collect::<Vec<_>>();
-                let row = with(&page_targets::page_wait(wait.session, wait.kind, wait.page), &columns);
-                if wait.page.is_empty() {
+                let row = with(&page_targets::page_wait(*session, kind, page), &columns);
+                if page.is_empty() {
                     // The request goes on without the page, so nobody asks what the page is.
                     return vec![row];
                 }
                 let mut replies = page_targets::coordinator_replies(vec![row]).into_iter();
                 let focused = replies.nth(2).unwrap().unwrap();
-                self.talk.followup = replies.collect();
+                self.talk.followup = replies.filter(|reply| !self.says_it_by_itself(reply)).collect();
                 focused
             }
             _ => panic!("nobody expected {sql}"),
@@ -712,14 +783,18 @@ impl Server {
         let chained = self.chains.iter().filter(|chain| chain.seen_by == self.censuses);
         let chained = chained.flat_map(|chain| chain.rows(self, now)).collect::<Vec<_>>();
         let rows = waits.iter().map(|wait| self.waiting(wait, now)).chain([named]).chain(chained.clone());
-        // Only a poll shows somebody for that reason. A question names the session itself.
-        let is_whole_server = self.watched != CollectionSubject::Database;
-        let of_any_database = [("scope_basis", Val::Int(ANY_DATABASE))];
-        let shown = |row: NativeRow| if is_whole_server { with(&row, &of_any_database) } else { row };
-        let rows = rows.map(self.as_polled).map(shown).collect();
+        let rows = rows.map(self.as_polled).map(|row| self.listed(row)).collect();
         self.chained = chained;
         self.censuses += 1;
         rows
+    }
+
+    /// A request as the server shows it to somebody who watches all its databases: it counts whatever database it works in.
+    pub(super) fn listed(&self, row: NativeRow) -> NativeRow {
+        if self.watched == CollectionSubject::Database {
+            return row;
+        }
+        with(&row, &[("scope_basis", Val::Int(ANY_DATABASE))])
     }
 
     /// The requests that may write to a page are those of the last poll. The reader asks in the middle of its question
@@ -740,6 +815,18 @@ impl Server {
     /// A session of the chain that the last poll found, as the server shows it now.
     pub(super) fn of_the_chain(&self, session: i64, now: DateTime<Utc>) -> Option<NativeRow> {
         self.in_the_chain(session).map(|row| self.row(row, now))
+    }
+
+    /// The kind of its wait, the page and its row, if this session of the chain waits for a page.
+    fn waits_for_a_page_in_the_chain(
+        &self,
+        session: i64,
+        now: DateTime<Utc>,
+    ) -> Option<(&'static str, &'static str, NativeRow)> {
+        let mut members = self.chains.iter().flat_map(|chain| &chain.members);
+        let member = members.find(|member| member.session == session && self.chains_last)?;
+        let State::WaitsFor { kind, resource, .. } = member.state else { return None };
+        kind.starts_with("PAGE").then(|| Some((kind, resource, self.of_the_chain(session, now)?)))?
     }
 
     fn in_the_chain(&self, session: i64) -> Option<&NativeRow> {
@@ -780,9 +867,49 @@ fn sessions(parameters: &[SqlParameter]) -> Vec<i64> {
 /// The database and the number of the page that a question names.
 fn lone_page(parameters: &[SqlParameter]) -> Option<(i64, i64)> {
     let [SqlParameter::Text(asked)] = parameters else { return None };
-    let pages = asked.strip_prefix("<pages>")?;
-    let number = |name: &str| attribute(pages, name).map(|number| number.parse().unwrap());
-    number(" database").zip(number(" page"))
+    if !sql.contains("sys.dm_db_page_info(") {
+        return None;
+    }
+    let mut numbers = asked.split_whitespace().map(|number| number.parse().unwrap());
+    numbers.next().zip(numbers.nth(1))
+}
+
+/// The server finds no such request. Its row has the place of the question and what every row says about the server.
+pub(super) fn over(row: &NativeRow) -> Vec<Reply> {
+    let of_the_server = [
+        "ordinal",
+        "observed_at",
+        "native_observed_at",
+        "updateability",
+        "edition",
+        "major",
+        "server_version",
+        "compatibility_level",
+        "replica_id",
+        "reader_login",
+        "reader_user",
+        "database_wide",
+        "database_name",
+        "database_edition",
+        "incarnation",
+        "physical_incarnation",
+        "request_page_server_read_capability",
+        "task_visibility",
+        "waits_listed",
+    ];
+    let nothing = |(name, value)| if of_the_server.contains(&name) { (name, value) } else { (name, Val::Null) };
+    vec![Ok(vec![NativeRow::of(&columns(row).into_iter().map(nothing).collect::<Vec<_>>())])]
+}
+
+/// What the server says about the rights of a login that may see every page and every task.
+pub(super) fn may_see_pages() -> [(&'static str, Val); 5] {
+    [
+        ("page_info_available", Val::Int(1)),
+        ("page_permission", Val::Int(1)),
+        ("task_visibility", Val::Bool(true)),
+        ("task_space_permission", Val::Int(1)),
+        ("waits_listed", Val::Bool(true)),
+    ]
 }
 
 /// What a page of tempdb belongs to, as far as every login may see it.

@@ -336,8 +336,7 @@ impl FrozenDeclaration for Capture {
                     let batch = OperationalBatch::new(
                         CONFIGURED_LOG_RATES_SOURCE,
                         OperationalPopulation::ConfiguredLogRates(Box::new(point)),
-                        (partition == SourcePartition::Target)
-                            .then_some(SourcePart::Because(WhyPartial::UnknownServer)),
+                        point::unless(partition != SourcePartition::Target, WhyPartial::UnknownServer),
                     );
                     batch.validate()?;
                     rows.push(batch)?

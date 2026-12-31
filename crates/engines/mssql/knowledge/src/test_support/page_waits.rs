@@ -8,8 +8,8 @@ use crate::{
         page_waits::{
             MSSQL_SHARED_TEMPDB_DATABASE_KIND, MSSQL_TEMPDB_PRIMARY_FILE_KIND, MappedPageIdentity, MappedPageTarget,
             MssqlPageTaskWait, NativePageWait, NativePageWaitSnapshot, PageHeaderFacts, PageIndexOperationRelation,
-            PageIndexOperations, PageScopeAdmission, PageTargetIdentityBasis, PageTargetScope, PageWaitAddress,
-            PageWaitObject, PageWaitObservation, PageWaitRecheck, PageWaitRelation, PageWaitRequest,
+            PageIndexOperations, PageReadOnce, PageScopeAdmission, PageTargetIdentityBasis, PageTargetScope,
+            PageWaitAddress, PageWaitObject, PageWaitObservation, PageWaitRecheck, PageWaitRelation, PageWaitRequest,
             PageWaitRequestState, PageWaitResolution, PageWaitTargetKind,
             focus::{holders::PageTaskHolderFocus, writers::PageWaitWriterFocus},
             holders::{

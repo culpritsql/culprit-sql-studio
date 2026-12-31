@@ -1,7 +1,6 @@
 //! SQL Server group data-space accounting excludes version stores and transaction-log space. Historical peaks
 //! and error1138 counts belong to native group statistics, never to the request selecting this group context.
 use super::*;
-use culprit_model::SharedResourceKind;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -77,14 +76,6 @@ impl MssqlWorkloadGroupTempdbObservation {
                 pool.id == self.pool_id
                     && pool.qualifiers.get("kind").map(String::as_str) == Some("sql-server-resource-governor")
             })
-    }
-
-    pub(super) fn matches_context(&self, context: &NativeReadContext) -> bool {
-        context.has_qualified_local_owner()
-            && context.target.engine() == crate::ID
-            && context.target.database().is_some()
-            && matches!(&context.partition, SourcePartition::InstanceLocal { member: Some(member), .. }
-                if member.kind == SharedResourceKind::Instance)
     }
 }
 

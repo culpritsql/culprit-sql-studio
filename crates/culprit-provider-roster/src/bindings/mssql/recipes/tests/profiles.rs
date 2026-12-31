@@ -1,6 +1,7 @@
 use super::*;
 use crate::SourceProfileAdmission;
 use crate::mssql::activity_routes::page_targets::{holder_focus, writer_focus};
+use crate::mssql::telemetry_routes::recorded::asked_after_a_server;
 use crate::mssql::{
     EngineFact, MssqlFact,
     selections::{page_task_holders_selection, page_wait_writers_selection},
@@ -21,6 +22,9 @@ use std::{
 
 /// The request a collector sends for a recipe. An investigation carries the question that selects the recipe.
 async fn collected(recipe: &RecipeDescriptor, kind: RecipeSubject) -> CollectionRequest {
+    if let Some(request) = asked_after_a_server(recipe, kind).await {
+        return request;
+    }
     let question = SourceReadQuestion::all()
         .find(|question| recipe.purpose == RecipePurpose::Investigation && question.selector() == recipe.selector);
     let (subject, selection) = match question {
@@ -46,7 +50,7 @@ async fn collected(recipe: &RecipeDescriptor, kind: RecipeSubject) -> Collection
     CollectionRequest { subject, selection, budget: recipe.budget.clone() }
 }
 
-fn request_context(focus: &ActivityRequestFocus) -> NativeReadContext {
+pub(super) fn request_context(focus: &ActivityRequestFocus) -> NativeReadContext {
     NativeReadContext {
         target: focus.target.clone(),
         partition: focus.partition.clone(),
@@ -74,7 +78,21 @@ fn investigation_context(request: &CollectionRequest) -> NativeReadContext {
             EngineFact::Mssql(MssqlFact::PageWaitWritersSelection(focus)) => request_context(&focus.waiter.participant),
             other => panic!("{other:?} selects no investigation with a built-in policy"),
         },
-        _ => request_context(request.focus().expect("the original request of an investigation")),
+        _ => match (request.focus(), &request.subject) {
+            (Some(focus), _) => request_context(focus),
+            // It asks about everybody on the server, in the run that the poll saw.
+            (None, CollectionSubject::Shared { resource }) => NativeReadContext {
+                target: CollectionTarget::Shared(resource.clone()),
+                partition: SourcePartition::InstanceLocal {
+                    member: Some(resource.clone()),
+                    epoch: Some("native-epoch".into()),
+                },
+                database_writable: None,
+                observed_from: "2020-01-01T12:00:00Z".into(),
+                observed_until: "2020-01-01T12:00:00Z".into(),
+            },
+            (None, _) => panic!("the original request of an investigation"),
+        },
     };
     match &request.subject {
         CollectionSubject::Shared { resource } => {
@@ -90,9 +108,18 @@ fn execution_scope(request: &CollectionRequest, recipe: &RecipeDescriptor) -> Re
     }
     let context = investigation_context(request);
     let source = culprit_core::source_id::SESSIONS.to_owned();
-    if let CollectionTarget::Shared(target) = context.target {
-        return RecipeCostScope::SharedResource { target, partition: context.partition, source };
-    }
+    // A question with a partition of its own is about the server alone. After a poll it keeps the scope of that poll.
+    let is_about_the_server_alone = matches!(
+        &request.selection,
+        CollectionSelection::Snapshot { input: Some(SnapshotInput::Focused { partition: Some(_), .. }), .. }
+    );
+    let measurement_scope = match &context.target {
+        CollectionTarget::Shared(target) if is_about_the_server_alone => {
+            return RecipeCostScope::SharedResource { target: target.clone(), partition: context.partition, source };
+        }
+        CollectionTarget::Shared(_) => culprit_model::MeasurementScope::Server,
+        _ => culprit_model::MeasurementScope::Database,
+    };
     let scope = DiagnosticScope {
         native_epoch: context.partition.native_epoch().map(str::to_owned),
         target: context.target,
@@ -101,7 +128,7 @@ fn execution_scope(request: &CollectionRequest, recipe: &RecipeDescriptor) -> Re
         population: DiagnosticPopulation::Activity {
             population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
         },
-        measurement_scope: culprit_model::MeasurementScope::Database,
+        measurement_scope,
         only_writer: false,
         hidden_start: None,
     };

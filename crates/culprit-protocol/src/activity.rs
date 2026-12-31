@@ -72,7 +72,7 @@ mod focus;
 pub(crate) use focus::tests as focused_requests;
 pub use focus::{
     ActivityFocusSource, ActivityRequestFocus, ActivityWaitFocus, MAX_QUESTION_TEXT_BYTES, OriginalActivity,
-    RequestPoint, RequestSession, SnapshotSelectionFocus,
+    RequestPoint, RequestSession, RequestSubject, SnapshotSelectionFocus,
 };
 mod frame;
 pub use frame::{ActivityFrameEvidence, ActivityFrameRow, ActivityFrameSource};

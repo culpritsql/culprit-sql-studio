@@ -1,12 +1,16 @@
 //! SQL Server follow-up questions preserve the precise earlier request, including every
 //! selected participant and page receipt when moving from one lookup to the next.
 use crate::dataset::FocusedSelection;
-use crate::request_work::page_waits::{
-    capture::{ActivityRequestSelector, AskedRequests, RequestsOfPoll},
-    focus::{holders::PageTaskHolderFocus, writers::PageWaitWriterFocus},
+use crate::request_work::{
+    page_waits::{
+        capture::{ActivityRequestSelector, AskedRequests, RequestsOfPoll},
+        focus::{holders::PageTaskHolderFocus, writers::PageWaitWriterFocus},
+    },
+    works_there,
 };
+use culprit_model::MeasurementScope;
 use culprit_protocol::{
-    NativeReadContext,
+    CollectionTarget, NativeReadContext,
     activity::{
         ActivityFrameEvidence, ActivityLock, ActivityRequestFocus, ActivityWaitFocus, AskedChain, RequestPoint,
         RequestSession,
@@ -81,10 +85,13 @@ impl<N: RequestSession, L: ActivityLock> MssqlDiagnosticFocus<RequestPoint<N, L>
     pub fn supports_page_task_population<Source>(
         frame: &ActivityFrameEvidence<'_, RequestPoint<N, L>, Source>,
     ) -> bool {
+        let of_the_poll = match frame.context().target {
+            CollectionTarget::Database(_) => MeasurementScope::Database,
+            _ => MeasurementScope::Server,
+        };
         frame.context().has_qualified_local_owner()
-            && frame.context().database_writable.is_some()
-            && frame.native().scope == culprit_model::MeasurementScope::Database
-            && frame.context().target.database().is_some()
+            && frame.context().missing_part().is_none()
+            && frame.native().scope == of_the_poll
             && frame.context().target.engine() == crate::ID
             && frame.source_name() == culprit_protocol::activity::ACTIVITY_SESSIONS_SOURCE
     }
@@ -100,7 +107,7 @@ impl<N: RequestSession, L: ActivityLock> MssqlDiagnosticFocus<RequestPoint<N, L>
         for row in frame.rows() {
             let observation = row.observation;
             if !frame.has_session_generation_authority(&observation.key.session)
-                || observation.scope != culprit_model::ActivityScopeBasis::RequestDatabase
+                || !works_there(observation.scope)
                 || observation.key.request.is_none()
             {
                 continue;

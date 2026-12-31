@@ -497,7 +497,7 @@ impl<Focus: ExecutionFocus> MssqlCurrentExecutionProfilePoint<Focus> {
         };
         self.context.has_local_owner()
             && self.context.target.engine() == crate::ID
-            && self.context.database_writable.is_some()
+            && self.focus.origin().is_placed()
             && self.focus.fits_original_source(&self.context)
             && ObservationBounds::new(&self.observed_at, &self.checked_until).is_some()
             && bounds.contains(&self.observed_at)

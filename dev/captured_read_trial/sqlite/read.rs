@@ -40,7 +40,7 @@ impl ReadRow for ColumnDefault {
         mask: |default, grammar| default.definition.redact(grammar),
     }]);
     const SHARED: Shared = Shared::Never;
-    const SCOPE: MeasurementScope = MeasurementScope::Database;
+    const SCOPE: fn(&Self) -> MeasurementScope = |_| MeasurementScope::Database;
 
     fn key(&self) -> Result<String> {
         serde_json::to_vec(&(&self.table, &self.column)).map(|bytes| digest(&bytes)).map_err(|_| crate::invalid())

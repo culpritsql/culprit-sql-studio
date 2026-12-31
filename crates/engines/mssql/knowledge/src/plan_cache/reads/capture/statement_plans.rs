@@ -3,6 +3,7 @@
 use super::CacheRecipe;
 use crate::capture_recipes::{CaptureLimit, Most::AtMost, Reader, Selects, Uses};
 use crate::capture_room::{CaptureRoom, PageRoom};
+use crate::dataset::PlainSubject;
 use crate::local_source::Detail;
 use crate::plan_cache::reads::{cached_definitions::Limits, statement_plans};
 use crate::plan_cache::runtime::CachedStatementIdentity;
@@ -20,7 +21,7 @@ use crate::source_read::{
     MssqlQuestion,
     statement_definitions::{MAX_SELECTED_STATEMENTS, STATEMENT_DEFINITIONS_SOURCE, admits_selection},
 };
-use culprit_model::{Result, coverage::SourcePart, serialization::json_size};
+use culprit_model::{Result, SharedResourceKind, coverage::SourcePart, serialization::json_size};
 use culprit_protocol::{CollectionBudget, RecipePurpose, recipes::RecipeSubject};
 use std::time::Duration;
 
@@ -39,7 +40,7 @@ impl DeclaredRecipe for StatementPlans {
         id: ReadId::new("mssql.statement-definitions"),
         version: 2,
         purpose: RecipePurpose::Investigation,
-        subjects: &[RecipeSubject::Database],
+        subjects: &[RecipeSubject::Database, RecipeSubject::Shared(SharedResourceKind::Instance)],
         editions: &[],
         rights: rights::SERVER_STATE,
         without_rights: WithoutRights::Refused,
@@ -76,6 +77,7 @@ impl OwnRead for StatementPlans {
     const SELECTS: Selects = Selects::Question(MssqlQuestion::StatementDefinitions);
     const SOURCES: &'static [&'static str] = &[STATEMENT_DEFINITIONS_SOURCE];
     const READER: Reader = Reader::Cache(CacheRead::StatementDefinitions);
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Any;
 }
 
 pub fn budget(caller: &CollectionBudget) -> CollectionBudget {
@@ -131,7 +133,7 @@ impl CacheRecipe for StatementPlans {
         statement_plans::sql(&layout.limits)
     }
     fn next(&self, layout: &Self::Layout, _: usize) -> Result<Option<StreamQuery>> {
-        let parameters = vec![listed::parameter(&layout.asked)?];
+        let parameters = statement_plans::parameters(&layout.asked)?;
         Ok(Some(StreamQuery { sql: self.query(layout), parameters, row_limit: layout.asked.len() }))
     }
     fn decode(&self, row: &NativeRow, layout: &Self::Layout, _: PlanInputOrigin<'_>) -> Result<CacheRow, RowError> {
@@ -143,6 +145,10 @@ impl CacheRecipe for StatementPlans {
     }
     fn counted_statement(row: &mut CacheRow) -> Option<&mut CachedStatementIdentity> {
         row.counted_statement()
+    }
+    fn asked_database(&self, row: &NativeRow, layout: &Self::Layout) -> Result<Option<u32>> {
+        let place: u32 = crate::row::code(row, "place")?;
+        layout.asked.get(place as usize).map(|asked| Some(asked.database_id)).ok_or_else(invalid_data)
     }
     fn answers(selection: &CacheSelection) -> bool {
         selection.answers(CacheRead::StatementDefinitions)

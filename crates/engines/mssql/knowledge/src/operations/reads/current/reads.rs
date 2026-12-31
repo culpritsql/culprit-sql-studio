@@ -2,6 +2,7 @@
 //! pool. All three fill the same dataset, and each one asks for what belongs to its own subject.
 use super::pool;
 use crate::capture_recipes::{CaptureLimit, Most::AtMost, Reader, Selects, Uses};
+use crate::dataset::PlainSubject;
 use crate::operations::reads::{Kind, cleanup, log, queues};
 #[cfg(any(test, feature = "native-test-support"))]
 use crate::reads::Answers;
@@ -85,6 +86,7 @@ impl OwnRead for DatabaseOperational {
         sources::CONFIGURED_LOG_RATES.name,
     ];
     const READER: Reader = Reader::Operational;
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Any;
 }
 
 fn database_statements() -> Vec<String> {
@@ -177,6 +179,7 @@ impl OwnRead for InstanceOperational {
         sources::COMPILATION_GATEWAYS.name,
     ];
     const READER: Reader = Reader::Operational;
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Any;
 }
 
 fn instance_statements() -> Vec<String> {
@@ -234,6 +237,7 @@ impl OwnRead for PoolOperational {
     const SELECTS: Selects = Selects::Dataset(DatasetFields::Operational);
     const SOURCES: &'static [&'static str] = &crate::resources::pool::MSSQL_POOL_OPERATIONAL_SOURCES;
     const READER: Reader = Reader::Operational;
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Any;
 }
 
 fn pool_statements() -> Vec<String> {

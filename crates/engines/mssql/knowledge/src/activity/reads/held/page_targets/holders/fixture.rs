@@ -6,7 +6,7 @@ use crate::row::{NativeRow, Val, replace};
 use crate::session::ReadResult;
 
 /// The one who holds the page runs another statement than the task that waits for it.
-const HOLDER: &str = "CD12";
+const HOLDER: &str = "CCDD";
 
 /// A client sent the text of the first holder, and the other one runs a procedure.
 pub fn recordings() -> Vec<Answers> {

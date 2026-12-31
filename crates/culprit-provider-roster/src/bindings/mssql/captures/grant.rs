@@ -9,7 +9,7 @@ use culprit_core::read_adapter::FrozenObservation;
 use culprit_model::error::Result;
 use culprit_model::error_detail::CollectionStop;
 use culprit_mssql::{
-    activity::reads::held::telemetry::resources::GrantRequest,
+    activity::reads::{census_scope::CensusScope, held::telemetry::resources::GrantRequest},
     request_work::memory::capture::{GrantLookup, GrantRead},
 };
 
@@ -30,25 +30,26 @@ impl CaptureBinding for GrantRequest {
     const ENVELOPE_BYTES: Option<usize> = None;
 
     fn admit(request: &CollectionRequest) -> Result<Self> {
-        request.subject.require_database()?;
-        let lookup = match &request.selection {
+        let about = |lookup: Result<GrantLookup>| lookup.map(Box::new).map(Self::About);
+        match &request.selection {
             CollectionSelection::Snapshot {
                 dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CurrentRequestMemory)),
                 input,
             } => match input {
-                None => None,
-                Some(SnapshotInput::Focused { focus, partition: None }) => {
-                    Some(GrantLookup::for_request(focus.participant(), focus.others(), None)?)
+                None => Ok(Self::Everybody(CensusScope::from_subject(&request.subject)?)),
+                Some(SnapshotInput::Focused { focus, partition: None })
+                    if focus.participant().was_seen_in(&request.subject) =>
+                {
+                    about(GrantLookup::for_request(focus.participant(), focus.others(), None))
                 }
-                _ => return Err(invalid()),
+                _ => Err(invalid()),
             },
             CollectionSelection::SourceRead { .. } => {
-                let (focus, scope) = request.selection.local_read(QUESTION)?;
-                Some(GrantLookup::for_request(focus.output_request().ok_or_else(invalid)?, None, Some(scope))?)
+                let (focus, scope) = request.selection.selected_read(QUESTION)?;
+                about(GrantLookup::for_request(focus.output_request().ok_or_else(invalid)?, None, Some(scope)))
             }
-            _ => return Err(invalid()),
-        };
-        Ok(Self(lookup))
+            _ => Err(invalid()),
+        }
     }
 
     fn bind(read: GrantRead, request: &CollectionRequest) -> Result<FrozenObservation> {

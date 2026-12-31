@@ -2,10 +2,10 @@
 use super::{FocusedRequestOutcome, RequestOrigin, RequestWorkEvidence};
 use crate::{
     DatasetFields, DiagnosticEvidenceRef, NativeReadContext, StateSnapshotDescription,
-    activity::{ActivityFocusSource, ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession},
+    activity::{ActivityFocusSource, ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession, RequestSubject},
 };
 use culprit_model::{
-    ActivityKey, NativeIdentity, ObservationBounds, Result, SourceState, StateSourceCoverage,
+    ActivityKey, MeasurementScope, NativeIdentity, ObservationBounds, Result, SourceState, StateSourceCoverage,
     identity::{FocusedRequestBinding, FocusedRequestMembership},
 };
 use serde::{Deserialize, Serialize};
@@ -102,11 +102,16 @@ impl<N: RequestSession, L: ActivityLock> FocusedRequestResult<RequestPoint<N, L>
         self.accepts_read(&context, &snapshot.sources[0]).then_some(context)
     }
 
-    /// Current work and maintenance are database observations even when the actor runs on a shared server.
+    /// Current work and maintenance are observations of the database, also if its server is shared. Only a question about
+    /// a request of a whole server brings one of the server.
     pub fn accepts_sample(&self, source: &str, sample: crate::ObservedSample<'_>) -> bool {
+        let scope = match self.focus.as_deref().and_then(ActivityRequestFocus::subject) {
+            Some(RequestSubject::Server) => MeasurementScope::Server,
+            Some(RequestSubject::Database) | None => MeasurementScope::Database,
+        };
         self.membership == FocusedRequestMembership::Observed
             && sample.source.as_str() == source
-            && sample.is_plain_at(culprit_model::MeasurementScope::Database)
+            && sample.is_plain_at(scope)
     }
 
     pub fn accepts_read(&self, context: &NativeReadContext, coverage: &StateSourceCoverage) -> bool {

@@ -168,3 +168,38 @@ fn the_hours_of_a_server_leave_only_with_its_run_and_its_deadlocks_also_without(
     assert!(exports(silent(), TelemetryStream::DeadlockEvents), "each of them says when it happened");
     assert!(!exports(server(None, Some("run")), TelemetryStream::DeadlockEvents));
 }
+
+/// A list of everybody on a server proves who is gone there, and its rows are shown for each database of the server.
+#[test]
+fn a_poll_is_of_a_whole_server_only_if_it_looked_at_everybody_in_the_same_run() {
+    use crate::activity::focused_requests::{named_request, request_of_a_server};
+    use culprit_model::ActivityScopeBasis;
+    let asked = request_of_a_server("run");
+    let poll = |epoch: &str, population| {
+        let mut snapshot = crate::activity::tests::description(1, true);
+        (snapshot.epoch, snapshot.population) = (Some(epoch.into()), population);
+        snapshot.scope = MeasurementScope::Server;
+        assert!(snapshot.is_valid());
+        Capture::Activity { snapshot, header: None, scope: None }
+    };
+    let (everybody, some) =
+        (ActivityPopulation::UserSessionsCurrentRequestsAndBlockers, ActivityPopulation::ClientBackends);
+    let is_whole = |poll: &Capture| poll.has_qualified_instance_activity(&asked.target, &asked.partition);
+    assert!(is_whole(&poll("run", everybody)));
+    assert!(!is_whole(&poll("run", some)), "it left somebody out");
+    assert!(!is_whole(&poll("next run", everybody)));
+
+    let holds = |poll: &Capture, scope| {
+        let mut row = asked.original.clone();
+        row.scope = scope;
+        poll.holds_row_of(&asked.target, &asked.partition, &row)
+    };
+    assert!(holds(&poll("run", everybody), ActivityScopeBasis::InstanceMember));
+    assert!(!holds(&poll("run", everybody), ActivityScopeBasis::RequestDatabase), "a row of a poll of one database");
+    assert!(!holds(&poll("next run", everybody), ActivityScopeBasis::InstanceMember));
+
+    let of_a_database = named_request(true);
+    let capture = self::poll(Some("run"), coverage(true, false));
+    let holds = |row| capture.holds_row_of(&of_a_database.target, &of_a_database.partition, row);
+    assert!(holds(&of_a_database.original) && !holds(&asked.original), "a row of a poll of the server");
+}

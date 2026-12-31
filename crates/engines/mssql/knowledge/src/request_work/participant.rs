@@ -1,30 +1,79 @@
 //! Evidence shared by the SQL Server participant and its published activity observation.
 use culprit_model::{
-    ActivityKey, ActivityScopeBasis, Counter, NativeIdentity, dialect::GrammarProfile, plan::DefinitionPayload,
+    ActivityKey, ActivityScopeBasis, Counter, MeasurementScope, NativeIdentity, SharedResourceKind,
+    dialect::GrammarProfile, plan::DefinitionPayload,
 };
 
 use culprit_model::ObservationBounds;
 use culprit_protocol::activity::{
     ActivityLock, ActivityRequestFocus, NativeSessionDetails, RequestCode, RequestPoint, RequestSession, RequestWork,
 };
-use culprit_protocol::{ActivityWaitClass, NativeReadContext};
+use culprit_protocol::{ActivityWaitClass, CollectionTarget, NativeReadContext};
 
-/// The database and native observation interval come from the same measured request read.
+/// Where a read looked for requests: in one database, or everywhere on a server.
+#[derive(Clone, Copy)]
+pub enum Place<'a> {
+    Database(&'a str),
+    Server,
+}
+
+impl<'a> Place<'a> {
+    pub fn of(target: &'a CollectionTarget) -> Option<Self> {
+        match target {
+            CollectionTarget::Database(database) if database.engine == crate::ID => {
+                Some(Self::Database(&database.database))
+            }
+            CollectionTarget::Shared(server)
+                if server.engine == crate::ID && server.kind == SharedResourceKind::Instance =>
+            {
+                Some(Self::Server)
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether a poll of this place says of the request that it works there.
+    pub fn is_of(self, request: &impl RequestObservation) -> bool {
+        request.scope()
+            == match self {
+                Self::Database(_) => ActivityScopeBasis::RequestDatabase,
+                Self::Server => ActivityScopeBasis::InstanceMember,
+            }
+    }
+
+    /// Whether this request works there. That only its session came from there isn't enough.
+    pub fn holds(self, request: &impl RequestObservation) -> bool {
+        match self {
+            Self::Database(name) => self.is_of(request) && request.fits_database(name),
+            Self::Server => self.is_of(request),
+        }
+    }
+}
+
+/// What a row about this request was measured in.
+pub(crate) fn measured_in(request: ActivityScopeBasis) -> MeasurementScope {
+    match request {
+        ActivityScopeBasis::InstanceMember => MeasurementScope::Server,
+        _ => MeasurementScope::Database,
+    }
+}
+
+/// The place and native observation interval come from the same measured request read.
 /// Keep the checked interval when inspecting a population so every point uses the same bounds.
 pub(super) struct RequestCapture<'a> {
     pub(super) context: &'a NativeReadContext,
-    pub(super) database: &'a str,
+    pub(super) place: Place<'a>,
     pub(super) bounds: ObservationBounds,
 }
 
 impl<'a> RequestCapture<'a> {
     pub(super) fn new(context: &'a NativeReadContext) -> Option<Self> {
-        if context.target.engine() != crate::ID || !context.is_valid() {
+        if !context.is_valid() {
             return None;
         }
         Some(Self {
             context,
-            database: &context.target.database()?.database,
+            place: Place::of(&context.target)?,
             bounds: ObservationBounds::new(&context.observed_from, &context.observed_until)?,
         })
     }
@@ -97,6 +146,7 @@ pub(crate) fn is_about_original<N: RequestSession, L: ActivityLock>(
         && asked.database_writable == context.database_writable
         && asked.original.key == actor.key
         && asked.original.work().goes_on_as(actor.work())
+        && asked.request_origin().is_placed()
         && context.has_qualified_local_owner()
         && asked.target.same_resource(&context.target)
 }
@@ -116,10 +166,9 @@ impl<N: RequestSession, L: ActivityLock> MssqlRequestFocus for ActivityRequestFo
         self.target.engine() == crate::ID
             && self.is_valid()
             && self.statement_identity.is_some()
-            && self.original.scope == ActivityScopeBasis::RequestDatabase
+            && self.works_in_its_subject()
+            && self.request_origin().is_placed()
             && context.has_qualified_local_owner()
-            && context.target.database().is_some()
-            && context.database_writable.is_some()
             && context.target == self.target
             && context.partition == self.partition
             && context.database_writable == self.database_writable
@@ -154,7 +203,7 @@ fn local_wait<N: RequestSession, L: ActivityLock>(
     if focus.target.engine() != crate::ID
         || !focus.is_valid()
         || focus.original.work() == RequestWork::Unnamed
-        || focus.original.scope != ActivityScopeBasis::RequestDatabase
+        || !focus.works_in_its_subject()
         || focus.partition.member().is_none()
     {
         return None;

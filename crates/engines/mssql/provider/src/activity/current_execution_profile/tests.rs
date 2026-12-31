@@ -80,7 +80,11 @@ async fn exact_held_request_threads_and_selected_parser_context_reuse_native_own
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
         assert_eq!(reader.session().trace.closes.load(Ordering::SeqCst), 1);
         let calls = reader.session().trace.calls.lock().unwrap();
-        assert_eq!(calls.iter().filter(|sql| sql.contains("FROM sys.dm_exec_query_stats stats")).count(), 2);
+        let runs = calls.iter().position(|sql| sql.contains("FROM sys.dm_exec_query_stats stats")).unwrap();
+        assert_eq!(calls.iter().filter(|sql| sql.contains("sys.dm_exec_query_stats")).count(), 1);
+        let texts = calls.iter().rposition(|sql| sql.contains("sys.dm_exec_sql_text(b.sql_handle)")).unwrap();
+        assert_eq!(calls.iter().filter(|sql| sql.contains("sys.dm_exec_sql_text(b.sql_handle)")).count(), 2);
+        assert!(texts < runs, "a view that is too slow costs only the finished runs");
         assert_eq!(calls.iter().filter(|sql| sql.contains("worker.worker_address=task.worker_address")).count(), 2);
         assert_eq!(calls.iter().filter(|sql| sql.contains("FROM sys.dm_exec_query_profiles p")).count(), 1);
         assert!(calls.iter().all(|sql| !sql.contains("STATISTICS PROFILE ON")

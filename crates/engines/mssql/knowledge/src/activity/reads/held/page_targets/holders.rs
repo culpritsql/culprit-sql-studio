@@ -254,15 +254,9 @@ fn validate_native_focus(focus: &HolderLookup) -> Result<()> {
 }
 
 fn validate_original_context(focus: &HolderLookup, initial: &context::LookupContext) -> Result<()> {
-    let origin = focus.origin.as_origin();
     initial.authority.require_run()?;
-    let current = initial.capture_context()?;
-    if current.database != *origin.target.database().ok_or_else(invalid_data)?
-        || initial.authority.source_partition()? != *origin.partition
-        || current.epoch != focus.epoch
-        || current.writable != origin.database_writable
-        || !chronological(&[&canonical_time(&focus.original_observed_until)?, &current.at])
-    {
+    matches_owner(focus.origin.as_origin(), focus.epoch.as_deref(), &initial.authority)?;
+    if !chronological(&[&canonical_time(&focus.original_observed_until)?, &initial.authority.activity.at]) {
         return Err(CollectionStop::SourceChanged.error());
     }
     Ok(())

@@ -133,6 +133,7 @@ pub fn mssql_current_work_evidence(case: MssqlWorkCase) -> (CollectionDescriptio
             statement: focus.original.statement.clone(),
             work: Box::new(MssqlCurrentRequestWork {
                 native_database_id: 7,
+                database_writable: focus.database_writable,
                 checked_until: "2020-01-01T12:00:01.6Z".into(),
                 elapsed_ms: Some(if matches!(case, MssqlWorkCase::NegativeTime) { -1 } else { 60000 }),
                 cpu_ms: Some(3200),

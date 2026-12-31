@@ -8,7 +8,7 @@ use culprit_protocol::recipes::RecipeSubject;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown};
 mod profiles;
 mod selections;
-use crate::mssql::{MssqlBinding, saved::foreign_dataset};
+use crate::mssql::{MssqlBinding, saved::foreign_dataset, telemetry_routes::recorded::asked_after_a_server};
 use crate::{TelemetryProvider, TelemetryRequest};
 use culprit_model::{NativeIdentity, SharedResourceKind};
 use culprit_mssql::dataset::MssqlDataset;
@@ -159,8 +159,8 @@ fn unused_provider(host: &str) -> MssqlBinding {
     )
 }
 
-#[test]
-fn every_declared_recipe_uses_exactly_one_actual_constructor_without_native_work() {
+#[tokio::test]
+async fn every_declared_recipe_uses_exactly_one_actual_constructor_without_native_work() {
     let declarations = declarations();
     assert!(!declarations.is_empty());
     let mut ids = BTreeSet::new();
@@ -171,12 +171,17 @@ fn every_declared_recipe_uses_exactly_one_actual_constructor_without_native_work
         assert!(!matches!(descriptor.admission, RecipeAdmission::Measured(_)));
         assert_eq!(descriptor.version, registration.read.version);
         for &kind in registration.read.subjects {
-            let mut selection = selection(descriptor.selector.clone());
-            let subject = selected_subject(&descriptor.id, kind, &mut selection);
-            if descriptor.selector == SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation).selector() {
-                selection = worker_request(&subject).selection;
-            }
-            let request = CollectionRequest { subject, selection, budget: descriptor.budget.clone() };
+            let request = match asked_after_a_server(descriptor, kind).await {
+                Some(request) => request,
+                None => {
+                    let mut selection = selection(descriptor.selector.clone());
+                    let subject = selected_subject(&descriptor.id, kind, &mut selection);
+                    if descriptor.selector == SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation).selector() {
+                        selection = worker_request(&subject).selection;
+                    }
+                    CollectionRequest { subject, selection, budget: descriptor.budget.clone() }
+                }
+            };
             assert!(descriptor.accepts(&request));
             assert_eq!(registrations().filter(|entry| entry.accepts(&request)).count(), 1, "{}", descriptor.id);
             let source = match unused_provider("fixture.invalid").telemetry_source(TelemetryRequest::Ordinary(&request))
@@ -388,6 +393,9 @@ async fn native_resource_discovery_derives_its_routes_from_registrations_and_obs
             TelemetryCollection::DeadlockHistory,
             TelemetryCollection::Activity,
             TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets))),
+            TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+                MssqlDataset::CurrentRequestMemory,
+            ))),
             TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::NumaNodes))),
             TelemetryCollection::Snapshot(SnapshotDataset::Operational),
         ];
@@ -969,7 +977,7 @@ fn instance_activity_declares_only_closed_native_routes_and_keeps_original_datab
     assert_eq!(instance.purpose, RecipePurpose::Baseline);
     assert_eq!(instance.version, 1);
     assert!(catalog.iter().all(|recipe| recipe.id != "mssql.managed-instance-activity"));
-    assert_eq!(instance.admission, RecipeAdmission::Unqualified);
+    assert!(matches!(instance.admission, RecipeAdmission::BuiltinSafety(_)));
     assert_eq!(instance.budget, original.budget);
     assert_eq!(instance.budget.max_queries, 10, "nine of the poll and the setup of its session");
     assert_eq!(instance.budget.max_snapshot_rows, culprit_protocol::activity::MOST_SESSIONS);

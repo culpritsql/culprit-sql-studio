@@ -4,7 +4,7 @@
 //! recipe. The rows have no names of their own, so none can be written and left out.
 use super::uses::Most::StatedNone;
 use super::{CaptureLimit, Uses};
-use crate::dataset::MssqlDataset;
+use crate::dataset::{MssqlDataset, PlainSubject};
 use crate::focused_recipe::{self, MssqlFocusedRecipeKind};
 use crate::plan_capture::cache::CacheRead;
 use crate::reads::{Cost, DeclaredRead, DeclaredRecipe, Listed, OwnRead, RECIPES, SelectedRead};
@@ -26,6 +26,8 @@ pub struct CaptureRead {
     /// Leads to the row of the dataset it fills, so the recipe doesn't name the dataset again.
     pub selects: Selects,
     pub subjects: &'static [RecipeSubject],
+    /// Whom of them a request may name that asks no question about somebody's work.
+    pub plain_subject: PlainSubject,
     /// An empty list means every edition.
     pub editions: &'static [i64],
     /// The sources whose coverage the capture reports.
@@ -134,7 +136,7 @@ impl CaptureRead {
     }
 
     pub(crate) const fn own<R: OwnRead>() -> Self {
-        Self::of::<R>(R::SELECTS, R::SOURCES, R::READER)
+        Self { plain_subject: R::PLAIN_SUBJECT, ..Self::of::<R>(R::SELECTS, R::SOURCES, R::READER) }
     }
 
     /// A read of the table says all of this in its own file.
@@ -146,6 +148,7 @@ impl CaptureRead {
             purpose: recipe.purpose,
             selects,
             subjects: recipe.subjects,
+            plain_subject: PlainSubject::Any,
             editions: recipe.editions,
             sources,
             rights: recipe.rights,
@@ -180,15 +183,17 @@ impl CaptureRead {
         if let Selects::DeadlockHistory { late_by_seconds } = self.selects { late_by_seconds } else { 0 }
     }
 
+    /// Whether it asks a server about a request that a poll of one database saw. A read for both asks where the request was
+    /// seen.
     const fn runs_on_shared_resource(&self) -> bool {
         let mut index = 0;
         while index < self.subjects.len() {
-            if matches!(self.subjects[index], RecipeSubject::Shared(_)) {
-                return true;
+            if !matches!(self.subjects[index], RecipeSubject::Shared(_)) {
+                return false;
             }
             index += 1;
         }
-        false
+        index > 0
     }
 }
 

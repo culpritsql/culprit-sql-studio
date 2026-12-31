@@ -71,7 +71,7 @@ each_alone![
                 recipe: "mssql.focused-compiler-admission",
                 asks: |_, sql| sql.contains("r.session_id=@P2 AND r.request_id=@P3"),
                 answers: |server, _, now| {
-                    let request = server.of_the_chain(WAITS, now).unwrap();
+                    let request = server.listed(server.of_the_chain(WAITS, now).unwrap());
                     let batch = culprit_mssql::activity::reads::held::fixture::details(0, COUNTS_STOCK.sql);
                     vec![Ok(vec![request]), Ok(vec![batch]), Ok(vec![gateway::row()])]
                 },
@@ -154,6 +154,8 @@ async fn of_a_whole_server(mut caused: Caused) {
     if waits_for_its_approval(&MSSQL, caused.title, OF_A_SERVER) {
         return;
     }
+    // Each database has a Query Store of its own, so nobody asks for one after the poll of a server.
+    caused.server.scripts.retain(|script| script.recipe != "mssql.query-compilation");
     caused.server.edition = ENTERPRISE;
     caused.server = caused.server.watched_as_a_whole();
     caused.tells_its_incident().await;
@@ -238,29 +240,4 @@ async fn a_request_whose_client_went_on_before_the_question_came_says_that_it_ha
     let title = "A request waited for its client to take the rows";
     let why = "The session had already ended or begun something else when Culprit asked for its SQL text";
     Caused { server, lasts: A_WAIT, title, who: vec![why.into()] }.tells_its_incident().await;
-}
-
-/// The server finds no such request. Its row has the place of the question and what every row says about the server.
-fn over(row: &NativeRow) -> Vec<Reply> {
-    let of_the_server = [
-        "ordinal",
-        "observed_at",
-        "native_observed_at",
-        "updateability",
-        "edition",
-        "major",
-        "server_version",
-        "compatibility_level",
-        "replica_id",
-        "reader_login",
-        "reader_user",
-        "database_wide",
-        "database_name",
-        "database_edition",
-        "incarnation",
-        "physical_incarnation",
-        "request_page_server_read_capability",
-    ];
-    let nothing = |(name, value)| if of_the_server.contains(&name) { (name, value) } else { (name, Val::Null) };
-    vec![Ok(vec![NativeRow::of(&columns(row).into_iter().map(nothing).collect::<Vec<_>>())])]
 }

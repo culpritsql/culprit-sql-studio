@@ -25,13 +25,14 @@ use crate::{
             MssqlExecutionProfiles,
         },
         original::record_work,
+        participant::measured_in,
         progress::reads::sql::{ProfileProjection, profiles_for},
     },
     rights,
     safety::{Admission, DeclaredSql, activity::projections},
     source_read::MssqlQuestion,
 };
-use culprit_model::{MeasurementScope, Result, derived_diagnosis::EvidenceUse};
+use culprit_model::{MeasurementScope, Result, SharedResourceKind, derived_diagnosis::EvidenceUse};
 use culprit_protocol::{
     CollectionBudget,
     DefinitionContentKind::Expression,
@@ -61,7 +62,7 @@ impl DeclaredRecipe for CurrentExecutionProfile {
         id: ReadId::new("mssql.current-execution-profile"),
         version: 6,
         purpose: RecipePurpose::Investigation,
-        subjects: &[RecipeSubject::Database],
+        subjects: &[RecipeSubject::Database, RecipeSubject::Shared(SharedResourceKind::Instance)],
         editions: CATALOG_EDITIONS,
         rights: rights::STATE,
         without_rights: WithoutRights::Refused,
@@ -104,13 +105,14 @@ impl OwnRead for CurrentExecutionProfile {
     const SELECTS: Selects = Selects::Question(MssqlQuestion::CurrentExecutionProfile);
     const SOURCES: &'static [&'static str] = &[CURRENT_EXECUTION_PROFILE_SOURCE];
     const READER: Reader = Reader::CurrentExecutionProfile;
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Any;
 }
 
 impl FillsDataset for CurrentExecutionProfile {
     const CAPTURES: Captures<Self> = Captures {
         of: CapturesOf::THIS,
         streams: SAMPLES,
-        plain_subject: PlainSubject::Any,
+        plain_subject: PlainSubject::Nobody,
         complete_without_scope: true,
         unscoped: Unscoped::NeedsInput,
         answered_by: None,
@@ -133,7 +135,7 @@ impl<Session: RequestSession, Lock: ActivityLock> ReadRow
         mask: |point, _| point.redact(),
     });
     const SHARED: Shared = Shared::Never;
-    const SCOPE: MeasurementScope = MeasurementScope::Database;
+    const SCOPE: fn(&Self) -> MeasurementScope = |row| measured_in(row.focus.original.scope);
     fn key(&self) -> Result<String> {
         self.key()
     }

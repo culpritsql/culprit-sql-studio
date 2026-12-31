@@ -20,7 +20,10 @@ use culprit_mssql::dataset::MssqlDataset;
 use super::*;
 use crate::mssql::selections as binding;
 use culprit_core::Observation;
-use culprit_model::{CaptureIdentity, CaptureRevision, NativeActivityIdentity, plan::digest, time::SourceContinuity};
+use culprit_model::{
+    ActivityScopeBasis, CaptureIdentity, CaptureRevision, NativeActivityIdentity, SharedResourceIdentity, plan::digest,
+    time::SourceContinuity,
+};
 use culprit_mssql::focused_recipe::MssqlFocusedRecipeKind as Focused;
 use culprit_mssql::source_read::{
     MssqlQuestion,
@@ -160,6 +163,25 @@ fn cleanup_focus() -> (SourceReadFocus, NativeReadContext) {
     };
     (focus, source.snapshot_read_context().unwrap())
 }
+/// The same request that waits for its client, as the poll of a whole server saw it.
+fn seen_on_a_server(
+    mut focus: SourceReadFocus,
+    server: &SharedResourceIdentity,
+) -> (SourceReadFocus, SourceReadExecutionScope) {
+    let SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedClientOutputWait { request }) =
+        &mut focus.prerequisite
+    else {
+        panic!("a request that waits for its client")
+    };
+    request.target = CollectionTarget::Shared(server.clone());
+    request.partition = SourcePartition::InstanceLocal { member: Some(server.clone()), epoch: request.epoch.clone() };
+    request.database_writable = None;
+    request.original.scope = ActivityScopeBasis::InstanceMember;
+    focus.target = request.target.clone();
+    let context = super::profiles::request_context(request);
+    let execution = SourceReadExecutionScope::from_context(focus.question, &context).unwrap();
+    (focus, execution)
+}
 /// The selection a collector sends for a question, from the original evidence that raised it.
 pub(super) fn source_read(question: SourceReadQuestion, subject: &CollectionSubject) -> CollectionSelection {
     let execution = |focus: &SourceReadFocus, context: &NativeReadContext| {
@@ -175,7 +197,10 @@ pub(super) fn source_read(question: SourceReadQuestion, subject: &CollectionSubj
         }
         SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention) => {
             let (_, focus, execution) = saved::output_grant_question();
-            (focus, execution)
+            match subject {
+                CollectionSubject::Shared { resource } => seen_on_a_server(focus, resource),
+                _ => (focus, execution),
+            }
         }
         SourceReadQuestion::Mssql(MssqlQuestion::HyperscaleLogComponents) => {
             let (source, original, _) = saved::output_grant_question();

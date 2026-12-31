@@ -137,12 +137,7 @@ impl OwnedSourceFixture {
 
     /// The same database for the login that `dev/smoke-providers.py` makes beside the administrator.
     pub(crate) fn limited_pool(&self, application: &str) -> Arc<Pool> {
-        let mut login = self.connection_config(&self.database, application);
-        login.authentication(tiberius::AuthMethod::sql_server(
-            std::env::var("CULPRIT_SMOKE_LIMITED_USER").expect("the restricted login of the fixture"),
-            std::env::var("CULPRIT_SMOKE_LIMITED_PASSWORD").expect("the password of the restricted login"),
-        ));
-        Arc::new(Pool::new(login, None))
+        Arc::new(Pool::new(limited_login::signs_in(self.connection_config(&self.database, application)), None))
     }
 
     #[cfg(feature = "native-test-support")]

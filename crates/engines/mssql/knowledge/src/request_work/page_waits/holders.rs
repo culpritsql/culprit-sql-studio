@@ -3,7 +3,7 @@
 use super::writers::PageWriterTargetState;
 use super::*;
 use crate::row::is_nonzero_address;
-use culprit_model::valid_digest;
+use culprit_model::{MeasurementScope, valid_digest};
 
 pub struct HolderLookup {
     pub origin: culprit_protocol::request_work::NativeRequestOrigin,
@@ -230,8 +230,7 @@ impl<Request: RequestObservation> MssqlPageTaskHolderPoint<Request> {
             && self.holder.fits_task(task)
             && (self.request == PageWaitRequestState::SameStatement || self.wait == PageWaitRelation::Unqualified)
             && (self.holder.relation != PageTaskHolderRelation::QualifiedRequest
-                || self.request == PageWaitRequestState::SameStatement
-                    && self.wait == PageWaitRelation::OriginalObserved)
+                || self.wait == PageWaitRelation::OriginalObserved)
     }
 
     fn original_wait_not_observed(&self) -> bool {

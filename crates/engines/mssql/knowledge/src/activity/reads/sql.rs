@@ -72,9 +72,15 @@ pub struct RequestFields {
     /// What Query Store calls the running statement.
     pub statement_names: bool,
 }
-impl RequestFields {
-    /// Every server has the other fields.
-    pub const COMMON: Self = Self { page_server_reads: Availability::Unknown, statement_names: false };
+
+fn with_capability(context_columns: &str) -> String {
+    format!("{} AS request_page_server_read_capability,{context_columns}", page_server_reads::CAPABILITY)
+}
+
+/// Where a request works, as [`super::roster::Presence::in_row`] reads it. `of_a_server` holds in a question about a whole
+/// server, where the connected database says nothing about a request.
+pub(crate) fn scope_of_request(of_a_server: &str) -> String {
+    format!("CASE WHEN {of_a_server} THEN 6 WHEN r.database_id=DB_ID() THEN 1 ELSE 5 END AS scope_basis")
 }
 
 /// One request projection and decoder own generations, waits, application context and guarded SQL locators.

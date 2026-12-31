@@ -142,7 +142,8 @@ impl MetadataLockContextAnswer {
         let NativeRecordIdentity::Activity(subject) = &self.basis.native_key else { return false };
         let mut record_ids = BTreeSet::new();
         let mut cohort = BTreeSet::new();
-        self.result.follows_local_read(crate::ID, &self.basis, &self.basis_context, &self.result_context)
+        let authority = ReadAuthority::Local;
+        self.result.follows_local_read(crate::ID, authority, &self.basis, &self.basis_context, &self.result_context)
             && self.basis.stream == TelemetryStream::ActivityObservations
             && self.observations.len() <= MAX_BLOCKING_PARTICIPANTS as usize
             && self.observations.iter().enumerate().all(|(ordinal, reference)| {

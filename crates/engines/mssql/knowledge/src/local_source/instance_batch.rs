@@ -28,8 +28,8 @@ pub(crate) async fn recheck<R: SqlServerSession>(
     detail: Detail,
 ) -> Result<(Context, NativeRow)> {
     reader.observe_session_work(crate::session_work::Observation::Started);
-    let response =
-        results(reader, &proof(detail), vec![SqlParameter::Integer(1)], [1, 1, 1]).await.map_err(ReadError::into_error);
+    let parameters = vec![SqlParameter::Integer(1)];
+    let response = results(reader, &proof(detail), parameters, [1, 1, 1]).await.map_err(ReadError::into_error);
     finish(reader, host, port, response)
 }
 

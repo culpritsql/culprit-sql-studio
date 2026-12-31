@@ -3,10 +3,9 @@ use super::MssqlDiagnosticSignal;
 use crate::{
     diagnostic_report::MssqlDiagnosticReport,
     focused_recipe::{MssqlFocusedRecipeKind, diagnostic::MssqlDiagnosticFocus},
-    request_work::participant::MssqlRequestFocus,
+    request_work::{participant::MssqlRequestFocus, works_there},
 };
 use culprit_check_kit::incident_limit::Trouble;
-use culprit_model::ActivityScopeBasis;
 use culprit_protocol::{
     activity::{ActivityLock, ActivityRequestFocus, ActivityWaitFocus, RequestPoint, RequestSession},
     collector_fleet::MissingIdentity,
@@ -90,7 +89,7 @@ impl MssqlDiagnosticSignal {
         if !follows_sessions {
             return MissingIdentity::Epoch.into();
         }
-        if original.scope != ActivityScopeBasis::RequestDatabase {
+        if !works_there(original.scope) {
             return MissingIdentity::Database.into();
         }
         if original.wait.as_ref().and_then(|wait| wait.native_type.as_ref()).is_none() {

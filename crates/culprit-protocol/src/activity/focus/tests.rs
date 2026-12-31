@@ -148,6 +148,79 @@ pub(crate) fn named_request(waits_for_a_lock: bool) -> Request {
     request
 }
 
+/// The same request, seen by a poll that looked at everybody on its server.
+pub(crate) fn request_of_a_server(epoch: &str) -> Request {
+    let mut request = named_request(true);
+    request.partition = server("one", Some(epoch));
+    request.target = CollectionTarget::Shared(request.partition.member().unwrap().clone());
+    request.epoch = Some(epoch.into());
+    request.database_writable = None;
+    request.original.scope = ActivityScopeBasis::InstanceMember;
+    request
+}
+
+/// Otherwise the question goes to whoever has the same session number on another server or after a restart.
+#[test]
+fn a_question_is_about_a_whole_server_only_if_its_poll_named_the_server_and_its_run() {
+    let asked = request_of_a_server("started");
+    assert!(asked.is_valid());
+    let of = |partition: &SourcePartition, scope| RequestSubject::of(&asked.target, partition, scope);
+    let everybody = ActivityScopeBasis::InstanceMember;
+    assert_eq!(of(&asked.partition, everybody), Some(RequestSubject::Server));
+    assert_eq!(of(&asked.partition, ActivityScopeBasis::RequestDatabase), None, "a poll of one database");
+    assert_eq!(of(&server("one", None), everybody), None, "nobody knows its run");
+    assert_eq!(of(&server("two", Some("started")), everybody), None, "another server");
+    let with_a_role = Request { database_writable: Some(true), ..asked.clone() };
+    assert!(!with_a_role.is_valid(), "only a database is writable or not");
+}
+
+/// A request can go on in another database. After the poll of a database, that is somebody else's work.
+#[test]
+fn a_later_row_of_a_request_keeps_the_database_only_if_the_question_is_about_one() {
+    let works_in = |asked: &Request, database: &str| {
+        asked.keeps_its_subject(&Point { database: Some(database.into()), ..asked.original.clone() })
+    };
+    let of_a_database = named_request(true);
+    assert!(works_in(&of_a_database, "orders") && !works_in(&of_a_database, "archive"));
+    let of_a_server = request_of_a_server("started");
+    assert!(works_in(&of_a_server, "orders") && works_in(&of_a_server, "archive"));
+}
+
+/// A server that was started again gives the same numbers to other sessions.
+#[test]
+fn only_the_same_run_of_a_server_answers_about_one_of_its_requests() {
+    let asked = request_of_a_server("started");
+    let answers = |epoch| {
+        let read = poll(server("one", Some(epoch)), Some(epoch));
+        asked.matches_target_partition(&Poll { target: asked.target.clone(), ..read })
+    };
+    assert!(answers("started") && !answers("started again"));
+}
+
+/// A session that came from the database can work anywhere, so its page can belong to any database.
+#[test]
+fn who_holds_a_page_is_asked_only_for_a_request_that_works_there_and_waits_for_this_page() {
+    let page =
+        |name: &str| ObservedWaitResource { kind: WaitResourceKind::MemoryPage, native: NativeIdentity::new(name) };
+    let asks = |scope, waits_for: &str| {
+        let mut participant = named_request(true);
+        participant.original.scope = scope;
+        participant.original.wait = Some(crate::activity::ActivityWait {
+            class: None,
+            identified_resources: vec![page(waits_for)],
+            native_type: Some("PAGE".into()),
+            elapsed_ms: Some(Counter::new(25)),
+            owners: vec![],
+            resources: None,
+        });
+        assert!(participant.is_valid());
+        ActivityWaitFocus { participant, resource: page("5:1:128") }.is_valid()
+    };
+    assert!(asks(ActivityScopeBasis::RequestDatabase, "5:1:128"));
+    assert!(!asks(ActivityScopeBasis::SessionDatabase, "5:1:128"), "nobody knows where it works");
+    assert!(!asks(ActivityScopeBasis::RequestDatabase, "5:1:129"), "it waits for another page");
+}
+
 /// Otherwise nobody looks for who blocks a request, or the server is asked who blocks one that waits for nobody.
 #[test]
 fn only_a_request_that_waits_for_others_starts_a_chain() {

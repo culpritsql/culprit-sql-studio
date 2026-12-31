@@ -1,7 +1,9 @@
 //! A parallel request whose worker waits for a page that another request holds.
 
 use super::investigation_case::{Case, GENERAL, GENERAL_ANSWER, NEIGHBOR, Told, columns};
-use super::scripted_server::{AZURE, Answers, Owner, Reply, Right, SLOW_MS, Script, Server, Wait, text, with};
+use super::scripted_server::{
+    AZURE, Answers, Owner, Reply, Right, SLOW_MS, Script, Server, Wait, may_see_pages, over, text, with,
+};
 use chrono::{DateTime, TimeDelta, Utc};
 use culprit_model::ErrorCode;
 use culprit_mssql::row::{NativeRow, Val};
@@ -21,18 +23,22 @@ fn waiting_task(server: &Server, now: DateTime<Utc>, waited_ms: i64) -> Option<N
 }
 
 fn tasks(server: &Server, _: &[SqlParameter], now: DateTime<Utc>) -> Vec<Reply> {
-    let task = waiting_task(server, now, 4_000).unwrap();
-    page_targets::task_replies(vec![task]).into_iter().skip(2).collect()
+    let Some(task) = waiting_task(server, now, 4_000) else {
+        return vec![Ok(vec![with(&page_targets::context(), &may_see_pages())])];
+    };
+    page_targets::task_replies(vec![server.listed(task)]).into_iter().skip(2).collect()
 }
 
 fn holders(server: &Server, _: &[SqlParameter], now: DateTime<Utc>) -> Vec<Reply> {
-    let task = waiting_task(server, now, 6_000).unwrap();
+    let Some(task) = waiting_task(server, now, 6_000) else {
+        return over(&page_targets::holder_replies()[2].as_ref().unwrap()[0]);
+    };
     let began = text(server.native(now - TimeDelta::seconds(9)));
     let holder = with(
         &server.row(&activity_metadata(HOLDER), now),
         &[("request_generation", began.clone()), ("transaction_start", began), ("elapsed_ms", Val::Int(9_000))],
     );
-    page_targets::holder_replies_of(task, holder).into_iter().skip(2).collect()
+    page_targets::holder_replies_of(server.listed(task), server.listed(holder)).into_iter().skip(2).collect()
 }
 
 /// What the server says about the tasks of the request and about who holds their page.

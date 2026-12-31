@@ -126,7 +126,7 @@ impl PagePopulation {
             {
                 Ok(Self::SharedTempdb(resource.clone()))
             }
-            (CollectionSubject::Database, PagePopulationSelection::Paired { original, requests }, None) => {
+            (_, PagePopulationSelection::Paired { original, requests }, None) if subject.is_where(&original.target) => {
                 Ok(Self::Paired { original: Box::new(original.clone()), requests: requests.to_vec() })
             }
             _ => Err(invalid_data()),
@@ -144,7 +144,10 @@ impl PagePopulation {
             let ran = waiters.map(|others| asked_texts::recorded(focus.participant(), others));
             Ok(PageWaitLookup { ran, ..PageWaitLookup::for_wait(focus)? })
         };
-        Self::focused_with(subject, partition, focus.is_valid_for(subject), lookup)
+        // A question about a request that a poll of the whole server saw has no run of its own.
+        let seen = focus.participant();
+        let run = partition.or_else(|| seen.target.shared().map(|_| &seen.partition));
+        Self::focused_with(subject, run, focus.is_valid_for(subject), lookup)
     }
 
     fn focused_with(
@@ -227,7 +230,7 @@ impl PagePopulationRead {
         let failure = self.unread_tasks.and_then(UnreadTasks::failure).or_else(|| self.long_waits_failure.clone());
         let usually = if self.focus.is_some() { WhyPartial::OnlyAsked } else { WhyPartial::OneMoment };
         let mut coverage = page_coverage(count, usually, self.unread_tasks)
-            .with_failure(hidden)
+            .with_failure(failure)
             .with_unread_counts(self.unread_counts.clone());
         coverage.stopped = self.stopped();
         Ok(coverage)

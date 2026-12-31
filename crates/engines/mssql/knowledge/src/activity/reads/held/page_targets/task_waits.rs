@@ -60,17 +60,19 @@ pub struct Population {
 impl Population {
     /// The source keeps its original broad-read limit/visibility facts. Unrelated or changed actors cannot
     /// consume a page slot, SQL payload or index lookup justified by a different original capture.
-    pub fn retain_requests(&mut self, requests: &[ActivityRequestSelector], database_id: u32) {
+    ///
+    /// `database` is the only one that these requests may have worked in. A server has more than one.
+    pub fn retain_requests(&mut self, requests: &[ActivityRequestSelector], database: Option<u32>) {
         let selectors =
             requests.iter().map(|request| (&request.key, &request.statement_identity)).collect::<BTreeMap<_, _>>();
         let records = std::mem::take(&mut self.frame.records);
         let tasks = std::mem::take(&mut self.tasks);
         for (record, task) in records.into_iter().zip(tasks) {
-            if record.facts.scope != ActivityScopeBasis::RequestDatabase
+            if !works_there(record.facts.scope)
                 || selectors.get(&record.facts.key).is_none_or(|identity| {
                     record.facts.statement_identity.as_ref() != Some(*identity)
                         || record.current_locator.as_ref().is_none_or(|locator| {
-                            u32::try_from(locator.database).ok() != Some(database_id)
+                            database.is_some_and(|asked| u32::try_from(locator.database).ok() != Some(asked))
                                 || locator.statement().as_ref() != Some(*identity)
                         })
                 })
@@ -237,8 +239,10 @@ impl<R: SqlServerSession> ActivityReader<R> {
             }
             waits.push((record, task));
         }
-        withhold_conflicting_locators(&mut records);
-        Ok(Population { frame: ActivityFrame { context, records }, tasks, limited, unread, refusal })
+        if !self.census_scope.is_database() {
+            self.census_scope.validate_rows(waits.iter().map(|(record, _)| &record.facts.scope))?;
+        }
+        Ok(PageList { context, documented, listed, waits })
     }
 
     pub async fn enrich_page_participants(

@@ -61,6 +61,7 @@ impl OwnRead for Tuning {
     const SOURCES: &'static [&'static str] =
         &[TUNING_OPTIONS.name, TUNING_RECOMMENDATIONS.name, FORCED_PLANS.name, QUERY_HINTS.name];
     const READER: Reader = Reader::QueryPlan;
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Any;
 }
 
 impl FillsDataset for Tuning {
@@ -81,7 +82,7 @@ macro_rules! tuning_rows {
         impl ReadRow for $row {
             const TEXTS: Texts<Self> = $texts;
             const SHARED: Shared = Shared::Never;
-            const SCOPE: MeasurementScope = MeasurementScope::Database;
+            const SCOPE: fn(&Self) -> MeasurementScope = |_| MeasurementScope::Database;
             fn key(&self) -> Result<String> {
                 Ok(TuningEvidence::$evidence(self).key())
             }

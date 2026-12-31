@@ -38,7 +38,7 @@ impl<const MISTAKE: u8> ReadRow for Rule<MISTAKE> {
         }])
     };
     const SHARED: Shared = Shared::Never;
-    const SCOPE: MeasurementScope = MeasurementScope::Database;
+    const SCOPE: fn(&Self) -> MeasurementScope = |_| MeasurementScope::Database;
 
     fn key(&self) -> Result<String> {
         Ok(if MISTAKE == SAME_KEY { "rule".into() } else { self.name.clone() })

@@ -24,16 +24,6 @@ impl<G> ActivityReadApproval<G> {
             Self::Builtin(_) => releases::require_approved(SqlServerVersion::from_native(edition, major)?),
         }
     }
-
-    /// The question about who blocks whom is approved for fewer releases.
-    pub fn check_release_to_ask_who_blocks(&self, edition: i64, major: u32) -> Result<()> {
-        match self {
-            Self::Measured(_) => Ok(()),
-            Self::Builtin(_) => {
-                releases::require_approved_to_ask_who_blocks(SqlServerVersion::from_native(edition, major)?)
-            }
-        }
-    }
 }
 
 impl<G: culprit_protocol::text_query::ReadBinding + Clone + 'static> ActivityReadApproval<G> {

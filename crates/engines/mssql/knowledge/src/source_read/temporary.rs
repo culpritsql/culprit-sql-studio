@@ -1,6 +1,6 @@
 //! SQL Server temporary-space evidence. Cleanup, allocation counters and checked requests
 //! remain separate observations. None proves which statement allocated the retained pages.
-use super::operational::distinct_rows;
+use super::{MssqlQuestion, operational::distinct_rows};
 use crate::{
     operations::transactions::MssqlCleanupHorizon,
     read_sources::activity::TASK_SPACE,
@@ -132,7 +132,8 @@ impl TemporaryResourceAnswer {
     }
 
     pub fn is_valid(&self) -> bool {
-        self.result.follows_local_read(crate::ID, &self.basis, &self.basis_context, &self.result_context)
+        let authority = super::authority(MssqlQuestion::TemporarySpaceContributors);
+        self.result.follows_local_read(crate::ID, authority, &self.basis, &self.basis_context, &self.result_context)
             && self.basis.stream == TelemetryStream::OperationalSamples
             && self.observed_tasks as usize <= MAX_TEMPORARY_ANSWER_TASKS
             && self.source_population_is_consistent()

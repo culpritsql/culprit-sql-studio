@@ -65,6 +65,7 @@ impl OwnRead for ProcessCpu {
     const SOURCES: &'static [&'static str] =
         &[PROCESSOR_TOPOLOGY_SOURCE, MSSQL_CPU_POOLS_SOURCE, MSSQL_CPU_HISTORY_SOURCE];
     const READER: Reader = Reader::Processors;
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Any;
 }
 
 impl FillsDataset for ProcessCpu {

@@ -1,13 +1,14 @@
 //! Structural checks shared by export, replay and live partition admission.
 use super::{ReadScope, SourceObservation};
 use crate::ActivityPopulation;
+use crate::activity::RequestPoint;
 use crate::diagnostic_scope::{DiagnosticScope, DiagnosticSource};
 use crate::source_read::ReadQuestion;
 use crate::{
     ActivityCaptureHeader, CollectionTarget, DatasetFields, NativeDatasetRules, PagedCaptureHeader,
     SampleHistoryHeader, SnapshotCaptureHeader, SourcePartition,
 };
-use culprit_model::{MeasurementScope, SharedResourceKind, StateSourceCoverage};
+use culprit_model::{ActivityScopeBasis, MeasurementScope, SharedResourceKind, StateSourceCoverage};
 
 impl<Dataset, Settings, Request, Blocking, Scope, Fact>
     SourceObservation<Dataset, Settings, Request, Blocking, Scope, Fact>
@@ -15,13 +16,35 @@ impl<Dataset, Settings, Request, Blocking, Scope, Fact>
     /// Only an unfiltered instance census can establish server-wide session membership.
     pub fn has_qualified_instance_activity(&self, target: &CollectionTarget, partition: &SourcePartition) -> bool {
         let Self::Activity { snapshot: frame, header: None, scope: None } = self else { return false };
+        frame.population == ActivityPopulation::UserSessionsCurrentRequestsAndBlockers
+            && self.is_activity_of_a_server(target, partition)
+    }
+
+    /// Whether these rows are of one server that names itself and its current run. A question about one of its requests
+    /// brings such rows too, but not everybody.
+    pub fn is_activity_of_a_server(&self, target: &CollectionTarget, partition: &SourcePartition) -> bool {
+        let Self::Activity { snapshot: frame, .. } = self else { return false };
         let CollectionTarget::Shared(instance) = target else { return false };
         instance.kind == SharedResourceKind::Instance
             && partition.epoch_for_member(instance).is_some_and(|epoch| frame.epoch.as_deref() == Some(epoch))
             && frame.is_valid()
             && frame.scope == MeasurementScope::Server
-            && frame.population == ActivityPopulation::UserSessionsCurrentRequestsAndBlockers
             && frame.database_writable.is_none()
+    }
+
+    /// Whether a row can be among these: one of the server if they are of a server, otherwise one of the target.
+    pub(super) fn holds_row_of<Session, Lock>(
+        &self,
+        target: &CollectionTarget,
+        partition: &SourcePartition,
+        row: &RequestPoint<Session, Lock>,
+    ) -> bool {
+        let of_a_server = row.scope == ActivityScopeBasis::InstanceMember;
+        let Self::Activity { snapshot: frame, .. } = self else { return false };
+        if of_a_server || frame.scope == MeasurementScope::Server {
+            return of_a_server && self.is_activity_of_a_server(target, partition);
+        }
+        target.database().is_none_or(|database| row.database_context_is_consistent(&database.database))
     }
 
     /// A declaration can carry a native scope only where the corresponding reader

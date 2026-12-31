@@ -311,7 +311,7 @@ impl Investigations {
         let Some(episode) = episode else {
             return Ok(Revalidation::Withheld(DiagnosticAnalysisIssue::NativeContextGone));
         };
-        if !binding.observed_after(episode.last_seen_at.as_str()) {
+        if !binding.observed_after(episode) {
             return Ok(Revalidation::Withheld(DiagnosticAnalysisIssue::SourceChanged));
         }
         let budget = match binding.usable_budget(backend, target)? {

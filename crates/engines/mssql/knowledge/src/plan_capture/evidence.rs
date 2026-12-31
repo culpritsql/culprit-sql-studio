@@ -18,6 +18,11 @@ pub enum PlanInputOrigin<'a> {
     OriginalNative {
         read: Option<&'a NativeReadContext>,
     },
+    /// A whole server isn't a database, so its read also says in which one it was. The statement ran there.
+    OriginalOnServer {
+        read: &'a NativeReadContext,
+        database: &'a str,
+    },
     OriginalCapture {
         target: &'a CollectionTarget,
         partition: &'a SourcePartition,

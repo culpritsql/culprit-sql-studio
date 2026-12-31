@@ -1,6 +1,6 @@
 //! The existing empty OFF/NO POPULATION fixture proves native grammar/empty original capture, not a failed crawl.
 
-use super::{Captured, OwnedCaptures};
+use super::{Captured, OwnedCaptures, smaller_login::tells_a_smaller_login};
 use crate::mssql::telemetry::*;
 use culprit_model::error::Result;
 use culprit_mssql::{
@@ -28,7 +28,8 @@ mod runtime;
 
 pub(super) fn verify<'a>(fixture: &'a mut Fixture<'_>) -> futures_util::future::LocalBoxFuture<'a, Result<()>> {
     async move {
-        let (_captures, original) = *capture(fixture).await?;
+        let (mut captures, original) = *capture(fixture).await?;
+        tells_a_smaller_login("mssql.full-text-populations", &mut captures, &original).boxed_local().await?;
         let SourceObservation::Snapshot {
             snapshot,
             header: None,

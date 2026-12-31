@@ -91,7 +91,8 @@ fn case(edition: i64, plan: NativeRow, says: Vec<&'static str>) -> Case {
         names_right: None,
         stops_after: None,
         asked: vec![GENERAL, GENERAL, PROFILE],
-        statements: if edition == AZURE { 24 } else { 33 },
+        // The question about the request and the one about its operators each ask for the finished runs by themselves.
+        statements: if edition == AZURE { 26 } else { 35 },
         told: vec![
             Told {
                 title: LONG_RUNNING,

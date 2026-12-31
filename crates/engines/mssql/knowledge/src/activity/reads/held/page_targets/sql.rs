@@ -94,7 +94,8 @@ pub fn task_visibility() -> String {
     format!("DECLARE /* culprit */ @task_visibility bit={};\n", super::super::visibility::SERVER_STATE)
 }
 
-/// A durable focus admits only its original native request. It never selects a replacement population.
+/// A durable focus admits only its original native request. It never selects a replacement population. `@P4` is 0 if the
+/// question is about a request of a whole server.
 pub fn focused_observation(
     identity: IdentityDetail,
     availability: crate::activity::reads::held::page_server_reads::Availability,
@@ -102,12 +103,13 @@ pub fn focused_observation(
     let rows = format!(
         r#"SELECT {request},
  CASE WHEN r.request_id IS NULL THEN 1 ELSE 0 END AS no_current_request,
- CASE WHEN r.database_id=DB_ID() THEN 1 ELSE 5 END AS scope_basis
+ {scope}
  FROM sys.dm_exec_requests r
  JOIN sys.dm_exec_sessions s ON s.session_id=r.session_id
  LEFT JOIN sys.dm_exec_sessions b ON b.session_id=r.blocking_session_id
  WHERE r.session_id=@P2 AND r.request_id=@P3 AND r.session_id<>@@SPID AND s.is_user_process=1"#,
-        request = super::super::sql::request_columns(availability)
+        request = super::super::sql::request_columns(availability),
+        scope = super::super::sql::scope_of_request("@P4=0"),
     );
     super::super::sql::request_frame_query(&rows, identity)
 }
@@ -144,17 +146,49 @@ pub fn headers(of: PagesOf) -> String {
     format!("DECLARE /* culprit */ @at datetime2=SYSUTCDATETIME();\n{selected}\n{NO_SPOOLS}")
 }
 
-fn headers_in(database: &str, catalog: &str, guard: &str) -> String {
+/// The parameter with these pages. The statement gives each one its place in it.
+pub fn pages(addresses: &[super::PageAddress]) -> Result<SqlParameter> {
+    PAGES.parameter(addresses.iter().map(|page| [page.database, page.file, page.page].map(i64::from)))
+}
+
+/// The header alone. A page is there if its file is long enough, and the counters of the files know that for each database.
+fn header_select_without_catalog(parameter: &str) -> String {
+    let present = "a.page_id<f.pages";
+    let nothing = FROM_THE_CATALOG.map(|(name, kind)| format!("CAST(NULL AS {kind}) AS {name}")).join(",");
     format!(
-        "{}\n{}\nOPTION(MAXDOP 1,LOOP JOIN)",
-        header_clock(),
-        header_select(database, catalog, guard, "/pages/page")
+        r#"
+SELECT /* culprit */
+ a.ordinal,a.database_id AS target_database_id,a.file_id AS target_file_id,a.page_id AS target_page_id,
+ CONVERT(varchar(40),@at,126)+'Z' AS observed_at,
+ {header},
+ {nothing}
+FROM {pages} a
+OUTER APPLY(SELECT TOP (1) f.size_on_disk_bytes/8192 AS pages FROM sys.dm_io_virtual_file_stats(a.database_id,a.file_id) f) f
+OUTER APPLY(SELECT TOP (1) i.* FROM sys.dm_db_page_info(CASE WHEN {present} THEN a.database_id ELSE DB_ID() END,
+  CASE WHEN {present} THEN a.file_id ELSE 1 END,CASE WHEN {present} THEN a.page_id ELSE 0 END,'LIMITED') i WHERE {present}) p"#,
+        header = fields::projection(),
+        pages = PAGES.relation(parameter),
     )
 }
 
-fn header_clock() -> &'static str {
-    "DECLARE /* culprit */ @targets xml=CAST(@P1 AS xml),@at datetime2=SYSUTCDATETIME();"
-}
+/// What `HeaderRecord` reads besides the header.
+pub const FROM_THE_CATALOG: [(&str, &str); 15] = [
+    ("file_guid", "varchar(36)"),
+    ("file_create_lsn", "varchar(30)"),
+    ("file_type", "tinyint"),
+    ("file_state", "tinyint"),
+    ("catalog_object_id", "int"),
+    ("schema_name", "sysname"),
+    ("object_name", "sysname"),
+    ("object_created_without_offset", "varchar(40)"),
+    ("object_modified_without_offset", "varchar(40)"),
+    ("catalog_index_id", "int"),
+    ("index_name", "sysname"),
+    ("index_type", "tinyint"),
+    ("catalog_partition_id", "bigint"),
+    ("catalog_hobt_id", "bigint"),
+    ("catalog_partition_number", "int"),
+];
 
 /// A page has one header. SQL Server expects a thousand from the function, and would reserve memory to sort them: the
 /// read would wait in the same queue as the requests of a memory incident.

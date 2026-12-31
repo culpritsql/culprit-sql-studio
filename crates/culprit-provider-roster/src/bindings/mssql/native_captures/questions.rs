@@ -25,6 +25,7 @@ use culprit_mssql::{
             fixture::{asked_after_answer, held_by},
         },
     },
+    test_support::recorded::PolledIn,
 };
 use culprit_protocol::{
     NativeReadContext, NativeRecordIdentity, QueryIdGeneration, SourcePartition, TelemetryStream, activity::AskedChain,
@@ -86,12 +87,33 @@ pub(crate) async fn this_server(provider: impl Fn() -> MssqlProvider) -> Result<
     Err(last)
 }
 
+/// The other reads ask about the database or the server, whatever runs there now. The answers to some questions about one
+/// request are datasets too.
+fn is_about_a_request(recipe: &RecipeDescriptor) -> bool {
+    let asks = |question: SourceReadQuestion| recipe.selector == question.selector();
+    match &recipe.selector {
+        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::RetainedPlans)) => true,
+        RecipeSelector::Collection(_) => {
+            asks(SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile))
+                || asks(SourceReadQuestion::ReadableSecondaryRecovery)
+        }
+        _ => true,
+    }
+}
+
+/// Whether an incident can ask this after the poll of a whole server.
+pub(crate) fn follows_a_server(recipe: &RecipeDescriptor) -> bool {
+    let of_a_server = |subject: &RecipeSubject| *subject == RecipeSubject::Shared(SharedResourceKind::Instance);
+    is_about_a_request(recipe) && recipe.subjects.iter().any(of_a_server)
+}
+
 /// The incident that a read looks into, taken from an activity capture as the collector does. `named` has what no capture
 /// shows: the hours of Query Store, the objects and the statements to ask about.
 pub(crate) async fn question(
     captures: &mut OwnedCaptures,
     recipe: &RecipeDescriptor,
     server: Option<&ThisServer>,
+    polled: PolledIn,
     named: &Value,
 ) -> Result<Question> {
     let server = || server.ok_or_else(|| missing("not a server of its own"));
@@ -99,17 +121,13 @@ pub(crate) async fn question(
     // A server of its own answers about its jobs as a whole. Only a cloud database is asked by itself.
     let shared = recipe.id == "mssql.agent-jobs"
         || !recipe.subjects.iter().any(|subject| subject.accepts(&CollectionSubject::Database));
-    let subject = match shared {
+    let subject = match shared || polled == PolledIn::Server {
         true => CollectionSubject::Shared { resource: server()?.resource.clone() },
         false => CollectionSubject::Database,
     };
     let asks = |question: SourceReadQuestion| recipe.selector == question.selector();
-    // These ask about the database or the server, whatever runs there now. The answers to some questions about one request
-    // are datasets too.
     if let RecipeSelector::Collection(TelemetryCollection::Snapshot(dataset)) = &recipe.selector
-        && *dataset != SnapshotDataset::RetainedPlans
-        && !asks(SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile))
-        && !asks(SourceReadQuestion::ReadableSecondaryRecovery)
+        && !is_about_a_request(recipe)
     {
         return Ok((subject, CollectionSelection::plain_snapshot(*dataset)));
     }
@@ -136,8 +154,18 @@ pub(crate) async fn question(
         }
         _ => {}
     }
-    let activity = Box::pin(captures.capture(CollectionSelection::plain_activity(), &cancellation)).await?;
+    let polled_subject = match polled {
+        PolledIn::Database => CollectionSubject::Database,
+        PolledIn::Server => subject.clone(),
+    };
+    let poll = CollectionSelection::plain_activity();
+    let activity = Box::pin(captures.capture_on_subject(poll, polled_subject, &cancellation)).await?;
     let context = activity.activity_context()?;
+    // A poll of one database can ask the server about its request. That question says in which run it saw the server.
+    let partition = match shared && polled == PolledIn::Database {
+        true => Some(server()?.partition.clone()),
+        false => None,
+    };
     let target = |name: &str| {
         let target = &named["targets"][name];
         if target.is_null() { Err(missing("this server has no such object")) } else { Ok(target.clone()) }
@@ -178,17 +206,17 @@ pub(crate) async fn question(
             Focused::CompilationAdmission => {
                 let focus = request(&activity, |focus| focus.is_compilation_admission_focus())?;
                 let dataset = dataset(MssqlDataset::CompilerAdmission);
-                match shared {
-                    true => CollectionSelection::shared_request_snapshot(dataset, focus, server()?.partition.clone()),
-                    false => CollectionSelection::focused_request_snapshot(dataset, focus),
+                match partition {
+                    Some(run) => CollectionSelection::shared_request_snapshot(dataset, focus, run),
+                    None => CollectionSelection::focused_request_snapshot(dataset, focus),
                 }
             }
             Focused::PageWait => {
-                let focus = page_wait(&activity, shared)?;
+                let focus = page_wait(&activity, partition.is_some())?;
                 let dataset = dataset(MssqlDataset::PageWaitTargets);
-                match shared {
-                    true => CollectionSelection::shared_wait_snapshot(dataset, focus, server()?.partition.clone()),
-                    false => CollectionSelection::focused_wait_snapshot(dataset, focus),
+                match partition {
+                    Some(run) => CollectionSelection::shared_wait_snapshot(dataset, focus, run),
+                    None => CollectionSelection::focused_wait_snapshot(dataset, focus),
                 }
             }
             Focused::PageWaitTasks => page_tasks(&activity, &context)?,
@@ -254,8 +282,8 @@ fn blocking_statements(activity: &Captured) -> Result<CollectionSelection> {
         .ok_or_else(|| missing("no request for the statements of this chain"))
 }
 
-/// The first request of this database that a question fits, from the end: the incident's own come last. Such a question is
-/// about one run of the server.
+/// The first request that a question fits, from the end: the incident's own come last. It works in the database of the
+/// poll, or anywhere on the server that was polled. Such a question is about one run of the server.
 fn request(activity: &Captured, fits: impl Fn(&ActivityRequestFocus) -> bool) -> Result<ActivityRequestFocus> {
     request_on_any_run(activity, |focus| focus.epoch.is_some() && fits(focus))
 }
@@ -270,7 +298,7 @@ fn request_on_any_run(
     let context = activity.activity_context()?;
     for (ordinal, record) in activity.records.iter().enumerate().rev() {
         let TelemetryRecord::Activity(row) = &record.record else { continue };
-        if row.scope != ActivityScopeBasis::RequestDatabase {
+        if !matches!(row.scope, ActivityScopeBasis::RequestDatabase | ActivityScopeBasis::InstanceMember) {
             continue;
         }
         let focus = ActivityRequestFocus {
@@ -476,10 +504,15 @@ async fn followup(
         };
         match Box::pin(followup_about(captures, activity, question, asked)).await {
             Ok(selection) => return Ok(selection),
-            Err(error) => last = error,
+            Err(error) => {
+                code = error.code;
+                reasons.push(format!("{}: {}", application.unwrap_or("anybody"), error.message));
+            }
         }
     }
-    Err(last)
+    let mut error = missing(&reasons.join("; "));
+    error.code = code;
+    Err(error)
 }
 
 async fn followup_about(
@@ -489,7 +522,11 @@ async fn followup_about(
     asked: ActivityRequestFocus,
 ) -> Result<CollectionSelection> {
     let selection = CollectionSelection::focused_request_snapshot(SnapshotDataset::CurrentRequestWork, asked.clone());
-    let work = Box::pin(captures.capture(selection, &CancellationToken::new())).await?;
+    let subject = match &asked.target {
+        CollectionTarget::Shared(server) => CollectionSubject::Shared { resource: server.clone() },
+        CollectionTarget::Database(_) | CollectionTarget::ConfiguredConnection(_) => CollectionSubject::Database,
+    };
+    let work = Box::pin(captures.capture_on_subject(selection, subject, &CancellationToken::new())).await?;
     let reference = work.reference(0)?;
     let Some((snapshot, result)) = work.source()?.observation.current_request_work_result() else {
         return Err(missing("no work of a request"));

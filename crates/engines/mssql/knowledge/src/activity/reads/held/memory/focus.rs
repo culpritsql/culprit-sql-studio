@@ -15,10 +15,10 @@ impl<R: SqlServerSession> ActivityReader<R> {
         if super::super::RequestLocator::of(origin.work()).is_none() {
             return Err(invalid_data());
         }
-        if origin.database_writable.is_none() {
+        if !origin.is_placed() {
             return Err(CollectionStop::SourceUnavailable.error());
         }
-        let mut frame = self.observe_memory_for(Some(lookup)).await?;
+        let mut frame = self.observe_memory_for(CensusScope::of_request(&origin)?, Some(lookup)).await?;
         let participants = select(&mut frame, origin)?;
         let original = if matches!(participants, GrantParticipants::Observed { .. }) {
             BTreeSet::from([origin.actor.clone()])

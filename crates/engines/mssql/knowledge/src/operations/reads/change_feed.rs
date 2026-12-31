@@ -70,6 +70,7 @@ impl OwnRead for ChangeFeed {
     const SOURCES: &'static [&'static str] =
         &[MSSQL_CHANGE_FEED_STATUS_SOURCE, MSSQL_CHANGE_FEED_SCANS_SOURCE, MSSQL_CHANGE_FEED_ERRORS_SOURCE];
     const READER: Reader = Reader::ChangeCapture;
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Any;
 }
 
 impl FillsDataset for ChangeFeed {

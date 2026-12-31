@@ -1,6 +1,6 @@
 //! The texts and plans of the statements that an incident names, as the plan cache still has them after the poll. A
 //! statement that isn't there any more is an answer too: nobody has to ask for it again.
-use super::{named_statement::NamedStatement, prerequisite::MssqlPrerequisite};
+use super::{MssqlQuestion, named_statement::NamedStatement, prerequisite::MssqlPrerequisite};
 use crate::plan_cache::{definitions::MssqlStatementPlan, runtime::CachedStatementLocator};
 use culprit_model::{Result, SourceState, locate_error};
 use culprit_protocol::{
@@ -104,7 +104,8 @@ impl StatementDefinitionsAnswer {
     pub fn is_valid(&self) -> bool {
         let asked = self.statements.iter().map(|statement| statement.named.clone()).collect::<Vec<_>>();
         let has_plans = self.plans().next().is_some();
-        self.result.follows_local_read(crate::ID, &self.basis, &self.basis_context, &self.result_context)
+        let authority = super::authority(MssqlQuestion::StatementDefinitions);
+        self.result.follows_local_read(crate::ID, authority, &self.basis, &self.basis_context, &self.result_context)
             && NamedStatement::are_askable(&asked)
             && self.plans().all(|receipt| matches_receipt(receipt, &self.result))
             && match self.source_state {

@@ -100,6 +100,7 @@ impl OwnRead for WaitCounters {
     const SELECTS: Selects = Selects::Dataset(WAITS);
     const SOURCES: &'static [&'static str] = &[crate::sources::WAITS.name];
     const READER: Reader = Reader::Counters;
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Any;
 }
 
 /// The captures of the other two are the same.
@@ -144,6 +145,7 @@ impl OwnRead for InstanceWaitCounters {
     const SELECTS: Selects = Selects::Dataset(WAITS);
     const SOURCES: &'static [&'static str] = &[crate::sources::WAITS.name];
     const READER: Reader = Reader::Counters;
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Any;
 }
 
 impl DeclaredRecipe for PoolWaitCounters {
@@ -175,6 +177,7 @@ impl OwnRead for PoolWaitCounters {
     const SELECTS: Selects = Selects::Dataset(WAITS);
     const SOURCES: &'static [&'static str] = &[crate::sources::WAITS.name];
     const READER: Reader = Reader::Counters;
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Any;
 }
 
 /// Asks for the waits of the database, of the server or of the elastic pool that the request names.

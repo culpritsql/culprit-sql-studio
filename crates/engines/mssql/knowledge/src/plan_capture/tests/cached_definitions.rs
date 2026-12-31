@@ -137,3 +137,57 @@ fn raw_native_namespace_requires_valid_database_read_context() {
         );
     }
 }
+
+/// A whole server has no database of its own. Its read says in which one the statement ran, and that one names the inputs.
+#[test]
+fn a_plan_after_the_poll_of_a_server_belongs_to_the_database_it_ran_in() {
+    let definition = cached(&document(&statement(HASH, 1, false)));
+    let database = crate::plan_capture::fixture::test_read_context("app");
+    let SourcePartition::InstanceLocal { member: Some(member), .. } = &database.partition else { panic!() };
+    let mut server = database.clone();
+    server.target = CollectionTarget::Shared(member.clone());
+    let belongs_to = |origin| {
+        let inputs = CachedInputContext {
+            statement: &definition.context,
+            module_parameters: definition.module_parameters.as_ref(),
+            text: Some(SQL),
+            origin,
+        };
+        inputs.checked_statement().map(|checked| match checked.origin {
+            culprit_mssql_portable::plan::StatementOrigin::Original { namespace } => {
+                namespace.map(|namespace| namespace.database.to_owned())
+            }
+            culprit_mssql_portable::plan::StatementOrigin::StoredRedacted { .. } => panic!("nobody stored it"),
+        })
+    };
+    let app = Some("app".to_owned());
+    assert_eq!(belongs_to(PlanInputOrigin::OriginalNative { read: Some(&database) }).unwrap(), app);
+    assert_eq!(belongs_to(PlanInputOrigin::OriginalOnServer { read: &server, database: "app" }).unwrap(), app);
+    assert!(belongs_to(PlanInputOrigin::OriginalNative { read: Some(&server) }).is_err());
+    assert!(belongs_to(PlanInputOrigin::OriginalOnServer { read: &database, database: "app" }).is_err());
+}
+
+/// A pool runs no statement, and it never answers for a database.
+#[test]
+fn a_capture_names_a_statement_only_for_a_database_or_a_server() {
+    let definition = cached(&document(&statement(HASH, 1, false)));
+    let database = crate::plan_capture::fixture::test_read_context("app");
+    let SourcePartition::InstanceLocal { member: Some(server), .. } = &database.partition else { panic!() };
+    let pool = SharedResourceIdentity { kind: SharedResourceKind::Pool, ..server.clone() };
+    let of_the_pool = SourcePartition::InstanceLocal { member: Some(pool.clone()), epoch: Some("start".into()) };
+    let [server, pool] = [server.clone(), pool].map(CollectionTarget::Shared);
+    for (target, partition, names_it) in [
+        (&database.target, &database.partition, true),
+        (&server, &database.partition, true),
+        (&pool, &of_the_pool, false),
+        (&database.target, &of_the_pool, false),
+    ] {
+        let inputs = CachedInputContext {
+            statement: &definition.context,
+            module_parameters: definition.module_parameters.as_ref(),
+            text: Some(SQL),
+            origin: PlanInputOrigin::OriginalCapture { target, partition },
+        };
+        assert_eq!(inputs.checked_statement().is_ok(), names_it, "{target:?} {partition:?}");
+    }
+}

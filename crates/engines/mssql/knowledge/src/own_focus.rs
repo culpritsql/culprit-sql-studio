@@ -11,9 +11,10 @@ use crate::{
             focus::{holders::PageTaskHolderFocus, writers::PageWaitWriterFocus},
         },
         participant::{MssqlRequestFocus, waits_for_its_workers},
+        works_there,
     },
 };
-use culprit_model::{ActivityKey, ActivityScopeBasis, Result, StateSourceCoverage, i18n::Message, locate_error};
+use culprit_model::{ActivityKey, Result, StateSourceCoverage, i18n::Message, locate_error};
 use culprit_protocol::{
     CollectionStop, CollectionSubject, DatasetFields, DiagnosticEvidenceRef, NativeReadContext, SourcePartition,
     activity::{
@@ -186,7 +187,7 @@ where
         if let Some(part) = focus.partition.missing_part() {
             return Ok(part.into());
         }
-        if seen.scope != ActivityScopeBasis::RequestDatabase {
+        if !works_there(seen.scope) {
             return Ok(MissingIdentity::Database.into());
         }
         if seen.work() == RequestWork::Unnamed {

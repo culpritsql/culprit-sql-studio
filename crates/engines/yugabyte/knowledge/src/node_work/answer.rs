@@ -18,7 +18,7 @@ use culprit_protocol::{
             DerivedStatementIdentity, DerivedStatementSupport, DerivedWhen,
         },
     },
-    source_read::{SeenWork, SnapshotReceipts},
+    source_read::{ReadAuthority, SeenWork, SnapshotReceipts},
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -64,7 +64,8 @@ impl NodeWorkAnswer {
     }
 
     pub fn is_valid(&self) -> bool {
-        self.result.follows_node_read(crate::ID, &self.basis, &self.basis_context, &self.result_context)
+        let authority = ReadAuthority::Node;
+        self.result.follows_local_read(crate::ID, authority, &self.basis, &self.basis_context, &self.result_context)
             && self.result.admits_operational_singleton(NODE_WORK_SOURCE, self.source_state, Some(&self.observation))
             && self
                 .observation

@@ -30,7 +30,7 @@ use culprit_protocol::{CollectionStop, RecipePurpose, recipes::RecipeSubject, sa
 impl ReadRow for MssqlOutOfMemoryObservation {
     const TEXTS: Texts<Self> = Texts::None;
     const SHARED: Shared = Shared::Never;
-    const SCOPE: MeasurementScope = MeasurementScope::Server;
+    const SCOPE: fn(&Self) -> MeasurementScope = |_| MeasurementScope::Server;
     fn key(&self) -> Result<String> {
         self.key()
     }

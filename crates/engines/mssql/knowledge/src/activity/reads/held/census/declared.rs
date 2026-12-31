@@ -4,11 +4,9 @@ use super::fixture;
 #[cfg(any(test, feature = "native-test-support"))]
 use crate::reads::Answers;
 use crate::{
-    activity::reads::{
-        IdentityDetail, held::telemetry::participants::census_budget, page_server_reads::Availability, query_memory,
-        roster, sql,
-    },
+    activity::reads::{IdentityDetail, held::telemetry::participants::census_budget, query_memory, roster},
     capture_recipes::{CaptureLimit, Most::AtMost, Reader, Selects, Uses},
+    dataset::PlainSubject,
     local_source::Detail,
     platform,
     reads::{
@@ -98,7 +96,7 @@ impl DeclaredRecipe for InstanceActivity {
         cost: Cost::Measured(USES),
         repeats: Repeats::AsForEveryEngine,
         on_standby: OnStandby::Answers,
-        builtin_safety: false,
+        builtin_safety: true,
         measured_profile: true,
         sql: DeclaredSql {
             admission: Admission::Endpoint(Detail::Activity),
@@ -122,23 +120,20 @@ impl DeclaredRecipe for InstanceActivity {
 fn statements(admission: Admission) -> Vec<String> {
     let mut statements = vec![roster::query(Some(IdentityDetail::Endpoint))];
     statements.extend(chosen_sessions(admission));
-    statements.push(sql::chosen_sessions(IdentityDetail::Endpoint, SQL_SERVER_2012));
     statements.push(query_memory::query());
     statements
 }
-
-/// It lacks the names that Query Store gives a running statement. No other read of the requests admits it.
-const SQL_SERVER_2012: sql::RequestFields =
-    sql::RequestFields { page_server_reads: Availability::NotApplicable, statement_names: false };
 
 impl OwnRead for DatabaseActivity {
     const SELECTS: Selects = Selects::Activity;
     const SOURCES: &'static [&'static str] = &[ACTIVITY_SESSIONS_SOURCE];
     const READER: Reader = Reader::Census;
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Any;
 }
 
 impl OwnRead for InstanceActivity {
     const SELECTS: Selects = Selects::Activity;
     const SOURCES: &'static [&'static str] = &[ACTIVITY_SESSIONS_SOURCE];
     const READER: Reader = Reader::Census;
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Any;
 }

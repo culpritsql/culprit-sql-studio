@@ -73,6 +73,7 @@ impl OwnRead for ChangeDataCapture {
     const SOURCES: &'static [&'static str] =
         &[MSSQL_CDC_STATUS_SOURCE, MSSQL_CDC_SCANS_SOURCE, MSSQL_CDC_ERRORS_SOURCE];
     const READER: Reader = Reader::ChangeCapture;
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Any;
 }
 
 impl FillsDataset for ChangeDataCapture {

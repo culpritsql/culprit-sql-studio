@@ -89,17 +89,8 @@ impl<Request, Source, Row> OwnDatasets for MssqlFact<Request, Source, Row> {
     }
 
     fn validate_plain_subject(dataset: MssqlDataset, subject: &CollectionSubject) -> Result<()> {
-        match facts_of(dataset).plain_subject {
-            PlainSubject::Any => Ok(()),
-            PlainSubject::Database => subject.require_database().map(|_| ()),
-            PlainSubject::Instance
-                if matches!(subject, CollectionSubject::Shared { resource }
-                if resource.engine == crate::ID && resource.kind == SharedResourceKind::Instance) =>
-            {
-                Ok(())
-            }
-            PlainSubject::Instance | PlainSubject::Nobody => Err(locate_error!(CollectionStop::InvalidPage.error())),
-        }
+        let is_admitted = facts_of(dataset).plain_subject.admits(subject);
+        is_admitted.then_some(()).ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))
     }
 
     fn permits_plain_capture(dataset: MssqlDataset) -> bool {
@@ -556,5 +547,37 @@ mod tests {
             IncidentFamily::Cleanup.qualify(&target, &process(Some("start"))),
             Err(DiagnosticInputIneligibility::DatabaseReadOwnerUnavailable)
         );
+    }
+
+    #[test]
+    fn a_plain_read_of_a_server_is_of_a_server_of_this_engine() {
+        use culprit_model::{NativeIdentity, SharedResourceIdentity};
+        use culprit_protocol::CollectionSubject;
+        let of = |engine, kind| CollectionSubject::Shared {
+            resource: SharedResourceIdentity {
+                engine,
+                kind,
+                namespace: NativeIdentity::new("namespace"),
+                native: NativeIdentity::new("server"),
+            },
+        };
+        let admits = |subject: &CollectionSubject| PlainSubject::Instance.admits(subject);
+        assert!(admits(&of(crate::ID, SharedResourceKind::Instance)));
+        assert!(!admits(&of(crate::ID, SharedResourceKind::Pool)));
+        assert!(!admits(&of(EngineId::from_static("test-extension"), SharedResourceKind::Instance)));
+        assert!(!admits(&CollectionSubject::Database));
+    }
+
+    /// What a poll of a database saw, only a read of that database can answer.
+    #[test]
+    fn a_question_about_who_blocks_goes_where_the_poll_looked() {
+        use crate::test_support::page_waits::writer;
+        use culprit_protocol::{CollectionSubject, activity::AskedChain};
+        let mut focus = writer().0.waiter.participant;
+        focus.original.waiting_on_lock = Some(true);
+        let server = focus.partition.member().unwrap().clone();
+        let selection = FocusedSelection::BlockingStatements { focus: &focus, chain: &AskedChain::default() };
+        assert!(selection.validate(&CollectionSubject::Database).is_ok());
+        assert!(selection.validate(&CollectionSubject::Shared { resource: server }).is_err());
     }
 }

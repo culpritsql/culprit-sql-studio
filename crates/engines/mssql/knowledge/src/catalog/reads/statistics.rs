@@ -92,7 +92,7 @@ impl DatasetRead for Statistics {
 impl ReadRow for MssqlStatisticsSnapshot {
     const TEXTS: Texts<Self> = Texts::None;
     const SHARED: Shared = Shared::Never;
-    const SCOPE: MeasurementScope = MeasurementScope::Database;
+    const SCOPE: fn(&Self) -> MeasurementScope = |_| MeasurementScope::Database;
     fn key(&self) -> Result<String> {
         MssqlStatisticsSnapshot::key(self)
     }

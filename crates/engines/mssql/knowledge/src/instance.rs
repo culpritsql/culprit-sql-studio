@@ -5,6 +5,7 @@ use crate::session::{SqlServerSession, one};
 use culprit_model::plan::digest;
 use culprit_model::time::canonical_time;
 use culprit_model::{Error, ErrorCode, NativeIdentity, Result, SharedResourceIdentity, SharedResourceKind};
+use culprit_protocol::SourcePartition;
 
 pub use crate::platform::INSTANCE_RESOURCE_EDITIONS as SUPPORTED_EDITIONS;
 
@@ -114,6 +115,11 @@ impl Context {
     /// A local capture guard, not a resource ID or a global host/database identity.
     pub fn capture_epoch(&self) -> Result<String> {
         serde_json::to_vec(&self.process()).map(|bytes| digest(&bytes)).map_err(|_| invalid_data())
+    }
+
+    /// Where a row about the whole server comes from.
+    pub fn partition(&self) -> Result<SourcePartition> {
+        Ok(SourcePartition::InstanceLocal { member: Some(self.identity.clone()), epoch: Some(self.capture_epoch()?) })
     }
 }
 

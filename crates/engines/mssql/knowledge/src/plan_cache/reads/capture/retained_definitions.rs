@@ -1,5 +1,6 @@
 use super::CacheRecipe;
 use crate::capture_recipes::{CaptureLimit, Reader, Selects};
+use crate::dataset::PlainSubject;
 use crate::local_source::Detail;
 use crate::plan_cache::reads::retained_definitions;
 use crate::plan_cache::runtime::CachedStatementContext;
@@ -17,7 +18,6 @@ use crate::safety::{Admission, DeclaredSql, streams};
 use crate::session::SqlServerSession;
 use crate::sql_parameter::SqlParameter;
 use crate::sql_parameter::limit_parameter;
-use culprit_model::Result;
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_model::{Result, SharedResourceKind};
 use culprit_mssql_portable::Handle;
@@ -32,7 +32,7 @@ impl DeclaredRecipe for RetainedPlans {
         id: ReadId::new("mssql.retained-plans"),
         version: 11,
         purpose: RecipePurpose::Investigation,
-        subjects: &[RecipeSubject::Database],
+        subjects: &[RecipeSubject::Database, RecipeSubject::Shared(SharedResourceKind::Instance)],
         editions: &[],
         rights: rights::SERVER_STATE,
         without_rights: WithoutRights::Refused,
@@ -67,6 +67,8 @@ impl OwnRead for RetainedPlans {
     const SELECTS: Selects = Selects::Dataset(DatasetFields::RetainedPlans);
     const SOURCES: &'static [&'static str] = &[RETAINED_PLANS_SOURCE];
     const READER: Reader = Reader::Cache(CacheRead::RetainedPlans);
+    /// About a server it answers only which plans one of its requests used.
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Database;
 }
 
 const MAX_RETAINED_STATEMENTS: u32 = 64;
@@ -135,6 +137,7 @@ impl CacheRecipe for RetainedPlans {
                 named(&context.identity.sql_handle)?,
                 SqlParameter::Integer(context.identity.statement_start_bytes.into()),
                 SqlParameter::Integer(context.identity.statement_end_bytes.into()),
+                SqlParameter::Integer(context.database_id.into()),
             ]);
         }
         Ok(parameters)
@@ -166,6 +169,9 @@ impl CacheRecipe for RetainedPlans {
     }
     fn counted_statement(row: &mut CacheRow) -> Option<&mut CachedStatementIdentity> {
         row.counted_statement()
+    }
+    fn asked_database(&self, _: &NativeRow, layout: &Self::Layout) -> Result<Option<u32>> {
+        Ok(layout.selection.as_ref().map(|context| context.database_id))
     }
     fn answers(selection: &CacheSelection) -> bool {
         selection.answers(CacheRead::RetainedPlans)

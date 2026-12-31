@@ -113,7 +113,7 @@ FROM sys.dm_exec_query_profiles p
 JOIN sys.dm_exec_requests r ON r.session_id=p.session_id AND r.request_id=p.request_id
  AND r.sql_handle=p.sql_handle AND r.plan_handle=p.plan_handle
 JOIN sys.dm_exec_sessions s ON s.session_id=r.session_id
-WHERE r.session_id=@P1 AND r.request_id=@P2 AND r.database_id=DB_ID() AND r.database_id=@P9
+WHERE r.session_id=@P1 AND r.request_id=@P2 AND r.database_id=@P9
  AND r.session_id<>@@SPID AND s.is_user_process=1
  AND {ESTABLISHED_SESSION_SQL}
   AND {same_session_generation} AND {same_request_generation}
@@ -126,10 +126,10 @@ FROM @profiles p
 FULL OUTER JOIN (
 SELECT {CHECK_COLUMNS},{SCOPE_COLUMNS},{capability} AS request_page_server_read_capability,
  CAST(CASE WHEN {ESTABLISHED_SESSION_SQL} THEN 1 ELSE 0 END AS bit) AS session_established,
- (SELECT COUNT(*) FROM sys.dm_exec_requests ar WHERE ar.session_id=@P1 AND ar.database_id=DB_ID(){request_selection}) AS request_count
+ (SELECT COUNT(*) FROM sys.dm_exec_requests ar WHERE ar.session_id=@P1 AND ar.database_id=@P9{request_selection}) AS request_count
 FROM(SELECT 0 AS ordinal)a
 LEFT JOIN sys.dm_exec_sessions s ON s.session_id=@P1 AND s.is_user_process=1 AND s.session_id<>@@SPID
-LEFT JOIN sys.dm_exec_requests r ON r.session_id=s.session_id AND r.request_id=@P2 AND r.database_id=DB_ID()
+LEFT JOIN sys.dm_exec_requests r ON r.session_id=s.session_id AND r.request_id=@P2 AND r.database_id=@P9
 )g ON 1=0
 OPTION(MAXDOP 1);
 "#,

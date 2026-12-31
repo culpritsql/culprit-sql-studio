@@ -51,6 +51,7 @@ fn selected_row(at: &str) -> NativeRow {
         ("checked_wait_type", Val::Null),
         ("checked_wait_resource", Val::Null),
         ("work_database_id", Val::Int(7)),
+        ("work_database_name", Val::Text("shop".into())),
         ("work_elapsed_ms", Val::Int(250)),
         ("work_cpu_ms", Val::Int(120)),
         ("work_reads", Val::Int(10)),

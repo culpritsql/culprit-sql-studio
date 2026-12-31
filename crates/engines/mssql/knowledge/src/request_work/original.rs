@@ -287,20 +287,20 @@ pub fn current_work_origin<N: RequestSession, L: ActivityLock>(
         request.has_established_session(),
         &request.key.session.generation,
         &focus.source,
-        focus.database_writable,
+        focus.database_writable.is_some() == focus.target.database().is_some(),
         &focus.partition,
         focus.epoch.as_deref(),
     )?;
     Ok(focus.request_origin().into_owned())
 }
 
-/// Structural/session authority defects fail as `InvalidPage` before missing writability or epoch (`SourceUnavailable`).
+/// Structural/session authority defects fail as `InvalidPage` before a missing role of the database or epoch (`SourceUnavailable`).
 fn validate_current_work_focus(
     accepts_profile: bool,
     has_session_generation_authority: bool,
     session_generation: &str,
     source: &str,
-    database_writable: Option<bool>,
+    role_is_known: bool,
     partition: &culprit_protocol::SourcePartition,
     epoch: Option<&str>,
 ) -> Result<()> {
@@ -315,7 +315,7 @@ fn validate_current_work_focus(
         return Err(culprit_protocol::CollectionStop::InvalidPage.error());
     }
     let is_known = partition.is_qualified() || partition.hidden_part() == Some(MissingIdentity::Epoch);
-    if database_writable.is_none() || !is_known || partition.native_epoch() != epoch {
+    if !role_is_known || !is_known || partition.native_epoch() != epoch {
         return Err(culprit_protocol::CollectionStop::SourceUnavailable.error());
     }
     Ok(())
@@ -345,21 +345,9 @@ mod focus_validation_tests {
                 true,
                 established,
                 ACTIVITY_SESSIONS_SOURCE,
-                Some(true),
+                true,
                 &qualified,
                 Some("ep1")
-            )
-            .is_ok()
-        );
-        assert!(
-            validate_current_work_focus(
-                true,
-                true,
-                established,
-                ACTIVITY_SESSIONS_SOURCE,
-                Some(false),
-                &qualified,
-                Some("ep1"),
             )
             .is_ok()
         );
@@ -367,8 +355,8 @@ mod focus_validation_tests {
         // A copy that hides its start still says which one it is. Several copies can have been started at one moment, so a
         // start without a name says nothing.
         let known_by = |partition: SourcePartition| {
-            let (source, role, epoch) = (ACTIVITY_SESSIONS_SOURCE, Some(false), partition.native_epoch());
-            validate_current_work_focus(true, true, established, source, role, &partition, epoch)
+            let (source, epoch) = (ACTIVITY_SESSIONS_SOURCE, partition.native_epoch());
+            validate_current_work_focus(true, true, established, source, true, &partition, epoch)
         };
         let SourcePartition::InstanceLocal { member, epoch } = qualified.clone() else { unreachable!() };
         assert!(known_by(SourcePartition::InstanceLocal { member, epoch: None }).is_ok());
@@ -384,7 +372,7 @@ mod focus_validation_tests {
                 true,
                 established,
                 ACTIVITY_SESSIONS_SOURCE,
-                None,
+                false,
                 &SourcePartition::Target,
                 Some("wrong"),
             ),
@@ -393,7 +381,7 @@ mod focus_validation_tests {
                 false,
                 established,
                 ACTIVITY_SESSIONS_SOURCE,
-                None,
+                false,
                 &SourcePartition::Target,
                 Some("wrong"),
             ),
@@ -402,7 +390,7 @@ mod focus_validation_tests {
                 true,
                 prelogin,
                 ACTIVITY_SESSIONS_SOURCE,
-                None,
+                false,
                 &SourcePartition::Target,
                 Some("wrong"),
             ),
@@ -411,7 +399,7 @@ mod focus_validation_tests {
                 true,
                 established,
                 "other-source",
-                None,
+                false,
                 &SourcePartition::Target,
                 Some("wrong"),
             ),
@@ -426,7 +414,7 @@ mod focus_validation_tests {
                 true,
                 established,
                 ACTIVITY_SESSIONS_SOURCE,
-                None,
+                false,
                 &qualified,
                 Some("ep1"),
             ),
@@ -435,7 +423,7 @@ mod focus_validation_tests {
                 true,
                 established,
                 ACTIVITY_SESSIONS_SOURCE,
-                Some(true),
+                true,
                 &SourcePartition::Target,
                 Some("ep1"),
             ),
@@ -444,7 +432,7 @@ mod focus_validation_tests {
                 true,
                 established,
                 ACTIVITY_SESSIONS_SOURCE,
-                Some(true),
+                true,
                 &qualified,
                 Some("ep2"),
             ),

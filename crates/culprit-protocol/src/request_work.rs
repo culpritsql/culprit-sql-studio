@@ -1,6 +1,9 @@
 //! Portable capture framing shared by native request-work points.
-use crate::activity::{CodeIdentity, RequestWork};
-use crate::{CollectionStop, CollectionTarget, NativeReadContext, SourcePartition, collector_fleet::MissingIdentity};
+use crate::activity::{CodeIdentity, RequestSubject, RequestWork};
+use crate::{
+    CollectionStop, CollectionTarget, NativeReadContext, SourcePartition, collector_fleet::MissingIdentity,
+    source_read::SourceReadExecutionScope,
+};
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, NativeIdentity, ObservationBounds, Result, SourceState, StateSourceCoverage,
     identity::{FocusedRequestBinding, FocusedRequestMembership},
@@ -26,7 +29,12 @@ pub fn valid_request_work_fields(
         && !database.is_empty()
         && database.len() <= 1024
         && !database.chars().any(char::is_control)
-        && matches!(scope, ActivityScopeBasis::RequestDatabase | ActivityScopeBasis::SessionDatabase)
+        && matches!(
+            scope,
+            ActivityScopeBasis::RequestDatabase
+                | ActivityScopeBasis::SessionDatabase
+                | ActivityScopeBasis::InstanceMember
+        )
         && statement.is_valid()
         && match statement {
             DefinitionPayload::Available { text, .. } => text.len() <= MAX_CURRENT_REQUEST_WORK_SQL_BYTES,
@@ -152,10 +160,9 @@ impl RequestOrigin<'_> {
 
     /// Reject a contradictory lookup before opening a reader. A matching
     /// execution declaration does not replace the live context check.
-    pub fn matches_execution(&self, scope: &crate::LocalResourceReadScope) -> bool {
+    pub fn matches_execution(&self, scope: &SourceReadExecutionScope) -> bool {
         // A valid scope names its server, also if that hides its start.
-        let target = CollectionTarget::Database(scope.target.clone());
-        scope.is_valid() && self.is_owned_by(&target, &scope.partition, scope.database_writable)
+        scope.is_valid() && self.is_owned_by(&scope.target(), scope.partition(), scope.database_writable())
     }
 
     fn matches_owner(&self, target: &CollectionTarget, partition: &SourcePartition, writable: Option<bool>) -> bool {
@@ -198,14 +205,17 @@ pub trait RequestWorkEvidence {
 }
 
 impl<'a> RequestWorkPoint<'a> {
-    /// Retain the selected native scope and statement only for the database that supplied them.
-    pub fn for_database<W: RequestWorkEvidence>(context: &NativeReadContext, work: &'a W) -> Option<Self> {
-        let database = context.target.database()?;
-        if database.engine != W::ENGINE {
+    /// Retain the selected native scope and statement only for the database or the server that supplied them.
+    pub fn in_context<W: RequestWorkEvidence>(context: &NativeReadContext, work: &'a W) -> Option<Self> {
+        if context.target.engine() != W::ENGINE {
             return None;
         }
         let point = work.point_in(context)?;
-        (database.database == point.database).then_some(point)
+        let is_of_here = match RequestSubject::of(&context.target, &context.partition, point.scope)? {
+            RequestSubject::Database => context.target.database()?.database == point.database,
+            RequestSubject::Server => true,
+        };
+        is_of_here.then_some(point)
     }
 }
 
@@ -261,7 +271,8 @@ pub struct FocusedRequestOutcome {
 impl FocusedRequestOutcome {
     pub fn fits_context(self, original: Option<RequestOrigin<'_>>, context: &NativeReadContext) -> bool {
         context.is_valid()
-            && context.target.database().is_some()
+            // Only the original says that a question is about a whole server.
+            && (context.target.database().is_some() || original.is_some())
             && match original {
                 None => self.binding == FocusedRequestBinding::Independent,
                 Some(original) => {
@@ -313,7 +324,7 @@ impl FocusedRequestOutcome {
         context: &NativeReadContext,
         work: &W,
     ) -> bool {
-        RequestWorkPoint::for_database(context, work).is_some_and(|point| {
+        RequestWorkPoint::in_context(context, work).is_some_and(|point| {
             self.matches_point(original, context, point.actor, Some(point.statement_identity), point.observed_at)
         })
     }
@@ -332,6 +343,8 @@ impl FocusedRequestOutcome {
             && original.is_none_or(|original| original.matches_point(actor, statement, observed_at))
     }
 }
+#[cfg(test)]
+mod place_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -402,12 +415,12 @@ mod tests {
         original.database_writable = Some(true);
         assert!(original.matches_scope(&current));
         let scope = crate::LocalResourceReadScope::from_context(&current).unwrap();
-        assert!(original.matches_execution(&scope));
+        assert!(original.matches_execution(&scope.clone().into()));
         let of_a_copy = crate::LocalResourceReadScope { database_writable: Some(false), ..scope.clone() };
-        assert!(!original.matches_execution(&of_a_copy));
+        assert!(!original.matches_execution(&of_a_copy.into()));
         let without_start = Some(crate::source_read::WithoutStart::SameRequest);
         let contradictory = crate::LocalResourceReadScope { without_start, ..scope };
-        assert!(!original.matches_execution(&contradictory), "it says its start and that it hides it");
+        assert!(!original.matches_execution(&contradictory.into()), "it says its start and that it hides it");
         let mut unknown = current.clone();
         let CollectionTarget::Database(database) = &mut unknown.target else { unreachable!() };
         database.database.clear();

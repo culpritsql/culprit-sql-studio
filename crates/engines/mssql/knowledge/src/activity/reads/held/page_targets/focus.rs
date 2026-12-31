@@ -1,7 +1,7 @@
 //! A focused followup admits only a still-observed original statement and wait before reading page metadata.
 use super::*;
 use crate::activity::reads::held::RequestLocator;
-use crate::activity::reads::held::participants::Check;
+use crate::activity::reads::held::participants::matches_owner;
 
 use crate::request_work::asked_texts::AskedTexts;
 use crate::request_work::page_waits::RequestPageEvidence;
@@ -41,7 +41,8 @@ impl<R: SqlServerSession> ActivityReader<R> {
         if !RequestLocator::accepts(origin.work()) {
             return Err(invalid_data());
         }
-        if origin.database_writable.is_none() {
+        self.select_census_scope(CensusScope::of_request(&origin)?);
+        if self.census_scope.is_database() != origin.database_writable.is_some() {
             return Err(CollectionStop::SourceUnavailable.error());
         }
         let initial = match resource {
@@ -50,17 +51,10 @@ impl<R: SqlServerSession> ActivityReader<R> {
         };
         initial.authority.require_run()?;
         let current = initial.capture_context()?;
-        if current.writable.is_none() {
+        if self.census_scope.is_database() && current.writable.is_none() {
             return Err(CollectionStop::SourceUnavailable.error());
         }
-        if current.database != *origin.target.database().ok_or_else(invalid_data)?
-            || current.epoch != lookup.epoch
-            || initial.authority.source_partition()? != *origin.partition
-            || current.writable != origin.database_writable
-            || !chronological(&[&canonical_time(origin.observed_at)?, &current.at])
-        {
-            return Err(CollectionStop::SourceChanged.error());
-        }
+        matches_owner(origin, lookup.epoch.as_deref(), &initial.authority)?;
         let session = native_id(&origin.actor.session.id)?;
         let request = native_id(&origin.actor.request.as_ref().ok_or_else(invalid_data)?.id)?;
         let frame = self
@@ -88,9 +82,11 @@ impl<R: SqlServerSession> ActivityReader<R> {
         };
         let still_waits = result.permits_page_lookup(origin.observed_at);
         let address = PageAddress::parse(&lookup.resource.native.id);
-        // Everybody shares tempdb, so a request of another database can't be followed to its pages.
-        let elsewhere =
-            address.is_some_and(|address| shared_tempdb::Context::accepts(address) && !initial.accepts(address));
+        // Everybody shares tempdb, so a request of another database can't be followed to its pages. A request of a server can
+        // wait for a page of any database.
+        let elsewhere = address.is_some_and(|address| {
+            !initial.accepts(address) && (shared_tempdb::Context::accepts(address) || !self.census_scope.is_database())
+        });
         let capture = if still_waits && !elsewhere {
             // This focus is the original request/coordinator point, not permission to discover other tasks.
             let tasks = vec![None; frame.records.len()];

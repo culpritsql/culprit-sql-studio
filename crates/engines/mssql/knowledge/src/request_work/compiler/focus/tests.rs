@@ -51,6 +51,10 @@ fn a_later_read_supports_only_the_request_that_was_seen_waiting() {
         result.matches_original_request(source, &other, &actor)
     };
     assert!(!read(|other| other.database_writable = Some(false)));
+    let silent = NativeReadContext { database_writable: None, ..context.clone() };
+    let mut asked_of_it = result.clone();
+    asked_of_it.focus.database_writable = None;
+    assert!(!asked_of_it.matches_original_request(source, &silent, &actor), "nobody knows whether it's a copy");
     assert!(!read(|other| {
         let SourcePartition::InstanceLocal { epoch, .. } = &mut other.partition else { unreachable!() };
         *epoch = Some("another-epoch".into());

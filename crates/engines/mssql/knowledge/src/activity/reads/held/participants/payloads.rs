@@ -7,7 +7,7 @@ use crate::row::NativeRow;
 use crate::row::{boolean, invalid_data};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::plan::PayloadUnavailable;
-use culprit_model::{ActivityKey, ActivityScopeBasis, NativeIdentity, Result};
+use culprit_model::{ActivityKey, NativeIdentity, Result};
 
 #[derive(Clone, Copy)]
 pub enum Kind {
@@ -24,7 +24,7 @@ pub fn attributes(
 ) -> Result<String> {
     let locator = RequestLocator::from_identity(statement).ok_or_else(invalid_data)?;
     let request = key.request.as_ref().ok_or_else(invalid_data)?;
-    if !crate::request_work::matches_identity(key, ActivityScopeBasis::RequestDatabase, statement) {
+    if !crate::request_work::names_a_statement(key, statement) {
         return Err(invalid_data());
     }
     let plan = request_plan(plan).ok_or_else(invalid_data)?;
@@ -133,7 +133,7 @@ LEFT JOIN sys.dm_exec_sessions s ON s.session_id=a.session_id
  AND s.login_time=CAST(CONVERT(datetime2,a.login_time,126) AS datetime)
 LEFT JOIN sys.dm_exec_requests r ON r.session_id=s.session_id AND r.request_id=a.request_id
  AND r.start_time=CAST(CONVERT(datetime2,a.start_time,126) AS datetime)
- AND r.database_id=DB_ID() AND r.database_id=a.database_id
+ AND r.database_id=a.database_id
  AND r.sql_handle=CONVERT(varbinary(64),a.sql_handle,2)
  AND r.plan_handle=CONVERT(varbinary(64),a.plan_handle,2)
  AND r.statement_start_offset=a.statement_start_offset AND r.statement_end_offset=a.statement_end_offset

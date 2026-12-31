@@ -7,7 +7,7 @@ use crate::{
     source_read::SourceReadExecutionScope,
     valid_key,
 };
-use culprit_model::{Result, SharedResourceIdentity};
+use culprit_model::{Result, SharedResourceIdentity, SharedResourceKind};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -26,6 +26,17 @@ pub enum RecipeCostScope<Source> {
     RecordedExecution(DiagnosticScope<Source>),
     NativeRead(SourceReadExecutionScope),
     SharedResource { target: SharedResourceIdentity, partition: SourcePartition, source: String },
+}
+
+/// Whose requests a poll saw: those of a database, or everybody on a server. A follow-up asks about the same.
+fn of_activity(target: &CollectionTarget) -> Option<CollectionSubject> {
+    match target {
+        CollectionTarget::Database(_) => Some(CollectionSubject::Database),
+        CollectionTarget::Shared(server) if server.kind == SharedResourceKind::Instance => {
+            Some(CollectionSubject::Shared { resource: server.clone() })
+        }
+        CollectionTarget::Shared(_) | CollectionTarget::ConfiguredConnection(_) => None,
+    }
 }
 
 impl<Source> From<DiagnosticScope<Source>> for RecipeCostScope<Source> {
@@ -60,7 +71,7 @@ impl<Source: RecipeDiagnostic> RecipeCostScope<Source> {
     pub fn is_valid(&self) -> bool {
         match self {
             Self::RecordedExecution(scope) => Source::recorded_selector(scope).is_some(),
-            Self::Activity(scope) => scope.is_valid() && scope.target.database().is_some(),
+            Self::Activity(scope) => scope.is_valid() && of_activity(&scope.target).is_some(),
             Self::NativeRead(scope) => scope.is_valid(),
             Self::SharedResource { target, partition, source } => {
                 target.is_valid()
@@ -89,7 +100,8 @@ impl<Source: RecipeDiagnostic> RecipeCostScope<Source> {
 
     pub fn subject(&self) -> CollectionSubject {
         match self {
-            Self::Activity(_) | Self::RecordedExecution(_) => CollectionSubject::Database,
+            Self::Activity(scope) => of_activity(&scope.target).unwrap_or(CollectionSubject::Database),
+            Self::RecordedExecution(_) => CollectionSubject::Database,
             Self::NativeRead(scope) => scope.subject(),
             Self::SharedResource { target, .. } => CollectionSubject::Shared { resource: target.clone() },
         }
@@ -143,8 +155,11 @@ impl<Source: RecipeDiagnostic> RecipeCostScope<Source> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::diagnostic_scope::DiagnosticPeriod;
-    use culprit_model::{EngineId, NativeIdentity, SharedResourceKind};
+    use crate::{
+        ActivityPopulation,
+        diagnostic_scope::{DiagnosticPeriod, DiagnosticPopulation},
+    };
+    use culprit_model::{DatabaseIdentity, EngineId, MeasurementScope, NativeIdentity, SharedResourceKind};
 
     #[derive(Clone, PartialEq, Serialize)]
     struct Waits;
@@ -158,6 +173,41 @@ mod tests {
         fn recorded_selector(_: &DiagnosticScope<Self>) -> Option<()> {
             None
         }
+    }
+
+    /// A poll sees the requests of a database or of a whole server. Of a pool or a node nobody lists them.
+    #[test]
+    fn a_question_about_a_request_belongs_to_a_database_or_to_a_whole_server() {
+        let engine = EngineId::from_static("fixture");
+        let server = |kind| SharedResourceIdentity {
+            engine: engine.clone(),
+            kind,
+            namespace: NativeIdentity::new("deployment"),
+            native: NativeIdentity::new("one"),
+        };
+        let asked = |target: CollectionTarget, source: &str| {
+            let member = match &target {
+                CollectionTarget::Shared(server) => server.clone(),
+                _ => server(SharedResourceKind::Instance),
+            };
+            let scope = DiagnosticScope::<Waits> {
+                target,
+                partition: SourcePartition::InstanceLocal { member: Some(member), epoch: Some("started".into()) },
+                source: source.into(),
+                population: DiagnosticPopulation::Activity { population: ActivityPopulation::ClientBackends },
+                measurement_scope: MeasurementScope::Server,
+                native_epoch: Some("started".into()),
+                only_writer: false,
+                hidden_start: None,
+            };
+            (scope.is_valid(), RecipeCostScope::from(scope).is_valid())
+        };
+        let database = || DatabaseIdentity::server(engine.clone(), "shop", "db.example.test", 1000, None).into();
+        assert_eq!(asked(database(), "activity"), (true, true));
+        assert_eq!(asked(database(), ""), (false, false), "nobody knows what the poll read");
+        let shared = |kind| asked(CollectionTarget::Shared(server(kind)), "activity");
+        assert_eq!(shared(SharedResourceKind::Instance), (true, true));
+        assert_eq!(shared(SharedResourceKind::Pool), (true, false));
     }
 
     /// Otherwise the cost of a read on one server decides whether another one may be asked.

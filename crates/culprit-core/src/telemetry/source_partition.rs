@@ -58,7 +58,11 @@ impl CollectionDescription {
             return valid;
         }
         if self.observation.activity().is_some_and(|frame| frame.scope == culprit_model::MeasurementScope::Server) {
-            return self.has_qualified_instance_activity();
+            // The answer to a question about one request of a server says less than its poll, and has a check of its own.
+            return match SourceObservation::focused_partition(self) {
+                Some(valid) => valid && self.observation.is_activity_of_a_server(&self.target, &self.partition),
+                None => self.has_qualified_instance_activity(),
+            };
         }
         if let SourceObservation::SampleHistory { header, scope: Some(scope) } = &self.observation {
             return scope.source_history(self, header).is_some();

@@ -64,6 +64,7 @@ impl OwnRead for HyperscaleLogComponents {
     const SELECTS: Selects = Selects::Dataset(DatasetFields::Native(MssqlDataset::HyperscaleLogComponents));
     const SOURCES: &'static [&'static str] = &[HYPERSCALE_LOG_COMPONENTS_SOURCE];
     const READER: Reader = Reader::Logical(LogicalRead::HyperscaleLogComponents);
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Any;
 }
 
 impl FillsDataset for HyperscaleLogComponents {
@@ -81,7 +82,7 @@ impl FillsDataset for HyperscaleLogComponents {
 impl ReadRow for HyperscaleLogComponent {
     const TEXTS: Texts<Self> = Texts::None;
     const SHARED: Shared = Shared::Never;
-    const SCOPE: MeasurementScope = MeasurementScope::Database;
+    const SCOPE: fn(&Self) -> MeasurementScope = |_| MeasurementScope::Database;
     fn key(&self) -> Result<String> {
         self.key()
     }

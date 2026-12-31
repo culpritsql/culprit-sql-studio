@@ -46,7 +46,11 @@ impl CompilerLookup {
         let shared = match subject {
             CollectionSubject::Database => None,
             CollectionSubject::ConfiguredConnection { .. } => return Err(invalid()),
-            CollectionSubject::Shared { resource } => Some((resource.clone(), partition.ok_or_else(invalid)?.clone())),
+            // The poll of a whole server already says in which run it saw the request.
+            CollectionSubject::Shared { resource } => {
+                let own = focus.was_seen_in(subject).then_some(&focus.partition);
+                Some((resource.clone(), partition.or(own).ok_or_else(invalid)?.clone()))
+            }
         };
         Ok(Self {
             origin: focus.request_origin().into_owned(),

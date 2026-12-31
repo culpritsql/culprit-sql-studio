@@ -64,7 +64,10 @@ fn a_task_is_shown_with_the_sql_of_its_own_statement_only() {
     assert_eq!(recorded(&unknown, nameless, &context), None, "two unknown statements aren't the same one");
 
     let elsewhere = MssqlActivityPoint { scope: ActivityScopeBasis::OtherDatabase, ..row.clone() };
-    assert_eq!(recorded(&page, elsewhere, &context), None, "the request ran in another database");
+    assert_eq!(recorded(&page, elsewhere.clone(), &context), None, "the request ran in another database");
+    let mut both = page.clone();
+    both.request.scope = ActivityScopeBasis::OtherDatabase;
+    assert_eq!(recorded(&both, elsewhere, &context), None, "and it did so all the time");
     let mut coordinator = page.clone();
     coordinator.task_wait = None;
     assert_eq!(recorded(&coordinator, row, &context), None);

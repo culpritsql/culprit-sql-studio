@@ -189,7 +189,7 @@ pub struct MssqlChangeFeedObservation {
 impl ReadRow for MssqlChangeFeedObservation {
     const TEXTS: Texts<Self> = Texts::None;
     const SHARED: Shared = Shared::Never;
-    const SCOPE: MeasurementScope = MeasurementScope::Database;
+    const SCOPE: fn(&Self) -> MeasurementScope = |_| MeasurementScope::Database;
     fn key(&self) -> Result<String> {
         self.key()
     }

@@ -5,16 +5,20 @@ use crate::reads::Answers;
 use crate::{
     activity::reads::held::{participants::payloads, telemetry::statements::request_budget},
     capture_recipes::{CaptureLimit, Most::AtMost, Reader, Selects, Uses},
+    dataset::PlainSubject,
     local_source::Detail,
     reads::{
         Cost, DeclaredRecipe, Hidden, Lacking, NestedTexts, OnStandby, OwnRead, PartWithRights, ReadId, ReadRow,
         Recipe, Repeats, Shared, Texts, WithoutRights,
     },
-    request_work::original::{MssqlCurrentRequestWorkObservation, record_work},
+    request_work::{
+        original::{MssqlCurrentRequestWorkObservation, record_work},
+        participant::measured_in,
+    },
     rights,
     safety::{Admission, DeclaredSql},
 };
-use culprit_model::{MeasurementScope, Result};
+use culprit_model::{MeasurementScope, Result, SharedResourceKind};
 use culprit_protocol::{RecipePurpose, recipes::RecipeSubject};
 
 /// Whether a run with the same plan has ended. The text and the plan of the request itself need no other right than the
@@ -33,7 +37,7 @@ impl DeclaredRecipe for CurrentRequestWork {
         id: ReadId::new("mssql.current-request-work"),
         version: 4,
         purpose: RecipePurpose::Investigation,
-        subjects: &[RecipeSubject::Database],
+        subjects: &[RecipeSubject::Database, RecipeSubject::Shared(SharedResourceKind::Instance)],
         editions: &[],
         rights: rights::STATE,
         without_rights: WithoutRights::Refused,
@@ -77,6 +81,7 @@ impl OwnRead for CurrentRequestWork {
     const SELECTS: Selects = Selects::CurrentRequestWork;
     const SOURCES: &'static [&'static str] = &[SOURCE];
     const READER: Reader = Reader::CurrentRequestWork;
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Any;
 }
 
 impl ReadRow for MssqlCurrentRequestWorkObservation {
@@ -87,7 +92,7 @@ impl ReadRow for MssqlCurrentRequestWorkObservation {
         mask: |point, _| point.redact(),
     });
     const SHARED: Shared = Shared::Never;
-    const SCOPE: MeasurementScope = MeasurementScope::Database;
+    const SCOPE: fn(&Self) -> MeasurementScope = |row| measured_in(row.scope);
     fn key(&self) -> Result<String> {
         self.key()
     }

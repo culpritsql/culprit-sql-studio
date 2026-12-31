@@ -71,6 +71,7 @@ impl OwnRead for QueryCompilation {
     const SELECTS: Selects = Selects::Dataset(DatasetFields::Native(MssqlDataset::QueryCompilation));
     const SOURCES: &'static [&'static str] = &[QUERY_COMPILATION.id];
     const READER: Reader = Reader::Logical(LogicalRead::QueryCompilation);
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Any;
 }
 
 impl FillsDataset for QueryCompilation {
@@ -98,7 +99,7 @@ impl ReadRow for MssqlQueryCompilation {
         },
     });
     const SHARED: Shared = Shared::Never;
-    const SCOPE: MeasurementScope = MeasurementScope::Database;
+    const SCOPE: fn(&Self) -> MeasurementScope = |_| MeasurementScope::Database;
     fn key(&self) -> Result<String> {
         self.key()
     }

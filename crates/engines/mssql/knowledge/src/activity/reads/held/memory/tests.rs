@@ -37,7 +37,7 @@ fn resource_reader(columns: Vec<NativeRow>, rows: Vec<NativeRow>) -> ActivityRea
 #[tokio::test]
 async fn shared_resource_projection_preserves_native_units_and_uses_the_original_grant_reader_once() {
     let mut reader = resource_reader(columns(), vec![resource_row()]);
-    let captured = reader.observe_memory().await;
+    let captured = reader.observe_memory(CensusScope::Database).await;
     let shutdown = reader.close().await;
     assert_eq!(shutdown, SourceShutdown::Quiescent);
     let rows = captured.unwrap().into_observations().unwrap();
@@ -66,7 +66,7 @@ async fn unavailable_or_incomplete_semaphore_capability_preserves_original_grant
             })
             .collect();
         let mut reader = resource_reader(inventory, vec![row()]);
-        let captured = reader.observe_memory().await;
+        let captured = reader.observe_memory(CensusScope::Database).await;
         let shutdown = reader.close().await;
         assert_eq!(shutdown, SourceShutdown::Quiescent);
         let rows = captured.unwrap().into_observations().unwrap();
@@ -92,7 +92,7 @@ async fn missing_resource_rows_native_nulls_and_zero_remain_three_different_obse
     );
     for (native, present, value) in [(row(), false, None), (nulls, true, None), (zeros, true, Some("0"))] {
         let mut reader = resource_reader(columns(), vec![native]);
-        let captured = reader.observe_memory().await;
+        let captured = reader.observe_memory(CensusScope::Database).await;
         let shutdown = reader.close().await;
         assert_eq!(shutdown, SourceShutdown::Quiescent);
         let rows = captured.unwrap().into_observations().unwrap();
@@ -115,7 +115,7 @@ async fn resource_key_mismatch_or_unbound_values_refuse_the_original_read_withou
         vec![("resource_available_memory_kb", Val::Float(64.5))],
     ] {
         let mut reader = resource_reader(columns(), vec![replace(&resource_row(), &changed)]);
-        let captured = reader.observe_memory().await;
+        let captured = reader.observe_memory(CensusScope::Database).await;
         let shutdown = reader.close().await;
         assert_eq!(shutdown, SourceShutdown::Quiescent);
         assert_eq!(CollectionStop::from_error(&captured.err().unwrap()), CollectionStop::InvalidPage);
@@ -136,7 +136,7 @@ async fn same_resource_values_may_change_across_rows_without_becoming_one_atomic
         ],
     );
     let mut reader = resource_reader(columns(), vec![first, second]);
-    let captured = reader.observe_memory().await;
+    let captured = reader.observe_memory(CensusScope::Database).await;
     let shutdown = reader.close().await;
     assert_eq!(shutdown, SourceShutdown::Quiescent);
     let rows = captured.unwrap().into_observations().unwrap();
@@ -163,7 +163,7 @@ async fn tenant_authority_and_zero_resource_identifiers_do_not_qualify_shared_in
         Ok(columns()),
         Ok(vec![native]),
     ]);
-    let captured = reader.observe_memory().await;
+    let captured = reader.observe_memory(CensusScope::Database).await;
     let shutdown = reader.close().await;
     assert_eq!(shutdown, SourceShutdown::Quiescent);
     let frame = captured.unwrap();
@@ -180,7 +180,7 @@ async fn tenant_authority_and_zero_resource_identifiers_do_not_qualify_shared_in
 #[tokio::test]
 async fn native_grant_probe_reuses_request_generations_exact_counters_and_guarded_statement_enrichment() {
     let mut reader = successful();
-    let captured = reader.capture_memory().await.unwrap();
+    let captured = reader.capture_memory(CensusScope::Database).await.unwrap();
     assert!(captured.complete_scope);
     let [grant] = captured.observations.as_slice() else { panic!() };
     assert_eq!(grant.state, ExecutionGrantState::Granted);
@@ -197,7 +197,7 @@ async fn native_grant_probe_reuses_request_generations_exact_counters_and_guarde
     assert!(
         matches!(&grant.request.as_ref().unwrap().statement,DefinitionPayload::Available{text,..} if !text.contains("42"))
     );
-    assert!(reader.verify_memory_context(&captured.owner).await.unwrap().has_qualified_local_owner());
+    assert!(reader.verify_memory_context(&captured.owner, &captured.scope).await.unwrap().has_qualified_local_owner());
     assert_eq!(reader.query_count(), 6);
     for index in [2, 3, 4] {
         assert!(
@@ -239,8 +239,8 @@ async fn native_nulls_and_version_unavailable_fields_preserve_unknowns_without_i
         Ok(columns),
         Ok(vec![native]),
     ]);
-    let frame = reader.observe_memory().await.unwrap();
-    assert!(frame.complete_scope, "unavailable optional columns do not imply missing request rows");
+    let frame = reader.observe_memory(CensusScope::Database).await.unwrap();
+    assert!(frame.complete_scope, "a value that the server doesn't know does not imply missing request rows");
     let rows = frame.into_observations().unwrap();
     let grant = &rows[0];
     assert_eq!(grant.state, ExecutionGrantState::Waiting);
@@ -251,7 +251,6 @@ async fn native_nulls_and_version_unavailable_fields_preserve_unknowns_without_i
     assert!(grant.native_null_columns.contains(&"pool_id".into()));
     assert_eq!(grant.native_properties["resource_semaphore_id"], "0".into());
     assert!(!grant.native_properties.contains_key("pool_id"));
-    assert!(!grant.available_columns.contains(&"used_worker_count".into()));
     assert_eq!(reader.query_count(), 4);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
@@ -280,8 +279,8 @@ async fn ungranted_native_null_and_zero_keep_the_same_waiter_but_distinct_grante
             Ok(vec![context()]),
         ]);
         let observed = async {
-            let captured = reader.capture_memory().await?;
-            let context = reader.verify_memory_context(&captured.owner).await?;
+            let captured = reader.capture_memory(CensusScope::Database).await?;
+            let context = reader.verify_memory_context(&captured.owner, &captured.scope).await?;
             Ok::<_, Error>((captured, context))
         }
         .await;
@@ -320,7 +319,7 @@ async fn queue_fields_keep_exact_zero_large_order_false_and_native_null_without_
             Ok(columns()),
             Ok(vec![native]),
         ]);
-        let observations = reader.observe_memory().await.unwrap().into_observations().unwrap();
+        let observations = reader.observe_memory(CensusScope::Database).await.unwrap().into_observations().unwrap();
         let observed = &observations[0];
         assert_eq!(observed.queue.identity, Some(NativeIdentity::new("0")));
         assert_eq!(observed.queue.position, Some(Counter::new(9_007_199_254_740_993)));
@@ -371,7 +370,7 @@ async fn reused_ids_old_handles_and_missing_requests_preserve_unassigned_native_
             Ok(columns()),
             Ok(vec![replace(&row(), &changes)]),
         ]);
-        let frame = reader.observe_memory().await.unwrap();
+        let frame = reader.observe_memory(CensusScope::Database).await.unwrap();
         assert!(!frame.complete_scope);
         let rows = frame.into_observations().unwrap();
         assert_eq!(rows[0].request_association, expected);
@@ -390,7 +389,7 @@ async fn with_login(login: &str) -> NativeExecutionGrant {
         Ok(columns()),
         Ok(vec![replace(&row(), &[("session_generation", Val::Text(login.into()))])]),
     ]);
-    let rows = reader.observe_memory().await.unwrap().into_observations().unwrap();
+    let rows = reader.observe_memory(CensusScope::Database).await.unwrap().into_observations().unwrap();
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     rows.into_iter().next().unwrap()
 }
@@ -434,7 +433,7 @@ async fn different_native_resources_and_waiting_requests_do_not_establish_a_hold
         Ok(columns()),
         Ok(vec![row(), other]),
     ]);
-    let frame = reader.observe_memory().await.unwrap();
+    let frame = reader.observe_memory(CensusScope::Database).await.unwrap();
     let rows = frame.into_observations().unwrap();
     assert_eq!(rows[0].state, ExecutionGrantState::Granted);
     assert_eq!(rows[1].state, ExecutionGrantState::Waiting);
@@ -447,7 +446,7 @@ async fn different_native_resources_and_waiting_requests_do_not_establish_a_hold
 async fn hidden_visibility_or_required_metadata_never_reads_grants_or_reports_empty_success() {
     let denied = replace(&context(), &[("database_wide", Val::Int(0))]);
     let mut denied = reader(vec![Ok(vec![crate::plan_cache::reads::grants::fixture::platform()]), Ok(vec![denied])]);
-    assert_eq!(denied.observe_memory().await.err().unwrap().code, ErrorCode::PermissionDenied);
+    assert_eq!(denied.observe_memory(CensusScope::Database).await.err().unwrap().code, ErrorCode::PermissionDenied);
     assert_eq!(denied.query_count(), 2);
     let mut hidden =
         reader(vec![Ok(vec![crate::plan_cache::reads::grants::fixture::platform()]), Ok(vec![context()]), Ok(vec![])]);
@@ -469,7 +468,7 @@ async fn empty_visible_native_grants_and_unavailable_optional_sql_keep_different
         Ok(columns()),
         Ok(vec![empty]),
     ]);
-    let captured = empty.capture_memory().await.unwrap();
+    let captured = empty.capture_memory(CensusScope::Database).await.unwrap();
     assert!(captured.complete_scope && captured.observations.is_empty());
     assert_eq!(empty.query_count(), 4, "no SQL enrichment is requested for native absence");
     let mut denied = reader(vec![
@@ -479,7 +478,7 @@ async fn empty_visible_native_grants_and_unavailable_optional_sql_keep_different
         Ok(vec![row()]),
         Err(Error::new(ErrorCode::PermissionDenied, "fixture SQL denied").into()),
     ]);
-    let captured = denied.capture_memory().await.unwrap();
+    let captured = denied.capture_memory(CensusScope::Database).await.unwrap();
     assert!(captured.complete_scope);
     assert_eq!(captured.observations.len(), 1);
     let grant = &captured.observations[0];
@@ -499,7 +498,7 @@ async fn overflow_terminal_enrichment_and_retired_calls_never_reopen_or_verify_n
     let mut overflow =
         reader(vec![Ok(vec![platform]), Ok(vec![context()]), Ok(columns()), Ok(vec![row(), row()]), Err(refused)]);
     overflow.fixture_options_mut().budget.max_snapshot_rows = 1;
-    assert_eq!(overflow.observe_memory().await.err().unwrap().code, ErrorCode::PermissionDenied);
+    assert_eq!(overflow.observe_memory(CensusScope::Database).await.err().unwrap().code, ErrorCode::PermissionDenied);
     assert_eq!(overflow.query_count(), 5, "without the list nobody can choose whom to describe");
     let ends_it = |code| (ReadError::Source(Error::new(code, "fixture enrichment failed")), code);
     let over = (ReadError::Stopped(CollectionStop::TimedOut), CollectionStop::TimedOut.error().code);
@@ -513,8 +512,8 @@ async fn overflow_terminal_enrichment_and_retired_calls_never_reopen_or_verify_n
             Ok(vec![row()]),
             Err(error),
         ]);
-        assert_eq!(reader.capture_memory().await.err().unwrap().code, code);
-        assert!(reader.capture_memory().await.is_err());
+        assert_eq!(reader.capture_memory(CensusScope::Database).await.err().unwrap().code, code);
+        assert!(reader.capture_memory(CensusScope::Database).await.is_err());
         assert_eq!(reader.query_count(), 5);
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
@@ -524,8 +523,12 @@ async fn overflow_terminal_enrichment_and_retired_calls_never_reopen_or_verify_n
         "fixture.invalid".into(),
         1433,
     );
-    assert!(tokio::time::timeout(std::time::Duration::from_millis(1), retired.observe_memory()).await.is_err());
-    assert!(retired.observe_memory().await.is_err());
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(1), retired.observe_memory(CensusScope::Database))
+            .await
+            .is_err()
+    );
+    assert!(retired.observe_memory(CensusScope::Database).await.is_err());
     assert_eq!(retired.query_count(), 1);
     assert_eq!(retired.close().await, SourceShutdown::Quiescent);
 }
@@ -548,8 +551,8 @@ async fn decoded_output_wait_and_shared_request_reference_keep_the_same_native_g
         Ok(vec![details(0, "SELECT * FROM dbo.orders WHERE id=42")]),
         Ok(vec![context()]),
     ]);
-    let captured = reader.capture_memory().await.unwrap();
-    let context = reader.verify_memory_context(&captured.owner).await.unwrap();
+    let captured = reader.capture_memory(CensusScope::Database).await.unwrap();
+    let context = reader.verify_memory_context(&captured.owner, &captured.scope).await.unwrap();
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     assert_eq!(reader.query_count(), 6);
     assert!(context.has_qualified_local_owner());
@@ -578,7 +581,7 @@ async fn a_number_that_a_kept_grant_lacks_is_named_and_costs_only_itself() {
         (1, vec![]),
     ] {
         let mut reader = resource_reader(columns(), vec![resource_row(), bad(43), bad(44)]);
-        let mut frame = reader.observe_memory().await.unwrap();
+        let mut frame = reader.observe_memory(CensusScope::Database).await.unwrap();
         assert_eq!(frame.grants().len(), 3);
         assert_eq!(frame.grants[1].resource_observation.as_ref().unwrap().granted_kibibytes, None);
         frame.grants.truncate(kept);

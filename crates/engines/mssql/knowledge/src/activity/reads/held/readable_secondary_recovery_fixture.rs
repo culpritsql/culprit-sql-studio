@@ -43,6 +43,7 @@ pub fn recordings() -> Vec<Answers> {
     use crate::activity::reads::held::current_request_work_fixture::running;
     const AT: &str = "2020-01-01T06:00:00Z";
     let role = ("updateability", Val::Text("READ_ONLY".into()));
+    let plan = replace(&current_request_work_fixture::cache(AT, 4), std::slice::from_ref(&role));
     let database = replace(&crate::backup_history::fixture::local(3, AT), &[role]);
     let mut answers = running("READ_ONLY");
     answers.extend([
@@ -51,6 +52,8 @@ pub fn recordings() -> Vec<Answers> {
         (&["recovery_observed_at"], vec![ag(AT)]),
         (&["redo_session_id"], vec![redo_row(AT)]),
         (&["@targets xml"], vec![selected(AT)]),
+        (&["sys.dm_exec_text_query_plan"], vec![current_request_work_fixture::text_only(&plan)]),
+        (&["sys.dm_exec_query_stats"], current_request_work_fixture::runs_in(&plan)),
     ]);
     vec![answers]
 }

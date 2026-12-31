@@ -23,7 +23,7 @@ pub fn entry(
     work: &(impl RequestWorkEvidence + ExplainRequestWork),
     observation_key: &str,
 ) -> Result<CurrentRequestWorkEntry> {
-    let point = RequestWorkPoint::for_database(context, work)
+    let point = RequestWorkPoint::in_context(context, work)
         .ok_or_else(|| locate_error!(Error::invalid(t!("view.current_request_work.invalid"))))?;
     let details = work.explain_request_work();
     let title =

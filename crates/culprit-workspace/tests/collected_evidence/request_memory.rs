@@ -20,7 +20,7 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable},
     reports::memory_participants::MemoryParticipantsReport,
 };
-use culprit_mssql::request_work::memory::ExecutionGrantState;
+use culprit_mssql::request_work::{memory::ExecutionGrantState, participant::Place};
 use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{CollectionTarget, SourcePartition, TelemetryStream};
@@ -200,7 +200,8 @@ async fn authenticated_admission_condition_keeps_original_shared_counters_and_ac
     assert!(matches!(&context.partition, SourcePartition::InstanceLocal { member: Some(member), .. }
         if member.kind == SharedResourceKind::Instance));
     let database = source.target.database().unwrap();
-    assert!(observations(&rows).iter().all(|row| row.is_admission_participant(&database.database)));
+    let here = Place::Database(&database.database);
+    assert!(observations(&rows).iter().all(|row| row.is_admission_participant(here)));
     let original_waiter =
         observations(&rows).into_iter().find(|row| row.state == ExecutionGrantState::Waiting).unwrap();
     let fixture = Fixture::new(source.clone(), rows.clone()).await;
@@ -427,6 +428,7 @@ async fn wrong_scope_database_dataset_and_observation_bounds_cannot_acquire_requ
             request_memory_evidence(DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted }, true)
         };
         let TelemetryRecord::Operational(culprit_core::Observation {
+            scope,
             body:
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
                     crate::capture_fixtures::MssqlFact::ExecutionGrant(grant),

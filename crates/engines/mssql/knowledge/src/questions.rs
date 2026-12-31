@@ -114,3 +114,6 @@ pub const QUESTIONS: Questions = Questions {
         DECLARED.iter().map(sent).collect()
     },
 };
+
+#[cfg(test)]
+mod tests;

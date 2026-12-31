@@ -103,7 +103,7 @@ impl<'a> MappedWait<'a> {
             && row.continues(self.origin.work())
             && &row.resource == self.resource
             && row.observed_address == Some(self.address)
-            && row.target.as_deref() == Some(self.target)
+            && row.target_known_in(self.origin.target) == self.target
             && matches!(&self.reference.native_key, NativeRecordIdentity::Operational { source, .. } if source == &row.source)
     }
 
@@ -127,6 +127,13 @@ impl<'a> MappedWait<'a> {
 }
 
 impl<Request: PageWaitRequest> PageWaitObservation<Request> {
+    /// What the page belongs to, as far as a question about this target can compare it later. A question about a whole
+    /// server can't: its connection has the catalog of one database only.
+    fn target_known_in(&self, asked: &CollectionTarget) -> Option<&MappedPageTarget> {
+        asked.database()?;
+        self.target.as_deref()
+    }
+
     /// Task evidence names its own resource. Coordinator evidence must match the original wait.
     pub fn matches_waiter(&self, waiter: &culprit_protocol::activity::ActivityRequestFocus<Request>) -> bool {
         ObservationBounds::new(&waiter.original_observed_at, &self.observed_from).is_some()
@@ -171,7 +178,10 @@ impl<Request: PageWaitRequest> PageWaitObservation<Request> {
                 target.database().is_some_and(|db| self.fits_database_capture(&db.database))
             }
             None => match target {
-                CollectionTarget::Database(database) => self.fits_database_capture(&database.database),
+                CollectionTarget::Database(database) => {
+                    self.request.scope() != ActivityScopeBasis::InstanceMember
+                        && self.fits_database_capture(&database.database)
+                }
                 CollectionTarget::Shared(_) => partition.is_valid_for(target) && partition.is_qualified(),
                 CollectionTarget::ConfiguredConnection(_) => false,
             },

@@ -478,7 +478,7 @@ fn focused_blocking_defenses_check_coverage_source_and_subject_in_order() {
     wrong_subject.subject = CollectionSubject::Shared { resource: resource.clone() };
     assert_rule(
         SourceObservation::matches_focused_blocking(&source, &wrong_subject),
-        "telemetry.request.focused_blocking_database_subject",
+        "telemetry.request.focused_blocking_subject",
     );
 }
 
@@ -519,7 +519,7 @@ fn focused_snapshot_defenses_check_coverage_source_subject_and_target() {
     wrong_subject.subject = CollectionSubject::Shared { resource: resource.clone() };
     assert_rule(
         SourceObservation::matches_focused_snapshot(&source, &wrong_subject),
-        "telemetry.request.focused_snapshot_database_subject",
+        "telemetry.request.focused_snapshot_subject",
     );
 }
 

@@ -489,11 +489,16 @@ fn task_revisions_require_both_original_prerequisites_even_before_any_investigat
     }
 }
 
+/// What a poll saw, and what the server answered about it.
+type PollAndAnswer = (fn() -> Scenario, fn() -> Fixture);
+
+/// The same for the incident of a database and for the one that the poll of a whole server opened.
 #[test]
 fn own_holder_result_finishes_only_the_task_question_and_keeps_all_original_receipts_in_history() {
     let roster = culprit_portable_roster::builtin_roster();
-    for unavailable in [false, true] {
-        let scenario = Scenario::new();
+    let polls: [PollAndAnswer; 2] = [(Scenario::new, fixture), (Scenario::of_a_server, fixture_of_a_server)];
+    for ((scenario, answer), unavailable) in polls.into_iter().flat_map(|poll| [(poll, false), (poll, true)]) {
+        let scenario = scenario();
         let admitted = observe(&scenario, None).unwrap();
         let DiagnosticFocus::Engine(EngineFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::PageTaskHolders {
             focus,
@@ -501,7 +506,7 @@ fn own_holder_result_finishes_only_the_task_question_and_keeps_all_original_rece
         else {
             panic!()
         };
-        let (_, context, mut point) = fixture();
+        let (_, context, mut point) = answer();
         point.focus_key = focus.key().unwrap();
         if unavailable {
             for native in [&mut point.before, &mut point.after] {

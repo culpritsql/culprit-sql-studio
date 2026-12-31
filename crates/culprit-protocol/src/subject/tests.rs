@@ -533,3 +533,37 @@ fn a_process_is_shared_only_if_one_run_of_a_server_of_this_engine_is_named() {
         assert!(!partition.is_a_process_of(&database), "{why}");
     }
 }
+
+#[test]
+fn a_question_goes_only_to_the_server_that_was_polled() {
+    let [one, two] = ["one", "two"].map(|name| resource(SharedResourceKind::Instance, name));
+    let polled = CollectionTarget::Shared(one.clone());
+    let database = DatabaseIdentity::server(ENGINE, "app", "fixture.invalid", 1000, None).into();
+    let asked = |resource: &SharedResourceIdentity| CollectionSubject::Shared { resource: resource.clone() };
+    assert!(asked(&one).is_where(&polled) && CollectionSubject::Database.is_where(&database));
+    assert!(!asked(&two).is_where(&polled));
+    assert!(!asked(&one).is_where(&database) && !CollectionSubject::Database.is_where(&polled));
+}
+
+#[test]
+fn a_whole_server_owns_its_reads_without_being_a_database() {
+    let server = resource(SharedResourceKind::Instance, "one");
+    let read = |target: CollectionTarget, database_writable, epoch: &str| NativeReadContext {
+        target,
+        partition: SourcePartition::InstanceLocal { member: Some(server.clone()), epoch: Some(epoch.into()) },
+        database_writable,
+        observed_from: "2026-01-01T00:00:00Z".into(),
+        observed_until: "2026-01-01T00:00:00Z".into(),
+    };
+    let database = DatabaseIdentity::server(ENGINE, "app", "fixture.invalid", 1000, None);
+    let of_a_database = |epoch: &str| read(database.clone().into(), Some(true), epoch);
+    let of_a_server = |epoch: &str| read(CollectionTarget::Shared(server.clone()), None, epoch);
+    for of_one in [&of_a_database as &dyn Fn(&str) -> NativeReadContext, &of_a_server] {
+        let first = of_one("started");
+        assert!(first.matches_earlier_scope(&first));
+        assert!(!of_one("started again").matches_earlier_scope(&first));
+    }
+    let [database, server] = [of_a_database("started"), of_a_server("started")];
+    assert!(database.same_local_database_owner(&database));
+    assert!(!server.same_local_database_owner(&server), "it can't speak for one of its databases");
+}

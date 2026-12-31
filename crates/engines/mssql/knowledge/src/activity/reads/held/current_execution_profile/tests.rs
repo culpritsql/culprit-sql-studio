@@ -275,3 +275,29 @@ async fn a_number_that_the_request_or_a_worker_lacks_does_not_end_the_question()
     assert_eq!(coverage.unread_counts, [lacks("work_reads", 1), lacks("worker_scheduler_queue_count", 1)]);
     assert!(coverage.is_valid());
 }
+
+/// The parameters belong to the statement in the cache. If that is another one, they say nothing about this request.
+#[tokio::test]
+async fn nobody_asks_for_the_parameters_of_another_statement() {
+    let mut native = replies();
+    let runs = native[RUNS].as_ref().unwrap();
+    native[RUNS] = Ok(vec![replace(&runs[0], &[("query_hash", Val::Text("0xFEDCBA9876543210".into()))])]);
+    assert!(native.remove(MODULE).is_ok());
+    let mut reader = reader(io(native));
+    let point = *reader.read_current_execution_profile(&native_focus().await).await.unwrap().point;
+    assert_eq!(reader.query_count(), 15);
+    assert_eq!(point.relational_inputs, None);
+    assert_eq!(requests_own_reads(&point), Some(Counter::new(9_007_199_254_740_993)));
+}
+
+#[tokio::test]
+async fn what_the_parameters_were_is_known_only_beside_a_finished_run() {
+    let (point, _) = read(&[], &[]).await;
+    let evidence = CurrentExecutionProfileEvidence::from_point(&point).unwrap();
+    assert!(evidence.is_valid() && evidence.has_relational_input_context());
+    let first_run = CurrentExecutionProfileEvidence { no_finished_run: true, ..evidence.clone() };
+    let limit_ms = CollectionBudget::default().statement_timeout_ms;
+    let unknown =
+        CurrentExecutionProfileEvidence { runs_missing: Some(MssqlRunsMissing::NotInTime { limit_ms }), ..evidence };
+    assert!(!first_run.is_valid() && !unknown.is_valid());
+}

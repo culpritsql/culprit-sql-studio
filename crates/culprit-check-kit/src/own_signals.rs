@@ -7,7 +7,7 @@ use crate::{
     incident_limit::{DeclaredTrouble, Trouble},
 };
 use culprit_model::{
-    ActivityKey, ActivityScopeBasis, Counter, Result,
+    ActivityKey, Counter, Result,
     i18n::{CatalogKey, Message, MessageValue},
     message,
     wait_resources::WaitResourceKind,
@@ -24,11 +24,12 @@ use culprit_protocol::{
 };
 use std::{borrow::Cow, convert::Infallible};
 
-/// What a poll says of a request's wait. The rule of a signal looks at it.
+/// What a poll says of a request's wait. The rule of a signal looks at it. Whether an incident here can be about the
+/// request, shared code decides before it asks, for a database and for a whole server alike.
 #[derive(Clone, Copy, Debug)]
 pub enum SeenWait {
-    /// The engine knows the kind of the wait, and in which database the request works.
-    Of(ActivityWaitClass, ActivityScopeBasis),
+    /// The engine knows the kind of the wait.
+    Of(ActivityWaitClass),
     /// It names what the request waits for.
     For(WaitResourceKind),
 }

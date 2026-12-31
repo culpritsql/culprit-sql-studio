@@ -33,7 +33,7 @@ pub struct MssqlMissingIndexSnapshot {
 impl ReadRow for MssqlMissingIndexSnapshot {
     const TEXTS: Texts<Self> = Texts::None;
     const SHARED: Shared = Shared::Never;
-    const SCOPE: MeasurementScope = MeasurementScope::Database;
+    const SCOPE: fn(&Self) -> MeasurementScope = |_| MeasurementScope::Database;
 
     fn key(&self) -> Result<String> {
         serde_json::to_vec(&(&self.table, self.index_handle, self.group_handle))

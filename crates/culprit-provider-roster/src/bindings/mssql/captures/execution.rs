@@ -42,7 +42,7 @@ impl CaptureBinding for NativeExecutionFocus {
     const ENVELOPE_BYTES: Option<usize> = None;
 
     fn admit(request: &CollectionRequest) -> Result<Self> {
-        let (focus, scope) = request.selection.local_read(QUESTION)?;
+        let (focus, scope) = request.selection.selected_read(QUESTION)?;
         admitted_work(focus)?.native_focus(scope)
     }
 

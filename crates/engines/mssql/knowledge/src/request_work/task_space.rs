@@ -1,6 +1,6 @@
 //! Capture-local task allocation/deallocation observations. Native request counters may include reservations,
 //! cached objects and earlier statements in the same batch. They are not footprint, spill time or allocator proof.
-use super::participant::{RequestCapture, RequestObservation};
+use super::participant::{Place, RequestCapture, RequestObservation};
 use crate::operations::task_incidents::{RetainedTaskAllocation, TaskRequest};
 use crate::{
     dataset::IncidentFamily,
@@ -288,7 +288,8 @@ impl<Request: RequestObservation> TaskSpaceObservation<Request> {
     }
 
     fn matches_capture(&self, capture: &RequestCapture<'_>) -> bool {
-        self.within_bounds(&capture.bounds) && self.fits_database_capture(capture.database)
+        self.within_bounds(&capture.bounds)
+            && matches!(capture.place, Place::Database(database) if self.fits_database_capture(database))
     }
 
     pub fn within_bounds(&self, bounds: &ObservationBounds) -> bool {

@@ -3,11 +3,9 @@
 mod on_a_copy;
 
 use super::{
-    super::telemetry_routes::{
-        recorded::{Statements, answered_on, sources, statements_for, statements_for_everybody},
-        scheduled::capture,
-    },
-    questions::{ThisServer, question, this_server},
+    super::telemetry_routes::recorded::{Statements, answered_on, sources, statements_for, statements_for_everybody},
+    questions::{ThisServer, follows_a_server, question, this_server},
+    smaller_login::{SmallerLogin, with_smaller_login},
     *,
 };
 use chrono::{TimeDelta, Utc};
@@ -21,11 +19,11 @@ use culprit_mssql::{activity::session_context::MssqlRequestExecution, rights::Pl
 use culprit_mssql_provider::{
     capture_recipes::DECLARED,
     native_test_support::{
-        Handles, HeldRights, HeldRow, LoginChange, ON_ITS_DATABASE, OwnedSourceFixture, Refused, a_table, ask,
-        declared_types, finish_case, leave_a_failure, refused_text, release_and_database, scripted::recorded::Sent,
+        Handles, HeldRights, HeldRow, OwnedSourceFixture, Refused, a_table, ask, declared_types, finish_case,
+        leave_a_failure, refused_text, release_and_database, scripted::recorded::Sent,
     },
 };
-use culprit_protocol::{SourceShutdown, declared_reads::OnStandby};
+use culprit_protocol::declared_reads::OnStandby;
 use futures_util::{StreamExt, stream};
 use serde_json::{Value, json};
 use std::{
@@ -80,19 +78,19 @@ const NOT_HERE: [(&str, &[&str], Releases, &str); 3] = [
 /// statements.
 const NOT_ASKED: [(&str, Releases, &str); 13] = [
     ("mssql.columnstore-rowgroups", EVERY, "no table has a columnstore index. The test in rowgroups.rs makes one"),
-    ("mssql.focused-compiler-admission", EVERY, "no request waits to compile. Only the trial of the costs has one"),
-    ("mssql.focused-page-task-holders", EVERY, "no request waits for a page. The test in holders.rs has one"),
-    ("mssql.focused-page-wait", EVERY, "no request waits for a page. The test in page_wait.rs has one"),
-    ("mssql.focused-page-wait-writers", EVERY, "no request waits for a page. The test in writers.rs has one"),
+    ("mssql.focused-compiler-admission", EVERY, "no request waits to compile. The test in shortages.rs has some"),
     (
         "mssql.focused-request-memory",
         EVERY,
         "no request has memory for its query. The test in request_memory.rs has one",
     ),
+    ("mssql.focused-page-wait", EVERY, "no request waits for a page. The test in page_wait.rs has one"),
+    ("mssql.focused-page-wait-writers", EVERY, "no request waits for a page. The test in writers.rs has one"),
+    ("mssql.focused-request-memory", EVERY, "no request waits for memory. The test in shortages.rs has some"),
     (
         "mssql.focused-shared-compiler-admission",
         EVERY,
-        "no request waits to compile. Only the trial of the costs has one",
+        "no request waits to compile. The test in shortages.rs has some",
     ),
     (
         "mssql.focused-shared-tempdb-page-wait",
@@ -346,12 +344,10 @@ async fn every_read_answers_an_administrator_and_tells_a_smaller_login_which_rig
     let (expired, (held, asked)) = finish_case(started + FOR_THE_READS, &cancellation, async {
         leave_a_failure(&fixture).await.unwrap();
         let row = HeldRow::prepare(&fixture).await.unwrap();
-        login.change(LoginChange::LetReadItsDatabase).await.unwrap();
-        let held = login.held().await;
-        let platform = if release >= 16 { Platform::Since2022 } else { Platform::Before2022 }.name();
-        let smaller = (MssqlBinding::bind(login.provider()), platform);
-        let asked = Box::pin(ask_both(&fixture, (release, &answered), &row, smaller, &cancellation)).await;
-        login.change(LoginChange::TakeBackItsDatabase).await.unwrap();
+        let (asked, held) = with_smaller_login(&fixture, release, async |login| {
+            Box::pin(ask_both(&fixture, (release, &answered), &row, login, &cancellation)).await
+        })
+        .await;
         row.end().await;
         (held, asked)
     })
@@ -388,20 +384,37 @@ impl<'a> Administrator<'a> {
     }
 }
 
+/// Each read once, and once more if the poll of a whole server can lead to it: an incident can come from either poll.
+fn after_each_poll() -> impl Iterator<Item = (RecipeDescriptor, PolledIn)> {
+    let mut recipes = crate::mssql::recipes::declarations();
+    recipes.sort_by_key(|recipe| recipe.id == ASKED_LAST);
+    recipes.into_iter().flat_map(|recipe| match follows_a_server(&recipe) {
+        true => vec![(recipe.clone(), PolledIn::Database), (recipe, PolledIn::Server)],
+        false => vec![(recipe, PolledIn::Database)],
+    })
+}
+
+fn told(recipe: &RecipeDescriptor, polled: PolledIn) -> String {
+    match polled {
+        PolledIn::Database => recipe.id.clone(),
+        PolledIn::Server => format!("{} after the poll of the server", recipe.id),
+    }
+}
+
 impl Asked {
     /// The question of a read and its whole answer. Without one, `wrong` says why, or the server has nothing to ask about.
     /// `on_a_copy` is what the read declares for a database that can only be read, if this is one.
     async fn ask_all(
         &mut self,
         administrator: &mut Administrator<'_>,
-        recipe: &RecipeDescriptor,
+        (recipe, polled): (&RecipeDescriptor, PolledIn),
         (server, release, on_a_copy): (&ThisServer, i64, Option<OnStandby>),
         cancellation: &CancellationToken,
     ) -> Option<(CollectionRequest, Captured)> {
-        let id = recipe.id.as_str();
+        let (id, told) = (recipe.id.as_str(), told(recipe, polled));
         // Only an administrator sees everything that a question starts from.
         let hour = whole_hour(if id == HISTORY { 24 } else { 0 });
-        let question = Box::pin(question(&mut administrator.captures, recipe, Some(server), &hour)).await;
+        let question = Box::pin(question(&mut administrator.captures, recipe, Some(server), polled, &hour)).await;
         let not_asked = NOT_ASKED.iter().find(|(read, releases, _)| *read == id && releases.contains(&release));
         let request = match question {
             Ok((subject, selection)) => {
@@ -410,7 +423,7 @@ impl Asked {
             }
             Err(error) if not_asked.is_some() && lacks_its_beginning(&error) => return None,
             Err(error) => {
-                self.wrong.push(format!("{id} can't be asked: {error:?}"));
+                self.wrong.push(format!("{told} can't be asked: {error:?}"));
                 return None;
             }
         };
@@ -425,11 +438,11 @@ impl Asked {
             // One of them is only about copies.
             (Ok(captured), Some(_)) if on_a_copy.is_some() => captured,
             (Ok(_), Some((_, _, why))) => {
-                self.wrong.push(format!("{id} can be asked now, so the reason is wrong: {why}"));
+                self.wrong.push(format!("{told} can be asked now, so the reason is wrong: {why}"));
                 return None;
             }
             (Err(error), _) => {
-                self.wrong.push(format!("{id} has no answer: {error:?}"));
+                self.wrong.push(format!("{told} has no answer: {error:?}"));
                 return None;
             }
         };
@@ -446,7 +459,7 @@ impl Asked {
             }
             match not_here(id, source, release).filter(|_| !is_refused) {
                 Some(known) => _ = self.needed.insert(known),
-                None => self.wrong.push(format!("{id} has nothing from {source}: {coverage:?}")),
+                None => self.wrong.push(format!("{told} has nothing from {source}: {coverage:?}")),
             }
         }
         Some((request, whole))
@@ -457,31 +470,26 @@ async fn ask_both(
     fixture: &OwnedSourceFixture,
     (release, answered): (i64, &BTreeSet<&'static str>),
     row: &HeldRow,
-    (login, platform): (MssqlBinding, &str),
+    login: &SmallerLogin,
     cancellation: &CancellationToken,
 ) -> Asked {
     let mut asked = Asked::default();
     let server = Box::pin(this_server(|| fixture.provider())).await.unwrap();
     let mut administrator = Administrator::of(fixture);
-    let mut recipes = crate::mssql::recipes::declarations();
-    recipes.sort_by_key(|recipe| recipe.id == ASKED_LAST);
-    for recipe in recipes {
-        let id = recipe.id.as_str();
-        if !answered.contains(id) {
-            continue;
-        }
-        if id == ASKED_LAST {
+    for (recipe, polled) in after_each_poll().filter(|(recipe, _)| answered.contains(recipe.id.as_str())) {
+        if recipe.id == ASKED_LAST {
             row.has_waited(MssqlRequestExecution::KEEPS_PLAN_HANDLE_AFTER_MS).await;
         }
-        let found = Box::pin(asked.ask_all(&mut administrator, &recipe, (&server, release, None), cancellation)).await;
+        let about = (&server, release, None);
+        let found = Box::pin(asked.ask_all(&mut administrator, (&recipe, polled), about, cancellation)).await;
         let Some((request, whole)) = found else { continue };
-        let whole = whole.source().unwrap();
+        let (whole, told) = (whole.source().unwrap(), told(&recipe, polled));
         let rows: Vec<_> = sources(whole)
             .into_iter()
             .filter_map(|(source, coverage)| Some((source, coverage?.records)))
             .filter(|(_, rows)| *rows > 0)
             .collect();
-        println!("release {release}: {id} has {rows:?}");
+        println!("release {release}: {told} has {rows:?}");
         let is_new_in_a_later_one =
             || sources(whole).iter().any(|(_, read)| read.is_some_and(|read| read.state == SourceState::NotApplicable));
         match FINDS_ROWS.iter().find(|(read, _)| *read == id) {
@@ -494,17 +502,7 @@ async fn ask_both(
             }
             _ => {}
         }
-        let partial = Box::pin(ask_as(&login, &recipe, &request)).await;
-        let untold = untold(whole, &partial, platform);
-        asked.wrong.extend(untold.into_iter().map(|gap| format!("{id} doesn't say which right is missing: {gap}")));
-        let silent = partial.as_ref().map(|partial| without_a_word(whole, partial)).unwrap_or_default();
-        if !silent.is_empty() {
-            // The rows can also have gone in the meantime. Then an administrator has none anymore either.
-            let again = Box::pin(administrator.captures.capture_request(request, cancellation)).await.unwrap();
-            let still = without_a_word(again.source().unwrap(), partial.as_ref().unwrap());
-            let silent = silent.into_iter().filter(|source| still.contains(source));
-            asked.wrong.extend(silent.map(|source| format!("{id} has no rows of {source} and calls that complete")));
-        }
+        asked.wrong.extend(Box::pin(login.untold(&mut administrator.captures, &recipe, request, whole)).await);
     }
     let all = crate::ProviderReads::lock_waits(&MssqlBinding::bind(fixture.provider())).await;
     let seen = crate::ProviderReads::lock_waits(&login).await;

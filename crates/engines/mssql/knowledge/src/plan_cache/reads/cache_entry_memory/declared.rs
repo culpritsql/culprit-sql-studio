@@ -57,6 +57,7 @@ impl OwnRead for CacheEntryMemory {
     const SELECTS: Selects = Selects::Focused(MssqlFocusedRecipeKind::CacheEntryMemory);
     const SOURCES: &'static [&'static str] = &[CACHE_ENTRY_MEMORY.id];
     const READER: Reader = Reader::CacheEntryMemory;
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Any;
 }
 
 impl FillsDataset for CacheEntryMemory {
@@ -83,7 +84,7 @@ impl ReadRow for MssqlCacheEntryMemory {
         mask: |entry, grammar| entry.redact(grammar),
     });
     const SHARED: Shared = Shared::Never;
-    const SCOPE: MeasurementScope = MeasurementScope::Database;
+    const SCOPE: fn(&Self) -> MeasurementScope = |_| MeasurementScope::Database;
     fn key(&self) -> Result<String> {
         self.key()
     }

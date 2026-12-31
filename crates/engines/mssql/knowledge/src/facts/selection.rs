@@ -17,6 +17,16 @@ mod operational;
 mod scope;
 
 impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
+    /// Somebody can ask a whole server for the tasks of everybody in a poll, and for who holds the page of one of them.
+    /// Every other selection names something in one database.
+    fn can_be_asked_of(&self, subject: &CollectionSubject) -> bool {
+        match self {
+            Self::PageWaitTasksSelection { original_context, .. } => subject.is_where(&original_context.target),
+            Self::PageTaskHoldersSelection(focus) => subject.is_where(&focus.participant.target),
+            _ => *subject == CollectionSubject::Database,
+        }
+    }
+
     pub fn selection_recipe_kind<D: From<MssqlDataset> + PartialEq>(
         &self,
         dataset: DatasetFields<D>,
@@ -99,7 +109,7 @@ where
     }
 
     fn is_valid_snapshot_selection(&self, subject: &CollectionSubject, dataset: DatasetFields<D>) -> bool {
-        if *subject != CollectionSubject::Database || self.selection_recipe_kind(dataset).is_none() {
+        if !self.can_be_asked_of(subject) || self.selection_recipe_kind(dataset).is_none() {
             return false;
         }
         match self {
@@ -109,8 +119,7 @@ where
                     && can_be_asked(original_requests)
                     && original_context.target.engine() == crate::ID
                     && original_context.has_qualified_local_owner()
-                    && original_context.target.database().is_some()
-                    && original_context.database_writable.is_some()
+                    && original_context.missing_part().is_none()
             }
             Self::PageWaitWritersSelection(focus) => focus.is_valid(),
             Self::PageTaskHoldersSelection(focus) => focus.is_valid(),

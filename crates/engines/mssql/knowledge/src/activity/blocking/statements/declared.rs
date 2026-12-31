@@ -17,7 +17,7 @@ use crate::{
     safety::{Admission, DeclaredSql, activity::load_and_final_proof},
     statement_texts::client_query,
 };
-use culprit_model::derived_diagnosis::EvidenceUse;
+use culprit_model::{SharedResourceKind, derived_diagnosis::EvidenceUse};
 use culprit_protocol::{RecipePurpose, recipes::RecipeSubject, saved_scan::ScanUse};
 
 /// The statements that the waiter and its blockers ran when a poll saw them.
@@ -28,7 +28,7 @@ impl DeclaredRecipe for ChainStatements {
         id: ReadId::new("mssql.blocking-statements"),
         version: 1,
         purpose: RecipePurpose::Investigation,
-        subjects: &[RecipeSubject::Database],
+        subjects: &[RecipeSubject::Database, RecipeSubject::Shared(SharedResourceKind::Instance)],
         editions: CATALOG_EDITIONS,
         rights: rights::ONE_RUN,
         without_rights: WithoutRights::Refused,
@@ -73,6 +73,7 @@ impl OwnRead for ChainStatements {
     const SELECTS: Selects = Selects::Focused(MssqlFocusedRecipeKind::BlockingStatements);
     const SOURCES: &'static [&'static str] = &[SOURCE];
     const READER: Reader = Reader::BlockingStatements;
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Any;
 }
 
 impl FillsDataset for ChainStatements {

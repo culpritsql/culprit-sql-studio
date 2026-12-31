@@ -15,6 +15,7 @@ use culprit_protocol::SourceShutdown;
 
 mod index_operations;
 mod paired;
+mod whole_server;
 
 #[test]
 fn a_login_without_the_right_to_see_tasks_misses_the_rows_of_tasks_and_no_other() {
@@ -655,7 +656,7 @@ fn address_and_native_field_decoding_preserve_signed_ids_and_reject_overflow_or_
     assert!(HeaderRecord::decode(&replace(&negative, &[("page_id", Val::Int(i64::MAX))])).is_err());
     let partial = HeaderRecord::decode(&replace(&header(0, 0), &[("file_id", Val::Null)])).unwrap();
     assert!(address.matches(&partial.header).is_err());
-    let projection = sql::headers();
+    let projection = sql::headers(PagesOf::RequestDatabase);
     for field in fields::NATIVE_FIELDS {
         assert!(projection.contains(&format!("p.{field}")), "{field}");
     }
@@ -682,11 +683,29 @@ fn a_page_that_is_not_there_does_not_take_the_headers_of_the_others_with_it() {
         assert_eq!(calls.len(), pages);
         for call in calls {
             let call = call.split(") p\n").next().unwrap();
-            let present = "f.type=0 AND f.state=0 AND a.page_id<f.size";
+            // The statement about any database has no catalog there, and knows from its counters how long the file is.
+            let present = if statement.contains("sys.dm_io_virtual_file_stats") {
+                "a.page_id<f.pages"
+            } else {
+                "f.type=0 AND f.state=0 AND a.page_id<f.size"
+            };
             // SQL Server may call the function before it filters, so its arguments must be a page that always exists.
             assert!(call.contains(&format!("CASE WHEN {present} THEN a.file_id ELSE 1 END")), "{call}");
             assert!(call.contains(&format!("CASE WHEN {present} THEN a.page_id ELSE 0 END")), "{call}");
             assert!(call.ends_with(&format!("WHERE {present}")), "{call}");
         }
     }
+}
+
+/// The function reads a page of whatever database it is asked for, and each page costs a read.
+#[tokio::test]
+async fn a_page_of_another_database_or_one_too_many_is_never_looked_at() {
+    let mut reader = reader(vec![Ok(vec![context()])]);
+    let initial = context::initial(&mut reader).await.unwrap();
+    let page = |database, page| PageAddress { database, file: 1, page };
+    let too_many = (0..=MAX_PAGES as u32).map(|at| page(7, 4144 + at)).collect();
+    for asked in [BTreeSet::from([page(7, 4144), page(8, 4144)]), too_many] {
+        assert!(reader.page_headers(&asked, &initial).await.is_err());
+    }
+    assert_eq!(reader.query_count(), 1);
 }

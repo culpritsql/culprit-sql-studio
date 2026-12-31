@@ -51,6 +51,9 @@ async fn instance(provider: &MssqlBinding) -> SharedResourceIdentity {
             TelemetryCollection::DeadlockHistory,
             TelemetryCollection::Activity,
             TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets))),
+            TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+                MssqlDataset::CurrentRequestMemory,
+            ))),
             TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::ProcessCpu))),
             TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::NumaNodes))),
             TelemetryCollection::Snapshot(SnapshotDataset::Operational),

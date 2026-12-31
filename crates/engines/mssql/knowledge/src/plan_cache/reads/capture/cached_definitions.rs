@@ -85,6 +85,7 @@ impl OwnRead for CachedDefinitions {
     const SELECTS: Selects = Selects::Dataset(DatasetFields::Native(MssqlDataset::CachedDefinitions));
     const SOURCES: &'static [&'static str] = &[PLAN_CACHE.id];
     const READER: Reader = Reader::Cache(CacheRead::Definitions);
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Any;
 }
 
 impl FillsDataset for CachedDefinitions {

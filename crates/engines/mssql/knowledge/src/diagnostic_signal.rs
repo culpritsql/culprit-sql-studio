@@ -120,7 +120,7 @@ signals! {
 impl MssqlDiagnosticSignal {
     pub(crate) fn request<S, L>(point: &ActivityPoint<S, L>) -> Option<Self> {
         let wait = point.request_wait()?;
-        let seen = SeenWait::Of(wait.class?, point.scope);
+        let seen = SeenWait::Of(wait.class?);
         if (shortages::LOG_RATE_GOVERNANCE.shown_by)(&seen).is_none() {
             return Self::shortage(seen, || WaitingRequest::of(point));
         }

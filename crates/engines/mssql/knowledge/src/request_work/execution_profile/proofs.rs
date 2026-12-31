@@ -45,7 +45,6 @@ pub(super) fn execution_inputs_match<Focus: ExecutionFocus>(
 fn execution_scope<Focus: ExecutionFocus>(point: &MssqlCurrentExecutionProfilePoint<Focus>) -> Result<String> {
     if !point.context.has_local_owner()
         || point.context.target.engine() != crate::ID
-        || point.context.database_writable.is_none()
         || !point.focus.fits_original_source(&point.context)
         || point.binding != FocusedRequestBinding::Matched
         || point.membership != FocusedRequestMembership::Observed

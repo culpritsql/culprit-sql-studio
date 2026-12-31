@@ -89,8 +89,8 @@ impl HolderRead {
                     };
                     if owner_rows == 1 {
                         owner = record.filter(|record| {
+                            // Whether it works where the question looks, `foreign_database` says.
                             user_process
-                                && record.facts.scope == ActivityScopeBasis::RequestDatabase
                                 && task.matches_activity_key(&record.facts.key)
                                 && check.selector().is_some_and(|(key, statement)| {
                                     key == record.facts.key

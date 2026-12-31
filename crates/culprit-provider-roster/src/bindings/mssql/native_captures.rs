@@ -44,6 +44,8 @@ mod rowgroups;
 mod scalar;
 mod schema_queue;
 mod shared_deadlocks;
+mod shortages;
+mod smaller_login;
 mod source_diagnostics;
 mod state;
 mod table_memory;

@@ -12,7 +12,7 @@ use culprit_mssql_host::native::capture_recipes::{CaptureRead, DECLARED, Selects
 use culprit_mssql_host::native::{
     DeadlockSelection, HistorySelection, ManagedInstanceSelection, ResourceHistorySelection,
 };
-use culprit_protocol::{CollectionStop, CollectionSubject, DatasetFields, RecipePurpose};
+use culprit_protocol::{CollectionBudget, CollectionStop, CollectionSubject, DatasetFields, RecipePurpose};
 
 /// A row of the table with the selector that this host's requests name.
 struct Registration {
@@ -58,9 +58,18 @@ impl Registration {
             CollectionSubject::ConfiguredConnection { .. } => false,
             CollectionSubject::Shared { resource } => resource.engine == culprit_mssql_portable::ID,
         };
+        let is_plain = matches!(request.selection, CollectionSelection::Snapshot { input: None, .. });
         provider_matches
             && self.selector.matches(request)
+            && (!is_plain || self.read.plain_subject.admits(&request.subject))
             && self.read.subjects.iter().any(|subject| subject.accepts(&request.subject))
+    }
+    /// What a resource offers can be collected before anybody has a question about it.
+    fn is_offered(&self, subject: &CollectionSubject) -> bool {
+        let RecipeSelector::Collection(TelemetryCollection::Snapshot(dataset)) = self.selector else { return true };
+        let selection = CollectionSelection::plain_snapshot(dataset);
+        let request = CollectionRequest { subject: subject.clone(), selection, budget: CollectionBudget::default() };
+        self.accepts(&request) && request.validate().is_ok()
     }
     fn bounded_request(&self, request: &CollectionRequest) -> CollectionRequest {
         request.within(&declared_budget(self.read))
@@ -102,7 +111,7 @@ pub(super) fn collections_for(resource: &SharedResourceIdentity, edition: i64) -
             && registration.read.advertised_on(edition)
         {
             let Some(collection) = registration.selector.discoverable_collection() else { continue };
-            if !collections.contains(&collection) {
+            if !collections.contains(&collection) && registration.is_offered(&subject) {
                 collections.push(collection);
             }
         }

@@ -10,8 +10,8 @@ use crate::reads::PageOpening;
 use crate::source_read::statement_definitions::STATEMENT_DEFINITIONS_SOURCE;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{
-    CollectionTarget, DatasetFields, LocalResourceReadScope, NativeReadContext, SourcePartition,
-    captured_snapshot::HeaderSource, source_observation::CollectionSource,
+    CollectionTarget, DatasetFields, NativeReadContext, SourcePartition, captured_snapshot::HeaderSource,
+    source_observation::CollectionSource, source_read::SourceReadExecutionScope,
 };
 pub const RETAINED_PLANS_SOURCE: &str = "retained_plans";
 pub const CACHED_RUNTIME_READ_SOURCE: &str = "statement-runtime-cache";
@@ -140,10 +140,10 @@ impl CacheRow {
         Some(&mut context.identity)
     }
 }
-/// What a question asks the cache for, and the server that has to answer it.
+/// What a question asks the cache for, and the database or the server that has to answer it.
 pub struct CacheFocus {
     pub selected: CacheSelection,
-    pub owner: LocalResourceReadScope,
+    pub owner: SourceReadExecutionScope,
 }
 pub enum CacheSelection {
     /// The plan that one request ran with, down to the generation.

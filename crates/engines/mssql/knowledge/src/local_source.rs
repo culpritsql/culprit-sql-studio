@@ -1,6 +1,7 @@
 //! Source-local database authority. Recovery/file GUIDs and native process epochs are never converted to UTC
 //! or presented as global host identities. Page availability is an independent diagnostic capability.
-use crate::activity::reads::{ActivityContext, IdentityDetail, sql};
+use crate::activity::FRAME_CLOCK;
+use crate::activity::reads::{ActivityContext, IdentityDetail, census_scope::CensusScope, sql};
 use crate::instance;
 use crate::resources::session_read::NativeReadWorkIssue;
 use crate::rights::{HAS_DATABASE_PERFORMANCE_STATE, HAS_DATABASE_STATE};
@@ -13,7 +14,9 @@ use culprit_model::{
     coverage::HiddenStart,
     error::{DatabaseFailure, SourceRefusal},
 };
-use culprit_protocol::{CollectionStop, LocalResourceReadScope, NativeReadContext, SourcePartition};
+use culprit_protocol::{
+    CollectionStop, LocalResourceReadScope, NativeReadContext, SourcePartition, source_read::SourceReadExecutionScope,
+};
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
 mod hidden;
@@ -127,6 +130,14 @@ impl Context {
             self.require_shown_run()?;
         }
         Err(CollectionStop::SourceChanged.error())
+    }
+    /// The same for a question that can also be about the whole server. That never hides its start.
+    pub fn require_source(&self, asked: &SourceReadExecutionScope) -> Result<()> {
+        let Some(asked) = asked.local() else {
+            let here = CensusScope::from_subject(&asked.subject())?.native_context(self, self)?;
+            return asked.is_place_of(&here).then_some(()).ok_or_else(|| CollectionStop::SourceChanged.error());
+        };
+        self.require_place(asked)
     }
     /// The same server, and a session that it named before is still the same one.
     pub fn same_sessions(&self, after: &Self) -> bool {
@@ -446,7 +457,7 @@ async fn read_initial_context<R: SqlServerSession>(
     detail: Detail,
 ) -> Result<(Context, NativeRow)> {
     if identity == IdentityDetail::AzureDatabase {
-        return read_projection(reader, Address { host, port }, identity, None, None, detail).await;
+        return read_projection(reader, Address { host, port }, identity, None, None, &query(identity, detail)).await;
     }
     let platform = instance::observe(reader).await?;
     let connection_generation = reader.connection_generation();
@@ -492,7 +503,8 @@ pub async fn read_again<R: SqlServerSession>(
     reader.observe_session_work(crate::session_work::Observation::Started);
     let result = match IdentityDetail::for_native_edition(initial.activity.edition) {
         IdentityDetail::AzureDatabase => {
-            read_projection(reader, Address { host, port }, IdentityDetail::AzureDatabase, None, None, detail).await
+            let identity = IdentityDetail::AzureDatabase;
+            read_projection(reader, Address { host, port }, identity, None, None, &query(identity, detail)).await
         }
         IdentityDetail::Endpoint => read_initial_context(reader, host, port, IdentityDetail::Endpoint, detail).await,
     };
@@ -520,15 +532,14 @@ async fn read_projection<R: SqlServerSession>(
     identity: IdentityDetail,
     instance: Option<instance::Context>,
     qualification_error: Option<SourceFailure>,
-    detail: Detail,
+    sql: &str,
 ) -> Result<(Context, NativeRow)> {
-    let rows = reader
-        .query(&query(identity, detail), vec![SqlParameter::Integer(1)], 1)
-        .await
-        .map_err(ReadError::into_error)
-        .map_err(|error| match identity {
-            IdentityDetail::AzureDatabase => crate::database_identity::refused(error),
-            IdentityDetail::Endpoint => error,
+    let rows =
+        reader.query(sql, vec![SqlParameter::Integer(1)], 1).await.map_err(ReadError::into_error).map_err(|error| {
+            match identity {
+                IdentityDetail::AzureDatabase => crate::database_identity::refused(error),
+                IdentityDetail::Endpoint => error,
+            }
         })?;
     projection(reader, address, identity, instance, qualification_error, rows)
 }
@@ -598,6 +609,7 @@ pub fn decode(
 /// The server shows this to every login, whatever else it refuses.
 pub(crate) const ITS_OWN_SESSION: &str = "sys.dm_exec_sessions collector ON collector.session_id=@@SPID";
 
+/// Only a proof for a question about tempdb says anything about spools.
 pub fn query(identity: IdentityDetail, detail: Detail) -> String {
     // recovery_status is documented only for boxed SQL Server/MI. Native product selection happens before
     // this SQL is constructed; an Azure database never parses an unsupported catalog reference.
@@ -640,7 +652,11 @@ pub fn query(identity: IdentityDetail, detail: Detail) -> String {
     );
     let query = match detail {
         Detail::Authority => sql::frame_query(&rows, identity),
-        Detail::Activity | Detail::PageLookup | Detail::TaskSpace => sql::request_frame_query(&rows, identity),
+        Detail::Activity => sql::request_frame_query(&rows, identity),
+        // The question has to answer while nobody gets a page of tempdb, and so has its proof.
+        Detail::PageLookup | Detail::TaskSpace => {
+            format!("{FRAME_CLOCK}{}", sql::request_frame_without_tempdb(&rows, identity, ""))
+        }
     };
     if identity == IdentityDetail::AzureDatabase { format!("{}{query}", process::AZURE_READ) } else { query }
 }

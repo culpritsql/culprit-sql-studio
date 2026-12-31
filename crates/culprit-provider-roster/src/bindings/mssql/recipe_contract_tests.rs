@@ -101,7 +101,7 @@ fn page_tasks_has_its_installed_recipe_contract() {
     );
     assert_eq!(recipe.purpose, RecipePurpose::Investigation);
     assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
-    assert_eq!(recipe.subjects, [RecipeSubject::Database]);
+    assert_eq!(recipe.subjects, [RecipeSubject::Database, RecipeSubject::Shared(SharedResourceKind::Instance)]);
 }
 
 #[test]

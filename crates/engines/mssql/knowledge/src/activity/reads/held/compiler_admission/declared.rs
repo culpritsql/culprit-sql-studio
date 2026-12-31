@@ -112,12 +112,14 @@ impl OwnRead for CompilerAdmission {
     const SELECTS: Selects = Selects::Focused(MssqlFocusedRecipeKind::CompilationAdmission);
     const SOURCES: &'static [&'static str] = &[COMPILATION_GATEWAYS.id];
     const READER: Reader = Reader::CompilerAdmission;
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Any;
 }
 
 impl OwnRead for SharedCompilerAdmission {
     const SELECTS: Selects = CompilerAdmission::SELECTS;
     const SOURCES: &'static [&'static str] = CompilerAdmission::SOURCES;
     const READER: Reader = CompilerAdmission::READER;
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Any;
 }
 
 impl FillsDataset for CompilerAdmission {
@@ -140,7 +142,7 @@ impl<Session: RequestSession, Lock: ActivityLock> ReadRow for CompilerWaiterObse
         mask: |waiter, grammar| waiter.request.redact_for_grammar(grammar),
     });
     const SHARED: Shared = Shared::Never;
-    const SCOPE: MeasurementScope = MeasurementScope::Server;
+    const SCOPE: fn(&Self) -> MeasurementScope = |_| MeasurementScope::Server;
     fn key(&self) -> Result<String> {
         self.key()
     }

@@ -157,7 +157,7 @@ pub(crate) fn qualified_participants<'a, N: NativeSessionDetails, L: ActivityLoc
                 .as_ref()
                 .filter(|request| {
                     context.has_qualified_local_owner()
-                        && observation.is_admission_participant(capture.database)
+                        && observation.is_admission_participant(capture.place)
                         && index.has_session_generation_authority(&request.key().session)
                 })
                 .map(|request| request.key());

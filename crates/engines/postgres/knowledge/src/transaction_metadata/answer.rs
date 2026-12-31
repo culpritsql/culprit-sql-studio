@@ -3,7 +3,7 @@ use super::{PostgresTransactionMetadata, TransactionActor, prerequisite::Postgre
 use crate::source_question::PostgresQuestion;
 use culprit_model::{ActivityKey, Result, i18n::Message, locate_error};
 use culprit_protocol::activity::{ActivityLock, RequestPoint, RequestSession};
-use culprit_protocol::source_read::SnapshotReceipts;
+use culprit_protocol::source_read::{ReadAuthority, SnapshotReceipts};
 use culprit_protocol::{CollectionStop, NativeRecordIdentity};
 use std::collections::BTreeSet;
 
@@ -68,7 +68,8 @@ impl TransactionMetadataAnswer {
 
     pub fn is_valid(&self) -> bool {
         let mut sessions = BTreeSet::new();
-        self.result.follows_local_read(crate::ID, &self.basis, &self.basis_context, &self.result_context)
+        let authority = ReadAuthority::Local;
+        self.result.follows_local_read(crate::ID, authority, &self.basis, &self.basis_context, &self.result_context)
             && self.basis.stream == TelemetryStream::ActivityObservations
             && self.result.admits_operational_singleton(
                 POSTGRES_TRANSACTION_METADATA_SOURCE,

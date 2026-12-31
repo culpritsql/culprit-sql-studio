@@ -300,9 +300,10 @@ const APPROVED_CPU_MS: [(&str, u32); 3] =
 
 #[test]
 fn a_read_takes_no_more_of_the_processor_than_somebody_approved() {
-    let measured: Measured = serde_json::from_str(MEASURED).unwrap();
+    let measured = measured();
     for (id, approved) in APPROVED_CPU_MS {
-        let most = measured.reads[id].sizes.values().map(|cost| cost.cpu_ms).max().unwrap();
+        let on_any = measured.values().filter_map(|release| release.reads.get(id));
+        let most = on_any.flat_map(|read| read.sizes.values()).map(|cost| cost.cpu_ms).max().unwrap();
         assert!(most <= approved, "{id}: {most} ms, and somebody approved {approved}");
     }
 }

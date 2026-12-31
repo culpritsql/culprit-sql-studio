@@ -108,7 +108,7 @@ impl ReadRow for MssqlPartitionBoundary {
         },
     }]);
     const SHARED: Shared = Shared::Never;
-    const SCOPE: MeasurementScope = MeasurementScope::Database;
+    const SCOPE: fn(&Self) -> MeasurementScope = |_| MeasurementScope::Database;
     fn key(&self) -> Result<String> {
         MssqlPartitionBoundary::key(self)
     }

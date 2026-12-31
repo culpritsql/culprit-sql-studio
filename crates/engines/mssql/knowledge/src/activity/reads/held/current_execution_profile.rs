@@ -51,13 +51,13 @@ impl<R: SqlServerSession> ActivityReader<R> {
         self.observed = true;
         let origin = focus.origin.as_origin();
         let before = Box::new(super::database_context::initial(self).await?);
-        request_work::admit(&before, origin)?;
+        let scope = request_work::admit(&before, origin)?;
         self.options.identity = IdentityDetail::for_native_edition(before.activity.edition);
         let first = Box::new(self.current_work_point(origin.actor, before.activity.writable).await?);
         let observed_at = first.check.at.clone();
         let selected = self.execution_profile_detail(origin, &before, first).await?;
         let after = Box::new(super::database_context::recheck(self, &before).await?);
-        let context = before.completed(&after)?;
+        let context = scope.native_context(&before, &after)?;
         if !before.same_sessions(&after) || self.io.connection_generation() != before.connection_generation() {
             return Err(CollectionStop::SourceChanged.error());
         }
@@ -97,8 +97,13 @@ impl<R: SqlServerSession> ActivityReader<R> {
             profiles,
             relational_inputs: None,
         });
-        let (operators, inputs) =
-            projection::from_point(&point, request_query_hash.as_deref(), original_inputs, self.io.engine().grammar());
+        let (operators, inputs) = projection::from_point(
+            &point,
+            request_query_hash.as_deref(),
+            original_inputs,
+            &before.activity.database.database,
+            self.io.engine().grammar(),
+        );
         point.relational_inputs = inputs;
         if let MssqlExecutionProfiles::Observed { operators: selected, .. } = &mut point.profiles {
             *selected = operators;

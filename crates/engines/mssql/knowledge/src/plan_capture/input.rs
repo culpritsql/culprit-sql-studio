@@ -5,6 +5,7 @@ use crate::plan_cache::{
     definitions::{MssqlModuleParameters, MssqlRelationalInputBinding},
     runtime::CachedStatementContext,
 };
+use crate::request_work::participant::Place;
 use culprit_model::Result;
 use culprit_mssql_portable::plan::{
     ExpectedBindings, OriginalNamespace, StatementInput, StatementOrigin, read_original_evidence,
@@ -25,8 +26,11 @@ impl PlanInputOrigin<'_> {
             Self::OriginalNative { read } => read.is_none_or(|read| {
                 read.is_valid() && read.target.database().is_some() && read.target.engine() == crate::ID
             }),
+            Self::OriginalOnServer { read, database: _ } => {
+                read.is_valid() && matches!(Place::of(&read.target), Some(Place::Server))
+            }
             Self::OriginalCapture { target, partition } => {
-                target.engine() == crate::ID && target.database().is_some() && partition.is_valid_for(target)
+                Place::of(target).is_some() && partition.is_valid_for(target)
             }
             Self::StoredRedacted { .. } => true,
         }
@@ -34,6 +38,7 @@ impl PlanInputOrigin<'_> {
 
     fn original_database(&self) -> Option<&str> {
         let target = match self {
+            Self::OriginalOnServer { read, database } => return read.has_qualified_local_owner().then_some(*database),
             Self::OriginalNative { read: Some(read) } if read.has_qualified_local_owner() => &read.target,
             Self::OriginalCapture { target, partition }
                 if partition.is_qualified() && matches!(partition, SourcePartition::InstanceLocal { .. }) =>

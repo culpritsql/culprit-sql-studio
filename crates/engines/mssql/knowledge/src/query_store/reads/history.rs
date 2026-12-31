@@ -11,6 +11,7 @@ pub mod state_fixture;
 use super::{catalog_sql as sql, intervals, layout::NativeLayout, page_server::Availability, variants_sql};
 use crate::capture_recipes::{CaptureLimit, Reader, Selects};
 use crate::database_identity::acquisition::DatabaseAcquisition;
+use crate::dataset::PlainSubject;
 use crate::local_source::Detail;
 use crate::query_store::definitions::{LOOKUP_RIGHT, OBJECT_LOOKUP, OBJECT_NAME};
 use crate::query_store::fragment::QueryStoreFragment;
@@ -79,6 +80,7 @@ impl OwnRead for QueryHistory {
     const SELECTS: Selects = Selects::QueryHistory;
     const SOURCES: &'static [&'static str] = &[QUERY_STORE.name];
     const READER: Reader = Reader::QueryHistory;
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Any;
 }
 
 fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {

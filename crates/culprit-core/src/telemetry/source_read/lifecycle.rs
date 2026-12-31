@@ -9,7 +9,7 @@ use crate::telemetry::{
 use culprit_check_kit::own_signals::{GeneralQuestion, OwnSignal};
 use culprit_protocol::DiagnosticCaptureRef;
 use culprit_protocol::own_followups::{FollowupIncident, StartsFrom};
-use culprit_protocol::source_read::{EpisodeQuestion, ReadProgress, ReadQuestion};
+use culprit_protocol::source_read::{EpisodeQuestion, ReadProgress};
 use culprit_protocol::{
     ActivityCondition,
     collector_fleet::{DiagnosticAnalysisIssue, MissingIdentity},
@@ -26,9 +26,9 @@ impl DiagnosticEpisode {
     }
 
     /// Whether the engine of the incident names this question among those that it has about such a trouble. About a trouble
-    /// of its own, the question itself says it.
+    /// of its own, the question itself says it. A whole server isn't asked what only one of its databases can answer.
     pub(in crate::telemetry) fn has_question(&self, question: SourceReadQuestion) -> bool {
-        question.accepts_engine(&self.scope.target.engine())
+        SourceReadExecutionScope::supports_target(question, &self.scope.target)
             && self.cause().is_none_or(|cause| question.is_asked_about(&cause))
     }
 

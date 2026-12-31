@@ -5,7 +5,7 @@ use crate::{
     activity::{ActivityBlockingFocusResult, ActivityFrameSource, ActivityLock, RequestPoint, RequestSession},
     invalid_page,
 };
-use culprit_model::{ActivityScopeBasis, MeasurementScope, Result, locate_error};
+use culprit_model::{Result, locate_error};
 
 impl<Dataset, Settings, Request, Session, Lock, Scope, Fact>
     SourceObservation<Dataset, Settings, Request, ActivityBlockingFocusResult<RequestPoint<Session, Lock>>, Scope, Fact>
@@ -19,7 +19,7 @@ where
         row: &RequestPoint<Session, Lock>,
     ) -> Result<()> {
         let observation = source.observation();
-        let Self::Activity { snapshot, header, scope } = observation else {
+        let Self::Activity { header, scope, .. } = observation else {
             return Err(locate_error!(invalid_page(), "telemetry.export.activity_source_present"));
         };
         if let Some(resources) = row.wait.as_ref().and_then(|wait| wait.resources.as_ref())
@@ -45,14 +45,7 @@ where
             _ => return Err(locate_error!(invalid_page(), "telemetry.export.activity_source_shape_supported")),
         }
         let (target, partition) = source.target_partition();
-        let in_scope = if snapshot.scope == MeasurementScope::Server || row.scope == ActivityScopeBasis::InstanceMember
-        {
-            row.scope == ActivityScopeBasis::InstanceMember
-                && observation.has_qualified_instance_activity(target, partition)
-        } else {
-            target.database().is_none_or(|database| row.database_context_is_consistent(&database.database))
-        };
-        if !in_scope {
+        if !observation.holds_row_of(target, partition, row) {
             return Err(locate_error!(invalid_page(), "telemetry.export.activity_row_matches_scope"));
         }
         Ok(())

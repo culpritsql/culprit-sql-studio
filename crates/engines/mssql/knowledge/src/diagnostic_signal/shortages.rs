@@ -7,7 +7,7 @@ use culprit_check_kit::{
     own_signals::{GeneralQuestion, SeenWait, SignalKind, SignalName, SignalWords, Unanswered},
 };
 use culprit_model::{
-    ActivityKey, ActivityScopeBasis, NativeIdentity,
+    ActivityKey, NativeIdentity,
     i18n::{CatalogKey, Message},
     key, message,
     waits::WaitMechanism,
@@ -59,7 +59,7 @@ pub const REQUEST_MEMORY: SignalKind<Signal> = SignalKind {
     responsible: crate::who::MEMORY,
     names: &[],
     over: NO_REQUEST_SURVIVES,
-    shown_by: |wait| matches!(wait, SeenWait::Of(ActivityWaitClass::ExecutionGrant, _)).then(Extent::default),
+    shown_by: |wait| matches!(wait, SeenWait::Of(ActivityWaitClass::ExecutionGrant)).then(Extent::default),
     words: SignalWords {
         name: || SignalName::Kind("memory"),
         first_question: GeneralQuestion::AboutTheRequestAndOthers,
@@ -83,7 +83,7 @@ pub const COMPILATION_ADMISSION: SignalKind<Signal> = SignalKind {
     responsible: crate::who::COMPILING,
     names: &[],
     over: NO_REQUEST_SURVIVES,
-    shown_by: |wait| matches!(wait, SeenWait::Of(ActivityWaitClass::CompilationAdmission, _)).then(Extent::default),
+    shown_by: |wait| matches!(wait, SeenWait::Of(ActivityWaitClass::CompilationAdmission)).then(Extent::default),
     words: SignalWords {
         name: || SignalName::Kind("compilation"),
         first_question: GeneralQuestion::AboutTheRequestAndOthers,
@@ -104,10 +104,7 @@ pub const WORKER_STARVATION: SignalKind<Signal> = SignalKind {
     responsible: culprit_check_kit::who::WORKERS,
     names: &[],
     over: NO_REQUEST_SURVIVES,
-    shown_by: |wait| {
-        matches!(wait, SeenWait::Of(ActivityWaitClass::WorkerQueue, ActivityScopeBasis::RequestDatabase))
-            .then(Extent::default)
-    },
+    shown_by: |wait| matches!(wait, SeenWait::Of(ActivityWaitClass::WorkerQueue)).then(Extent::default),
     words: SignalWords {
         name: || SignalName::Own(message!("view.worker_starvation.question")),
         first_question: GeneralQuestion::AboutThoseInvolved,
@@ -171,10 +168,7 @@ pub const LOG_RATE_GOVERNANCE: SignalKind<Signal> = SignalKind {
     // Neither the wait nor any other column of a request says how much the service allows.
     names: &[],
     over: NO_REQUEST_SURVIVES,
-    shown_by: |wait| {
-        matches!(wait, SeenWait::Of(ActivityWaitClass::LogRateGovernance, ActivityScopeBasis::RequestDatabase))
-            .then(Extent::default)
-    },
+    shown_by: |wait| matches!(wait, SeenWait::Of(ActivityWaitClass::LogRateGovernance)).then(Extent::default),
     words: SignalWords {
         name: || SignalName::Kind("log"),
         first_question: GeneralQuestion::AboutThoseInvolved,

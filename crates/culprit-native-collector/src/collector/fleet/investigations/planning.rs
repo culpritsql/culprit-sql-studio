@@ -434,9 +434,7 @@ impl<'a> Questions<'a> {
             if self.is_over() {
                 return Ok(false);
             }
-            let Some(binding) =
-                bindings.get(&target.id).filter(|binding| binding.observed_after(episode.last_seen_at.as_str()))
-            else {
+            let Some(binding) = bindings.get(&target.id).filter(|binding| binding.observed_after(episode)) else {
                 continue;
             };
             if !binding.matches_episode(episode) {
@@ -882,7 +880,7 @@ impl EvidencePlanner<'_> {
                 &route.component,
                 &budget,
             )
-        } else if let Some(owner) = &binding.shared_owner {
+        } else if let Some(owner) = binding.owner_for(episode) {
             let (owner_source, owner_row) = self.original(outbox, target, owner).await?;
             if owner_source != binding.source {
                 return Err(rule_broken!(DeliveryProblem::Integrity.error()).into());

@@ -21,9 +21,12 @@ use crate::{
         Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, Hidden, Lacking, NestedTexts, OnStandby, OwnRead,
         PartWithRights, ReadId, ReadRow, Recipe, Repeats, Shared, Texts, WithoutRights,
     },
-    request_work::page_waits::{
-        PageWaitObservation,
-        budget::{bounded_budget, focused_budget},
+    request_work::{
+        page_waits::{
+            PageWaitObservation,
+            budget::{bounded_budget, focused_budget},
+        },
+        participant::measured_in,
     },
     rights,
     row::Val,
@@ -121,7 +124,7 @@ impl DeclaredRecipe for PageWaitTasks {
         id: ReadId::new("mssql.page-wait-tasks"),
         version: 9,
         purpose: RecipePurpose::Investigation,
-        subjects: &[RecipeSubject::Database],
+        subjects: &[RecipeSubject::Database, RecipeSubject::Shared(SharedResourceKind::Instance)],
         editions: &[],
         rights: rights::SERVER_STATE,
         without_rights: WithoutRights::Refused,
@@ -225,7 +228,7 @@ impl DeclaredRecipe for FocusedPageWait {
     }
 }
 
-/// The page of tempdb that one request waited for.
+/// The page of tempdb that one request waited for, and any page if a poll of the whole server saw the wait.
 pub struct FocusedSharedTempdbPageWait;
 
 impl DeclaredRecipe for FocusedSharedTempdbPageWait {
@@ -276,23 +279,29 @@ fn every_wait(admission: Admission, wanted: TaskRows) -> Vec<String> {
 
 /// The tasks of known requests. If SQL Server refuses them, the requests are asked for alone.
 fn waiting_tasks(admission: Admission) -> Vec<String> {
-    let mut statements =
-        page_requests(admission, |identity, fields| sql::observation(identity, fields, TaskRows::Asked));
-    statements
-        .extend(page_requests(admission, |identity, fields| sql::observation(identity, fields, TaskRows::Refused)));
-    statements.extend(found_waits());
+    let mut statements = found_waits();
+    for wanted in [TaskRows::Asked, TaskRows::Refused] {
+        statements.extend(every_wait(admission, wanted));
+    }
     statements.extend(mapped_pages(admission, super::MAX_PAGES));
+    statements.extend(tempdb_pages());
+    statements.extend(pages_elsewhere());
     statements
 }
 
-/// Each wait it found is checked again, with its task when the server shows tasks.
-fn found_waits() -> [String; 2] {
-    [participants_sql(), checked_tasks()]
+/// Each wait for a page with a name is checked again, with its task when the server shows tasks.
+fn found_waits() -> Vec<String> {
+    vec![listed_checks_sql(), checks_with_tasks()]
 }
 
 /// The pages of the waits it found, looked at twice around their statements and index counters.
 pub(super) fn mapped_pages(admission: Admission, pages: usize) -> Vec<String> {
-    let mut statements = vec![sql::headers(), statement_texts::query(), index_operations::Layout::inventory_sql()];
+    let mut statements = vec![
+        index_operations::Layout::inventory_sql(),
+        instance_batch::proof(Detail::PageLookup),
+        sql::headers(PagesOf::RequestDatabase),
+        statement_texts::query_by_handle(),
+    ];
     let [current, _] = index_operations::Layout::declared_layouts();
     statements.extend((1..=pages).map(|count| index_operations::targeted::query(&current, count)));
     if matches!(admission, Admission::EndpointOrAzure(_)) {
@@ -316,7 +325,7 @@ pub(super) fn focused_page(admission: Admission) -> Vec<String> {
 /// Everybody shares tempdb, so a page there is looked at alone.
 fn page_of_one_request(admission: Admission) -> Vec<String> {
     let mut statements = focused_page(admission);
-    statements.push(sql::shared_tempdb_headers());
+    statements.push(sql::headers(PagesOf::SharedTempdb));
     statements
 }
 
@@ -330,41 +339,58 @@ fn waiting_tempdb_pages(admission: Admission) -> Vec<String> {
 fn focused_tempdb_page(admission: Admission) -> Vec<String> {
     let mut statements = one_request(admission);
     statements.extend(tempdb_pages());
+    statements.extend(pages_elsewhere());
     statements
 }
 
-fn tempdb_pages() -> [String; 3] {
-    [super::shared_tempdb::metadata_sql(), sql::shared_tempdb_headers(), statement_texts::query()]
+/// The requests of a whole server can wait for pages of any database. Only the connected one has a catalog at hand.
+pub(super) fn pages_elsewhere() -> Vec<String> {
+    [PagesOf::RequestDatabase, PagesOf::AnyDatabase].map(sql::headers).to_vec()
+}
+
+pub(super) fn tempdb_pages() -> Vec<String> {
+    vec![
+        metadata_sql("@P1"),
+        proof_sql(),
+        sql::headers(PagesOf::SharedTempdb),
+        statement_texts::query_by_handle(),
+        instance_batch::proof(Detail::PageLookup),
+    ]
 }
 
 impl OwnRead for PageWaitTargets {
     const SELECTS: Selects = Selects::Dataset(DatasetFields::Native(MssqlDataset::PageWaitTargets));
     const SOURCES: &'static [&'static str] = &[PAGE_WAIT_TARGETS.id];
     const READER: Reader = Reader::PagePopulation;
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Any;
 }
 
 impl OwnRead for PageWaitTasks {
     const SELECTS: Selects = Selects::Focused(MssqlFocusedRecipeKind::PageWaitTasks);
     const SOURCES: &'static [&'static str] = &[PAGE_WAIT_TARGETS.id];
     const READER: Reader = Reader::PagePopulation;
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Any;
 }
 
 impl OwnRead for SharedTempdbPageWaitTargets {
     const SELECTS: Selects = Selects::Dataset(DatasetFields::Native(MssqlDataset::PageWaitTargets));
     const SOURCES: &'static [&'static str] = &[PAGE_WAIT_TARGETS.id];
     const READER: Reader = Reader::PagePopulation;
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Any;
 }
 
 impl OwnRead for FocusedPageWait {
     const SELECTS: Selects = Selects::Focused(MssqlFocusedRecipeKind::PageWait);
     const SOURCES: &'static [&'static str] = &[PAGE_WAIT_TARGETS.id];
     const READER: Reader = Reader::PagePopulation;
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Any;
 }
 
 impl OwnRead for FocusedSharedTempdbPageWait {
     const SELECTS: Selects = Selects::Focused(MssqlFocusedRecipeKind::PageWait);
     const SOURCES: &'static [&'static str] = &[PAGE_WAIT_TARGETS.id];
     const READER: Reader = Reader::PagePopulation;
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Any;
 }
 
 impl FillsDataset for PageWaitTargets {
@@ -387,7 +413,7 @@ impl<Session: NativeSessionDetails, Lock: ActivityLock> ReadRow for PageWaitObse
         mask: |page, grammar| page.redact_for_grammar(grammar),
     });
     const SHARED: Shared = Shared::Never;
-    const SCOPE: MeasurementScope = MeasurementScope::Database;
+    const SCOPE: fn(&Self) -> MeasurementScope = |row| measured_in(row.request.scope);
     fn key(&self) -> Result<String> {
         self.key()
     }

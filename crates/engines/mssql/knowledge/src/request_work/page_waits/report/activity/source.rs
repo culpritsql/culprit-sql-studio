@@ -7,13 +7,16 @@ use crate::{
         MssqlFact,
         snapshot::{FactIn, OwnSource, RequestIn},
     },
-    request_work::page_waits::{
-        MAX_PAGE_WAIT_OBSERVATIONS, PageWaitObservation,
-        focus::{ActivityWaitFocusResult, page_fits_source},
-        invalid,
+    request_work::{
+        page_waits::{
+            MAX_PAGE_WAIT_OBSERVATIONS, PageWaitObservation,
+            focus::{ActivityWaitFocusResult, page_fits_source},
+            invalid,
+        },
+        works_there,
     },
 };
-use culprit_model::{ActivityScopeBasis, ObservationBounds, Result, error_detail::DeliveryProblem, locate_error};
+use culprit_model::{ObservationBounds, Result, error_detail::DeliveryProblem, locate_error};
 use culprit_protocol::{
     DatasetFields, NativeReadContext,
     activity::{
@@ -176,7 +179,6 @@ where
             }
             Self::PageWaitTargetsScope { original_activity: Some(parent), .. } => {
                 if context.target.engine() != crate::ID
-                    || context.target.database().is_none()
                     || !frame.belongs_to(parent)
                     || !context.matches_earlier_scope(frame.context())
                     || waiter.is_some_and(|request| !request.parent.belongs_to(parent))
@@ -207,7 +209,7 @@ where
     Source::Record: From<RequestPoint<N, L>>,
     RequestPoint<N, L>: Clone + PartialEq,
 {
-    if waiter.original.scope != ActivityScopeBasis::RequestDatabase
+    if !works_there(waiter.original.scope)
         || !waiter.matches_capture_scope(source)
         || ObservationBounds::new(&waiter.original_observed_at, &context.observed_until).is_none()
         || !waiter.matches_parent(frame.source(), &waiter.original, &waiter.parent)

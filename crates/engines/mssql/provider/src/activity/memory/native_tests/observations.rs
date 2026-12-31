@@ -10,7 +10,8 @@ use crate::{
 };
 use culprit_model::{NativeActivityIdentity, Result, StateSourceCoverage};
 use culprit_mssql_knowledge::{
-    request_work::memory::NativeExecutionGrant,
+    activity::reads::census_scope::CensusScope,
+    request_work::{memory::NativeExecutionGrant, participant::Place},
     resources::session_read::{NativeReadOwnerBinding, NativeReadWorkState, SessionReadSource},
 };
 use culprit_protocol::{CollectionStop, NativeReadContext, SourceShutdown};
@@ -122,7 +123,7 @@ pub(super) async fn capture(
     };
     let mut reader = ActivityReader::new(io, options(), "127.0.0.1".into(), port);
     let outcome = AssertUnwindSafe(until_cancelled(cancellation, async {
-        let mut frame = reader.observe_memory().await?;
+        let mut frame = reader.observe_memory(CensusScope::Database).await?;
         let layout = super::super::fields::observed_layout(
             &frame.grants().first().map(|row| row.available_columns.clone()).unwrap_or_default(),
         );
@@ -144,7 +145,7 @@ pub(super) async fn capture(
             texts: frame.activity().asks_for_texts(&targets, 16 * 1024)?,
         };
         reader.enrich_memory(&mut frame).await?;
-        let context = reader.verify_memory_context(&frame.owner).await?;
+        let context = reader.verify_memory_context(&frame.owner, &frame.scope).await?;
         let complete_scope = frame.complete_scope;
         let edition = frame.context.edition;
         let major = frame.context.major;

@@ -1,5 +1,6 @@
 //! SQL Server source-question declaration and shared worker authority.
 use culprit_model::{
+    SharedResourceKind,
     i18n::{Message, MessageValue},
     message,
 };
@@ -78,6 +79,13 @@ pub(crate) fn is_from_the_server_of(
         .is_ok_and(|scope| scope.matches_original_context(original))
 }
 
+/// Where the question may be asked: in a database, and also on a whole server if a request can be found there as well.
+pub(crate) const fn authority(question: MssqlQuestion) -> ReadAuthority {
+    definition(question).policy.authority
+}
+
+pub(crate) const DATABASE_OR_SERVER: ReadAuthority = ReadAuthority::LocalOrShared(&[SharedResourceKind::Instance]);
+
 pub const fn definition(question: MssqlQuestion) -> SnapshotQuestion<DatasetFields<MssqlDataset>> {
     match question {
         MssqlQuestion::CompilationHistory => SnapshotQuestion {
@@ -141,7 +149,7 @@ pub const fn definition(question: MssqlQuestion) -> SnapshotQuestion<DatasetFiel
             rows: SnapshotRows::Unscoped,
             policy: ReadPolicy {
                 order: 6,
-                authority: ReadAuthority::Local,
+                authority: DATABASE_OR_SERVER,
                 needs_same: SameAs::Run,
                 source: ReadSource::Collection,
                 needs_live_episode: false,
@@ -155,7 +163,7 @@ pub const fn definition(question: MssqlQuestion) -> SnapshotQuestion<DatasetFiel
             rows: SnapshotRows::Restricted,
             policy: ReadPolicy {
                 order: 7,
-                authority: ReadAuthority::Local,
+                authority: DATABASE_OR_SERVER,
                 needs_same: SameAs::Request,
                 source: ReadSource::Fixed(crate::request_work::execution_profile::CURRENT_EXECUTION_PROFILE_SOURCE),
                 needs_live_episode: true,
@@ -169,7 +177,7 @@ pub const fn definition(question: MssqlQuestion) -> SnapshotQuestion<DatasetFiel
             rows: SnapshotRows::Restricted,
             policy: ReadPolicy {
                 order: 8,
-                authority: ReadAuthority::Local,
+                authority: DATABASE_OR_SERVER,
                 needs_same: SameAs::Request,
                 source: ReadSource::Collection,
                 needs_live_episode: true,
@@ -183,7 +191,7 @@ pub const fn definition(question: MssqlQuestion) -> SnapshotQuestion<DatasetFiel
             rows: SnapshotRows::Unscoped,
             policy: ReadPolicy {
                 order: 10,
-                authority: ReadAuthority::Local,
+                authority: DATABASE_OR_SERVER,
                 needs_same: SameAs::Run,
                 source: ReadSource::Selected(statement_definitions::STATEMENT_DEFINITIONS_SOURCE),
                 // The cache keeps a statement longer than its session.

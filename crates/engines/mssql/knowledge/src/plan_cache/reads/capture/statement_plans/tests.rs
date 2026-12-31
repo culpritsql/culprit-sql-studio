@@ -1,4 +1,5 @@
 use super::*;
+use crate::plan_cache::reads::cached_definitions::listed;
 use crate::plan_cache::reads::statement_plans::fixture::{locator, row};
 use crate::session::scripted::FakeRead;
 

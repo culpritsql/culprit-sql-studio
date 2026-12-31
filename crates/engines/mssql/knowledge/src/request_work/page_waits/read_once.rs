@@ -10,7 +10,7 @@ use super::{
     names_a_table, space_page,
 };
 use culprit_model::{
-    NativeIdentity,
+    ActivityScopeBasis, NativeIdentity,
     i18n::{Message, MessageValue},
     message,
     request_code::NameLookup,
@@ -63,11 +63,11 @@ impl PageReadOnce {
             || ObservationBounds::new(wait_seen_at, now).is_some_and(|gap| gap.duration_at_most(TABLE_COUNTS_FOR))
     }
 
-    pub(super) fn owner(&self) -> Option<&PageWaitObject> {
+    pub(crate) fn owner(&self) -> Option<&PageWaitObject> {
         self.object.as_ref()
     }
 
-    pub(super) fn lookup(&self) -> Option<&NameLookup> {
+    pub(crate) fn lookup(&self) -> Option<&NameLookup> {
         self.object_lookup.as_ref()
     }
 

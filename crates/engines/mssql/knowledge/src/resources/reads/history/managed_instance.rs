@@ -3,6 +3,7 @@ pub mod capture;
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
 use crate::capture_recipes::{CaptureLimit, Reader, Selects};
+use crate::dataset::PlainSubject;
 use crate::instance;
 use crate::platform::ENGINE_EDITION_MANAGED_INSTANCE;
 use crate::read_sources::resources::MANAGED_INSTANCE_RESOURCES;
@@ -67,6 +68,7 @@ impl OwnRead for ManagedInstanceResourceHistory {
     const SELECTS: Selects = Selects::ResourceHistory { keeps_seconds: 14 * 86_400 };
     const SOURCES: &'static [&'static str] = &[MANAGED_INSTANCE_RESOURCES.id];
     const READER: Reader = Reader::ManagedInstanceHistory;
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Any;
 }
 
 fn samples(layout: &Layout) -> String {

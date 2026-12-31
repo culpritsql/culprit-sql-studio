@@ -25,7 +25,7 @@ fn original_requests() -> Vec<ActivityRequestSelector> {
     selectors(&[page_wait(42, "PAGELATCH_EX", "7:1:4144")])
 }
 
-fn selectors(rows: &[NativeRow]) -> Vec<ActivityRequestSelector> {
+pub(super) fn selectors(rows: &[NativeRow]) -> Vec<ActivityRequestSelector> {
     let mut requests = rows
         .iter()
         .map(|row| {

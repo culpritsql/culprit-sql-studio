@@ -4,6 +4,7 @@ use super::*;
 use crate::capture_recipes::{CaptureLimit, Reader, Selects};
 use crate::catalog::settings::{SettingRow, SettingsCatalog};
 use crate::database_identity::azure::copy_of;
+use crate::dataset::PlainSubject;
 use crate::query_store::options::OptionNature;
 #[cfg(any(test, feature = "native-test-support"))]
 use crate::reads::Answers;
@@ -66,6 +67,7 @@ impl OwnRead for PoolSettings {
     const SELECTS: Selects = Selects::Source(DatasetFields::Settings, MSSQL_POOL_SETTINGS_SOURCE);
     const SOURCES: &'static [&'static str] = &[MSSQL_POOL_SETTINGS_SOURCE];
     const READER: Reader = Reader::PoolSettings;
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Any;
 }
 
 /// One original native database route with optional, independently observed elastic membership.

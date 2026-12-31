@@ -1,12 +1,12 @@
 //! What a read was about: its dataset, its database and the rows its header may claim.
 use super::{Fact, Header, header, page_waits, rows};
 use crate::{
-    activity::MssqlActivityPoint,
+    activity::{MssqlActivityPoint, blocking::statements::BlockingStatements},
     authority::fixture,
     dataset::MssqlDataset,
     plan_cache::memory::CacheEntryMemoryFocus,
     reads::Target,
-    request_work::memory::focused::ActivityRequestMemoryFocusResult,
+    request_work::{asked_texts::AskedTexts, memory::focused::ActivityRequestMemoryFocusResult},
     test_support::{activity::ActivitySource, origin::Origin},
 };
 use culprit_model::NativeIdentity;
@@ -16,10 +16,10 @@ use culprit_mssql_portable::reports::{
     table_memory::MssqlTableMemoryMetadata,
 };
 use culprit_protocol::{
-    ActivityWaitClass, CollectionSubject,
+    ActivityWaitClass, CollectionSubject, CollectionTarget,
     DatasetFields::{self, Native},
-    SourcePartition,
-    activity::{ActivityRequestFocus, SnapshotSelectionFocus},
+    NativeReadContext, SourcePartition,
+    activity::{ActivityRequestFocus, AskedChain, SnapshotSelectionFocus},
 };
 
 /// A new scope needs a rule for its rows. Without one, the archive would refuse every row of that read.
@@ -396,6 +396,73 @@ fn a_memory_read_of_one_request_counts_only_for_it_and_where_it_ran() {
     let mut earlier = focus.clone();
     earlier.original_observed_at = "2026-11-13T09:59:58Z".into();
     assert!(earlier.is_valid() && !selected(&here, &earlier), "the same request at another moment");
+}
+
+/// Who else had a part in the lock wait of this request. Nobody did.
+fn blocking_statements(
+    focus: &ActivityRequestFocus<MssqlActivityPoint>,
+    context: &NativeReadContext,
+) -> (Fact, Header) {
+    let texts = AskedTexts { answers: Vec::new(), missing: Vec::new() };
+    let result = BlockingStatements::bind(focus.clone(), &AskedChain::default(), context, texts).unwrap();
+    let times = (result.observed_from.as_str(), result.observed_until.as_str());
+    let mut own = header(Native(MssqlDataset::BlockingStatements), times, "blocking", 0);
+    own.sources = vec![result.coverage()];
+    (Fact::BlockingStatementsScope { result: Box::new(result) }, own)
+}
+
+/// A server runs the sessions of all its databases, and a poll of one database saw only its own.
+#[test]
+fn an_answer_about_a_request_of_a_database_is_none_about_its_server() {
+    let (writer, context, _) = page_waits::writer();
+    let mut waits_for_memory = writer.waiter.participant;
+    let mut waits_for_a_lock = waits_for_memory.clone();
+    waits_for_memory.original.wait.as_mut().unwrap().class = Some(ActivityWaitClass::ExecutionGrant);
+    waits_for_a_lock.original.waiting_on_lock = Some(true);
+    let resource = context.partition.member().unwrap().clone();
+    let server = NativeReadContext {
+        target: CollectionTarget::Shared(resource.clone()),
+        database_writable: None,
+        ..context.clone()
+    };
+    let read = |context| ActivitySource::read(context, &context.observed_until, 0);
+    let (here, on_the_server) = (read(&context), read(&server));
+    let of_the_server = CollectionSubject::Shared { resource };
+    for (focus, (scope, own)) in [
+        (&waits_for_memory, request_memory(&waits_for_memory)),
+        (&waits_for_a_lock, blocking_statements(&waits_for_a_lock, &context)),
+    ] {
+        assert!(scope.focused_partition_is_consistent(&here, &own), "{scope:?}");
+        assert!(!scope.focused_partition_is_consistent(&on_the_server, &own), "{scope:?}");
+        let original = Box::new(focus.clone());
+        let question = match scope {
+            Fact::BlockingStatementsScope { .. } => {
+                SnapshotSelectionFocus::RequestAmongOthers { focus: original, others: AskedChain::default() }
+            }
+            _ => SnapshotSelectionFocus::Request(original),
+        };
+        let selected = |subject| scope.matches_focused_selection(&here, subject, &question, None);
+        assert!(selected(&CollectionSubject::Database), "{scope:?}");
+        assert!(!selected(&of_the_server), "{scope:?}");
+    }
+}
+
+/// Only a database can be a copy that takes no writes.
+#[test]
+fn the_waiting_tasks_of_a_whole_server_come_without_the_role_of_a_database() {
+    let of_a_database = fixture::local().0;
+    let of_a_server = page_waits::holder_of_a_server().1;
+    let own = header(Native(MssqlDataset::PageWaitTargets), TIMES, page_waits::SOURCE, 1);
+    for (context, role, consistent) in [
+        (&of_a_database, Some(true), true),
+        (&of_a_database, Some(false), true),
+        (&of_a_server, None, true),
+        (&of_a_server, Some(true), false),
+    ] {
+        let source = ActivitySource::read(context, TIMES.0, 1);
+        let scope = page_population(role);
+        assert_eq!(scope.focused_partition_is_consistent(&source, &own), consistent, "{:?} {role:?}", context.target);
+    }
 }
 
 #[test]

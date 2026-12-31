@@ -34,6 +34,15 @@ pub enum CollectionSubject {
 }
 
 impl CollectionSubject {
+    /// Whether a read of this subject looks where a poll of this target did: in the same database, or on the same server.
+    pub fn is_where(&self, polled: &CollectionTarget) -> bool {
+        match (polled, self) {
+            (CollectionTarget::Database(_), Self::Database) => true,
+            (CollectionTarget::Shared(server), Self::Shared { resource }) => server == resource,
+            _ => false,
+        }
+    }
+
     pub fn validate(&self) -> Result<()> {
         if let Self::Shared { resource } = self
             && !resource.is_valid()
@@ -489,11 +498,11 @@ impl NativeReadContext {
     /// Exact known owner/updateability and ordered native observation bounds. Matching endpoints do not prove that the
     /// process, role or participant remained continuously unchanged between those observations.
     pub fn matches_earlier_scope(&self, original: &Self) -> bool {
-        original.database_writable.is_some() && self.follows(original)
+        original.missing_part().is_none() && self.follows(original)
     }
 
-    /// Like [`Self::matches_earlier_scope`], but two reads that both don't know the role match too. The caller knows
-    /// whether its servers have one.
+    /// Like [`Self::matches_earlier_scope`], but two reads of a database that both don't know the role match too. The
+    /// caller knows whether its servers have one.
     pub fn follows(&self, original: &Self) -> bool {
         self.same_owner_and_role(original) && ordered_bounds(&original.observed_until, &self.observed_from)
     }

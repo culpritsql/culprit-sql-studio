@@ -141,7 +141,7 @@ impl CachedStatementRuntime {
 impl ReadRow for CachedStatementRuntime {
     const TEXTS: Texts<Self> = Texts::None;
     const SHARED: Shared = Shared::Never;
-    const SCOPE: MeasurementScope = MeasurementScope::Database;
+    const SCOPE: fn(&Self) -> MeasurementScope = |_| MeasurementScope::Database;
 
     fn key(&self) -> Result<String> {
         self.context.identity.row_name().map(RowName::into_text)

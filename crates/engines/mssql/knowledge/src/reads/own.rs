@@ -14,6 +14,9 @@ pub trait OwnRead: DeclaredRecipe {
     const SOURCES: &'static [&'static str];
     /// The capture that the host opens.
     const READER: Reader;
+    /// Whom a request may name that asks no question about somebody's work. `Any` leaves it to the subjects of the recipe
+    /// and to the dataset of the read.
+    const PLAIN_SUBJECT: PlainSubject;
 }
 
 /// A read that alone fills a dataset, so it says what a form would have said about its captures.

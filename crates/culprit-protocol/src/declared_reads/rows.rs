@@ -7,8 +7,9 @@ use std::any::Any;
 pub trait ReadRow: Sized + 'static {
     const TEXTS: Texts<Self>;
     const SHARED: Shared;
-    /// What one row is about, the server or the database.
-    const SCOPE: MeasurementScope;
+    /// What one row is about, the server or the database. A row can be about either if its question goes to a database or to
+    /// a whole server.
+    const SCOPE: fn(&Self) -> MeasurementScope;
     /// Tells the row from the others of its capture, and finds the same one in the next capture.
     fn key(&self) -> Result<String>;
     fn is_valid(&self) -> bool;
@@ -86,7 +87,7 @@ impl<Row: ReadRow> AnyRow for Row {
     }
 
     fn scope(&self) -> MeasurementScope {
-        Row::SCOPE
+        Row::SCOPE(self)
     }
 
     fn disposition(&self) -> FactShareDisposition {

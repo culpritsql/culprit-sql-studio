@@ -1,13 +1,12 @@
 //! A focused closure reuses the held Activity reader; selected native details keep its original lifecycle.
 use super::capture::{CompletedActivityFrame, PendingActivityFrame};
+use super::census_scope::CensusScope;
 use super::participants::RequestState;
 use super::{
     ActivityBaseline, ActivityFrame, ActivityReader, ActivityRecord, RequestLocator, SqlServerSession, participants,
 };
 use crate::activity::{MssqlActivityPoint, reads::ActivityContext};
-use crate::platform::BLOCKING_RELEASES;
 use crate::session::missing_reason;
-use culprit_model::error::SourceRefusal;
 use culprit_model::identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership};
 use culprit_model::{
     ActivityKey, NativeActivityIdentity, ObservationBounds, Result, StateSourceCoverage, coverage::WhyPartial,
@@ -48,6 +47,8 @@ impl<R: SqlServerSession> ActivityReader<R> {
         if !RequestLocator::accepts(focus.origin.as_origin().work()) {
             return Err(invalid());
         }
+        // The chain can lead through every database that the poll saw.
+        self.select_census_scope(CensusScope::of_request(&focus.origin.as_origin())?);
         let mut pending = match profile {
             Some(profile) => PendingActivityFrame::begin_profiled_blocking(self, focus, profile).await?,
             None => PendingActivityFrame::begin_blocking(self, focus).await?,
@@ -284,11 +285,9 @@ pub(super) enum BlockingScope {
 impl BlockingScope {
     pub(super) fn resolve(authority: &crate::local_source::Context, focus: &BlockingLookup) -> Result<Self> {
         let activity = &authority.activity;
-        let release = crate::SqlServerVersion::from_native(activity.edition, activity.major)?;
-        if !release.supports_blocking() {
-            return Err(SourceRefusal::unapproved_release(&release.product(), BLOCKING_RELEASES).into_error());
-        }
-        if activity.writable.is_none() {
+        let origin = focus.origin.as_origin();
+        // Only a database is a primary or a copy of it. A server has databases of both kinds.
+        if CensusScope::of_request(&origin)?.is_database() && activity.writable.is_none() {
             return Err(culprit_model::Error::new(
                 culprit_model::ErrorCode::Unsupported,
                 culprit_model::t!("collection.unsupported"),
@@ -298,7 +297,7 @@ impl BlockingScope {
         if !authority.database_wide {
             return Err(CollectionStop::SourceUnavailable.error());
         }
-        participants::matches_owner(focus.origin.as_origin(), focus.epoch.as_deref(), authority)?;
+        participants::matches_owner(origin, focus.epoch.as_deref(), authority)?;
         let azure = activity.edition == crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE;
         Ok(if azure { Self::AzureDatabase } else { Self::Instance })
     }

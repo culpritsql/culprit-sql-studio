@@ -11,9 +11,10 @@ use culprit_check_kit::{
 };
 use culprit_checks::work_share::incident::HourIncident;
 use culprit_model::{ActivityKey, EngineId, workload::heavy::HeavyMeasure};
+use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_portable_roster::engine_ids::{CLICKHOUSE, MSSQL, MYSQL, POSTGRES, SQLITE, YUGABYTE};
 use culprit_protocol::{
-    ActivityCondition, CollectionTarget,
+    ActivityCondition, CollectionTarget, SourcePartition,
     collector_fleet::ActivityPolicy,
     diagnostic_revision::{RecoveryBasis, RevisionSignal as _},
     recipes::{Questions, SharedTrigger, Trigger},
@@ -160,6 +161,21 @@ fn an_incident_about_which_an_engine_reads_something_has_a_question() {
             all.chain(SharedTrigger::ALL.iter().map(|one| one.name())).filter(|name| !shown.contains_key(name));
         assert_eq!(without.collect::<Vec<_>>(), [""; 0], "{engine:?} has no example of these");
     }
+}
+
+/// Otherwise the whole incident is refused with its question.
+#[test]
+fn an_incident_of_a_whole_server_asks_nothing_that_only_a_database_can_answer() {
+    let Original { mut episode, .. } = original();
+    let has = |episode: &DiagnosticEpisode| {
+        [MssqlQuestion::WorkerStarvation, MssqlQuestion::CompilationHistory]
+            .map(|question| episode.has_question(SourceReadQuestion::Mssql(question)))
+    };
+    assert_eq!(has(&episode), [true, true]);
+    let context = crate::telemetry::native_read_context::tests::read_context();
+    let SourcePartition::InstanceLocal { member: Some(server), .. } = context.partition else { panic!("one server") };
+    episode.scope.target = CollectionTarget::Shared(server);
+    assert_eq!(has(&episode), [true, false]);
 }
 
 /// Its kind says when it is over. An incident that nothing can end stands among the open ones for ever.

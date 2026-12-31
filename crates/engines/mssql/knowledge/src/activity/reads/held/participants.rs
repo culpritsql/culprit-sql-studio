@@ -449,14 +449,15 @@ pub fn matches_owner(
     owner: &crate::local_source::Context,
 ) -> Result<()> {
     owner.require_session_of(focus.partition)?;
-    if focus.database_writable.is_none() {
+    let scope = CensusScope::of_request(&focus)?;
+    if focus.database_writable.is_some() != scope.is_database() {
         return Err(CollectionStop::SourceUnavailable.error());
     }
-    let context = owner.capture_context()?;
-    if focus.target.database() != Some(&context.database)
-        || *focus.partition != owner.source_partition()?
-        || context.epoch.as_deref() != epoch
-        || owner.activity.writable != focus.database_writable
+    let here = scope.native_context(owner, owner)?;
+    if *focus.target != here.target
+        || *focus.partition != here.partition
+        || here.partition.native_epoch() != epoch
+        || focus.database_writable != here.database_writable
         || ObservationBounds::new(focus.observed_at, &owner.activity.at).is_none()
     {
         return Err(CollectionStop::SourceChanged.error());

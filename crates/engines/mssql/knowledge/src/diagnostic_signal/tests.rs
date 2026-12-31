@@ -107,18 +107,19 @@ fn a_request_shows_that_it_waits_for_its_workers_only_by_its_own_wait() {
     assert!(!waits_for_its_workers(&request), "a request that runs");
 }
 
-/// Memory and compilation are resources of the instance. Workers and the log limit are followed for one database.
+/// The poll of a whole server shows the same troubles as the poll of one database.
 #[test]
-fn each_wait_is_followed_where_its_resource_is_known() {
+fn each_wait_is_followed_wherever_it_was_seen() {
     let asked = |class, scope| Signal::request(&waiting(class, scope)).as_ref().map(question);
-    for (class, name, anywhere) in [
-        (Class::ExecutionGrant, "memory", true),
-        (Class::CompilationAdmission, "compilation", true),
-        (Class::WorkerQueue, "workers", false),
-        (Class::LogRateGovernance, "log", false),
+    for (class, name) in [
+        (Class::ExecutionGrant, "memory"),
+        (Class::CompilationAdmission, "compilation"),
+        (Class::WorkerQueue, "workers"),
+        (Class::LogRateGovernance, "log"),
     ] {
-        assert_eq!(asked(Some(class), RequestDatabase).as_deref(), Some(name));
-        assert_eq!(asked(Some(class), InstanceMember).as_deref(), anywhere.then_some(name));
+        for scope in [RequestDatabase, InstanceMember] {
+            assert_eq!(asked(Some(class), scope).as_deref(), Some(name), "{scope:?}");
+        }
         assert_eq!(asked(Some(class), OtherDatabase), None, "{name} of another database");
     }
     assert_eq!(asked(Some(Class::SubtransactionMetadata), RequestDatabase), None, "PostgreSQL's");

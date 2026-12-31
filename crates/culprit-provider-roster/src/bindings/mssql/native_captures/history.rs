@@ -1,6 +1,6 @@
 //! Replay the installed Query Store history reader from its sealed original.
 
-use super::{Captured, OwnedCaptures, monitoring_login, shutdown_state};
+use super::{Captured, OwnedCaptures, monitoring_login, shutdown_state, smaller_login::tells_a_smaller_login};
 use crate::mssql::telemetry::*;
 use culprit_model::error::Result;
 use culprit_model::{
@@ -73,6 +73,7 @@ async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &Canc
     let mut captures = OwnedCaptures::new(fixture.provider())?;
     let selection = CollectionSelection::QueryHistory { from: interval.from.clone(), until: interval.until.clone() };
     let capture = captures.capture(selection.clone(), cancellation).await?;
+    tells_a_smaller_login("mssql.query-history", &mut captures, &capture).await?;
     let source = capture.manifest.description.as_ref().ok_or_else(invalid_data)?;
     let history = source.query_history().ok_or_else(invalid_data)?;
     let owner = history.acquisition_owner.as_ref().ok_or_else(invalid_data)?;

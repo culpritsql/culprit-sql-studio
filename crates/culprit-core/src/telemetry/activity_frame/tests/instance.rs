@@ -86,7 +86,16 @@ fn instance_member_conditions_require_the_same_exact_shared_native_frame_and_can
     };
     assert!(focus.statement_identity.as_ref().is_some_and(NativeIdentity::is_valid));
     assert_eq!(focus.original.statement_identity, focus.statement_identity);
-    assert!(!focus.is_valid(), "a reported database label cannot supply original native DB ownership");
+    assert!(focus.is_valid(), "the server that was polled can be asked about its request");
+    let database = DatabaseIdentity::server(
+        culprit_portable_roster::engine_ids::MSSQL,
+        "observed-other-database",
+        "fixture.invalid",
+        1433,
+        None,
+    );
+    let promoted = ActivityRequestFocus { target: database.into(), ..focus };
+    assert!(!promoted.is_valid(), "a reported database label cannot supply original native DB ownership");
 }
 #[test]
 fn member_rows_and_server_headers_refuse_cross_target_member_role_epoch_population_and_ordinary_database_promotion() {

@@ -2,7 +2,10 @@
 use super::ActivityContext;
 use crate::local_source::Context;
 use culprit_model::{ActivityScopeBasis, Error, ErrorCode, Result, SharedResourceIdentity, SharedResourceKind};
-use culprit_protocol::{CollectionStop, CollectionSubject, CollectionTarget, NativeReadContext, SourcePartition};
+use culprit_protocol::{
+    CollectionStop, CollectionSubject, CollectionTarget, NativeReadContext, SourcePartition,
+    request_work::RequestOrigin,
+};
 
 #[derive(Clone, PartialEq, Eq)]
 pub enum CensusScope {
@@ -22,8 +25,26 @@ impl CensusScope {
             _ => Err(unsupported()),
         }
     }
+    /// What a question about a request looks at: the same as the poll that saw the request.
+    pub fn of_request(origin: &RequestOrigin<'_>) -> Result<Self> {
+        match origin.target {
+            CollectionTarget::Database(database) if database.engine == crate::ID => Ok(Self::Database),
+            CollectionTarget::Shared(resource) => {
+                Self::from_subject(&CollectionSubject::Shared { resource: resource.clone() })
+            }
+            _ => Err(unsupported()),
+        }
+    }
     pub fn is_database(&self) -> bool {
         matches!(self, Self::Database)
+    }
+    /// What a row says of a request that works where the question looks.
+    pub fn of_a_request(&self) -> ActivityScopeBasis {
+        if self.is_database() { ActivityScopeBasis::RequestDatabase } else { ActivityScopeBasis::InstanceMember }
+    }
+    /// The database that has to have run what a question names. A server runs the statements of all its databases.
+    pub fn only_database(&self, connected: u32) -> Option<u32> {
+        self.is_database().then_some(connected)
     }
     pub fn native_parameter(&self) -> i64 {
         if self.is_database() { super::CURRENT_DATABASE_SCOPE } else { 0 }
