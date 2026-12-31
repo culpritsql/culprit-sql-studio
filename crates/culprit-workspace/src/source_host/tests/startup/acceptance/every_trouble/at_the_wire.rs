@@ -12,14 +12,9 @@ use culprit_protocol::{
 use culprit_read::scripted_trouble::{Moment, Trouble, UnknownStatements};
 use std::iter;
 
-/// Reads that are approved, and that the scripted server doesn't answer in a running collector yet. So their tests prove
-/// nothing, and `WITHOUT_A_PROOF` has their kinds.
-const NOT_ANSWERED: &[&str] = &["mysql.group-replication"];
-
 /// Those whose read the collector of a user asks. The others wait for an approval, and `WITHOUT_A_PROOF` has them.
 pub(super) fn asked(engine: &EngineId, troubles: Vec<Trouble>) -> impl Iterator<Item = Trouble> {
-    let is_caused = |read| is_asked_by_itself(engine, read) && !NOT_ANSWERED.contains(&read);
-    troubles.into_iter().filter(move |trouble| is_caused(trouble.shown_by))
+    troubles.into_iter().filter(|trouble| is_asked_by_itself(engine, trouble.shown_by))
 }
 
 /// One test for each kind. So each is right or wrong by itself, and they run beside each other.
@@ -87,9 +82,6 @@ fn each_trouble_of_a_scripted_server_has_a_test() {
 async fn is_told(engine: EngineId, kind: &str, shown_by: &str) {
     if waits_for_its_approval(&engine, kind, shown_by) {
         return;
-    }
-    if NOT_ANSWERED.contains(&shown_by) {
-        return proves_nothing(kind, &format!("waits for a scripted server that answers {shown_by}"));
     }
     let (_, troubles) = AT_THE_WIRE.iter().find(|(one, _)| *one == engine).unwrap();
     let trouble = troubles().into_iter().find(|trouble| (trouble.kind, trouble.shown_by) == (kind, shown_by));

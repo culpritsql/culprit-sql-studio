@@ -32,11 +32,6 @@ pub(super) const WITHOUT_A_PROOF: &[(EngineId, &str, &[&str])] = &[
             "GaleraDisconnected",
         ],
     ),
-    (
-        MYSQL,
-        "The proof is written, and in a running collector its scripted server doesn't answer yet.",
-        &["GroupMemberUnreachable", "GroupMemberError", "GroupMemberGone", "ReplicationMemberChange"],
-    ),
     (YUGABYTE, NOBODY_ASKS, &["YsqlStorageWait", "TserverMemoryLimit", "TempFileLimit", "YsqlTermination"]),
     (
         CLICKHOUSE,
