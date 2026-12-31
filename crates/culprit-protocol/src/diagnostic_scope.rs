@@ -154,7 +154,7 @@ impl<Source> DiagnosticScope<Source> {
 impl<Source> DiagnosticScope<Source> {
     /// Whether a session that this scope names is the same one in the next poll of it.
     pub fn follows_sessions(&self) -> bool {
-        self.native_epoch.is_some() && self.partition.is_qualified() || self.hidden_start.is_some()
+        self.partition.names_a_run(self.native_epoch.as_deref(), self.hidden_start.as_deref())
     }
 
     /// Whether one incident can name captures with these two scope IDs. As with one ID, this alone proves nothing about a

@@ -388,6 +388,34 @@ fn a_server_hides_one_part_of_itself_only_if_it_says_the_other() {
     }
 }
 
+/// Two servers can have started at the same time, so a start alone names nobody. And a name alone doesn't say that the
+/// server is still the same run, unless its engine says that a session is known all the same.
+#[test]
+fn a_source_can_be_followed_if_it_names_itself_and_says_its_start_or_that_it_hides_it() {
+    use culprit_model::UnplacedAnswer;
+    let hidden = HiddenStart { answer: UnplacedAnswer::new("start", None).needs("the right"), ran_since: None };
+    let named = resource(SharedResourceKind::Node, "server");
+    let on = |member: Option<&SharedResourceIdentity>, epoch: Option<&str>| SourcePartition::InstanceLocal {
+        member: member.cloned(),
+        epoch: epoch.map(str::to_owned),
+    };
+    for (partition, start, follows, without_a_word) in [
+        (on(Some(&named), Some("run")), Some("run"), true, true),
+        (on(Some(&named), None), None, true, false),
+        (on(None, Some("run")), Some("run"), false, false),
+        (on(None, None), None, false, false),
+    ] {
+        assert_eq!(partition.can_be_followed(Some(&hidden)), follows, "{partition:?}");
+        assert_eq!(partition.names_a_run(start, Some(&hidden)), follows, "{partition:?}");
+        assert_eq!(partition.can_be_followed(None), without_a_word, "{partition:?}");
+        assert_eq!(partition.names_a_run(start, None), without_a_word, "{partition:?}");
+    }
+    // A database is known by its own name, and that says nothing about the server that runs it.
+    let database = SourcePartition::Target;
+    assert!(database.can_be_followed(None) && database.names_a_run(Some("run"), None));
+    assert!(!database.names_a_run(None, None) && !database.names_a_run(None, Some(&hidden)));
+}
+
 #[test]
 fn rows_that_the_database_keeps_need_its_id_or_a_server_that_names_itself() {
     let (_, database) = scanned("app");

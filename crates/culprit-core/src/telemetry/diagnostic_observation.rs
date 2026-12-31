@@ -114,7 +114,7 @@ pub fn observe_diagnostic_activity<'l>(
     let classified = ActivityEvidence::select_frame(&frame, policy, |row| known_limit_ms(&row.key, &long))?;
     let uncertain_blocking = ActivityEvidence::context_for_frame(&frame, &classified.uncertain);
     let waits = lock_waits(&frame);
-    let can_be_followed = scope.partition.is_qualified() || scope.hidden_start.is_some();
+    let can_be_followed = scope.partition.can_be_followed(scope.hidden_start.as_deref());
     // If nobody can tell whether the next poll sees the same sessions, these are private capture-local points only. Keeping
     // one unresolvable durable episode per poll would exhaust the working set without establishing continuity.
     if can_be_followed {

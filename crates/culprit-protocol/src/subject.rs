@@ -4,6 +4,7 @@ use std::time::SystemTime;
 
 use culprit_model::{
     EngineId, Error, ErrorCode, MeasurementScope, Result, ServerInfo,
+    coverage::HiddenStart,
     identity::{ConfiguredConnectionIdentity, DatabaseIdentity, SharedResourceIdentity, SharedResourceKind},
     parse_utc_instant, t,
     time::{Comparison, ComparisonReason},
@@ -407,6 +408,22 @@ impl SourcePartition {
             Self::Target => true,
             Self::InstanceLocal { member, epoch } => member.is_some() && epoch.is_some(),
         }
+    }
+
+    /// Whether somebody can tell that the next read of this source sees the same sessions. Either the source says who it is
+    /// and since when it runs. Or it hides that time, and its engine says that a session is known without it.
+    pub fn can_be_followed(&self, hidden_start: Option<&HiddenStart>) -> bool {
+        self.is_qualified() || self.is_known_without_its_start(hidden_start)
+    }
+
+    /// The same for a read of the running server. A database says who it is without saying which run of a server has it, so
+    /// the read has to name that run itself.
+    pub fn names_a_run(&self, epoch: Option<&str>, hidden_start: Option<&HiddenStart>) -> bool {
+        self.is_qualified() && epoch.is_some() || self.is_known_without_its_start(hidden_start)
+    }
+
+    fn is_known_without_its_start(&self, hidden_start: Option<&HiddenStart>) -> bool {
+        self.member().is_some() && hidden_start.is_some()
     }
 
     /// A native restart remains the same member; two unidentified members never establish equality.

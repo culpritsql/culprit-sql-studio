@@ -110,9 +110,7 @@ impl<Dataset, Settings, Request, Blocking, Source: DiagnosticSource, Fact>
         partition: &SourcePartition,
     ) -> bool {
         // One copy that names itself is known also if it hides its start, as long as the source says so.
-        let is_known = |source: &StateSourceCoverage| {
-            partition.is_qualified() || partition.member().is_some() && source.hidden_start.is_some()
-        };
+        let is_known = |source: &StateSourceCoverage| partition.can_be_followed(source.hidden_start.as_deref());
         match self {
             // Local synthesis reuses the original partition, including explicit uncertainty.
             Self::DerivedDiagnosis(description) => {

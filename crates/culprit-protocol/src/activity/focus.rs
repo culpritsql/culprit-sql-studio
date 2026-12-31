@@ -331,7 +331,7 @@ impl<N: RequestSession, L: ActivityLock> ActivityRequestFocus<RequestPoint<N, L>
                     && self.parent.source_scope_id == parent.scope_id
                     && snapshot.is_valid()
                     && snapshot.epoch == self.epoch
-                    && (self.epoch.is_some() || snapshot.coverage.hidden_start.is_some())
+                    && self.partition.names_a_run(self.epoch.as_deref(), snapshot.coverage.hidden_start.as_deref())
                     && snapshot.database_writable == self.database_writable
                     && snapshot.at == self.original_observed_at
             })
