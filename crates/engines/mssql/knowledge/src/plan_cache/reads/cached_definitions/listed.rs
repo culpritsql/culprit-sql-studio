@@ -73,14 +73,16 @@ pub fn parameter(statements: &[CachedStatementLocator]) -> Result<SqlParameter> 
     Ok(SqlParameter::Text(selectors))
 }
 
+/// [`parameter`] in a batch, and a SELECT from it with the ordinal, sql_handle, plan_handle, begin and end of each statement.
+pub(crate) const WANTED: &str = "DECLARE /* culprit */ @wanted xml=CONVERT(xml,@P1);\n";
+pub(crate) const EACH_WANTED: &str = "SELECT n.value('@ordinal[1]','int'),\
+    CONVERT(varbinary(64),n.value('@sql[1]','varchar(130)'),1),\
+    CONVERT(varbinary(64),n.value('@plan[1]','varchar(130)'),1),n.value('@begin[1]','int'),\
+    n.value('@end[1]','int') FROM @wanted.nodes('/statements/statement') wanted(n)";
+
 /// The text and the plan of each statement in [`parameter`], in `@bodies`.
 pub(crate) fn bodies() -> String {
-    let bodies = crate::changing_modules::bodies(
-        "SELECT n.value('@ordinal[1]','int'),CONVERT(varbinary(64),n.value('@sql[1]','varchar(130)'),1),\
-         CONVERT(varbinary(64),n.value('@plan[1]','varchar(130)'),1),n.value('@begin[1]','int'),\
-         n.value('@end[1]','int') FROM @wanted.nodes('/statements/statement') wanted(n)",
-    );
-    format!("DECLARE /* culprit */ @wanted xml=CONVERT(xml,@P1);\n{bodies}")
+    format!("{WANTED}{}", crate::changing_modules::bodies(EACH_WANTED))
 }
 
 /// One row for each statement that the cache still has. The text and the plan are read first, and only then which text the

@@ -105,8 +105,11 @@ pub fn recordings() -> Vec<Answers> {
     let one = replace(&row(Some(&of_a_customer(work::SQL)), &of_a_customer(work::XML)), &same);
     let mut about_a_request = kept(with_role(&one, true));
     about_a_request.extend(work::running("READ_WRITE"));
-    about_a_request
-        .extend([(&["work_elapsed_ms"] as &[_], vec![work::point(AT)]), (&["sys.dm_exec_query_stats"], vec![current])]);
+    about_a_request.extend([
+        (&["work_elapsed_ms"] as &[_], vec![work::point(AT)]),
+        (&["sys.dm_exec_text_query_plan"], vec![work::text_only(&current)]),
+        (&["sys.dm_exec_query_stats"], work::runs_in(&current)),
+    ]);
     vec![kept(all), about_a_request]
 }
 

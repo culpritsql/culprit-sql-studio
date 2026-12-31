@@ -15,11 +15,13 @@ fn keep(layout: &mut Layout, place: i64) -> bool {
 }
 
 #[tokio::test]
-async fn one_query_asks_for_every_statement_of_the_question() {
+async fn one_query_asks_for_the_runs_of_every_statement_of_the_question_and_one_for_its_plan() {
     let budget = budget(&CollectionBudget::upper_limits());
-    let mut reader = FakeRead::new(Vec::new());
+    let mut reader = FakeRead::new(vec![Ok(Vec::new())]);
     let mut layout = StatementPlans.layout(&mut reader, &budget, Some(&named(3))).await.unwrap().unwrap();
-    assert!(reader.calls.is_empty());
+    let [runs] = reader.calls.as_slice() else { panic!() };
+    assert!(runs.sql.contains("sys.dm_exec_query_stats"));
+    assert_eq!((&runs.parameters, runs.limit), (&vec![listed::parameter(&layout.asked).unwrap()], 3));
     let query = StatementPlans.next(&layout, 33).unwrap().unwrap();
     assert_eq!((query.parameters, query.row_limit), (vec![listed::parameter(&layout.asked).unwrap()], 3));
     // The server has removed the plan of the one in the middle. That is an answer, and there is nothing left to ask.
@@ -33,7 +35,7 @@ async fn one_query_asks_for_every_statement_of_the_question() {
 #[tokio::test]
 async fn a_plan_without_room_leaves_a_gap_and_the_others_stay() {
     let budget = CollectionBudget { max_pages: 2, page_rows: 1, ..budget(&CollectionBudget::default()) };
-    let mut reader = FakeRead::new(Vec::new());
+    let mut reader = FakeRead::new(vec![Ok(Vec::new())]);
     let mut layout = StatementPlans.layout(&mut reader, &budget, Some(&named(2))).await.unwrap().unwrap();
     assert!(keep(&mut layout, 0) && StatementPlans.part(&layout).is_none());
     assert!(!keep(&mut layout, 1));

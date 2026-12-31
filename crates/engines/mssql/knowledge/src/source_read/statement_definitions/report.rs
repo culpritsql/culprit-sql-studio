@@ -84,10 +84,12 @@ fn plan(found: &MssqlStatementPlan, had: &StatementShare) -> (Vec<Message>, Vec<
     let finished = found.finished_runs.as_ref();
     // The server drops its count of the runs together with the plan.
     let is_gone = matches!(found.plan.payload, DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing });
-    words.extend(match had {
-        StatementShare::QueryMemory { .. } => finished.and_then(memory::earlier),
-        StatementShare::TemporarySpace(_) => None,
-        StatementShare::Time(ended) => (!is_gone || finished.is_some()).then(|| time::how_it_ended(ended, finished)),
+    words.extend(match (had, &found.runs_missing) {
+        (StatementShare::TemporarySpace(_), _) => Vec::new(),
+        (_, Some(missing)) => missing.of_a_plan(),
+        (StatementShare::QueryMemory { .. }, None) => finished.and_then(memory::earlier).into_iter().collect(),
+        (StatementShare::Time(_), None) if is_gone && finished.is_none() => Vec::new(),
+        (StatementShare::Time(ended), None) => vec![time::how_it_ended(ended, finished)],
     });
     advice.extend(without_a_plan(had));
     (words, advice)

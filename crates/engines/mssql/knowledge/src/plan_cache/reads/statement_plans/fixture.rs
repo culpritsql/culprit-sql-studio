@@ -1,5 +1,5 @@
 //! A statement in its first run, which is the case that the counters of the cache don't have.
-use super::decode;
+use super::{Runs, decode, finished_runs};
 use crate::activity::reads::held::current_request_work_fixture::running_for_long;
 use crate::plan_cache::{
     definitions::MssqlStatementPlan,
@@ -7,7 +7,7 @@ use crate::plan_cache::{
     runtime::CachedStatementLocator,
 };
 use crate::reads::{Answers, CUSTOMER_VALUE};
-use crate::row::{NativeRow, Val, hex, replace};
+use crate::row::{NativeRow, Val, hex};
 
 pub const SQL: &str = "SELECT id FROM dbo.items WHERE secret='private-value' ORDER BY id";
 /// The sort asked for memory, and the scan below it didn't.
@@ -22,15 +22,6 @@ fn with_texts(place: i64, sql: &str, plan: &str) -> NativeRow {
     NativeRow::of(&[
         ("place", Val::Int(place)),
         ("database_id", Val::Int(7)),
-        ("runs", Val::Null),
-        ("most_reserved_kb", Val::Null),
-        ("most_used_kb", Val::Null),
-        ("last_began", Val::Null),
-        ("last_elapsed_us", Val::Null),
-        ("last_cpu_us", Val::Null),
-        ("last_logical_reads", Val::Null),
-        ("last_reads", Val::Null),
-        ("last_rows", Val::Null),
         ("encrypted", Val::Bool(false)),
         ("text_changing", Val::Int(0)),
         ("plan_changing", Val::Int(0)),
@@ -41,26 +32,37 @@ fn with_texts(place: i64, sql: &str, plan: &str) -> NativeRow {
     ])
 }
 
+/// What the server still counts of three runs of the statement at this place.
+pub fn ran(place: i64) -> NativeRow {
+    NativeRow::of(&[
+        ("ran_at_place", Val::Int(place)),
+        ("runs", Val::Int(3)),
+        ("most_reserved_kb", Val::Int(4_096)),
+        ("most_used_kb", Val::Int(512)),
+        ("last_began", Val::Text("2020-01-01T05:50:00.4866667".into())),
+        ("last_elapsed_us", Val::Int(99_526_000)),
+        ("last_cpu_us", Val::Null),
+        ("last_logical_reads", Val::Null),
+        ("last_reads", Val::Null),
+        ("last_rows", Val::Null),
+    ])
+}
+
+pub fn runs(rows: &[NativeRow]) -> Runs {
+    Ok(rows.iter().map(|row| finished_runs(row, rows.len()).expect("a valid row")).collect())
+}
+
 /// The statement of a request that a poll saw at work: in its first run, and after three others.
 pub fn recordings() -> Vec<Answers> {
     let of_a_customer = |text: &str| text.replace("private-value", CUSTOMER_VALUE);
-    let first_run = with_role(&with_texts(0, &of_a_customer(SQL), &of_a_customer(PLAN)), true);
-    let after_others = replace(
-        &first_run,
-        &[
-            ("runs", Val::Int(3)),
-            ("most_reserved_kb", Val::Int(4_096)),
-            ("most_used_kb", Val::Int(512)),
-            ("last_began", Val::Text("2020-01-01T05:50:00.4866667".into())),
-            ("last_elapsed_us", Val::Int(99_526_000)),
-        ],
-    );
-    let recorded = |plan| {
+    let found = with_role(&with_texts(0, &of_a_customer(SQL), &of_a_customer(PLAN)), true);
+    let recorded = |finished| {
         let mut answers = running_for_long("READ_WRITE");
-        answers.push((&["b.ordinal AS place"], vec![plan]));
+        answers.push((&["asked.ordinal AS ran_at_place"], finished));
+        answers.push((&["b.ordinal AS place"], vec![found.clone()]));
         answers
     };
-    [first_run, after_others].map(recorded).into()
+    [vec![], vec![ran(0)]].map(recorded).into()
 }
 
 pub fn locator() -> CachedStatementLocator {
@@ -75,5 +77,5 @@ pub fn locator() -> CachedStatementLocator {
 
 pub fn plan() -> MssqlStatementPlan {
     let limits = Limits { sql: 64 * 1024, plan: 64 * 1024 };
-    decode(&row(0), &[locator()], &limits, crate::test_support::engine()).expect("a valid row")
+    decode(&row(0), &[locator()], &limits, crate::test_support::engine(), &runs(&[])).expect("a valid row")
 }

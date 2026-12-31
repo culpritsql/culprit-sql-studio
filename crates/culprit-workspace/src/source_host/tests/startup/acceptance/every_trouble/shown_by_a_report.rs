@@ -154,11 +154,14 @@ each_alone![
     (temporary_space, {
         let mut server = Server::new(SHOP, vec![]);
         server.edition = ENTERPRISE;
-        server.scripts = vec![Script {
-            recipe: "mssql.statement-definitions",
-            asks: |_, sql| sql.contains("b.ordinal AS place"),
-            answers: |_, _, _| vec![Ok(vec![with_role(&statement_plans::fixture::row(0), true)])],
-        }];
+        let script = |asks, answers| Script { recipe: "mssql.statement-definitions", asks, answers };
+        server.scripts = vec![
+            script(|_, sql| sql.contains("AS ran_at_place"), |_, _, _| vec![Ok(vec![])]),
+            script(
+                |_, sql| sql.contains("b.ordinal AS place"),
+                |_, _, _| vec![Ok(vec![with_role(&statement_plans::fixture::row(0), true)])],
+            ),
+        ];
         Reported {
             kind: "TemporarySpace",
             server,

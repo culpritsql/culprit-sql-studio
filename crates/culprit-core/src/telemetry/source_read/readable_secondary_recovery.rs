@@ -13,8 +13,8 @@ pub use culprit_protocol::secondary_recovery::ReadableSecondaryRecoveryAnswer;
 use culprit_protocol::{
     ActivityCondition, CollectionTarget, DiagnosticCaptureRef, NativeReadContext, TelemetryStream,
     own_followups::{
-        CauseQuestions, FollowupCause, FollowupRecord, FreshRead, Nomination, OwnAnswers, OwnFollowups, ReadResponse,
-        RecordedAnswer, RecordedProof, StartsFrom,
+        CauseQuestions, FollowupCapture, FollowupCause, FollowupIncident, FollowupRecord, FreshRead, Nomination,
+        OwnAnswers, OwnFollowups, ReadResponse, RecordedAnswer, RecordedProof, StartsFrom,
     },
     secondary_recovery::{SecondaryReader, SecondaryRecovery},
     source_read::{FollowupOrigin, SeenWork},

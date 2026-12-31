@@ -447,9 +447,6 @@ impl ReadSession {
         if self.streaming.is_some() {
             return Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed));
         }
-        if self.after_stop != AfterStop::Nothing {
-            return Err(ReadError::Stopped(CollectionStop::TimedOut));
-        }
         let (output, receiver) = Output::streaming(self.budget.page_rows as usize, self.budget.page_bytes as usize);
         #[cfg(all(feature = "native-test-support", debug_assertions))]
         if self.script.is_some() {
@@ -458,6 +455,7 @@ impl ReadSession {
             self.streaming = Some(StreamingCursor::new(owner, receiver, generation));
             return Ok(());
         }
+        self.prove_no_transaction().await?;
         let limits = AnswerLimits::of_statement(row_limit, self.budget.total_bytes);
         let owner = self.start(sql, parameters, limits, output, QueryDispatch::Monitoring).await?;
         self.streaming = Some(StreamingCursor::new(owner, receiver, Some(self.connection_generation)));

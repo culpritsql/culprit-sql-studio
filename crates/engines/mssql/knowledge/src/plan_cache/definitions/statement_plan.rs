@@ -3,7 +3,7 @@ use super::MssqlCachedPayload;
 use crate::{
     plan_cache::runtime::CachedStatementLocator,
     reads::{MaskedText, ReadRow, Shared, Texts},
-    request_work::original::redact_showplan_payload,
+    request_work::original::{MssqlRunsMissing, redact_showplan_payload},
     source_read::statement_definitions::MAX_SELECTED_STATEMENTS,
     sql_time::native_time,
 };
@@ -43,7 +43,7 @@ pub struct LastRun {
 }
 
 impl FinishedRuns {
-    fn is_valid(&self) -> bool {
+    pub fn is_valid(&self) -> bool {
         let began = self.last.as_ref().map(|last| last.began_without_offset.as_str());
         self.runs.get() > 0 && began.is_none_or(|began| native_time(began).is_ok_and(|exact| exact == began))
     }
@@ -61,6 +61,8 @@ pub struct MssqlStatementPlan {
     pub plan: MssqlCachedPayload,
     /// `None` if no run has ended since the plan was compiled. The server counts a run only then.
     pub finished_runs: Option<FinishedRuns>,
+    /// Why nobody knows whether one has. The text and the plan are complete without it.
+    pub runs_missing: Option<MssqlRunsMissing>,
 }
 
 impl ReadRow for MssqlStatementPlan {
@@ -96,7 +98,12 @@ impl MssqlStatementPlan {
             && self.locator.is_valid()
             && self.statement.is_valid()
             && self.plan.is_valid()
-            && self.finished_runs.as_ref().is_none_or(FinishedRuns::is_valid)
+            && match (&self.finished_runs, &self.runs_missing) {
+                (Some(_), Some(_)) => false,
+                (Some(finished), None) => finished.is_valid(),
+                (None, Some(missing)) => missing.is_valid(),
+                (None, None) => true,
+            }
     }
 
     /// Every reader gets the same one, so it says nothing about the handles.

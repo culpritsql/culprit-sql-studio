@@ -30,7 +30,7 @@ pub(crate) fn cached_definitions(budget: &CollectionBudget) -> Result<Vec<String
 }
 
 pub(crate) fn statement_definitions(budget: &CollectionBudget) -> Result<Vec<String>> {
-    Ok(admitted(vec![statement_plans::sql(&Limits::from_budget(budget)?)]))
+    Ok(admitted(vec![statement_plans::runs_sql(), statement_plans::sql(&Limits::from_budget(budget)?)]))
 }
 
 pub(crate) fn retained_plans(budget: &CollectionBudget) -> Result<Vec<String>> {

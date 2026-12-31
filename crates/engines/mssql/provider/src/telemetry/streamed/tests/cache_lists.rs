@@ -96,7 +96,7 @@ async fn a_question_about_a_statement_of_another_database_is_refused_before_the_
     let own = culprit_mssql_knowledge::plan_cache::reads::statement_plans::fixture::locator();
     for (database_id, read) in [(own.database_id, true), (own.database_id + 1, false)] {
         let mut answers = admitted();
-        answers.extend::<[Answer; 1]>([(&[], vec![row.clone()])]);
+        answers.extend::<[Answer; 2]>([(&["AS ran_at_place"], vec![]), (&[], vec![row.clone()])]);
         let focus = CacheFocus {
             selected: CacheSelection::Statements(vec![CachedStatementLocator { database_id, ..own.clone() }]),
             owner: LocalResourceReadScope::from_context(&context.completed(&context).unwrap()).unwrap(),

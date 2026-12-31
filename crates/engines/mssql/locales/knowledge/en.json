@@ -2815,6 +2815,8 @@
   "view.statement_plans.needs_none": "The plan of this statement asks for no query memory. Another statement of the same batch can still hold it, such as one that opened a cursor.",
   "view.statement_plans.needs_unnamed": "The plan of this statement asks for {amount} of query memory, but names no sort or hash join for it.",
   "view.statement_plans.not_read": "The read of the plans didn't finish, so nobody knows the steps of this statement.",
+  "view.statement_plans.runs_hidden": "SQL Server doesn’t show this login the numbers of the finished runs of this plan. The statement and its plan are complete.",
+  "view.statement_plans.runs_not_in_time": "SQL Server didn’t show the numbers of the finished runs of this plan within {limit}. The statement and its plan are complete.",
   "view.statement_plans.space.action": "Look first at the step with the most and the widest rows. An index in the right order makes a sort or a spool unnecessary. In a temporary table, keep only the rows and columns that later statements need.",
   "view.statement_plans.space.both": "One task of session {session} kept {internal} of tempdb for sorts, hash joins, spools or other work of the server, and {user} for temporary tables or table variables.",
   "view.statement_plans.space.fills": "This statement writes rows into {tables}, and these rows are in tempdb.",

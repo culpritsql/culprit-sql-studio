@@ -1,4 +1,5 @@
-//! The statements that a question names, all of them with one query. One whose plan is gone is an answer too.
+//! The statements that a question names: first their finished runs, all with one query, and then their texts and plans, all
+//! with another one. One whose plan is gone is an answer too.
 use super::CacheRecipe;
 use crate::capture_recipes::{CaptureLimit, Most::AtMost, Reader, Selects, Uses};
 use crate::capture_room::{CaptureRoom, PageRoom};
@@ -24,11 +25,15 @@ use crate::source_read::{
 };
 use culprit_model::{Result, coverage::SourcePart, serialization::json_size};
 use culprit_protocol::{CollectionBudget, RecipePurpose, recipes::RecipeSubject};
+use std::time::Duration;
 
-/// Three questions about the server before and after, two checks of its load, this one, and the session's own settings.
-const MAX_QUERIES: u32 = 10;
+/// Three questions about the server before and after, two checks of its load, these two, the session's own settings and its
+/// state after a statement that took too long.
+const MAX_QUERIES: u32 = 12;
 const MAX_STATEMENT_MS: u32 = 1_000;
-const MAX_TOTAL_MS: u32 = 5_000;
+/// The finished runs may take a whole statement's time, and their stop and the check of the session after it take less than
+/// a second. So the texts and the plans have as much time as without that statement.
+const MAX_TOTAL_MS: u32 = 5_000 + MAX_STATEMENT_MS + 1_000;
 
 pub struct StatementPlans;
 
@@ -90,6 +95,7 @@ pub fn budget(caller: &CollectionBudget) -> CollectionBudget {
 pub struct Layout {
     limits: Limits,
     asked: Vec<CachedStatementLocator>,
+    runs: statement_plans::Runs,
     room: CaptureRoom,
     pages: PageRoom,
     engine: culprit_model::Engine,
@@ -113,9 +119,12 @@ impl CacheRecipe for StatementPlans {
         if !admits_selection(asked.iter()) {
             return Err(invalid_data());
         }
+        let limits = Limits::from_budget(budget)?;
+        let time_limit = Duration::from_millis(budget.statement_timeout_ms.into());
         Ok(Some(Layout {
-            limits: Limits::from_budget(budget)?,
+            limits,
             asked: asked.clone(),
+            runs: statement_plans::read_runs(reader, asked, time_limit).await?,
             room: CaptureRoom::new(budget.max_snapshot_rows as usize, budget),
             pages: PageRoom::new(budget),
             engine: reader.engine(),
@@ -129,7 +138,7 @@ impl CacheRecipe for StatementPlans {
         Ok(Some(StreamQuery { sql: self.query(layout), parameters, row_limit: layout.asked.len() }))
     }
     fn decode(&self, row: &NativeRow, layout: &Self::Layout, _: PlanInputOrigin<'_>) -> Result<CacheRow, RowError> {
-        let found = statement_plans::decode(row, &layout.asked, &layout.limits, layout.engine)?;
+        let found = statement_plans::decode(row, &layout.asked, &layout.limits, layout.engine, &layout.runs)?;
         Ok(CacheRow::StatementPlan(Box::new(found)))
     }
     fn records_role() -> bool {

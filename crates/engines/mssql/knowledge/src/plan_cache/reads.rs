@@ -10,5 +10,6 @@ pub mod capture;
 pub mod grants;
 pub mod relational_inputs;
 pub mod retained_definitions;
+pub mod runs_missing;
 pub mod statement_plans;
 pub mod summary;

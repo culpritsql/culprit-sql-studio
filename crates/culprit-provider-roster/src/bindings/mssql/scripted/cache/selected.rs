@@ -179,10 +179,11 @@ pub(crate) async fn statements_question() -> (CollectionRequest, StreamScript) {
         selection: CollectionSelection::SourceRead { focus: Box::new(focus), execution },
         budget: CollectionBudget::default(),
     };
-    let opening = [metadata.clone(), epoch.clone(), before, instance_pressure(), instance_pressure()];
-    let closing = [metadata, epoch, authority("2020-01-01T12:00:04Z", true)];
+    let opening = [metadata.clone(), epoch.clone(), before, instance_pressure()].map(|row| vec![row]);
+    // No run of the statement has ended.
+    let closing = [instance_pressure(), metadata, epoch, authority("2020-01-01T12:00:04Z", true)].map(|row| vec![row]);
     let script = StreamScript {
-        replies: opening.into_iter().chain(closing).map(|row| Ok(vec![row])).collect(),
+        replies: opening.into_iter().chain([vec![]]).chain(closing).map(Ok).collect(),
         batches: vec![Ok(ReadBatch { rows: vec![row], complete: true })],
         ..Default::default()
     };

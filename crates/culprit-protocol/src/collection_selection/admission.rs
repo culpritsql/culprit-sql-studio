@@ -125,8 +125,7 @@ where
             }
             CollectionSelection::Activity { focus: None, chain } => chain.is_empty(),
             CollectionSelection::Activity { focus: Some(focus), chain } => {
-                self.subject.require_database()?;
-                focus.starts_a_chain() && focus.accepts_chain(chain)
+                focus.was_seen_in(&self.subject) && focus.starts_a_chain() && focus.accepts_chain(chain)
             }
             CollectionSelection::Snapshot { dataset, input } => {
                 return validate_snapshot(*dataset, input.as_ref(), &self.subject);

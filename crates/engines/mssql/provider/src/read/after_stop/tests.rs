@@ -75,6 +75,35 @@ async fn a_server_that_is_too_slow_twice_is_not_asked_a_third_time() {
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 
+/// A stream follows the same rule. What the statement before it took doesn't shorten its own time.
+#[tokio::test]
+async fn a_stream_may_follow_a_statement_that_was_too_slow() {
+    let sql = "SELECT id FROM scripted_source";
+    let replies = vec![Reply::Never, open_transactions(0), Reply::Whole(answer(2))];
+    let (mut reader, profile, _) = question(replies, AT_ONCE).await;
+    is_too_late(&mut reader).await;
+    reader.begin_stream(sql, vec![], 2).await.unwrap();
+    assert_eq!(reader.next_limit, TimeLimit::Statement, "and not what is left of the whole question");
+    let mut rows = 0;
+    loop {
+        let batch = reader.next_batch().await.unwrap();
+        rows += batch.rows.len();
+        if batch.complete {
+            break;
+        }
+    }
+    assert_eq!((rows, reader.after_stop, reader.queries()), (2, AfterStop::GoesOn, 3));
+    still_proves_its_session(&reader, &profile);
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+
+    let (mut reader, _, _) = question(vec![Reply::Never, open_transactions(1)], AT_ONCE).await;
+    is_too_late(&mut reader).await;
+    let error = reader.begin_stream(sql, vec![], 2).await.unwrap_err().into_error();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
+    assert_eq!((reader.after_stop, reader.queries()), (AfterStop::Ended, 2), "it never began");
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+}
+
 /// The check of the session is a statement like every other one, and it can be too slow itself.
 #[tokio::test]
 async fn nothing_is_asked_on_a_session_that_is_not_proven_clean() {
