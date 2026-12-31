@@ -1,7 +1,7 @@
 //! One native waiting-task projection/decoder. Original request facts are never rewritten from task waits.
 //! Permissions and native fields: https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-objects/sys-dm-os-waiting-tasks-transact-sql
 use super::*;
-use crate::activity::reads::held::{ActivityRecord, NativeStatement};
+use crate::activity::reads::held::participants::withhold_conflicting_locators;
 use crate::activity::reads::roster::{SessionNumber, named_in_a_parameter};
 use crate::diagnostic_signal::PAGE_TASK_WAIT;
 use crate::row::{NativeRow, Val};
@@ -243,27 +243,6 @@ fn long_wait_ms() -> i64 {
 
 fn sessions_of(requests: &[ActivityRequestSelector]) -> Result<BTreeSet<SessionNumber>> {
     requests.iter().map(|request| request.key.session.id.parse().map_err(|_| invalid_data())).collect()
-}
-
-pub fn withhold_conflicting_locators(records: &mut [ActivityRecord]) {
-    let mut locators = BTreeMap::new();
-    let mut conflicting = BTreeSet::new();
-    for record in records.iter() {
-        let locator = record.current_locator.as_ref().map(|locator| (locator.statement(), locator.code()));
-        if let Some(previous) = locators.insert(record.facts.key.clone(), locator.clone())
-            && previous != locator
-        {
-            conflicting.insert(record.facts.key.clone());
-        }
-    }
-    for record in records {
-        if conflicting.contains(&record.facts.key) {
-            record.current_locator = None;
-            record.facts.statement_identity = None;
-            record.facts.code = None;
-            record.current_sql = NativeStatement::Unavailable(PayloadUnavailable::Missing);
-        }
-    }
 }
 
 #[cfg(any(test, feature = "native-test-support"))]

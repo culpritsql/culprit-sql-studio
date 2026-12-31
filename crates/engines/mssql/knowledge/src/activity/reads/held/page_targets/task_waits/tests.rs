@@ -1,8 +1,8 @@
 use super::fixture::{buffer_resource, checked, replies, task_row};
 use super::*;
-use crate::activity::reads::held::ActivityReader;
 use crate::activity::reads::held::fixture::details;
 use crate::activity::reads::held::page_targets::fixture::{CHECK_AFTER, FINAL_CONTEXT, HEADER_BEFORE, SQL_TEXT};
+use crate::activity::reads::held::{ActivityReader, NativeStatement};
 use crate::request_work::page_waits::{PageWaitAddress, PageWaitRelation, PageWaitRequestState, PageWaitResolution};
 use crate::row::{lacks, names, replace};
 use crate::session::ReadError;

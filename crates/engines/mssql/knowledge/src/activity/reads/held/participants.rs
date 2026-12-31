@@ -1,12 +1,13 @@
 pub mod payloads;
 
-use super::{ActivityFrame, ActivityReader, ActivityRecord, RequestLocator};
+use super::{ActivityFrame, ActivityReader, ActivityRecord, NativeStatement, RequestLocator};
 use crate::activity::FRAME_CLOCK_AGAIN;
 use crate::request_work::original::REQUEST_PLAN;
 use crate::row::NativeRow;
 use crate::row::{invalid_data, optional_counter, optional_text, text};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
+use culprit_model::plan::PayloadUnavailable;
 use culprit_model::time::canonical_time;
 use culprit_model::{ActivityKey, NativeActivityIdentity, NativeIdentity, ObservationBounds, Result};
 use culprit_mssql_portable::Handle;
@@ -207,6 +208,27 @@ impl Check {
             identity
         });
         Some((statement, plan))
+    }
+}
+
+pub fn withhold_conflicting_locators(records: &mut [ActivityRecord]) {
+    let mut locators = BTreeMap::new();
+    let mut conflicting = BTreeSet::new();
+    for record in records.iter() {
+        let locator = record.current_locator.as_ref().map(|locator| (locator.statement(), locator.code()));
+        if let Some(previous) = locators.insert(record.facts.key.clone(), locator.clone())
+            && previous != locator
+        {
+            conflicting.insert(record.facts.key.clone());
+        }
+    }
+    for record in records {
+        if conflicting.contains(&record.facts.key) {
+            record.current_locator = None;
+            record.facts.statement_identity = None;
+            record.facts.code = None;
+            record.current_sql = NativeStatement::Unavailable(PayloadUnavailable::Missing);
+        }
     }
 }
 
