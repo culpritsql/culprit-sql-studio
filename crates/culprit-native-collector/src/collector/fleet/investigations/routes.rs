@@ -107,9 +107,11 @@ impl RouteBinding {
                     && match scope.partition {
                         // Historical logical data has no proven executor. Its independently qualified acquisition
                         // owner may route a new read without becoming that historical population's member/clock.
+                        // What a read saw at that moment has one, and planning compares the server with it.
                         SourcePartition::Target => {
-                            LocalResourceReadScope::for_question(SameAs::Database, &context).is_ok()
-                                && QueryIdGeneration::of_scope(scope).owner(&context.target).is_some()
+                            scope.population.is_of_one_moment() && self.source.can_be_asked(&context)
+                                || LocalResourceReadScope::for_question(SameAs::Database, &context).is_ok()
+                                    && QueryIdGeneration::of_scope(scope).owner(&context.target).is_some()
                         }
                         SourcePartition::InstanceLocal { .. } => {
                             self.source.can_be_asked(&context)

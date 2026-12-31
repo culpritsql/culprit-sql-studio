@@ -65,6 +65,11 @@ impl<Source: DiagnosticSource> DiagnosticPopulation<Source> {
 }
 
 impl<Source> DiagnosticPopulation<Source> {
+    /// Whether a read saw it as it was at that moment. Everything else is a history that the server keeps.
+    pub fn is_of_one_moment(&self) -> bool {
+        matches!(self, Self::Activity { .. } | Self::Source { range: TelemetryRange::Current, .. })
+    }
+
     /// Whose hours these are. `None` if the incident isn't about the hours of a history.
     pub fn history(&self) -> Option<&CollectedQueryPopulation> {
         match self {
