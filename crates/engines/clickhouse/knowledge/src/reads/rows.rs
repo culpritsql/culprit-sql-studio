@@ -378,7 +378,9 @@ impl NodeStatementRow {
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_clickhouse_portable::ID)]
 pub struct SendingStopRow {
     pub node: String,
-    /// Empty for the newest statement that mentions the sending of a distributed table and says nobody knows what.
+    /// 0 if it mentions the sending of distributed tables and nobody could read all of its text.
+    pub is_read: u8,
+    /// Empty if it's about every table of the server.
     pub of_table: String,
     pub is_stop: u8,
     pub query_id: String,
@@ -395,11 +397,11 @@ pub struct SendingStopRow {
 
 impl SendingStopRow {
     /// `None` if a part is wrong without which it names nobody.
-    pub(super) fn stop(&self, database: &str) -> Option<ClickHouseObservation> {
+    pub(super) fn stop(&self, database: &str, table: &str) -> Option<ClickHouseObservation> {
         let row = ClickHouseObservation::SendingStop(ClickHouseSendingStop {
             node: self.node.clone(),
             database: database.into(),
-            table: self.of_table.clone(),
+            table: table.into(),
             // The client chooses it, so it can be anything.
             query_id: Some(self.query_id.clone()).filter(|id| valid_key(id)),
             started_us: self.started_us,

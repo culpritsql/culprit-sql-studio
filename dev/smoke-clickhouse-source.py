@@ -715,8 +715,14 @@ def verify_who_stopped_the_sending(db):
     db.ask(f"CREATE USER operator IDENTIFIED BY '{password}'")
     db.ask("GRANT SYSTEM DISTRIBUTED SENDS ON *.* TO operator")
     since = db.utc_now()
-    assert "SYNTAX_ERROR" in db.refused("SYSTEM STOP DISTRIBUTED SENDS"), "nobody can stop all tables at once"
     db.ask("SELECT 'SYSTEM STOP DISTRIBUTED SENDS orders.sent'", database="orders")
+
+    def newest():
+        """The newest statements, and what the queue of the table says."""
+        db.write_logs()
+        [queue] = [row for row in db.observe("distribution_queue") if row["table"] == "sent"]
+        return db.observe("sending_stops", since=since, until=db.utc_now(), row_limit=128, text_bytes=4096), queue
+
     for text, is_stop in [
         ("SYSTEM STOP DISTRIBUTED SENDS orders.sent", 1),
         ('/* over */ system start distributed sends "orders"."sent"', 0),
@@ -727,21 +733,46 @@ def verify_who_stopped_the_sending(db):
         db.ask(text, user="operator", password=password, database="orders")
         if is_stop:
             db.ask("INSERT INTO orders.sent SETTINGS prefer_localhost_replica=0, insert_distributed_sync=0 VALUES (1)")
-        db.write_logs()
-        rows = db.observe("sending_stops", since=since, until=db.utc_now(), row_limit=128, text_bytes=4096)
+        rows, queue = newest()
         [row] = [row for row in rows if row["of_table"] == "sent"]
         assert (int(row["is_stop"]), row["by_user"]) == (is_stop, "operator") and "sent" in row["statement"], (text, rows)
-        [queue] = [row for row in db.observe("distribution_queue") if row["table"] == "sent"]
         assert int(queue["is_blocked"]) == is_stop and (int(queue["data_files"]) > 0 or not is_stop), (text, queue)
-    # Nobody can tell which table this one names, so the answer has it without one, and with nothing of its text.
-    db.ask("SYSTEM START DISTRIBUTED SENDS orders.`\\x73ent`")
-    db.write_logs()
-    rows = db.observe("sending_stops", since=since, until=db.utc_now(), row_limit=128, text_bytes=4096)
-    newest, older = rows
-    assert (newest["of_table"], newest["statement"], older["of_table"]) == ("", "", "sent"), rows
-    assert int(newest["ended_us"]) > int(older["ended_us"]), rows
-    [queue] = [row for row in db.observe("distribution_queue") if row["table"] == "sent"]
-    assert int(queue["is_blocked"]) == 0, queue
+    # Nobody can read all of these two, so the answer has them without a table, and with nothing of their text.
+    start, comment = "SYSTEM START DISTRIBUTED SENDS", "x" * 200
+    for name, text, settings in [("escaped", f"{start} orders.`\\x73ent`", {}),
+                                 ("cut", f"{start} -- {comment}\n orders.sent", {"log_queries_cut_to_length": 100})]:
+        db.ask(text, query_id=name, **settings)
+        (unread, older), queue = newest()
+        assert unread["query_id"] == name, (name, unread)
+        assert (int(unread["is_read"]), unread["of_table"], unread["statement"]) == (0, "", ""), unread
+        assert (int(older["is_read"]), older["of_table"]) == (1, "sent"), older
+        assert int(unread["ended_us"]) > int(older["ended_us"]) and int(queue["is_blocked"]) == 0, (unread, older, queue)
+    # A server without Keeper refuses these, so the test writes them into the log itself.
+    for number, (rest, table) in enumerate([
+        ("ON CLUSTER '{cluster}' orders.sent", "sent"), ("orders.sent ON CLUSTER everywhere;", "sent"),
+        ("ON CLUSTER everywhere", ""), ("ON CLUSTER everywhere orders.`\\x73ent`", None),
+        ("ON CLUSTER 'every\\x77here' orders.sent", None), ("orders.sent ON CLUSTER 'every\\x77here'", None),
+        ("ON CLUSTER 'every\\x77here'", None),
+    ]):
+        db.ask("INSERT INTO system.query_log (type, query_kind, event_time_microseconds, event_time, event_date, query_start_time_microseconds, "
+               "query_start_time, query_id, is_initial_query, current_database, user, query) SELECT 'QueryFinish', 'System', now64(6) AS at, "
+               "toDateTime(at), toDate(at), at, toDateTime(at), {id:String}, 1, 'orders', 'operator', {text:String}",
+               param_id=f"cluster-{number}", param_text=f"{start} {rest}".replace("\\", "\\\\"))
+        row_of_it = newest()[0][0]
+        assert row_of_it["query_id"] == f"cluster-{number}", (rest, row_of_it)
+        assert (int(row_of_it["is_read"]), row_of_it["of_table"]) == (int(table is not None), table or ""), (rest, row_of_it)
+        assert bool(row_of_it["statement"]) == (table is not None), (rest, row_of_it)
+    # Newer releases stop every table at once, from any database. An older one refuses that.
+    for text, is_stop in [("SYSTEM STOP DISTRIBUTED SENDS", 1), ("SYSTEM START DISTRIBUTED SENDS -- all", 0)]:
+        answered, reply = db.reply(text, user="operator", password=password, database="default")
+        if not answered:
+            assert "SYNTAX_ERROR" in reply, reply
+            print("This release can't stop every distributed table at once", flush=True)
+            break
+        rows, queue = newest()
+        [every] = [row for row in rows if int(row["is_read"]) == 1 and row["of_table"] == ""]
+        assert (int(every["is_stop"]), every["by_user"], int(queue["is_blocked"])) == (is_stop, "operator", is_stop), (rows, queue)
+        assert "DISTRIBUTED SENDS" in every["statement"], every
     db.ask("SYSTEM START DISTRIBUTED SENDS orders.sent")
     print(f"The sending was stopped by {row['by_user']} with {row['statement']!r}", flush=True)
 

@@ -240,6 +240,7 @@ fn sending(of_table: &str, is_stop: u8, at: i64) -> SendingStopRow {
     let ended_us = fixture().clock().unwrap().timestamp_micros() - (i64::from(fixture().uptime_s) - at) * 1_000_000;
     SendingStopRow {
         node: "node".into(),
+        is_read: 1,
         of_table: of_table.into(),
         is_stop,
         query_id: format!("run-{at}"),
@@ -405,18 +406,34 @@ fn a_stop_with_a_strange_name_of_its_run_still_says_who_it_was() {
     assert!(why.unwrap().starts_with("Culprit couldn't read some entries"));
 }
 
+/// The newest one counts, whether it names the table or not.
+#[test]
+fn a_statement_about_every_table_says_who_stopped_each_of_them() {
+    let named = |table: &str, at: i64| (table.to_owned(), Some(format!("run-{at}")));
+    let stopped = |rows| {
+        let (stops, why) = who_stopped(rows);
+        assert_eq!(why, None);
+        stops
+    };
+    assert_eq!(stopped(vec![sending("", 1, 30)]), [named("events", 30), named("orders", 30)]);
+    let between = |is_stop| vec![sending("events", 1, 40), sending("", is_stop, 30), sending("orders", 1, 20)];
+    assert_eq!(stopped(between(1)), [named("events", 40), named("orders", 30)]);
+    assert_eq!(stopped(between(0)), [named("events", 40)], "somebody has started all of them since");
+    assert_eq!(stopped(vec![sending("events", 0, 40), sending("", 1, 30)]), [named("orders", 30)]);
+}
+
 /// It can be about any table. An older statement may no longer be the one that counts.
 #[test]
 fn nobody_is_blamed_for_a_stop_that_a_later_statement_may_have_ended() {
-    let rows =
-        |not_understood| vec![sending("events", 1, 40), sending("", 0, not_understood), sending("orders", 1, 20)];
+    let unread = |at| SendingStopRow { is_read: 0, ..sending("", 0, at) };
+    let rows = |not_understood| vec![sending("events", 1, 40), unread(not_understood), sending("orders", 1, 20)];
     let named = |table: &str, at: i64| (table.to_owned(), Some(format!("run-{at}")));
     let (stops, why) = who_stopped(rows(30));
     assert_eq!(stops, [named("events", 40)], "that of this table is newer");
     assert!(why.unwrap().starts_with("Culprit couldn't read some entries"));
     assert!(who_stopped(rows(40)).0.is_empty(), "nobody knows which of the two was the last one");
     assert_eq!(who_stopped(rows(10)), (vec![named("events", 40), named("orders", 20)], None));
-    let (stops, why) = who_stopped(vec![sending("events", 1, 40), sending("", 0, 10)]);
+    let (stops, why) = who_stopped(vec![sending("events", 1, 40), unread(10)]);
     assert_eq!(stops, [named("events", 40)]);
     assert!(why.is_some(), "it can be the one about the other table");
 }

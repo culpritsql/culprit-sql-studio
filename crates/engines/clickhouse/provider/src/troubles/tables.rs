@@ -124,7 +124,7 @@ pub(super) fn distribution_queue(look: &Look) -> Vec<Value> {
 pub(super) fn sending_stops(look: &Look) -> Vec<Value> {
     let row = |of_table: &str, is_stop: u8, ended_us: i64, statement: &str| {
         json!({
-            "node": NODE, "of_table": of_table, "is_stop": is_stop, "query_id": format!("7c9e-stop-{is_stop}"),
+            "node": NODE, "is_read": 1, "of_table": of_table, "is_stop": is_stop, "query_id": format!("7c9e-stop-{is_stop}"),
             "family": "31", "started_us": ended_us - 900, "ended_us": ended_us,
             "by_user": CLIENT[0], "application": CLIENT[1], "host": CLIENT[2], "statement": statement,
             "statement_complete": 1, "statement_closed": 1,

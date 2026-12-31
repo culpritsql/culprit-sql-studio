@@ -41,23 +41,23 @@ impl SendingStops {
     }
 }
 
-/// The answer has the newest statement about each table, and the newest one that nobody could read. That one can be about
-/// any table, so it hides who stopped those whose own statement is older.
+/// The answer has the newest statement about each table, the newest one about all of them, and the newest one that nobody
+/// could read. That one can be about any table, so it hides who stopped those whose own statement is older.
 fn newest_stops(
     rows: &[SendingStopRow],
     tables: &BTreeSet<String>,
     database: &str,
 ) -> (Vec<ClickHouseObservation>, Option<SourcePart>) {
-    let about = |table: &str| rows.iter().find(|row| row.of_table == table);
-    let not_understood = about("").map(|row| row.ended_us);
+    let about = |table: &str| rows.iter().find(|row| row.is_read != 0 && row.of_table == table);
+    let not_understood = rows.iter().find(|row| row.is_read == 0).map(|row| row.ended_us);
     let mut stops = Vec::new();
     let mut lacks_one = false;
     for table in tables {
-        let row = about(table);
+        let row = [about(table), about("")].into_iter().flatten().max_by_key(|row| row.ended_us);
         if not_understood.is_some_and(|at| row.is_none_or(|row| row.ended_us <= at)) {
             lacks_one = true;
         } else if let Some(row) = row.filter(|row| row.is_stop != 0) {
-            let stop = row.stop(database);
+            let stop = row.stop(database, table);
             lacks_one |= stop.is_none();
             stops.extend(stop);
         }
