@@ -38,8 +38,8 @@ pub trait CountedStatements {
     /// How much of each kind of work these counters show. Every statement has the same kinds in the same order.
     fn work(&self, totals: &[StatementCounter]) -> Vec<f64>;
     fn limits(&self) -> ListLimits;
-    /// For each kind of work, how many of the listed statements that did most of it lead the read. For a server that
-    /// counts its statements without their SQL, they are the ones whose SQL goes with the read if somebody knows it.
+    /// For each kind of work, how many of the listed statements that did most of it lead the read. The counters name a
+    /// statement only by its ID, and the SQL of these goes with the read if somebody knows it.
     fn leading_places(&self) -> &'static [usize] {
         &[]
     }

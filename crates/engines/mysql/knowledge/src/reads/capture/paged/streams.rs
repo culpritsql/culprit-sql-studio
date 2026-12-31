@@ -392,6 +392,12 @@ impl PagedRead {
             return list.statement(schema).map(Some);
         }
         let (recipe, way) = (source.recipe, source.way);
+        if let Some((layout, digests)) = self.layout.as_ref().zip(self.digests.as_ref())
+            && digests.texts.are_asked_for()
+        {
+            let database = recipe.database(&self.metadata()?.connection)?;
+            return Ok(digests.texts.statement(layout, database));
+        }
         self.statement(recipe, held, way).map(Some)
     }
 
@@ -417,7 +423,7 @@ impl PagedRead {
         let records = match recipe {
             Recipe::Statements => {
                 let (layout, read) = self.layout.as_ref().zip(self.digests.as_mut()).ok_or_else(native::invalid)?;
-                read.counters(&rows, last, layout, database)?
+                read.records(&rows, last, layout, database, grammar)?
             }
             Recipe::Catalog(_) => source.objects(rows, last, database, &self.budget)?,
             Recipe::Operational(_) => source.operational(rows, meta, &self.budget)?,
@@ -430,8 +436,18 @@ impl PagedRead {
 
     /// A permission refusal or a time limit can leave a source unavailable only where its declaration allows it. Says
     /// whether that was the last statement.
-    pub fn finish_stream(&mut self, result: Result<()>, took: Took) -> Result<bool> {
-        self.streams.as_mut().ok_or_else(native::invalid)?.finish(result, took, &self.budget)
+    pub fn finish_stream(&mut self, mut result: Result<()>, took: Took) -> Result<bool> {
+        let streams = self.streams.as_mut().ok_or_else(native::invalid)?;
+        if let Some(digests) = &mut self.digests {
+            if digests.texts.are_asked_for() {
+                // If the server is gone, the recheck at the end finds out.
+                digests.texts.end(std::mem::replace(&mut result, Ok(())));
+            } else if result.is_ok() && digests.asks_for_texts() {
+                streams.active()?.is_open = false;
+                return Ok(false);
+            }
+        }
+        streams.finish(result, took, &self.budget)
     }
 
     pub(super) fn completed_scopes(&mut self) -> Result<Vec<SnapshotScope>> {

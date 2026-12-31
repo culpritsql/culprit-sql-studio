@@ -24,6 +24,7 @@ use culprit_protocol::{
 use std::{sync::Arc, time::Duration};
 
 mod context;
+pub(super) mod digest_texts;
 mod digests;
 mod folded_tables;
 mod joined;
@@ -135,6 +136,9 @@ impl Recipe {
                 block.samples.iter().all(|sample| crate::digest_history::matches_schema(&sample.identity, database))
             }
             (Self::Statements, MysqlSnapshotRow::StatementPopulation(_)) => true,
+            (Self::Statements, MysqlSnapshotRow::ShownStatements(digests)) => {
+                digests.iter().all(|digest| crate::digest_history::matches_schema(&digest.identity, database))
+            }
             (Self::Definitions, MysqlSnapshotRow::StatementDefinition(definition)) => {
                 crate::digest_history::matches_schema(&definition.identity, database)
             }

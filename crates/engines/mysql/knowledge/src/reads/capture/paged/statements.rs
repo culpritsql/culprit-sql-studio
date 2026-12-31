@@ -1,8 +1,8 @@
 //! What a paged read sends: the context of the server, the digest layout where it needs one, then its sources in order.
-use super::{Recipe, folded_tables::FoldedTables, table_list, unopened};
+use super::{Recipe, digest_texts::MAX_TEXT_BYTES, folded_tables::FoldedTables, table_list, unopened};
 use crate::{
     catalog::{HeldTables, WARNINGS_SQL},
-    digest_history::{DigestList, DigestOverview, LeastWork},
+    digest_history::{DigestList, DigestOverview, LEADING_PLACES, LeastWork},
     instance,
     read_request::{ReadDeclaration, ReadKind},
     reads::{
@@ -61,6 +61,9 @@ pub(in crate::reads::capture) fn declared(read: &ReadDeclaration, server: Server
                     statements.push(send(None, *held, way)?);
                 }
             }
+        }
+        if *recipe == Recipe::Statements {
+            statements.push(layout.texts_query(LEADING_PLACES.iter().sum(), MAX_TEXT_BYTES));
         }
         if matches!(recipe, Recipe::Catalog(_)) && unopened::only_warns(server.flavor, server.version) {
             statements.push(WARNINGS_SQL.into());

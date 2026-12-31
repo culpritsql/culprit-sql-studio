@@ -1,4 +1,5 @@
-//! Digest layout is discovered once; counters never fetch statement bodies or application samples.
+//! Digest layout is discovered once. No read of the counters asks for the sample that a server keeps of a statement, because it
+//! has the values.
 use super::*;
 use crate::reads::session::Value;
 use crate::{
@@ -97,6 +98,9 @@ impl Layout {
     pub fn definitions_query(&self, list: &DigestList, limit: u32, sql_limit: usize) -> Result<String> {
         self.require()?;
         Ok(workload::statement_definitions_query(&self.columns, list, limit, sql_limit))
+    }
+    pub fn texts_query(&self, digests: usize, sql_limit: usize) -> String {
+        workload::statement_texts_query(&self.columns, digests, sql_limit)
     }
     /// One pass through the digests of all schemas.
     pub async fn overview<R: QueryRead>(&self, reader: &mut R, database: &str) -> Result<DigestOverview> {

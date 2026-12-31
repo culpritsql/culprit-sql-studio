@@ -234,6 +234,9 @@ pub struct CountedDigests;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct DigestEntry([u8; 32]);
 
+/// For each kind of work, how many of the listed digests bring their SQL. An incident names one of them, and a digest that
+/// opens one did much of its kind.
+pub(crate) const LEADING_PLACES: [usize; KINDS] = [20, 5, 5, 5, 5, 5];
 const PLACES_OF_OTHER_WORK: usize = 20;
 const PLACES_BY_TIME: usize = 600 - (KINDS - 1) * PLACES_OF_OTHER_WORK;
 
@@ -270,6 +273,10 @@ impl CountedStatements for CountedDigests {
 
     fn limits(&self) -> ListLimits {
         LIMITS
+    }
+
+    fn leading_places(&self) -> &'static [usize] {
+        &LEADING_PLACES
     }
 }
 

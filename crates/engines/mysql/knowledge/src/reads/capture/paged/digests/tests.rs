@@ -1,5 +1,8 @@
 use super::*;
-use crate::reads::{Flavor, native::activity::test_support, session::Value, testing::complete};
+use crate::digest_history::DigestDefinition;
+use crate::reads::{
+    Flavor, capture::paged::Statement, native::activity::test_support, session::Value, testing::complete,
+};
 use culprit_check_kit::statement_changes::places;
 use culprit_model::{
     DatabaseIdentity,
@@ -33,6 +36,8 @@ struct Server {
     took: Duration,
     at: &'static str,
     version: &'static str,
+    /// How many more columns each text names.
+    columns: usize,
     sent: Vec<String>,
 }
 
@@ -46,6 +51,7 @@ impl Server {
             took: Duration::from_millis(1),
             at: "2020-01-01T06:00:00Z",
             version: "8.4.0",
+            columns: 0,
             sent: vec![],
         }
     }
@@ -92,6 +98,21 @@ impl Server {
         let mut row: Vec<_> = kinds.collect();
         row.push(("took_us".into(), self.took.as_micros().to_string().into()));
         Rec::from_values(row.iter().map(|(name, value)| (name.as_str(), value.clone())).collect())
+    }
+
+    /// The texts of these digests. The server answers in the order of its own table.
+    fn texts(&self, statement: &Statement) -> Vec<Rec> {
+        let [schema, digests @ ..] = statement.parameters.as_slice() else { panic!("the schema comes first") };
+        assert_eq!((schema, digests.len()), (&Value::from("shop"), statement.row_limit));
+        assert!(statement.sql.contains("DIGEST_TEXT") && !statement.sql.contains("SAMPLE"), "a sample has the values");
+        let asked = |at: &usize| digests.contains(&Value::from(format!("{at:032x}")));
+        let text = |at: usize| {
+            let more = ", `more`".repeat(self.columns);
+            let text = format!("SELECT `column_{at}`{more} FROM `orders` WHERE `id` = ?");
+            let bytes = text.len() as u64;
+            self.row(at).with_fields(&[("sql_text", text.into()), ("source_text_bytes", bytes.into())])
+        };
+        (0..self.digests.len()).filter(asked).map(text).collect()
     }
 
     fn list(&self, sql: &str) -> Vec<Rec> {
@@ -159,8 +180,17 @@ fn metadata(server: &Server) -> Metadata {
 }
 
 fn open(server: &mut Server, recipe: Recipe, earlier: Option<&EarlierDigests>) -> DigestRead {
+    open_within(&BUDGET, server, recipe, earlier)
+}
+
+fn open_within(
+    budget: &CollectionBudget,
+    server: &mut Server,
+    recipe: Recipe,
+    earlier: Option<&EarlierDigests>,
+) -> DigestRead {
     let meta = metadata(server);
-    complete(DigestRead::open(server, recipe, &meta, &layout(), &BUDGET, earlier)).unwrap()
+    complete(DigestRead::open(server, recipe, &meta, &layout(), budget, earlier)).unwrap()
 }
 
 /// `between` is what happens on the server from the list to the end of the read.
@@ -178,7 +208,7 @@ fn read_while(
     let (mut listed, mut before, mut all) = (vec![], vec![], None);
     let half = rows.len() / 2;
     for (rows, last) in [(&rows[..half], false), (&rows[half..], true)] {
-        for record in read.counters(rows, last, &layout, "shop")? {
+        for record in read.records(rows, last, &layout, "shop", culprit_mysql_portable::PROFILE.grammar())? {
             match record {
                 MysqlSnapshotRow::StatementCounters(block) => {
                     listed.extend(block.samples);
@@ -234,6 +264,74 @@ fn a_schema_with_more_digests_than_places_brings_the_first_ones_of_every_kind_of
     assert_eq!(time.total, MeasurementValue::Real(sums[1] as f64));
     let calls = &chosen.all.totals.iter().find(|total| total.unit == RuntimeMetricUnit::Count).unwrap().total;
     assert_eq!(*calls, MeasurementValue::count(sums[0]));
+}
+
+/// The digests whose SQL a read brings, and their texts. `between` happens on the server after it has sent the list.
+fn shown(server: &mut Server, between: impl FnOnce(&mut Server)) -> (Vec<usize>, Vec<String>) {
+    let (layout, grammar) = (layout(), culprit_mysql_portable::PROFILE.grammar());
+    let mut read = open_within(&STANDARD, server, Recipe::Statements, None);
+    assert!(read.texts.statement(&layout, "shop").is_none(), "nobody knows yet which digests lead");
+    let rows = server.list(&layout.counters_query(read.list(), read.row_limit()).unwrap());
+    read.count(&rows).unwrap();
+    read.records(&rows, true, &layout, "shop", grammar).unwrap();
+    assert!(read.asks_for_texts() && !read.asks_for_texts(), "it asks once");
+    between(server);
+    let statement = read.texts.statement(&layout, "shop").unwrap();
+    let rows = server.texts(&statement);
+    read.count(&rows).unwrap();
+    let (first, second) = rows.split_at(rows.len() / 2);
+    assert!(read.records(first, false, &layout, "shop", grammar).unwrap().is_empty());
+    let records = read.records(second, true, &layout, "shop", grammar).unwrap();
+    read.texts.end(Ok(()));
+    assert!(read.texts.unread().is_none() && !read.asks_for_texts());
+    let digests = match records.as_slice() {
+        [] => vec![],
+        [MysqlSnapshotRow::ShownStatements(digests)] => digests.clone(),
+        _ => panic!("one record"),
+    };
+    let at = |digest: &DigestDefinition| usize::from_str_radix(&digest.identity.query_id, 16).unwrap();
+    let text = |digest: &DigestDefinition| digest.sql.whole_text().unwrap().to_owned();
+    (digests.iter().map(at).collect(), digests.iter().map(text).collect())
+}
+
+/// The counters open the incidents, and the other texts still say which statements those are.
+#[test]
+fn a_text_that_cannot_be_read_costs_nothing_but_itself() {
+    let (layout, grammar) = (layout(), culprit_mysql_portable::PROFILE.grammar());
+    let mut server = Server::with(3);
+    let mut read = open_within(&STANDARD, &mut server, Recipe::Statements, None);
+    let rows = server.list(&layout.counters_query(read.list(), read.row_limit()).unwrap());
+    read.count(&rows).unwrap();
+    read.records(&rows, true, &layout, "shop", grammar).unwrap();
+    assert!(read.asks_for_texts());
+    let mut rows = server.texts(&read.texts.statement(&layout, "shop").unwrap());
+    let all = rows.len();
+    rows[0] = rows[0].with_fields(&[("digest", Value::Null)]);
+    let records = read.records(&rows, true, &layout, "shop", grammar).unwrap();
+    let [MysqlSnapshotRow::ShownStatements(digests)] = records.as_slice() else { panic!("one record") };
+    assert_eq!(digests.len(), all - 1);
+    read.texts.end(Ok(()));
+    assert!(read.texts.unread().is_some(), "nobody would know that one is missing");
+}
+
+#[test]
+fn the_digests_that_did_most_bring_their_sql_and_the_first_ones_come_first() {
+    let mut server = Server::with(0);
+    server.digests = (1..=40).map(|work| [work, work, 0, 0, 0, 0, 0]).collect();
+    // It took nearly no time, but it failed.
+    server.digests[3][6] = 7;
+    let (digests, texts) = shown(&mut server, |_| {});
+    assert_eq!(digests, (20..40).rev().chain([3]).collect::<Vec<_>>());
+    assert_eq!(texts[0], "SELECT `column_39` FROM `orders` WHERE `id` = ?");
+    // A record carries 32 KB of them.
+    server.columns = 2_000;
+    assert_eq!(shown(&mut server, |_| {}).0, [39, 38]);
+}
+
+#[test]
+fn a_digest_that_began_anew_after_the_list_gives_its_text_to_no_other_entry() {
+    let mut server = Server::with(3);
+    assert_eq!(shown(&mut server, |server| server.began += 1_000_000).0, [0; 0]);
 }
 
 #[test]

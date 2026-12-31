@@ -33,7 +33,9 @@ use culprit_mysql_knowledge::{
 use culprit_mysql_knowledge::{
     capture_dataset::MysqlCaptureDataset as MysqlDataset, jobs::SOURCE as MYSQL_SCHEDULED_EVENTS_SOURCE,
 };
-use culprit_protocol::{PageBinding, SettingsBinding, SnapshotRecord, SourcePartition, StatementPopulation};
+use culprit_protocol::{
+    PageBinding, SettingsBinding, ShownStatements, SnapshotRecord, SourcePartition, StatementPopulation,
+};
 
 const MEMBER_LOG: SourceReadQuestion = SourceReadQuestion::Mysql(MysqlQuestion::GroupMemberLog);
 
@@ -209,6 +211,14 @@ fn bind_mysql_snapshot_row(
             source,
             StatementPopulation::KEY,
             ObservationBody::StatementPopulation(all),
+        ))),
+        MysqlSnapshotRow::ShownStatements(digests) => Ok(TelemetryRecord::Operational(Observation::sample(
+            source,
+            ShownStatements::KEY,
+            ObservationBody::ShownStatements(Box::new(culprit_mysql_knowledge::digest_history::shown(
+                digests,
+                description,
+            )?)),
         ))),
         MysqlSnapshotRow::StatementDefinition(row) => {
             Ok(TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord::new(

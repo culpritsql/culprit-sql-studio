@@ -84,6 +84,15 @@ impl DigestDefinition {
     }
 }
 
+/// The SQL of the digests that lead a read of the counters, as the record beside them.
+pub fn shown(
+    digests: Vec<DigestDefinition>,
+    source: &impl culprit_protocol::query_definitions::DefinitionSource,
+) -> Result<culprit_protocol::ShownStatements> {
+    let definitions = digests.into_iter().map(|digest| digest.bind(source)).collect::<Result<_>>()?;
+    Ok(culprit_protocol::ShownStatements { scope: culprit_model::MeasurementScope::Database, definitions })
+}
+
 /// Projection, choice and replay must agree on every identity and unit.
 #[derive(Clone, Copy)]
 pub(super) enum DigestCounter {

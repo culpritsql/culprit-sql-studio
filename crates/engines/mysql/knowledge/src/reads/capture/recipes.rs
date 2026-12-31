@@ -72,7 +72,7 @@ reads! {
     "mysql.blocking", 5, Investigation, [ReadKind::Blocking], Approved::EVERY, blocking::bounded_budget, rights::EVERY_SESSION, statements::blocking;
     "mysql.metadata-lock-context", 5, Investigation, [ReadKind::MetadataLocks], Approved::EVERY, blocking::metadata_budget, rights::EVERY_SESSION, statements::metadata_locks;
     "mysql.deadlock-history", 3, Baseline, [ReadKind::DeadlockHistory], Approved::EVERY, DeadlockHistory::budget, rights::PROCESS, statements::deadlocks;
-    "mysql.statement-counters", 3, Baseline, [Snapshot(StatementCounters)], Approved::NONE, paged::ordinary_budget, rights::INSTRUMENTS, paged::statements::declared;
+    "mysql.statement-counters", 4, Baseline, [Snapshot(StatementCounters)], Approved::NONE, paged::ordinary_budget, rights::INSTRUMENTS, paged::statements::declared;
     "mysql.operational", 7, Baseline, [Snapshot(Operational)], Approved::EVERY, paged::ordinary_budget, rights::COUNTERS, paged::statements::declared;
     "mysql.replication", 2, Baseline, [Snapshot(Replication)], Approved::EVERY, paged::ordinary_budget, rights::REPLICATION, paged::statements::declared;
     "mysql.settings", 2, Baseline, [Snapshot(Settings)], Approved::EVERY, settings_profile::bounded_budget, rights::OPEN, paged::statements::declared;

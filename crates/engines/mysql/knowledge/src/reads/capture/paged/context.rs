@@ -146,9 +146,11 @@ impl PagedRead {
             unchanged &= *layout == final_layout;
             let (same_digests, lacks) = self.close_digests(reader).await?;
             unchanged &= same_digests;
+            let without_texts = self.digests.as_ref().and_then(|digests| digests.texts.unread());
             for scope in &mut scopes {
-                if let SnapshotScope::Available { part, .. } = scope {
+                if let SnapshotScope::Available { part, unread_texts, .. } = scope {
                     part.clone_from(&lacks);
+                    *unread_texts = without_texts.cloned();
                 }
             }
         }

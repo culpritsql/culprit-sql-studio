@@ -23,7 +23,7 @@ use culprit_model::{
     workload::{family::RecordedInterval, heavy::HeavyStatement, share::RecognizedStatements},
 };
 use culprit_protocol::{
-    CountedHistory,
+    CountedHistory, CountedStatements, StatementObservation,
     blocking::{SeenWait, SeenWaits},
     derived_diagnosis::{
         DerivedFindingScope,
@@ -195,6 +195,20 @@ fn recognized(original: &NativeProjection<'_>, engine: Engine, polls: &[SeenWait
     Ok(LaterHistory::of(engine, original)?.map(|history| history.recognize(polls)).unwrap_or_default())
 }
 
+/// The SQL that a read has beside the counters of this statement.
+fn shown_text(original: &NativeProjection<'_>, counted: &NativeQueryIdentity) -> Result<DefinitionPayload> {
+    for record in original.records() {
+        if let TelemetryRecord::Operational(observation) = &record.row().record
+            && let Some(CountedStatements::Shown(shown)) = observation.counted_statements()
+            && let Some(definition) = shown.definitions.iter().find(|definition| definition.identity == *counted)
+        {
+            let is_own = SourceObservation::accepts_shown_statements(original.source(), shown)?;
+            return is_own.then(|| definition.sql.clone()).ok_or_else(|| locate_error!(invalid()));
+        }
+    }
+    Ok(DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected })
+}
+
 /// `None` for a row that names no statement. A row of the activity names a request, which the first reading shows. A row
 /// can have the counters of several statements, and then `affected` says which one is meant.
 pub fn from_record(
@@ -215,7 +229,7 @@ pub fn from_record(
             let Some(sample) = sample.map(|point| point.sample()) else { return Ok(None) };
             let statement = DerivedStatement {
                 identity: Some(DerivedStatementIdentity::StatementCounters(sample.identity.clone())),
-                ..DerivedStatement::new(DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected })
+                ..DerivedStatement::new(shown_text(original, &sample.identity)?)
             };
             let when = DerivedWhen::look(sample.observed_at.canonical());
             Ok(Some(DerivedParticipant::without_session(statement, when, None, original.reference(position)?)))

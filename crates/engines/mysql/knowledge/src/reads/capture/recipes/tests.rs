@@ -12,6 +12,7 @@ use crate::{
     lock_capture::{self, RowLockList, SelectedLockFamily},
     member_log::MemberLogRequest,
     operations::GROUP_LAYOUT,
+    paged_capture::MysqlSettingsFrame,
     read_request::BlockingRequest,
     reads::{
         capture::{
@@ -41,7 +42,8 @@ use crate::{
 };
 use culprit_model::{Counter, Error, ErrorCode, plan::DefinitionPayload};
 use culprit_protocol::{
-    CollectionStop, LocalResourceReadScope, NativeReadContext, QueryAllowance, SourceShutdown,
+    CollectionStop, LocalResourceReadScope, NativeReadContext, QueryAllowance, SnapshotRecheck, SnapshotScope,
+    SourceShutdown,
     activity::{
         ActivityBlockingStatus, ActivityWaitOwner, AnswerPart, MissingPart, MissingReason, PreviousRequest,
         TransactionWaitOwner,
@@ -421,6 +423,8 @@ impl Session {
             ("schema_name".into(), "shop".into()),
             ("digest".into(), "0123456789abcdef0123456789abcdef".into()),
             ("observed_at".into(), self.now().into()),
+            ("sql_text".into(), "SELECT `name` FROM `orders` WHERE `id` = ?".into()),
+            ("source_text_bytes".into(), 42u64.into()),
         ]);
         vec![Rec::from_values(
             row.iter().map(|(name, value): &(String, Value)| (name.as_str(), value.clone())).collect(),
@@ -587,38 +591,68 @@ async fn run(read: &ReadDeclaration, session: &mut Session, host: &Host) -> Resu
         ReadKind::Instance(InstanceRead::ThreadPool) => instance::<ThreadPool>(session, host, &budget).await,
         ReadKind::Snapshot(kind) => {
             let mut earlier = None;
-            let took = Took { statement: Duration::from_millis(1), read: Duration::from_millis(10) };
             for reads in 0..if matches!(kind, StatementCounters) { 2 } else { 1 } {
                 session.reads = reads;
                 session.allowance.renew(allowed(read));
                 let mut paged = PagedRead::new(kind, &budget).after(earlier);
-                paged.describe(session, host).await?;
-                paged.begin()?;
-                loop {
-                    let statement = paged.next_statement()?.ok_or_else(crate::invalid)?;
-                    session.send(&statement.sql, &statement.parameters)?;
-                    let sql = &statement.sql;
-                    let rows = match sql {
-                        _ if sql.contains(" AS took_us") => session.digests(),
-                        _ if sql.contains(crate::catalog::TABLE_NAMES) => session.tables(),
-                        _ if sql.contains(" AS surely") && host.left_out => {
-                            vec![named("id", Value::Null).with_fields(&[("row_waits_now", 1_500u64.into())])]
-                        }
-                        _ if sql == lock_capture::LATEST_INNODB_STATUS_SQL => actor::status("MariaDB", &[]),
-                        _ => vec![],
-                    };
-                    paged.decode(rows, true, host.owner().grammar())?;
-                    let is_refused = host.hides_held && FROM_INSTRUMENTS.iter().any(|name| sql.contains(name));
-                    let denied = || Err(Error::new(ErrorCode::PermissionDenied, "SELECT command denied"));
-                    if paged.finish_stream(if is_refused { denied() } else { Ok(()) }, took)? {
-                        break;
-                    }
-                }
-                verified(Ok(paged.recheck(session, host).await?.unchanged))?;
+                let is_refused = |sql: &str| host.hides_held && FROM_INSTRUMENTS.iter().any(|name| sql.contains(name));
+                verified(Ok(pages(&mut paged, session, host, is_refused).await?.unchanged))?;
                 earlier = paged.remembered();
             }
             Ok(())
         }
+    }
+}
+
+/// The driver's part of a read in pages. The server refuses some of its statements.
+async fn pages(
+    paged: &mut PagedRead,
+    session: &mut Session,
+    host: &Host,
+    is_refused: impl Fn(&str) -> bool,
+) -> Result<SnapshotRecheck<MysqlSettingsFrame>> {
+    let took = Took { statement: Duration::from_millis(1), read: Duration::from_millis(10) };
+    paged.describe(session, host).await?;
+    paged.begin()?;
+    loop {
+        let statement = paged.next_statement()?.ok_or_else(crate::invalid)?;
+        session.send(&statement.sql, &statement.parameters)?;
+        let sql = &statement.sql;
+        let rows = match sql {
+            _ if is_refused(sql) => vec![],
+            _ if sql.contains(" AS took_us") => session.digests(),
+            _ if sql.contains(crate::catalog::TABLE_NAMES) => session.tables(),
+            _ if sql.contains(" AS surely") && host.left_out => {
+                vec![named("id", Value::Null).with_fields(&[("row_waits_now", 1_500u64.into())])]
+            }
+            _ if sql == lock_capture::LATEST_INNODB_STATUS_SQL => actor::status("MariaDB", &[]),
+            _ => vec![],
+        };
+        paged.decode(rows, true, host.owner().grammar())?;
+        let denied = || Err(Error::new(ErrorCode::PermissionDenied, "SELECT command denied"));
+        if paged.finish_stream(if is_refused(sql) { denied() } else { Ok(()) }, took)? {
+            return paged.recheck(session, host).await;
+        }
+    }
+}
+
+/// Nobody could compare the next read with this one if it were lost.
+#[test]
+fn a_read_of_the_counters_is_whole_without_the_sql_of_its_statements_and_says_why_it_has_none() {
+    let host = Host { version: VERSIONS[0], instrumented: true, ..Default::default() };
+    for is_refused in [false, true] {
+        let mut session = Session::within(host, 128);
+        let mut paged = PagedRead::new(StatementCounters, &CollectionBudget::ordinary_read());
+        let texts = |sql: &str| is_refused && sql.contains(" AND DIGEST IN (");
+        let read = complete(pages(&mut paged, &mut session, &host, texts)).unwrap();
+        let [SnapshotScope::Available { failure: None, part: None, unread_texts, .. }] = read.scopes.as_slice() else {
+            panic!("the counters are there")
+        };
+        assert_eq!(unread_texts.is_some(), is_refused, "{unread_texts:?}");
+        assert!(read.unchanged && paged.remembered().is_some());
+        let asked = session.sent.iter().filter(|sql| sql.contains("DIGEST_TEXT")).collect::<Vec<_>>();
+        let [asked] = asked.as_slice() else { panic!("the texts are asked for once: {asked:?}") };
+        assert!(asked.contains("DIGEST IN (?) LIMIT 1"), "only for the statements that did something: {asked}");
     }
 }
 

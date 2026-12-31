@@ -3,8 +3,9 @@ import type { MeasurementScope } from "./MeasurementScope";
 import type { QueryDefinition } from "./QueryDefinition";
 
 /**
- * Next to the counters of a read, for a server that counts its statements by an ID without their SQL. Sessions have shown
- * it before the read, and only the ID connects the two. A listed statement that isn't here has none that anybody knows.
+ * Next to the counters of a read, which name each statement only by its ID. Sessions have shown the SQL before the read, or
+ * the server has said it after the counters. Only the ID connects the two. A listed statement that isn't here has no SQL
+ * that anybody knows, or it didn't lead the read.
  */
 export type ShownStatements = { 
 /**

@@ -9,7 +9,8 @@ use crate::{
     searched::is_searched_for_incidents,
 };
 use culprit_core::telemetry::{
-    CollectionRequest, CollectionSelection, CounterIncidentInterval, DiagnosticEpisode, TelemetrySource,
+    CollectionRequest, CollectionSelection, CounterIncidentInterval, DiagnosticEpisode, ExportedRecord,
+    TelemetryRecord, TelemetrySource,
 };
 use culprit_model::{Engine, ErrorCode, Result, SharedResourceIdentity, SharedResourceKind};
 use culprit_mysql_knowledge::{
@@ -42,8 +43,8 @@ use culprit_mysql_knowledge::{
 use culprit_native_collector::collector::analytical::test_support::native_capture::OwnedCaptures;
 use culprit_portable_roster::{builtin_roster, engine_ids};
 use culprit_protocol::{
-    CollectionBudget, CollectionSubject, NativeReadContext, SnapshotRecheck, SnapshotRecord, SourcePartition,
-    SourceShutdown, list_parts::Took, read_metrics::ClientReadMetrics,
+    CollectionBudget, CollectionSubject, CountedStatements, NativeReadContext, SnapshotRecheck, SnapshotRecord,
+    SourcePartition, SourceShutdown, StatementObservation, list_parts::Took, read_metrics::ClientReadMetrics,
 };
 use culprit_read::{
     FrozenSource, LastRead, NativeFrozenCapture, NativePagedCapture, ReadBatch, ReadMetricsRecorder, ReadProgress,
@@ -388,6 +389,34 @@ async fn opened(declared: &'static ReadDeclaration, host: Host) -> Result<Vec<Di
         }
     }
     captures.incidents("replay", request.subject).await
+}
+
+/// Without it, nobody could tell which statement an incident is about.
+#[tokio::test]
+async fn the_counters_bring_the_sql_of_the_statements_that_did_most() {
+    let declared = DECLARED.iter().find(|declared| declared.id == "mysql.statement-counters").unwrap();
+    for version in VERSIONS {
+        let server = Server { version, is_replica: false, troubles: Troubles::Every };
+        let (request, mut captures) = (request(declared, &server), OwnedCaptures::new().unwrap());
+        let reads = Reads { host: Host { server, is_approved: false }, kind: declared.kind, last: LastRead::default() };
+        for number in 0..2 {
+            let source = |request: &CollectionRequest| open(&reads, number, request);
+            let captured = captured(&mut captures, "replay", request.clone(), source).await.unwrap();
+            let texts: BTreeSet<_> = captured.records.iter().filter_map(shown).flatten().collect();
+            let expected = [
+                "INSERT INTO `orders` ( `id` , `name` ) VALUES (...)",
+                "SELECT `name` FROM `orders` WHERE `id` = ?",
+                "UPDATE `orders` SET `state` = ? WHERE `id` = ?",
+            ];
+            assert_eq!(texts, expected.map(String::from).into(), "read {number} of {version}");
+        }
+    }
+}
+
+fn shown(row: &ExportedRecord) -> Option<Vec<String>> {
+    let TelemetryRecord::Operational(row) = &row.record else { return None };
+    let CountedStatements::Shown(shown) = row.counted_statements()? else { return None };
+    Some(shown.definitions.iter().map(|one| one.sql.whole_text().unwrap().to_owned()).collect())
 }
 
 fn kinds_of(incidents: &[DiagnosticEpisode]) -> BTreeSet<&'static str> {

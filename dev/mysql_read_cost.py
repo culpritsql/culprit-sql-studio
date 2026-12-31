@@ -487,10 +487,19 @@ SET GLOBAL innodb_lock_wait_timeout = 1000000;""")
         failed = [self.client("SELECT 1 AS always_fails FROM hot WHERE id = (SELECT id FROM hot);").returncode for _ in range(FAILED_RUNS)]
         if not all(failed):
             raise RuntimeError("the statement that always fails has not failed")
-        with ThreadPoolExecutor(HEAVY_RUNS) as sessions:
-            for _ in sessions.map(self.sql, [f"SELECT SLEEP({HEAVY_SECONDS}) AS is_heavy;"] * HEAVY_RUNS):
-                pass
+        self.run_the_heavy_statement()
         self.refuse_connections()
+
+    def run_the_heavy_statement(self):
+        """The server doesn't lock its counters, so it can lose one of two runs that end at the same moment. One session begins after the other."""
+        def run(place):
+            time.sleep(place * 0.25)
+            self.sql(f"SELECT SLEEP({HEAVY_SECONDS}) AS is_heavy;")
+        with ThreadPoolExecutor(HEAVY_RUNS) as sessions:
+            list(sessions.map(run, range(HEAVY_RUNS)))
+        counted = self.number("SELECT COALESCE(MAX(COUNT_STAR), 0) FROM performance_schema.events_statements_summary_by_digest WHERE DIGEST_TEXT LIKE 'SELECT `SLEEP` (?) AS `is_heavy`%';")
+        if counted != HEAVY_RUNS:
+            raise RuntimeError(f"the server counts only {counted} of the {HEAVY_RUNS} runs of the heavy statement, so no read can show them")
 
     def refuse_connections(self):
         """An administrator has a place beside the last one. No server goes below ten places."""

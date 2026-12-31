@@ -191,12 +191,9 @@ pub fn decode_statement_consumers(rows: &[impl crate::reads::NativeEvidenceRow])
     })
 }
 
-pub(crate) fn statement_definitions_query(
-    available: &BTreeSet<String>,
-    list: &DigestList,
-    max_rows: u32,
-    sql_limit: usize,
-) -> String {
+/// What tells an entry from the others, and its SQL if it isn't longer than this. The server has put a mark in place of each
+/// value. Its column with a sample of the statement has the values, so nobody reads that one here.
+fn definition_columns(available: &BTreeSet<String>, sql_limit: usize) -> String {
     let mut columns = vec![
         "DIGEST AS digest".to_owned(),
         "SCHEMA_NAME AS schema_name".into(),
@@ -209,8 +206,26 @@ pub(crate) fn statement_definitions_query(
     columns
         .push(format!("CASE WHEN OCTET_LENGTH(DIGEST_TEXT)<={sql_limit} THEN DIGEST_TEXT ELSE NULL END AS sql_text"));
     columns.push("OCTET_LENGTH(DIGEST_TEXT) AS source_text_bytes".into());
-    let list = list.clause(available, max_rows);
-    format!("SELECT {} FROM {SUMMARY} WHERE {EXECUTED_DIGEST}{list}", columns.join(","))
+    columns.join(",")
+}
+
+pub(crate) fn statement_definitions_query(
+    available: &BTreeSet<String>,
+    list: &DigestList,
+    max_rows: u32,
+    sql_limit: usize,
+) -> String {
+    let (columns, list) = (definition_columns(available, sql_limit), list.clause(available, max_rows));
+    format!("SELECT {columns} FROM {SUMMARY} WHERE {EXECUTED_DIGEST}{list}")
+}
+
+/// Bind the schema, then this many digests.
+pub(crate) fn statement_texts_query(available: &BTreeSet<String>, digests: usize, sql_limit: usize) -> String {
+    let (columns, marks) = (definition_columns(available, sql_limit), vec!["?"; digests].join(","));
+    format!(
+        "/* culprit */ SELECT {columns},CAST(GREATEST({TOOK},0) AS UNSIGNED) AS took_us FROM {SUMMARY} \
+         WHERE {EXECUTED_DIGEST} AND DIGEST IN ({marks}) LIMIT {digests}"
+    )
 }
 
 /// Caller must have validated `statement` as a single statement for the engine grammar.

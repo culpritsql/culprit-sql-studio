@@ -25,9 +25,9 @@ mod choice;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) use choice::KINDS;
 pub use choice::{CountedDigests, DigestEntry, DigestList, DigestOverview, LIMITS, LeastWork};
-pub(crate) use choice::{TOOK, counting_since, took_until_the_last};
+pub(crate) use choice::{LEADING_PLACES, TOOK, counting_since, took_until_the_last};
 mod reading;
-pub use reading::{DigestDefinition, LOCK_TIME_METRIC};
+pub use reading::{DigestDefinition, LOCK_TIME_METRIC, shown};
 mod report;
 pub const MYSQL_DIGEST_CAPTURE: &str = "mysql-performance_schema.events_statements_summary_by_digest";
 

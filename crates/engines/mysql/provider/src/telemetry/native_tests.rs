@@ -35,6 +35,7 @@ use culprit_read::FrozenStream;
 mod application_locks;
 mod client_waits;
 mod innodb_waits;
+mod leading_texts;
 mod left_behind;
 mod live_plan;
 mod lock_events;
