@@ -1,4 +1,4 @@
-use super::{has_room_for, of_finding, of_recorded_work};
+use super::{has_room_for, of_a_record, of_finding, of_recorded_work};
 use crate::{
     blocking::made_up_engine::{self, ANYBODY},
     case::{CaseExplanation, JudgedExplanation, Originals, Role, Status, words},
@@ -6,6 +6,7 @@ use crate::{
     work_share::{WorkShareDiagnosis, room::make_room},
 };
 use culprit_check_kit::{
+    own_conditions::MeantStatement,
     share_score,
     test_support::{ScanFixture, findings, unworded_finding},
     who,
@@ -340,6 +341,19 @@ fn a_statement_with_many_plans_lists_fewer_of_them_and_keeps_its_text() {
     assert!(finding.summary.ends_with(missing), "{}", finding.summary);
     assert_eq!(said(&incident.explanation.limitations), missing);
     assert_eq!(incident.explanation.participants, judged(&finding, Some(definition("41"))).participants);
+}
+
+/// Some servers have the text in the record itself. Then the incident lists that row once.
+#[test]
+fn a_recorded_statement_lists_the_row_of_its_text_beside_its_record() {
+    let evidence = |text_in: DiagnosticEvidenceRef| {
+        let DefinedQuery { identity, sql, .. } = definition("41");
+        let named = MeantStatement { identity, part: QueryPart::HadTheTrouble, text: Some((0, sql)) };
+        of_a_record(named, measured(), Some(text_in), None, hour()).unwrap().evidence
+    };
+    let another = definition("41").reference;
+    assert_eq!(evidence(another.clone()), [measured(), another]);
+    assert_eq!(evidence(measured()), [measured()]);
 }
 
 /// The lock-time check looks at the waits, whatever part of the time they are.

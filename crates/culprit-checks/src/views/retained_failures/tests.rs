@@ -58,6 +58,9 @@ fn a_log_is_explained_only_when_it_agrees_with_its_read() {
     let said = |kept| report(&Log { kept, valid: true }, SourceState::Collected).unwrap().summary;
     assert_eq!(said(0), t!("view.native_failures.summary.empty"));
     assert_ne!(said(1), said(0));
+    let part = report(&Log { kept: 2, valid: true }, SourceState::Partial).unwrap().summary;
+    assert_eq!(part, t!("view.native_failures.summary.part", n = 2, count = "2"));
+    assert_ne!(part, said(2));
 }
 
 /// The incident takes the words of its own event, and names a statement or a client only when the log had one.

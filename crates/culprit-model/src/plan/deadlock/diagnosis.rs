@@ -4,6 +4,8 @@ use super::{Deadlock, DeadlockPattern, DeadlockProcess, DeadlockResource};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod advice;
+#[cfg(test)]
+mod tests;
 mod wording;
 
 /// Lookup advice needs a specific object with multiple measured indexes.

@@ -2331,6 +2331,31 @@ mod tests {
     }
 
     #[test]
+    fn only_something_that_is_missing_makes_a_whole_source_partial() {
+        let whole = || StateSourceCoverage::observed("fixture".into(), 2, true);
+        let unplaced = UnplacedAnswer::new("started_at", Some("A product")).needs("SEE THE START");
+        let told = |failure, right, unplaced| {
+            [whole().with_failure(failure), whole().with_unproven_right(right), whole().with_unplaced(unplaced)]
+        };
+        for source in told(None, None, None) {
+            assert_eq!(source, whole());
+        }
+        for source in told(Some(ErrorCode::Timeout.into()), Some("SEE THE ROWS"), Some(unplaced)) {
+            assert_eq!((source.state, source.complete_scope), (SourceState::Partial, false), "{source:?}");
+            assert!(source.is_valid(), "{source:?}");
+        }
+    }
+
+    #[test]
+    fn only_a_source_that_was_not_read_names_the_read_that_has_its_rows() {
+        let elsewhere = StateSourceCoverage::read_elsewhere("fixture".into(), "another.read");
+        assert!(elsewhere.is_valid());
+        let whole = StateSourceCoverage::observed("fixture".into(), 2, true);
+        assert!(!StateSourceCoverage { read_by: elsewhere.read_by.clone(), ..whole }.is_valid(), "its rows are here");
+        assert!(!StateSourceCoverage { read_by: Some("".into()), ..elsewhere }.is_valid(), "nobody knows which read");
+    }
+
+    #[test]
     fn rows_without_a_value_say_how_many_and_why() {
         let source = StateSourceCoverage::collected("sequences".into(), 9);
         let without = |locked, no_room, too_many| {

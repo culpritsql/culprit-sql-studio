@@ -3345,6 +3345,17 @@ mod tests {
     }
 
     /// The forms in which the engines' reads name the key of an index.
+    /// Nothing is hidden where the server left out a whole list. Dots beside a word could join it to a name.
+    #[test]
+    fn dots_are_only_a_left_out_list_if_they_are_alone_between_brackets() {
+        let shown = |sql: &str| redact_sql_for_grammar(sql, &dual_mode_grammar());
+        let whole = "SELECT id FROM orders WHERE state IN (...) AND total > ?";
+        assert_eq!(shown(whole), whole);
+        for sql in ["(...CANARY)", "(CANARY...)"] {
+            assert_eq!(shown(&format!("SELECT id FROM orders WHERE state IN {sql}")), "…", "{sql}");
+        }
+    }
+
     #[test]
     fn the_key_of_an_index_keeps_its_name_and_loses_the_literals_of_an_expression() {
         let grammar = dual_mode_grammar();

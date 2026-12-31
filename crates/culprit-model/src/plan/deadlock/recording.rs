@@ -145,3 +145,16 @@ fn permits_child(parent: &str, argument: &str, child: &str) -> bool {
         _ => false,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::permits_child;
+
+    #[test]
+    fn a_sentence_about_processes_without_a_lock_follows_one_other_explanation() {
+        let follows = |child| permits_child("core.deadlock.explanation.unplaced", "explanation", child);
+        assert!(follows("core.deadlock.explanation.cycle"));
+        assert!(!follows("core.deadlock.explanation.unplaced"), "it would say it twice");
+        assert!(!follows("core.deadlock.headline.cycle"), "this is no explanation");
+    }
+}
