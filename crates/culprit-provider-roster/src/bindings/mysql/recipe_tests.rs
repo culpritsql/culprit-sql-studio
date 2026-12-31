@@ -250,10 +250,10 @@ fn profiles_reuse_native_caps_and_preserve_every_stricter_caller_dimension() {
     assert_eq!((log.budget.statement_timeout_ms, log.budget.total_timeout_ms), (1000, 5000));
     let losers = declarations().into_iter().find(|recipe| recipe.id == "mysql.conflict-losers").unwrap();
     assert_eq!((losers.budget.max_queries, losers.budget.max_snapshot_rows), (18, 8));
-    assert_eq!((losers.budget.statement_timeout_ms, losers.budget.total_timeout_ms), (1000, 5000));
+    assert_eq!((losers.budget.statement_timeout_ms, losers.budget.total_timeout_ms), (500, 5000));
     let writers = declarations().into_iter().find(|recipe| recipe.id == "mysql.replica-writers").unwrap();
     assert_eq!((writers.budget.max_queries, writers.budget.max_snapshot_rows), (20, 8));
-    assert_eq!((writers.budget.statement_timeout_ms, writers.budget.total_timeout_ms), (1000, 5000));
+    assert_eq!((writers.budget.statement_timeout_ms, writers.budget.total_timeout_ms), (500, 5000));
     let group = declarations().into_iter().find(|recipe| recipe.id == "mysql.group-replication").unwrap();
     assert!(matches!(group.admission, RecipeAdmission::BuiltinSafety(_)));
     assert_eq!((group.budget.max_queries, group.budget.max_snapshot_rows), (23, 256));
