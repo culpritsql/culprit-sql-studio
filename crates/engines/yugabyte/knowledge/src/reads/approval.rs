@@ -1,11 +1,8 @@
 //! What a read that the collector starts by itself has to keep to: an approval that still holds, the releases that it
 //! covers, and one session on one node.
-use super::{
-    native::metadata::Metadata,
-    recipes::{Releases, check_release},
-};
+use super::{native::metadata::Metadata, servers};
 use crate::probe::Identity;
-use culprit_model::Result;
+use culprit_model::{Result, releases::Releases};
 use culprit_protocol::{
     CollectionStop, NativeReadContext,
     text_query::{QueryRead, ReadBinding},
@@ -31,7 +28,7 @@ impl Approval<'_> {
         reader: &impl QueryRead,
         server: &Metadata<Server>,
     ) -> Result<()> {
-        check_release(self.releases, &server.probe.borrow().version)?;
+        servers::admit(self.releases, &server.probe.borrow().version)?;
         let Some(guard) = self.guard else { return Ok(()) };
         let node =
             server.named()?.completed_action_context(server).ok_or_else(|| CollectionStop::SourceChanged.error())?;

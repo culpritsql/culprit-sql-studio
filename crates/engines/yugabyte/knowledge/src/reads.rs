@@ -1,283 +1,285 @@
-//! YSQL observation policy over one borrowed session. The driver owns connection lifetime,
-//! cancellation, wall-clock scheduling and execution of user statements.
+//! What Culprit asks a node of YugabyteDB. The driver owns the connection, its cancellation, the deadlines and the statements
+//! of a person.
 pub mod activity;
 pub mod approval;
 pub mod ash;
 #[cfg(test)]
 mod capture_tests;
 pub mod catalog;
+mod declaration;
 #[cfg(test)]
 mod fixture;
-#[cfg(test)]
-pub(crate) use fixture::row as fixture_row;
 pub mod global;
 pub mod history;
 pub mod index_usage;
+pub mod lists;
 mod members;
 pub mod native;
-mod one_node;
+pub(crate) mod one_node;
 pub mod operational;
 pub mod paged;
 pub mod probe;
 pub mod progress;
-pub mod recipes;
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod recorded;
 pub mod resources;
+mod servers;
 pub mod sessions;
+pub mod statements;
 pub mod terminations;
+#[cfg(test)]
+mod tests;
 pub mod trust;
 pub mod waits;
 pub mod workload;
 
-use crate::{
-    plan_capture::YugabytePlan,
-    scan::{ScanFacts, YugabyteAcquisition, YugabyteWorkload},
-    scan_sources as sources,
-};
-use culprit_model::{
-    Capability, Coverage, Engine, Environment, Result, SnapshotBase, SnapshotBaseFields, UtcInstant,
-    catalog::StatisticsInfo, snapshot_options::SnapshotOptions,
-};
-use culprit_protocol::text_query::NoticeRead;
-use std::{future::Future, time::Instant};
-
-const MAX_PLANS: u32 = 1000;
-
-pub struct Target<'a> {
-    pub owner: Engine,
-    pub host: &'a str,
-    pub port: u16,
-    pub environment: Environment,
-}
-
-pub trait ScanDriver: Sync {
-    type Elapsed: Send;
-    fn target(&self) -> Target<'_>;
-    fn plan_deadline(&self) -> Instant;
-    fn estimate(&self, sql: &str) -> impl Future<Output = Result<YugabytePlan>> + Send;
-    fn until<T: Send>(
-        &self,
-        deadline: Instant,
-        work: impl Future<Output = T> + Send,
-    ) -> impl Future<Output = std::result::Result<T, Self::Elapsed>> + Send;
-
-    fn observe_substep<T: Send>(
-        &self,
-        work: impl Future<Output = Result<T>> + Send,
-    ) -> impl Future<Output = Result<T>> + Send;
-}
-
 #[cfg(test)]
-pub(crate) fn fixture_owner() -> Engine {
-    let owner = &culprit_yugabyte_portable::ID;
-    culprit_model::Roster::new([&culprit_yugabyte_portable::PROFILE], &[owner]).unwrap().require(owner).unwrap()
-}
+pub(crate) use crate::live_scan::fixture_owner;
+pub use crate::live_scan::{ScanDriver, Target, capture_plans, observe};
+pub use declaration::{Asked, DeclaredRecipe, Form, FormedRead, Kept, ListRead, Whose, WithoutRows};
+#[cfg(test)]
+pub(crate) use fixture::row as fixture_row;
+pub use servers::{PRODUCT, RELEASES};
 
-pub async fn observe(
-    driver: &impl ScanDriver,
-    name: &str,
-    options: &SnapshotOptions,
-    session: &mut impl NoticeRead,
-) -> culprit_model::Result<YugabyteAcquisition> {
-    let started = Instant::now();
-    let probe = probe::read_from(session).await?;
-    let session = &mut one_node::OneNode::new(session, &probe);
-    let target = driver.target();
-    let profile = target.owner.spec();
-    let mut coverage = Coverage::default();
-    if options.collect_shared_resources {
-        coverage.shared_resource_details_unavailable_in(target.owner.label());
-    }
-    if options.collect_request_memory {
-        coverage.request_memory_unavailable_in(target.owner.label());
-    }
-    let mut tables = coverage.read_rows(&sources::TABLES, catalog::tables(session).await).unwrap_or_default();
-    let mut indexes = coverage.read_rows(&sources::INDEXES, catalog::indexes(session).await).unwrap_or_default();
-    let columns = coverage.read_bounded(&sources::COLUMNS, catalog::columns(session, &probe).await).unwrap_or_default();
-    let foreign_keys =
-        coverage.read_bounded(&sources::FOREIGN_KEYS, catalog::foreign_keys(session, &probe).await).unwrap_or_default();
-    let settings = coverage
-        .read_rows(&sources::SETTINGS, catalog::settings(session, probe.node.as_deref()).await)
-        .unwrap_or_default();
-    let constraints = catalog::constraints(session, probe.compatibility).await;
-    let constraints = coverage.read_bounded(&sources::CONSTRAINTS, constraints).unwrap_or_default();
-    let mut workload = workload::read(session, &probe, options.top_queries, &mut coverage, profile).await;
-    let storage = catalog::details(session, &mut tables, &mut indexes, &mut coverage).await;
-    let (index_population, counted_from) =
-        index_usage::read(session, &probe, &tables, &mut indexes, &mut coverage).await;
-    tables.iter_mut().for_each(|table| table.counted_from.clone_from(&counted_from));
-    session.before_deadline().await;
-    let node_resources = resources::collect(driver, session, &mut coverage).await;
-    session.before_deadline().await;
-    let activity = ash::collect(driver, session, &probe, options, &mut coverage).await;
-    session.before_deadline().await;
-    let terminations = terminations::collect(driver, session, &probe, options, &mut coverage).await;
-    let statistics = tables
-        .iter()
-        .map(|t| StatisticsInfo {
-            schema: t.schema.clone(),
-            table: t.name.clone(),
-            name: t.name.clone(),
-            last_updated: None,
-            rows: t.rows,
-            rows_sampled: None,
-            modifications: None,
-            auto_created: false,
-        })
-        .collect();
-    if let Some(workload) = &mut workload {
-        capture_plans(driver, session, &probe, workload, options.plans, &mut coverage).await;
-    }
-    coverage.note("DocDB measurements", culprit_model::message!("provider.yugabyte.coverage.docdb_measurements"));
-    let server = probe::server(&probe);
-    let identity = culprit_model::DatabaseIdentity::server(
-        culprit_yugabyte_portable::ID,
-        &server.database,
-        target.host,
-        target.port,
-        None,
-    );
-    let base = SnapshotBase::assemble(
-        SnapshotBaseFields {
-            id: probe.now.replace(['-', ':'], ""),
-            connection: name.into(),
-            environment: target.environment,
-            taken_at: UtcInstant::parse(&probe.now)?,
-            duration_ms: started.elapsed().as_secs_f64() * 1000.0,
-            server,
-            identity: Some(identity),
-            runtime_populations: None,
-            workload: None,
-            query_families: Vec::new(),
-            tables,
-            indexes,
-            columns,
-            foreign_keys,
-            missing_indexes: Vec::new(),
-            statistics,
-            constraints,
-            histograms: None,
-            settings,
-            waits: Vec::new(),
-            resources: Vec::new(),
-            pressure: None,
-            deadlocks: None,
-            evictions_before: None,
-            sizes_before: None,
-            scan_request: None,
-            notes: Vec::new(),
-            sources: Vec::new(),
-            closed: Vec::new(),
-        },
-        coverage,
-    )?;
-    YugabyteAcquisition::new(
-        base,
-        ScanFacts { workload, storage, index_population, node_resources, activity, terminations },
-    )
-}
+#[cfg(any(test, feature = "native-test-support"))]
+use crate::family::scripted::Answers;
+use crate::{
+    capture_dataset::YugabyteCaptureDataset,
+    evidence::YugabyteFact,
+    family::declared::{self, Declared},
+    own_scans::NodeAnalysis,
+    paged_capture::PageRead,
+    probe::Probe,
+};
+use culprit_model::{Result, error::DeclaredRight, releases::Releases};
+use culprit_protocol::{
+    DatasetFields,
+    declared_reads::{ListedRead, ReadRow},
+    recipes::{DeclaredReads, rights_among},
+    saved_scan::ScanUse,
+};
+use declaration::every_statement;
 
-pub async fn capture_plans(
-    driver: &impl ScanDriver,
-    session: &mut impl NoticeRead,
-    probe: &probe::Probe,
-    workload: &mut YugabyteWorkload,
-    requested: u32,
-    coverage: &mut Coverage,
-) {
-    use trust::own_ysql_text_from;
-    if workload.queries.is_empty() {
-        return;
-    }
-    session.before_deadline().await;
-    // One budget for the phase, including ownership checks and connection setup, rather than 1,000 timeouts.
-    let deadline = driver.plan_deadline();
-    if driver.until(deadline, history::collect(session, probe, workload, coverage)).await.is_err() {
-        coverage.partial(
-            &crate::DocdbRead::PlanHistory.source(),
-            culprit_model::message!("provider.yugabyte.coverage.plan_history_deadline"),
-        );
-        return;
-    }
-    if requested == 0 {
-        return;
-    }
-    let count = requested.min(MAX_PLANS) as usize;
-    let mut retained = culprit_model::limits::ResultBudget::new(count * 2);
-    session.before_deadline().await;
-    if driver.until(deadline, history::capture(session, probe, workload, count, &mut retained, coverage)).await.is_err()
-    {
-        coverage.partial(
-            &crate::DocdbRead::PlanHistory.source(),
-            culprit_model::message!("provider.yugabyte.coverage.plan_capture_deadline"),
-        );
-    }
-    session.before_deadline().await;
-    // Without this answer nobody knows whose statements the login may plan, so none is planned.
-    let elevated = match driver.until(deadline, crate::family::session::elevated(session)).await {
-        Ok(Ok(value)) => Some(value),
-        Ok(Err(error)) => {
-            coverage.note("YSQL plans", culprit_model::message!("provider.yugabyte.coverage.plan_permissions"));
-            coverage.note("YSQL plans", error.message_source());
-            None
-        }
-        Err(_) => {
-            coverage.note("YSQL plans", culprit_model::message!("provider.yugabyte.coverage.plans_deadline"));
-            None
+/// What other logins do on the node, and what only an administrator of the cluster sees: the CPU and memory of the hosts, or
+/// who waits for whom. Each right opens its own part.
+const STATS_AND_CLUSTER: &[DeclaredRight] = &[DeclaredRight::everywhere("pg_read_all_stats + yb_db_admin")];
+/// Why an operator has to approve a read before it repeats.
+const NOT_MEASURED: &str =
+    "Nobody has measured what it costs on a busy server. An operator can approve and schedule it.";
+/// Why an approved read has no numbers in the files of the releases.
+const MEASURED_BY_HAND: &str = "Measured by hand on 2026.1, before the numbers of each read were kept in a file.";
+
+/// Every read of a node. Nothing else names one.
+macro_rules! every_read {
+    ($take:ident) => {
+        $take! {
+            // The sessions. Every engine has such a poll, and it's no dataset.
+            poll {
+                crate::reads::activity::Activity;
+            }
+            // The datasets that every engine has, and the read that fills one.
+            shared {
+                Operational = crate::reads::operational::Operational;
+                MaintenanceProgress = crate::reads::progress::MaintenanceProgress;
+                StatementCounters = crate::reads::statements::StatementCounters;
+                StatementDefinitions = crate::reads::statements::StatementDefinitions;
+                RetainedPlans = crate::reads::lists::retained_plans::RetainedPlans;
+                Settings = crate::reads::lists::settings::Settings;
+                Tables = crate::reads::lists::tables::Tables;
+                Indexes = crate::reads::lists::indexes::Indexes;
+                Columns = crate::reads::lists::columns::Columns;
+                ForeignKeys = crate::reads::lists::foreign_keys::ForeignKeys;
+                CheckConstraints = crate::reads::lists::check_constraints::CheckConstraints;
+                Objects = crate::reads::lists::objects::Objects;
+                Triggers = crate::reads::lists::triggers::Triggers;
+                Partitions = crate::reads::lists::partitions::Partitions;
+                Statistics = crate::reads::lists::statistics::Statistics;
+            }
+            // The datasets that only YugabyteDB has. Then the fact that holds one row: `Dataset = path::Read => Fact(path::Row);`
+            own {
+            }
+            // The same, but only an incident gets it, with a question that names what it is about.
+            asked {
+                NodeWork = crate::reads::native::node_work::WhoWorked => NodeWork(crate::node_work::NodeWork);
+            }
         }
     };
-    let planned = if elevated.is_some() { count } else { 0 };
-    let mut failed = false;
-    let mut foreign = false;
-    for q in workload.queries.iter_mut().take(planned) {
-        if retained.truncated() {
-            break;
-        }
-        session.before_deadline().await;
-        let capture = async {
-            let text = if elevated != Some(false) {
-                own_ysql_text_from(session, &q.id, probe.cluster, driver.target().owner.spec())
-                    .await?
-                    .ok_or_else(trust::not_its_own)?
-            } else {
-                q.text.clone()
-            };
-            driver.estimate(&text).await
-        };
-        match driver.until(deadline, capture).await {
-            Ok(Ok(plan)) => {
-                let bytes = plan
-                    .raw
-                    .as_deref()
-                    .map_or(0, str::len)
-                    .saturating_add(plan.statement.as_deref().map_or(0, str::len));
-                if !retained.retain(bytes) {
-                    coverage.note("YSQL plans", culprit_model::message!("provider.yugabyte.coverage.plans_budget"));
-                    break;
-                }
-                q.plan = Some(plan);
-            }
-            Ok(Err(error)) => {
-                foreign |= error.code == culprit_model::ErrorCode::PermissionDenied;
-                failed = true;
-            }
-            Err(_) => {
-                coverage.note("YSQL plans", culprit_model::message!("provider.yugabyte.coverage.plans_deadline"));
-                break;
-            }
+}
+pub(crate) use every_read;
+
+/// One read of the table.
+pub struct Read {
+    pub declared: Declared<Probe>,
+    pub collection: Collection,
+    pub form: Form,
+    pub(crate) read_by: fn() -> ScanUse<NodeAnalysis>,
+    #[cfg(any(test, feature = "native-test-support"))]
+    pub recordings: fn() -> Vec<Answers>,
+    /// What only this read makes of its recordings.
+    #[cfg(any(test, feature = "native-test-support"))]
+    pub saves: fn() -> serde_json::Value,
+}
+
+/// What a schedule asks a read for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Collection {
+    Activity,
+    Dataset(DatasetFields<YugabyteCaptureDataset>),
+}
+
+impl Read {
+    const fn of<Row: Listed>(collection: Collection) -> Self {
+        Self {
+            declared: Row::DECLARED,
+            collection,
+            form: Row::FORM,
+            read_by: || Row::READ_BY,
+            #[cfg(any(test, feature = "native-test-support"))]
+            recordings: Row::recordings,
+            #[cfg(any(test, feature = "native-test-support"))]
+            saves: Row::saves,
         }
     }
-    if failed {
-        coverage.note("YSQL plans", culprit_model::message!("provider.yugabyte.coverage.plans_failed"));
+
+    /// `None` if it has another form than pages.
+    pub fn in_pages(&'static self) -> Option<PageRead> {
+        match (self.collection, self.form) {
+            (Collection::Dataset(dataset), Form::Pages(pages)) => Some(PageRead { read: self, dataset, pages }),
+            _ => None,
+        }
     }
-    if foreign {
-        coverage.note("YSQL plans", culprit_model::message!("provider.yugabyte.coverage.plans_foreign"));
-    }
-    if workload
-        .queries
-        .iter()
-        .any(|q| q.plan.is_some() || q.plan_history.as_ref().is_some_and(|h| h.captured_plan.is_some()))
-    {
-        coverage.delivered(Capability::EstimatedPlans);
-        coverage.delivered(Capability::QueryPlans);
+
+    /// The read that fills this collection. `None` if YugabyteDB has none for it.
+    pub(crate) fn that_fills(collection: Collection) -> Option<&'static Self> {
+        READS.iter().copied().find(|read| read.collection == collection)
     }
 }
+
+/// The place of a read in the table. Only its row there can write this.
+pub trait Listed: FormedRead {
+    const DECLARED: Declared<Probe>;
+    const READ: &'static Read;
+    const SOURCES: &'static [&'static str];
+}
+
+macro_rules! declare_reads {
+    (@row $read:ty, $collection:expr, $has_own_dataset:literal) => {
+        impl Listed for $read {
+            const DECLARED: Declared<Probe> =
+                Declared::of(<Self as DeclaredRecipe>::RECIPE, $has_own_dataset, every_statement::<Self>);
+            const READ: &'static Read = &Read::of::<Self>($collection);
+            const SOURCES: &'static [&'static str] = <Self as DeclaredRecipe>::RECIPE.sources;
+        }
+    };
+    (
+        poll { $poll:ty; }
+        shared { $($shared:ident = $shared_read:ty;)* }
+        own { $($own:ident = $own_read:ty => $own_fact:ident($own_row:ty);)* }
+        asked { $($asked:ident = $asked_read:ty => $asked_fact:ident($asked_row:ty);)* }
+    ) => {
+        declare_reads! { @row $poll, Collection::Activity, false }
+        $(declare_reads! { @row $shared_read, Collection::Dataset(DatasetFields::$shared), false })*
+        $(declare_reads! { @row $own_read, YugabyteCaptureDataset::$own.collection(), true })*
+        $(declare_reads! { @row $asked_read, YugabyteCaptureDataset::$asked.collection(), true })*
+
+        /// In the order of the table.
+        pub const READS: &[&Read] = &[
+            <$poll as Listed>::READ,
+            $(<$shared_read as Listed>::READ,)*
+            $(<$own_read as Listed>::READ,)*
+            $(<$asked_read as Listed>::READ,)*
+        ];
+        /// The same reads, as the family and the host ask about them.
+        pub const DECLARED: &[Declared<Probe>] = &[
+            <$poll as Listed>::DECLARED,
+            $(<$shared_read as Listed>::DECLARED,)*
+            $(<$own_read as Listed>::DECLARED,)*
+            $(<$asked_read as Listed>::DECLARED,)*
+        ];
+
+        impl YugabyteCaptureDataset {
+            pub fn read(self) -> &'static Read {
+                match self {
+                    $(Self::$own => <$own_read as Listed>::READ,)*
+                    $(Self::$asked => <$asked_read as Listed>::READ,)*
+                }
+            }
+
+            /// Whether only an incident gets it.
+            pub(crate) const fn answers_a_question(self) -> bool {
+                match self {
+                    $(Self::$own => false,)*
+                    $(Self::$asked => true,)*
+                }
+            }
+        }
+
+        /// A row of a dataset that only YugabyteDB has.
+        pub enum OwnRow { $($own($own_row),)* $($asked($asked_row),)* }
+
+        impl OwnRow {
+            pub fn dataset(&self) -> YugabyteCaptureDataset {
+                match self {
+                    $(Self::$own(_) => YugabyteCaptureDataset::$own,)*
+                    $(Self::$asked(_) => YugabyteCaptureDataset::$asked,)*
+                }
+            }
+
+            /// Tells the row from the others of its capture.
+            pub fn key(&self) -> Result<String> {
+                match self {
+                    $(Self::$own(row) => ReadRow::key(row),)*
+                    $(Self::$asked(row) => ReadRow::key(row),)*
+                }
+            }
+
+            pub fn into_fact<Maintenance>(self) -> YugabyteFact<Maintenance> {
+                match self {
+                    $(Self::$own(row) => YugabyteFact::$own_fact(Box::new(row)),)*
+                    $(Self::$asked(row) => YugabyteFact::$asked_fact(Box::new(row)),)*
+                }
+            }
+        }
+
+        $(
+            impl From<$own_row> for crate::paged_capture::PageRow {
+                fn from(row: $own_row) -> Self { Self::Own(OwnRow::$own(row)) }
+            }
+        )*
+        $(
+            impl From<$asked_row> for OwnRow {
+                fn from(row: $asked_row) -> Self { Self::$asked(row) }
+            }
+        )*
+    };
+}
+every_read! { declare_reads }
+
+impl YugabyteCaptureDataset {
+    const fn collection(self) -> Collection {
+        Collection::Dataset(DatasetFields::Native(self))
+    }
+}
+
+/// What every read of the table says to everybody.
+pub(crate) const LISTED: [ListedRead; DECLARED.len()] = {
+    let mut listed = [DECLARED[0].listed(); DECLARED.len()];
+    let mut at = 1;
+    while at < listed.len() {
+        listed[at] = DECLARED[at].listed();
+        at += 1;
+    }
+    listed
+};
+
+/// The releases on which the built-in safety policy covers the read with this ID. An unknown read is covered on none.
+pub fn approved(recipe: &str) -> Releases {
+    declared::approved(DECLARED, recipe)
+}
+
+/// What a host registers for YugabyteDB.
+pub const DECLARED_READS: DeclaredReads = DeclaredReads {
+    sources: crate::scan_sources::ALL,
+    rights: |recipe| rights_among(DECLARED.iter().map(|read| (read.id, read.rights)), recipe),
+    questions: crate::questions::QUESTIONS,
+};

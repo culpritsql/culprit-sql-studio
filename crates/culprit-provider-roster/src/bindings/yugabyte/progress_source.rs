@@ -4,7 +4,8 @@ use culprit_core::telemetry::*;
 use culprit_model::error_detail::CollectionStop;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
 use culprit_read::FrozenSource;
-use culprit_yugabyte_host::native::{ProgressReader, recipes::Route};
+use culprit_yugabyte_host::native::ProgressReader;
+use culprit_yugabyte_knowledge::reads::{Listed as _, progress::MaintenanceProgress};
 fn frozen(io: NativeReader) -> FrozenSource<BuiltinCaptureFiles> {
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
@@ -12,7 +13,7 @@ fn frozen(io: NativeReader) -> FrozenSource<BuiltinCaptureFiles> {
             SnapshotDataset::MaintenanceProgress,
             Box::new(test_support::original_focus()),
         ),
-        budget: CollectionBudget::default().intersection(&Route::MaintenanceProgress.declared().limit),
+        budget: MaintenanceProgress::DECLARED.bounded(&CollectionBudget::default()),
     };
     let reader = ProgressReader::from_test_session(
         io,

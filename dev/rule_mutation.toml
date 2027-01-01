@@ -19,7 +19,7 @@ rule = '''crates/engines/postgres/knowledge/src/reads/paged/statements.rs `||` t
 reason = "It matters for a read without an approval, and each of these pages has one now. The next one is measured before its approval, and its numbers count only if both send the same statements"
 
 [[survivor]]
-rule = '''crates/engines/yugabyte/knowledge/src/reads/recipes.rs `150_012` to `450037` in `const COMPATIBILITY: u32 = 150_012;`'''
+rule = '''crates/engines/yugabyte/knowledge/src/reads/servers.rs `150_012` to `450037` in `const COMPATIBILITY: u32 = 150_012;`'''
 reason = "Only a server can say this number, and each statement is the same for every number from 150000 on"
 
 [[survivor]]

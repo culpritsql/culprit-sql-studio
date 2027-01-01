@@ -8,7 +8,10 @@ use culprit_protocol::{
 };
 use culprit_read::NativeFrozenCapture;
 use culprit_yugabyte_knowledge::maintenance_progress::YsqlMaintenanceProgressObservation;
-use culprit_yugabyte_knowledge::reads::{progress::capture, recipes::Route};
+use culprit_yugabyte_knowledge::reads::{
+    Listed as _,
+    progress::{MaintenanceProgress, capture},
+};
 
 pub struct ProgressReader<R = ReadSession> {
     io: R,
@@ -20,7 +23,7 @@ pub struct ProgressReader<R = ReadSession> {
 }
 impl ProgressReader {
     pub(crate) fn new(connector: Connector, focus: NativeRequestOrigin, requested: &CollectionBudget) -> Self {
-        let budget = requested.intersection(&Route::MaintenanceProgress.declared().limit);
+        let budget = MaintenanceProgress::DECLARED.bounded(requested);
         Self {
             host: connector.host.clone(),
             port: connector.port,

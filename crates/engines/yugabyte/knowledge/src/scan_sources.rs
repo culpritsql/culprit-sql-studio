@@ -1,6 +1,9 @@
-use crate::{DocdbRead, family::rights};
+use crate::{DocdbRead, family::rights, reads::LISTED};
 use culprit_model::{Capability, Source};
-use culprit_protocol::scan_sources::{ArchiveSources, OptionalSources, ScanSources};
+use culprit_protocol::{
+    declared_reads::{count_outside_archive, outside_archive},
+    scan_sources::{ArchiveSources, OptionalSources, ScanSources},
+};
 pub const TABLES: Source = Source {
     name: culprit_model::coverage::sources::TABLES,
     reads: culprit_model::key!("provider.yugabyte.source.tables"),
@@ -91,7 +94,7 @@ const ARCHIVE: ArchiveSources = ArchiveSources { scan: ALL, independent: &[], ad
 pub const SCAN_SOURCES: ScanSources = ScanSources {
     described: ALL,
     archive: &ARCHIVE.names::<{ ARCHIVE.count() }>(),
-    others: &[],
+    others: &outside_archive::<{ count_outside_archive(&LISTED, &ARCHIVE) }>(&LISTED, &ARCHIVE),
     retained_plans: Some(PLAN_HISTORY),
     query_history: None,
     optional: OptionalSources {

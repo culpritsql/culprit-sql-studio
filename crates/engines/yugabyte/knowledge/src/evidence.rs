@@ -9,16 +9,20 @@ use culprit_model::{
     waits::ActivityHistory,
 };
 use culprit_protocol::{
-    CollectionStop, CollectionTarget, SourcePartition, redact::FactShareDisposition, source_observation::StateRead,
+    CollectionStop, CollectionTarget, SourcePartition,
+    declared_reads::{ReadRow, RowsOfReads, Shared, Texts},
+    source_observation::StateRead,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
+    capture_dataset::YugabyteCaptureDataset,
     family::server_log::words,
     maintenance_progress::YsqlMaintenanceProgressObservation,
     native_failures::{YugabyteLogFailureObservation, YugabyteLogFailuresSnapshot},
-    node_work::{NODE_WORK_SOURCE, NodeWork},
+    node_work::NodeWork,
+    reads::{Listed, every_read},
     source_question::YugabyteQuestion,
 };
 use culprit_yugabyte_portable::reports::{
@@ -221,24 +225,76 @@ pub fn root_tracker(
     ProcessMemory { name, tracked_bytes, hard_limit, soft_limit }
 }
 
-/// Closed catalog of YugabyteDB facts across live scans, captures, and warehouse storage.
-#[derive(serde::Serialize, serde::Deserialize, ts_rs::TS, Clone, Debug, PartialEq)]
-#[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_yugabyte_portable::ID)]
-pub enum YugabyteFact<Read> {
-    #[serde(rename = "ysql-termination")]
-    Termination(Box<YsqlTerminationObservation>),
-    MaintenanceProgress(Box<YsqlMaintenanceProgressObservation>),
-    ActivityHistory(Box<ActivityHistory>),
-    TerminationHistory(Box<TerminationHistory>),
-    NodeResources(Box<NodeResources>),
-    MaintenanceProgressRead(Box<Read>),
-    NodeWork(Box<NodeWork>),
-    LogFailures(Box<YugabyteLogFailuresSnapshot>),
-    LoggedFailure(Box<YugabyteLogFailureObservation>),
-    /// The capture answers this question.
-    SourceQuestion(YugabyteQuestion),
+macro_rules! declare_facts {
+    (
+        poll { $($poll:tt)* }
+        shared { $($shared:tt)* }
+        own { $($own:ident = $own_read:ty => $own_fact:ident($own_row:ty);)* }
+        asked { $($asked:ident = $asked_read:ty => $asked_fact:ident($asked_row:ty);)* }
+    ) => {
+        /// Closed catalog of YugabyteDB facts across live scans, captures, and warehouse storage. The last ones are the rows of
+        /// the datasets that only YugabyteDB has, from the table of its reads.
+        #[derive(serde::Serialize, serde::Deserialize, ts_rs::TS, Clone, Debug, PartialEq)]
+        #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
+        #[derive(culprit_model::EngineOwners)]
+        #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_yugabyte_portable::ID)]
+        pub enum YugabyteFact<Read> {
+            #[serde(rename = "ysql-termination")]
+            Termination(Box<YsqlTerminationObservation>),
+            MaintenanceProgress(Box<YsqlMaintenanceProgressObservation>),
+            ActivityHistory(Box<ActivityHistory>),
+            TerminationHistory(Box<TerminationHistory>),
+            NodeResources(Box<NodeResources>),
+            MaintenanceProgressRead(Box<Read>),
+            LogFailures(Box<YugabyteLogFailuresSnapshot>),
+            LoggedFailure(Box<YugabyteLogFailureObservation>),
+            /// The capture answers this question.
+            SourceQuestion(YugabyteQuestion),
+            $($own_fact(Box<$own_row>),)*
+            $($asked_fact(Box<$asked_row>),)*
+        }
+
+        culprit_protocol::rows_of_reads! {
+            impl[Read] YugabyteFact<Read> {
+                Termination of crate::reads::operational::Operational,
+                MaintenanceProgress of crate::reads::progress::MaintenanceProgress,
+                $($own_fact of $own_read,)*
+                $($asked_fact of $asked_read,)*
+            }
+        }
+
+        impl YugabyteCaptureDataset {
+            /// Whether such a fact is a row of this dataset.
+            pub(crate) fn holds<Read>(self, fact: &YugabyteFact<Read>) -> bool {
+                match (self, fact) {
+                    $((Self::$own, YugabyteFact::$own_fact(_)) => true,)*
+                    $((Self::$asked, YugabyteFact::$asked_fact(_)) => true,)*
+                    _ => false,
+                }
+            }
+        }
+
+        /// The pattern of every row from a dataset that only YugabyteDB has. The row itself declares which of its texts a copy
+        /// may show. So a match can name all facts, and a new read needs no line in it.
+        macro_rules! own_row {
+            () => { $(| YugabyteFact::$own_fact(_))* $(| YugabyteFact::$asked_fact(_))* };
+        }
+    };
+}
+every_read! { declare_facts }
+
+impl ReadRow for YsqlTerminationObservation {
+    const TEXTS: Texts<Self> = Texts::None;
+    const SHARED: Shared = Shared::Never;
+    const SCOPE: fn(&Self) -> MeasurementScope = |_| MeasurementScope::Node;
+
+    fn key(&self) -> Result<String> {
+        self.key()
+    }
+
+    fn is_valid(&self) -> bool {
+        self.is_valid()
+    }
 }
 
 impl<Read> YugabyteFact<Read> {
@@ -290,11 +346,7 @@ impl<Read> YugabyteFact<Read> {
             Self::NodeResources(_) => Some((crate::DocdbRead::NodeResources.source().name, MeasurementScope::Server)),
             Self::MaintenanceProgressRead(v) => Some((maintenance_source(v), MeasurementScope::Database)),
             Self::LogFailures(v) => Some((v.source.as_str(), MeasurementScope::Node)),
-            Self::Termination(_)
-            | Self::MaintenanceProgress(_)
-            | Self::NodeWork(_)
-            | Self::LoggedFailure(_)
-            | Self::SourceQuestion(_) => None,
+            _ => None,
         }
     }
 
@@ -309,21 +361,6 @@ impl<Read> YugabyteFact<Read> {
         match self {
             Self::MaintenanceProgressRead(v) => Some(v.as_mut()),
             _ => None,
-        }
-    }
-
-    pub fn snapshot_disposition(&self) -> FactShareDisposition {
-        match self {
-            Self::Termination(_)
-            | Self::MaintenanceProgress(_)
-            | Self::NodeWork(_)
-            | Self::LoggedFailure(_)
-            | Self::SourceQuestion(_) => FactShareDisposition::OutsideSnapshot,
-            Self::ActivityHistory(_)
-            | Self::TerminationHistory(_)
-            | Self::NodeResources(_)
-            | Self::LogFailures(_)
-            | Self::MaintenanceProgressRead(_) => FactShareDisposition::Keep,
         }
     }
 
@@ -437,9 +474,9 @@ impl<Read> YugabyteFact<Read> {
             Self::Termination(_)
             | Self::MaintenanceProgress(_)
             | Self::MaintenanceProgressRead(_)
-            | Self::NodeWork(_)
             | Self::LoggedFailure(_)
             | Self::SourceQuestion(_) => {}
+            own_row!() => {}
         }
     }
 }
@@ -447,34 +484,25 @@ impl<Read> YugabyteFact<Read> {
 impl<Read> culprit_protocol::SamplePayload for YugabyteFact<Read> {
     fn sample_scope(&self) -> MeasurementScope {
         match self {
-            Self::Termination(point) => point.measurement_scope(),
-            Self::NodeWork(_) | Self::LoggedFailure(_) => MeasurementScope::Node,
-            _ => MeasurementScope::Database,
+            Self::LoggedFailure(_) => MeasurementScope::Node,
+            _ => self.read_row().map_or(MeasurementScope::Database, |row| row.scope()),
         }
     }
 
     fn valid_sample_from(&self, source: &str) -> bool {
         match self {
+            // Its read has other sources too, and none of them lists the queries that the server ended.
             Self::Termination(point) => source == YB_TERMINATED_QUERIES_SOURCE && point.is_valid(),
-            Self::MaintenanceProgress(point) => point.is_valid(),
-            Self::NodeWork(work) => source == NODE_WORK_SOURCE && work.is_valid(),
+            // The server's log file, and not a read.
             Self::LoggedFailure(row) => row.is_valid(),
-            Self::ActivityHistory(_)
-            | Self::TerminationHistory(_)
-            | Self::NodeResources(_)
-            | Self::MaintenanceProgressRead(_)
-            | Self::LogFailures(_)
-            | Self::SourceQuestion(_) => false,
+            _ => self.is_read_from(source),
         }
     }
 
     fn matches_sample_key(&self, key: &str) -> bool {
         match self {
-            Self::Termination(point) => point.key().is_ok_and(|expected| expected == key),
-            Self::MaintenanceProgress(point) => point.key().is_ok_and(|expected| expected == key),
-            Self::NodeWork(work) => work.key().is_ok_and(|expected| expected == key),
             Self::LoggedFailure(row) => row.key().is_ok_and(|expected| expected == key),
-            _ => false,
+            _ => self.is_read_as(key),
         }
     }
 

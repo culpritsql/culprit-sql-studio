@@ -48,23 +48,25 @@ fn node(started: &str, at: [&str; 2]) -> NativeReadContext {
 const STARTED: &str = "2026-11-14T00:00:00Z";
 
 pub(crate) fn node_work_question() -> CollectionRequest {
-    asked_about(&wait())
+    let request = NodeWorkRequest::of_wait(&wait()).expect("the wait names the node with the slow storage");
+    asked_about(&node(STARTED, OPENED), &wait(), request)
 }
 
-fn asked_about(wait: &LongWait) -> CollectionRequest {
-    let context = node(STARTED, OPENED);
-    let counters = wait.counters("2026-11-15T10:00:00Z", OPENED[0]).unwrap();
+/// What an incident that this wait opened asks the node that showed it.
+pub(crate) fn asked_about(context: &NativeReadContext, wait: &LongWait, request: NodeWorkRequest) -> CollectionRequest {
+    let [opened_from, opened_until] = [&context.observed_from, &context.observed_until];
+    let counters = wait.counters(&wait.first, opened_from).unwrap();
     let record = TelemetryRecord::Operational(Observation::from_counters(LONG_WAITS_SOURCE, counters).unwrap());
     let source = CollectionDescription {
         target: context.target.clone(),
         partition: SourcePartition::Target,
-        source: ysql_operational_source(NODE),
+        source: ysql_operational_source(&wait.node),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::snapshot_acquisition(
             StateSnapshotDescription {
                 dataset: SnapshotDataset::Operational,
-                observed_from: OPENED[0].into(),
-                observed_until: OPENED[1].into(),
+                observed_from: opened_from.clone(),
+                observed_until: opened_until.clone(),
                 records: 1,
                 sources: vec![StateSourceCoverage::collected(LONG_WAITS_SOURCE.into(), 1)],
             },
@@ -84,7 +86,6 @@ fn asked_about(wait: &LongWait) -> CollectionRequest {
     let engine = roster.require(&context.target.engine()).unwrap();
     let exported = ExportedRecord::new_in(&source, &capture, record, engine).unwrap();
     let basis = DiagnosticEvidenceRef::from_export(&source, &digest(b"slow storage"), &exported, 0).unwrap();
-    let request = NodeWorkRequest::of_wait(wait).expect("the wait names the node with the slow storage");
     let focus = SourceReadFocus {
         basis: Box::new(basis),
         target: context.target.clone(),
@@ -93,7 +94,7 @@ fn asked_about(wait: &LongWait) -> CollectionRequest {
             request: Box::new(request),
         }),
     };
-    let execution = SourceReadExecutionScope::from_context(NODE_WORK, &context).unwrap();
+    let execution = SourceReadExecutionScope::from_context(NODE_WORK, context).unwrap();
     CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::SourceRead { focus: Box::new(focus), execution: Box::new(execution) },
