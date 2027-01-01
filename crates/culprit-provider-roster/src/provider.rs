@@ -17,6 +17,7 @@ use culprit_model::{
 };
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_protocol::ResourceDiscoveryRequest;
+use culprit_protocol::followed_log::LogPositions;
 use culprit_protocol::lost_read::{ReadCheck, RecordedSession, RecordedSessions, SessionJournal};
 use culprit_protocol::query_definitions::seen::SeenStatements;
 use culprit_protocol::{
@@ -109,6 +110,10 @@ pub trait TelemetryProvider: Send + Sync {
     /// Keep the SQL that sessions show of their statements here, until another operation brings its own store. An engine
     /// whose counters bring their SQL along has nothing to keep.
     fn remember_statements(&self, _seen: std::sync::Arc<dyn SeenStatements>) {}
+
+    /// How far the logs of this server were read, for the capture that opens its source next. `None` if nobody keeps that,
+    /// and then nothing of an earlier capture may stay. An engine whose log no connection shows has nothing to do.
+    fn follow_logs(&self, _logs: Option<std::sync::Arc<dyn LogPositions>>) {}
 
     /// What the next read does when its server is too busy. The scheduler decides that. An engine whose reads don't look
     /// at the load has nothing to do.
