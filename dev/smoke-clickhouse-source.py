@@ -861,6 +861,18 @@ def verify_who_stopped_the_sending(db):
         assert row_of_it["query_id"] == f"cluster-{number}", (rest, row_of_it)
         assert (int(row_of_it["is_read"]), row_of_it["of_table"]) == (int(table is not None), table or ""), (rest, row_of_it)
         assert bool(row_of_it["statement"]) == (table is not None), (rest, row_of_it)
+    # With ON CLUSTER each server runs the statement as nobody. The one where somebody sent it has that row too.
+    for number, sender in enumerate(["operator", ""]):
+        for query_id, is_own, user, text in [(f"sent-{number}", 1, sender, f"{start} ON CLUSTER everywhere orders.sent"),
+                                             (f"worker-{number}", 0, "", f"/* ddl_entry=query-0 */ {start} orders.sent")][not sender:]:
+            db.ask("INSERT INTO system.query_log (type, query_kind, event_time_microseconds, event_time, event_date, query_start_time_microseconds, "
+                   "query_start_time, query_id, initial_query_id, is_initial_query, current_database, user, initial_user, client_hostname, query) "
+                   "SELECT 'QueryFinish', 'System', now64(6) AS at, toDateTime(at), toDate(at), at, toDateTime(at), {id:String}, {sent:String}, "
+                   "{own:UInt8}, 'default', {user:String}, {user:String}, if({own:UInt8} = 1, 'desk', ''), {text:String}",
+                   param_id=query_id, param_sent=f"sent-{number}", param_own=is_own, param_user=user, param_text=text)
+        row_of_it = newest()[0][0]
+        found = (row_of_it["query_id"], row_of_it["by_user"], row_of_it["host"])
+        assert found[:2] == (f"worker-{number}", sender) and (found[2] == "desk") == bool(sender), row_of_it
     # Newer releases stop every table at once, from any database. An older one refuses that.
     for text, is_stop in [("SYSTEM STOP DISTRIBUTED SENDS", 1), ("SYSTEM START DISTRIBUTED SENDS -- all", 0)]:
         answered, reply = db.reply(text, user="operator", password=password, database="default")
