@@ -33,7 +33,10 @@ const QUERY_RECONCILIATION_SECONDS: u32 = 2 * 3_600;
 const RESOURCE_WINDOW_SECONDS: u32 = 600;
 const MAX_VISIBLE_GAPS: usize = 4_096;
 
-use super::config::{CollectionKey, collection_key};
+use super::{
+    config::{CollectionKey, collection_key},
+    file_feeds,
+};
 
 pub type SourceProfileAdmission = ProfileAdmission<RecipeSelector>;
 
@@ -118,7 +121,7 @@ impl Enrollment {
             MonitoringPolicy::Explicit => {
                 result.inventory = Some(config.inventory.clone());
                 result.name_unusable(config)?;
-                result.name_unread_logs(host, config);
+                result.name_unread_logs(host, config, &config.inventory.targets);
                 return Ok(result);
             }
             MonitoringPolicy::Standard { budget } => budget.as_ref(),
@@ -135,7 +138,7 @@ impl Enrollment {
         result.name_unusable(config)?;
         result.keep_saved(&targets, configured, &known, &mut candidates);
         result.schedule(&mut targets, candidates)?;
-        result.name_unread_logs(host, config);
+        result.name_unread_logs(host, config, &targets);
         targets.retain(|target| !target.schedules.is_empty());
         if !targets.is_empty() {
             let inventory = FleetInventory { targets };
@@ -177,13 +180,12 @@ impl Enrollment {
         }
     }
 
-    /// Once for each server, however many of its databases are read. They share an admission group.
-    fn name_unread_logs(&mut self, host: &impl SourceHost, config: &CollectorConfig) {
-        let targets = &config.inventory.targets;
-        let is_followed = |target: &&FleetTarget| config.file_feeds.iter().any(|feed| feed.target == target.id);
-        let followed = targets.iter().filter(is_followed);
-        let mut told: BTreeSet<_> = followed.map(|target| target.admission_group.as_str()).collect();
-        for target in targets.iter().filter(|target| target.shard == config.shard) {
+    /// Once for each server, however many of its databases are read. They share an admission group. `scheduled` has every
+    /// schedule, also those that nobody wrote down.
+    fn name_unread_logs(&mut self, host: &impl SourceHost, config: &CollectorConfig, scheduled: &[FleetTarget]) {
+        let read = file_feeds::with_their_log(scheduled);
+        let mut told: BTreeSet<_> = read.map(|target| target.admission_group.as_str()).collect();
+        for target in config.inventory.targets.iter().filter(|target| target.shard == config.shard) {
             if self.unusable.contains_key(&target.connection) || told.contains(target.admission_group.as_str()) {
                 continue;
             }
