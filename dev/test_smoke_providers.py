@@ -513,9 +513,10 @@ class MysqlReleases(unittest.TestCase):
         # It gets the statements that 10.11 and 11.8 get, and both have a server.
         self.assertEqual({*known} - images, {"mariadb:11.4"})
 
-    def test_the_newest_releases_get_every_read_once(self):
+    def test_the_newest_releases_get_every_read_once_and_every_test_of_the_provider(self):
+        older = next(fixture for fixture in smoke.FIXTURES if fixture.name == "mysql")
         for name in smoke.NEWEST_MYSQL_FIXTURES:
-            self.assertEqual(tests_of(name), [(smoke.PROVIDER_ROSTER, smoke.MYSQL_OPERATIONAL_TESTS)])
+            self.assertEqual(tests_of(name), [(smoke.PROVIDER_ROSTER, smoke.MYSQL_OPERATIONAL_TESTS), *smoke.parts(older)["provider"]])
 
     def test_mysql_8_0_runs_every_test_of_8_4(self):
         self.assertGreater(len(tests_of("mysql")), 8)
