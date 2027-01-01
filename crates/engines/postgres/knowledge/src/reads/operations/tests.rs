@@ -51,6 +51,28 @@ async fn pre_twelve_skips_the_checksum_read_and_records_it_as_inapplicable() {
     assert!(!notes.iter().any(|note| note.collector == CHECKSUM_FAILURES.name));
 }
 
+/// The oldest ages come first, so those that the list lacks stop nothing. The report still says that there are more.
+#[tokio::test]
+async fn ages_of_more_tables_than_a_session_takes_say_how_many_there_are() {
+    for (all, state) in [("2", SourceState::Collected), ("12000", SourceState::Partial)] {
+        let age = |subject: &str| {
+            let fields = [("subject", subject), ("age", "7"), ("freeze_max", "400000000"), ("all_rows", all)];
+            Row::from_fields(fields.map(|(name, value)| (name.to_owned(), Some(value.to_owned()))))
+        };
+        let mut replies = vec![Ok(vec![age("shop"), age("public.orders")])];
+        replies.extend(vec![Ok(vec![]); 5]);
+        let mut reader = Reader { replies: replies.into(), ..Reader::default() };
+        let (operations, coverage) = super::collect(&mut reader, 180_000, "shop").await;
+        let subjects: Vec<_> = operations.freeze_ages.iter().map(|age| &*age.subject).collect();
+        assert_eq!(subjects, ["shop", "public.orders"]);
+        let outcomes = coverage.outcomes();
+        let ages = source_outcome(&outcomes, crate::PostgresRead::Freeze.source().name).unwrap();
+        assert_eq!(ages.state, state);
+        let said = ages.reason.as_ref().map(|reason| reason.text().contains("first 2 of the 12,000 rows"));
+        assert_eq!(said, (state == SourceState::Partial).then_some(true));
+    }
+}
+
 fn checksum_row(count: Option<&str>, last_at: Option<&str>) -> Row {
     Row::from_fields([
         ("count".into(), count.map(str::to_owned)),
