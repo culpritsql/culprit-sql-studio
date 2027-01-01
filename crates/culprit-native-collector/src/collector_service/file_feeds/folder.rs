@@ -4,9 +4,12 @@
 //! the folder can't lead the collector out of it: it opens regular files that are directly in there, and follows a link
 //! only to such a file.
 
-use super::{Decoder, invalid, segments};
-use culprit_model::{error::Result, error_detail::CollectionStop};
-use culprit_protocol::FileFeedPosition;
+use super::{Decoder, segments};
+use culprit_model::error::Result;
+use culprit_protocol::{
+    FileFeedPosition,
+    followed_log::{LogFile, Turn},
+};
 use serde::{Deserialize, Serialize};
 use std::{
     fs, io,
@@ -50,50 +53,10 @@ pub struct LogFolder {
     pub names: String,
 }
 
-/// A file with at least the beginning of a record. The files of a server sort by the time of that record.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct LogFile {
-    pub began: String,
-    pub name: String,
-    pub file_id: String,
-}
-
-/// What a read does next.
-pub(super) enum Turn {
-    Read {
-        file: LogFile,
-        segment: u64,
-        /// The server writes to a later file by now.
-        is_closed: bool,
-        older_files: bool,
-    },
-    /// The file isn't there any more, or it's another one under the same name.
-    Lost,
-}
-
 impl LogFolder {
     pub(super) fn turn(&self, decoder: Decoder, previous: Option<&FileFeedPosition>) -> Result<Turn> {
         let (files, has_more) = self.files(decoder)?;
-        let Some(previous) = previous else {
-            // Without a file, the log is switched off, or the names in the configuration are wrong.
-            let file = files.last().cloned().ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
-            let older_files = has_more || files.len() > 1;
-            return Ok(Turn::Read { file, segment: 0, is_closed: false, older_files });
-        };
-        let current = files.iter().position(|file| file.file_id == previous.file_id);
-        let next = match (current, &previous.began) {
-            (Some(current), _) => Some(current + 1),
-            (None, Some(began)) => files.iter().position(|file| file.began > *began),
-            (None, None) => files.len().checked_sub(1),
-        };
-        let (index, segment) = match (previous.sealed, current) {
-            (false, Some(current)) => (current, previous.segment),
-            (false, None) => return Ok(Turn::Lost),
-            (true, _) => (next.unwrap_or(files.len()), previous.segment.checked_add(1).ok_or_else(invalid)?),
-        };
-        let file = files.get(index).cloned().ok_or_else(|| CollectionStop::SourceNotReady.error())?;
-        let older_files = has_more && current.is_none();
-        Ok(Turn::Read { file, segment, is_closed: index + 1 < files.len(), older_files })
+        Turn::after(previous, &files, has_more)
     }
 
     /// The files with a record, in the order in which the server began them, and whether there are more than these.
