@@ -49,9 +49,6 @@ fn export_engine_declarations() {
     crate::maintenance::FreezeAge::export(&config).unwrap();
     crate::maintenance_progress::PostgresIndexBuildWait::export(&config).unwrap();
     crate::maintenance_progress::PostgresIndexWaitPhase::export(&config).unwrap();
-    crate::native_failures::deadlock::PostgresLogDeadlock::export(&config).unwrap();
-    crate::native_failures::deadlock::PostgresLogDeadlockProcess::export(&config).unwrap();
-    crate::native_failures::deadlock::PostgresLogDeadlockResource::export(&config).unwrap();
     crate::secondary_recovery::PostgresRecoveryConflictKind::export(&config).unwrap();
     crate::secondary_recovery::RecoveryConflictChange::export(&config).unwrap();
     crate::secondary_recovery::RecoveryConflictDeltaGap::export(&config).unwrap();

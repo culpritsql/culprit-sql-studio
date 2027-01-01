@@ -3,7 +3,7 @@
 use super::builtin_safety;
 use super::telemetry::{
     ReadProfile, activity, blocking, bound_source, invalid, job_source, progress, readable_secondary_recovery,
-    subscription_writers, transaction_metadata,
+    server_log, subscription_writers, transaction_metadata,
 };
 use crate::SourceProfileAdmission;
 use culprit_core::telemetry::*;
@@ -65,6 +65,7 @@ fn open_read(read: Read, driver: &PostgresProvider, request: &CollectionRequest)
         Read::SubscriptionWriters => subscription_writers::source(driver, request),
         Read::ReadableSecondaryRecovery => readable_secondary_recovery::source(driver, request),
         Read::Blocking => blocking::source(driver, request),
+        Read::NativeFailures => server_log::source(driver, request),
         Read::MaintenanceProgress | Read::CurrentRequestWork => progress::source(driver, request),
         Read::Page(page) => snapshot_source(driver, request, page),
     }

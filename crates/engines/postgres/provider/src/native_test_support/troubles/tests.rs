@@ -55,6 +55,7 @@ async fn read(provider: &PostgresProvider, asked: Read, subject: &CollectionSubj
     match asked {
         Read::Activity => observed(provider.read_activity(budget, None, None)).await,
         Read::Jobs => observed(provider.read_jobs(budget, None, None)).await,
+        Read::NativeFailures => observed(provider.read_server_log(budget, None)).await,
         Read::Page(pages) => whole(provider.read_pages(pages, subject.clone(), budget, None, None)).await,
         _ => panic!("no schedule has {}", asked.declared().id),
     }

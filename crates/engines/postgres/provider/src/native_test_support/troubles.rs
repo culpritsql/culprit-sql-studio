@@ -195,7 +195,7 @@ pub fn troubles() -> Vec<Trouble> {
                 "It happened in database shop.",
             ],
             log: Some(ScriptedLog { format: "json", server: None, entries: logged }),
-            ..trouble(LOGGED_FAILURE, "postgres.native-failures", |_| {})
+            ..trouble(LOGGED_FAILURE, "postgres.native-failures", |shop| shop.log = logged_until_now(shop.at))
         },
         Trouble {
             subject: whole_server(ARCHIVE_FAILURE),
@@ -277,6 +277,13 @@ fn logged(at: Moment) -> String {
         format!("{{\"timestamp\":\"{time} UTC\",{}\n", &rest.to_string()[1..])
     };
     failed.into_iter().flatten().map(entry).collect()
+}
+
+/// The server's own file of it, which only gets longer.
+fn logged_until_now(at: Moment) -> String {
+    let begin = at.lasts_from - 6 * MINUTE;
+    let minutes = (at.now - begin).num_minutes().max(0) as u32;
+    (0..=minutes).map(|minute| logged(Moment { now: begin + minute * MINUTE, ..at })).collect()
 }
 
 fn set(row: &mut database::Fields, column: &str, value: impl ToString) {
