@@ -46,6 +46,7 @@ mod blocking;
 mod measured_cost;
 #[ts_rs::writer]
 mod texts;
+mod trial;
 
 const HOST: &str = "fixture.invalid";
 const PORT: u16 = 9;

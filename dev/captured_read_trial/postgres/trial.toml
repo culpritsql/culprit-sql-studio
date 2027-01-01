@@ -1,0 +1,30 @@
+# A PostgreSQL read that is only captured, from an empty file to a recipe that Workspace opens. Each step is one hand edit.
+# When a step no longer fits the code, move it. When adding a read needs one more edit, add a step.
+# `read.rs` is a complete example. Its evidence holds SQL, so it also declares what is masked and where the text is.
+what = "a captured PostgreSQL read"
+guards = ["table of reads"]
+builds.compiler = ["cargo", "clippy", "--locked", "-p", "culprit-postgres-knowledge", "--lib", "--no-deps", "--", "-D", "warnings"]
+# Opens it as the collector does, on a server that answers with its own recording.
+builds."recorded answers" = ["cargo", "test", "--locked", "-p", "culprit-provider-roster", "--no-default-features", "--features", "postgres", "--lib", "played"]
+owner = "crates/engines/postgres/"
+# What exists when the work stops halfway: the engine has the read, but the table doesn't name it.
+halfway = ["read", "module"]
+
+[[step]]
+name = "read"
+file = "crates/engines/postgres/knowledge/src/reads/pages/row_policies.rs"
+new = "read.rs"
+
+[[step]]
+name = "module"
+file = "crates/engines/postgres/knowledge/src/reads/pages.rs"
+after = "pub mod replication;"
+insert = "pub mod row_policies;"
+
+[[step]]
+name = "table"
+file = "crates/engines/postgres/knowledge/src/reads.rs"
+after = "            lists {"
+insert = """
+                RowPolicies = crate::reads::pages::row_policies::RowPolicies
+                    => PostgresRowPolicy(crate::reads::pages::row_policies::PostgresRowPolicy);"""
