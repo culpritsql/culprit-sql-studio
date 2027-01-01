@@ -3,6 +3,7 @@
 //! An engine lists its reads in one table, and nothing else names them. Each read declares itself with these types, and
 //! what only its engine knows stands beside them in a type of the engine. Nothing here has a default, so a read that
 //! forgets something doesn't compile.
+mod checked;
 mod facts;
 mod rows;
 #[cfg(any(test, feature = "native-test-support"))]
@@ -10,6 +11,7 @@ pub mod test_support;
 #[cfg(test)]
 mod tests;
 
+pub use checked::{CheckedRow, CheckedRows, count_with_checked, with_checked};
 pub use facts::RowsOfReads;
 pub use rows::{AnyRow, MaskedText, NestedTexts, ReadRow, Shared, Texts};
 

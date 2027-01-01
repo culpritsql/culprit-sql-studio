@@ -2,9 +2,13 @@ use super::{
     test_support::{Answered, CUSTOMER_VALUE, Decisions, PlayedRow, Promises},
     *,
 };
-use crate::{DefinitionContentKind, DefinitionFields, redact::FactShareDisposition};
+use crate::{
+    DefinitionContentKind, DefinitionFields,
+    redact::FactShareDisposition,
+    saved_scan::{SavedCapture, ScanParts, ScanRead},
+};
 use culprit_model::{
-    ErrorCode, MeasurementScope, Result, Source, SourceState, StateSourceCoverage, catalog_key,
+    CaptureIdentity, ErrorCode, MeasurementScope, Result, Source, SourceState, StateSourceCoverage, catalog_key,
     coverage::{SourcePart, WhyPartial},
     error::SourceRefusal,
     plan::{DefinitionPayload, PayloadUnavailable},
@@ -12,7 +16,7 @@ use culprit_model::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, convert::Infallible};
 
 /// A row whose read makes one mistake. `MISTAKE` says which.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -56,6 +60,26 @@ impl<const MISTAKE: u8> ReadRow for Rule<MISTAKE> {
 enum Fact<const MISTAKE: u8> {
     OfAScan,
     Rule(Box<Rule<MISTAKE>>),
+}
+
+impl CheckedRow for Rule<NONE> {
+    const SOURCE: &'static Source = &source_of("rules");
+
+    fn subject_key(&self) -> String {
+        format!("rule {}", self.name)
+    }
+}
+
+impl CheckedRow for Rule<MASKS_NOTHING> {
+    const SOURCE: &'static Source = &source_of("other rules");
+
+    fn subject_key(&self) -> String {
+        self.name.clone()
+    }
+}
+
+const fn source_of(name: &'static str) -> Source {
+    Source { name, reads: catalog_key!("engine.query_log.source.reads"), delivers: &[], needs: &[] }
 }
 
 struct Rules;
@@ -447,4 +471,63 @@ fn a_shared_report_has_a_row_only_after_its_read_has_hidden_what_nobody_else_may
     let mut of_nobody = rule::<NONE>("a rule");
     let shared = of_nobody.read_row_mut().unwrap().share(&mut hidden);
     assert!(matches!(shared, FactShareDisposition::OutsideSnapshot));
+}
+
+/// What a scan makes of a capture with these rows, if its read says that a check looks at `rows`.
+fn scanned(rows: CheckedRows, facts: &[Fact<NONE>]) -> Result<ScanParts<Fact<NONE>, Infallible>> {
+    let read: ScanRead<Fact<NONE>, (), (), Infallible> = ScanRead::themselves(rows);
+    let ScanRead::Themselves(rows, explain) = read else { unreachable!() };
+    let identity = CaptureIdentity { observation_id: "one".into(), revision: None };
+    explain(
+        rows,
+        &SavedCapture {
+            identity: &identity,
+            source: &(),
+            scope: None,
+            settings: &[],
+            statements: None,
+            before: None,
+            rows: facts.iter().enumerate().collect(),
+            complete: true,
+        },
+    )
+}
+
+#[test]
+fn a_check_gets_each_row_of_a_saved_capture_as_a_scan_reads_it() {
+    let (checked, facts) = (CheckedRows::of::<Rule<NONE>>(), [rule("first"), rule("second")]);
+    let parts = scanned(checked, &facts).unwrap();
+    assert_eq!(parts.about, [("rule first".to_owned(), 0), ("rule second".to_owned(), 1)]);
+    assert_eq!(parts.observed, facts.clone().map(|fact| checked.observed(fact).unwrap()));
+    assert!(parts.observed.iter().all(|row| row.source == "rules" && row.scope == MeasurementScope::Database));
+}
+
+#[test]
+fn a_row_of_another_read_is_no_row_that_the_check_looks_at() {
+    let other = CheckedRows::of::<Rule<MASKS_NOTHING>>();
+    for fact in [rule("first"), Fact::OfAScan] {
+        assert!(other.observed(fact.clone()).is_none());
+        assert!(scanned(other, &[fact]).is_err());
+    }
+    assert_ne!(other, CheckedRows::of::<Rule<NONE>>());
+}
+
+#[test]
+fn an_engine_has_the_source_of_a_checked_read_once() {
+    const RULES: Option<CheckedRows> = Some(CheckedRows::of::<Rule<NONE>>());
+    const OTHER: Option<CheckedRows> = Some(CheckedRows::of::<Rule<MASKS_NOTHING>>());
+    const READS: &[Option<CheckedRows>] = &[None, RULES, OTHER, RULES];
+    const OWN: &[Source] = &[source_of("tables"), source_of("other rules")];
+    const ALL: [Source; count_with_checked(OWN, READS)] = with_checked(OWN, READS);
+    assert_eq!(ALL.map(|source| source.name), ["tables", "other rules", "rules"]);
+}
+
+#[test]
+fn a_checked_row_names_the_source_of_its_read() {
+    let fits = |sources: &'static [&'static str]| {
+        std::panic::catch_unwind(|| CheckedRows::of::<Rule<NONE>>().assert_fits(sources)).is_ok()
+    };
+    assert!(fits(Rules::SOURCES));
+    assert!(!fits(&["tables"]));
+    assert!(!fits(&["rules", "tables"]));
 }

@@ -214,6 +214,7 @@ pub(crate) fn permits_source(engine: &EngineId, source: &str) -> bool {
 }
 
 type Recorded<Own> = <Own as SavedScans<CollectionDescription, Observation>>::Recorded;
+type FactCapture<'a, Own> = SavedCapture<'a, Own, CollectionDescription, Own>;
 
 impl<Own: SavedScans<CollectionDescription, Observation>> Host<Own> {
     /// A dataset of another engine is none that this one collects.
@@ -240,6 +241,37 @@ impl<Own: SavedScans<CollectionDescription, Observation>> Host<Own> {
             return None;
         };
         (self.fact)(fact)
+    }
+
+    /// For a capture that keeps nothing but the engine's own facts.
+    fn write_facts(
+        &self,
+        explain: impl FnOnce(&FactCapture<'_, Own>) -> Result<ScanParts<Own, Recorded<Own>>>,
+        original: &NativeProjection<'_>,
+        beside: Beside<'_>,
+        snapshot: &mut SnapshotDraft,
+        measured: &mut OperationalEvidence,
+    ) -> Result<()>
+    where
+        EngineFact: From<Own>,
+        NativeSnapshotFacts: From<<Recorded<Own> as OwnParts>::Scan>,
+        NativeIndexFacts: From<<Recorded<Own> as OwnParts>::Index> + Into<Option<<Recorded<Own> as OwnParts>::Index>>,
+        NativeQueryCosts: From<<Recorded<Own> as OwnParts>::Costs>,
+    {
+        let source = original.source();
+        let complete = original.is_read_complete();
+        let capture = SavedCapture {
+            identity: &original.original().capture,
+            source,
+            scope: None,
+            settings: &snapshot.settings,
+            statements: None,
+            before: beside.before.map(|before| earlier(own_facts(before, self.fact)?, before)).transpose()?,
+            rows: own_facts(original, self.fact)?,
+            complete,
+        };
+        let parts = explain(&capture)?;
+        write_parts(parts, source, &[], complete, snapshot, measured)
     }
 }
 
@@ -535,23 +567,11 @@ where
                 Ok(WorkOfHours { samples: samples.transpose()?, logged })
             }
             ScanRead::Facts(explain) => {
-                let source = original.source();
-                let rows = own_facts(original, self.fact)?;
-                let before = beside.before.map(|before| earlier(own_facts(before, self.fact)?, before)).transpose()?;
-                let complete = original.is_read_complete();
-                let settings = &snapshot.settings;
-                let capture = SavedCapture {
-                    identity: &original.original().capture,
-                    source,
-                    scope: None,
-                    settings,
-                    statements: None,
-                    before,
-                    rows,
-                    complete,
-                };
-                let parts = explain(&capture)?;
-                write_parts(parts, source, &[], complete, snapshot, measured)?;
+                self.write_facts(explain, original, beside, snapshot, measured)?;
+                Ok(WorkOfHours::default())
+            }
+            ScanRead::Themselves(rows, explain) => {
+                self.write_facts(|capture| explain(rows, capture), original, beside, snapshot, measured)?;
                 Ok(WorkOfHours::default())
             }
             ScanRead::Waits(explain) => {
