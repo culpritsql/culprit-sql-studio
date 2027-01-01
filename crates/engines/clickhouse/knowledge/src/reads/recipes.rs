@@ -148,11 +148,14 @@ pub enum Availability {
 
 impl Availability {
     pub fn settled_failure(shutdown: SourceShutdown, error: &Error, read: &Read) -> Option<Self> {
-        if shutdown != SourceShutdown::Quiescent || error.detail.is_some() {
+        if shutdown != SourceShutdown::Quiescent {
             return None;
         }
         if let Some(limit) = passed_limit(error) {
             return Some(Self::Skipped(limit));
+        }
+        if error.detail.is_some() {
+            return None;
         }
         matches!(error.code, ErrorCode::PermissionDenied | ErrorCode::QueryFailed | ErrorCode::Unsupported)
             .then(|| Self::Refused(SourceFailure::of(error, read.source.needs)))

@@ -35,6 +35,11 @@ impl ExpectedQuery {
     fn refused(self, code: u32) -> Self {
         Self { response: Err(refusal(code)), ..self }
     }
+
+    /// Culprit's own limit ended it.
+    fn stopped(self, reason: CollectionStop) -> Self {
+        Self { response: Err(reason.error()), ..self }
+    }
 }
 
 fn refusal(code: u32) -> Error {
@@ -1319,15 +1324,31 @@ fn a_report_says_what_a_query_did_in_each_full_part_of_its_time() {
 /// A slow server would let every further read wait for its whole time limit.
 #[test]
 fn after_a_read_that_took_too_long_the_next_ones_ask_for_the_shorter_time_at_once() {
-    let script = Script::new([
-        families_since(FIFTEEN_MINUTES).refused(159),
-        families_since(FIVE_MINUTES),
-        families_since(FIVE_MINUTES),
-    ]);
-    let mut effort = Effort::of(10);
-    let read = [(); 2].map(|()| list_of_statements(&script, &mut effort).unwrap());
-    assert_eq!(read[0].unread_log, read[1].unread_log);
-    assert!(read[1].unread_log.is_some(), "the second one also says that it isn't the whole time");
+    let whole = || families_since(FIFTEEN_MINUTES);
+    for too_long in [whole().refused(159), whole().stopped(CollectionStop::TimedOut)] {
+        let script = Script::new([too_long, families_since(FIVE_MINUTES), families_since(FIVE_MINUTES)]);
+        let mut effort = Effort::of(10);
+        let read = [(); 2].map(|()| list_of_statements(&script, &mut effort).unwrap());
+        assert_eq!(read[0].unread_log, read[1].unread_log);
+        assert!(read[1].unread_log.is_some(), "the second one also says that it isn't the whole time");
+        script.assert_drained();
+    }
+}
+
+#[test]
+fn a_read_whose_caller_has_gone_or_that_may_still_run_is_not_sent_again() {
+    for reason in [CollectionStop::Cancelled, CollectionStop::CancellationUnconfirmed, CollectionStop::NoConnection] {
+        let script = Script::new([families_since(FIFTEEN_MINUTES).stopped(reason)]);
+        let error = list_of_statements(&script, &mut Effort::of(10)).err().unwrap();
+        assert_eq!(CollectionStop::from_error(&error), reason);
+        assert!(Availability::settled_failure(script.shutdown, &error, &QueryFamilies::READ).is_none());
+        script.assert_drained();
+    }
+    // Nobody knows whether it has ended, whatever the error says.
+    let late = families_since(FIFTEEN_MINUTES).stopped(CollectionStop::TimedOut);
+    let script = Script { shutdown: culprit_protocol::SourceShutdown::Unconfirmed, ..Script::new([late]) };
+    let error = list_of_statements(&script, &mut Effort::of(10)).err().unwrap();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
     script.assert_drained();
 }
 
@@ -1335,17 +1356,21 @@ fn after_a_read_that_took_too_long_the_next_ones_ask_for_the_shorter_time_at_onc
 fn a_read_that_not_even_one_minute_fits_is_named_with_its_limit() {
     let every_window = || [FIFTEEN_MINUTES, FIVE_MINUTES, SINCE].map(families_since);
     for (code, limit) in [
-        (158, CollectionStop::RowLimit),
-        (307, CollectionStop::ByteLimit),
-        (241, CollectionStop::ByteLimit),
-        (159, CollectionStop::TimedOut),
+        (Some(158), CollectionStop::RowLimit),
+        (Some(307), CollectionStop::ByteLimit),
+        (Some(241), CollectionStop::ByteLimit),
+        (Some(159), CollectionStop::TimedOut),
+        (None, CollectionStop::TimedOut),
     ] {
-        let script = Script::new(every_window().map(|query| query.refused(code)));
+        let script = Script::new(every_window().map(|query| match code {
+            Some(code) => query.refused(code),
+            None => query.stopped(limit),
+        }));
         let error = list_of_statements(&script, &mut Effort::of(10)).err().unwrap();
         script.assert_drained();
         let named = Availability::settled_failure(script.shutdown, &error, &QueryFamilies::READ).unwrap();
         let coverage = named.coverage(&QueryFamilies::READ);
-        assert_eq!((coverage.state, coverage.stopped), (SourceState::Unavailable, Some(limit)), "{code}");
+        assert_eq!((coverage.state, coverage.stopped), (SourceState::Unavailable, Some(limit)), "{code:?}");
         assert!(coverage.is_valid());
     }
     // Nothing else is a reason to ask for less.

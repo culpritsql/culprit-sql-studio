@@ -1,6 +1,6 @@
 //! How much of a log one statement goes over, and what a read does when the log has more.
 use chrono::TimeDelta;
-use culprit_model::{Error, Result, coverage::UnreadLog, error::DatabaseCode};
+use culprit_model::{Error, ErrorDetail, Result, coverage::UnreadLog, error::DatabaseCode};
 use culprit_protocol::CollectionStop;
 
 use super::{Parameters, Read, Session, Window, instant};
@@ -46,8 +46,15 @@ impl Window {
     }
 }
 
-/// The limit that ended a statement, if one did. Its answer would have had a part of the rows at most.
+/// The limit that ended a statement, if one did. Its answer would have had a part of the rows at most. Whether the
+/// statement has really ended, the session says.
 pub(super) fn passed_limit(error: &Error) -> Option<CollectionStop> {
+    match error.detail {
+        // Culprit's clock starts first, so it often stops a statement just before ClickHouse does.
+        Some(ErrorDetail::CollectionStopped(CollectionStop::TimedOut)) => return Some(CollectionStop::TimedOut),
+        Some(_) => return None,
+        None => {}
+    }
     match error.diagnostic()?.native_code()? {
         DatabaseCode::Number(158) => Some(CollectionStop::RowLimit),
         // What the statement reads, and the memory that it needs for it.

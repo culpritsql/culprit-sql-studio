@@ -7,7 +7,9 @@ use crate::{
     http_fixture::request,
     interruptions::{Behavior, Engine, Event, TABLE, interruptions},
 };
-use culprit_clickhouse_knowledge::reads::Session as _;
+use culprit_clickhouse_knowledge::reads::{
+    CapturedRows, DeclaredRead, Effort, Failures, HISTORY_MINUTES, Identity, Session as _, Window,
+};
 use culprit_model::{Result, interactive::ExplainMode, limits, statement_end::LeftBehind};
 use culprit_protocol::{
     CollectionBudget, CollectionStop, SourceShutdown,
@@ -72,6 +74,11 @@ fn statements(seen: &Seen) -> impl Iterator<Item = &str> {
     seen.requests.iter().map(String::as_str).filter(|request| request.contains(TABLE))
 }
 
+/// What Culprit asked the log of queries.
+fn of_the_log(seen: &Seen) -> impl Iterator<Item = &str> {
+    seen.requests.iter().map(String::as_str).filter(|request| request.contains("FROM system.query_log"))
+}
+
 /// The parameters of a request. The fixture's need no decoding.
 fn parameters(request: &str) -> BTreeMap<&str, &str> {
     let (_, rest) = request.split_once('?').unwrap();
@@ -100,7 +107,7 @@ fn answer(socket: &mut TcpStream, id: &str, request: &str) {
     reply(socket, id, "200 OK", "", &body, 0);
 }
 
-/// A server that answers Culprit's own statements itself and leaves those of a person to `statement`. `stop_refused` is
+/// A server that answers Culprit's own statements itself, and leaves those of a person and of the log to `statement`. `stop_refused` is
 /// its answer to a request to stop one.
 fn serve(
     stop_refused: Option<u32>,
@@ -130,7 +137,7 @@ fn serve(
                         Some(code) => refuse(&mut socket, id, code),
                         None => reply(&mut socket, id, "200 OK", "", "", 0),
                     }
-                } else if request.contains(TABLE) {
+                } else if request.contains(TABLE) || request.contains("FROM system.query_log") {
                     statement(&server, &mut socket, id, &request);
                 } else if request.contains("AS login") && server.seen.lock().unwrap().refuses_identity {
                     refuse(&mut socket, id, 497);
@@ -503,6 +510,86 @@ async fn a_read_of_culprit_s_own_is_stopped_in_the_same_way() {
     // It runs outside the HTTP session, which ClickHouse keeps for the statement that still runs in it.
     assert!(!stop.contains_key("session_id") && stop["query_id"].starts_with("culprit-"), "{stop:?}");
     assert_eq!(stop["readonly"], "1");
+}
+
+/// The failed statements of a quarter of an hour, as a poll reads them.
+async fn failures(provider: &ClickHouseProvider, statement_ms: u32, total_ms: u32) -> Result<CapturedRows> {
+    let budget =
+        CollectionBudget { statement_timeout_ms: statement_ms, total_timeout_ms: total_ms, ..Default::default() };
+    let client = provider.client.with_budget(&budget, None)?;
+    let owner = Identity {
+        node: "node".into(),
+        database: "demo".into(),
+        database_uuid: "database".into(),
+        server_uuid: "server".into(),
+        uptime_s: 500,
+        version: "26.8.1.1".into(),
+        observed_at: "2026-01-02 03:04:00.000000".into(),
+        timezone: "UTC".into(),
+    };
+    let window = Window::ending(owner.clock()?, HISTORY_MINUTES)?;
+    let read = Failures::READ;
+    read.capture_health(&client, &owner, &window, read.row_limit, &mut Effort::of(10)).await
+}
+
+/// ClickHouse starts its clock later than Culprit, so its own answer about the limit comes too late. Under load it may
+/// not even notice the limit, and ends the statement only when it's asked to.
+#[tokio::test]
+async fn a_read_of_the_log_that_takes_too_long_asks_for_a_shorter_time_as_soon_as_it_has_ended() {
+    for notices_the_limit in [true, false] {
+        let (provider, server) = serve(None, move |server, socket, id, _| {
+            let is_first = of_the_log(&server.seen.lock().unwrap()).count() == 1;
+            if is_first {
+                let code = if notices_the_limit {
+                    std::thread::sleep(Duration::from_millis(450));
+                    159
+                } else {
+                    server.wait_for_stop(id);
+                    394
+                };
+                server.change(|seen| seen.requests.push("the first one has ended".into()));
+                refuse(socket, id, code);
+            } else {
+                reply(socket, id, "200 OK", "", r#"{"data":[]}"#, 0);
+            }
+        });
+        let read = failures(&provider, 400, 20_000).await.unwrap();
+        assert!(read.unread_log.is_some(), "the answer says that it isn't the whole time");
+        assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent);
+        let seen = server.seen.lock().unwrap();
+        let since = of_the_log(&seen).map(|request| parameters(request)["param_since"]).collect::<Vec<_>>();
+        assert!(since.len() == 2 && since[0] < since[1], "{since:?}");
+        let ended = seen.requests.iter().position(|request| request == "the first one has ended").unwrap();
+        let second = seen.requests.iter().rposition(|request| request.contains("FROM system.query_log")).unwrap();
+        assert!(ended < second, "two never run side by side");
+    }
+}
+
+#[tokio::test]
+async fn a_read_of_the_log_that_may_still_run_or_has_no_time_left_is_not_sent_again() {
+    let (provider, server) = serve(None, |server, _, _, _| server.wait(|seen| seen.test_is_over));
+    let running = tokio::spawn(async move {
+        let read = failures(&provider, 400, 20_000).await;
+        (read.err().unwrap(), provider.source_shutdown())
+    });
+    let asked = server.clone();
+    tokio::task::spawn_blocking(move || asked.wait(|seen| stops(seen).next().is_some())).await.unwrap();
+    give_up(&running).await;
+    let (error, shutdown) = running.await.unwrap();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
+    assert_eq!(shutdown, SourceShutdown::Unconfirmed);
+    assert_eq!(of_the_log(&server.seen.lock().unwrap()).count(), 1);
+    server.change(|seen| seen.test_is_over = true);
+
+    // It has ended, but the time of the whole poll is over too.
+    let (provider, server) = serve(None, |server, socket, id, _| {
+        server.wait_for_stop(id);
+        refuse(socket, id, 394);
+    });
+    let error = failures(&provider, 20_000, 400).await.err().unwrap();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
+    assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent);
+    assert_eq!(of_the_log(&server.seen.lock().unwrap()).count(), 1);
 }
 
 #[tokio::test]
