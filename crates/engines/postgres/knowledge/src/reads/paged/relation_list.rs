@@ -1,6 +1,8 @@
 //! The tables or the indexes of a database. `ListInParts` says what to ask for next and when the list ends.
 use super::{PageStatement, native};
-use crate::catalog_scan::{ListPart, OfTables, SizeRead, all_rows, index_query, table_numbers_query, table_query};
+use crate::catalog_scan::{
+    ListPart, OfTables, SizeRead, Which, all_rows, index_query, table_numbers_query, table_query,
+};
 use culprit_model::{Result, coverage::SourcePart, error_detail::CollectionStop};
 use culprit_protocol::{
     list_parts::{Ask, ListInParts, ListLimits, Took},
@@ -51,7 +53,7 @@ fn query(kind: Kind, version: u32, ask: Ask<'_, Table>, limit: usize, within: Du
         }
     };
     let limit = limit + 1;
-    let part = Some(ListPart { of, rows: limit, within });
+    let part = Which::Part(ListPart { of, rows: limit, within });
     let sql = match kind {
         Kind::Tables => table_query(version, SizeRead::CatalogEstimate, part),
         Kind::Indexes => index_query(version, false, part),

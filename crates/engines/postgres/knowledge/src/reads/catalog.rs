@@ -4,45 +4,73 @@ use culprit_model::catalog::{IndexStat, TableStat};
 use culprit_model::{
     Bounded, Error, Result,
     catalog::{ColumnInfo, ForeignKey, Setting},
+    coverage::SourcePart,
+    error_detail::CollectionStop,
+    limits::MAX_RESULT_ROWS,
 };
-use culprit_protocol::text_query::QueryRead;
-use culprit_protocol::text_query::{query, query_one};
+use culprit_protocol::text_query::{QueryRead, Row, query, query_one};
 
 use crate::family::catalog::{self as family_catalog, DefinitionKind, DefinitionRead, DefinitionText};
 
-/// The rows, and why their sizes are only the page counts of the last VACUUM or ANALYZE, where they are. Reading an exact
-/// size takes a lock on the table, which another session can hold up.
-pub type Sized<T> = (Vec<T>, Option<Error>);
+/// The tables or indexes of a scan.
+pub struct Listed<T> {
+    pub rows: Vec<T>,
+    /// Why their sizes are only the page counts of the last VACUUM or ANALYZE, where they are. Reading an exact size takes a
+    /// lock on the table, which another session can hold up.
+    pub estimated: Option<Error>,
+    /// Set if the database has more of them than a session takes.
+    pub lacks: Option<SourcePart>,
+}
 
-pub async fn tables(client: &mut impl QueryRead, version_num: u32) -> Result<Sized<TableStat>> {
-    use crate::catalog_scan::{SizeRead, table_query};
-    let (rows, estimated) = match query(client, &table_query(version_num, SizeRead::Physical, None)).await {
+/// Below this the rows are wider than any that a server has for a table.
+const FEWEST_ROWS: usize = 1_000;
+
+/// A row about a table has up to a kilobyte, so a session can have room for fewer of them than it takes rows. Then the list
+/// gets shorter, because otherwise all of it would be lost.
+async fn first_rows(client: &mut impl QueryRead, list: impl Fn(usize) -> String) -> Result<Vec<Row>> {
+    let mut rows = MAX_RESULT_ROWS;
+    loop {
+        match query(client, &list(rows)).await {
+            Err(error) if CollectionStop::from_error(&error) == CollectionStop::ByteLimit && rows > FEWEST_ROWS => {
+                rows /= 2
+            }
+            read => return read,
+        }
+    }
+}
+
+pub async fn tables(client: &mut impl QueryRead, version_num: u32) -> Result<Listed<TableStat>> {
+    use crate::catalog_scan::{SizeRead, Which, lacks, table_query};
+    let list = |sizes| move |rows| table_query(version_num, sizes, Which::First(rows));
+    let (rows, estimated) = match first_rows(client, list(SizeRead::Physical)).await {
         Ok(rows) => (rows, None),
         Err(error) if error.code == culprit_model::ErrorCode::Timeout => {
-            (query(client, &table_query(version_num, SizeRead::CatalogEstimate, None)).await?, Some(error))
+            (first_rows(client, list(SizeRead::CatalogEstimate)).await?, Some(error))
         }
         Err(error) => return Err(error),
     };
-    let tables = rows
+    let lacks = lacks(&rows);
+    let rows = rows
         .iter()
         .map(|row| crate::reads::native::relations::table(row, &row.string("database_oid")))
         .map(|result| result.map(|table| crate::reads::native::relations::project(&table)))
         .collect::<Result<_>>()?;
-    Ok((tables, estimated))
+    Ok(Listed { rows, estimated, lacks })
 }
 
-pub async fn indexes(client: &mut impl QueryRead, probe: &Probe) -> Result<Sized<IndexStat>> {
-    let sql = crate::catalog_scan::index_query(probe.version_num, true, None);
-    let rows = query(client, &sql).await?;
+pub async fn indexes(client: &mut impl QueryRead, probe: &Probe) -> Result<Listed<IndexStat>> {
+    use crate::catalog_scan::{Which, index_query};
+    let rows = first_rows(client, |rows| index_query(probe.version_num, true, Which::First(rows))).await?;
+    let lacks = crate::catalog_scan::lacks(&rows);
     let mut indexes = rows
         .into_iter()
         .map(|row| crate::reads::native::indexes::decode(row, None, probe.owner.grammar()))
         .map(|result| result.map(|reading| reading.portable))
         .collect::<Result<Vec<_>>>()?;
 
-    let sizes = match query(client, crate::catalog_scan::INDEX_SIZES_SQL).await {
+    let sizes = match query(client, &crate::catalog_scan::index_sizes_sql()).await {
         Ok(sizes) => sizes,
-        Err(error) => return Ok((indexes, Some(error))),
+        Err(error) => return Ok(Listed { rows: indexes, estimated: Some(error), lacks }),
     };
     for row in sizes {
         let (schema, name) = (row.string("schema_name"), row.string("index_name"));
@@ -50,7 +78,7 @@ pub async fn indexes(client: &mut impl QueryRead, probe: &Probe) -> Result<Sized
             index.size_bytes = row.number("bytes").or(index.size_bytes);
         }
     }
-    Ok((indexes, None))
+    Ok(Listed { rows: indexes, estimated: None, lacks })
 }
 
 pub async fn columns(client: &mut impl QueryRead, version: u32) -> Result<Bounded<ColumnInfo>> {
@@ -92,8 +120,32 @@ pub async fn settings(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_protocol::CollectionStop;
-    use culprit_protocol::text_query::Row;
+
+    /// The bytes of a session are full before its rows, so the list gets half as long until it fits. Another failure is one.
+    #[tokio::test]
+    async fn a_list_that_is_too_wide_for_a_session_gets_shorter() {
+        let stopped = |stop: CollectionStop| Err(stop.error());
+        let limits = |calls: &[String]| {
+            let limit = |sql: &String| sql.split_once(",k.oid DESC LIMIT ")?.1.split(')').next()?.parse().ok();
+            calls.iter().map(limit).collect::<Option<Vec<usize>>>().unwrap()
+        };
+        for (replies, asked, error) in [
+            (vec![Ok(vec![])], vec![10_000], None),
+            (vec![stopped(CollectionStop::ByteLimit), Ok(vec![])], vec![10_000, 5_000], None),
+            (vec![stopped(CollectionStop::SourceUnavailable)], vec![10_000], Some(CollectionStop::SourceUnavailable)),
+            (
+                (0..5).map(|_| stopped(CollectionStop::ByteLimit)).collect(),
+                vec![10_000, 5_000, 2_500, 1_250, 625],
+                Some(CollectionStop::ByteLimit),
+            ),
+        ] {
+            let mut reader =
+                culprit_protocol::text_query::scripted::Reader { replies: replies.into(), ..Default::default() };
+            let read = tables(&mut reader, 180_000).await;
+            assert_eq!(read.err().map(|error| CollectionStop::from_error(&error)), error);
+            assert_eq!(limits(&reader.calls), asked);
+        }
+    }
 
     /// Two schemas can each have an index with the same name.
     #[tokio::test]
@@ -116,8 +168,8 @@ mod tests {
         ];
         let mut reader =
             culprit_protocol::text_query::scripted::Reader { replies: replies.into(), ..Default::default() };
-        let (indexes, estimated) = indexes(&mut reader, &probe).await.unwrap();
-        assert!(estimated.is_none());
+        let Listed { rows: indexes, estimated, lacks } = indexes(&mut reader, &probe).await.unwrap();
+        assert!(estimated.is_none() && lacks.is_none());
         let sizes = indexes.iter().map(|index| index.size_bytes).collect::<Vec<_>>();
         assert_eq!(sizes, [Some(8_192.0), Some(8_192.0), Some(40_960.0)]);
     }

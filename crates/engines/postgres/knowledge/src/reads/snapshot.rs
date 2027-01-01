@@ -1,7 +1,7 @@
 //! Source selection, observation and coverage for one PostgreSQL scan. Sessions are
 //! borrowed from the driver, which joins the independent groups and confirms shutdown.
 use super::{
-    catalog::{Sized, columns, foreign_keys, indexes, settings, tables},
+    catalog::{Listed, columns, foreign_keys, indexes, settings, tables},
     checked::CheckedAnswers,
     native, operations, pressure, signals, sources, timescale,
     workload::{self, CollectedWorkload, WorkloadPlanner},
@@ -39,8 +39,8 @@ pub struct Scan<'a> {
 }
 
 pub struct CatalogReads {
-    tables: Result<Sized<TableStat>>,
-    indexes: Result<Sized<IndexStat>>,
+    tables: Result<Listed<TableStat>>,
+    indexes: Result<Listed<IndexStat>>,
     foreign_keys: Result<Bounded<ForeignKey>>,
     columns: Result<Bounded<ColumnInfo>>,
 }
@@ -167,8 +167,10 @@ impl CatalogReads {
 }
 
 /// The rows of `source`. That their sizes are estimates is a gap of its own: nothing else in the rows is in doubt.
-fn sized<T>(source: &culprit_model::Source, read: Result<Sized<T>>, coverage: &mut Coverage) -> Vec<T> {
-    let rows = read.map(|(rows, estimated)| {
+fn sized<T>(source: &culprit_model::Source, read: Result<Listed<T>>, coverage: &mut Coverage) -> Vec<T> {
+    let mut part = None;
+    let rows = read.map(|Listed { rows, estimated, lacks }| {
+        part = lacks;
         match estimated {
             None => coverage.completed(&sources::SIZES, rows.len()),
             Some(error) => coverage.partial(
@@ -178,7 +180,11 @@ fn sized<T>(source: &culprit_model::Source, read: Result<Sized<T>>, coverage: &m
         }
         rows
     });
-    coverage.read_rows(source, rows).unwrap_or_default()
+    let rows = coverage.read_rows(source, rows).unwrap_or_default();
+    if let Some(part) = part {
+        coverage.lacks(source, rows.len(), part);
+    }
+    rows
 }
 
 #[derive(Default)]
@@ -469,6 +475,19 @@ mod tests {
             let state = |source: &culprit_model::Source| source_outcome(&outcomes, source.name).map(|o| o.state);
             assert_eq!([&sources::SIZES, &sources::TABLES, &sources::INDEXES].map(state), states);
         }
+    }
+
+    /// Then no check takes an index that isn't in the list for one that doesn't exist.
+    #[test]
+    fn a_list_without_room_for_all_says_how_many_there_are() {
+        let mut coverage = Coverage::default();
+        let lacks = Some(culprit_model::coverage::SourcePart::FirstRows { of: Some(12_000) });
+        let cut = Listed { rows: vec!["large", "old"], estimated: None, lacks };
+        assert_eq!(sized(&sources::INDEXES, Ok(cut), &mut coverage), ["large", "old"]);
+        let outcomes = coverage.outcomes();
+        let list = source_outcome(&outcomes, sources::INDEXES.name).unwrap();
+        let said = "Only the first 2 of the 12,000 rows of indexes were read. One read takes no more.";
+        assert_eq!((list.state, list.reason.as_ref().unwrap().text()), (SourceState::Partial, said));
     }
 
     /// A read of the settings that ran out of time leaves the server's other reads to answer for themselves.
