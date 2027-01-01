@@ -1,6 +1,6 @@
 //! Script the native scan for provider and host tests without a live endpoint.
 use super::{Environment, MysqlAcquisition, SnapshotOptions};
-use super::{Error, ErrorCode, Result, SessionHost, SourceShutdown};
+use super::{Error, ErrorCode, InstanceRead, Result, SessionHost, SourceShutdown};
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
@@ -93,11 +93,12 @@ impl culprit_protocol::SettledSession for ScanReader {
 #[derive(Default)]
 pub(super) struct Fixture {
     optional_closes: Option<Arc<AtomicUsize>>,
+    more_sessions: AtomicUsize,
 }
 #[cfg(test)]
 impl Fixture {
     pub(super) fn with_unconfirmed_followup(closes: Arc<AtomicUsize>) -> Arc<Self> {
-        Arc::new(Self { optional_closes: Some(closes) })
+        Arc::new(Self { optional_closes: Some(closes), ..Self::default() })
     }
 }
 
@@ -130,7 +131,12 @@ impl SessionHost for Fixture {
         panic!("the scripted scan owns its original connection")
     }
     fn bounded(self: &Arc<Self>, _: culprit_protocol::CollectionBudget) -> Self::Reader {
-        let closes = self.optional_closes.as_ref().expect("this scan cannot start follow-up work").clone();
+        let Some(closes) = self.optional_closes.clone() else {
+            let checked = InstanceRead::ALL.iter().filter(|read| read.declared().checked.is_some()).count();
+            let asked_before = self.more_sessions.fetch_add(1, Ordering::SeqCst);
+            assert!(asked_before < checked, "nobody asked this scan for more than what its checks look at");
+            return ScanReader { shutdown: SourceShutdown::Quiescent, refused: &[], closes: Arc::default() };
+        };
         assert_eq!(closes.load(Ordering::SeqCst), 0, "the previous optional scan did not confirm shutdown");
         ScanReader { shutdown: SourceShutdown::Unconfirmed, refused: &[], closes }
     }

@@ -21,9 +21,15 @@ fn instant(value: &str) -> UtcInstant {
     UtcInstant::parse(value).unwrap()
 }
 
+/// The sources that the checked reads bring themselves come after them.
 #[test]
 fn the_scan_reports_the_existing_coverage_names() {
-    let names = reads::sources::ALL.iter().map(|source| source.name).collect::<Vec<_>>();
+    let brought = |name: &str| {
+        let mut checked = reads::DECLARED.iter().filter_map(|read| read.checked);
+        checked.any(|rows| rows.source().name == name)
+    };
+    let mut names = reads::sources::ALL.iter().map(|source| source.name).collect::<Vec<_>>();
+    while names.pop_if(|name| brought(name)).is_some() {}
     assert_eq!(
         names,
         [
