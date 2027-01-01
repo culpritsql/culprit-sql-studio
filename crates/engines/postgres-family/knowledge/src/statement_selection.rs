@@ -53,6 +53,15 @@ impl Work {
         [&self.time, calls, blocks, log, temporary]
     }
 
+    /// The amounts of a statement, for a question that adds up its entries `s`. [`listing`] chooses by them.
+    pub fn sums(&self) -> String {
+        let amounts = self.kinds().into_iter().enumerate();
+        amounts
+            .map(|(at, amount)| format!("sum({})::float8 AS w{at}", expression(amount)))
+            .collect::<Vec<_>>()
+            .join(",")
+    }
+
     /// The same amounts from the counters of a statement.
     pub(crate) fn of(&self, totals: &[StatementCounter]) -> [f64; KINDS_OF_WORK] {
         self.kinds().map(|amount| {
@@ -128,6 +137,21 @@ impl Work {
         }
         Ok(format!("({})", conditions.join(" OR ")))
     }
+}
+
+/// The listing of a question that has all statements in `statements` anyway, with their [`Work::sums`]. It needs no survey.
+/// The places that no statement takes go to those that took the most time.
+pub fn listing(statements: &str, listed: u32) -> String {
+    let (mut ranks, mut has_place) = (vec![], vec![]);
+    for (at, places) in places::<KINDS_OF_WORK>(listed).into_iter().enumerate() {
+        ranks.push(format!("row_number() OVER (ORDER BY w{at} DESC,w0 DESC,id) AS place{at}"));
+        has_place.push(format!("w{at}>0 AND place{at}<={places}"));
+    }
+    format!(
+        "SELECT * FROM (SELECT *,{} FROM {statements}) ranked ORDER BY ({}) DESC,w0 DESC,id LIMIT {listed}",
+        ranks.join(","),
+        has_place.join(" OR "),
+    )
 }
 
 #[cfg(test)]
@@ -206,6 +230,20 @@ mod tests {
         assert!(sql.contains("(SELECT w4 FROM k ORDER BY 1 DESC NULLS LAST OFFSET 50 LIMIT 1) AS w4"));
         assert!(sql.contains("sum(k.calls)::text AS calls,sum(k.wal_bytes)::text AS wal_bytes"));
         assert!(!sql.contains("query"));
+    }
+
+    #[test]
+    fn a_listing_without_a_survey_has_the_same_places_and_gives_the_free_ones_to_the_longest() {
+        assert!(
+            work().sums().starts_with("sum(s.time)::float8 AS w0,sum(s.calls)::float8 AS w1,sum(s.read+s.written)")
+        );
+        assert!(work().sums().ends_with("sum(0)::float8 AS w4"), "without a column there is no such work");
+        let sql = listing("counted", 60);
+        assert!(sql.contains("row_number() OVER (ORDER BY w3 DESC,w0 DESC,id) AS place3"));
+        assert!(sql.ends_with(
+            "ORDER BY (w0>0 AND place0<=36 OR w1>0 AND place1<=6 OR w2>0 AND place2<=6 OR w3>0 AND place3<=6 \
+             OR w4>0 AND place4<=6) DESC,w0 DESC,id LIMIT 60"
+        ));
     }
 
     #[test]

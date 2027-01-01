@@ -4,7 +4,7 @@ pub mod workload;
 
 use crate::family::{
     CULPRIT_TAG, QuotedRelation, iso_micros,
-    statement_selection::{Amount, Selection, Work},
+    statement_selection::{Amount, Selection, Work, listing},
     statements as family,
 };
 use crate::instance::{Metadata, StatementCatalog};
@@ -65,6 +65,8 @@ pub struct Layout {
     pub temp_read_time: bool,
     pub temp_write_time: bool,
     pub parallel_workers: bool,
+    /// Version 1.8 of the extension renamed the times, and brought those of planning and the log.
+    pub plans_and_log: bool,
 }
 
 impl Layout {
@@ -84,6 +86,7 @@ impl Layout {
             temp_read_time: version >= 150_000,
             temp_write_time: version >= 150_000,
             parallel_workers: false,
+            plans_and_log: true,
         }
     }
 
@@ -100,6 +103,7 @@ impl Layout {
             temp_read_time: false,
             temp_write_time: false,
             parallel_workers: false,
+            plans_and_log: false,
         }
     }
 
@@ -455,14 +459,17 @@ const READ_AND_WRITTEN_BLOCKS: [&str; 4] =
 /// The work by which a statement gets into a read.
 pub fn selected_work(meta: &Metadata) -> Result<Work> {
     let catalog = catalog(meta)?;
-    let layout = Layout::detect(catalog, meta.version)?;
-    let counters = metrics(meta.block_bytes, &layout);
+    Ok(work(&Layout::detect(catalog, meta.version)?, |column| catalog.columns.contains(column)))
+}
+
+fn work(layout: &Layout, has: impl Fn(&str) -> bool) -> Work {
+    // Only the names of the counters count here, and they don't depend on the size of a block.
+    let counters = metrics(0, layout);
     let amount = |names: &[&str]| -> Amount {
-        let counters = counters.iter().filter(|counter| names.contains(&counter.column));
-        let present = counters.filter(|counter| catalog.columns.contains(counter.column));
-        present.map(|counter| (counter.column, counter.key.clone())).collect()
+        let counters = counters.iter().filter(|counter| names.contains(&counter.column) && has(counter.column));
+        counters.map(|counter| (counter.column, counter.key.clone())).collect()
     };
-    Ok(Work {
+    Work {
         time: amount(&[layout.total, "total_plan_time"]),
         others: [
             amount(&["calls"]),
@@ -470,7 +477,7 @@ pub fn selected_work(meta: &Metadata) -> Result<Work> {
             amount(&["wal_bytes"]),
             amount(&[TEMP_READ_BLOCKS.0, TEMP_WRITTEN_BLOCKS.0]),
         ],
-    })
+    }
 }
 
 /// The counters whose sums a server with more statements than a read may list gives for all of them.
@@ -754,10 +761,10 @@ pub fn aggregated_base(relation: &QuotedRelation, c: &Layout) -> StatementsBase 
                 sqrt(greatest(sum(calls * ({stddev} ^ 2 + {mean} ^ 2)) / nullif(sum(calls), 0)::float8
                               - (sum({total}) / nullif(sum(calls), 0)::float8) ^ 2, 0)) AS stddev_ms,
                 sum(rows) AS rows, sum(shared_blks_hit + shared_blks_read) AS reads, sum(shared_blks_read) AS phys,
-                {temporary}{workers}, sum({io}) AS io_ms, count(*) AS entries,
+                {temporary}{workers}, sum({io}) AS io_ms, count(*) AS entries, {work},
                 (array_agg(query ORDER BY {total} DESC)
                    FILTER (WHERE pg_get_userbyid(userid) = session_user AND current_user = session_user))[1] AS own_query
-         FROM {relation}
+         FROM {relation} s
          WHERE dbid = (SELECT oid FROM pg_database WHERE datname = current_database()){toplevel}
            AND query NOT LIKE '%{tag}'
          GROUP BY {group}",
@@ -770,6 +777,7 @@ pub fn aggregated_base(relation: &QuotedRelation, c: &Layout) -> StatementsBase 
         minimum = extrema("min", c.min),
         stddev = c.stddev,
         io = c.io,
+        work = work(c, |column| c.plans_and_log || !["total_plan_time", "wal_bytes"].contains(&column)).sums(),
         temporary = temporary_projection(c),
         workers = if c.parallel_workers {
             ", sum(parallel_workers_to_launch)::text AS parallel_workers_to_launch, sum(parallel_workers_launched)::text AS parallel_workers_launched"
@@ -823,20 +831,12 @@ pub fn statements_base_legacy(relation: &QuotedRelation) -> StatementsBase {
     aggregated_base(relation, &Layout::legacy())
 }
 
+/// The report lists the statements by the time that they ran. Which ones it lists follows the same work as in a capture.
 fn ranked_sql(base: &StatementsBase, requested: u32) -> String {
-    let n = requested.max(1) as f64;
-    let by_time = (n * 0.6).ceil() as u32;
-    let by_other = (n * 0.2).ceil() as u32;
     format!(
-        "WITH s AS ({base}),
-         r AS (SELECT s.*,
-                 row_number() OVER (ORDER BY total_ms DESC) AS by_time,
-                 row_number() OVER (ORDER BY calls DESC) AS by_calls,
-                 row_number() OVER (ORDER BY reads DESC) AS by_reads
-               FROM s WHERE id IS NOT NULL AND query <> '<insufficient privilege>')
-         SELECT * FROM r WHERE by_time <= {by_time} OR by_calls <= {by_other} OR by_reads <= {by_other}
-         ORDER BY total_ms DESC LIMIT {limit}",
-        limit = requested.max(1)
+        "WITH counted AS (SELECT * FROM ({base}) s WHERE id IS NOT NULL AND query <> '<insufficient privilege>')
+         SELECT * FROM ({}) listed ORDER BY total_ms DESC",
+        listing("counted", requested.max(1))
     )
 }
 
@@ -1040,6 +1040,22 @@ mod tests {
         assert!(!costs_columns(140_000).iter().any(|c| c.contains("jit")));
         assert!(costs_columns(150_000).iter().any(|c| c.contains("jit_emission_time")));
         assert!(costs_columns(170_000).iter().any(|c| c.contains("jit_deform_time")));
+    }
+
+    /// A scan has places for the statements that wrote the most log. An older version of the extension doesn't count that, nor
+    /// the time for plans, and a question for a counter that is missing would bring no statements at all.
+    #[test]
+    fn a_scan_weighs_the_log_and_the_plans_only_where_the_extension_counts_them() {
+        let relation = crate::probe::statements_relation("public", &culprit_postgres_portable::PROFILE).unwrap();
+        for version in [130_000, 150_000, 180_000] {
+            let sql = statements_base(&relation, version, false);
+            assert!(sql.contains("sum(s.total_exec_time+s.total_plan_time)::float8 AS w0"), "{sql}");
+            assert!(sql.contains("sum(s.wal_bytes)::float8 AS w3"), "{sql}");
+        }
+        let old = statements_base_legacy(&relation);
+        assert!(!old.contains("total_plan_time") && !old.contains("wal_bytes"), "{old}");
+        assert!(old.contains("sum(s.total_time)::float8 AS w0") && old.contains("sum(s.calls)::float8 AS w1"), "{old}");
+        assert!(old.contains("sum(0)::float8 AS w3"), "{old}");
     }
 
     #[test]
