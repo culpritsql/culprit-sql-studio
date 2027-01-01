@@ -40,7 +40,8 @@ fn judged(used_percent: u64, per_day: Option<f64>) -> Vec<Finding> {
     }
     let point = disk(used_percent);
     let found = findings(&fixture, &bind(fixture.origin(), [&point].into_iter(), std::iter::empty()));
-    assert!(found.iter().all(|finding| measured_disk(&point).as_deref() == Some(finding.id.subject_key())));
+    let ClickHouseObservation::DiskSpace(row) = &point else { unreachable!() };
+    assert!(found.iter().all(|finding| finding.id.subject_key() == row.subject_key()));
     found
 }
 

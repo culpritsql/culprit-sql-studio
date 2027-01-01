@@ -9,7 +9,13 @@ use culprit_clickhouse_knowledge::{
     evidence::ClickHousePressureEvent,
     lost_read::IDENTIFY,
     reads::{
-        self, DeclaredRead, IDENTITY_SQL, Identity, PROCESS_POLICY_SQL, parameter, parse_utc, shown::CHECK_TABLES_SQL,
+        self, Activity, DeclaredRead, IDENTITY_SQL, Identity, PROCESS_POLICY_SQL, async_inserts::AsyncInserts,
+        distributed_regressions::DistributedRegressions, distribution_queue::DistributionQueue,
+        execution::RecordedExecution, execution_pressure::ExecutionPressure, failures::Failures, mutations::Mutations,
+        node_minutes::NodeMinutes, node_statements::NodeStatements, parameter, parse_utc,
+        plan_comparison::PlanComparison, query_families::QueryFamilies, replicas::Replicas,
+        replication_queue::ReplicationQueue, running_statements::RunningStatements, sending_stops::SendingStops,
+        shown::CHECK_TABLES_SQL, view_events::ViewEvents, worker_pool::WorkerPool,
     },
 };
 use culprit_model::SharedResourceIdentity;
@@ -73,50 +79,42 @@ pub(super) struct Look<'a> {
 
 type Answer = fn(&Look) -> Vec<Value>;
 
-/// Each statement that a read sends, and nothing for those that a healthy node has no rows for.
+/// The statements that this node has rows for, and those around the reads.
 const ANSWERS: &[(&str, Answer)] = &[
     (IDENTITY_SQL, identity),
     (IDENTIFY, session),
     (CHECK_TABLES_SQL, |_| vec![json!({ "result": 1 })]),
     (PROCESS_POLICY_SQL, |_| vec![json!({ "explain": EVERYBODY })]),
-    (sql::<reads::Activity>(), running),
-    (sql::<reads::NodeMinutes>(), minutes::of_the_node),
-    (sql::<reads::WorkerPool>(), minutes::of_the_workers),
-    (sql::<reads::NodeStatements>(), minutes::statements_that_ended),
-    (sql::<reads::RunningStatements>(), minutes::statements_that_run),
-    (sql::<reads::ActivityMinutes>(), |_| vec![]),
-    (sql::<reads::DiskSpace>(), |_| vec![]),
-    (sql::<reads::PartMinutes>(), |_| vec![]),
-    (sql::<reads::Failures>(), failures),
-    (sql::<reads::Parts>(), |_| vec![]),
-    (sql::<reads::PartLimits>(), |_| vec![]),
-    (sql::<reads::Merges>(), |_| vec![]),
-    (sql::<reads::Mutations>(), tables::mutations),
-    (sql::<reads::Replicas>(), tables::replicas),
-    (sql::<reads::ReplicationQueue>(), tables::replication_queue),
-    (sql::<reads::DistributionQueue>(), tables::distribution_queue),
-    (sql::<reads::SendingStops>(), tables::sending_stops),
-    (sql::<reads::AsyncInserts>(), tables::async_inserts),
-    (sql::<reads::ViewEvents>(), tables::view_events),
-    (sql::<reads::WorkerExecutions>(), |_| vec![]),
-    (sql::<reads::DistributedRegressions>(), tables::distributed_regressions),
-    (sql::<reads::ExecutionPressure>(), slow_runs),
-    (sql::<reads::QueryFamilies>(), families),
-    (sql::<reads::RecordedExecution>(), execution),
-    (sql::<reads::QueryMetrics>(), |_| vec![]),
-    (sql::<reads::PartHistory>(), |_| vec![]),
-    (sql::<reads::PartRetention>(), |_| vec![]),
-    (reads::PlanComparison::READ.statements[1], plans),
+    (sql::<Activity>(), running),
+    (sql::<NodeMinutes>(), minutes::of_the_node),
+    (sql::<WorkerPool>(), minutes::of_the_workers),
+    (sql::<NodeStatements>(), minutes::statements_that_ended),
+    (sql::<RunningStatements>(), minutes::statements_that_run),
+    (sql::<Failures>(), failures),
+    (sql::<Mutations>(), tables::mutations),
+    (sql::<Replicas>(), tables::replicas),
+    (sql::<ReplicationQueue>(), tables::replication_queue),
+    (sql::<DistributionQueue>(), tables::distribution_queue),
+    (sql::<SendingStops>(), tables::sending_stops),
+    (sql::<AsyncInserts>(), tables::async_inserts),
+    (sql::<ViewEvents>(), tables::view_events),
+    (sql::<DistributedRegressions>(), tables::distributed_regressions),
+    (sql::<ExecutionPressure>(), slow_runs),
+    (sql::<QueryFamilies>(), families),
+    (sql::<RecordedExecution>(), execution),
+    (PlanComparison::READ.statements[1], plans),
 ];
 
 const fn sql<R: DeclaredRead>() -> &'static str {
     R::READ.statements[0]
 }
 
-/// `None` if nobody has said what the node answers.
+/// `None` if it's no statement of a read. A node has no rows for a read that isn't named above.
 pub(super) fn answer(look: &Look) -> Option<Vec<Value>> {
-    let (_, answer) = ANSWERS.iter().find(|(sql, _)| *sql == look.asked.sql)?;
-    Some(answer(look))
+    if let Some((_, answer)) = ANSWERS.iter().find(|(sql, _)| *sql == look.asked.sql) {
+        return Some(answer(look));
+    }
+    reads::SAVED_READS.iter().any(|saved| saved.read.statements.contains(&look.asked.sql.as_str())).then(Vec::new)
 }
 
 fn identity(look: &Look) -> Vec<Value> {

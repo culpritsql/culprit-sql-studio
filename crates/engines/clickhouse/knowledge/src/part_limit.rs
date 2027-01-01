@@ -25,7 +25,7 @@ use culprit_model::{
 use crate::{
     ClickhouseCheck,
     evidence::{ClickHouseObservation, ClickHousePartLimit, ClickHouseQueryResources},
-    reads::source_id::CLICKHOUSE_PART_LIMITS,
+    reads::{DeclaredRead, part_limits::PartLimits},
 };
 
 static OWNERS: &[EngineId] = &[culprit_clickhouse_portable::ID];
@@ -40,7 +40,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
         ClickhouseCheck::PartLimit,
         Category::Maintenance,
         crate::who::PARTS,
-        &[Requirement::Additional(&[CLICKHOUSE_PART_LIMITS])],
+        &[Requirement::Additional(&[PartLimits::READ.source.name])],
         || CheckText {
             title: t!("provider.clickhouse.parts.check"),
             description: t!("provider.clickhouse.parts.about"),

@@ -1,17 +1,13 @@
-//! Operational health reads used by both scan and scheduled capture.
+//! What a read brings back, and how many of its rows a capture keeps.
 use std::collections::BTreeSet;
 
 use culprit_model::{
-    Result, StateSourceCoverage,
-    coverage::{FailureKindsPart, SourcePart, UnreadLog, WhyPartial},
+    StateSourceCoverage,
+    coverage::{FailureKindsPart, SourcePart, UnreadLog},
 };
-use serde::de::DeserializeOwned;
 
-use super::{
-    Availability, DeclaredRead, Effort, FailureRow, Identity, NodeMinutes, Read, Session, Window, WorkerPool,
-    decode_response, invalid_response, query_rows,
-};
-use crate::evidence::{ClickHouseNodePressure, ClickHouseObservation, ClickHouseWorkerPoolWindow};
+use super::{Availability, Read};
+use crate::evidence::ClickHouseObservation;
 
 pub struct CapturedRows {
     pub rows: Vec<ClickHouseObservation>,
@@ -47,9 +43,9 @@ impl CapturedRows {
 
 /// So many kinds of failure are in the log, and so many of them are frequent enough for an incident.
 #[derive(Clone, Copy)]
-pub(super) struct FailureKinds {
-    all: u64,
-    enough: u64,
+pub struct FailureKinds {
+    pub(super) all: u64,
+    pub(super) enough: u64,
 }
 
 impl FailureKinds {
@@ -76,111 +72,4 @@ pub(super) fn rows_that_stay(lengths: &[usize], most: usize) -> Vec<usize> {
         left -= stay[list];
     }
     stay
-}
-
-/// A row of a health read as the server sends it.
-pub(super) trait HealthRow: DeserializeOwned {
-    fn kinds(_: &[Self]) -> Option<FailureKinds>;
-    fn observation(self) -> ClickHouseObservation;
-}
-
-impl<R: Into<ClickHouseObservation> + DeserializeOwned> HealthRow for R {
-    fn kinds(_: &[Self]) -> Option<FailureKinds> {
-        None
-    }
-
-    fn observation(self) -> ClickHouseObservation {
-        self.into()
-    }
-}
-
-/// The read gives the newest failure of each kind first, and those that are enough for an incident before the others.
-impl HealthRow for FailureRow {
-    fn kinds(rows: &[Self]) -> Option<FailureKinds> {
-        rows.first().map(|row| FailureKinds { all: row.kinds, enough: row.enough_kinds })
-    }
-
-    fn observation(self) -> ClickHouseObservation {
-        ClickHouseObservation::Failure(self.failure)
-    }
-}
-
-pub(super) type HealthDecoder = fn(&Read, &[u8], &Identity, u32) -> Result<CapturedRows>;
-
-impl Read {
-    pub async fn capture_health(
-        &self,
-        session: &impl Session,
-        owner: &Identity,
-        window: &Window,
-        limit: u32,
-        effort: &mut Effort,
-    ) -> Result<CapturedRows> {
-        let decode = self.decode_health.ok_or_else(invalid_response)?;
-        let wanted = self.health_window(window);
-        let (body, read) = effort.read(session, self, &wanted, |window| self.health_parameters(window, limit)).await?;
-        Ok(CapturedRows { unread_log: read.unread_of(&wanted), ..decode(self, &body, owner, limit)? })
-    }
-}
-
-/// Check the whole returned roster, including the lookahead row, before publishing any observations.
-pub(super) fn decode_health<R: HealthRow>(
-    read: &Read,
-    bytes: &[u8],
-    owner: &Identity,
-    limit: u32,
-) -> Result<CapturedRows> {
-    let limit = limit.min(read.row_limit) as usize;
-    let rows = decode_response::<R>(bytes)?;
-    let kinds = R::kinds(&rows);
-    let rows: Vec<_> = rows.into_iter().map(R::observation).collect();
-    if rows.iter().any(|point| {
-        let key = point.identity();
-        point.source_name() != read.source.name
-            || !point.is_valid()
-            || key.qualifiers.get("node") != Some(&owner.node)
-            || key.qualifiers.get("database") != Some(&owner.database)
-    }) {
-        return Err(invalid_response());
-    }
-    // The read asked for one row more than it keeps, so it knows when there are others.
-    let mut captured = CapturedRows { kinds, ..CapturedRows::new(rows, None) };
-    captured.keep(limit);
-    Ok(captured)
-}
-
-impl NodeMinutes {
-    pub async fn capture_node(
-        session: &impl Session,
-        owner: &Identity,
-        window: &Window,
-        limit: u32,
-        effort: &mut Effort,
-    ) -> Result<CapturedRows> {
-        let capture = Self::READ.capture_health(session, owner, window, limit, effort).await?;
-        let mut rows = ClickHouseNodePressure::latest(&capture.rows, window.end.timestamp(), owner.uptime_s);
-        rows.extend(capture.rows);
-        let mut captured = CapturedRows::new(rows, capture.part);
-        captured.keep(limit as usize);
-        Ok(captured)
-    }
-}
-
-/// A worker-pool window admitted by the native lifetime and caller's remaining budget.
-pub struct WorkerPoolRead<'a> {
-    pub(super) node: &'a str,
-    pub(super) until_minute: i64,
-    pub(super) parameters: super::Parameters,
-}
-
-impl WorkerPoolRead<'_> {
-    pub async fn capture(self, session: &impl Session) -> Result<CapturedRows> {
-        let minutes = query_rows::<WorkerPool>(session, WorkerPool::READ.statements[0], self.parameters).await?;
-        if minutes.is_empty() {
-            return Ok(CapturedRows::new(vec![], Some(SourcePart::Because(WhyPartial::LeftOut))));
-        }
-        let point = ClickHouseWorkerPoolWindow { node: self.node.into(), until_minute: self.until_minute, minutes };
-        let part = (!point.complete()).then_some(SourcePart::Because(WhyPartial::LeftOut));
-        Ok(CapturedRows::new(vec![ClickHouseObservation::WorkerPoolWindow(point)], part))
-    }
 }

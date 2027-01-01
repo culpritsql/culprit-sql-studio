@@ -5,7 +5,8 @@ use crate::evidence::{
     ClickHouseQueryFamily, ClickHouseQueryResources, ClickhouseFact,
 };
 use culprit_model::{
-    DatabaseIdentity, MeasurementScope, SourceContinuity, StateSourceCoverage, plan::DefinitionPayload,
+    ClientName, DatabaseIdentity, MeasurementScope, SourceContinuity, StateSourceCoverage,
+    plan::{ActivityClient, DefinitionPayload},
 };
 use culprit_protocol::{
     DatasetFields::Operational,
@@ -169,4 +170,20 @@ pub(crate) fn saved(rows: &[Row]) -> SavedRead<Infallible> {
         continuity: SourceContinuity::Unverified,
         bare: true,
     }
+}
+
+/// A text whose checksum belongs to another one.
+pub(crate) fn exchanged_text() -> DefinitionPayload {
+    let text = |sql| {
+        serde_json::to_value(DefinitionPayload::sql_with_grammar(sql, culprit_clickhouse_portable::PROFILE.grammar()))
+            .unwrap()
+    };
+    let mut exchanged = text("SELECT 1");
+    exchanged["sha256"] = text("SELECT a FROM b")["sha256"].clone();
+    serde_json::from_value(exchanged).unwrap()
+}
+
+/// A new name is cut, so only a stored one can be longer.
+pub(crate) fn too_long_a_name() -> ActivityClient {
+    serde_json::from_value(serde_json::json!({ "user": "a".repeat(ClientName::MOST_BYTES + 1) })).unwrap()
 }

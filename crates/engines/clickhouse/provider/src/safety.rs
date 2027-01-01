@@ -18,8 +18,8 @@ pub const SAFETY_POLICY_VERSION: u32 = 3;
 pub fn declared_recipes() -> impl ExactSizeIterator<Item = DeclaredRecipe> {
     reads::recipes().map(|recipe| {
         // How much a statement may go over is a part of what this policy stands for.
-        let reaches =
-            recipe.reads().map(|read| (read.source.name, format!("{}/{}", read.reach.rows, read.reach.bytes)));
+        let reads = recipe.reads().into_iter();
+        let reaches = reads.map(|read| (read.source.name, format!("{}/{}", read.reach.rows, read.reach.bytes)));
         let reaches = reaches.collect::<Vec<_>>();
         let reaches = reaches.iter().map(|(source, reach)| (*source, reach.as_str()));
         let settings = crate::client::READ_SETTINGS.iter().copied().chain(reaches).collect::<Vec<_>>();

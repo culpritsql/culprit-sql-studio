@@ -1,4 +1,5 @@
 use super::*;
+use crate::reads::disk_space::DiskSpace;
 use crate::test_capture::{Row, failed_insert, family, full_disk, moment, row, saved};
 use culprit_model::{CaptureIdentity, SourceState, coverage::UnreadLog, plan::DefinitionPayload};
 use culprit_protocol::own_rows::test_support::SavedRead;
@@ -38,10 +39,23 @@ fn a_saved_read_of_the_system_tables_gives_its_statements_and_its_troubles_to_th
     let DefinitionPayload::Available { text, .. } = &parts.statements[0].sql else { panic!("no text") };
     assert_eq!(text, "INSERT INTO events SELECT ?");
     let points: Vec<_> = rows.iter().map(|row| row.fact.observation().unwrap()).collect();
-    let about = [(points[0].incident_subject().unwrap(), 0), (measured_disk(points[2]).unwrap(), 2)];
+    let about = [(points[0].incident_subject().unwrap(), 0), ("node:default".to_owned(), 2)];
     assert_eq!(parts.about, about);
     let observed: Vec<_> = parts.observed.iter().map(|one| (one.source, one.fact.observation().unwrap())).collect();
     assert_eq!(observed, points.into_iter().map(|point| (SCAN_OBSERVATION_SOURCE, point)).collect::<Vec<_>>());
+}
+
+#[test]
+fn a_row_of_another_read_is_an_error_where_a_check_looks_at_the_rows() {
+    let disk_space = DiskSpace::READ.source.name;
+    assert_eq!(checked_subject(disk_space, &full_disk()).unwrap().as_deref(), Some("node:default"));
+    assert!(checked_subject(disk_space, &failed_insert()).is_err());
+}
+
+#[test]
+fn a_row_that_no_check_looks_at_by_itself_has_no_subject() {
+    let failed = failed_insert();
+    assert_eq!(checked_subject(failed.source_name(), &failed).unwrap(), None);
 }
 
 /// The checks ask for the timings of files, whatever the engine calls its read.
@@ -90,7 +104,7 @@ fn the_hours_of_a_report_reach_back_as_far_as_the_read_of_its_statements() {
         source.snapshot.sources.extend(statements);
         scan_of(&rows, &source).unwrap().logged.map(|work| work.parts.len())
     };
-    let whole = StateSourceCoverage::collected(CLICKHOUSE_QUERY_FAMILIES.into(), 0);
+    let whole = StateSourceCoverage::collected(QueryFamilies::READ.source.name.into(), 0);
     let minute = UnreadLog::Before { time: "2026-01-02T03:03:00Z".into() };
     assert_eq!(hours(Some(whole.clone().with_unread_log(Some(minute)))), Some(0), "no full five minutes");
     assert_eq!(hours(Some(whole)), Some(2));

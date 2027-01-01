@@ -3,8 +3,8 @@ use crate::{ClickHouseProvider, client::QueryOutput};
 use culprit_clickhouse_knowledge::{
     evidence::ClickHouseObservation,
     reads::{
-        Columns, DeclaredRead, Effort, Failures, HISTORY_MINUTES, Identity, Session, Window, can_give_up_a_lock,
-        server_version,
+        Asked, Columns, DeclaredCapture, DeclaredRead, Effort, HISTORY_MINUTES, Identity, Session, Window,
+        can_give_up_a_lock, failures::Failures, server_version,
     },
 };
 use culprit_model::{
@@ -205,9 +205,9 @@ async fn failures_open_an_incident_however_many_there_are() {
         let client = provider.client.with_budget(&CollectionBudget::default(), None).unwrap();
         let owner = Identity::read(&client).await.unwrap();
         let window = Window::ending(owner.clock().unwrap(), HISTORY_MINUTES).unwrap();
-        let failures = Failures::READ;
-        let mut effort = Effort::of(1);
-        let read = failures.capture_health(&client, &owner, &window, failures.row_limit, &mut effort).await.unwrap();
+        let failures = Failures::SAVED;
+        let (asked, mut effort) = (Asked::about(&owner, &window, ""), Effort::of(1));
+        let read = failures.capture(&client, &asked, &window, failures.read.row_limit, &mut effort).await.unwrap();
         let mut found = BTreeMap::<String, Vec<&ClickHouseObservation>>::new();
         for row in &read.rows {
             found.entry(row.incident_subject().unwrap()).or_default().push(row);

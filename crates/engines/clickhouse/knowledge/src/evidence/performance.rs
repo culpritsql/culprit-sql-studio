@@ -37,7 +37,7 @@ impl ClickHouseQueryResources {
     pub fn cpu_ms(&self, executions: u64) -> Option<f64> {
         (executions > 0 && self.cpu_samples == executions).then_some(self.total_cpu_us as f64 / 1000.0)
     }
-    pub(super) fn fits(&self, family: &ClickHouseQueryFamily) -> bool {
+    pub(crate) fn fits(&self, family: &ClickHouseQueryFamily) -> bool {
         let (Ok(start), Ok(end)) =
             (culprit_model::parse_utc_instant(&family.from), culprit_model::parse_utc_instant(&family.until))
         else {
@@ -62,7 +62,7 @@ impl ClickHouseQueryResources {
                     && e.memory_usage <= self.max_memory_bytes
             })
     }
-    pub(super) fn redact_examples(&mut self) {
+    pub(crate) fn redact_examples(&mut self) {
         for example in &mut self.examples {
             example.redact_for_sharing();
         }
@@ -84,20 +84,4 @@ impl culprit_model::own_facts::OwnQuery for ClickHouseQueryResources {
 pub fn valid_clickhouse_endpoint(label: &str) -> bool {
     (1..=64).contains(&label.len())
         && label.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.'))
-}
-impl ClickHouseExecution {
-    pub fn is_valid(&self) -> bool {
-        self.tables.len() <= 32
-            && self.tables.iter().all(|name| valid_key(name))
-            && self.endpoint.as_deref().is_none_or(valid_clickhouse_endpoint)
-            && self.focus.is_valid()
-            && self.family.parse::<u64>().is_ok()
-            && self.client.as_ref().is_none_or(culprit_model::plan::ActivityClient::is_valid)
-            && match self.outcome.as_str() {
-                "QueryFinish" => self.exception_code == 0,
-                "ExceptionBeforeStart" | "ExceptionWhileProcessing" => self.exception_code > 0,
-                _ => false,
-            }
-            && super::validation::valid_profile(&self.profile)
-    }
 }

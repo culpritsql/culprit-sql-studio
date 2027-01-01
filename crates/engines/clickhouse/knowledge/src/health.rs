@@ -16,7 +16,7 @@ use crate::{
         CLICKHOUSE_INCIDENT_SOURCES, ClickHouseIncident, ClickHouseInsertFailures, ClickHouseObservation,
         CurrentRequestWork,
     },
-    reads::source_id,
+    reads::{DeclaredRead, replicas::Replicas},
 };
 
 struct Case<'a> {
@@ -74,7 +74,7 @@ pub fn operational_dashboard<'a>(
 ) -> (Tile, Tile) {
     use culprit_model::coverage::source_outcome;
     let health = dashboard_health(worst_finding, |name| source_outcome(sources, name).map(|outcome| outcome.state));
-    let replication = dashboard_replication(points, source_outcome(sources, source_id::CLICKHOUSE_REPLICAS), family);
+    let replication = dashboard_replication(points, source_outcome(sources, Replicas::READ.source.name), family);
     (health, replication)
 }
 
@@ -110,7 +110,7 @@ fn dashboard_replication<'a>(
     outcome: Option<&SourceOutcome>,
     family: &str,
 ) -> Tile {
-    let outcome = outcome.filter(|outcome| outcome.source.as_str() == source_id::CLICKHOUSE_REPLICAS);
+    let outcome = outcome.filter(|outcome| outcome.source.as_str() == Replicas::READ.source.name);
     let mut count = 0;
     let mut affected = 0;
     let mut queued = 0_u64;

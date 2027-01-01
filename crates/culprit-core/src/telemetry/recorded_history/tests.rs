@@ -134,10 +134,13 @@ fn the_digests_of_a_server_have_the_same_kind_of_hours() {
 /// parts of the hour it has.
 #[test]
 fn a_report_with_the_end_of_a_log_has_read_up_to_the_end_of_each_full_part() {
-    use culprit_clickhouse_knowledge::{evidence::CLICKHOUSE_OPERATIONAL_SOURCE, reads::source_id};
+    use culprit_clickhouse_knowledge::{
+        evidence::CLICKHOUSE_OPERATIONAL_SOURCE,
+        reads::{DeclaredRead, query_families::QueryFamilies},
+    };
     let engine = culprit_portable_roster::engine_ids::CLICKHOUSE;
     let unread = StateSourceCoverage::unavailable("parts".into(), culprit_model::ErrorCode::PermissionDenied, None);
-    let log = StateSourceCoverage::collected(source_id::CLICKHOUSE_QUERY_FAMILIES.into(), 2);
+    let log = StateSourceCoverage::collected(QueryFamilies::READ.source.name.into(), 2);
     let database = DatabaseIdentity {
         incarnation: Some("dc394046-b438-420d-bf2d-dece80b81270".into()),
         ..DatabaseIdentity::server(engine, "shop", "fixture.invalid", 9440, Some("node-a".into()))

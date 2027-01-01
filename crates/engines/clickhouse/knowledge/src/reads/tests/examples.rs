@@ -1,0 +1,318 @@
+//! Plays the rows that each read gives as its example, and checks what every read has to keep. So a new read needs no test
+//! for any of this.
+use super::{
+    acquisition::{Sent, VERSIONS, complete},
+    *,
+};
+use crate::reads::declaration::{ScanRead, SentRow};
+use culprit_model::redact::HiddenValues;
+use culprit_protocol::{
+    DefinitionFields,
+    declared_reads::test_support::{Decisions, PlayedRow, Promises},
+    redact::FactShareDisposition,
+};
+use serde::{
+    Deserializer,
+    de::{DeserializeOwned, Error as _, Visitor, value::Error as Refused},
+};
+use serde_json::Value;
+
+struct Example {
+    saved: SavedRead,
+    text: &'static str,
+    rows: Vec<Value>,
+    saves: Value,
+    /// The names that a shared report shows letter by letter.
+    shown: &'static [&'static str],
+}
+
+fn examples() -> Vec<Example> {
+    macro_rules! listed {
+        (
+            scan { $($scan:tt)* }
+            poll { $($poll:tt)* }
+            saved { $($read:ty => $variant:ident($($row:ident)::+);)* }
+            computed { $($computed:tt)* }
+        ) => { vec![$(Example {
+            saved: <$read>::SAVED,
+            text: <$read as SystemRead>::EXAMPLE,
+            rows: serde_json::from_str(<$read as SystemRead>::EXAMPLE).unwrap(),
+            saves: <$read as SystemRead>::saves(),
+            shown: <$($row)::+ as SystemRow>::SHOWN,
+        }),*] };
+    }
+    every_read! { listed }
+}
+
+/// A capture of each kind from a server that has the rows of every example.
+fn captures() -> Vec<(ReadScope, OperationalCapture)> {
+    let earlier_request = Some(request_at(1_767_322_800_000_000));
+    let compared = ClickHouseInvestigation { table: None, earlier_request, ..recorded_insert() };
+    let about = |focus: ClickHouseInvestigation| {
+        let focus = Box::new(focus);
+        (ReadScope::RecordedRequest { focus: focus.clone() }, CaptureSelection::Operational(Some(focus)))
+    };
+    let kinds = [
+        (ReadScope::Database, CaptureSelection::Operational(None)),
+        (ReadScope::Node, CaptureSelection::Node(fixture().node_identity())),
+        about(recorded_insert()),
+        about(compared),
+    ];
+    let budget = CollectionBudget { max_snapshot_rows: 5000, ..Default::default() };
+    let captured = kinds.map(|(scope, selection)| {
+        let answers = examples().into_iter().map(|example| (example.saved.read.sent(), Ok(example.rows)));
+        let mut session = Sent::on(VERSIONS[1]);
+        session.answers = answers.collect();
+        let open = || Ok(session.clone());
+        let mut reader = CaptureReader::new(open, "localhost".into(), 8123, selection, &budget).unwrap();
+        let Capture::Operational(mut captured) = complete(reader.observe()).unwrap() else { panic!("rows of a read") };
+        add_unapproved(&mut captured, &scope, &session);
+        (scope, captured)
+    });
+    captured.into()
+}
+
+/// No capture sends a read before its approval. Its rows have to keep their promises all the same.
+fn add_unapproved(captured: &mut OperationalCapture, scope: &ReadScope, session: &Sent) {
+    let (owner, mut effort) = (fixture(), Effort::of(u32::MAX));
+    let window = Window::ending(owner.clock().unwrap(), HISTORY_MINUTES).unwrap();
+    let recorded = match scope {
+        ReadScope::RecordedRequest { focus } => Some(Recorded { focus, execution: None }),
+        _ => None,
+    };
+    for saved in validation::reads_of(scope).filter(|saved| saved.approval.servers().is_none()) {
+        let labels = session.endpoint_labels();
+        let asked = Asked { records: &captured.records, recorded, ..Asked::about(&owner, &window, labels) };
+        let Question::About { time, .. } = (saved.asks)(&asked) else { continue };
+        let rows = complete(saved.capture(session, &asked, &time, saved.read.row_limit, &mut effort)).unwrap();
+        captured.sources.push(rows.coverage(&saved.read));
+        let rows = rows.rows.into_iter().map(|row| ClickhouseFact::Observation(Box::new(row)));
+        captured.records.extend(rows.map(|row| CapturedFact::new(saved.read.source.name, row).unwrap()));
+    }
+}
+
+/// The row as an export and every report have it.
+fn shared(fact: &ClickhouseFact) -> Option<ClickhouseFact> {
+    let mut fact = fact.clone();
+    let shared = fact.withdraw_for_sharing(&mut HiddenValues::default());
+    matches!(shared, FactShareDisposition::Keep).then_some(fact)
+}
+
+#[test]
+fn the_rows_of_a_declared_read_keep_their_promises() {
+    let (mut played, mut wrong, mut decisions) = (Vec::new(), Vec::new(), Decisions::default());
+    for (scope, capture) in captures() {
+        let OperationalCapture { target, partition, source, observed_from, observed_until, records, sources } = capture;
+        let description = CollectionDescriptionFields {
+            source: SourceId::parse(source).unwrap(),
+            observation: ObservationFrame::Snapshot {
+                observed_from: UtcInstant::parse(&observed_from).unwrap(),
+                observed_until: UtcInstant::parse(&observed_until).unwrap(),
+                records: records.len() as u32,
+                sources,
+            },
+            continuity: SourceContinuity::Unverified,
+            target,
+            partition,
+            scope,
+        };
+        let ObservationFrame::Snapshot { sources, .. } = &description.observation else { unreachable!() };
+        let lost = sources.iter().filter(|source| source.state != SourceState::Collected);
+        wrong.extend(lost.map(|source| format!("the example isn't all that its capture has: {source:?}")));
+        let of_the_capture = records.into_iter().map(CapturedFact::into_parts).map(|(source, key, fact)| {
+            let is_kept = operational_row_matches(&description, fact.observation().unwrap(), source, &key);
+            (source, key, fact, is_kept)
+        });
+        played.push(of_the_capture.collect::<Vec<_>>());
+    }
+    for Example { saved: SavedRead { read, .. }, text, saves, .. } in examples() {
+        let (name, mut promises) = (read.source.name, Promises::default());
+        // Several captures can ask the same read. Each has its rows once.
+        let own = played.iter().map(|rows| rows.iter().filter(|(source, ..)| *source == name).collect::<Vec<_>>());
+        let own: Vec<_> = own.filter(|rows| !rows.is_empty()).collect();
+        let first = own.first().into_iter().flatten().map(|(_, _, fact, _)| fact).collect::<Vec<_>>();
+        decisions.played(name, saves, text, vec![serde_json::to_value(first).unwrap()]);
+        for rows in &own {
+            let recorded = rows.iter().map(|(_, key, fact, is_kept)| PlayedRow {
+                key: key.clone(),
+                record: fact,
+                is_valid: fact.observation().unwrap().is_valid(),
+                is_kept: *is_kept,
+                exported: shared(fact),
+            });
+            promises.capture(name, Ok(&recorded.collect::<Vec<_>>()), read.row_limit);
+        }
+        for (_, key, fact, _) in own.into_iter().flatten() {
+            let mut recorded = DefinitionFields::new("");
+            fact.record_definitions(&mut recorded);
+            // If it can't be shared, that was said above.
+            promises.keeps(name, key, fact, recorded, |fact| {
+                if let Some(shown) = shared(fact) {
+                    *fact = shown;
+                }
+            });
+        }
+        wrong.extend(promises.finish(name));
+    }
+    wrong.extend(decisions.broken(examples().iter().map(|example| example.saved.read.source.name)));
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Somebody can have written a password into any name.
+#[test]
+fn a_shared_row_shows_a_password_only_where_the_read_says_so() {
+    const NAME: &str = "password=hunter2";
+    fn texts(value: &Value, at: String, found: &mut Vec<String>) {
+        match value {
+            Value::String(_) => found.push(at),
+            Value::Object(fields) => {
+                fields.iter().for_each(|(name, value)| texts(value, format!("{at}/{name}"), found));
+            }
+            Value::Array(values) => {
+                values.iter().enumerate().for_each(|(nth, value)| texts(value, format!("{at}/{nth}"), found));
+            }
+            _ => {}
+        }
+    }
+    let captures = captures();
+    let records: Vec<_> = captures.into_iter().flat_map(|(_, capture)| capture.records).collect();
+    let rows: Vec<_> = records.into_iter().map(CapturedFact::into_parts).collect();
+    let mut wrong = Vec::new();
+    for Example { saved, shown, .. } in examples() {
+        let mut found = BTreeSet::new();
+        for (_, _, fact) in rows.iter().filter(|(source, ..)| *source == saved.read.source.name) {
+            let row = serde_json::to_value(fact).unwrap();
+            let mut places = Vec::new();
+            texts(&row["data"], "/data".into(), &mut places);
+            for place in places {
+                let mut changed = row.clone();
+                *changed.pointer_mut(&place).unwrap() = NAME.into();
+                // A row that can't have such a name there is in no report.
+                let Some(shown) = serde_json::from_value(changed).ok().and_then(|fact| shared(&fact)) else { continue };
+                if serde_json::to_string(&shown).unwrap().contains("hunter2") {
+                    let named = place.rsplit('/').find(|part| part.parse::<usize>().is_err());
+                    found.insert(named.unwrap().to_owned());
+                }
+            }
+        }
+        let shown: BTreeSet<_> = shown.iter().map(|name| (*name).to_owned()).collect();
+        if found != shown {
+            wrong
+                .push(format!("{}: a shared row shows {found:?}, and the read says {shown:?}", saved.read.source.name));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Asks a type for the names that it reads, and gives it nothing.
+struct NamesOf<'a>(&'a mut Vec<&'static str>);
+
+impl<'de> Deserializer<'de> for NamesOf<'_> {
+    type Error = Refused;
+
+    fn deserialize_any<V: Visitor<'de>>(self, _: V) -> std::result::Result<V::Value, Refused> {
+        Err(Refused::custom("it has nothing"))
+    }
+
+    fn deserialize_struct<V: Visitor<'de>>(
+        self,
+        _: &'static str,
+        names: &'static [&'static str],
+        visitor: V,
+    ) -> std::result::Result<V::Value, Refused> {
+        self.0.extend(names);
+        self.deserialize_any(visitor)
+    }
+
+    serde::forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes byte_buf option unit unit_struct
+        newtype_struct seq tuple tuple_struct map enum identifier ignored_any
+    }
+}
+
+fn names_of<Sent: DeserializeOwned>() -> Vec<&'static str> {
+    let mut names = Vec::new();
+    assert!(Sent::deserialize(NamesOf(&mut names)).is_err());
+    names
+}
+
+/// The columns that a statement answers with. With a pattern among them, an old server can have fewer.
+pub(super) fn columns(sql: &str) -> (BTreeSet<String>, bool) {
+    let sql = sql.split_whitespace().collect::<Vec<_>>().join(" ");
+    // This one only chooses among the rows of the statement inside, and keeps its columns but for these.
+    if let Some((left_out, inside)) =
+        sql.split_once("SELECT * EXCEPT (").and_then(|(_, rest)| rest.split_once(") FROM ("))
+    {
+        let (mut found, has_pattern) = columns(inside);
+        found.retain(|column| !left_out.split(", ").any(|name| name == column));
+        return (found, has_pattern);
+    }
+    let (mut depth, mut quoted, mut start, mut found) = (0, false, None, Vec::new());
+    for (at, letter) in sql.char_indices() {
+        match letter {
+            '\'' => quoted = !quoted,
+            _ if quoted => {}
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth -= 1,
+            _ if depth > 0 => {}
+            'S' if start.is_none() && sql[at..].starts_with("SELECT ") => start = Some(at + "SELECT ".len()),
+            ',' | ' ' if letter == ',' || sql[at..].starts_with(" FROM ") => {
+                let Some(from) = start else { continue };
+                found.push(sql[from..at].trim().to_owned());
+                start = Some(at + 1);
+                if letter == ' ' {
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let count = found.len();
+    found.retain(|column| !column.starts_with("COLUMNS("));
+    let has_pattern = found.len() < count;
+    let named = |column: String| {
+        let name = column.rsplit_once(" AS ").map_or(column.as_str(), |(_, name)| name);
+        name.rsplit('.').next().unwrap().to_owned()
+    };
+    (found.into_iter().map(named).collect(), has_pattern)
+}
+
+/// A misspelled name of a column would only be a value that is always missing.
+#[test]
+fn a_statement_answers_with_every_value_that_its_row_reads() {
+    let mut rows = Vec::new();
+    macro_rules! listed {
+        (
+            scan { $($scan:ty;)* }
+            poll { $($poll:ty;)* }
+            saved { $($read:ty => $variant:ident($($row:ident)::+);)* }
+            computed { $($computed:tt)* }
+        ) => {
+            $(rows.push((<$scan>::READ, names_of::<<$scan as ScanRead>::Sent>()));)*
+            $(rows.push((<$poll>::READ, names_of::<<$poll as ScanRead>::Sent>()));)*
+            $(
+                let mut names = names_of::<<$read as SystemRead>::Sent>();
+                if names.is_empty() {
+                    // It takes the names of the row that it becomes, and has some of its own.
+                    names = names_of::<<<$read as SystemRead>::Sent as SentRow>::Row>();
+                }
+                rows.push((<$read>::READ, names));
+            )*
+        };
+    }
+    every_read! { listed }
+    for (read, names) in rows {
+        let (columns, has_pattern) = columns(read.sent());
+        assert!(!names.is_empty() && !columns.is_empty(), "{}", read.source.name);
+        let missing: Vec<_> = names.into_iter().filter(|name| !columns.contains(*name)).collect();
+        assert!(missing.is_empty() || has_pattern, "{} never answers with {missing:?}", read.source.name);
+    }
+    for Example { saved, rows, .. } in examples() {
+        let (columns, has_pattern) = columns(saved.read.sent());
+        for row in rows {
+            let names: BTreeSet<_> = row.as_object().unwrap().keys().cloned().collect();
+            let same = if has_pattern { names.is_superset(&columns) } else { names == columns };
+            assert!(same, "{} has another example: {names:?}, {columns:?}", saved.read.source.name);
+        }
+    }
+}

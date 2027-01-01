@@ -1,7 +1,6 @@
 //! The troubles that a row of ClickHouse can show. A positive native verdict may produce a finding and an archived incident.
 //! Queue size alone is context.
 use super::{async_failures::AsyncInsertStatus, execution_pressure, pressure, worker_pool, *};
-use crate::reads::source_id;
 use culprit_check_kit::{declared_incident::DeclaredIncident, incident_limit::Extent};
 use culprit_model::{
     NativeQueryIdentity, Severity,
@@ -124,15 +123,15 @@ impl ClickHouseIncident {
 }
 
 pub const CLICKHOUSE_INCIDENT_SOURCES: &[&str] = &[
-    source_id::CLICKHOUSE_FAILURES,
-    source_id::CLICKHOUSE_MUTATIONS,
-    source_id::CLICKHOUSE_VIEW_EVENTS,
-    source_id::CLICKHOUSE_DISTRIBUTED_REGRESSIONS,
-    CLICKHOUSE_PRESSURE_SOURCE,
-    source_id::CLICKHOUSE_REPLICAS,
-    source_id::CLICKHOUSE_REPLICATION_QUEUE,
-    source_id::CLICKHOUSE_DISTRIBUTION_QUEUE,
-    source_id::CLICKHOUSE_ASYNC_INSERTS,
+    reads::failures::Failures::READ.source.name,
+    reads::mutations::Mutations::READ.source.name,
+    reads::view_events::ViewEvents::READ.source.name,
+    reads::distributed_regressions::DistributedRegressions::READ.source.name,
+    reads::execution_pressure::ExecutionPressure::READ.source.name,
+    reads::replicas::Replicas::READ.source.name,
+    reads::replication_queue::ReplicationQueue::READ.source.name,
+    reads::distribution_queue::DistributionQueue::READ.source.name,
+    reads::async_inserts::AsyncInserts::READ.source.name,
 ];
 
 impl ClickHouseFailure {
@@ -289,7 +288,7 @@ impl ClickHouseObservation {
             Self::QueryFamily(row) => &row.family,
             Self::Execution(row) => &row.family,
             Self::SendingStop(row) => &row.family,
-            Self::NodeStatement(row) | Self::RunningStatement(row) => &row.family,
+            Self::NodeStatement(row) | Self::RunningStatement(ClickHouseRunningStatement(row)) => &row.family,
             _ => return None,
         };
         let mut qualifiers = self.identity().qualifiers;

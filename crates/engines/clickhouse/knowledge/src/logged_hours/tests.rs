@@ -8,7 +8,7 @@ fn at(time: &str) -> UtcInstant {
 }
 
 fn log() -> StateSourceCoverage {
-    StateSourceCoverage::collected(CLICKHOUSE_QUERY_FAMILIES.into(), 1)
+    StateSourceCoverage::collected(QueryFamilies::READ.source.name.into(), 1)
 }
 
 fn parts(report: &str, log: &StateSourceCoverage) -> Vec<String> {
@@ -39,7 +39,7 @@ fn a_report_has_the_full_parts_of_its_time_that_the_log_has_for_certain() {
     assert_eq!(parts("03:04:00", &shorter("02:59:00")), [""; 0]);
     assert_eq!(parts("03:06:00", &shorter("03:00:00")), ["03:00-03:05"]);
     let refused = StateSourceCoverage::unavailable(
-        CLICKHOUSE_QUERY_FAMILIES.into(),
+        QueryFamilies::READ.source.name.into(),
         culprit_model::ErrorCode::PermissionDenied,
         None,
     );

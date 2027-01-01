@@ -1,7 +1,11 @@
 //! One database-scoped observation bounded by the identity of the held session.
 use super::{
-    ActivityMinutes, DISK_TIMINGS, DeclaredRead, Effort, Identity, LogTimeline, Session, Window, WorkloadLog, instant,
-    scan_health_reads, shown,
+    ActivityMinutes, DISK_TIMINGS, DeclaredRead, Effort, Identity, LogTimeline, RecipeKind, SavedRead, Session, Window,
+    WorkloadLog,
+    declaration::{Asked, Question, Turn},
+    instant,
+    query_families::QueryFamilies,
+    shown,
 };
 use crate::evidence::{ClickHouseAcquisition, ClickHouseActivityMinute, ClickHouseNodePressure, ClickHouseObservation};
 use culprit_model::{
@@ -10,6 +14,13 @@ use culprit_model::{
     snapshot_options::SnapshotOptions,
 };
 use std::time::Instant;
+
+/// The health of the server and of its tables. The workload of the scan has the statements already, and only an
+/// investigation explains a trouble. An approval is for a collector, which asks again and again. A person asks once.
+pub(super) fn reads_of_a_scan() -> impl Iterator<Item = &'static SavedRead> {
+    let is_in_the_workload = |saved: &SavedRead| saved.read.source.name == QueryFamilies::READ.source.name;
+    RecipeKind::Operational.declared().filter(move |saved| saved.turn != Turn::Last && !is_in_the_workload(saved))
+}
 
 pub async fn acquire(
     client: &impl Session,
@@ -44,9 +55,11 @@ pub async fn acquire(
     }
     coverage.note(workload_read.source.name, message!("provider.clickhouse.scope"));
     let mut points = Vec::new();
-    for read in scan_health_reads() {
-        let source = &read.source;
-        let captured = read.capture_health(client, &owner, &window, read.row_limit, &mut effort).await;
+    let asked = Asked::about(&owner, &window, client.endpoint_labels());
+    for saved in reads_of_a_scan() {
+        let Question::About { time, .. } = (saved.asks)(&asked) else { continue };
+        let (read, source) = (&saved.read, &saved.read.source);
+        let captured = saved.capture(client, &asked, &time, read.row_limit, &mut effort).await;
         if let Some(capture) = coverage.read(source, captured) {
             coverage.completed(source, capture.rows.len());
             if let Some(missing) = capture.coverage(read).missing_rows_message() {

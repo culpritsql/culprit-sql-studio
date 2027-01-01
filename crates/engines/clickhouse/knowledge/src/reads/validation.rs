@@ -2,8 +2,8 @@ use std::collections::BTreeSet;
 
 use chrono::{DateTime, Utc};
 use culprit_model::{
-    ActivityKey, DatabaseIdentity, DatabaseLocation, EngineId, EngineOwners, OwnerVisitor, Result, Roster,
-    SharedResourceKind, ids::valid_evidence_key,
+    ActivityKey, DatabaseIdentity, DatabaseLocation, OwnerVisitor, Result, Roster, SharedResourceKind,
+    ids::valid_evidence_key,
 };
 use culprit_protocol::{
     CapturedRead, CollectionDescriptionFields, CollectionStop, CollectionTarget, EngineTypes, ObservationFrame,
@@ -12,7 +12,10 @@ use culprit_protocol::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::{ColumnRow, DeclaredRead, LiveProcessRow, Read, TableRow, Target, TimelineRow};
+use super::{
+    RecipeKind, SavedRead, SystemRow,
+    declaration::{self, RowTime},
+};
 use crate::evidence::*;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
@@ -111,10 +114,6 @@ impl Operational {
     }
 }
 
-pub trait NativeRow: EngineOwners<EngineId> {
-    fn fits(&self, description: &CollectionDescriptionFields<ReadScope>) -> bool;
-}
-
 pub struct CheckedCapture<'a, D: EngineTypes> {
     read: &'a CapturedRead<D>,
 }
@@ -127,38 +126,6 @@ impl<'a, D: EngineTypes> CheckedCapture<'a, D> {
 
 fn invalid_page() -> culprit_model::Error {
     CollectionStop::InvalidPage.error()
-}
-
-/// Validate the native claim as well as protocol framing, before giving the read to a meaning evaluator.
-/// The host supplies the exact target and partition established by the original, settled session.
-pub fn check_capture<'a, D>(
-    read: &'a CapturedRead<D>,
-    target: &CollectionTarget,
-    partition: &SourcePartition,
-    roster: &Roster,
-) -> Result<CheckedCapture<'a, D>>
-where
-    D: DeclaredRead,
-    D::Row: NativeRow,
-{
-    let declaration = &D::READ;
-    check_description(&read.description, target, partition)?;
-    if !declaration.matches_scope(&read.description.scope)
-        || read.description.source.as_str() != declaration.source.name
-        || read.rows.len() > declaration.row_limit as usize
-        || read
-            .rows
-            .iter()
-            .any(|sample| sample.source.as_str() != declaration.source.name || !sample.row.fits(&read.description))
-    {
-        return Err(invalid_page());
-    }
-    let (_, _, coverage) = clock(&read.description).ok_or_else(invalid_page)?;
-    if !matches!(coverage, [item] if item.source == declaration.source.name && item.records <= declaration.row_limit) {
-        return Err(invalid_page());
-    }
-    read.admit_in(roster)?;
-    Ok(CheckedCapture { read })
 }
 
 fn check_description(description: &Description, target: &CollectionTarget, partition: &SourcePartition) -> Result<()> {
@@ -178,9 +145,8 @@ pub fn check_operational_header(description: &Description) -> Result<()> {
     let (_, _, coverage) = clock(description).ok_or_else(invalid_page)?;
     if description.source.as_str() != source.name()
         || coverage.iter().any(|item| {
-            !super::READS.iter().any(|read| {
-                read.accepts_operational(&item.source, &description.scope) && item.records <= read.row_limit
-            })
+            !reads_of(&description.scope)
+                .any(|saved| saved.read.source.name == item.source && item.records <= saved.read.row_limit)
         })
     {
         return Err(invalid_page());
@@ -264,42 +230,22 @@ pub fn operational_row_matches(
 
 /// Whether one of the reads behind this description can return the row.
 pub fn operational_point_fits(description: &Description, row: &ClickHouseObservation) -> bool {
-    super::READS.iter().any(|read| read.accepts_operational(row.source_name(), &description.scope))
-        && row.fits(description)
+    reads_of(&description.scope).any(|saved| saved.read.source.name == row.source_name()) && row.row().fits(description)
 }
 
-impl Read {
-    /// A coverage receipt and a row from it must name the same read at the same scope.
-    fn accepts_operational(&self, source: &str, scope: &ReadScope) -> bool {
-        self.source.name == source && operational_accepts(self, scope)
-    }
-
-    fn matches_scope(&self, scope: &ReadScope) -> bool {
-        matches!(
-            (self.target, scope),
-            (Target::Database | Target::DatabaseOrNode, ReadScope::Database)
-                | (Target::Node | Target::DatabaseOrNode, ReadScope::Node)
-                | (Target::RecordedRequest, ReadScope::RecordedRequest { .. })
-                | (Target::ProcessList, ReadScope::ProcessList { .. })
-        )
-    }
+/// The reads that a capture of this kind can have sent, also if one of them has lost its approval since. A coverage receipt
+/// and a row from it must name one of them.
+pub(super) fn reads_of(scope: &ReadScope) -> impl Iterator<Item = &'static SavedRead> + use<> {
+    let kind = match scope {
+        ReadScope::Database => Some(RecipeKind::Operational),
+        ReadScope::Node => Some(RecipeKind::NodeHealth),
+        ReadScope::RecordedRequest { .. } => Some(RecipeKind::RecordedExecution),
+        ReadScope::ProcessList { .. } => None,
+    };
+    kind.into_iter().flat_map(RecipeKind::declared)
 }
 
-fn operational_accepts(read: &Read, scope: &ReadScope) -> bool {
-    use super::Use;
-    match scope {
-        ReadScope::Database => {
-            let of_a_database =
-                matches!(read.usage, Use::Operational(_) | Use::OperationalTrouble | Use::QueryFamilies);
-            of_a_database || matches!(read.usage, Use::OperationalAndNode(_))
-        }
-        ReadScope::Node => matches!(read.usage, Use::NodeHealth | Use::OperationalAndNode(_) | Use::NodeTrouble),
-        ReadScope::RecordedRequest { .. } => matches!(read.usage, Use::Recorded),
-        ReadScope::ProcessList { .. } => false,
-    }
-}
-
-type Description = CollectionDescriptionFields<ReadScope>;
+pub type Description = CollectionDescriptionFields<ReadScope>;
 
 fn clock(description: &Description) -> Option<(&str, &str, &[culprit_model::StateSourceCoverage])> {
     match &description.observation {
@@ -346,90 +292,42 @@ fn valid_scope(description: &Description) -> bool {
     }
 }
 
-impl NativeRow for ClickHouseObservation {
-    fn fits(&self, description: &Description) -> bool {
-        let Some((from, until, _)) = clock(description) else { return false };
-        if !self.is_valid() {
-            return false;
+/// Whether the capture with this description can have the row: it's whole, about the same server, database or execution,
+/// and from the right time.
+pub(super) fn fits<Row: SystemRow>(row: &Row, description: &Description) -> bool {
+    let Some((from, until, _)) = clock(description) else { return false };
+    if !declaration::is_valid(row) {
+        return false;
+    }
+    let id = row.identity();
+    let is_own = match (&description.scope, &description.target) {
+        (ReadScope::Node, CollectionTarget::Shared(owner)) => {
+            id.qualifiers.get("node") == owner.native.qualifiers.get("node")
         }
-        let id = self.identity();
-        if let (ReadScope::Node, CollectionTarget::Shared(owner)) = (&description.scope, &description.target) {
-            return id.qualifiers.get("node") == owner.native.qualifiers.get("node")
-                && match self {
-                    Self::WorkerPoolWindow(row) => row.fits_capture(from),
-                    Self::NodePressure(row) => row.fits_capture(from),
-                    Self::NodeStatement(row) | Self::RunningStatement(row) => row.fits_capture(from, until),
-                    Self::NodeMinute(row) => minute_precedes(row.minute, from),
-                    _ => false,
-                };
+        (ReadScope::Node, _) => false,
+        (_, CollectionTarget::Database(target)) => {
+            id.qualifiers.get("node").map(String::as_str) == server_node(target)
+                && id.qualifiers.get("database") == Some(&target.database)
         }
-        let CollectionTarget::Database(target) = &description.target else { return false };
-        if id.qualifiers.get("node").map(String::as_str) != server_node(target)
-            || id.qualifiers.get("database") != Some(&target.database)
-        {
-            return false;
-        }
-        match (&description.scope, self) {
-            (ReadScope::RecordedRequest { focus }, Self::Execution(row)) => focus.is_about(&row.focus),
-            (ReadScope::RecordedRequest { focus }, Self::PlanComparison(row)) => {
-                focus.request == row.recent && focus.earlier_request.as_ref() == Some(&row.earlier)
+        _ => false,
+    };
+    is_own
+        && match (&description.scope, Row::TIME) {
+            (ReadScope::Database, RowTime::AtTheCapture) => true,
+            (ReadScope::Database | ReadScope::Node, RowTime::Minute(minute)) => {
+                crate::evidence::minute_precedes_capture(minute(row), from)
             }
-            (ReadScope::RecordedRequest { focus }, Self::PartRetention(row)) => {
-                focus.table.as_ref() == Some(&row.table)
-                    && row.observed_us >= focus.request.ended_us
-                    && instant_in_bounds(row.observed_us, from, until)
+            (ReadScope::Database, RowTime::Within(clock)) => instant_in_bounds(clock(row), from, until),
+            (ReadScope::Database, RowTime::Before(is_before)) => is_before(row, from),
+            (ReadScope::Node, RowTime::OfTheNode(is_of_the_node)) => is_of_the_node(row, from, until),
+            (ReadScope::RecordedRequest { focus }, RowTime::OfTheExecution(is_about)) => {
+                is_about(row, focus, from, until)
             }
-            (ReadScope::RecordedRequest { focus }, Self::PartEvent(row)) => {
-                focus.table.as_ref() == Some(&row.table)
-                    && (focus.request.ended_us.saturating_sub(CLICKHOUSE_PART_CONTEXT_US)..=focus.request.ended_us)
-                        .contains(&row.occurred_us)
-            }
-            (ReadScope::RecordedRequest { focus }, Self::QuerySample(row)) => {
-                let [began, ended] = focus.times();
-                focus.request.query_id == row.query_id && (*began.start()..=*ended.end()).contains(&row.sampled_us)
-            }
-            (ReadScope::Database, Self::ExecutionPressure(row)) => {
-                culprit_model::parse_utc_instant(from).is_ok_and(|clock| {
-                    let upper = clock.timestamp_micros();
-                    let lower = upper.saturating_sub(CLICKHOUSE_RECENT_WINDOW.num_microseconds().unwrap_or_default());
-                    (lower..upper).contains(&row.request.ended_us)
-                })
-            }
-            (ReadScope::Database, Self::DistributedRegression(row)) => {
-                culprit_model::parse_utc_instant(from).is_ok_and(|clock| clock.timestamp_micros() == row.until_us)
-            }
-            (ReadScope::Database, Self::SendingStop(row)) => {
-                culprit_model::parse_utc_instant(from).is_ok_and(|clock| row.ended_us < clock.timestamp_micros())
-            }
-            (ReadScope::Database, Self::QueryFamily(row)) => row.until == from,
-            (ReadScope::Database, Self::NodeMinute(row)) => minute_precedes(row.minute, from),
-            (ReadScope::Database, Self::ActivityMinute(row)) => minute_precedes(row.minute, from),
-            (ReadScope::Database, Self::PartsMinute(row)) => minute_precedes(row.minute, from),
-            (ReadScope::Database, Self::DiskSpace(row)) => instant_in_bounds(row.observed_us, from, until),
-            (ReadScope::Database, Self::PartLimit(row)) => instant_in_bounds(row.observed_us, from, until),
-            (
-                ReadScope::Database,
-                Self::Parts(_)
-                | Self::Merge(_)
-                | Self::Mutation(_)
-                | Self::Replica(_)
-                | Self::ReplicationTask(_)
-                | Self::DistributedQueue(_)
-                | Self::AsyncInsert(_)
-                | Self::Failure(_)
-                | Self::WorkerExecution(_)
-                | Self::ViewEvent(_),
-            ) => true,
             _ => false,
         }
-    }
 }
 
-fn minute_precedes(minute: i64, from: &str) -> bool {
-    crate::evidence::minute_precedes_capture(minute, from)
-}
-
-fn instant_in_bounds(micros: i64, from: &str, until: &str) -> bool {
+pub(super) fn instant_in_bounds(micros: i64, from: &str, until: &str) -> bool {
     culprit_model::ObservationBounds::new(from, until)
         .zip(DateTime::<Utc>::from_timestamp_micros(micros))
         .is_some_and(|(bounds, at)| bounds.contains(&at.to_rfc3339()))
@@ -446,90 +344,4 @@ fn check_populations<'a>(families: impl Iterator<Item = &'a ClickHouseQueryFamil
         }
     }
     Ok(())
-}
-
-impl NativeRow for CurrentRequestWork {
-    fn fits(&self, description: &Description) -> bool {
-        let (ReadScope::ProcessList { request }, CollectionTarget::Database(target)) =
-            (&description.scope, &description.target)
-        else {
-            return false;
-        };
-        let Some((_, until, _)) = clock(description) else { return false };
-        self.is_valid()
-            && self.database == target.database
-            && self.observed_at == until
-            && request.as_deref().is_none_or(|actor| &self.actor == actor)
-    }
-}
-
-macro_rules! observation_rows {
-    ($($row:ident => $variant:ident),+ $(,)?) => {$(
-        impl NativeRow for $row {
-            fn fits(&self, description: &Description) -> bool {
-                ClickHouseObservation::$variant(self.clone()).fits(description)
-            }
-        }
-        impl From<$row> for ClickHouseObservation {
-            fn from(row: $row) -> Self {
-                Self::$variant(row)
-            }
-        }
-    )+};
-}
-
-observation_rows! {
-    ClickHouseNodeMinute => NodeMinute,
-    ClickHouseWorkerPoolWindow => WorkerPoolWindow,
-    ClickHouseNodeStatement => NodeStatement,
-    ClickHouseActivityMinute => ActivityMinute,
-    ClickHouseDiskSpace => DiskSpace,
-    ClickHousePartsMinute => PartsMinute,
-    ClickHouseViewEvent => ViewEvent,
-    ClickHouseWorkerExecution => WorkerExecution,
-    ClickHouseDistributedRegression => DistributedRegression,
-    ClickHouseExecutionPressure => ExecutionPressure,
-    ClickHouseFailure => Failure,
-    ClickHouseParts => Parts,
-    ClickHousePartLimit => PartLimit,
-    ClickHouseMerge => Merge,
-    ClickHouseMutation => Mutation,
-    ClickHouseReplica => Replica,
-    ClickHouseReplicationTask => ReplicationTask,
-    ClickHouseDistributedQueue => DistributedQueue,
-    ClickHouseSendingStop => SendingStop,
-    ClickHouseAsyncInsert => AsyncInsert,
-    ClickHouseExecution => Execution,
-    ClickHouseQuerySample => QuerySample,
-    ClickHousePartEvent => PartEvent,
-    ClickHousePartRetention => PartRetention,
-    ClickHousePlanComparison => PlanComparison,
-    ClickHouseQueryFamily => QueryFamily,
-}
-
-fn matches_database(description: &Description, node: &str, database: Option<&str>) -> bool {
-    description.target.database().is_some_and(|target| {
-        server_node(target) == Some(node) && database.is_none_or(|database| database == target.database.as_str())
-    })
-}
-
-impl NativeRow for TableRow {
-    fn fits(&self, description: &Description) -> bool {
-        matches_database(description, &self.node, Some(&self.database))
-    }
-}
-impl NativeRow for ColumnRow {
-    fn fits(&self, description: &Description) -> bool {
-        matches_database(description, &self.node, Some(&self.database))
-    }
-}
-impl NativeRow for TimelineRow {
-    fn fits(&self, description: &Description) -> bool {
-        self.executions > 0 && matches_database(description, &self.node, None)
-    }
-}
-impl NativeRow for LiveProcessRow {
-    fn fits(&self, description: &Description) -> bool {
-        matches_database(description, &self.node, Some(&self.current_database))
-    }
 }

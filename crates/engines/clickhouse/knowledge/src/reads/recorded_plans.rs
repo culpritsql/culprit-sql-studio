@@ -1,18 +1,107 @@
-//! Record terminal plans only for observations proven to belong to the requested target.
-use super::{
-    DeclaredRead, Identity, MAX_SAMPLE_PLAN_BYTES, Parameters, PlanAvailabilityRow, PlanComparison, Session,
-    TerminalPlanRow, compare_terminal_plans, decode_response, invalid_response, query_rows, recorded_plan_parameters,
-    select_terminal_plan,
-};
-use crate::evidence::{ClickHouseExecution, ClickHousePlanComparison, ClickHouseRequestIdentity};
-use culprit_clickhouse_portable::plan::ClickHousePlanFacts;
-use culprit_model::error::{DatabaseCode, ErrorDiagnostic};
-use culprit_model::{DatabaseIdentity, Error, ErrorCode, Result, plan::PlanWire};
+//! Bind each terminal query plan to its source row before decoding or comparing it.
+use culprit_clickhouse_portable::plan::{ClickHousePlanFacts, parse_recorded};
+use culprit_model::{DatabaseIdentity, ErrorCode, Period, Result, plan::PlanWire};
 use culprit_protocol::{CollectionStop, SourceShutdown};
 
-/// ClickHouse's `UNKNOWN_IDENTIFIER`.
-const UNKNOWN_COLUMN: DatabaseCode = DatabaseCode::Number(47);
+use super::{
+    DeclaredRead, Identity, Parameters, Session, decode_response,
+    execution::timestamp,
+    instant, invalid_response, parameter,
+    plan_comparison::{PLAN_AVAILABILITY_SQL, PlanAvailabilityRow, PlanComparison, TerminalPlanRow},
+};
+use crate::evidence::{ClickHouseExecution, ClickHousePlanComparison, ClickHouseRequestIdentity};
 
+const MAX_SAMPLE_PLAN_BYTES: u32 = 256 * 1024;
+
+/// How long each of two plans can be if both together may have so many bytes.
+pub(super) fn most_bytes(both: u32) -> u32 {
+    MAX_SAMPLE_PLAN_BYTES.min(both / 2)
+}
+
+pub(super) fn recorded_plan_parameters(
+    owner: &Identity,
+    family: &str,
+    first: &ClickHouseRequestIdentity,
+    second: &ClickHouseRequestIdentity,
+    max_bytes: u32,
+) -> Result<Parameters> {
+    Ok(vec![
+        ("from", parameter(timestamp(first.ended_us.min(second.ended_us))?)),
+        ("until", parameter(timestamp(first.ended_us.max(second.ended_us))?)),
+        ("first_id", first.query_id.clone()),
+        ("first_start", parameter(timestamp(first.started_us)?)),
+        ("first_end", parameter(timestamp(first.ended_us)?)),
+        ("second_id", second.query_id.clone()),
+        ("second_start", parameter(timestamp(second.started_us)?)),
+        ("second_end", parameter(timestamp(second.ended_us)?)),
+        ("max_bytes", max_bytes.to_string()),
+        ("server", owner.server_uuid.clone()),
+        ("node", owner.node.clone()),
+        ("family", family.into()),
+    ])
+}
+
+fn selected_row<'a>(
+    rows: &'a [TerminalPlanRow],
+    request: &ClickHouseRequestIdentity,
+) -> Result<Option<&'a TerminalPlanRow>> {
+    let mut hits = rows.iter().filter(|row| row.matches(request));
+    let selected = hits.next();
+    if hits.next().is_some() {
+        return Err(invalid_response());
+    }
+    Ok(selected)
+}
+
+pub(super) fn select_terminal_plan(
+    rows: &[TerminalPlanRow],
+    examples: &[&ClickHouseExecution],
+) -> Result<Option<PlanWire<ClickHousePlanFacts>>> {
+    if rows.len() > examples.len() || rows.iter().any(|row| !examples.iter().any(|point| row.matches(&point.focus))) {
+        return Err(invalid_response());
+    }
+    for sample in examples {
+        let Some(row) = selected_row(rows, &sample.focus)? else { continue };
+        let Some(raw) = row.payload(MAX_SAMPLE_PLAN_BYTES)? else { continue };
+        let Some(parsed) = parse_recorded(raw)? else { continue };
+        let mut plan = parsed.plan;
+        plan.facts.recorded_execution = Some(Period {
+            start: instant(timestamp(sample.focus.started_us)?),
+            end: instant(timestamp(sample.focus.ended_us)?),
+        });
+        return PlanWire::from_parts(plan, parsed.native).map(Some);
+    }
+    Ok(None)
+}
+
+pub(super) fn compare_terminal_plans(
+    rows: &[TerminalPlanRow],
+    family: &str,
+    earlier: &ClickHouseRequestIdentity,
+    recent: &ClickHouseRequestIdentity,
+    byte_budget: u32,
+) -> Result<Option<ClickHousePlanComparison>> {
+    if rows.len() > 2 || rows.iter().any(|row| !row.matches(earlier) && !row.matches(recent)) {
+        return Err(invalid_response());
+    }
+    let max_bytes = most_bytes(byte_budget);
+    let shape = |focus| -> Result<_> {
+        let Some(row) = selected_row(rows, focus)? else { return Ok(None) };
+        let Some(raw) = row.payload(max_bytes)? else { return Ok(None) };
+        let parsed = parse_recorded(raw).map_err(|_| invalid_response())?;
+        Ok(parsed.and_then(|parsed| parsed.native).and_then(|native| native.operator_shape))
+    };
+    let (Some(earlier_shape), Some(recent_shape)) = (shape(earlier)?, shape(recent)?) else { return Ok(None) };
+    Ok(Some(ClickHousePlanComparison {
+        family: family.into(),
+        earlier: earlier.clone(),
+        recent: recent.clone(),
+        earlier_shape,
+        recent_shape,
+    }))
+}
+
+/// The plan of the slowest of these executions that has one.
 pub async fn sample_examples(
     client: &impl Session,
     host: &str,
@@ -31,9 +120,7 @@ pub async fn sample_examples(
         return Err(invalid_response());
     }
     examples.sort_by_key(|e| std::cmp::Reverse(e.query_duration_ms));
-    let Some(mut sources) =
-        optional_rows::<PlanAvailabilityRow>(client, PlanComparison::READ.statements[0], vec![]).await?
-    else {
+    let Some(mut sources) = optional_rows::<PlanAvailabilityRow>(client, PLAN_AVAILABILITY_SQL, vec![]).await? else {
         return Ok(None);
     };
     if sources.len() != 1 {
@@ -63,36 +150,10 @@ async fn read(
     let first = &examples[0].focus;
     let second = &examples.last().ok_or_else(invalid_response)?.focus;
     let params = recorded_plan_parameters(owner, family, first, second, MAX_SAMPLE_PLAN_BYTES)?;
-    let Some(rows) = optional_rows::<TerminalPlanRow>(client, PlanComparison::READ.statements[1], params).await? else {
+    let Some(rows) = optional_rows::<TerminalPlanRow>(client, PlanComparison::READ.sent(), params).await? else {
         return Ok(None);
     };
     select_terminal_plan(&rows, examples)
-}
-
-/// Both terminal rows must match their original clocks and the same normalized family.
-/// Query text, descriptions, object names and the raw plan never enter the archived comparison.
-/// It has no answer either if the server records no plans: then the log lacks their column, as on 26.8.
-pub(crate) async fn comparison(
-    client: &impl Session,
-    owner: &Identity,
-    family: &str,
-    earlier: &ClickHouseRequestIdentity,
-    recent: &ClickHouseRequestIdentity,
-    byte_budget: u32,
-) -> Result<Option<ClickHousePlanComparison>> {
-    let max_bytes = MAX_SAMPLE_PLAN_BYTES.min(byte_budget / 2);
-    let params = recorded_plan_parameters(owner, family, earlier, recent, max_bytes)?;
-    let answer = query_rows::<PlanComparison>(client, PlanComparison::READ.statements[1], params).await;
-    if answer.as_ref().is_err_and(lacks_a_column) && client.shutdown() == SourceShutdown::Quiescent {
-        return Ok(None);
-    }
-    compare_terminal_plans(&answer?, family, earlier, recent, byte_budget)
-}
-
-/// The server's own text names the column, and only the person who asked may see that text. So only the code is left to go
-/// by. The log's other columns are also in the statement for the run itself, which the server has answered by then.
-fn lacks_a_column(error: &Error) -> bool {
-    error.diagnostic().and_then(ErrorDiagnostic::native_code) == Some(UNKNOWN_COLUMN)
 }
 
 // Column visibility and permission to read the column can be granted independently.
