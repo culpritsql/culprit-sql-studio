@@ -92,21 +92,40 @@ async fn an_index_without_one_usage_counter_keeps_the_others_and_is_never_called
     let [gap] = read.unread_counts.as_slice() else { panic!("{:?}", read.unread_counts) };
     assert_eq!((gap.column.as_str(), gap.rows, gap.rows_left_out), ("user_seeks", 1, false));
 }
-/// The read sets the sizes and the use aside before it lists the indexes. One that somebody creates in between has neither.
-/// Creating it also changes the time of its table, so nobody takes it for an index that wasn't read for a week.
+/// The read sets the sizes and the use aside before it lists the indexes. One that somebody creates in between has neither,
+/// and a server that had no time to count its reads doesn't say that there were none.
 #[tokio::test]
-async fn an_index_that_appeared_while_it_was_read_is_new_and_has_no_known_size() {
-    let appeared =
-        replace(&cold(), &[("reserved_bytes", Val::Null), ("configuration_partitions", Val::Text("[]".into()))]);
-    let mut reader =
-        FakeRead::new(vec![Ok(columns()), Ok(vec![appeared, replace(&row(), &[("index_id", Val::Int(3))])])]);
+async fn nobody_knows_how_often_an_index_was_read_that_appeared_during_the_read() {
+    let none = Val::Text("[]".into());
+    let unused = replace(&cold(), &[("modified_without_offset", Val::Text("2026-11-16T22:00:00.123".into()))]);
+    let without = |id, fields: &[(&str, Val)]| {
+        let row = replace(&unused, &[("index_id", Val::Int(id)), ("reserved_bytes", Val::Null)]);
+        replace(&replace(&row, &[("configuration_partitions", none.clone())]), fields)
+    };
+    let rows = vec![
+        unused.clone(),
+        without(3, &[]),
+        without(4, &[("is_disabled", Val::Int(1))]),
+        without(5, &[("type", Val::Int(3)), ("type_desc", Val::Text("XML".into()))]),
+    ];
+    let mut reader = FakeRead::new(vec![Ok(columns()), Ok(rows.clone())]);
     let read = application(&mut reader, IndexState::Use).await.unwrap();
-    let [appeared, known] = read.table_indexes.as_slice() else { panic!("{}", read.table_indexes.len()) };
-    assert_eq!((appeared.row.reads, appeared.row.size_bytes), (Some(0.0), None));
-    assert!(known.row.size_bytes.is_some());
-    let too_new = |at| culprit_check_kit::index_findings::too_new(&appeared.row, at);
-    assert!(too_new("2026-11-10T07:02:00Z") && too_new("2026-11-17T20:00:00Z"));
-    assert!(!too_new("2026-11-17T22:00:00Z"), "a week after the latest moment that the time of the table can mean");
+    let found: Vec<_> = read.table_indexes.iter().map(|index| &index.row).collect();
+    let [unused, appeared, disabled, xml] = found.as_slice() else { panic!("{}", found.len()) };
+    assert_eq!((appeared.reads, appeared.writes, appeared.size_bytes), (None, None, None));
+    // These have no size in any read, so nothing says that they are new.
+    assert_eq!((unused.reads, disabled.reads, xml.reads), (Some(0.0), Some(0.0), Some(0.0)));
+    // Somebody changed the table yesterday. That says nothing about the age of the index, so the counters decide.
+    assert!(unused.created_at_latest.is_none() && unused.size_bytes.is_some());
+    assert!(!culprit_check_kit::index_findings::too_new(unused, "2026-11-17T22:00:00Z"));
+    // The login may see the use of indexes, also when one of them has none yet.
+    let layout = layout(IndexState::Use);
+    for row in &rows {
+        assert!(!<Indexes as CatalogRecipe>::usage_withheld(&decode(row, &layout).unwrap().snapshot));
+    }
+    let refused =
+        decode(&replace(&rows[0], &[("usage_row_present", Val::Null)]), &super::fixture::layout(IndexState::Size));
+    assert!(<Indexes as CatalogRecipe>::usage_withheld(&refused.unwrap().snapshot));
 }
 #[tokio::test]
 async fn an_index_keeps_everything_that_the_server_does_not_refuse() {

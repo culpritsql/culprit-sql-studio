@@ -10,7 +10,6 @@ use crate::catalog::projection::{MssqlIndexPresentation, ProjectedIndex};
 use crate::catalog::set_aside;
 use crate::catalog::sql::{CatalogWindow, INDEX_USE, IndexFields};
 use crate::dataset::DatabaseAnalysis;
-use crate::native_time::latest_utc;
 use crate::reads::{
     Cost, DatasetRead, DeclaredRecipe, Hidden, Lacking, MaskedText, OnStandby, PartWithRights, Process, ReadId,
     ReadRow, Recipe, Repeats, Saved, Shared, Texts, WithoutRights,
@@ -146,6 +145,12 @@ pub fn decode_in(row: &NativeRow, layout: &Layout, grammar: &GrammarProfile) -> 
         reserved_bytes: optional_text_count(row, "reserved_bytes")?,
         usage,
     };
+    // Without a row in either table it came after both, and nobody asked how often it was used.
+    if snapshot.came_after_the_sizes()
+        && matches!(&snapshot.usage, MssqlIndexUsage::Observed(usage) if !usage.row_present)
+    {
+        snapshot.usage = MssqlIndexUsage::NotCollected;
+    }
     snapshot.columnstore = columnstore::configuration(row, &snapshot, columns.columnstore)?;
     snapshot.configuration = Some(configuration::index(row, &snapshot)?);
     if !snapshot.is_valid() {
@@ -232,14 +237,13 @@ impl NativeIndex {
         if let Some(filter) = &self.snapshot.filter {
             crate::catalog::expression::require_available(filter)?;
         }
-        let created_at_latest = latest_utc(&self.snapshot.parent_modified_without_offset);
         self.snapshot
             .into_index_stat(MssqlIndexPresentation {
                 filter: self.raw_filter,
                 filter_facts: None,
                 last_read: self.display_last_read,
                 counters_since: None,
-                created_at_latest,
+                created_at_latest: None,
             })
             .ok_or_else(invalid_data)
     }
@@ -339,7 +343,7 @@ impl CatalogRecipe for Indexes {
         Ok(decode_in(row, layout, grammar)?.snapshot)
     }
     fn usage_withheld(index: &MssqlIndexSnapshot) -> bool {
-        index.usage == MssqlIndexUsage::NotCollected
+        index.usage == MssqlIndexUsage::NotCollected && !index.came_after_the_sizes()
     }
     fn is_whole(row: &MssqlIndexSnapshot) -> bool {
         row.configuration.as_ref().is_none_or(|configuration| configuration.partitions_complete)

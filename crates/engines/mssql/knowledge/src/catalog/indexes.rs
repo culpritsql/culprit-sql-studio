@@ -66,6 +66,15 @@ impl MssqlIndexSnapshot {
             filter.redact(grammar);
         }
     }
+    /// The statement sets the sizes aside before it lists the indexes, and the server has a size for each of these, also if
+    /// the table is empty. A disabled index has no storage, one of a memory-optimized table has none there, and an XML or a
+    /// spatial index has it under the number of another object.
+    pub(crate) fn came_after_the_sizes(&self) -> bool {
+        self.reserved_bytes.is_none()
+            && !self.disabled
+            && self.parent_memory_optimized != Some(true)
+            && matches!(self.type_code, 1 | 2 | 5 | 6)
+    }
     pub fn is_valid(&self) -> bool {
         let mut ordinals = std::collections::BTreeSet::new();
         let mut keys = std::collections::BTreeSet::new();
