@@ -416,11 +416,11 @@ async fn a_list_that_the_server_shortens_keeps_its_rows_and_names_the_right_that
 /// Without an order the server picks which rows a limit keeps, and the next capture can have other ones.
 #[test]
 fn a_part_of_a_list_has_the_order_of_its_tables_and_ends_before_its_statement_has_to() {
-    use crate::catalog_scan::{ListPart, OfTables, SizeRead, index_query, table_query};
-    let part = |of| Some(ListPart { of, rows: 7, within: Duration::from_millis(600) });
-    let tables = |part| table_query(180_000, SizeRead::CatalogEstimate, part);
-    let indexes = |part| index_query(180_000, false, part);
-    type Statement<'a> = &'a dyn Fn(Option<ListPart>) -> String;
+    use crate::catalog_scan::{ListPart, OfTables, SizeRead, Which, index_query, table_query};
+    let part = |of| Which::Part(ListPart { of, rows: 7, within: Duration::from_millis(600) });
+    let tables = |which| table_query(180_000, SizeRead::CatalogEstimate, which);
+    let indexes = |which| index_query(180_000, false, which);
+    type Statement<'a> = &'a dyn Fn(Which) -> String;
     for (list, table) in [(&tables as Statement, "k.oid"), (&indexes, "of_table.indrelid")] {
         for (of, these) in [
             (OfTables::Every, String::new()),
@@ -432,8 +432,9 @@ fn a_part_of_a_list_has_the_order_of_its_tables_and_ends_before_its_statement_ha
             assert!(sql.contains(&first) && sql.ends_with("ORDER BY listed.place"), "{sql}");
             assert!(sql.contains("placed.place = 1 OR clock_timestamp() < statement_timestamp() + interval '600 ms'"));
         }
-        let whole = list(None);
-        assert!(whole.ends_with("ORDER BY listed.oid") && !whole.contains("LIMIT 7"), "a scan has no limit: {whole}");
+        let of_a_scan = list(Which::First(7));
+        let first = "DESC,k.oid DESC LIMIT 7) listed";
+        assert!(of_a_scan.ends_with("ORDER BY listed.oid") && of_a_scan.contains(first), "{of_a_scan}");
     }
 }
 

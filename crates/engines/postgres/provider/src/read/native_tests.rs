@@ -629,6 +629,89 @@ async fn a_scan_lists_who_writes_the_most_log_and_temporary_files_however_short_
     assert!(with("pg_sleep") >= 6, "{listed:#?}");
 }
 
+/// A session takes 10,000 rows, or fewer if they have more than 8 MiB, and this database has more tables and indexes. The
+/// report needs the large ones, and the small one whose ages can stop the server.
+#[tokio::test]
+#[ignore = "requires the owned loopback PostgreSQL provider fixture"]
+async fn a_scan_keeps_the_oldest_and_the_largest_of_more_tables_than_it_can_read() {
+    use crate::PostgresProvider;
+    use culprit_model::{
+        SourceState,
+        coverage::{source_outcome, sources},
+        snapshot_options::SnapshotOptions,
+    };
+    const SMALL: usize = 10_500;
+    let admin = client().await;
+    admin.batch_execute("/* culprit */ CREATE DATABASE many_tables").await.unwrap();
+    let spec = ConnectionSpec { database: Some("many_tables".into()), ..spec() };
+    let connector = crate::wire::connector(&spec, crate::DRIVER.owner()).unwrap();
+    let connect = async || connector.connect_unconfigured().await.unwrap().into_fixture_client();
+    let (first, second) = (connect().await, connect().await);
+    let run = async |on: &tokio_postgres::Client, sql: &str| on.batch_execute(&crate::rows::tagged(sql)).await.unwrap();
+    // It is the first table, so its number is the lowest, and the only one from before this multixact.
+    run(&first, "CREATE TABLE oldest (id int PRIMARY KEY); INSERT INTO oldest VALUES (1)").await;
+    for session in [&first, &second] {
+        run(session, "BEGIN").await;
+        run(session, "SELECT FROM oldest FOR KEY SHARE").await;
+    }
+    for session in [&first, &second] {
+        run(session, "COMMIT").await;
+    }
+    // A transaction holds a lock on each table that it creates, and the server has room for some thousands.
+    for from in (1..=SMALL).step_by(500) {
+        let to = from + 499;
+        let create = format!(
+            "DO $$BEGIN FOR n IN {from}..{to} LOOP
+                 EXECUTE 'CREATE TABLE small_'||n||' (id int PRIMARY KEY)'; END LOOP; END$$"
+        );
+        run(&first, &create).await;
+    }
+    run(
+        &first,
+        "CREATE TABLE large (id int PRIMARY KEY, note text);
+         INSERT INTO large SELECT n, repeat('x', 100) FROM generate_series(1,5000) n",
+    )
+    .await;
+    run(&first, "ANALYZE large").await;
+    let began = std::time::Instant::now();
+    let options = SnapshotOptions { plans: 0, ..Default::default() };
+    let scan = Box::pin(PostgresProvider::new(&spec).unwrap().acquire("many tables", &options)).await;
+    let took = began.elapsed();
+    drop((first, second));
+    admin.batch_execute("/* culprit */ DROP DATABASE many_tables WITH (FORCE)").await.unwrap();
+
+    let parts = scan.unwrap().input.into_parts();
+    let fields = parts.base.fields();
+    let said = |source: &str| {
+        let outcome = source_outcome(&fields.sources, source).unwrap();
+        (outcome.state, outcome.reason.as_ref().map(|reason| reason.text().to_owned()))
+    };
+    let (ages, lists) = (
+        said(culprit_postgres_knowledge::PostgresRead::Freeze.source().name),
+        [(said(sources::TABLES), fields.tables.len()), (said(sources::INDEXES), fields.indexes.len())],
+    );
+    println!(
+        "a scan of {SMALL} tables took {took:?}: {lists:?}, {} ages: {ages:?}",
+        parts.operations.freeze_ages.len()
+    );
+    for ((state, reason), kept) in lists {
+        assert!(state == SourceState::Partial && kept >= 2_500, "{kept}: {reason:?}");
+        assert!(reason.unwrap().contains("of the 10,502 rows"));
+    }
+    let table = |name: &str| fields.tables.iter().find(|table| table.name == name);
+    assert!(table("large").unwrap().data_bytes.unwrap() > 400_000.0);
+    assert!(table("oldest").is_some(), "it is as small as all the others, and has the lowest number");
+    assert!(table(&format!("small_{SMALL}")).is_some(), "nobody knows yet how large a new table gets");
+    let index = fields.indexes.iter().find(|index| index.name == "large_pkey").unwrap();
+    assert!(index.size_bytes.unwrap() > 100_000.0);
+
+    let oldest = parts.operations.freeze_ages;
+    assert_eq!([&*oldest[0].subject, &*oldest[1].subject], ["many_tables", "public.oldest"]);
+    assert!(oldest[1].age > oldest[2].age, "{:?}", &oldest[..3]);
+    assert_eq!((ages.0, oldest.len()), (SourceState::Partial, 10_000));
+    assert!(ages.1.unwrap().contains("of the 10,503 rows"));
+}
+
 /// A session takes 10,000 rows, and this database has more columns. The report needs those of its large tables, of the
 /// one that statements name instead of its partitions, and of a table that is too new to have a size.
 #[tokio::test]
@@ -785,7 +868,7 @@ async fn native_index_counters_are_dated_by_their_last_reset() {
         let mut reader = session(CollectionBudget::default());
         let row = reader.query(&probe::probe_sql(), 1).await.unwrap().remove(0);
         let probe = probe::decode_probe(&row, "127.0.0.1", owner).probe;
-        let (indexes, _) = catalog::indexes(&mut reader, &probe).await.unwrap();
+        let indexes = catalog::indexes(&mut reader, &probe).await.unwrap().rows;
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
         let index = |name: &str| indexes.iter().find(|index| index.name == name).unwrap();
         assert_eq!(index("counted_note").opclasses, None);
