@@ -7,6 +7,7 @@ pub use crate::{
     jobs::JobReader,
     native::instance::Instance,
     progress::frozen::ProgressReader,
+    server_log::LogReader,
     telemetry::{
         activity::ActivityReader,
         focused::FocusedReader,
