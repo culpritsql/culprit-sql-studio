@@ -36,8 +36,10 @@ GRANT SHOW TABLES, SHOW COLUMNS ON analytics.* TO culprit_reader;
 -- Which queries ran
 GRANT SELECT ON system.query_log TO culprit_reader;
 
--- Live requests and MergeTree / cluster operational health
+-- Live requests. With this right, every read also knows for sure whether the server was started again.
 GRANT SELECT ON system.processes TO culprit_reader;
+
+-- MergeTree / cluster operational health
 GRANT SELECT ON system.parts TO culprit_reader;
 GRANT SELECT ON system.merge_tree_settings TO culprit_reader;
 GRANT SELECT ON system.replicated_merge_tree_settings TO culprit_reader;
