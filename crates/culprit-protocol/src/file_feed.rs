@@ -101,6 +101,7 @@ impl FileFeedRange {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::StreamAdvance;
     use culprit_model::coverage::{UnreadFiles, UnreadLog};
 
     fn position(began: Option<&str>) -> FileFeedPosition {
@@ -132,6 +133,17 @@ mod tests {
 
     fn range(previous: Option<FileFeedPosition>, from: Option<u64>, end: FileFeedPosition) -> FileFeedRange {
         FileFeedRange { feed_id: digest(b"feed"), previous, from, end }
+    }
+
+    #[test]
+    fn only_the_advance_of_a_followed_log_counts_as_one() {
+        let of_a_log = StreamAdvance::from_file_range(&range(None, None, position(None))).unwrap();
+        assert!(of_a_log.is_file_feed());
+        assert_eq!(StreamAdvance::feed_of_key(&of_a_log.stream_key), Some(digest(b"feed").as_str()));
+        for key in ["change-feed/1".to_owned(), "file-feed/".into(), "file-feed/a name".into(), digest(b"feed")] {
+            let other = StreamAdvance { stream_key: key, ..of_a_log.clone() };
+            assert!(!other.is_file_feed(), "{}", other.stream_key);
+        }
     }
 
     /// The position further down in the same file.
