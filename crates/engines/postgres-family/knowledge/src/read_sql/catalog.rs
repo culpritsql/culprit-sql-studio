@@ -19,15 +19,7 @@ pub trait DefinitionIdentity {
 
 impl DefinitionIdentity for DefinitionKind {
     fn source(self) -> &'static str {
-        match self {
-            Self::Columns => "pg_attribute",
-            Self::ForeignKeys | Self::Checks | Self::UnvalidatedChecks | Self::UnvalidatedConstraints => {
-                "pg_constraint"
-            }
-            Self::Objects | Self::Partitions => "pg_class",
-            Self::Triggers => "pg_trigger",
-            Self::Statistics => "pg_stats",
-        }
+        source_of(self)
     }
     fn object_type(self) -> &'static str {
         match self {
@@ -40,6 +32,20 @@ impl DefinitionIdentity for DefinitionKind {
             Self::Partitions => "partition",
             Self::Statistics => "column-statistics",
         }
+    }
+}
+
+/// The view that has the definitions. A declaration says it at compile time.
+pub const fn source_of(kind: DefinitionKind) -> &'static str {
+    match kind {
+        DefinitionKind::Columns => "pg_attribute",
+        DefinitionKind::ForeignKeys
+        | DefinitionKind::Checks
+        | DefinitionKind::UnvalidatedChecks
+        | DefinitionKind::UnvalidatedConstraints => "pg_constraint",
+        DefinitionKind::Objects | DefinitionKind::Partitions => "pg_class",
+        DefinitionKind::Triggers => "pg_trigger",
+        DefinitionKind::Statistics => "pg_stats",
     }
 }
 

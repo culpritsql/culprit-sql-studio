@@ -23,6 +23,8 @@ pub mod lost_read;
 pub mod maintenance_command;
 pub mod maintenance_progress;
 mod own_session;
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod recorded;
 pub mod recorded_statement;
 pub mod replica_view;
 pub mod request_words;
