@@ -55,8 +55,10 @@ mod verdict;
 pub mod words;
 pub use culprit_check_kit::who;
 pub use explanation::{CaseExplanation, JudgedExplanation};
-pub use finding::{RowsOfFinding, StorageUser, has_room_for, of_a_record, of_finding, of_recorded_work};
-pub use held_up::{of_failed_runs, of_waiting_statement};
+pub use finding::{
+    RowsOfFinding, StorageUser, has_room_for, of_a_record, of_changed_rows, of_finding, of_recorded_work,
+};
+pub use held_up::{of_failed_runs, of_waiting_statement, waited_for_locks};
 pub use history::{FoundStatement, find_in_history, with_later_history};
 pub use hour::{is_news, waits_of_its_hour};
 pub(crate) use limits::shorten_texts;

@@ -87,6 +87,7 @@ pub(super) async fn add_texts<R: QueryRead>(
     focus: RequestOrigin<'_>,
     budget: &CollectionBudget,
     grammar: &culprit_model::GrammarProfile,
+    flavor: crate::reads::Flavor,
 ) -> Result<Option<MissingReason>> {
     let Frame { rows, statements, .. } = frame;
     let others = rows.iter_mut().filter(|row| row.key != *focus.actor && (row.idle || row.key.request.is_some()));
@@ -109,7 +110,9 @@ pub(super) async fn add_texts<R: QueryRead>(
     let texts = texts.iter().map(|text| Ok((Statement::from_native(text)?, text))).collect::<Result<Vec<_>>>()?;
     for (seen, row) in asked {
         match texts.iter().find(|(now, _)| *now == Some(seen)) {
-            Some((_, text)) if row.idle => row.previous = Some(payload::decode_previous(text, max_sql, grammar)?),
+            Some((_, text)) if row.idle => {
+                row.previous = Some(payload::decode_previous(text, max_sql, grammar, flavor)?);
+            }
             Some((_, text)) => add_text(row, text, max_sql, grammar)?,
             None if row.idle => row.previous = Some(PreviousRequest::Statement { text: GONE }),
             None => row.statement = GONE,

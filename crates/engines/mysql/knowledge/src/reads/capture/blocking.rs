@@ -285,7 +285,9 @@ pub async fn capture<R: QueryRead>(
         return Err(CollectionStop::SourceChanged.error());
     }
     // Who waits for whom is complete and checked from here on. What follows only adds to it.
-    let mut failed = participants::add_texts(&mut held, &mut observed.frame, focus, budget, grammar).await?;
+    let mut failed =
+        participants::add_texts(&mut held, &mut observed.frame, focus, budget, grammar, before.connection.flavor)
+            .await?;
     if failed.is_none() && matches!(observed.gap_of_locks, Some(ListGap::LeftOut { .. })) {
         failed = Box::pin(in_a_long_queue(&mut held, &before, focus, budget, grammar, &mut observed)).await?;
     }
@@ -533,7 +535,7 @@ async fn in_a_long_queue<R: QueryRead>(
             Ok(holder) => holder,
             Err(error) => return missing_reason(error).map(Some),
         };
-        failed = participants::add_texts(reader, &mut holder, focus, budget, grammar).await?;
+        failed = participants::add_texts(reader, &mut holder, focus, budget, grammar, meta.connection.flavor).await?;
         holder.rows.iter_mut().zip(candidate).for_each(|(row, one)| add_from_the_text(row, one));
         let room = (budget.max_snapshot_rows as usize).saturating_sub(frame.rows.len());
         frame.rows.extend(holder.rows.into_iter().take(room));

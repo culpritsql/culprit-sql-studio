@@ -12,8 +12,9 @@ use culprit_protocol::DiagnosticCaptureRef;
 use culprit_protocol::DiagnosticEvidenceRef;
 use culprit_protocol::NativeRecordIdentity;
 use culprit_protocol::diagnostic_revision::{
-    AfterRestart, EpisodeHistory, IncidentRecovery, NativeIncident, OldMoment, OriginalSpan, RecoveryBasis, Recurrence,
-    ReportOrigin, RevisionEpisode, RevisionEvidence, RevisionReport, RevisionSignal, TroubleOf,
+    AfterRestart, CountedAround, EpisodeHistory, IncidentRecovery, NativeIncident, OldMoment, OriginalSpan,
+    RecoveryBasis, Recurrence, ReportOrigin, RevisionEpisode, RevisionEvidence, RevisionReport, RevisionSignal,
+    TroubleOf,
 };
 use culprit_protocol::own_focus::{AskingIncident, OwnAnswer, SeenByRead};
 
@@ -269,6 +270,13 @@ impl DiagnosticEpisode {
     pub fn with_query_history(&self, read: &DiagnosticCaptureRef, at: &str) -> Result<Option<DiagnosticRevision>> {
         let mut next = self.clone();
         next.query_history = Some(read.clone());
+        DiagnosticRevision::between(Some(self), next, at)
+    }
+
+    /// The incident with the counters around its first moment. Like `with_query_history`, it changes nothing else.
+    pub fn with_counted_around(&self, counted: CountedAround, at: &str) -> Result<Option<DiagnosticRevision>> {
+        let mut next = self.clone();
+        next.counted_around = Some(counted);
         DiagnosticRevision::between(Some(self), next, at)
     }
 

@@ -31,6 +31,8 @@ pub enum CasePart<'r> {
     Pattern,
     /// What the query history said later.
     QueryHistory,
+    /// Who changed the most rows, from the two reads of the statement counters around it.
+    CountedAround,
     /// What was seen of it later, for example by the last poll.
     SeenLater,
     /// The read that didn't show the trouble any more.
@@ -56,6 +58,7 @@ impl CasePart<'_> {
             }
             Self::Pattern => message!("view.case.without.pattern", why = why),
             Self::QueryHistory => message!("view.case.without.query_history", why = why),
+            Self::CountedAround => message!("view.case.without.counted_around", why = why),
             Self::SeenLater => message!("view.case.without.seen_later", why = why),
             Self::End => message!("view.case.without.end", why = why),
             Self::Other => message!("view.case.without.other", why = why),

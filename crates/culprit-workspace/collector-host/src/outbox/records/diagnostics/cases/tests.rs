@@ -70,6 +70,11 @@ fn owed(journal: &Journal, incident: &str, capture: &str) -> bool {
 
 /// A read of the history whose own diagnosis is done.
 fn read(journal: &mut Journal, name: &str, hour: i64) {
+    read_after(journal, name, &[], hour);
+}
+
+/// The same for one of the counters, which only says something together with those `before` it.
+fn read_after(journal: &mut Journal, name: &str, before: &[String], hour: i64) {
     let add = |tx: &CaptureTx<'_>| {
         tx.db()
             .execute(
@@ -78,7 +83,7 @@ fn read(journal: &mut Journal, name: &str, hour: i64) {
                 params![name, VERSION],
             )
             .map_err(failed_here!())?;
-        add_later_read(tx, DATABASE, name, &at(hour))
+        add_later_read(tx, DATABASE, name, before, &at(hour))
     };
     journal.with_tx(add).unwrap();
 }
@@ -180,6 +185,58 @@ fn a_read_stays_until_every_incident_was_compared_with_it() {
     assert_eq!(waiting(&journal), [("other".to_owned(), None)]);
     compare_all(&mut journal, 0);
     assert_eq!(held(&journal), ["second"]);
+}
+
+fn before(journal: &Journal, capture: &str) -> Vec<String> {
+    journal.with_conn(|conn| compared_with(conn, capture, 2)).unwrap()
+}
+
+/// What such a read says is the difference to the one before it. Its own diagnosis needs that one too, and has it already.
+#[test]
+fn a_read_of_the_counters_is_kept_with_the_one_before_it() {
+    let root = tempfile::tempdir().unwrap();
+    let mut journal = journal(root.path(), 1 << 30);
+    step(&mut journal, 0, 1, &["wait"], None);
+    answered(&mut journal, "wait", 1);
+    assert!(before(&journal, "counters").is_empty());
+    journal.with_tx(|tx| capture_journal::pin(tx, "input:counters", "earlier")).unwrap();
+    let earlier = before(&journal, "counters");
+    assert_eq!(earlier, ["earlier"], "it waits for its own diagnosis");
+    read_after(&mut journal, "counters", &earlier, 0);
+    journal.with_tx(|tx| capture_journal::unpin_owner(tx, "input:counters")).unwrap();
+    assert_eq!((before(&journal, "counters"), held(&journal)), (earlier, vec!["earlier".into(), "counters".into()]));
+    assert!(next(&journal).unwrap().is_compared);
+
+    read(&mut journal, "history", 0);
+    assert!(before(&journal, "history").is_empty());
+    compare_all(&mut journal, 0);
+    assert_eq!(held(&journal), ["history"], "nobody needs the counters any more");
+    assert!(!next(&journal).unwrap().is_compared);
+}
+
+#[test]
+fn a_read_of_the_counters_passes_by_an_incident_to_which_nothing_happened_for_an_hour() {
+    for (read_at, compared) in [(1, vec!["new", "old"]), (2, vec!["new"])] {
+        let root = tempfile::tempdir().unwrap();
+        let mut journal = journal(root.path(), 1 << 30);
+        step(&mut journal, 0, 1, &["old"], None);
+        answered(&mut journal, "old", 1);
+        let (old, new) = (id("old"), id("new"));
+        let steps = [CaseStep::<String> { incident: &new, news: EpisodeRevision::FIRST, over: None, server: None }];
+        let open = BTreeSet::from([old.as_str(), new.as_str()]);
+        journal.with_tx(|tx| follow_cases(tx, DATABASE, "step 2", &open, &steps, &at(1))).unwrap();
+        answered(&mut journal, "new", 1);
+        read_after(&mut journal, "counters", &["earlier".into()], read_at);
+        let counters = next(&journal).unwrap();
+        journal.with_tx(|tx| pass_by_older(tx, &counters)).unwrap();
+        let waits = |journal: &Journal| waiting(journal).into_iter().map(|(incident, _)| incident).collect::<Vec<_>>();
+        assert_eq!(waits(&journal), compared, "at {read_at}");
+
+        // A later read of the history can still say more about both.
+        compare_all(&mut journal, read_at);
+        read(&mut journal, "history", read_at);
+        assert_eq!(waits(&journal), ["new", "old"], "at {read_at}");
+    }
 }
 
 #[test]

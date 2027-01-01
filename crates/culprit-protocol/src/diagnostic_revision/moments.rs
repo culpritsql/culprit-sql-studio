@@ -2,7 +2,7 @@
 //! happened, and this decides whether a read shows one that is already known, or that it happened again.
 use super::{AfterRestart, EpisodeHistory, HOURS_TO_COME_BACK, Often, OldMoment, RevisionSignal};
 use crate::{
-    DiagnosticEvidenceRef, DiagnosticLifecycle,
+    DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle,
     diagnostic_scope::{DiagnosticScope, DiagnosticSource},
     invalid_page,
 };
@@ -27,6 +27,17 @@ pub struct Moment {
     pub at: Option<MomentTime>,
     /// The same one has the same mark in every read, and a later one of the same trouble has a larger one.
     pub mark: String,
+}
+
+/// Two reads of the statement counters, one from before a moment and one from after it. What the statements did between them
+/// says who did the most of something then, and never that it was the cause.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct CountedAround {
+    pub before: DiagnosticCaptureRef,
+    pub after: DiagnosticCaptureRef,
 }
 
 /// When the trouble of an incident happened.

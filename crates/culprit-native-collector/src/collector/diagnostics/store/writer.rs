@@ -522,7 +522,17 @@ impl Files {
             // Nothing else changes in such a step, so the rest is as true as it was.
             let is_this_read = revision.episode.query_history.as_ref() == Some(&current.parent)
                 && current.source.query_history().is_some();
-            if !is_this_read || !prior.is_some_and(|prior| prior.adds_only_query_history(&revision.episode)) {
+            if !is_this_read || !prior.is_some_and(|prior| prior.adds_only_a_later_read(&revision.episode)) {
+                return Err(rule_broken!());
+            }
+            return Ok(());
+        }
+        if revision.episode.counted_around != prior.and_then(|prior| prior.counted_around.clone()) {
+            // The same here. The two reads have to say it again.
+            let prior = prior.filter(|prior| prior.adds_only_a_later_read(&revision.episode));
+            let now = current.counter_frame()?;
+            let says = prior.and_then(|prior| prior.counted_by(&now, &current.counter_predecessors));
+            if says.is_none() || says != revision.episode.counted_around {
                 return Err(rule_broken!());
             }
             return Ok(());

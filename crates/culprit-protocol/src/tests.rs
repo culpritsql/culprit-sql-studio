@@ -508,6 +508,7 @@ fn export_protocol_declarations() {
     diagnostic_revision::TroubleOf::export(&config).unwrap();
     diagnostic_revision::Moments::export(&config).unwrap();
     diagnostic_revision::EarlierMoments::export(&config).unwrap();
+    diagnostic_revision::CountedAround::export(&config).unwrap();
     diagnostic_revision::NotFollowed::export(&config).unwrap();
     diagnostic_revision::UnseenEnd::export(&config).unwrap();
     diagnostic_revision::ReadLacks::export(&config).unwrap();

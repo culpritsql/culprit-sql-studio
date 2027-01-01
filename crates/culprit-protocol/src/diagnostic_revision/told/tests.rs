@@ -4,7 +4,7 @@ use crate::{
     ActivityWaitOwner, CollectionTarget, DiagnosticAnalysisStatus as Status, DiagnosticEvidenceRef,
     DiagnosticLifecycle,
     blocking::WaitHead,
-    diagnostic_revision::{DiagnosticReferences, HistoryOf, Miss, primary_investigation_progress},
+    diagnostic_revision::{CountedAround, DiagnosticReferences, HistoryOf, Miss, primary_investigation_progress},
     source_read::{
         SourceReadStage, SourceReadStageState as State,
         tests::{
@@ -292,7 +292,7 @@ fn what_only_the_event_says_goes_out_with_it() {
 #[test]
 fn every_other_change_of_an_incident_is_news() {
     type Change = fn(&mut History);
-    let changes: [(&str, Change); 11] = [
+    let changes: [(&str, Change); 12] = [
         ("lifecycle", |next| next.lifecycle = DiagnosticLifecycle::Uncertain),
         ("a partial answer", |next| (next.analysis, next.issue) = (Status::Partial, Some(Issue::Capacity))),
         ("last seen", |next| next.last_seen_at = at(1)),
@@ -302,6 +302,10 @@ fn every_other_change_of_an_incident_is_news() {
         ("every text", |next| next.has_every_text = true),
         ("named later", |next| next.can_be_named_later = true),
         ("history", |next| next.query_history = Some(evidence("other").capture_ref())),
+        ("counters", |next| {
+            let [before, after] = ["one", "other"].map(|name| evidence(name).capture_ref());
+            next.counted_around = Some(CountedAround { before, after });
+        }),
         ("one more question", |next| next.source_reads = with_a_followup(State::Pending).source_reads),
         ("a stopped question", |next| {
             next.source_reads = with_a_followup(State::Stopped { issue: Issue::Capacity }).source_reads;

@@ -69,7 +69,7 @@ fn case_with(seen: &[SeenWait]) -> (DerivedCase, usize) {
     let when = DerivedWhen::look("2026-11-13T10:10:00Z");
     let mut said = IncidentExplanation::default();
     said.participants.add(DerivedParticipant::without_session(statement, when, None, receipt(&request("51")))).unwrap();
-    let said = of_waiting_statement(said, &counted, &Hashes, who::SLOWER_STATEMENT, seen).unwrap();
+    let said = of_waiting_statement(said, &[&counted], &Hashes, who::SLOWER_STATEMENT, seen).unwrap();
     let mut case = CaseExplanation::default();
     case.add(said).unwrap();
     let JudgedExplanation { explanation, verdict } = case.judge(who::SLOWER_STATEMENT);

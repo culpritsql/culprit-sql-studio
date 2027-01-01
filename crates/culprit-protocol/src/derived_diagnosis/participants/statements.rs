@@ -10,7 +10,7 @@ use crate::{
     derived_diagnosis::validation::{has_its_definition, is_measured, valid_receipts},
 };
 use culprit_model::{
-    NativeIdentity, NativePlanIdentity, NativeQueryIdentity, Result,
+    Counter, NativeIdentity, NativePlanIdentity, NativeQueryIdentity, Result,
     derived_diagnosis::{DerivedLockBasis, DerivedPlanLink},
     dialect::grammar::GrammarProfile,
     error::SourceRefusal,
@@ -548,6 +548,9 @@ pub enum DerivedStatementSupport {
     MeasuredWork,
     /// It's one of the statements that needed the most of a storage that answered slowly.
     UsedStorage { used: StorageUse },
+    /// It changed more than half of the rows that all statements changed between these two reads of the counters, and the
+    /// trouble comes from changed rows. Nobody measured which of them the others waited for.
+    ChangedMostRows { rows: Counter, of_all: Counter },
     /// A check found the problem in this statement.
     FoundByCheck,
 }
@@ -568,6 +571,7 @@ impl DerivedStatementSupport {
             Self::InLastRequest { basis } => public(basis),
             Self::SeenOnObject { observed_at, evidence } => public((observed_at, evidence)),
             Self::UsedStorage { used } => public(used),
+            Self::ChangedMostRows { rows, of_all } => public((rows, of_all)),
         }
     }
 
@@ -586,6 +590,7 @@ impl DerivedStatementSupport {
             | Self::FoundByCheck => true,
             Self::SeenOnObject { observed_at, evidence } => super::utc(observed_at) && cited(evidence),
             Self::UsedStorage { used } => used.is_valid(),
+            Self::ChangedMostRows { rows, of_all } => rows <= of_all && of_all.get() - rows.get() < rows.get(),
         }
     }
 }

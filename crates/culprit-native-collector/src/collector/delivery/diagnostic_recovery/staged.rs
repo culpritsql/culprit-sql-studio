@@ -715,6 +715,9 @@ fn validate_original_transition(before: &DiagnosticEpisode, current: &Diagnostic
         TransitionViolation::QueryHistory => {
             locate_error!(invalid(), "delivery.staged_diagnostics.original_query_history_kept")
         }
+        TransitionViolation::CountedAround => {
+            locate_error!(invalid(), "delivery.staged_diagnostics.original_counters_around_kept")
+        }
         TransitionViolation::SourceRead => {
             locate_error!(invalid(), "delivery.staged_diagnostics.original_source_read_transition_valid")
         }

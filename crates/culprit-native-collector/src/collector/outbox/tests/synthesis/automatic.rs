@@ -1223,6 +1223,7 @@ async fn malformed_terminal_health_cannot_be_reported_as_an_empty_healthy_queue(
 
 pub(in crate::collector) mod answers;
 mod broken_entries;
+mod changed_rows;
 mod counter_incidents;
 mod failed_without_a_lock;
 mod failures;

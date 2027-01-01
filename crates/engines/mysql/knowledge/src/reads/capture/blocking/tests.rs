@@ -69,7 +69,8 @@ fn observed_by(
     let budget = bounded_budget(&CollectionBudget::default());
     complete(async {
         let mut seen = observe(reader, meta, origin, &budget, grammar, metadata_locks).await?;
-        let failed = participants::add_texts(reader, &mut seen.frame, origin, &budget, grammar).await?;
+        let flavor = meta.connection.flavor;
+        let failed = participants::add_texts(reader, &mut seen.frame, origin, &budget, grammar, flavor).await?;
         Ok((seen, failed))
     })
 }

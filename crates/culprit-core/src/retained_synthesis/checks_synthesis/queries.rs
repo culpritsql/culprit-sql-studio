@@ -22,6 +22,7 @@ use culprit_model::{
     Engine, NativeQueryIdentity,
     derived_diagnosis::CollectedQueryPopulation,
     finding::{FindingStatement, QueryRef},
+    ledger::UtcHour,
     locate_error,
     plan::{DefinitionPayload, PayloadUnavailable},
     workload::{
@@ -144,7 +145,7 @@ pub(super) fn held_up(
     };
     let kept = polls.iter().flat_map(|page| &page.kept);
     let seen = kept.filter(|wait| during.contains(&wait.at.canonical()));
-    case::of_waiting_statement(said, statement, engine, signal.declared().responsible, seen)
+    case::of_waiting_statement(said, &[statement], engine, signal.declared().responsible, seen)
 }
 
 /// Where an hour was read.
@@ -168,14 +169,26 @@ pub(super) fn of_hour(
     let Some(HourSources { rankings, polls }) = sources else { return Ok(said) };
     let rank = ranking(rankings, engine);
     let source = recorded.original.source();
-    let found = match (source.query_history(), source.logged_parts()) {
-        (Some(_), _) => recorded.in_history(opened, engine, rank)?,
-        (None, Some(_)) => recorded.in_report(opened, engine, rank)?,
-        (None, None) => recorded.in_counters(opened, engine, &rank)?,
+    let (found, is_counted) = match (source.query_history(), source.logged_parts()) {
+        (Some(_), _) => (recorded.in_history(opened, engine, rank)?, false),
+        (None, Some(_)) => (recorded.in_report(opened, engine, rank)?, false),
+        (None, None) => (recorded.in_counters(opened, engine, &rank)?, true),
     };
     let Some((statement, FindingEvidence { text, measured: Some(measured), .. })) = found else { return Ok(said) };
     let seen = recognized(recorded.original, engine.owner(), polls)?;
-    case::of_recorded_work(said, opened, statement, text, measured, rule, &seen)
+    let counted: Vec<_> = statement.statement.members.iter().map(|member| member.query.clone()).collect();
+    let waited = case::waited_for_locks(&statement);
+    let said = case::of_recorded_work(said, opened, statement, text, measured, rule, &seen)?;
+    let engine = crate::engines::builtin_analysis_policies().recorded_statements(engine.owner());
+    let (true, true, Some(engine)) = (is_counted, waited, engine) else { return Ok(said) };
+    // Counters say nothing that a poll could be recognized by. So the engine says which of the requests ran the statement.
+    let seen = seen_in(polls, UtcHour::containing(&opened.hour));
+    case::of_waiting_statement(said, &counted.iter().collect::<Vec<_>>(), engine, rule, seen)
+}
+
+/// The waits that polls saw in this hour.
+fn seen_in(polls: &[SeenWaits], hour: UtcHour) -> impl Iterator<Item = &SeenWait> {
+    polls.iter().flat_map(|page| &page.kept).filter(move |wait| UtcHour::containing(&wait.at) == hour)
 }
 
 impl Recorded<'_> {
@@ -262,7 +275,7 @@ fn recognized(original: &NativeProjection<'_>, engine: Engine, polls: &[SeenWait
 }
 
 /// The SQL that a read has beside the counters of this statement.
-fn shown_text(original: &NativeProjection<'_>, counted: &NativeQueryIdentity) -> Result<DefinitionPayload> {
+pub(super) fn shown_text(original: &NativeProjection<'_>, counted: &NativeQueryIdentity) -> Result<DefinitionPayload> {
     for record in original.records() {
         if let TelemetryRecord::Operational(observation) = &record.row().record
             && let Some(CountedStatements::Shown(shown)) = observation.counted_statements()
@@ -442,6 +455,39 @@ mod tests {
         assert!(!verdict.impact.shares.is_empty() && verdict.impact.score > 0.0, "{:?}", verdict.impact);
         let [statement] = explanation.participants.entries[0].statements.as_slice() else { panic!("one statement") };
         assert!(statement.statement().sql.is_available());
+    }
+
+    #[test]
+    fn an_hour_has_the_waits_from_its_first_moment_to_its_last() {
+        use culprit_model::{CaptureIdentity, UtcInstant, ledger::UtcHour, plan::digest};
+        use culprit_protocol::{
+            DiagnosticCaptureRef,
+            blocking::{SeenWait, SeenWaits},
+        };
+        let wait = |at: &str| SeenWait {
+            at: UtcInstant::parse(at).unwrap(),
+            capture: DiagnosticCaptureRef {
+                capture: CaptureIdentity { observation_id: at.into(), revision: None },
+                manifest_sha256: digest(b"manifest").into(),
+                source_scope_id: digest(b"source"),
+            },
+            waiting: 1,
+            longest: None,
+            taken: Default::default(),
+        };
+        let page = |hour: &str, waits: [&str; 2]| SeenWaits {
+            waited_for: None,
+            hour: UtcInstant::parse(hour).unwrap(),
+            kept: waits.map(wait).into(),
+            others: 0,
+            longest_other: None,
+        };
+        let polls = [
+            page("2020-01-01T10:00:00Z", ["2020-01-01T10:00:00Z", "2020-01-01T10:59:59Z"]),
+            page("2020-01-01T11:00:00Z", ["2020-01-01T11:00:00Z", "2020-01-01T11:59:59Z"]),
+        ];
+        let hour = UtcHour::containing(&polls[1].hour);
+        assert_eq!(super::seen_in(&polls, hour).collect::<Vec<_>>(), polls[1].kept.iter().collect::<Vec<_>>());
     }
 
     /// The report of a server's log has a row for each statement that ran.

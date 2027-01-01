@@ -45,9 +45,14 @@ fn both_products_say_whom_they_let_write() {
 
 #[test]
 fn the_statement_names_logins_and_nothing_that_they_wrote() {
-    assert!(LOGINS_SQL.starts_with("SELECT USER AS login FROM "), "{LOGINS_SQL}");
-    assert_eq!(LOGINS_SQL.matches('?').count(), 1, "the number of rows is bound: {LOGINS_SQL}");
-    assert!(LOGINS_SQL.contains("USER IS NOT NULL AND USER<>'system user'"), "the applier isn't a login");
+    for (flavor, login) in [(Flavor::Mysql, "u.USER"), (Flavor::Mariadb, "USER")] {
+        let sql = logins_query(flavor);
+        let (selected, _) = sql.split_once(" FROM ").unwrap();
+        assert!(selected.ends_with("USER AS login") && !selected.contains(','), "{sql}");
+        assert_eq!(sql.matches('?').count(), 1, "the number of rows is bound: {sql}");
+        let only = format!("WHERE {login} IS NOT NULL AND {login}<>'system user'");
+        assert!(sql.contains(&only), "the applier isn't a login: {sql}");
+    }
 }
 
 #[test]

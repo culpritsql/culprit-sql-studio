@@ -212,6 +212,7 @@ fn a_statement_says_what_its_sql_may_be_used_for() {
         DerivedStatementSupport::WritesLogAlone,
         DerivedStatementSupport::OwnPlan,
         DerivedStatementSupport::MeasuredWork,
+        DerivedStatementSupport::ChangedMostRows { rows: Counter::new(9_000), of_all: Counter::new(12_000) },
         DerivedStatementSupport::FoundByCheck,
         used(StorageWork::PagesRead),
         used(StorageWork::LogBytes),
@@ -221,7 +222,9 @@ fn a_statement_says_what_its_sql_may_be_used_for() {
     assert!(supports[5].contains(AT));
     let read = "It read 2.0K pages from storage in this time. All listed statements together read 4.1K.";
     let wrote = "It wrote 2.0 KB to the log in this time. All listed statements together wrote 4.0 KB.";
-    assert!(supports[13].contains(read) && supports[14].contains(wrote), "{supports:#?}");
+    assert!(supports[14].contains(read) && supports[15].contains(wrote), "{supports:#?}");
+    let changed = "It changed 9.0K of the 12K rows that the statements of this database changed in this time.";
+    assert!(supports[12].contains(changed), "{}", supports[12]);
 
     let proven = |proof: DerivedStatementProof| {
         let identity = DerivedStatementIdentity::Native(NativeIdentity::new("0xab"));

@@ -46,6 +46,7 @@ pub fn text(id: u64, event: u64, sql: &str) -> Rec {
         ("event_id", Value::from(event)),
         ("timer_start", Value::from(4u64)),
         ("error", Value::from(0u64)),
+        ("lock_time", Value::from(0u64)),
         ("info", Value::Null),
         ("sql_text", Value::from(sql)),
         ("sql_text_bytes", Value::from(sql.len() as u64)),

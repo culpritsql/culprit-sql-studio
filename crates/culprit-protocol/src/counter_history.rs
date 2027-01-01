@@ -1,6 +1,6 @@
 //! Continuity of native counter readings across distinct captures of the same scoped record.
 use crate::{
-    CollectionStop, DiagnosticEvidenceRef, NativeRecordIdentity, StateSnapshotDescription,
+    CollectionStop, CollectionTarget, DiagnosticEvidenceRef, NativeRecordIdentity, StateSnapshotDescription,
     diagnostic_scope::DiagnosticScope,
 };
 use chrono::{DateTime, Utc};
@@ -292,14 +292,24 @@ impl<ScopeSource, T> AdjacentCounters<ScopeSource, T> {
         let next = before.iter().copied().skip(1).chain([self]);
         before.iter().zip(next).map(|(capture, next)| next.previous(capture)).collect()
     }
+
+    /// Like `following`, for captures in any order. Journal pins and archive participants have none, so the native clocks
+    /// decide it.
+    pub fn readings_before<'a>(&'a self, before: impl IntoIterator<Item = &'a Self>) -> Option<Vec<&'a T>> {
+        let mut before: Vec<_> = before.into_iter().collect();
+        before.sort_by_key(|capture| capture.bounds.end());
+        self.following(&before)
+    }
+
+    /// Whether they were read in this database.
+    pub fn is_of(&self, target: &CollectionTarget) -> bool {
+        self.scope.target == *target
+    }
 }
 
 impl<ScopeSource, T: AdjacentCounterReadings> AdjacentCounters<ScopeSource, T> {
-    /// Journal pins and archive participants can be read in either order, so the native clocks decide it.
     pub fn changes_since<'a>(&'a self, before: impl IntoIterator<Item = &'a Self>) -> Vec<T::Change> {
-        let mut before: Vec<_> = before.into_iter().collect();
-        before.sort_by_key(|capture| capture.bounds.end());
-        self.following(&before).map_or_else(Vec::new, |before| self.readings.changes_after(&before))
+        self.readings_before(before).map_or_else(Vec::new, |before| self.readings.changes_after(&before))
     }
 }
 
@@ -443,7 +453,10 @@ mod tests {
         assert!(now.following(&[]).unwrap().is_empty());
         for in_any_order in [[&first, &second], [&second, &first]] {
             assert_eq!(now.changes_since(in_any_order), starts);
+            assert_eq!(now.readings_before(in_any_order).unwrap(), starts);
         }
+        let of = |name| DatabaseIdentity::server(EngineId::from_static("fixture"), name, "db.example.test", 1000, None);
+        assert!(now.is_of(&of("orders").into()) && !now.is_of(&of("stock").into()));
 
         let long_ago = at("2026-01-14T22:00:00Z", "2026-01-14T22:01:00Z");
         let overlapping = at("2026-01-15T00:10:30Z", "2026-01-15T00:12:00Z");
@@ -454,7 +467,7 @@ mod tests {
             (&elsewhere, "another source"),
         ] {
             assert!(
-                now.following(&[gap, &second]).is_none() && now.changes_since([gap, &second]).is_empty(),
+                now.readings_before([gap, &second]).is_none() && now.changes_since([gap, &second]).is_empty(),
                 "{reason}"
             );
         }

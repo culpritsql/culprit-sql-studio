@@ -134,11 +134,11 @@ impl<'a> HeldUp<'a> {
     }
 }
 
-/// Adds who held up the statement that an incident is about. Its counters show that it waited for locks, and `seen` are the
-/// waits that polls saw in that time.
+/// Adds who held up the statement that an incident is about. Its counters show that it waited for locks, `waited` are the
+/// names under which the server counts it, and `seen` are the waits that polls saw in that time.
 pub fn of_waiting_statement<'a>(
     mut said: IncidentExplanation,
-    waited: &NativeQueryIdentity,
+    waited: &[&NativeQueryIdentity],
     engine: &dyn RecordedStatements,
     rule: Responsibility,
     seen: impl IntoIterator<Item = &'a SeenWait>,
@@ -146,7 +146,8 @@ pub fn of_waiting_statement<'a>(
     let mut case = Case::default();
     case.merge(std::mem::take(&mut said.participants))?;
     let ran_it = |entry: &DerivedParticipant| {
-        entry.statements.iter().any(|known| is_counted_as(waited, engine, entry, known.statement()))
+        let is_it = |known: &Statement| waited.iter().any(|one| is_counted_as(one, engine, entry, known.statement()));
+        entry.statements.iter().any(is_it)
     };
     let (case, who_held_it_up) = HeldUp::of_whoever(seen, ran_it).add_to(case, rule)?;
     if let Some(sentence) = who_held_it_up {
@@ -235,7 +236,7 @@ fn own_text<'t>(sql: &'t DefinitionPayload, grammar: &GrammarProfile) -> Option<
 }
 
 /// Whether waits for locks are what made the statement stand out.
-pub(super) fn waited_for_locks(recorded: &FindingStatement) -> bool {
+pub fn waited_for_locks(recorded: &FindingStatement) -> bool {
     let locks = WorkMeasure::Wait { class: WaitClass::Lock };
     let work = recorded.statement.work();
     let waited = work.elapsed_ms.zip(work.amount(locks));

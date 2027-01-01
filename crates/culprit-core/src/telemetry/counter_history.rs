@@ -1,8 +1,8 @@
 //! Adjacent scheduled captures support exact native counter intervals. Each engine owns the meaning of its counters.
 use super::{
-    CollectionDescription, DiagnosticOriginalCondition, DiagnosticOriginalEvidence, DiagnosticOriginalRow,
-    DiagnosticScope, DiagnosticSignal, DiagnosticSourceKind, EngineIncident, ProviderIncident, ProviderIncidentSource,
-    Result, SnapshotCaptureHeader, SnapshotDataset, SourceObservation, TelemetryRecord,
+    CollectionDescription, DiagnosticEpisode, DiagnosticOriginalCondition, DiagnosticOriginalEvidence,
+    DiagnosticOriginalRow, DiagnosticScope, DiagnosticSignal, DiagnosticSourceKind, EngineIncident, ProviderIncident,
+    ProviderIncidentSource, Result, SnapshotCaptureHeader, SnapshotDataset, SourceObservation, TelemetryRecord,
     diagnostic_original_source_kind,
 };
 use crate::ObservationBody;
@@ -14,8 +14,8 @@ use culprit_protocol::{
     counter_history::{
         AdjacentCounterReadings, AdjacentCounters, CounterEvidence, CounterHistoryCapture, CounterHistoryFamily,
     },
-    diagnostic_revision::{Comparison, RevisionSignal},
-    own_histories::{HistoryCapture, HistoryRow},
+    diagnostic_revision::{Comparison, CountedAround, RevisionSignal},
+    own_histories::{ChangedMostRows, HistoryCapture, HistoryRow},
     replication_pressure::{ReplicationMemberSource, replication_scope_complete},
 };
 use std::sync::Arc;
@@ -95,6 +95,12 @@ pub fn counter_history_source(source: &CollectionDescription) -> bool {
 /// Number of adjacent original captures required to answer this source's counter question.
 pub fn counter_history_depth(source: &CollectionDescription) -> u32 {
     series_of(source).map_or(0, CounterHistoryFamily::depth)
+}
+
+/// Whether the captures of this series list statements, so that a later one can name who did the most of something.
+pub fn counts_statements(source: &CollectionDescription) -> bool {
+    let dataset = source.observation.snapshot().map(|snapshot| snapshot.dataset);
+    counter_history_source(source) && dataset == Some(SnapshotDataset::StatementCounters)
 }
 
 fn history_capture(source: &CollectionDescription) -> Option<HistoryCapture<'_, SnapshotDataset>> {
@@ -218,6 +224,36 @@ impl CounterIncidentInterval<'_> {
     }
 }
 
+impl DiagnosticEpisode {
+    /// Who changed the most rows when it happened, if it comes from changed rows and these reads of the statement counters
+    /// enclose that time.
+    pub fn changed_most_rows<'a>(
+        &self,
+        now: &'a CounterIncidentFrame,
+        before: impl IntoIterator<Item = &'a CounterIncidentFrame>,
+    ) -> Option<ChangedMostRows<'a>> {
+        let DiagnosticSignal::OriginalObservation {
+            condition: DiagnosticOriginalCondition::Provider { incident: ProviderIncident::Engine(incident) },
+            ..
+        } = &self.signal
+        else {
+            return None;
+        };
+        let before = now.readings_before(before).filter(|_| now.is_of(&self.scope.target))?;
+        now.readings().changed_most_rows(incident, &before)
+    }
+
+    /// The two reads that say it. `None` if two others did that already.
+    pub fn counted_by<'a>(
+        &self,
+        now: &'a CounterIncidentFrame,
+        before: impl IntoIterator<Item = &'a CounterIncidentFrame>,
+    ) -> Option<CountedAround> {
+        let found = self.changed_most_rows(now, before).filter(|_| self.counted_around.is_none())?;
+        Some(CountedAround { before: found.before.capture_ref(), after: found.after.capture_ref() })
+    }
+}
+
 /// What two reads that follow each other say about an incident of a counter.
 pub(super) struct Compared {
     pub rows: Comparison,
@@ -252,3 +288,6 @@ impl DiagnosticSignal {
         Some(Compared { rows: both_rows(evidence), is_over: false })
     }
 }
+
+#[cfg(test)]
+mod tests;

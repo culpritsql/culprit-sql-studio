@@ -1,7 +1,8 @@
 //! Which incidents a later read can say more about: those that go on, and those that ended not long ago with the state
 //! they ended in, because the checkpoint of their database doesn't have them any more.
 //!
-//! Such a read waits here with its capture until every incident of its database was compared with it. The newest one of a
+//! That is a read of the query history, and one of the statement counters together with the reads before it. Such a read
+//! waits here with its capture until every incident of its database was compared with it. The newest one of a
 //! database stays for the incidents that open next.
 use super::*;
 use crate::outbox::records::answers::{self, LastAnswer};
@@ -38,6 +39,8 @@ pub struct LaterRead {
     controller_key: String,
     /// Its database. The reads of one database follow one another.
     pub connection: String,
+    /// It says something only together with the reads before it, so it's kept with them.
+    pub is_compared: bool,
 }
 
 /// An incident that wasn't compared with a read yet.
@@ -145,7 +148,14 @@ pub fn answers_since<A: DeserializeOwned>(
     answers.map(|answer| capture_journal::decode(&answer.map_err(failed_here!())?)).collect()
 }
 
-pub fn add_later_read(tx: &CaptureTx<'_>, controller_key: &str, observation_id: &str, now: &UtcInstant) -> Result<()> {
+/// `before` are the captures that it's compared with. They stay as long as it does.
+pub fn add_later_read(
+    tx: &CaptureTx<'_>,
+    controller_key: &str,
+    observation_id: &str,
+    before: &[String],
+    now: &UtcInstant,
+) -> Result<()> {
     let number: Option<i64> = tx
         .db()
         .query_row(
@@ -157,9 +167,45 @@ pub fn add_later_read(tx: &CaptureTx<'_>, controller_key: &str, observation_id: 
         .optional()
         .map_err(failed_here!())?;
     if let Some(number) = number {
-        capture_journal::pin(tx, &read_owner(number), observation_id)?;
+        let owner = read_owner(number);
+        for capture in before.iter().map(String::as_str).chain([observation_id]) {
+            capture_journal::pin(tx, &owner, capture)?;
+        }
     }
     tidy(tx, now)
+}
+
+/// The captures that this one is compared with: those that wait for its own diagnosis with it, and after that those that
+/// are kept for the incidents.
+pub fn compared_with(conn: &JournalRead<'_>, observation_id: &str, most: u32) -> Result<Vec<String>> {
+    let input = format!("{}{observation_id}", super::steps::INPUT_OWNER);
+    let kept = capture_journal::pins::targets(conn, &input, Some(observation_id), most)?;
+    if !kept.is_empty() {
+        return Ok(kept);
+    }
+    let number: Option<i64> = conn
+        .db()
+        .query_row("SELECT number FROM diagnostic_later_reads WHERE observation_id=?1", [observation_id], |row| {
+            row.get(0)
+        })
+        .optional()
+        .map_err(failed_here!())?;
+    let kept =
+        number.map(|number| capture_journal::pins::targets(conn, &read_owner(number), Some(observation_id), most));
+    kept.transpose().map(Option::unwrap_or_default)
+}
+
+/// Counters come every few minutes, and what they say is about the minutes before them. So the incidents to which nothing
+/// had happened for an hour when they came aren't compared with them.
+pub fn pass_by_older(tx: &CaptureTx<'_>, read: &LaterRead) -> Result<()> {
+    tx.db()
+        .execute(
+            "UPDATE diagnostic_cases SET compared=?2 WHERE controller_key=?1 AND compared<?2 AND changed_at<(
+               SELECT added_at-?3 FROM diagnostic_later_reads WHERE number=?2)",
+            params![read.controller_key, read.number, ANSWERED_WITHIN_MS],
+        )
+        .map(drop)
+        .map_err(failed_here!())
 }
 
 /// The oldest read that an answered incident wasn't compared with yet, of a database that isn't `resting`. Its own
@@ -179,17 +225,14 @@ pub fn next_later_read(
            WHERE c.controller_key=r.controller_key AND c.compared<r.number AND {is_answered})
          ORDER BY r.number LIMIT 1"
     );
-    conn.db()
-        .query_row(&query, params![controller_version, encode(&resting)?], |row| {
-            Ok(LaterRead {
-                number: row.get(0)?,
-                observation_id: row.get(1)?,
-                controller_key: row.get(2)?,
-                connection: row.get(3)?,
-            })
-        })
+    let next: Option<(i64, String, String, String)> = conn
+        .db()
+        .query_row(&query, params![controller_version, encode(&resting)?], |row| row.try_into())
         .optional()
-        .map_err(failed_here!())
+        .map_err(failed_here!())?;
+    let Some((number, observation_id, controller_key, connection)) = next else { return Ok(None) };
+    let before = capture_journal::pins::targets(conn, &read_owner(number), Some(&observation_id), 1)?;
+    Ok(Some(LaterRead { number, observation_id, controller_key, connection, is_compared: !before.is_empty() }))
 }
 
 /// The incidents that the newest answer is about go first, because somebody may still look at them.

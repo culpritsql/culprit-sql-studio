@@ -6,6 +6,7 @@ mod crowded;
 mod current_request_work;
 mod every_question;
 mod no_route;
+mod opened_answers;
 pub(in crate::collector::fleet::investigations) mod page_tasks;
 pub(in crate::collector::fleet::investigations) mod page_writers;
 mod public_copies;

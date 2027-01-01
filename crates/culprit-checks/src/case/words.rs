@@ -545,6 +545,11 @@ fn support_message(support: &DerivedStatementSupport) -> Message {
         DerivedStatementSupport::WritesLogAlone => message!("view.case.support.writes_log_alone"),
         DerivedStatementSupport::OwnPlan => message!("view.case.support.own_plan"),
         DerivedStatementSupport::MeasuredWork => message!("view.case.support.measured_work"),
+        DerivedStatementSupport::ChangedMostRows { rows, of_all } => message!(
+            "view.case.support.changed_most_rows",
+            rows = MessageValue::Count(rows.get() as f64),
+            all = MessageValue::Count(of_all.get() as f64)
+        ),
         DerivedStatementSupport::FoundByCheck => message!("view.case.support.found_by_check"),
         DerivedStatementSupport::UsedStorage { used } => match used.work {
             StorageWork::PagesRead => message!(

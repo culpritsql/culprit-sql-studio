@@ -1507,10 +1507,11 @@ def render_knowledge_union(manifest: Manifest) -> str:
             arms = " ".join(f"{gate(variant)} " + arm.format(variant=variant, owner=owner) for variant, _, owner in having)
             return f"                match {what} {{ {arms}{rest} }}"
 
-        def with_before(then: str, otherwise: str) -> str:
+        def with_before(then: str, otherwise: str | None = None) -> str:
             """Hand the engine its own earlier readings. Those of another engine never stand beside them."""
+            handed = f"before.map_or({otherwise}, |before| {then})" if otherwise else f"before.and_then(|before| {then})"
             return ("{{ let before: Option<Vec<_>> = before.iter().map(|one| match one {{ $readings::{variant}(own) => Some(own), "
-                    f"_ => None }}}}).collect(); before.map_or({otherwise}, |before| {then}) }}}}")
+                    f"_ => None }}}}).collect(); {handed} }}}}")
 
         return [
             "",
@@ -1554,6 +1555,13 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "        impl $readings {",
             f"            $vis fn of<Dataset>(series: $series, capture: &{form}::HistoryCapture<'_, Dataset>, rows: &[{form}::HistoryRow<'_>]) -> ::culprit_model::Result<Option<Self>> {{",
             ask("series", "$series::{variant}(own) => {owner}::readings(own, capture, rows).map(|found| found.map(Self::{variant})),"),
+            "            }",
+            "        }",
+            "",
+            alone,
+            "        impl $readings {",
+            f"            $vis fn changed_most_rows<'b>(&'b self, incident: &$incidents, before: &[&'b Self]) -> Option<{form}::ChangedMostRows<'b>> {{",
+            ask("(incident, self)", "($incidents::{variant}(own), Self::{variant}(now)) => " + with_before("{owner}::changed_most_rows(own, now, &before)"), " _ => None,"),
             "            }",
             "        }",
             "",

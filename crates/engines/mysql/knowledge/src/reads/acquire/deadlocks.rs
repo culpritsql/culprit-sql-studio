@@ -334,6 +334,7 @@ impl LastStatements {
 /// one of `notes`.
 pub async fn last_statements(
     conn: &mut impl crate::reads::session::QueryRead,
+    flavor: Flavor,
     grammar: &GrammarProfile,
     notes: &mut Vec<ReportText>,
 ) -> LastStatements {
@@ -361,7 +362,7 @@ pub async fn last_statements(
                 r.text("sql_text").filter(|t| !StatementOrigin::from_sql_for_grammar(t, grammar).0.is_culprit()),
             ) {
                 // The newest comes first. If the server didn't understand it, no older one may stand in its place.
-                let is_understood = payload::is_understood(&r).unwrap_or(false);
+                let is_understood = payload::is_understood(&r, flavor).unwrap_or(false);
                 out.entry(id).or_insert(if is_understood { Ok(text) } else { Err(PayloadUnavailable::NotUnderstood) });
             }
         }
@@ -749,8 +750,12 @@ mod tests {
         use culprit_protocol::CollectionStop;
         let refused = || Err(CollectionStop::TimedOut.error());
         let statement = || {
-            let row = vec![("id", 7u64.into()), ("error", 0u64.into()), ("sql_text", "SELECT 1".into())];
-            Ok(vec![Rec::from_values(row)])
+            Ok(vec![Rec::from_values(vec![
+                ("id", 7u64.into()),
+                ("error", 0u64.into()),
+                ("lock_time", 0u64.into()),
+                ("sql_text", "SELECT 1".into()),
+            ])])
         };
         for (replies, found, said) in [
             (vec![statement(), statement()], 1, 0),
@@ -760,7 +765,7 @@ mod tests {
         ] {
             let mut notes = Vec::new();
             let grammar = culprit_mysql_portable::PROFILE.grammar();
-            let latest = complete(last_statements(&mut Read::with(replies), grammar, &mut notes));
+            let latest = complete(last_statements(&mut Read::with(replies), Flavor::Mysql, grammar, &mut notes));
             assert_eq!((latest.texts.len(), notes.len()), (found, said));
             let missing = if said == 0 { PayloadUnavailable::Missing } else { PayloadUnavailable::SourceUnavailable };
             assert_eq!(latest.of("8"), Err(missing), "connection 8 isn't in any answer");
@@ -771,7 +776,9 @@ mod tests {
     fn a_last_statement_that_the_server_did_not_understand_is_left_out_and_no_older_one_shown() {
         use crate::reads::testing::{Read, complete};
         let ran = |id: u64, error: u64, sql: &str| {
-            Rec::from_values(vec![("id", id.into()), ("error", error.into()), ("sql_text", sql.into())])
+            let fields =
+                [("id", id.into()), ("error", error.into()), ("lock_time", 0u64.into()), ("sql_text", sql.into())];
+            Rec::from_values(fields.into())
         };
         let current = vec![ran(7, 1064, "SELECT 'O'Canary'"), ran(8, 1062, "INSERT INTO people VALUES (1)")];
         let history = vec![
@@ -781,8 +788,8 @@ mod tests {
             ran(9, 0, "SELECT 2"),
         ];
         let grammar = culprit_mysql_portable::PROFILE.grammar();
-        let latest =
-            complete(last_statements(&mut Read::with(vec![Ok(current), Ok(history)]), grammar, &mut Vec::new()));
+        let mut read = Read::with(vec![Ok(current), Ok(history)]);
+        let latest = complete(last_statements(&mut read, Flavor::Mysql, grammar, &mut Vec::new()));
         for id in ["7", "9"] {
             assert_eq!(latest.of(id), Err(PayloadUnavailable::NotUnderstood), "an older one of session {id}");
         }

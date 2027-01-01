@@ -10,7 +10,7 @@ use culprit_protocol::{
     CollectionTarget,
     counter_history::{CounterEvidence, CounterHistoryFamily},
     diagnostic_revision::Moment,
-    own_histories::{FollowUp, HistoryCapture, HistoryRow, OwnHistories},
+    own_histories::{ChangedMostRows, FollowUp, HistoryCapture, HistoryRow, OwnHistories},
 };
 
 /// The host keeps them in a union with those of the other engines, and finds them there under this name.
@@ -91,6 +91,15 @@ impl OwnHistories for PostgresFact<(), (), (), (), (), ()> {
         _: &'a PostgresErrorReadings,
         _: &'a PostgresErrorReadings,
     ) -> Option<FollowUp<'a>> {
+        None
+    }
+
+    /// Its counters are about errors and restarts, and no statement is to blame for having changed rows.
+    fn changed_most_rows<'a>(
+        _: &PostgresDiagnosticIncident,
+        _: &'a PostgresErrorReadings,
+        _: &[&'a PostgresErrorReadings],
+    ) -> Option<ChangedMostRows<'a>> {
         None
     }
 
