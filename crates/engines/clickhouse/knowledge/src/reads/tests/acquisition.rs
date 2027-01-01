@@ -122,6 +122,8 @@ struct Sent {
     replicas: Vec<ClickHouseReplica>,
     /// Its jobs waited for a worker in each of the last five minutes.
     has_busy_workers: bool,
+    /// One of the statements that still run is about to end.
+    one_is_about_to_end: bool,
     /// The queues of these tables are stopped.
     stopped: Vec<&'static str>,
     /// Who stopped or started them.
@@ -142,6 +144,7 @@ impl Sent {
             sees_columns: Some(1),
             replicas: vec![],
             has_busy_workers: false,
+            one_is_about_to_end: false,
             stopped: vec![],
             stops: vec![],
             refuses: None,
@@ -228,7 +231,10 @@ impl Session for Sent {
         } else if statement == NodeStatements::READ.statements[0] {
             serde_json::json!([at_work(400), NodeStatementRow { family: "8".into(), ..at_work(600) }])
         } else if statement == RunningStatements::READ.statements[0] {
-            serde_json::json!([at_work(1_000)])
+            let about_to_end = NodeStatementRow { family: "9".into(), used_database: String::new(), ..at_work(900) };
+            serde_json::json!(
+                [vec![at_work(1_000)], vec![about_to_end; usize::from(self.one_is_about_to_end)]].concat()
+            )
         } else {
             serde_json::json!([])
         };
@@ -490,6 +496,28 @@ fn only_a_node_in_trouble_is_asked_who_was_at_work() {
     let (read, sent) = node_capture(busy(), &CollectionBudget { max_snapshot_rows: 1, ..budget });
     assert!(sent.is_empty());
     assert_eq!(stopped(&read), [(0, Some(CollectionStop::QueryLimit)); 2]);
+}
+
+#[test]
+fn a_node_in_trouble_names_the_others_when_one_statement_is_about_to_end() {
+    let budget = recipes().find(|recipe| recipe.kind == RecipeKind::NodeHealth).unwrap().budget;
+    let incident = |one_is_about_to_end| {
+        let session = Sent { has_busy_workers: true, one_is_about_to_end, ..Sent::on(VERSIONS[1]) };
+        let (read, _) = node_capture(session, &budget);
+        let points: Vec<_> = read.records.iter().filter_map(|row| row.observation()).collect();
+        let (place, trouble) = points.iter().enumerate().find(|(_, row)| row.asks_for_work().is_some()).unwrap();
+        let others = points.iter().enumerate().filter(|(other, _)| *other != place).map(|(other, row)| (other, *row));
+        let named = crate::health::original::recorded_meaning(trouble, others).unwrap().at_work;
+        let said = crate::health::original::unread_work(trouble, &named, &read.sources);
+        let named = named.into_iter().map(|run| run.measured.unwrap().render()).collect::<Vec<_>>();
+        (named, said.iter().map(culprit_model::i18n::Message::render).collect::<Vec<_>>())
+    };
+    let (all, said) = incident(false);
+    assert_eq!((all.len(), said.len()), (2, 0), "{all:?} {said:?}");
+    assert!(all[0].contains("70"), "the one that still runs counts as well: {all:?}");
+    let (others, said) = incident(true);
+    assert_eq!(others, all);
+    assert_eq!(said, ["Culprit couldn't read some entries of system.processes.node-statements. The others are right."]);
 }
 
 /// Without the right to see them, the server lists no part of a table and says nothing. That isn't a table without parts.
