@@ -488,6 +488,27 @@ fn a_server_whose_log_nobody_named_is_told_once() {
     assert_eq!(told(&config, Some(says)), [said("a")]);
 }
 
+/// The log can also come through the connection, whether somebody wrote that schedule down or the collector chose it.
+#[test]
+fn a_server_whose_log_has_a_schedule_is_not_told_to_name_its_files() {
+    let says: fn() -> Message = || message!("engine.registry.duplicate_provider");
+    let is_told = |config: &CollectorConfig| {
+        let mut host = Host { only_in_its_log: Some(says), ..Host::default() };
+        let gaps = start(&mut host, config, None).unwrap().summary.gaps;
+        gaps.iter().any(|gap| gap.reason == MonitoringGapReason::LogNotRead)
+    };
+    let mut written = with_a_log_feed();
+    written.file_feeds.clear();
+    assert!(!is_told(&written));
+    let mut chosen = standard(&["a", "b"]);
+    assert!(is_told(&chosen), "no schedule of a database reads the log");
+    chosen.inventory.targets[1].subject = written.inventory.targets[1].subject.clone();
+    assert!(!is_told(&chosen));
+    // Nobody can name a server twice, so its log has one reader.
+    chosen.inventory.targets[0].subject = written.inventory.targets[1].subject.clone();
+    assert!(start(&mut Host::default(), &chosen, None).is_err());
+}
+
 #[test]
 fn a_log_feed_whose_connection_is_wrong_is_set_aside() {
     let config = with_a_log_feed();

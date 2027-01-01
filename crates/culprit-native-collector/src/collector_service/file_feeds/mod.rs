@@ -75,6 +75,12 @@ impl FileFeedConfig {
     }
 }
 
+/// Those with a schedule for what the log of their server says, be it from a file or through the connection.
+pub(super) fn with_their_log(targets: &[FleetTarget]) -> impl Iterator<Item = &FleetTarget> {
+    let reads_it = |schedule: &FleetSchedule| schedule.collection.collection() == COLLECTION;
+    targets.iter().filter(move |target| target.schedules.iter().any(reads_it))
+}
+
 pub(super) fn validate_assignments(config: &CollectorConfig) -> Result<()> {
     let mut routes = BTreeSet::new();
     let mut streams = BTreeSet::new();
