@@ -23,18 +23,25 @@ async fn seen(
     words: &str,
     expected: impl Fn(&MysqlProgress) -> bool,
 ) -> MysqlProgress {
+    let says = |progress: &MysqlProgress| progress.statement.as_deref().is_some_and(|sql| sql.contains(words));
+    seen_at_work(provider, session, |progress| says(progress) && expected(progress)).await
+}
+
+async fn seen_at_work(
+    provider: &crate::MysqlProvider,
+    session: u32,
+    expected: impl Fn(&MysqlProgress) -> bool,
+) -> MysqlProgress {
     let mut last = None;
     for _ in 0..50 {
         let progress = provider.query_progress(&session.to_string(), true).await.unwrap();
-        let runs =
-            progress.running == Some(true) && progress.statement.as_deref().is_some_and(|sql| sql.contains(words));
-        if runs && expected(&progress) {
+        if progress.running == Some(true) && expected(&progress) {
             return progress;
         }
         last = Some((progress.running, progress.statement, progress.state, progress.note));
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
-    panic!("no look saw {words} as expected, the last one saw {last:?}")
+    panic!("no look saw what was expected, the last one saw {last:?}")
 }
 
 async fn end(provider: &crate::MysqlProvider, session: u32) {
@@ -62,6 +69,37 @@ async fn a_running_statement_is_shown_with_its_plan() {
         let why = culprit_model::t!("provider.mysql.progress.no_show_analyze");
         let progress = seen(&provider, id, "SLEEP", |progress| progress.elapsed_ms.is_some()).await;
         assert!(progress.plan.is_none() && progress.note.as_deref() == Some(why.as_str()), "{:?}", progress.note);
+    }
+    end(&provider, id).await;
+    let _ = working.await.unwrap();
+}
+
+/// MySQL explains no statement of another session that a client prepared, in any release. Before 9.7, MySQL has no text of
+/// it among the statements of a session, and neither has MariaDB.
+#[tokio::test]
+#[ignore = "requires the owned MySQL/MariaDB fixture"]
+async fn a_running_statement_that_a_client_prepared_is_shown_with_its_plan_or_with_the_reason_why_there_is_none() {
+    let provider = fixture();
+    let mut session = LockScene::connect(&provider).await;
+    let version: String = session.query_first("SELECT VERSION()").await.unwrap().unwrap();
+    let id = session.id();
+    // The plan of MariaDB has the alias of a table, and only the statement would have its name.
+    let sql = format!("{} WHERE smoke_rows.id > ?", LONG_SELECT.replace("smoke_rows a", "smoke_rows"));
+    let working = tokio::spawn(async move { session.exec_drop(sql, (0,)).await });
+    if version.contains("MariaDB") && shows_plans(&version) {
+        seen_at_work(&provider, id, names_the_table).await;
+    } else {
+        let why = if shows_plans(&version) {
+            culprit_model::t!("provider.mysql.progress.no_plan")
+        } else {
+            culprit_model::t!("provider.mysql.progress.no_show_analyze")
+        };
+        let progress = seen_at_work(&provider, id, |progress| progress.elapsed_ms.is_some()).await;
+        assert!(progress.plan.is_none(), "{version}");
+        if is_mysql_since(&version, [9, 7, 0]) {
+            assert!(progress.statement.is_some_and(|sql| sql.contains("SLEEP")), "{version}");
+        }
+        assert!(progress.note.as_deref().is_some_and(|note| note.ends_with(&why)), "{version}: {:?}", progress.note);
     }
     end(&provider, id).await;
     let _ = working.await.unwrap();
