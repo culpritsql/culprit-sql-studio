@@ -112,7 +112,7 @@ class BudgetHistory(unittest.TestCase):
             (path := self.root / name).parent.mkdir(parents=True, exist_ok=True)
             path.write_text('const LEFT: &[(&str, &[&str])] = &[("Nobody knew `a` how.", &["One", "a.two-three"]), ("Later.", &["Three"])];\n'
                             "if let Who::Unnamed { missing } = lag {}\n" + "Who::Unnamed { missing: || message!(LAG) }\n" * 3
-                            + "".join(f"Cost::Unmeasured({why}) Cost::ApprovedUnmeasured({why}) Cost::ApprovedUnmeasured(\n    {why}) "
+                            + "".join(f"Cost::Unmeasured({why}) Approval::WithoutNumbers({why}) Cost::ApprovedUnmeasured(\n    {why}) "
                                       f"Cost::UnmeasuredButWritesNoLog({why})\n" for why in ('"Later"', "ONLY_AZURE", "reason", "_")))
             self.assertRefused(*(f"{count}: 3 now, and the limit is 0." for count in counts))
 
