@@ -18,6 +18,8 @@ const PASSWORD: &str = "only on this server";
 const WAIT: Duration = Duration::from_secs(20);
 /// Nothing that a test finds may show it.
 const CUSTOMER: &str = "4111 1111 1111 1111";
+/// Any two of its groups have this. The digits alone can be in a checksum, and each server has other ones.
+const PART_OF_CUSTOMER: &str = "111 1";
 const FUNCTION: &str = "culprit.read_log(text, bigint, integer)";
 
 async fn admin() -> Client {
@@ -161,7 +163,7 @@ impl Collector {
         assert!(is_same);
         assert!(read.log.range.bytes_read().is_some_and(|bytes| bytes <= u64::from(CAPTURE_BYTES / 2)));
         let shown = format!("{:?}{:?}{:?}", read.log.rows, read.log.range, read.log.left_out);
-        assert!(!shown.contains("4111"), "{shown}");
+        assert!(!shown.contains(PART_OF_CUSTOMER), "{shown}");
         self.kept.0.lock().unwrap().insert(read.log.range.feed_id.clone(), read.log.range.end.clone());
         Ok(read)
     }
