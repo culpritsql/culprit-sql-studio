@@ -74,8 +74,8 @@ impl<Row: 'static, Read: 'static, Focus: 'static> OwnChecks for MysqlFact<Row, R
     const BESIDE: &'static [BesideShared<Self>] = &[];
     const PLAN_NOTES: Option<PlanNotes<Self>> = None;
 
-    /// A scan reads the health of its cluster itself, and each row that a check looks at as it is. No check reads another fact,
-    /// and a capture that was attached to the scan can be about another server.
+    /// A scan reads the health of its cluster itself, and each row that a check looks at as it is. A capture that was attached
+    /// to the scan can be about another server. It's one fact that holds the whole capture, so its rows never get here.
     fn is_about(&self, _: &ServerInfo, _: Option<&DatabaseIdentity>) -> bool {
         matches!(self, Self::ClusterHealth(_)) || self.is_checked()
     }
