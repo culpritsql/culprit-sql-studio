@@ -78,6 +78,8 @@ ALWAYS = ("sqlserver.rpc_completed", "sqlserver.sql_batch_completed", "sqlserver
           "sqlserver.transaction_log")
 # A showplan of each statement and each lock on a table cost too much to be there while the cost is measured.
 DETAIL = ("sqlserver.query_post_execution_showplan",)
+# A wait that says why a statement took long. There are few of these, so writing them down costs the measured statements nothing.
+LONG_WAIT = "sqlos.wait_completed({actions} WHERE duration > 50 AND {culprit})"
 LOCKS = " AND resource_type = 5 AND mode > 1 AND database_id = {database} AND object_id > 1000"
 # An event as one line of XML, without the plan inside it.
 READ_EVENTS = """SET NOCOUNT ON;
@@ -95,9 +97,9 @@ def parsed(line):
     """One event: its name, its numbers, who caused it and the start of its text."""
     line = re.sub(r"<!\[CDATA\[(.*?)\]\]>", lambda text: text[1].replace("<", "&lt;"), line)
     values = dict(re.findall(r'<(?:data|action) name="(\w+)"[^>]*><value>([^<]*)</value>', line))
-    mode = re.search(r'<data name="mode"><value>\d+</value><text>([^<]*)', line)
+    named = lambda what: next(iter(re.findall(rf'<data name="{what}"><value>\d+</value><text>([^<]*)', line)), None)
     return {"event": re.search(r'<event name="(\w+)"', line)[1], "sequence": int(values["event_sequence"]), "login": values.get("username", ""),
-            "query_hash": values.get("query_hash", "0"), "mode": mode[1] if mode else None, "text": (values.get("statement") or values.get("batch_text") or "").replace("&#10;", "\n"),
+            "query_hash": values.get("query_hash", "0"), "mode": named("mode"), "wait_type": named("wait_type"), "text": (values.get("statement") or values.get("batch_text") or "").replace("&#10;", "\n"),
             "error": f"{values['error_number']}: {values.get('message', '')}" if "error_number" in values else None,
             **{name: int(values.get(name) or 0) for name in NUMBERS}}
 
@@ -344,6 +346,7 @@ END;""")
         actions = "ACTION(package0.event_sequence, sqlserver.username, sqlserver.query_hash)"
         events = [f"ADD EVENT {event}({actions} WHERE {CULPRIT})" for event in ALWAYS + (DETAIL if detail else ())]
         events.append(f"ADD EVENT sqlserver.error_reported({actions} WHERE {CULPRIT} AND severity > 10)")
+        events.append("ADD EVENT " + LONG_WAIT.format(actions=actions, culprit=CULPRIT))
         if detail:
             locks = LOCKS.format(database=self.value("SELECT DB_ID(N'measured')"))
             events.append(f"ADD EVENT sqlserver.lock_acquired({actions} WHERE {CULPRIT}{locks})")
@@ -757,15 +760,35 @@ def work_per_statement(server, before):
     return {"statements": count, "cpu_us": round(cpu / max(count, 1), 1), "elapsed_us": round(elapsed / max(count, 1), 1)}
 
 
+SENT = ("rpc_completed", "sql_batch_completed")
+
+
 def used_by(events):
     """What one run of a read used, over all of its statements."""
-    sent = [event for event in events if event["event"] in ("rpc_completed", "sql_batch_completed")]
+    sent = [event for event in events if event["event"] in SENT]
     logged = lambda tempdb: sum(event["log_record_size"] for event in events
                                 if event["event"] == "transaction_log" and (event["database_id"] == TEMPDB) == tempdb)
     return {"statements": len(sent), **{field: sum(event[field] for event in sent)
                                         for field in ("cpu_time", "duration", "logical_reads", "physical_reads", "writes")},
             "slowest_us": max((event["duration"] for event in sent), default=0), "log_bytes": logged(False), "tempdb_log_bytes": logged(True),
             "failed": any(event["event"] == "attention" or event["error"] for event in events)}
+
+
+def start_of(text):
+    """The start of a statement as a person reads it: without its marks and without the call that it was sent in."""
+    return re.sub(r"\s+", " ", re.sub(r"/\*.*?\*/|exec sp_executesql stmt=N'", "", text))[:110]
+
+
+def long_waits(run):
+    """What a statement of this run waited for in one piece: which one it was, the start of its text, the wait and its milliseconds."""
+    told, waits, statement = [], [], 0
+    for event in run:
+        if event["event"] == "wait_completed":
+            waits.append([event["wait_type"], event["duration"]])
+        elif event["event"] in SENT:
+            told += [[statement, start_of(event["text"]), *wait] for wait in waits]
+            waits, statement = [], statement + 1
+    return told
 
 
 def each_statement(run):
@@ -775,9 +798,8 @@ def each_statement(run):
     for event in run:
         if event["event"] == "transaction_log" and event["database_id"] != TEMPDB:
             log += event["log_record_size"]
-        elif event["event"].endswith("_completed"):
-            text = re.sub(r"\s+", " ", re.sub(r"/\*.*?\*/|exec sp_executesql stmt=N'", "", event["text"]))[:110]
-            told.append([text, *(event[name] for name in ("cpu_time", "duration", "logical_reads", "row_count", "physical_reads")), log])
+        elif event["event"] in SENT:
+            told.append([start_of(event["text"]), *(event[name] for name in ("cpu_time", "duration", "logical_reads", "row_count", "physical_reads")), log])
             log = 0
     return told
 
@@ -814,6 +836,7 @@ def summary(events, answers, tables, kept):
             "plans": len(plans),
             "table_locks": sorted({(event["mode"], event["object_id"]) for event in locks}),
             "statements_of_worst": each_statement(worst), "statements_of_first": each_statement(next(iter(events), [])),
+            "long_waits": [long_waits(run) for run in events],
             "answers": [{**answer, "metrics": None, "bytes": sum(int(sent["charged_value_bytes"]) for sent in (answer.get("metrics") or {}).get("templates", []))}
                         for answer in answers]}
 

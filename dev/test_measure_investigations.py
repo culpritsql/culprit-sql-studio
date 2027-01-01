@@ -198,6 +198,19 @@ class SchemaLocks(unittest.TestCase):
 
 
 class Statements(unittest.TestCase):
+    def test_a_long_wait_is_told_with_its_statement_and_counts_for_nothing_else(self):
+        def event(name, data):
+            return costs.parsed(f'<event name="{name}"><action name="event_sequence"><value>1</value></action>{data}</event>')
+
+        sent = ('<data name="cpu_time"><value>90000</value></data><data name="duration"><value>1026435</value></data>'
+                '<data name="statement"><value>/* culprit */ SELECT {}</value></data>')
+        waited = '<data name="wait_type"><value>66</value><text>PAGEIOLATCH_SH</text></data><data name="duration"><value>936</value></data>'
+        run = [event("rpc_completed", sent.format(1)), event("wait_completed", waited), event("rpc_completed", sent.format(2))]
+        self.assertEqual(costs.long_waits(run), [[1, " SELECT 2", "PAGEIOLATCH_SH", 936]])
+        alone = [one for one in run if one["event"] != "wait_completed"]
+        self.assertEqual(costs.long_waits(alone), [])
+        self.assertEqual((costs.used_by(run), costs.each_statement(run)), (costs.used_by(alone), costs.each_statement(alone)))
+
     def test_what_is_written_to_the_log_belongs_to_the_statement_that_ends_after_it(self):
         numbers = dict.fromkeys(costs.NUMBERS, 0)
         log = lambda size, database: {**numbers, "event": "transaction_log", "log_record_size": size, "database_id": database}
