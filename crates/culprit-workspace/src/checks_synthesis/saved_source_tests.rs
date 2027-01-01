@@ -33,7 +33,7 @@ use culprit_yugabyte_knowledge::evidence::{
     ysql_operational_source,
 };
 use culprit_yugabyte_portable::reports::{QueryTermination, TerminationReason};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::operational_tests::{
     RECORDED_AT, after, display, mssql_database_base, policy, seal_between, seal_operational,
@@ -110,7 +110,8 @@ fn every_recipe_of_every_engine_reaches_a_check_or_says_why_not() {
         "mssql.resource-pool-settings",
         "mssql.shared-operational",
     ];
-    // The checks that judge a whole server, each with the captures that it reads for that.
+    // Checks that judge a whole server, with the captures that they read for that. Some of them take any measurement, so
+    // their declaration doesn't say which captures those are. That of a check with a read of its own does, and it isn't here.
     const JUDGES_A_SERVER: &[(&str, &[&str])] = &[
         ("checkpoint-pressure", &["postgres.instance-operational"]),
         ("cluster-health", &["mariadb.galera", "mysql.group-replication"]),
@@ -118,10 +119,14 @@ fn every_recipe_of_every_engine_reaches_a_check_or_says_why_not() {
         ("slow-storage", &["postgres.instance-operational"]),
         ("tier-limit", &["mssql.managed-instance-resource-history", "mssql.pool-resource-history"]),
     ];
+    let listed = |check: &str| JUDGES_A_SERVER.iter().find(|(listed, _)| *listed == check).map(|(_, recipes)| *recipes);
 
-    let roster = culprit_portable_roster::builtin_roster();
+    let (roster, pipeline) = (culprit_portable_roster::builtin_roster(), Pipeline::builtin());
+    let some_server = server(engine_ids::POSTGRES, SharedResourceKind::Instance);
+    let judges = pipeline.checks().iter().filter(|check| check.judges(Some(&some_server)));
+    let judges: Vec<_> = judges.map(|check| (check, check.info_in(CheckEngines::Admitted(&roster)))).collect();
     let (mut wrong, mut awaits) = (Vec::new(), Vec::new());
-    let (mut no_check_of_a_server, mut read_of_a_server) = (Vec::new(), Vec::new());
+    let (mut no_check_of_a_server, mut judged) = (Vec::new(), BTreeSet::new());
     for engine in roster.engines() {
         for Answer { recipe, source, subject, of_the_engine, .. } in answers(engine) {
             let whole_server = subject == CaptureSubject::WholeServer;
@@ -130,28 +135,33 @@ fn every_recipe_of_every_engine_reaches_a_check_or_says_why_not() {
                 ScanUse::Shared if !is_shared(source) => wrong.push(format!("the host has no branch for {recipe}")),
                 ScanUse::AwaitsCheck(checks) => awaits.push((recipe, checks)),
                 ScanUse::EvidenceOnly(EvidenceUse::SharedResource) => no_check_of_a_server.push(recipe),
-                ScanUse::Read(()) | ScanUse::Shared if whole_server => read_of_a_server.push(recipe),
+                ScanUse::Read(()) | ScanUse::Shared if whole_server => {
+                    let (brings, _) = supplied(engine, source, subject);
+                    let reads = judges.iter().filter(|(check, info)| {
+                        let is_about_it = listed(&info.id).is_none_or(|recipes| recipes.contains(&&*recipe));
+                        is_about_it && info.engines.contains(&engine.id()) && check.reads(&brings)
+                    });
+                    let before = judged.len();
+                    judged.extend(reads.map(|(_, info)| (info.id.to_string(), recipe.clone())));
+                    if judged.len() == before {
+                        wrong.push(format!("no check judges a server by {recipe}"));
+                    }
+                }
                 ScanUse::Read(()) | ScanUse::Shared | ScanUse::EvidenceOnly(_) => {}
             }
         }
     }
+    for (check, recipes) in JUDGES_A_SERVER {
+        let gone = recipes.iter().filter(|recipe| !judged.contains(&(check.to_string(), recipe.to_string())));
+        wrong.extend(gone.map(|recipe| format!("{check} doesn't judge a server by {recipe}")));
+    }
+    let never = judges.iter().filter(|(_, info)| !judged.iter().any(|(check, _)| *check == *info.id));
+    wrong.extend(never.map(|(_, info)| format!("{} judges a server, and no capture of one is for it", info.id)));
     awaits.sort();
     no_check_of_a_server.sort();
-    read_of_a_server.sort();
     assert!(wrong.is_empty(), "{wrong:#?}");
     assert_eq!(no_check_of_a_server, NO_CHECK_OF_A_SERVER);
 
-    let some_server = server(engine_ids::POSTGRES, SharedResourceKind::Instance);
-    let pipeline = Pipeline::builtin();
-    let judges = pipeline.checks().iter().filter(|check| check.judges(Some(&some_server)));
-    let mut judges: Vec<_> =
-        judges.map(|check| check.info_in(CheckEngines::Admitted(&roster)).id.to_string()).collect();
-    judges.sort();
-    assert_eq!(judges, JUDGES_A_SERVER.iter().map(|(check, _)| *check).collect::<Vec<_>>());
-    let mut read_for_them: Vec<_> = JUDGES_A_SERVER.iter().flat_map(|(_, recipes)| *recipes).collect();
-    read_for_them.sort();
-    read_for_them.dedup();
-    assert_eq!(read_of_a_server.iter().collect::<Vec<_>>(), read_for_them);
     let awaits: Vec<(&str, Vec<&str>)> =
         awaits.iter().map(|(recipe, checks)| (&**recipe, checks.iter().map(|check| &**check).collect())).collect();
     let expected: Vec<_> = AWAITS_CHECK.iter().map(|(recipe, checks)| (*recipe, checks.to_vec())).collect();
