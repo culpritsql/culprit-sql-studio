@@ -2,4 +2,8 @@
 import type { PostgresRecoveryConflictKind } from "./PostgresRecoveryConflictKind";
 import type { RecoveryConflictDeltaGap } from "./RecoveryConflictDeltaGap";
 
-export type RecoveryConflictChange = { "state": "observed", kind: PostgresRecoveryConflictKind, from: string, until: string, reset_at: string, before: string, after: string, change: string, } | { "state": "unavailable", kind: PostgresRecoveryConflictKind, reason: RecoveryConflictDeltaGap, };
+export type RecoveryConflictChange = { "state": "observed", kind: PostgresRecoveryConflictKind, from: string, until: string, 
+/**
+ * `None` if nobody ever reset the counter.
+ */
+reset_at: string | null, before: string, after: string, change: string, } | { "state": "unavailable", kind: PostgresRecoveryConflictKind, reason: RecoveryConflictDeltaGap, };

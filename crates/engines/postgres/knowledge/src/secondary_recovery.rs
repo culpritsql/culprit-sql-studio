@@ -63,7 +63,8 @@ pub enum RecoveryConflictChange {
         kind: PostgresRecoveryConflictKind,
         from: String,
         until: String,
-        reset_at: String,
+        /// `None` if nobody ever reset the counter.
+        reset_at: Option<String>,
         before: String,
         after: String,
         change: String,
@@ -90,14 +91,27 @@ pub fn investigation() -> ReportText {
 pub fn limitations(changes: &[RecoveryConflictChange]) -> Vec<ReportText> {
     let mut limitations = vec![ReportText::from(message!("view.secondary_recovery.postgres.limit"))];
     limitations.extend(changes.iter().map(|change| match change {
-        RecoveryConflictChange::Observed { kind, from, until, reset_at, change, .. } => ReportText::from(message!(
-            "view.secondary_recovery.delta",
-            counter = kind.native_name(),
-            count = MessageValue::Digits(change.clone()),
-            from = MessageValue::Timestamp(from.clone()),
-            until = MessageValue::Timestamp(until.clone()),
-            reset = MessageValue::Timestamp(reset_at.clone())
-        )),
+        RecoveryConflictChange::Observed { kind, from, until, reset_at, change, .. } => {
+            let (name, count) = (kind.native_name(), MessageValue::Digits(change.clone()));
+            let [from, until] = [from, until].map(|at| MessageValue::Timestamp(at.clone()));
+            ReportText::from(match reset_at {
+                Some(at) => message!(
+                    "view.secondary_recovery.delta",
+                    counter = name,
+                    count = count,
+                    from = from,
+                    until = until,
+                    reset = MessageValue::Timestamp(at.clone())
+                ),
+                None => message!(
+                    "view.secondary_recovery.delta_never_reset",
+                    counter = name,
+                    count = count,
+                    from = from,
+                    until = until
+                ),
+            })
+        }
         RecoveryConflictChange::Unavailable { kind, .. } => {
             ReportText::from(message!("view.secondary_recovery.delta_unavailable", counter = kind.native_name()))
         }

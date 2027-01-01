@@ -42,7 +42,7 @@ pub enum ReadableSecondaryCase {
     PostgresSnapshotWait,
     PostgresNoStartup,
     PostgresZero,
-    PostgresUnknownReset,
+    PostgresNeverReset,
     PostgresResetChanged,
     PostgresCounterDecreased,
     PostgresUnknownStatsMode,
@@ -66,7 +66,7 @@ impl ReadableSecondaryCase {
         Self::PostgresSnapshotWait,
         Self::PostgresNoStartup,
         Self::PostgresZero,
-        Self::PostgresUnknownReset,
+        Self::PostgresNeverReset,
         Self::PostgresResetChanged,
         Self::PostgresCounterDecreased,
         Self::PostgresUnknownStatsMode,
@@ -215,7 +215,7 @@ fn counter_set(after: bool, case: ReadableSecondaryCase) -> NativeCounterSet {
         } else {
             if after { 9007199254740994u64 } else { 9007199254740993u64 }
         };
-        let reset = if case == ReadableSecondaryCase::PostgresUnknownReset {
+        let reset = if case == ReadableSecondaryCase::PostgresNeverReset {
             ResetMarker::Unknown
         } else {
             ResetMarker::At(
