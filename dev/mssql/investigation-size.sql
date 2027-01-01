@@ -23,6 +23,31 @@ BEGIN
     EXEC (@sql);
 END;
 
+-- Every second table has a foreign key to one that has rows, and a check. One in five has a trigger.
+SELECT @n = COUNT(*) * 2 FROM sys.foreign_keys WHERE schema_id = SCHEMA_ID(N'app');
+WHILE @n < $(tables)
+BEGIN
+    SET @n += 2;
+    SET @sql = CONCAT(N'ALTER TABLE app.table_', @n, N' ADD CONSTRAINT customer_', @n, N' FOREIGN KEY (customer) REFERENCES app.table_',
+      IIF(@n < 5, 5, @n - @n % 5), N'(id), CONSTRAINT state_', @n, N' CHECK (state < 10);');
+    EXEC (@sql);
+END;
+SELECT @n = COUNT(*) * 5 FROM sys.triggers WHERE parent_class = 1 AND name LIKE N'audit[_]%';
+WHILE @n < $(tables)
+BEGIN
+    SET @n += 5;
+    SET @sql = CONCAT(N'CREATE TRIGGER app.audit_', @n, N' ON app.table_', @n, N' AFTER UPDATE AS SET NOCOUNT ON; IF UPDATE(state) RETURN;');
+    EXEC (@sql);
+END;
+-- No index helps a search in this table. The statements that search it come with those for the plan cache.
+IF OBJECT_ID(N'app.searched') IS NULL
+BEGIN
+    SELECT @sql = CONCAT(N'CREATE TABLE app.searched(id int IDENTITY PRIMARY KEY, ', STRING_AGG(CONCAT(N'c', value, N' int NOT NULL'), N', '),
+      N'); INSERT app.searched SELECT ', STRING_AGG(CONCAT(N'(value * ', value, N') % 101'), N', '), N' FROM app.series(1, 50000);')
+      FROM app.series(1, 40);
+    EXEC (@sql);
+END;
+
 -- Each of those tables has an identity column. These sequences stand beside them.
 SELECT @n = COUNT(*) FROM sys.sequences WHERE schema_id = SCHEMA_ID(N'app');
 WHILE @n < $(tables) / 10
@@ -77,11 +102,11 @@ BEGIN
     CREATE TABLE app.big(id int IDENTITY PRIMARY KEY, grp int NOT NULL, filler char(200) NOT NULL DEFAULT 'y');
     INSERT app.big(grp) SELECT value % 1000 FROM app.series(1, 200000);
     -- Culprit reads the plan that SQL Server kept only of a statement that it knows to be the application's own, and it
-    -- knows that of one in a procedure of this database.
+    -- knows that of one in a procedure of this database. The whole work takes hours, and leaves half of the processors to others.
     EXEC (N'CREATE PROCEDURE app.parallel_work @upto int AS
-SELECT COUNT_BIG(*) FROM app.big a JOIN app.big b ON a.grp = b.grp JOIN app.big c ON c.grp = a.grp
-WHERE a.id + b.id <> c.id AND a.id <= @upto
-OPTION (MAXDOP 4, OPTIMIZE FOR (@upto = 2147483647), USE HINT (''ENABLE_PARALLEL_PLAN_PREFERENCE''))');
+SELECT COUNT_BIG(*) FROM app.big a JOIN app.big b ON a.grp = b.grp JOIN app.big c ON c.grp = a.grp JOIN app.big d ON d.grp = a.grp
+WHERE a.id + b.id <> c.id + d.id AND a.id <= @upto
+OPTION (MAXDOP 2, OPTIMIZE FOR (@upto = 2147483647), USE HINT (''ENABLE_PARALLEL_PLAN_PREFERENCE''))');
 END;
 
 -- Tables that live in memory. SQL Server compiles each into a library of its own.

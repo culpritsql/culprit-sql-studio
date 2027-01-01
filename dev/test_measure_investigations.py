@@ -118,16 +118,27 @@ class LostConnections(unittest.TestCase):
 class Grants(unittest.TestCase):
     """A batch has dear statements that want no memory. Only the price of the one that wants it says where it waits in a memory incident."""
 
+    def stage(self, sent, kept):
+        """The stage of a read that sent this text, with what the server keeps of it."""
+        server = MagicMock(tables=set())
+        server.value.return_value = kept
+        event = {"event": "rpc_completed", "text": sent, "error": None, "query_hash": "0", "mode": None,
+                 "object_id": 0, "dop": 0} | dict.fromkeys(("cpu_time", "duration", "logical_reads", "physical_reads", "writes", "row_count", "log_record_size"), 0)
+        return costs.summary([[event]], [], server.tables, costs.kept_of_each(server))
+
     def test_each_statement_of_a_text_has_its_own_grant_and_price(self):
         batch = "a" * 64
-        said = f"{batch} 0 0 0 231.008 0 1 INSERT @head  SELECT TOP(12)\n{batch} 1056 56 0 0.5 1056 1 SELECT h.ordinal FROM @head h  ORDER BY h.ordinal\n"
-        server = MagicMock(tables=set())
-        server.value.return_value = said
-        event = {"event": "rpc_completed", "text": f"/* culprit:template:{batch} */ DECLARE @heads xml", "error": None, "query_hash": "0", "mode": None,
-                 "object_id": 0, "dop": 0} | dict.fromkeys(("cpu_time", "duration", "logical_reads", "physical_reads", "writes", "row_count", "log_record_size"), 0)
-        stage = costs.summary([[event]], [], server.tables, costs.kept_of_each(server))
+        stage = self.stage(f"/* culprit:template:{batch} */ DECLARE @heads xml",
+                           f"{batch} 0 0 0 231.008 0 1 INSERT @head  SELECT TOP(12)\n{batch} 1056 56 0 0.5 1056 1 SELECT h.ordinal FROM @head h  ORDER BY h.ordinal\n")
         self.assertEqual(stage["grants"], [["SELECT h.ordinal FROM @head h ORDER BY h.ordinal", 1056, 56, 0, 0.5, 1056, 1]])
         self.assertEqual(stage["workers"], 1)
+
+    def test_a_statement_inside_another_one_counts_with_its_own_name_and_without_one(self):
+        outer, inner = "a" * 64, "b" * 64
+        sent = f"/* culprit:template:{outer} */ EXEC sys.sp_executesql N'SELECT /* culprit:template:{inner} */ 1'; EXEC sys.sp_executesql N'SELECT /* culprit */ N''x'' AS x'"
+        stage = self.stage(sent, f"{inner} 5312 0 0 0.4 5312 1 SELECT 1\nnameless 1024 0 0 0.1 1024 2 SELECT /* culprit */ N'x' AS x\nnameless 9 9 0 9 9 9 SELECT /* culprit */ 2\n")
+        self.assertEqual({grant[1] for grant in stage["grants"]}, {5312, 1024})
+        self.assertEqual((stage["workers"], stage["templates"]), (2, [outer, inner]))
 
 
 class SchemaLocks(unittest.TestCase):
@@ -284,6 +295,21 @@ class NeedlessWaits(unittest.TestCase):
     def test_the_other_reasons_to_step_back_stay(self):
         for metric in ("process_physical_low", "runnable_tasks"):
             self.assertEqual(self.found(metric, []), [])
+
+
+class Worst(unittest.TestCase):
+    """What a row of a read says is the highest number that was ever seen, and not the one of a lucky stage."""
+
+    def test_pages_and_log_count_in_every_stage_and_time_only_where_no_plan_is_recorded(self):
+        def stage(most, log, ms):
+            run = {"statements": 1, "cpu_time": ms * 1000, "duration": ms * 1000, "logical_reads": 1, "physical_reads": most, "log_bytes": log, "tempdb_log_bytes": 0}
+            return {"runs": [run], "answers": [{"rows": 1}], "grants": [], "spills": 0, "tempdb_kb": 0, "workers": 1, "plans": 1, "table_locks": []}
+        cost = costs.worst({"quiet": stage(128, 0, 20), "detail": stage(768, 1130, 900), "rights_quiet": stage(5, 2000, 800)})
+        self.assertEqual((cost["cold_physical_reads"], cost["cold_log_bytes"]), (768, 2000))
+        self.assertEqual((cost["duration_ms"], cost["cpu_ms"]), (20, 20))
+
+    def test_a_read_that_only_the_stage_with_plans_sent_has_no_numbers(self):
+        self.assertIsNone(costs.worst({"quiet": {"runs": []}, "detail": {"runs": []}}))
 
 
 class LongChains(unittest.TestCase):

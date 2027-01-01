@@ -43,17 +43,23 @@ TEST = "bindings::mssql::native_captures::investigation_cost::every_declared_rea
 # is low. The numbers of the other sizes were measured with 4 GB.
 SIZES = {
     "small": dict(tables=100, partitions=10, rowgroups=10, in_memory=5, captured=1, searched=5, jobs=5, outcomes=100, backups=500, suspects=10,
-                  databases=5, pools=2, plans=300, sessions=20, waiting=4, granting=8, paging=8, health_mb=1, memory_gb=4),
+                  databases=5, pools=2, plans=300, sessions=20, waiting=4, granting=8, paging=8, health_mb=1, searches=20, replicated=3, memory_gb=4),
     "medium": dict(tables=2000, partitions=1000, rowgroups=500, in_memory=25, captured=10, searched=50, jobs=50, outcomes=10000, backups=20000,
-                   suspects=100, databases=25, pools=10, plans=5000, sessions=200, waiting=40, granting=16, paging=16, health_mb=50, memory_gb=4),
+                   suspects=100, databases=25, pools=10, plans=5000, sessions=200, waiting=40, granting=16, paging=16, health_mb=50, searches=200,
+                   replicated=25, memory_gb=4),
     "large": dict(tables=10000, partitions=10000, rowgroups=5000, in_memory=100, captured=50, searched=300, jobs=500, outcomes=100000,
                   backups=300000, suspects=1000, databases=100, pools=40, plans=30000, sessions=1000, waiting=200,
-                  granting=64, paging=40, health_mb=500, memory_gb=12),
+                  granting=64, paging=40, health_mb=500, searches=600, replicated=300, memory_gb=12),
 }
 RECORD = ROOT / "crates/engines/mssql/knowledge/src/capture_recipes/measured_cost.json"
 COMPILATION = ("mssql.focused-compiler-admission", "mssql.focused-shared-compiler-admission")
 # These ask about a request that waits for memory.
 MEMORY = ("mssql.focused-request-memory",)
+# With this read the measured database is a replica. Its log keeps every change then, so measure it apart from the others.
+REPLICAS = "mssql.replication"
+# Only this read is asked on a second server, which has a readable copy of the measured database. One size for each server is enough: it is a
+# question about one request.
+ON_A_COPY = "mssql.readable-secondary-recovery"
 # It asks for the plans of as many statements as one incident names.
 NAMING, NAMED = "mssql.statement-definitions", 5
 # How many rows the lists of two reads have at most. If there is more, they ask once more for what matters most.
@@ -78,6 +84,9 @@ READ_EVENTS = """SET NOCOUNT ON;
 SELECT REPLACE(REPLACE(IIF(plan_at = 0, line, STUFF(line, plan_at, CHARINDEX(N'</data>', line, plan_at) - plan_at, N'')), CHAR(10), N'&#10;'), CHAR(13), N'')
 FROM (SELECT event_data AS line, CHARINDEX(N'<data name="showplan_xml"', event_data) AS plan_at
       FROM sys.fn_xe_file_target_read_file(N'/var/opt/mssql/log/{name}*.xel', NULL, NULL, NULL)) events"""
+# A database comes into a group only with its whole log and a backup.
+JOINED = """ALTER DATABASE {database} SET RECOVERY FULL; BACKUP DATABASE {database} TO DISK = N'/var/opt/mssql/data/measured_first.bak' WITH INIT;
+ALTER AVAILABILITY GROUP {group} ADD DATABASE {database};"""
 NUMBERS = ("cpu_time", "duration", "logical_reads", "physical_reads", "writes", "row_count", "dop", "object_id", "log_record_size", "database_id")
 TEMPDB = 2
 
@@ -136,7 +145,7 @@ class Server(read_cost.Container):
 
     def start(self):
         self.run(self.image, port=1433, options=("--pull=never", "--platform", "linux/amd64"),
-                 environment={"ACCEPT_EULA": "Y", "MSSQL_PID": "Developer", "MSSQL_AGENT_ENABLED": "true",
+                 environment={"ACCEPT_EULA": "Y", "MSSQL_PID": "Developer", "MSSQL_AGENT_ENABLED": "true", "MSSQL_ENABLE_HADR": "1",
                               "MSSQL_MEMORY_LIMIT_MB": str(self.memory_gb * 768), "MSSQL_SA_PASSWORD": self.password})
 
     def wait_until_ready(self):
@@ -246,7 +255,44 @@ DECLARE @branches nvarchar(max) = (SELECT STRING_AGG(CAST(CONCAT(N'SELECT id, va
  FROM app.series(1, 500)); SET @i = 0;
 WHILE @i < {NAMED} BEGIN SET @i += 1;
  DECLARE @wide nvarchar(max) = CONCAT(N'DECLARE @r int; SELECT @r = COUNT(*) FROM (SELECT TOP (1000000) * FROM (', @branches,
-   N') u ORDER BY value) w /* measured wide ', @i, N' */'); EXEC (@wide); END;""", database="measured")
+   N') u ORDER BY value) w /* measured wide ', @i, N' */'); EXEC (@wide); END;
+-- Each of these searches two other columns, so the server recommends another index each time. It keeps at most 600 of them. Without the
+-- last condition the plan is trivial, and the server recommends nothing.
+SET @i = 0;
+WHILE @i < {size['searches']} BEGIN SET @i += 1; DECLARE @a int = @i % 40 + 1; DECLARE @b int = (@a + @i / 40) % 40 + 1;
+ SET @sql = CONCAT(N'DECLARE @r int; SELECT @r = SUM(id) FROM app.searched WHERE c', @a, N' = 7 AND c', @b, N' = 7 AND 1 = (SELECT 1)');
+ EXEC (@sql); END;""", database="measured")
+
+    def endpoint(self):
+        """Where the servers of a group talk to each other. Its certificate says who is there, and what others may know of it comes back."""
+        self.sql(f"""CREATE MASTER KEY ENCRYPTION BY PASSWORD = '{self.others}'; CREATE CERTIFICATE measured WITH SUBJECT = N'measured';
+CREATE ENDPOINT measured STATE = STARTED AS TCP (LISTENER_PORT = 5022)
+ FOR DATABASE_MIRRORING (ROLE = ALL, AUTHENTICATION = CERTIFICATE measured);""")
+        return self.value("SELECT CONVERT(varchar(max), CERTENCODED(CERT_ID(N'measured')), 1)")
+
+    def group(self, others=()):
+        """The statement for an availability group without a cluster, for this server and the names of others that will join."""
+        replica = ("N'{}' WITH (ENDPOINT_URL = N'tcp://{}:5022', AVAILABILITY_MODE = ASYNCHRONOUS_COMMIT, FAILOVER_MODE = MANUAL, SEEDING_MODE = AUTOMATIC, "
+                   "SECONDARY_ROLE (ALLOW_CONNECTIONS = ALL))")
+        members = ", ".join(replica.format(name, name) for name in (self.value("SELECT @@SERVERNAME"), *others))
+        return f"CREATE AVAILABILITY GROUP {{}} WITH (CLUSTER_TYPE = NONE) FOR REPLICA ON {members};"
+
+    def add_to_group(self):
+        """The server sends the measured database to the others right away, and only once. So they have to be ready for it."""
+        self.sql(JOINED.format(group="measured", database="measured"))
+        self.wait_for(lambda: self.value("SELECT COUNT(*) FROM sys.dm_hadr_database_replica_states WHERE is_primary_replica = 1") == "1", "the replica")
+
+    def replicate(self, others):
+        """This server alone has a replica of the measured database and of so many others, 30 in each group. So the read of the replicas
+        finds one, among all that the server lists."""
+        create = self.group()
+        if self.value("SELECT COUNT(*) FROM sys.availability_groups") == "0":
+            self.endpoint()
+            self.sql(create.format("measured"))
+            self.add_to_group()
+        there = int(self.value("SELECT COUNT(*) FROM sys.databases WHERE name LIKE N'replicated[_]%'"))
+        self.sql("\nGO\n".join((create.format(f"replicated_{n}") + "\nGO\n" if n % 30 == 0 else "") + f"CREATE DATABASE replicated_{n}\nGO\n"
+                               + JOINED.format(group=f"replicated_{n - n % 30}", database=f"replicated_{n}") for n in range(there, others)))
 
     def fill_system_health(self, megabytes):
         """Events that nobody asks for, and one failure for every 5 of them."""
@@ -298,6 +344,50 @@ END;""")
             elif current is not None and row["login"] != "marker":
                 current.append(row)
         return reads
+
+
+class Copy(Server):
+    """A second server with a readable copy of the measured database, until the block ends."""
+
+    def __init__(self, primary):
+        super().__init__(None, primary.image, primary.memory_gb)
+        self.primary, self.network, self.others, self.release = primary, f"{primary.name}-{secrets.token_hex(3)}", primary.others, primary.release
+        self.secrets += primary.secrets
+
+    def docker(self, *command):
+        subprocess.run(["docker", *command], check=True, stdout=subprocess.DEVNULL)
+
+    def begin(self):
+        self.docker("network", "create", self.network)
+        self.docker("network", "connect", self.network, self.primary.name)
+        super().begin()
+
+    def __enter__(self):
+        super().__enter__()
+        try:
+            self.docker("network", "connect", self.network, self.name)
+            keys = {server: server.endpoint() for server in (self.primary, self)}
+            for server, other in ((self.primary, self), (self, self.primary)):
+                server.sql(f"""CREATE LOGIN peer WITH PASSWORD = '{self.others}'; CREATE USER peer FOR LOGIN peer;
+CREATE CERTIFICATE peer AUTHORIZATION peer FROM BINARY = {keys[other]}; GRANT CONNECT ON ENDPOINT::measured TO peer;""")
+            self.primary.sql(self.primary.group([self.value("SELECT @@SERVERNAME")]).format("measured"))
+            self.sql("ALTER AVAILABILITY GROUP measured JOIN WITH (CLUSTER_TYPE = NONE);")
+            self.wait_for(lambda: self.sql("ALTER AVAILABILITY GROUP measured GRANT CREATE ANY DATABASE;", check=False) is not None, "the group")
+            self.primary.add_to_group()
+            self.wait_for(lambda: self.sql("SELECT 1", database="measured", check=False) is not None, "the copy")
+            for login in ("marker", "reader"):
+                known = self.primary.value(f"SELECT CONVERT(varchar(200), SUSER_SID(N'{login}'), 1)")
+                self.sql(f"CREATE LOGIN {login} WITH PASSWORD = '{self.others}', CHECK_POLICY = OFF, SID = {known};")
+        except BaseException:
+            print(self.redacted(self.condition()), flush=True)
+            self.remove_owned()
+            raise
+        return self
+
+    def remove_owned(self):
+        super().remove_owned()
+        subprocess.run(["docker", "network", "disconnect", "--force", self.network, self.primary.name], check=False, capture_output=True)
+        subprocess.run(["docker", "network", "rm", self.network], check=False, capture_output=True)
 
 
 # The load program puts its own numbers in place of `@n` and `@i`, also where a text declares such a name or one that begins like it.
@@ -493,8 +583,9 @@ def compilations():
     """Statements that take so much memory to compile that SQL Server lets only one of them go on at a time."""
     joins = " ".join(f"JOIN app.table_{n} t{n} ON t{n}.customer = t1.customer AND t{n}.state = t{n - 1}.state" for n in range(2, 60))
     text = f"SELECT COUNT(*) FROM app.table_1 t1 {joins} WHERE t1.id = @n AND t1.customer = @i + 1"
-    # SQL Server names no statement of a text that it compiles for the first time, so both kinds are there.
-    return [("measured compiler", 4, "loop", f"{text} OPTION (RECOMPILE)"), ("measured new text", 4, "loop", text)]
+    # SQL Server names no statement of a text that it compiles for the first time, so both kinds are there. There are so many that each
+    # still waits when the question about it comes, after the poll that saw it.
+    return [("measured compiler", 24, "loop", f"{text} OPTION (RECOMPILE)"), ("measured new text", 24, "loop", text)]
 
 
 def schema_locks():
@@ -632,14 +723,15 @@ class Watch:
 # What the server keeps of each statement of Culprit, by the name that Culprit gives its text: its grant, what it would have liked, its
 # processors, and what the optimizer thinks that it costs. SQL Server lets only small and cheap statements pass the queue of a memory incident.
 # A text can have many statements. Only the price of the one that wants memory decides which queue it waits in, so each has a line of its own.
-KEPT = """SET QUOTED_IDENTIFIER ON; SELECT CONCAT(template, ' ', s.max_grant_kb, ' ', s.max_used_grant_kb, ' ', s.max_spills, ' ',
+# A statement that Culprit puts inside another one runs from a text of its own, and not each of these has a name.
+KEPT = """SET QUOTED_IDENTIFIER ON; SELECT CONCAT(IIF(at > 0, template, 'nameless'), ' ', s.max_grant_kb, ' ', s.max_used_grant_kb, ' ', s.max_spills, ' ',
  ISNULL(TRY_CONVERT(xml, p.query_plan).value('declare default element namespace "http://schemas.microsoft.com/sqlserver/2004/07/showplan";
   max(//StmtSimple/@StatementSubTreeCost)', 'float'), 0), ' ', s.max_ideal_grant_kb, ' ', s.max_dop, ' ',
  REPLACE(REPLACE(SUBSTRING(t.text, s.statement_start_offset / 2 + 1, 110), CHAR(13), ' '), CHAR(10), ' '))
 FROM sys.dm_exec_query_stats s CROSS APPLY sys.dm_exec_sql_text(s.sql_handle) t
 CROSS APPLY (SELECT CHARINDEX(N'culprit:template:', t.text) AS at) found CROSS APPLY (SELECT SUBSTRING(t.text, at + 17, 64) AS template) named
 OUTER APPLY sys.dm_exec_text_query_plan(s.plan_handle, s.statement_start_offset, s.statement_end_offset) p
-WHERE at > 0 AND template NOT LIKE N'%[^0-9a-f]%'"""
+WHERE at > 0 AND template NOT LIKE N'%[^0-9a-f]%' OR at = 0 AND CHARINDEX(CONCAT(N'/* ', N'culprit */'), t.text) > 0"""
 
 
 def work_per_statement(server, before):
@@ -672,6 +764,18 @@ def each_statement(run):
     return told
 
 
+def without_quotes(text):
+    """A text inside another one has each of its quotes twice."""
+    return re.sub(r"[\s']+", "", text)
+
+
+def kept_of_one(text, kept):
+    """What the server keeps of all statements in the text that a read sent, also of those inside another one."""
+    sent = without_quotes(text)
+    named = [statement for template in re.findall(r"culprit:template:(\w{64})", text) for statement in kept.get(template, [])]
+    return named + [statement for statement in kept.get("nameless", []) if without_quotes(statement[0])[:60] in sent]
+
+
 def summary(events, answers, tables, kept):
     """One read in one stage: what each run used, and what it answered."""
     worst = max(events, key=lambda run: sum(event["cpu_time"] for event in run), default=[])
@@ -679,15 +783,16 @@ def summary(events, answers, tables, kept):
     plans = [event for events_of_run in events for event in events_of_run if event["event"] == "query_post_execution_showplan"]
     locks = [event for events_of_run in events for event in events_of_run
              if event["event"] == "lock_acquired" and str(event["object_id"]) in tables]
-    texts = {template[1]: re.sub(r"\s+", " ", re.sub(r"/\*.*?\*/|exec sp_executesql stmt=N'", "", event["text"]))[:110]
-             for events_of_run in events for event in events_of_run if (template := re.search(r"culprit:template:(\w{64})", event["text"]))}
+    texts = {event["text"] for events_of_run in events for event in events_of_run}
+    templates = sorted({template for text in texts for template in re.findall(r"culprit:template:(\w{64})", text)})
+    statements = sorted({tuple(statement) for text in texts for statement in kept_of_one(text, kept)})
     refused = sorted({event["error"] for events_of_run in events for event in events_of_run if event["error"]})
     return {"runs": [used_by(run) for run in events], "server_errors": refused, "spills": kinds.count("sort_warning") + kinds.count("hash_warning"),
-            "gave_up": kinds.count("attention"), "templates": sorted(texts),
+            "gave_up": kinds.count("attention"), "templates": templates,
             # Each statement that got memory to sort in, with the start of its own text and not of the whole one that it was sent in.
-            "grants": [[text, *numbers] for template in sorted(texts) for text, *numbers in kept.get(template, []) if numbers[0]],
+            "grants": [[text, *numbers] for text, *numbers in statements if numbers[0]],
             # The server keeps no statistics of a very cheap statement. Its plan is only recorded in the stage with the details.
-            "workers": max([*(round(statement[6]) for template in texts for statement in kept.get(template, [])), *(max(plan["dop"], 1) for plan in plans)], default=None),
+            "workers": max([*(round(statement[6]) for statement in statements), *(max(plan["dop"], 1) for plan in plans)], default=None),
             "plans": len(plans),
             "table_locks": sorted({(event["mode"], event["object_id"]) for event in locks}),
             "statements_of_worst": each_statement(worst), "statements_of_first": each_statement(next(iter(events), [])),
@@ -731,16 +836,16 @@ COLD = 2
 
 def worst(stages):
     """The dearest run of one read at one size, or nothing if it was never sent. A showplan costs time, so the stage that
-    records them says nothing about time."""
+    records them says nothing about time. Nothing that is recorded adds pages or log, so these count in every stage."""
     timed = [stage for name, stage in stages.items() if not name.startswith(("detail", "rights_"))]
     detailed = [stage for name, stage in stages.items() if name.startswith("detail")]
     seen = timed + detailed
-    asked = [[run for run in stage["runs"] if run["statements"]] for stage in timed]
-    cold = [run for own in asked for run in own[:COLD]]
-    warm = [run for own in asked for run in own[COLD:]]
-    runs = cold + warm
+    sent = lambda some: [[run for run in stage["runs"] if run["statements"]] for stage in some]
+    runs = [run for own in sent(timed) for run in own]
     if not runs:
         return None
+    cold = [run for own in sent(stages.values()) for run in own[:COLD]]
+    warm = [run for own in sent(stages.values()) for run in own[COLD:]]
     most = lambda field, of=runs: max((run[field] for run in of), default=0)
     grants = [grant for stage in seen for grant in stage["grants"]]
     calm = [answer for name, stage in stages.items() if name in ("quiet", "beside", "busy", "calm", "schema_locks") for answer in stage["answers"]]
@@ -780,6 +885,11 @@ def planted(size, polled, release):
         **dict.fromkeys(("mssql.page-wait-targets", "mssql.shared-tempdb-page-wait-targets", "mssql.focused-page-wait",
                          "mssql.focused-shared-tempdb-page-wait"), a_page),
         "mssql.task-space": {"rows": min(size["waiting"] + size["paging"], MOST_TASKS)},
+        "mssql.foreign-keys": {"rows": size["tables"] // 2},
+        "mssql.check-constraints": {"rows": size["tables"] // 2},
+        "mssql.triggers": {"rows": size["tables"] // 5},
+        "mssql.missing-indexes": {"rows": size["searches"] * 3 // 4},
+        **dict.fromkeys((REPLICAS, ON_A_COPY), {"rows": 1}),
     }
 
 
@@ -1054,6 +1164,19 @@ BEGIN CREATE TABLE other_1.dbo.hot(id int PRIMARY KEY, changes int NOT NULL); IN
     return {"workload": workload, "reads": stages.found}
 
 
+def measure_copy(server, harness, program, rounds, keep):
+    """Somebody reads a table on the copy for a long time, and the primary changes this table. So the copy can't go on before the read ends."""
+    work = "SELECT COUNT_BIG(*) FROM app.big a CROSS JOIN app.big b WHERE (a.id ^ b.id) % 7 = 3 OPTION (MAXDOP 1)"
+    with Copy(server) as copy:
+        stages = Stages(copy, harness, keep)
+        with Load(copy, program, [("measured reader", 1, "once", work)]):
+            server.sql(f"ALTER TABLE app.big ADD seen_{secrets.token_hex(3)} int NULL", database="measured")
+            copy.wait_for(lambda: copy.value("SELECT COUNT(*) FROM sys.dm_exec_requests WHERE wait_type = N'LCK_M_SCH_M'") != "0", "the blocked redo")
+            stages.run("busy", {ON_A_COPY: True}, rounds)
+            stages.run("detail", {ON_A_COPY: True}, 1, detail=True)
+    return stages.found
+
+
 def measure_states(server, harness, program, size, reads, states, rounds, keep):
     """The reads during one shortage after the other. The sessions that they ask about stay the same all the time, so what a read sent on
     the calm server also fits later, when its own check stops it."""
@@ -1143,6 +1266,8 @@ def main():
                 started = time.monotonic()
                 print(f"{name}: growing, with {memory_gb or 'its own number of'} GB of memory", flush=True)
                 server.grow(sizes[name])
+                if REPLICAS in reads:
+                    server.replicate(sizes[name]["replicated"])
                 print(f"{name}: grown in {time.monotonic() - started:.0f} s", flush=True)
                 nobody_costs_nothing(server)
                 if chosen.states:
@@ -1150,7 +1275,11 @@ def main():
                     states = [state for state in STATES if state == "calm" or state in chosen.states]
                     keep(measure_states(server, harness, program, sizes[name], reads, states, chosen.rounds, keep))
                 else:
-                    keep(measure(server, harness, program, sizes[name], reads, chosen.rounds, name == "small", keep, chosen.polled))
+                    here = [read for read in reads if read != ON_A_COPY]
+                    measured = measure(server, harness, program, sizes[name], here, chosen.rounds, name == "small", keep, chosen.polled) if here else {"reads": {}}
+                    if ON_A_COPY in reads:
+                        measured["reads"] |= measure_copy(server, harness, program, chosen.rounds, lambda found: None)
+                    keep(measured)
                 print(f"{name}: measured after {time.monotonic() - started:.0f} s", flush=True)
     problems = []
     if chosen.record and (without_answer := record(result)):
