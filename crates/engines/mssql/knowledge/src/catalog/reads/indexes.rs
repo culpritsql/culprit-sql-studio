@@ -267,9 +267,7 @@ impl DeclaredRecipe for Indexes {
             lacks: &[Lacking::Field("usage")],
         }],
         limit: CaptureLimit::List(limits::catalog_list),
-        cost: Cost::ApprovedUnmeasured(
-            "a read of 10,000 tables took 4.4 seconds of processor time, so it has to become cheaper first",
-        ),
+        cost: Cost::ApprovedUnmeasured("its statements are new, and nobody has measured them on every release yet"),
         repeats: Repeats::AsForEveryEngine,
         on_standby: OnStandby::Answers,
         builtin_safety: true,

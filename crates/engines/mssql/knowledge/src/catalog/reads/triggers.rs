@@ -1,6 +1,6 @@
 //! One bounded native trigger reader for app metadata and background definitions. No trigger body is executed.
 use super::capture::{CatalogRecipe, ObjectsOf, statements};
-use crate::capture_recipes::{CaptureLimit, limits};
+use crate::capture_recipes::{CaptureLimit, Most::AtMost, Uses, limits};
 use crate::catalog::EDITIONS;
 use crate::catalog::sql::CatalogWindow;
 use crate::catalog::triggers::MssqlDmlTrigger;
@@ -48,9 +48,15 @@ impl DeclaredRecipe for Triggers {
         without_rights: WithoutRights::ObjectsHidden,
         parts: &[],
         limit: CaptureLimit::List(limits::catalog_list),
-        cost: Cost::ApprovedUnmeasured(
-            "with room a statement takes up to 161 ms, and on an overloaded server with 2025 one took 937",
-        ),
+        // The highest number of the measured releases, at any size. Nobody counted the workers on 2017 with 10,000 tables and on
+        // 2019 with 2,000.
+        cost: Cost::Measured(Uses {
+            workers: AtMost(1),
+            data_reads: AtMost(128),
+            log_writes: AtMost(0),
+            memory_grants: AtMost(0),
+            ..Uses::UNMEASURED
+        }),
         repeats: Repeats::AsForEveryEngine,
         on_standby: OnStandby::Answers,
         builtin_safety: true,

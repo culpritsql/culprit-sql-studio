@@ -63,7 +63,7 @@ impl DeclaredRecipe for Statistics {
         parts: &[],
         limit: CaptureLimit::List(limits::catalog_list),
         cost: Cost::ApprovedUnmeasured(
-            "a read of 10,000 tables took 8.4 seconds of processor time, so it has to become cheaper first",
+            "on overloaded servers one of its statements took 823 ms with 2022 and 2,000 tables, and 2.1 seconds with 2019 and 10,000",
         ),
         repeats: Repeats::AsForEveryEngine,
         on_standby: OnStandby::Answers,

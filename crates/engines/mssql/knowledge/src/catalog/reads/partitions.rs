@@ -65,9 +65,7 @@ impl DeclaredRecipe for Partitions {
         without_rights: WithoutRights::ObjectsHidden,
         parts: &[],
         limit: CaptureLimit::List(limits::catalog_list),
-        cost: Cost::ApprovedUnmeasured(
-            "with 10,000 partitions it stops at its limit, so the cost of a whole answer isn't known",
-        ),
+        cost: Cost::ApprovedUnmeasured("its statements are new, and nobody has measured them on every release yet"),
         repeats: Repeats::AsForEveryEngine,
         on_standby: OnStandby::Answers,
         builtin_safety: true,

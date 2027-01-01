@@ -14,7 +14,7 @@ use crate::reads::Answers;
 use crate::sql_parameter::SqlParameter;
 use crate::sql_time::utc_local_iso;
 use crate::{
-    capture_recipes::{CaptureLimit, limits},
+    capture_recipes::{CaptureLimit, Most::AtMost, Uses, limits},
     dataset::DatabaseAnalysis,
     reads::{
         Asked, Cost, DatasetRead, DeclaredRecipe, Found, OnStandby, PointRead, Process, Proof, ReadId, ReadRow, Recipe,
@@ -189,9 +189,15 @@ impl DeclaredRecipe for MissingIndexes {
         without_rights: WithoutRights::ObjectsHidden,
         parts: &[],
         limit: CaptureLimit::Source(limits::catalog),
-        cost: Cost::ApprovedUnmeasured(
-            "with room a statement takes up to 130 ms, and on an overloaded server with 2025 one took 926",
-        ),
+        // The highest number of the measured releases, at any size. Nobody counted the workers on 2017 with 10,000 tables and on
+        // 2019 with 2,000.
+        cost: Cost::Measured(Uses {
+            workers: AtMost(1),
+            data_reads: AtMost(974),
+            log_writes: AtMost(2_154),
+            memory_grants: AtMost(1_056),
+            ..Uses::UNMEASURED
+        }),
         repeats: Repeats::EverySeconds(300),
         on_standby: OnStandby::Answers,
         builtin_safety: true,

@@ -587,13 +587,11 @@ const STARTED_WITHOUT_NUMBERS: &[&str] = &[
     "mssql.foreign-keys",
     "mssql.index-operations",
     "mssql.indexes",
-    "mssql.missing-indexes",
     "mssql.partitions",
     "mssql.query-history",
     "mssql.replication",
     "mssql.statistics",
     "mssql.tables",
-    "mssql.triggers",
 ];
 
 /// Not every read asks the list of the approved releases, so this opens each one as a collector does. The numbers of one
