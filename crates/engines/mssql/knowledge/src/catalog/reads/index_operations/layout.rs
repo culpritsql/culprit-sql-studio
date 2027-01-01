@@ -156,11 +156,13 @@ impl Layout {
         COUNTERS.iter().copied().filter(|(_, column)| self.columns.contains(*column))
     }
 }
+/// The server gives a row as soon as it has found its names, so it stops at the limit and sets nothing aside.
 pub fn select_sql(layout: &Layout) -> String {
+    let joins = catalog_joins()
+        .replace("sys.default_constraints d ON ", "sys.default_constraints d ON c.default_object_id<>0 AND ");
     format!(
-        "SELECT TOP(@P1) {} FROM sys.dm_db_index_operational_stats(DB_ID(),NULL,NULL,NULL) s {} WHERE s.database_id=DB_ID() OPTION(MAXDOP 1)",
+        "SELECT TOP(@P1) {} FROM sys.dm_db_index_operational_stats(DB_ID(),NULL,NULL,NULL) s {joins} WHERE s.database_id=DB_ID() OPTION(MAXDOP 1,LOOP JOIN,NO_PERFORMANCE_SPOOL,FORCE ORDER)",
         projection(layout),
-        catalog_joins()
     )
 }
 pub(super) fn projection(layout: &Layout) -> String {
