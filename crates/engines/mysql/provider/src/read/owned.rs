@@ -261,8 +261,8 @@ impl Phase<'_> {
             && error.code != culprit_model::ErrorCode::Timeout
     }
     async fn setup_line(&mut self, client: &mut Conn, line: &SetupLine) -> Result<()> {
-        match (self.setup(client, line.sql.into()).await, line.unmarked) {
-            (Err(error), Some(unmarked)) if self.goes_on_after(&error) => self.setup(client, unmarked.into()).await,
+        match (self.setup(client, line.sql.into()).await, line.otherwise) {
+            (Err(error), Some(otherwise)) if self.goes_on_after(&error) => self.setup(client, otherwise.into()).await,
             (result, _) => result,
         }
     }
@@ -537,8 +537,6 @@ impl<F: FnOnce(&Connector) -> Result<String> + Send + Sync> Operation for Explai
         let sql = (self.request)(connector)?;
         if self.measured {
             phase.setup(client, READ_ONLY.into()).await?;
-        } else if connector.flavor() == Flavor::Mysql {
-            phase.optional_setup(client, "SET SESSION explain_json_format_version = 1".into()).await?;
         }
         let accounting =
             phase.accounting.with_statement_timeout(crate::connect::DEFAULT_STATEMENT_TIMEOUT + STATEMENT_GRACE);

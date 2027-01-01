@@ -97,9 +97,11 @@ pub const PLAN_HOOKS: Option<&'static PlanContributions<OwnerFacts>> = None;
 
 fn detect_json(probe: &Probe<'_>) -> Result<Claim> {
     let Some(value) = probe.json() else { return Ok(Claim::NoMatch) };
-    let value = shape::first_plan(value.as_value());
+    let (document, value) = (shape::first_document(value.as_value()), shape::first_plan(value.as_value()));
     Ok(
-        if value.get("query_block").is_some() || value.get("operation").is_some() && value.get("access_type").is_some()
+        if value.get("query_block").is_some()
+            || value.get("operation").is_some() && value.get("access_type").is_some()
+            || document.get(shape::QUERY_PLAN).is_some()
         {
             Claim::Match
         } else {
@@ -140,12 +142,22 @@ mod tests {
         for (text, registration) in [
             (r#"{"query_block":{"table":{"table_name":"orders"}}}"#, CODEC_MYSQL_JSON),
             (r#"{"operation":"Table scan on orders","access_type":"table"}"#, CODEC_MYSQL_JSON),
+            (r#"{"query_plan":{"operation":"Table scan on orders","access_type":"table"}}"#, CODEC_MYSQL_JSON),
+            (r#"{"query_plan":{"operation":"<not executable by iterator executor>"}}"#, CODEC_MYSQL_JSON),
             ("-> Table scan on orders  (cost=3 rows=6)", CODEC_MYSQL_TREE),
         ] {
             let probe = Probe::new(text, text, text, text, true).unwrap();
             assert!(matches!((registration.detect)(&probe), Ok(Claim::Match)));
             (registration.preflight)(&probe).unwrap();
             assert_eq!(registration.codec.is_some(), cfg!(feature = "plan-codecs"));
+        }
+    }
+
+    #[test]
+    fn a_document_with_only_one_of_the_two_fields_of_a_step_is_no_plan() {
+        for text in [r#"{"operation":"delete","order_no":5}"#, r#"{"access_type":"table"}"#] {
+            let probe = Probe::new(text, text, text, text, true).unwrap();
+            assert!(matches!((CODEC_MYSQL_JSON.detect)(&probe), Ok(Claim::NoMatch)), "{text}");
         }
     }
 }

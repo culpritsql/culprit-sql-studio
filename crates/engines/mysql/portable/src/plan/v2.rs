@@ -1,9 +1,13 @@
 //! MySQL JSON v2 uses TREE operations with structured catalog names.
-use culprit_model::Result;
 use culprit_model::plan::{PlanKind, PortablePlan};
+use culprit_model::{Error, Result, t};
 use serde_json::Value;
 
 pub(super) fn decode(value: &Value, raw: &str, statement: Option<&str>, schema: Option<&str>) -> Result<PortablePlan> {
+    // For an `UPDATE`, MySQL 9.7 only says "<not executable by iterator executor>" here.
+    if value.get("access_type").is_none() {
+        return Err(Error::invalid(t!("provider.mysql.plan.not_in_this_form")));
+    }
     let mut rendered = String::new();
     tree(value, 0, &mut rendered);
     let mut plan = super::tree::parse(&rendered, statement, schema)?;

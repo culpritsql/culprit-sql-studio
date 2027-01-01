@@ -71,7 +71,7 @@ Culprit never modifies `setup_consumers`, `setup_instruments` or global variable
 | Statement statistics | `performance_schema.events_statements_summary_by_digest` (counts, timers, rows, tmp tables, sort passes, index/no-index scans), or grouped runs from `mysql.slow_log` |
 | Period comparison | Saved-scan deltas across digest snapshots (`culprit changes`), or native run timestamps when reading `mysql.slow_log` |
 | Captured SQL samples | Digest `QUERY_SAMPLE_TEXT` on MySQL 8.0.3+, falling back to statement-history consumers or `slow_log` samples |
-| Estimated & measured plans | `EXPLAIN FORMAT=JSON` (both v1 and MySQL 8.0/8.4 JSON v2) and `FORMAT=TREE`; explicit measured runs use `EXPLAIN ANALYZE` on MySQL 8.0.18+ inside a rolled-back read-only transaction |
+| Estimated & measured plans | `EXPLAIN FORMAT=JSON` in both of its forms, version 1 and version 2, and `FORMAT=TREE`. Culprit asks for version 1, because version 2 has no plan for an `UPDATE` on MySQL 9.7. It reads version 2 in a plan that you paste, and where a session uses the hypergraph optimizer, which writes no other form. Measured runs use `EXPLAIN ANALYZE` on MySQL 8.0.18+ inside a rolled-back read-only transaction |
 | Plan import | Renders JSON and `EXPLAIN ANALYZE` tree plans in Studio, CLI and [explain.culpritsql.com](https://explain.culpritsql.com) |
 | Runtime spread & tails | Digest min/avg/max plus MySQL 8.0.19+ per-digest latency histograms (`events_statements_histogram_by_digest`) |
 

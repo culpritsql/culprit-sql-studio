@@ -99,6 +99,7 @@
   "provider.mysql.lock_mode.row": "{mode} (row)",
   "provider.mysql.lock_mode.row_and_gap": "{mode} (row and gap)",
   "provider.mysql.plan.no_query_block": "{server} plan has no query_block",
+  "provider.mysql.plan.not_in_this_form": "MySQL's new JSON format has no plan for this statement. Run SET SESSION explain_json_format_version = 1, then EXPLAIN FORMAT=JSON again.",
   "provider.mysql.plan.rows_as_costs": "Rows examined: this MariaDB version reports no optimizer costs, so the costs shown are row counts",
   "provider.mysql.plan.unreadable": "The server returned a plan Culprit cannot read: {error}",
   "queries.bulk_insert.mysql": "a multi-row VALUES, or LOAD DATA",

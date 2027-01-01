@@ -357,6 +357,32 @@ async fn a_server_that_refuses_the_mark_still_gets_the_limit_for_locks_and_the_r
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 
+/// With the plans of MySQL 9.7 in their new form, Culprit still has most of them. So no read ends because of that.
+#[tokio::test]
+async fn a_server_that_refuses_to_change_the_form_of_its_plans_still_gets_the_limit_for_locks_and_the_read_goes_on() {
+    use crate::{
+        interruptions::{Behavior, TABLE},
+        scripted_server::Server,
+    };
+    let form = "explain_json_format_version";
+    for person in [false, true] {
+        let server = Server::start_except(form, Behavior::Refuse).await;
+        let (connector, sql) = (connector_to(&server), format!("SELECT id FROM {TABLE}"));
+        if person {
+            statement(connector, sql, 1, StatementKind::Read).await.map(drop).unwrap();
+        } else {
+            let mut reader = ReadSession::new(connector, CollectionBudget::default(), Scope::Server);
+            assert_eq!(reader.read(&sql, vec![], 1).await.unwrap().len(), 1);
+            assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+        }
+        let log = server.log();
+        let limits: Vec<_> = log.iter().filter(|sql| sql.contains("innodb_lock_wait_timeout = 2")).collect();
+        let [refused, plain] = limits.as_slice() else { panic!("{log:?}") };
+        assert!(refused.contains(form) && !plain.contains(form), "{limits:?}");
+        assert!(plain.contains("information_schema_stats_expiry = 0"), "{limits:?}");
+    }
+}
+
 /// A read of a collector never runs without the lines that protect the server. A person's statement needs only some of them.
 #[tokio::test]
 async fn a_read_ends_at_every_line_of_its_setup_that_the_server_refuses_and_a_person_only_at_a_required_one() {
@@ -422,5 +448,5 @@ fn each_session_sets_the_mark_that_the_scan_counts() {
     let mark = format!(", @{} = 1", culprit_mysql_knowledge::reads::session::OWN_SESSION);
     let marked: Vec<_> = crate::connect::SESSION_SETUP.into_iter().filter(|line| line.sql.contains(&mark)).collect();
     let [line] = marked.as_slice() else { panic!("one line has {mark}") };
-    assert_eq!(line.unmarked.map(str::to_owned), Some(line.sql.replace(&mark, "")));
+    assert_eq!(line.otherwise.map(str::to_owned), Some(line.sql.replace(&mark, "")));
 }

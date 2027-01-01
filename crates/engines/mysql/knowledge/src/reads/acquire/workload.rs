@@ -428,9 +428,6 @@ async fn attach_plans(
         });
         return outcome;
     }
-    if host.flavor() == Flavor::Mysql {
-        let _ = query(&mut conn, "SET SESSION explain_json_format_version = 1").await;
-    }
     for digest in queries.iter_mut().take(limit) {
         // Sample text was written by whoever ran the statement: it must lex as exactly one statement, and EXPLAIN goes
         // through a prepared statement, which can't hold a second one.
