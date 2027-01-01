@@ -17,11 +17,12 @@ use super::{
 };
 use crate::{
     paged_capture::{PageRead, PageRow, tests::Capture},
+    plan_capture::decode_stored,
     probe::MAX_FANOUT_NODES,
     statements::known_columns,
 };
 use culprit_model::{
-    Error, ErrorCode, Result,
+    Capability, Error, ErrorCode, Result,
     coverage::{OtherMember, OtherMembers, SourcePart, UnreadAnswer, WhyPartial},
     time::canonical_time,
     waits::WaitClass,
@@ -711,6 +712,8 @@ async fn a_node_with_more_tables_than_a_capture_takes_gives_the_first_ones() {
 struct Planner {
     steps: AtomicUsize,
     over_at: usize,
+    /// `None` if the node refuses to plan anything.
+    plan: Option<&'static str>,
 }
 
 impl ScanDriver for Planner {
@@ -732,7 +735,8 @@ impl ScanDriver for Planner {
         unreachable!("only plans are read here")
     }
     async fn estimate(&self, _: &str) -> Result<crate::plan_capture::YugabytePlan> {
-        Err(culprit_model::Error::new(culprit_model::ErrorCode::QueryFailed, "fixture"))
+        let refused = || Error::new(ErrorCode::QueryFailed, "fixture");
+        self.plan.map(|plan| decode_stored(plan).unwrap()).ok_or_else(refused)
     }
     async fn until<T: Send>(
         &self,
@@ -744,6 +748,22 @@ impl ScanDriver for Planner {
     async fn observe_substep<T: Send>(&self, work: impl Future<Output = Result<T>> + Send) -> Result<T> {
         work.await
     }
+}
+
+/// A scan that found these statements.
+fn workload_of(ids: impl IntoIterator<Item = String>) -> crate::scan::YugabyteWorkload {
+    let query = |id| {
+        serde_json::json!({
+            "id": id, "text": "SELECT 1", "executions": 1.0, "total_time_ms": 1.0, "mean_time_ms": 1.0, "plans": [],
+            "waits": [],
+        })
+    };
+    let queries = ids.into_iter().map(query).collect::<Vec<_>>();
+    serde_json::from_value(serde_json::json!({
+        "source": "fixture", "windowed": false, "total_time_ms": 1.0, "total_executions": 1.0, "query_count": 1.0,
+        "queries": queries,
+    }))
+    .unwrap()
 }
 
 /// Who the login is stays open for one of two reasons, and neither says anything about its rights.
@@ -763,20 +783,52 @@ async fn plans_that_ran_out_of_time_are_not_missing_for_a_right() {
         (9, Some(ordinary()), vec![failed]),
     ] {
         let probe = probe::read_from(&mut scripted(local_probe())).await.unwrap();
-        let mut workload = serde_json::from_value(serde_json::json!({
-            "source": "fixture", "windowed": false, "total_time_ms": 1.0, "total_executions": 1.0, "query_count": 1.0,
-            "queries": [{
-                "id": "orders", "text": "SELECT 1", "executions": 1.0, "total_time_ms": 1.0, "mean_time_ms": 1.0,
-                "plans": [], "waits": [],
-            }],
-        }))
-        .unwrap();
+        let mut workload = workload_of(["orders".into()]);
         let mut reader = scripted(reply.into_iter().collect());
         let mut coverage = culprit_model::Coverage::default();
-        let driver = Planner { steps: AtomicUsize::new(0), over_at };
+        let driver = Planner { steps: AtomicUsize::new(0), over_at, plan: None };
         capture_plans(&driver, &mut reader, &probe, &mut workload, 1, &mut coverage).await;
         assert!(reader.replies.is_empty());
         let notes = coverage.finish().2.into_iter().filter(|note| note.collector == "YSQL plans");
         assert_eq!(notes.map(|note| note.message.to_string()).collect::<Vec<_>>(), expected, "step {over_at}");
     }
+}
+
+/// The one plan that the node kept for a statement is as good as one that it makes now.
+#[tokio::test]
+async fn a_scan_has_plans_as_soon_as_one_statement_has_one() {
+    const PLAN: &str = r#"[{"Plan":{"Node Type":"Result","Total Cost":0.01,"Plan Rows":1}}]"#;
+    let allowed = || Ok(vec![row(&[("allowed", Some("t"))])]);
+    let of_the_statement = |fields: &[(&str, Option<&str>)]| {
+        Ok(vec![row(&[&[("query", Some("42")), ("id", Some("7"))], fields].concat())])
+    };
+    let counted = ["calls", "total_ms", "mean_ms", "max_ms"].map(|name| (name, Some("1")));
+    let used = [("first", None), ("last", None)];
+    for (kept, planned) in [(false, false), (false, true), (true, false), (true, true)] {
+        let history = || vec![of_the_statement(&[&counted[..], &used].concat()), allowed()];
+        let bodies = || vec![of_the_statement(&[("plan", Some(PLAN))]), allowed()];
+        let mut replies = if kept { [history(), bodies()].concat() } else { vec![] };
+        replies.push(Ok(vec![row(&[("elevated", Some("f"))])]));
+        let (mut reader, mut workload) = (scripted(replies), workload_of([if kept { "42" } else { "orders" }.into()]));
+        let probe = probe::read_from(&mut scripted(local_probe())).await.unwrap();
+        let mut coverage = culprit_model::Coverage::default();
+        let driver = Planner { steps: AtomicUsize::new(0), over_at: 9, plan: planned.then_some(PLAN) };
+        capture_plans(&driver, &mut reader, &probe, &mut workload, 1, &mut coverage).await;
+        assert!(reader.replies.is_empty());
+        let plans = [Capability::QueryPlans, Capability::EstimatedPlans];
+        let expected = if kept || planned { plans.to_vec() } else { vec![] };
+        let have = coverage.finish().0.into_iter().filter(|one| plans.contains(one)).collect::<Vec<_>>();
+        assert_eq!(have, expected, "kept: {kept}, planned: {planned}");
+    }
+}
+
+#[tokio::test]
+async fn a_scan_plans_no_more_than_a_thousand_statements() {
+    let probe = probe::read_from(&mut scripted(local_probe())).await.unwrap();
+    let mut workload = workload_of((0..1_001).map(|at| format!("statement {at}")));
+    let mut reader = scripted(vec![Ok(vec![row(&[("elevated", Some("f"))])])]);
+    let driver = Planner { steps: AtomicUsize::new(0), over_at: usize::MAX, plan: None };
+    capture_plans(&driver, &mut reader, &probe, &mut workload, 5_000, &mut Default::default()).await;
+    // The history, its plans and who the login is come before them.
+    assert_eq!(driver.steps.into_inner(), 3 + 1_000);
 }
