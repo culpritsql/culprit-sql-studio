@@ -14,6 +14,8 @@ fn a_statement_needs_the_rights_of_the_views_that_it_names() {
         ("SELECT * FROM pg_catalog.pg_stats", vec![TABLES]),
         ("SELECT (pg_stat_get_activity(1)).pid", vec![ALL_STATS]),
         ("SELECT * FROM pg_stat_activity,pg_stat_io JOIN pg_stats", vec![ALL_STATS, OPEN, TABLES]),
+        ("SELECT culprit.read_log(name, 0, 1) FROM pg_catalog.pg_ls_logdir()", vec![READS_LOG, LISTS_LOG]),
+        ("SELECT pg_catalog.pg_read_binary_file('postgresql.json')", vec![READS_LOG]),
         // Nothing here is a view that has to be sorted.
         ("SELECT now(), stat FROM pg_class", vec![]),
         ("SELECT * FROM pg_shmem_allocations_numa, my_pg_sequences", vec![]),
