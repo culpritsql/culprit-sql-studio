@@ -1170,6 +1170,9 @@ def measure_copy(server, harness, program, rounds, keep):
     with Copy(server) as copy:
         stages = Stages(copy, harness, keep)
         with Load(copy, program, [("measured reader", 1, "once", work)]):
+            # While the server still plans the statement, the change can end it with a deadlock.
+            running = "SELECT COUNT(*) FROM sys.dm_exec_requests r JOIN sys.dm_exec_sessions s ON s.session_id = r.session_id WHERE s.program_name = N'measured reader' AND r.query_plan_hash <> 0x0 AND r.cpu_time > 1000"
+            copy.wait_for(lambda: copy.value(running) != "0", "the reader")
             server.sql(f"ALTER TABLE app.big ADD seen_{secrets.token_hex(3)} int NULL", database="measured")
             copy.wait_for(lambda: copy.value("SELECT COUNT(*) FROM sys.dm_exec_requests WHERE wait_type = N'LCK_M_SCH_M'") != "0", "the blocked redo")
             stages.run("busy", {ON_A_COPY: True}, rounds)

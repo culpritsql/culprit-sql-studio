@@ -452,7 +452,7 @@ async fn readable_secondary(
     let question = SourceReadQuestion::ReadableSecondaryRecovery;
     let no_secondary = |_| missing("this server has no readable secondary");
     let (reader, seen) = if context.target.database().is_some() {
-        (request(activity, |focus| focus.database_writable == Some(false)).map_err(no_secondary)?, None)
+        (request(activity, |focus| focus.is_readable_secondary_recovery_focus()).map_err(no_secondary)?, None)
     } else {
         let reader = running(activity)?;
         let asked = CollectionSelection::focused_request_snapshot(SnapshotDataset::CurrentRequestWork, reader.clone());
