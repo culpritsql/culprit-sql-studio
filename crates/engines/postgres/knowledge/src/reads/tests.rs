@@ -43,6 +43,7 @@ use culprit_protocol::{
 use std::collections::BTreeSet;
 
 mod blocking;
+mod limits;
 mod measured_cost;
 #[ts_rs::writer]
 mod texts;
