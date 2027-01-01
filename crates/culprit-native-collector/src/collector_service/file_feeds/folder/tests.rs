@@ -5,11 +5,11 @@ use super::super::{
 use super::*;
 use crate::collector::outbox::Outbox;
 use culprit_core::telemetry::SourceObservation;
-use culprit_model::coverage::UnreadFiles;
+use culprit_model::{coverage::UnreadFiles, error_detail::CollectionStop};
 use std::io::Write;
 
 const NONE: UnreadFiles =
-    UnreadFiles { earlier_run: 0, without_zone: 0, unreadable: 0, lost: false, older_files: false };
+    UnreadFiles { earlier_run: 0, without_zone: 0, unreadable: 0, lost: false, older_files: false, skipped: None };
 
 fn append(fixture: &Fixture, name: &str, text: &str) {
     let path = fixture.path("log").join(name);

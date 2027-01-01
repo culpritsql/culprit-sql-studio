@@ -293,7 +293,7 @@ impl<P: RecoveryPolicy> culprit_collector::delivery::recovery::StreamCheckpointR
     fn store_id(&self) -> &str {
         self.reader.id()
     }
-    async fn stream_checkpoint(&self, key: &str) -> Result<Option<String>> {
-        self.checkpoint(key).await
+    async fn stream_checkpoints(&self) -> Result<Vec<(String, String)>> {
+        Ok(self.root().await?.0.checkpoints.into_iter().collect())
     }
 }

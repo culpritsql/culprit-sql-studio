@@ -6,6 +6,7 @@
 //! https://www.postgresql.org/docs/current/runtime-config-logging.html
 //! https://www.postgresql.org/docs/current/errcodes-appendix.html
 
+pub mod connection;
 mod csv;
 mod failure;
 mod follow;
@@ -35,6 +36,14 @@ pub enum StructuredFormat {
     Csv,
 }
 impl StructuredFormat {
+    /// What the server calls it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Json => "jsonlog",
+            Self::Csv13 | Self::Csv => "csvlog",
+        }
+    }
+
     /// The time of the first record. Both logs begin with it.
     pub fn began(self, file: &[u8]) -> Option<&str> {
         const LONGEST: usize = 64;

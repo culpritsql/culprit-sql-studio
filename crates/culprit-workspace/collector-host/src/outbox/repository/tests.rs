@@ -53,7 +53,7 @@ fn source_enrollment_and_revision_commit_only_when_the_final_charge_fits() {
 fn read_to(offset: u64, previous: Option<FileFeedPosition>) -> FileFeedRange {
     let anchor = digest(&offset.to_le_bytes());
     let end = FileFeedPosition { segment: 0, file_id: digest(b"file"), offset, anchor, sealed: false, began: None };
-    FileFeedRange { feed_id: digest(b"feed"), previous, end }
+    FileFeedRange { feed_id: digest(b"feed"), previous, from: None, end }
 }
 
 #[test]
@@ -84,6 +84,27 @@ fn a_file_feed_moves_only_with_the_capture_that_holds_its_page() {
     assert_eq!(position(&journal), None);
     journal.with_tx(|tx| file_feeds::accept(tx, id, Some(&first))).unwrap();
     assert_eq!(position(&journal), Some(first.end.clone()));
+}
+
+/// Its source still has a session to close, so the capture doesn't count as settled yet.
+#[test]
+fn a_log_that_comes_through_a_connection_belongs_to_one_capture_until_that_one_ends() {
+    let root = tempfile::tempdir().unwrap();
+    let mut journal = journal(root.path(), 1 << 30);
+    let first = read_to(3, None);
+    let feed = &first.feed_id;
+    let [one, two] = [(); 2].map(|()| reserve(&mut journal, |_, _| Ok(())).unwrap().identity.observation_id);
+    assert_eq!(journal.with_tx(|tx| file_feeds::go_on(tx, feed, &one)).unwrap(), None);
+    assert_eq!(journal.capture(&one).unwrap().source_work, SourceWorkState::NotStarted);
+    let busy = journal.with_tx(|tx| file_feeds::go_on(tx, feed, &two)).unwrap_err();
+    assert_eq!(CollectionStop::from_error(&busy), CollectionStop::SourceNotReady);
+    journal.with_tx(|tx| file_feeds::accept(tx, &one, Some(&first))).unwrap();
+    assert_eq!(journal.with_tx(|tx| file_feeds::go_on(tx, feed, &two)).unwrap().as_ref(), Some(&first.end));
+    // The second one failed. The next one goes on at the same place.
+    let failed = journal.capture(&two).unwrap();
+    journal.commit_terminal(&failed, OutboxCaptureState::Incomplete, None, 0, None, None, |_| Ok(())).unwrap();
+    let three = reserve(&mut journal, |_, _| Ok(())).unwrap().identity.observation_id;
+    assert_eq!(journal.with_tx(|tx| file_feeds::go_on(tx, feed, &three)).unwrap(), Some(first.end));
 }
 
 #[test]

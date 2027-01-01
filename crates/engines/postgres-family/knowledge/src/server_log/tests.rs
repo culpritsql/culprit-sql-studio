@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 /// An engine whose log says nothing about a deadlock beside its code.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = EngineId, fixed = ID)]
-struct NoDeadlock {}
+pub(super) struct NoDeadlock {}
 
 impl OwnDeadlock for NoDeadlock {
     fn product() -> &'static str {
@@ -49,7 +49,7 @@ impl OwnDeadlock for NoDeadlock {
 
 type Failure = LogFailure<NoDeadlock>;
 
-fn native(code: &str) -> Value {
+pub(super) fn native(code: &str) -> Value {
     json!({
         "timestamp": "2026-11-13 12:00:01.123 UTC",
         "user": "app-user", "dbname": "app", "pid": 539,
@@ -74,7 +74,7 @@ fn kind_of(record: &LogRecord) -> FailureKind {
     FailureKind::from_sql_state(&record.sql_state)
 }
 
-fn csv_record(value: &Value) -> String {
+pub(super) fn csv_record(value: &Value) -> String {
     csv_record_for(value, StructuredFormat::Csv)
 }
 

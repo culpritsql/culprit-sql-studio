@@ -127,7 +127,17 @@ pub(super) fn read(
                         .ok_or_else(|| CollectionStop::SourceChanged.error())?;
                     let left_out = UnreadFiles { older_files, ..UnreadFiles::default() };
                     let (file, file_id, began) = (OpenFile(handle), now.file_id, Some(now.began));
-                    LogSection { file, segment, file_id, began, epoch, is_closed, is_vouched_for: false, left_out }
+                    LogSection {
+                        file,
+                        segment,
+                        from: None,
+                        file_id,
+                        began,
+                        epoch,
+                        is_closed,
+                        is_vouched_for: false,
+                        left_out,
+                    }
                 }
                 Turn::Lost => {
                     let end = previous.clone().ok_or_else(invalid)?;
@@ -160,7 +170,7 @@ fn described(
     epoch: &str,
     started: chrono::DateTime<chrono::Utc>,
 ) -> Result<(CollectionDescription, Vec<TelemetryRecord>)> {
-    let range = FileFeedRange { feed_id: feed.id.clone(), previous, end: read.end };
+    let range = FileFeedRange { feed_id: feed.id.clone(), previous, from: read.from, end: read.end };
     Ok((feed.description(range, epoch, started, read.rows.len(), read.left_out)?, read.rows))
 }
 
@@ -177,6 +187,7 @@ fn listed(feed: &BoundFeed, path: &Path, previous: Option<&FileFeedPosition>) ->
         file_id: identity(&file, &segment.epoch)?,
         file: OpenFile(file),
         segment: segment.sequence,
+        from: None,
         began: None,
         epoch: segment.epoch.clone(),
         is_closed: segment.sealed_bytes.is_some(),

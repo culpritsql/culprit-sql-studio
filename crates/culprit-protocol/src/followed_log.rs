@@ -21,6 +21,14 @@ pub trait LogBytes: Send {
     async fn still_has(&mut self, from: u64, read: &[u8]) -> Result<bool>;
 }
 
+/// Where a source that comes through a connection learns how far its log was read.
+#[async_trait]
+pub trait LogPositions: Send + Sync {
+    /// The end of the last read, which this one follows. The log belongs to this read from now on, so that no other one can
+    /// bring the same entries. Ask only for a log that answers.
+    async fn go_on(&self, feed_id: &str) -> Result<Option<FileFeedPosition>>;
+}
+
 /// A file with at least the beginning of a record. The files of a server sort by the time of that record.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct LogFile {
@@ -82,6 +90,8 @@ pub struct DecodedPage<Rows> {
 
 /// How far a read came, and what it has.
 pub struct LogRead<Rows> {
+    /// See [`crate::FileFeedRange::from`].
+    pub from: Option<u64>,
     pub end: FileFeedPosition,
     pub rows: Rows,
     pub left_out: UnreadFiles,
@@ -91,7 +101,7 @@ impl<Rows: Default> LogRead<Rows> {
     /// Go on behind a file whose rest can't be read, and say so.
     pub fn without_the_rest(of: FileFeedPosition, left_out: UnreadFiles) -> Self {
         let end = FileFeedPosition { sealed: true, ..of };
-        Self { end, rows: Rows::default(), left_out: UnreadFiles { lost: true, ..left_out } }
+        Self { from: None, end, rows: Rows::default(), left_out: UnreadFiles { lost: true, ..left_out } }
     }
 }
 
@@ -99,6 +109,8 @@ impl<Rows: Default> LogRead<Rows> {
 pub struct LogSection<Bytes> {
     pub file: Bytes,
     pub segment: u64,
+    /// Where the read goes on, if not behind the last one. What lies between is in `left_out`.
+    pub from: Option<u64>,
     pub file_id: String,
     pub began: Option<String>,
     /// When the server started that writes the log.
@@ -121,14 +133,18 @@ impl<Bytes: LogBytes> LogSection<Bytes> {
     ) -> Result<LogRead<Rows>> {
         let length = self.file.length().await?;
         let resumed = previous.filter(|position| position.segment == self.segment);
-        let offset = resumed.map_or(0, |position| position.offset);
+        let last = resumed.map_or(0, |position| position.offset);
         if let Some(position) = resumed
-            && (position.file_id != self.file_id || length < offset || position.anchor != self.anchor(offset).await?)
+            && (position.file_id != self.file_id || length < last || position.anchor != self.anchor(last).await?)
         {
             if self.is_vouched_for {
                 return Err(CollectionStop::SourceChanged.error());
             }
             return Ok(LogRead::without_the_rest(position.clone(), self.left_out));
+        }
+        let offset = self.from.unwrap_or(last);
+        if length < offset {
+            return Err(CollectionStop::SourceChanged.error());
         }
         let wanted = (length - offset).min(limits.input_bytes as u64) as usize;
         let bytes = self.file.bytes(offset, wanted).await?;
@@ -173,7 +189,7 @@ impl<Bytes: LogBytes> LogSection<Bytes> {
         let consumed = wanted.min((end_offset - offset) as usize);
         let is_same = self.file.still_has(offset, &bytes[..consumed]).await?;
         if let Some(position) = resumed
-            && self.anchor(offset).await? != position.anchor
+            && self.anchor(last).await? != position.anchor
         {
             return Err(CollectionStop::SourceChanged.error());
         }
@@ -193,8 +209,7 @@ impl<Bytes: LogBytes> LogSection<Bytes> {
             sealed,
             began: self.began,
         };
-        let left_out = UnreadFiles { older_files: self.left_out.older_files, ..page.left_out };
-        Ok(LogRead { end, rows: page.rows, left_out })
+        Ok(LogRead { from: self.from, end, rows: page.rows, left_out: self.left_out.and(page.left_out) })
     }
 
     /// Where the entry ends that begins there, or `None` if its end isn't `within` so many bytes.
