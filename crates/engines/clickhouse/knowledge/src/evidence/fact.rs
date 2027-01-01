@@ -207,7 +207,7 @@ pub(crate) mod tests {
     };
 
     pub(crate) fn request_work() -> CurrentRequestWork {
-        let actor = clickhouse_running_actor("reader", "client-query", "75000000").unwrap();
+        let actor = clickhouse_running_actor("client-query", "75000000");
         CurrentRequestWork {
             observed_at: "2026-01-02T03:04:05Z".into(),
             statement_identity: clickhouse_running_statement(&actor).unwrap(),
@@ -215,6 +215,7 @@ pub(crate) mod tests {
             database: "examples".into(),
             scope: RequestWorkScope::SessionDatabase,
             statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+            client: Default::default(),
             work: RequestCounters {
                 elapsed_us: Counter::new(30_000_000),
                 read_rows: Counter::new(32),

@@ -216,6 +216,9 @@ pub fn who(participant: &DerivedParticipant) -> Message {
 fn called(actor: Option<&DerivedActor>) -> Message {
     let session = |id: &str| message!("view.case.who.session", id = MessageValue::name(id));
     match actor {
+        Some(DerivedActor::Activity(key)) if key.is_a_query() => {
+            message!("view.case.who.query", id = MessageValue::name(&key.session.id))
+        }
         Some(DerivedActor::Activity(key)) => session(&key.session.id),
         Some(DerivedActor::Shared { key, .. }) => {
             message!("view.case.who.shared", id = MessageValue::name(&key.session.id))

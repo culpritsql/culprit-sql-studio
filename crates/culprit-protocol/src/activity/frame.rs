@@ -127,7 +127,7 @@ where
         }
         let profile = N::profile_for_engine(&target.engine());
         let observations = rows.clone().map(|row| row.observation);
-        let index = ActivityIndex::of_population(observations, native.population, |row| {
+        let index = ActivityIndex::with_authority(observations, |row| {
             profile.is_some_and(|profile| row.has_session_generation_authority_for_profile(profile))
         })?;
         let references = validate_reference_shape(native, rows.clone())?;

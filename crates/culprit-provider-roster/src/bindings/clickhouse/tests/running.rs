@@ -17,12 +17,14 @@ async fn a_poll_has_each_long_request_beside_those_that_have_just_begun() {
     else {
         panic!("a poll has one page")
     };
-    let is_it = |record: &TelemetryRecord, id: &str| match record {
-        TelemetryRecord::Activity(row) => row.key.request.as_ref().is_some_and(|request| request.id == id),
-        _ => false,
-    };
     for long in ["smoke-running", "smoke-running-too"] {
-        assert!(records.iter().any(|record| is_it(record, long)), "{long} is missing: {records:?}");
+        let found = records.iter().find_map(|record| match record {
+            TelemetryRecord::Activity(row) if row.key.session.id == long => Some(row),
+            _ => None,
+        });
+        let row = found.unwrap_or_else(|| panic!("{long} is missing: {records:?}"));
+        let user = row.client.as_ref().and_then(|client| client.user.as_ref());
+        assert!(row.key.is_a_query() && user.is_some() && row.statement.whole_text().is_some(), "{row:?}");
     }
     let poll = description.activity_snapshot().unwrap();
     assert!(poll.can_show_absence(), "{poll:?}");

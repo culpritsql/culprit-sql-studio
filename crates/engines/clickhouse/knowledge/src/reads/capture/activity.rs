@@ -91,8 +91,8 @@ impl<S: Session> CaptureReader<S> {
                 reads::Activity::READ.statements[0],
                 vec![
                     ("focused", u8::from(focus.is_some()).to_string()),
-                    ("owner", focus.map_or("", |f| f.actor.session.id.as_str()).into()),
                     ("request", focus.and_then(|f| f.actor.request.as_ref()).map_or("", |r| r.id.as_str()).into()),
+                    ("text_bytes", reads::logged::SAMPLE_BYTES.to_string()),
                     ("row_limit", (limit + 1).to_string()),
                 ],
             )

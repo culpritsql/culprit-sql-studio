@@ -5,10 +5,13 @@ SELECT hostName() AS node, user, query_id, current_database AS database,
     if(mapContains(ProfileEvents, 'UserTimeMicroseconds') AND mapContains(ProfileEvents, 'SystemTimeMicroseconds'),
        ProfileEvents['UserTimeMicroseconds'] + ProfileEvents['SystemTimeMicroseconds'], NULL) AS cpu_us,
     if(mapContains(ProfileEvents, 'SleepFunctionMicroseconds'), ProfileEvents['SleepFunctionMicroseconds'], NULL) AS slept_us,
-    upper(extract(query, '^(?i)\\s*(OPTIMIZE|BACKUP|CHECK)\\s')) AS maintenance
+    upper(extract(query, '^(?i)\\s*(OPTIMIZE|BACKUP|CHECK)\\s')) AS maintenance,
+    if(notEmpty(client_name), client_name, http_user_agent) AS application,
+    if(notEmpty(client_hostname), client_hostname, toString(initial_address)) AS host,
+    length(query) <= {text_bytes:UInt32} AS statement_complete, if(statement_complete, query, '') AS statement
 FROM system.processes
 WHERE is_initial_query = 1 AND current_database = currentDatabase() AND query_id != queryID()
     AND NOT match(query_id, {culprit_id_pattern:String}) AND NOT startsWith(query, '/* culprit */')
-    AND ({focused:UInt8} = 0 OR (user = {owner:String} AND query_id = {request:String}))
-ORDER BY elapsed DESC, user, query_id
+    AND ({focused:UInt8} = 0 OR query_id = {request:String})
+ORDER BY elapsed DESC, query_id
 LIMIT {row_limit:UInt32}

@@ -1,4 +1,5 @@
-//! Node-local ClickHouse system table records. Source queries omit raw SQL, users and free-form errors.
+//! Node-local ClickHouse system table records. The text of a statement is saved without its values, and no row has the
+//! free text of an error.
 use crate::reads::{self, DeclaredRead, SystemRow, declaration, every_read};
 use chrono::{DateTime, TimeDelta, Utc};
 use culprit_model::{

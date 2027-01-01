@@ -61,13 +61,13 @@ fn scoped_captured_blocking_matches_saved_for_each_engine() {
                 "8dea13426fa39b8b6e55e2240bf554730d563dc20ca393c24239011d019bd570",
             ))
         } else if id == culprit_portable_roster::engine_ids::CLICKHOUSE {
-            head.key = clickhouse_running_actor("42", "query-42", "75000000").unwrap();
-            waiter.key = clickhouse_running_actor("43", "query-43", "75000000").unwrap();
+            head.key = clickhouse_running_actor("42", "75000000");
+            waiter.key = clickhouse_running_actor("43", "75000000");
             Some(expected_json(
                 &head.key.session.generation,
-                "8ea98d93b720de6309eb2c413c390f33be194676747aa4454601e24fd7395210",
+                "3c28f1e7479c910a902a33db8b5c435af01cceefec0b81f3a62f2d61baab7616",
                 &waiter.key.session.generation,
-                "8b7fa1e8e6c751f4a8498fa829415391099770f13d27ba3c92acb8c7bab9a08e",
+                "8e787b5e1b7adf6a953459a2d86c3e16c5cd2141ffc54cf5a6052128b2ea2f98",
             ))
         } else {
             None

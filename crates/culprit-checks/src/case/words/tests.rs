@@ -164,6 +164,8 @@ fn a_participant_is_called_by_what_the_server_knows_of_it() {
     let owner = |owner| called(Some(DerivedActor::WaitOwner(owner)));
     let transaction = |kind| owner(ActivityWaitOwner::Transaction { native_id: "902".into(), owner: kind });
     assert_eq!(called(Some(DerivedActor::Activity(key("61")))), "Session 61");
+    let query = ActivityKey::of_a_query(NativeActivityIdentity { id: "61".into(), generation: "1".into() });
+    assert_eq!(called(Some(DerivedActor::Activity(query))), "Query 61");
     assert_eq!(owner(ActivityWaitOwner::Session { id: "62".into(), generation: None }), "Session 62");
     assert_eq!(transaction(TransactionWaitOwner::Active), "Transaction 902");
     assert_eq!(transaction(TransactionWaitOwner::Prepared), "Prepared transaction");

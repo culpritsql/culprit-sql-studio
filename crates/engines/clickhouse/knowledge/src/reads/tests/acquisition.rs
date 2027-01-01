@@ -1019,7 +1019,8 @@ fn poll_reader(script: Script, most: u32) -> CaptureReader<Script> {
 
 fn processes_reply(running: &[ProcessRow]) -> ExpectedQuery {
     let limit = (running.len().max(1) + 1).to_string();
-    let parameters = vec![("focused", "0".into()), ("owner", "".into()), ("request", "".into()), ("row_limit", limit)];
+    let parameters =
+        vec![("focused", "0".into()), ("request", "".into()), ("text_bytes", "4096".into()), ("row_limit", limit)];
     ExpectedQuery::new(Activity::READ.statements[0], parameters, running.to_vec())
 }
 
@@ -1053,8 +1054,8 @@ fn a_question_about_one_request_counts_it_only_if_it_still_runs() {
         let request = asked.actor.request.as_ref().unwrap();
         let parameters = vec![
             ("focused", "1".into()),
-            ("owner", asked.actor.session.id.clone()),
             ("request", request.id.clone()),
+            ("text_bytes", "4096".into()),
             ("row_limit", "2".into()),
         ];
         let processes = ExpectedQuery::new(Activity::READ.statements[0], parameters, processes);

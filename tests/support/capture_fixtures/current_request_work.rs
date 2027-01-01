@@ -241,7 +241,7 @@ pub fn clickhouse_current_request_work_evidence() -> (CollectionDescription, Vec
     header.population = ActivityPopulation::InitialQueriesInCurrentDatabase;
     header.scope = MeasurementScope::Node;
     original.scope = ActivityScopeBasis::SessionDatabase;
-    original.key = clickhouse_running_actor("reader", "client-query", "75000000").unwrap();
+    original.key = clickhouse_running_actor("client-query", "75000000");
     original.statement_identity = clickhouse_running_statement(&original.key);
     original.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
     let focus = focus_from_original(source.clone(), original);
@@ -255,6 +255,7 @@ pub fn clickhouse_current_request_work_evidence() -> (CollectionDescription, Vec
         statement_identity: focus.statement_identity.clone().unwrap(),
         statement: focus.original.statement.clone(),
         observed_at: FROM.into(),
+        client: Default::default(),
         work: RequestCounters {
             elapsed_us: culprit_model::Counter::new(30_000_000),
             read_bytes: culprit_model::Counter::new(9_007_199_254_740_993),

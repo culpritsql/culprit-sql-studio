@@ -402,6 +402,16 @@ pub struct ActivityKey {
     pub transaction: Option<String>,
 }
 impl ActivityKey {
+    /// A query on a server that lists its queries and no sessions. It stands for its session too.
+    pub fn of_a_query(query: NativeActivityIdentity) -> Self {
+        Self { session: query.clone(), request: Some(query), transaction: None }
+    }
+
+    /// Whether the server lists queries and no sessions, so that the ID is the one of the query.
+    pub fn is_a_query(&self) -> bool {
+        self.request.as_ref() == Some(&self.session)
+    }
+
     pub fn is_valid(&self) -> bool {
         self.session.is_valid()
             && self.request.as_ref().is_none_or(NativeActivityIdentity::is_valid)

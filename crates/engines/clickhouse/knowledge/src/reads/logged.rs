@@ -4,7 +4,7 @@ use culprit_model::{
     plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
 };
 
-const SAMPLE_BYTES: usize = 4096;
+pub(super) const SAMPLE_BYTES: usize = 4096;
 /// How a text ends that `log_queries_cut_to_length` has cut or left out.
 const CUT_TEXT: &str = "[(](truncated|removed) [0-9]+ characters[)]$";
 
@@ -18,7 +18,7 @@ pub(super) fn text_without_values(statement: &str, complete: u8, closed: u8) -> 
     saved_text(&statement.replace("?..", "?"), complete, closed)
 }
 
-pub(super) fn logged_client(user: &str, application: &str, host: &str) -> ActivityClient {
+pub(crate) fn logged_client(user: &str, application: &str, host: &str) -> ActivityClient {
     let named = |name: &str| (!name.is_empty()).then(|| ClientName::from(name));
     // The log has an IPv4 address in the form of IPv6, and only zeros if there was no connection.
     let host = host.strip_prefix("::ffff:").unwrap_or(host);
@@ -28,7 +28,7 @@ pub(super) fn logged_client(user: &str, application: &str, host: &str) -> Activi
 
 /// Only a whole text is saved. A part of it would look like another query, and in one that ends within a string nobody
 /// can tell where a value ends.
-pub(super) fn saved_text(sql: &str, complete: u8, closed: u8) -> DefinitionPayload {
+pub(crate) fn saved_text(sql: &str, complete: u8, closed: u8) -> DefinitionPayload {
     let grammar = culprit_clickhouse_portable::PROFILE.grammar;
     let reason = if complete != 1 {
         PayloadUnavailable::Oversized

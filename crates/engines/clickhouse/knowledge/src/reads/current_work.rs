@@ -44,4 +44,10 @@ pub struct ProcessRow {
     pub slept_us: Option<u64>,
     /// The first word of the query, if it names work on the storage itself. Empty for any other.
     pub maintenance: String,
+    /// What the client calls itself.
+    pub application: String,
+    pub host: String,
+    /// Empty if it's too long.
+    pub statement: String,
+    pub statement_complete: u8,
 }

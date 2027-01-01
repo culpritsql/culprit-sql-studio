@@ -698,6 +698,10 @@ fn process() -> ProcessRow {
     let Identity { node, database, .. } = fixture();
     ProcessRow {
         maintenance: String::new(),
+        application: "nightly".into(),
+        host: "::ffff:10.0.0.7".into(),
+        statement: "SELECT count() FROM orders WHERE buyer = 'value of a customer'".into(),
+        statement_complete: 1,
         node,
         database,
         user: "reader".into(),
@@ -770,6 +774,30 @@ fn activity_witness_cannot_bind_a_reused_request_or_restarted_node() {
     assert!(set_back.focused(&point.actor, UNTIL).is_err(), "the clock of the server says that it isn't there yet");
     let restarted = Identity { uptime_s: 1, ..after };
     assert!(ActivityClocks::read(&before, &restarted).is_err());
+}
+
+/// The list has no sessions, and its user can run many queries at a time. So the query has a name of its own, and whoever
+/// sent it stands beside it.
+#[test]
+fn a_running_query_says_who_sent_it_and_shows_its_text_only_if_that_is_whole() {
+    let clocks = ActivityClocks::read(&fixture(), &fixture()).unwrap();
+    let point = |process: ProcessRow| process.activity(&clocks, UNTIL).unwrap();
+    let whole = point(process());
+    let row = whole.clone().into_activity_row::<(), ()>();
+    assert!(row.key.is_a_query() && row.key.session.id == process().query_id);
+    let client = row.client.as_ref().unwrap();
+    let said = [&client.user, &client.application, &client.host].map(|name| name.as_ref().unwrap().to_string());
+    assert_eq!(said, ["reader", "nightly", "10.0.0.7"]);
+    let text = row.statement.whole_text().unwrap();
+    assert!(text.starts_with("SELECT count() FROM orders") && !text.contains("value of a customer"), "{text}");
+    let cut = ProcessRow { statement: String::new(), statement_complete: 0, ..process() };
+    assert_eq!(point(cut).statement, DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized });
+
+    let secret = ProcessRow { user: "password=hunter2".into(), application: "password=hunter2".into(), ..process() };
+    let mut shared = point(secret);
+    shared.redact_for_sharing().unwrap();
+    assert!(shared.is_valid());
+    assert!(!serde_json::to_string(&shared).unwrap().contains("hunter2"));
 }
 
 #[test]
