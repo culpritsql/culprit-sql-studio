@@ -22,16 +22,7 @@ impl DefinitionIdentity for DefinitionKind {
         source_of(self)
     }
     fn object_type(self) -> &'static str {
-        match self {
-            Self::Columns => "column",
-            Self::ForeignKeys => "foreign-key",
-            Self::Checks | Self::UnvalidatedChecks => "check-constraint",
-            Self::UnvalidatedConstraints => "constraint",
-            Self::Objects => "relation",
-            Self::Triggers => "trigger",
-            Self::Partitions => "partition",
-            Self::Statistics => "column-statistics",
-        }
+        object_type_of(self)
     }
 }
 
@@ -46,6 +37,20 @@ pub const fn source_of(kind: DefinitionKind) -> &'static str {
         DefinitionKind::Objects | DefinitionKind::Partitions => "pg_class",
         DefinitionKind::Triggers => "pg_trigger",
         DefinitionKind::Statistics => "pg_stats",
+    }
+}
+
+/// What a saved row calls an object of this kind.
+pub const fn object_type_of(kind: DefinitionKind) -> &'static str {
+    match kind {
+        DefinitionKind::Columns => "column",
+        DefinitionKind::ForeignKeys => "foreign-key",
+        DefinitionKind::Checks | DefinitionKind::UnvalidatedChecks => "check-constraint",
+        DefinitionKind::UnvalidatedConstraints => "constraint",
+        DefinitionKind::Objects => "relation",
+        DefinitionKind::Triggers => "trigger",
+        DefinitionKind::Partitions => "partition",
+        DefinitionKind::Statistics => "column-statistics",
     }
 }
 
