@@ -49,7 +49,8 @@ impl<'a, R: NoticeRead> OneNode<'a, R> {
         self.refused()
     }
 
-    fn refused(&self) -> Result<()> {
+    /// Why it doesn't go on without another login.
+    pub(crate) fn refused(&self) -> Result<()> {
         if !self.interrupted() {
             return Ok(());
         }

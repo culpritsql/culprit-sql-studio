@@ -1,9 +1,9 @@
 //! The typed output of a database scan before the host attaches its analyzed plans.
 use culprit_model::catalog::IndexUsageScope;
 use culprit_model::{DatabaseLocation, Result, SnapshotBase, waits::ActivityHistory};
-use culprit_protocol::CollectionStop;
+use culprit_protocol::{CollectionStop, saved_scan::ObservedFact};
 
-use crate::catalog_scan::DocdbStorage;
+use crate::{catalog_scan::DocdbStorage, reads::OwnRow};
 use culprit_yugabyte_portable::reports::{NodeResources, TerminationHistory};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -42,6 +42,8 @@ pub struct ScanFacts {
     pub node_resources: Option<NodeResources>,
     pub activity: Option<ActivityHistory>,
     pub terminations: Option<TerminationHistory>,
+    /// The rows that a check looks at as they are, each with its place in the scan.
+    pub checked: Vec<ObservedFact<OwnRow>>,
 }
 
 pub struct YugabyteAcquisition {

@@ -721,6 +721,16 @@ impl ScanDriver for Planner {
     fn plan_deadline(&self) -> Instant {
         Instant::now()
     }
+    fn deadline_in(&self, _: Duration) -> Instant {
+        unreachable!("only the lists of a check have such a deadline")
+    }
+    async fn read_list(
+        &self,
+        _: &mut impl NoticeRead,
+        _: PageRead,
+    ) -> Result<(Vec<super::OwnRow>, culprit_model::StateSourceCoverage)> {
+        unreachable!("only plans are read here")
+    }
     async fn estimate(&self, _: &str) -> Result<crate::plan_capture::YugabytePlan> {
         Err(culprit_model::Error::new(culprit_model::ErrorCode::QueryFailed, "fixture"))
     }
