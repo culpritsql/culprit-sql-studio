@@ -1,6 +1,6 @@
 //! What a row of a read says about itself, and how the host asks a row whose type it doesn't know.
 use crate::{DefinitionContentKind, DefinitionFields, redact::FactShareDisposition};
-use culprit_model::{GrammarProfile, MeasurementScope, Result, plan::DefinitionPayload};
+use culprit_model::{GrammarProfile, MeasurementScope, Result, plan::DefinitionPayload, redact::HiddenValues};
 use std::any::Any;
 
 /// One row of a capture. A row that holds a request is one for every request type of a host.
@@ -56,10 +56,12 @@ pub struct NestedTexts<Row> {
 }
 
 /// Who sees the rows outside the archive.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug)]
 pub enum Shared {
     /// Nobody. A report that is given away has what a check or a section made of them.
     Never,
+    /// Everybody, once this has hidden what nobody else may see. It gets the row itself, and says what becomes of it.
+    AfterHiding(fn(&mut dyn Any, &mut HiddenValues) -> FactShareDisposition),
 }
 
 /// A declared row without its type, for the places that hold one of any read.
@@ -67,7 +69,8 @@ pub trait AnyRow {
     fn row_key(&self) -> Result<String>;
     fn is_valid_row(&self) -> bool;
     fn scope(&self) -> MeasurementScope;
-    fn disposition(&self) -> FactShareDisposition;
+    /// Hides what a shared report may not show, and says what becomes of the row there.
+    fn share(&mut self, hidden: &mut HiddenValues) -> FactShareDisposition;
     fn record_texts<'a>(&'a self, fields: &mut DefinitionFields<'a, '_>);
     fn mask_texts(&mut self, grammar: &GrammarProfile);
     fn as_any(&self) -> &dyn Any;
@@ -90,9 +93,10 @@ impl<Row: ReadRow> AnyRow for Row {
         Row::SCOPE(self)
     }
 
-    fn disposition(&self) -> FactShareDisposition {
+    fn share(&mut self, hidden: &mut HiddenValues) -> FactShareDisposition {
         match Row::SHARED {
             Shared::Never => FactShareDisposition::OutsideSnapshot,
+            Shared::AfterHiding(hide) => hide(self, hidden),
         }
     }
 

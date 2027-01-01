@@ -190,11 +190,18 @@ impl Source {
         delivers: &[],
         needs: &[],
     };
+    /// What [`Self::reads`] is for a source whose name already says what it reads. Every language says it with that name, so
+    /// such a source needs no message of its own.
+    pub const BY_NAME: crate::i18n::CatalogKey<'static> = crate::catalog_key!("model.source.by_name");
+
     pub fn description(&self) -> String {
-        crate::i18n::t(self.reads, &[])
+        self.reads_message().render()
     }
 
     fn reads_message(&self) -> crate::i18n::Message {
+        if self.reads == Self::BY_NAME {
+            return crate::message!("model.source.by_name", source = crate::i18n::MessageValue::name(self.name));
+        }
         crate::i18n::Message::catalog(self.reads, &[])
     }
 
@@ -354,6 +361,23 @@ impl Coverage {
         let reason = reason.into();
         self.note(source.name, reason.clone());
         self.recorded(source, SourceState::Partial, reason);
+    }
+
+    /// How a source ended that a read describes as a saved capture has it. The scan names a missing right once for all its
+    /// sources, so the right goes there and not into the words of this one.
+    pub fn captured(&mut self, source: &Source, read: &StateSourceCoverage, rows: usize) -> crate::Result<()> {
+        let SourceOutcome { state, reason, .. } = read_outcome(read, rows, true)?;
+        let right = read.missing_right.as_ref().map(|right| match right {
+            MissingRight::Named { rights } if *right != MissingRight::named(source.needs) => {
+                RefusedRight::Said(rights.clone())
+            }
+            _ => RefusedRight::Declared(source.needs),
+        });
+        match right.filter(RefusedRight::has_a_name) {
+            Some(right) => drop(self.source_closed(source, state, right)),
+            None => self.recorded(source, state, reason.map(|reason| reason.message())),
+        }
+        Ok(())
     }
 
     /// The source delivered useful data, and this error kept the rest of it. `needs` is what a login needs for that rest.
@@ -2462,6 +2486,44 @@ mod tests {
             !without(0, 0, 0).is_valid() && !without(5, 5, 0).is_valid(),
             "at least one row, and no more than there are"
         );
+    }
+
+    #[test]
+    fn a_source_read_as_a_capture_ends_as_the_capture_did_and_names_a_right_only_once() {
+        const NEEDS: &[DeclaredRight] = &[DeclaredRight { right: "VIEW DATABASE STATE", on: &[], every_row: None }];
+        let source = Source {
+            name: "fixture",
+            reads: crate::catalog_key!("evidence.incomplete_coverage"),
+            delivers: &[],
+            needs: NEEDS,
+        };
+        let ended = |read: StateSourceCoverage, rows| {
+            let mut coverage = Coverage::default();
+            coverage.captured(&source, &read, rows).map(|()| coverage.outcomes().remove(0))
+        };
+        let collected = ended(StateSourceCoverage::observed("fixture".into(), 2, true), 2).unwrap();
+        assert_eq!((collected.state, collected.reason), (SourceState::Collected, None));
+        assert_eq!(
+            ended(StateSourceCoverage::observed("fixture".into(), 2, false), 2).unwrap().state,
+            SourceState::Partial
+        );
+        assert_eq!(
+            ended(StateSourceCoverage::not_applicable("fixture".into()), 0).unwrap().state,
+            SourceState::NotApplicable
+        );
+
+        let refused = |rights| {
+            let read = StateSourceCoverage::unavailable("fixture".into(), crate::ErrorCode::PermissionDenied, None);
+            ended(StateSourceCoverage { missing_right: Some(rights), ..read }, 0).unwrap()
+        };
+        let declared = refused(MissingRight::named(NEEDS));
+        assert_eq!(declared.state, SourceState::Unavailable);
+        let another = refused(MissingRight::Named { rights: vec!["SELECT on msdb.dbo.suspect_pages".into()] });
+        let said = another.reason.unwrap().to_string();
+        assert!(said.contains("SELECT on msdb.dbo.suspect_pages"), "{said}");
+        assert!(!declared.reason.unwrap().to_string().contains("msdb"));
+        // More rows than the capture says it has.
+        assert!(ended(StateSourceCoverage::observed("fixture".into(), 1, true), 2).is_err());
     }
 
     #[test]

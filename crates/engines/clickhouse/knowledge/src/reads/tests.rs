@@ -1,27 +1,72 @@
 use std::collections::BTreeSet;
 
 use culprit_model::{
-    EngineId, Error, ErrorCode, MissingRight, Roster, SourceContinuity, SourceOutcome, SourceState,
+    EngineId, Error, ErrorCode, MissingRight, Roster, SourceContinuity, SourceId, SourceOutcome, SourceState,
     StateSourceCoverage, UtcInstant,
     coverage::{SourcePart, WhyPartial},
     identity::{ActivityScopeBasis, FocusedRequestBinding},
     plan::{DefinitionPayload, PayloadUnavailable},
 };
 use culprit_protocol::{
-    CapturedRead, CollectionDescriptionFields, CollectionTarget, ObservationFrame, Sample, SourcePartition,
+    CapturedRead, CollectionBudget, CollectionDescriptionFields, CollectionStop, CollectionTarget, ObservationFrame,
+    Sample, SourcePartition, activity::MOST_SESSIONS,
 };
 
-use super::*;
-use crate::health;
+use super::{
+    current_work::ProcessRow,
+    declaration::{Question, ReadBy, SystemRead},
+    distributed_regressions::DistributedRegressions,
+    distribution_queue::DistributionQueue,
+    execution::{ExecutionRow, RecordedExecution},
+    execution_pressure::ExecutionPressure,
+    failures::{FailureRow, Failures},
+    live::LiveProcessRow,
+    node_minutes::NodeMinutes,
+    node_statements::{NodeStatementRow, NodeStatements},
+    plan_comparison::*,
+    query_families::*,
+    query_log::TimelineRow,
+    replicas::Replicas,
+    running_statements::RunningStatements,
+    sending_stops::{SendingStopRow, SendingStops},
+    worker_pool::WorkerPool,
+    *,
+};
+use crate::{evidence::*, health};
 use culprit_model::reports::dashboard::TileStatus;
 
 mod acquisition;
+mod examples;
 mod measured_cost;
+#[ts_rs::writer]
+mod texts;
+/// `dev/shared_check_trial.py --of captured_read_trial/clickhouse` counts the edits of a new read and compiles nothing. So
+/// its read is compiled here.
+#[path = "../../../../../../dev/captured_read_trial/clickhouse/read.rs"]
+mod trial;
 
-const FROM: &str = "2026-01-02T03:04:00.000000Z";
+pub(crate) const FROM: &str = "2026-01-02T03:04:00.000000Z";
 const UNTIL: &str = "2026-01-02T03:04:02.000000Z";
 
-fn fixture() -> Identity {
+/// The rows that a server would send for this read, before anything is made of them.
+pub(crate) fn example<R: SystemRead>() -> Vec<R::Sent> {
+    serde_json::from_str(R::EXAMPLE).unwrap()
+}
+
+/// Every statement of the table, with those that no capture sends.
+fn whole_table() -> Vec<Read> {
+    macro_rules! listed {
+        (
+            scan { $($scan:ty;)* }
+            poll { $($poll:ty;)* }
+            saved { $($read:ty => $variant:ident($($row:ident)::+);)* }
+            computed { $($computed:tt)* }
+        ) => { vec![$(<$scan>::READ,)* $(<$poll>::READ,)* $(<$read>::READ,)*] };
+    }
+    every_read! { listed }
+}
+
+pub(crate) fn fixture() -> Identity {
     Identity {
         node: "node".into(),
         database: "demo".into(),
@@ -34,11 +79,11 @@ fn fixture() -> Identity {
     }
 }
 
-fn roster() -> Roster {
+pub(crate) fn roster() -> Roster {
     Roster::new([&culprit_clickhouse_portable::PROFILE], &[]).unwrap()
 }
 
-fn saved(
+pub(crate) fn saved(
     target: CollectionTarget,
     partition: SourcePartition,
     scope: ReadScope,
@@ -86,6 +131,31 @@ fn database_capture(point: ClickHouseObservation) -> CapturedRead<Operational> {
     )
 }
 
+pub(crate) fn request_at(started_us: i64) -> ClickHouseRequestIdentity {
+    ClickHouseRequestIdentity {
+        node: "node".into(),
+        database: "demo".into(),
+        query_id: "query-1".into(),
+        started_us,
+        ended_us: started_us + 10_000,
+    }
+}
+
+pub(crate) fn request() -> ClickHouseRequestIdentity {
+    request_at(1_767_322_900_000_000)
+}
+
+/// A question about [`request`], which wrote into a table.
+pub(crate) fn recorded_insert() -> ClickHouseInvestigation {
+    ClickHouseInvestigation {
+        target: fixture().target("localhost", 8123),
+        request: request(),
+        mentioned: None,
+        table: Some("events".into()),
+        earlier_request: None,
+    }
+}
+
 fn node_minute(minute: i64, cpu: Option<f64>) -> ClickHouseNodeMinute {
     ClickHouseNodeMinute {
         node: "node".into(),
@@ -102,7 +172,7 @@ fn node_minute(minute: i64, cpu: Option<f64>) -> ClickHouseNodeMinute {
     }
 }
 
-fn replica(queue_size: u64) -> ClickHouseReplica {
+pub(crate) fn replica(queue_size: u64) -> ClickHouseReplica {
     ClickHouseReplica {
         node: "node".into(),
         database: "demo".into(),
@@ -138,71 +208,87 @@ fn a_question_about_one_query_fits_between_two_polls() {
 #[test]
 fn inventory_and_recipes_are_derived_from_the_same_reads() {
     let all: Vec<_> = SOURCES.iter().map(|source| source.name).collect();
-    assert_eq!(READS.len(), 32);
-    assert_eq!(all.len(), READS.len() + 1);
+    let reads = whole_table();
+    assert_eq!(all.len(), reads.len(), "the poll has no source of a scan, and the timings of the disks no read");
     assert_eq!(DISK_TIMINGS.needs, ActivityMinutes::READ.source.needs);
     assert_eq!(all.iter().collect::<BTreeSet<_>>().len(), all.len());
     assert_eq!(&all[..4], ["tables", "columns", "workload", "system.query_log.timeline"]);
-    assert_eq!(&all[READS.len() - 1..], ["system.query_log.families", culprit_model::coverage::sources::FILE_LATENCY]);
-    assert_eq!(OBSERVATION_SOURCES.len(), 28);
-    assert!(OBSERVATION_SOURCES.iter().all(|(_, source)| all.contains(source)));
-    assert!(READS.iter().all(|read| read.source_id().is_ok() && read.budget().validate().is_ok()));
+    assert_eq!(all.last(), Some(&culprit_model::coverage::sources::FILE_LATENCY));
+    let observed: BTreeSet<_> = OBSERVATION_SOURCES.iter().map(|(_, source)| *source).collect();
+    assert_eq!(observed, SAVED_READS.iter().map(|saved| saved.read.source.name).collect(), "what a capture saves");
+    assert!(reads.iter().all(|read| SourceId::parse(read.source.name).is_ok()));
     let recipes: Vec<_> = recipes().collect();
     assert!(recipes.iter().flat_map(Recipe::templates).all(|sql| sql.starts_with("/* culprit */")));
     let [poll, question] = [2, 3].map(|at: usize| recipes[at].templates().collect::<Vec<_>>());
     assert_eq!(poll, [IDENTITY_SQL, Activity::READ.statements[0], PROCESS_POLICY_SQL]);
     assert_eq!(question, [IDENTITY_SQL, Activity::READ.statements[0]]);
     assert_ne!(Activity::READ.statements[0], LiveProcesses::READ.statements[0]);
+    // Each list may be as long as its line in the table says. Nobody asks about old parts and about an earlier execution at
+    // once, and a node has a quarter of an hour of minutes with up to three troubles.
+    let whole = |at: usize| recipes[at].reads().iter().map(|read| read.row_limit).sum::<u32>();
+    let followup = whole(1) - PlanComparison::READ.row_limit;
+    let node = whole(4) - NodeMinutes::READ.row_limit + 15 + 3;
     assert_eq!(
-        recipes.iter().map(|recipe| (recipe.id, recipe.version, recipe.budget.max_snapshot_rows)).collect::<Vec<_>>(),
+        recipes.iter().map(|recipe| (recipe.id, recipe.budget.max_snapshot_rows)).collect::<Vec<_>>(),
         [
-            ("clickhouse.operational", 8, 2176),
-            ("clickhouse.recorded-execution", 7, 273),
-            ("clickhouse.activity", 1, MOST_SESSIONS),
-            ("clickhouse.current-request-work", 1, 1),
-            ("clickhouse.node-health", 3, 35),
+            ("clickhouse.operational", whole(0)),
+            ("clickhouse.recorded-execution", followup),
+            ("clickhouse.activity", MOST_SESSIONS),
+            ("clickhouse.current-request-work", 1),
+            ("clickhouse.node-health", node),
         ]
     );
-    let ordered: Vec<_> = recipes[0].reads().map(|read| read.source.name).collect();
-    assert_eq!(ordered.len(), 19);
-    assert_eq!(ordered[..17], scan_health_reads().map(|read| read.source.name).collect::<Vec<_>>());
-    assert_eq!(
-        &ordered[..5],
-        [
-            "system.asynchronous_metric_log",
-            "system.metric_log",
-            "system.disks",
-            "system.part_log.minutes",
-            "system.query_log.exceptions",
-        ]
-    );
-    assert_eq!(ordered[17..], [source_id::CLICKHOUSE_SENDING_STOPS, source_id::CLICKHOUSE_QUERY_FAMILIES]);
+    // Each version comes from the reads, so no two groups share one. The other two recipes send the same single read.
+    let versions = [0, 1, 4, 2, 3].map(|at: usize| recipes[at].version);
+    assert_eq!(versions[..3].iter().collect::<BTreeSet<_>>().len(), 3);
+    assert_eq!(versions[3..], [1, 1]);
+    let ordered: Vec<_> = recipes[0].reads().iter().map(|read| read.source.name).collect();
+    // A scan reads the same in the same order, and also what still waits for its approval. Two reads only explain an incident.
+    let of_a_scan = asked_by_a_scan();
+    let in_both = |one: &[&'static str], other: &[&str]| -> Vec<_> {
+        one.iter().copied().filter(|name| other.contains(name)).collect()
+    };
+    assert_eq!(in_both(&ordered, &of_a_scan), in_both(&of_a_scan, &ordered));
+    for read in [SendingStops::READ, QueryFamilies::READ] {
+        let name = read.source.name;
+        assert!(ordered.contains(&name) && !of_a_scan.contains(&name), "{name}");
+    }
+    // A capture that may not send all of them loses the last ones.
+    let early = [
+        "system.asynchronous_metric_log",
+        "system.metric_log",
+        "system.disks",
+        "system.part_log.minutes",
+        "system.query_log.exceptions",
+        "system.parts",
+    ];
+    assert_eq!(in_both(&ordered, &early), early);
 }
 
 /// The log counts the table functions of a query as a database of their own, and loading from `s3()` is work on this one.
 const ONLY_THIS_DATABASE: &str =
     "has(databases, currentDatabase()) AND length(databases) = 1 + has(databases, '_table_function')";
 
+/// The system tables that a statement reads, as often as it names them.
+fn tables_of(sql: &str) -> impl Iterator<Item = &str> {
+    sql.split("FROM system.")
+        .skip(1)
+        .map(|rest| rest.split(|end: char| end != '_' && !end.is_alphanumeric()).next().unwrap())
+}
+
 #[test]
 fn every_list_of_this_databases_queries_has_those_with_a_table_function() {
     let sources = |has: fn(&str) -> bool| -> BTreeSet<_> {
-        let such = READS.iter().filter(|read| read.statements.iter().any(|sql| has(sql)));
+        let such = whole_table().into_iter().filter(|read| read.statements.iter().any(|sql| has(sql)));
         such.map(|read| read.source.name).collect()
     };
     let asked_by_name = "system.query_log.execution";
     let of_every_database = "system.query_log.node-statements";
+    // It names its table in its own text, and the log has no database for it.
+    let by_its_text = "system.query_log.sending-stops";
     assert_eq!(
-        sources(|sql| sql.contains(ONLY_THIS_DATABASE)),
-        BTreeSet::from([
-            "workload",
-            "system.query_log.timeline",
-            "system.query_log.exceptions",
-            "system.query_log.workers",
-            "system.query_log.distributed-regressions",
-            "system.query_log.execution-pressure",
-            "system.query_log.plan-comparison",
-            "system.query_log.families",
-        ])
+        sources(|sql| tables_of(sql).any(|table| table == "query_log") && !sql.contains(ONLY_THIS_DATABASE)),
+        BTreeSet::from([asked_by_name, of_every_database, by_its_text])
     );
     // No other statement may go by the databases of a query in its own way.
     assert_eq!(
@@ -215,17 +301,31 @@ fn every_list_of_this_databases_queries_has_those_with_a_table_function() {
 /// of a replica with 100,000 tasks fits into the memory of a read once and not twice.
 #[test]
 fn a_read_of_a_state_names_each_table_once() {
-    let of_a_state = READS.iter().filter(|read| read.reach == Reach::STATE);
+    let of_a_state = whole_table().into_iter().filter(|read| read.reach == Reach::STATE);
     for sql in of_a_state.flat_map(|read| read.statements) {
-        let tables = sql.split("FROM system.").skip(1).map(|rest| rest.split_whitespace().next().unwrap());
         let mut once = BTreeSet::new();
-        assert!(tables.into_iter().all(|table| once.insert(table)), "{sql}");
+        assert!(tables_of(sql).all(|table| once.insert(table)), "{sql}");
     }
+}
+
+/// The sources of the health check, in the order in which a scan reads them.
+fn asked_by_a_scan() -> Vec<&'static str> {
+    scan::reads_of_a_scan().map(|saved| saved.read.source.name).collect()
+}
+
+/// Workspace refuses a capture that still awaits its check. With that answer the trial would count too few edits.
+#[test]
+fn the_read_of_the_trial_could_be_merged() {
+    use culprit_protocol::saved_scan::RowUse;
+    let read_by = <trial::DetachedParts as SystemRead>::READ_BY;
+    assert!(!matches!(read_by, ReadBy::Rows(RowUse::AwaitsCheck(_))));
+    let columns = examples::columns(<trial::DetachedParts as SystemRead>::RECIPE.statement.sql[0]).0;
+    assert!(columns.into_iter().eq(["database", "node", "parts", "reason", "table"]));
 }
 
 #[test]
 fn a_scan_reads_every_source_that_the_health_check_needs() {
-    let read: Vec<_> = scan_health_reads().map(|read| read.source.name).collect();
+    let read = asked_by_a_scan();
     for source in crate::evidence::CLICKHOUSE_INCIDENT_SOURCES {
         assert!(read.contains(source), "{source}");
     }
@@ -235,22 +335,34 @@ fn a_scan_reads_every_source_that_the_health_check_needs() {
 fn scan_opt_ins_do_not_switch_to_background_reads() {
     // The host accounts for each optional request when the engine declares no satisfying read.
     assert_eq!(SCAN_SOURCES.optional, culprit_protocol::scan_sources::OptionalSources::NONE);
-    let recipes: Vec<_> = recipes().collect();
-    let node: Vec<_> = recipes[4].reads().map(|read| read.source.name).collect();
-    let of_a_trouble = ["system.query_log.node-statements", "system.processes.node-statements"];
-    assert_eq!(
-        node,
-        [&["system.asynchronous_metric_log", "system.metric_log.global-worker-queue"][..], &of_a_trouble].concat()
-    );
-    assert_eq!(Tables::READ.target, Target::Database);
-    assert_eq!(RecordedExecution::READ.target, Target::RecordedRequest);
+    let named = |reads: &mut dyn Iterator<Item = &'static SavedRead>| -> BTreeSet<_> {
+        reads.map(|saved| saved.read.source.name).collect()
+    };
+    let first = named(&mut RecipeKind::NodeHealth.sent_first());
+    assert!(first.is_superset(&["system.asynchronous_metric_log", "system.metric_log.global-worker-queue"].into()));
+    // Whether the node is in trouble decides about these.
+    let of_a_trouble = ["system.query_log.node-statements", "system.processes.node-statements"].into();
+    assert!(named(&mut RecipeKind::NodeHealth.sent()).is_superset(&of_a_trouble) && first.is_disjoint(&of_a_trouble));
+    assert_eq!(RecordedExecution::SAVED.asked_for, [RecipeKind::RecordedExecution]);
 }
 
 /// Every login may ask them, and they list only what it may see.
 const OPEN: [&str; 3] = ["columns", "databases", "tables"];
 /// They leave out the tables of the application that the login may not see.
-const OF_TABLES: [&str; 7] =
-    ["distribution_queue", "merges", "mutations", "parts", "replicas", "replication_queue", "tables"];
+const OF_TABLES: [&str; 12] = [
+    "data_skipping_indices",
+    "detached_parts",
+    "distribution_queue",
+    "merges",
+    "moves",
+    "mutations",
+    "parts",
+    "parts_columns",
+    "projection_parts",
+    "replicas",
+    "replication_queue",
+    "tables",
+];
 
 fn right_to_read(statements: &[&str]) -> String {
     // The columns of a log are visible to whoever may read that log.
@@ -273,7 +385,7 @@ fn right_to_read(statements: &[&str]) -> String {
 
 #[test]
 fn a_source_and_a_recipe_name_the_right_that_opens_what_their_statements_read() {
-    for read in READS.iter().chain([&Activity::READ]) {
+    for read in whole_table() {
         let [right] = read.source.needs else { panic!("{} names {:?}", read.source.name, read.source.needs) };
         assert_eq!(right.right, right_to_read(read.statements), "{}", read.source.name);
     }
@@ -290,7 +402,7 @@ fn a_read_of_a_log_goes_over_no_more_than_the_time_that_it_asks_for() {
     let count =
         |statement: &str, parts: &[&str]| parts.iter().map(|part| statement.matches(part).count()).sum::<usize>();
     for (read, statement) in
-        READS.iter().flat_map(|read| read.statements.iter().map(move |statement| (read, statement)))
+        whole_table().into_iter().flat_map(|read| read.statements.iter().map(move |statement| (read, statement)))
     {
         let logs = statement.split("FROM system.").skip(1).filter_map(|rest| rest.split_whitespace().next());
         let logs = logs.filter(|table| table.ends_with("_log")).count();
@@ -420,100 +532,13 @@ fn shared_node_requires_native_member_and_epoch() {
         ReadScope::Node,
         CLICKHOUSE_NODE_SOURCE,
         vec![point.into()],
-        vec![StateSourceCoverage::collected(source_id::CLICKHOUSE_NODE_MINUTES.into(), 1)],
+        vec![StateSourceCoverage::collected(NodeMinutes::READ.source.name.into(), 1)],
     );
     assert!(check_operational(&read, &read.description.target, &read.description.partition, &roster).is_ok());
     if let SourcePartition::InstanceLocal { epoch, .. } = &mut read.description.partition {
         *epoch = None;
     }
     assert!(check_operational(&read, &read.description.target, &read.description.partition, &roster).is_err());
-}
-
-#[test]
-fn native_row_decoder_checks_the_byte_limit_before_parsing() {
-    let budget = CollectionBudget { page_bytes: 1024, ..Default::default() };
-    let too_large = vec![b' '; 1025];
-    assert_eq!(
-        decode_row::<Replicas>(&too_large, &budget).unwrap_err().detail,
-        CollectionStop::ByteLimit.error().detail
-    );
-}
-
-/// The server names a column that a pattern chose after the function that it applied.
-#[test]
-fn a_replica_says_since_when_it_takes_no_writes_if_its_server_knows() {
-    let read = |time: serde_json::Value| {
-        let mut row = serde_json::to_value(replica(0)).unwrap();
-        row.as_object_mut().unwrap().extend(time.as_object().unwrap().clone());
-        decode_row::<Replicas>(&serde_json::to_vec(&row).unwrap(), &CollectionBudget::default()).unwrap()
-    };
-    let name = "toUnixTimestamp(readonly_start_time)";
-    assert_eq!(read(serde_json::json!({ name: 1_700_000_000 })).readonly_start_seconds, Some(1_700_000_000));
-    assert_eq!(read(serde_json::json!({ name: null })).readonly_start_seconds, None);
-    assert_eq!(read(serde_json::json!({})).readonly_start_seconds, None, "an older server");
-}
-
-#[test]
-fn retained_families_require_one_population_and_unique_families() {
-    let family = |name| ClickHouseQueryFamily {
-        resources: None,
-        node: "node".into(),
-        database: "demo".into(),
-        family: String::from(name),
-        from: "2026-01-02T02:04:00.000000Z".into(),
-        until: FROM.into(),
-        first_seen: "2026-01-02T02:04:00.000000Z".into(),
-        last_seen: "2026-01-02T02:04:00.000000Z".into(),
-        population: ClickHousePopulation { executions: 2, elapsed_ms: 0, families: 2, parts: vec![] },
-        parts: vec![],
-        sample: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
-        executions: 1,
-        failures: 0,
-        elapsed_ms: 0,
-        max_ms: 0,
-        rows_read: 0,
-        bytes_read: 0,
-        rows_returned: 0,
-    };
-    let first = family("1");
-    let other = family("2");
-    let check = |rows| {
-        let read = saved(
-            fixture().target("db.example.test", 8443).into(),
-            SourcePartition::Target,
-            ReadScope::Database,
-            CLICKHOUSE_OPERATIONAL_SOURCE,
-            rows,
-            vec![StateSourceCoverage::collected(source_id::CLICKHOUSE_QUERY_FAMILIES.into(), 2)],
-        );
-        check_operational(&read, &read.description.target, &read.description.partition, &roster()).is_ok()
-    };
-    assert!(check(vec![first.clone().into(), other.clone().into()]));
-    assert!(!check(vec![first.clone().into(), first.clone().into()]));
-    let workload = ClickHouseObservation::project_captured_workload(&[other.clone().into(), first.clone().into()])
-        .unwrap()
-        .unwrap()
-        .workload;
-    let resources = ClickHouseQueryResources { bytes_read: 17, ..Default::default() };
-    let positioned =
-        CapturedWorkload { workload: workload.clone(), resources: [("1".into(), resources.clone())].into() }
-            .into_positioned()
-            .unwrap();
-    assert_eq!(positioned.workload.queries[0].id, "2");
-    assert_eq!(positioned.costs, vec![(1, resources.clone())]);
-    let orphan =
-        CapturedWorkload { workload: workload.clone(), resources: [("different-family".into(), resources)].into() };
-    assert!(orphan.into_positioned().is_err());
-    let mut duplicate = workload;
-    duplicate.queries.push(duplicate.queries[0].clone());
-    assert!(CapturedWorkload { workload: duplicate, resources: Default::default() }.into_positioned().is_err());
-    let without_its_population = ClickHouseQueryFamily { parts: vec![Default::default()], ..other.clone() };
-    assert!(!check(vec![first.clone().into(), without_its_population.into()]));
-    let different = ClickHouseQueryFamily {
-        population: ClickHousePopulation { executions: 3, ..other.population.clone() },
-        ..other
-    };
-    assert!(!check(vec![first.into(), different.into()]));
 }
 
 #[test]
@@ -657,7 +682,7 @@ fn the_recorded_request_must_match_its_typed_focus_before_it_is_interpreted() {
         ReadScope::RecordedRequest { focus: Box::new(focus) },
         CLICKHOUSE_OPERATIONAL_SOURCE,
         vec![point.clone().into()],
-        vec![StateSourceCoverage::collected(source_id::CLICKHOUSE_EXECUTION.into(), 1)],
+        vec![StateSourceCoverage::collected(RecordedExecution::READ.source.name.into(), 1)],
     );
     let check = |read: &CapturedRead<Operational>| {
         check_operational(read, &read.description.target, &read.description.partition, &roster).is_ok()
@@ -788,34 +813,14 @@ fn a_measured_zero_minute_is_present_without_proving_pressure() {
     let pressure = ClickHouseNodePressure::latest(&minutes(Some(0.95)), last, 500);
     assert_eq!(pressure.len(), 1);
     assert_eq!(pressure[0].incident(), Some(ClickHouseIncident::SustainedCpu));
+    let ClickHouseObservation::NodePressure(row) = &pressure[0] else { panic!("the pressure of a node") };
+    assert!(row.is_valid());
+    assert!(!ClickHouseNodePressure { first_minute: row.first_minute + 1, ..row.clone() }.is_valid());
+    assert!(!ClickHouseNodePressure { values: [0.0; 5], ..row.clone() }.is_valid());
     // The node verdict may be shown on a shared-node panel, but never grades this database.
     assert!(health::check::select_cases(None::<&culprit_model::workload::Workload>, &[&pressure[0]]).is_empty());
     assert!(ClickHouseNodePressure::latest(&minutes(Some(0.95))[1..], last, 500).is_empty());
     assert!(ClickHouseNodePressure::latest(&minutes(Some(0.95)), last, 60).is_empty());
-}
-
-#[test]
-fn worker_pool_requires_budget_and_a_full_window_in_the_current_lifetime() {
-    let owner = Identity { observed_at: "invalid clock".into(), ..fixture() };
-    let budget = CollectionBudget { max_queries: IDENTITY_READS + 1, max_snapshot_rows: 1, ..Default::default() };
-    assert!(matches!(
-        worker_pool_admission(&owner, &budget, 1).unwrap(),
-        WorkerPoolAdmission::Skipped(CollectionStop::QueryLimit)
-    ));
-    let budget = CollectionBudget { max_queries: IDENTITY_READS + 2, ..budget };
-    assert!(matches!(
-        worker_pool_admission(&owner, &budget, 1).unwrap(),
-        WorkerPoolAdmission::Skipped(CollectionStop::RowLimit)
-    ));
-    let restarted = Identity { uptime_s: 300, ..fixture() };
-    assert!(matches!(
-        worker_pool_admission(&restarted, &budget, 0).unwrap(),
-        WorkerPoolAdmission::Skipped(CollectionStop::SourceNotReady)
-    ));
-    assert!(matches!(
-        worker_pool_admission(&fixture(), &budget, 0).unwrap(),
-        WorkerPoolAdmission::Ready(body) if body.until_minute == fixture().clock().unwrap().timestamp()
-    ));
 }
 
 #[test]

@@ -3,12 +3,12 @@
 use crate::{
     FrozenBinding, FrozenDomain, FrozenObservation, FrozenSource, HistoryBinding, HistorySource, NativeFrozenCapture,
     NativeHistoryCapture, NativePagedCapture, NativeProfileApproval, NativeProfileGuard, PageBinding, ProfileDomain,
-    ReadBatch, SettingsBinding, SettledSession, SnapshotDomain, SnapshotSource, bind_profiled_source, confirm_shutdown,
-    invalid_source, with_declared_rights,
+    ReadBatch, SettingsBinding, SettledSession, SnapshotDomain, SnapshotSource, WholeRead, bind_profiled_source,
+    confirm_shutdown, invalid_source, read_whole, with_declared_rights,
 };
 use culprit_model::{
     CaptureIdentity, DatabaseIdentity, Engine, EngineId, EngineOwners, ErrorDetail, NativeIdentity, OwnerVisitor,
-    OwnerWalkResult, Result,
+    OwnerWalkResult, Result, StateSourceCoverage,
     coverage::UnplacedAnswer,
     error::{ReadInterval, ReadStep, StoppedRead},
     error_detail::CollectionStop,
@@ -507,6 +507,7 @@ struct ScriptedPaged {
     final_execution: Option<NativeReadContext>,
     alive: Arc<AtomicBool>,
     expire_during_recheck: bool,
+    unchanged: bool,
     block_next: bool,
     account: Option<StoppedRead>,
     shutdown: SourceShutdown,
@@ -521,6 +522,7 @@ impl ScriptedPaged {
             final_execution: Some(context_for("sample", true, UNTIL)),
             alive: Arc::new(AtomicBool::new(true)),
             expire_during_recheck: false,
+            unchanged: true,
             block_next: false,
             account: None,
             shutdown: SourceShutdown::Quiescent,
@@ -563,7 +565,7 @@ impl NativePagedCapture for ScriptedPaged {
             self.alive.store(false, Ordering::Release);
         }
         Ok(SnapshotRecheck {
-            unchanged: true,
+            unchanged: self.unchanged,
             observed_until: UNTIL.into(),
             scopes: vec![SnapshotScope::complete("fixture")],
             execution: self.final_execution.clone().map(Box::new),
@@ -1186,4 +1188,40 @@ async fn a_refusal_at_any_step_of_a_read_names_the_rights_that_the_read_declares
         assert_eq!((source.read_metrics(), source.query_count()), (Some(7), 5));
         assert_eq!(source.stopped_read().unwrap().page, Some(3));
     }
+}
+
+async fn read_all_of(mut reader: ScriptedPaged, budget: &CollectionBudget) -> Result<WholeRead<TestRow>> {
+    let record = |_: &TestDescription, row: TestRow| {
+        Ok(SnapshotRecord { source: row.source.clone(), record: row, complete_scope: true })
+    };
+    read_whole(&mut reader, budget, |header| header.declaration.clone().unwrap(), record).await
+}
+
+#[tokio::test]
+async fn a_whole_read_has_every_page_and_the_coverage_of_a_capture() {
+    let row = |key: &str| TestRow::sample(key, "value");
+    let batches = [
+        Ok(ReadBatch { rows: vec![row("k1"), row("k2"), row("k3")], complete: false }),
+        Ok(ReadBatch { rows: vec![row("k4")], complete: true }),
+    ];
+    let reader = ScriptedPaged::new(batches);
+    let calls = reader.calls.clone();
+    let small_pages = CollectionBudget { page_rows: 2, ..CollectionBudget::default() };
+    let read = read_all_of(reader, &small_pages).await.unwrap();
+    assert_eq!(read.rows, ["k1", "k2", "k3", "k4"].map(row));
+    assert_eq!(read.sources, [StateSourceCoverage::collected("fixture".into(), 4)]);
+    // Whoever opened the reader closes it.
+    assert_eq!(*calls.lock().unwrap(), ["describe", "begin", "next_batch", "next_batch", "recheck"]);
+}
+
+#[tokio::test]
+async fn a_whole_read_of_a_server_that_changed_has_no_rows() {
+    let mut reader = ScriptedPaged::new([Ok(ReadBatch { rows: vec![TestRow::sample("k1", "v1")], complete: true })]);
+    reader.unchanged = false;
+    let error = read_all_of(reader, &CollectionBudget::default()).await.err().unwrap();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
+
+    let refused = ScriptedPaged::new([Err(CollectionStop::TimedOut.error())]);
+    let error = read_all_of(refused, &CollectionBudget::default()).await.err().unwrap();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
 }

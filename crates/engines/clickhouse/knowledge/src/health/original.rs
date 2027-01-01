@@ -3,8 +3,9 @@ use crate::evidence::{
     ClickHouseIncident, ClickHouseInsertFailures, ClickHouseInvestigation, ClickHouseObservation, ClickHouseReplica,
     OperationalSource,
 };
-use crate::reads::source_id::{
-    CLICKHOUSE_NODE_STATEMENTS, CLICKHOUSE_REPLICATION_QUEUE, CLICKHOUSE_RUNNING_STATEMENTS, CLICKHOUSE_SENDING_STOPS,
+use crate::reads::{
+    DeclaredRead, node_statements::NodeStatements, replication_queue::ReplicationQueue,
+    running_statements::RunningStatements, sending_stops::SendingStops,
 };
 use chrono::{DateTime, Utc};
 use culprit_check_kit::{
@@ -193,7 +194,7 @@ pub fn recorded_meaning<'a>(
 /// Why nobody knows which replica the oldest task of a late one comes from, if the read of the queue didn't answer.
 pub fn unread_queue(point: &ClickHouseObservation, sources: &[StateSourceCoverage]) -> Option<Message> {
     let is_late = point.incident() == Some(ClickHouseIncident::ReplicaDelay);
-    let queue = sources.iter().find(|read| is_late && read.source == CLICKHOUSE_REPLICATION_QUEUE)?;
+    let queue = sources.iter().find(|read| is_late && read.source == ReplicationQueue::READ.source.name)?;
     if matches!(queue.stopped, Some(CollectionStop::RowLimit | CollectionStop::ByteLimit)) {
         return Some(culprit_model::message!("provider.clickhouse.queue_too_long"));
     }
@@ -330,14 +331,16 @@ pub fn unread_work(
 ) -> Vec<Message> {
     let asked: &[&str] = match point.stopped_table() {
         Some(_) if !named.is_empty() => &[],
-        Some(_) => &[CLICKHOUSE_SENDING_STOPS],
-        None if point.asks_for_work().is_some() => &[CLICKHOUSE_NODE_STATEMENTS, CLICKHOUSE_RUNNING_STATEMENTS],
+        Some(_) => &[SendingStops::READ.source.name],
+        None if point.asks_for_work().is_some() => {
+            &[NodeStatements::READ.source.name, RunningStatements::READ.source.name]
+        }
         None => &[],
     };
     let of_work = sources.iter().filter(|read| asked.contains(&read.source.as_str()));
     let unread = of_work.filter_map(|read| {
         let has_too_much = matches!(read.stopped, Some(CollectionStop::RowLimit | CollectionStop::ByteLimit));
-        if has_too_much && read.source != CLICKHOUSE_RUNNING_STATEMENTS {
+        if has_too_much && read.source != RunningStatements::READ.source.name {
             return Some(culprit_model::message!("provider.clickhouse.work_too_much"));
         }
         if point.stopped_table().is_some() && read.why_partial == Some(WhyPartial::NotUnderstood) {
@@ -479,8 +482,9 @@ mod tests {
     };
     use crate::evidence::{CLICKHOUSE_NODE_SOURCE, CLICKHOUSE_OPERATIONAL_SOURCE, ClickHouseReplicationTask};
     use crate::own_conditions::ClickhouseConditionFamily;
-    use crate::reads::source_id::{
-        CLICKHOUSE_NODE_STATEMENTS, CLICKHOUSE_RUNNING_STATEMENTS, CLICKHOUSE_SENDING_STOPS,
+    use crate::reads::{
+        DeclaredRead, node_statements::NodeStatements, running_statements::RunningStatements,
+        sending_stops::SendingStops,
     };
     use crate::test_capture::{failed_insert, family, full_disk, node_statement, sending_stop, task_of, writer};
     use culprit_check_kit::own_conditions::ConditionFamily;
@@ -735,18 +739,20 @@ mod tests {
         assert_eq!(who("events"), [(QueryPart::AskedForIt, "deploy".into())]);
         assert!(who("else").is_empty());
         let not_read = |stop: CollectionStop| {
-            let read = StateSourceCoverage::unavailable(CLICKHOUSE_SENDING_STOPS.into(), stop.error().code, Some(stop));
+            let read =
+                StateSourceCoverage::unavailable(SendingStops::READ.source.name.into(), stop.error().code, Some(stop));
             unread_work(&queue("events"), &[], &[read]).iter().map(Message::render).collect::<Vec<_>>()
         };
         assert_eq!(not_read(CollectionStop::TimedOut), [CollectionStop::TimedOut.message().render()]);
         assert_eq!(not_read(CollectionStop::RowLimit), [TOO_BUSY]);
         // Without the whole log, nobody can say that it has no such statement.
         let since = UnreadLog::Before { time: "2026-01-02T03:04:00Z".into() };
-        let part = StateSourceCoverage::collected(CLICKHOUSE_SENDING_STOPS.into(), 0).with_unread_log(Some(since));
+        let part =
+            StateSourceCoverage::collected(SendingStops::READ.source.name.into(), 0).with_unread_log(Some(since));
         let part = [part];
         let said = unread_work(&queue("else"), &[], &part).iter().map(Message::render).collect::<String>();
         assert!(said.contains("Older entries were left out"), "{said}");
-        let part = StateSourceCoverage::collected(CLICKHOUSE_SENDING_STOPS.into(), 0)
+        let part = StateSourceCoverage::collected(SendingStops::READ.source.name.into(), 0)
             .with_part(Some(SourcePart::Because(WhyPartial::NotUnderstood)));
         let part = [part];
         let said = unread_work(&queue("else"), &[], &part).iter().map(Message::render).collect::<Vec<_>>();
@@ -761,30 +767,30 @@ mod tests {
     fn a_node_in_trouble_says_why_it_names_nobody() {
         let read = |source: &str| StateSourceCoverage::collected(source.into(), 0);
         let late = StateSourceCoverage::unavailable(
-            CLICKHOUSE_NODE_STATEMENTS.into(),
+            NodeStatements::READ.source.name.into(),
             CollectionStop::TimedOut.error().code,
             Some(CollectionStop::TimedOut),
         );
         let said = |point: &ClickHouseObservation, sources: &[StateSourceCoverage]| {
             unread_work(point, &[], sources).iter().map(Message::render).collect::<Vec<_>>()
         };
-        let sources = [read("system.metric_log"), late, read(CLICKHOUSE_RUNNING_STATEMENTS)];
+        let sources = [read("system.metric_log"), late, read(RunningStatements::READ.source.name)];
         assert_eq!(said(&busy_workers(), &sources), [CollectionStop::TimedOut.message().render()]);
         assert!(said(&busy_workers(), &sources[2..]).is_empty(), "it was read, and nobody was there");
         assert!(said(&busy_processors(), &sources).is_empty());
         let broken =
-            StateSourceCoverage::unavailable(CLICKHOUSE_RUNNING_STATEMENTS.into(), ErrorCode::QueryFailed, None);
+            StateSourceCoverage::unavailable(RunningStatements::READ.source.name.into(), ErrorCode::QueryFailed, None);
         let why =
             "The server gave no answer for system.processes.node-statements. It could have shown who was at work.";
         assert_eq!(said(&busy_workers(), &[broken]), [why]);
         for limit in [CollectionStop::RowLimit, CollectionStop::ByteLimit] {
             let code = limit.error().code;
-            let refused = StateSourceCoverage::unavailable(CLICKHOUSE_NODE_STATEMENTS.into(), code, Some(limit));
+            let refused = StateSourceCoverage::unavailable(NodeStatements::READ.source.name.into(), code, Some(limit));
             assert_eq!(said(&busy_workers(), &[refused]), [TOO_BUSY]);
         }
         // The statements of the last minute can be others than those of all five.
         let since = UnreadLog::Before { time: "2026-01-02T03:04:00Z".into() };
-        let minute = read(CLICKHOUSE_NODE_STATEMENTS).with_unread_log(Some(since));
+        let minute = read(NodeStatements::READ.source.name).with_unread_log(Some(since));
         let [since] = &said(&busy_workers(), &[minute])[..] else { panic!("one reason") };
         assert!(since.contains("since 2026-01-02T03:04:00Z") && since.contains("other statements can have"), "{since}");
     }

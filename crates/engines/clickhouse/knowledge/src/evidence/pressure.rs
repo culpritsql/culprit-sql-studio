@@ -1,11 +1,11 @@
 //! A shared-node warning requires five adjacent, closed native minutes from the current server lifetime.
 use super::*;
-use crate::who;
+use crate::{reads::declaration::RowTime, who};
 use culprit_check_kit::{
     incident_limit::{Extent, IncidentLimit},
     named_parts::Names,
 };
-use culprit_model::{Severity, derived_diagnosis::DerivedPartKind, message};
+use culprit_model::{Severity, derived_diagnosis::DerivedPartKind, hide_secrets, message, redact::HiddenValues};
 use culprit_protocol::{
     derived_diagnosis::responsibility::{PartEvidence, PartName},
     diagnostic_revision::{AfterRestart, IncidentRecovery, TroubleOf},
@@ -28,6 +28,8 @@ pub enum ClickHousePressureMetric {
     ReplicatedMergeQueue,
 }
 impl ClickHousePressureMetric {
+    pub(crate) const ALL: [Self; 3] = [Self::QuotaCpu, Self::MemoryHeadroom, Self::ReplicatedMergeQueue];
+
     fn value(self, minute: &ClickHouseNodeMinute) -> Option<f64> {
         match self {
             Self::QuotaCpu => minute.quota_cpu_fraction,
@@ -138,14 +140,18 @@ pub struct ClickHouseNodePressure {
     pub values: [f64; 5],
 }
 impl ClickHouseNodePressure {
-    pub fn latest(minutes: &[ClickHouseObservation], observed_s: i64, uptime_s: u32) -> Vec<ClickHouseObservation> {
+    pub fn latest<'a>(
+        minutes: impl IntoIterator<Item = &'a ClickHouseObservation>,
+        observed_s: i64,
+        uptime_s: u32,
+    ) -> Vec<ClickHouseObservation> {
         let end = observed_s.div_euclid(60) * 60;
         let first = end - MINUTES as i64 * 60;
         if first < observed_s - i64::from(uptime_s) + 1 {
             return vec![];
         }
         let mut series: Vec<_> = minutes
-            .iter()
+            .into_iter()
             .filter_map(|point| match point {
                 ClickHouseObservation::NodeMinute(row) if row.minute >= first && row.minute < end => Some(row),
                 _ => None,
@@ -162,8 +168,7 @@ impl ClickHouseNodePressure {
         {
             return vec![];
         }
-        use ClickHousePressureMetric::*;
-        [QuotaCpu, MemoryHeadroom, ReplicatedMergeQueue]
+        ClickHousePressureMetric::ALL
             .into_iter()
             .filter_map(|metric| {
                 let values: [f64; MINUTES] =
@@ -199,9 +204,6 @@ impl ClickHouseNodePressure {
             Some(at.timestamp().div_euclid(60) * 60) == self.first_minute.checked_add(MINUTES as i64 * 60)
         })
     }
-    pub(super) fn is_valid(&self) -> bool {
-        closed_minute(self.first_minute) && self.metric.exceeds(&self.values)
-    }
     pub fn summary(&self) -> String {
         self.summary_message().render()
     }
@@ -227,5 +229,26 @@ impl ClickHouseNodePressure {
                 recent = self.values[MINUTES - 1]
             ),
         }
+    }
+}
+
+impl SystemRow for ClickHouseNodePressure {
+    const TEXTS: Texts<Self> = Texts::None;
+    const TIME: RowTime<Self> = RowTime::OfTheNode(|row, from, _| row.fits_capture(from));
+    const SHOWN: &'static [&'static str] = &["metric"];
+
+    fn identity(&self) -> NativeIdentity {
+        NativeIdentity::new("clickhouse-node-pressure-v1")
+            .qualified("node", &self.node)
+            .qualified("metric", self.metric.key())
+            .qualified("first_minute", self.first_minute.to_string())
+    }
+
+    fn is_valid(&self) -> bool {
+        closed_minute(self.first_minute) && self.metric.exceeds(&self.values)
+    }
+
+    fn hide(&mut self, _: &mut HiddenValues) {
+        hide_secrets([&mut self.node, &mut self.database]);
     }
 }

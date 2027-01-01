@@ -1,11 +1,12 @@
 //! One saved read of the system tables shared by scan, finding and incident tests.
 
 use crate::evidence::{
-    CLICKHOUSE_OPERATIONAL_SOURCE, ClickHouseDiskSpace, ClickHouseFailure, ClickHouseObservation,
+    CLICKHOUSE_OPERATIONAL_SOURCE, ClickHouseDiskSpace, ClickHouseFailure, ClickHouseObservation, ClickHousePartLimit,
     ClickHouseQueryFamily, ClickHouseQueryResources, ClickhouseFact,
 };
 use culprit_model::{
-    DatabaseIdentity, MeasurementScope, SourceContinuity, StateSourceCoverage, plan::DefinitionPayload,
+    ClientName, DatabaseIdentity, MeasurementScope, SourceContinuity, StateSourceCoverage,
+    plan::{ActivityClient, DefinitionPayload},
 };
 use culprit_protocol::{
     DatasetFields::Operational,
@@ -101,6 +102,22 @@ pub(crate) fn full_disk() -> ClickHouseObservation {
     })
 }
 
+/// A table that is near the number of parts from which on it refuses inserts.
+pub(crate) fn crowded_table() -> ClickHouseObservation {
+    ClickHouseObservation::PartLimit(ClickHousePartLimit {
+        node: "node".into(),
+        database: "demo".into(),
+        observed_us: moment(AT),
+        table: "events".into(),
+        partition_id: "all".into(),
+        active_parts: 2_900,
+        bytes_on_disk: 1 << 30,
+        slows_from: 1_000,
+        refuses_from: 3_000,
+        largest_average_bytes: 1 << 30,
+    })
+}
+
 /// A statement that wrote so much, and one of its runs, whose user has the same name.
 pub(crate) fn writer(id: &str, table: &str, bytes: u64) -> ClickHouseObservation {
     let mut family = serde_json::to_value(family(id, "INSERT INTO events SELECT 1")).unwrap();
@@ -169,4 +186,20 @@ pub(crate) fn saved(rows: &[Row]) -> SavedRead<Infallible> {
         continuity: SourceContinuity::Unverified,
         bare: true,
     }
+}
+
+/// A text whose checksum belongs to another one.
+pub(crate) fn exchanged_text() -> DefinitionPayload {
+    let text = |sql| {
+        serde_json::to_value(DefinitionPayload::sql_with_grammar(sql, culprit_clickhouse_portable::PROFILE.grammar()))
+            .unwrap()
+    };
+    let mut exchanged = text("SELECT 1");
+    exchanged["sha256"] = text("SELECT a FROM b")["sha256"].clone();
+    serde_json::from_value(exchanged).unwrap()
+}
+
+/// A new name is cut, so only a stored one can be longer.
+pub(crate) fn too_long_a_name() -> ActivityClient {
+    serde_json::from_value(serde_json::json!({ "user": "a".repeat(ClientName::MOST_BYTES + 1) })).unwrap()
 }

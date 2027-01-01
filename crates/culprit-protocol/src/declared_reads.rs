@@ -3,6 +3,7 @@
 //! An engine lists its reads in one table, and nothing else names them. Each read declares itself with these types, and
 //! what only its engine knows stands beside them in a type of the engine. Nothing here has a default, so a read that
 //! forgets something doesn't compile.
+mod checked;
 mod facts;
 mod rows;
 #[cfg(any(test, feature = "native-test-support"))]
@@ -10,6 +11,7 @@ pub mod test_support;
 #[cfg(test)]
 mod tests;
 
+pub use checked::{CheckedRow, CheckedRows, count_with_checked, with_checked};
 pub use facts::RowsOfReads;
 pub use rows::{AnyRow, MaskedText, NestedTexts, ReadRow, Shared, Texts};
 
@@ -18,7 +20,7 @@ use crate::{
     recipes::RecipeSubject,
     scan_sources::{ArchiveSources, contains_id},
 };
-use culprit_model::{Result, error::SourceRefusal, i18n::CatalogKey};
+use culprit_model::{Result, error::SourceRefusal, i18n::CatalogKey, plan::digest};
 use std::marker::PhantomData;
 
 /// The name of a read in schedules, logs and incidents. It knows its read, so one recipe can't take what it doesn't say
@@ -126,6 +128,16 @@ impl OnStandby {
             Self::WithoutAPart(words) | Self::Nothing(words) => Some(words),
         }
     }
+}
+
+/// The version of a recipe that sends several reads: a print of their names and versions. So it changes whenever a read is
+/// added, removed or changed, and nobody can forget that. The same reads always give the same number. Nobody may ask which
+/// of two versions is the newer one.
+pub fn version_of_group<'a>(reads: impl IntoIterator<Item = (&'a str, u32)>) -> u32 {
+    let listed: String = reads.into_iter().map(|(name, version)| format!("{name} {version}\n")).collect();
+    let print = digest(listed.as_bytes());
+    // No recipe has the version 0.
+    u32::from_str_radix(&print[..8], 16).map_or(1, |version| version.max(1))
 }
 
 /// What a read of the table says to everybody, without the type of the read.

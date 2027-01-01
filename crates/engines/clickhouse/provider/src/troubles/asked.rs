@@ -2,7 +2,7 @@
 //! the run that a trouble leads to.
 use super::{Answers, MINUTE, ONE_RUN, Scripted, Trouble, troubles};
 use crate::{Capture, CaptureSelection, ClickHouseProvider, OperationalCapture};
-use culprit_clickhouse_knowledge::reads::{DeclaredRead, READS, Reach, RecordedExecution};
+use culprit_clickhouse_knowledge::reads::{DeclaredRead, Reach, SAVED_READS, execution::RecordedExecution};
 use culprit_protocol::{CollectionBudget, CollectionTarget, SourceShutdown, connection::ConnectionSpec};
 use culprit_read::scripted_trouble::{Clock, Moment, Running, ServerTime};
 use std::{collections::BTreeMap, mem, sync::Arc, time::SystemTime};
@@ -27,8 +27,8 @@ async fn asks(trouble: Trouble) -> (Vec<String>, Answers) {
     wrong.extend(running.unknown.all().into_iter().map(|sql| format!("no answer to {sql}")));
     let server = running.server.downcast_ref::<Scripted>().unwrap();
     for (sql, limits) in &*server.limits.lock().unwrap() {
-        let read = READS.iter().find(|read| read.statements.contains(&sql.as_str()));
-        let Reach { rows, bytes, .. } = read.map_or(Reach::STATE, |read| read.reach);
+        let read = SAVED_READS.iter().find(|saved| saved.read.statements.contains(&sql.as_str()));
+        let Reach { rows, bytes, .. } = read.map_or(Reach::STATE, |saved| saved.read.reach);
         if *limits != [rows.to_string(), bytes.to_string()] {
             wrong.push(format!("may read {limits:?} and not {rows} rows and {bytes} bytes: {sql}"));
         }

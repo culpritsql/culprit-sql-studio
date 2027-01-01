@@ -2,15 +2,21 @@ use super::{
     test_support::{Answered, CUSTOMER_VALUE, Decisions, PlayedRow, Promises},
     *,
 };
-use crate::{DefinitionContentKind, DefinitionFields};
+use crate::{
+    DefinitionContentKind, DefinitionFields,
+    redact::FactShareDisposition,
+    saved_scan::{SavedCapture, ScanParts, ScanRead},
+};
 use culprit_model::{
-    ErrorCode, MeasurementScope, Result, Source, SourceState, StateSourceCoverage, catalog_key,
+    CaptureIdentity, ErrorCode, MeasurementScope, Result, Source, SourceState, StateSourceCoverage, catalog_key,
     coverage::{SourcePart, WhyPartial},
     error::SourceRefusal,
     plan::{DefinitionPayload, PayloadUnavailable},
+    redact::HiddenValues,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::{collections::BTreeSet, convert::Infallible};
 
 /// A row whose read makes one mistake. `MISTAKE` says which.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -54,6 +60,26 @@ impl<const MISTAKE: u8> ReadRow for Rule<MISTAKE> {
 enum Fact<const MISTAKE: u8> {
     OfAScan,
     Rule(Box<Rule<MISTAKE>>),
+}
+
+impl CheckedRow for Rule<NONE> {
+    const SOURCE: &'static Source = &source_of("rules");
+
+    fn subject_key(&self) -> String {
+        format!("rule {}", self.name)
+    }
+}
+
+impl CheckedRow for Rule<MASKS_NOTHING> {
+    const SOURCE: &'static Source = &source_of("other rules");
+
+    fn subject_key(&self) -> String {
+        self.name.clone()
+    }
+}
+
+const fn source_of(name: &'static str) -> Source {
+    Source { name, reads: catalog_key!("engine.query_log.source.reads"), delivers: &[], needs: &[] }
 }
 
 struct Rules;
@@ -384,4 +410,127 @@ fn a_source_that_lacks_something_has_to_say_why() {
         let said = promises.broken.iter().zip(wrong).all(|(broken, start)| broken.starts_with(start));
         assert!(said && promises.broken.len() == wrong.len(), "{:?}", promises.broken);
     }
+}
+
+/// Stores and saved captures have these numbers.
+#[test]
+fn the_version_of_a_group_changes_with_every_read_that_comes_goes_or_changes() {
+    let group = [("parts", 1), ("merges", 3)];
+    assert_eq!(version_of_group(group), 568_639_052);
+    let others = [
+        vec![("parts", 2), ("merges", 3)],
+        vec![("parts", 1)],
+        vec![("parts", 1), ("merges", 3), ("replicas", 1)],
+        vec![("parts", 1), ("mutations", 3)],
+        // The sum of the versions is the same as in the group.
+        vec![("parts", 2), ("merges", 2)],
+        vec![("parts", 13)],
+        vec![],
+    ];
+    let versions: BTreeSet<_> = others.iter().map(|reads| version_of_group(reads.iter().copied())).collect();
+    assert_eq!(versions.len(), others.len());
+    assert!(!versions.contains(&version_of_group(group)) && !versions.contains(&0));
+}
+
+/// A row that everybody may see without the customer's number in it.
+#[derive(Debug)]
+struct Partition {
+    table: String,
+    id: String,
+}
+
+impl ReadRow for Partition {
+    const TEXTS: Texts<Self> = Texts::None;
+    const SHARED: Shared = Shared::AfterHiding(|row, hidden| {
+        let Some(partition) = row.downcast_mut::<Self>() else { return FactShareDisposition::OutsideSnapshot };
+        partition.id = hidden.label("partition", &partition.id);
+        FactShareDisposition::Keep
+    });
+    const SCOPE: fn(&Self) -> MeasurementScope = |_| MeasurementScope::Database;
+
+    fn key(&self) -> Result<String> {
+        Ok(format!("{}/{}", self.table, self.id))
+    }
+
+    fn is_valid(&self) -> bool {
+        true
+    }
+}
+
+#[test]
+fn a_shared_report_has_a_row_only_after_its_read_has_hidden_what_nobody_else_may_see() {
+    let mut hidden = HiddenValues::default();
+    let mut partitions = ["events", "orders"].map(|table| Partition { table: table.into(), id: CUSTOMER_VALUE.into() });
+    for partition in &mut partitions {
+        assert!(matches!(AnyRow::share(partition, &mut hidden), FactShareDisposition::Keep));
+    }
+    assert_eq!(
+        partitions.map(|row| (row.table, row.id)),
+        [("events".to_owned(), "[partition]#1".to_owned()), ("orders".to_owned(), "[partition]#1".to_owned()),]
+    );
+    let mut of_nobody = rule::<NONE>("a rule");
+    let shared = of_nobody.read_row_mut().unwrap().share(&mut hidden);
+    assert!(matches!(shared, FactShareDisposition::OutsideSnapshot));
+}
+
+/// What a scan makes of a capture with these rows, if its read says that a check looks at `rows`.
+fn scanned(rows: CheckedRows, facts: &[Fact<NONE>]) -> Result<ScanParts<Fact<NONE>, Infallible>> {
+    let read: ScanRead<Fact<NONE>, (), (), Infallible> = ScanRead::themselves(rows);
+    let ScanRead::Themselves(rows, explain) = read else { unreachable!() };
+    let identity = CaptureIdentity { observation_id: "one".into(), revision: None };
+    explain(
+        rows,
+        &SavedCapture {
+            identity: &identity,
+            source: &(),
+            scope: None,
+            settings: &[],
+            statements: None,
+            before: None,
+            rows: facts.iter().enumerate().collect(),
+            complete: true,
+        },
+    )
+}
+
+#[test]
+fn a_check_gets_each_row_of_a_saved_capture_as_a_scan_reads_it() {
+    let (checked, facts) = (CheckedRows::of::<Rule<NONE>>(), [rule("first"), rule("second")]);
+    let parts = scanned(checked, &facts).unwrap();
+    assert_eq!(parts.about, [("rule first".to_owned(), 0), ("rule second".to_owned(), 1)]);
+    assert_eq!(parts.observed, facts.clone().map(|fact| checked.observed(fact).unwrap()));
+    assert!(parts.observed.iter().all(|row| row.source == "rules" && row.scope == MeasurementScope::Database));
+}
+
+#[test]
+fn a_row_of_another_read_is_no_row_that_the_check_looks_at() {
+    let other = CheckedRows::of::<Rule<MASKS_NOTHING>>();
+    for fact in [rule("first"), Fact::OfAScan] {
+        assert!(other.observed(fact.clone()).is_none());
+        assert!(fact.read_row().is_none_or(|row| other.subject(row).is_none()));
+        assert!(scanned(other, &[fact]).is_err());
+    }
+    let own = CheckedRows::of::<Rule<NONE>>();
+    assert_ne!(other, own);
+    assert_eq!(own.subject(rule::<NONE>("first").read_row().unwrap()).as_deref(), Some("rule first"));
+}
+
+#[test]
+fn an_engine_has_the_source_of_a_checked_read_once() {
+    const RULES: Option<CheckedRows> = Some(CheckedRows::of::<Rule<NONE>>());
+    const OTHER: Option<CheckedRows> = Some(CheckedRows::of::<Rule<MASKS_NOTHING>>());
+    const READS: &[Option<CheckedRows>] = &[None, RULES, OTHER, RULES];
+    const OWN: &[Source] = &[source_of("tables"), source_of("other rules")];
+    const ALL: [Source; count_with_checked(OWN, READS)] = with_checked(OWN, READS);
+    assert_eq!(ALL.map(|source| source.name), ["tables", "other rules", "rules"]);
+}
+
+#[test]
+fn a_checked_row_names_the_source_of_its_read() {
+    let fits = |sources: &'static [&'static str]| {
+        std::panic::catch_unwind(|| CheckedRows::of::<Rule<NONE>>().assert_fits(sources)).is_ok()
+    };
+    assert!(fits(Rules::SOURCES));
+    assert!(!fits(&["tables"]));
+    assert!(!fits(&["rules", "tables"]));
 }

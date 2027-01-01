@@ -18,7 +18,7 @@ fn typed_clickhouse_acquisition_keeps_the_scan_wire_and_checks_the_host_owner() 
     )));
     let expected = serde_json::to_value(&draft).unwrap();
     let sealed = || {
-        let points = observations(&draft).cloned().collect();
+        let points = observations(&draft).map(|point| point.clone().in_a_scan(None).unwrap()).collect();
         let checked = draft.checked_pair().unwrap();
         let mut fields = checked.base().clone().into_fields();
         let workload = fields.workload.take().map(|workload| {
@@ -49,7 +49,7 @@ fn typed_clickhouse_acquisition_keeps_the_scan_wire_and_checks_the_host_owner() 
 #[test]
 fn clickhouse_acquisition_refuses_another_node_of_the_same_database() {
     let draft = clickhouse_demo();
-    let points = observations(&draft).cloned().collect();
+    let points = observations(&draft).map(|point| point.clone().in_a_scan(None).unwrap()).collect();
     let mut fields = draft.checked_pair().unwrap().base().clone().into_fields();
     fields.workload = None;
     let DatabaseLocation::Server { instance, .. } = &mut fields.identity.as_mut().unwrap().location else {

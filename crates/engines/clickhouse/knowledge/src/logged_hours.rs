@@ -2,7 +2,7 @@
 //! full five minutes of them it has all work that finished, and twelve such parts are an hour.
 use crate::{
     evidence::{CLICKHOUSE_OPERATIONAL_SOURCE, ClickHouseLoggedWork, ClickHousePopulationPart, ClickHouseQueryFamily},
-    reads::{HISTORY_MINUTES, Window, instant, source_id::CLICKHOUSE_QUERY_FAMILIES},
+    reads::{DeclaredRead, HISTORY_MINUTES, Window, instant, query_families::QueryFamilies},
 };
 use chrono::{DateTime, TimeDelta, Utc};
 use culprit_check_kit::recorded_statement::{
@@ -44,7 +44,7 @@ static HOURS: CountedSource = CountedSource {
         }),
         _ => Err(DiagnosticInputIneligibility::DatabaseReadOwnerUnavailable),
     },
-    numbers: CountedNumbers::InParts(LoggedParts { log: CLICKHOUSE_QUERY_FAMILIES, of_read: parts_of_read }),
+    numbers: CountedNumbers::InParts(LoggedParts { log: QueryFamilies::READ.source.name, of_read: parts_of_read }),
 };
 
 /// The full parts in a time, by their number since 1970.

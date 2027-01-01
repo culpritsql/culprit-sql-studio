@@ -1,6 +1,6 @@
 use super::*;
 use crate::evidence::ClickHouseIncident;
-use crate::reads::source_id::CLICKHOUSE_REPLICATION_QUEUE;
+use crate::reads::{DeclaredRead, replication_queue::ReplicationQueue};
 use crate::test_capture::{Row, failed_insert, family, node_statement, row, saved, sending_stop, task_of, writer};
 use culprit_check_kit::test_support::saved_conditions;
 use culprit_model::{StateSourceCoverage, finding::QueryPart, i18n::Message};
@@ -58,7 +58,7 @@ fn a_late_replica_says_that_its_queue_was_too_long_to_name_the_source() {
         let rows = [row(of)];
         let mut source = saved(&rows);
         let queue = |stop: CollectionStop| {
-            StateSourceCoverage::unavailable(CLICKHOUSE_REPLICATION_QUEUE.into(), stop.error().code, Some(stop))
+            StateSourceCoverage::unavailable(ReplicationQueue::READ.source.name.into(), stop.error().code, Some(stop))
         };
         source.snapshot.sources.extend(stop.map(queue));
         let views = rows.each_ref().map(|row| Some(RowView { own: Some(&row.fact), row }));

@@ -4,19 +4,20 @@ mod followup;
 mod node;
 
 use crate::evidence::{
-    CLICKHOUSE_NODE_SOURCE, CLICKHOUSE_OPERATIONAL_SOURCE, CLICKHOUSE_PART_CONTEXT_US, CapturedFact,
-    ClickHouseInvestigation, ClickHouseObservation, ClickHouseRequestIdentity, ClickhouseFact,
+    CLICKHOUSE_NODE_SOURCE, CLICKHOUSE_OPERATIONAL_SOURCE, CapturedFact, ClickHouseInvestigation, ClickhouseFact,
 };
 use crate::reads::{
-    self, Availability, CapturedRows, DeclaredRead, Effort, HISTORY_MINUTES, IDENTITY_READS, Identity, QueryFamilies,
-    Read, SendingStops, Session, Window, instant, node_work::NodeWorkRow, scan_health_reads, shown,
+    self, Availability, CapturedRows, DeclaredCapture, DeclaredRead, Effort, HISTORY_MINUTES, IDENTITY_READS, Identity,
+    Read, RecipeKind, SAVED_READS, SavedRead, Session, Window,
+    declaration::{Asked, Question, Recorded, Turn},
+    health::rows_that_stay,
+    instant, shown,
 };
 use culprit_model::{
-    DatabaseIdentity, Error, Result, SharedResourceIdentity, SourceState, StateSourceCoverage, coverage::HiddenRows,
+    DatabaseIdentity, Result, SharedResourceIdentity, SourceState, StateSourceCoverage, coverage::HiddenRows,
     error::Held,
 };
 use culprit_protocol::{CollectionBudget, CollectionStop, CollectionTarget, SourcePartition, SourceShutdown};
-use std::collections::BTreeSet;
 
 pub use activity::{ActivityFocus, ActivityFrame};
 
@@ -68,7 +69,7 @@ impl<S: Session> CaptureReader<S> {
         budget.validate()?;
         // Identity at both ends of capture plus final recheck count against the native query budget.
         let required = match &selection {
-            CaptureSelection::Operational(Some(focus)) => reads::required_queries(focus),
+            CaptureSelection::Operational(Some(focus)) => followup::required_queries(focus),
             CaptureSelection::Activity(None) => IDENTITY_READS + 2,
             _ => IDENTITY_READS + 1,
         };
@@ -90,11 +91,13 @@ impl<S: Session> CaptureReader<S> {
         Identity::read(&self.client).await
     }
 }
+
 #[derive(Default)]
 struct CapturedSamples {
     records: Vec<CapturedFact>,
     sources: Vec<StateSourceCoverage>,
 }
+
 impl CapturedSamples {
     fn add(&mut self, read: &Read, capture: CapturedRows) -> Result<()> {
         self.sources.push(capture.coverage(read));
@@ -104,71 +107,101 @@ impl CapturedSamples {
         Ok(())
     }
 
-    fn skipped(&mut self, read: &Read, stop: CollectionStop) {
-        self.sources.push(Availability::Skipped(stop).coverage(read));
-    }
-
-    fn unavailable(&mut self, client: &impl Session, read: &Read, error: Error) -> Result<()> {
-        let availability = Availability::settled_failure(client.shutdown(), &error, read).ok_or(error)?;
-        self.sources.push(availability.coverage(read));
+    /// Every list keeps what it has if all of them together have no more rows than `most`.
+    fn add_lists(&mut self, lists: Vec<List>, most: u32) -> Result<()> {
+        let lengths: Vec<_> = lists.iter().map(|list| list.rows.as_ref().map_or(0, |list| list.rows.len())).collect();
+        for (List { read, rows }, most) in lists.into_iter().zip(rows_that_stay(&lengths, most as usize)) {
+            match rows {
+                Ok(mut rows) => {
+                    rows.keep(most);
+                    self.add(read, rows)?;
+                }
+                Err(availability) => self.sources.push(availability.coverage(read)),
+            }
+        }
         Ok(())
     }
 }
+
+/// What a capture has from one of its reads.
+struct List {
+    read: &'static Read,
+    rows: RowsOrReason,
+}
+
+/// Its rows, or why it has none.
+type RowsOrReason = std::result::Result<CapturedRows, Availability>;
+
 impl<S: Session> CaptureReader<S> {
-    async fn baseline(
+    /// Ask these reads, one after the other. A list that can't be read takes no other one with it.
+    async fn lists(
         &mut self,
-        owner: &Identity,
-        window: &Window,
-        budget: &CollectionBudget,
-    ) -> Result<CapturedSamples> {
+        reads: impl Iterator<Item = &'static SavedRead>,
+        asked: &Asked<'_>,
+        most: u32,
+    ) -> Result<Vec<List>> {
+        let questions: Vec<_> = reads
+            .map(|saved| (saved, (saved.asks)(asked)))
+            .filter(|(_, question)| !matches!(question, Question::NotAsked))
+            .collect();
+        // The two last looks at the server's identity follow these reads.
+        let last = IDENTITY_READS - 1;
+        let room = self.budget.max_queries.saturating_sub(self.effort.sent() + last) as usize;
+        let mut lists = Vec::with_capacity(questions.len());
+        let mut sent = 0;
+        for (index, (saved, question)) in questions.iter().enumerate() {
+            let later = &questions[index + 1..];
+            let kept = later.iter().filter(|(saved, _)| saved.turn == Turn::Kept).count();
+            let rows = match question {
+                _ if saved.turn != Turn::Kept && sent + kept >= room => {
+                    Err(Availability::Skipped(CollectionStop::QueryLimit))
+                }
+                // A row limit says that the log has too much, so it isn't the reason when nobody asked for an explanation.
+                _ if most == 0 && saved.turn == Turn::Last => Err(Availability::Skipped(CollectionStop::QueryLimit)),
+                _ if most == 0 => Err(Availability::Skipped(CollectionStop::RowLimit)),
+                question => {
+                    if matches!(question, Question::About { .. }) {
+                        sent += 1;
+                        // A second try can't take away what the later reads need.
+                        self.effort.kept = later.len().min(room.saturating_sub(sent)) as u32 + last;
+                    }
+                    let answer = saved.ask(&self.client, asked, question, most, &mut self.effort).await;
+                    match self.settled(&saved.read, answer)? {
+                        Ok(None) => continue,
+                        Ok(Some(answer)) => answer.map_err(Availability::Skipped),
+                        Err(reason) => Err(reason),
+                    }
+                }
+            };
+            lists.push(List { read: &saved.read, rows });
+        }
+        Ok(lists)
+    }
+
+    /// Ask the reads that explain what the others have found.
+    async fn add_explanations(&mut self, out: &mut CapturedSamples, kind: RecipeKind, asked: &Asked<'_>) -> Result<()> {
+        let room = self.budget.max_snapshot_rows.saturating_sub(out.records.len() as u32);
+        let reads = kind.sent().filter(|saved| saved.turn == Turn::Last);
+        let lists = self.lists(reads, &Asked { records: &out.records, ..*asked }, room).await?;
+        out.add_lists(lists, room)
+    }
+
+    async fn baseline(&mut self, owner: &Identity, window: &Window) -> Result<CapturedSamples> {
+        let labels = self.client.endpoint_labels().to_owned();
+        let asked = Asked::about(owner, window, &labels);
+        let most = self.budget.max_snapshot_rows;
         let mut out = CapturedSamples::default();
-        let row_limit = budget.max_snapshot_rows;
-        let reads = scan_health_reads();
-        let available_reads = reads.len().min((budget.max_queries - IDENTITY_READS - 1) as usize);
-        for (index, read) in reads.enumerate() {
-            if index >= available_reads {
-                out.skipped(read, CollectionStop::QueryLimit);
-                continue;
-            }
-            let remaining = row_limit.saturating_sub(out.records.len() as u32);
-            let limit = read.row_limit.min(remaining / (available_reads + 1 - index) as u32);
-            // The other health reads, the statements, and the two last looks at the server's identity.
-            self.effort.kept = (available_reads - index) as u32 + IDENTITY_READS - 1;
-            match read.capture_health(&self.client, owner, window, limit, &mut self.effort).await {
-                Ok(capture) => out.add(read, capture)?,
-                Err(error) => out.unavailable(&self.client, read, error)?,
-            }
-        }
-        let families = QueryFamilies::READ;
-        let remaining = families.row_limit.min(row_limit.saturating_sub(out.records.len() as u32));
-        self.effort.kept = IDENTITY_READS - 1;
-        match QueryFamilies::capture(&self.client, owner, window, remaining, &mut self.effort).await {
-            Ok(capture) => out.add(&families, capture)?,
-            Err(error) => out.unavailable(&self.client, &families, error)?,
-        }
-        self.read_stops(&mut out, owner, row_limit).await?;
+        out.add_lists(self.lists(RecipeKind::Operational.sent_first(), &asked, most).await?, most)?;
+        self.add_explanations(&mut out, RecipeKind::Operational, &asked).await?;
         Ok(out)
     }
 
-    /// Who stopped the queues that don't send their rows. A database without such a queue isn't asked.
-    async fn read_stops(&mut self, out: &mut CapturedSamples, owner: &Identity, row_limit: u32) -> Result<()> {
-        let rows = out.records.iter().filter_map(CapturedFact::observation);
-        let tables: BTreeSet<_> = rows.filter_map(ClickHouseObservation::stopped_table).map(str::to_owned).collect();
-        if tables.is_empty() {
-            return Ok(());
+    /// Why a read has no answer, if the capture can go on without it.
+    fn settled<T>(&self, read: &Read, answer: Result<T>) -> Result<std::result::Result<T, Availability>> {
+        match answer {
+            Ok(answer) => Ok(Ok(answer)),
+            Err(error) => Availability::settled_failure(self.client.shutdown(), &error, read).map(Err).ok_or(error),
         }
-        let read = SendingStops::READ;
-        if !self.effort.has_a_spare(self.effort.kept) {
-            out.skipped(&read, CollectionStop::QueryLimit);
-        } else if out.records.len() + tables.len() > row_limit as usize {
-            out.skipped(&read, CollectionStop::RowLimit);
-        } else {
-            match SendingStops::capture(&self.client, owner, &tables, &mut self.effort).await {
-                Ok(capture) => out.add(&read, capture)?,
-                Err(error) => out.unavailable(&self.client, &read, error)?,
-            }
-        }
-        Ok(())
     }
 }
 
@@ -176,8 +209,9 @@ impl<S: Session> CaptureReader<S> {
     /// One question for all sources whose rows the server leaves out if the login may not see their tables.
     async fn proven(&mut self, mut samples: CapturedSamples, owner: &Identity) -> Result<CapturedSamples> {
         let needs = |source: &StateSourceCoverage| {
-            let read = reads::READS.iter().find(|read| read.source.name == source.source)?;
-            read.source.needs.iter().any(|need| need.every_row.is_some()).then_some(read.source.needs)
+            let saved = SAVED_READS.iter().find(|saved| saved.read.source.name == source.source)?;
+            let needs = saved.read.source.needs;
+            needs.iter().any(|need| need.every_row.is_some()).then_some(needs)
         };
         if !samples.sources.iter().any(|source| source.state != SourceState::Unavailable && needs(source).is_some()) {
             return Ok(samples);
@@ -225,7 +259,7 @@ impl<S: Session> CaptureReader<S> {
         let budget = self.budget.clone();
         let focus = match selection {
             CaptureSelection::Node(node) => {
-                return self.node_health(owner, &node, &budget).await.map(Capture::Operational);
+                return self.node_health(owner, &node).await.map(Capture::Operational);
             }
             CaptureSelection::Activity(focus) => {
                 return self.activity_capture(owner, focus.as_deref(), &budget).await.map(Capture::Activity);
@@ -235,8 +269,8 @@ impl<S: Session> CaptureReader<S> {
         let started = owner.clock()?;
         let window = Window::ending(started, HISTORY_MINUTES)?;
         let samples = match focus.as_deref() {
-            Some(focus) => self.followup(focus, owner, target, &budget).await?,
-            None => self.baseline(owner, &window, &budget).await?,
+            Some(focus) => self.followup(focus, owner, &window, target).await?,
+            None => self.baseline(owner, &window).await?,
         };
         let CapturedSamples { records, sources } = self.proven(samples, owner).await?;
         let after = self.owner().await?;

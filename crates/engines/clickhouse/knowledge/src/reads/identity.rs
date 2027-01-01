@@ -1,5 +1,11 @@
-use super::{IDENTITY_SQL, Identity, SERVER_VERSION_SQL, ServerVersionRow, Session, invalid_response};
+use super::{IDENTITY_SQL, Identity, SERVER_VERSION_SQL, Session, invalid_response};
 use culprit_model::{Result, ServerInfo};
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+struct ServerVersionRow {
+    version: String,
+}
 
 impl Identity {
     pub async fn observed_node(session: &impl Session) -> Result<(culprit_model::SharedResourceIdentity, String)> {

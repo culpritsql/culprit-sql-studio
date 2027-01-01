@@ -1,6 +1,10 @@
 # A shared check, from an empty file to a finding in every front door. Each step is one hand edit.
 # When a step no longer fits the code, move it. When adding a check needs one more edit, add a step.
 # Recorded output isn't a step, because a command rewrites it: the demo reports and the CLI's texts.
+what = "a shared check"
+guards = ["catalog ownership", "stale translations", "source catalogs", "dependency page", "table of reads"]
+# What else CI has that may notice a forgotten step.
+builds = ["message keys", "compiler", "owner's tests", "boundaries"]
 owner = "crates/culprit-checks/"
 # What exists when the work stops halfway: the check's name, rule and wording, with nothing in Core.
 halfway = ["entry", "rule", "module", "message-owner", "english"]

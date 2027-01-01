@@ -1,67 +1,34 @@
 //! What the checks do with each saved capture of ClickHouse, for a scan that runs without a server.
 
-use culprit_check_kit::{SharedCheck, storage::storage_rows};
+use culprit_check_kit::storage::storage_rows;
 use culprit_model::{
-    Capability, MeasurementScope, NativeQueryIdentity, Result, Source as DeclaredSource, SourceOutcome,
-    StateSourceCoverage, UtcInstant, coverage::read_outcome, derived_diagnosis::EvidenceUse,
+    Capability, NativeQueryIdentity, Result, Source as DeclaredSource, SourceOutcome, StateSourceCoverage, UtcInstant,
+    coverage::read_outcome, derived_diagnosis::EvidenceUse, error_detail::DeliveryProblem, locate_error,
 };
 use culprit_protocol::{
     DatasetFields::{self, *},
+    declared_reads::CheckedRows,
     own_rows::{Lends, RowSource, StoredRow},
     saved_catalog::NoSavedCatalog,
     saved_scan::{
-        CaptureSubject, LoggedWork, ObservedFact, OnlyLive, OwnParts, RowUse, RowsBySource, SavedCapture,
-        SavedIndexReads, SavedScans, SavedSource, ScanAnswer, ScanParts, ScanRead, ScanSources, ScanUse, StatementRow,
-        rows_by_source,
+        CaptureSubject, LoggedWork, OnlyLive, OwnParts, RowsBySource, SavedCapture, SavedIndexReads, SavedScans,
+        SavedSource, ScanAnswer, ScanParts, ScanRead, ScanSources, ScanUse, StatementRow,
     },
 };
 use std::convert::Infallible;
 
 use crate::{
-    ClickhouseCheck,
-    disk_space::measured_disk,
     evidence::{
         CapturedWorkload, ClickHouseActivityMinute, ClickHouseObservation, ClickHouseQueryFamily,
-        ClickHouseQueryResources, ClickhouseFact, SCAN_OBSERVATION_SOURCE,
+        ClickHouseQueryResources, ClickhouseFact,
     },
     logged_hours::logged_work,
     own_rows::described,
     reads::{
-        DISK_TIMINGS, DeclaredRead, Operational as SystemTables, RecipeKind, WorkloadLog, qualify_operational, recipes,
-        source_id::*,
+        ActivityMinutes, DISK_TIMINGS, DeclaredRead, Operational as SystemTables, RecipeKind, SAVED_READS, WorkloadLog,
+        qualify_operational, query_families::QueryFamilies,
     },
 };
-
-/// A condition starts from these rows, or they stand beside one.
-const HEALTH: RowUse = RowUse::Judged(&[ClickhouseCheck::ClickhouseHealth.name()]);
-
-const DECIDED: &[(&str, RowUse)] = &[
-    (
-        CLICKHOUSE_ACTIVITY_MINUTES,
-        RowUse::Judged(&[ClickhouseCheck::ClickhouseHealth.name(), SharedCheck::SlowStorage.name()]),
-    ),
-    (CLICKHOUSE_ASYNC_INSERTS, HEALTH),
-    (CLICKHOUSE_DISK_SPACE, RowUse::Judged(&[ClickhouseCheck::DiskSpace.name()])),
-    (CLICKHOUSE_DISTRIBUTED_REGRESSIONS, HEALTH),
-    (CLICKHOUSE_DISTRIBUTION_QUEUE, HEALTH),
-    (CLICKHOUSE_EXECUTION_PRESSURE, HEALTH),
-    (CLICKHOUSE_FAILURES, HEALTH),
-    (CLICKHOUSE_MERGES, HEALTH),
-    (CLICKHOUSE_MUTATIONS, HEALTH),
-    (CLICKHOUSE_NODE_MINUTES, HEALTH),
-    (CLICKHOUSE_NODE_STATEMENTS, HEALTH),
-    (CLICKHOUSE_PARTS, HEALTH),
-    (CLICKHOUSE_PART_LIMITS, RowUse::Judged(&[ClickhouseCheck::PartLimit.name()])),
-    (CLICKHOUSE_PART_MINUTES, HEALTH),
-    (CLICKHOUSE_QUERY_FAMILIES, HEALTH),
-    (CLICKHOUSE_REPLICAS, HEALTH),
-    (CLICKHOUSE_REPLICATION_QUEUE, HEALTH),
-    (CLICKHOUSE_RUNNING_STATEMENTS, HEALTH),
-    (CLICKHOUSE_SENDING_STOPS, HEALTH),
-    (CLICKHOUSE_VIEW_EVENTS, HEALTH),
-    (CLICKHOUSE_WORKER_EXECUTIONS, HEALTH),
-    (CLICKHOUSE_WORKER_POOL_WINDOW, HEALTH),
-];
 
 /// The one part of a scan that only ClickHouse has.
 pub struct ClickhouseParts;
@@ -137,10 +104,9 @@ where
 
     fn rows(source: SavedSource<Infallible>, _: CaptureSubject) -> RowsBySource {
         let SavedSource::Snapshot(Operational) = source else { return RowsBySource::new() };
-        let reads = recipes()
-            .filter(|recipe| matches!(recipe.kind, RecipeKind::Operational | RecipeKind::NodeHealth))
-            .flat_map(|recipe| recipe.reads());
-        rows_by_source(reads.map(|read| read.source.name), DECIDED)
+        let kinds = [RecipeKind::Operational, RecipeKind::NodeHealth];
+        let saved = SAVED_READS.iter().filter(|saved| kinds.iter().any(|kind| saved.asked_for.contains(kind)));
+        saved.map(|saved| (saved.read.source.name, Some(saved.read_by))).collect()
     }
 
     /// Its rows are events and states of one moment. Added up, a failure would be counted twice.
@@ -179,8 +145,9 @@ fn system_tables<Source: RowSource<Row>, Row: StoredRow + Lends<ClickhouseFact>>
     let workload = ClickHouseObservation::project_captured_workload(&points)?;
     parts.workload = workload.map(CapturedWorkload::into_positioned).transpose()?;
     let (mut families, mut logged) = (Vec::new(), Vec::new());
-    for (point, &(row, _)) in points.iter().zip(&capture.rows) {
-        let subjects = point.incident_subject().into_iter().chain(measured_disk(point));
+    for (point, &(row, saved)) in points.iter().zip(&capture.rows) {
+        let itself = checked_subject(checked(saved), point)?;
+        let subjects = point.incident_subject().into_iter().chain(itself);
         parts.about.extend(subjects.map(|subject| (subject, row)));
         if let ClickHouseObservation::QueryFamily(family) = point {
             let id = family.family.clone();
@@ -199,13 +166,22 @@ fn system_tables<Source: RowSource<Row>, Row: StoredRow + Lends<ClickhouseFact>>
     let minutes = points.iter().zip(&capture.rows).filter(|(point, _)| point.activity().is_some());
     let minutes = minutes.flat_map(|(_, &(row, _))| disks.iter().map(move |&file| (row, file)));
     parts.about.extend(storage_rows("", minutes));
-    let observed = points.into_iter().map(|point| ObservedFact {
-        source: SCAN_OBSERVATION_SOURCE,
-        scope: MeasurementScope::Server,
-        fact: ClickhouseFact::Observation(Box::new(point)),
-    });
-    parts.observed = observed.collect();
+    let observed = points.into_iter().zip(&capture.rows).map(|(point, &(_, saved))| point.in_a_scan(checked(saved)));
+    parts.observed = observed.collect::<Result<_>>()?;
     Ok(parts)
+}
+
+/// The rows of the read that this row is from, if a check looks at them as they are.
+fn checked(row: &impl StoredRow) -> Option<CheckedRows> {
+    let source = row.sample().source;
+    SAVED_READS.iter().find(|saved| saved.read.source.name == source.as_str())?.checked
+}
+
+/// What the check names for this row. The row of another read is an error.
+fn checked_subject(checked: Option<CheckedRows>, point: &ClickHouseObservation) -> Result<Option<String>> {
+    let Some(rows) = checked else { return Ok(None) };
+    let foreign = || locate_error!(DeliveryProblem::Integrity.error());
+    rows.subject(point.row()).map(Some).ok_or_else(foreign)
 }
 
 /// `None` for a report that didn't read the log.
@@ -215,7 +191,7 @@ fn work_of_hours<Source: RowSource<Row>, Row: StoredRow>(
     statements: Vec<StatementRow>,
 ) -> Option<LoggedWork> {
     let header = capture.source.operational_header()?;
-    let log = header.sources.iter().find(|read| read.source.as_str() == CLICKHOUSE_QUERY_FAMILIES)?;
+    let log = header.sources.iter().find(|read| read.source.as_str() == QueryFamilies::READ.source.name)?;
     logged_work(&UtcInstant::parse(&header.observed_from).ok()?, log, families, statements)
 }
 
@@ -224,10 +200,11 @@ fn disk_timings<Source: RowSource<Row>, Row: StoredRow>(
     capture: &SavedCapture<'_, ClickhouseFact, Source, Row>,
 ) -> Result<Option<SourceOutcome>> {
     let Some(header) = capture.source.operational_header() else { return Ok(None) };
-    let Some(read) = header.sources.iter().find(|read| read.source.as_str() == CLICKHOUSE_ACTIVITY_MINUTES) else {
+    let Some(read) = header.sources.iter().find(|read| read.source.as_str() == ActivityMinutes::READ.source.name)
+    else {
         return Ok(None);
     };
-    let rows = capture.rows().filter(|row| row.sample().source.as_str() == CLICKHOUSE_ACTIVITY_MINUTES).count();
+    let rows = capture.rows().filter(|row| row.sample().source.as_str() == ActivityMinutes::READ.source.name).count();
     let timings = StateSourceCoverage { source: DISK_TIMINGS.name.into(), ..read.clone() };
     read_outcome(&timings, rows, capture.complete).map(Some)
 }

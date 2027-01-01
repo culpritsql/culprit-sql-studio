@@ -71,9 +71,9 @@ unproven-shared-incidents = 0
 # reason. A new kind comes with a read that runs by itself. The two are the logs of PostgreSQL and of YugabyteDB, which
 # Culprit reads once an operator says where they are.
 unscheduled-incidents = 2
-# Approved reads whose cost nobody can look up. The declaration of each one says so with `Cost::ApprovedUnmeasured` and the
-# reason. PostgreSQL, YugabyteDB, MySQL and MariaDB have none. ClickHouse has one: it has numbers, and on a large server one
-# of its statements takes longer than it may. A new read is measured before it's approved.
+# Approved reads whose cost nobody can look up. The declaration of each one says so with `Cost::ApprovedUnmeasured` or
+# `Approval::WithoutNumbers`, and with the reason. PostgreSQL, YugabyteDB, MySQL and MariaDB have none. ClickHouse has one:
+# it has numbers, and on a large server it takes longer than it may. A new read is measured before it's approved.
 approvals-without-numbers = 20
 # The same for the reads that only Azure answers. No server of our own can say what they cost.
 approvals-only-azure-can-measure = 11

@@ -15,7 +15,6 @@ use culprit_protocol::{
     diagnostic_revision::{AfterRestart, IncidentRecovery, TroubleOf},
 };
 
-pub use crate::reads::source_id::CLICKHOUSE_EXECUTION_PRESSURE as CLICKHOUSE_PRESSURE_SOURCE;
 pub const MIN_PRESSURE_EXECUTION_MS: u64 = 1000;
 const MIN_WAIT_MS: u64 = 1000;
 
@@ -190,24 +189,7 @@ enum PressureUnit {
     Microseconds,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_clickhouse_portable::ID)]
-pub struct ClickHouseExecutionPressure {
-    pub request: ClickHouseRequestIdentity,
-    pub family: String,
-    pub query_duration_ms: u64,
-    pub event: ClickHousePressureEvent,
-    pub value: u64,
-}
 impl ClickHouseExecutionPressure {
-    pub(super) fn is_valid(&self) -> bool {
-        self.request.is_valid()
-            && self.family.parse::<u64>().is_ok_and(|f| f.to_string() == self.family)
-            && self.query_duration_ms >= MIN_PRESSURE_EXECUTION_MS
-            && self.value >= self.event.minimum()
-    }
     pub(super) fn summary_message(&self) -> Message {
         let value = match self.event.unit() {
             PressureUnit::Bytes => MessageValue::Bytes(self.value as f64),

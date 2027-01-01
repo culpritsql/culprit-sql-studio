@@ -2,30 +2,64 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use culprit_model::{
-    Result,
+    Capability, Result, catalog_key,
     i18n::ReportText,
     period::{Period, PeriodStats},
     plan::{DefinitionPayload, PayloadUnavailable},
     workload::{HistoryWording, QueryTrend, Timeline, TimelineSource, Workload},
 };
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 use super::{
-    CapturedRows, DeclaredRead, Effort, FamilyRow, Identity, LogTimeline, Parameters, QueryFamilies, Session,
-    TimelineRow, Window, WorkloadLog, decode_response, instant, invalid_response, profile_events, query_rows,
+    DeclaredRead, Effort, Identity, Parameters, Reach, Session, Window,
+    declaration::{ScanRead, Statement},
+    decode_response, instant, invalid_response,
+    logged::whole_texts,
+    profile_events,
+    query_families::FamilyRow,
+    query_rows,
 };
-use crate::{
-    evidence::{CapturedWorkload, ClickHouseObservation},
-    logged_hours::full_parts,
-};
+use crate::{evidence::CapturedWorkload, logged_hours::full_parts};
 
-const SAMPLE_BYTES: usize = 4096;
+pub struct WorkloadLog;
 
-/// How a text ends that `log_queries_cut_to_length` has cut or left out.
-const CUT_TEXT: &str = "[(](truncated|removed) [0-9]+ characters[)]$";
+impl ScanRead for WorkloadLog {
+    const RECIPE: Statement = Statement {
+        source: "workload",
+        words: Some(catalog_key!("provider.clickhouse.history")),
+        delivers: &[Capability::TerminalQueryLog],
+        right: "SELECT ON system.query_log",
+        sql: &[include_str!("sql/workload.sql")],
+        max_rows: 500,
+        reach: Reach::log(2_500_000),
+    };
+    type Sent = FamilyRow;
+}
 
-/// The most of one text that a read of the log takes, and which texts aren't whole there.
-pub(super) fn whole_texts() -> [(&'static str, String); 2] {
-    [("text_bytes", SAMPLE_BYTES.to_string()), ("cut_text", CUT_TEXT.into())]
+pub struct LogTimeline;
+
+impl ScanRead for LogTimeline {
+    const RECIPE: Statement = Statement {
+        source: "system.query_log.timeline",
+        words: Some(catalog_key!("provider.clickhouse.source.timeline")),
+        delivers: &[],
+        right: "SELECT ON system.query_log",
+        sql: &[include_str!("sql/timeline.sql")],
+        max_rows: 72 * 33,
+        reach: Reach::log(6_000_000),
+    };
+    type Sent = TimelineRow;
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_clickhouse_portable::ID)]
+pub struct TimelineRow {
+    pub node: String,
+    pub bucket: usize,
+    pub family: String,
+    pub executions: u64,
+    pub elapsed_ms: u64,
 }
 
 pub const HISTORY_WORDING: HistoryWording = HistoryWording {
@@ -59,7 +93,7 @@ impl WorkloadLog {
         effort: &mut Effort,
     ) -> Result<(CapturedWorkload, Window)> {
         let limit = top_queries.clamp(1, Self::READ.row_limit);
-        let parameters = |window: &Window| family_parameters(window, limit, session.endpoint_labels());
+        let parameters = |window: &Window| Ok(family_parameters(window, limit, session.endpoint_labels()));
         let (answer, window) = effort.read(session, &Self::READ, wanted, parameters).await?;
         let rows = families(&answer, owner)?;
         let population = rows.first().map(FamilyRow::population).unwrap_or_default();
@@ -173,28 +207,6 @@ pub struct FamilyPeriods {
     pub recent: Option<PeriodStats>,
 }
 
-impl QueryFamilies {
-    pub async fn capture(
-        session: &impl Session,
-        owner: &Identity,
-        wanted: &Window,
-        limit: u32,
-        effort: &mut Effort,
-    ) -> Result<CapturedRows> {
-        let limit = limit.min(Self::READ.row_limit);
-        let parameters = |window: &Window| family_parameters(window, limit + 1, session.endpoint_labels());
-        let (answer, window) = effort.read(session, &Self::READ, wanted, parameters).await?;
-        let mut rows = families(&answer, owner)?;
-        let part = super::health::first_rows(rows.len(), limit as usize);
-        rows.truncate(limit as usize);
-        let rows = rows
-            .iter()
-            .map(|row| row.archive(owner, &window).map(ClickHouseObservation::QueryFamily))
-            .collect::<Result<_>>()?;
-        Ok(CapturedRows { unread_log: window.unread_of(wanted), ..CapturedRows::new(rows, part) })
-    }
-}
-
 impl LogTimeline {
     pub async fn attach(
         session: &impl Session,
@@ -203,7 +215,7 @@ impl LogTimeline {
         workload: &mut Workload,
     ) -> Result<()> {
         let read = TimelineRead::new(window, workload)?;
-        let rows = query_rows::<Self>(session, Self::READ.statements[0], read.parameters()).await?;
+        let rows = query_rows::<Self>(session, read.parameters()).await?;
         read.attach(rows, owner, workload)
     }
 }
@@ -238,9 +250,8 @@ impl<'a> TimelineRead<'a> {
 
     fn parameters(&self) -> super::Parameters {
         let ids = self.trends.keys().cloned().collect::<Vec<_>>().join(",");
-        let mut params = self.window.parameters(0);
-        params.extend([("width_us", (self.width * 1_000_000).to_string()), ("families", format!("[{ids}]"))]);
-        params
+        let own = [("width_us", (self.width * 1_000_000).to_string()), ("families", format!("[{ids}]"))];
+        self.window.ends().into_iter().chain(own).collect()
     }
 
     fn attach(mut self, rows: Vec<TimelineRow>, owner: &Identity, workload: &mut Workload) -> Result<()> {

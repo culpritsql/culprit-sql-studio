@@ -2,15 +2,15 @@
 """Add a real shared check to a scratch copy, count its hand edits and find the forgotten steps that no guard notices.
 
     python3 -B dev/shared_check_trial.py <scratch folder> [--of new_incident_trial/one_engine [--build]]
-    python3 -B dev/shared_check_trial.py --write shared_check_trial new_incident_trial/one_engine
+    python3 -B dev/shared_check_trial.py --write [new_incident_trial/one_engine]
 
 It runs the guards that need no compiler, and names each step that it didn't try because only a build or a test notices it.
 With `--build` it runs those too, for a trial whose steps file has their commands. That takes many minutes. With `--write` it
-only writes what these trials add into this checkout. Lint does that and compiles it, so that no trial gets out of date.
+only writes what these trials, or all, add into this checkout. Lint does that and compiles it, so that none gets out of date.
 `shared_check_trial/trial.toml` lists the steps. Each is left out once, and once the work stops halfway. The trial's own
 tests are removed first, so only the repo's normal guards can notice. A result that differs from
 `shared_check_trial/expected.toml` fails, in either direction: when a gap is closed, its entry has to go.
-`--of` does the same for what is in that folder.
+`--of` does the same for another folder of dev/ with a `trial.toml`. Each of those is a trial, and no list names them.
 """
 import argparse
 from collections import Counter
@@ -57,12 +57,12 @@ class Addition(NamedTuple):
         return tomllib.loads((self.definition / "expected.toml").read_text(encoding="utf-8"))
 
 
-SHARED_CHECK = Addition("a shared check", ROOT / "dev/shared_check_trial", FAST,
-                        ("message keys", "compiler", "owner's tests", "boundaries"))
+def trials():
+    return sorted(found.parent.relative_to(ROOT / "dev").as_posix() for found in (ROOT / "dev").rglob("trial.toml"))
 
 
 def described(folder, build=False):
-    """A trial whose steps file says itself what it adds, and how to run what CI has besides."""
+    """Its steps file says what a trial adds and what CI has besides. Only some say how to run that."""
     spec = tomllib.loads((definition := ROOT / "dev" / folder).joinpath("trial.toml").read_text(encoding="utf-8"))
     guards, builds = {name: FAST[name] for name in spec["guards"]}, spec["builds"]
     return Addition(spec["what"], definition, guards | builds if build else guards, () if build else tuple(builds))
@@ -293,23 +293,23 @@ def trial_run(addition, scratch):
     return differences(addition.what, expected, len(trial.steps), outside, results, addition.builds)
 
 
-def main(addition, description):
-    parser = argparse.ArgumentParser(description=description, formatter_class=argparse.RawDescriptionHelpFormatter)
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("scratch", type=Path, nargs="?", help="folder for the temporary copy, outside this checkout")
-    parser.add_argument("--write", nargs="+", metavar="FOLDER", help="only write what these folders of dev/ add into this checkout")
-    parser.add_argument("--of", metavar="FOLDER", help="add what is described in this folder of dev/ instead")
+    parser.add_argument("--write", nargs="*", metavar="FOLDER", help="only write what these folders of dev/, or all, add into this checkout")
+    parser.add_argument("--of", metavar="FOLDER", default="shared_check_trial", help="add what is described in this folder of dev/ instead")
     parser.add_argument("--build", action="store_true", help="try every step, also with the compiler and the tests")
     options = parser.parse_args()
-    for folder in options.write or ():
+    for folder in () if options.write is None else options.write or trials():
         trial = Trial(ROOT / "dev" / folder, ROOT)
         trial.write(trial.files(own_tests=True))
         if trial.generate and (failure := run(trial.generate, ROOT)):
             sys.exit(failure)
-    if options.write:
+    if options.write is not None:
         return
-    if options.build and not options.of:
+    if options.build and options.of == "shared_check_trial":
         parser.error("--build needs --of: only such a trial says how to run its builds")
-    addition = described(options.of, options.build) if options.of else addition
+    addition = described(options.of, options.build)
     if not options.scratch or (scratch := options.scratch.resolve()).is_relative_to(ROOT):
         parser.error("the scratch folder must be outside this checkout")
     scratch.mkdir(parents=True, exist_ok=True)
@@ -325,4 +325,4 @@ def main(addition, description):
 
 
 if __name__ == "__main__":
-    main(SHARED_CHECK, __doc__)
+    main()

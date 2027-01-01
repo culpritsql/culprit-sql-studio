@@ -52,6 +52,28 @@ fn names(closed: &ClosedSources) -> Vec<&str> {
 }
 
 #[test]
+fn a_source_without_words_of_its_own_is_named_wherever_its_rows_are_missing() {
+    const NAME: &str = "system.detached_parts";
+    const BARE: Source = Source { reads: Source::BY_NAME, ..source(NAME, CATALOG, &[]) };
+    assert_eq!(BARE.description(), "the rows of system.detached_parts");
+    for language in crate::i18n::languages() {
+        let others = (language.code != "en").then(|| BARE.description());
+        crate::i18n::LanguageContext::new(&language.code).run(|| {
+            assert_ne!(Some(BARE.description()), others, "{} has no such words", language.code);
+            let mut coverage = Coverage::default();
+            coverage.source_failed(&BARE, &refused());
+            let closed = coverage.closed()[0].message().render();
+            coverage.source_failed(&BARE, &Error::new(ErrorCode::Timeout, "too slow"));
+            let reading = crate::message!("model.source.reading_failed", reads = BARE.reads_message(), error = "");
+            let hidden = HiddenRows::NotKnown("SEE CATALOG").message(&BARE);
+            for said in [closed, BARE.closed_message(&[]).render(), reading.render(), hidden.render()] {
+                assert!(said.contains(&BARE.description()) && said.contains(NAME), "{}: {said}", language.code);
+            }
+        });
+    }
+}
+
+#[test]
 fn a_missing_right_is_said_once_with_everything_that_it_closes() {
     let mut coverage = Coverage::default();
     for source in [&WAITS, &TABLES, &FILES] {

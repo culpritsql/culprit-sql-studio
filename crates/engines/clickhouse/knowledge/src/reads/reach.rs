@@ -16,8 +16,13 @@ pub struct Reach {
 }
 
 impl Reach {
-    /// What the server has at this moment, or one query of a log.
+    /// What the server has at this moment, or what a short log has of one query.
     pub const STATE: Self = Self { rows: 2_000_000, bytes: 128 << 20, is_log: false };
+
+    /// A statement about one query of a log. The query has its own times, so there is no shorter one to ask for.
+    pub(super) const fn one_query(rows: u64) -> Self {
+        Self { is_log: false, ..Self::log(rows) }
+    }
 
     /// A statement over a log. So many rows take it about one second of one core, and so do 768 MiB of long values. The
     /// numbers are from the oldest release that was measured, which needs up to three times as much as the newest.
@@ -64,6 +69,11 @@ pub(super) fn passed_limit(error: &Error) -> Option<CollectionStop> {
     }
 }
 
+/// The statement waited too long for a table that another one had locked. A shorter time wouldn't help it.
+pub(super) fn waited_for_a_table(error: &Error) -> bool {
+    error.diagnostic().and_then(|refused| refused.native_code()) == Some(DatabaseCode::Number(473))
+}
+
 /// What one capture has sent, and how far back it still looks.
 pub struct Effort {
     sent: u32,
@@ -107,12 +117,12 @@ impl Effort {
         session: &impl Session,
         read: &Read,
         window: &Window,
-        parameters: impl Fn(&Window) -> Parameters + Send,
+        parameters: impl Fn(&Window) -> Result<Parameters> + Send,
     ) -> Result<(Vec<u8>, Window)> {
         let mut asked = window.at_most(if read.reach.is_log { self.longest } else { TimeDelta::MAX });
         loop {
             self.charge()?;
-            let error = match session.query(read.statements[0], parameters(&asked), read.reach).await {
+            let error = match session.query(read.sent(), parameters(&asked)?, read.reach).await {
                 Ok(answer) => return Ok((answer, asked)),
                 Err(error) => error,
             };

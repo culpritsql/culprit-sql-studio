@@ -6,6 +6,7 @@
 use crate::{
     CollectionTarget, DatasetFields, ObservedSample, TelemetryCollection,
     captured_snapshot::history::definitions::QueryDefinitionEvidence,
+    declared_reads::{CheckedRows, RowsOfReads},
     own_rows::FactOwner,
     recipes::RecipeSubject,
     saved_catalog::SavedCatalog,
@@ -447,6 +448,8 @@ pub type ReadLimits = fn(SampledUse<'_>) -> Option<LimitsInUse>;
 /// `None` if several sessions that wait for it have nothing in common.
 pub type NameShared = fn(&ObservedWaitResource) -> Option<SharedThing>;
 
+type ReadThemselves<Own, Source, Recorded> =
+    fn(CheckedRows, &SavedCapture<'_, Own, Source, Own>) -> Result<ScanParts<Own, Recorded>>;
 type ReadRows<Own, Source, Row, Recorded> = fn(&SavedCapture<'_, Own, Source, Row>) -> Result<ScanParts<Own, Recorded>>;
 
 pub enum ScanRead<Own, Source, Row, Recorded: OwnParts> {
@@ -455,6 +458,8 @@ pub enum ScanRead<Own, Source, Row, Recorded: OwnParts> {
     WithStatements(ReadRows<Own, Source, Row, Recorded>),
     /// The rows are the engine's own facts, for a capture that keeps nothing else. The engine explains their sources.
     Facts(ReadRows<Own, Source, Own, Recorded>),
+    /// A check looks at the rows as they are. [`Self::themselves`] makes this answer.
+    Themselves(CheckedRows, ReadThemselves<Own, Source, Recorded>),
     /// The host keeps the checked counters. The rows are in the order of the capture.
     Waits(fn(&WaitCounterRead<'_>, &[&WaitCounterObservation]) -> Result<DatabaseWaits>),
     /// Each row is about one copy of the data, or about none that can be late. The host compares the capture with the
@@ -465,6 +470,13 @@ pub enum ScanRead<Own, Source, Row, Recorded: OwnParts> {
     Limits(ReadLimits),
     /// Each row is a session of a poll. The host counts in how many hours many of them waited for the same thing.
     SharedWaits(NameShared),
+}
+
+impl<Own: RowsOfReads + Clone, Source, Row, Recorded: OwnParts> ScanRead<Own, Source, Row, Recorded> {
+    /// For a read whose `READ_BY` says that a check looks at its rows.
+    pub fn themselves(rows: CheckedRows) -> Self {
+        Self::Themselves(rows, CheckedRows::captured)
+    }
 }
 
 /// An engine's answer for each kind of capture. It names every kind, so a new dataset doesn't compile without one.

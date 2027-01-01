@@ -8,27 +8,8 @@ use culprit_protocol::{
     recipes::Asks,
 };
 
-pub use crate::reads::source_id::CLICKHOUSE_WORKER_POOL_WINDOW as CLICKHOUSE_WORKER_POOL_SOURCE;
 pub const CLICKHOUSE_WORKER_POOL_MINUTES: usize = 5;
 const MATERIAL_WAIT_US_PER_MINUTE: u64 = 60_000_000;
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_clickhouse_portable::ID)]
-pub struct ClickHouseWorkerPoolMinute {
-    pub minute: i64,
-    /// Sum of queue-wait deltas whose two native sampling instants fell inside this minute.
-    pub wait_us: u64,
-    pub scheduled_jobs: u64,
-    pub intervals: u64,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_clickhouse_portable::ID)]
-pub struct ClickHouseWorkerPoolWindow {
-    pub node: String,
-    pub until_minute: i64,
-    pub minutes: Vec<ClickHouseWorkerPoolMinute>,
-}
 
 pub const GLOBAL_WORKER_QUEUE_DELAY: ClickHouseKind = ClickHouseKind {
     of: TroubleOf::Server,
@@ -50,18 +31,6 @@ pub const GLOBAL_WORKER_QUEUE_DELAY: ClickHouseKind = ClickHouseKind {
 };
 
 impl ClickHouseWorkerPoolWindow {
-    pub(super) fn is_valid(&self) -> bool {
-        closed_minute(self.until_minute)
-            && !self.minutes.is_empty()
-            && self.minutes.len() <= CLICKHOUSE_WORKER_POOL_MINUTES
-            && self.minutes.windows(2).all(|pair| pair[0].minute < pair[1].minute)
-            && self.minutes.iter().all(|point| {
-                closed_minute(point.minute)
-                    && (self.until_minute - CLICKHOUSE_WORKER_POOL_MINUTES as i64 * 60..self.until_minute)
-                        .contains(&point.minute)
-                    && point.intervals > 0
-            })
-    }
     pub fn complete(&self) -> bool {
         self.is_valid() && self.minutes.len() == CLICKHOUSE_WORKER_POOL_MINUTES
     }

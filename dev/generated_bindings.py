@@ -382,7 +382,8 @@ WRITERS = {
     "postgres-family-knowledge": ("culprit-postgres-family-knowledge", ("bindings::export_engine_declarations",)),
     "postgres-knowledge": ("culprit-postgres-knowledge", ("bindings::export_engine_declarations",)),
     "yugabyte-knowledge": ("culprit-yugabyte-knowledge", ("bindings::export_engine_declarations",)),
-    "clickhouse-knowledge": ("culprit-clickhouse-knowledge", ("bindings::export_engine_declarations",)),
+    "clickhouse-knowledge": ("culprit-clickhouse-knowledge",
+                             ("bindings::export_engine_declarations", "reads::tests::texts::")),
     "mssql-knowledge": ("culprit-mssql", ("bindings::export_engine_declarations", "reads::tests::texts::")),
     "mysql-knowledge": ("culprit-mysql-knowledge", ("bindings::export_engine_declarations",)),
     "sqlite-knowledge": ("culprit-sqlite-knowledge", ("bindings::export_engine_declarations", "reads::tests::")),
@@ -455,17 +456,8 @@ def binding_owners():
             NodeTrouble NodeWorkRequest NodeWorker NodeWork NodeWorkAnswer
         """.split()),
         "clickhouse-knowledge": frozenset({"clickhouse-observation-sources.json"} | {name + ".ts" for name in """
-            ClickHouseActivityMinute ClickHouseAsyncInsert ClickHouseCountedFailures ClickHouseCurrentRequestWorkObservation
-            ClickHouseDiskSpace ClickHouseDistributedQueue ClickHouseDistributedRegression
-            ClickHouseExecution ClickHouseExecutionPressure ClickHouseFailure ClickHouseIncident
-            ClickHouseInvestigation ClickHouseLoggedWork ClickHouseMention ClickHouseMerge ClickHouseMutation ClickHouseNodeMinute
-            ClickHouseNodePressure ClickHouseNodeStatement ClickHouseNodeWork ClickHouseObservation ClickHousePartEvent ClickHousePartLimit ClickHousePartRetention
-            ClickHouseParts ClickHousePartsMinute ClickHousePlanComparison ClickHousePopulation ClickHousePopulationPart
-            ClickHousePostponement ClickHousePressureEvent ClickHousePressureMetric
-            ClickHouseProcessInterval ClickHouseQueryFamily ClickHouseQueryResources ClickHouseQuerySample
-            ClickHouseReplica ClickHouseReplicationTask ClickHouseRequestIdentity ClickHouseSendingStop ClickHouseViewEvent
-            ClickHouseWorkerExecution ClickHouseWorkerPoolMinute ClickHouseWorkerPoolWindow ClickhouseFact
-            ClickHouseOriginalCondition ClickhouseCondition ClickhouseConditionFamily
+            ClickHouseCurrentRequestWorkObservation ClickHouseIncident ClickHouseObservation ClickHouseProcessInterval
+            ClickhouseFact ClickHouseOriginalCondition ClickhouseCondition ClickhouseConditionFamily
         """.split()}),
         "mssql-knowledge": frozenset(name + ".ts" for name in """
             EndedRun MemoryRequests NamedStatement StatementShare TemporaryShare

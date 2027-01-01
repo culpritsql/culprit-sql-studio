@@ -28,8 +28,8 @@ GUARD = re.compile(r"dev/(?:(?:check-boundaries|boundary_\w+|warehouse-read-boun
                    r"|rule_mutation|\w+_trial|seventh_engine_touchpoints))\.py")
 # How far this count may stay below its limit. A deleted guard leaves so much room for the next one.
 ROOM = {"guard-lines": 300}
-# How a declaration says that its read was approved without numbers. After it comes the reason.
-UNMEASURED = r"\bCost::(?:ApprovedUnmeasured|UnmeasuredButWritesNoLog)\(\s*+"
+# How a declaration says that its read was approved without numbers. After it comes the reason, or the servers and the reason.
+UNMEASURED = r"\b(?:Cost::(?:ApprovedUnmeasured|UnmeasuredButWritesNoLog)|Approval::WithoutNumbers)\(\s*+"
 NAME_LOOKUP = re.compile(r'\.(?:optional_)?saved_route\((?!")')
 # Characters of a text may be cut: that hides no case.
 CUT_LIST = re.compile(r"\.truncate\(|(?<!chars\(\))\.take\((?:\d+|[A-Z][A-Z_]+)\)")

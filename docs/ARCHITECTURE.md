@@ -1231,6 +1231,12 @@ whether a standby answers it, and for each row the key, the scope, the masked te
 engine has stands beside it, in a type of that engine. [SQLite's table](../crates/engines/sqlite/knowledge/src/reads.rs)
 is built like this. Its reads have an example file instead of a recording, and
 [the Provider Roster](../crates/culprit-provider-roster/src/bindings/sqlite/played.rs) reads each of them.
+[ClickHouse's table](../crates/engines/clickhouse/knowledge/src/reads.rs) is another one. There one recipe sends many reads
+in one capture. So each read also says which captures ask for it, and whether it comes with the others or explains what
+they have found. The version, the limits and the rights of the recipe follow from its reads. A read without an approval is
+declared and tested, and no capture sends it. [Its tests](../crates/engines/clickhouse/knowledge/src/reads/tests/examples.rs)
+play the example rows of each read, and [a live test](../crates/engines/clickhouse/provider/src/native_tests.rs) asks a real
+server for all of them.
 
 A read can also fill a dataset that `every_engine` has, such as the tables. Its row names the dataset instead of adding
 one. A dataset with a row in the table belongs to that read alone, and a recipe of another read for it doesn't compile.

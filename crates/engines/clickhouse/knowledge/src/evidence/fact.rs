@@ -1,5 +1,6 @@
 use culprit_check_kit::incident_limit::Extent;
 use culprit_model::{MeasurementScope, Result, error_detail::CollectionStop};
+use culprit_protocol::declared_reads::{AnyRow, RowsOfReads};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -103,39 +104,7 @@ impl ClickhouseFact {
 
     pub fn redact_sample(&mut self) {
         match self {
-            Self::Observation(point) => match point.as_mut() {
-                ClickHouseObservation::QueryFamily(row) => row.redact_statement(),
-                ClickHouseObservation::Execution(row) => row.redact_statement(),
-                ClickHouseObservation::NodeStatement(row) | ClickHouseObservation::RunningStatement(row) => {
-                    row.redact_statement()
-                }
-                ClickHouseObservation::SendingStop(row) => row.redact_statement(),
-                // Names, IDs, states, clocks and counts. An exception has its name without its message.
-                ClickHouseObservation::NodeMinute(_)
-                | ClickHouseObservation::NodePressure(_)
-                | ClickHouseObservation::WorkerPoolWindow(_)
-                | ClickHouseObservation::ActivityMinute(_)
-                | ClickHouseObservation::DiskSpace(_)
-                | ClickHouseObservation::PartsMinute(_)
-                | ClickHouseObservation::QuerySample(_)
-                | ClickHouseObservation::ViewEvent(_)
-                | ClickHouseObservation::WorkerExecution(_)
-                | ClickHouseObservation::DistributedRegression(_)
-                | ClickHouseObservation::ExecutionPressure(_)
-                | ClickHouseObservation::Failure(_)
-                | ClickHouseObservation::PlanComparison(_)
-                | ClickHouseObservation::Replica(_)
-                | ClickHouseObservation::ReplicationTask(_)
-                | ClickHouseObservation::DistributedQueue(_)
-                | ClickHouseObservation::AsyncInsert(_) => {}
-                // Their rows are joined by partition and part, so the archive keeps both. A shared report hides them.
-                ClickHouseObservation::PartEvent(_)
-                | ClickHouseObservation::PartRetention(_)
-                | ClickHouseObservation::Parts(_)
-                | ClickHouseObservation::PartLimit(_)
-                | ClickHouseObservation::Merge(_)
-                | ClickHouseObservation::Mutation(_) => {}
-            },
+            Self::Observation(point) => point.row_mut().mask_texts(culprit_clickhouse_portable::PROFILE.grammar),
             Self::CurrentRequestWork(point) => point.redact_statement(),
             Self::ClickHouseInvestigationScope { .. } => {}
         }
@@ -145,14 +114,9 @@ impl ClickhouseFact {
         &mut self,
         hidden: &mut culprit_model::redact::HiddenValues,
     ) -> culprit_protocol::redact::FactShareDisposition {
-        use culprit_protocol::redact::FactShareDisposition;
         match self.redact_snapshot_observation(hidden) {
-            Ok(()) => FactShareDisposition::Keep,
-            Err(_) => FactShareDisposition::DropAndRecordUnavailable {
-                order: 0,
-                source: super::SCAN_OBSERVATION_SOURCE,
-                message: culprit_model::message!("collection.invalid_source"),
-            },
+            Ok(()) => culprit_protocol::redact::FactShareDisposition::Keep,
+            Err(_) => crate::reads::declaration::withheld(),
         }
     }
 
@@ -177,42 +141,7 @@ impl ClickhouseFact {
     pub fn record_definitions<'a>(&'a self, fields: &mut culprit_protocol::DefinitionFields<'a, '_>) {
         use culprit_protocol::DefinitionContentKind::Sql;
         match self {
-            Self::Observation(point) => match point.as_ref() {
-                ClickHouseObservation::QueryFamily(row) => fields.add(Sql, "observation/sample", &row.sample),
-                ClickHouseObservation::NodeStatement(row) | ClickHouseObservation::RunningStatement(row) => {
-                    fields.add(Sql, "observation/sample", &row.sample)
-                }
-                ClickHouseObservation::SendingStop(row) => fields.add(Sql, "observation/sample", &row.sample),
-                ClickHouseObservation::Execution(row) => {
-                    if let Some(statement) = &row.statement {
-                        fields.add(Sql, "observation/statement", statement);
-                    }
-                }
-                // None of these has SQL.
-                ClickHouseObservation::NodeMinute(_)
-                | ClickHouseObservation::NodePressure(_)
-                | ClickHouseObservation::WorkerPoolWindow(_)
-                | ClickHouseObservation::ActivityMinute(_)
-                | ClickHouseObservation::DiskSpace(_)
-                | ClickHouseObservation::PartsMinute(_)
-                | ClickHouseObservation::QuerySample(_)
-                | ClickHouseObservation::ViewEvent(_)
-                | ClickHouseObservation::WorkerExecution(_)
-                | ClickHouseObservation::DistributedRegression(_)
-                | ClickHouseObservation::ExecutionPressure(_)
-                | ClickHouseObservation::Failure(_)
-                | ClickHouseObservation::PlanComparison(_)
-                | ClickHouseObservation::Replica(_)
-                | ClickHouseObservation::ReplicationTask(_)
-                | ClickHouseObservation::DistributedQueue(_)
-                | ClickHouseObservation::AsyncInsert(_)
-                | ClickHouseObservation::PartEvent(_)
-                | ClickHouseObservation::PartRetention(_)
-                | ClickHouseObservation::Parts(_)
-                | ClickHouseObservation::PartLimit(_)
-                | ClickHouseObservation::Merge(_)
-                | ClickHouseObservation::Mutation(_) => {}
-            },
+            Self::Observation(point) => point.row().record_texts(fields),
             Self::CurrentRequestWork(row) => fields.add(Sql, "statement", &row.statement),
             Self::ClickHouseInvestigationScope { .. } => {}
         }
@@ -223,10 +152,27 @@ impl ClickhouseFact {
     }
 }
 
+impl RowsOfReads for ClickhouseFact {
+    fn read_row(&self) -> Option<&dyn AnyRow> {
+        self.observation().map(|point| point.row() as &dyn AnyRow)
+    }
+
+    fn read_row_mut(&mut self) -> Option<&mut dyn AnyRow> {
+        match self {
+            Self::Observation(point) => Some(point.row_mut()),
+            Self::CurrentRequestWork(_) | Self::ClickHouseInvestigationScope { .. } => None,
+        }
+    }
+
+    fn read_sources(&self) -> Option<&'static [&'static str]> {
+        self.observation().map(|point| std::slice::from_ref(point.source()))
+    }
+}
+
 impl culprit_protocol::SamplePayload for ClickhouseFact {
     fn sample_scope(&self) -> MeasurementScope {
         match self {
-            Self::Observation(_) => MeasurementScope::Server,
+            Self::Observation(point) => point.row().scope(),
             Self::CurrentRequestWork(_) | Self::ClickHouseInvestigationScope { .. } => MeasurementScope::Database,
         }
     }
@@ -256,7 +202,7 @@ pub(crate) mod tests {
         ClickHouseProcessInterval, RequestCounters, RequestWorkScope, clickhouse_running_actor,
         clickhouse_running_statement,
     };
-    use crate::reads::source_id::CLICKHOUSE_LIVE;
+    use crate::reads::{Activity, DeclaredRead};
     use culprit_model::{
         Counter, EngineId,
         engine_owners::{EngineOwners, OwnerVisitor, OwnerWalkError},
@@ -297,7 +243,7 @@ pub(crate) mod tests {
         assert_eq!(<ClickhouseFact as EngineOwners<EngineId>>::FIXED_OWNER, Some(culprit_clickhouse_portable::ID));
         assert_eq!(OwnerVisitor::walk(&fact, &mut |id| *id == culprit_clickhouse_portable::ID), Ok(()));
         assert_eq!(OwnerVisitor::walk(&fact, &mut |_| false), Err(OwnerWalkError::Refused));
-        assert_eq!(fact.capture_key(CLICKHOUSE_LIVE).unwrap(), expected_key);
+        assert_eq!(fact.capture_key(Activity::READ.source.name).unwrap(), expected_key);
         assert!(fact.capture_key("system.query_log").is_err());
 
         let mut wire = serde_json::to_value(&fact).unwrap();
@@ -308,7 +254,7 @@ pub(crate) mod tests {
         assert!(wire["data"]["work"]["cpu_us"].is_null());
         let reopened: ClickhouseFact = serde_json::from_value(wire.clone()).unwrap();
         assert_eq!(reopened, fact);
-        assert_eq!(reopened.capture_key(CLICKHOUSE_LIVE).unwrap(), expected_key);
+        assert_eq!(reopened.capture_key(Activity::READ.source.name).unwrap(), expected_key);
         wire["data"]["work"]["read_bytes"] = serde_json::json!("09");
         assert!(serde_json::from_value::<ClickhouseFact>(wire).is_err());
     }
@@ -321,7 +267,9 @@ pub(crate) mod tests {
         assert!(!point.is_valid());
         let fact = ClickhouseFact::CurrentRequestWork(Box::new(point));
         assert_eq!(
-            culprit_model::error_detail::CollectionStop::from_error(&fact.capture_key(CLICKHOUSE_LIVE).unwrap_err()),
+            culprit_model::error_detail::CollectionStop::from_error(
+                &fact.capture_key(Activity::READ.source.name).unwrap_err()
+            ),
             CollectionStop::InvalidPage,
         );
     }
