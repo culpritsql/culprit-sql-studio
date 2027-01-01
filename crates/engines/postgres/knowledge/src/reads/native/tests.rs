@@ -1,6 +1,7 @@
 use super::*;
-use crate::catalog_scan::{SizeRead, table_query};
+use crate::catalog_scan::{SizeRead, Which, table_query};
 use crate::maintenance::{OPTIONS_SQL, heap_storage_sql};
+use culprit_model::limits::MAX_RESULT_ROWS;
 use culprit_protocol::text_query::Row;
 use serde_json::json;
 
@@ -8,8 +9,8 @@ use serde_json::json;
 #[test]
 fn a_table_keeps_its_own_storage_options_through_the_table_read() {
     for sql in [
-        table_query(170_000, SizeRead::Physical, None),
-        table_query(170_000, SizeRead::CatalogEstimate, None),
+        table_query(170_000, SizeRead::Physical, Which::First(MAX_RESULT_ROWS)),
+        table_query(170_000, SizeRead::CatalogEstimate, Which::First(MAX_RESULT_ROWS)),
         heap_storage_sql(170_000),
     ] {
         assert!(sql.contains(&format!("{OPTIONS_SQL} AS options")), "{sql}");
@@ -49,7 +50,7 @@ fn a_table_keeps_its_own_storage_options_through_the_table_read() {
 /// refuse the whole read, and the database had no tables in its archive.
 #[test]
 fn a_size_from_the_catalog_never_takes_the_page_count_of_a_table_as_it_is() {
-    let sql = table_query(180_000, SizeRead::CatalogEstimate, None);
+    let sql = table_query(180_000, SizeRead::CatalogEstimate, Which::First(MAX_RESULT_ROWS));
     assert_eq!(sql.matches("c.relpages").count(), 3, "{sql}");
     assert_eq!(sql.matches("greatest(c.relpages, 0)").count(), 3, "{sql}");
 }
@@ -93,7 +94,7 @@ fn native_json_oid_refuses_other_json_types_zero_overflow_and_noncanonical_text(
 /// Whoever adds up the days without a read has to know when the counter started and what it can't see.
 #[test]
 fn a_saved_index_says_since_when_its_scans_count_and_whether_its_table_has_children() {
-    let sql = crate::catalog_scan::index_query(170_000, false, None);
+    let sql = crate::catalog_scan::index_query(170_000, false, Which::First(MAX_RESULT_ROWS));
     assert!(sql.contains("AS counted_since") && sql.contains("t.relhassubclass AS table_has_children"));
     let read = |counted_since: Option<&str>| {
         let row = Row::from_fields(

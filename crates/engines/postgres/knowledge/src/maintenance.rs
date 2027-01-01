@@ -2,7 +2,7 @@
 
 use crate::family::{iso_micros, iso_seconds};
 use culprit_model::catalog::options;
-use culprit_model::{CountedFrom, Counter, CounterStart, UtcInstant};
+use culprit_model::{CountedFrom, Counter, CounterStart, UtcInstant, limits::MAX_RESULT_ROWS};
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_postgres_portable::ID)]
@@ -102,14 +102,22 @@ pub fn heap_storage_sql(version_num: u32) -> String {
     )
 }
 
-/// Keep relation overrides and exclude session-local temporary relations.
-pub const FREEZE_SQL: &str = "SELECT current_database() AS subject, mxid_age(datminmxid)::text AS age,
+/// Keep relation overrides and exclude session-local temporary relations. The age of the whole database comes first and then
+/// the oldest tables, however many there are.
+pub fn freeze_sql() -> String {
+    format!(
+        "SELECT f.subject, f.age::text AS age, f.freeze_max, f.all_rows
+ FROM (SELECT a.*, count(*) OVER () AS all_rows FROM (
+ SELECT true AS is_database, current_database() AS subject, mxid_age(datminmxid) AS age,
  current_setting('autovacuum_multixact_freeze_max_age') AS freeze_max
  FROM pg_database WHERE datname = current_database()
- UNION ALL SELECT n.nspname || '.' || c.relname, mxid_age(c.relminmxid)::text,
+ UNION ALL SELECT false, n.nspname || '.' || c.relname, mxid_age(c.relminmxid),
  COALESCE((SELECT split_part(o, '=', 2) FROM unnest(c.reloptions) o WHERE o LIKE 'autovacuum_multixact_freeze_max_age=%'), current_setting('autovacuum_multixact_freeze_max_age'))
  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
- WHERE c.relkind IN ('r', 'm') AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg_temp_%'";
+ WHERE c.relkind IN ('r', 'm') AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg_temp_%'
+ ) a ORDER BY a.is_database DESC, a.age DESC LIMIT {MAX_RESULT_ROWS}) f"
+    )
+}
 
 pub fn wal_sql(version: u32) -> Option<String> {
     (version >= 140_000).then(|| {
@@ -540,8 +548,8 @@ mod tests {
         ] {
             assert!(current.contains(field), "{field}");
         }
-        assert!(FREEZE_SQL.contains("autovacuum_multixact_freeze_max_age=%"));
-        assert!(FREEZE_SQL.contains("n.nspname NOT LIKE 'pg_temp_%'"));
+        assert!(freeze_sql().contains("autovacuum_multixact_freeze_max_age=%"));
+        assert!(freeze_sql().contains("n.nspname NOT LIKE 'pg_temp_%'"));
     }
 
     #[test]
