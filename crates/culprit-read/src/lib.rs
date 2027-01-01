@@ -47,6 +47,8 @@ mod snapshot_pages;
 pub use snapshot_pages::SnapshotPages;
 mod statement_accounting;
 pub use statement_accounting::{ReadMetricsRecorder, ReadTaskOutcome, locate_stop};
+mod whole_read;
+pub use whole_read::{WholeRead, read_whole};
 
 pub use application::application_budget;
 pub use capture::{NativeFrozenCapture, PagedProgress, PendingDescription, PendingPage, invalid_source};
