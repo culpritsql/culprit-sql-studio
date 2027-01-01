@@ -172,7 +172,8 @@ async fn read_memory() -> Captured<SessionMemory> {
 #[test]
 fn a_frame_is_whole_if_each_row_is_from_its_server_and_its_time_and_there_once() {
     type Frame = RowsFrame<SessionMemoryObservation>;
-    let wrong: [(&str, fn(&mut Frame)); 8] = [
+    type Change = fn(&mut Frame);
+    let wrong: [(&str, Change); 8] = [
         ("another source", |frame| frame.coverage.source = "processlist".into()),
         ("one row is missing", |frame| frame.coverage.records = 3),
         ("another product", |frame| {
@@ -200,7 +201,8 @@ fn a_frame_is_whole_if_each_row_is_from_its_server_and_its_time_and_there_once()
 fn a_saved_capture_keeps_only_rows_of_its_own_server_source_and_time() {
     type Snapshot = StateSnapshotDescription<MysqlCaptureDataset>;
     type Saved = (SessionMemoryObservation, SharedResourceIdentity, Snapshot);
-    let wrong: [(&str, fn(&mut Saved)); 7] = [
+    type Change = fn(&mut Saved);
+    let wrong: [(&str, Change); 7] = [
         ("a pool", |(_, server, _)| server.kind = SharedResourceKind::Pool),
         ("a name that says another server", |(_, server, _)| {
             server.namespace.qualifiers.insert("server_uuid".into(), OTHER.into());
