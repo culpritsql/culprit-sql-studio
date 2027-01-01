@@ -216,6 +216,8 @@ impl PageCapture {
             return Err(native::invalid());
         }
         approval.ensure_active()?;
+        // A scan has asked other things in the same session before.
+        let noticed = reader.notices();
         let meta = metadata::read(reader, &self.host, self.port).await?;
         approval.admit(reader, &meta)?;
         let pages = self.read.pages;
@@ -234,7 +236,7 @@ impl PageCapture {
             _ => None,
         };
         let notices = reader.notices();
-        if notices != 0 {
+        if notices != noticed {
             return Err(CollectionStop::SourceUnavailable.error());
         }
         let description = PageHeader {

@@ -1,16 +1,24 @@
 //! The reads of a scan that a person starts. They share one session and keep nothing for a schedule.
 use crate::{
+    paged_capture::PageRead,
     plan_capture::YugabytePlan,
-    reads::{ash, catalog, history, index_usage, one_node, probe, resources, terminations, trust, workload},
+    reads::{
+        OwnRow, READS, ash, catalog, history, index_usage, one_node, probe, resources, terminations, trust, workload,
+    },
     scan::{ScanFacts, YugabyteAcquisition, YugabyteWorkload},
     scan_sources as sources,
 };
 use culprit_model::{
-    Capability, Coverage, Engine, Environment, Result, SnapshotBase, SnapshotBaseFields, UtcInstant,
-    catalog::StatisticsInfo, snapshot_options::SnapshotOptions,
+    Capability, Coverage, Engine, Environment, Result, SnapshotBase, SnapshotBaseFields, StateSourceCoverage,
+    UtcInstant, catalog::StatisticsInfo, snapshot_options::SnapshotOptions,
 };
 use culprit_protocol::text_query::NoticeRead;
-use std::{future::Future, time::Instant};
+use std::{
+    future::Future,
+    time::{Duration, Instant},
+};
+
+mod checked_rows;
 
 const MAX_PLANS: u32 = 1000;
 
@@ -25,6 +33,7 @@ pub trait ScanDriver: Sync {
     type Elapsed: Send;
     fn target(&self) -> Target<'_>;
     fn plan_deadline(&self) -> Instant;
+    fn deadline_in(&self, time: Duration) -> Instant;
     fn estimate(&self, sql: &str) -> impl Future<Output = Result<YugabytePlan>> + Send;
     fn until<T: Send>(
         &self,
@@ -36,6 +45,13 @@ pub trait ScanDriver: Sync {
         &self,
         work: impl Future<Output = Result<T>> + Send,
     ) -> impl Future<Output = Result<T>> + Send;
+
+    /// Every row of a list that only YugabyteDB has, asked in this session, and how the list ended.
+    fn read_list(
+        &self,
+        session: &mut impl NoticeRead,
+        list: PageRead,
+    ) -> impl Future<Output = Result<(Vec<OwnRow>, StateSourceCoverage)>> + Send;
 }
 
 #[cfg(test)]
@@ -99,6 +115,8 @@ pub async fn observe(
     if let Some(workload) = &mut workload {
         capture_plans(driver, session, &probe, workload, options.plans, &mut coverage).await;
     }
+    let lists = READS.iter().filter_map(|read| Some((read.in_pages()?, read.checked?)));
+    let checked = Box::pin(checked_rows::read(driver, session, lists, &mut coverage)).await;
     coverage.note("DocDB measurements", culprit_model::message!("provider.yugabyte.coverage.docdb_measurements"));
     let server = probe::server(&probe);
     let identity = culprit_model::DatabaseIdentity::server(
@@ -144,7 +162,7 @@ pub async fn observe(
     )?;
     YugabyteAcquisition::new(
         base,
-        ScanFacts { workload, storage, index_population, node_resources, activity, terminations },
+        ScanFacts { workload, storage, index_population, node_resources, activity, terminations, checked },
     )
 }
 

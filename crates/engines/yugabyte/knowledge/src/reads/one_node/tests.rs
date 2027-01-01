@@ -4,9 +4,12 @@ use super::super::{
     fixture_owner, observe,
 };
 use super::*;
-use crate::plan_capture::YugabytePlan;
-use culprit_model::{Environment, SourceOutcome, SourceState, snapshot_options::SnapshotOptions};
-use std::{future::Future, time::Instant};
+use crate::{paged_capture::PageRead, plan_capture::YugabytePlan, reads::OwnRow};
+use culprit_model::{Environment, SourceOutcome, SourceState, StateSourceCoverage, snapshot_options::SnapshotOptions};
+use std::{
+    future::Future,
+    time::{Duration, Instant},
+};
 
 const STARTED: &str = "2020-01-01T05:00:00Z";
 
@@ -71,8 +74,20 @@ impl ScanDriver for Driver {
     fn plan_deadline(&self) -> Instant {
         Instant::now()
     }
+    fn deadline_in(&self, _: Duration) -> Instant {
+        Instant::now()
+    }
     async fn estimate(&self, _: &str) -> Result<YugabytePlan> {
         unreachable!("no statement was read")
+    }
+    /// No list has rows here, and each is one statement.
+    async fn read_list(
+        &self,
+        session: &mut impl NoticeRead,
+        list: PageRead,
+    ) -> Result<(Vec<OwnRow>, StateSourceCoverage)> {
+        session.query(list.source(), 1).await?;
+        Ok((Vec::new(), StateSourceCoverage::collected(list.source().into(), 0)))
     }
     async fn until<T: Send>(
         &self,

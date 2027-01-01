@@ -54,11 +54,12 @@ use crate::{
 use culprit_model::{Result, error::DeclaredRight, releases::Releases};
 use culprit_protocol::{
     DatasetFields,
-    declared_reads::{ListedRead, ReadRow},
+    declared_reads::{CheckedRows, ListedRead, ReadRow},
     recipes::{DeclaredReads, rights_among},
     saved_scan::ScanUse,
 };
 use declaration::every_statement;
+use paged::Pages;
 
 /// What other logins do on the node, and what only an administrator of the cluster sees: the CPU and memory of the hosts, or
 /// who waits for whom. Each right opens its own part.
@@ -113,6 +114,8 @@ pub struct Read {
     pub collection: Collection,
     pub form: Form,
     pub(crate) read_by: fn() -> ScanUse<NodeAnalysis>,
+    /// The rows, if a check looks at them as they are.
+    pub checked: Option<CheckedRows>,
     #[cfg(any(test, feature = "native-test-support"))]
     pub recordings: fn() -> Vec<Answers>,
     /// What only this read makes of its recordings.
@@ -134,6 +137,7 @@ impl Read {
             collection,
             form: Row::FORM,
             read_by: || Row::READ_BY,
+            checked: checked::<Row>(collection),
             #[cfg(any(test, feature = "native-test-support"))]
             recordings: Row::recordings,
             #[cfg(any(test, feature = "native-test-support"))]
@@ -153,6 +157,25 @@ impl Read {
     pub(crate) fn that_fills(collection: Collection) -> Option<&'static Self> {
         READS.iter().copied().find(|read| read.collection == collection)
     }
+}
+
+/// The rows that a check looks at as they are. A scan asks a list on its own. Any other form is about something that only its
+/// question names, or it has a capture of its own.
+const fn checked<Row: FormedRead>(collection: Collection) -> Option<CheckedRows> {
+    let read_by = Row::READ_BY;
+    let rows = match &read_by {
+        ScanUse::Read(NodeAnalysis::TheRowItself(rows)) => Some(*rows),
+        _ => None,
+    };
+    // A constant can't drop the list that another answer holds.
+    std::mem::forget(read_by);
+    if let Some(rows) = rows {
+        let is_own = matches!(collection, Collection::Dataset(DatasetFields::Native(_)));
+        assert!(is_own, "a dataset that every engine has gives no check its rows as they are");
+        assert!(matches!(Row::FORM, Form::Pages(Pages::List(_))), "a scan can only ask a list for its rows");
+        rows.assert_fits(Row::RECIPE.sources);
+    }
+    rows
 }
 
 /// The place of a read in the table. Only its row there can write this.
@@ -215,7 +238,12 @@ macro_rules! declare_reads {
         }
 
         /// A row of a dataset that only YugabyteDB has.
-        pub enum OwnRow { $($own($own_row),)* $($asked($asked_row),)* }
+        #[derive(serde::Serialize)]
+        pub enum OwnRow { $($own(Box<$own_row>),)* $($asked(Box<$asked_row>),)* }
+
+        culprit_protocol::rows_of_reads! {
+            impl[] OwnRow { $($own of $own_read,)* $($asked of $asked_read,)* }
+        }
 
         impl OwnRow {
             pub fn dataset(&self) -> YugabyteCaptureDataset {
@@ -228,27 +256,27 @@ macro_rules! declare_reads {
             /// Tells the row from the others of its capture.
             pub fn key(&self) -> Result<String> {
                 match self {
-                    $(Self::$own(row) => ReadRow::key(row),)*
-                    $(Self::$asked(row) => ReadRow::key(row),)*
+                    $(Self::$own(row) => ReadRow::key(&**row),)*
+                    $(Self::$asked(row) => ReadRow::key(&**row),)*
                 }
             }
 
             pub fn into_fact<Maintenance>(self) -> YugabyteFact<Maintenance> {
                 match self {
-                    $(Self::$own(row) => YugabyteFact::$own_fact(Box::new(row)),)*
-                    $(Self::$asked(row) => YugabyteFact::$asked_fact(Box::new(row)),)*
+                    $(Self::$own(row) => YugabyteFact::$own_fact(row),)*
+                    $(Self::$asked(row) => YugabyteFact::$asked_fact(row),)*
                 }
             }
         }
 
         $(
             impl From<$own_row> for crate::paged_capture::PageRow {
-                fn from(row: $own_row) -> Self { Self::Own(OwnRow::$own(row)) }
+                fn from(row: $own_row) -> Self { Self::Own(OwnRow::$own(Box::new(row))) }
             }
         )*
         $(
             impl From<$asked_row> for OwnRow {
-                fn from(row: $asked_row) -> Self { Self::$asked(row) }
+                fn from(row: $asked_row) -> Self { Self::$asked(Box::new(row)) }
             }
         )*
     };
@@ -270,6 +298,15 @@ pub(crate) const LISTED: [ListedRead; DECLARED.len()] = {
         at += 1;
     }
     listed
+};
+
+pub(crate) const CHECKED: [Option<CheckedRows>; READS.len()] = {
+    let (mut checked, mut at) = ([None; READS.len()], 0);
+    while at < checked.len() {
+        checked[at] = READS[at].checked;
+        at += 1;
+    }
+    checked
 };
 
 /// The releases on which the built-in safety policy covers the read with this ID. An unknown read is covered on none.
