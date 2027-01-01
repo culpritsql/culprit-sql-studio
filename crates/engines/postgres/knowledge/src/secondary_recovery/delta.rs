@@ -25,7 +25,8 @@ impl<Conflicts: RecoveryConflicts, Replay: RecoveryReplay> PostgresRecoveryEndpo
         }
     }
 
-    /// Independent native points retain their own clocks; callers keep their original capture provenance.
+    /// Independent native points retain their own clocks; callers keep their original capture provenance. Both must come
+    /// through one connection: a crash ends it, and clears the counters without a time if nobody ever reset them.
     pub fn changes_since(&self, before: &Self) -> Result<Vec<RecoveryConflictChange>> {
         if !self.is_valid() || !before.is_valid() {
             return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
@@ -50,12 +51,14 @@ impl<Conflicts: RecoveryConflicts, Replay: RecoveryReplay> PostgresRecoveryEndpo
                     }
                     let first = counter(a, *kind).ok_or(RecoveryConflictDeltaGap::MissingCounter)?;
                     let last = counter(b, *kind).ok_or(RecoveryConflictDeltaGap::MissingCounter)?;
-                    let (ResetMarker::At(left), ResetMarker::At(right)) = (first.reset, last.reset) else {
-                        return Err(RecoveryConflictDeltaGap::UnknownReset);
+                    let reset_at = match (first.reset, last.reset) {
+                        (ResetMarker::Generation(_), _) | (_, ResetMarker::Generation(_)) => {
+                            return Err(RecoveryConflictDeltaGap::UnknownReset);
+                        }
+                        (left, right) if left != right => return Err(RecoveryConflictDeltaGap::ResetChanged),
+                        // The server has no time for it if nobody ever reset them.
+                        (same, _) => same.at().map(str::to_owned),
                     };
-                    if left != right {
-                        return Err(RecoveryConflictDeltaGap::ResetChanged);
-                    }
                     let (Some(earlier), Some(later)) = (first.integer_value, last.integer_value) else {
                         return Err(RecoveryConflictDeltaGap::MissingCounter);
                     };
@@ -64,7 +67,7 @@ impl<Conflicts: RecoveryConflicts, Replay: RecoveryReplay> PostgresRecoveryEndpo
                         kind: *kind,
                         from: a.observed_at.clone(),
                         until: b.observed_at.clone(),
-                        reset_at: left.clone(),
+                        reset_at,
                         before: earlier.to_string(),
                         after: later.to_string(),
                         change: change.to_string(),
