@@ -512,6 +512,84 @@ async fn native_poll_keeps_the_waiting_sessions_of_a_crowded_server_and_says_how
     run("/* culprit */ DROP TABLE public.crowded").await.unwrap();
 }
 
+/// A subscription that fills the same table writes the same rows again. With many sessions there, the answer must still name
+/// it. One that is disabled writes nothing, so it takes the place of no session.
+#[tokio::test]
+#[ignore = "requires the owned loopback PostgreSQL provider fixture"]
+async fn another_subscription_is_named_however_many_sessions_write_to_its_table() {
+    use culprit_postgres_knowledge::{
+        replication_errors::PostgresSubscriptionConflict,
+        subscription_writers::{MAX_SUBSCRIPTION_WRITERS, ROWS, StoppedSubscription, SubscriptionWriters, query},
+    };
+    use culprit_protocol::text_query::ArrayParameter;
+    let admin = client().await;
+    admin
+        .batch_execute(
+            "/* culprit */ CREATE TABLE public.filled_twice (id int);
+             CREATE PUBLICATION filled FOR TABLE public.filled_twice",
+        )
+        .await
+        .unwrap();
+    // Nobody can enable a subscription without a slot. This one never starts, because its slot doesn't exist.
+    for (name, slot) in [
+        ("asked_about", "slot_name=NONE, enabled=false"),
+        ("disabled_one", "slot_name=NONE, enabled=false"),
+        ("also_fills_it", "slot_name='missing_slot', enabled=true"),
+    ] {
+        let subscription = format!(
+            "CREATE SUBSCRIPTION {name} CONNECTION 'host=/var/run/postgresql dbname={} user=postgres'
+             PUBLICATION filled WITH (create_slot=false, {slot}, copy_data=false)",
+            spec().database.unwrap()
+        );
+        admin.batch_execute(&subscription).await.unwrap();
+    }
+    let mut writing = Vec::new();
+    for id in 0..=MAX_SUBSCRIPTION_WRITERS {
+        let writer = client().await;
+        let write = format!("/* culprit */ BEGIN; INSERT INTO public.filled_twice VALUES ({id})");
+        writer.batch_execute(&write).await.unwrap();
+        writing.push(writer);
+    }
+    let counted = culprit_postgres_knowledge::family::iso_micros("pg_catalog.clock_timestamp()");
+    let row = (admin.query_one(
+        &format!(
+            "/* culprit */ SELECT oid::text,{counted} FROM pg_catalog.pg_subscription WHERE subname='asked_about'"
+        ),
+        &[],
+    ))
+    .await
+    .unwrap();
+    let asked = StoppedSubscription {
+        id: row.get(0),
+        name: "asked_about".into(),
+        conflicts: vec![PostgresSubscriptionConflict::InsertExists],
+        counted_at: row.get(1),
+    };
+    let mut reader = session(CollectionBudget::default());
+    let values = ArrayParameter::Text(vec![asked.id.clone(), asked.counted_at.clone()]);
+    let rows = reader.query_array_rows(&query(), values, ROWS).await.unwrap();
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    drop(writing);
+    // Otherwise the server would look for the slot before it drops the subscription.
+    for statement in ["DISABLE", "SET (slot_name=NONE)"] {
+        admin.batch_execute(&format!("ALTER SUBSCRIPTION also_fills_it {statement}")).await.unwrap();
+    }
+    for name in ["asked_about", "disabled_one", "also_fills_it"] {
+        admin.batch_execute(&format!("DROP SUBSCRIPTION {name}")).await.unwrap();
+    }
+    admin.batch_execute("/* culprit */ DROP PUBLICATION filled; DROP TABLE public.filled_twice").await.unwrap();
+    let (writers, coverage) =
+        SubscriptionWriters::decode(asked, &rows, culprit_postgres_portable::PROFILE.grammar()).unwrap();
+    let others: Vec<_> = writers.subscriptions.iter().map(|other| other.name.as_str()).collect();
+    assert_eq!(others, ["also_fills_it"]);
+    assert_eq!(
+        writers.sessions.len(),
+        MAX_SUBSCRIPTION_WRITERS - 1,
+        "only the enabled subscription has one of the places"
+    );
+    assert!(!coverage.complete_scope, "{coverage:?}");
+}
+
 /// A server that writes a lot of log or many temporary files has trouble with a statement that may take no time worth
 /// mentioning.
 #[tokio::test]
