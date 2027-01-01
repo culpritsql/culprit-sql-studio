@@ -10,6 +10,7 @@ use crate::{
     },
     backup_history::fixture::{DATABASE, PHYSICAL, azure_authority, local},
     capture_recipes::CaptureRead,
+    catalog::reads::settings::fixture::identity,
     instance::{
         AUTHORITY_CHECKS,
         fixture::{azure_metadata, epoch, metadata},
@@ -439,6 +440,15 @@ pub type RealColumns = BTreeMap<String, Vec<NativeRow>>;
 /// Where the server lists the columns of its own views.
 const COLUMNS: [&str; 2] = ["sys.all_columns", "sys.system_columns"];
 
+/// The statement and its texts. Both can say what a read wants.
+fn question(sql: &str, parameters: &[SqlParameter]) -> String {
+    let texts = parameters.iter().filter_map(|parameter| match parameter {
+        SqlParameter::Text(text) => Some(text.as_str()),
+        _ => None,
+    });
+    [sql].into_iter().chain(texts).collect::<Vec<_>>().join("\n")
+}
+
 /// Whether the statement asks which views and columns the server has.
 pub fn asks_for_columns(sql: &str) -> bool {
     asks_for_nothing_else(sql) || flags(sql).next().is_some()
@@ -638,6 +648,20 @@ impl Recorded {
         query_id_generation(&context).unwrap()
     }
 
+    /// What a scan asks first: which server this is.
+    pub fn probed(&self) -> NativeRow {
+        let major = self.product.major().to_string();
+        let probed = identity(Some(&major), &format!("{major}.0"), self.product.edition());
+        replace(&probed, &[("database_name", Val::Text(NAME.into()))])
+    }
+
+    /// Whether this read or the proof of its owner asks this. A whole scan asks for much more.
+    pub fn is_asked(&self, sql: &str, parameters: &[SqlParameter]) -> bool {
+        let asked = question(sql, parameters);
+        let fits = |(parts, _): &Answer| !parts.is_empty() && parts.iter().all(|part| asked.contains(part));
+        self.answers.iter().chain(&self.proofs).any(fits)
+    }
+
     /// What the server says to one statement, whose results may have so many rows. A login can lack a right.
     pub fn answer(
         &self,
@@ -647,11 +671,7 @@ impl Recorded {
         parameters: &[SqlParameter],
         limits: &[usize],
     ) -> Result<Vec<Vec<NativeRow>>, ReadError> {
-        let texts = parameters.iter().filter_map(|parameter| match parameter {
-            SqlParameter::Text(text) => Some(text.as_str()),
-            _ => None,
-        });
-        let question = [sql].into_iter().chain(texts).collect::<Vec<_>>().join("\n");
+        let question = question(sql, parameters);
         let real = self.columns.get(sql);
         let (proof, mut results) = match real.filter(|_| asks_for_nothing_else(sql)) {
             Some(columns) => (false, vec![columns.clone()]),
@@ -920,8 +940,8 @@ fn on(product: Product, row: &NativeRow) -> NativeRow {
 }
 
 const PAGE_SERVERS: &str = "request_page_server_read_capability";
-/// What the answers of Azure call the one database that a connection reaches there.
-const NAME: &str = "shop";
+/// What every recorded server calls its database.
+pub const NAME: &str = "shop";
 /// Every server has these too.
 const SYSTEM: [&str; 4] = ["master", "model", "msdb", "tempdb"];
 

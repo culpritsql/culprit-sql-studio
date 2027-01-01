@@ -140,8 +140,8 @@ impl<Row, Fact> ScanRow<Fact> for Row where
 
 impl<Session, Lock, Source, Row> SavedScans<Source, Row> for Fact<Session, Lock, Source, Row>
 where
-    Session: RequestSession + 'static,
-    Lock: ActivityLock + 'static,
+    Session: RequestSession + Clone + 'static,
+    Lock: ActivityLock + Clone + 'static,
     Source: ScanSource<Row> + 'static,
     Row: ScanRow<Self> + 'static,
 {
@@ -161,6 +161,7 @@ where
             DatabaseAnalysis::MemoryGrants => ScanRead::Rows(memory_grants),
             DatabaseAnalysis::Spills => ScanRead::WithStatements(spills),
             DatabaseAnalysis::DamagedPages => ScanRead::Rows(damaged_pages),
+            DatabaseAnalysis::TheRowItself(rows) => ScanRead::themselves(rows),
         };
         match source {
             SavedSource::QueryHistory | SavedSource::DeadlockHistory => ScanUse::Shared,

@@ -2,7 +2,10 @@
 //! Source order, shutdown, evidence and coverage stay with the native readers.
 use super::{
     MssqlAcquisition, MssqlScanOriginals, ScanSessions,
-    areas::{jobs, memory_failures, native_failures, operations, page_waits, task_space},
+    areas::{
+        checked_reads::{self, CheckedReads},
+        jobs, memory_failures, native_failures, operations, page_waits, task_space,
+    },
     catalog::{self, SchemaPart},
     populations::{self, Workloads},
     resources::{self, ResourcePart},
@@ -102,12 +105,18 @@ impl<S: ScanSessions> SnapshotRead<'_, '_, S> {
         Ok(resources::resource_part(result, self.probe.can_read_dmvs(), &self.probe.grant_hint()))
     }
 
+    /// The driver asks this beside the other parts, so a scan takes longer only if these take longer than all of them.
+    pub async fn checked_reads(&self) -> CheckedReads {
+        checked_reads::collect(self.sessions, &self.probe).await
+    }
+
     pub async fn finish(
         self,
         mut workloads: Workloads,
         mut schema: SchemaPart,
         mut server: ServerRead,
         resources: ResourcePart,
+        checked: CheckedReads,
     ) -> Result<MssqlAcquisition> {
         let mut base = self.base(&mut workloads, schema.outcome, &mut server, resources.outcome, resources.signals)?;
         let mut client = self.sessions.application();
@@ -145,6 +154,7 @@ impl<S: ScanSessions> SnapshotRead<'_, '_, S> {
             base.identity.as_ref(),
         )
         .await;
+        self.account(checked.coverage, &mut base);
         let extra = self.followups().await;
         let originals = MssqlScanOriginals {
             cleanup: server.cleanup,
@@ -164,6 +174,7 @@ impl<S: ScanSessions> SnapshotRead<'_, '_, S> {
             extended_events: extra.extended_events,
             plan_cache: server.plan_cache,
             tuning: server.tuning,
+            checked: checked.rows,
         };
         let (host, port) = self.sessions.endpoint();
         base.identity = Some(workloads.database_identity(&base.server.database, host, port)?);

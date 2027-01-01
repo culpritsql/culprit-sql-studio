@@ -9,6 +9,7 @@ use crate::{
     own_reports::labels::carried,
     plan_cache::runtime::read::StatementSource,
     read_sources::activity::STATEMENT_GRANTS,
+    reads::RowsOfReads,
     redact::{redact_instance_resources, snapshot::cached_runtime_disposition},
     resources::{
         instance::INSTANCE_RESOURCES_SOURCE, log_rates::CONFIGURED_LOG_RATES_SOURCE,

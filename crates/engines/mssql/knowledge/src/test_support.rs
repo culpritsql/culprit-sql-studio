@@ -17,7 +17,6 @@ pub mod memory_failures;
 #[cfg(test)]
 pub mod origin;
 pub mod page_waits;
-#[cfg(test)]
 pub mod played;
 pub mod process_cpu;
 pub mod recorded;

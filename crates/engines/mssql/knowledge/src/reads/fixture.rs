@@ -1,5 +1,5 @@
 //! What a declaration records for the tests, and how they find it.
-use super::{Cost, DeclaredRecipe, PartWithRights, Recipe, Repeats};
+use super::{Cost, DeclaredRecipe, PartWithRights, Recipe, Repeats, RowsOfReads};
 use crate::{
     capture_recipes::CaptureRead,
     facts::MssqlFact,

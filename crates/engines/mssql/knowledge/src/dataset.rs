@@ -3,6 +3,7 @@ use culprit_model::{EngineId, MeasurementScope, Result, SharedResourceKind, loca
 use culprit_protocol::{
     CollectionStop, CollectionSubject, CollectionTarget, DatasetFields, DiagnosticInputIneligibility,
     RetainedPointFamily, SourcePartition, TelemetryStream,
+    declared_reads::CheckedRows,
     own_datasets::{OwnDatasets, ReadHeader},
     own_rows::MemberReads,
     saved_scan::ScanUse,
@@ -199,6 +200,8 @@ pub enum DatabaseAnalysis {
     MemoryGrants,
     Spills,
     DamagedPages,
+    /// A check looks at each row as it is, and a scan asks the read itself.
+    TheRowItself(CheckedRows),
 }
 
 /// The captures in which SQL Server's own records show a trouble.

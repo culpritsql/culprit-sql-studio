@@ -3,12 +3,14 @@
 //! A new read is its own file with a `mod` line, and one row here. The file says what the read asks, what it costs, which
 //! rights it needs, what is masked and what the server answered once ([`DeclaredRecipe`], [`DatasetRead`]). The row gives
 //! the read its dataset and its fact. All other lists come from these rows: the datasets, the facts, the recipes, the
-//! sources outside the archive, the types that the app gets, and the capture that the host opens.
+//! sources outside the archive, the types that the app gets, and the capture that the host opens. If a check looks at the
+//! rows of a point read as they are, its `READ_BY` says so, and a scan asks the read too.
 //!
 //! The form says how the rows arrive: all of them at one `point`, or `paged`. A dataset of `every_engine` has a form too, but
 //! it was there before: tables, indexes, triggers. A `selected` read answers about one object that a request names, and the
 //! request's name is a variant of [`MssqlFocusedRecipeKind`]. A read that fits no form is among the `own` ones. It declares
 //! the same, but somebody has to write its capture and everything that its form would have given it ([`OwnRead`]).
+mod checked;
 mod declaration;
 #[cfg(any(test, feature = "native-test-support"))]
 mod fixture;
@@ -20,9 +22,12 @@ mod saved;
 pub(crate) mod selected;
 
 #[cfg(any(test, feature = "native-test-support"))]
+pub use checked::Example;
+pub use checked::ScannedRow;
+#[cfg(any(test, feature = "native-test-support"))]
 pub use culprit_protocol::declared_reads::test_support::CUSTOMER_VALUE;
 pub use culprit_protocol::declared_reads::{
-    MaskedText, NestedTexts, OnStandby, ReadId, ReadRow, Repeats, Shared, Texts,
+    CheckedRow, CheckedRows, MaskedText, NestedTexts, OnStandby, ReadId, ReadRow, Repeats, Shared, Texts,
 };
 pub use declaration::{
     Asked, Cost, DatasetRead, DeclaredRecipe, Hidden, Lacking, Listed, ONLY_AZURE, PartWithRights, Process, Recipe,
@@ -41,7 +46,8 @@ pub use selected::{
     Target, original,
 };
 
-pub(crate) use culprit_protocol::declared_reads::AnyRow;
+pub(crate) use checked::ask;
+pub(crate) use culprit_protocol::declared_reads::{AnyRow, RowsOfReads};
 pub(crate) use saved::may_hold;
 pub(crate) use selected::{AnyScope, is_of, lent};
 
@@ -310,6 +316,7 @@ macro_rules! declare_reads {
             $(<$about_read as DeclaredRecipe>::RECIPE.is_sound(Selects::Focused(<$about_read as ListedAbout>::KIND));)*
             $(selected::assert_sound::<$about_read>();)*
             $(<$own_read as DeclaredRecipe>::RECIPE.is_sound(<$own_read as OwnRead>::SELECTS);)*
+            $(checked::assert_none_of_its_own::<$own_read>();)*
             $(<$shared_read as DeclaredRecipe>::RECIPE.is_sound(<$shared_read as OwnRead>::SELECTS);)*
         };
 
@@ -322,6 +329,13 @@ macro_rules! declare_reads {
             $(CaptureRead::own::<$shared_read>(),)*
         ];
 
+        /// The rows that a check looks at as they are, by the position of the read in [`DeclaredRead::ALL`].
+        pub(crate) const CHECKED: &[Option<CheckedRows>] = &[
+            $(checked::of::<$read>(),)*
+            $(checked::of::<$common_read>(),)*
+            $(checked::of::<$about_read>(),)*
+        ];
+
         /// What only the tests ask the reads of the table.
         #[cfg(any(test, feature = "native-test-support"))]
         pub const TRIED: &[Tried] = &[
@@ -332,9 +346,10 @@ macro_rules! declare_reads {
             $(Tried::read::<$shared_read>(),)*
         ];
 
-        impl<Session: RequestSession, Lock: ActivityLock, Source, Row> MssqlFact<RequestPoint<Session, Lock>, Source, Row> {
-            /// The row, if a read has such ones. A scan has others.
-            pub(crate) fn read_row(&self) -> Option<&dyn AnyRow> {
+        impl<Session: RequestSession, Lock: ActivityLock, Source, Row> RowsOfReads
+            for MssqlFact<RequestPoint<Session, Lock>, Source, Row>
+        {
+            fn read_row(&self) -> Option<&dyn AnyRow> {
                 match self {
                     $(Self::$fact(row) => Some(&**row),)*
                     $(Self::$common_fact(row) => Some(&**row),)*
@@ -345,7 +360,7 @@ macro_rules! declare_reads {
                 }
             }
 
-            pub(crate) fn read_row_mut(&mut self) -> Option<&mut dyn AnyRow> {
+            fn read_row_mut(&mut self) -> Option<&mut dyn AnyRow> {
                 match self {
                     $(Self::$fact(row) => Some(&mut **row),)*
                     $(Self::$common_fact(row) => Some(&mut **row),)*
@@ -355,11 +370,8 @@ macro_rules! declare_reads {
                     _ => None,
                 }
             }
-        }
 
-        impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
-            /// What the read calls the rows that it takes. `None` for those of a scan.
-            pub(crate) fn read_sources(&self) -> Option<&'static [&'static str]> {
+            fn read_sources(&self) -> Option<&'static [&'static str]> {
                 match self {
                     $(Self::$fact(_) => Some(DeclaredRead::$dataset.recipe().sources),)*
                     $(Self::$common_fact(_) => Some(DeclaredRead::$common.recipe().sources),)*
@@ -369,7 +381,9 @@ macro_rules! declare_reads {
                     _ => None,
                 }
             }
+        }
 
+        impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
             /// What the archive takes the row as. `None` if its read fills no dataset.
             pub(crate) fn read_stream(&self) -> Option<TelemetryStream> {
                 match self {
@@ -519,6 +533,11 @@ impl DeclaredRead {
     /// What the read declares, as every other recipe says it.
     pub const fn recipe(self) -> &'static CaptureRead {
         &RECIPES[self as usize]
+    }
+
+    /// The rows, if a check looks at them as they are.
+    pub fn checked(self) -> Option<CheckedRows> {
+        CHECKED[self as usize]
     }
 
     /// What the archive takes its rows as.

@@ -57,6 +57,8 @@ pub struct MssqlScanOriginals {
     pub pressure: Option<crate::resources::scan_pressure::PressureReadings>,
     pub plan_cache: Option<PlanCacheUse>,
     pub tuning: Option<TuningAdvice>,
+    /// What the reads answered whose rows a check looks at.
+    pub checked: Vec<crate::reads::ScannedRow>,
 }
 
 use crate::scan_workload::Workload;
@@ -432,6 +434,7 @@ mod tests {
             pressure: None,
             plan_cache: None,
             tuning: None,
+            checked: Vec::new(),
         };
         assert_eq!(originals.index_usage_scope(), IndexUsageScope::ConnectedMember);
     }

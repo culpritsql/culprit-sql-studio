@@ -1,6 +1,6 @@
 //! Reads about one object that a request names. The server and the object prove themselves before the rows and again after
 //! them, so every row is about that object in one process.
-use super::{Listed, ReadRow, Repeats};
+use super::{Listed, ReadRow, Repeats, RowsOfReads};
 use crate::{
     activity::reads::ActivityContext,
     dataset::{DatasetFacts, MssqlDataset, PlainSubject, SAMPLES, Unscoped},
@@ -130,6 +130,7 @@ impl<Target> AskedAbout<'_, Target> {
 }
 
 pub(super) const fn assert_sound<R: SelectedRead>() {
+    super::checked::assert_none::<R>();
     assert!(matches!(R::RECIPE.subjects, [RecipeSubject::Database]), "the object of a selected read is in a database");
     assert!(matches!(R::RECIPE.repeats, Repeats::WhenAsked), "only a request names the object of a selected read");
 }
