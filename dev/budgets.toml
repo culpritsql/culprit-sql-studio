@@ -73,7 +73,7 @@ unproven-shared-incidents = 0
 unscheduled-incidents = 2
 # Approved reads whose cost nobody can look up. The declaration of each one says so with `Cost::ApprovedUnmeasured` and the
 # reason. PostgreSQL, YugabyteDB, MySQL and MariaDB have none. A new read is measured before it's approved.
-approvals-without-numbers = 24
+approvals-without-numbers = 20
 # The same for the reads that only Azure answers. No server of our own can say what they cost.
 approvals-only-azure-can-measure = 11
 # Incidents and findings for which somebody is responsible and nothing that Culprit reads says who. A report says what is

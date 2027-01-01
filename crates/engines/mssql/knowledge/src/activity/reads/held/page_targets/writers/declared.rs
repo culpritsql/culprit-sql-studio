@@ -9,7 +9,7 @@ use crate::{
         },
         page_server_reads::Availability,
     },
-    capture_recipes::{CaptureLimit, Reader, Selects},
+    capture_recipes::{CaptureLimit, Most::AtMost, Reader, Selects, Uses},
     dataset::{DatabaseAnalysis, PlainSubject, SAMPLES, Unscoped},
     focused_recipe::MssqlFocusedRecipeKind,
     local_source::Detail,
@@ -58,7 +58,15 @@ impl DeclaredRecipe for PageWaitWriters {
         without_rights: WithoutRights::Refused,
         parts: &[MODULE_NAMES, PAGE],
         limit: CaptureLimit::Source(writer_budget),
-        cost: Cost::ApprovedUnmeasured("not measured yet"),
+        // The highest number of the measured releases, on a small server. Nobody asks this after the poll of a whole server.
+        cost: Cost::Measured(Uses {
+            workers: AtMost(1),
+            data_reads: AtMost(38),
+            log_writes: AtMost(0),
+            memory_grants: AtMost(0),
+            at_busy_disk: Some("it says who writes to the table whose page the others wait for"),
+            ..Uses::UNMEASURED
+        }),
         repeats: Repeats::WhenAsked,
         on_standby: OnStandby::Answers,
         builtin_safety: true,

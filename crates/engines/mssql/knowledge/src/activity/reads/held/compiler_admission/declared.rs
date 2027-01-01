@@ -40,7 +40,9 @@ impl DeclaredRecipe for CompilerAdmission {
         without_rights: WithoutRights::Refused,
         parts: &[MODULE_NAMES],
         limit: CaptureLimit::Source(compiler_budget),
-        cost: Cost::ApprovedUnmeasured("not measured yet"),
+        cost: Cost::ApprovedUnmeasured(
+            "beside requests that compile, the poll before it ran out of time, so its cost isn't known",
+        ),
         repeats: Repeats::WhenAsked,
         on_standby: OnStandby::Answers,
         builtin_safety: true,
@@ -78,7 +80,9 @@ impl DeclaredRecipe for SharedCompilerAdmission {
         without_rights: WithoutRights::Refused,
         parts: &[MODULE_NAMES],
         limit: CaptureLimit::Source(compiler_budget),
-        cost: Cost::ApprovedUnmeasured("not measured yet"),
+        cost: Cost::ApprovedUnmeasured(
+            "beside requests that compile, the poll before it ran out of time, so its cost isn't known",
+        ),
         repeats: Repeats::WhenAsked,
         on_standby: OnStandby::Answers,
         builtin_safety: true,

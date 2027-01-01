@@ -424,11 +424,21 @@ fn only_the_work_of_the_running_requests_is_asked_for_while_the_processor_is_bus
 /// So many pages are nothing for a disk, also for a busy one. More than that needs a new decision.
 const FEW_PAGES: u32 = 100;
 
-/// Whoever keeps the disk busy is found through these two. A poll that waits for the disk would see nobody.
+/// Whoever keeps the disk busy is found through the two polls. A poll that waits for the disk would see nobody. The other three say
+/// which page the requests wait for, and who holds it or writes to it. One more is a new decision, and so is a higher number.
 #[test]
-fn only_the_polls_go_out_while_the_disk_is_busy_and_they_read_only_a_few_pages() {
+fn only_five_reads_go_out_while_the_disk_is_busy_and_they_read_only_a_few_pages() {
     let goes_out = DECLARED.iter().filter(|read| read.uses.at_busy_disk.is_some()).collect::<Vec<_>>();
-    assert_eq!(goes_out.iter().map(|read| read.id).collect::<Vec<_>>(), ["mssql.activity", "mssql.instance-activity"]);
+    let mut names = goes_out.iter().map(|read| read.id).collect::<Vec<_>>();
+    names.sort_unstable();
+    let five = [
+        "mssql.activity",
+        "mssql.focused-page-task-holders",
+        "mssql.focused-page-wait-writers",
+        "mssql.instance-activity",
+        "mssql.page-wait-tasks",
+    ];
+    assert_eq!(names, five);
     for read in goes_out {
         assert!(!read.uses.at_busy_disk.unwrap().trim().is_empty());
         let AtMost(pages) = read.uses.data_reads else { panic!("nobody measured {}", read.id) };

@@ -7,7 +7,7 @@ use crate::{
         holders::{bounded_budget, sql},
         participants,
     },
-    capture_recipes::{CaptureLimit, Reader, Selects},
+    capture_recipes::{CaptureLimit, Most::AtMost, Reader, Selects, Uses},
     dataset::{DatabaseAnalysis, PlainSubject, SAMPLES, Unscoped},
     focused_recipe::MssqlFocusedRecipeKind,
     local_source::Detail,
@@ -45,7 +45,15 @@ impl DeclaredRecipe for PageTaskHolders {
         // what it runs are known all the same.
         parts: &[MODULE_NAMES, OBJECTS],
         limit: CaptureLimit::Source(bounded_budget),
-        cost: Cost::ApprovedUnmeasured("not measured yet"),
+        // The highest number of the measured releases, on a small server.
+        cost: Cost::Measured(Uses {
+            workers: AtMost(1),
+            data_reads: AtMost(94),
+            log_writes: AtMost(0),
+            memory_grants: AtMost(0),
+            at_busy_disk: Some("it says who holds the page that the others wait for"),
+            ..Uses::UNMEASURED
+        }),
         repeats: Repeats::WhenAsked,
         on_standby: OnStandby::Answers,
         builtin_safety: true,

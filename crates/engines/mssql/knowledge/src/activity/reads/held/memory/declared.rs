@@ -48,7 +48,14 @@ impl DeclaredRecipe for CurrentRequestMemory {
         without_rights: WithoutRights::Refused,
         parts: &[MODULE_NAMES, LIMITS_OF_GROUPS],
         limit: CaptureLimit::Source(bounded_budget),
-        cost: Cost::ApprovedUnmeasured("not measured yet"),
+        // The highest number of the measured releases, on a small server.
+        cost: Cost::Measured(Uses {
+            workers: AtMost(1),
+            data_reads: AtMost(112),
+            log_writes: AtMost(1_130),
+            memory_grants: AtMost(0),
+            ..Uses::UNMEASURED
+        }),
         repeats: Repeats::WhenAsked,
         on_standby: OnStandby::Answers,
         builtin_safety: true,

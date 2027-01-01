@@ -11,7 +11,7 @@ use super::{
 use crate::reads::Answers;
 use crate::{
     activity::reads::held::participants::listed_checks_sql,
-    capture_recipes::{CaptureLimit, Reader, Selects},
+    capture_recipes::{CaptureLimit, Most::AtMost, Reader, Selects, Uses},
     catalog::reads::index_operations,
     dataset::{DatabaseAnalysis, MssqlDataset, PlainSubject, SAMPLES, Unscoped},
     focused_recipe::MssqlFocusedRecipeKind,
@@ -130,7 +130,15 @@ impl DeclaredRecipe for PageWaitTasks {
         without_rights: WithoutRights::Refused,
         parts: &[MODULE_NAMES, OBJECTS],
         limit: CaptureLimit::Source(bounded_budget),
-        cost: Cost::ApprovedUnmeasured("not measured yet"),
+        // The highest number of the measured releases, on a small server.
+        cost: Cost::Measured(Uses {
+            workers: AtMost(1),
+            data_reads: AtMost(15),
+            log_writes: AtMost(0),
+            memory_grants: AtMost(0),
+            at_busy_disk: Some("it says which pages the requests wait for"),
+            ..Uses::UNMEASURED
+        }),
         repeats: Repeats::WhenAsked,
         on_standby: OnStandby::Answers,
         builtin_safety: true,
@@ -204,7 +212,7 @@ impl DeclaredRecipe for FocusedPageWait {
         without_rights: WithoutRights::Refused,
         parts: &[MODULE_NAMES, OBJECTS],
         limit: CaptureLimit::Source(focused_budget),
-        cost: Cost::ApprovedUnmeasured("not measured yet"),
+        cost: Cost::ApprovedUnmeasured("on an overloaded server with 2025 one of its statements took 739 ms"),
         repeats: Repeats::WhenAsked,
         on_standby: OnStandby::Answers,
         builtin_safety: true,
@@ -242,7 +250,7 @@ impl DeclaredRecipe for FocusedSharedTempdbPageWait {
         without_rights: WithoutRights::Refused,
         parts: &[MODULE_NAMES, OBJECTS_OF_TEMPDB],
         limit: CaptureLimit::Source(focused_budget),
-        cost: Cost::ApprovedUnmeasured("not measured yet"),
+        cost: Cost::ApprovedUnmeasured("on an overloaded server with 2025 one of its statements took 939 ms"),
         repeats: Repeats::WhenAsked,
         on_standby: OnStandby::Answers,
         builtin_safety: true,

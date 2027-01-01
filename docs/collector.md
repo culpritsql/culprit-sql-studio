@@ -776,7 +776,8 @@ database that Culprit is connected to, and gives the number of the table and the
 When one task of a parallel request waits, another question asks who holds the page. It compares the wait of the task, so
 it needs no table. That is why it's also asked after the poll of a whole server, for a page of tempdb, and before SQL
 Server 2019, which doesn't say what a page belongs to. Who writes to the page can only be asked in its own database. After
-the poll of a whole server nobody asks that, and the answer says why.
+the poll of a whole server nobody asks that, and the answer says why. To learn it, and the name of the table,
+poll that database itself, on SQL Server 2019 or later.
 None of the questions about pages, and also not the list of who uses tempdb, keeps anything in tempdb itself. They answer
 also when tempdb is full or when everybody waits for its pages. Only the names of indexes and the load of an Azure SQL
 database still take a sort of a few rows.
@@ -2059,8 +2060,9 @@ share it wait.
 - Activity polls don't ask for the load. They go on every minute, and a good one ends no wait. On test servers of SQL
   Server 2017, 2019, 2022 and 2025 with up to 1,000 sessions to show, one took up to 185 ms of CPU, and up to 362 ms the
   first time. The answer about a whole server took up to 1.1 seconds, on SQL Server 2025. No poll wrote to the log or
-  reserved query memory. One of them read 24 pages from disk, and all others none. Polls go on while the disk is busy too,
-  because they find whoever keeps it busy.
+  reserved query memory. One of them read 24 pages from disk, and all others none. Polls go on while the disk is busy
+  too, because they find whoever keeps it busy. So do the questions which page the requests wait for, who holds it and
+  who writes to it, which read up to 94 pages from disk.
 - A limit belongs to one resource: CPU, workers, data reads, writes to the log, memory grants or the memory of the
   server. It stops a read only if the read adds to that resource, and the wait that follows holds up only such reads.
   Every read uses CPU and memory of the server, so these two stop every read that asks for its load. What else a read
