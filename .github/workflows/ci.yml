@@ -81,8 +81,8 @@ jobs:
       - name: Write what the trials add
         run: python3 -B dev/shared_check_trial.py --write
       # With the desktop crate. Its tests run on Windows and macOS below, and it has no code for Linux alone.
-      - name: Clippy
-        run: cargo clippy --locked --workspace --all-targets --message-format=json-render-diagnostics -- -D warnings > "$RUNNER_TEMP/clippy.jsonl"
+      - name: Clippy # The features hold the tests against real servers.
+        run: cargo clippy --locked --workspace --all-targets --features culprit-workspace/mssql-native-tests,culprit-workspace/mysql-native-tests,culprit-workspace/postgres-native-tests,culprit-workspace/yugabyte-native-tests --message-format=json-render-diagnostics -- -D warnings > "$RUNNER_TEMP/clippy.jsonl"
       # Against the libraries that Clippy has just compiled.
       - name: Check engine ownership diagnostics
         run: python3 -B crates/culprit-model/engine-owners-derive/tests/check_fixtures.py "$RUNNER_TEMP/clippy.jsonl"
