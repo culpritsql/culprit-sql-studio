@@ -145,11 +145,11 @@ impl Kept {
     }
 }
 
-/// An entry of this minute after noon. Its message tells the entries apart.
+/// An entry of this minute after noon. The server begins each one with its time.
 fn entry(minute: u32, code: &str) -> String {
     let mut entry = native(code);
-    entry["timestamp"] = json!(format!("2026-11-13 12:{minute:02}:00.000 UTC"));
-    format!("{entry}\n")
+    entry.as_object_mut().unwrap().remove("timestamp");
+    format!("{{\"timestamp\":\"2026-11-13 12:{minute:02}:00.000 UTC\",{}\n", &entry.to_string()[1..])
 }
 
 /// So many bytes of entries that are no failures, all of this minute.
