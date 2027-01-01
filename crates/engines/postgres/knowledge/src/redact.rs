@@ -33,7 +33,6 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Ac
             facts_of_reads!()
             | Self::SourceQuestion(_)
             | Self::ReadableSecondaryRecoveryScope
-            | Self::PostgresLog(_)
             | Self::BlockingMaintenanceProgress(_)
             | Self::TimescaleJobsScope { .. } => FactShareDisposition::OutsideSnapshot,
         }
@@ -79,7 +78,6 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Ac
             facts_of_reads!()
             | Self::SourceQuestion(_)
             | Self::ReadableSecondaryRecoveryScope
-            | Self::PostgresLog(_)
             | Self::BlockingMaintenanceProgress(_)
             | Self::TimescaleJobsScope { .. } => return FactShareDisposition::OutsideSnapshot,
         }
@@ -129,7 +127,6 @@ impl<
         }
         match self {
             facts_of_reads!() => {}
-            Self::PostgresLog(observation) => observation.redact(),
             // Names, IDs, states, clocks and counts.
             Self::BlockingMaintenanceProgress(_) => {}
             // What a read was asked.

@@ -19,7 +19,7 @@ use culprit_protocol::{
 };
 use std::time::Duration;
 
-fn spec() -> ConnectionSpec {
+pub(crate) fn spec() -> ConnectionSpec {
     let database = std::env::var("CULPRIT_PREVIEW_PG_DATABASE").expect("owned provider fixture database");
     assert!(matches!(database.as_str(), "culprit_smoke" | "culprit_timescale"));
     ConnectionSpec {
@@ -33,7 +33,7 @@ fn spec() -> ConnectionSpec {
         ..Default::default()
     }
 }
-fn connector() -> Connector {
+pub(crate) fn connector() -> Connector {
     let roster = crate::DRIVER.roster();
     {
         let owner = roster.require(&culprit_postgres_portable::ID).unwrap();
@@ -298,6 +298,7 @@ async fn native_disconnect_without_ready_poisoning_blocks_the_next_source_withou
         environment: default_spec.environment,
         last_statements: Default::default(),
         seen: Default::default(),
+        followed: Default::default(),
     };
     assert_eq!(provider.source_shutdown(), SourceShutdown::Unconfirmed);
     let mut next = ReadSession::new(connection, CollectionBudget::default());
