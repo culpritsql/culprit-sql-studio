@@ -67,7 +67,7 @@ const fn execution(
 ) -> ClickHouseKind {
     ClickHouseKind {
         of: TroubleOf::Database,
-        opened_by: crate::questions::OPERATIONAL,
+        opened_by: crate::questions::WAITING_QUERIES,
         asks: RECORDED_EXECUTION,
         limit: IncidentLimit::SAME_EVENT,
         responsible,

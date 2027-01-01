@@ -17,7 +17,7 @@ const fn failure(
 ) -> ClickHouseKind {
     ClickHouseKind {
         of: TroubleOf::Database,
-        opened_by: crate::questions::OPERATIONAL,
+        opened_by: crate::questions::FAILED_QUERIES,
         asks: RECORDED_EXECUTION,
         limit,
         responsible,
