@@ -16,25 +16,24 @@ pub const WAITS: culprit_model::Source = Waits::READ.source;
 
 
 class SourceCatalogTests(unittest.TestCase):
-    def problems(self, knowledge, provider=""):
+    def problems(self, text, package="knowledge"):
         with tempfile.TemporaryDirectory() as root:
-            for package, text in (("knowledge", knowledge), ("provider", provider)):
-                source = Path(root, "crates/engines/example", package, "src/sources.rs")
-                source.parent.mkdir(parents=True)
-                source.write_text(text, encoding="utf-8")
+            source = Path(root, "crates/engines/example", package, "src/sources.rs")
+            source.parent.mkdir(parents=True)
+            source.write_text(text, encoding="utf-8")
             return list(CHECK.problems(Path(root)))
 
     def test_every_declared_source_is_listed(self):
         self.assertEqual(self.problems(DECLARED + "pub const ALL: &[Source] = &[TABLES, WAITS];"), [])
         [problem] = self.problems(DECLARED + "pub const ALL: &[Source] = &[TABLES];\n// WAITS")
         self.assertIn("sources.rs:4: WAITS isn't on the engine's list", problem)
-        [problem] = self.problems(DECLARED + "pub const ALL: &[Source] = &[TABLES];\nconst SOME: &[Source] = &[WAITS];")
-        self.assertIn("WAITS isn't", problem)
-
-    def test_a_provider_declares_no_source_of_its_own(self):
-        [problem] = self.problems(DECLARED + "pub const ALL: &[Source] = &[TABLES, WAITS];",
-                                  "fn read() { failed(&Source { name: \"waits\", ..TABLES }) }")
-        self.assertIn("Move this one", problem)
+        self.assertEqual(len(self.problems(DECLARED + "const ALL: &[Source] = &[TABLES];\nconst SOME: &[Source] = &[WAITS];")), 1)
+        self.assertEqual(len(self.problems(DECLARED + "pub const ALL: &[Source] = &[TABLES, WAITS];", "provider")), 2)
+        # A list also has what another list and a checked row bring.
+        code = (DECLARED + "pub const ALL: &[Source] = &with_checked(SCANNED);\nconst SCANNED: &[Source] = &[TABLES];\n"
+                "impl CheckedRow for Wait { const SOURCE: &'static Source = &WAITS; }\nCheckedRows::of::<Other>()")
+        self.assertEqual(len(self.problems(code)), 1)
+        self.assertEqual(self.problems(code.replace("Other", "Wait")), [])
 
     def test_an_empty_search_is_no_pass(self):
         self.assertIn("reads the wrong files", self.problems("")[0])
