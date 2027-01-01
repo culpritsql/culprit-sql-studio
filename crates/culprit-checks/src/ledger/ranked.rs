@@ -193,6 +193,7 @@ fn value_of(work: &RecordedWork, measure: LedgerMeasure) -> Option<LedgerValue> 
         | LedgerMeasure::ActiveSamples
         | LedgerMeasure::UnreadMinutes
         | LedgerMeasure::IndexReads
+        | LedgerMeasure::IndexWrites
         | LedgerMeasure::WaitingAtOnce
         | LedgerMeasure::Used
         | LedgerMeasure::SecondsRead

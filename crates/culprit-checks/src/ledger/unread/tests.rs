@@ -128,17 +128,100 @@ fn an_index_that_was_read_or_created_again_starts_anew() {
     assert_eq!(captures.days(&noon(10), after_a_restart), 0.5);
 }
 
-/// The table changes with every rebuild of an index, and a new index can have the number of an old one.
-#[test]
-fn a_table_that_changed_since_the_last_capture_loses_only_that_time() {
-    let start = "2026-03-01T00:00:00Z";
-    let changed = || IndexStat { created_at_latest: Some("2026-03-09T00:00:00Z".into()), ..unread("ix", start) };
-    for (reads, days) in [(REUSES_IDS, 7.5), (NEW_IDS, 9.5)] {
-        let mut captures = Captures::new(reads);
-        captures.days(&noon(8), unread("ix", start));
-        assert_eq!(captures.days(&noon(10), changed()), days);
-        assert_eq!(captures.days(&noon(11), changed()), days + 1.0);
+const START: &str = "2026-03-01T00:00:00Z";
+
+/// A table with an unread index, after this change. Each counted so many writes, and its oldest counter is from this time.
+fn changed_table(changed: &str, [clustered, index]: [(f64, &str); 2]) -> Vec<IndexStat> {
+    let mut rows = vec![unread("pk", START), unread("ix", START)];
+    (rows[0].is_clustered, rows[0].is_primary_key, rows[0].reads) = (true, true, Some(40.0));
+    for (row, (writes, counted_since)) in rows.iter_mut().zip([clustered, index]) {
+        row.created_at_latest = Some(changed.into());
+        (row.writes, row.counters_since) = (Some(writes), Some(counted_since.into()));
     }
+    rows
+}
+
+/// The days of the index after a capture on the 8th, at which the table had been written 500 times and the index 300 times,
+/// and another on the 10th. The table changed on the 9th. Something else has counted since the 1st.
+fn days_after_a_change(rows: [(f64, &str); 2]) -> f64 {
+    let (fifth, ninth) = ("2026-03-05T00:00:00Z", "2026-03-09T00:00:00Z");
+    let mut captures = Captures::new(REUSES_IDS);
+    let other = || IndexStat { table: "customers".into(), reads: Some(3.0), ..unread("other", START) };
+    for (day, changed, rows) in [(8, "2026-02-01T00:00:00Z", [(500.0, fifth), (300.0, fifth)]), (10, ninth, rows)] {
+        let mut indexes = changed_table(changed, rows);
+        indexes.push(other());
+        let days = captures.read(&noon(day), indexes);
+        if day == 10 {
+            return days[1].unwrap();
+        }
+        assert_eq!(days[1], Some(7.5));
+    }
+    unreachable!()
+}
+
+/// The table changes with every rebuild of an index, and a new index can have the number of an old one. SQL Server keeps the
+/// counters of an index that it rebuilds, and a new index has none yet.
+#[test]
+fn an_index_of_a_table_that_changed_is_the_same_one_only_if_its_counters_prove_it() {
+    let (capture, later) = (noon(8), "2026-03-08T12:00:01Z");
+    let (same, new) = (9.5, 1.5);
+    for (what, rows, days) in [
+        ("more writes than the table had since the capture", [(700.0, later), (201.0, later)], same),
+        ("as many writes as the table had since the capture", [(700.0, later), (200.0, later)], new),
+        ("nobody wrote to either of them", [(500.0, later), (300.0, later)], new),
+        ("the table's own count went back", [(499.0, later), (300.0, later)], new),
+        ("nobody counted the table's writes", [(0.0, later), (300.0, later)], new),
+        ("its counters have a time from before the capture", [(0.0, later), (0.0, &capture)], same),
+    ] {
+        assert_eq!(days_after_a_change(rows), days, "{what}");
+    }
+}
+
+/// Then the capture before says nothing about the writes since.
+#[test]
+fn a_restart_leaves_no_proof_that_an_index_is_the_same_one() {
+    let (restart, rebuilt) = ("2026-03-09T00:00:00Z", "2026-03-10T00:00:00Z");
+    let mut captures = Captures::new(REUSES_IDS);
+    captures.read(&noon(8), changed_table(START, [(500.0, START), (300.0, START)]));
+    let after = |changed| changed_table(changed, [(900.0, restart), (800.0, restart)]);
+    assert_eq!(captures.read(&noon(10), after(rebuilt))[1], Some(0.5));
+    // A table that didn't change has the same indexes.
+    let mut captures = Captures::new(REUSES_IDS);
+    captures.read(&noon(8), changed_table(START, [(500.0, START), (300.0, START)]));
+    assert_eq!(captures.read(&noon(10), after(START))[1], Some(7.5));
+}
+
+/// Somebody else dates its indexes, so it needs no count of the writes.
+#[test]
+fn only_an_engine_that_uses_numbers_again_saves_the_writes_of_its_tables() {
+    for (reads, is_saved) in [(REUSES_IDS, true), (NEW_IDS, false)] {
+        let mut captures = Captures::new(reads);
+        captures.read(&noon(8), changed_table(START, [(500.0, START), (300.0, START)]));
+        let page = &captures.kept.hours[0];
+        assert_eq!(page.measured.contains(&LedgerMeasure::IndexWrites), is_saved);
+        let saved = page.entries.iter().filter(|(key, _)| key.measure == LedgerMeasure::IndexWrites);
+        assert_eq!(
+            saved.map(|(_, value)| value.size()).collect::<Vec<_>>(),
+            if is_saved { vec![500.0] } else { vec![] }
+        );
+        assert!(page.is_valid());
+    }
+}
+
+/// Every index of a database can look new after one night of maintenance.
+#[test]
+fn an_index_is_as_old_as_the_days_that_captures_know_of_it() {
+    let rebuilt = "2026-03-15T00:00:00Z";
+    let changed = |name| IndexStat { created_at_latest: Some(rebuilt.into()), ..unread(name, START) };
+    let mut captures = Captures::new(REUSES_IDS);
+    captures.days(&noon(14), unread("ix", START));
+    let mut indexes = [changed("ix"), changed("new")];
+    let names = ["ix", "new"];
+    let saved = indexes.iter_mut().zip(names).map(|(index, id)| SavedIndex { index, id }).collect();
+    count_unread(read(&noon(15)), REUSES_IDS, saved, None, Some(&captures.kept)).unwrap();
+    let of = |nth: usize| (indexes[nth].unread_days.unwrap(), indexes[nth].created_at_latest.as_deref().unwrap());
+    assert_eq!(of(0), (14.5, START));
+    assert_eq!(of(1), (0.5, rebuilt), "no capture had it");
 }
 
 /// PostgreSQL doesn't say how old an index is.

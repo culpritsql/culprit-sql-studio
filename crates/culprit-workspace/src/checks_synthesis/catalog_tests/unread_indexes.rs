@@ -12,6 +12,7 @@ use culprit_model::{
     native_counters::CounterNature,
     t,
 };
+use culprit_mssql::catalog::indexes::MssqlIndexSnapshot;
 use culprit_mssql_portable::reports::catalog::{MssqlIndexUsage, MssqlIndexUsageCounters};
 use culprit_protocol::AnalyzedHour;
 use std::ops::RangeInclusive;
@@ -70,7 +71,7 @@ fn findings_and_reason<'a>(
     let checks = &diagnosis.description.finding_evaluations.checks;
     let state = checks.iter().find(|state| state.check == *check).expect("the check says something");
     let reason = state.reason.as_ref().map(|reason| {
-        assert_eq!(state.status, when_unassessed);
+        assert_eq!(state.status, when_unassessed, "{reason}");
         reason.clone()
     });
     (found.map(|row| row.finding.summary.as_str()).collect(), reason)
@@ -80,17 +81,28 @@ fn at(day: u32, clock: &str) -> String {
     format!("2020-01-{day:02}T{clock}Z")
 }
 
-/// The only index of a SQL Server table, with its catalogs. The server restarts late on the 5th.
+/// What a SQL Server table went through before a capture.
+struct Maintained {
+    /// When it changed last.
+    changed: String,
+    /// How often each of its indexes was written, the clustered one first, and the oldest time in its counters.
+    counted: [(u64, String); 2],
+}
+
+/// An index of a SQL Server table, with its catalogs. The server restarts late on the 5th.
 async fn mssql_on(anchor: &NativeProjection<'_>, day: u32, seeks: u64) -> [EvidenceCapture; 4] {
+    mssql_with(anchor, day, seeks, None).await
+}
+
+async fn mssql_with(
+    anchor: &NativeProjection<'_>,
+    day: u32,
+    seeks: u64,
+    maintained: Option<Maintained>,
+) -> [EvidenceCapture; 4] {
     let (now, earlier, sequence) = (at(day, "10:00:00"), at(day, "09:00:00"), u64::from(day) * 10);
-    let (header, mut rows) = index_rows(anchor, &now, false, false);
-    let TelemetryRecord::Operational(Observation {
-        body: ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlIndex(index))),
-        ..
-    }) = &mut rows[0]
-    else {
-        panic!("an index")
-    };
+    let (mut header, mut rows) = index_rows(anchor, &now, false, false);
+    let index = index_of(&mut rows[0]);
     index.filter = None;
     index.reserved_bytes = Some(Counter::new(4 * 1_048_576));
     index.usage = MssqlIndexUsage::Observed(Box::new(MssqlIndexUsageCounters {
@@ -107,12 +119,67 @@ async fn mssql_on(anchor: &NativeProjection<'_>, day: u32, seeks: u64) -> [Evide
     }));
     let name = culprit_model::coverage::sources::FOREIGN_KEYS;
     let keys = source(anchor, SnapshotDataset::ForeignKeys, name, &earlier, 0, false);
+    let (table, mut tables) = table_rows(anchor, &earlier, false);
+    let (column, mut columns) = column_rows(anchor, &earlier);
+    if let Some(Maintained { changed, counted }) = maintained {
+        rows.insert(0, rows[0].clone());
+        let clustered = index_of(&mut rows[0]);
+        clustered.name = "pk_orders".into();
+        (clustered.type_code, clustered.native_type) = (1, "CLUSTERED".into());
+        (clustered.unique, clustered.primary_key) = (true, true);
+        for (row, (id, (writes, since))) in rows.iter_mut().zip((1..).zip(counted)) {
+            let index = index_of(row);
+            index.index_id = id;
+            let MssqlIndexUsage::Observed(usage) = &mut index.usage else { panic!("its use") };
+            (usage.user_updates, usage.reset) = (Some(Counter::new(writes)), ResetMarker::At(since));
+            let key = index.key().unwrap();
+            let TelemetryRecord::Operational(row) = row else { panic!("an index") };
+            row.key = key;
+        }
+        [&mut rows, &mut tables, &mut columns].into_iter().flatten().for_each(|row| set_change(row, &changed));
+        let name = culprit_model::coverage::sources::INDEXES;
+        header = source(anchor, SnapshotDataset::Indexes, name, &now, rows.len(), false);
+    }
+    let (samples, definitions) = (EvidenceFamily::OperationalSamples, EvidenceFamily::ObjectDefinitions);
     [
-        capture(header, rows, sequence, &now, EvidenceFamily::OperationalSamples).await,
-        table(anchor, &earlier, sequence + 1, false).await,
-        columns(anchor, &earlier, sequence + 2).await,
-        capture(keys, vec![], sequence + 3, &earlier, EvidenceFamily::ObjectDefinitions).await,
+        capture(header, rows, sequence, &now, samples).await,
+        capture(table, tables, sequence + 1, &earlier, samples).await,
+        capture(column, columns, sequence + 2, &earlier, definitions).await,
+        capture(keys, vec![], sequence + 3, &earlier, definitions).await,
     ]
+}
+
+fn index_of(row: &mut TelemetryRecord) -> &mut MssqlIndexSnapshot {
+    let TelemetryRecord::Operational(Observation {
+        body: ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlIndex(index))),
+        ..
+    }) = row
+    else {
+        panic!("an index")
+    };
+    index
+}
+
+/// When the table of this row changed last, as each catalog says it.
+fn set_change(row: &mut TelemetryRecord, changed: &str) {
+    match row {
+        TelemetryRecord::Operational(Observation {
+            body: ObservationBody::Engine(EngineFact::Mssql(fact)), ..
+        }) => match fact {
+            MssqlFact::MssqlIndex(index) => index.parent_modified_without_offset = changed.into(),
+            MssqlFact::MssqlTable(table) => table.modified_without_offset = changed.into(),
+            other => panic!("no table in {other:?}"),
+        },
+        TelemetryRecord::ObjectDefinition(record) => {
+            let ObjectDefinitionFact::Engine(EngineFact::Mssql(MssqlFact::MssqlColumn(column))) = &mut record.fact
+            else {
+                panic!("a column")
+            };
+            column.table_modified_without_offset = changed.into();
+            *record = ObjectDefinitionRecord::new(record.source.clone(), record.fact.clone()).unwrap();
+        }
+        other => panic!("no table in {other:?}"),
+    }
 }
 
 /// On the 5th, the counters cover three days and ten hours. After the restart, they add a day with each capture.
@@ -132,6 +199,59 @@ async fn an_unread_index_of_a_server_that_restarts_is_reported_after_seven_count
     assert_eq!(unused(&until(10, 5).await), (vec![], None), "somebody reads it");
 }
 
+/// What a job leaves behind that works on the table at two o'clock every night. The table is written a thousand times a day,
+/// and something has read its clustered index since the server started. `writes` are those of the other index.
+fn each_night(day: u32, writes: u64) -> Maintained {
+    let counted = [(1_000 * u64::from(day), at(5, "22:00:00")), (writes, at(day, "09:59:00"))];
+    Maintained { changed: format!("2020-01-{day:02}T02:00:00"), counted }
+}
+
+/// SQL Server doesn't say when an index was created, only when its table changed. A rebuild changes the table too, but the
+/// index keeps its counters.
+#[tokio::test]
+async fn an_unread_index_that_is_rebuilt_every_night_is_reported_after_a_week() {
+    let query = query().await;
+    let anchor = query.verified_original().unwrap();
+    let rebuilt = async |day| mssql_with(&anchor, day, 0, Some(each_night(day, 600 * u64::from(day)))).await;
+
+    let week = judged(6..=13, rebuilt).await;
+    let (found, reason) = unused(&week);
+    let [summary] = found[..] else { panic!("{found:?}, {reason:?}") };
+    assert!(summary.contains("on this server in the 7 days that were counted"), "{summary}");
+    let soon = (vec![], Some(t!("evidence.index_usage_week")));
+    assert_eq!(unused(&judged(6..=12, rebuilt).await), soon);
+    assert_eq!(unused(&judged(13..=13, rebuilt).await), soon, "no capture had it before");
+}
+
+/// Somebody reads it each evening, and the job drops it before the next capture. So no capture ever sees a read, and its
+/// counters start with zero again. It gets as many writes as the table if the job fills the table afterwards.
+#[tokio::test]
+async fn an_index_that_is_made_again_every_night_is_never_called_unused() {
+    let query = query().await;
+    let anchor = query.verified_original().unwrap();
+    for writes in [300, 1_000] {
+        let made_again = async |day| mssql_with(&anchor, day, 0, Some(each_night(day, writes))).await;
+        let month = judged(6..=31, made_again).await;
+        assert_eq!(unused(&month), (vec![], Some(t!("evidence.index_usage_week"))), "{writes}");
+    }
+}
+
+/// Nobody writes to this table, so the times in its counters have to say that it's the same index.
+#[tokio::test]
+async fn one_rebuild_makes_no_index_look_new_that_captures_have_known_for_long() {
+    let query = query().await;
+    let anchor = query.verified_original().unwrap();
+    let counted = || [(0, at(5, "22:00:00")), (0, at(6, "08:00:00"))];
+    let rebuilt = |day: u32| Maintained {
+        changed: if day < 19 { "2019-12-01T00:00:00" } else { "2020-01-18T20:00:00" }.into(),
+        counted: counted(),
+    };
+    let known = judged(6..=19, async |day| mssql_with(&anchor, day, 0, Some(rebuilt(day))).await).await;
+    let (found, reason) = unused(&known);
+    let [summary] = found[..] else { panic!("{found:?}, {reason:?}") };
+    assert!(summary.contains("on this server in the 13 days that were counted"), "{summary}");
+}
+
 /// A database in an elastic pool shows its indexes to a login with rights on it, but not how often it used them.
 #[tokio::test]
 async fn an_index_without_its_use_is_never_called_unused_and_the_check_names_the_right() {
@@ -143,13 +263,7 @@ async fn an_index_without_its_use_is_never_called_unused_and_the_check_names_the
         let (now, sequence) = (at(day, "10:00:00"), u64::from(day) * 10);
         let [_, table, columns, keys] = mssql_on(&anchor, day, 0).await;
         let (mut header, mut rows) = index_rows(&anchor, &now, false, false);
-        let TelemetryRecord::Operational(Observation {
-            body: ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlIndex(index))),
-            ..
-        }) = &mut rows[0]
-        else {
-            panic!("an index")
-        };
+        let index = index_of(&mut rows[0]);
         (index.filter, index.usage) = (None, MssqlIndexUsage::NotCollected);
         let SourceObservation::Snapshot { snapshot, .. } = &mut header.observation else { panic!("a list") };
         for source in &mut snapshot.sources {

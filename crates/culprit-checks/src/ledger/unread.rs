@@ -5,6 +5,11 @@
 //! that they answered, and nobody read an index only if none of them did.
 //!
 //! Some servers don't say how old an index is either. Then the first capture that has it does.
+//!
+//! Others say only when its table changed, which a rebuild does as well, and a new index can have the number of an old one.
+//! Then its counters tell them apart. They started before the last capture if they have a time from before it, or if they
+//! counted more writes than the whole table had since. Without such a proof, somebody can have read the index before it was
+//! made again, so its days start anew.
 use super::ReadInterval;
 use culprit_check_kit::index_findings::{justified_by_reads, unread_so_far};
 use culprit_model::{
@@ -63,12 +68,14 @@ pub fn count_unread<'a>(
         size(other).total_cmp(&size(one)).then_with(|| one.id.cmp(other.id))
     });
 
+    let tables = if reads.new_index_has_new_id { BTreeMap::new() } else { tables(&indexes)? };
     // The number of reads says something only about the time that all of them counted.
     let since =
         elsewhere.iter().map(|member| &member.start).chain([&start]).max().unwrap_or(&start).as_str().to_owned();
     let mut entries = BTreeMap::from([value(CauseSubject::Database, minutes(&start, now))]);
-    let mut counts = BTreeMap::new();
+    let (mut counts, mut written) = (BTreeMap::new(), BTreeMap::new());
     for SavedIndex { index, id } in indexes {
+        let counted_since = instant(index.counters_since.as_deref());
         index.counters_since = index.reads.map(|_| since.clone());
         let created = instant(index.created_at_latest.as_deref());
         let subject = same_index(index, id)?;
@@ -78,17 +85,24 @@ pub fn count_unread<'a>(
             let own = created.as_ref().map_or(0.0, |created| minutes(created.max(&start), now));
             let known = before.as_ref().and_then(|before| {
                 let known = before.unread(&subject)?;
-                let is_same = before.same_counters
-                    && (reads.new_index_has_new_id
-                        || created.as_ref().is_some_and(|created| *created <= before.page.read_at));
-                Some(if is_same { known + minutes(&before.page.read_at, now) } else { known })
+                let at = &before.page.read_at;
+                let is_same = reads.new_index_has_new_id
+                    || created.as_ref().is_none_or(|created| created <= at)
+                    || counted_since.as_ref().is_some_and(|since| since <= at)
+                    || index.writes > Some(tables.get(&table_of(index))?.written_since(before)?);
+                is_same.then(|| known + if before.same_counters { minutes(at, now) } else { 0.0 })
             });
             let counted = known.map_or(own, |known| known.max(own));
+            // The captures that had it before the last change of its table say more about its age than that change.
+            if let Some(known_since) = self::before(now, counted).filter(|known| Some(known) < created.as_ref()) {
+                index.created_at_latest = Some(known_since.as_str().to_owned());
+            }
             let everywhere = || unread_everywhere(now, counted, &subject, &elsewhere) / MINUTES_PER_DAY;
             index.unread_days = unknown.is_empty().then(everywhere);
             // The database itself is one of the entries.
             if entries.len() <= MOST_INDEXES && subject.is_valid() {
                 entries.extend([value(subject.clone(), counted)]);
+                written.extend(tables.get(&table_of(index)).map(Table::entry));
                 is_listed = true;
             }
         }
@@ -118,7 +132,11 @@ pub fn count_unread<'a>(
     if others.is_some() || !counts.is_empty() {
         measured.insert(LedgerMeasure::IndexReads);
     }
+    if !written.is_empty() {
+        measured.insert(LedgerMeasure::IndexWrites);
+    }
     entries.extend(counts);
+    entries.extend(written);
     Ok(CountedReads { page: earlier.map(|_| page(read, measured, entries)).transpose()?, unknown })
 }
 
@@ -236,6 +254,41 @@ fn same_index(index: &IndexStat, id: &str) -> Result<CauseSubject> {
     let same = Digest::json(&definition).map_err(|_| Error::internal(t!("collection.invalid_source")))?;
     let part = Some(format!("{} {:.12}", index.name, same.as_str()));
     Ok(CauseSubject::Object { schema: index.schema.clone(), name: index.table.clone(), part })
+}
+
+/// What the clustered index of a table counted. Every write to the table changes it, and only some change another index.
+struct Table {
+    clustered: LedgerKey,
+    writes: f64,
+}
+
+/// The schema and the name.
+fn table_of(index: &IndexStat) -> (String, String) {
+    (index.schema.clone(), index.table.clone())
+}
+
+/// The tables with a clustered index that counts.
+fn tables(indexes: &[SavedIndex<'_>]) -> Result<BTreeMap<(String, String), Table>> {
+    let clustered = indexes.iter().filter(|one| one.index.is_clustered);
+    let counting = clustered.filter_map(|one| Some((one, one.index.writes.filter(|writes| *writes > 0.0)?)));
+    counting
+        .map(|(SavedIndex { index, id }, writes)| {
+            let clustered = LedgerKey { measure: LedgerMeasure::IndexWrites, ..key(same_index(index, id)?) };
+            Ok((table_of(index), Table { clustered, writes }))
+        })
+        .collect()
+}
+
+impl Table {
+    /// The writes since that capture. None if the count can have started over since, or if the capture doesn't have it.
+    fn written_since(&self, before: &Before<'_>) -> Option<f64> {
+        let counted = before.page.entries.get(&self.clustered)?.size();
+        (before.same_counters && counted < self.writes).then_some(self.writes - counted)
+    }
+
+    fn entry(&self) -> (LedgerKey, LedgerValue) {
+        (self.clustered.clone(), LedgerValue::Highest { value: self.writes })
+    }
 }
 
 fn key(subject: CauseSubject) -> LedgerKey {
