@@ -143,8 +143,6 @@ fn a_capture_names_its_server_only_if_the_server_and_the_session_are_known() {
     }
 }
 
-/// A list of indexes that reached its limit of rows didn't come to the tables after its last one. So nobody knows whether the
-/// server could open them, and only one before that is missing because it was locked.
 /// The reads of both lists were approved with parts of this size.
 #[test]
 fn one_statement_is_about_500_tables() {
@@ -161,6 +159,8 @@ fn one_statement_is_about_500_tables() {
     assert_eq!(parts.collect::<Vec<_>>(), [500, 500, 200]);
 }
 
+/// A list of indexes that reached its limit of rows didn't come to the tables after its last one. So nobody knows whether the
+/// server could open them, and only one before that is missing because it was locked.
 #[test]
 fn a_cut_list_names_no_table_that_it_did_not_come_to() {
     use super::table_list::TableList;
