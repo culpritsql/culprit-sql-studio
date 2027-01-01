@@ -2,6 +2,7 @@
 
 use culprit_core::evidence::CommittedRange;
 use culprit_model::UtcInstant;
+use culprit_model::coverage::{SkippedEntries, UnreadFiles, UnreadLog};
 use culprit_native_collector::collector::analytical::encoding::BatchEncoder;
 use culprit_protocol::{
     IncidentDatabaseSelector, PublishedResourceCursor, PublishedResourcePosition, PublishedResourceRequest,
@@ -35,21 +36,28 @@ pub fn worst_first(output: &culprit_core::DerivedDiagnosis) -> Vec<Value> {
     answers.iter().map(|answer| json!([answer.kind, answer.case_id, "complete", cases, true, true])).collect()
 }
 
-/// Three reads of the log of one server, as the collector makes them. The first one has a failure, the second one only an
-/// entry whose time has no zone, and the third one both.
-pub fn reads_of_a_log() -> [(CollectionDescription, Vec<TelemetryRecord>); 3] {
+/// Four reads of the log of one server, as the collector makes them. The first one has a failure, the second one only an
+/// entry whose time has no zone, the third one both, and the fourth one a failure behind entries that it skipped.
+pub fn reads_of_a_log() -> [(CollectionDescription, Vec<TelemetryRecord>); 4] {
     use culprit_native_collector::collector_service::test_support::file_feed::{Fixture, line_at};
     let entry = |zone| line_at("53200", &format!("2026-11-28 02:00:00.000 {zone}"));
-    [entry("UTC"), entry("CET"), entry("CET") + &entry("UTC")].map(|log| {
+    let mut reads = [entry("UTC"), entry("CET"), entry("CET") + &entry("UTC"), entry("UTC")].map(|log| {
         let folder = Fixture::in_folder("*.json");
         std::fs::write(folder.path("log").join("server.json"), log).unwrap();
         folder.read().unwrap()
-    })
+    });
+    let SourceObservation::Snapshot { snapshot, .. } = &mut reads[3].0.observation else {
+        panic!("it's no read of a log")
+    };
+    let [from, until] = ["2026-11-28T01:00:00Z", "2026-11-28T01:30:00Z"].map(|at| UtcInstant::parse(at).ok());
+    let skipped = UnreadFiles { skipped: Some(SkippedEntries { from, until }), ..UnreadFiles::default() };
+    snapshot.sources[0] = snapshot.sources[0].clone().with_unread_log(Some(UnreadLog::Files(skipped)));
+    reads
 }
 
-/// Which of the reads of a log a store finds for each question about it, asked on a server that has these three.
-pub async fn assert_a_log_is_found_by_what_it_lacks(reader: &EvidenceReader, reads: [&CommittedRange; 3]) {
-    use PublishedResourceContent::{FoundFailures, LoggedFailures, UnusableEntries};
+/// Which of the reads of a log a store finds for each question about it, asked on a server that has these four.
+pub async fn assert_a_log_is_found_by_what_it_lacks(reader: &EvidenceReader, reads: [&CommittedRange; 4]) {
+    use PublishedResourceContent::{FoundFailures, LoggedFailures, MissingEntries};
     let manifest = reads[0].manifest();
     let mut asked = PublishedResourceQuery {
         selection: PublishedResourceRequest {
@@ -68,7 +76,8 @@ pub async fn assert_a_log_is_found_by_what_it_lacks(reader: &EvidenceReader, rea
         content: LoggedFailures,
         rules: culprit_evidence::analytical::test_support::reader_rules(),
     };
-    for (content, expected) in [(LoggedFailures, &[0, 1, 2][..]), (FoundFailures, &[0, 2]), (UnusableEntries, &[1, 2])]
+    for (content, expected) in
+        [(LoggedFailures, &[0, 1, 2, 3][..]), (FoundFailures, &[0, 2, 3]), (MissingEntries, &[1, 2, 3])]
     {
         asked.content = content;
         let page = reader.resource_candidates(&manifest.contract, &asked, EvidenceReadBudget::default()).await.unwrap();
@@ -76,9 +85,10 @@ pub async fn assert_a_log_is_found_by_what_it_lacks(reader: &EvidenceReader, rea
         let mut found = Vec::new();
         for hint in &page.candidates {
             let place = reads.iter().position(|read| read.manifest().range_id == hint.position.range_id).unwrap();
-            let read = hint.log.unwrap();
-            let without_zone = read.unusable.map_or(0, |entries| entries.without_zone);
-            assert_eq!((read.failures, without_zone), [(1, 0), (0, 1), (1, 1)][place]);
+            let read = hint.log.as_ref().unwrap();
+            let missing = read.missing.clone().unwrap_or_default();
+            let told = (read.failures, missing.without_zone, missing.skipped.is_some());
+            assert_eq!(told, [(1, 0, false), (0, 1, false), (1, 1, false), (1, 0, true)][place]);
             found.push(place);
         }
         found.sort_unstable();

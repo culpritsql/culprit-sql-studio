@@ -49,10 +49,11 @@ pub(super) async fn read(
         | PublishedResourceContent::Activity
         | PublishedResourceContent::LoggedFailures => String::new(),
         PublishedResourceContent::FoundFailures => format!(" AND {}>0", in_snapshot("'records'")),
-        PublishedResourceContent::UnusableEntries => {
+        PublishedResourceContent::MissingEntries => {
             let [without_zone, unreadable] = ["without_zone", "unreadable"]
                 .map(|entries| in_snapshot(&format!("'sources',1,'unread_log','{entries}'")));
-            format!(" AND ({without_zone}>0 OR {unreadable}>0)")
+            let skipped = "'observation','data','snapshot','sources',1,'unread_log','skipped'";
+            format!(" AND ({without_zone}>0 OR {unreadable}>0 OR JSONHas(SourceDescription,{skipped}))")
         }
     };
     let window = if let Some(window) = &request.selection.window {

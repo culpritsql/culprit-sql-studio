@@ -164,13 +164,14 @@ async fn window_headers_use_the_existing_kusto_query_with_bound_observation_kind
     use culprit_evidence::analytical::evidence::PublishedResourceContent;
     let found = "tolong(parse_json(SourceDescription).observation.data.snapshot.records) > 0";
     let left_out = "tolong(parse_json(SourceDescription).observation.data.snapshot.sources[0].unread_log.without_zone) > 0 \
-                    or tolong(parse_json(SourceDescription).observation.data.snapshot.sources[0].unread_log.unreadable) > 0\n";
+                    or tolong(parse_json(SourceDescription).observation.data.snapshot.sources[0].unread_log.unreadable) > 0 \
+                    or isnotnull(parse_json(SourceDescription).observation.data.snapshot.sources[0].unread_log.skipped)\n";
     for (content, expected, conditions) in [
         (PublishedResourceContent::DerivedDiagnosis, "derived-diagnosis", &[][..]),
         (PublishedResourceContent::QueryHistory, "query-history", &[]),
         (PublishedResourceContent::LoggedFailures, "file-feed", &[]),
         (PublishedResourceContent::FoundFailures, "file-feed", &[found]),
-        (PublishedResourceContent::UnusableEntries, "file-feed", &[left_out]),
+        (PublishedResourceContent::MissingEntries, "file-feed", &[left_out]),
     ] {
         let query = Arc::new(Queries::default());
         let store = Arc::new(AdxReadStore::new(query.clone()).unwrap());
