@@ -22,13 +22,13 @@ use culprit_protocol::{
     text_query::{ArrayParameter, Row},
 };
 
-/// The session's own setup, two three-query identity bounds, and one list. A database with more tables or indexes than this
-/// keeps those with the lowest OIDs, and the capture says how many there are.
+/// The session's own setup, the question who the server is before and after, and one list. A database with more tables or
+/// indexes than this keeps those with the lowest OIDs, and the capture says how many there are.
 ///
 /// On a node of 2026.1, the session and its two questions who the server is cost 0.3 s of CPU, and 2,000 tables with 6,000
 /// indexes 0.1 s more for the tables and 0.3 s for the indexes. Such a list took up to 0.5 s of the second that it may
 /// take. With many more, it runs out of its time and the read fails, because a set that is joined has no first rows.
-const CATALOG_LIMIT: CollectionBudget = CollectionBudget { max_snapshot_rows: 10_000, max_queries: 8, ..TELEMETRY };
+const CATALOG_LIMIT: CollectionBudget = CollectionBudget { max_snapshot_rows: 10_000, max_queries: 4, ..TELEMETRY };
 
 /// Why no collector asks for a list of definitions by itself.
 const FOR_A_SCAN: &str = "Only a scan compares the schema.";

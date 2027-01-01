@@ -15,8 +15,9 @@ use crate::{
         statement_history::{StatementMemory, StatementRead},
         statement_texts,
     },
+    own_node::UNNAMED,
     paged_capture::{PageHeader, PageRead, PageRow},
-    probe::Probe,
+    probe::{Identity, KnownServer, Probe},
 };
 use culprit_check_kit::statement_changes::{CounterEpoch, StatementRecord, listed_within};
 use culprit_model::{
@@ -77,7 +78,8 @@ impl<Read: ListRead> FormedRead for Read {
 
     /// The statement of the list, and the questions that the capture asks around it.
     fn statements(limit: &CollectionBudget, server: &Probe) -> Result<Vec<String>> {
-        let asked = Pages::List(List::of::<Read>()).asked(server, limit);
+        let node = server.node.as_deref().unwrap_or(UNNAMED);
+        let asked = Pages::List(List::of::<Read>()).asked(server, node, limit);
         let mut statements = Vec::new();
         statements.extend(hides_rows(Read::RECIPE.rights).then(withheld_sql));
         statements.extend((Read::WHOSE == Whose::CountedByNode).then(members::sql));
@@ -107,7 +109,11 @@ impl Pages {
     }
 
     /// Which node the read asked, and since when that one runs.
-    fn execution(self, before: &Metadata, after: &Metadata) -> Result<Option<NativeReadContext>> {
+    fn execution<Server: KnownServer>(
+        self,
+        before: &Metadata<Server>,
+        after: &Metadata<Server>,
+    ) -> Result<Option<NativeReadContext>> {
         let node = || before.completed_action_context(after);
         match self.whose() {
             Whose::Node => node().map(Some).ok_or_else(|| CollectionStop::SourceUnavailable.error()),
@@ -123,8 +129,8 @@ impl Pages {
     }
 
     /// One row more than a list takes says that there are more.
-    fn asked<'a>(self, server: &'a Probe, budget: &'a CollectionBudget) -> Asked<'a> {
-        Asked { server, budget, rows: self.row_limit(budget) + 1 }
+    fn asked<'a>(self, server: &'a Identity, node: &'a str, budget: &'a CollectionBudget) -> Asked<'a> {
+        Asked { server, node, budget, rows: self.row_limit(budget) + 1 }
     }
 
     /// `listed` is the condition for a place in the read, if the node has more statements than it lists. Between the survey
@@ -149,9 +155,36 @@ pub struct PageQuery {
     pub limit: usize,
 }
 
+/// What a read knows about its server. Only a read of the statements asks for the instruments.
+enum Server {
+    Identified(Metadata<Identity>),
+    Instrumented(Box<(Metadata, counters::Layout)>),
+}
+
+impl Server {
+    fn counting(&self) -> Result<&(Metadata, counters::Layout)> {
+        if let Self::Instrumented(counting) = self { Ok(counting) } else { Err(native::invalid()) }
+    }
+}
+
+/// How the server answered at the end.
+struct Ended {
+    unchanged: bool,
+    at: String,
+    execution: Option<NativeReadContext>,
+}
+
+impl Ended {
+    /// If something else answers at the end, the host drops the read with all its rows.
+    fn of<Server: KnownServer>(pages: Pages, before: &Metadata<Server>, after: Metadata<Server>) -> Result<Self> {
+        let unchanged = before.same_source(&after);
+        let execution = if unchanged { pages.execution(before, &after)? } else { None };
+        Ok(Self { unchanged, at: after.probe.borrow().now.clone(), execution })
+    }
+}
+
 struct Baseline {
-    metadata: Metadata,
-    layout: Option<counters::Layout>,
+    server: Server,
     /// The condition for a place in the read, if the node has more statements than it lists.
     listed: Option<String>,
     notices: u64,
@@ -218,26 +251,11 @@ impl PageCapture {
         approval.ensure_active()?;
         // A scan has asked other things in the same session before.
         let noticed = reader.notices();
-        let meta = metadata::read(reader, &self.host, self.port).await?;
+        let meta = metadata::identity(reader, &self.host, self.port).await?;
         approval.admit(reader, &meta)?;
         let pages = self.read.pages;
         if pages.whose().needs_the_name() {
             meta.named()?;
-        }
-        let layout = if pages.is_about_statements() {
-            Some(counters::Layout::read(reader, &meta, self.owner.spec()).await?)
-        } else {
-            None
-        };
-        let selection = match &layout {
-            Some(layout) if matches!(pages, Pages::Counters) => {
-                layout.selection(reader, &meta.probe, listed_within(&self.budget)).await?
-            }
-            _ => None,
-        };
-        let notices = reader.notices();
-        if notices != noticed {
-            return Err(CollectionStop::SourceUnavailable.error());
         }
         let description = PageHeader {
             read: self.read,
@@ -250,32 +268,47 @@ impl PageCapture {
             owner: self.owner,
             max_sql_bytes: self.budget.max_sql_bytes as usize,
         };
-
-        if pages.whose() == Whose::CountedByNode {
-            self.others = Some(members::read(reader, &meta.node, |node| self.read.source_on(node)).await?);
+        let mut listed = None;
+        let server = if pages.is_about_statements() {
+            let meta = metadata::with_instruments(reader, meta).await?;
+            let layout = counters::Layout::read(reader, &meta, self.owner.spec()).await?;
+            if matches!(pages, Pages::Counters) {
+                let selection = layout.selection(reader, &meta.probe, listed_within(&self.budget)).await?;
+                let (condition, surveyed) = selection.map(|chosen| (chosen.condition, chosen.all)).unzip();
+                let earlier = self.earlier.as_ref().filter(|earlier| {
+                    earlier.metadata.same_statement_counters(&meta) && earlier.columns == layout.0.columns
+                });
+                let earlier = earlier.map(|earlier| Arc::clone(&earlier.statements));
+                let work = layout.0.selected_work();
+                self.statements = Some(StatementRead::new(work, MeasurementScope::Node, earlier, surveyed));
+                listed = condition;
+            }
+            Server::Instrumented(Box::new((meta, layout)))
+        } else {
+            Server::Identified(meta)
+        };
+        let notices = reader.notices();
+        if notices != noticed {
+            return Err(CollectionStop::SourceUnavailable.error());
         }
-
-        let (listed, surveyed) = selection.map(|chosen| (chosen.condition, chosen.all)).unzip();
-        self.statements = layout.as_ref().filter(|_| matches!(pages, Pages::Counters)).map(|layout| {
-            let earlier = self.earlier.as_ref().filter(|earlier| {
-                earlier.metadata.same_statement_counters(&meta) && earlier.columns == layout.0.columns
-            });
-            let earlier = earlier.map(|earlier| Arc::clone(&earlier.statements));
-            StatementRead::new(layout.0.selected_work(), MeasurementScope::Node, earlier, surveyed)
-        });
-        self.baseline = Some(Baseline { metadata: meta, layout, listed, notices });
+        if pages.whose() == Whose::CountedByNode {
+            self.others = Some(members::read(reader, &description.node, |node| self.read.source_on(node)).await?);
+        }
+        self.baseline = Some(Baseline { server, listed, notices });
         Ok(description)
     }
 
     pub fn request(&self) -> Result<PageQuery> {
         let before = self.baseline.as_ref().ok_or_else(native::invalid)?;
-        let (pages, budget, server) = (self.read.pages, &self.budget, &before.metadata.probe);
-        let (sql, parameter) = match pages {
-            Pages::List(list) => ((list.sql)(&pages.asked(server, budget))?, (list.parameter)()),
-            Pages::Counters | Pages::Definitions => {
-                let layout = before.layout.as_ref().ok_or_else(native::invalid)?;
+        let (pages, budget) = (self.read.pages, &self.budget);
+        let (sql, parameter) = match (pages, &before.server) {
+            (Pages::List(list), Server::Identified(meta)) => {
+                ((list.sql)(&pages.asked(&meta.probe, &meta.node, budget))?, (list.parameter)())
+            }
+            (_, server) => {
+                let (meta, layout) = server.counting()?;
                 let listed = before.listed.as_deref();
-                (pages.of_statements(layout, server, listed, budget, self.owner.grammar())?, None)
+                (pages.of_statements(layout, &meta.probe, listed, budget, self.owner.grammar())?, None)
             }
         };
         Ok(PageQuery { sql, parameter, limit: pages.row_limit(budget) + 1 })
@@ -300,9 +333,8 @@ impl PageCapture {
             self.all_rows = rows.first().map(all_rows).transpose()?;
         }
         if let Some(read) = &mut self.statements {
-            let layout = before.layout.as_ref().ok_or_else(native::invalid)?;
-            let samples =
-                rows.iter().map(|row| counters::counters(row, layout, &before.metadata)).collect::<Result<_>>()?;
+            let (meta, layout) = before.server.counting()?;
+            let samples = rows.iter().map(|row| counters::counters(row, layout, meta)).collect::<Result<_>>()?;
             // An older node says nothing about them, so its reads are never compared.
             let epoch = rows.first().map(crate::family::statements::counter_epoch).transpose()?;
             let records = read.records(epoch.unwrap_or(CounterEpoch::UNKNOWN), samples, last)?;
@@ -313,19 +345,23 @@ impl PageCapture {
             return Ok(rows.collect());
         }
         let pages = self.read.pages;
-        let asked = pages.asked(&before.metadata.probe, &self.budget);
-        let decode = |row| match pages {
-            Pages::List(list) => (list.decode)(row, &asked),
-            Pages::Definitions => counters::definition(row, &before.metadata).map(PageRow::StatementDefinition),
-            // These rows share a record, and their read has one from `describe` on.
-            Pages::Counters => Err(native::invalid()),
-        };
-        rows.iter().map(decode).collect()
+        match (pages, &before.server) {
+            (Pages::List(list), Server::Identified(meta)) => {
+                let asked = pages.asked(&meta.probe, &meta.node, &self.budget);
+                rows.iter().map(|row| (list.decode)(row, &asked)).collect()
+            }
+            (Pages::Definitions, Server::Instrumented(counting)) => rows
+                .iter()
+                .map(|row| counters::definition(row, &counting.0).map(PageRow::StatementDefinition))
+                .collect(),
+            // The rows of the counters share a record, and their read has one from `describe` on.
+            _ => Err(native::invalid()),
+        }
     }
 
     /// The SQL that sessions have shown of the statements that lead this read. The caller asks after the last rows.
     pub async fn known_statements(&mut self, seen: &dyn SeenStatements) -> Option<PageRow> {
-        let database = self.baseline.as_ref()?.metadata.database.clone().into();
+        let database = self.baseline.as_ref()?.server.counting().ok()?.0.database.clone().into();
         let read = self.statements.as_ref()?;
         let known = statement_texts::known_of(read, seen, &database, &mut self.unread_texts).await?;
         Some(PageRow::ShownStatements(known))
@@ -337,10 +373,19 @@ impl PageCapture {
         approval: Approval<'_>,
     ) -> Result<SnapshotRecheck<Infallible>> {
         let before = self.baseline.as_ref().ok_or_else(native::invalid)?;
-        let after = metadata::read(reader, &self.host, self.port).await?;
-        approval.complete_read(reader, &before.metadata, &after)?;
+        let after = metadata::identity(reader, &self.host, self.port).await?;
+        let Ended { unchanged, at, execution } = match &before.server {
+            Server::Identified(before) => {
+                approval.complete_read(reader, before, &after)?;
+                Ended::of(self.read.pages, before, after)?
+            }
+            Server::Instrumented(counting) => {
+                let after = metadata::with_instruments(reader, after).await?;
+                approval.complete_read(reader, &counting.0, &after)?;
+                Ended::of(self.read.pages, &counting.0, after)?
+            }
+        };
         let cut = left_out_rows(self.rows_read, self.read.pages.row_limit(&self.budget));
-        let unchanged = before.metadata.same_source(&after);
         let hidden = self.hidden(reader).await;
         if let Pages::List(List { without_rows: WithoutRows::MaybeNotKept(kept), .. }) = self.read.pages
             && self.rows_read == 0
@@ -350,11 +395,9 @@ impl PageCapture {
         }
         let complete = reader.notices() == before.notices;
         self.complete = unchanged && complete && !cut;
-        // If something else answers at the end, the host drops the read with all its rows.
-        let execution = if unchanged { self.read.pages.execution(&before.metadata, &after)? } else { None };
         Ok(SnapshotRecheck {
             unchanged,
-            observed_until: after.probe.identity.now,
+            observed_until: at,
             settings_context: None,
             execution: execution.map(Box::new),
             scopes: vec![
@@ -384,7 +427,8 @@ impl PageCapture {
             return None;
         }
         let statements = Arc::new(self.statements.take()?.remembered()?);
-        let Baseline { metadata, layout, .. } = self.baseline.take()?;
-        Some(Arc::new(EarlierStatements { metadata, columns: layout?.0.columns, statements }))
+        let Server::Instrumented(counting) = self.baseline.take()?.server else { return None };
+        let (metadata, layout) = *counting;
+        Some(Arc::new(EarlierStatements { metadata, columns: layout.0.columns, statements }))
     }
 }

@@ -24,7 +24,7 @@ pub struct Settings;
 impl DeclaredRecipe for Settings {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("yugabyte.settings"),
-        version: 2,
+        version: 3,
         purpose: RecipePurpose::Baseline,
         subjects: &[RecipeSubject::Database],
         repeats: Repeats::AsForEveryEngine,

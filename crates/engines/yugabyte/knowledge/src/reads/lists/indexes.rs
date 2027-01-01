@@ -28,14 +28,14 @@ use culprit_protocol::{
 
 /// How often a node read an index costs nothing that could be measured on a node of 2026.1 with 1,200 indexes. One more
 /// question than for the tables says which other nodes count for themselves.
-const LIMIT: CollectionBudget = CollectionBudget { max_queries: 9, ..CATALOG_LIMIT };
+const LIMIT: CollectionBudget = CollectionBudget { max_queries: 5, ..CATALOG_LIMIT };
 
 pub struct Indexes;
 
 impl DeclaredRecipe for Indexes {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("yugabyte.indexes"),
-        version: 3,
+        version: 4,
         purpose: RecipePurpose::Baseline,
         subjects: &[RecipeSubject::Database],
         repeats: Repeats::AsForEveryEngine,

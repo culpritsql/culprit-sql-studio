@@ -11,7 +11,7 @@ use crate::{
         NodeWorkRequest,
         tests::{killed, slow_storage},
     },
-    probe::{AshRequests, decode_probe, identity_sql, probe_sql},
+    probe::{AshRequests, decode_probe, identity_sql, instruments_sql, probe_sql},
     reads::{
         approval::Approval,
         operational::OperationalCapture,
@@ -457,7 +457,8 @@ fn a_row_names_the_right_that_opens_what_its_statements_read() {
             let node = probe.own_node();
             let mut statements = read.statements(probe).unwrap_or_default();
             // It asks which views the server has and reads none of them. Every login may ask which node this is.
-            statements.retain(|sql| *sql != probe_sql() && *sql != identity_sql(node) && *sql != node.sql());
+            let about_server = [probe_sql(), instruments_sql(), identity_sql(node), node.sql()];
+            statements.retain(|sql| !about_server.contains(sql));
             sent.extend(statements.iter().map(|sql| sql.replace(&node.uuid(), "")));
         }
         let of_family = sent.iter().flat_map(|sql| rights::of_statement(sql).unwrap()).flatten();

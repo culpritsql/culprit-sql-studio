@@ -23,7 +23,7 @@ pub struct Columns;
 impl DeclaredRecipe for Columns {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("yugabyte.columns"),
-        version: 1,
+        version: 2,
         purpose: RecipePurpose::Investigation,
         subjects: &[RecipeSubject::Database],
         repeats: Repeats::WhenAsked,

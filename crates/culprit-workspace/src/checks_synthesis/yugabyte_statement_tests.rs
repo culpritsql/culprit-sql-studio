@@ -107,7 +107,7 @@ impl Node {
         let on_disk = ["temp_blks_read", "temp_blks_written", "temp_blk_read_time", "temp_blk_write_time"];
         let on_disk = on_disk.map(|counter| (counter, "0"));
         match sql {
-            sql if sql.contains("AS compatibility") => row(&[
+            sql if sql.contains("AS compatibility") || sql.contains("AS rpc_metrics") => row(&[
                 ("version", &version),
                 ("compatibility", "150002"),
                 ("database", "shop"),
@@ -122,9 +122,9 @@ impl Node {
                 ("rpc_metrics", "f"),
                 ("role_oid", "10"),
                 ("all_stats", "t"),
+                ("node", "3d2d9e10-555b-4ae2-a683-a8402505e416"),
+                ("backend", "777"),
             ]),
-            sql if sql.contains("AS node") => row(&[("node", "3d2d9e10-555b-4ae2-a683-a8402505e416")]),
-            sql if sql.contains("AS backend") => row(&[("backend", "777")]),
             sql if sql.contains("AS trusted") => row(&[("trusted", "true")]),
             sql if sql.contains("AS attname") => {
                 let columns = statement.iter().chain(&counted).chain(&docdb).chain(&on_disk).map(|(name, _)| *name);
