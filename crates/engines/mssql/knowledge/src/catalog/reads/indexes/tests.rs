@@ -198,11 +198,11 @@ async fn mixed_native_parent_rows_never_project_indexed_views_into_table_advice(
     let sql = &reader.calls[1].sql;
     assert!(
         sql.contains("o.type IN('U','V')")
-            && sql.contains("FROM @listed k JOIN sys.objects o ON o.object_id=k.object_id")
+            && sql.contains("FROM @listed o JOIN sys.indexes i ON i.object_id=o.object_id")
     );
-    assert!(sql.contains("LEFT JOIN sys.tables native_table ON native_table.object_id=k.object_id"));
+    assert!(sql.contains("LEFT JOIN sys.tables t ON t.object_id=o.object_id"));
     // An order inside a table would make the server sort the wide rows.
-    assert!(sql.contains("ORDER BY k.object_id OPTION("));
+    assert!(sql.contains("ORDER BY o.object_id OPTION("));
     assert!(!sql.contains("sys.sql_modules") && !sql.contains("OBJECT_DEFINITION"));
 }
 #[test]

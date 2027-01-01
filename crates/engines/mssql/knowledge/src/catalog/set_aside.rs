@@ -37,15 +37,18 @@ INSERT @listed SELECT TOP (@every) o.object_id FROM sys.objects o WHERE o.is_ms_
     )
 }
 
-/// The tables with their names, as `@listed`. A statement about what each of them has many of reads the names again for every
-/// row if it joins them itself: for the statistics of 200 tables that was 298,000 pages instead of 33,000.
-pub(crate) fn named_tables(window: CatalogWindow) -> String {
+/// The objects of these types with their names, as `@listed`. A statement about the indexes or the statistics of each table
+/// reads the names again for every row if it joins them itself: with 10,000 tables on SQL Server 2022 that was 1.3 million
+/// pages for the statistics of 200 tables, and 32,000 without it.
+pub(crate) fn named_objects(types: &str, window: CatalogWindow) -> String {
     format!(
-        "{EVERY}DECLARE @listed TABLE(object_id int NOT NULL PRIMARY KEY,create_date datetime NOT NULL,schema_name sysname NOT NULL,name sysname NOT NULL,is_memory_optimized bit NULL);
-INSERT @listed SELECT TOP (@every) t.object_id,t.create_date,s.name,t.name,t.is_memory_optimized
- FROM sys.tables t JOIN sys.schemas s ON s.schema_id=t.schema_id WHERE t.is_ms_shipped=0{} {SMALL_INSERT};
+        "{EVERY}DECLARE @listed TABLE(object_id int NOT NULL PRIMARY KEY,create_date datetime NOT NULL,modify_date datetime NOT NULL,
+ schema_name sysname NOT NULL,name sysname NOT NULL,type char(2) NOT NULL,is_memory_optimized bit NULL);
+INSERT @listed SELECT TOP (@every) o.object_id,o.create_date,o.modify_date,s.name,o.name,o.type,t.is_memory_optimized
+ FROM sys.objects o JOIN sys.schemas s ON s.schema_id=o.schema_id LEFT JOIN sys.tables t ON t.object_id=o.object_id
+ WHERE o.is_ms_shipped=0 AND o.type IN({types}){} {SMALL_INSERT};
 ",
-        window.objects("AND", "t.object_id")
+        window.objects("AND", "o.object_id")
     )
 }
 

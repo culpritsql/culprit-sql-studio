@@ -46,6 +46,21 @@ fn the_names_and_the_properties_come_from_one_look() {
     }
     assert!(sql.contains("st.is_temporary=0") && !sql.contains("#culprit"));
 }
+/// With them in the statement about the rows, the server read the names again for each of them.
+#[test]
+fn the_names_of_the_tables_are_read_once_and_not_for_each_row() {
+    let indexes = crate::catalog::reads::indexes::Layout::of_releases(
+        crate::catalog::reads::indexes::IndexState::Use,
+        culprit_model::catalog::MAX_CATALOG_EXPRESSION_BYTES,
+    );
+    let indexes = indexes.iter().map(crate::catalog::reads::indexes::select_sql);
+    for sql in indexes.chain([select_sql()]) {
+        let (named, rows) = sql.rsplit_once("SELECT TOP (@P1)").unwrap();
+        for names in ["sys.schemas ", "sys.tables ", "sys.objects "] {
+            assert!(named.contains(names) && !rows.contains(names), "{names}: {rows}");
+        }
+    }
+}
 #[test]
 fn absent_or_invalid_properties_do_not_become_zero_or_an_epoch() {
     let empty = MssqlStatisticsSnapshot::decode(&unavailable()).unwrap();
