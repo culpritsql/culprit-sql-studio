@@ -129,9 +129,9 @@ class ChangedRules(unittest.TestCase):
         self.switched_on = self.commit("const TESTED_OLD: u32 = 1;\nconst OLD: u32 = 2;\n")
 
     def own_tests(self, program, seconds, only=(), variables=None):
-        text = Path(program.environment["TREE"], "crates/culprit-checks/src/lib.rs").read_text()
-        tested = [line for line in self.rules.read_text().splitlines() if "TESTED" in line]
-        return ("passed" if all(line in text for line in tested) else "noticed"), ""
+        now = Path(program.environment["TREE"], "crates/culprit-checks/src/lib.rs")
+        then, now = ([line for line in file.read_text().splitlines() if "TESTED" in line] for file in (self.rules, now))
+        return ("passed" if now == then else "noticed"), ""
 
     def commit(self, rules):
         self.rules.write_text(rules)
@@ -255,10 +255,13 @@ class ChangedRules(unittest.TestCase):
                 failed, output = self.check(since=since, packages=["culprit-checks"])
                 self.assertEqual((failed, f"{count} of {count} changed rules tried, 0 left" in output), (True, True), output)
 
-    def test_two_changes_that_read_the_same_are_both_tried_again(self):
-        self.commit("const TESTED: u32 = 1;\nconst TESTED: u32 = 1;\n")
-        self.check(state=self.state, minutes=0)
-        self.assertEqual(json.loads(self.state.read_text())["done"], {})
+    def test_two_changes_that_read_the_same_are_both_tried_again_only_in_another_file(self):
+        same = "const TESTED: u32 = 1;\n" * 2
+        self.commit(same)
+        for so_far in (1, 2):
+            self.assertIn(f"{so_far} of 2 changed rules tried", self.check("HEAD^", self.state, minutes=0)[1])
+        self.commit(f"// Their lines have moved.\n{same}")
+        self.assertIn("1 of 2 changed rules tried", self.check("HEAD~2", self.state, minutes=0)[1])
 
     def test_a_real_build_judges_each_change_in_its_own_copy(self):
         (self.root / "Cargo.toml").write_text('[workspace]\nmembers = ["crates/culprit-checks"]\nresolver = "3"\n')
