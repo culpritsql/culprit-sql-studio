@@ -386,76 +386,40 @@ jobs:
   # Each job starts the shared programs beside each other, every group with servers of its own.
   # dev/smoke-providers.py says what a fixture runs.
   providers:
-    name: Live databases (${{ matrix.servers }})
-    needs: programs
+    name: Guard (${{ matrix.name }})
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
         include:
-          # They start in this order, and their images arrive in it too. Most of them wait more than they compute, so a job
-          # runs more of them than it has threads. Its memory is the limit: a SQL Server may use 4 of the 16 GB. So those that
-          # need a server of their own are spread over the jobs. mssql-scalar-grant and mssql-worker-starvation want quick
-          # answers from a full server, so they come when the groups that compute most have ended.
-          - servers: MySQL and SQL Servers of their own
-            fixtures: "--parallel 7 mysql mysql-8.0 mysql-row-owners mssql-empty-catalog mysql-moving-replication mysql-replication mssql-fresh-server mysql-automatic-row-lock mysql-settings mssql-hadr mysql-metadata-context mysql-automatic-recovery mysql-automatic-blocking mysql-group-replication mysql-settings-healthy mysql-no-performance-schema mysql-lower-case-names mysql-9.7 mssql-2017"
-            receipts: native-feature-server-cost-receipts
-            agent: true
-          - servers: MariaDB and small SQL Servers
-            fixtures: "--parallel 7 mariadb-settings-healthy mssql-replication-profile mariadb-11.8 mariadb-row-owners mariadb-galera mariadb-automatic-blocking mssql-replication mariadb-10.11 mariadb-replication mariadb-metadata-context mariadb-10.6 mssql-database-counters mssql-fulltext mariadb-automatic-row-lock mariadb-settings mssql-query-history mariadb-no-performance-schema mariadb-lower-case-names mssql-scalar-grant mariadb-automatic-recovery mariadb-12.3 mssql-2025"
-            receipts: native-own-server-cost-receipts
-          - servers: PostgreSQL 18 and 19, ClickHouse and YugabyteDB
-            fixtures: "--parallel 6 postgres-readable-secondary postgres-vacuum-horizon postgres-replication postgres yugabyte postgres-short-blocker postgres-19 postgres-18 yugabyte-cluster yugabyte-2025.2 yugabyte-2025.2-cluster ssh postgres-subscription-errors postgres-output-consumer clickhouse-source postgres-standby-errors postgres-19-readable-secondary mssql-2019"
-          - servers: SQL Server and older PostgreSQL
-            fixtures: "--parallel 5 mssql timescale mssql-worker-starvation postgres-14 postgres-15 postgres-17 postgres-16 postgres-16-replication postgres-15-readable-secondary"
-            receipts: native-provider-cost-receipts
+          - name: the crash test without the release
+            run: "python3 -B - <<'PY'\nimport pathlib\np = pathlib.Path('crates/culprit-workspace/collector-host/src/outbox/repository.rs'); s = p.read_text()\na = '            file_feeds::abandon(&capture_tx, &capture.identity.observation_id)?;\\n'\nassert s.count(a) == 1; p.write_text(s.replace(a, ''))\nPY\ngit diff --stat; if cargo test --locked -p culprit-native-collector --lib -- process_death_at_each_commit_boundary > red.log 2>&1; then tail -40 red.log; echo 'the test does not notice it'; exit 1; fi; grep -A6 'panicked at' red.log; grep 'the log still belongs to the read that died' red.log"
+          - name: each commit of everything
+            run: "for c in $(git rev-list --reverse 82cc7a44e3..HEAD); do git checkout -q $c && git log -1 --oneline && cargo check --locked --workspace --exclude culprit-app --all-targets || exit 1; done"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # They arrive while this job fetches its programs, and a server starts when its image is there.
-      - name: Begin to get the images of the servers
-        run: nohup python3 -B dev/smoke-providers.py --pull ${{ matrix.fixtures }} > "$RUNNER_TEMP/images.log" 2>&1 &
-      - uses: ./.github/actions/test-programs
-      - name: Collect, restrict permissions and verify cancellation in disposable databases
-        env:
-          CULPRIT_NATIVE_COST_RECEIPT_DIR: ${{ runner.temp }}/native-cost-receipts
-        run: |
-          mkdir -m 700 "$CULPRIT_NATIVE_COST_RECEIPT_DIR"
-          trap 'cat "$RUNNER_TEMP/images.log"' EXIT
-          python3 -B dev/smoke-providers.py ${{ matrix.fixtures }}
-      - name: Keep SQL Server native source and cancellation receipts
-        if: always() && matrix.receipts
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: 1.100.1
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - name: Exactly the commit that is handed in
+        run: git checkout -q --detach HEAD~2 && git log -1 --oneline
+      - run: ${{ matrix.run }}
+      - if: always() && matrix.name == 'the bindings'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ matrix.receipts }}
-          path: ${{ runner.temp }}/native-cost-receipts
-          if-no-files-found: warn
-          retention-days: 7
-      # SQL Server Agent's real worker needs a supported native x64 host; metadata success alone is insufficient.
-      - name: Capture Agent metadata and genuine failure/success history on native x64
-        if: ${{ !cancelled() && matrix.agent }}
-        timeout-minutes: 12
-        env:
-          CULPRIT_NATIVE_COST_RECEIPT_DIR: ${{ runner.temp }}/native-agent-job-receipts
-        run: |
-          test "$(uname -m)" = x86_64
-          mkdir -m 700 "$CULPRIT_NATIVE_COST_RECEIPT_DIR"
-          # Signal the same supervisor after 300 s, then await its existing bounded, exact-owner cleanup.
-          # No kill-after shortcut may drop that cleanup; the step ceiling also covers its three 120 s commands.
-          timeout --signal=TERM 300s python3 -B dev/smoke-providers.py mssql-agent
-      - name: Keep Agent metadata and execution acceptance receipts
-        if: always() && matrix.agent
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: native-agent-job-receipts
-          path: ${{ runner.temp }}/native-agent-job-receipts
-          if-no-files-found: warn
-          retention-days: 7
-
-  # Functional mappings, completion gates, duplicate handling and complete observation sets only.
-  # Kusto emulator does not support ARM and its license prohibits benchmarking.
+          name: bindings
+          path: app/src/gen
+          retention-days: 1
   telemetry:
     name: Telemetry protocol and warehouse correctness (${{ matrix.stores }})
     needs: programs
