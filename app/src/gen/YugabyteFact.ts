@@ -11,6 +11,7 @@ import type { YugabyteLogDeadlock } from "./YugabyteLogDeadlock";
 import type { YugabyteQuestion } from "./YugabyteQuestion";
 
 /**
- * Closed catalog of YugabyteDB facts across live scans, captures, and warehouse storage.
+ * Closed catalog of YugabyteDB facts across live scans, captures, and warehouse storage. The last ones are the rows of
+ * the datasets that only YugabyteDB has, from the table of its reads.
  */
-export type YugabyteFact<Read> = { "kind": "ysql-termination", "data": YsqlTerminationObservation } | { "kind": "maintenance-progress", "data": YsqlMaintenanceProgressObservation } | { "kind": "activity-history", "data": ActivityHistory } | { "kind": "termination-history", "data": TerminationHistory } | { "kind": "node-resources", "data": NodeResources } | { "kind": "maintenance-progress-read", "data": Read } | { "kind": "node-work", "data": NodeWork } | { "kind": "log-failures", "data": NativeFailureBatch<LogFailure<YugabyteLogDeadlock>> } | { "kind": "logged-failure", "data": LogFailure<YugabyteLogDeadlock> } | { "kind": "source-question", "data": YugabyteQuestion };
+export type YugabyteFact<Read> = { "kind": "ysql-termination", "data": YsqlTerminationObservation } | { "kind": "maintenance-progress", "data": YsqlMaintenanceProgressObservation } | { "kind": "activity-history", "data": ActivityHistory } | { "kind": "termination-history", "data": TerminationHistory } | { "kind": "node-resources", "data": NodeResources } | { "kind": "maintenance-progress-read", "data": Read } | { "kind": "log-failures", "data": NativeFailureBatch<LogFailure<YugabyteLogDeadlock>> } | { "kind": "logged-failure", "data": LogFailure<YugabyteLogDeadlock> } | { "kind": "source-question", "data": YugabyteQuestion } | { "kind": "node-work", "data": NodeWork };

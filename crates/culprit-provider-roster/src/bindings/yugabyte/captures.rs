@@ -1,7 +1,6 @@
 //! Attach YSQL row identities, settings and QPM counters to the selected host dataset.
 
 use culprit_yugabyte_knowledge::{
-    capture_dataset::YugabyteCaptureDataset,
     evidence::{YugabyteFact, ysql_operational_source},
     family::activity_point::{BackendPoint, bind_backend},
     maintenance_progress::YsqlMaintenanceProgressObservation,
@@ -25,7 +24,7 @@ pub struct YugabytePageBinding;
 
 impl PageBinding<BuiltinCaptureFiles, PageHeader, PageRow> for YugabytePageBinding {
     fn description(&self, header: &PageHeader) -> Result<CollectionDescription> {
-        let snapshot = header.snapshot();
+        let snapshot = header.snapshot(NativeDataset::Yugabyte);
         let observation = match header.execution() {
             Some(execution) => SourceObservation::paged_acquisition(snapshot, execution.clone(), None),
             None => SourceObservation::paged(snapshot),
@@ -63,6 +62,11 @@ impl PageBinding<BuiltinCaptureFiles, PageHeader, PageRow> for YugabytePageBindi
             }
             PageRow::RetainedPlan(row) => {
                 object(source, ObjectDefinitionFact::RetainedPlan(Box::new(header.retained(row, description)?)))?
+            }
+            PageRow::Own(row) => {
+                let row = header.own(row)?;
+                let key = row.key()?;
+                TelemetryRecord::Operational(Observation::engine_sample(source, key, row.into_fact().into()))
             }
             PageRow::Setting(row) => TelemetryRecord::Setting(header.setting(row)?),
             catalog @ (PageRow::Catalog(..) | PageRow::Relation(_)) => {
@@ -118,8 +122,6 @@ pub fn bind_yugabyte_progress(
 }
 
 pub const NODE_WORK: SourceReadQuestion = SourceReadQuestion::Yugabyte(YugabyteQuestion::NodeWork);
-pub const NODE_WORK_DATASET: SnapshotDataset =
-    SnapshotDataset::Native(NativeDataset::Yugabyte(YugabyteCaptureDataset::NodeWork));
 
 /// Which node the incident asks about.
 pub fn node_work_request(request: &CollectionRequest) -> Result<NodeWorkRequest> {

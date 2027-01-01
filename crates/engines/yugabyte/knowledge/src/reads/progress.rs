@@ -1,12 +1,24 @@
 //! Node-scoped progress and the evidence required before estimating a running statement.
+#[cfg(any(test, feature = "native-test-support"))]
+use super::recorded;
 use super::{
-    ScanDriver, native, probe,
-    recipes::{Registration, TELEMETRY},
+    NOT_MEASURED, ScanDriver,
+    declaration::{DeclaredRecipe, Form, FormedRead, TELEMETRY},
+    native, probe,
 };
-use crate::interactive::{ProgressCommand, YsqlProgress, append_note, progress_activity_sql, progress_phase_sql};
-use culprit_model::{ActivityKey, NativeActivityIdentity, Result, message};
+#[cfg(any(test, feature = "native-test-support"))]
+use crate::family::scripted::{Answers, row};
+use crate::{
+    family::{declared::Recipe, rights::ALL_STATS},
+    interactive::{ProgressCommand, YsqlProgress, append_note, progress_activity_sql, progress_phase_sql},
+    own_scans::NodeAnalysis,
+};
+use culprit_model::{ActivityKey, NativeActivityIdentity, Result, derived_diagnosis::EvidenceUse, message};
 use culprit_protocol::{
-    CollectionBudget,
+    CollectionBudget, RecipePurpose,
+    declared_reads::{Approval, OnStandby, ReadId, Repeats},
+    recipes::RecipeSubject,
+    saved_scan::ScanUse,
     text_query::{ArrayParameter, NoticeRead, Row},
 };
 
@@ -16,19 +28,65 @@ pub use reader::{capture, validate_origin};
 pub const SOURCE: &str = "yugabyte-maintenance-progress";
 
 /// The session's own setup, two three-query identity bounds, two actor points and progress, within a short deadline.
-pub(super) const LIMIT: CollectionBudget =
-    CollectionBudget { max_snapshot_rows: 1, page_rows: 1, max_queries: 10, ..TELEMETRY };
+const LIMIT: CollectionBudget = CollectionBudget { max_snapshot_rows: 1, page_rows: 1, max_queries: 10, ..TELEMETRY };
 
-/// The clocks of the selected request are parameters, so any request has the same statements.
-pub(super) fn statements(_: &Registration, server: &probe::Probe) -> Result<Vec<String>> {
-    let node = server.node.as_deref().ok_or_else(native::invalid)?;
-    let clock = |id| NativeActivityIdentity { id, generation: "2000-01-01T00:00:00.000000Z".into() };
-    let actor = ActivityKey {
-        session: clock(format!("{node}/1")),
-        request: Some(clock("statement".into())),
-        transaction: None,
+/// How far the backfill of an index is that somebody looks at.
+pub struct MaintenanceProgress;
+
+impl DeclaredRecipe for MaintenanceProgress {
+    const RECIPE: Recipe<Self> = Recipe {
+        id: ReadId::new("yugabyte.maintenance-progress"),
+        version: 2,
+        purpose: RecipePurpose::Investigation,
+        subjects: &[RecipeSubject::Database],
+        repeats: Repeats::WhenAsked,
+        approval: Approval::NotYet(NOT_MEASURED),
+        on_standby: OnStandby::Answers,
+        sources: &[index::SOURCE],
+        limit: LIMIT,
+        rights: ALL_STATS,
     };
-    Ok(vec![crate::activity::target_query(1), index::sql(server.own_node(), server.oid, node, &actor)?.0])
+    const READ_BY: ScanUse<NodeAnalysis> = ScanUse::EvidenceOnly(EvidenceUse::Report);
+
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn recordings() -> Vec<Answers> {
+        let index = row(&[
+            ("pid", Some("42")),
+            ("database_oid", Some(recorded::DATABASE)),
+            ("relation_oid", Some("23")),
+            ("index_oid", Some("25")),
+            ("command", Some("CREATE INDEX CONCURRENTLY")),
+            ("phase", Some("backfilling")),
+            ("tuples_done", Some("4000")),
+            ("tuples_total", Some("310224")),
+            ("backend_start", Some(recorded::BACKEND)),
+            ("query_start", Some(recorded::REQUEST)),
+            ("observed_at", Some(recorded::NOW)),
+        ]);
+        let actor = recorded::actor("42", false);
+        vec![Answers::default().to(["pg_stat_progress_create_index"], [index]).to(["pg_stat_activity"], [actor])]
+    }
+
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({"phase": "backfilling", "progress": {"tuples_total_estimate": "310224"}})
+    }
+}
+
+impl FormedRead for MaintenanceProgress {
+    const FORM: Form = Form::MaintenanceProgress;
+
+    /// The clocks of the selected request are parameters, so any request has the same statements.
+    fn statements(_: &CollectionBudget, server: &probe::Probe) -> Result<Vec<String>> {
+        let node = server.node.as_deref().ok_or_else(native::invalid)?;
+        let clock = |id| NativeActivityIdentity { id, generation: "2000-01-01T00:00:00.000000Z".into() };
+        let actor = ActivityKey {
+            session: clock(format!("{node}/1")),
+            request: Some(clock("statement".into())),
+            transaction: None,
+        };
+        Ok(vec![crate::activity::target_query(1), index::sql(server.own_node(), server.oid, node, &actor)?.0])
+    }
 }
 
 /// Reject a malformed session key before the provider starts acquiring a reader.

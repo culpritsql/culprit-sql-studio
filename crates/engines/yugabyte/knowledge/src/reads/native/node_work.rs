@@ -1,22 +1,35 @@
 //! A node says from its own samples who worked there.
 use super::metadata;
+#[cfg(any(test, feature = "native-test-support"))]
 use crate::{
+    family::scripted::{Answers, row},
+    reads::recorded,
+};
+use crate::{
+    family::{declared::Recipe, rights::ALL_STATS},
     node_work::{MAX_NODE_WORK, NODE_WORK_SOURCE, NodeTrouble, NodeWork, NodeWorkRequest, query},
+    own_scans::NodeAnalysis,
     probe::{AshRequests, Probe},
     reads::{
         approval::Approval,
-        recipes::{Registration, TELEMETRY},
+        declaration::{DeclaredRecipe, Form, FormedRead, TELEMETRY},
     },
 };
-use culprit_model::{Error, ErrorCode, GrammarProfile, Result, StateSourceCoverage, coverage::SourcePart, t};
+use culprit_model::{
+    Error, ErrorCode, GrammarProfile, Result, StateSourceCoverage, coverage::SourcePart,
+    derived_diagnosis::EvidenceUse, releases::Releases, t,
+};
 use culprit_protocol::{
-    CollectionBudget, CollectionStop, NativeReadContext,
+    CollectionBudget, CollectionStop, NativeReadContext, RecipePurpose,
+    declared_reads::{Approval as Approved, OnStandby, ReadId, Repeats},
+    recipes::RecipeSubject,
+    saved_scan::ScanUse,
     text_query::{ArrayParameter, NoticeRead},
 };
 
 /// The session's own setup, three questions about the node before the answer and three after it. An incident waits for the
 /// answer, so there is more time than in a poll.
-pub(crate) const LIMIT: CollectionBudget = CollectionBudget {
+const LIMIT: CollectionBudget = CollectionBudget {
     max_snapshot_rows: 1,
     page_rows: 1,
     max_queries: 8,
@@ -25,10 +38,71 @@ pub(crate) const LIMIT: CollectionBudget = CollectionBudget {
     ..TELEMETRY
 };
 
-pub(crate) fn statements(_: &Registration, _: &Probe) -> Result<Vec<String>> {
-    let slow = NodeTrouble::SlowStorage { request_id: String::new() };
-    let killed = NodeTrouble::KilledProcess { query_id: None };
-    Ok(vec![query(&slow), query(&killed)])
+pub struct WhoWorked;
+
+impl DeclaredRecipe for WhoWorked {
+    const RECIPE: Recipe<Self> = Recipe {
+        id: ReadId::new("yugabyte.node-work"),
+        version: 1,
+        purpose: RecipePurpose::Investigation,
+        subjects: &[RecipeSubject::Database],
+        repeats: Repeats::WhenAsked,
+        approval: Approved::Measured(Releases::Every),
+        on_standby: OnStandby::Answers,
+        sources: &[NODE_WORK_SOURCE],
+        limit: LIMIT,
+        rights: ALL_STATS,
+    };
+    const READ_BY: ScanUse<NodeAnalysis> = ScanUse::EvidenceOnly(EvidenceUse::Incidents);
+
+    /// One for each trouble, because each has a statement of its own.
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn recordings() -> Vec<Answers> {
+        let text = recorded::statement();
+        let bytes = text.len().to_string();
+        let worker = |application, amount, same_tablets| {
+            row(&[
+                ("login", Some("batch")),
+                ("database", Some("shop")),
+                ("application", Some(application)),
+                ("host", Some("10.2.3.4")),
+                ("session_on", Some(recorded::NODE)),
+                ("process", Some("42")),
+                ("started", Some(recorded::BACKEND)),
+                ("query", Some("5")),
+                ("database_oid", Some(recorded::DATABASE)),
+                ("userid", Some("16391")),
+                ("amount", Some(amount)),
+                ("sessions", Some("2")),
+                ("same_tablets", same_tablets),
+                ("ended", Some("false")),
+                ("total", Some("100")),
+                ("statement", Some(&text)),
+                ("statement_bytes", Some(&bytes)),
+                ("statement_cut", Some("false")),
+            ])
+        };
+        let workers = |same| [worker("nightly-import", "71", same), worker("nightly-report", "20", same)];
+        vec![
+            Answers::default().to(["AS works FROM"], workers(Some("true"))),
+            Answers::default().to(["pss_mem_bytes"], workers(None)),
+        ]
+    }
+
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({"total": "100", "workers": [{"amount": "71"}, {"amount": "20"}]})
+    }
+}
+
+impl FormedRead for WhoWorked {
+    const FORM: Form = Form::NodeWork;
+
+    fn statements(_: &CollectionBudget, _: &Probe) -> Result<Vec<String>> {
+        let slow = NodeTrouble::SlowStorage { request_id: String::new() };
+        let killed = NodeTrouble::KilledProcess { query_id: None };
+        Ok(vec![query(&slow), query(&killed)])
+    }
 }
 
 pub struct NodeWorkRead {

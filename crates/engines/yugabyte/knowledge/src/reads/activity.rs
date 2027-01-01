@@ -4,27 +4,43 @@ mod lock_waits;
 
 pub use blockers::{LastAnswer, Polled};
 
+#[cfg(any(test, feature = "native-test-support"))]
+use super::recorded;
 use super::{
+    MEASURED_BY_HAND, STATS_AND_CLUSTER,
     approval::Approval,
+    declaration::{DeclaredRecipe, Form, FormedRead, TELEMETRY},
     native::{self, metadata},
-    recipes::{Registration, TELEMETRY},
 };
 use culprit_model::{
     MeasurementScope, Result, SourceFailure, StateSourceCoverage, UtcInstant,
     coverage::{SourcePart, WhyPartial},
+    derived_diagnosis::EvidenceUse,
+    releases::Releases,
     time::canonical_time,
 };
 use culprit_protocol::text_query::NoticeRead;
 use culprit_protocol::{
-    CollectionBudget, CollectionStop, NativeReadContext, SourcePartition,
+    CollectionBudget, CollectionStop, NativeReadContext, RecipePurpose, SourcePartition,
     activity::{ActivityFrame, ActivityPopulation, ActivitySnapshotDescription, CountedSessions, MOST_SESSIONS},
+    declared_reads::{Approval as Approved, OnStandby, ReadId, Repeats},
+    recipes::RecipeSubject,
+    saved_scan::ScanUse,
 };
 
+#[cfg(any(test, feature = "native-test-support"))]
+use crate::family::scripted::{Answers, row};
 use crate::{
     activity::local,
-    family::{rights::ALL_STATS, statement_texts},
+    family::{declared::Recipe, rights::ALL_STATS, statement_texts},
+    own_scans::NodeAnalysis,
     probe::Probe,
 };
+
+/// A poll names its source after the node that answered.
+pub const SOURCE: &str = "ysql-activity";
+
+pub struct Activity;
 
 /// The session's own setup, one question about the server at either bound, one local frame, and then the lock view with the
 /// session history or one question for the SQL of new statements, within a short deadline. The view is asked once more if it
@@ -34,16 +50,65 @@ use crate::{
 /// catalog fetches it from the cluster's master: 340 ms of CPU for the sessions, and 450 to 750 ms with the locks. In a
 /// session that stays open they take 10 and 20 to 75 ms. 280 idle sessions cost about as much as none. A node without a
 /// free processor doesn't always answer within the second, and then the poll fails.
-pub(super) const LIMIT: CollectionBudget =
+const LIMIT: CollectionBudget =
     CollectionBudget { max_snapshot_rows: MOST_SESSIONS, page_rows: MOST_SESSIONS, max_queries: 7, ..TELEMETRY };
 
-pub(super) fn statements(read: &Registration, server: &Probe) -> Result<Vec<String>> {
-    let poll = crate::activity::selected_query(server.compatibility, read.limit.max_snapshot_rows as usize + 1);
-    let mut statements = vec![poll, lock_waits::lock_waits_sql(), lock_waits::samples_sql(server.own_node())];
-    if statement_texts::sessions_name_statements(server.compatibility) {
-        statements.push(statement_texts::sql());
+impl DeclaredRecipe for Activity {
+    const RECIPE: Recipe<Self> = Recipe {
+        id: ReadId::new("yugabyte.activity"),
+        version: 9,
+        purpose: RecipePurpose::Baseline,
+        subjects: &[RecipeSubject::Database],
+        repeats: Repeats::AsForEveryEngine,
+        approval: Approved::WithoutNumbers(Releases::Every, MEASURED_BY_HAND),
+        on_standby: OnStandby::Answers,
+        sources: &[SOURCE],
+        limit: LIMIT,
+        rights: STATS_AND_CLUSTER,
+    };
+    const READ_BY: ScanUse<NodeAnalysis> = ScanUse::EvidenceOnly(EvidenceUse::Incidents);
+
+    /// Somebody waits, and then nobody does. So the poll after that has time to ask for the SQL of new statements.
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn recordings() -> Vec<Answers> {
+        let text = recorded::statement();
+        let bytes = text.len().to_string();
+        let shown = [
+            ("observed_at", Some(recorded::NOW)),
+            ("query_id", Some("5")),
+            ("user_id", Some("10")),
+            ("query", Some(&*text)),
+            ("query_bytes", Some(&*bytes)),
+            ("query_cut", Some("false")),
+        ];
+        [false, true]
+            .map(|is_calm| {
+                Answers::default()
+                    .to(["WITH shown AS ("], [row(&shown)])
+                    .to(["yb_lock_status"], [recorded::nameless_wait(is_calm)])
+                    .to(["ConflictResolution_WaitOnConflictingTxns"], [])
+                    .to(["pg_stat_activity"], [recorded::actor("42", is_calm), recorded::actor("43", is_calm)])
+            })
+            .into()
     }
-    Ok(statements)
+
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({"elapsed_ms": "20", "waiting_on_lock": false})
+    }
+}
+
+impl FormedRead for Activity {
+    const FORM: Form = Form::Activity;
+
+    fn statements(limit: &CollectionBudget, server: &Probe) -> Result<Vec<String>> {
+        let poll = crate::activity::selected_query(server.compatibility, limit.max_snapshot_rows as usize + 1);
+        let mut statements = vec![poll, lock_waits::lock_waits_sql(), lock_waits::samples_sql(server.own_node())];
+        if statement_texts::sessions_name_statements(server.compatibility) {
+            statements.push(statement_texts::sql());
+        }
+        Ok(statements)
+    }
 }
 
 pub async fn capture<R: NoticeRead>(
@@ -90,7 +155,7 @@ pub async fn capture<R: NoticeRead>(
         (warned || !read.fully_visible).then_some(SourcePart::Because(WhyPartial::LeftOut))
     };
     let is_whole = visible && part.is_none();
-    let source = format!("ysql-activity-{}", before.node);
+    let source = format!("{SOURCE}-{}", before.node);
     let observations: Vec<_> = read.rows.into_iter().flatten().collect();
     let started_at = before.probe.started.as_deref().and_then(|at| UtcInstant::parse(at).ok());
     let mut coverage = StateSourceCoverage::collected(source.clone(), observations.len() as u32)

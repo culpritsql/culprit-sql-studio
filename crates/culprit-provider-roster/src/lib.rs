@@ -14,7 +14,10 @@ mod played;
 #[cfg(all(test, feature = "mysql"))]
 mod replay;
 
-#[cfg(all(test, any(feature = "clickhouse", feature = "mssql", feature = "mysql", feature = "postgres")))]
+#[cfg(all(
+    test,
+    any(feature = "clickhouse", feature = "mssql", feature = "mysql", feature = "postgres", feature = "yugabyte")
+))]
 mod searched;
 
 pub use bindings::*;

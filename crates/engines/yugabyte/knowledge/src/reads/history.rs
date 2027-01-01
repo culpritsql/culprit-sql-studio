@@ -1,5 +1,5 @@
 //! QPM's independent, evictable plan cache. These are not pg_stat_statements lifetime totals or measured operators.
-use crate::reads::probe::Probe;
+use crate::reads::{declaration::Kept, probe::Probe};
 use crate::{
     DocdbRead,
     paged_capture::PLAN_CACHE,
@@ -14,7 +14,7 @@ use culprit_model::{
     workload::{PlanHistory, PlanHistoryKind, PlanVariant},
 };
 use culprit_protocol::CollectionStop;
-use culprit_protocol::text_query::{ArrayParameter, NoticeRead, query_one};
+use culprit_protocol::text_query::{ArrayParameter, NoticeRead};
 use std::collections::BTreeMap;
 
 /// What a report calls the plans of one node, or of all nodes together.
@@ -85,7 +85,7 @@ pub async fn collect(session: &mut impl NoticeRead, probe: &Probe, workload: &mu
     };
     let truncated = result.as_ref().is_ok_and(|(_, truncated)| *truncated);
     let keeps_none = match &result {
-        Ok((rows, _)) if rows.is_empty() => keeps_no_plans(session).await,
+        Ok((rows, _)) if rows.is_empty() => KEPT.keeps_none(session).await,
         _ => Ok(false),
     };
     if matches!(keeps_none, Ok(true)) {
@@ -137,7 +137,12 @@ pub async fn collect(session: &mut impl NoticeRead, probe: &Probe, workload: &mu
     }
 }
 
-pub(super) const TRACKED_SQL: &str = "SELECT pg_catalog.current_setting('yb_pg_stat_plans_track',true) AS track";
+/// A server that kept some plans before still has them.
+pub(super) const KEPT: Kept = Kept {
+    sql: "SELECT pg_catalog.current_setting('yb_pg_stat_plans_track',true) AS track",
+    says_none: |row| row.text("track").as_deref() == Some("none"),
+    refusal: not_kept,
+};
 
 /// Why nobody knows the earlier plans here. Releases before 2026.1 start like that.
 pub fn not_kept() -> SourceRefusal {
@@ -149,12 +154,6 @@ pub fn not_kept() -> SourceRefusal {
             "ysql_pg_conf_csv=yb_pg_stat_plans_track=all",
         ),
     )
-}
-
-/// The caller has seen no plan. A server that kept some before still has them.
-pub(super) async fn keeps_no_plans(session: &mut impl NoticeRead) -> Result<bool> {
-    let row = query_one(session, TRACKED_SQL).await?;
-    Ok(row.and_then(|row| row.text("track")).as_deref() == Some("none"))
 }
 
 fn project_plan(point: crate::docdb::PlanHistoryRow) -> Option<PlanVariant> {

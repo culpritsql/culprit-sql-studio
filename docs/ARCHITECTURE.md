@@ -1231,6 +1231,9 @@ whether a standby answers it, and for each row the key, the scope, the masked te
 engine has stands beside it, in a type of that engine. [SQLite's table](../crates/engines/sqlite/knowledge/src/reads.rs)
 is built like this. Its reads have an example file instead of a recording, and
 [the Provider Roster](../crates/culprit-provider-roster/src/bindings/sqlite/played.rs) reads each of them.
+[YugabyteDB's table](../crates/engines/yugabyte/knowledge/src/reads.rs) is too. A list is one statement and its decoder,
+and [the Provider Roster](../crates/culprit-provider-roster/src/bindings/yugabyte/played.rs) plays each recording on a
+node of every release.
 
 A read can also fill a dataset that `every_engine` has, such as the tables. Its row names the dataset instead of adding
 one. A dataset with a row in the table belongs to that read alone, and a recipe of another read for it doesn't compile.

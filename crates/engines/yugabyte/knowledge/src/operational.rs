@@ -50,6 +50,17 @@ pub enum OperationalRead {
 impl OperationalRead {
     /// In the order in which a read asks for them. The first ones may need more time than the others.
     pub const ALL: &[Self] = &[Self::Resources, Self::LongWaits, Self::Database, Self::Activity, Self::Terminations];
+    /// The names of all of them, in the same order.
+    pub const SOURCES: [&'static str; Self::ALL.len()] = {
+        let mut names = [""; Self::ALL.len()];
+        let mut at = 0;
+        while at < names.len() {
+            names[at] = Self::ALL[at].source();
+            at += 1;
+        }
+        names
+    };
+
     pub const fn source(self) -> &'static str {
         match self {
             Self::Database => "pg_stat_database",

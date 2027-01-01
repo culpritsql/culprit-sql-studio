@@ -11,13 +11,16 @@ use crate::{
 };
 use chrono::TimeDelta;
 use culprit_model::{
-    ClientName, Counter, GrammarProfile, NativeQueryIdentity, ObservationBounds, Result,
+    ClientName, Counter, GrammarProfile, MeasurementScope, NativeQueryIdentity, ObservationBounds, Result,
     ids::valid_evidence_key,
     locate_error,
     plan::{ActivityClient, DefinitionPayload, digest},
     wire_leaves::parse_utc_instant,
 };
-use culprit_protocol::{DefinitionContentKind, DefinitionFields, NativeReadContext, NativeRow, SourcePartition};
+use culprit_protocol::{
+    DefinitionContentKind, DefinitionFields, NativeReadContext, NativeRow, SourcePartition,
+    declared_reads::{NestedTexts, ReadRow, Shared, Texts},
+};
 use culprit_yugabyte_portable::reports::TerminationReason;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -241,6 +244,25 @@ pub struct NodeWork {
     pub total: Counter,
 }
 
+impl ReadRow for NodeWork {
+    const TEXTS: Texts<Self> = Texts::Nested(NestedTexts {
+        at: &["workers/*/statement"],
+        asked: &[],
+        record: Self::record_definitions,
+        mask: Self::redact,
+    });
+    const SHARED: Shared = Shared::Never;
+    const SCOPE: fn(&Self) -> MeasurementScope = |_| MeasurementScope::Node;
+
+    fn key(&self) -> Result<String> {
+        self.key()
+    }
+
+    fn is_valid(&self) -> bool {
+        self.is_valid()
+    }
+}
+
 impl NodeWork {
     pub fn is_valid(&self) -> bool {
         let all = self.workers.iter().try_fold(0_u64, |sum, worker| sum.checked_add(worker.amount.get()));
@@ -254,7 +276,7 @@ impl NodeWork {
     }
 
     /// Everybody stays named. Only what the statements of the sessions compare with, and a password in a name, go.
-    pub fn redact(&mut self, grammar: &GrammarProfile) {
+    fn redact(&mut self, grammar: &GrammarProfile) {
         for worker in &mut self.workers {
             worker.client.hide_secrets();
             if let Some(statement) = &mut worker.statement {
@@ -263,7 +285,7 @@ impl NodeWork {
         }
     }
 
-    pub fn record_definitions<'a>(&'a self, fields: &mut DefinitionFields<'a, '_>) {
+    fn record_definitions<'a>(&'a self, fields: &mut DefinitionFields<'a, '_>) {
         for (index, worker) in self.workers.iter().enumerate() {
             if let Some(statement) = &worker.statement {
                 fields.add(DefinitionContentKind::Sql, format_args!("workers/{index}/statement"), statement);

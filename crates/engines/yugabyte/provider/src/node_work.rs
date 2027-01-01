@@ -7,8 +7,8 @@ use culprit_read::NativeFrozenCapture;
 use culprit_yugabyte_knowledge::{
     node_work::NodeWorkRequest,
     reads::{
-        native::node_work::{Endpoint, NodeWorkRead, capture},
-        recipes::Route,
+        Listed as _,
+        native::node_work::{Endpoint, NodeWorkRead, WhoWorked, capture},
     },
 };
 
@@ -29,7 +29,7 @@ impl NodeWorkReader {
         budget: &CollectionBudget,
         approval: ReadApproval,
     ) -> Self {
-        let budget = budget.intersection(&Route::NodeWork.declared().limit);
+        let budget = WhoWorked::DECLARED.bounded(budget);
         let (host, port, grammar) = (connector.host.clone(), connector.port, connector.owner().spec().grammar());
         Self { io: approval.session(connector, budget), host, port, grammar, request, approval, observed: None }
     }

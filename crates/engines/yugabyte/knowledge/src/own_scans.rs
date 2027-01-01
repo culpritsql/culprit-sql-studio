@@ -10,7 +10,7 @@ use crate::{
     },
     long_waits::LONG_WAITS_SOURCE,
     operational::{OperationalRead, Unsampled, active_samples},
-    reads::terminations,
+    reads::{self, Collection, terminations},
     saved_nodes::SavedNodes,
     scan_sources::{ACTIVITY_HISTORY, TERMINATIONS},
     terminated_queries::subject_key,
@@ -36,6 +36,25 @@ use culprit_protocol::{
 use culprit_yugabyte_portable::reports::TerminationReason;
 use std::{collections::BTreeSet, convert::Infallible};
 
+/// What a scan makes of the rows of a read, if it isn't the same for every engine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NodeAnalysis {
+    Operational,
+}
+
+/// What the read says that fills this collection.
+fn of_the_table<Read, Source, Row>(collection: Collection) -> ScanAnswer<YugabyteFact<Read>, Source, Row>
+where
+    Read: 'static,
+    Source: RowSource<Row> + 'static,
+    Row: OwnRow + SavedRow + 'static,
+{
+    let Some(read) = reads::Read::that_fills(collection) else { return ScanUse::NotCollected };
+    (read.read_by)().map(|analysis| match analysis {
+        NodeAnalysis::Operational => ScanRead::Rows(operational),
+    })
+}
+
 impl<Read, Source, Row> SavedScans<Source, Row> for YugabyteFact<Read>
 where
     Read: 'static,
@@ -47,23 +66,13 @@ where
 
     fn use_in_scan(source: SavedSource<YugabyteCaptureDataset>) -> ScanAnswer<Self, Source, Row> {
         match source {
-            SavedSource::Activity => ScanUse::EvidenceOnly(EvidenceUse::Incidents),
+            SavedSource::Activity => of_the_table(Collection::Activity),
             SavedSource::QueryHistory | SavedSource::ResourceHistory | SavedSource::DeadlockHistory => {
                 ScanUse::NotCollected
             }
-            SavedSource::Snapshot(dataset) => match dataset {
-                StatementCounters | Settings | Tables | Indexes | Columns | Statistics | ForeignKeys
-                | CheckConstraints | Triggers | Partitions => ScanUse::Shared,
-                StatementDefinitions | RetainedPlans | Objects => ScanUse::EvidenceOnly(EvidenceUse::OtherCaptures),
-                MaintenanceProgress => ScanUse::EvidenceOnly(EvidenceUse::Report),
-                Operational => ScanUse::Read(ScanRead::Rows(operational)),
-                Sequences | Cleanup | Replication | CurrentRequestWork | ReadableSecondaryRecovery | Jobs => {
-                    ScanUse::NotCollected
-                }
-                NativeFailures | Native(YugabyteCaptureDataset::NodeWork) => {
-                    ScanUse::EvidenceOnly(EvidenceUse::Incidents)
-                }
-            },
+            // They come from the server's log file, and no read of the table opens that.
+            SavedSource::Snapshot(NativeFailures) => ScanUse::EvidenceOnly(EvidenceUse::Incidents),
+            SavedSource::Snapshot(dataset) => of_the_table(Collection::Dataset(dataset)),
         }
     }
 

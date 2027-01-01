@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_SAMPLES: usize = 10_000;
 
-pub(super) async fn collect(
+pub(crate) async fn collect(
     driver: &impl super::ScanDriver,
     session: &mut impl NoticeRead,
     probe: &Probe,
