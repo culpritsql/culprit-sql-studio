@@ -37,6 +37,24 @@ class MeasurementServer(unittest.TestCase):
             self.assertEqual(self.pause.call_count, 2)
         self.assertEqual(self.removed(), [server.name])
 
+    def test_an_overloaded_server_is_asked_again_until_it_has_memory_for_the_question(self):
+        full = RuntimeError("SQL failed: Msg 8645, Level 17, State 1\nA timeout occurred while waiting for memory resources")
+        answer = f"{'a' * 64} 0 0 0 0.5 0 1 SELECT 1\n"
+        self.sql.side_effect = ["", "clock speed 1.000\n", "", full, full, answer]
+        with costs.Server(None, costs.IMAGE) as server:
+            self.assertEqual(costs.kept_of_each(server), {"a" * 64: [["SELECT 1", 0.0, 0.0, 0.0, 0.5, 0.0, 1.0]]})
+            self.assertEqual(self.pause.call_count, 2)
+            # Each question of the script goes the same way, also the one about the tables that a read names.
+            self.sql.side_effect = [full, "42\n"]
+            self.assertEqual(server.value("SELECT 42"), "42")
+            # Nobody asks again for anything else, and not for ever.
+            for refused, asked in ((RuntimeError("SQL failed: Msg 208, Level 16"), 1), (full, 10)):
+                self.sql.reset_mock()
+                self.sql.side_effect = refused
+                with self.assertRaises(RuntimeError):
+                    server.value("SELECT 42")
+                self.assertEqual(self.sql.call_count, asked)
+
     def test_a_server_whose_clock_runs_too_fast_starts_again_before_anything_is_measured(self):
         self.sql.side_effect = ["", "clock speed 2.284\n", "", "clock speed 2.281\n", None, "", "clock speed 1.001\n", ""]
         with redirect_stdout(io.StringIO()), costs.Server(None, costs.IMAGE) as server:

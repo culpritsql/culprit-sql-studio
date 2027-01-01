@@ -129,6 +129,23 @@ FROM sys.dm_os_sys_info i CROSS JOIN sys.dm_os_process_memory p CROSS JOIN sys.d
 CONTAINER = "cd /sys/fs/cgroup && head -n 20 memory.max memory.current memory.peak memory.events pids.current pids.max && grep -E '^(anon|file) ' memory.stat"
 
 
+# Nobody gave the statement query memory in time.
+NO_QUERY_MEMORY = "Msg 8645,"
+
+
+def once_it_has_memory(ask, tries=10, pause=10):
+    """What the server answers as soon as it has query memory for the question. Some questions of this script need a little, and one that
+    fails on an overloaded server would take everything with it that was measured there."""
+    for _ in range(tries - 1):
+        try:
+            return ask()
+        except RuntimeError as refused:
+            if NO_QUERY_MEMORY not in str(refused):
+                raise
+            time.sleep(pause)
+    return ask()
+
+
 class Server(read_cost.Container):
     """`--attach` uses a running container instead of its own and leaves it alone."""
 
@@ -192,7 +209,8 @@ class Server(read_cost.Container):
         return "\n".join(map(str.strip, told))
 
     def value(self, text, **options):
-        return self.sql(f"SET NOCOUNT ON; {text}", **options).strip()
+        """What one question of this script finds out. An overloaded server can lack the query memory for it for a while."""
+        return once_it_has_memory(lambda: self.sql(f"SET NOCOUNT ON; {text}", **options)).strip()
 
     def room(self):
         """What is left after a stage, as the server and its container say it."""
