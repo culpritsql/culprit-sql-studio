@@ -131,6 +131,24 @@ fn a_kind_opens_by_itself_if_a_scheduled_read_or_the_answer_to_an_open_case_show
     assert_eq!(GOOD.unopened(|_| true, |_| true), [log], "what never happens isn't missing");
 }
 
+/// Nobody has to say where the file is if a read brings the log too.
+#[test]
+fn a_log_file_is_missing_only_as_long_as_no_read_brings_the_log() {
+    fn both(trigger: SharedTrigger) -> CaseReads {
+        match trigger {
+            SharedTrigger::LoggedFailure => case(&[LOG, Opener::LogFile], Asks::OwnReport),
+            other => (GOOD.shared)(other),
+        }
+    }
+    let ship = Questions { shared: both, own: &[], ..GOOD };
+    let missing = |is_read: bool| {
+        let found = ship.unopened(|id| is_read && id == "ship.log", |_| true);
+        found.into_iter().filter(|(_, kind)| *kind == "LoggedFailure").map(|(opener, _)| opener).collect::<Vec<_>>()
+    };
+    assert_eq!(missing(true), []);
+    assert_eq!(missing(false), [LOG, Opener::LogFile]);
+}
+
 #[test]
 fn a_question_names_the_reads_that_open_a_case_for_it() {
     assert_eq!(GOOD.openers_of("ship.doors"), ["ship.log"].into());

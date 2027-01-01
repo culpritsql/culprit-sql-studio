@@ -33,10 +33,15 @@ fn unopened(engine: &culprit_model::EngineId) -> BTreeSet<(String, &'static str)
                 recipe.purpose.serves(RecipePurpose::Investigation) && recipe.admission != RecipeAdmission::Unqualified
             })
         };
-        for (opener, kind) in questions.unopened(is_scheduled, is_answered) {
+        let unopened = questions.unopened(is_scheduled, is_answered);
+        let another_subject_has = |opener: &Opener| opener.read().is_some_and(|id| of_the_subject(id).is_none());
+        let of_another: BTreeSet<_> =
+            unopened.iter().filter(|(opener, _)| another_subject_has(opener)).map(|(_, kind)| *kind).collect();
+        for (opener, kind) in unopened {
             match opener {
-                // Another subject has this read.
-                Opener::Read(id, _) if of_the_subject(id).is_none() => {}
+                Opener::Read(..) if another_subject_has(&opener) => {}
+                // That read brings the log too.
+                Opener::LogFile if of_another.contains(kind) => {}
                 Opener::Read(id, _) => drop(missing.insert((id.to_owned(), kind))),
                 Opener::LogFile => drop(missing.insert(("the log file".to_owned(), kind))),
                 Opener::Nothing { .. } => unreachable!("nothing can be missing for it"),

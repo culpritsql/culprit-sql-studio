@@ -40,6 +40,25 @@ async fn a_read_counts_only_if_the_same_server_answers_at_its_end() {
     }
 }
 
+/// Its release stays the same, so that's no fault and nobody asks it again and again. Its files have the same entries. Whoever
+/// starts the read by hand gets it there too.
+#[tokio::test]
+async fn a_server_before_15_is_told_to_give_the_files_of_its_log() {
+    let read = async |approved| {
+        let answers = NativeFailures::recorded(140_000, false).or(server(140_000, false));
+        let mut pooled = Pooled { answers, same_until: 2, looks: 0 };
+        capture(&mut pooled, ("127.0.0.1", 5432), &LIMIT, approved, None).await
+    };
+    let Err(error) = read(Some(crate::reads::approved("postgres.native-failures"))).await else {
+        panic!("nobody has measured it there")
+    };
+    let refusal = error.diagnostic().unwrap().refusal.as_ref().unwrap();
+    assert!(matches!(refusal, SourceRefusal::NotOffered { elsewhere: Some(_) }), "{refusal:?}");
+    let says = refusal.message().render();
+    assert!(says.contains("from PostgreSQL 15 on") && says.contains("file_feeds"), "{says}");
+    assert!(read(None).await.is_ok());
+}
+
 /// Somebody reads it who wonders why Culprit shows no such incidents. So it begins with what the step is good for.
 #[test]
 fn each_missing_step_says_what_it_is_good_for_and_where_the_guide_has_it() {

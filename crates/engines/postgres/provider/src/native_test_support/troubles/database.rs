@@ -91,6 +91,8 @@ pub(super) struct Database {
     pub(super) jobs: Option<super::jobs::Jobs>,
     /// What the server has written into the file of its log.
     pub(super) log: String,
+    /// Whether somebody has created the function for it.
+    pub(super) gives_out_its_log: bool,
 }
 
 pub(super) fn some(value: impl ToString) -> Option<String> {
@@ -192,6 +194,7 @@ impl Database {
             overflowed: None,
             jobs: None,
             log: says_that_it_is_ready(at),
+            gives_out_its_log: true,
         }
     }
 
@@ -387,7 +390,9 @@ impl Database {
     /// The answer to one statement, which can name what it asks about. Each is known by a part that no other has.
     pub(super) fn answers(&self, sql: &str, asked_about: &[String]) -> Option<Reply> {
         let has = |part| sql.contains(part);
-        if let Some(of_the_log) = LogServer::with(&[("postgresql.json", &self.log)]).answer(sql).unwrap() {
+        let log = LogServer::with(&[("postgresql.json", &self.log)]);
+        let log = LogServer { has_function: self.gives_out_its_log, reads_log: self.gives_out_its_log, ..log };
+        if let Some(of_the_log) = log.answer(sql).unwrap() {
             return Some(rows_or(&["name", "size", "files", "beginning"], of_the_log));
         }
         let reply = if has(super::SETS_UP_A_SESSION) {

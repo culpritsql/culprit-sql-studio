@@ -12,13 +12,19 @@ use crate::{
     native_failures::PostgresLogFailureObservation,
     own_scans::DatabaseAnalysis,
     reads::{
-        declaration::{CONTEXT_QUERIES, DeclaredRecipe, Fills, OwnRead, TELEMETRY, check_release},
+        declaration::{CONTEXT_QUERIES, DeclaredRecipe, Fills, OwnRead, SINCE_15, TELEMETRY, check_release},
         native::{instance, metadata},
     },
 };
 use culprit_model::{
-    Result, SharedResourceIdentity, SharedResourceKind::Instance, catalog_key, coverage::sources::NATIVE_FAILURES,
-    derived_diagnosis::EvidenceUse, error::DeclaredRight, plan::MAX_NATIVE_FAILURE_OBSERVATIONS, releases::Releases,
+    Result, SharedResourceIdentity,
+    SharedResourceKind::Instance,
+    catalog_key,
+    coverage::sources::NATIVE_FAILURES,
+    derived_diagnosis::EvidenceUse,
+    error::{DeclaredRight, SourceRefusal},
+    plan::MAX_NATIVE_FAILURE_OBSERVATIONS,
+    releases::Releases,
 };
 use culprit_protocol::{
     CollectionBudget, CollectionStop, DatasetFields, RecipePurpose,
@@ -58,7 +64,7 @@ impl DeclaredRecipe for NativeFailures {
         purpose: RecipePurpose::Baseline,
         subjects: &[RecipeSubject::Shared(Instance)],
         repeats: Repeats::AsForEveryEngine,
-        approval: Approval::NotYet("nobody has measured it yet on a server with many log files or with a fast one"),
+        approval: Approval::Measured(SINCE_15),
         // A standby writes a log of its own.
         on_standby: OnStandby::Answers,
         sources: &[NATIVE_FAILURES],
@@ -108,7 +114,9 @@ pub async fn capture<R: QueryRead>(
 ) -> Result<LogRead> {
     budget.validate()?;
     let before = metadata::activity(reader, host, port).await?;
-    check_release(approved, before.version)?;
+    // An older server has a log too, and the files of it are as good.
+    let files = catalog_key!("provider.postgres.server_log.before_15");
+    check_release(approved, before.version).map_err(|_| SourceRefusal::offered_elsewhere(files).into_error())?;
     let server = instance::read(reader, before.version).await?;
     let name = serde_json::to_string(&server.identity).map_err(|_| CollectionStop::InvalidPage.error())?;
     let log = ServerLog { server: &name, epoch: &before.started_at, positions, steps: STEPS };

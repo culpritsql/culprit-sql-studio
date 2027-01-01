@@ -172,6 +172,11 @@ impl Collected {
     pub(super) async fn pages(&self) -> Vec<WarehouseWindowReport> {
         product_read::told_about(&self.reader, &self.told.connection, self.told.hours).await
     }
+
+    /// How often the read that shows it has ended.
+    pub(super) fn asked(&self) -> usize {
+        self.log.ended(&self.told.connection, |recipe| recipe == self.told.shown_by)
+    }
 }
 
 pub(super) async fn collected(engine: &EngineId, trouble: Trouble) -> Collected {

@@ -68,9 +68,9 @@ unproven-incidents = 0
 # `shared_without_a_proof.rs` lists them.
 unproven-shared-incidents = 0
 # Kinds of incidents that no read of the standard schedule opens. `not_scheduled.rs` lists them, each with the read and the
-# reason. A new kind comes with a read that runs by itself. The two are the logs of PostgreSQL and of YugabyteDB, which
-# Culprit reads once an operator says where they are.
-unscheduled-incidents = 2
+# reason. A new kind comes with a read that runs by itself. The one is the log of YugabyteDB, which Culprit
+# reads once an operator says where it is.
+unscheduled-incidents = 1
 # Approved reads whose cost nobody can look up. The declaration of each one says so with `Cost::ApprovedUnmeasured` or
 # `Approval::WithoutNumbers`, and with the reason. PostgreSQL, MySQL and MariaDB have none. ClickHouse has one: it has
 # numbers, and on a large server it takes longer than it may. YugabyteDB has five of this kind: its poll, its statements,

@@ -110,7 +110,7 @@ pub use first_rows::First;
 pub enum Opener {
     /// The read with this recipe ID, and which rows it brings if there are more than it may bring.
     Read(&'static str, First),
-    /// The server's log file. Only an operator knows where it is.
+    /// The server's log file. Only an operator knows where it is. If a read brings the same log, the case has that one too.
     LogFile,
     /// The engine doesn't have this trouble, or nothing on its server shows it.
     Nothing { reason: &'static str },
@@ -220,12 +220,17 @@ impl Questions {
             }
             read.extend(answers);
         }
-        let is_missing = |opener: &Opener| match opener {
-            Opener::Read(id, _) => !read.contains(id),
-            Opener::LogFile => true,
+        let is_read = |opener: &Opener| opener.read().is_some_and(|id| read.contains(id));
+        let is_missing = |case: &CaseReads, opener: &Opener| match opener {
+            Opener::Read(..) => !is_read(opener),
+            Opener::LogFile => !case.opened_by.iter().any(is_read),
             Opener::Nothing { .. } => false,
         };
-        self.openers().filter(|(opener, _)| is_missing(opener)).collect()
+        let missing = |(kind, case): OwnCase| {
+            let of_the_case = case.opened_by.iter().filter(move |opener| is_missing(&case, opener));
+            of_the_case.map(move |opener| (*opener, kind)).collect::<Vec<_>>()
+        };
+        self.cases().flat_map(missing).collect()
     }
 
     /// The reads that open a case which asks for this one.

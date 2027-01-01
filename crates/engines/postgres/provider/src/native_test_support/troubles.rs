@@ -5,9 +5,7 @@ use culprit_pgwire::scripted_server::{Reply, Server};
 use culprit_pgwire_host::scripted_rows::reply;
 use culprit_postgres_knowledge::{family::scripted::Answers, probe::VERSION_SQL};
 use culprit_protocol::CollectionSubject;
-use culprit_read::scripted_trouble::{
-    Dialled, Has, Moment, Running, ScriptedLog, ServerTime, Stage, Trouble, UnknownStatements,
-};
+use culprit_read::scripted_trouble::{Dialled, Has, Moment, Running, ServerTime, Stage, Trouble, UnknownStatements};
 use database::{ADDRESS, Database, PORT, in_its_zone, some, system_of};
 use jobs::Jobs;
 use serde_json::json;
@@ -199,7 +197,6 @@ pub fn troubles() -> Vec<Trouble> {
                 "application orders; user shop_app; host 10.4.0.7",
                 "It happened in database shop.",
             ],
-            log: Some(ScriptedLog { format: "json", server: None, entries: logged }),
             ..trouble(LOGGED_FAILURE, "postgres.native-failures", |shop| shop.log = logged_until_now(shop.at))
         },
         Trouble {
@@ -252,6 +249,17 @@ pub fn troubles() -> Vec<Trouble> {
             })
         },
     ]
+}
+
+/// The same failures, and nobody has created the function that gives out the log.
+pub fn logged_failure_without_the_function() -> Trouble {
+    Trouble {
+        subject: whole_server(LOGGED_FAILURE),
+        ..trouble(LOGGED_FAILURE, "postgres.native-failures", |shop| {
+            shop.log = logged_until_now(shop.at);
+            shop.gives_out_its_log = false;
+        })
+    }
 }
 
 fn whole_server(kind: &str) -> CollectionSubject {

@@ -1493,13 +1493,15 @@ A database that only calls itself MySQL, such as TiDB, Vitess, OceanBase or Matr
 | `postgres.activity` | yes | yes | yes | yes | yes | yes |
 | `postgres.blocking` | yes | yes | yes | yes | yes | yes |
 | `postgres.timescale-jobs` | yes | yes | yes | yes | yes | yes |
+| `postgres.native-failures` | no | yes | yes | yes | yes | yes |
 | `postgres.current-request-work` | yes | yes | yes | yes | yes | yes |
 | `postgres.readable-secondary-recovery` | no | yes | yes | yes | yes | yes |
 
-Four reads leave out releases. `postgres.readable-secondary-recovery` needs the setting
+Five reads leave out releases. `postgres.readable-secondary-recovery` needs the setting
 `stats_fetch_consistency` from PostgreSQL 15. `postgres.transaction-metadata` needs `pg_stat_get_backend_subxact` from
 PostgreSQL 16. `postgres.subscription-writers` needs the conflicts that a subscription counts since PostgreSQL 18.
-`postgres.statement-counters` needs the columns that `pg_stat_statements` has since PostgreSQL 14.
+`postgres.statement-counters` needs the columns that `pg_stat_statements` has since PostgreSQL 14. `postgres.native-failures`
+reads [the log through the connection](#the-log-through-the-connection), and its cost wasn't measured on PostgreSQL 14.
 
 Those that were measured last cost a server this much, at most. The smallest server had 100 tables and the largest 20,000,
 and a read that the server had to answer from its disk counts too:
@@ -3533,9 +3535,10 @@ events, CPU utilization, application parameters and executed plans are not inven
 
 PostgreSQL shows some troubles only in its server log: a failed statement, and who ran it. No query returns them without
 extra rights, so the collector reads the log's files. It needs to run where it can read them, for example on the server
-itself or with the log folder mounted read-only.
+itself or with the log folder mounted read-only. If it can't, it can read [the log through the
+connection](#the-log-through-the-connection).
 
-If the configuration names no log for a server, the event `monitoring-enrollment` says that once for the server, with the
+If nothing reads the log of a server, the event `monitoring-enrollment` says that once for the server, with the
 reason `log-not-read`, what Culprit can't see there and what to switch on. A report about the hours of one of its databases
 says the same if nobody read the log in that time. Neither is an incident.
 
@@ -3585,9 +3588,12 @@ Assign a shared PostgreSQL instance to a fleet target, give it an explicit snaps
 #### The log through the connection
 
 The collector can also read the log of PostgreSQL 15 and later through the connection that it has anyway, without a folder that it
-can open. Until this read is approved, only a schedule that names it starts it: an explicit snapshot schedule of the PostgreSQL
-instance with the dataset `native-failures`, as for the files. If the configuration names log files for a server, the collector
-reads those and not the log through the connection, so no failure is there twice.
+can open. With standard monitoring it does that by itself, every 5 minutes, for each target that is a whole PostgreSQL instance
+(`"subject": { "kind": "shared", … }`). No schedule has to name it. It begins as soon as the function from the three steps below is
+there, also if you created it before you updated the collector. Until then it asks only for the settings and the rights, and no
+incident and no warning comes from that. To keep it from reading the log, don't create the function, or take `EXECUTE` on it away
+from the login. If the configuration names log files for a server, the collector reads those and not the log through the
+connection, so no failure is there twice. Before PostgreSQL 15, it reads only the files.
 
 1. Let the server write a JSON or a CSV log with its times in UTC, as above.
 2. Let the login list the files of the log: `GRANT pg_monitor TO culprit_reader;`
@@ -3643,6 +3649,8 @@ COMMIT;
 - If a step is missing, the collector names it once, and every other read goes on. Nothing has failed then.
 - All of this was tried on servers of our own with PostgreSQL 15 to 19, and not yet on a managed service. There, nobody may be a
   superuser, and then the script can fail because nobody may give away `pg_read_binary_file`. If it fails, it changes nothing.
+- On PostgreSQL 15 to 18, a read cost the server 0.04 s of processor time with 10 files in the folder of the log, and 0.11 s with
+  1,000. No statement took longer than 0.05 s. Without the function it costs less, because it stops before the files.
 - A read takes at most 4 MiB. If more than 16 MiB are unread, the collector goes on with the newest entries, and the coverage says
   from when to when entries were left out.
 

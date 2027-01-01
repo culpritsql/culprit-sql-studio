@@ -36,7 +36,16 @@ pub const QUESTIONS: Questions = Questions {
             }],
             asks: Asks::OwnReport,
         },
-        SharedTrigger::LoggedFailure => CaseReads { opened_by: &[Opener::LogFile], asks: Asks::OwnReport },
+        SharedTrigger::LoggedFailure => CaseReads {
+            opened_by: &[
+                Opener::Read(
+                    "postgres.native-failures",
+                    First::All("Each read goes on where the last one stopped, and says which entries it left out."),
+                ),
+                Opener::LogFile,
+            ],
+            asks: Asks::OwnReport,
+        },
         SharedTrigger::HeavyStatement => CaseReads {
             opened_by: &[Opener::Read("postgres.statement-counters", First::Picked("WHERE s.dbid="))],
             asks: Asks::OwnReport,

@@ -909,9 +909,11 @@ impl ServiceReporter for Samples {
         if !self.is_complete(event) {
             return Ok(());
         }
-        // The first steps of a history only plan it, and nobody saves anything from a source that this server doesn't have.
+        // The first steps of a history only plan it, and nobody saves anything from a source that this server doesn't have
+        // or that nobody has set up there.
         let Some(capture) = event.capture.as_ref().filter(|_| event.work == FleetWork::Capture) else {
-            let is_not_there = event.native_coverage == Some(SourceState::NotApplicable);
+            let is_not_there =
+                event.native_coverage == Some(SourceState::NotApplicable) || event.not_set_up().is_some();
             assert!(event.work != FleetWork::Capture || is_not_there, "{event:?}");
             return Ok(());
         };
