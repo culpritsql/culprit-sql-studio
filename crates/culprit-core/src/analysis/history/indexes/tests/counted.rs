@@ -69,7 +69,7 @@ fn note<'a>(report: &'a Report, index: &str) -> &'a str {
 mod sql_server {
     use super::{CheckStatus, Coverage, DAY, Snapshot, assessed, found, hours_ago, note, report, scan};
     use culprit_mssql::{
-        catalog::reads::indexes::fixture::row,
+        catalog::reads::indexes::fixture::{columns, row},
         platform::{Deployment, EngineEdition, PlatformCapabilities},
         probe::{Probe, QueryStoreProbe},
         row::{NativeRow, Val, replace},
@@ -140,7 +140,9 @@ mod sql_server {
 
     async fn read(answers: Vec<culprit_mssql::session::ReadResult<Vec<NativeRow>>>) -> (Snapshot, Coverage) {
         let rest = std::iter::repeat_with(|| Err(CollectionStop::InvalidPage.error().into())).take(12);
-        let mut client = FakeRead::new([Ok(Vec::new())].into_iter().chain(answers).chain(rest).collect());
+        // The tables have no answer. Before the indexes comes the question which of their columns the server has.
+        let first = [Ok(Vec::new()), Ok(columns())];
+        let mut client = FakeRead::new(first.into_iter().chain(answers).chain(rest).collect());
         let part = collect_schema(&mut client, &probe()).await;
         let indexes = client.calls.iter().find(|call| call.sql.contains("counted_since")).unwrap();
         assert!(indexes.sql.contains("MIN(v)") && indexes.sql.contains("us.last_system_update"));

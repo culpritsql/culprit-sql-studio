@@ -20,8 +20,9 @@ use culprit_protocol::{
 };
 #[cfg(any(test, feature = "native-test-support"))]
 use {
-    super::capture::fixture::{recording, with_text},
+    super::capture::fixture::recording,
     crate::reads::{Answers, CUSTOMER_VALUE},
+    crate::row::{Val, replace},
 };
 const MAX_APPLICATION_BOUNDARIES: usize = 20_000;
 pub use crate::catalog::sql::PartitionSelection as Selection;
@@ -32,12 +33,7 @@ pub use crate::catalog::sql::partitions as select_sql;
 pub mod fixture;
 
 pub async fn application(reader: &mut impl SqlServerSession) -> Result<Vec<Boundary>> {
-    let rows = super::bounded_rows(
-        reader,
-        &select_sql(Selection::BaseStorage, MAX_CATALOG_EXPRESSION_BYTES),
-        MAX_APPLICATION_BOUNDARIES,
-    )
-    .await?;
+    let rows = super::bounded_rows(reader, &select_sql(Selection::BaseStorage), MAX_APPLICATION_BOUNDARIES).await?;
     let mut values = rows
         .iter()
         .map(|row| Boundary::decode(row, MAX_CATALOG_EXPRESSION_BYTES, reader.engine().grammar()))
@@ -83,8 +79,7 @@ impl DeclaredRecipe for Partitions {
     };
     #[cfg(any(test, feature = "native-test-support"))]
     fn recordings() -> Vec<Answers> {
-        let value = format!("N'{CUSTOMER_VALUE}'");
-        vec![recording(with_text(fixture::row(), "boundary_value", "boundary_bytes", &value))]
+        vec![recording(replace(&fixture::row(), &[("boundary_value", Val::Text(CUSTOMER_VALUE.into()))]))]
     }
     #[cfg(any(test, feature = "native-test-support"))]
     fn saves() -> serde_json::Value {
@@ -128,8 +123,8 @@ impl CatalogRecipe for Partitions {
     fn layouts(budget: &CollectionBudget) -> Vec<usize> {
         vec![expression_limit(budget)]
     }
-    fn query(maximum_bytes: &usize, window: CatalogWindow) -> String {
-        select_sql(Selection::AllIndexes(window), *maximum_bytes)
+    fn query(_: &usize, window: CatalogWindow) -> String {
+        select_sql(Selection::AllIndexes(window))
     }
     fn decode(
         row: &NativeRow,

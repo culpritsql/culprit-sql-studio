@@ -97,10 +97,7 @@ async fn verify_partition_boundaries(pool: &Arc<Pool>) {
             Box::pin(async move {
                 let rows = reader
                     .query(
-                        &partitions::select_sql(
-                            partitions::Selection::AllIndexes(CatalogWindow::All),
-                            MAX_CATALOG_EXPRESSION_BYTES,
-                        ),
+                        &partitions::select_sql(partitions::Selection::AllIndexes(CatalogWindow::All)),
                         vec![Parameter::Integer(101)],
                         101,
                     )
@@ -131,7 +128,7 @@ async fn verify_partition_boundaries(pool: &Arc<Pool>) {
     assert!(date.definition.boundary_on_right);
     assert_eq!(date.definition.native_value_type.as_deref(), Some("datetime2"));
     assert_eq!(date.definition.parameter_type, "datetime2");
-    assert!(date.raw_display_value.as_deref().unwrap().contains("2026-11-10"));
+    assert!(date.raw_display_value.as_deref().unwrap().starts_with("N'2026-11-10"));
     let empty = native.iter().find(|bound| bound.definition.table_name == "partition_empty_fixture").unwrap();
     assert_eq!(empty.definition.fanout, 1);
     assert!(empty.definition.boundary_id.is_none());

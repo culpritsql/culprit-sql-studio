@@ -188,14 +188,18 @@ WHERE t.is_ms_shipped=0 {predicate} ORDER BY t.object_id,c.column_id {BY_NUMBER}
     )
 }
 
-pub fn partitions(selection: PartitionSelection, maximum_bytes: usize) -> String {
-    let predicate = match selection {
-        PartitionSelection::BaseStorage => "AND i.index_id IN(0,1)".into(),
-        PartitionSelection::AllIndexes(window) => window.objects("AND", "i.object_id"),
+/// The value of a boundary comes as it is, and `Boundary` writes it as SQL Server would in a statement. Writing it here took
+/// most of the time of the read: the server makes such a text again at every place that mentions it. Its type is that of the
+/// parameter, which can't be an alias. Asking each value for its own took another third.
+/// https://learn.microsoft.com/sql/t-sql/statements/create-partition-function-transact-sql
+pub fn partitions(selection: PartitionSelection) -> String {
+    let [varbinary, binary] = super::partitions::BINARY_TYPES;
+    let partitioned = match selection {
+        PartitionSelection::BaseStorage => set_aside::partitioned(CatalogWindow::All, " AND i.index_id IN(0,1)"),
+        PartitionSelection::AllIndexes(window) => set_aside::partitioned(window, ""),
     };
-    let display = expression_projection("display.value", "boundary", maximum_bytes);
     format!(
-        r#"SELECT TOP (@P1) DB_ID() AS database_id,t.object_id,s.name AS schema_name,t.name AS table_name,
+        r#"{partitioned}SELECT TOP (@P1) DB_ID() AS database_id,t.object_id,s.name AS schema_name,t.name AS table_name,
  CONVERT(varchar(40),t.create_date,126) AS created_without_offset,
  i.index_id,i.name AS index_name,i.is_disabled AS index_disabled,i.is_hypothetical AS index_hypothetical,
  ps.data_space_id AS scheme_id,ps.name AS scheme_name,pf.function_id,pf.name AS function_name,
@@ -204,20 +208,17 @@ pub fn partitions(selection: PartitionSelection, maximum_bytes: usize) -> String
  pf.fanout,pf.boundary_value_on_right,pp.parameter_id,ts.name AS parameter_type_schema,ty.name AS parameter_type,
  pp.system_type_id,pp.user_type_id,pp.max_length,pp.precision,pp.scale,pp.collation_name,
  prv.boundary_id,CASE WHEN prv.boundary_id IS NULL THEN NULL WHEN prv.value IS NULL THEN CAST(1 AS bit) ELSE CAST(0 AS bit) END AS value_is_null,
- CONVERT(nvarchar(128),SQL_VARIANT_PROPERTY(prv.value,'BaseType')) AS native_value_type,
- {display}
-FROM sys.indexes i JOIN sys.partition_schemes ps ON ps.data_space_id=i.data_space_id
-JOIN sys.objects t ON t.object_id=i.object_id AND t.type='U' JOIN sys.schemas s ON s.schema_id=t.schema_id
+ CASE WHEN prv.value IS NOT NULL THEN TYPE_NAME(pp.system_type_id) END AS native_value_type,
+ CASE WHEN pp.system_type_id IN({varbinary},{binary}) THEN CONVERT(nvarchar(max),CONVERT(varbinary(max),prv.value),1) ELSE CONVERT(nvarchar(max),prv.value,126) END AS boundary_value
+FROM @partitioned k JOIN sys.indexes i ON i.object_id=k.object_id AND i.index_id=k.index_id
+JOIN sys.partition_schemes ps ON ps.data_space_id=k.scheme_id
+JOIN sys.objects t ON t.object_id=k.object_id AND t.type='U' JOIN sys.schemas s ON s.schema_id=t.schema_id
 JOIN sys.partition_functions pf ON pf.function_id=ps.function_id
 JOIN sys.partition_parameters pp ON pp.function_id=pf.function_id
 JOIN sys.types ty ON ty.user_type_id=pp.user_type_id JOIN sys.schemas ts ON ts.schema_id=ty.schema_id
 LEFT JOIN sys.partition_range_values prv ON prv.function_id=pf.function_id AND prv.parameter_id=pp.parameter_id
-CROSS APPLY(SELECT CONVERT(varbinary(max),prv.value) AS value) native
-CROSS APPLY(SELECT CASE WHEN prv.boundary_id IS NULL THEN NULL WHEN prv.value IS NULL THEN CAST(N'NULL' AS nvarchar(max))
- WHEN CONVERT(nvarchar(128),SQL_VARIANT_PROPERTY(prv.value,'BaseType')) IN(N'binary',N'varbinary') THEN CONVERT(nvarchar(max),native.value,1)
- ELSE CAST(N'N''' AS nvarchar(max))+REPLACE(CONVERT(nvarchar(max),prv.value,126),N'''',N'''''')+N'''' END AS value) display
-WHERE t.is_ms_shipped=0 {predicate}
-ORDER BY i.object_id {BY_NUMBER}"#
+WHERE t.is_ms_shipped=0
+ORDER BY k.object_id {BY_NUMBER}"#
     )
 }
 
@@ -319,7 +320,7 @@ OUTER APPLY(SELECT SUM(CASE WHEN {table} THEN CONVERT(decimal(38,0),row_count) E
   {data} AS data_bytes,{index} AS index_bytes,
   {in_row} AS in_row_bytes,{lob} AS lob_bytes,{overflow} AS overflow_bytes
  FROM @size WHERE object_id=k.object_id) p
-OUTER APPLY(SELECT MAX(CASE WHEN index_id=0 THEN 1 ELSE 0 END) AS is_heap,MAX(CASE WHEN is_primary_key=1 THEN 1 ELSE 0 END) AS has_primary_key
+OUTER APPLY(SELECT COALESCE(MAX(CASE WHEN index_id=0 THEN 1 ELSE 0 END),0) AS is_heap,MAX(CASE WHEN is_primary_key=1 THEN 1 ELSE 0 END) AS has_primary_key
  FROM sys.indexes WHERE object_id=k.object_id) i
 {joins}
 ORDER BY k.object_id {BY_NUMBER}"#

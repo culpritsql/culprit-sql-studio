@@ -24,12 +24,13 @@ const CATALOG_PARTITIONS: &str = "SELECT p.object_id,p.index_id,p.partition_id,p
 /// For a statement that fills a small table with rows of a view: no query memory, so it doesn't wait for any.
 pub(crate) const SMALL_INSERT: &str = "OPTION(MAXDOP 1,LOOP JOIN,OPTIMIZE FOR(@every=1))";
 
+const EVERY: &str = "DECLARE @every bigint=9223372036854775807;\n";
+
 /// The objects of these types, as `@listed`. Every later part of the batch is about them, so one that appears meanwhile has
 /// no row yet instead of one without its sizes.
 pub(crate) fn objects(types: &str, window: CatalogWindow) -> String {
     format!(
-        "DECLARE @every bigint=9223372036854775807;
-DECLARE @listed TABLE(object_id int NOT NULL PRIMARY KEY);
+        "{EVERY}DECLARE @listed TABLE(object_id int NOT NULL PRIMARY KEY);
 INSERT @listed SELECT TOP (@every) o.object_id FROM sys.objects o WHERE o.is_ms_shipped=0 AND o.type IN({types}){} {SMALL_INSERT};
 ",
         window.objects("AND", "o.object_id")
@@ -66,5 +67,17 @@ INSERT @usage SELECT TOP (@every) us.object_id,us.index_id,us.user_seeks,us.user
  FROM sys.dm_db_index_usage_stats us WHERE us.database_id=DB_ID(){} {SMALL_INSERT};
 ",
         window.objects("AND", "us.object_id")
+    )
+}
+
+/// The few indexes with a partition scheme, as `@partitioned`. Without `FORCE ORDER` the server reads every index again for
+/// each scheme. `only` names some of the indexes.
+pub(crate) fn partitioned(window: CatalogWindow, only: &str) -> String {
+    format!(
+        "{EVERY}DECLARE @partitioned TABLE(object_id int NOT NULL,index_id int NOT NULL,scheme_id int NOT NULL,PRIMARY KEY(object_id,index_id));
+INSERT @partitioned SELECT TOP (@every) i.object_id,i.index_id,ps.data_space_id
+ FROM sys.indexes i JOIN sys.partition_schemes ps ON ps.data_space_id=i.data_space_id WHERE i.index_id>=0{only}{} OPTION(MAXDOP 1,LOOP JOIN,FORCE ORDER,OPTIMIZE FOR(@every=1));
+",
+        window.objects("AND", "i.object_id")
     )
 }

@@ -10,6 +10,7 @@ use crate::catalog::projection::{MssqlIndexPresentation, ProjectedIndex};
 use crate::catalog::set_aside;
 use crate::catalog::sql::{CatalogWindow, INDEX_USE, IndexFields};
 use crate::dataset::DatabaseAnalysis;
+use crate::native_time::latest_utc;
 use crate::reads::{
     Cost, DatasetRead, DeclaredRecipe, Hidden, Lacking, MaskedText, OnStandby, PartWithRights, Process, ReadId,
     ReadRow, Recipe, Repeats, Saved, Shared, Texts, WithoutRights,
@@ -231,13 +232,14 @@ impl NativeIndex {
         if let Some(filter) = &self.snapshot.filter {
             crate::catalog::expression::require_available(filter)?;
         }
+        let created_at_latest = latest_utc(&self.snapshot.parent_modified_without_offset);
         self.snapshot
             .into_index_stat(MssqlIndexPresentation {
                 filter: self.raw_filter,
                 filter_facts: None,
                 last_read: self.display_last_read,
                 counters_since: None,
-                created_at_latest: None,
+                created_at_latest,
             })
             .ok_or_else(invalid_data)
     }

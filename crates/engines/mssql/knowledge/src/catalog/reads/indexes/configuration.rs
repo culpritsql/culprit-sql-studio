@@ -8,6 +8,7 @@ use crate::catalog::set_aside::SMALL_INSERT;
 use crate::catalog::sql::CatalogWindow;
 use crate::catalog::tables::MssqlTableSnapshot;
 use crate::catalog::visibility::code;
+use crate::rights::HAS_DEFINITION;
 use crate::row::{NativeRow, invalid_data, optional_boolean, optional_text};
 use culprit_model::Result;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
@@ -91,10 +92,12 @@ pub fn projection(index: bool, parent_alias: &str, columns: &OptionalColumns) ->
     let count = MAX_MSSQL_CONFIGURATION_PARTITIONS + 1;
     let index_id = if index { "i.index_id" } else { "0" };
     let rows = if has_partitions(columns) {
-        format!(
+        let rows = format!(
             "ISNULL((SELECT TOP({count}) cp.object_id,cp.index_id,CONVERT(varchar(20),cp.partition_id) AS partition_id,cp.partition_number,CONVERT(varchar(20),cp.hobt_id) AS hobt_id,{} FROM @partition cp WHERE cp.object_id={parent_alias}.object_id AND cp.index_id={index_id} ORDER BY cp.partition_number FOR JSON PATH,INCLUDE_NULL_VALUES),N'[]')",
             COMPRESSION.map(|(_, alias)| format!("cp.{alias}")).join(",")
-        )
+        );
+        // The partitions were read before. A table that isn't a heap any more has none of them.
+        if index { rows } else { format!("CASE WHEN {HAS_DEFINITION}=1 AND i.is_heap=1 THEN {rows} ELSE N'[]' END") }
     } else {
         "CAST(NULL AS nvarchar(max))".into()
     };

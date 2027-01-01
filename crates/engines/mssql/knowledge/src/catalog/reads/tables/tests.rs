@@ -107,6 +107,30 @@ fn native_nulls_and_unavailable_storage_stay_unknown_and_no_unknown_primary_key_
     assert!(decode(&replace(&row(), &[("row_count", Val::Text("-1".into()))]), &layout).is_err());
     assert!(decode(&replace(&row(), &[("sizes_available", Val::Int(2))]), &layout).is_err());
 }
+/// A table can appear, or become something else than a heap, after the read has set the sizes and the partitions aside.
+#[test]
+fn what_changed_between_the_parts_of_the_read_is_unknown_and_never_empty_or_refused() {
+    let sizes =
+        ["row_count", "reserved_bytes", "data_bytes", "index_bytes", "in_row_bytes", "lob_bytes", "overflow_bytes"];
+    let without_sizes = replace(&row(), &sizes.map(|name| (name, Val::Null)));
+    for with_statistics in [true, false] {
+        let layout = layout(with_statistics);
+        let table = decode(&without_sizes, &layout).unwrap();
+        assert!(table.size_source != MssqlTableSizeSource::Unavailable, "the login may see them");
+        let shown = project(table).unwrap().row;
+        assert_eq!((shown.rows, shown.total_bytes, shown.data_bytes, shown.index_bytes), (None, None, None, None));
+        let sql = select_sql(&layout);
+        // Adding up nothing gives NULL, as long as nobody makes it a 0.
+        let (_, summed) = sql.split_once("OUTER APPLY(SELECT SUM(").unwrap();
+        let (summed, _) = summed.split_once(" FROM @size WHERE object_id=k.object_id) p").unwrap();
+        assert!(!summed.contains("COALESCE(") && !summed.contains("ISNULL("), "{summed}");
+        // `heap` refuses partitions of a table that isn't a heap, and with them the whole answer.
+        assert!(sql.contains("AND i.is_heap=1 THEN ISNULL((SELECT TOP(65) cp.object_id"));
+        assert!(sql.contains("FOR JSON PATH,INCLUDE_NULL_VALUES),N'[]') ELSE N'[]' END AS configuration_partitions"));
+        // A table without a row there, such as one whose rows are elsewhere, isn't a heap.
+        assert!(sql.contains("COALESCE(MAX(CASE WHEN index_id=0 THEN 1 ELSE 0 END),0) AS is_heap"));
+    }
+}
 #[tokio::test]
 async fn failed_or_oversized_table_reads_do_not_retry_or_fall_back_to_table_contents() {
     let mut reader = FakeRead::new(vec![Ok(columns()), Err(ReadError::Stopped(CollectionStop::TimedOut))]);
