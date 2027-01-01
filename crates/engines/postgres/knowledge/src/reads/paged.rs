@@ -441,10 +441,9 @@ impl PageObservation {
         Some(Arc::new(EarlierStatements { metadata: self.metadata, statements }))
     }
 
-    /// The one statement of this read ended at its limit of rows.
+    /// The one statement of this read ended at its limit of rows. A read in parts says itself what it lacks.
     fn is_cut(&self) -> bool {
-        let is_one = self.list.is_none() && self.sequences.is_none();
-        is_one && left_out_rows(self.rows_read, row_limit(self.request.recipe, &self.request.budget))
+        left_out_rows(self.rows_read, row_limit(self.request.recipe, &self.request.budget))
     }
 
     pub async fn metadata(&self, io: &mut impl QueryRead) -> Result<Metadata> {
