@@ -169,8 +169,9 @@ fn a_question_stays_with_the_row_and_the_incident_that_it_was_asked_for() {
     }
 }
 
+/// Another node can say who worked on a slow one, and only the node itself knows what it killed.
 #[test]
-fn a_capture_holds_only_the_answer_of_the_node_that_it_read() {
+fn a_capture_holds_only_the_answer_of_a_node_that_can_know_it() {
     let (capture, execution) = (source(vec![]), read_on(NODE, 10));
     let holds = |execution: &NativeReadContext, single, work: NodeWork| {
         let own = Fact::NodeWork(Box::new(work));
@@ -180,7 +181,9 @@ fn a_capture_holds_only_the_answer_of_the_node_that_it_read() {
     let one = Some(SourceState::Collected);
     assert!(holds(&execution, one, import()));
     assert!(!holds(&execution, None, import()), "nobody knows whether there were more rows");
-    assert!(!holds(&read_on(OTHER, 10), one, import()));
+    let killer = || NodeWork { request: killed(None), ..import() };
+    assert!(holds(&execution, one, killer()) && !holds(&read_on(OTHER, 10), one, killer()));
+    assert!(holds(&read_on(OTHER, 10), one, import()));
     let mut elsewhere = execution;
     elsewhere.target = DatabaseIdentity::server(crate::ID, "another", "db.example.test", 5433, None).into();
     assert!(!holds(&elsewhere, one, import()), "the capture is of another database");

@@ -1,19 +1,29 @@
-//! A node says from its own samples who worked there.
-use super::metadata;
+//! A node says from its own samples who worked there, or the node that Culprit reads gets them from it.
+use super::{
+    long_waits::shows_all_nodes,
+    metadata::{self, Metadata},
+};
+use crate::{
+    docdb::NodeId,
+    family::{declared::Recipe, rights::ALL_STATS},
+    long_waits::NotAsked,
+    node_work::{
+        AskedAt, MAX_NODE_WORK, NODE_WORK_SOURCE, NodeTrouble, NodeWork, NodeWorkRequest, OTHERS_WITH_NAMES,
+        busiest_others, query,
+    },
+    own_scans::NodeAnalysis,
+    probe::{AshRequests, Probe, may_ask_all_nodes_sql, show_all_nodes_sql},
+    reads::{
+        approval::Approval,
+        declaration::{DeclaredRecipe, Form, FormedRead, TELEMETRY},
+        global,
+    },
+    row::Columns,
+};
 #[cfg(any(test, feature = "native-test-support"))]
 use crate::{
     family::scripted::{Answers, row},
     reads::recorded,
-};
-use crate::{
-    family::{declared::Recipe, rights::ALL_STATS},
-    node_work::{MAX_NODE_WORK, NODE_WORK_SOURCE, NodeTrouble, NodeWork, NodeWorkRequest, query},
-    own_scans::NodeAnalysis,
-    probe::{AshRequests, Probe},
-    reads::{
-        approval::Approval,
-        declaration::{DeclaredRecipe, Form, FormedRead, TELEMETRY},
-    },
 };
 use culprit_model::{
     Error, ErrorCode, GrammarProfile, Result, StateSourceCoverage, coverage::SourcePart,
@@ -24,15 +34,15 @@ use culprit_protocol::{
     declared_reads::{Approval as Approved, OnStandby, ReadId, Repeats},
     recipes::RecipeSubject,
     saved_scan::ScanUse,
-    text_query::{ArrayParameter, NoticeRead},
+    text_query::{ArrayParameter, NoticeRead, Row},
 };
 
-/// The session's own setup, three questions about the node before the answer and three after it. An incident waits for the
-/// answer, so there is more time than in a poll.
+/// The session's own setup, three questions about the node before the answer and three after it. The samples of another node
+/// need four more. An incident waits for the answer, so there is more time than in a poll.
 const LIMIT: CollectionBudget = CollectionBudget {
     max_snapshot_rows: 1,
     page_rows: 1,
-    max_queries: 8,
+    max_queries: 12,
     statement_timeout_ms: 1_500,
     total_timeout_ms: 10_000,
     ..TELEMETRY
@@ -43,7 +53,7 @@ pub struct WhoWorked;
 impl DeclaredRecipe for WhoWorked {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("yugabyte.node-work"),
-        version: 1,
+        version: 2,
         purpose: RecipePurpose::Investigation,
         subjects: &[RecipeSubject::Database],
         repeats: Repeats::WhenAsked,
@@ -55,7 +65,7 @@ impl DeclaredRecipe for WhoWorked {
     };
     const READ_BY: ScanUse<NodeAnalysis> = ScanUse::EvidenceOnly(EvidenceUse::Incidents);
 
-    /// One for each trouble, because each has a statement of its own.
+    /// One for each trouble, because each has a statement of its own. The last one is about another node.
     #[cfg(any(test, feature = "native-test-support"))]
     fn recordings() -> Vec<Answers> {
         let text = recorded::statement();
@@ -86,6 +96,11 @@ impl DeclaredRecipe for WhoWorked {
         vec![
             Answers::default().to(["AS works FROM"], workers(Some("true"))),
             Answers::default().to(["pss_mem_bytes"], workers(None)),
+            Answers::default()
+                .to(["AS may_set"], [row(&[("has_view", Some("t")), ("is_on", Some("f")), ("may_set", Some("t"))])])
+                .to(["AS all_nodes"], [])
+                .to(["AS node", "sum(sample_weight)"], [row(&[("node", Some(recorded::NODE))])])
+                .to(["AS works FROM", "gv$pg_stat_activity"], workers(Some("true"))),
         ]
     }
 
@@ -98,10 +113,16 @@ impl DeclaredRecipe for WhoWorked {
 impl FormedRead for WhoWorked {
     const FORM: Form = Form::NodeWork;
 
-    fn statements(_: &CollectionBudget, _: &Probe) -> Result<Vec<String>> {
+    fn statements(_: &CollectionBudget, server: &Probe) -> Result<Vec<String>> {
         let slow = NodeTrouble::SlowStorage { request_id: String::new() };
         let killed = NodeTrouble::KilledProcess { query_id: None };
-        Ok(vec![query(&slow), query(&killed)])
+        let mut statements = vec![query(&slow, AskedAt::TheNode), query(&killed, AskedAt::TheNode)];
+        if let Some(may_ask) = may_ask_all_nodes_sql(server.compatibility) {
+            let through_another = query(&slow, AskedAt::AnotherNode);
+            let [on, off] = [true, false].map(show_all_nodes_sql);
+            statements.extend([may_ask.to_owned(), on, busiest_others(), through_another, off]);
+        }
+        Ok(statements)
     }
 }
 
@@ -127,7 +148,8 @@ pub async fn capture(
     approval.ensure_active()?;
     let before = metadata::read(io, endpoint.host, endpoint.port).await?;
     approval.admit(io, &before)?;
-    if before.named()?.node != request.node {
+    let is_itself = before.named()?.node == request.node;
+    if !is_itself && !request.trouble.is_seen_by_all_nodes() {
         // The address leads to another node by now, and that one has other samples.
         return Err(CollectionStop::SourceChanged.error());
     }
@@ -138,8 +160,12 @@ pub async fn capture(
         return Err(unsupported());
     }
     let notices = io.notices();
-    let (sql, parameters) = (query(&request.trouble), ArrayParameter::Text(request.parameters()?));
-    let rows = io.query_array_rows(&sql, parameters, MAX_NODE_WORK + 1).await?;
+    let rows = if is_itself {
+        let sql = query(&request.trouble, AskedAt::TheNode);
+        io.query_array_rows(&sql, ArrayParameter::Text(request.parameters()?), MAX_NODE_WORK + 1).await?
+    } else {
+        through_another(io, &before, request).await?
+    };
     if io.notices() != notices {
         return Err(CollectionStop::SourceUnavailable.error());
     }
@@ -150,6 +176,33 @@ pub async fn capture(
     let part = (!is_whole).then_some(SourcePart::FirstRows { of: None });
     let coverage = StateSourceCoverage::collected(NODE_WORK_SOURCE.into(), 1).with_part(part);
     Ok(NodeWorkRead { context, work, coverage })
+}
+
+/// Nobody asks more nodes than necessary: the one in trouble, and a few that can name the sessions.
+async fn through_another(io: &mut impl NoticeRead, asked: &Metadata, request: &NodeWorkRequest) -> Result<Vec<Row>> {
+    let is_on = shows_all_nodes(io, asked.probe.compatibility).await?.map_err(|why| match why {
+        NotAsked::NotAllowed => Error::new(ErrorCode::PermissionDenied, t!("incident.ysql.wait.not_allowed")),
+        _ => unsupported(),
+    })?;
+    if !is_on {
+        io.query(&show_all_nodes_sql(true), 1).await?;
+    }
+    let mut parameters = request.parameters()?;
+    let values = ArrayParameter::Text(parameters.clone());
+    let busiest = global::ask(io, &busiest_others(), Some(values), OTHERS_WITH_NAMES).await?;
+    // The one in trouble always says whether its own sessions have ended.
+    let mut named = request.node.clone();
+    for row in &busiest {
+        named += ",";
+        named += NodeId::parse(Columns(row).text("node")?)?.as_str();
+    }
+    parameters.push(named);
+    let sql = query(&request.trouble, AskedAt::AnotherNode);
+    let rows = global::ask(io, &sql, Some(ArrayParameter::Text(parameters)), MAX_NODE_WORK + 1).await?;
+    if !is_on {
+        io.query(&show_all_nodes_sql(false), 1).await?;
+    }
+    Ok(rows)
 }
 
 fn not_allowed() -> Error {
