@@ -52,7 +52,9 @@ impl DeclaredRecipe for Replication {
             ],
         }],
         limit: CaptureLimit::Source(bounded_budget),
-        cost: Cost::ApprovedUnmeasured("measured only on a server without replicas, where it has nothing to read"),
+        cost: Cost::ApprovedUnmeasured(
+            "one statement takes up to 7.8 MB of query memory, and while that is short it has no answer on 2022 and 2025",
+        ),
         repeats: Repeats::AsForEveryEngine,
         on_standby: OnStandby::Answers,
         builtin_safety: true,

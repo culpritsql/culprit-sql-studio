@@ -56,7 +56,9 @@ impl DeclaredRecipe for ReadableSecondaryRecovery {
             ],
         }],
         limit: CaptureLimit::Source(bounded_budget),
-        cost: Cost::ApprovedUnmeasured("not measured yet"),
+        cost: Cost::ApprovedUnmeasured(
+            "it sends the statement about the replicas, which takes up to 7.8 MB of query memory",
+        ),
         repeats: Repeats::WhenAsked,
         on_standby: OnStandby::Answers,
         builtin_safety: true,

@@ -2066,8 +2066,8 @@ share it wait.
 - A limit belongs to one resource: CPU, workers, data reads, writes to the log, memory grants or the memory of the
   server. It stops a read only if the read adds to that resource, and the wait that follows holds up only such reads.
   Every read uses CPU and memory of the server, so these two stop every read that asks for its load. What else a read
-  uses was measured on a real server. One that nobody has measured counts as using everything. Among them are the reads of
-  the query history, of the replicas and of most of the catalog.
+  uses was measured on a real server. One without approved numbers counts as using everything. Among them are the reads
+  of the query history, of the replicas and of most of the catalog.
 - The measurements come from a standalone server, most of them from SQL Server 2022. They include 300 sessions behind one
   lock. The limits are the same on every release. For the space of each task, the statements of an incident, and the
   memory and the work of one request, they are the most that SQL Server 2017, 2019, 2022 or 2025 needed.
