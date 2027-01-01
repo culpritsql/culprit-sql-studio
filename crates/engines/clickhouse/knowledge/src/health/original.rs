@@ -214,20 +214,44 @@ fn source_of<'a>(late: &ClickHouseReplica, others: &[(usize, &'a ClickHouseObser
     tasks.min_by_key(|task| (task.created_seconds, &task.node_name))?.source()
 }
 
-/// The statements that wrote the most to a table whose replica is late with its own work. Work that comes from another
-/// replica was written there, so no statement of this node has a part in it.
-fn writers_of(point: &ClickHouseObservation, others: &[(usize, &ClickHouseObservation)]) -> Vec<RecordedRun> {
-    let ClickHouseObservation::Replica(late) = point else { return Vec::new() };
-    let is_late = point.incident() == Some(ClickHouseIncident::ReplicaDelay);
-    if !is_late || source_of(late, others) != Some(&late.replica_name) {
-        return Vec::new();
+/// What of a statement's writing makes the trouble of a table.
+#[derive(Clone, Copy)]
+enum Writing {
+    Bytes,
+    /// Each run makes at least one part, however little it writes.
+    Runs,
+}
+
+/// The table that has this trouble because of what statements wrote to it.
+fn written_table(
+    point: &ClickHouseObservation,
+    others: &[(usize, &ClickHouseObservation)],
+) -> Option<(String, Writing)> {
+    match (point, point.incident()?) {
+        // Work that comes from another replica was written there, so no statement of this node has a part in it.
+        (ClickHouseObservation::Replica(late), ClickHouseIncident::ReplicaDelay)
+            if source_of(late, others) == Some(&late.replica_name) =>
+        {
+            Some((format!("{}.{}", late.database, late.table), Writing::Bytes))
+        }
+        // A view of the table can be the one with too many parts, and the error doesn't say which it is.
+        (ClickHouseObservation::Failure(failure), ClickHouseIncident::PartsLimit) => match failure.tables.as_slice() {
+            [table] if failure.total_tables == 1 => Some((table.replace('`', ""), Writing::Runs)),
+            _ => None,
+        },
+        _ => None,
     }
-    let table = format!("{}.{}", late.database, late.table);
+}
+
+/// The statements that wrote the most to the table of this trouble.
+fn writers_of(point: &ClickHouseObservation, others: &[(usize, &ClickHouseObservation)]) -> Vec<RecordedRun> {
+    let Some((table, writing)) = written_table(point, others) else { return Vec::new() };
     let mut writers: Vec<_> = others
         .iter()
         .filter_map(|(place, other)| {
             let ClickHouseObservation::QueryFamily(family) = other else { return None };
             let resources = family.resources.as_ref()?;
+            let runs = family.executions.saturating_sub(family.failures);
             let writer = RecordedRun {
                 place: *place,
                 statement: MeantStatement {
@@ -238,16 +262,27 @@ fn writers_of(point: &ClickHouseObservation, others: &[(usize, &ClickHouseObserv
                 client: resources.run_that_wrote_to(&table)?.client.clone(),
                 started_at: family.first_seen.clone(),
                 ended_at: family.last_seen.clone(),
-                measured: resources.bytes_written.map(|bytes| {
-                    let written = MessageValue::Bytes(bytes as f64);
-                    culprit_model::message!(
-                        "provider.clickhouse.context_wrote",
+                measured: match writing {
+                    Writing::Bytes => resources.bytes_written.map(|bytes| {
+                        let written = MessageValue::Bytes(bytes as f64);
+                        culprit_model::message!(
+                            "provider.clickhouse.context_wrote",
+                            family = family.family.as_str(),
+                            written = written
+                        )
+                    }),
+                    Writing::Runs => Some(culprit_model::message!(
+                        "provider.clickhouse.context_wrote_often",
                         family = family.family.as_str(),
-                        written = written
-                    )
-                }),
+                        runs = runs
+                    )),
+                },
             };
-            Some((resources.bytes_written, writer))
+            let wrote = match writing {
+                Writing::Bytes => resources.bytes_written,
+                Writing::Runs => Some(runs),
+            };
+            Some((wrote, writer))
         })
         .collect();
     writers.sort_by_key(|(written, _)| std::cmp::Reverse(*written));
@@ -483,8 +518,8 @@ mod tests {
     use crate::evidence::{CLICKHOUSE_NODE_SOURCE, CLICKHOUSE_OPERATIONAL_SOURCE, ClickHouseReplicationTask};
     use crate::own_conditions::ClickhouseConditionFamily;
     use crate::reads::{
-        DeclaredRead, node_statements::NodeStatements, running_statements::RunningStatements,
-        sending_stops::SendingStops,
+        DeclaredRead, failures::ClickHouseFailure, node_statements::NodeStatements,
+        running_statements::RunningStatements, sending_stops::SendingStops,
     };
     use crate::test_capture::{failed_insert, family, full_disk, node_statement, sending_stop, task_of, writer};
     use culprit_check_kit::own_conditions::ConditionFamily;
@@ -632,6 +667,45 @@ mod tests {
             let (who, said) = named(nobody_knows);
             assert!(who.is_empty() && said.ends_with("of delay."), "{said}");
         }
+    }
+
+    #[test]
+    fn a_table_with_too_many_parts_names_who_wrote_to_it_most_often() {
+        let wrote = |family: &str, table: &str, executions: u64, failures: u64| {
+            let mut row = writer(family, table, 1);
+            let ClickHouseObservation::QueryFamily(counted) = &mut row else { unreachable!() };
+            (counted.executions, counted.failures) = (executions, failures);
+            row
+        };
+        let rows = [
+            wrote("7", "demo.events", 900, 850),
+            wrote("8", "demo.events", 4_000, 0),
+            wrote("9", "demo.others", 9_000, 0),
+            wrote("10", "demo.events", 60, 0),
+            wrote("11", "demo.events", 2, 0),
+        ];
+        let named = |spoil: fn(&mut ClickHouseFailure)| {
+            let mut failed = failed_insert();
+            let ClickHouseObservation::Failure(row) = &mut failed else { unreachable!() };
+            spoil(row);
+            let at_work = recorded_meaning(&failed, rows.iter().enumerate()).unwrap().at_work;
+            let said = at_work.into_iter().map(|run| {
+                assert_eq!(run.statement.part, QueryPart::DidTheWork { basis: FamilyBasis::VerifiedDefinition });
+                (run.place, run.measured.unwrap().render())
+            });
+            said.collect::<Vec<_>>()
+        };
+        let often = |family: &str, runs: &str| {
+            format!("Runs of statement {family} that wrote to this table: {runs}. Each one made at least one part.")
+        };
+        // Most runs of the first one failed, and those made no part.
+        assert_eq!(named(|_| ()), [(1, often("8", "4,000")), (3, often("10", "60")), (0, often("7", "50"))]);
+        let in_a_view = |row: &mut ClickHouseFailure| {
+            row.tables.push("demo.totals".into());
+            row.total_tables = 2;
+        };
+        assert_eq!(named(in_a_view), [], "the view can be the one with too many parts");
+        assert_eq!(named(|row| row.exception_name = "MEMORY_LIMIT_EXCEEDED".into()), []);
     }
 
     /// The trouble of a node, and the statements that were at work with it: family, user, threads and new parts. A family

@@ -14,6 +14,7 @@
   "provider.clickhouse.context_table": "Context for {table} at capture time. {observation}",
   "provider.clickhouse.context_threads": "Statement {family} had {share} of the time of all threads that worked for statements.",
   "provider.clickhouse.context_wrote": "Statement {family} wrote {written}, counted before compression.",
+  "provider.clickhouse.context_wrote_often": "Runs of statement {family} that wrote to this table: {runs}. Each one made at least one part.",
   "provider.clickhouse.copied": "Copied the selection for this execution.",
   "provider.clickhouse.copy_selection": "Copy collector selection",
   "provider.clickhouse.counted_failures": "In the time that was read, the statement failed this way in {failures} of its {runs} runs.",

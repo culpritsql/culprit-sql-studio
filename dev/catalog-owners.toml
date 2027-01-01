@@ -32,6 +32,7 @@ keys = [
   "provider.clickhouse.context_table",
   "provider.clickhouse.context_threads",
   "provider.clickhouse.context_wrote",
+  "provider.clickhouse.context_wrote_often",
   "provider.clickhouse.copied",
   "provider.clickhouse.copy_selection",
   "provider.clickhouse.counted_failures",
