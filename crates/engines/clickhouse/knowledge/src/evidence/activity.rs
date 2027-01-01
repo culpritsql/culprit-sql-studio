@@ -101,7 +101,7 @@ impl ClickHouseProcessInterval {
 
     pub fn original_witness(&self, elapsed_us: i64) -> Option<String> {
         let (_, latest) = self.start_bounds(elapsed_us)?;
-        let instant = (latest.div_euclid(Self::REQUEST_GRID) + 1) * Self::REQUEST_GRID;
+        let instant = mark_after(latest, Self::REQUEST_GRID)?;
         (instant > 0 && instant <= self.observed_from()).then(|| instant.to_string())
     }
 
@@ -125,6 +125,14 @@ impl ClickHouseProcessInterval {
 
 const SECOND: i64 = 1_000_000;
 const SERVER_GRID: i64 = 30 * SECOND;
+/// `uptime()` has whole seconds. So a later look can take the same start for up to one second later than this one did, and
+/// for up to two if a second passes while it looks.
+const LATER_LOOK: i64 = 2 * SECOND;
+
+/// The mark by which every later look knows the same start again.
+fn mark_after(latest_start: i64, grid: i64) -> Option<i64> {
+    latest_start.checked_add(LATER_LOOK)?.div_euclid(grid).checked_add(1)?.checked_mul(grid)
+}
 
 #[derive(Clone, Copy)]
 struct Bounds {
@@ -133,9 +141,8 @@ struct Bounds {
 }
 
 impl Bounds {
-    // Choose a boundary strictly after every possible start. Later reads verify that same instant.
     fn first_witness(self, grid: i64, observed: i64) -> Option<i64> {
-        let witness = self.latest.div_euclid(grid).checked_add(1)?.checked_mul(grid)?;
+        let witness = mark_after(self.latest, grid)?;
         self.contains_witness(witness, observed).then_some(witness)
     }
     fn contains_witness(self, witness: i64, observed: i64) -> bool {

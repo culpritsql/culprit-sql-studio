@@ -573,6 +573,54 @@ fn a_positive_fault_is_reported_despite_partial_coverage() {
     assert_eq!(health::operational_dashboard(&[], &covered, None, "ClickHouse").0.status, TileStatus::Info);
 }
 
+/// `uptime()` has whole seconds, so two looks at the same server don't agree when it was started.
+#[test]
+fn every_later_look_knows_the_server_by_the_mark_of_the_first_one() {
+    const TENTH: i64 = 100_000;
+    let mark = fixture().clock().unwrap().timestamp_micros().div_euclid(30_000_000) * 30_000_000;
+    let look = |start: i64, at: i64| {
+        let observed_at = parameter(chrono::DateTime::from_timestamp_micros(at).unwrap());
+        let owner = Identity { observed_at, uptime_s: ((at - start) / 1_000_000) as u32, ..fixture() };
+        ActivityClocks::read(&owner, &owner).unwrap()
+    };
+    for start in (-35..=5).map(|tenths| mark + tenths * TENTH) {
+        assert!(look(start, start + 33_000_000).server_witness(None).is_some(), "started at {start}: no longer wait");
+        for first in (0..10).map(|tenths| start + 40_000_000 + tenths * TENTH) {
+            let known_by = look(start, first).server_witness(None).unwrap();
+            for later in (0..10).map(|tenths| first + tenths * TENTH) {
+                let again = look(start, later).server_witness(Some(&known_by));
+                assert_eq!(again.as_ref(), Some(&known_by), "started at {start}, seen at {first} and {later}");
+            }
+            let restarted = look(first + TENTH, first + 90_000_000);
+            assert_eq!(restarted.server_witness(Some(&known_by)), None, "the next run of the server");
+        }
+    }
+}
+
+/// The same for a request. A second can also pass between the two times of one look.
+#[test]
+fn every_later_look_knows_the_request_by_the_mark_of_the_first_one() {
+    const TENTH: i64 = 100_000;
+    let look = |at: i64, until: i64| ClickHouseProcessInterval {
+        before_seconds: (at / 1_000_000) as u32,
+        after_seconds: (until / 1_000_000) as u32,
+    };
+    for start in (-35..=5).map(|tenths| 60_000_000 + tenths * TENTH) {
+        for first in (0..10).map(|tenths| start + 40_000_000 + tenths * TENTH) {
+            let known_by = look(first, first).original_witness(first - start).unwrap();
+            for later in (0..10).map(|tenths| first + tenths * TENTH) {
+                for until in [later, later + 9 * TENTH] {
+                    let again = look(later, until).binding(later - start, &known_by).ok();
+                    let said = format!("started at {start}, seen at {first} and from {later} to {until}");
+                    assert_eq!(again, Some(FocusedRequestBinding::Matched), "{said}");
+                }
+            }
+            let another = look(first + 90_000_000, first + 90_000_000).binding(90_000_000 - TENTH, &known_by);
+            assert_eq!(another.ok(), Some(FocusedRequestBinding::ParticipantChanged), "the next one with its ID");
+        }
+    }
+}
+
 /// A request that has run for 45 seconds on the server of [`fixture`].
 fn process() -> ProcessRow {
     let Identity { node, database, .. } = fixture();
