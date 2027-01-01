@@ -68,6 +68,18 @@ async fn current_file(admin: &Client, format: &str, accepts: impl Fn(&str) -> bo
     }
 }
 
+/// The file that the server writes to now. A new one is empty until its first entry.
+async fn file_with_an_entry(admin: &Client) -> String {
+    let file = current_file(admin, "jsonlog", |_| true).await;
+    fails_with(admin, "53200").await;
+    let (began, size) = (tokio::time::Instant::now(), format!("SELECT size::text FROM pg_stat_file('{file}')"));
+    while text(admin, &size).await.as_deref() == Some("0") {
+        assert!(began.elapsed() < WAIT, "{file} is still empty");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    file.replace("log/", "")
+}
+
 /// The names of the files have the time in seconds.
 async fn rotate(admin: &Client, format: &str) -> String {
     let before = current_file(admin, format, |_| true).await;
@@ -238,7 +250,7 @@ async fn the_rights_of_the_guide_are_enough_and_each_missing_one_is_named() {
 async fn the_function_gives_a_part_of_a_log_and_nothing_else() {
     let admin = server_of_the_guide().await;
     let reader = reader().await;
-    let file = current_file(&admin, "jsonlog", |_| true).await.replace("log/", "");
+    let file = file_with_an_entry(&admin).await;
     let part = text(&reader, &format!("SELECT encode(culprit.read_log('{file}', 2, 9), 'escape')")).await;
     assert_eq!(part.as_deref(), Some("timestamp"));
     let behind = text(&reader, &format!("SELECT length(culprit.read_log('{file}', 1000000000000, 5))::text")).await;
