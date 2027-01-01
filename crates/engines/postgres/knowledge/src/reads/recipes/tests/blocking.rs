@@ -18,7 +18,7 @@ async fn focused_within(
     if reused {
         seen.actor.request.as_mut().unwrap().generation = "2026-11-15T08:30:00Z".into();
     }
-    let mut session = Session { host, sent: vec![], allowance: QueryAllowance::of(u32::MAX) };
+    let mut session = Session::on(host, QueryAllowance::of(u32::MAX));
     let selection = locks::BlockingSelection {
         origin: seen.origin(),
         original_database_oid: Some("16384"),

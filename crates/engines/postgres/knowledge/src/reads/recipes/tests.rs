@@ -2,9 +2,10 @@
 use super::*;
 use crate::family::rights;
 use crate::{
-    backend_activity, family,
+    backend_activity,
+    family::{self, scripted::Answers},
     fixtures::{
-        cache_rows, job_rows,
+        cache_rows, job_rows, page_rows,
         scripted::{AT, BACKEND, REQUEST, member, row},
     },
     instance::{MetadataCatalogs, decode_instance, instance_sql, metadata_sql},
@@ -153,8 +154,16 @@ fn aggregates(view: &Row, granular: bool, materialization: bool) -> Row {
 
 struct Session {
     host: Host,
+    /// The rows of the page that is read.
+    page: Answers,
     sent: Vec<String>,
     allowance: QueryAllowance,
+}
+
+impl Session {
+    fn on(host: Host, allowance: QueryAllowance) -> Self {
+        Self { host, page: Answers::default(), sent: vec![], allowance }
+    }
 }
 
 /// What the collector lets a read send that it starts by itself, after the driver has set up the session.
@@ -217,29 +226,15 @@ impl Session {
     }
 
     fn answer(&self, sql: &str) -> Vec<Row> {
+        if let Some(rows) = self.page.rows(sql) {
+            return rows.to_vec();
+        }
         let version = self.host.version;
         let is = |known: String| shape(&known) == shape(sql);
         let catalogs = [MetadataCatalogs::Activity, MetadataCatalogs::Statements, MetadataCatalogs::Operational];
         let coverage = |standby| serde_json::to_string(&retention::read::coverage(standby)).unwrap();
-        let [sequences, values, holders] = sequences::statements(version, 1);
+        let [.., holders] = sequences::statements(version, 1);
         match sql {
-            _ if is(sequences) => vec![row(&[
-                ("sequence_oid", Some("17301")),
-                ("database_oid", Some("16384")),
-                ("name", Some("public.orders_id_seq")),
-                ("step", Some("1")),
-                ("min_value", Some("1")),
-                ("max_value", Some("2147483647")),
-                ("cycle", Some("f")),
-                ("all_rows", Some("1")),
-                ("free_places", (version < 180_000).then_some("6400")),
-                ("shows_locks", Some("true")),
-            ])],
-            _ if is(values) => vec![row(&[
-                ("sequence_oid", Some("17301")),
-                ("current_value", Some("7")),
-                ("free_places", (version < 180_000).then_some("6400")),
-            ])],
             // By now it isn't locked any more.
             _ if is(holders) => vec![],
             _ if sql.starts_with("SELECT k.oid::text AS table_oid") => {
@@ -422,7 +417,7 @@ struct Seen {
 }
 impl Seen {
     async fn on(host: Host) -> Result<Self> {
-        let mut session = Session { host, sent: vec![], allowance: QueryAllowance::of(u32::MAX) };
+        let mut session = Session::on(host, QueryAllowance::of(u32::MAX));
         let metadata = native::metadata::activity(&mut session, HOST, PORT).await?;
         let owner = Context::observe(&mut session, &metadata).await?.unwrap();
         let point = decode_row(super::tests::session("42", host.version), "16384")?.facts.unwrap();
@@ -515,7 +510,8 @@ async fn run(read: &Registration, session: &mut Session, host: Host) -> Result<(
             };
             let metadata = request.metadata(session).await?;
             let (_, statement, mut observation) = request.describe(session, metadata, profile).await?;
-            let is_list = matches!(recipe, Tables | Indexes | Sequences);
+            session.page = page_rows::answers(recipe, host.version, host.standby);
+            let mut records = 0;
             let mut statement = Some(statement);
             while let Some(sent) = statement {
                 session.send(&sent.sql)?;
@@ -525,11 +521,11 @@ async fn run(read: &Registration, session: &mut Session, host: Host) -> Result<(
                     statement = observation.after_refusal(&refusal, took).ok_or(refusal)?;
                     continue;
                 }
-                if is_list {
-                    observation.decode(&session.answer(&sent.sql), true)?;
-                }
+                records += observation.decode(&session.answer(&sent.sql), true)?.len();
                 statement = observation.next_statement(took);
             }
+            records += observation.rest()?.len();
+            assert!(records > 0, "nobody knows what {} makes of a row", read.id);
             let after = observation.metadata(session).await?;
             observation.recheck(session, after).await.map(drop)
         }
@@ -560,7 +556,7 @@ async fn every_read_sends_exactly_the_statements_of_its_row() {
             let mut sent = BTreeSet::new();
             let mut finished_here = false;
             for host in Host::cases(version) {
-                let mut session = Session { host, sent: vec![], allowance: allowance(read) };
+                let mut session = Session::on(host, allowance(read));
                 let outcome = run(read, &mut session, host).await;
                 assert!(!session.allowance.refused(), "{} needs more queries than it may send to {version}", read.id);
                 assert!(!refused || outcome.is_err(), "{} has no statements for {version}", read.id);
@@ -592,7 +588,7 @@ async fn a_question_about_a_standby_ends_on_another_server_before_it_looks_for_t
     let mut elsewhere = Seen::on(host).await.unwrap();
     elsewhere.context.database_writable = Some(true);
     for (asked, seen, answers) in [(&here, &here, true), (&here, &elsewhere, false), (&elsewhere, &here, false)] {
-        let mut session = Session { host, sent: vec![], allowance: QueryAllowance::of(u32::MAX) };
+        let mut session = Session::on(host, QueryAllowance::of(u32::MAX));
         let execution = LocalResourceReadScope::from_context(&asked.context).unwrap();
         let budget = CollectionBudget::default();
         let selection = recovery::RecoverySelection { execution: &execution, original: seen.origin(), budget: &budget };
