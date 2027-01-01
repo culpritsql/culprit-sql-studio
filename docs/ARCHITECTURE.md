@@ -1232,6 +1232,12 @@ engine has stands beside it, in a type of that engine. [SQLite's table](../crate
 is built like this. Its reads have an example file instead of a recording, and
 [the Provider Roster](../crates/culprit-provider-roster/src/bindings/sqlite/played.rs) reads each of them.
 
+[The table of MySQL and MariaDB](../crates/engines/mysql/knowledge/src/reads.rs) is too. A read whose rows come from one
+server at one moment is a `point` read: its file, a `mod` line and its row are all that it needs
+([an example](../dev/captured_read_trial/mysql/read.rs)). The table's own text names the other forms. Each of those has a
+capture of its own. [The Provider Roster](../crates/culprit-provider-roster/src/bindings/mysql/played.rs) plays every
+recording through the real driver, against a server that answers only what the recording says.
+
 A read can also fill a dataset that `every_engine` has, such as the tables. Its row names the dataset instead of adding
 one. A dataset with a row in the table belongs to that read alone, and a recipe of another read for it doesn't compile.
 
@@ -1359,7 +1365,7 @@ probe and confirmed settlement.
 | Scan | How reads run |
 |---|---|
 | [PostgreSQL](../crates/engines/postgres/provider/src/collect.rs) | Up to **four groups at once**. Workload uses the primary session after the probe. Catalog, server state and optional memory allocations can each use a separate session. All groups share [one deadline and query allowance](../crates/culprit-pgwire-host/src/read/application.rs). Each session finishes its own work. |
-| [MySQL and MariaDB](../crates/engines/mysql/knowledge/src/reads/acquire/collect.rs) | The main workload and metadata reads run **in sequence on one reader**. Tables, columns, indexes, foreign keys, settings and waits therefore do not open parallel source connections. Optional reads follow their own eligibility rules. |
+| [MySQL and MariaDB](../crates/engines/mysql/knowledge/src/reads/acquire/collect.rs) | The main workload and metadata reads run **in sequence on one reader**. Tables, columns, indexes, foreign keys, settings and waits therefore do not open parallel source connections. Optional reads follow their own eligibility rules. The last ones are [the reads whose rows a check looks at](../crates/engines/mysql/knowledge/src/reads/acquire/checked.rs), one after the other and within 10 seconds in all. |
 
 [PostgreSQL Knowledge](../crates/engines/postgres/knowledge/src/reads) defines the statement
 layout, catalog reads, settings, replication, sequence capacity, cleanup horizons and activity
