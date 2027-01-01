@@ -2,4 +2,4 @@
 pub use culprit_pgwire_host::read::*;
 
 #[cfg(test)]
-mod native_tests;
+pub(crate) mod native_tests;

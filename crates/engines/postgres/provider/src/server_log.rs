@@ -82,3 +82,6 @@ impl<R: NativeRead> NativeFrozenCapture for LogReader<R> {
         self.io.close().await
     }
 }
+
+#[cfg(test)]
+mod native_tests;
