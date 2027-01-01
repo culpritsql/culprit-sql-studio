@@ -499,6 +499,45 @@ async fn native_poll_keeps_the_waiting_sessions_of_a_crowded_server_and_says_how
     run("/* culprit */ DROP TABLE public.crowded").await.unwrap();
 }
 
+/// The last session to connect has the highest number, and here the oldest transaction.
+#[tokio::test]
+#[ignore = "requires the owned loopback PostgreSQL provider fixture"]
+async fn the_oldest_transaction_with_too_many_subtransactions_is_in_a_list_without_room_for_all() {
+    use culprit_postgres_knowledge::{
+        reads::native::{activity::transaction_metadata, metadata},
+        transaction_metadata::MAX_TRANSACTION_METADATA_BACKENDS,
+    };
+    let mut sessions = Vec::new();
+    for _ in 0..=MAX_TRANSACTION_METADATA_BACKENDS {
+        sessions.push(client().await);
+    }
+    let pid = "/* culprit */ SELECT pg_catalog.pg_backend_pid()";
+    let mut pids = Vec::new();
+    // A process lists 64 of them. For more, everybody has to ask the server's table of subtransactions.
+    for session in sessions.iter().rev() {
+        let fills = "/* culprit */ BEGIN; CREATE TEMP TABLE filled (id int) ON COMMIT DROP;
+             DO $$ BEGIN FOR number IN 1..70 LOOP
+                 BEGIN INSERT INTO filled VALUES (number); EXCEPTION WHEN division_by_zero THEN NULL; END;
+             END LOOP; END $$";
+        session.batch_execute(fills).await.unwrap();
+        pids.push(session.query_one(pid, &[]).await.unwrap().get::<_, i32>(0).to_string());
+    }
+    let waiting = client().await;
+    let focus: i32 = waiting.query_one(pid, &[]).await.unwrap().get(0);
+    let mut reader = session(CollectionBudget::default());
+    let meta = metadata::read(&mut reader, "127.0.0.1", spec().port.unwrap()).await.unwrap();
+    let most = MAX_TRANSACTION_METADATA_BACKENDS;
+    let read = transaction_metadata::read(&mut reader, &meta, focus as u32, most).await.unwrap();
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    assert!(read.limited);
+    let listed: Vec<_> = read.caches.iter().map(|cache| cache.actor.key.session.id.clone()).collect();
+    pids.insert(0, focus.to_string());
+    assert_eq!(listed, pids[..most], "the session that waits, and then the oldest transactions");
+    for session in sessions {
+        session.batch_execute("ROLLBACK").await.unwrap();
+    }
+}
+
 /// A subscription that fills the same table writes the same rows again. With many sessions there, the answer must still name
 /// it.
 #[tokio::test]

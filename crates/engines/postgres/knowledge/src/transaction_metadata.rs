@@ -112,7 +112,8 @@ pub fn slru_names(version: u32) -> [&'static str; 3] {
         if version < 170_000 { legacy } else { current }
     })
 }
-/// Output/lookup bounds do not bound internal backend-status or SLRU snapshot work.
+/// Output/lookup bounds do not bound internal backend-status or SLRU snapshot work. The longer a transaction is open, the
+/// more snapshots look up its subtransactions, so the oldest ones come first after the session that waits.
 pub fn query(version: u32, focus_pid: u32, limit: usize) -> Result<String> {
     if version < 160_000 || focus_pid == 0 || !(1..=MAX_TRANSACTION_METADATA_BACKENDS + 1).contains(&limit) {
         return Err(invalid());
@@ -145,7 +146,7 @@ pub fn query(version: u32, focus_pid: u32, limit: usize) -> Result<String> {
         ON c.native_pid=a.pid AND c.native_backend_start=a.backend_start AND c.native_database_oid=a.datid
         AND c.native_transaction_start IS NOT DISTINCT FROM a.xact_start
         WHERE a.backend_type='client backend' AND (a.pid={focus_pid} OR c.native_overflowed IS TRUE)
-        ORDER BY (a.pid={focus_pid}) DESC,a.pid"#
+        ORDER BY (a.pid={focus_pid}) DESC,a.xact_start,a.pid"#
     );
     Ok(metadata_query(
         crate::backend_activity::view_columns(version),
