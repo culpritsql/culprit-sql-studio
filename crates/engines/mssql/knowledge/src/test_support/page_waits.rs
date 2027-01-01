@@ -89,7 +89,8 @@ pub fn reference(key: NativeRecordIdentity, ordinal: u32) -> DiagnosticEvidenceR
     let (frame, sequence) = match stream {
         TelemetryStream::ActivityObservations => ("original-roster", "1"),
         TelemetryStream::OperationalSamples => ("measured-page", "2"),
-        _ => panic!("a page investigation only joins a page with its original activity roster"),
+        TelemetryStream::QueryRuntime => ("finished-hour", "3"),
+        _ => panic!("no question of SQL Server joins rows of this stream"),
     };
     DiagnosticEvidenceRef {
         origin: Default::default(),

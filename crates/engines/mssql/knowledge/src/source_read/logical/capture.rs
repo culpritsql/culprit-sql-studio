@@ -244,7 +244,6 @@ impl crate::session::StreamDeclaration for LogicalCapture {
                     }
                     Err(error) => return Err(error),
                 };
-                let original = self.read_from(before, before)?;
                 let hidden = match &self.focus {
                     Some(focus) => {
                         let hidden = match context.partition {
@@ -254,9 +253,6 @@ impl crate::session::StreamDeclaration for LogicalCapture {
                         };
                         focus.owner.check_answer(&context, hidden.start())?;
                         hidden
-                    }
-                    None if original.target != context.target || original.partition != context.partition => {
-                        return Err(CollectionStop::SourceChanged.error());
                     }
                     // Nobody asked about an earlier read, so its rows count for their own time only.
                     None if context.partition.is_qualified() => HiddenServer::default(),

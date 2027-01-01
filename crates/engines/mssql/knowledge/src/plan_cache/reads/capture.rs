@@ -284,14 +284,9 @@ impl<D: CacheRecipe> crate::session::StreamDeclaration for CacheCapture<D> {
             return Ok(SnapshotRecheck::changed());
         }
         let context = original.scope.native_context(before, &after)?;
-        let initial = before.completed(before)?;
         let hidden = before.hides(&after, &[], &context.partition)?;
-        match &self.focus {
-            Some(focus) => focus.owner.check_answer(&context, hidden.start())?,
-            None if initial.target != context.target || initial.partition != context.partition => {
-                return Err(CollectionStop::SourceChanged.error());
-            }
-            None => (),
+        if let Some(focus) = &self.focus {
+            focus.owner.check_answer(&context, hidden.start())?;
         }
         let source = D::SOURCE.into();
         // An answer has just shown whose it is.

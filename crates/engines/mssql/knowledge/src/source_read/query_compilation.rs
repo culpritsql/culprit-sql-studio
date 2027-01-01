@@ -22,6 +22,8 @@ use culprit_protocol::{
 };
 use culprit_protocol::{query_definitions::StatementReferencesExt, source_read::SnapshotReceipts};
 mod report;
+#[cfg(test)]
+mod tests;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use ts_rs::TS;
