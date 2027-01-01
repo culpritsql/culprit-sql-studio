@@ -11,9 +11,7 @@ use crate::reads::{
     session::QueryRead,
     sources,
 };
-use culprit_model::{
-    Error, ErrorCode, ObservationBounds, Result, SharedResourceIdentity, derived_diagnosis::EvidenceUse,
-};
+use culprit_model::{Error, ObservationBounds, Result, SharedResourceIdentity, derived_diagnosis::EvidenceUse};
 use culprit_protocol::{RecipePurpose, saved_scan::ScanUse};
 
 pub mod context;
@@ -80,11 +78,7 @@ pub(crate) fn require(platform: &Platform) -> Result<()> {
 }
 
 pub(crate) fn with_hint(error: Error) -> Error {
-    if error.code == ErrorCode::PermissionDenied && error.detail.is_none() {
-        error.with_hint(culprit_model::message!("provider.mysql.native_failures.permissions"))
-    } else {
-        error
-    }
+    super::with_hint(error, || culprit_model::message!("provider.mysql.native_failures.permissions"))
 }
 
 async fn read(reader: &mut impl QueryRead, limit: usize) -> Result<Found<MysqlErrorLogObservation>> {

@@ -1,5 +1,5 @@
 //! Instrumented session allocations, independently of any statement that happens to be current.
-use super::{instance, invalid, one};
+use super::{instance, invalid, one, with_hint};
 use crate::reads::{
     Approval, DatasetRead, DeclaredRecipe, Flavor, Found, OnStandby, PointRead, Proof, ReadId, Recipe, Repeats, Saved,
     at_most,
@@ -13,7 +13,7 @@ pub use crate::session_memory::{
 };
 use crate::session_memory::{SessionMemoryContext, SessionMemoryObservation, valid_instance};
 use culprit_model::{
-    Error, ErrorCode, NativeIdentity, ObservationBounds, Result, SharedResourceIdentity,
+    Error, NativeIdentity, ObservationBounds, Result, SharedResourceIdentity,
     coverage::{SourcePart, WhyPartial},
     derived_diagnosis::EvidenceUse,
 };
@@ -70,7 +70,9 @@ impl PointRead for SessionMemory {
         context: &Context,
         limit: usize,
     ) -> Result<Found<SessionMemoryObservation>> {
-        let observed = read(reader, context, limit).await.map_err(with_hint)?;
+        let observed = read(reader, context, limit).await.map_err(|error| {
+            with_hint(error, || culprit_model::message!("provider.mysql.session_memory.permissions"))
+        })?;
         let Observations { sessions, mut current, truncated, contexts_available, context_failure } = observed;
         let rows: Vec<_> = sessions.into_iter().map(|session| observation(context, session, &mut current)).collect();
         let has_all = contexts_available && !context.leaves_out_memory_of(&rows);
@@ -131,14 +133,6 @@ impl Proof for Context {
 #[cfg(test)]
 async fn context(reader: &mut impl QueryRead) -> Result<(Context, String)> {
     Context::read(reader, require).await
-}
-
-fn with_hint(error: Error) -> Error {
-    if error.code == ErrorCode::PermissionDenied && error.detail.is_none() {
-        error.with_hint(culprit_model::message!("provider.mysql.session_memory.permissions"))
-    } else {
-        error
-    }
 }
 
 fn observation(
@@ -203,7 +197,7 @@ pub async fn read<R: QueryRead>(reader: &mut R, context: &Context, limit: usize)
         let events = reader.read(EVENT_QUERY, vec![Value::UInt((limit + 1) as u64)], limit + 1).await;
         let mut events = match events {
             Ok(events) => events,
-            Err(error) if error.code == ErrorCode::PermissionDenied && error.detail.is_none() => {
+            Err(error) if error.is_about_a_right() => {
                 contexts_available = false;
                 context_failure = Some(error);
                 Vec::new()

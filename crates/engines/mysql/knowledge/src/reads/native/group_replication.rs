@@ -117,7 +117,7 @@ pub async fn read(reader: &mut impl QueryRead, context: &Context, limit: usize) 
         let result = reader.read(&context.layout.query(kind), vec![Value::UInt((limit + 1) as u64)], limit + 1).await;
         let mut rows = match result {
             Ok(rows) => rows,
-            Err(error) if error.code == ErrorCode::PermissionDenied && error.detail.is_none() => {
+            Err(error) if error.is_about_a_right() => {
                 observations.coverage.push(unavailable(kind, SourceFailure::of(&error, INSTRUMENTS)));
                 continue;
             }

@@ -107,7 +107,7 @@ impl InstanceQuery for Galera {
         let status = if context.metadata.enabled == Some(true) {
             Some(match galera::capture_status(reader).await {
                 Ok(status) => Ok(status),
-                Err(error) if error.code == ErrorCode::PermissionDenied && error.detail.is_none() => Err(error),
+                Err(error) if error.is_about_a_right() => Err(error),
                 Err(error) => return Err(error),
             })
         } else {
@@ -127,9 +127,7 @@ impl InstanceQuery for Galera {
                     _ => unavailable(ErrorCode::Unsupported),
                 },
             ),
-            Some(Err(error)) if error.code == ErrorCode::PermissionDenied && error.detail.is_none() => {
-                (None, unavailable(SourceFailure::of(&error, OPEN)))
-            }
+            Some(Err(error)) if error.is_about_a_right() => (None, unavailable(SourceFailure::of(&error, OPEN))),
             Some(Err(error)) => return Err(error),
             Some(Ok(status)) if status.is_empty() => (None, unavailable(ErrorCode::Unsupported)),
             Some(Ok(status)) => {
