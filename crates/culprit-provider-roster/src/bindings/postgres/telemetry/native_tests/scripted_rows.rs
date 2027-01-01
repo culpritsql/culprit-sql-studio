@@ -12,8 +12,9 @@ use culprit_pgwire_host::scripted_rows::{Fields, all_differences, one, rows_of};
 use culprit_postgres_host::native::reads::Read;
 use culprit_postgres_knowledge::reads::PostgresQuestion;
 use culprit_postgres_knowledge::{
-    replication_errors::PostgresSubscriptionConflict, source_question::PostgresPrerequisite,
-    subscription_writers::StoppedSubscription, transaction_metadata::TransactionMetadataWait,
+    family::server_log::connection as server_log, replication_errors::PostgresSubscriptionConflict,
+    source_question::PostgresPrerequisite, subscription_writers::StoppedSubscription,
+    transaction_metadata::TransactionMetadataWait,
 };
 use culprit_postgres_provider::native_test_support::{inspection::held_connector, troubles::troubles};
 use culprit_protocol::{ActivityWaitClass, CollectionBudget, CollectionSubject, connection::ConnectionSpec};
@@ -32,8 +33,6 @@ const SCRIPTED_DATABASE: &str = "16384";
 
 /// The releases that the scripted servers play. dev/smoke-providers.py starts a real server of each.
 const SCRIPTED_RELEASES: [u32; 2] = [16, 18];
-/// They have no rows to compare. dev/postgres_log_rotation.py takes the log of a real server.
-const ONLY_IN_THE_LOG: [&str; 1] = ["LoggedFailure"];
 
 type Statements = BTreeMap<String, Reply>;
 
@@ -42,11 +41,8 @@ type Statements = BTreeMap<String, Reply>;
 async fn scripted(is_wanted: impl Fn(&Trouble) -> bool) -> BTreeMap<u32, Statements> {
     let mut all = BTreeMap::<_, Statements>::new();
     let read_of = |trouble: &Trouble| recipes::declarations().into_iter().find(|recipe| recipe.id == trouble.shown_by);
-    let (logged, in_rows): (Vec<_>, Vec<_>) = troubles().into_iter().partition(|trouble| trouble.log.is_some());
-    assert_eq!(logged.iter().map(|trouble| trouble.kind).collect::<Vec<_>>(), ONLY_IN_THE_LOG);
-    assert!(logged.iter().all(|trouble| read_of(trouble).is_none()), "a read shows it too, so it has rows");
-    for trouble in in_rows.into_iter().filter(is_wanted) {
-        let recipe = read_of(&trouble).unwrap_or_else(|| panic!("neither a read nor a log shows {}", trouble.kind));
+    for trouble in troubles().into_iter().filter(is_wanted) {
+        let recipe = read_of(&trouble).unwrap_or_else(|| panic!("no read shows {}", trouble.kind));
         let lasts_from = Utc::now() - TimeDelta::seconds(200);
         let moment = move || Moment { now: Utc::now(), lasts_from, over_from: lasts_from + TimeDelta::hours(1) };
         let running = (trouble.start)(Arc::new(moment)).await;
@@ -181,13 +177,16 @@ async fn compared(client: &Client, statements: Statements) -> Vec<String> {
 }
 
 /// A session that keeps old rows and has more subtransactions than its process can list, a slot and a subscription.
-/// Without them the server has no row to compare. The subscription never connects, so nobody else gives it a table.
+/// Without them the server has no row to compare. The subscription never connects, so nobody else gives it a table. The
+/// statements about the log need the function that the guide creates.
 const HOLDS: &str = "BEGIN ISOLATION LEVEL REPEATABLE READ;
 CREATE TEMP TABLE culprit_scripted_rows(id integer) ON COMMIT DROP;
 DO $$ BEGIN FOR number IN 1..70 LOOP
     BEGIN INSERT INTO culprit_scripted_rows VALUES (number); EXCEPTION WHEN division_by_zero THEN NULL; END;
 END LOOP; END $$";
-const CREATES: [&str; 3] = [
+const CREATES: [&str; 5] = [
+    "CREATE ROLE culprit_reader",
+    server_log::SCRIPT,
     "SELECT pg_catalog.pg_create_physical_replication_slot('culprit_scripted_rows',true)",
     "CREATE SUBSCRIPTION culprit_scripted_rows CONNECTION 'dbname=culprit_nowhere' PUBLICATION culprit_nothing
         WITH (connect=false, enabled=false, create_slot=false, slot_name=NONE)",
@@ -195,8 +194,13 @@ const CREATES: [&str; 3] = [
         SELECT oid,'pg_catalog.pg_class'::regclass,'r' FROM pg_catalog.pg_subscription
         WHERE subname='culprit_scripted_rows'",
 ];
-const DROPS: [&str; 2] =
-    ["DROP SUBSCRIPTION culprit_scripted_rows", "SELECT pg_catalog.pg_drop_replication_slot('culprit_scripted_rows')"];
+const DROPS: [&str; 5] = [
+    "DROP SUBSCRIPTION culprit_scripted_rows",
+    "SELECT pg_catalog.pg_drop_replication_slot('culprit_scripted_rows')",
+    "DROP SCHEMA culprit CASCADE",
+    "DROP OWNED BY culprit_log_owner, culprit_reader",
+    "DROP ROLE culprit_log_owner, culprit_reader",
+];
 
 /// Another release has other columns, so each server is only asked what the scripted one of its release answers.
 #[tokio::test]

@@ -85,7 +85,8 @@ async fn native_instance_discovery_and_capture_share_identity_across_database_ro
     };
     let first = provider.telemetry_resources(&discovery).await.unwrap();
     assert_eq!(first.len(), 1);
-    assert_eq!(first[0].collections, vec![TelemetryCollection::Snapshot(SnapshotDataset::Operational)]);
+    let offered = [SnapshotDataset::Operational, SnapshotDataset::NativeFailures].map(TelemetryCollection::Snapshot);
+    assert_eq!(first[0].collections, offered);
     let mut peer = specification.copy_with_credentials();
     peer.database = Some("postgres".into());
     let peer = crate::postgres::PostgresBinding::new(&peer).unwrap();
