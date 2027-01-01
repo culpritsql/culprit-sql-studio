@@ -937,11 +937,12 @@ mod failure_tests {
         };
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let client = local_client(listener.local_addr().unwrap().port());
-        let budget = CollectionBudget { total_timeout_ms: 400, statement_timeout_ms: 5000, ..Default::default() };
+        // A busy machine can need seconds before the request arrives. The time after that only passes on the clock of the test.
+        let budget = CollectionBudget { total_timeout_ms: 30_000, statement_timeout_ms: 60_000, ..Default::default() };
         let limited = client.with_budget(&budget, None).unwrap();
         let received = tokio::task::spawn_blocking(move || {
             listener.set_nonblocking(true).unwrap();
-            let deadline = Instant::now() + Duration::from_secs(3);
+            let deadline = Instant::now() + Duration::from_secs(20);
             let stream = loop {
                 match listener.accept() {
                     Ok((socket, _)) => break socket,
@@ -954,7 +955,7 @@ mod failure_tests {
             // The listener polls for an accept deadline. Its socket can inherit nonblocking
             // mode on Windows, but the buffered request read needs a blocking timeout.
             stream.set_nonblocking(false).unwrap();
-            stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
             let mut reader = BufReader::new(stream);
             let mut line = String::new();
             reader.read_line(&mut line).unwrap();
@@ -972,7 +973,7 @@ mod failure_tests {
         let result = dispatched.await.unwrap();
         let seconds =
             line.split("max_execution_time=").nth(1).unwrap().split(['&', ' ']).next().unwrap().parse::<f64>().unwrap();
-        assert!(seconds > 0.0 && seconds <= 0.4, "{seconds}");
+        assert!(seconds > 0.0 && seconds <= 30.0, "{seconds}");
         assert_eq!(CollectionStop::from_error(&result.unwrap_err()), CollectionStop::CancellationUnconfirmed);
         assert_eq!(client.shutdown(), SourceShutdown::Unconfirmed);
         let refused = client.dispatch("SELECT 2".into(), vec![], QueryOutput::Native).await.unwrap_err();
