@@ -259,26 +259,6 @@ impl SequenceRow {
     }
 }
 
-pub fn tables(limit: u32) -> String {
-    format!("SELECT c.oid::text AS relation_oid,n.nspname AS schema_name,c.relname AS table_name,
-        c.relkind::text AS relation_kind,CASE WHEN c.reltuples>=0 AND c.relkind<>'p' THEN c.reltuples::float8 END AS planner_rows
-        FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
-        WHERE c.relkind IN ('r','p','m') AND {USER_SCHEMA} ORDER BY c.oid LIMIT {}", super::bounded_rows(limit))
-}
-
-pub fn indexes(limit: u32) -> String {
-    format!(
-        "SELECT i.indexrelid::text AS index_oid,i.indrelid::text AS relation_oid,n.nspname AS schema_name,
-        t.relname AS table_name,c.relname AS index_name,a.amname AS access_method,i.indkey::text AS key_ordinals,
-        i.indisready AS ready,i.indisvalid AS valid,i.indisunique AS is_unique,i.indisprimary AS is_primary
-        FROM pg_catalog.pg_index i JOIN pg_catalog.pg_class c ON c.oid=i.indexrelid
-        JOIN pg_catalog.pg_class t ON t.oid=i.indrelid JOIN pg_catalog.pg_namespace n ON n.oid=t.relnamespace
-        JOIN pg_catalog.pg_am a ON a.oid=c.relam
-        WHERE t.relkind IN ('r','p','m') AND {USER_SCHEMA} ORDER BY i.indexrelid LIMIT {}",
-        super::bounded_rows(limit)
-    )
-}
-
 pub const USER_SCHEMA: &str = "n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg\\_toast%' AND n.nspname NOT LIKE 'pg\\_temp%'";
 
 /// The order of a list of tables or indexes that can end at a limit, by their row `c` of `pg_class`. The size comes from the
