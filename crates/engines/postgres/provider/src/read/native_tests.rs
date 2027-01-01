@@ -499,6 +499,33 @@ async fn native_poll_keeps_the_waiting_sessions_of_a_crowded_server_and_says_how
     run("/* culprit */ DROP TABLE public.crowded").await.unwrap();
 }
 
+/// A server that writes a lot of log or many temporary files has trouble with a statement that may take no time worth
+/// mentioning.
+#[tokio::test]
+#[ignore = "requires the owned loopback PostgreSQL provider fixture"]
+async fn a_scan_lists_who_writes_the_most_log_and_temporary_files_however_short_it_ran() {
+    let admin = client().await;
+    admin.batch_execute("SET work_mem = '64kB'; SELECT pg_stat_statements_reset()").await.unwrap();
+    for columns in 1..=12 {
+        let slow = format!("/* culprit */ SELECT pg_catalog.pg_sleep(0.3){}", ",1".repeat(columns));
+        admin.batch_execute(&slow).await.unwrap();
+    }
+    for short in [
+        "SELECT pg_catalog.pg_logical_emit_message(false, 'culprit', pg_catalog.repeat('x', 1000000))",
+        "SELECT count(*) FROM (SELECT n FROM pg_catalog.generate_series(1, 20000) n ORDER BY n DESC) sorted",
+    ] {
+        admin.batch_execute(&format!("/* culprit */ {short}")).await.unwrap();
+    }
+    let options = culprit_model::snapshot_options::SnapshotOptions { top_queries: 10, plans: 0, ..Default::default() };
+    let provider = crate::PostgresProvider::new(&spec()).unwrap();
+    let scan = Box::pin(provider.acquire("places of statements", &options)).await.unwrap();
+    let listed: Vec<_> = scan.workload.as_ref().unwrap().queries.iter().map(|query| query.text.as_str()).collect();
+    let with = |part: &str| listed.iter().filter(|text| text.contains(part)).count();
+    assert_eq!(listed.len(), 10, "{listed:#?}");
+    assert_eq!(["pg_logical_emit_message", "generate_series"].map(with), [1; 2], "{listed:#?}");
+    assert!(with("pg_sleep") >= 6, "{listed:#?}");
+}
+
 /// A session takes 10,000 rows, and this database has more columns. The report needs those of its large tables, of the
 /// one that statements name instead of its partitions, and of a table that is too new to have a size.
 #[tokio::test]
