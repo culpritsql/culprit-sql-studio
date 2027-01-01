@@ -1,0 +1,71 @@
+# A MySQL and MariaDB finding with a read of its own, from an empty file to a scan and to a saved capture. Each step is one
+# hand edit. When a step no longer fits the code, move it. When it takes one more, add it. ../trial.toml is the same for SQL
+# Server.
+what = "a MySQL finding with a read of its own"
+guards = ["catalog ownership", "stale translations", "source catalogs", "table of reads"]
+builds.compiler = ["cargo", "check", "--locked", "-p", "culprit-mysql-knowledge", "--lib"]
+builds."message keys" = ["cargo", "test", "--locked", "-p", "culprit-model", "--lib", "every_key_the_code_uses"]
+builds."owner's tests" = ["cargo", "test", "--locked", "-p", "culprit-mysql-knowledge", "--lib"]
+builds."Core's tests" = ["cargo", "test", "--locked", "-p", "culprit-core", "--lib", "analysis::", "--", "--skip", "owner_output_tests"]
+builds."live and saved" = ["cargo", "test", "--locked", "-p", "culprit-workspace", "--features", "evidence", "--test", "all", "checked_reads::"]
+owner = "crates/engines/mysql/"
+# What exists when the work stops halfway: the read and the check are written, but no table names them.
+halfway = ["read", "module", "english"]
+generate = ["dev/catalog.py", "bundle", "--write"]
+
+[[step]]
+name = "read"
+file = "crates/engines/mysql/knowledge/src/reads/native/prepared_by_account.rs"
+new = "read.rs"
+
+[[step]]
+name = "module"
+file = "crates/engines/mysql/knowledge/src/reads/native/mod.rs"
+after = "pub mod operational;"
+insert = "pub mod prepared_by_account;"
+
+[[step]]
+name = "table"
+file = "crates/engines/mysql/knowledge/src/reads.rs"
+within = "        $take! {"
+after = "                    => SessionMemory(crate::session_memory::SessionMemoryObservation);"
+insert = """
+                PreparedByAccount = crate::reads::native::prepared_by_account::PreparedByAccount
+                    => MysqlPreparedByAccount(crate::reads::native::prepared_by_account::MysqlPreparedByAccount);"""
+
+[[step]]
+name = "check"
+file = "crates/engines/mysql/knowledge/src/check_list.rs"
+after = '        MissingHistogram = "missing-histogram",'
+insert = '        PreparedStatements = "prepared-statements",'
+
+[[step]]
+name = "check-place"
+file = "crates/engines/mysql/knowledge/src/own_checks.rs"
+after = "            bind: |_| Ok(Box::new(MetadataLockWaitsDiagnosis)),"
+insert = """
+        },
+        OwnCheck {
+            declaration: &crate::reads::native::prepared_by_account::DECLARATION,
+            place: CheckPlace::After(SharedCheck::NetworkWait),
+            observed: None,
+            bind: |evidence| {
+                let observed = evidence.facts().observed;
+                let found = crate::reads::native::prepared_by_account::PreparedStatementsDiagnosis::bind(
+                    evidence.origin(),
+                    &observed,
+                );
+                Ok(Box::new(found))
+            },"""
+
+[[step]]
+name = "english"
+file = "crates/engines/mysql/locales/knowledge/en.json"
+[step.messages]
+"check.mysql.prepared_statements.fix" = "Let the application of {account} close each prepared statement after its last use, or limit how many its driver keeps. A restart of the application gives them back at once."
+"check.mysql.prepared_statements.impact" = "New statements can be refused"
+"check.mysql.prepared_statements.info.description" = "An account that keeps most of the prepared statements that the server allows. Once the server has that many, every account gets an error for a new one."
+"check.mysql.prepared_statements.info.title" = "Prepared statements that nobody closes"
+"check.mysql.prepared_statements.summary" = "{account} keeps {prepared} prepared statements, and the whole server may have {allowed}. Once they are used up, every account gets error 1461 when it prepares another one."
+"check.mysql.prepared_statements.title" = "{account} keeps most of the prepared statements that the server allows"
+"check.mysql.prepared_statements.verify" = "Scan again after that. The account should keep far fewer."
