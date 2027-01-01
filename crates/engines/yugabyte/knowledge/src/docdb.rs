@@ -364,8 +364,8 @@ pub fn activity_sql(
 pub enum LongWaits<'a> {
     /// Those that this node took of its own sessions, and of the calls to its storage from any node.
     OfThisNode(Option<&'a NodeId>),
-    /// Those that all nodes took of the calls of these requests.
-    OfRequests(&'a [&'a str]),
+    /// Those that these nodes took of the calls of these requests. Nobody asks the other nodes.
+    OfRequests { requests: &'a [&'a str], on: &'a [NodeId] },
 }
 
 /// A line for each call that waited long, and one for each time in which a session showed the same wait long enough
@@ -374,8 +374,9 @@ pub enum LongWaits<'a> {
 ///
 /// Without "nothing else between", a loop that quickly changes one row after the other would look like one long wait.
 ///
-/// None on a server whose samples don't say to which request they belong. Binds `[start, end, node or requests]` via
-/// `$1::text[]`. Those are constants for the server, so each node looks through its own samples and sends only the result.
+/// None on a server whose samples don't say to which request they belong. Binds `[start, end, node]` or `[start, end,
+/// requests, nodes]` via `$1::text[]`. Those are constants for the server, so each node looks through its own samples and
+/// sends only the result. The server leaves a node out only if its condition compares a `uuid`, and not its text.
 pub fn long_waits_sql(
     whose: &LongWaits<'_>,
     visibility: Visibility,
@@ -398,13 +399,16 @@ pub fn long_waits_sql(
             LOCAL_SAMPLES,
             "(($1::text[])[3])::text",
             format!("(wait_event_component='YSQL' OR {calls})"),
-            local_node_param(*node),
+            vec![local_node_param(*node)],
         ),
-        LongWaits::OfRequests(requests) => (
+        LongWaits::OfRequests { requests, on } => (
             ALL_SAMPLES,
             "server_uuid::text",
-            format!("{calls} AND root_request_id=ANY(pg_catalog.string_to_array((($1::text[])[3])::text,',')::uuid[])"),
-            requests.join(","),
+            format!(
+                "{calls} AND root_request_id=ANY(pg_catalog.string_to_array((($1::text[])[3])::text,',')::uuid[])
+                AND server_uuid=ANY(pg_catalog.string_to_array((($1::text[])[4])::text,',')::uuid[])"
+            ),
+            vec![requests.join(","), on.iter().map(NodeId::as_str).collect::<Vec<_>>().join(",")],
         ),
     };
     let role = samples_of(visibility);
@@ -428,7 +432,7 @@ pub fn long_waits_sql(
     };
     let long = format!("HAVING max(sample_time)-min(sample_time)>=interval '{LONG_CALL_SECONDS} seconds'");
     let waits = match whose {
-        LongWaits::OfRequests(_) => calls_in(&format!("({samples}) AS samples")),
+        LongWaits::OfRequests { .. } => calls_in(&format!("({samples}) AS samples")),
         // The same event has the same difference of its two numbers until another one comes between. Only the few requests
         // that can have a long wait are sorted for that.
         LongWaits::OfThisNode(_) => format!(
@@ -448,7 +452,7 @@ pub fn long_waits_sql(
         iso("first"),
         iso("last")
     );
-    Some((sql, vec![window.start.to_string(), window.end.to_string(), bound]))
+    Some((sql, [vec![window.start.to_string(), window.end.to_string()], bound].concat()))
 }
 
 pub fn termination_permission(visibility: Visibility) -> String {
@@ -567,13 +571,17 @@ mod tests {
         assert!(here.contains("(wait_event_component='YSQL' OR wait_event_component='TServer' AND wait_event IN ("));
         assert!(here.contains("event,process,stretch HAVING max(sample_time)-min(sample_time)>=interval '5 seconds'"));
         let both = ["12345678-1111-2222-3333-444444444444", "77777777-1111-2222-3333-444444444444"];
-        let of_all = LongWaits::OfRequests(&both);
+        let nodes = ["3d2d9e10-555b-4ae2-a683-a8402505e411", "3d2d9e10555b4ae2a683a8402505e417"];
+        let nodes = nodes.map(|node| NodeId::parse(node).unwrap());
+        let of_others = LongWaits::OfRequests { requests: &both, on: &nodes };
         let (sql, params) =
-            long_waits_sql(&of_all, Visibility::OwnRole(8), 42, &window, AshRequests::WithSession, 10).unwrap();
+            long_waits_sql(&of_others, Visibility::OwnRole(8), 42, &window, AshRequests::WithSession, 10).unwrap();
         assert!(sql.contains(ALL_SAMPLES) && sql.contains("ysql_userid=8") && !sql.contains(both[0]));
         assert!(!sql.contains("now()") && !sql.contains("clock_timestamp()"), "no node would filter by itself");
         assert!(!sql.contains("'YSQL'") && !sql.contains("WITH samples"), "only the calls of these requests");
-        assert_eq!(params, [start.to_string(), end.to_string(), both.join(",")]);
+        assert!(sql.contains("AND server_uuid=ANY("), "a text of the node would ask all of them");
+        let nodes = "3d2d9e10555b4ae2a683a8402505e411,3d2d9e10555b4ae2a683a8402505e417".to_owned();
+        assert_eq!(params, [start.to_string(), end.to_string(), both.join(","), nodes]);
         assert_eq!(local_params, [start.to_string(), end.to_string(), "unknown".to_owned()]);
         let (cluster, cluster_params) =
             activity_sql(Population::Cluster, Visibility::AllStatistics, 42, &window, 10_000);

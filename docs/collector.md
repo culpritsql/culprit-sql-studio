@@ -1639,10 +1639,12 @@ Each node counts its own statements, so `yugabyte.statement-counters` is about t
 indexes are those of the whole database, and only how often an index was read is about that node. Such a read costs 0.3 to 0.6 seconds of CPU, and most of that is the new session.
 
 Every five minutes, `yugabyte.operational` asks for everything that opens an incident by itself: slow storage, long waits,
-memory at its limit, and statements that the server ended. Beside a busy workload such a read took up to 3.1 seconds on one
-node and 3.8 seconds in a cluster of 18, and up to 0.6 seconds of the node's CPU. Two of its questions go to all nodes. One
-that hangs keeps them waiting for up to five seconds, whatever the limit of a statement says, and the rest of the read stays
-complete meanwhile.
+memory at its limit, and statements that the server ended. Beside a busy workload such a read took up to 3 seconds on one
+node and 3.3 seconds in a cluster of 18, and 4.8 seconds when one of those nodes used all its memory. It took up to 0.5
+seconds of the node's CPU. One of its questions goes to all nodes.
+If a request waited and nobody on this node knows why, up to five more questions go to four other nodes each, or to more in
+a cluster of more than 21. A node that hangs keeps such a question waiting for up to five seconds, whatever the limit of a
+statement says. Nobody asks the nodes after it then, and the rest of the read stays complete.
 If the node has no free processor for such a long time that a statement reaches its limit, the read can fail as a whole. The
 collector says so, and the next one asks again five minutes later.
 

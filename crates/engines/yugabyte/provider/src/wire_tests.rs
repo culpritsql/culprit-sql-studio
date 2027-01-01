@@ -431,7 +431,7 @@ async fn long_waits_in(sessions: &[(&str, &str)]) -> Vec<(YsqlStorageOperation, 
     let rows = reader.query_array_rows(&recorded, ArrayParameter::Text(params), 11).await.unwrap();
     let here = rows.iter().map(Sampled::decode).collect::<Result<Vec<_>>>().unwrap();
     assert!(!matches!(reader.close().await, SourceShutdown::Unconfirmed));
-    let waits = long_waits(&node, 1, here, OtherNodes::NotAsked(NotAsked::NotAllowed));
+    let waits = long_waits(&node, 1, here, OtherNodes::not_asked(NotAsked::NotAllowed));
     waits.into_iter().map(|wait| (wait.operation.unwrap(), wait.waited_for)).collect()
 }
 

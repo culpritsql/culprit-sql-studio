@@ -41,9 +41,9 @@ use std::{convert::Infallible, time::Duration};
 
 /// The node that answers asks every other one for its processor and memory, and after 5 seconds it says which one didn't
 /// answer. With less time a node that hangs costs this answer, just when its name matters most. The wait costs nothing.
-/// Five of the statements are only for a request that waited while nobody here knows why.
+/// Ten of the statements are only for a request that waited while nobody here knows why.
 const LIMIT: CollectionBudget =
-    CollectionBudget { statement_timeout_ms: 6_000, total_timeout_ms: 10_000, max_queries: 25, ..TELEMETRY };
+    CollectionBudget { statement_timeout_ms: 6_000, total_timeout_ms: 10_000, max_queries: 30, ..TELEMETRY };
 /// All nodes may have to say why a request waited. Without their answer it only stays open, so this is no longer than twice
 /// the time of the others.
 pub(super) const FOR_LONG_WAITS: Duration = Duration::from_secs(2);
@@ -66,7 +66,7 @@ pub struct Operational;
 impl DeclaredRecipe for Operational {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("yugabyte.operational"),
-        version: 5,
+        version: 6,
         purpose: RecipePurpose::Baseline,
         subjects: &[RecipeSubject::Database],
         repeats: Repeats::AsForEveryEngine,
@@ -78,7 +78,7 @@ impl DeclaredRecipe for Operational {
     };
     const READ_BY: ScanUse<NodeAnalysis> = ScanUse::Read(NodeAnalysis::Operational);
 
-    /// A request waits, and only all nodes together know why.
+    /// A request waits, and only the other nodes know why. They are as many as it takes for the most questions.
     #[cfg(any(test, feature = "native-test-support"))]
     fn recordings() -> Vec<Answers> {
         let all_nodes = [("has_view", Some("t")), ("is_on", Some("f")), ("may_set", Some("t"))];
@@ -109,14 +109,16 @@ impl DeclaredRecipe for Operational {
             ("reason", Some("sigkill")),
         ];
         let sampled = [("all_stats", Some("t")), ("sampled_every", Some("1000"))];
+        let others = (1..=17).map(|number| format!("{number:032x}"));
+        let nodes = [recorded::NODE.to_owned()].into_iter().chain(others).collect::<Vec<_>>();
         vec![
             Answers::default()
                 .to(["pg_catalog.pg_stat_database"], [row(&counted)])
                 .to(
                     ["SELECT uuid::text AS node FROM pg_catalog.yb_servers()"],
-                    [row(&[("node", Some(recorded::NODE))])],
+                    nodes.iter().map(|node| row(&[("node", Some(node))])),
                 )
-                .to(["yb_servers_metrics()"], [recorded::measured(recorded::NODE, "10")])
+                .to(["yb_servers_metrics()"], nodes.iter().map(|node| recorded::measured(node, "10")))
                 .to(["AS has_view"], [row(&all_nodes)])
                 .to(["AS waits", "gv$"], [])
                 .to(["AS waits"], [recorded::long_wait()])
@@ -145,7 +147,7 @@ impl FormedRead for Operational {
 }
 
 /// One statement or more for each of the sources. Two of them are about all nodes: how full they are, and why a request
-/// waited if this node doesn't know.
+/// waited if this node doesn't know. A group of nodes gets the second one together.
 fn statements(limit: &CollectionBudget, server: &Probe) -> Result<Vec<String>> {
     let rows = limit.max_snapshot_rows;
     let visibility = server.statement_role.map_or(Visibility::AllStatistics, Visibility::OwnRole);
@@ -169,7 +171,7 @@ fn statements(limit: &CollectionBudget, server: &Probe) -> Result<Vec<String>> {
     statements.extend(waits(LongWaits::OfThisNode(node.as_ref())));
     if let Some(may_ask) = may_ask_all_nodes_sql(server.compatibility) {
         statements.extend(
-            waits(LongWaits::OfRequests(&[]))
+            waits(LongWaits::OfRequests { requests: &[], on: &[] })
                 .into_iter()
                 .flat_map(|sql| [may_ask.to_owned(), show_all_nodes_sql(true), sql, show_all_nodes_sql(false)]),
         );
