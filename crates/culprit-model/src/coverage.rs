@@ -2399,6 +2399,17 @@ mod tests {
     }
 
     #[test]
+    fn a_saved_source_proves_that_there_was_nothing_only_if_a_whole_read_had_no_row() {
+        let nothing = StateSourceCoverage::observed("errors".into(), 0, true);
+        assert!(nothing.is_valid() && nothing.fully_observed());
+        let with_rows = StateSourceCoverage { records: 3, ..nothing.clone() };
+        let cut = StateSourceCoverage { complete_scope: false, ..nothing };
+        for contradictory in [with_rows, cut] {
+            assert!(!contradictory.is_valid() && !contradictory.fully_observed(), "{contradictory:?}");
+        }
+    }
+
+    #[test]
     fn a_hidden_start_leaves_the_rows_whole_and_says_which_right_shows_it() {
         let whole = || StateSourceCoverage::observed("fixture".into(), 2, true);
         let at = |minute| UtcInstant::parse(&format!("2026-12-30T10:{minute:02}:00Z")).unwrap();
