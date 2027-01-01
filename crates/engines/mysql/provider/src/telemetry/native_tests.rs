@@ -62,6 +62,9 @@ pub(in crate::telemetry) fn fixture_spec() -> ConnectionSpec {
     }
 }
 
+/// The read takes 128 statements of a database. The other tests leave more than that in theirs.
+const OF_RUNTIMES: &str = "culprit_runtimes";
+
 async fn native_runtime_bins(admin: &mut mysql_async::Conn, digest: &str) -> Vec<(u64, u64, u64)> {
     use mysql_async::prelude::Queryable;
     admin
@@ -69,7 +72,7 @@ async fn native_runtime_bins(admin: &mut mysql_async::Conn, digest: &str) -> Vec
             "/* culprit */ SELECT BUCKET_TIMER_LOW,BUCKET_TIMER_HIGH,COUNT_BUCKET
          FROM performance_schema.events_statements_histogram_by_digest
          WHERE SCHEMA_NAME=CAST(? AS BINARY) AND DIGEST=? AND COUNT_BUCKET>0 ORDER BY BUCKET_NUMBER LIMIT 513",
-            ("culprit_smoke", digest),
+            (OF_RUNTIMES, digest),
         )
         .await
         .unwrap()
@@ -93,6 +96,11 @@ async fn runtime_distribution_source_preserves_real_native_populations_without_b
         return;
     }
     admin.query_drop("/* culprit */ SET SESSION TRANSACTION READ WRITE").await.unwrap();
+    for sql in [format!("/* culprit */ CREATE DATABASE {OF_RUNTIMES}"), format!("USE {OF_RUNTIMES}")] {
+        admin.query_drop(sql).await.unwrap();
+    }
+    let spec = ConnectionSpec { database: Some(OF_RUNTIMES.into()), ..fixture_spec() };
+    let provider = crate::MysqlProvider::new(&spec).unwrap();
     let fixture_started = Instant::now();
     admin
         .query_drop(format!("/* culprit */ CREATE TABLE {TABLE}(id INT PRIMARY KEY, value INT NOT NULL)"))
@@ -115,7 +123,7 @@ async fn runtime_distribution_source_preserves_real_native_populations_without_b
             "/* culprit */ SELECT DIGEST,COUNT_STAR,QUANTILE_95,QUANTILE_99
          FROM performance_schema.events_statements_summary_by_digest
          WHERE SCHEMA_NAME=CAST(? AS BINARY) AND DIGEST_TEXT LIKE ? AND DIGEST_TEXT LIKE 'SELECT%' LIMIT 2",
-            ("culprit_smoke", format!("%{TABLE}%")),
+            (OF_RUNTIMES, format!("%{TABLE}%")),
         )
         .await
         .unwrap();
@@ -171,12 +179,12 @@ async fn runtime_distribution_source_preserves_real_native_populations_without_b
             "/* culprit */ SELECT COUNT_STAR,QUANTILE_95,QUANTILE_99
          FROM performance_schema.events_statements_summary_by_digest USE INDEX ()
          WHERE SCHEMA_NAME=CAST(? AS BINARY) AND DIGEST=?",
-            ("culprit_smoke", digest),
+            (OF_RUNTIMES, digest),
         )
         .await
         .unwrap();
     let after_observer_elapsed = after_started.elapsed();
-    admin.query_drop(format!("/* culprit */ DROP TABLE {TABLE}")).await.unwrap();
+    admin.query_drop(format!("/* culprit */ DROP DATABASE {OF_RUNTIMES}")).await.unwrap();
     admin.disconnect().await.unwrap();
     assert_eq!(native_bins, after_bins, "only this owned statement is quiescent during the comparison");
     assert_eq!(after_summary, Some((*calls, *p95, *p99)));
@@ -186,7 +194,7 @@ async fn runtime_distribution_source_preserves_real_native_populations_without_b
     assert_eq!(points.len(), 2, "summary and histogram remain independent native points");
     for point in &points {
         assert_eq!(point.scope, MeasurementScope::Database);
-        assert_eq!(point.identity.qualifiers.get("schema").map(String::as_str), Some("culprit_smoke"));
+        assert_eq!(point.identity.qualifiers.get("schema").map(String::as_str), Some(OF_RUNTIMES));
         assert!(bounds.contains(point.observed_at.as_str()));
         assert_eq!(point.reset, culprit_model::ResetMarker::Unknown);
     }
