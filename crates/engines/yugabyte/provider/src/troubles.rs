@@ -961,6 +961,7 @@ mod tests {
         const LIMIT: Duration = Duration::from_millis(300);
         const RESOURCES: &str = "yb_servers_metrics()";
         const WAITS: &str = "gv$yb_active_session_history\" WHERE";
+        const NODES: [&str; 2] = ["3d2d9e10555b4ae2a683a8402505e411", "3d2d9e10555b4ae2a683a8402505e412"];
         // If both would be late, only the first one is: after it nobody asks all nodes again.
         for (late, source) in [
             (&[RESOURCES][..], "yb_servers_metrics"),
@@ -978,8 +979,12 @@ mod tests {
                     rows([vec![("has_view", some("t")), ("is_on", some("f")), ("may_set", some("t"))]])
                 } else if sql.contains("set_config('yb_enable_global_views'") {
                     rows([vec![("all_nodes", some("on"))]])
+                } else if sql.contains("FROM pg_catalog.yb_servers()") {
+                    rows(NODES.map(|id| vec![("node", some(id))]))
+                } else if sql.contains(RESOURCES) {
+                    rows(NODES.map(|id| Node::healthy(at, VERSION, id).resources()))
                 } else {
-                    let node = Node { requests, ..Node::healthy(at, VERSION, "3d2d9e10555b4ae2a683a8402505e411") };
+                    let node = Node { requests, ..Node::healthy(at, VERSION, NODES[0]) };
                     node.answers(sql, asked_about).unwrap_or_else(|| panic!("no answer to {sql}"))
                 }
             };
