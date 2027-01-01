@@ -1,3 +1,4 @@
+use super::Layout;
 use crate::row::{NativeRow, Val, replace};
 
 pub fn row() -> NativeRow {
@@ -65,4 +66,14 @@ pub fn without_full_text(availability: i64) -> NativeRow {
             ("full_text_last_crawl_completed", Val::Null),
         ],
     )
+}
+
+/// Of SQL Server 2025, for a login with every right.
+pub fn layout(with_partition_statistics: bool) -> Layout {
+    Layout::of_releases(with_partition_statistics).pop().unwrap()
+}
+
+/// What that server answers to the question about the columns, which comes before the tables.
+pub fn columns() -> Vec<NativeRow> {
+    crate::catalog::reads::optional_columns::fixture::rows(&Layout::columns(), 17, 3)
 }

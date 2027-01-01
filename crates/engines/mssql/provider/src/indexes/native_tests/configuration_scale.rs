@@ -115,7 +115,8 @@ impl Family {
 const PARENT_COUNTS: [usize; 2] = [SMALL_PARENTS, MEDIUM_PARENTS];
 const STATISTICS_MODES: [bool; 2] = [false, true];
 const FAMILIES: [Family; 2] = [Family::Indexes, Family::Heaps];
-const QUERIES_PER_OBSERVATION: u32 = 1;
+/// Which columns the server has, and the list.
+const QUERIES_PER_OBSERVATION: u32 = 2;
 const EXPECTED_QUERIES: usize =
     PARENT_COUNTS.len() * STATISTICS_MODES.len() * FAMILIES.len() * QUERIES_PER_OBSERVATION as usize;
 

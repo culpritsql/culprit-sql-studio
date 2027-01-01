@@ -17,6 +17,7 @@ pub mod presentation;
 pub mod projection;
 pub mod reads;
 pub mod relational_projection;
+mod set_aside;
 pub mod settings;
 pub mod statistics;
 pub mod tables;

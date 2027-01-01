@@ -1,6 +1,6 @@
 use crate::catalog::MssqlCatalogAvailability;
 use crate::catalog::reads::tables;
-use crate::catalog::reads::tables::fixture::row;
+use crate::catalog::reads::tables::fixture::{columns, layout, row};
 use crate::catalog::reads::tables::index_operations::decode;
 use crate::row::{NativeRow, Val, replace};
 use crate::session::scripted::FakeRead;
@@ -14,7 +14,7 @@ fn with(operation: &str) -> NativeRow {
 
 #[tokio::test]
 async fn a_table_says_which_index_operation_on_it_hasnt_ended() {
-    let mut reader = FakeRead::new(vec![Ok(vec![with(PAUSED), row()])]);
+    let mut reader = FakeRead::new(vec![Ok(columns()), Ok(vec![with(PAUSED), row()])]);
     let scan = tables::application(&mut reader, true).await.unwrap();
     let paused = UnfinishedIndexOperation {
         index: "by_day".into(),
@@ -28,19 +28,16 @@ async fn a_table_says_which_index_operation_on_it_hasnt_ended() {
     assert_eq!(running.unfinished.map(|operation| operation.paused), Some(false));
 }
 
-/// Its statement can hold values of the table, an older server doesn't have the view, and asking it for every table
-/// takes seconds. So the read first lists the tables that have an operation, and asks for those only.
-#[tokio::test]
-async fn the_read_asks_for_no_statement_and_names_the_view_only_where_it_lists_something() {
-    let mut reader = FakeRead::new(vec![Ok(vec![row()])]);
-    tables::application(&mut reader, true).await.unwrap();
-    let sql = &reader.calls[0].sql;
+/// Its statement can hold values of the table, and asking the view for every table takes seconds. So the read asks it once
+/// for all of its tables, and never for the statement.
+#[test]
+fn the_view_is_asked_once_for_a_part_and_never_for_the_statement() {
+    let sql = tables::select_sql(&layout(true));
     assert!(!sql.contains("sql_text"));
-    let asked: Vec<&str> = sql.split("FROM sys.index_resumable_operations r").collect();
-    assert_eq!(asked.len(), 3, "once for the tables that have one, and once for each of those");
-    assert!(asked[0].contains("IF @culprit_index_operations=0\n EXEC"), "{}", asked[0]);
-    let of_a_table = "CASE WHEN t.object_id IN('+@culprit_index_operation_tables+N') THEN (SELECT TOP(1) r.name";
-    assert!(asked[1].contains(of_a_table), "{}", asked[1]);
+    let asked: Vec<&str> = sql.split("sys.index_resumable_operations").collect();
+    assert_eq!(asked.len(), 2, "once");
+    assert!(asked[0].contains("INSERT @operation"));
+    assert!(asked[1].contains("FROM @operation r WHERE r.object_id=t.object_id"), "{}", asked[1]);
 }
 
 #[test]

@@ -77,7 +77,7 @@ fn same_read_pool_reuse_is_independent_of_unknown_lifetime_and_shared_counters_a
 fn projected_table() -> ProjectedTable {
     crate::catalog::reads::tables::decode(
         &crate::catalog::reads::tables::fixture::row(),
-        &crate::catalog::reads::tables::Layout::new(true),
+        &crate::catalog::reads::tables::fixture::layout(true),
     )
     .unwrap()
     .into_table_stat()

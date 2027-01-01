@@ -1,51 +1,55 @@
 //! The index operation of a table that can be paused and hasn't ended. SQL Server 2017 added the view that lists them. It
 //! keeps the statement too, which can hold values of the table, so this read never asks for that.
+use crate::catalog::reads::optional_columns::{OptionalColumn, OptionalColumns};
+use crate::catalog::set_aside::SMALL_INSERT;
 use crate::catalog::sql::CatalogWindow;
 use crate::catalog::tables::MssqlTableIndexOperation;
+use crate::catalog::visibility::code;
 use crate::row::{NativeRow, invalid_data, optional_text};
-use crate::sql_parameter::nested_sql;
 use culprit_model::{Result, UnfinishedIndexOperation};
+use culprit_mssql_portable::reports::catalog::MssqlCatalogAvailability;
 
 const CATALOG: &str = "sys.index_resumable_operations";
 const COLUMN: &str = "unfinished_index_operation";
-/// While one hasn't ended, the server refuses to start another on the same table. A paused one would come first.
-const OPERATION: &str = "(SELECT TOP(1) r.name AS [index],r.state,CAST(FLOOR(r.percent_complete) AS int) AS percent_done,\
-CONVERT(varchar(19),DATEADD(MINUTE,-DATEPART(TZOFFSET,SYSDATETIMEOFFSET()),r.start_time),126) AS started_at \
-FROM sys.index_resumable_operations r WHERE r.object_id=t.object_id ORDER BY r.state DESC,r.index_id \
-FOR JSON PATH,WITHOUT_ARRAY_WRAPPER)";
-/// The tables that have one. The view is slow to ask, and with 4,000 tables asking it for each took 13 seconds.
-fn tables(window: CatalogWindow) -> String {
+const COLUMNS: [OptionalColumn; 6] = [
+    OptionalColumn::new(CATALOG, "object_id", "int", 14),
+    OptionalColumn::new(CATALOG, "index_id", "int", 14),
+    OptionalColumn::new(CATALOG, "name", "nvarchar(128)", 14),
+    OptionalColumn::new(CATALOG, "state", "tinyint", 14),
+    OptionalColumn::new(CATALOG, "percent_complete", "real", 14),
+    OptionalColumn::new(CATALOG, "start_time", "datetime", 14),
+];
+pub(super) fn columns() -> impl Iterator<Item = OptionalColumn> {
+    COLUMNS.into_iter()
+}
+
+/// The statement before the one about the tables. The view is slow to ask, and with 4,000 tables asking it for each took
+/// 13 seconds. So it's asked once.
+pub(super) fn rows(window: CatalogWindow, columns: &OptionalColumns) -> String {
+    if columns.availability_of_all(&COLUMNS) != MssqlCatalogAvailability::Available {
+        return String::new();
+    }
     format!(
-        "SELECT /* culprit */ @tables=STRING_AGG(CONVERT(nvarchar(max),o.object_id),N',') \
-FROM (SELECT DISTINCT r.object_id FROM sys.index_resumable_operations r{}) o OPTION(MAXDOP 1)",
+        "DECLARE @operation TABLE(object_id int NOT NULL,index_id int NOT NULL,name nvarchar(128) NULL,state tinyint NULL,percent_complete real NULL,
+ start_time datetime NULL,place int IDENTITY,PRIMARY KEY(object_id,index_id,place));
+INSERT @operation SELECT TOP (@every) r.object_id,r.index_id,r.name,r.state,r.percent_complete,r.start_time
+ FROM {CATALOG} r{} {SMALL_INSERT};
+",
         window.objects("WHERE", "r.object_id")
     )
 }
 
-/// The view's name reaches the server's compiler only where the server has it, and the question for one table only if the
-/// view lists something.
-pub(super) fn declarations(window: CatalogWindow) -> String {
-    let (keys, arguments) = window.range();
-    format!(
-        "DECLARE /* culprit */ @culprit_index_operations int=CASE
- WHEN OBJECT_ID(N'{CATALOG}') IS NULL THEN 1
- WHEN @culprit_temporal_metadata=0 OR HAS_PERMS_BY_NAME(N'{CATALOG}',N'OBJECT',N'SELECT')=0 THEN 2
- WHEN @culprit_temporal_metadata IS NULL OR HAS_PERMS_BY_NAME(N'{CATALOG}',N'OBJECT',N'SELECT') IS NULL THEN 3
- ELSE 0 END;
-DECLARE /* culprit */ @culprit_index_operation_tables nvarchar(max);
-IF @culprit_index_operations=0
- EXEC /* culprit */ sys.sp_executesql {tables},N'@tables nvarchar(max) OUTPUT{keys}',@tables=@culprit_index_operation_tables OUTPUT{arguments};
-DECLARE /* culprit */ @culprit_index_operation nvarchar(max)=CASE WHEN @culprit_index_operation_tables IS NULL
- THEN N'CAST(NULL AS nvarchar(max))'
- ELSE N'CASE WHEN t.object_id IN('+@culprit_index_operation_tables+N') THEN {OPERATION} END' END;",
-        tables = nested_sql(&tables(window))
-    )
-}
-
-pub(super) fn expression() -> String {
-    format!(
-        "@culprit_index_operation+N' AS {COLUMN},'+CONVERT(nvarchar(1),@culprit_index_operations)+N' AS {COLUMN}_availability'"
-    )
+/// While one hasn't ended, the server refuses to start another on the same table. A paused one would come first.
+pub(super) fn projection(columns: &OptionalColumns) -> String {
+    let availability = columns.availability_of_all(&COLUMNS);
+    let operation = if availability == MssqlCatalogAvailability::Available {
+        "(SELECT TOP(1) r.name AS [index],r.state,CAST(FLOOR(r.percent_complete) AS int) AS percent_done,\
+CONVERT(varchar(19),DATEADD(MINUTE,-DATEPART(TZOFFSET,SYSDATETIMEOFFSET()),r.start_time),126) AS started_at \
+FROM @operation r WHERE r.object_id=t.object_id ORDER BY r.state DESC,r.index_id FOR JSON PATH,WITHOUT_ARRAY_WRAPPER)"
+    } else {
+        "CAST(NULL AS nvarchar(max))"
+    };
+    format!("{operation} AS {COLUMN},{} AS {COLUMN}_availability", code(availability))
 }
 
 #[derive(serde::Deserialize)]

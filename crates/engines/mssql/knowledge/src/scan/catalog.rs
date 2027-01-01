@@ -182,7 +182,7 @@ mod tests {
         let mut metadata = FakeRead::new(vec![Ok(vec![database_reader]), Ok(vec![]), Ok(vec![options()])]);
         let probe = crate::probe::reads::run(&mut metadata).await.unwrap();
         for visible in [true, false] {
-            let mut replies = Vec::new();
+            let mut replies = vec![Ok(fixture::columns())];
             if !visible {
                 replies.push(Err(refusal(ErrorCode::PermissionDenied, 229)));
             }

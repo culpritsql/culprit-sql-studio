@@ -1,16 +1,12 @@
-use super::fixture::{decode, row};
+use super::fixture::{columns, decode, layout, row};
 use super::*;
 use crate::row::{Val, replace};
 use crate::session::ReadError;
 use crate::session::scripted::FakeRead;
 use culprit_model::Counter;
-use culprit_model::catalog::MAX_CATALOG_EXPRESSION_BYTES;
 use culprit_mssql_portable::reports::catalog::{MssqlIndexParentKind, MssqlIndexUsage};
 use culprit_protocol::CollectionStop;
 
-fn layout(state: IndexState) -> Layout {
-    Layout { state, expression_limit: MAX_CATALOG_EXPRESSION_BYTES }
-}
 fn cold() -> NativeRow {
     replace(
         &row(),
@@ -42,9 +38,9 @@ async fn shared_index_projection_keeps_column_names_order_exact_counts_and_redac
     assert_eq!(app.include, vec!["payload"]);
     assert_eq!(app.filter.as_deref(), Some("([owner]=N'private-owner')"));
     assert_eq!(app.writes, Some(3.0));
-    let mut reader = FakeRead::new(vec![Ok(vec![row()])]);
+    let mut reader = FakeRead::new(vec![Ok(columns()), Ok(vec![row()])]);
     assert_eq!(application(&mut reader, IndexState::Use).await.unwrap().state, IndexState::Use);
-    assert!(reader.calls[0].sql.contains("FOR JSON PATH"));
+    assert!(reader.calls[1].sql.contains("FOR JSON PATH"));
 }
 #[test]
 fn absent_native_row_unsupported_usage_and_a_measured_zero_remain_distinct() {
@@ -88,7 +84,7 @@ fn malformed_flags_counters_columns_and_unreadable_filters_never_become_defaults
 #[tokio::test]
 async fn an_index_without_one_usage_counter_keeps_the_others_and_is_never_called_unused() {
     let index = |id, seeks| replace(&row(), &[("index_id", Val::Int(id)), ("user_seeks", Val::Int(seeks))]);
-    let mut reader = FakeRead::new(vec![Ok(vec![index(2, 0), index(3, -1), index(4, 7)])]);
+    let mut reader = FakeRead::new(vec![Ok(columns()), Ok(vec![index(2, 0), index(3, -1), index(4, 7)])]);
     let read = application(&mut reader, IndexState::Use).await.unwrap();
     let reads = read.table_indexes.iter().map(|index| index.row.reads.is_some()).collect::<Vec<_>>();
     assert_eq!(reads, [true, false, true], "an unknown count of seeks isn't 0 reads");
@@ -102,28 +98,28 @@ async fn an_index_keeps_everything_that_the_server_does_not_refuse() {
     let columnstore = |sql: &str| sql.contains("i.type NOT IN (5,6)");
     let (usage, sizes) = ("sys.dm_db_index_usage_stats", "sys.dm_db_partition_stats");
     // A login with rights on its database only: the server keeps to itself how often an index was used.
-    let mut reader = FakeRead::new(vec![denied(), Ok(vec![cold()])]);
+    let mut reader = FakeRead::new(vec![Ok(columns()), denied(), Ok(vec![cold()])]);
     let read = application(&mut reader, IndexState::Use).await.unwrap();
     assert_eq!(read.state, IndexState::Size);
     assert!(read.table_indexes[0].row.reads.is_none());
-    let [first, second] = &reader.calls[..] else { panic!("{}", reader.calls.len()) };
+    let [first, second] = &reader.calls[1..] else { panic!("{}", reader.calls.len()) };
     assert!(first.sql.contains(usage) && first.sql.contains(sizes));
     assert!(first.sql.contains("us.user_seeks"));
     assert!(second.sql.contains("CAST(NULL AS bigint) AS user_seeks"));
     assert!(!second.sql.contains("us.user_seeks"));
     assert!(!second.sql.contains(usage) && second.sql.contains(sizes) && !columnstore(&second.sql));
     // One without any of them still sees the catalog.
-    let mut reader = FakeRead::new(vec![denied(), denied(), Ok(vec![cold()])]);
+    let mut reader = FakeRead::new(vec![Ok(columns()), denied(), denied(), Ok(vec![cold()])]);
     assert_eq!(application(&mut reader, IndexState::Use).await.unwrap().state, IndexState::CatalogSize);
-    let last = &reader.calls[2].sql;
+    let last = &reader.calls[3].sql;
     assert!(!last.contains(usage) && !last.contains(sizes) && columnstore(last));
-    let mut reader = FakeRead::new(vec![denied()]);
+    let mut reader = FakeRead::new(vec![Ok(columns()), denied()]);
     let refused = application(&mut reader, IndexState::CatalogSize).await.err().unwrap();
-    assert_eq!((refused.code, reader.calls.len()), (ErrorCode::PermissionDenied, 1));
+    assert_eq!((refused.code, reader.calls.len()), (ErrorCode::PermissionDenied, 2));
     for stop in [CollectionStop::TimedOut, CollectionStop::CancellationUnconfirmed, CollectionStop::RowLimit] {
-        let mut reader = FakeRead::new(vec![Err(ReadError::Stopped(stop))]);
+        let mut reader = FakeRead::new(vec![Ok(columns()), Err(ReadError::Stopped(stop))]);
         assert!(application(&mut reader, IndexState::Use).await.is_err());
-        assert_eq!(reader.calls.len(), 1);
+        assert_eq!(reader.calls.len(), 2);
     }
 }
 
@@ -152,7 +148,7 @@ fn indexed_view_row() -> NativeRow {
 }
 #[tokio::test]
 async fn mixed_native_parent_rows_never_project_indexed_views_into_table_advice() {
-    let mut reader = FakeRead::new(vec![Ok(vec![cold(), indexed_view_row()])]);
+    let mut reader = FakeRead::new(vec![Ok(columns()), Ok(vec![cold(), indexed_view_row()])]);
     let read = application(&mut reader, IndexState::Use).await.unwrap();
     assert_eq!(read.retained_index_rows, 2);
     assert!(read.parent_prefix_complete);
@@ -163,11 +159,15 @@ async fn mixed_native_parent_rows_never_project_indexed_views_into_table_advice(
     assert_eq!(view.parent_memory_optimized, None);
     assert_eq!(view.configuration.as_ref().unwrap().parent_kind, view.parent_kind);
     assert!(decode(&indexed_view_row(), &layout(IndexState::Use)).unwrap().project().is_err());
-    assert_eq!(reader.calls.len(), 1);
-    let sql = &reader.calls[0].sql;
-    assert!(sql.contains("JOIN sys.objects o ON o.object_id=i.object_id"));
-    assert!(sql.contains("LEFT MERGE JOIN sys.tables native_table ON native_table.object_id=i.object_id"));
-    assert!(sql.contains("o.type IN(''U'',''V'')") && sql.contains("ORDER BY i.object_id,i.index_id"));
+    assert_eq!(reader.calls.len(), 2);
+    let sql = &reader.calls[1].sql;
+    assert!(
+        sql.contains("o.type IN('U','V')")
+            && sql.contains("FROM @listed k JOIN sys.objects o ON o.object_id=k.object_id")
+    );
+    assert!(sql.contains("LEFT JOIN sys.tables native_table ON native_table.object_id=k.object_id"));
+    // An order inside a table would make the server sort the wide rows.
+    assert!(sql.contains("ORDER BY k.object_id OPTION("));
     assert!(!sql.contains("sys.sql_modules") && !sql.contains("OBJECT_DEFINITION"));
 }
 #[test]
@@ -189,15 +189,15 @@ async fn a_combined_parent_limit_keeps_a_partial_prefix_but_checks_the_unretaine
     let rows = (0..=APPLICATION_INDEXES)
         .map(|offset| replace(&cold(), &[("object_id", Val::Int(100 + offset as i64))]))
         .collect::<Vec<_>>();
-    let mut reader = FakeRead::new(vec![Ok(rows.clone())]);
+    let mut reader = FakeRead::new(vec![Ok(columns()), Ok(rows.clone())]);
     let read = application(&mut reader, IndexState::CatalogSize).await.unwrap();
     assert_eq!(read.retained_index_rows, APPLICATION_INDEXES);
     assert_eq!(read.table_indexes.len(), APPLICATION_INDEXES);
     assert!(!read.parent_prefix_complete);
-    assert_eq!(reader.calls.len(), 1);
+    assert_eq!(reader.calls.len(), 2);
     let mut invalid = rows;
     *invalid.last_mut().unwrap() = replace(&indexed_view_row(), &[("parent_native_type", Val::Null)]);
-    let mut reader = FakeRead::new(vec![Ok(invalid)]);
+    let mut reader = FakeRead::new(vec![Ok(columns()), Ok(invalid)]);
     assert!(application(&mut reader, IndexState::CatalogSize).await.is_err());
-    assert_eq!(reader.calls.len(), 1);
+    assert_eq!(reader.calls.len(), 2);
 }

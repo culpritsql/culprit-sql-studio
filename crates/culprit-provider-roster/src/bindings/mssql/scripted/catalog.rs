@@ -115,7 +115,7 @@ fn azure_replies(read: DeclaredRead, visible: bool, final_visible: bool) -> Repl
         Ok(vec![metadata_at("2020-01-01T06:02:00Z", visible)]),
         Ok(vec![native::pressure()]),
     ];
-    replies.extend(read.layout().map(Ok));
+    replies.extend(read.layout().into_iter().map(Ok));
     // The load, before each data query.
     replies.extend((0..read.statements()).map(|_| Ok(vec![native::pressure()])));
     replies.extend([Ok(vec![identity()]), Ok(vec![metadata_at("2020-01-01T06:02:01Z", final_visible)])]);

@@ -44,6 +44,10 @@ impl MssqlIndexConfiguration {
         if !self.partitions_complete || !next.partitions_complete {
             return false;
         }
+        // Every index has a partition. Without one, it appeared after the read had listed them.
+        if self.partitions.is_empty() || next.partitions.is_empty() {
+            return false;
+        }
         let before = by_position(&self.partitions, |p| p.partition_number);
         let after = by_position(&next.partitions, |p| p.partition_number);
         if before.keys().ne(after.keys()) {

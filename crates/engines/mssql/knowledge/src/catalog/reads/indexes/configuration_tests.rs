@@ -1,9 +1,9 @@
 use crate::catalog::indexes::{MAX_MSSQL_CONFIGURATION_PARTITIONS, MssqlIndexUsage};
 use crate::catalog::reads::indexes::IndexState;
+use crate::catalog::reads::indexes::fixture::columns;
 use crate::row::{NativeRow, Val, replace};
 use crate::session::scripted::FakeRead;
 use culprit_model::Result;
-use culprit_model::catalog::MAX_CATALOG_EXPRESSION_BYTES;
 use serde_json::json;
 
 fn partitions(index: u32, count: usize) -> String {
@@ -24,10 +24,7 @@ fn row() -> NativeRow {
 fn decoded(row: &NativeRow) -> Result<crate::catalog::reads::indexes::NativeIndex> {
     crate::catalog::reads::indexes::fixture::decode(
         row,
-        &crate::catalog::reads::indexes::Layout {
-            state: IndexState::Use,
-            expression_limit: MAX_CATALOG_EXPRESSION_BYTES,
-        },
+        &crate::catalog::reads::indexes::fixture::layout(IndexState::Use),
     )
 }
 #[tokio::test]
@@ -40,16 +37,14 @@ async fn one_existing_index_query_retains_native_options_and_each_exact_partitio
     assert_eq!(configuration.partitions[0].data_compression, Some(0));
     assert_eq!(configuration.partitions[1].data_compression, Some(2));
     assert_eq!(configuration.partitions[0].partition_id, "9007199254740994");
-    let mut reader = FakeRead::new(vec![Ok(vec![row()])]);
+    let mut reader = FakeRead::new(vec![Ok(columns()), Ok(vec![row()])]);
     let indexes =
         crate::catalog::reads::indexes::application(&mut reader, IndexState::Use).await.unwrap().table_indexes;
-    assert_eq!(reader.calls.len(), 1);
+    assert_eq!(reader.calls.len(), 2);
     assert_eq!(indexes[0].native.as_ref().and_then(|m| m.configuration.as_ref()), Some(configuration));
-    let query = &reader.calls[0].sql;
-    assert_eq!(query.matches("EXEC /* culprit */ sys.sp_executesql").count(), 1);
+    let query = &reader.calls[1].sql;
     assert!(query.contains(" TOP (@P1) DB_ID() AS database_id"));
-    assert!(query.contains("CAST("));
-    assert!(query.contains("AS nvarchar(max)"));
+    assert_eq!(query.matches("FROM sys.partitions cp").count(), 1, "once for all indexes of a part");
     assert!(query.contains(&format!("SELECT TOP({}) cp.object_id", MAX_MSSQL_CONFIGURATION_PARTITIONS + 1)));
     assert!(query.contains("cp.object_id=o.object_id AND cp.index_id=i.index_id"));
     for forbidden in
@@ -121,21 +116,17 @@ fn heap_partition_configuration_stays_on_the_existing_table_projection_without_i
         &[("is_heap", Val::Int(1)), ("configuration_partitions", Val::Text(partitions(0, 2)))],
     );
     let decoded =
-        crate::catalog::reads::tables::decode(&heap, &crate::catalog::reads::tables::Layout::new(true)).unwrap();
+        crate::catalog::reads::tables::decode(&heap, &crate::catalog::reads::tables::fixture::layout(true)).unwrap();
     let configuration = decoded.heap_configuration.unwrap();
     assert_eq!(configuration.index_id, 0);
     assert!(configuration.name.is_none() && configuration.options.is_none());
     assert_eq!(configuration.partitions.len(), 2);
-    let query = crate::catalog::reads::tables::select_sql(&crate::catalog::reads::tables::Layout::new(true));
-    assert!(query.contains("cp.index_id=0"));
-    assert!(query.contains("AS nvarchar(max)"), "preserve Root's intermediate-concatenation fix");
-    let started = |sql: &str| query.matches(&format!("EXEC /* culprit */ sys.sp_executesql{sql}")).count();
-    assert_eq!(started(" @culprit_table_sql,"), 1, "one statement reads the tables with their heaps");
-    assert_eq!(started(""), 2, "the other one lists the tables with an index operation that hasn't ended");
+    let query = crate::catalog::reads::tables::select_sql(&crate::catalog::reads::tables::fixture::layout(true));
+    assert_eq!(query.matches("FROM sys.partitions cp WHERE cp.index_id=0").count(), 1, "the heaps, all at once");
     assert!(
         crate::catalog::reads::tables::decode(
             &replace(&heap, &[("is_heap", Val::Int(0))]),
-            &crate::catalog::reads::tables::Layout::new(true)
+            &crate::catalog::reads::tables::fixture::layout(true)
         )
         .is_err()
     );
@@ -163,7 +154,7 @@ fn missing_partition_layout_withholds_only_its_companion_not_the_original_index_
 #[test]
 fn an_available_empty_companion_keeps_a_non_heap_table_without_accepting_missing_partition_data() {
     let native = crate::catalog::reads::tables::fixture::row();
-    let layout = crate::catalog::reads::tables::Layout::new(true);
+    let layout = crate::catalog::reads::tables::fixture::layout(true);
     let table = crate::catalog::reads::tables::decode(&native, &layout).unwrap();
     assert_eq!(table.is_heap, Some(false));
     assert!(table.heap_configuration.is_none());
@@ -171,4 +162,34 @@ fn an_available_empty_companion_keeps_a_non_heap_table_without_accepting_missing
     assert!(crate::catalog::reads::tables::decode(&missing, &layout).is_err());
     let malformed = replace(&native, &[("configuration_partitions", Val::Text("not JSON".into()))]);
     assert!(crate::catalog::reads::tables::decode(&malformed, &layout).is_err());
+}
+
+/// A server refuses the whole statement for one column that it lacks, or that the login may not read.
+#[test]
+fn a_release_without_a_column_and_a_login_without_its_right_keep_the_rest() {
+    use crate::catalog::MssqlCatalogAvailability::{PermissionDenied, Unsupported};
+    use crate::catalog::reads::indexes::configuration::{columns, partitions, projection};
+    use crate::catalog::reads::optional_columns::{OptionalColumns, fixture::rows};
+    use crate::catalog::{sql::CatalogWindow, visibility::code};
+
+    let named: Vec<_> = columns(true).collect();
+    let of_2019 = OptionalColumns::of_release(15, named.iter().copied());
+    let fields = projection(true, "o", &of_2019);
+    assert!(partitions(true, CatalogWindow::All, &of_2019).contains("CAST(NULL AS bit)"), "it came with 2022");
+    assert!(!partitions(true, CatalogWindow::All, &of_2019).contains("cp.xml_compression"));
+    assert!(fields.contains(&format!("{} AS configuration_xml_compression_availability", code(Unsupported))));
+    assert!(fields.contains("i.fill_factor AS configuration_fill_factor,0 AS configuration_fill_factor_availability"));
+    // Without what tells one partition from another, the read doesn't ask for them.
+    let mut answer = rows(&named, 17, 3);
+    for row in &mut answer {
+        if crate::row::text(row, "view_name").unwrap() == "sys.partitions" {
+            *row = replace(row, &[("may_read_view", Val::Int(0)), ("may_read_column", Val::Int(0))]);
+        }
+    }
+    let denied = OptionalColumns::decode(&answer).unwrap();
+    assert!(partitions(true, CatalogWindow::All, &denied).is_empty());
+    let fields = projection(true, "o", &denied);
+    assert!(!fields.contains("@partition") && fields.contains("i.is_padded AS configuration_is_padded"), "{fields}");
+    let availability = format!("{} AS configuration_partition_identity_availability", code(PermissionDenied));
+    assert!(fields.contains(&availability));
 }

@@ -191,6 +191,18 @@ fn comparing_stored_index_options_uses_the_values_measured_on_both_sides() {
     }));
 }
 
+/// A read lists the partitions first and the indexes a few milliseconds later. An index that was made in between has none.
+#[test]
+fn an_index_that_appeared_while_it_was_read_has_not_changed_in_the_next_capture() {
+    let whole = configuration();
+    let appeared = MssqlIndexConfiguration { partitions: vec![], ..configuration() };
+    assert!(appeared.is_valid() && appeared.partitions_complete);
+    assert!(!index(appeared.clone()).definition_changed(&index(whole.clone())));
+    assert!(!index(whole.clone()).definition_changed(&index(appeared)));
+    let fewer = MssqlIndexConfiguration { partitions: whole.partitions[..1].to_vec(), ..configuration() };
+    assert!(index(whole).definition_changed(&index(fewer)), "a partition less is a change");
+}
+
 #[test]
 fn partition_compression_follows_logical_positions_across_index_rebuilds() {
     let mut previous = configuration();

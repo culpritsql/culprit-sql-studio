@@ -1,59 +1,32 @@
-//! Optional persisted catalog fields compile only after their native layout and permissions are observed.
+//! What a columnstore index stores beside its columns.
 use crate::catalog::indexes::{
     MAX_MSSQL_INDEX_COLUMNS, MssqlColumnstoreColumn, MssqlColumnstoreConfiguration, MssqlIndexSnapshot,
 };
-use crate::catalog::sql::CatalogWindow;
-use crate::catalog::visibility::index_column_capability as capability;
-use crate::rights::HAS_DEFINITION;
+use crate::catalog::reads::optional_columns::{OptionalColumn, OptionalColumns};
 use crate::row::{NativeRow, invalid_data};
 use culprit_model::Result;
 use culprit_mssql_portable::plan::MssqlCatalogIndexColumn;
 use serde::Deserialize;
 
-pub(super) struct QueryParts {
-    pub before_configuration: String,
-    pub before_ordinals: String,
-    pub after_ordinals: String,
+const DELAY: OptionalColumn = OptionalColumn::new("sys.indexes", "compression_delay", "int", 13);
+const ORDERING: OptionalColumn = OptionalColumn::new("sys.index_columns", "column_store_order_ordinal", "tinyint", 16);
+const CLUSTERING: OptionalColumn =
+    OptionalColumn::new("sys.index_columns", "data_clustering_ordinal", "tinyint", 17).only_by_version();
+pub(super) const COLUMNS: [OptionalColumn; 3] = [DELAY, ORDERING, CLUSTERING];
+
+pub(super) fn projection(columns: &OptionalColumns) -> String {
+    format!(
+        "{} AS compression_delay,{} AS compression_availability,{} AS ordering_availability,{} AS clustering_availability",
+        columns.value(DELAY, "i"),
+        columns.code(DELAY),
+        columns.code(ORDERING),
+        columns.code(CLUSTERING)
+    )
 }
 
-pub(super) fn query(parts: QueryParts, window: CatalogWindow) -> String {
-    let (keys, arguments) = window.range();
-    let partitions = super::configuration::partitions(true, window);
-    let configuration = super::configuration::columns_expression(true, "o");
-    let configuration_declarations = super::configuration::declarations(true);
-    let configuration_parameters = super::configuration::parameters(true);
-    let configuration_arguments = super::configuration::arguments(true);
-    let capabilities = [
-        capability("compression", "sys.indexes", "compression_delay", "int", 13, true),
-        capability("ordering", "sys.index_columns", "column_store_order_ordinal", "tinyint", 16, true),
-        capability("clustering", "sys.index_columns", "data_clustering_ordinal", "tinyint", 17, false),
-    ]
-    .join("\n");
-    let before =
-        crate::sql_parameter::nested_sql(&crate::statement_origin::nested_beginning(&parts.before_configuration));
-    let columns = crate::sql_parameter::nested_sql(&parts.before_ordinals);
-    let after = crate::sql_parameter::nested_sql(&parts.after_ordinals);
-    format!(
-        r#"DECLARE /* culprit */ @culprit_index_major int=TRY_CONVERT(int,SERVERPROPERTY('ProductMajorVersion')),
- @culprit_index_edition int=TRY_CONVERT(int,SERVERPROPERTY('EngineEdition')),
- @culprit_index_metadata int={HAS_DEFINITION};
-{capabilities}
-{configuration_declarations}
-DECLARE /* culprit */ @culprit_index_sql nvarchar(max)={partitions}
- +CAST({before} AS nvarchar(max))
- +{configuration}+N','
- +CASE WHEN @culprit_compression=0 THEN N'i.compression_delay' ELSE N'CAST(NULL AS int)' END
- +N' AS compression_delay,@culprit_compression AS compression_availability,@culprit_ordering AS ordering_availability,@culprit_clustering AS clustering_availability,'
- +{columns}
- +CASE WHEN @culprit_ordering=0 THEN N'ic.column_store_order_ordinal' ELSE N'CAST(NULL AS tinyint)' END
- +N' AS column_store_order_ordinal,'
- +CASE WHEN @culprit_clustering=0 THEN N'ic.data_clustering_ordinal' ELSE N'CAST(NULL AS tinyint)' END
- +N' AS data_clustering_ordinal'
- +{after};
-EXEC /* culprit */ sys.sp_executesql @culprit_index_sql,
- N'@P1 int{keys},@culprit_compression int,@culprit_ordering int,@culprit_clustering int{configuration_parameters}',
- @P1=@P1{arguments},@culprit_compression=@culprit_compression,@culprit_ordering=@culprit_ordering,@culprit_clustering=@culprit_clustering{configuration_arguments};"#
-    )
+/// What an index says about each of its columns only if the server orders or clusters by them.
+pub(super) fn ordinals(columns: &OptionalColumns) -> String {
+    [ORDERING, CLUSTERING].map(|column| format!("{} AS {}", columns.value(column, "ic"), column.name)).join(",")
 }
 
 pub(super) struct Columns {

@@ -29,7 +29,7 @@ type Object = i32;
 /// Which objects a catalog is about, and the column of its rows with the number of the one that a row belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ObjectsOf {
-    pub(super) types: &'static str,
+    pub(in crate::catalog::reads) types: &'static str,
     number: &'static str,
 }
 

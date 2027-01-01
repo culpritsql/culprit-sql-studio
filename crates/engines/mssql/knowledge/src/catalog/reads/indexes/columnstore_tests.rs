@@ -1,9 +1,8 @@
-use super::fixture::decode;
+use super::fixture::{columns, decode};
 use crate::catalog::MssqlCatalogAvailability;
-use crate::catalog::reads::indexes::{IndexState, Layout};
+use crate::catalog::reads::indexes::{IndexState, Layout, fixture};
 use crate::row::{NativeRow, Val, replace};
 use crate::session::scripted::FakeRead;
-use culprit_model::catalog::MAX_CATALOG_EXPRESSION_BYTES;
 use serde_json::json;
 
 fn row() -> NativeRow {
@@ -11,7 +10,7 @@ fn row() -> NativeRow {
 }
 
 fn layout() -> Layout {
-    Layout { state: IndexState::CatalogSize, expression_limit: MAX_CATALOG_EXPRESSION_BYTES }
+    fixture::layout(IndexState::CatalogSize)
 }
 
 #[tokio::test]
@@ -26,12 +25,12 @@ async fn the_same_native_projection_reaches_scan_and_snapshot_with_exact_owner_a
     assert_eq!(expected.columns[1].column_store_order_ordinal, Some(0));
     assert_eq!(expected.data_clustering_availability, MssqlCatalogAvailability::Unsupported);
     assert_eq!(raw.project().unwrap().native.and_then(|m| m.columnstore), Some(expected.clone()));
-    let mut reader = FakeRead::new(vec![Ok(vec![row()])]);
+    let mut reader = FakeRead::new(vec![Ok(columns()), Ok(vec![row()])]);
     let read = crate::catalog::reads::indexes::application(&mut reader, IndexState::CatalogSize).await.unwrap();
     assert_eq!(read.state, IndexState::CatalogSize);
     let indexes = read.table_indexes;
     assert_eq!(indexes[0].native.as_ref().and_then(|m| m.columnstore.clone()), Some(expected));
-    assert_eq!(reader.calls.len(), 1, "optional layout and data use the same native dispatch");
+    assert_eq!(reader.calls.len(), 2, "the layout, and all data in one statement");
 }
 
 #[test]
@@ -77,7 +76,7 @@ async fn optional_denied_or_unsupported_configuration_keeps_ordinary_indexes_wit
                 ("index_columns", Val::Text(value.to_string())),
             ],
         );
-        let mut reader = FakeRead::new(vec![Ok(vec![row])]);
+        let mut reader = FakeRead::new(vec![Ok(columns()), Ok(vec![row])]);
         let indexes = crate::catalog::reads::indexes::application(&mut reader, IndexState::CatalogSize)
             .await
             .unwrap()
@@ -85,7 +84,7 @@ async fn optional_denied_or_unsupported_configuration_keeps_ordinary_indexes_wit
         assert_eq!(indexes.len(), 1);
         assert!(indexes[0].native.as_ref().and_then(|m| m.columnstore.as_ref()).is_none());
         assert_eq!(indexes[0].row.columns, ["id", "owner\u{1f}name DESC"]);
-        assert_eq!(reader.calls.len(), 1);
+        assert_eq!(reader.calls.len(), 2);
     }
 }
 
@@ -134,25 +133,27 @@ fn contradictory_statuses_native_numbers_and_missing_nullable_fields_are_refused
     }
 }
 
+/// The server refuses a statement as a whole if it names a column that came with a later release.
 #[test]
-fn optional_catalog_references_compile_only_in_the_selected_typed_native_layout() {
-    let sql = crate::catalog::reads::indexes::select_sql(&layout());
-    assert_eq!(sql.matches("sys.sp_executesql").count(), 1);
-    for (field, native_type, minimum) in [
-        ("compression_delay", "int", 13),
-        ("column_store_order_ordinal", "tinyint", 16),
-        ("data_clustering_ordinal", "tinyint", 17),
-    ] {
-        assert!(sql.contains(&format!("name=N'{field}' AND system_type_id=TYPE_ID(N'{native_type}')")));
-        assert!(sql.contains(&format!("@culprit_index_major>={minimum}")));
-        assert!(sql.contains(&format!("N'{field}',N'COLUMN'")));
+fn a_statement_names_only_the_columnstore_columns_of_its_release() {
+    let sql = |release: usize| {
+        let layouts = Layout::of_releases(IndexState::CatalogSize, 16_384);
+        crate::catalog::reads::indexes::select_sql(&layouts[release])
+    };
+    let named = |sql: &str| {
+        ["i.compression_delay", "ic.column_store_order_ordinal", "ic.data_clustering_ordinal"]
+            .map(|column| sql.contains(column))
+    };
+    assert_eq!(named(&sql(0)), [true, false, false], "2017, and 2019 has the same");
+    assert_eq!(named(&sql(1)), [true, true, false], "2022");
+    assert_eq!(named(&sql(2)), [true, true, true], "2025");
+    assert!(sql(1).contains("CAST(NULL AS tinyint) AS data_clustering_ordinal"));
+    assert!(sql(1).contains("0 AS ordering_availability,1 AS clustering_availability"));
+    for sql in [sql(0), sql(2)] {
+        assert!(sql.contains("SELECT TOP(1025) ic.index_column_id"));
+        assert!(sql.contains("ic.object_id=i.object_id AND ic.index_id=i.index_id"));
+        assert!(sql.contains("FOR JSON PATH,INCLUDE_NULL_VALUES"));
+        assert!(!sql.contains("column_store_row_group") && !sql.contains("COUNT_BIG("));
+        assert!(!sql.contains("SUM(total_rows"));
     }
-    assert!(sql.contains(" TOP (@P1) DB_ID() AS database_id"));
-    assert!(sql.contains("SELECT TOP(1025) ic.index_column_id"));
-    assert!(sql.contains("ic.object_id=i.object_id AND ic.index_id=i.index_id"));
-    assert!(sql.contains("FOR JSON PATH,INCLUDE_NULL_VALUES"));
-    for field in ["i.compression_delay", "ic.column_store_order_ordinal", "ic.data_clustering_ordinal"] {
-        assert!(sql.contains(&format!("THEN N'{field}' ELSE N'CAST(NULL AS ")));
-    }
-    assert!(!sql.contains("column_store_row_group") && !sql.contains("COUNT_BIG(") && !sql.contains("SUM(total_rows"));
 }

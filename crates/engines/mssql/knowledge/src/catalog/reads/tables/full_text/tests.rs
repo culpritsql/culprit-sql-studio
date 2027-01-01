@@ -1,7 +1,8 @@
+use crate::catalog::reads::optional_columns::{OptionalColumns, fixture::rows};
 use crate::catalog::reads::tables::fixture::{row, without_full_text};
 use crate::catalog::reads::tables::full_text::decode;
 use crate::catalog::tables::MssqlFullTextChangeTracking;
-use crate::row::{Val, replace};
+use crate::row::{NativeRow, Val, replace};
 use culprit_mssql_portable::reports::catalog::MssqlCatalogAvailability;
 
 #[test]
@@ -80,21 +81,27 @@ fn unsupported_codes_and_malformed_native_fields_are_not_guessed_or_coerced() {
     }
 }
 
+/// A statement that names a view without the right to it, or a column that the release lacks, fails as a whole.
 #[test]
-fn optional_catalog_binding_preserves_one_bounded_table_query_and_has_no_live_full_text_work() {
-    let query = crate::catalog::reads::tables::select_sql(&crate::catalog::reads::tables::Layout::new(true));
-    assert!(query.contains("IF @culprit_full_text_availability=0"));
-    assert!(query.contains("HAS_PERMS_BY_NAME(N'sys.fulltext_indexes',N'OBJECT',N'SELECT')"));
-    assert!(query.contains("object_id=OBJECT_ID(N'sys.fulltext_indexes')"));
-    assert!(query.contains("LEFT JOIN sys.fulltext_indexes ft ON ft.object_id=t.object_id"));
-    assert!(query.contains("@P1=@P1"));
-    assert!(
-        query.matches(crate::statement_origin::MONITORING_QUERY_MARKER).count() >= 2,
-        "both nested statements retain monitoring provenance"
-    );
-    assert!(query.contains("TOP (@P1) DB_ID() AS database_id"));
-    assert!(query.contains("ft.is_enabled AS full_text_enabled"));
-    assert!(query.contains("@culprit_full_text_availability AS full_text_availability"));
+fn a_statement_names_the_full_text_catalog_only_if_the_login_may_read_all_of_it() {
+    let of = |answer: &[NativeRow]| super::projection(&OptionalColumns::decode(answer).unwrap());
+    let columns: Vec<_> = super::columns().collect();
+    let all = rows(&columns, 17, 3);
+    let (fields, join) = of(&all);
+    assert_eq!(join, "LEFT JOIN sys.fulltext_indexes ft ON ft.object_id=t.object_id");
+    assert!(fields.contains("ft.is_enabled AS full_text_enabled"));
+    assert!(fields.contains("0 AS full_text_availability"));
+    let mut denied = all;
+    denied[3] = replace(&denied[3], &[("may_read_column", Val::Int(0))]);
+    let (fields, join) = of(&denied);
+    assert!(join.is_empty() && !fields.contains("ft."), "{fields}");
+    assert!(fields.contains("CAST(NULL AS bit) AS full_text_enabled"));
+    assert!(fields.contains("2 AS full_text_availability"));
+}
+
+#[test]
+fn the_tables_are_read_without_asking_the_full_text_service() {
+    let query = crate::catalog::reads::tables::select_sql(&crate::catalog::reads::tables::fixture::layout(true));
     for forbidden in [
         "TableFulltext",
         "sys.dm_fts",

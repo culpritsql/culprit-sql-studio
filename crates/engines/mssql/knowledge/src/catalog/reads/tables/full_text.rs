@@ -1,62 +1,34 @@
 //! A one-to-zero-or-one persisted catalog companion, never a full-text population/queue traversal.
-use crate::catalog::sql::CatalogWindow;
+use crate::catalog::reads::optional_columns::{OptionalColumn, OptionalColumns};
 use crate::catalog::tables::{MssqlFullTextChangeTracking, MssqlFullTextIndex, MssqlTableFullText};
-use crate::rights::HAS_DEFINITION;
+use crate::catalog::visibility::code;
 use crate::row::{NativeRow, invalid_data, optional_boolean, optional_integer, optional_text};
 use culprit_model::Result;
 use culprit_mssql_portable::reports::catalog::MssqlCatalogAvailability;
 
 const CATALOG: &str = "sys.fulltext_indexes";
-const COLUMNS: &str = r#"ft.object_id AS full_text_object_id,ft.unique_index_id AS full_text_unique_index_id,
- ft.fulltext_catalog_id AS full_text_catalog_id,ft.is_enabled AS full_text_enabled,
- ft.change_tracking_state AS full_text_change_tracking,ft.has_crawl_completed AS full_text_last_crawl_completed,
- CAST(0 AS int) AS full_text_availability"#;
-const UNAVAILABLE_COLUMNS: &str = r#"CAST(NULL AS int) AS full_text_object_id,CAST(NULL AS int) AS full_text_unique_index_id,
- CAST(NULL AS int) AS full_text_catalog_id,CAST(NULL AS bit) AS full_text_enabled,
- CAST(NULL AS char(1)) AS full_text_change_tracking,CAST(NULL AS bit) AS full_text_last_crawl_completed,
- @culprit_full_text_availability AS full_text_availability"#;
+const COLUMNS: [(OptionalColumn, &str); 6] = [
+    (OptionalColumn::new(CATALOG, "object_id", "int", 9), "object_id"),
+    (OptionalColumn::new(CATALOG, "unique_index_id", "int", 9), "unique_index_id"),
+    (OptionalColumn::new(CATALOG, "fulltext_catalog_id", "int", 9), "catalog_id"),
+    (OptionalColumn::new(CATALOG, "is_enabled", "bit", 9), "enabled"),
+    (OptionalColumn::new(CATALOG, "change_tracking_state", "char(1)", 9), "change_tracking"),
+    (OptionalColumn::new(CATALOG, "has_crawl_completed", "bit", 9), "last_crawl_completed"),
+];
+pub(super) fn columns() -> impl Iterator<Item = OptionalColumn> {
+    COLUMNS.into_iter().map(|(column, _)| column)
+}
 
-/// Both branches come from the SAME table projection. Only the selected branch compiles/executes.
-/// Fixed catalog-layout and permission checks do not dispatch a second read or retry an unavailable source.
-pub(super) fn query(window: CatalogWindow, table_query: impl Fn(&str, &str) -> super::temporal::QueryParts) -> String {
-    let (keys, key_arguments) = window.range();
-    let joined = super::temporal::expression(table_query(
-        COLUMNS,
-        &format!("LEFT JOIN {CATALOG} ft ON ft.object_id=t.object_id"),
-    ));
-    let unavailable = super::temporal::expression(table_query(UNAVAILABLE_COLUMNS, ""));
-    let temporal = super::temporal::declarations();
-    let index_operations = super::index_operations::declarations(window);
-    let parameters = super::temporal::parameters() + &crate::catalog::reads::indexes::configuration::parameters(false);
-    let arguments = super::temporal::arguments() + &crate::catalog::reads::indexes::configuration::arguments(false);
-    let configuration = crate::catalog::reads::indexes::configuration::declarations(false);
-    format!(
-        r#"DECLARE /* culprit */ @culprit_full_text_metadata int={HAS_DEFINITION};
-DECLARE /* culprit */ @culprit_full_text_select int=HAS_PERMS_BY_NAME(N'{CATALOG}',N'OBJECT',N'SELECT');
-DECLARE /* culprit */ @culprit_full_text_availability int=CASE
- WHEN @culprit_full_text_metadata=0 OR @culprit_full_text_select=0 THEN 2
- WHEN @culprit_full_text_metadata IS NULL OR @culprit_full_text_select IS NULL THEN 3
- WHEN (SELECT COUNT(*) FROM sys.all_columns
-  WHERE object_id=OBJECT_ID(N'{CATALOG}')
-   AND ((name IN(N'object_id',N'unique_index_id',N'fulltext_catalog_id') AND system_type_id=TYPE_ID(N'int'))
-    OR (name IN(N'is_enabled',N'has_crawl_completed') AND system_type_id=TYPE_ID(N'bit'))
-    OR (name=N'change_tracking_state' AND system_type_id=TYPE_ID(N'char') AND max_length=1)))=6 THEN 0
- ELSE 1 END;
-{temporal}
-{index_operations}
-DECLARE /* culprit */ @culprit_index_major int=@culprit_temporal_major,
- @culprit_index_edition int=@culprit_temporal_edition,
- @culprit_index_metadata int=@culprit_temporal_metadata;
-{configuration}
-DECLARE /* culprit */ @culprit_table_sql nvarchar(max);
-IF @culprit_full_text_availability=0
- SET /* culprit */ @culprit_table_sql={joined};
-ELSE
- SET /* culprit */ @culprit_table_sql={unavailable};
-EXEC /* culprit */ sys.sp_executesql @culprit_table_sql,
- N'@P1 int{keys},@culprit_full_text_availability int{parameters}',
- @P1=@P1{key_arguments},@culprit_full_text_availability=@culprit_full_text_availability{arguments};"#
-    )
+/// The fields of a row, and the view that they come from. Without one of its columns the view says nothing.
+pub(super) fn projection(columns: &OptionalColumns) -> (String, String) {
+    let availability = columns.availability_of_all(&COLUMNS.map(|(column, _)| column));
+    let is_available = availability == MssqlCatalogAvailability::Available;
+    let fields = COLUMNS.map(|(column, field)| {
+        let value = if is_available { columns.value(column, "ft") } else { column.absent() };
+        format!("{value} AS full_text_{field},")
+    });
+    let join = if is_available { format!("LEFT JOIN {CATALOG} ft ON ft.object_id=t.object_id") } else { String::new() };
+    (format!("{}{} AS full_text_availability", fields.concat(), code(availability)), join)
 }
 
 pub fn decode(row: &NativeRow, table_object_id: u32) -> Result<MssqlTableFullText> {

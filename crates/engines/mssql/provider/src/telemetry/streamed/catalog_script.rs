@@ -18,8 +18,8 @@ use std::sync::Arc;
 /// What a script needs to know about a read of the catalog.
 pub trait Catalog {
     fn row(self) -> NativeRow;
-    /// The one extra statement before reading an index list or its operational counters.
-    fn layout(self) -> Option<Vec<NativeRow>>;
+    /// What it asks before its rows, one answer for each statement: which columns the server has, and what it shows.
+    fn layout(self) -> Vec<Vec<NativeRow>>;
     /// How many data queries it takes if it has a few objects.
     fn statements(self) -> u32;
 }
@@ -39,11 +39,12 @@ impl Catalog for DeclaredRead {
             other => panic!("{other:?} doesn't read the catalog"),
         }
     }
-    fn layout(self) -> Option<Vec<NativeRow>> {
+    fn layout(self) -> Vec<Vec<NativeRow>> {
         match self {
-            Self::Indexes => Some(Vec::new()),
-            Self::IndexOperations => Some(vec![reads::index_operations::fixture::layout_row(true, &[])]),
-            _ => None,
+            Self::Tables => vec![reads::tables::fixture::columns()],
+            Self::Indexes => vec![reads::indexes::fixture::columns(), Vec::new()],
+            Self::IndexOperations => vec![vec![reads::index_operations::fixture::layout_row(true, &[])]],
+            _ => Vec::new(),
         }
     }
     fn statements(self) -> u32 {
