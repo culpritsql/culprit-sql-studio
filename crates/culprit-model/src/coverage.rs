@@ -3153,7 +3153,7 @@ mod tests {
         assert_eq!(
             said(UnreadFiles { unreadable: 2, ..UnreadFiles::default() }),
             "2 entries of the server's log were left out, because they're too long or don't follow the format that the \
-             configuration of the collector names under file_feeds."
+             collector expects there."
         );
         assert_eq!(
             said(UnreadFiles { earlier_run: 1, older_files: true, ..UnreadFiles::default() }),

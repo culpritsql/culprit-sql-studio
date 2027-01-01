@@ -2,7 +2,7 @@ use super::super::StoreLifecycle;
 use super::super::fixture::{FixtureCaptures, REQUEST, journal, reserve};
 use super::super::records::{connection_control, diagnostics, file_feeds, service};
 use super::*;
-use culprit_model::ErrorDetail;
+use culprit_model::{ErrorDetail, error_detail::CollectionStop};
 use culprit_protocol::{FileFeedPosition, FileFeedRange, TelemetryRange};
 
 const PENDING: &str = r#"{"attempt":"owed"}"#;
@@ -91,20 +91,33 @@ fn a_file_feed_moves_only_with_the_capture_that_holds_its_page() {
 fn a_log_that_comes_through_a_connection_belongs_to_one_capture_until_that_one_ends() {
     let root = tempfile::tempdir().unwrap();
     let mut journal = journal(root.path(), 1 << 30);
+    journal.set_limits(&OutboxLimits { max_bytes: 1 << 30, max_captures: 8 }).unwrap();
     let first = read_to(3, None);
     let feed = &first.feed_id;
-    let [one, two] = [(); 2].map(|()| reserve(&mut journal, |_, _| Ok(())).unwrap().identity.observation_id);
-    assert_eq!(journal.with_tx(|tx| file_feeds::go_on(tx, feed, &one)).unwrap(), None);
-    assert_eq!(journal.capture(&one).unwrap().source_work, SourceWorkState::NotStarted);
-    let busy = journal.with_tx(|tx| file_feeds::go_on(tx, feed, &two)).unwrap_err();
+    let begin = |journal: &mut CaptureJournal<_>| reserve(journal, |_, _| Ok(())).unwrap();
+    let go_on = |journal: &mut CaptureJournal<_>, id: &str| journal.with_tx(|tx| file_feeds::go_on(tx, feed, id));
+    let end = |journal: &mut CaptureJournal<_>, id: &str| {
+        let capture = journal.capture(id).unwrap();
+        journal.commit_terminal(&capture, OutboxCaptureState::Incomplete, None, 0, None, None, |_| Ok(())).unwrap();
+    };
+    let failed = begin(&mut journal).identity.observation_id;
+    for _ in 0..2 {
+        assert_eq!(go_on(&mut journal, &failed).unwrap(), None, "a source may ask again");
+    }
+    assert_eq!(journal.capture(&failed).unwrap().source_work, SourceWorkState::NotStarted);
+    let busy = go_on(&mut journal, &"b".repeat(32)).unwrap_err();
     assert_eq!(CollectionStop::from_error(&busy), CollectionStop::SourceNotReady);
-    journal.with_tx(|tx| file_feeds::accept(tx, &one, Some(&first))).unwrap();
-    assert_eq!(journal.with_tx(|tx| file_feeds::go_on(tx, feed, &two)).unwrap().as_ref(), Some(&first.end));
-    // The second one failed. The next one goes on at the same place.
-    let failed = journal.capture(&two).unwrap();
-    journal.commit_terminal(&failed, OutboxCaptureState::Incomplete, None, 0, None, None, |_| Ok(())).unwrap();
-    let three = reserve(&mut journal, |_, _| Ok(())).unwrap().identity.observation_id;
-    assert_eq!(journal.with_tx(|tx| file_feeds::go_on(tx, feed, &three)).unwrap(), Some(first.end));
+    end(&mut journal, &failed);
+
+    let kept = begin(&mut journal).identity.observation_id;
+    assert_eq!(go_on(&mut journal, &kept).unwrap(), None, "the failed one moved nothing");
+    journal.with_tx(|tx| file_feeds::accept(tx, &kept, Some(&first))).unwrap();
+    end(&mut journal, &kept);
+    let next = begin(&mut journal).identity.observation_id;
+    assert_eq!(go_on(&mut journal, &next).unwrap(), Some(first.end.clone()));
+    end(&mut journal, &next);
+    let after = begin(&mut journal).identity.observation_id;
+    assert_eq!(go_on(&mut journal, &after).unwrap(), Some(first.end), "a failed one keeps the place");
 }
 
 #[test]

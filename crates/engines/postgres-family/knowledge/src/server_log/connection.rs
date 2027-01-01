@@ -10,9 +10,8 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use culprit_model::{
     Error, Result, UtcInstant,
     coverage::{SkippedEntries, UnreadFiles},
-    error::{DeclaredRight, SourceRefusal, SwitchOn},
+    error::{DeclaredRight, SourceRefusal},
     error_detail::CollectionStop,
-    i18n::CatalogKey,
     plan::{NativeLogLimits, digest},
 };
 use culprit_protocol::{
@@ -23,14 +22,23 @@ use culprit_protocol::{
 use serde::Serialize;
 
 /// What the script in the guide creates.
-pub const READS_LOG: &[DeclaredRight] = &[DeclaredRight::everywhere("EXECUTE ON FUNCTION culprit.read_log")];
+pub const READS_LOG: &[DeclaredRight] =
+    &[DeclaredRight::everywhere("USAGE ON SCHEMA culprit + EXECUTE ON FUNCTION culprit.read_log")];
 /// The server lets only some logins list the files of its log.
 pub const LISTS_LOG: &[DeclaredRight] = &[DeclaredRight::everywhere("pg_monitor")];
+
+/// Creates the function for the login `culprit_reader`. The guide shows the same text.
+pub const SCRIPT: &str = include_str!("read_log.sql");
 
 /// The function gives no more with one call.
 const PART: u64 = 1024 * 1024;
 /// A read takes so much of the log.
 const AT_ONCE: u64 = 4 * PART;
+/// What an engine declares for a read and its capture. A failure takes more bytes there than in the log, so a read takes at
+/// most half of them from the log. Otherwise a full one could never be saved, and the next read would begin there again.
+pub const CAPTURE_BYTES: u32 = 2 * AT_ONCE as u32;
+/// The most statements of a read, with both parts of an entry that is longer than one.
+pub const MOST_QUERIES: u32 = 16;
 /// If more than this is unread, the next read goes on at the newest entries. Otherwise the collector would report what
 /// happened an hour ago while the server is in trouble now.
 const MOST_BEHIND: u64 = 4 * AT_ONCE;
@@ -55,20 +63,34 @@ enum Function {
 }
 
 /// Names of functions and types that only an administrator can have changed. Somebody else could create our function before
-/// the administrator does, and it would run with the rights of this login. So it counts only if a superuser owns it.
+/// the administrator does. So it counts only if it runs with the rights of its owner, and the owner can read every file anyway.
 pub const ACCESS_SQL: &str = "SELECT pg_catalog.current_setting('log_destination') AS destinations, \
 pg_catalog.current_setting('logging_collector') AS writes_files, \
 pg_catalog.has_function_privilege('pg_catalog.pg_ls_logdir()', 'EXECUTE') AS lists, \
 pg_catalog.has_function_privilege('pg_catalog.pg_read_binary_file(text,bigint,bigint,boolean)', 'EXECUTE') \
 AND pg_catalog.pg_has_role('pg_read_all_settings', 'USAGE') AS reads_files, \
-EXISTS (SELECT FROM pg_catalog.pg_proc f JOIN pg_catalog.pg_namespace n ON n.oid = f.pronamespace \
-JOIN pg_catalog.pg_roles o ON o.oid = f.proowner WHERE n.nspname = 'culprit' AND f.proname = 'read_log' \
-AND f.proargtypes = '25 20 23'::pg_catalog.oidvector AND f.prorettype = 17 AND f.prosecdef AND o.rolsuper \
-AND pg_catalog.has_schema_privilege(n.oid, 'USAGE') AND pg_catalog.has_function_privilege(f.oid, 'EXECUTE')) AS reads_log";
+f.may_execute IS NOT NULL AS has_function, coalesce(f.may_execute, false) AS reads_log \
+FROM (SELECT) AS one LEFT JOIN (SELECT pg_catalog.has_schema_privilege(n.oid, 'USAGE') \
+AND pg_catalog.has_function_privilege(f.oid, 'EXECUTE') AS may_execute \
+FROM pg_catalog.pg_proc f JOIN pg_catalog.pg_namespace n ON n.oid = f.pronamespace \
+WHERE n.nspname = 'culprit' AND f.proname = 'read_log' \
+AND f.proargtypes = '25 20 23'::pg_catalog.oidvector AND f.prorettype = 17 AND f.prosecdef \
+AND pg_catalog.has_function_privilege(f.proowner, 'pg_catalog.pg_read_binary_file(text,bigint,bigint,boolean)', 'EXECUTE') \
+AND pg_catalog.has_function_privilege(f.proowner, 'pg_catalog.pg_ls_logdir()', 'EXECUTE') \
+AND pg_catalog.pg_has_role(f.proowner, 'pg_read_all_settings', 'USAGE')) AS f ON true";
+
+/// What an engine says about a server whose log can't be read yet. Each one names another step of its guide. The rights of
+/// the other two steps are [`LISTS_LOG`] and [`READS_LOG`].
+#[derive(Clone, Copy)]
+pub struct Gaps {
+    /// The server writes no log that a program can read.
+    pub switched_off: fn() -> SourceRefusal,
+    /// Nobody has created our function in this database, or its owner lacks a right that the script gives.
+    pub without_function: fn() -> SourceRefusal,
+}
 
 impl Access {
-    /// `switch_on` has the words of the engine for a server that writes no log that a program can read.
-    pub async fn read(reader: &mut (impl QueryRead + ?Sized), switch_on: CatalogKey<'static>) -> Result<Self> {
+    pub async fn read(reader: &mut (impl QueryRead + ?Sized), gaps: Gaps) -> Result<Self> {
         let answer = query_one(reader, ACCESS_SQL).await?.ok_or_else(invalid)?;
         let destinations = answer.string("destinations");
         let mut destinations = destinations.split(',').map(str::trim);
@@ -78,8 +100,7 @@ impl Access {
             (false, false) => None,
         };
         let Some(format) = format.filter(|_| answer.flag("writes_files")) else {
-            let switch_on = Some(SwitchOn::new(switch_on, None, "log_destination = 'jsonlog', logging_collector = on"));
-            return Err(SourceRefusal::SwitchedOff { setting: "log_destination".into(), switch_on }.into_error());
+            return Err((gaps.switched_off)().into_error());
         };
         if !answer.flag("lists") {
             return Err(SourceRefusal::missing_right(LISTS_LOG).into_error());
@@ -87,7 +108,10 @@ impl Access {
         let function = match (answer.flag("reads_log"), answer.flag("reads_files")) {
             (true, _) => Function::Ours,
             (false, true) => Function::Native,
-            (false, false) => return Err(SourceRefusal::missing_right(READS_LOG).into_error()),
+            (false, false) if answer.flag("has_function") => {
+                return Err(SourceRefusal::missing_right(READS_LOG).into_error());
+            }
+            (false, false) => return Err((gaps.without_function)().into_error()),
         };
         Ok(Self { format, function })
     }
@@ -144,6 +168,20 @@ impl Access {
     }
 }
 
+/// Each statement as a server can get it, in both formats and with either function.
+pub fn statements() -> Vec<String> {
+    let mut statements = vec![ACCESS_SQL.to_owned()];
+    for (format, name) in [(StructuredFormat::Json, "postgresql.json"), (StructuredFormat::Csv, "postgresql.csv")] {
+        for function in [Function::Ours, Function::Native] {
+            let access = Access { format, function };
+            let (part, checksum) = (access.part_sql(name, 0, PART), access.checksum_sql(name, 0, PART));
+            statements.extend([access.files_sql(), part, checksum]);
+        }
+        statements.push(Access { format, function: Function::Ours }.size_sql(name));
+    }
+    statements
+}
+
 fn parts(from: u64, count: u64) -> impl Iterator<Item = (u64, u64)> {
     (from..from + count).step_by(PART as usize).map(move |start| (start, (from + count - start).min(PART)))
 }
@@ -179,6 +217,8 @@ struct ServerFile<'a, R: ?Sized> {
     /// What the list said. Whoever asks a second time wants to know whether it has changed.
     listed: Option<u64>,
     size: u64,
+    /// So many more bytes may come before anybody asks for them.
+    ahead: u64,
     held: Held,
 }
 
@@ -201,9 +241,9 @@ impl Held {
 }
 
 impl<'a, R: QueryRead + ?Sized> ServerFile<'a, R> {
-    fn new(reader: &'a mut R, access: Access, listed: &ListedFile) -> Self {
+    fn new(reader: &'a mut R, access: Access, listed: &ListedFile, ahead: u64) -> Self {
         let (name, size) = (listed.file.name.clone(), listed.size);
-        Self { reader, access, name, listed: Some(size), size, held: Held::default() }
+        Self { reader, access, name, listed: Some(size), size, ahead, held: Held::default() }
     }
 
     async fn fetch(&mut self, from: u64, count: u64) -> Result<Vec<u8>> {
@@ -226,20 +266,25 @@ impl<R: QueryRead + ?Sized> LogBytes for ServerFile<'_, R> {
 
     async fn bytes(&mut self, from: u64, count: usize) -> Result<Vec<u8>> {
         let end = from + count as u64;
-        if !(self.held.from..=self.held.end()).contains(&from) {
-            self.held = Held { from, bytes: Vec::new() };
-        }
-        while self.held.end() < end {
-            let at = self.held.end();
+        let goes_on = (self.held.from..=self.held.end()).contains(&from);
+        let mut held = if goes_on { std::mem::take(&mut self.held) } else { Held { from, bytes: Vec::new() } };
+        while held.end() < end {
+            let at = held.end();
             // What follows is probably asked for next.
-            let wanted = (self.size.max(end) - at).min(PART);
+            let wanted = (self.size.max(end) - at).min(self.ahead.max(end - at)).min(PART);
             let part = self.fetch(at, wanted).await?;
+            self.ahead = self.ahead.saturating_sub(wanted);
             if (part.len() as u64) < (end - at).min(PART) {
                 return Err(CollectionStop::SourceChanged.error());
             }
-            self.held.bytes.extend(part);
+            held.bytes.extend(part);
         }
-        self.held.part(from, count as u64).map(<[u8]>::to_vec).ok_or_else(invalid)
+        let part = held.part(from, count as u64).map(<[u8]>::to_vec).ok_or_else(invalid);
+        // A look at the end of the last read doesn't cost the newest entries, which would have to come again.
+        if held.bytes.len() >= self.held.bytes.len() {
+            self.held = held;
+        }
+        part
     }
 
     async fn still_has(&mut self, from: u64, read: &[u8]) -> Result<bool> {
@@ -301,7 +346,8 @@ struct Next {
 }
 
 impl Next {
-    fn after(previous: Option<&FileFeedPosition>, files: &[ListedFile], has_more: bool) -> Result<Self> {
+    /// `at_once` is the most that one read takes.
+    fn after(previous: Option<&FileFeedPosition>, files: &[ListedFile], has_more: bool, at_once: u64) -> Result<Self> {
         let names = files.iter().map(|listed| listed.file.clone()).collect::<Vec<_>>();
         let turn = match Turn::after(previous, &names, has_more) {
             // The last read gave this file up, and the server still writes to it.
@@ -314,7 +360,7 @@ impl Next {
             let taken = previous.filter(|last| last.segment == segment).map_or(0, |last| last.offset);
             let unread = files[index..].iter().map(|listed| listed.size).sum::<u64>().saturating_sub(taken);
             // Nobody waits for what was written before the first read.
-            let most = if previous.is_some() { MOST_BEHIND } else { AT_ONCE };
+            let most = if previous.is_some() { MOST_BEHIND } else { at_once };
             if unread <= most {
                 let left_out = UnreadFiles { older_files, ..UnreadFiles::default() };
                 return Ok(Self { index, segment, is_closed, left_out, newest_after: None });
@@ -346,8 +392,7 @@ pub struct ServerLog<'a> {
     pub epoch: &'a str,
     /// `None` outside of a collector. Then the read has the newest entries.
     pub positions: Option<&'a dyn LogPositions>,
-    /// The words of the engine for a server that writes no log that a program can read.
-    pub switch_on: CatalogKey<'static>,
+    pub gaps: Gaps,
 }
 
 /// What a read has of a log.
@@ -365,21 +410,22 @@ impl ServerLog<'_> {
         budget: &CollectionBudget,
         fact: impl Fn(Box<LogFailure<Own>>) -> Fact,
     ) -> Result<FollowedLog<Fact>> {
-        let access = Access::read(reader, self.switch_on).await?;
+        let access = Access::read(reader, self.gaps).await?;
         let (files, has_more) = listed(reader, access).await?;
         let feed_id = digest(&json(&("server-log-v1", self.server, access.format.name()))?);
         let previous = match self.positions {
             Some(positions) => positions.go_on(&feed_id).await?,
             None => None,
         };
-        let next = Next::after(previous.as_ref(), &files, has_more)?;
+        let at_once = u64::from(budget.total_bytes / 2).min(AT_ONCE);
+        let next = Next::after(previous.as_ref(), &files, has_more, at_once)?;
         let goes_on_at = &files[next.index];
         let mut left_out = next.left_out;
-        let mut file = ServerFile::new(&mut *reader, access, goes_on_at);
+        let mut file = ServerFile::new(&mut *reader, access, goes_on_at, at_once);
         let from = match next.newest_after {
             None => None,
             Some(after) => {
-                let (from, until) = newest_entry(&mut file, access.format, goes_on_at.size, after).await?;
+                let (from, until) = newest_entry(&mut file, access.format, goes_on_at.size, after, at_once).await?;
                 // The first read begins at the start of a short log.
                 (from > 0 || previous.is_some()).then(|| left_out.skipped = Some(SkippedEntries { from: None, until }));
                 (from > 0 || previous.is_some()).then_some(from)
@@ -399,10 +445,13 @@ impl ServerLog<'_> {
             is_vouched_for: false,
             left_out,
         };
-        let budget = CollectionBudget { total_bytes: budget.total_bytes.min(AT_ONCE as u32), ..budget.clone() };
+        let budget = CollectionBudget { total_bytes: at_once as u32, ..budget.clone() };
         let defaults = NativeLogLimits::portable_events();
-        let records = defaults.records.min(budget.max_snapshot_rows.min(budget.page_rows) as usize);
-        let limits = NativeLogLimits { input_bytes: budget.total_bytes as usize, records, ..defaults };
+        let records = defaults.records.min(budget.max_snapshot_rows as usize);
+        let input_bytes = budget.total_bytes as usize;
+        let record_bytes = defaults.record_bytes.min(input_bytes);
+        let limits =
+            NativeLogLimits { input_bytes, record_bytes, field_bytes: defaults.field_bytes.min(record_bytes), records };
         let decode = |page: &culprit_protocol::own_logs::LogPage<'_>| {
             let page = follow(page, access.format, &fact)?;
             Ok(DecodedPage { rows: page.rows, bytes: page.bytes, left_out: page.left_out })
@@ -438,8 +487,9 @@ async fn newest_entry<R: QueryRead + ?Sized>(
     format: StructuredFormat,
     size: u64,
     after: u64,
+    at_once: u64,
 ) -> Result<(u64, Option<UtcInstant>)> {
-    let at = size.saturating_sub(AT_ONCE).max(after);
+    let at = size.saturating_sub(at_once).max(after);
     let bytes = file.bytes(at, (size - at) as usize).await?;
     if at == 0 {
         return Ok((0, moment(&bytes, format)));
@@ -459,7 +509,7 @@ async fn first_skipped<R: QueryRead + ?Sized>(
     let Some(index) = files.iter().position(|listed| listed.file.file_id == last.file_id) else { return Ok(None) };
     let listed = &files[index];
     if last.offset < listed.size {
-        let mut there = ServerFile::new(&mut *file.reader, file.access, listed);
+        let mut there = ServerFile::new(&mut *file.reader, file.access, listed, 0);
         let beginning = there.fetch(last.offset, BEGINNING.min(listed.size - last.offset)).await?;
         return Ok(moment(&beginning, file.access.format));
     }
@@ -467,5 +517,7 @@ async fn first_skipped<R: QueryRead + ?Sized>(
     Ok(next.and_then(utc))
 }
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod log_server;
 #[cfg(test)]
 mod tests;

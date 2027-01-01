@@ -488,6 +488,34 @@ fn a_server_whose_log_nobody_named_is_told_once() {
     assert_eq!(told(&config, Some(says)), [said("a")]);
 }
 
+/// The log of a server is the same through every connection, so each failure would be there twice.
+#[test]
+fn a_server_has_one_read_of_its_log_whoever_scheduled_it() {
+    let mut config = standard(&["a", "b"]);
+    let with_file = with_a_log_feed();
+    config.file_feeds = with_file.file_feeds.clone();
+    config.inventory.targets[1] = with_file.inventory.targets[1].clone();
+    // The first connection leads to the same server, and nobody has written down what to read there.
+    config.inventory.targets[0].subject = config.inventory.targets[1].subject.clone();
+    let of_the_log = |config: &CollectorConfig| {
+        let enrollment = start(&mut Host::default(), config, None).unwrap();
+        assert!(enrollment.summary.automatic.iter().any(|read| read.target == "a-target"), "it has its other reads");
+        assert_eq!(enrollment.summary.gaps.iter().filter(|gap| gap.target == "a-target").count(), 0);
+        let inventory = enrollment.inventory.unwrap();
+        file_feeds::with_their_log(&inventory.targets).map(|target| target.id.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(of_the_log(&config), ["b-target"]);
+    // It reads the log itself once nobody else does, and then nobody has to be told that the log isn't read.
+    config.file_feeds.clear();
+    config.inventory.targets[1].schedules.clear();
+    config.inventory.targets[1].subject = CollectionSubject::Database;
+    assert_eq!(of_the_log(&config), ["a-target"]);
+    let says: fn() -> Message = || message!("engine.registry.duplicate_provider");
+    let mut host = Host { only_in_its_log: Some(says), ..Host::default() };
+    let gaps = start(&mut host, &config, None).unwrap().summary.gaps;
+    assert!(gaps.iter().all(|gap| gap.reason != MonitoringGapReason::LogNotRead), "{gaps:?}");
+}
+
 #[test]
 fn a_log_feed_whose_connection_is_wrong_is_set_aside() {
     let config = with_a_log_feed();

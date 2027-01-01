@@ -49,7 +49,7 @@ pub struct FileFeedConfig {
 
 /// What a feed collects, whichever engine writes the log.
 const DATASET: SnapshotDataset = SnapshotDataset::NativeFailures;
-const COLLECTION: TelemetryCollection = TelemetryCollection::Snapshot(DATASET);
+pub(super) const COLLECTION: TelemetryCollection = TelemetryCollection::Snapshot(DATASET);
 
 impl FileFeedConfig {
     fn id(&self, resource: &SharedResourceIdentity) -> Result<String> {
@@ -73,6 +73,12 @@ impl FileFeedConfig {
         }
         Ok((target, resource))
     }
+}
+
+/// The servers of these targets that have a schedule for what their log says, be it from a file or through a connection.
+pub(super) fn with_their_log(targets: &[FleetTarget]) -> impl Iterator<Item = &FleetTarget> {
+    let reads_it = |schedule: &FleetSchedule| schedule.collection.collection() == COLLECTION;
+    targets.iter().filter(move |target| target.schedules.iter().any(reads_it))
 }
 
 pub(super) fn validate_assignments(config: &CollectorConfig) -> Result<()> {

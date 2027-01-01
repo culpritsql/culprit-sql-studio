@@ -61,7 +61,7 @@ pub fn reserve(
 }
 
 /// The end of the last read, for a source that asks for it while it reads through a connection. Its capture holds the log
-/// until it is accepted or given up, so that no other one can bring the same entries.
+/// until it is accepted or given up, so that no other one can bring the same entries. It may ask again.
 pub fn go_on(tx: &CaptureTx<'_>, feed_id: &str, observation_id: &str) -> Result<Option<FileFeedPosition>> {
     if !hold(tx, feed_id, observation_id)? {
         return Err(locate_error!(CollectionStop::SourceNotReady.error()));
@@ -75,7 +75,8 @@ fn hold(tx: &CaptureTx<'_>, feed_id: &str, observation_id: &str) -> Result<bool>
         .db()
         .execute(
             "INSERT INTO file_feed_heads(feed_id,pending_capture) VALUES(?1,?2)
-             ON CONFLICT(feed_id) DO UPDATE SET pending_capture=excluded.pending_capture WHERE pending_capture IS NULL",
+             ON CONFLICT(feed_id) DO UPDATE SET pending_capture=excluded.pending_capture
+             WHERE pending_capture IS NULL OR pending_capture=excluded.pending_capture",
             params![feed_id, observation_id],
         )
         .map_err(failed_here!())?;

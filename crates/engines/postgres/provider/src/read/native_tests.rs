@@ -298,6 +298,7 @@ async fn native_disconnect_without_ready_poisoning_blocks_the_next_source_withou
         environment: default_spec.environment,
         last_statements: Default::default(),
         seen: Default::default(),
+        followed: Default::default(),
     };
     assert_eq!(provider.source_shutdown(), SourceShutdown::Unconfirmed);
     let mut next = ReadSession::new(connection, CollectionBudget::default());

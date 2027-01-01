@@ -3540,6 +3540,62 @@ Assign a shared PostgreSQL instance to a fleet target, give it an explicit snaps
   corrects `decoder`. So the collector's output says so after each read, and the report about the hours of a database names
   them. If a read could use no failure at all, the report says that the log wasn't read.
 
+#### The log through the connection
+
+The collector can also read the log of PostgreSQL 15 and later through the connection that it has anyway, without a folder that it
+can open. Until this read is approved, only a schedule that names it starts it. If the configuration names log files for a
+server, the collector reads those and not the log through the connection, so no failure is there twice.
+
+1. Let the server write a JSON or a CSV log with its times in UTC, as above.
+2. Let the login list the files of the log: `GRANT pg_monitor TO culprit_reader;`
+3. Create a function that gives the login a part of the log and nothing else. Run this script as a superuser in the database that
+   the collector connects to, with the name of your login in place of `culprit_reader`:
+
+```sql
+BEGIN;
+CREATE ROLE culprit_log_owner NOLOGIN;
+GRANT pg_monitor TO culprit_log_owner;
+GRANT EXECUTE ON FUNCTION pg_read_binary_file(text, bigint, bigint, boolean) TO culprit_log_owner;
+CREATE SCHEMA IF NOT EXISTS culprit;
+CREATE FUNCTION culprit.read_log(file text, start bigint, bytes integer) RETURNS bytea
+LANGUAGE plpgsql STABLE STRICT SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+  IF start < 0 OR bytes < 1 OR bytes > 1048576 THEN
+    RAISE EXCEPTION 'start must be 0 or more, and bytes from 1 to 1048576';
+  END IF;
+  IF strpos(file, '/') > 0 OR strpos(file, chr(92)) > 0
+    OR NOT (right(file, 5) = '.json' OR right(file, 4) = '.csv')
+    OR NOT EXISTS (SELECT FROM pg_ls_logdir() AS listed WHERE listed.name = file) THEN
+    RAISE EXCEPTION 'the folder of the server log has no JSON or CSV log with this name';
+  END IF;
+  RETURN pg_read_binary_file(current_setting('log_directory') || '/' || file, start, bytes, true);
+END $$;
+ALTER FUNCTION culprit.read_log(text, bigint, integer) OWNER TO culprit_log_owner;
+REVOKE EXECUTE ON FUNCTION culprit.read_log(text, bigint, integer) FROM PUBLIC;
+GRANT USAGE ON SCHEMA culprit TO culprit_reader;
+GRANT EXECUTE ON FUNCTION culprit.read_log(text, bigint, integer) TO culprit_reader;
+COMMIT;
+```
+
+- **Whoever may execute this function can read the whole log, also the values in the statements that the server logs.** Give it
+  to the login of the collector only.
+- The function takes the name of a file, never a path, and only one that the server itself lists in the folder of its log
+  and that ends with `.json` or `.csv`. One call gives at most 1 MiB. The server lists a link like a file, so the
+  function also follows a link that somebody put into that folder. Only who may write there on the server can do that.
+- The function runs with the rights of its owner. The script creates `culprit_log_owner` for that, which isn't a superuser and can't
+  log in. It needs two rights. `pg_monitor` lets it list the files and see in which folder they are. `EXECUTE` on
+  `pg_read_binary_file` lets it read them, and the role `pg_read_server_files` doesn't include that. Only if `log_directory` is a
+  relative path with `..` does it need `pg_read_server_files` too, because the server refuses such a path otherwise.
+- Culprit calls the function only if its owner has these two rights, as a superuser does too. So nobody with fewer rights can put
+  one of their own in its place.
+- Don't give the login of the collector `pg_read_binary_file` itself. With that it could read every file of the server, also the one with the
+  password hashes.
+- What Culprit keeps of an entry is the same as from a log file, with the values in its statement hidden. The rest of the log stays
+  in the collector's memory until the read ends.
+- If a step is missing, the coverage of the read says which one, and every other read goes on.
+- A read takes at most 4 MiB. If more than 16 MiB are unread, the collector goes on with the newest entries, and the coverage says
+  from when to when entries were left out.
+
 #### A list of the files instead of the folder
 
 If something else moves the files, for example a shipper that copies them to another machine, it can keep a rotation

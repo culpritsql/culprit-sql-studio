@@ -16,6 +16,7 @@ pub mod pages;
 pub mod pressure;
 pub mod progress;
 pub mod recorded;
+pub mod server_log;
 pub mod sessions;
 pub mod signals;
 pub mod snapshot;
@@ -91,6 +92,7 @@ macro_rules! every_read {
                     => TimescaleJobState(crate::timescale::jobs::evidence::TimescaleJobState),
                     TimescaleJobRun(crate::timescale::jobs::evidence::TimescaleJobRun),
                     TimescaleContinuousAggregate(crate::timescale::jobs::evidence::TimescaleContinuousAggregate);
+                NativeFailures = crate::reads::server_log::NativeFailures;
                 MaintenanceProgress = crate::reads::progress::MaintenanceProgress
                     => MaintenanceProgress(crate::maintenance_progress::PostgresMaintenanceProgressObservation);
                 CurrentRequestWork = crate::reads::progress::CurrentRequestWork

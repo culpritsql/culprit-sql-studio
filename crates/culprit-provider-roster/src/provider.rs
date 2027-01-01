@@ -111,9 +111,9 @@ pub trait TelemetryProvider: Send + Sync {
     /// whose counters bring their SQL along has nothing to keep.
     fn remember_statements(&self, _seen: std::sync::Arc<dyn SeenStatements>) {}
 
-    /// How far the logs of this server were read. The next source takes it, and goes on there if it reads a log. An engine
-    /// whose log no connection shows has nothing to do.
-    fn follow_logs(&self, _logs: std::sync::Arc<dyn LogPositions>) {}
+    /// How far the logs of this server were read, for the capture that opens its source next. `None` if nobody keeps that,
+    /// and then nothing of an earlier capture may stay. An engine whose log no connection shows has nothing to do.
+    fn follow_logs(&self, _logs: Option<std::sync::Arc<dyn LogPositions>>) {}
 
     /// What the next read does when its server is too busy. The scheduler decides that. An engine whose reads don't look
     /// at the load has nothing to do.

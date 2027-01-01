@@ -33,7 +33,10 @@ const QUERY_RECONCILIATION_SECONDS: u32 = 2 * 3_600;
 const RESOURCE_WINDOW_SECONDS: u32 = 600;
 const MAX_VISIBLE_GAPS: usize = 4_096;
 
-use super::config::{CollectionKey, collection_key};
+use super::{
+    config::{CollectionKey, collection_key},
+    file_feeds,
+};
 
 pub type SourceProfileAdmission = ProfileAdmission<RecipeSelector>;
 
@@ -118,7 +121,7 @@ impl Enrollment {
             MonitoringPolicy::Explicit => {
                 result.inventory = Some(config.inventory.clone());
                 result.name_unusable(config)?;
-                result.name_unread_logs(host, config);
+                result.name_unread_logs(host, config, &[]);
                 return Ok(result);
             }
             MonitoringPolicy::Standard { budget } => budget.as_ref(),
@@ -126,7 +129,8 @@ impl Enrollment {
         let mut candidates = Vec::new();
         for target in &targets {
             if !result.unusable.contains_key(&target.connection)
-                && let Err(error) = result.select(host, target, configured, stage, &mut selected, &mut candidates)
+                && let Err(error) =
+                    result.select(host, target, (config, configured), stage, &mut selected, &mut candidates)
             {
                 result.unusable.insert(target.connection.clone(), error);
             }
@@ -135,7 +139,7 @@ impl Enrollment {
         result.name_unusable(config)?;
         result.keep_saved(&targets, configured, &known, &mut candidates);
         result.schedule(&mut targets, candidates)?;
-        result.name_unread_logs(host, config);
+        result.name_unread_logs(host, config, &targets);
         targets.retain(|target| !target.schedules.is_empty());
         if !targets.is_empty() {
             let inventory = FleetInventory { targets };
@@ -177,11 +181,11 @@ impl Enrollment {
         }
     }
 
-    /// Once for each server, however many of its databases are read. They share an admission group.
-    fn name_unread_logs(&mut self, host: &impl SourceHost, config: &CollectorConfig) {
+    /// Once for each server, however many of its databases are read. They share an admission group. `chosen` are the targets
+    /// with the schedules that nobody wrote down.
+    fn name_unread_logs(&mut self, host: &impl SourceHost, config: &CollectorConfig, chosen: &[FleetTarget]) {
         let targets = &config.inventory.targets;
-        let is_followed = |target: &&FleetTarget| config.file_feeds.iter().any(|feed| feed.target == target.id);
-        let followed = targets.iter().filter(is_followed);
+        let followed = file_feeds::with_their_log(targets).chain(file_feeds::with_their_log(chosen));
         let mut told: BTreeSet<_> = followed.map(|target| target.admission_group.as_str()).collect();
         for target in targets.iter().filter(|target| target.shard == config.shard) {
             if self.unusable.contains_key(&target.connection) || told.contains(target.admission_group.as_str()) {
@@ -229,7 +233,7 @@ impl Enrollment {
         &mut self,
         host: &'h H,
         target: &'h FleetTarget,
-        configured: Option<&CollectionBudget>,
+        (config, configured): (&CollectorConfig, Option<&CollectionBudget>),
         stage: PlanningStage,
         selected: &mut BTreeMap<&'h str, H::Selected<'h>>,
         candidates: &mut Vec<Candidate>,
@@ -252,6 +256,12 @@ impl Enrollment {
                 .schedules
                 .iter()
                 .any(|schedule| recipe.selector == RecipeSelector::Collection(schedule.collection.collection()))
+            {
+                continue;
+            }
+            // Another connection of the same server has its log already. Each failure would be there twice.
+            if recipe.selector == RecipeSelector::Collection(file_feeds::COLLECTION)
+                && file_feeds::with_their_log(&config.inventory.targets).any(|other| other.subject == target.subject)
             {
                 continue;
             }

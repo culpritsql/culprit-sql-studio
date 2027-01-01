@@ -1,26 +1,29 @@
 use super::super::tests::{NoDeadlock, native};
-use super::*;
-use culprit_model::catalog_key;
+use super::{
+    log_server::{Files, LogServer},
+    *,
+};
+use culprit_model::{catalog_key, error::SwitchOn};
 use culprit_protocol::text_query::LIST_SEPARATOR;
 use serde_json::json;
 use std::sync::{Mutex, PoisonError};
 
-const SWITCH_ON: CatalogKey<'static> = catalog_key!("core.model.capability.pg_stat_statements");
 const SERVER: &str = "one server";
 const STARTED: &str = "2026-11-13T11:00:00Z";
 
-/// Each file with its name, in the order in which the server began them.
-type Files = Vec<(String, Vec<u8>)>;
+/// An engine says it in its own words.
+fn switched_off() -> SourceRefusal {
+    let words = catalog_key!("core.model.capability.pg_stat_statements");
+    SourceRefusal::switched_off_until("log_destination", SwitchOn::new(words, None, "the engine's own example"))
+}
 
-/// A server with the files of its log, as far as the statements of this module can see it.
+fn without_function() -> SourceRefusal {
+    SourceRefusal::switched_off("culprit.read_log")
+}
+
+/// The server with what it was asked.
 struct Server {
-    destinations: &'static str,
-    writes_files: bool,
-    lists: bool,
-    reads_log: bool,
-    reads_files: bool,
-    /// The list of the server begins with the newest one.
-    files: Files,
+    log: LogServer,
     asked: Vec<String>,
     /// What somebody does to the files after so many statements.
     then: Option<(usize, fn(&mut Files))>,
@@ -28,79 +31,32 @@ struct Server {
 
 impl Server {
     fn with(files: &[(&str, &str)]) -> Self {
-        let files = files.iter().map(|(name, text)| ((*name).to_owned(), text.as_bytes().to_vec())).collect();
-        let (destinations, asked, then) = ("stderr, jsonlog", Vec::new(), None);
-        Self { destinations, writes_files: true, lists: true, reads_log: true, reads_files: false, files, asked, then }
-    }
-
-    fn append(&mut self, name: &str, text: &str) {
-        match self.files.iter_mut().find(|(known, _)| known == name) {
-            Some((_, bytes)) => bytes.extend(text.as_bytes()),
-            None => self.files.push((name.to_owned(), text.as_bytes().to_vec())),
-        }
-    }
-
-    /// The function gives what the file has from there on, and nothing behind its end.
-    fn part(&self, name: &str, from: u64, count: u64) -> Result<Vec<u8>> {
-        assert!(count <= PART, "the function refuses more");
-        let file = self.files.iter().find(|(known, _)| known == name);
-        let (_, bytes) = file.ok_or_else(|| Error::new(culprit_model::ErrorCode::QueryFailed, "no such log file"))?;
-        let from = (from as usize).min(bytes.len());
-        Ok(bytes[from..(from + count as usize).min(bytes.len())].to_vec())
-    }
-
-    fn answer(&self, sql: &str) -> Result<Vec<Row>> {
-        let row = |fields: Vec<(&str, String)>| {
-            Row::from_fields(fields.into_iter().map(|(name, value)| (name.to_owned(), Some(value))))
-        };
-        if sql == ACCESS_SQL {
-            let flag = |is: bool| if is { "t".to_owned() } else { "f".to_owned() };
-            return Ok(vec![row(vec![
-                ("destinations", self.destinations.to_owned()),
-                ("writes_files", if self.writes_files { "on".into() } else { "off".into() }),
-                ("lists", flag(self.lists)),
-                ("reads_log", flag(self.reads_log)),
-                ("reads_files", flag(self.reads_files)),
-            ])]);
-        }
-        if sql.contains("OVER ()") {
-            let ending = if sql.contains("'.json'") { ".json" } else { ".csv" };
-            let of_log = self.files.iter().rev().filter(|(name, _)| name.ends_with(ending)).collect::<Vec<_>>();
-            let of_file = |(name, bytes): &&(String, Vec<u8>)| {
-                let beginning = lines_of(&STANDARD.encode(&bytes[..bytes.len().min(BEGINNING as usize)]));
-                let (size, files) = (bytes.len().to_string(), of_log.len().to_string());
-                row(vec![("name", name.clone()), ("size", size), ("files", files), ("beginning", beginning)])
-            };
-            return Ok(of_log.iter().take(FILES).map(of_file).collect());
-        }
-        if let Some(name) = sql.strip_prefix("SELECT size FROM pg_catalog.pg_ls_logdir() WHERE name = ") {
-            let name = name.trim_matches('\'').replace("''", "'");
-            let file = self.files.iter().find(|(known, _)| *known == name);
-            return Ok(file.map(|(_, bytes)| row(vec![("size", bytes.len().to_string())])).into_iter().collect());
-        }
-        let calls = sql.split("culprit.read_log(").skip(1).map(|call| {
-            let (name, rest) = call.strip_prefix('\'').unwrap().split_once("', ").unwrap();
-            let (from, rest) = rest.split_once(", ").unwrap();
-            let count = rest.split_once(')').unwrap().0;
-            self.part(&name.replace("''", "'"), from.parse().unwrap(), count.parse().unwrap())
-        });
-        let parts = calls.collect::<Result<Vec<_>>>()?;
-        assert!(!parts.is_empty(), "nobody asks this: {sql}");
-        if sql.contains("sha256") {
-            let names = (0..parts.len()).map(|index| format!("part_{index}")).collect::<Vec<_>>();
-            return Ok(vec![row(names
-                .iter()
-                .map(String::as_str)
-                .zip(parts.iter().map(|part| digest(part)))
-                .collect())]);
-        }
-        Ok(vec![row(vec![("part", lines_of(&STANDARD.encode(&parts[0])))])])
+        Self { log: LogServer::with(files), asked: Vec::new(), then: None }
     }
 }
 
-/// `encode` breaks its lines.
-fn lines_of(text: &str) -> String {
-    text.as_bytes().chunks(76).map(|line| std::str::from_utf8(line).unwrap()).collect::<Vec<_>>().join("\n")
+impl std::ops::Deref for Server {
+    type Target = LogServer;
+    fn deref(&self) -> &LogServer {
+        &self.log
+    }
+}
+
+impl std::ops::DerefMut for Server {
+    fn deref_mut(&mut self) -> &mut LogServer {
+        &mut self.log
+    }
+}
+
+/// Whether an engine knows this statement, whatever the file and the part are.
+fn is_declared(sql: &str) -> bool {
+    let shape = |sql: &str| {
+        let words = sql.split('\'').enumerate().map(|(at, part)| if at % 2 == 0 { part } else { "" });
+        words.collect::<String>().chars().filter(|one| !one.is_ascii_digit()).collect::<String>()
+    };
+    let beginning = |sql: &str| shape(sql.split(", pg_catalog.encode(pg_catalog.sha256").next().unwrap());
+    let known = statements();
+    known.iter().any(|known| beginning(known) == beginning(sql))
 }
 
 #[async_trait::async_trait]
@@ -108,9 +64,9 @@ impl QueryRead for Server {
     async fn query(&mut self, sql: &str, _: usize) -> Result<Vec<Row>> {
         self.asked.push(sql.to_owned());
         if let Some((_, change)) = self.then.take_if(|(after, _)| *after < self.asked.len()) {
-            change(&mut self.files);
+            change(&mut self.log.files);
         }
-        self.answer(sql)
+        Ok(self.log.rows(sql)?.unwrap_or_else(|| panic!("nobody asks this: {sql}")))
     }
 }
 
@@ -128,9 +84,21 @@ impl LogPositions for Kept {
 
 impl Kept {
     async fn read(&self, server: &mut Server) -> Result<FollowedLog<Box<LogFailure<NoDeadlock>>>> {
+        let budget = CollectionBudget { total_bytes: CAPTURE_BYTES, ..CollectionBudget::ordinary_read() };
+        self.read_within(server, &budget).await
+    }
+
+    async fn read_within(
+        &self,
+        server: &mut Server,
+        budget: &CollectionBudget,
+    ) -> Result<FollowedLog<Box<LogFailure<NoDeadlock>>>> {
         server.asked.clear();
-        let log = ServerLog { server: SERVER, epoch: STARTED, positions: Some(self), switch_on: SWITCH_ON };
-        let read = log.follow(server, &CollectionBudget::ordinary_read(), |row| row).await?;
+        let gaps = Gaps { switched_off, without_function };
+        let log = ServerLog { server: SERVER, epoch: STARTED, positions: Some(self), gaps };
+        let read = log.follow(server, budget, |row| row).await?;
+        assert!(server.asked.len() <= MOST_QUERIES as usize, "{:#?}", server.asked);
+        assert!(server.asked.iter().all(|asked| is_declared(asked)), "{:#?}", server.asked);
         assert!(read.range.bytes_read().is_some(), "the collector refuses {:?}", read.range);
         let source = culprit_model::StateSourceCoverage::collected("log".into(), read.rows.len() as u32);
         let left_out = Some(read.left_out.clone()).filter(|left_out| !left_out.is_empty());
@@ -211,6 +179,28 @@ async fn the_first_read_has_the_newest_entries_and_says_from_when_on() {
     assert!(read.left_out.is_empty() && read.range.from.is_none());
 }
 
+/// How many bytes the function was asked for, without the checksums, which stay on the server.
+fn sent(server: &Server) -> u64 {
+    let parts = server.asked.iter().filter(|sql| sql.ends_with("AS part"));
+    let arguments = |sql: &String| sql.split_once("read_log(").unwrap().1.split_once(')').unwrap().0.to_owned();
+    parts.map(|sql| arguments(sql).rsplit_once(", ").unwrap().1.parse::<u64>().unwrap()).sum()
+}
+
+#[tokio::test]
+async fn a_read_takes_no_more_of_the_log_than_its_budget() {
+    let total_bytes = 64 * 1024;
+    let budget = CollectionBudget { total_bytes, ..CollectionBudget::ordinary_read() };
+    let log = format!("{}{}", busy(1, 1024 * 1024), entry(2, "53200"));
+    let (kept, mut server) = (Kept::default(), Server::with(&[("a.json", &log)]));
+    let read = kept.read_within(&mut server, &budget).await.unwrap();
+    assert_eq!((minutes(&read), &read.left_out), (vec!["02".to_owned()], &skipped(None, at(1))));
+    assert!(sent(&server) <= u64::from(total_bytes / 2), "{}", sent(&server));
+    server.append("a.json", &format!("{}{}", busy(3, MOST_BEHIND + 1), entry(4, "53200")));
+    assert_eq!(minutes(&kept.read_within(&mut server, &budget).await.unwrap()), ["04"]);
+    // The end of the last read, twice, and the beginning of what it skips come on top.
+    assert!(sent(&server) <= u64::from(total_bytes / 2) + 2 * 512 + BEGINNING, "{}", sent(&server));
+}
+
 #[tokio::test]
 async fn a_log_that_grows_faster_than_a_read_goes_on_at_its_newest_entries() {
     let (kept, mut server) = (Kept::default(), Server::with(&[("a.json", &entry(1, "53200"))]));
@@ -249,7 +239,8 @@ async fn a_log_that_somebody_cut_or_deleted_goes_on_and_says_that_something_is_l
         let read = kept.read(&mut server).await.unwrap();
         assert_eq!(minutes(&read), ["05"]);
         assert_eq!(read.left_out, UnreadFiles { lost: true, ..skipped(None, at(5)) });
-        server.append(&server.files[0].0.clone(), &entry(6, "53200"));
+        let name = server.files[0].0.clone();
+        server.append(&name, &entry(6, "53200"));
         assert_eq!(minutes(&kept.read(&mut server).await.unwrap()), ["06"]);
     }
 }
@@ -288,19 +279,20 @@ async fn a_file_that_changes_while_it_is_read_gives_nothing() {
 
 #[tokio::test]
 async fn a_server_that_keeps_no_log_for_programs_or_hides_it_says_what_to_do() {
-    let refusal = |server: Server| async move {
-        let mut server = server;
+    let refusal = |log: LogServer| async move {
+        let mut server = Server { log, asked: Vec::new(), then: None };
         let error = Kept::default().read(&mut server).await.err().unwrap();
         assert_eq!(server.asked.len(), 1, "nothing else is asked");
         error.diagnostic().unwrap().refusal.clone().unwrap()
     };
-    let server = || Server::with(&[("a.json", &entry(1, "53200"))]);
-    for off in [Server { destinations: "stderr", ..server() }, Server { writes_files: false, ..server() }] {
-        let SourceRefusal::SwitchedOff { setting, .. } = refusal(off).await else { panic!("a setting is off") };
-        assert_eq!(setting, "log_destination");
+    let server = || LogServer::with(&[("a.json", &entry(1, "53200"))]);
+    for off in [LogServer { destinations: "stderr", ..server() }, LogServer { writes_files: false, ..server() }] {
+        assert_eq!(refusal(off).await, switched_off());
     }
-    assert_eq!(refusal(Server { lists: false, ..server() }).await, SourceRefusal::missing_right(LISTS_LOG));
-    assert_eq!(refusal(Server { reads_log: false, ..server() }).await, SourceRefusal::missing_right(READS_LOG));
+    assert_eq!(refusal(LogServer { lists: false, ..server() }).await, SourceRefusal::missing_right(LISTS_LOG));
+    assert_eq!(refusal(LogServer { reads_log: false, ..server() }).await, SourceRefusal::missing_right(READS_LOG));
+    let nothing = LogServer { has_function: false, reads_log: false, ..server() };
+    assert_eq!(refusal(nothing).await, without_function());
     let named = SourceRefusal::missing_right(READS_LOG);
     assert!(!serde_json::to_string(&named).unwrap().contains("pg_read_binary_file"), "we never ask for that one");
 }
@@ -351,4 +343,24 @@ async fn no_error_and_no_word_has_a_part_of_the_log() {
     server.then = Some((2, |files| files[0].1.truncate(10)));
     let error = kept.read(&mut server).await.err().unwrap();
     assert!(!format!("{error:?} {error}").contains("4111"));
+}
+
+#[test]
+fn the_guide_has_the_script_that_creates_the_function_and_the_rights_that_a_gap_names() {
+    const GUIDE: &str = include_str!("../../../../../../../docs/collector.md");
+    assert!(GUIDE.contains(&format!("```sql\n{SCRIPT}```\n")), "the guide shows another script");
+    for right in LISTS_LOG.iter().chain(READS_LOG).flat_map(|right| right.right.split(" + ")) {
+        assert!(GUIDE.contains(&format!("GRANT {right}")), "no step of the guide grants {right}");
+    }
+    assert!(SCRIPT.contains(&format!("bytes > {PART} ")), "one call gives as much as a read asks for");
+    assert!(SCRIPT.contains("SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS"));
+    let step = |statement: &str| SCRIPT.find(statement).unwrap_or_else(|| panic!("the script has no {statement}"));
+    let for_nobody = step("REVOKE EXECUTE ON FUNCTION culprit.read_log(text, bigint, integer) FROM PUBLIC;");
+    assert!(for_nobody < step("GRANT EXECUTE ON FUNCTION culprit.read_log(text, bigint, integer) TO culprit_reader;"));
+    // The login itself never gets the function of the server that opens every file, and nobody can log in as its owner.
+    step("CREATE ROLE culprit_log_owner NOLOGIN;");
+    step("ALTER FUNCTION culprit.read_log(text, bigint, integer) OWNER TO culprit_log_owner;");
+    let opens_every_file: Vec<_> =
+        SCRIPT.lines().filter(|line| line.contains("GRANT") && line.contains("pg_read_")).collect();
+    assert!(opens_every_file.iter().all(|line| line.ends_with(" TO culprit_log_owner;")), "{opens_every_file:?}");
 }
