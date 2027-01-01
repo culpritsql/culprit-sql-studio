@@ -393,20 +393,17 @@ pub fn readable_secondary_result(
         .unwrap()
     } else {
         recovery_source_read(
-            super::MssqlFact::ReadableSecondaryRecovery(Box::new(
-                MssqlReadableSecondaryRecoveryPoint {
-                    context,
-                    focus: Box::new(original.clone()),
-                    observed_at: "2020-01-01T12:00:02.5Z".into(),
-                    checked_until: "2020-01-01T12:00:05Z".into(),
-                    binding: FocusedRequestBinding::Matched,
-                    membership: FocusedRequestMembership::Observed,
-                    request_end,
-                    before: Some(Box::new(mssql_endpoint(original, false, case))),
-                    after: Some(Box::new(mssql_endpoint(original, true, case))),
-                }
-                .into(),
-            )),
+            super::MssqlFact::ReadableSecondaryRecovery(Box::new(MssqlReadableSecondaryRecoveryPoint {
+                context,
+                focus: Box::new(original.clone()),
+                observed_at: "2020-01-01T12:00:02.5Z".into(),
+                checked_until: "2020-01-01T12:00:05Z".into(),
+                binding: FocusedRequestBinding::Matched,
+                membership: FocusedRequestMembership::Observed,
+                request_end,
+                before: Some(Box::new(mssql_endpoint(original, false, case))),
+                after: Some(Box::new(mssql_endpoint(original, true, case))),
+            })),
             focus,
             |coverage| coverage,
         )

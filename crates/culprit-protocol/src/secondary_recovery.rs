@@ -1,6 +1,7 @@
 //! A recovery sample belongs to an observed read-only request on a qualified local member.
 //! Engines validate the pair of native endpoints before exposing the verified window.
 use crate::activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession};
+use crate::declared_reads::{NestedTexts, ReadRow, Shared, Texts};
 use crate::own_datasets::OwnQuestions;
 use crate::own_rows::{FactOwner, MemberReads};
 use crate::request_work::NativeRequestOrigin;
@@ -14,7 +15,7 @@ use crate::{
     TelemetryStream,
 };
 use culprit_model::{
-    ActivityKey, NativeActivityIdentity, NativeIdentity, ObservationBounds, Result,
+    ActivityKey, MeasurementScope, NativeActivityIdentity, NativeIdentity, ObservationBounds, Result,
     error_detail::DeliveryProblem,
     i18n::{Message, ReportText},
     identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
@@ -280,6 +281,31 @@ impl<Focus: RecoveryFocus, Endpoint: RecoveryEndpoint> SecondaryRecoveryPoint<Fo
                 BlockingRequestState::NotRead
             )
         )
+    }
+}
+
+/// The row is the same on every engine with such a read. Only its endpoints differ, and they hold no text.
+impl<N, L, Endpoint> ReadRow for SecondaryRecoveryPoint<ActivityRequestFocus<RequestPoint<N, L>>, Endpoint>
+where
+    N: RequestSession,
+    L: ActivityLock,
+    Endpoint: RecoveryEndpoint + 'static,
+{
+    const TEXTS: Texts<Self> = Texts::Nested(NestedTexts {
+        at: &[],
+        asked: &["focus/original/**"],
+        record: |point, fields| fields.add_request("focus/original", &*point.focus),
+        mask: |point, grammar| point.focus.original.redact_for_grammar(grammar),
+    });
+    const SHARED: Shared = Shared::Never;
+    const SCOPE: fn(&Self) -> MeasurementScope = |point| point.context.target.measurement_scope();
+
+    fn key(&self) -> Result<String> {
+        Self::key(self)
+    }
+
+    fn is_valid(&self) -> bool {
+        Self::is_valid(self)
     }
 }
 

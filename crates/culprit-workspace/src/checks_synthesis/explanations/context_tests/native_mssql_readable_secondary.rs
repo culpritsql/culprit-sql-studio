@@ -303,7 +303,7 @@ fn build_recovery_answer(
     else {
         panic!()
     };
-    Ok((answer, obs.clone(), point.0.clone()))
+    Ok((answer, obs.clone(), (**point).clone()))
 }
 
 fn resolve_episode(
