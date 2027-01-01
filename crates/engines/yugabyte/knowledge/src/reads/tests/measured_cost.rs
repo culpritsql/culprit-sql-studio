@@ -2,7 +2,7 @@
 use super::*;
 use crate::family::{
     declared::test_support::{measured, mistaken_costs, sends},
-    sql_lint::orders_by_a_constant,
+    sql_lint::{limits_without_an_order, orders_by_a_constant},
 };
 
 /// What was measured on each release. A read can send other statements to each of them.
@@ -39,6 +39,49 @@ fn no_statement_orders_its_rows_by_a_constant() {
                 assert!(!orders_by_a_constant(&sql), "{} on {}: {sql}", read.id, release.name);
             }
         }
+    }
+}
+
+/// What the query of a limit without an order says, and why nothing is missing that somebody could need.
+const ORDER_IS_NO_MATTER: &[(&str, &str)] = &[
+    (" FROM pg_inherits inh ", "a partition has one parent"),
+    (" WHERE pid=", "a process has one row"),
+    (" WHERE p.pid=", "a process builds one index at a time"),
+    ("THEN 'temp-file-", "it's no limit, but the word for one in quotes"),
+    ("SELECT query::text AS query FROM ", "entries with the same ID have the same text"),
+    (
+        "(false) s WHERE s.dbid=",
+        "the statements with the most work are chosen by a condition, and the read says how many there are",
+    ),
+];
+
+/// Above its limit, a list without an order has any rows. On a small server nobody notices.
+#[test]
+fn every_limit_has_an_order_or_a_reason() {
+    use crate::{catalog_scan, docdb, plan_capture, statements};
+    use culprit_yugabyte_portable::PROFILE;
+    let declared = DECLARED
+        .iter()
+        .flat_map(|read| RELEASES.iter().flat_map(|release| read.statements(&(PRODUCT.example)(release)).unwrap()));
+    let scan = [
+        catalog_scan::tables_sql(10),
+        catalog_scan::indexes_sql(10),
+        catalog_scan::properties_sql(10),
+        catalog_scan::sizes_sql(10),
+        docdb::database_epochs_sql(42, 10),
+        docdb::index_usage_sql(true, 10).unwrap(),
+        docdb::plan_history_sql(true, docdb::Visibility::AllStatistics, 42, 10).unwrap(),
+        docdb::resources_sql(10),
+        plan_capture::retained_plans_sql(42, false, 10, 1024).unwrap(),
+        plan_capture::stored_plan_sql(true, 42).unwrap(),
+        statements::own_statement_sql(&statements::statement_relation(true, None, &PROFILE).unwrap()),
+    ];
+    let all: Vec<_> = declared.chain(scan).collect();
+    let unordered: BTreeSet<_> = all.iter().flat_map(|sql| limits_without_an_order(sql)).collect();
+    let is_known = |query: &&&str| ORDER_IS_NO_MATTER.iter().any(|(says, _)| query.contains(says));
+    assert_eq!(unordered.iter().filter(|query| !is_known(query)).collect::<Vec<_>>(), [&""; 0]);
+    for (says, reason) in ORDER_IS_NO_MATTER {
+        assert!(unordered.iter().any(|query| query.contains(says)), "no statement needs this any more: {reason}");
     }
 }
 
