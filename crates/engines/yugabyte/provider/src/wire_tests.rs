@@ -659,7 +659,7 @@ async fn live_ysql_scan_goes_on_over_another_connection_after_a_read_that_was_st
     let provider = YugabyteProvider::new(&local()).unwrap();
     let mut session = StopsOnce {
         session: crate::read::scan(provider.connector.clone()),
-        instead_of: culprit_yugabyte_knowledge::catalog_scan::indexes_sql(),
+        instead_of: culprit_yugabyte_knowledge::catalog_scan::indexes_sql(culprit_model::limits::MAX_RESULT_ROWS),
         connections: vec![],
     };
     let scan = culprit_yugabyte_knowledge::reads::observe(

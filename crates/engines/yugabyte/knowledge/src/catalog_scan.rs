@@ -15,7 +15,7 @@ use ts_rs::TS;
 
 use crate::{
     family::{
-        catalog::{IndexRow, TableRow, USER_SCHEMA as USER_RELATIONS},
+        catalog::{IndexRow, TableRow, USER_SCHEMA as USER_RELATIONS, largest_first},
         index_builds::{ANSWER, INCOMPLETE, IndexBuild},
         index_parts::{self, MISSING},
     },
@@ -97,15 +97,24 @@ pub fn index_key_layout<'a>(
     }
 }
 
-pub fn tables_sql() -> String {
+/// How many rows a list has without its limit. Each row says it.
+pub const ALL_ROWS: &str = "all_rows";
+
+/// One whose build isn't done comes first, because nobody finds it by the size of its table. A new index has no size yet.
+fn indexes_first() -> String {
+    format!("x.indisready AND x.indisvalid,{},i.oid DESC", largest_first("t"))
+}
+
+pub fn tables_sql(limit: usize) -> String {
     format!(
-        "SELECT c.oid::text AS relation_oid, n.nspname AS schema, c.relname AS name,
+        "SELECT * FROM (SELECT c.oid::text AS relation_oid, n.nspname AS schema, c.relname AS name,
         CASE WHEN c.reltuples >= 0 THEN c.reltuples::float8 END AS rows,
         EXISTS(SELECT 1 FROM pg_index i WHERE i.indrelid=c.oid AND i.indisprimary) AS pk,
         (SELECT pn.nspname || '.' || p.relname FROM pg_inherits inh JOIN pg_class p ON p.oid=inh.inhparent
          JOIN pg_namespace pn ON pn.oid=p.relnamespace WHERE inh.inhrelid=c.oid LIMIT 1) AS parent,
-        c.relkind::text AS kind FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-        WHERE c.relkind IN ('r','p','m') AND {USER_RELATIONS} ORDER BY n.nspname,c.relname"
+        c.relkind::text AS kind,(count(*) OVER ())::text AS {ALL_ROWS} FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+        WHERE c.relkind IN ('r','p','m') AND {USER_RELATIONS} ORDER BY {} LIMIT {limit}) kept ORDER BY schema,name",
+        largest_first("c")
     )
 }
 
@@ -115,9 +124,9 @@ fn build_sql() -> String {
     format!("CASE WHEN i.relkind = 'I' AND NOT x.indisvalid THEN '{INCOMPLETE}' END")
 }
 
-pub fn indexes_sql() -> String {
-    let (build, missing_parts) = (build_sql(), index_parts::missing_sql());
-    format!("SELECT n.nspname AS schema,t.relname AS table,i.relname AS name,am.amname AS kind,
+pub fn indexes_sql(limit: usize) -> String {
+    let (build, missing_parts, first) = (build_sql(), index_parts::missing_sql(), indexes_first());
+    format!("SELECT * FROM (SELECT n.nspname AS schema,t.relname AS table,i.relname AS name,am.amname AS kind,
         i.oid::text AS index_oid,t.oid::text AS relation_oid,x.indkey::text AS key_ordinals,
         x.indisprimary AS pk,x.indisunique AS unique,x.indisready AS ready,x.indisvalid AS usable,
         {build} AS {ANSWER},{missing_parts} AS {MISSING},
@@ -134,29 +143,40 @@ pub fn indexes_sql() -> String {
           FROM generate_series(1,x.indnkeyatts) k JOIN pg_opclass opc ON opc.oid=x.indclass[k-1]
           LEFT JOIN pg_collation coll ON coll.oid=x.indcollation[k-1] ORDER BY k))::text AS opclasses,
         array_to_json(ARRAY(SELECT a.attname FROM generate_series(x.indnkeyatts+1,x.indnatts) k
-          JOIN pg_attribute a ON a.attrelid=t.oid AND a.attnum=x.indkey[k-1] ORDER BY k))::text AS included
+          JOIN pg_attribute a ON a.attrelid=t.oid AND a.attnum=x.indkey[k-1] ORDER BY k))::text AS included,
+        (count(*) OVER ())::text AS {ALL_ROWS}
         FROM pg_index x JOIN pg_class i ON i.oid=x.indexrelid JOIN pg_class t ON t.oid=x.indrelid
-        JOIN pg_namespace n ON n.oid=t.relnamespace JOIN pg_am am ON am.oid=i.relam WHERE i.relkind IN ('i','I') AND {USER_RELATIONS} ORDER BY 1,2,3")
+        JOIN pg_namespace n ON n.oid=t.relnamespace JOIN pg_am am ON am.oid=i.relam WHERE i.relkind IN ('i','I') AND {USER_RELATIONS}
+        ORDER BY {first} LIMIT {limit}) kept ORDER BY 1,2,3")
 }
 
-pub fn properties_sql() -> String {
+/// The server is asked about each of them by itself, so the limit comes before that. The rows of a table lie in its primary
+/// key, so nobody asks for that one.
+fn largest_relations(kinds: &str, limit: usize) -> String {
     format!(
-        "SELECT n.nspname AS schema,c.relname AS name,p.* FROM pg_class c
-        JOIN pg_namespace n ON n.oid=c.relnamespace CROSS JOIN LATERAL yb_table_properties(c.oid) p
-        WHERE c.relkind IN ('r','p','m','i','I') AND {USER_RELATIONS}"
+        "(SELECT c.oid,n.nspname AS schema,c.relname AS name,c.relkind AS kind,(count(*) OVER ())::text AS {ALL_ROWS}
+        FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE c.relkind IN ({kinds}) AND {USER_RELATIONS}
+          AND NOT EXISTS(SELECT 1 FROM pg_index x WHERE x.indexrelid=c.oid AND x.indisprimary)
+        ORDER BY {} LIMIT {limit}) kept",
+        largest_first("c")
+    )
+}
+
+pub fn properties_sql(limit: usize) -> String {
+    format!(
+        "SELECT kept.schema,kept.name,kept.{ALL_ROWS},p.* FROM {} CROSS JOIN LATERAL yb_table_properties(kept.oid) p",
+        largest_relations("'r','p','m','i','I'", limit)
     )
 }
 
 /// Only partitions hold rows, so nobody asks for the size of a partitioned table or its indexes.
-pub fn sizes_sql() -> String {
+pub fn sizes_sql(limit: usize) -> String {
     format!(
-        "SELECT n.nspname AS schema,c.relname AS name,c.relkind::text AS kind,
-        pg_table_size(c.oid)::float8 AS data,
-        CASE WHEN c.relkind <> 'i' THEN pg_indexes_size(c.oid)::float8 END AS indexes,
-        CASE WHEN c.relkind <> 'i' THEN pg_total_relation_size(c.oid)::float8 END AS total
-        FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-        WHERE c.relkind IN ('r','m','i') AND {USER_RELATIONS}
-          AND NOT EXISTS(SELECT 1 FROM pg_index x WHERE x.indexrelid=c.oid AND x.indisprimary)"
+        "SELECT kept.schema,kept.name,kept.{ALL_ROWS},kept.kind::text AS kind,
+        pg_table_size(kept.oid)::float8 AS data,
+        CASE WHEN kept.kind <> 'i' THEN pg_indexes_size(kept.oid)::float8 END AS indexes,
+        CASE WHEN kept.kind <> 'i' THEN pg_total_relation_size(kept.oid)::float8 END AS total FROM {}",
+        largest_relations("'r','m','i'", limit)
     )
 }
 
@@ -405,18 +425,20 @@ impl OriginalRelation {
 
     /// A node keeps no catalog of its own that a new session could use, so each row that a statement looks up by itself can
     /// cost a question to the master. With 2,000 tables, that took 12 s for the indexes, and joining whole sets takes less
-    /// than one. `all_rows` says how many the database has, also if the limit leaves out some of them.
+    /// than one. `all_rows` says how many the database has, also if the limit leaves out some of them. Nobody compares a
+    /// list that was cut with another one, so its order can follow what matters most.
     pub fn sql(self, limit: usize) -> String {
         match self {
             Self::Table => format!(
                 "SELECT c.oid::text AS native_id,n.nspname AS schema_name,c.relname AS name,c.relkind::text AS kind,
                 keys.indrelid IS NOT NULL AS has_pk,parents.partition_of,
                 c.relpersistence::text AS persistence,c.relowner::text AS owner_oid,c.reltuples::text AS row_estimate,
-                (count(*) OVER ())::text AS all_rows
+                (count(*) OVER ())::text AS {ALL_ROWS}
                 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
                 LEFT JOIN (SELECT x.indrelid FROM pg_catalog.pg_index x WHERE x.indisprimary) keys ON keys.indrelid=c.oid
                 LEFT JOIN ({PARENTS}) parents ON parents.inhrelid=c.oid
-                WHERE c.relkind IN ('r','p','m') AND {USER_SCHEMA} ORDER BY c.oid LIMIT {limit}"
+                WHERE c.relkind IN ('r','p','m') AND {USER_SCHEMA} ORDER BY {} LIMIT {limit}",
+                largest_first("c")
             ),
             Self::Index => format!(
                 "SELECT i.oid::text AS native_id,{build} AS {ANSWER},{missing_parts} AS {MISSING},
@@ -428,7 +450,7 @@ impl OriginalRelation {
                 keys.key_opclasses,parents.partition_of,
                 md5(x.indexprs::text) AS expression_md5,md5(x.indpred::text) AS predicate_md5,
                 CASE WHEN i.relkind='i' THEN pg_catalog.pg_stat_get_numscans(i.oid)::text END AS idx_scan,
-                ({COUNTED_SINCE}) AS counted_since,(count(*) OVER ())::text AS all_rows
+                ({COUNTED_SINCE}) AS counted_since,(count(*) OVER ())::text AS {ALL_ROWS}
                 FROM pg_catalog.pg_index x JOIN pg_catalog.pg_class i ON i.oid=x.indexrelid
                 JOIN pg_catalog.pg_class t ON t.oid=x.indrelid JOIN pg_catalog.pg_namespace n ON n.oid=t.relnamespace
                 JOIN pg_catalog.pg_am am ON am.oid=i.relam
@@ -444,7 +466,8 @@ impl OriginalRelation {
                           AND a.attnum > 0 AND a.attcollation <> 0
                      GROUP BY x.indexrelid) keys ON keys.indexrelid=x.indexrelid
                 LEFT JOIN ({PARENTS}) parents ON parents.inhrelid=i.oid
-                WHERE {USER_SCHEMA} ORDER BY i.oid LIMIT {limit}",
+                WHERE {USER_SCHEMA} ORDER BY {first} LIMIT {limit}",
+                first = indexes_first(),
                 build = build_sql(),
                 missing_parts = index_parts::missing_sql()
             ),
@@ -453,7 +476,7 @@ impl OriginalRelation {
 
     /// How many rows the whole list has, also if the read has only the first ones.
     pub fn all_rows(row: &impl NativeRow) -> Result<u64> {
-        Columns(row).required("all_rows")
+        Columns(row).required(ALL_ROWS)
     }
 
     pub fn decode(self, row: &impl NativeRow, database_oid: u32) -> Result<OriginalCatalogRow> {
@@ -774,7 +797,7 @@ mod tests {
 
     #[test]
     fn both_reads_of_the_indexes_compare_keys_by_all_that_orders_them() {
-        for sql in [indexes_sql(), OriginalRelation::Index.sql(10)] {
+        for sql in [indexes_sql(10), OriginalRelation::Index.sql(10)] {
             assert!(
                 sql.contains(
                     "THEN 'COLLATE ' || quote_ident(coll.collname) END, \

@@ -3,7 +3,9 @@ use crate::{
     paged_capture::PageRead,
     plan_capture::YugabytePlan,
     reads::{
-        OwnRow, READS, ash, catalog, history, index_usage, one_node, probe, resources, terminations, trust, workload,
+        OwnRow, READS, ash,
+        catalog::{self, FirstRows},
+        history, index_usage, one_node, probe, resources, terminations, trust, workload,
     },
     scan::{ScanFacts, YugabyteAcquisition, YugabyteWorkload},
     scan_sources as sources,
@@ -78,8 +80,8 @@ pub async fn observe(
     if options.collect_request_memory {
         coverage.request_memory_unavailable_in(target.owner.label());
     }
-    let mut tables = coverage.read_rows(&sources::TABLES, catalog::tables(session).await).unwrap_or_default();
-    let mut indexes = coverage.read_rows(&sources::INDEXES, catalog::indexes(session).await).unwrap_or_default();
+    let mut tables = FirstRows::told(catalog::tables(session).await, &sources::TABLES, &mut coverage);
+    let mut indexes = FirstRows::told(catalog::indexes(session).await, &sources::INDEXES, &mut coverage);
     let columns = coverage.read_bounded(&sources::COLUMNS, catalog::columns(session, &probe).await).unwrap_or_default();
     let foreign_keys =
         coverage.read_bounded(&sources::FOREIGN_KEYS, catalog::foreign_keys(session, &probe).await).unwrap_or_default();

@@ -718,7 +718,9 @@ async fn a_node_with_more_tables_than_a_capture_takes_gives_the_first_ones() {
         let mut reader = scripted(replies);
         capture.describe(&mut reader, Approval::default()).await.unwrap();
         let request = capture.request().unwrap();
-        assert!(request.sql.ends_with("ORDER BY c.oid LIMIT 3") && request.limit == 3, "{}", request.sql);
+        let largest_first = crate::family::catalog::largest_first("c");
+        assert!(request.sql.ends_with(&format!("ORDER BY {largest_first} LIMIT 3")), "{}", request.sql);
+        assert_eq!(request.limit, 3);
         let tables = (1..=rows).map(|oid| table(&oid.to_string(), all)).collect::<Vec<_>>();
         assert_eq!(capture.decode(&tables, true).unwrap().len(), rows);
         let scopes = capture.recheck(&mut reader, Approval::default()).await.unwrap().scopes;

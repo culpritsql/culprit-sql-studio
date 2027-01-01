@@ -2,10 +2,11 @@ use crate::catalog_scan;
 use crate::{reads::probe::Probe, scan_sources as sources};
 use culprit_model::catalog::{IndexStat, TableStat};
 use culprit_model::{
-    Bounded, Coverage, Result,
+    Bounded, Coverage, Result, Source,
     catalog::{ColumnInfo, ConstraintIssue, ForeignKey, Setting},
+    coverage::SourcePart,
 };
-use culprit_protocol::text_query::{QueryRead, query};
+use culprit_protocol::text_query::{QueryRead, Row, query};
 
 use crate::family::catalog::{self as family_catalog, CatalogRow, DefinitionKind, DefinitionRead, DefinitionText};
 
@@ -15,20 +16,37 @@ fn incomplete_catalog() -> culprit_model::Error {
 
 const CATALOG_ROW_LIMIT: usize = culprit_model::limits::MAX_RESULT_ROWS;
 
-pub(crate) async fn tables(client: &mut impl QueryRead) -> Result<Vec<TableStat>> {
-    query(client, &catalog_scan::tables_sql())
-        .await?
-        .iter()
-        .map(|row| catalog_scan::table(row).map_err(|_| incomplete_catalog()))
-        .collect()
+/// The first rows of a list, and how many the database has. One row more than a session takes would end its connection.
+pub struct FirstRows<T> {
+    pub rows: Vec<T>,
+    pub of: usize,
 }
 
-pub async fn indexes(client: &mut impl QueryRead) -> Result<Vec<IndexStat>> {
-    query(client, &catalog_scan::indexes_sql())
-        .await?
-        .iter()
-        .map(|row| catalog_scan::index(row).map_err(|_| incomplete_catalog()))
-        .collect()
+impl<T> FirstRows<T> {
+    fn read(rows: Vec<Row>, decode: impl Fn(Row) -> Result<T>) -> Result<Self> {
+        let all = rows.first().and_then(|row| row.string(catalog_scan::ALL_ROWS).parse().ok());
+        Ok(Self { of: all.unwrap_or(rows.len()), rows: rows.into_iter().map(decode).collect::<Result<_>>()? })
+    }
+
+    /// A row that is missing isn't gone, so the scan says how many it lacks.
+    pub(crate) fn told(list: Result<Self>, source: &Source, coverage: &mut Coverage) -> Vec<T> {
+        let of = list.as_ref().map_or(0, |list| list.of);
+        let rows = coverage.read_rows(source, list.map(|list| list.rows)).unwrap_or_default();
+        if of > rows.len() {
+            coverage.lacks(source, rows.len(), SourcePart::FirstRows { of: Some(of as u64) });
+        }
+        rows
+    }
+}
+
+pub(crate) async fn tables(client: &mut impl QueryRead) -> Result<FirstRows<TableStat>> {
+    let rows = query(client, &catalog_scan::tables_sql(CATALOG_ROW_LIMIT)).await?;
+    FirstRows::read(rows, |row| catalog_scan::table(&row).map_err(|_| incomplete_catalog()))
+}
+
+pub async fn indexes(client: &mut impl QueryRead) -> Result<FirstRows<IndexStat>> {
+    let rows = query(client, &catalog_scan::indexes_sql(CATALOG_ROW_LIMIT)).await?;
+    FirstRows::read(rows, |row| catalog_scan::index(&row).map_err(|_| incomplete_catalog()))
 }
 
 pub(crate) async fn details(
@@ -37,10 +55,11 @@ pub(crate) async fn details(
     indexes: &mut [IndexStat],
     coverage: &mut Coverage,
 ) -> catalog_scan::DocdbStorage {
-    let props = query(client, &catalog_scan::properties_sql()).await;
-    let properties = coverage.read_rows(&sources::STORAGE, props).unwrap_or_default();
-    let sizes = query(client, &catalog_scan::sizes_sql()).await;
-    let sizes = coverage.read_rows(&sources::SIZES, sizes).unwrap_or_default();
+    let mut first = async |sql: String| query(client, &sql).await.and_then(|rows| FirstRows::read(rows, Ok));
+    let properties = first(catalog_scan::properties_sql(CATALOG_ROW_LIMIT)).await;
+    let properties = FirstRows::told(properties, &sources::STORAGE, coverage);
+    let sizes = first(catalog_scan::sizes_sql(CATALOG_ROW_LIMIT)).await;
+    let sizes = FirstRows::told(sizes, &sources::SIZES, coverage);
     catalog_scan::apply_storage(tables, indexes, &properties, &sizes)
 }
 
@@ -84,7 +103,7 @@ pub(crate) async fn constraints(reader: &mut impl QueryRead, compatibility: u32)
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_protocol::text_query::Row;
+    use culprit_model::SourceState;
     use serde_json::json;
 
     struct SettingsReader(Option<Result<Vec<Row>>>);
@@ -136,6 +155,37 @@ mod tests {
         let mut reader = SettingsReader(Some(Err(CollectionStop::CancellationUnconfirmed.error())));
         let failure = settings(&mut reader, Some(node)).await.unwrap_err();
         assert_eq!(CollectionStop::from_error(&failure), CollectionStop::CancellationUnconfirmed);
+    }
+
+    struct ListReader(Vec<Row>);
+
+    #[async_trait::async_trait]
+    impl QueryRead for ListReader {
+        async fn query(&mut self, sql: &str, row_limit: usize) -> Result<Vec<Row>> {
+            assert!(sql.contains(&format!(" LIMIT {CATALOG_ROW_LIMIT}) kept")), "{sql}");
+            assert_eq!(row_limit, CATALOG_ROW_LIMIT, "one row more would end the connection");
+            Ok(std::mem::take(&mut self.0))
+        }
+    }
+
+    /// A database with more tables than a session takes used to have none in the report.
+    #[tokio::test]
+    async fn a_list_of_tables_that_was_cut_is_told_with_how_many_there_are() {
+        let table = |all: &str| {
+            let fields = [("relation_oid", "1"), ("schema", "public"), ("name", "orders"), ("pk", "t"), ("kind", "r")];
+            let fields = fields.into_iter().chain([(catalog_scan::ALL_ROWS, all)]);
+            let said = fields.map(|(name, value)| (name.to_owned(), Some(value.to_owned())));
+            Row::from_fields(said.chain(["rows", "parent"].map(|name| (name.to_owned(), None))))
+        };
+        for (all, state) in [("1", SourceState::Collected), ("12345", SourceState::Partial)] {
+            let mut coverage = Coverage::default();
+            let list = tables(&mut ListReader(vec![table(all)])).await;
+            assert_eq!(FirstRows::told(list, &sources::TABLES, &mut coverage).len(), 1);
+            let outcomes = coverage.outcomes();
+            let [outcome] = &outcomes[..] else { panic!("{outcomes:?}") };
+            assert_eq!((outcome.source.as_str(), outcome.state), (sources::TABLES.name, state));
+            assert_eq!(outcome.reason_text().is_some_and(|reason| reason.contains("12,345")), all == "12345");
+        }
     }
 
     struct ConstraintReader(Vec<Row>);
