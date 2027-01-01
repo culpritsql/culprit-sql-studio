@@ -30,14 +30,7 @@ pub fn incident_history(report: &IncidentHistoryReport) -> String {
         ));
         if let Some(recipe) = &entry.followup_recipe {
             text.push('\n');
-            text.push_str(&t!(
-                "view.incident_history.cli.recipe",
-                recipe = super::statement::preview(recipe),
-                version = entry
-                    .followup_recipe_version
-                    .map(|version| format::digits(version.to_string()))
-                    .unwrap_or_else(|| t!("ui.memory_failures.not_reported"))
-            ));
+            text.push_str(&t!("view.incident_history.cli.recipe", recipe = super::statement::preview(recipe)));
         }
         for reason in &entry.reasons {
             text.push('\n');

@@ -12,6 +12,7 @@ use culprit_model::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 
 /// A row whose read makes one mistake. `MISTAKE` says which.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -385,6 +386,26 @@ fn a_source_that_lacks_something_has_to_say_why() {
         let said = promises.broken.iter().zip(wrong).all(|(broken, start)| broken.starts_with(start));
         assert!(said && promises.broken.len() == wrong.len(), "{:?}", promises.broken);
     }
+}
+
+/// Stores and saved captures have these numbers.
+#[test]
+fn the_version_of_a_group_changes_with_every_read_that_comes_goes_or_changes() {
+    let group = [("parts", 1), ("merges", 3)];
+    assert_eq!(version_of_group(group), 568_639_052);
+    let others = [
+        vec![("parts", 2), ("merges", 3)],
+        vec![("parts", 1)],
+        vec![("parts", 1), ("merges", 3), ("replicas", 1)],
+        vec![("parts", 1), ("mutations", 3)],
+        // The sum of the versions is the same as in the group.
+        vec![("parts", 2), ("merges", 2)],
+        vec![("parts", 13)],
+        vec![],
+    ];
+    let versions: BTreeSet<_> = others.iter().map(|reads| version_of_group(reads.iter().copied())).collect();
+    assert_eq!(versions.len(), others.len());
+    assert!(!versions.contains(&version_of_group(group)) && !versions.contains(&0));
 }
 
 /// A row that everybody may see without the customer's number in it.
