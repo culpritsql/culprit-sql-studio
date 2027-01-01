@@ -185,6 +185,60 @@ async fn live_ysql_columns_that_do_not_fit_are_those_of_small_old_tables() {
     );
 }
 
+/// The report needs what is partitioned, large or too new to have a size, and each index whose build isn't done.
+#[tokio::test]
+#[ignore = "requires dev/yugabyte and CULPRIT_YSQL_TEST_PORT"]
+async fn live_ysql_lists_that_are_cut_keep_the_largest_tables_and_count_all() {
+    use culprit_yugabyte_knowledge::catalog_scan::{
+        ALL_ROWS, OriginalRelation, indexes_sql, properties_sql, sizes_sql, tables_sql,
+    };
+    let database = OwnDatabase::with(
+        "culprit_cut_lists",
+        &[
+            "CREATE TABLE small_1 (id int PRIMARY KEY, note text)",
+            "CREATE INDEX small_note ON small_1 (note)",
+            "CREATE TABLE small_2 (id int)",
+            "CREATE TABLE large (id int PRIMARY KEY, note text)",
+            "INSERT INTO large SELECT n, 'note '||n FROM generate_series(1,5000) n",
+            "CREATE INDEX large_note ON large (note)",
+            "ANALYZE large",
+            "CREATE TABLE in_parts (id int, note text) PARTITION BY RANGE (id)",
+            "CREATE TABLE part_1 PARTITION OF in_parts FOR VALUES FROM (0) TO (10)",
+            "CREATE INDEX parts_id ON ONLY in_parts (id)",
+            "CREATE TABLE newest (id int)",
+        ],
+    )
+    .await;
+    let mut scan = database.scan();
+    let mut wrong = vec![];
+    for (list, sql, limit, kept, all) in [
+        ("tables", tables_sql(3), 3, &["in_parts", "large", "newest"][..], 6),
+        ("the collector's tables", OriginalRelation::Table.sql(3), 3, &["in_parts", "large", "newest"], 6),
+        ("indexes", indexes_sql(3), 3, &["large_note", "large_pkey", "parts_id"], 5),
+        ("the collector's indexes", OriginalRelation::Index.sql(3), 3, &["large_note", "large_pkey", "parts_id"], 5),
+        ("the unfinished index", indexes_sql(1), 1, &["parts_id"], 5),
+        ("properties", properties_sql(4), 4, &["in_parts", "large", "large_note", "parts_id"], 9),
+        ("sizes", sizes_sql(2), 2, &["large", "large_note"], 7),
+    ] {
+        let rows = match scan.query(&sql, limit).await {
+            Ok(rows) => rows,
+            Err(error) => {
+                wrong.push(format!("{list}: {error:?}"));
+                break;
+            }
+        };
+        let mut names: Vec<_> = rows.iter().map(|row| row.string("name")).collect();
+        names.sort();
+        let counts: Vec<_> = rows.iter().map(|row| row.string(ALL_ROWS)).collect();
+        if names != kept || counts.iter().any(|count| *count != all.to_string()) {
+            wrong.push(format!("{list}: {names:?} of {counts:?}"));
+        }
+    }
+    assert!(!matches!(scan.close().await, SourceShutdown::Unconfirmed));
+    database.close().await;
+    assert_eq!(wrong, [""; 0]);
+}
+
 /// A session that changes the catalog of the server. When a statement fails after such a change, the server runs it again.
 struct Catalog(culprit_pgwire::ObservedSession);
 
