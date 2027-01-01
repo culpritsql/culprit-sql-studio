@@ -10,9 +10,11 @@ use culprit_protocol::text_query::{QueryRead, query, query_one};
 pub async fn collect(client: &mut impl QueryRead, version: u32, database: &str) -> (ScanOperations, Coverage) {
     let mut coverage = Coverage::default();
     let mut operations = ScanOperations::default();
-    if let Some(rows) =
-        coverage.read_rows(&crate::PostgresRead::Freeze.source(), query(client, crate::maintenance::FREEZE_SQL).await)
-    {
+    let freeze = crate::PostgresRead::Freeze.source();
+    if let Some(rows) = coverage.read_rows(&freeze, query(client, &crate::maintenance::freeze_sql()).await) {
+        if let Some(part) = crate::catalog_scan::lacks(&rows) {
+            coverage.lacks(&freeze, rows.len(), part);
+        }
         operations.freeze_ages = rows.iter().filter_map(FreezeAge::decode).collect();
     }
     let archived = query(client, &archive_query())
