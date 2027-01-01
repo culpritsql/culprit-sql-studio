@@ -224,9 +224,6 @@ const ONLY_IN_AZURE: [(&str, &str); 10] = [
 /// together itself.
 const HAS_NO_FAULT: [i64; 2] = [11_509, 11_513];
 
-/// The server describes no text that fills a temp table and then reads from it.
-const FILLS_A_TEMP_TABLE: i64 = 11_525;
-
 /// The name that the server doesn't know, if that is all that it has against a text.
 fn unknown_name(refused: &Refused) -> Option<&str> {
     const COLUMN: i64 = 207;
@@ -235,20 +232,10 @@ fn unknown_name(refused: &Refused) -> Option<&str> {
     is_about_a_name.then(|| refused.message.split('\'').nth(1)).flatten()
 }
 
-/// What the server has against a statement. It only reads the text. One that it can't describe because of a temp table really
-/// runs, with the values of its recording, and then `has_run` too.
-async fn fault(provider: &MssqlProvider, sent: &Sent) -> (Option<Refused>, bool) {
-    let refused = refused_text(provider, &sent.sql, &declared_types(&sent.parameters)).await.unwrap();
-    if refused.as_ref().is_none_or(|refused| refused.number != FILLS_A_TEMP_TABLE) {
-        return (refused, false);
-    }
-    let error = ask(provider, sent).await.err();
-    let failed = error.map(|error| {
-        let code = error.diagnostic().and_then(|diagnostic| diagnostic.native_code());
-        let number = if let Some(DatabaseCode::Number(number)) = code { number.into() } else { 0 };
-        Refused { number, message: format!("it failed when it ran: {error:?}") }
-    });
-    (failed, true)
+/// What the server has against a statement. It only reads the text. It refuses each one that fills a temp table and then reads
+/// from it, and no declared read does that.
+async fn fault(provider: &MssqlProvider, sent: &Sent) -> Option<Refused> {
+    refused_text(provider, &sent.sql, &declared_types(&sent.parameters)).await.unwrap()
 }
 
 /// No live job has what only Azure answers. The newest SQL Server can still read these texts, and finds a word in the wrong
@@ -263,21 +250,22 @@ async fn the_newest_server_can_read_the_text_of_every_declared_statement() {
         println!("release {release} doesn't know every word that Azure knows, so only release {NEWEST} is asked");
         return;
     }
-    let filled = "SELECT /* culprit */ 1/(database_id-database_id) AS number INTO #culprit_mistake FROM sys.databases; \
-                  SELECT number FROM #culprit_mistake WHERE number=@P1";
     let mistakes = [
-        ("SELECT /* culprit */ name FROM WHERE name=@P1", 156, None, false),
-        ("SELECT /* culprit */ name FROM sys.databasis WHERE name=@P1", 208, Some("sys.databasis"), false),
-        ("SELECT /* culprit */ nam FROM sys.databases WHERE name=@P1", 207, Some("nam"), false),
-        // The server only finds this one, a division by zero, when it runs the statement.
-        (filled, 8_134, None, true),
+        ("SELECT /* culprit */ name FROM WHERE name=@P1", 156, None),
+        ("SELECT /* culprit */ name FROM sys.databasis WHERE name=@P1", 208, Some("sys.databasis")),
+        ("SELECT /* culprit */ nam FROM sys.databases WHERE name=@P1", 207, Some("nam")),
+        // Many reads set rows aside in a table variable first, and a mistake behind it counts too.
+        (
+            "DECLARE /* culprit */ @set_aside TABLE(id int); INSERT @set_aside SELECT database_id FROM sys.databases; \
+             SELECT nam FROM @set_aside JOIN sys.databases ON database_id=id WHERE name=@P1",
+            207,
+            Some("nam"),
+        ),
     ];
-    for (text, number, name, runs) in mistakes {
+    for (text, number, name) in mistakes {
         let sent = Sent { sql: text.into(), parameters: vec![SqlParameter::NullText], row_limits: vec![1] };
-        let (refused, has_run) = fault(&provider, &sent).await;
-        let refused = refused.expect(text);
-        let found = (refused.number, unknown_name(&refused), has_run);
-        assert_eq!(found, (number, name, runs), "{text}: {}", refused.message);
+        let refused = fault(&provider, &sent).await.expect(text);
+        assert_eq!((refused.number, unknown_name(&refused)), (number, name), "{text}: {}", refused.message);
     }
     let Statements { sent, mut wrong } = statements_for_everybody().await;
     let mut texts = BTreeMap::<_, (&Sent, BTreeSet<&str>)>::new();
@@ -287,9 +275,8 @@ async fn the_newest_server_can_read_the_text_of_every_declared_statement() {
     }
     let answers = stream::iter(texts.values()).map(|(sent, _)| fault(&provider, sent));
     let answers = answers.buffered(AT_ONCE).collect::<Vec<_>>().await;
-    let (mut needed, mut has_run) = (BTreeSet::new(), 0);
-    for (((text, types), (_, reads)), (refused, runs)) in texts.iter().zip(answers) {
-        has_run += usize::from(runs);
+    let mut needed = BTreeSet::new();
+    for (((text, types), (_, reads)), refused) in texts.iter().zip(answers) {
         let Some(refused) = refused else { continue };
         let name = unknown_name(&refused);
         if let Some((name, _)) = ONLY_IN_AZURE.iter().find(|(known, _)| Some(*known) == name) {
@@ -298,12 +285,11 @@ async fn the_newest_server_can_read_the_text_of_every_declared_statement() {
             wrong.push(format!("{reads:?}: {}: {}\n{text}\nwith {types}", refused.number, refused.message));
         }
     }
-    println!("release {release} read {} texts and ran {has_run} of them", texts.len());
+    println!("release {release} read {} texts", texts.len());
     assert!(!texts.is_empty() && wrong.is_empty(), "{} failed:\n\n{}", wrong.len(), wrong.join("\n\n"));
     for (name, why) in &ONLY_IN_AZURE {
         assert!(needed.contains(name), "no text is refused for {name} now, so the reason isn't needed: {why}");
     }
-    assert!(has_run > 0, "no text fills a temp table now, so this test needs to run none");
 }
 
 /// Nothing excuses a text that the server can't read, or a name in it that the server doesn't know.

@@ -88,54 +88,27 @@ ORDER BY fk.parent_object_id,fk.object_id OPTION(MAXDOP 1)
 "#
     )
 }
-pub const CATALOG_CHANGED: &str = "culprit_statistics_catalog_changed";
-// Limit the statistics themselves. A table may have no statistics or many of them.
 /// A readable replica makes temporary statistics when it needs newer ones. SQL Server keeps them itself, a restart
 /// removes them, and nobody can update them, so they aren't in the list.
 /// https://learn.microsoft.com/sql/relational-databases/statistics/statistics#statistics-options
-fn statistics_metadata(window: CatalogWindow) -> String {
-    let predicate = window.objects("AND", "t.object_id") + &window.objects("AND", "st.object_id");
+///
+/// The properties are read right after their name, so nothing else can get its number in between.
+///
+/// `@listed` has the tables.
+pub(crate) fn statistics(display_updated: &str) -> String {
     format!(
-        r#"
-SELECT TOP (@P1) t.object_id,t.create_date,t.name AS table_name,s.name AS schema_name,t.is_memory_optimized,
- st.stats_id,st.name AS stats_name,st.auto_created,st.user_created,st.no_recompute
-FROM sys.tables t JOIN sys.schemas s ON s.schema_id=t.schema_id
-JOIN sys.stats st ON st.object_id=t.object_id
-WHERE t.is_ms_shipped=0 AND st.is_temporary=0 {predicate} ORDER BY t.object_id,st.stats_id"#
-    )
-}
-
-pub(crate) fn statistics(display_updated: &str, window: CatalogWindow) -> String {
-    let metadata = statistics_metadata(window);
-    format!(
-        r#"
-SELECT object_id,create_date,table_name,schema_name,is_memory_optimized,
- stats_id,stats_name,auto_created,user_created,no_recompute
-INTO #culprit_stats FROM ({metadata}) visible OPTION(MAXDOP 1);
-
-SELECT DB_ID() AS database_id,t.object_id,
+        r#"SELECT TOP (@P1) DB_ID() AS database_id,t.object_id,
  CONVERT(varchar(40),t.create_date,126) AS created_without_offset,
- t.schema_name,t.table_name,t.stats_id,t.stats_name,
- t.auto_created,t.user_created,t.no_recompute,t.is_memory_optimized,
+ s.name AS schema_name,t.name AS table_name,st.stats_id,st.name AS stats_name,
+ st.auto_created,st.user_created,st.no_recompute,t.is_memory_optimized,
  CASE WHEN sp.stats_id IS NULL THEN 0 ELSE 1 END AS properties_available,
  CONVERT(varchar(40),sp.last_updated,126) AS last_updated_without_offset,
  {display_updated} AS display_updated_at,
  sp.rows,sp.rows_sampled,sp.steps,sp.unfiltered_rows,sp.modification_counter
-FROM #culprit_stats t
-OUTER APPLY sys.dm_db_stats_properties(t.object_id,t.stats_id) sp
-ORDER BY t.object_id,t.stats_id OPTION(MAXDOP 1);
-
-IF EXISTS(SELECT 1 FROM #culprit_stats staged FULL JOIN ({metadata}) live
- ON live.object_id=staged.object_id AND live.stats_id=staged.stats_id
- WHERE live.object_id IS NULL OR staged.object_id IS NULL OR live.create_date<>staged.create_date
- OR CONVERT(varbinary(256),live.table_name)<>CONVERT(varbinary(256),staged.table_name)
- OR CONVERT(varbinary(256),live.schema_name)<>CONVERT(varbinary(256),staged.schema_name)
- OR CONVERT(varbinary(256),live.stats_name)<>CONVERT(varbinary(256),staged.stats_name)
- OR live.auto_created<>staged.auto_created OR live.user_created<>staged.user_created
- OR live.no_recompute<>staged.no_recompute OR live.is_memory_optimized<>staged.is_memory_optimized)
- THROW 51000,N'{CATALOG_CHANGED}',1;
-DROP TABLE #culprit_stats;
-"#
+FROM @listed k JOIN sys.tables t ON t.object_id=k.object_id JOIN sys.schemas s ON s.schema_id=t.schema_id
+JOIN sys.stats st ON st.object_id=k.object_id AND st.is_temporary=0
+OUTER APPLY sys.dm_db_stats_properties(st.object_id,st.stats_id) sp
+ORDER BY k.object_id {BY_NUMBER}"#
     )
 }
 

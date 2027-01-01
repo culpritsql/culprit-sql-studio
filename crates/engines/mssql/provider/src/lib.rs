@@ -104,6 +104,7 @@ pub mod sources;
 pub(crate) use culprit_mssql_knowledge::sql_time;
 mod statement;
 mod statement_origin;
+#[cfg(any(test, feature = "native-test-support"))]
 mod statistics;
 mod stop;
 mod storage_io;

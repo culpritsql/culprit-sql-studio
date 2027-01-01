@@ -1,9 +1,9 @@
 //! The same native statistics rows feed app maintenance checks and background observations.
 use super::capture::{CatalogRecipe, ObjectsOf, statements};
 use crate::capture_recipes::{CaptureLimit, limits};
-use crate::catalog::EDITIONS;
 use crate::catalog::sql::CatalogWindow;
 use crate::catalog::statistics::MssqlStatisticsSnapshot;
+use crate::catalog::{EDITIONS, set_aside};
 use crate::dataset::DatabaseAnalysis;
 use crate::reads::{
     Cost, DatasetRead, DeclaredRecipe, OnStandby, Process, ReadId, ReadRow, Recipe, Repeats, Saved, Shared, Texts,
@@ -19,7 +19,6 @@ use culprit_protocol::{CollectionBudget, RecipePurpose, recipes::RecipeSubject, 
 use {super::capture::fixture::recording, crate::reads::Answers};
 
 pub const APPLICATION_STATISTICS: usize = 10_000;
-pub use crate::catalog::sql::CATALOG_CHANGED;
 
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
@@ -29,7 +28,8 @@ pub fn select_sql() -> String {
 }
 
 pub(crate) fn window_sql(window: CatalogWindow) -> String {
-    crate::catalog::sql::statistics(&crate::sql_time::utc_local_iso("sp.last_updated"), window)
+    let statement = crate::catalog::sql::statistics(&crate::sql_time::utc_local_iso("sp.last_updated"));
+    [set_aside::objects(ObjectsOf::TABLES.types, window), statement].concat()
 }
 
 pub struct StatisticsRead {
@@ -54,7 +54,7 @@ pub struct Statistics;
 impl DeclaredRecipe for Statistics {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.statistics"),
-        version: 4,
+        version: 5,
         purpose: RecipePurpose::Baseline,
         subjects: &[RecipeSubject::Database],
         editions: EDITIONS,

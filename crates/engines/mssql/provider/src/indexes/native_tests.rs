@@ -187,7 +187,7 @@ async fn read(
         };
         let before = reader.queries();
         let metadata = if stream {
-            let layout = Layout::read(&mut *reader, IndexState::CatalogSize, MAX_CATALOG_EXPRESSION_BYTES).await?;
+            let layout = Layout::read(&mut reader, IndexState::CatalogSize, MAX_CATALOG_EXPRESSION_BYTES).await?;
             reader
                 .begin_stream(
                     &select_sql(&layout),

@@ -129,7 +129,7 @@ fn a_part_limits_each_view_that_has_rows_about_all_tables() {
     let views: [(Listed, &[&str]); 4] = [
         (tables(), &["o.object_id", "p.object_id", "cp.object_id", "r.object_id"]),
         (indexes(), &["o.object_id", "p.object_id", "cp.object_id", "us.object_id"]),
-        (statistics, &["t.object_id", "st.object_id"]),
+        (statistics, &["o.object_id"]),
         (columns, &["t.object_id", "c.object_id"]),
     ];
     for (read, fields) in views {

@@ -37,6 +37,15 @@ async fn shared_rows_preserve_exact_counts_native_time_and_missing_properties() 
     assert!(app.statistics[1].modifications.is_none());
     assert_eq!(app.statistics[0].last_updated.as_deref(), Some("2026-11-10T05:00:10Z"));
 }
+/// A look at the names before the properties and another one after them would double the work.
+#[test]
+fn the_names_and_the_properties_come_from_one_look() {
+    let sql = select_sql();
+    for view in ["sys.stats ", "sys.tables ", "sys.dm_db_stats_properties("] {
+        assert_eq!(sql.matches(view).count(), 1, "{view}");
+    }
+    assert!(sql.contains("st.is_temporary=0") && !sql.contains("#culprit"));
+}
 #[test]
 fn absent_or_invalid_properties_do_not_become_zero_or_an_epoch() {
     let empty = MssqlStatisticsSnapshot::decode(&unavailable()).unwrap();
