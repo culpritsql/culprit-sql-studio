@@ -1290,6 +1290,8 @@ def main():
         parser.error(f"no such state: {', '.join(sorted(unknown))}")
     if chosen.states and chosen.polled == "server":
         parser.error("the shortages are measured with the poll of a database")
+    if chosen.reads and {REPLICAS, ON_A_COPY} <= set(chosen.reads.split(",")):
+        parser.error(f"{REPLICAS} and {ON_A_COPY} need a server each, because both put the measured database into a group: measure them one after the other")
     resource.setrlimit(resource.RLIMIT_NOFILE, (4096, resource.getrlimit(resource.RLIMIT_NOFILE)[1]))
     harness = chosen.harness or built(["test", "--locked", "-p", "culprit-provider-roster", "--lib", "--no-run"])
     program = chosen.sessions or built(["build", "--locked", "-p", "culprit-mssql-provider", "--example", "mssql_workload"])

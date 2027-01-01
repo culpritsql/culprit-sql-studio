@@ -1,6 +1,6 @@
 """SQL Server readiness, container ownership and the recorded numbers, without a database or Docker."""
 
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
 import os
@@ -76,6 +76,28 @@ class MeasurementServer(unittest.TestCase):
         with costs.Server("existing", costs.IMAGE):
             self.assertEqual(self.removed(), [])
         self.assertEqual(self.removed(), [])
+
+
+class ReadsOfReplicas(unittest.TestCase):
+    def refused(self, *reads):
+        """What the script says to this choice, and that it built and started nothing for it."""
+        said = io.StringIO()
+        with (patch("sys.argv", ["measure", "unused.json", "--reads", ",".join(reads)]), patch.object(costs, "built") as built,
+              patch.object(costs.resource, "setrlimit"), patch.object(costs.subprocess, "run", side_effect=ChildProcessError) as run,
+              redirect_stderr(said)):
+            try:
+                costs.main()
+            except SystemExit:
+                built.assert_not_called()
+                run.assert_not_called()
+                return said.getvalue()
+            except ChildProcessError:
+                return None
+
+    def test_the_two_reads_that_put_the_database_into_a_group_get_a_server_each(self):
+        self.assertIn("measure them one after the other", self.refused("mssql.tables", costs.REPLICAS, costs.ON_A_COPY))
+        for alone in (costs.REPLICAS, costs.ON_A_COPY):
+            self.assertIsNone(self.refused(alone, "mssql.tables"))
 
 
 class LostConnections(unittest.TestCase):
