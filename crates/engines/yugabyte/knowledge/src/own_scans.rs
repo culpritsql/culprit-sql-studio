@@ -27,6 +27,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     DatasetFields::{self, *},
+    declared_reads::CheckedRows,
     own_rows::RowSource,
     saved_scan::{
         CaptureSubject, OnlyLive, RowUse, RowsBySource, SavedCapture, SavedIndexReads, SavedRow, SavedScans,
@@ -40,24 +41,27 @@ use std::{collections::BTreeSet, convert::Infallible};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NodeAnalysis {
     Operational,
+    /// A check looks at each row as it is, and a scan asks the read itself.
+    TheRowItself(CheckedRows),
 }
 
 /// What the read says that fills this collection.
 fn of_the_table<Read, Source, Row>(collection: Collection) -> ScanAnswer<YugabyteFact<Read>, Source, Row>
 where
-    Read: 'static,
+    Read: Clone + 'static,
     Source: RowSource<Row> + 'static,
     Row: OwnRow + SavedRow + 'static,
 {
     let Some(read) = reads::Read::that_fills(collection) else { return ScanUse::NotCollected };
     (read.read_by)().map(|analysis| match analysis {
         NodeAnalysis::Operational => ScanRead::Rows(operational),
+        NodeAnalysis::TheRowItself(rows) => ScanRead::themselves(rows),
     })
 }
 
 impl<Read, Source, Row> SavedScans<Source, Row> for YugabyteFact<Read>
 where
-    Read: 'static,
+    Read: Clone + 'static,
     Source: RowSource<Row> + 'static,
     Row: OwnRow + SavedRow + 'static,
 {
@@ -104,6 +108,10 @@ where
         match source {
             SavedSource::Snapshot(Operational) => {
                 rows_by_source(OperationalRead::ALL.iter().map(|read| read.source()), DECIDED)
+            }
+            // Its one source has the answer of its dataset.
+            SavedSource::Snapshot(Native(dataset)) => {
+                rows_by_source(dataset.read().declared.sources.iter().copied(), &[])
             }
             _ => RowsBySource::new(),
         }

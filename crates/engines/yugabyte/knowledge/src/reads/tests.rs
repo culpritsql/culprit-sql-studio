@@ -199,7 +199,8 @@ fn servers() -> [Row; 4] {
 async fn play(read: &'static Read, server: &Row, budget: &CollectionBudget) -> (Session, Result<()>) {
     let mut recordings = (read.recordings)();
     if let Form::Pages(Pages::List(list)) = read.form
-        && let WithoutRows::MaybeNotKept(kept) = list.without_rows {
+        && let WithoutRows::MaybeNotKept(kept) = list.without_rows
+    {
         // Without rows it asks whether the server keeps any.
         recordings.push(Answers::default().to([kept.sql], [row(&[])]).to([""], []));
     }
@@ -464,7 +465,7 @@ fn a_row_names_the_right_that_opens_what_its_statements_read() {
 #[ts_rs::writer]
 #[test]
 fn a_row_declares_every_place_that_can_hold_a_text_of_the_customer() {
-    use crate::{maintenance_progress::YsqlMaintenanceProgressObservation, operational::YsqlTerminationObservation};
+    use crate::{evidence::YsqlTerminationObservation, maintenance_progress::YsqlMaintenanceProgressObservation};
     use culprit_protocol::declared_reads::test_support::contracts::says_what_it_masks;
     macro_rules! rows {
         (

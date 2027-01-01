@@ -26,7 +26,7 @@ family-knowledge = { package = "culprit-postgres-family-knowledge", path = "../.
 culprit-check-kit = { workspace = true, features = ["test-support"] }
 culprit-protocol = { workspace = true, features = ["native-test-support"] }
 family-knowledge = { package = "culprit-postgres-family-knowledge", path = "../../postgres-family/knowledge", features = ["native-test-support"] }
-tokio.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
 
 [features]
 # What the tests of other packages need from this one.
