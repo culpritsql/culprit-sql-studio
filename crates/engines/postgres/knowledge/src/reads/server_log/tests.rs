@@ -5,7 +5,7 @@ use crate::{
 };
 use culprit_protocol::text_query::Row;
 
-/// A server with one error in its log. After so many looks at its identity, a pooler leads to another one.
+/// A server with two errors in its log. After so many looks at its identity, a pooler leads to another one.
 struct Pooled {
     answers: Answers,
     same_until: u32,
@@ -33,7 +33,7 @@ async fn a_read_counts_only_if_the_same_server_answers_at_its_end() {
         let read = capture(&mut pooled, ("127.0.0.1", 5432), &LIMIT, None, None).await;
         assert_eq!(pooled.looks, 2);
         match read {
-            Ok(read) => assert!(counts && read.log.rows.len() == 1),
+            Ok(read) => assert!(counts && read.log.rows.len() == 2),
             Err(error) => assert!(!counts && error.code == CollectionStop::SourceChanged.error().code, "{error:?}"),
         }
     }

@@ -84,7 +84,7 @@ async fn a_file_that_goes_or_is_overwritten_before_its_end_is_said_once() {
     let later = line_at("53300", "2026-11-28 03:00:00.000 UTC");
     fs::write(fixture.path("log").join("a.json"), &later).unwrap();
     let (rows, left_out, end) = read(&fixture, &mut outbox).await;
-    assert_eq!((rows, left_out, end.segment, end.sealed), (0, lost, 0, true));
+    assert_eq!((rows, left_out, end.segment, end.sealed), (0, lost.clone(), 0, true));
     let (rows, left_out, end) = read(&fixture, &mut outbox).await;
     assert_eq!((rows, left_out, end.segment), (1, NONE, 1));
 

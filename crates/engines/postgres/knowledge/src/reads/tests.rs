@@ -121,7 +121,7 @@ impl Host {
             reads_files: self.second,
             has_function: !self.second,
             reads_log: !self.second,
-            ..LogServer::with(&[("postgresql.json", &server_log::recorded_entry()), ("postgresql.csv", CSV)])
+            ..LogServer::with(&[("postgresql.json", &server_log::recorded_log()), ("postgresql.csv", CSV)])
         }
     }
 

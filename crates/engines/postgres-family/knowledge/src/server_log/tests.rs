@@ -1,7 +1,7 @@
 use super::words::{incident_weight, recorded_failure};
 use super::*;
 use culprit_model::{
-    EngineId, GrammarProfile, Result,
+    EngineId, GrammarProfile, MeasurementScope, Result, SharedResourceKind,
     coverage::UnreadFiles,
     error_detail::CollectionStop,
     i18n::Message,
@@ -16,12 +16,14 @@ use culprit_yugabyte_portable::{ID, PRIMARY_PRODUCT, PROFILE};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-/// An engine whose log says nothing about a deadlock beside its code.
+/// An engine whose nodes write a log each, which says nothing about a deadlock beside its code.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = EngineId, fixed = ID)]
 pub(super) struct NoDeadlock {}
 
 impl OwnDeadlock for NoDeadlock {
+    const LOGGED_BY: SharedResourceKind = SharedResourceKind::Node;
+
     fn product() -> &'static str {
         PRIMARY_PRODUCT.label
     }
@@ -952,4 +954,22 @@ fn a_shared_failure_names_its_client_and_leaves_out_the_values_and_the_free_text
     for absent in ["message", "detail", "context", "connection_from", "remote_port"] {
         assert!(json.get(absent).is_none(), "{absent} is not an export field");
     }
+}
+
+/// The table of an engine gets these answers from the row itself.
+#[test]
+fn a_row_of_a_read_is_about_who_writes_the_log_and_hides_the_values_of_its_statement() {
+    use culprit_protocol::{DefinitionFields, declared_reads::AnyRow};
+    let mut failure = observation();
+    failure.statement = DefinitionPayload::from_redacted_text("SELECT 'private-token' FROM items".into());
+    let row: &mut dyn AnyRow = &mut failure;
+    assert_eq!(row.scope(), MeasurementScope::Node);
+    assert!(row.is_valid_row());
+    assert_eq!(row.row_key().unwrap(), observation().key().unwrap());
+    let mut fields = DefinitionFields::new("");
+    row.record_texts(&mut fields);
+    let places: Vec<_> = fields.into_references().into_iter().map(|at| at.pointer.to_string()).collect();
+    assert_eq!((places, row.places()), (vec!["/statement".to_owned()], vec!["statement"]));
+    row.mask_texts(PROFILE.grammar());
+    assert!(!serde_json::to_string(&failure).unwrap().contains("private-token"));
 }

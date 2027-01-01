@@ -92,7 +92,8 @@ macro_rules! every_read {
                     => TimescaleJobState(crate::timescale::jobs::evidence::TimescaleJobState),
                     TimescaleJobRun(crate::timescale::jobs::evidence::TimescaleJobRun),
                     TimescaleContinuousAggregate(crate::timescale::jobs::evidence::TimescaleContinuousAggregate);
-                NativeFailures = crate::reads::server_log::NativeFailures;
+                NativeFailures = crate::reads::server_log::NativeFailures
+                    => PostgresLog(crate::native_failures::PostgresLogFailureObservation);
                 MaintenanceProgress = crate::reads::progress::MaintenanceProgress
                     => MaintenanceProgress(crate::maintenance_progress::PostgresMaintenanceProgressObservation);
                 CurrentRequestWork = crate::reads::progress::CurrentRequestWork
