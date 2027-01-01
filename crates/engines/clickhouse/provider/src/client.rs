@@ -2,7 +2,7 @@
 //! proof the source starts no more. Statements may overlap, except in one HTTP session.
 use culprit_clickhouse_knowledge::{
     lost_read,
-    reads::{Parameters, Reach, Session, can_give_up_a_lock, invalid_response},
+    reads::{Parameters, Reach, ScanSession, Session, can_give_up_a_lock, invalid_response},
 };
 use culprit_model::{
     Engine, Error, ErrorCode, Result, Secret,
@@ -478,6 +478,16 @@ impl Session for Client {
     async fn query(&self, sql: &'static str, parameters: Parameters, reach: Reach) -> Result<Vec<u8>> {
         let client = Self { reach: Some(reach), ..self.clone() };
         client.dispatch(sql.into(), parameters, QueryOutput::Native).await
+    }
+}
+
+impl ScanSession for Client {
+    fn within(&self, time: Duration) -> Self {
+        let budget = CollectionBudget {
+            total_timeout_ms: u32::try_from(time.as_millis()).unwrap_or(u32::MAX),
+            ..Default::default()
+        };
+        Self { time: Some(ReadTime::new(&budget, self.sessions.clone())), ..self.clone() }
     }
 }
 
@@ -1023,6 +1033,22 @@ mod failure_tests {
             assert_eq!((sessions.opening, sessions.known.len()), (0, 0));
         }
         tokio::task::spawn_blocking(move || closed_without_a_request(&server, 2)).await.unwrap();
+    }
+
+    /// The reads that a scan asks for its checks have one limit together, and none of them starts after it.
+    #[tokio::test]
+    async fn statements_with_one_time_together_end_with_it() {
+        let (_server, client, _) = silent_server().await;
+        let began = std::time::Instant::now();
+        let limited = client.within(Duration::from_millis(300));
+        let mut stops = vec![];
+        for _ in 0..3 {
+            let error = limited.dispatch("SELECT 1".into(), vec![], QueryOutput::Native).await.unwrap_err();
+            stops.push(CollectionStop::from_error(&error));
+        }
+        assert_eq!(stops, [CollectionStop::NoConnection, CollectionStop::TimedOut, CollectionStop::TimedOut]);
+        assert!(began.elapsed() < STATEMENT_TIMEOUT, "each of them alone may take longer");
+        assert_eq!(client.shutdown(), SourceShutdown::Quiescent);
     }
 
     #[tokio::test]

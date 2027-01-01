@@ -14,8 +14,7 @@ use crate::reads::{
     instant, shown,
 };
 use culprit_model::{
-    DatabaseIdentity, Result, SharedResourceIdentity, SourceState, StateSourceCoverage,
-    coverage::{HiddenRows, SourcePart, WhyPartial},
+    DatabaseIdentity, Result, SharedResourceIdentity, SourceState, StateSourceCoverage, coverage::HiddenRows,
     error::Held,
 };
 use culprit_protocol::{CollectionBudget, CollectionStop, CollectionTarget, SourcePartition, SourceShutdown};
@@ -160,19 +159,18 @@ impl<S: Session> CaptureReader<S> {
                 // A row limit says that the log has too much, so it isn't the reason when nobody asked for an explanation.
                 _ if most == 0 && saved.turn == Turn::Last => Err(Availability::Skipped(CollectionStop::QueryLimit)),
                 _ if most == 0 => Err(Availability::Skipped(CollectionStop::RowLimit)),
-                Question::Skipped(stop) => Err(Availability::Skipped(*stop)),
-                Question::NotAsked => continue,
-                Question::About { time, is_all } => {
-                    sent += 1;
-                    // A second try can't take away what the later reads need.
-                    self.effort.kept = later.len().min(room.saturating_sub(sent)) as u32 + last;
-                    let answer = saved.capture(&self.client, asked, time, most, &mut self.effort).await;
-                    self.settled(&saved.read, answer)?.map(|mut rows| {
-                        if !is_all {
-                            rows.part.get_or_insert(SourcePart::Because(WhyPartial::OnlyAsked));
-                        }
-                        rows
-                    })
+                question => {
+                    if matches!(question, Question::About { .. }) {
+                        sent += 1;
+                        // A second try can't take away what the later reads need.
+                        self.effort.kept = later.len().min(room.saturating_sub(sent)) as u32 + last;
+                    }
+                    let answer = saved.ask(&self.client, asked, question, most, &mut self.effort).await;
+                    match self.settled(&saved.read, answer)? {
+                        Ok(None) => continue,
+                        Ok(Some(answer)) => answer.map_err(Availability::Skipped),
+                        Err(reason) => Err(reason),
+                    }
                 }
             };
             lists.push(List { read: &saved.read, rows });
@@ -198,10 +196,10 @@ impl<S: Session> CaptureReader<S> {
         Ok(out)
     }
 
-    /// Why a list isn't there, if the capture can go on without it.
-    fn settled(&self, read: &Read, answer: Result<CapturedRows>) -> Result<RowsOrReason> {
+    /// Why a read has no answer, if the capture can go on without it.
+    fn settled<T>(&self, read: &Read, answer: Result<T>) -> Result<std::result::Result<T, Availability>> {
         match answer {
-            Ok(list) => Ok(Ok(list)),
+            Ok(answer) => Ok(Ok(answer)),
             Err(error) => Availability::settled_failure(self.client.shutdown(), &error, read).map(Err).ok_or(error),
         }
     }

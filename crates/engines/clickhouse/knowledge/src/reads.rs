@@ -239,6 +239,12 @@ pub trait Session: Sync {
     ) -> impl Future<Output = Result<Vec<u8>>> + Send;
 }
 
+/// The session of a scan, which can give some of its statements one time together.
+pub trait ScanSession: Session + Sized {
+    /// The same session. All its statements together end after so long, and the first one starts the clock.
+    fn within(&self, time: std::time::Duration) -> Self;
+}
+
 pub fn decode_response<T: DeserializeOwned>(bytes: &[u8]) -> Result<Vec<T>> {
     #[derive(Deserialize)]
     struct Response<T> {

@@ -1,10 +1,8 @@
 //! Join ClickHouse's native facts and the resources of its statements to the snapshot of a finished scan.
-use culprit_clickhouse_knowledge::evidence::{
-    CapturedWorkload, ClickHouseAcquisition, ClickHouseObservation, ClickhouseFact, SCAN_OBSERVATION_SOURCE,
-};
+use culprit_clickhouse_knowledge::evidence::{CapturedWorkload, ClickHouseAcquisition, ClickhouseFact};
 use culprit_core::{Observation, ObservationBody, Snapshot, SnapshotAcquisition, SnapshotNative, WorkloadNative};
 use culprit_model::{error::Result, snapshot::SnapshotBase};
-use culprit_protocol::saved_scan::MeasuredWorkload;
+use culprit_protocol::saved_scan::{MeasuredWorkload, ObservedFact};
 
 pub(crate) fn bind(input: ClickHouseAcquisition) -> Result<SnapshotAcquisition> {
     let (base, workload, observations) = input.into_parts();
@@ -26,13 +24,14 @@ pub(crate) fn bind(input: ClickHouseAcquisition) -> Result<SnapshotAcquisition> 
     Snapshot::from_parts(SnapshotBase::assemble(fields, Default::default())?, native).map(SnapshotAcquisition::from)
 }
 
-fn observed(point: ClickHouseObservation) -> Observation {
-    let fact = ClickhouseFact::Observation(Box::new(point));
-    Observation::server(SCAN_OBSERVATION_SOURCE, ObservationBody::Engine(fact.into()))
+fn observed(seen: ObservedFact<ClickhouseFact>) -> Observation {
+    Observation::new(seen.source, seen.scope, ObservationBody::Engine(seen.fact.into()))
 }
 
 #[cfg(test)]
-pub(crate) fn observations(scan: &culprit_core::SnapshotDraft) -> impl Iterator<Item = &ClickHouseObservation> {
+pub(crate) fn observations(
+    scan: &culprit_core::SnapshotDraft,
+) -> impl Iterator<Item = &culprit_clickhouse_knowledge::evidence::ClickHouseObservation> {
     use culprit_protocol::own_rows::Lends;
     scan.observations.iter().filter_map(|row| Lends::<ClickhouseFact>::lend(row)?.observation())
 }

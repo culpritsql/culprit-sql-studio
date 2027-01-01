@@ -2,17 +2,17 @@
 
 use culprit_check_kit::storage::storage_rows;
 use culprit_model::{
-    Capability, MeasurementScope, NativeQueryIdentity, Result, Source as DeclaredSource, SourceOutcome,
-    StateSourceCoverage, UtcInstant, coverage::read_outcome, derived_diagnosis::EvidenceUse,
-    error_detail::DeliveryProblem, locate_error,
+    Capability, NativeQueryIdentity, Result, Source as DeclaredSource, SourceOutcome, StateSourceCoverage, UtcInstant,
+    coverage::read_outcome, derived_diagnosis::EvidenceUse, error_detail::DeliveryProblem, locate_error,
 };
 use culprit_protocol::{
     DatasetFields::{self, *},
+    declared_reads::CheckedRows,
     own_rows::{Lends, RowSource, StoredRow},
     saved_catalog::NoSavedCatalog,
     saved_scan::{
-        CaptureSubject, LoggedWork, ObservedFact, OnlyLive, OwnParts, RowsBySource, SavedCapture, SavedIndexReads,
-        SavedScans, SavedSource, ScanAnswer, ScanParts, ScanRead, ScanSources, ScanUse, StatementRow,
+        CaptureSubject, LoggedWork, OnlyLive, OwnParts, RowsBySource, SavedCapture, SavedIndexReads, SavedScans,
+        SavedSource, ScanAnswer, ScanParts, ScanRead, ScanSources, ScanUse, StatementRow,
     },
 };
 use std::convert::Infallible;
@@ -20,7 +20,7 @@ use std::convert::Infallible;
 use crate::{
     evidence::{
         CapturedWorkload, ClickHouseActivityMinute, ClickHouseObservation, ClickHouseQueryFamily,
-        ClickHouseQueryResources, ClickhouseFact, SCAN_OBSERVATION_SOURCE,
+        ClickHouseQueryResources, ClickhouseFact,
     },
     logged_hours::logged_work,
     own_rows::described,
@@ -146,8 +146,8 @@ fn system_tables<Source: RowSource<Row>, Row: StoredRow + Lends<ClickhouseFact>>
     parts.workload = workload.map(CapturedWorkload::into_positioned).transpose()?;
     let (mut families, mut logged) = (Vec::new(), Vec::new());
     for (point, &(row, saved)) in points.iter().zip(&capture.rows) {
-        let checked = checked_subject(saved.sample().source.as_str(), point)?;
-        let subjects = point.incident_subject().into_iter().chain(checked);
+        let itself = checked_subject(checked(saved), point)?;
+        let subjects = point.incident_subject().into_iter().chain(itself);
         parts.about.extend(subjects.map(|subject| (subject, row)));
         if let ClickHouseObservation::QueryFamily(family) = point {
             let id = family.family.clone();
@@ -166,19 +166,20 @@ fn system_tables<Source: RowSource<Row>, Row: StoredRow + Lends<ClickhouseFact>>
     let minutes = points.iter().zip(&capture.rows).filter(|(point, _)| point.activity().is_some());
     let minutes = minutes.flat_map(|(_, &(row, _))| disks.iter().map(move |&file| (row, file)));
     parts.about.extend(storage_rows("", minutes));
-    let observed = points.into_iter().map(|point| ObservedFact {
-        source: SCAN_OBSERVATION_SOURCE,
-        scope: MeasurementScope::Server,
-        fact: ClickhouseFact::Observation(Box::new(point)),
-    });
-    parts.observed = observed.collect();
+    let observed = points.into_iter().zip(&capture.rows).map(|(point, &(_, saved))| point.in_a_scan(checked(saved)));
+    parts.observed = observed.collect::<Result<_>>()?;
     Ok(parts)
 }
 
-/// What the check names for this row, if the read says that one looks at its rows as they are. Then it has no other rows.
-fn checked_subject(source: &str, point: &ClickHouseObservation) -> Result<Option<String>> {
-    let read = SAVED_READS.iter().find(|saved| saved.read.source.name == source);
-    let Some(rows) = read.and_then(|saved| saved.checked) else { return Ok(None) };
+/// The rows of the read that this row is from, if a check looks at them as they are.
+fn checked(row: &impl StoredRow) -> Option<CheckedRows> {
+    let source = row.sample().source;
+    SAVED_READS.iter().find(|saved| saved.read.source.name == source.as_str())?.checked
+}
+
+/// What the check names for this row. The row of another read is an error.
+fn checked_subject(checked: Option<CheckedRows>, point: &ClickHouseObservation) -> Result<Option<String>> {
+    let Some(rows) = checked else { return Ok(None) };
     let foreign = || locate_error!(DeliveryProblem::Integrity.error());
     rows.subject(point.row()).map(Some).ok_or_else(foreign)
 }

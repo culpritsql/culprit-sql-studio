@@ -140,14 +140,18 @@ pub struct ClickHouseNodePressure {
     pub values: [f64; 5],
 }
 impl ClickHouseNodePressure {
-    pub fn latest(minutes: &[ClickHouseObservation], observed_s: i64, uptime_s: u32) -> Vec<ClickHouseObservation> {
+    pub fn latest<'a>(
+        minutes: impl IntoIterator<Item = &'a ClickHouseObservation>,
+        observed_s: i64,
+        uptime_s: u32,
+    ) -> Vec<ClickHouseObservation> {
         let end = observed_s.div_euclid(60) * 60;
         let first = end - MINUTES as i64 * 60;
         if first < observed_s - i64::from(uptime_s) + 1 {
             return vec![];
         }
         let mut series: Vec<_> = minutes
-            .iter()
+            .into_iter()
             .filter_map(|point| match point {
                 ClickHouseObservation::NodeMinute(row) if row.minute >= first && row.minute < end => Some(row),
                 _ => None,

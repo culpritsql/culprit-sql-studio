@@ -1,6 +1,9 @@
 use super::*;
-use crate::reads::disk_space::DiskSpace;
 use crate::test_capture::{Row, crowded_table, failed_insert, family, full_disk, moment, row, saved};
+use crate::{
+    evidence::SCAN_OBSERVATION_SOURCE,
+    reads::{DeclaredCapture, disk_space::DiskSpace},
+};
 use culprit_model::{CaptureIdentity, SourceState, coverage::UnreadLog, plan::DefinitionPayload};
 use culprit_protocol::own_rows::test_support::SavedRead;
 use std::convert::Infallible;
@@ -42,7 +45,10 @@ fn a_saved_read_of_the_system_tables_gives_its_statements_and_its_troubles_to_th
     let about = [(points[0].incident_subject().unwrap(), 0), ("node:default".to_owned(), 2)];
     assert_eq!(parts.about, about);
     let observed: Vec<_> = parts.observed.iter().map(|one| (one.source, one.fact.observation().unwrap())).collect();
-    assert_eq!(observed, points.into_iter().map(|point| (SCAN_OBSERVATION_SOURCE, point)).collect::<Vec<_>>());
+    // The check looks at the row of the disk as it is, so that one has its own source.
+    let sources =
+        [SCAN_OBSERVATION_SOURCE, SCAN_OBSERVATION_SOURCE, DiskSpace::READ.source.name, SCAN_OBSERVATION_SOURCE];
+    assert_eq!(observed, sources.into_iter().zip(points).collect::<Vec<_>>());
 }
 
 #[test]
@@ -53,15 +59,18 @@ fn a_finding_about_a_disk_or_about_the_parts_of_a_table_leads_to_its_saved_row()
 
 #[test]
 fn a_row_of_another_read_is_an_error_where_a_check_looks_at_the_rows() {
-    let disk_space = DiskSpace::READ.source.name;
-    assert_eq!(checked_subject(disk_space, &full_disk()).unwrap().as_deref(), Some("node:default"));
-    assert!(checked_subject(disk_space, &failed_insert()).is_err());
+    let disks = DiskSpace::SAVED.checked;
+    assert_eq!(checked_subject(disks, &full_disk()).unwrap().as_deref(), Some("node:default"));
+    assert!(checked_subject(disks, &failed_insert()).is_err());
+    assert_eq!(full_disk().in_a_scan(disks).unwrap().source, DiskSpace::READ.source.name);
+    assert!(failed_insert().in_a_scan(disks).is_err());
 }
 
 #[test]
 fn a_row_that_no_check_looks_at_by_itself_has_no_subject() {
     let failed = failed_insert();
-    assert_eq!(checked_subject(failed.source_name(), &failed).unwrap(), None);
+    assert_eq!(checked_subject(checked(&row(failed.clone())), &failed).unwrap(), None);
+    assert_eq!(failed.in_a_scan(None).unwrap().source, SCAN_OBSERVATION_SOURCE);
 }
 
 /// The checks ask for the timings of files, whatever the engine calls its read.

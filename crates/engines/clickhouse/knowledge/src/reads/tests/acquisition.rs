@@ -9,6 +9,7 @@ use std::{
 use culprit_model::{
     coverage::{FailureKindsPart, SourcePart},
     error::DatabaseFailure,
+    i18n::Message,
     identity::FocusedRequestMembership,
     message,
     period::{Period, PeriodStats},
@@ -19,6 +20,7 @@ use culprit_protocol::{SourceShutdown, diagnostic_revision::ReadLacks};
 use serde::Serialize;
 
 use super::*;
+use crate::reads::{disk_space::DiskSpace, part_limits::PartLimits};
 
 struct ExpectedQuery {
     statement: &'static str,
@@ -135,6 +137,8 @@ fn the_held_session_remembers_only_a_single_valid_identity() {
     session.assert_drained();
 }
 
+type Timed = (&'static str, Option<std::time::Duration>);
+
 /// Knows one failed insert, answers every other read with no rows, and remembers what was sent.
 #[derive(Clone)]
 pub(super) struct Sent {
@@ -154,6 +158,10 @@ pub(super) struct Sent {
     /// What it answers to these statements. A list ends at the limit that the statement asks for.
     pub(super) answers: Vec<(&'static str, Result<Vec<serde_json::Value>>)>,
     shutdown: SourceShutdown,
+    /// What its statements may take together, if the scan gives them one time.
+    within: Option<std::time::Duration>,
+    /// Every statement in its order, with that time.
+    in_order: std::sync::Arc<Mutex<Vec<Timed>>>,
 }
 
 /// Before 24.12 nobody could ask the server for one right.
@@ -172,7 +180,15 @@ impl Sent {
             stops: vec![],
             answers: vec![],
             shutdown: SourceShutdown::Quiescent,
+            within: None,
+            in_order: Default::default(),
         }
+    }
+}
+
+impl ScanSession for Sent {
+    fn within(&self, time: std::time::Duration) -> Self {
+        Self { within: Some(time), ..self.clone() }
     }
 }
 
@@ -190,6 +206,7 @@ impl Session for Sent {
 
     async fn query(&self, statement: &'static str, parameters: Parameters, _: Reach) -> Result<Vec<u8>> {
         self.statements.lock().unwrap().insert(statement);
+        self.in_order.lock().unwrap().push((statement, self.within));
         // The provider itself adds the pattern of Culprit's own statements.
         let named = |part: &'static str| {
             part.split_once(':').map(|(name, _)| name).filter(|name| *name != "culprit_id_pattern")
@@ -680,7 +697,57 @@ fn a_scan_says_of_a_list_whether_it_has_every_row() {
     };
     assert_eq!(listed(0), (SourceState::Empty, None));
     assert_eq!(listed(limit), (SourceState::Collected, None));
-    assert_eq!(listed(limit + 1), (SourceState::Partial, Some(message!("provider.clickhouse.truncated").into())));
+    let more = message!("collection.more_rows", rows = limit, source = Replicas::READ.source.name);
+    assert_eq!(listed(limit + 1), (SourceState::Partial, Some(Message::paragraph(vec![more]).into())));
+}
+
+/// A made-up read, because none that a scan asks does any of this today.
+#[test]
+fn a_scan_says_what_a_read_lacks_and_an_answer_that_does_not_fit_costs_only_its_source() {
+    let session = Sent {
+        answers: vec![(DiskSpace::READ.statements[0], Ok(serde_json::from_str(DiskSpace::EXAMPLE).unwrap()))],
+        ..Sent::on(VERSIONS[1])
+    };
+    let owner = fixture();
+    let window = Window::ending(owner.clock().unwrap(), HISTORY_MINUTES).unwrap();
+    let scanned = |change: fn(&mut SavedRead)| {
+        let (mut read, mut coverage) = (DiskSpace::SAVED, culprit_model::Coverage::default());
+        change(&mut read);
+        let asked = Asked::about(&owner, &window, "frontend");
+        let rows = complete(super::scan::rows_of(&read, &session, &asked, &mut Effort::of(1), &mut coverage));
+        let sources = coverage.outcomes().into_iter().map(|source| (source.state, source.reason.is_some()));
+        (rows.len(), sources.collect::<Vec<_>>())
+    };
+    assert_eq!(scanned(|_| {}), (2, vec![(SourceState::Collected, false)]));
+    let not_yet = scanned(|read| read.asks = |_| Question::Skipped(CollectionStop::SourceNotReady));
+    assert_eq!(not_yet, (0, vec![(SourceState::Unavailable, true)]));
+    let a_part = scanned(|read| read.asks = |asked| Question::About { time: asked.window.clone(), is_all: false });
+    assert_eq!(a_part, (2, vec![(SourceState::Partial, true)]));
+    assert_eq!(scanned(|read| read.asks = |_| Question::NotAsked), (0, vec![]), "it's about something else");
+    let of_another_read = scanned(|read| read.checked = PartLimits::SAVED.checked);
+    assert_eq!(of_another_read, (0, vec![(SourceState::Unavailable, true)]));
+}
+
+/// A check asks for them, and no other part of the report waits for their answers.
+#[test]
+fn a_scan_gives_the_reads_that_a_check_looks_at_ten_seconds_together() {
+    let session = Sent {
+        answers: vec![(DiskSpace::READ.statements[0], Ok(serde_json::from_str(DiskSpace::EXAMPLE).unwrap()))],
+        ..Sent::on(VERSIONS[1])
+    };
+    let options = culprit_model::snapshot_options::SnapshotOptions::default();
+    let environment = culprit_model::Environment::Local;
+    let read = complete(super::scan::acquire(&session, "localhost", 8123, environment, "shop", &options)).unwrap();
+    let sent = session.in_order.lock().unwrap();
+    let limited: BTreeSet<_> = sent.iter().filter(|(_, time)| time.is_some()).map(|(sent, _)| *sent).collect();
+    let checked = SAVED_READS.iter().filter(|saved| saved.checked.is_some());
+    assert_eq!(limited, checked.map(|saved| saved.read.sent()).collect());
+    assert!(sent.iter().all(|(_, time)| time.is_none_or(|time| time == std::time::Duration::from_secs(10))));
+    let lists = sent.iter().filter(|(sent, _)| whole_table().iter().any(|read| read.statements.contains(sent)));
+    assert!(lists.is_sorted_by_key(|(_, time)| time.is_some()), "the time of the others isn't theirs: {sent:?}");
+    let (_, _, observed) = read.into_parts();
+    let disks = observed.iter().filter(|row| row.source == DiskSpace::READ.source.name);
+    assert_eq!(disks.count(), 2, "the check looks at each row as it is");
 }
 
 /// A read that is added to one of these needs no number here.

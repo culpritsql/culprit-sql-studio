@@ -356,6 +356,9 @@ impl Read {
     }
 }
 
+/// The rows of a read, or the limit that kept it from being asked.
+pub(super) type Answered = std::result::Result<CapturedRows, CollectionStop>;
+
 type Decoded = fn(&[u8], &Asked<'_>, &Window) -> Result<CapturedRows>;
 
 /// A read of the table that a capture sends, without its type.
@@ -433,6 +436,28 @@ impl SavedRead {
         let mut captured = (self.decode)(answer, asked, read)?;
         captured.keep(limit.min(self.read.row_limit) as usize);
         Ok(captured)
+    }
+
+    /// Ask what this question says, for a capture and for a scan. `None` if both are about something else, and a limit where
+    /// the server can't answer yet. An answer for a part of the time says that it isn't all.
+    pub(super) async fn ask(
+        &self,
+        session: &impl Session,
+        asked: &Asked<'_>,
+        question: &Question,
+        limit: u32,
+        effort: &mut Effort,
+    ) -> Result<Option<Answered>> {
+        let (time, is_all) = match question {
+            Question::About { time, is_all } => (time, *is_all),
+            Question::Skipped(stop) => return Ok(Some(Err(*stop))),
+            Question::NotAsked => return Ok(None),
+        };
+        let mut rows = self.capture(session, asked, time, limit, effort).await?;
+        if !is_all {
+            rows.part.get_or_insert(SourcePart::Because(WhyPartial::OnlyAsked));
+        }
+        Ok(Some(Ok(rows)))
     }
 
     pub async fn capture(
