@@ -267,7 +267,8 @@ fn shared_resource_discovery_uses_the_same_native_subject_registrations() {
     let CollectionSubject::Shared { resource } = subject(RecipeSubject::Shared(SharedResourceKind::Instance)) else {
         panic!()
     };
-    assert_eq!(collections_for(&resource), vec![TelemetryCollection::Snapshot(SnapshotDataset::Operational)]);
+    let offered = [SnapshotDataset::Operational, SnapshotDataset::NativeFailures].map(TelemetryCollection::Snapshot);
+    assert_eq!(collections_for(&resource), offered);
     for collection in collections_for(&resource) {
         assert!(crate::postgres::recipes::declarations().iter().any(|recipe| {
             recipe.selector == RecipeSelector::Collection(collection)
