@@ -175,7 +175,7 @@ async fn window_headers_use_the_existing_clickhouse_query_with_bound_observation
         (PublishedResourceContent::QueryHistory, "query-history", &[]),
         (PublishedResourceContent::LoggedFailures, "file-feed", &[]),
         (PublishedResourceContent::FoundFailures, "file-feed", &[found]),
-        (PublishedResourceContent::UnusableEntries, "file-feed", &[left_out]),
+        (PublishedResourceContent::MissingEntries, "file-feed", &[left_out]),
     ] {
         let query = Arc::new(Queries::default());
         let store = Arc::new(ClickHouseReadStore::new(query.clone()).unwrap());

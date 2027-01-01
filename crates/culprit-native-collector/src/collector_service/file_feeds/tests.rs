@@ -22,6 +22,7 @@ fn failure_replay_requires_the_original_file_feed_member_and_complete_record_ran
     let range = FileFeedRange {
         feed_id: fixture.feed.id.clone(),
         previous: None,
+        from: None,
         end: FileFeedPosition {
             segment: 0,
             file_id: digest(b"segment-zero"),
