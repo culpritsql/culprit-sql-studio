@@ -60,12 +60,14 @@ fn a_plan_cannot_stand_beside_another_statement_even_when_the_scan_id_matches() 
 fn every_own_check_has_one_place_in_the_order_and_belongs_to_its_engine() {
     let roster = culprit_portable_roster::builtin_roster();
     for engine in engines() {
-        let owner = roster.require(engine.id()).unwrap();
         for (_, check) in engine.checks() {
             let declaration = check.declaration();
             let runs = super::super::builtins().filter(|other| std::ptr::eq(other.declaration(), declaration)).count();
             assert_eq!(runs, 1, "{} has to run once", declaration.id);
-            assert!(declaration.applies(owner, &[]), "{} must run on {}", declaration.id, engine.id());
+            for other in roster.engines() {
+                let (is_its_own, runs_on) = (&other.id() == engine.id(), other.id());
+                assert_eq!(declaration.applies(other, &[]), is_its_own, "{} on {runs_on}", declaration.id);
+            }
         }
     }
 }
