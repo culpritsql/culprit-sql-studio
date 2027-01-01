@@ -32,7 +32,7 @@ pub(crate) fn bind(read: PostgresScan, options: &SnapshotOptions) -> Result<Snap
     } else {
         None
     };
-    let PostgresScanParts { base, mut hypertables, settings, operations } = input.into_parts();
+    let PostgresScanParts { base, mut hypertables, settings, operations, checked } = input.into_parts();
     let mut fields = base.into_fields();
     let mut native = SnapshotNative::empty(ID);
     (fields.workload, native.workload) = split_workload(workload, bind_plan, |measured, _| measured)?;
@@ -95,6 +95,11 @@ pub(crate) fn bind(read: PostgresScan, options: &SnapshotOptions) -> Result<Snap
         native.observations.extend(observations.chain(freeze));
     } else {
         native.observations.extend(freeze.chain(observations));
+    }
+    for row in checked {
+        let seen = row.observed()?;
+        let body = ObservationBody::Engine(EngineFact::Postgres(seen.fact));
+        native.observations.push(Observation::new(seen.source, seen.scope, body));
     }
     if let Some(jobs) = jobs {
         native.observations.push(scan_fact(

@@ -3,6 +3,7 @@
 pub mod activity;
 mod asked_server;
 pub mod catalog;
+pub mod checked;
 pub mod declaration;
 pub mod focused;
 pub mod freshness;

@@ -1,7 +1,7 @@
 //! Keep one PostgreSQL session, deadline and generation from the opening probe through shutdown.
 use super::snapshot_io::SnapshotIo;
 use culprit_model::{Result, releases::Releases};
-use culprit_pgwire_host::ReadSession;
+use culprit_pgwire_host::{ReadSession, read::ApplicationReadScope};
 use culprit_postgres_knowledge::{
     paged_capture::{PageHeader, PageRow},
     reads::{
@@ -43,6 +43,12 @@ enum Stream {
 }
 
 impl PostgresSnapshotReader {
+    /// It spends from what the other sessions of the scan have too.
+    pub(crate) fn under_scope(mut self, scope: ApplicationReadScope) -> Self {
+        self.io = self.io.under_scope(scope);
+        self
+    }
+
     pub(crate) fn new(
         connector: culprit_pgwire_host::Connector,
         read: PageRead,

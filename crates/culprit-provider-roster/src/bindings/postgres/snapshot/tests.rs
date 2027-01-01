@@ -23,6 +23,7 @@ fn postgres_acquisition_keeps_native_scan_order_and_checks_the_owner() {
                 freeze_ages: vec![FreezeAge { subject: "synthetic".into(), age: 100.0, freeze_max_age: Some(1000.0) }],
                 ..Default::default()
             },
+            Vec::new(),
         )
         .unwrap()
     };

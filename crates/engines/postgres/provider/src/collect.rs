@@ -8,10 +8,14 @@ use crate::{
 use culprit_model::{Environment, Result, snapshot_options::SnapshotOptions};
 use culprit_postgres_knowledge::{
     probe::probe,
-    reads::snapshot::{Observations, Scan},
+    reads::{
+        PageRead,
+        checked::checked_reads,
+        snapshot::{Observations, Scan},
+    },
     scan::PostgresScan,
 };
-use culprit_protocol::SettledSession;
+use culprit_protocol::{SettledSession, declared_reads::CheckedRows};
 use std::time::Instant;
 
 pub async fn snapshot(
@@ -21,7 +25,8 @@ pub async fn snapshot(
     options: &SnapshotOptions,
     freshness: &crate::jobs::FreshnessObjectives,
 ) -> Result<PostgresScan> {
-    snapshot_within(connector, environment, connection, options, freshness, ApplicationReadScope::new()).await
+    let scope = ApplicationReadScope::new();
+    snapshot_within(connector, environment, connection, options, freshness, scope, checked_reads()).await
 }
 
 /// A read that starts too late says so itself. What the others found stays, also when the time of the scan is over.
@@ -32,6 +37,7 @@ async fn snapshot_within(
     options: &SnapshotOptions,
     freshness: &crate::jobs::FreshnessObjectives,
     scope: ApplicationReadScope,
+    checked: impl Iterator<Item = (PageRead, CheckedRows)>,
 ) -> Result<PostgresScan> {
     let started = Instant::now();
     let session = || ReadSession::application(connector.clone(), COLLECTOR, scope.clone());
@@ -42,7 +48,7 @@ async fn snapshot_within(
         Err(error) => return Box::pin(primary.finish(Err(error))).await,
     };
     let scan = Scan { connection, environment, host: &connector.host, port: connector.port, started, probe, options };
-    let (workload, schema, server, allocations) = tokio::join!(
+    let (workload, schema, (server, checked), allocations) = tokio::join!(
         Box::pin(scan.workload(&mut primary, &Planner)),
         Box::pin(async {
             let mut reader = session();
@@ -52,11 +58,14 @@ async fn snapshot_within(
         Box::pin(async {
             let mut reader = session();
             let reads = scan.server(&mut reader).await;
-            SettledSession::finish(reader, Ok(reads)).await
+            let server = SettledSession::finish(reader, Ok(reads)).await;
+            // Only now, so that a scan never has one session more for them. Where a server or a login allows just enough, the
+            // catalog could miss its own otherwise.
+            (server, crate::checked::collect(connector, scope.clone(), checked).await)
         }),
         Box::pin(scan.allocations(crate::memory::collect(connector, scope.clone()))),
     );
-    let observations = Observations { workload, schema, server, allocations };
+    let observations = Observations { workload, schema, server, allocations, checked };
     let jobs = Box::pin(crate::jobs::collect(connector, scope, freshness));
     let result = Box::pin(scan.finish(&mut primary, observations, jobs)).await;
     Box::pin(SettledSession::finish(primary, result)).await

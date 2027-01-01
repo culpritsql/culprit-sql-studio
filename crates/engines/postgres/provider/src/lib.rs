@@ -1,6 +1,7 @@
 //! Postgres provider for Culprit: read-only snapshots from the statistics views, plans via EXPLAIN, live sessions.
 
 pub mod capture;
+mod checked;
 mod collect;
 mod execution;
 #[cfg(test)]
