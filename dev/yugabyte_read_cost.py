@@ -56,6 +56,8 @@ SLOW_CASE, KILLED_CASE = "slow_storage_case", "killed_process_case"
 FAR_CASE = "slow_storage_elsewhere_case"
 # Both incidents ask the same, and the first one is still open when the second one starts.
 INCIDENTS = {SLOW_CASE: "YsqlStorageWait", KILLED_CASE: "YsqlTermination", FAR_CASE: "YsqlStorageWait"}
+# A read that gets no answer from a busy node in time opens nothing. The collector looks again five minutes later.
+LOOKS = 2
 # An answer goes back so far, and then a case is no longer about what was slow before.
 ANSWERS_GO_BACK_SECONDS = 300
 LONG_WAITS = "long-request-waits"
@@ -173,6 +175,7 @@ class Server(postgres.Server):
     # Without `--ulimit`, the server says itself that it can't open enough files.
     OPTIONS = ("--stop-timeout", "120", *postgres.OPEN_FILES)
     OWNER, RUNS_AS, GUIDE = "yugabyte", (), "yugabyte"
+    END_WITHIN_SECONDS = 60
 
     def __init__(self, image, size):
         super().__init__(image, size)
@@ -305,6 +308,20 @@ for pid in chosen:
         self.sql(" ".join(made))
         return f"app.slow_{i}", f"app.scanned_{i}"
 
+    def end_sessions(self, name):
+        """A session ends only between two calls to the storage. On 2025.2 a call of a long scan went on for five minutes after that, and one that
+        waited for a row never ended, although nobody had the row any more. The system ends such a process, so it doesn't cost the whole run."""
+        try:
+            super().end_sessions(name, self.END_WITHIN_SECONDS)
+        except TimeoutError as error:
+            print(f"{error}\nso the system ends the processes", flush=True)
+            for pid in self.sql(f"SELECT pid FROM pg_stat_activity WHERE application_name = '{name}'").split():
+                self.inside("kill", "-9", pid)
+            # The server ends all others too then, and starts again.
+            time.sleep(1)
+            self.wait_until_ready()
+            super().end_sessions(name)
+
     def statement_of(self, sessions):
         """It can have parallel processes, and each of them has the name of the client."""
         return self.sql(f"SELECT max(query_id) FROM pg_stat_activity WHERE application_name = '{sessions.name}'")
@@ -430,9 +447,11 @@ class KilledProcess:
                                             for some in (self.large, self.killed))
         if self.busiest == killed:
             raise RuntimeError(f"The server doesn't tell the two sorts apart: {killed}")
+        # A scan that didn't end can be in the list already.
+        listed = "SELECT count(*) FROM yb_terminated_queries WHERE termination_reason LIKE '%SIGKILL%'"
+        before = self.server.sql(listed)
         self.server.inside("kill", "-9", pid, check=True)
-        killed = "SELECT count(*) FROM yb_terminated_queries WHERE termination_reason LIKE '%SIGKILL%'"
-        self.server.wait_for(lambda: self.server.sql(killed) != "0", "the killed process in the list of the node")
+        self.server.wait_for(lambda: self.server.sql(listed) != before, "the killed process in the list of the node")
         return self
 
     def __exit__(self, *_):
@@ -595,7 +614,7 @@ def measure(server, harness, reads, rounds, keep):
         if name != "cold":
             server.end_queries()
         connection = {"engine": "yugabyte", "port": server.port, "database": postgres.DATABASE, "user": READER, "options": {"sslmode": "disable"},
-                      "case_polls": int(about in INCIDENTS), "incident": INCIDENTS.get(about)}
+                      "case_polls": LOOKS * (about in INCIDENTS), "incident": INCIDENTS.get(about)}
         size = server.size | {"costliest": server.costliest} | more
         parts = planted(size, about, node)
         sent = read_cost.send(server, harness, connection, some, times, window, parts)
@@ -669,6 +688,9 @@ def measure(server, harness, reads, rounds, keep):
         if questions:
             with KilledProcess(server) as killed:
                 ask(KILLED_CASE, busiest=killed.busiest)
+        if is_cluster and questions:
+            # The case is about the longest wait of the last minutes, and another node was slow until now.
+            time.sleep(ANSWERS_GO_BACK_SECONDS)
         with ExitStack() as beside:
             # It has nothing to do with the changes that wait, and most of the calls are its own. The case is about the longest wait, whenever
             # that was, so the scan has to be there from the first one.
