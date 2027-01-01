@@ -367,7 +367,7 @@ impl Database {
     /// The answer to one statement, which can name what it asks about. Each is known by a part that no other has.
     pub(super) fn answers(&self, sql: &str, asked_about: &[String]) -> Option<Reply> {
         let has = |part| sql.contains(part);
-        let reply = if has("SET default_transaction_read_only = on") {
+        let reply = if has(super::SETS_UP_A_SESSION) {
             Reply::Empty
         } else if has("pg_stat_get_activity(pg_catalog.pg_backend_pid())") {
             // Behind a pooler, the process that answers isn't the one of the login. So the collector can't name it.

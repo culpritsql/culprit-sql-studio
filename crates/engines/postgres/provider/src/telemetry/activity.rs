@@ -1,10 +1,7 @@
 //! Hold the PostgreSQL session until the final witness, metrics and shutdown are accounted for.
-use culprit_model::Result;
+use culprit_model::{Result, releases::Releases};
 use culprit_pgwire_host::{Connector, NativeRead, ReadSession};
-use culprit_postgres_knowledge::{
-    family::activity_point::BackendPoint,
-    reads::{activity::capture, recipes::Releases},
-};
+use culprit_postgres_knowledge::{family::activity_point::BackendPoint, reads::activity::capture};
 use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_protocol::{
     CollectionBudget, NativeReadContext, SourceShutdown,

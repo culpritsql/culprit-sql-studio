@@ -18,7 +18,7 @@ pub(crate) fn source(driver: &PostgresProvider, request: &CollectionRequest) -> 
         return Err(invalid());
     }
     let mut request = request.clone();
-    request.budget = Route::Activity.bounded(&request.budget);
+    request.budget = Read::Activity.bounded(&request.budget);
     let reader = driver.read_activity(request.budget.clone(), None, None);
     frozen(reader, &request)
 }
@@ -30,7 +30,7 @@ pub(crate) fn profile_source(
     request.validate()?;
     request.subject.require_database()?;
     if request.selection != CollectionSelection::plain_activity()
-        || Route::Activity.bounded(&request.budget) != request.budget
+        || Read::Activity.bounded(&request.budget) != request.budget
     {
         return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
     }

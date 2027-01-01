@@ -1,4 +1,5 @@
 use super::*;
+use crate::reads::PostgresDataset;
 use crate::{
     backend_activity::BackendPoint,
     operational::{ARCHIVER_SOURCE, CounterReadContext, decode_values},
@@ -9,7 +10,6 @@ use culprit_model::{
     DatabaseIdentity, MeasurementScope, NativeIdentity, SourceContinuity, StateSourceCoverage,
     native_counters::NativeCounterSet, replication::NativeReplicationSample,
 };
-use culprit_postgres_portable::capture::PostgresDataset;
 use culprit_protocol::{
     ObservedSample, ObservedSourceId, SourcePartition, StateSnapshotDescription,
     own_rows::test_support::{SavedRead, SavedRow},

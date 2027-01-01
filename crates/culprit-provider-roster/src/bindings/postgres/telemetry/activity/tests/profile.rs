@@ -62,7 +62,7 @@ fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_activity(),
-        budget: Route::Activity.bounded(&CollectionBudget::default()),
+        budget: culprit_postgres_knowledge::reads::Read::Activity.bounded(&CollectionBudget::default()),
     }
 }
 fn native(writable: bool) -> Read {

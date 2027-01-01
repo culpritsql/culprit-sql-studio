@@ -91,6 +91,8 @@ pub trait ScopeProof<D, Source, Request>: Sized {
 pub trait AcquisitionPolicy<S>: Sized {
     fn accepts_local_resource(snapshot: &StateSnapshotDescription<DatasetFields<Self>>) -> bool;
     fn accepts_local_read(dataset: DatasetFields<Self>, execution: &NativeReadContext) -> bool;
+    /// Whether an engine's own dataset is a list of the whole database, which needs no question and no scope.
+    fn lists_a_database(&self) -> bool;
     fn owns_database_replication(engine: &EngineId) -> bool;
     /// Whether a server that counts statements can hold a copy of the database that nobody may write to.
     fn servers_have_role(engine: &EngineId) -> bool;

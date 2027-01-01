@@ -1,6 +1,8 @@
 //! The kinds of incidents that only PostgreSQL has, each with a server that has its trouble. Those that every engine can
 //! have are here too, as PostgreSQL shows them. A test of the whole collector causes them all.
 use culprit_pgwire::scripted_server::{Reply, Server};
+use culprit_pgwire_host::scripted_rows::reply;
+use culprit_postgres_knowledge::family::scripted::Answers;
 use culprit_protocol::CollectionSubject;
 use culprit_read::scripted_trouble::{Dialled, Moment, Running, ScriptedLog, Stage, Trouble, UnknownStatements};
 use database::{ADDRESS, Database, PORT, in_its_zone, some, system_of};
@@ -22,6 +24,8 @@ const ONE_OF_SEVEN_HOURS: [Duration; 3] =
     [Duration::from_secs(3 * 3_600 + 600), HOUR, Duration::from_secs(3 * 3_600 + 600)];
 /// The scripted server has no certificate.
 const WITHOUT_TLS: (&str, &str) = ("sslmode", "disable");
+/// What the driver sends first. Nothing else has it.
+const SETS_UP_A_SESSION: &str = "SET default_transaction_read_only = on";
 /// The two that happen to a whole server.
 const ARCHIVE_FAILURE: &str = "ArchiveFailure";
 const LOGGED_FAILURE: &str = "LoggedFailure";
@@ -281,6 +285,21 @@ fn set(row: &mut database::Fields, column: &str, value: impl ToString) {
 
 fn options(of_its_own: &[(&'static str, &str)]) -> Vec<(&'static str, String)> {
     [WITHOUT_TLS].iter().chain(of_its_own).map(|(name, value)| (*name, (*value).to_owned())).collect()
+}
+
+/// A server that gives recorded answers, and what nobody has recorded.
+pub async fn server_that_answers(recorded: Answers) -> (Server, UnknownStatements) {
+    let unknown = UnknownStatements::default();
+    let refused = unknown.clone();
+    let server = Server::start(move |sql| match recorded.rows(sql) {
+        _ if sql.contains(SETS_UP_A_SESSION) => Reply::Empty,
+        Some(rows) => reply(rows),
+        None => {
+            refused.note(sql);
+            Reply::Refuse("42601")
+        }
+    });
+    (server.await, unknown)
 }
 
 /// `changes` makes a healthy server into the one with the trouble, at each look at it.

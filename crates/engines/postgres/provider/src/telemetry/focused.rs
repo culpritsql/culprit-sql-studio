@@ -1,11 +1,8 @@
 //! A selected native question keeps its connection and final witness through paging and shutdown.
 use crate::read::{NativeRead, ReadSession};
-use culprit_model::Result;
+use culprit_model::{Result, releases::Releases};
 use culprit_pgwire_host::Connector;
-use culprit_postgres_knowledge::reads::{
-    focused::{FocusedQuestion, ReadEndpoint},
-    recipes::Releases,
-};
+use culprit_postgres_knowledge::reads::focused::{FocusedQuestion, ReadEndpoint};
 use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_protocol::{CollectionBudget, NativeReadContext, SourceShutdown, text_query::ReadBinding};
 use culprit_read::{NativeFrozenCapture, NativeProfileGuard};

@@ -6,14 +6,18 @@ use crate::replication_errors::{
     PostgresErrorInterval, PostgresReplicationError, PostgresSubscriptionConflict as Conflict,
 };
 use culprit_model::{
-    ClientName, GrammarProfile, NativeActivityIdentity, ObservationBounds, Result, StateSourceCoverage,
+    ClientName, GrammarProfile, MeasurementScope, NativeActivityIdentity, ObservationBounds, Result,
+    StateSourceCoverage,
     coverage::SourcePart,
     ids::valid_evidence_key,
     locate_error,
     plan::{ActivityClient, DefinitionPayload},
     time::canonical_time,
 };
-use culprit_protocol::{CollectionStop, DefinitionContentKind, DefinitionFields, NativeReadContext, NativeRow};
+use culprit_protocol::{
+    CollectionStop, DefinitionContentKind, DefinitionFields, NativeReadContext, NativeRow,
+    declared_reads::{NestedTexts, ReadRow, Shared, Texts},
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -166,6 +170,23 @@ impl WritingSession {
             subscription: optional(row, "subscription").map(str::to_owned),
             tables: SharedTables::decode(row)?,
         })
+    }
+}
+
+impl ReadRow for SubscriptionWriters {
+    const TEXTS: Texts<Self> = Texts::Nested(NestedTexts {
+        at: &["sessions/*/statement"],
+        asked: &[],
+        record: |writers, fields| writers.record_definitions(fields),
+        mask: |writers, grammar| writers.redact(grammar),
+    });
+    const SHARED: Shared = Shared::Never;
+    const SCOPE: fn(&Self) -> MeasurementScope = |_| MeasurementScope::Database;
+    fn key(&self) -> Result<String> {
+        Self::key(self)
+    }
+    fn is_valid(&self) -> bool {
+        Self::is_valid(self)
     }
 }
 

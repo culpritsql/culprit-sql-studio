@@ -151,8 +151,27 @@ fn an_answer_about_a_subscription_comes_from_the_asked_database_while_it_was_rea
 #[test]
 fn only_the_read_about_cleanup_says_who_holds_it_up() {
     let holds = |dataset, fact: &Fact| holds(&read_of(dataset), RowsOf::Dataset(dataset), fact);
-    let seen = Fact::RetentionCoverage(coverage());
+    let seen = Fact::RetentionCoverage(Box::new(coverage()));
     assert_eq!(holds(DatasetFields::Cleanup, &seen), RowFits::Yes);
     assert_eq!(holds(DatasetFields::Operational, &seen), RowFits::No);
     assert_eq!(holds(DatasetFields::Cleanup, &metadata()), RowFits::No);
+}
+
+/// Only the lists of PostgreSQL's own and the read about cleanup have rows that no other engine has. The rule holds for
+/// each page that the table can get.
+#[test]
+fn a_capture_holds_the_rows_of_the_read_that_fills_it() {
+    use DatasetFields::{Cleanup, Jobs, Operational, Tables};
+    let (here, partition) = (shop("db.example.test"), SourcePartition::Target);
+    for (read, dataset, fits) in [
+        (Some(Read::Page(PageRead::Operational)), Operational, true),
+        (Some(Read::Page(PageRead::Operational)), Tables, false),
+        (Some(Read::Page(PageRead::Tables)), Tables, true),
+        (Some(Read::Page(PageRead::Cleanup)), Cleanup, true),
+        (Some(Read::Page(PageRead::Cleanup)), Tables, false),
+        (Some(Read::Jobs), Jobs, false),
+        (None, Tables, false),
+    ] {
+        assert_eq!(is_brought_by(read, &here, &partition, &dataset), fits, "{read:?} in a capture of {dataset:?}");
+    }
 }

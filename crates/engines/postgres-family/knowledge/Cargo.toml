@@ -18,8 +18,12 @@ culprit-protocol = { path = "../../../culprit-protocol" }
 serde.workspace = true
 ts-rs.workspace = true
 
+[features]
+native-test-support = ["culprit-protocol/native-test-support"]
+
 [dev-dependencies]
 culprit-check-kit = { workspace = true, features = ["test-support"] }
+culprit-protocol = { workspace = true, features = ["native-test-support"] }
 async-trait.workspace = true
 tokio.workspace = true
 culprit-yugabyte-portable = { path = "../../yugabyte/portable", default-features = false, features = ["native-profile"] }

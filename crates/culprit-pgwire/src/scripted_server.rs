@@ -66,6 +66,8 @@ pub enum Reply {
 
 /// A statement and the list that was bound to it.
 type Script = dyn Fn(&str, &[String]) -> Reply + Send + Sync;
+/// Decides about a login: from the number of its connection, which begins with 1, and from how many sessions there are.
+type Admission = dyn Fn(u32, usize) -> bool + Send + Sync;
 
 #[derive(Default)]
 struct State {
@@ -78,7 +80,29 @@ struct State {
     left_behind: Mutex<Vec<u32>>,
     log: Mutex<Vec<String>>,
     answered: Mutex<BTreeMap<String, Reply>>,
+    admission: Mutex<Option<Box<Admission>>>,
+    sessions: Mutex<usize>,
     changed: Notify,
+}
+
+/// A place among the sessions, until the session ends.
+struct Place(Arc<State>);
+
+impl Place {
+    fn taken_by(connection: u32, state: &Arc<State>) -> Option<Self> {
+        let mut sessions = state.sessions.lock().unwrap();
+        let admission = state.admission.lock().unwrap();
+        admission.as_ref().is_none_or(|admits| admits(connection, *sessions)).then(|| {
+            *sessions += 1;
+            Self(state.clone())
+        })
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        *self.0.sessions.lock().unwrap() -= 1;
+    }
 }
 
 pub struct Server {
@@ -124,6 +148,11 @@ impl Server {
             }
         });
         Self { port, state, accept }
+    }
+
+    /// Gives a session only to these logins. To the others it says that there are too many.
+    pub fn admit(&self, admits: impl Fn(u32, usize) -> bool + Send + Sync + 'static) {
+        *self.state.admission.lock().unwrap() = Some(Box::new(admits));
     }
 
     pub fn log(&self) -> Vec<String> {
@@ -271,6 +300,9 @@ impl Session {
             self.state.changed.notify_waiters();
             return Ok(());
         }
+        let Some(_place) = Place::taken_by(self.id, &self.state) else {
+            return self.error("53300", "too many connections for role").await;
+        };
         self.send(b'R', &0u32.to_be_bytes()).await?;
         self.send(b'S', format!("server_version\0{}\0", self.product.version).as_bytes()).await?;
         self.send(b'K', &[self.id.to_be_bytes(), 7u32.to_be_bytes()].concat()).await?;

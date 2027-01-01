@@ -11,7 +11,7 @@ use culprit_protocol::{
     CollectionStop, NativeRow, Session, SessionStatementContext,
     activity::{
         ActivityDetailStatus, ActivityLock, ActivityPoint, ActivitySession, ActivityWaitOwner, CountedSessions,
-        LockWait, MissingPart, NativeSessionDetails, RequestPoint, SessionKind,
+        LockWait, MissingPart, NativeSessionDetails, RequestPoint, RequestSession, SessionKind,
     },
     own_rows::Lends,
 };
@@ -22,6 +22,11 @@ use family_knowledge::{
 use std::{cmp::Reverse, collections::BTreeSet, future::Future};
 
 pub type BackendPoint = ActivityPoint<BackendSample, PostgresLockPoint>;
+
+/// The session of a host's request, which has the facts of a backend if it is one of PostgreSQL.
+pub trait HostSession: RequestSession + Lends<BackendSample> {}
+
+impl<Session: RequestSession + Lends<BackendSample>> HostSession for Session {}
 
 impl TransactionActor for BackendPoint {
     fn transaction_witness(&self) -> Option<ActorWitness<'_>> {

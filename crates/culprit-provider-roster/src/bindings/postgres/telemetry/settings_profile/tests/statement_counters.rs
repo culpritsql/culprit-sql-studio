@@ -24,7 +24,7 @@ fn counter_request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::StatementCounters),
-        budget: Route::Snapshot(PageRead::Statements).bounded(&CollectionBudget::default()),
+        budget: Read::Page(PageRead::StatementCounters).bounded(&CollectionBudget::default()),
     }
 }
 fn metadata_row(writable: bool, at: &str, max: Option<&str>) -> Row {
@@ -81,9 +81,9 @@ fn point_at(time: &str, user: &str, toplevel: bool, calls: &str) -> Row {
 async fn counter_reader(
     request: &CollectionRequest,
     writable: bool,
-) -> (PostgresSnapshotReader<Read>, Arc<AtomicBool>) {
+) -> (PostgresSnapshotReader<ScriptedSession>, Arc<AtomicBool>) {
     let (mut reader, active) = reader(request, writable).await;
-    reader.select_fixture(Recipe::Statements, Some(reader.fixture_io().profile.clone()));
+    reader.select_fixture(PageRead::StatementCounters, Some(reader.fixture_io().profile.clone()));
     reader.fixture_io_mut().original.replies = [
         Ok(vec![metadata_row(writable, FROM, Some("5000"))]),
         Ok(vec![test_support::member_at("127.0.0.1", INITIAL_MEMBER)]),
@@ -121,7 +121,7 @@ async fn same_held_counter_reader_uses_six_charges_exact_native_entries_and_no_t
         let (first, second) = (first.clone(), second.clone());
         let completed = original.completed(source.finish().await.unwrap()).unwrap().unwrap();
         assert_eq!(source.query_count(), 6);
-        let questions = &culprit_postgres_provider::recipes::DECLARED_READS.questions;
+        let questions = &culprit_postgres_provider::reads::DECLARED_READS.questions;
         let searched = crate::searched::is_searched_for_incidents(questions, "postgres.statement-counters", &completed);
         assert_eq!(searched, Some(true), "a counter that jumps opens an incident");
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
@@ -257,7 +257,7 @@ async fn every_approved_release_gives_its_counters_and_an_older_one_no_start_of_
         let (mut reader, _) = counter_reader(&request, true).await;
         let profile = builtin_profile("postgres.statement-counters", &request);
         reader.fixture_io_mut().profile = profile.clone();
-        reader.select_fixture(Recipe::Statements, Some(profile));
+        reader.select_fixture(PageRead::StatementCounters, Some(profile));
         let replies = &mut reader.fixture_io_mut().original.replies;
         for (at, time) in [(0, FROM), (3, FINAL_METADATA)] {
             replies[at] = Ok(vec![metadata_of(major, extension, true, time, Some("5000"))]);
@@ -287,7 +287,7 @@ async fn a_release_without_complete_counters_is_named_before_anything_is_read_fr
     let (mut reader, _) = counter_reader(&request, true).await;
     let profile = builtin_profile("postgres.statement-counters", &request);
     reader.fixture_io_mut().profile = profile.clone();
-    reader.select_fixture(Recipe::Statements, Some(profile));
+    reader.select_fixture(PageRead::StatementCounters, Some(profile));
     reader.fixture_io_mut().original.replies[0] = Ok(vec![metadata_of("13", "1.9", true, FROM, Some("5000"))]);
     let mut source = bound_source(reader, &request).unwrap();
     let refused = source.describe().await.unwrap_err();
@@ -515,7 +515,7 @@ async fn completed_empty_counter_capture_is_a_point_roster_not_a_healthy_workloa
 #[test]
 fn counter_recipe_bounds_intersect_every_caller_limit_and_never_make_definitions_or_cost_ready() {
     let upper = CollectionBudget::upper_limits();
-    let bounded = Route::Snapshot(PageRead::Statements).bounded(&upper);
+    let bounded = Read::Page(PageRead::StatementCounters).bounded(&upper);
     bounded.validate().unwrap();
     assert_eq!((bounded.max_queries, bounded.max_snapshot_rows), (7, 5000));
     for mut budget in [
@@ -531,7 +531,7 @@ fn counter_recipe_bounds_intersect_every_caller_limit_and_never_make_definitions
         },
     ] {
         budget.page_rows = budget.page_rows.min(budget.max_snapshot_rows);
-        let actual = Route::Snapshot(PageRead::Statements).bounded(&budget);
+        let actual = Read::Page(PageRead::StatementCounters).bounded(&budget);
         actual.validate().unwrap();
         assert_eq!(actual, actual.intersection(&budget));
     }
@@ -647,10 +647,10 @@ async fn explicit_definitions_reader_binds_the_same_held_owner_and_native_entry_
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::StatementDefinitions),
-        budget: Route::Snapshot(PageRead::Definitions).bounded(&CollectionBudget::default()),
+        budget: Read::Page(PageRead::StatementDefinitions).bounded(&CollectionBudget::default()),
     };
     let (mut reader, _) = reader(&request, true).await;
-    reader.select_fixture(Recipe::Definitions, None);
+    reader.select_fixture(PageRead::StatementDefinitions, None);
     let sql = "SELECT total_cents FROM public.orders WHERE customer_id = 9264";
     reader.fixture_io_mut().original.replies = [
         Ok(vec![metadata_row(true, FROM, Some("5000"))]),

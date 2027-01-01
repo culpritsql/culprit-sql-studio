@@ -91,6 +91,18 @@ pub struct TimescaleContinuousAggregate {
     #[ts(optional)]
     pub materialization: Option<TimescaleMaterialization>,
 }
+impl ReadRow for TimescaleContinuousAggregate {
+    const TEXTS: Texts<Self> = Texts::None;
+    const SHARED: Shared = Shared::Never;
+    const SCOPE: fn(&Self) -> MeasurementScope = |_| MeasurementScope::Database;
+    fn key(&self) -> Result<String> {
+        Self::key(self)
+    }
+    fn is_valid(&self) -> bool {
+        Self::is_valid(self)
+    }
+}
+
 impl TimescaleContinuousAggregate {
     /// The list of the jobs names the view itself, and in older versions the table that holds its rows.
     /// https://github.com/timescale/timescaledb/blob/main/sql/views.sql

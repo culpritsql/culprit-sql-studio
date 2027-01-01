@@ -103,8 +103,12 @@ fn a_page_described_before_its_rows_needs_a_bound_read_and_a_valid_description()
 }
 
 /// The servers of the engine "roles" can be read-only copies. The others are nodes that all write. Only a server with a
-/// role says how far its copies are.
-struct Policy;
+/// role says how far its copies are. An engine's own dataset is a list of the database, or the answer to a question.
+#[derive(Clone, Copy)]
+enum Policy {
+    List,
+    Answer,
+}
 
 impl AcquisitionPolicy<()> for Policy {
     fn accepts_local_resource(_: &StateSnapshotDescription<DatasetFields<Self>>) -> bool {
@@ -112,6 +116,9 @@ impl AcquisitionPolicy<()> for Policy {
     }
     fn accepts_local_read(_: DatasetFields<Self>, _: &NativeReadContext) -> bool {
         unreachable!()
+    }
+    fn lists_a_database(&self) -> bool {
+        matches!(self, Self::List)
     }
     fn owns_database_replication(engine: &EngineId) -> bool {
         engine.as_str() == "roles"
@@ -159,6 +166,7 @@ fn a_list_of_tables_is_the_database_s_and_a_list_of_statements_the_server_s() {
             Partitions,
             Sequences,
             Objects,
+            Native(Policy::List),
         ] {
             assert_eq!(namespace(lists, engine, kind, role), Some(true), "{engine}");
         }
@@ -169,7 +177,14 @@ fn a_list_of_tables_is_the_database_s_and_a_list_of_statements_the_server_s() {
             assert_eq!(namespace(of_the_server, engine, kind, role), Some(false), "{engine}");
         }
         assert_eq!(namespace(Settings, engine, kind, role), None, "{engine}: nobody says in which form they are");
-        for has_no_pages in [CurrentRequestWork, ReadableSecondaryRecovery, NativeFailures, Jobs, MaintenanceProgress] {
+        for has_no_pages in [
+            CurrentRequestWork,
+            ReadableSecondaryRecovery,
+            NativeFailures,
+            Jobs,
+            MaintenanceProgress,
+            Native(Policy::Answer),
+        ] {
             assert_eq!(namespace(has_no_pages, engine, kind, role), None, "{engine}");
         }
         for has_no_settings in [Tables, Operational, StatementCounters] {
@@ -183,6 +198,8 @@ fn a_list_of_tables_is_the_database_s_and_a_list_of_statements_the_server_s() {
     assert_eq!(namespace(Replication, "roles", Instance, None), None, "nobody knows whether it's a copy");
     assert_eq!(namespace(Replication, "roles", Node, Some(true)), None, "a node isn't the server that has the copy");
     assert_eq!(namespace(Replication, "nodes", Instance, Some(true)), None, "this engine says it for no database");
-    assert_eq!(namespace(Tables, "roles", Instance, None), None, "it may have been a copy");
+    for lists in [Tables, Native(Policy::List)] {
+        assert_eq!(namespace(lists, "roles", Instance, None), None, "it may have been a copy");
+    }
     assert_eq!(namespace(Tables, "nodes", Instance, None), None, "no node of the cluster");
 }

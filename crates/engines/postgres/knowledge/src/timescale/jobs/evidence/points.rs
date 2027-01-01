@@ -157,6 +157,18 @@ pub struct TimescaleJobState {
     pub hypertable: Option<TimescaleJobProcedure>,
     pub statistics: Option<TimescaleJobStatistics>,
 }
+impl ReadRow for TimescaleJobState {
+    const TEXTS: Texts<Self> = Texts::None;
+    const SHARED: Shared = Shared::Never;
+    const SCOPE: fn(&Self) -> MeasurementScope = |_| MeasurementScope::Database;
+    fn key(&self) -> Result<String> {
+        Self::key(self)
+    }
+    fn is_valid(&self) -> bool {
+        Self::is_valid(self)
+    }
+}
+
 impl TimescaleJobState {
     pub fn is_valid(&self) -> bool {
         self.position > 0
@@ -233,6 +245,18 @@ pub struct TimescaleJobRun {
     pub succeeded: Option<bool>,
     pub sql_state: Option<String>,
 }
+impl ReadRow for TimescaleJobRun {
+    const TEXTS: Texts<Self> = Texts::None;
+    const SHARED: Shared = Shared::Never;
+    const SCOPE: fn(&Self) -> MeasurementScope = |_| MeasurementScope::Database;
+    fn key(&self) -> Result<String> {
+        Self::key(self)
+    }
+    fn is_valid(&self) -> bool {
+        Self::is_valid(self)
+    }
+}
+
 impl TimescaleJobRun {
     pub(crate) fn valid_identifiers(job: &str, native_run_id: Option<&str>, sql_state: Option<&str>) -> bool {
         oid(job)

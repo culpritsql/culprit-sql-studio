@@ -3,7 +3,7 @@ use culprit_core::telemetry::*;
 use culprit_model::coverage::SourceState;
 use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
 use culprit_pgwire_host::{NativeRead, QueryRead, ReadSession};
-use culprit_postgres_host::native::recipes::Route;
+use culprit_postgres_host::native::reads::Read;
 use culprit_postgres_knowledge::timescale::jobs::evidence::{
     TIMESCALE_JOB_RUNS_SOURCE, TimescaleContinuousAggregate, TimescaleJobRun, TimescaleJobState, TimescaleJobsSnapshot,
 };
@@ -29,7 +29,7 @@ pub(super) fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Jobs),
-        budget: Route::Jobs.bounded(&CollectionBudget::default()),
+        budget: Read::Jobs.bounded(&CollectionBudget::default()),
     }
 }
 

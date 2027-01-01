@@ -18,6 +18,8 @@ use culprit_model::{
 };
 use culprit_model::{MeasurementScope, SourceState};
 use culprit_postgres_knowledge::family::activity_point::BackendSample;
+use culprit_postgres_knowledge::reads::PostgresDataset;
+use culprit_postgres_knowledge::reads::PostgresQuestion;
 use culprit_postgres_knowledge::{
     retention::{CleanupHorizon, RetentionCoverage, RetentionSnapshot, RetentionSourceCoverage},
     source_question::PostgresAnswer,
@@ -26,8 +28,6 @@ use culprit_postgres_knowledge::{
         PostgresTransactionMetadata, TransactionMetadataAnswer, TransactionMetadataWait,
     },
 };
-use culprit_postgres_portable::capture::PostgresDataset;
-use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityPopulation, ActivitySnapshotDescription, DiagnosticCaptureRef,
     DiagnosticEvidenceRef, NativeReadContext, SourcePartition, activity::ActivityCounters,

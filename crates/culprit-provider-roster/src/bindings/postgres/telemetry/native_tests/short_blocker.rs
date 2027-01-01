@@ -9,7 +9,7 @@ use culprit_native_collector::collector::{
     diagnostics::{DiagnosticPolicies, analyze_pending},
     outbox::Outbox,
 };
-use culprit_postgres_host::native::recipes::Route;
+use culprit_postgres_host::native::reads::Read;
 use culprit_postgres_provider::native_test_support::{actor::Actor, owner, specification};
 use culprit_protocol::connection::ConnectionSpec;
 use culprit_protocol::{
@@ -99,7 +99,7 @@ async fn sample_while_blocked(
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::focused_blocking(*focus),
-        budget: Route::Blocking.bounded(&CollectionBudget::default()),
+        budget: Read::Blocking.bounded(&CollectionBudget::default()),
     };
     let focused = capture_reserved(outbox, source, request, cancellation).await;
     let observed_owner = focused.records.iter().any(|record| {

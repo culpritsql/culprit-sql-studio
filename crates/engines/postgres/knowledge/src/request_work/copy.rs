@@ -2,10 +2,12 @@
 use super::{PostgresCopyCommand, PostgresCopyIo, PostgresCopyProgress};
 use culprit_model::Counter;
 use culprit_model::{
-    ActivityKey, ActivityScopeBasis, NativeIdentity, Result, plan::DefinitionPayload, time::canonical_time,
+    ActivityKey, ActivityScopeBasis, GrammarProfile, MeasurementScope, NativeIdentity, Result, plan::DefinitionPayload,
+    time::canonical_time,
 };
 use culprit_protocol::{
-    CollectionStop, NativeRow,
+    CollectionStop, DefinitionContentKind, NativeRow,
+    declared_reads::{NestedTexts, ReadRow, Shared, Texts},
     request_work::{
         RequestWorkEvidence, RequestWorkPoint, redact_request_statement, request_work_key, valid_request_work_fields,
     },
@@ -74,6 +76,24 @@ impl RequestWorkEvidence for PostgresCopyWorkObservation {
     }
 }
 
+impl ReadRow for PostgresCopyWorkObservation {
+    const TEXTS: Texts<Self> = Texts::Nested(NestedTexts {
+        at: &[],
+        // Only the live view asks for the text, and it saves no row.
+        asked: &["statement"],
+        record: |work, fields| fields.add(DefinitionContentKind::Sql, "statement", &work.statement),
+        mask: |work, grammar| work.redact(grammar),
+    });
+    const SHARED: Shared = Shared::Never;
+    const SCOPE: fn(&Self) -> MeasurementScope = |_| MeasurementScope::Database;
+    fn key(&self) -> Result<String> {
+        Self::key(self)
+    }
+    fn is_valid(&self) -> bool {
+        Self::is_valid(self)
+    }
+}
+
 impl PostgresCopyWorkObservation {
     pub fn is_valid(&self) -> bool {
         valid_request_work_fields(&self.observed_at, &self.actor, &self.database, self.scope, &self.statement)
@@ -85,10 +105,10 @@ impl PostgresCopyWorkObservation {
         request_work_key(self.is_valid(), &self.actor, &self.statement_identity, &self.database, self.scope)
     }
 
-    pub fn redact(&mut self) {
+    pub fn redact(&mut self, grammar: &GrammarProfile) {
         let Self { observed_at, actor, database, scope, statement_identity, statement, progress } = self;
         culprit_model::redact::public((observed_at, actor, database, scope, statement_identity, progress));
-        redact_request_statement(statement, culprit_postgres_portable::PROFILE.grammar());
+        redact_request_statement(statement, grammar);
     }
 }
 

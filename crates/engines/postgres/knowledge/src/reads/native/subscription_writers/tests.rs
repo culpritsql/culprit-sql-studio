@@ -1,7 +1,10 @@
 use super::*;
 use crate::{
-    fixtures::scripted::{Reader, member, metadata_with_visibility},
-    subscription_writers::tests::{asked, orders, session},
+    fixtures::{
+        scripted::{Reader, member, metadata_with_visibility},
+        writer_rows::{asked, orders},
+    },
+    subscription_writers::tests::session,
 };
 use culprit_model::SourceState;
 use culprit_protocol::text_query::Row;

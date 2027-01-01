@@ -1,9 +1,20 @@
 //! A scripted server answers as the documentation says. Here a real server is asked the same statements, and each column
 //! and each field of the scripted rows has to exist there with the same type.
 use culprit_pgwire::scripted_server::Reply;
+use culprit_protocol::text_query::Row;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use tokio_postgres::{Client, SimpleQueryMessage, types::Type};
+
+/// Recorded rows as the server sends them.
+pub fn reply(rows: &[Row]) -> Reply {
+    let Some(first) = rows.first() else { return Reply::Empty };
+    let names_of = |row: &Row| row.fields().map(|(name, _)| name.to_owned()).collect::<Vec<_>>();
+    let names = names_of(first);
+    assert!(rows.iter().all(|row| names_of(row) == names), "the rows of one answer have the same columns: {names:?}");
+    let values = rows.iter().map(|row| row.fields().map(|(_, value)| value.map(str::to_owned)).collect());
+    Reply::Rows(names.into_iter().map(|name| &*name.leak()).collect(), values.collect())
+}
 
 /// A row as text, by column.
 pub type Fields = BTreeMap<String, Option<String>>;
@@ -137,4 +148,22 @@ pub async fn all_differences(client: &Client, statements: impl IntoIterator<Item
         }
     }
     wrong
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recorded_rows_keep_their_columns_and_their_nulls() {
+        let row = |id: &str, note: Option<&str>| {
+            Row::from_fields(
+                [("id", Some(id)), ("note", note)].map(|(name, value)| (name.into(), value.map(Into::into))),
+            )
+        };
+        let text = |value: &str| Some(value.to_owned());
+        let sent = reply(&[row("7", Some("kept")), row("8", None)]);
+        assert_eq!(sent, Reply::Rows(vec!["id", "note"], vec![vec![text("7"), text("kept")], vec![text("8"), None]]));
+        assert_eq!(reply(&[]), Reply::Empty);
+    }
 }

@@ -1,12 +1,12 @@
 //! The budgets of the interactive reads, which take longer or ask more than the capture of the same facts.
-use culprit_postgres_knowledge::reads::{progress, recipes::Route};
+use culprit_postgres_knowledge::reads::{Read, progress};
 use culprit_protocol::CollectionBudget;
 
 // An interactive observation can check COPY after the maintenance views return no matching row.
 const MAX_LIVE_PROGRESS_QUERIES: u32 = progress::LIMIT.max_queries + 1;
 
 pub fn live_progress_budget() -> CollectionBudget {
-    let captured = Route::MaintenanceProgress.bounded(&CollectionBudget::default());
+    let captured = Read::MaintenanceProgress.bounded(&CollectionBudget::default());
     CollectionBudget { max_queries: MAX_LIVE_PROGRESS_QUERIES, ..captured }
 }
 

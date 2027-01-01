@@ -17,8 +17,8 @@ pub(crate) fn profile_source(
 ) -> Result<Box<TelemetrySource>> {
     let (mode, _) = postgres_progress_focus(request)?;
     let expected = match mode {
-        FocusedProgress::CurrentWork => Route::CurrentRequestWork.bounded(&request.budget),
-        _ => Route::MaintenanceProgress.bounded(&request.budget),
+        FocusedProgress::CurrentWork => Read::CurrentRequestWork.bounded(&request.budget),
+        _ => Read::MaintenanceProgress.bounded(&request.budget),
     };
     if expected != request.budget {
         return Err(invalid());
@@ -37,8 +37,8 @@ fn open(
     let origin = focus.request_origin().into_owned();
     let mut request = request.clone();
     request.budget = match mode {
-        FocusedProgress::CurrentWork => Route::CurrentRequestWork.bounded(&request.budget),
-        FocusedProgress::Maintenance => Route::MaintenanceProgress.bounded(&request.budget),
+        FocusedProgress::CurrentWork => Read::CurrentRequestWork.bounded(&request.budget),
+        FocusedProgress::Maintenance => Read::MaintenanceProgress.bounded(&request.budget),
     };
     let (guard, approved) = ReadProfile::into_reader(profile);
     let reader = driver.read_progress(mode, origin, request.budget.clone(), guard.clone(), approved?)?;
@@ -73,7 +73,7 @@ mod tests {
                 SnapshotDataset::CurrentRequestWork,
                 original_focus(),
             ),
-            budget: Route::CurrentRequestWork.bounded(&CollectionBudget::default()),
+            budget: Read::CurrentRequestWork.bounded(&CollectionBudget::default()),
         }
     }
 
@@ -81,7 +81,7 @@ mod tests {
     async fn stricter_limits_and_close_ownership_are_preserved_through_the_existing_frozen_source() {
         let mut strict = request();
         strict.budget.max_queries = 7;
-        assert_eq!(Route::CurrentRequestWork.bounded(&strict.budget).max_queries, 7);
+        assert_eq!(Read::CurrentRequestWork.bounded(&strict.budget).max_queries, 7);
         let mut io = progress_reader(180_000, 0, Some(copy_progress(&[])));
         io.query_limit = Some(6); // One of the seven caller tasks is consumed by shared ReadSession setup.
         let mut source = super::fixture_source(io, &strict);
@@ -126,7 +126,7 @@ mod tests {
                 SnapshotDataset::MaintenanceProgress,
                 fixtures::original_focus(),
             ),
-            budget: Route::MaintenanceProgress.bounded(&CollectionBudget::default()),
+            budget: Read::MaintenanceProgress.bounded(&CollectionBudget::default()),
         };
         fixture_source(io, &request)
     }

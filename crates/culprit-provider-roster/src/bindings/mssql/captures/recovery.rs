@@ -23,7 +23,7 @@ fn bind_recovery_read(captured: RecoveryCapture, request: &CollectionRequest) ->
         RecoveryAnswer::Secondary(read) => {
             let point = bind_recovery_point(*read, focus)?;
             let (description, record) = culprit_core::telemetry::recovery_source_read(
-                crate::mssql::MssqlFact::ReadableSecondaryRecovery(Box::new(point.into())),
+                crate::mssql::MssqlFact::ReadableSecondaryRecovery(Box::new(point)),
                 focus,
                 |coverage| coverage.with_unread_counts(unread_counts).without_hidden(hidden),
             )?;

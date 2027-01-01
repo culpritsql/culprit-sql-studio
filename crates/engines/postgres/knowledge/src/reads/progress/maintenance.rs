@@ -71,7 +71,7 @@ impl View {
     }
 }
 
-pub(in crate::reads) fn statements(database: &str, actor: &ActivityKey, version: u32) -> Result<Vec<String>> {
+pub(super) fn statements(database: &str, actor: &ActivityKey, version: u32) -> Result<Vec<String>> {
     View::answering(version).map(|view| Ok(view.sql(database, actor, version)?.sql)).collect()
 }
 

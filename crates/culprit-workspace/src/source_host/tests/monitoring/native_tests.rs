@@ -1,6 +1,6 @@
 //! Real source-owned admission through normal enrollment, the fleet controller and the sealed Outbox.
 
-use super::*;
+use super::{postgres_baselines as baselines, *};
 use crate::checks_synthesis::case_reading::Claimed;
 use culprit_check_kit::incident_limit::WaitLimit;
 use culprit_model::{
@@ -11,6 +11,7 @@ use culprit_native_collector::collector::{
     fleet::{FleetJournal, FleetRunner},
     outbox::DiagnosticInput,
 };
+use culprit_postgres_knowledge::reads::READS;
 use culprit_postgres_provider::native_test_support::{self as owned, AutomaticCase, MaintenanceFixture, case};
 use culprit_protocol::{
     ActivityWaitOwner, CollectionBudget, CollectionStatus, CollectionSubject, DiagnosticLifecycle,
@@ -19,33 +20,17 @@ use culprit_protocol::{
 use std::{future::Future, pin::Pin, time::Duration};
 
 const NATIVE_CONNECTION: &str = "owned-builtin-pg";
-const BASELINES: [&str; 10] = [
-    "postgres.activity",
-    "postgres.cleanup",
-    "postgres.indexes",
-    "postgres.operational",
-    "postgres.replication",
-    "postgres.sequences",
-    "postgres.settings",
-    "postgres.statement-counters",
-    "postgres.tables",
-    "postgres.timescale-jobs",
-];
-const SOURCE_CAPTURE_CAP: usize = BASELINES.len() + 2; // One blocking investigation and one recovery sample.
+/// One blocking investigation and one recovery sample.
+const INVESTIGATIONS: usize = 2;
 
-/// The statement counters can ask one question more: which statements to list on a crowded server. A poll can ask two
-/// more: about whoever is in the way, and about the texts.
+fn source_capture_cap() -> usize {
+    baselines().len() + INVESTIGATIONS
+}
+
+/// The table says it, with the setup of the session.
 fn most_queries(schedule: &str) -> u32 {
-    match schedule {
-        "postgres.blocking" => super::BLOCKING_QUERIES,
-        "postgres.readable-secondary-recovery" => 9,
-        "postgres.activity" | "postgres.cleanup" | "postgres.operational" | "postgres.replication" => 8,
-        "postgres.statement-counters" => 7,
-        "postgres.timescale-jobs" => 11,
-        // Enough for a long list in parts.
-        "postgres.tables" | "postgres.indexes" | "postgres.sequences" => 115,
-        _ => 6,
-    }
+    let read = READS.iter().find(|read| read.id == schedule).unwrap_or_else(|| panic!("nobody declares {schedule}"));
+    read.bounded(&CollectionBudget::default()).max_queries
 }
 
 use super::native_support::{
@@ -84,12 +69,12 @@ fn configured_spec(
     let plan = Enrollment::resolve(&workspace, &config).unwrap();
     let mut enrolled = plan.summary.automatic.iter().map(|source| source.recipe_id.as_str()).collect::<Vec<_>>();
     enrolled.sort_unstable();
-    assert_eq!(enrolled, BASELINES);
+    assert_eq!(enrolled, baselines());
     assert!(
-        !plan.summary.gaps.iter().any(|gap| { gap.recipe_id.as_deref().is_some_and(|id| BASELINES.contains(&id)) })
+        !plan.summary.gaps.iter().any(|gap| { gap.recipe_id.as_deref().is_some_and(|id| baselines().contains(&id)) })
     );
     let inventory = plan.inventory.as_ref().unwrap();
-    assert_eq!(inventory.targets[0].schedules.len(), BASELINES.len());
+    assert_eq!(inventory.targets[0].schedules.len(), baselines().len());
     for schedule in &inventory.targets[0].schedules {
         assert_eq!(schedule.every_seconds, default_period(&schedule.id), "{}", schedule.id);
         assert_eq!(schedule.budget.max_queries, most_queries(&schedule.id));
@@ -112,7 +97,7 @@ fn configured_spec(
 }
 
 async fn step(runner: &mut FleetRunner<'_>, cancellation: &CancellationToken, events: &mut Vec<FleetCollectionEvent>) {
-    step_within(SOURCE_CAPTURE_CAP, runner, cancellation, events).await;
+    step_within(source_capture_cap(), runner, cancellation, events).await;
 }
 
 /// `most` is how many reads the whole test may take.
@@ -143,8 +128,8 @@ async fn step_within(
 /// Another poll in between would mean that the first one opened no incident.
 fn only_baselines_may_come_between(events: &[FleetCollectionEvent]) {
     let schedules: Vec<_> = events.iter().map(|event| event.schedule.as_str()).collect();
-    let others = BASELINES.iter().filter(|read| **read != "postgres.activity");
-    assert!(schedules.last().is_some_and(|last| others.clone().any(|read| read == last)), "{schedules:?}");
+    let is_another = |read: &&str| *read != "postgres.activity" && baselines().contains(read);
+    assert!(schedules.last().is_some_and(is_another), "{schedules:?}");
 }
 
 async fn prove(fixture: &mut MaintenanceFixture, recover_at_default_cadence: bool) {
@@ -309,7 +294,7 @@ async fn prove(fixture: &mut MaintenanceFixture, recover_at_default_cadence: boo
             "controller_elapsed_ms": started.elapsed().as_millis().to_string(),
             "default_attention_ms": 30_000, "activity_period_seconds": MIN_ACTIVITY_POLL_SECONDS,
             "trigger": "lock-wait-limit", "trigger_limit_ms": WaitLimit::WAIT.lasts_ms,
-            "source_capture_cap": if recover_at_default_cadence { SOURCE_CAPTURE_CAP } else { SOURCE_CAPTURE_CAP - 1 },
+            "source_capture_cap": if recover_at_default_cadence { source_capture_cap() } else { source_capture_cap() - 1 },
             "source_query_cap_including_each_setup": source_query_cap,
             "native_source_queries_including_setup": source_queries,
             "default_cadence_recovery_exercised": recover_at_default_cadence,

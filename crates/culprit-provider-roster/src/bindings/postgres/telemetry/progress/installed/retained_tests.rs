@@ -15,7 +15,7 @@ async fn capture(reader: &mut Reader, original: &ActivityRequestFocus) -> Result
         9,
         "42",
         Some(original),
-        &Route::MaintenanceProgress.bounded(&CollectionBudget::default()),
+        &Read::MaintenanceProgress.bounded(&CollectionBudget::default()),
     )
     .await
 }
@@ -78,7 +78,7 @@ async fn the_maintenance_route_preserves_its_distinct_native_command_source_and_
             SnapshotDataset::MaintenanceProgress,
             Box::new(focus.clone()),
         ),
-        budget: Route::MaintenanceProgress.bounded(&CollectionBudget::default()),
+        budget: Read::MaintenanceProgress.bounded(&CollectionBudget::default()),
     };
     let grammar = inspection::owner().grammar();
     let (mut io, route) = (scripted_reader(), ("fixture.invalid", 9));

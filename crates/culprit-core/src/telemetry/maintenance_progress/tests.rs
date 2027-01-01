@@ -700,16 +700,18 @@ fn a_second_private_identity_on_a_progress_point_is_not_silently_discarded_to_ga
 #[test]
 fn a_shared_progress_row_keeps_its_source_and_its_membership() {
     let roster = culprit_portable_roster::builtin_roster();
-    let mut point = private_progress();
-    point.source = "private-progress-origin".into();
-    point.coverage.source = point.source.clone();
-    point.observations[0].source = point.source.clone().into();
-    assert!(point.is_valid());
+    let point = private_progress();
+    let source = point.source.clone();
+    let mut renamed = point.clone();
+    renamed.source = "another-progress-origin".into();
+    renamed.coverage.source = renamed.source.clone();
+    renamed.observations[0].source = renamed.source.clone().into();
+    assert!(!renamed.is_valid(), "no read has rows of such a source");
     let original = with_progress(point);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     let retained = shared.maintenance_progress().unwrap();
     assert!(retained.is_valid());
     assert!(retained.observations[0].identity.is_none());
     assert_eq!(retained.result.membership, FocusedRequestMembership::Observed);
-    assert_eq!(retained.source, "private-progress-origin");
+    assert_eq!(retained.source, source);
 }

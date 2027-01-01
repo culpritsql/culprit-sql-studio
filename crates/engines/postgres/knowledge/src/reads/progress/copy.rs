@@ -12,8 +12,7 @@ use culprit_model::{
 use culprit_protocol::CollectionStop;
 use culprit_protocol::text_query::{QueryRead, Row};
 
-use crate::request_work::copy::COPY_COLUMNS;
-pub(super) use crate::request_work::copy::{COPY_MINIMUM_VERSION, COPY_SOURCE};
+pub(super) use crate::request_work::copy::{COPY_COLUMNS, COPY_MINIMUM_VERSION, COPY_SOURCE};
 
 pub struct Read {
     pub observation: Option<PostgresCopyWorkObservation>,

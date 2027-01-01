@@ -1,6 +1,9 @@
 use super::*;
 use crate::{
-    fixtures::scripted::{AT, BACKEND, row},
+    fixtures::{
+        scripted::{AT, BACKEND, row},
+        writer_rows::{BEGAN, COUNTED, asked, orders},
+    },
     replication_errors::PostgresErrorReading,
     transaction_metadata::test_support::{context, receipt},
 };
@@ -9,13 +12,10 @@ use culprit_model::{
     plan::digest, replication::NativeReplicationSample,
 };
 use culprit_protocol::{
-    NativeRecordIdentity, SamplePayload,
-    activity::{ActivityRequestFocus, RequestPoint},
-    derived_diagnosis::responsibility::Responsibility,
-    source_read::SnapshotReceipts,
-    text_query::Row,
+    NativeRecordIdentity, SamplePayload, activity::ActivityRequestFocus,
+    derived_diagnosis::responsibility::Responsibility, source_read::SnapshotReceipts, text_query::Row,
 };
-use std::{collections::BTreeMap, convert::Infallible};
+use std::collections::BTreeMap;
 
 const GRAMMAR: fn() -> &'static GrammarProfile = || culprit_postgres_portable::PROFILE.grammar();
 
@@ -24,24 +24,6 @@ const THE_ROW: &str = "Together with the errors, the server counted rows that we
                        wanted to write them. Such a row comes from a transaction that has ended, and PostgreSQL doesn't keep \
                        whose it was. The server log names the table and the key. If track_commit_timestamp is on, it also \
                        says when the row was written and by which subscription.";
-
-/// When the server had counted the conflicts, and a transaction that was open already then.
-const COUNTED: &str = "2026-11-15T09:59:00Z";
-const BEGAN: &str = "2026-11-15T09:00:00.000000Z";
-
-pub(crate) fn orders() -> StoppedSubscription {
-    StoppedSubscription {
-        id: "73".into(),
-        name: "orders".into(),
-        conflicts: vec![Conflict::InsertExists],
-        counted_at: COUNTED.into(),
-    }
-}
-
-/// The row about the subscription itself.
-pub(crate) fn asked(name: Option<&str>) -> Row {
-    row(&[("kind", Some("asked")), ("subscription", name), ("enabled", Some("true")), ("observed", Some(AT))])
-}
 
 pub(crate) fn session(pid: &str, application: &str, tables: &[&str], count: &str) -> Row {
     session_since(BEGAN, (pid, application), tables, count)
@@ -383,8 +365,8 @@ fn an_answer_with_a_part_that_cannot_be_true_is_refused() {
     type Fact = crate::facts::PostgresFact<
         crate::timescale::jobs::acquisition::JobRow,
         (),
-        crate::backend_activity::BackendPoint,
-        ActivityRequestFocus<RequestPoint<Infallible, Infallible>>,
+        crate::transaction_metadata::test_support::request::Point,
+        ActivityRequestFocus<crate::transaction_metadata::test_support::request::Point>,
         NativeCounterSet,
         NativeReplicationSample,
     >;

@@ -147,7 +147,7 @@ async fn prove(fixture: &mut ReadableSecondaryFixture) {
     let mut events = Vec::new();
     let polls = polls_until_the_incident();
     // The polls, the settings, the statement counters and the question.
-    let most = polls + BASELINES.len();
+    let most = polls + baselines().len();
     {
         let mut runner = FleetRunner::new(&backend, inventory, &config.shard, &journal, &mut outbox).unwrap();
         Box::pin(step_within(most, &mut runner, &fixture.cancellation, &mut events)).await;
@@ -181,7 +181,7 @@ async fn prove(fixture: &mut ReadableSecondaryFixture) {
     others.sort_unstable();
     assert_eq!(
         others,
-        BASELINES.iter().filter(|name| **name != ACTIVITY).copied().collect::<Vec<_>>(),
+        baselines().into_iter().filter(|name| *name != ACTIVITY).collect::<Vec<_>>(),
         "each of them runs once between the polls"
     );
     let baseline_capture =

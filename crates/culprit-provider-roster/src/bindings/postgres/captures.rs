@@ -7,6 +7,7 @@ use culprit_core::{
 };
 use culprit_model::error::Result;
 use culprit_postgres_knowledge::{
+    facts::PostgresFact,
     paged_capture::{PageHeader, PageRow},
     replication::{ReplicationPoint, ReplicationRead},
     settings::cohort::PostgresSettingsContext,
@@ -83,16 +84,10 @@ fn bind_row(
         PageRow::Table(set) | PageRow::Counters(_, set) => {
             TelemetryRecord::Operational(Observation::from_counters(source, set)?)
         }
-        PageRow::Retention(holder) => TelemetryRecord::Operational(Observation::engine_sample(
-            source,
-            holder.key()?,
-            culprit_postgres_knowledge::facts::PostgresFact::Retention(holder).into(),
-        )),
-        PageRow::RetentionCoverage(coverage) => TelemetryRecord::Operational(Observation::engine_sample(
-            source,
-            coverage.key()?,
-            culprit_postgres_knowledge::facts::PostgresFact::RetentionCoverage(coverage).into(),
-        )),
+        PageRow::Own(row) => {
+            let key = row.as_row().row_key()?;
+            TelemetryRecord::Operational(Observation::engine_sample(source, key, PostgresFact::from(row).into()))
+        }
     })
 }
 

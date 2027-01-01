@@ -6,10 +6,13 @@
 use crate::{
     PostgresRead,
     family::{FamilyRead, rights},
-    retention::read::Kind,
+    reads::{CHECKED, LISTED},
 };
 use culprit_model::{Capability, Source};
-use culprit_protocol::scan_sources::{ArchiveSources, OptionalSources, ScanSources};
+use culprit_protocol::{
+    declared_reads::{count_outside_archive, count_with_checked, outside_archive, with_checked},
+    scan_sources::{ArchiveSources, OptionalSources, ScanSources},
+};
 pub const MULTIXACTS: Source = PostgresRead::Freeze.source();
 pub const ARCHIVER: Source = PostgresRead::Archiver.source();
 pub const SUBSCRIPTION_ERRORS: Source = Source {
@@ -190,67 +193,74 @@ pub const MISC: &[Source] = &[
     CLEANUP_PREPARED,
 ];
 
-/// Every source above, for listings (`culprit sources`).
-pub const ALL: &[Source] = &[
-    JOBS,
-    JOB_RUNS,
-    CONTINUOUS_AGGREGATES,
-    HYPERTABLES,
-    CHUNKS,
-    HYPERTABLE_INDEXES,
-    MULTIXACTS,
-    ARCHIVER,
-    SUBSCRIPTION_ERRORS,
-    STANDBY_CONFLICTS,
-    CHECKSUM_FAILURES,
-    SEQUENCE_CAPACITY,
-    STATEMENTS,
-    TABLES,
-    INDEXES,
-    SIZES,
-    COLUMNS,
-    FOREIGN_KEYS,
-    SETTINGS,
-    DATABASE_STATS,
-    CHECKPOINTS,
-    CONNECTIONS,
-    WAL_BUFFERS,
-    UNENCRYPTED_SESSIONS,
-    AUDIT_TRAIL,
-    OPEN_TRANSACTIONS,
-    CLEANUP_SLOTS,
-    CLEANUP_PREPARED,
-    STATEMENT_RESET,
-    QUERY_COSTS,
-    QUERY_FAMILIES,
-    TABLE_STORAGE,
-    SET_UP,
-    BLOAT_ESTIMATE,
-    CONSTRAINTS,
-    ADVICE_SETTINGS,
-    FILE_LATENCY,
-    SHARED_MEMORY_ALLOCATIONS,
-    SESSIONS,
-    REPLICATION,
-];
+/// Every source above and those of the reads whose rows a check looks at, for listings (`culprit sources`).
+pub const ALL: &[Source] = {
+    const SCANNED: &[Source] = &[
+        JOBS,
+        JOB_RUNS,
+        CONTINUOUS_AGGREGATES,
+        HYPERTABLES,
+        CHUNKS,
+        HYPERTABLE_INDEXES,
+        MULTIXACTS,
+        ARCHIVER,
+        SUBSCRIPTION_ERRORS,
+        STANDBY_CONFLICTS,
+        CHECKSUM_FAILURES,
+        SEQUENCE_CAPACITY,
+        STATEMENTS,
+        TABLES,
+        INDEXES,
+        SIZES,
+        COLUMNS,
+        FOREIGN_KEYS,
+        SETTINGS,
+        DATABASE_STATS,
+        CHECKPOINTS,
+        CONNECTIONS,
+        WAL_BUFFERS,
+        UNENCRYPTED_SESSIONS,
+        AUDIT_TRAIL,
+        OPEN_TRANSACTIONS,
+        CLEANUP_SLOTS,
+        CLEANUP_PREPARED,
+        STATEMENT_RESET,
+        QUERY_COSTS,
+        QUERY_FAMILIES,
+        TABLE_STORAGE,
+        SET_UP,
+        BLOAT_ESTIMATE,
+        CONSTRAINTS,
+        ADVICE_SETTINGS,
+        FILE_LATENCY,
+        SHARED_MEMORY_ALLOCATIONS,
+        SESSIONS,
+        REPLICATION,
+    ];
+    &with_checked::<{ count_with_checked(SCANNED, CHECKED) }>(SCANNED, CHECKED)
+};
 
 const ARCHIVE: ArchiveSources =
     ArchiveSources { scan: ALL, independent: &[], additional: &[culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE] };
 
+/// Two captures whose rows come from several sources. A saved report names the capture.
+const CAPTURES: [&str; 2] = [crate::paged_capture::POSTGRES_CLEANUP_SOURCE, crate::replication::SOURCE];
+const OUTSIDE: usize = count_outside_archive(&LISTED, &ARCHIVE);
+const OTHERS: [&str; CAPTURES.len() + OUTSIDE] = {
+    let outside = outside_archive::<OUTSIDE>(&LISTED, &ARCHIVE);
+    let mut all = [""; CAPTURES.len() + OUTSIDE];
+    let mut at = 0;
+    while at < all.len() {
+        all[at] = if at < CAPTURES.len() { CAPTURES[at] } else { outside[at - CAPTURES.len()] };
+        at += 1;
+    }
+    all
+};
+
 pub const SCAN_SOURCES: ScanSources = ScanSources {
     described: ALL,
     archive: &ARCHIVE.names::<{ ARCHIVE.count() }>(),
-    others: &[
-        crate::paged_capture::POSTGRES_CLEANUP_SOURCE,
-        crate::transaction_metadata::POSTGRES_TRANSACTION_METADATA_SOURCE,
-        crate::replication::SOURCE,
-        crate::replication::PRIMARY,
-        crate::replication::STANDBY,
-        crate::retention::RetentionCoverage::SOURCE,
-        Kind::Session.source(),
-        Kind::Slot.source(),
-        Kind::Prepared.source(),
-    ],
+    others: &OTHERS,
     retained_plans: None,
     query_history: None,
     optional: OptionalSources {

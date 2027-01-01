@@ -1,0 +1,56 @@
+//! Holds each approval of a table against what the measuring script of its engine wrote down.
+use super::{Declared, Product};
+use culprit_model::releases::Release;
+use culprit_protocol::{
+    declared_reads::Approval,
+    measured_cost::{
+        Approved, Measured, entries, fault, mistaken_approvals, statements_fingerprint, without_an_origin,
+    },
+};
+use std::collections::BTreeMap;
+
+/// The fingerprint of what a read sends to a server of this release.
+pub fn sends<Server>(product: &Product<Server>, read: &Declared<Server>, release: &Release) -> String {
+    statements_fingerprint(&read.statements(&(product.example)(release)).unwrap())
+}
+
+/// The file of each release, by the name of the release.
+pub fn measured<Server>(product: &Product<Server>, files: &[(&str, &str)]) -> Vec<Measured> {
+    let known = |name: &str| *product.releases.iter().find(|release| release.name == name).expect("a known release");
+    files.iter().map(|(name, text)| (known(name), serde_json::from_str(text).unwrap())).collect()
+}
+
+/// Each approval that says something else about its numbers than the files, and each number that belongs to no read or doesn't
+/// say where it was measured.
+pub fn mistaken_costs<Server>(
+    product: &Product<Server>,
+    reads: &[Declared<Server>],
+    measured: &[Measured],
+) -> Vec<String> {
+    let guarded = reads.iter().filter_map(|read| {
+        let releases = read.approval.servers()?.among(product.releases);
+        Some(Approved {
+            id: read.id,
+            sends: releases.map(|release| (*release, sends(product, read, release))).collect(),
+        })
+    });
+    let mut excused = BTreeMap::<_, Vec<_>>::new();
+    for read in reads {
+        if let Approval::WithoutNumbers(_, reason) = read.approval {
+            excused.entry(reason).or_default().push(read.id);
+        }
+    }
+    let excused: Vec<_> = excused.iter().map(|(reason, reads)| (*reason, reads.as_slice())).collect();
+    let mut mistakes = mistaken_approvals(&guarded.collect::<Vec<_>>(), measured, &excused);
+    for (release, file) in measured {
+        let origin = without_an_origin(file).into_iter();
+        mistakes.extend(origin.map(|id| format!("{id} doesn't say where its numbers on {} are from", release.name)));
+        mistakes.extend(entries(file).iter().filter_map(|(id, entry)| {
+            let Some(read) = reads.iter().find(|read| read.id == *id) else {
+                return Some(format!("{id} has numbers on {}, and nobody declares it", release.name));
+            };
+            fault(id, &sends(product, read, release), Some(entry)).map(|fault| format!("{fault}, on {}", release.name))
+        }));
+    }
+    mistakes
+}

@@ -142,8 +142,8 @@ impl<D> DatasetFields<D> {
             | Self::ReadableSecondaryRecovery
             | Self::NativeFailures
             | Self::Jobs
-            | Self::MaintenanceProgress
-            | Self::Native(_) => None,
+            | Self::MaintenanceProgress => None,
+            Self::Native(own) => (own.lists_a_database() && names_its_server()).then_some(&SourcePartition::Target),
         }
     }
 }

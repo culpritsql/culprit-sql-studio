@@ -4,7 +4,7 @@ use culprit_model::error_detail::CollectionStop;
 use culprit_postgres_host::native::capture::JobReader;
 use culprit_postgres_provider::{
     native_test_support::{inspection::collect_jobs as collect_from, job_rows as test_support},
-    recipes::{DECLARED_READS, Route},
+    reads::{DECLARED_READS, Read},
 };
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
 use culprit_read::FrozenSource;
@@ -12,7 +12,7 @@ fn frozen(io: culprit_postgres_provider::native_test_support::scripted::Reader) 
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Jobs),
-        budget: Route::Jobs.bounded(&CollectionBudget::default()),
+        budget: Read::Jobs.bounded(&CollectionBudget::default()),
     };
     let reader = JobReader::from_fixture(io, request.budget.clone());
     Box::new(FrozenSource::bind(Box::new(reader), bind_postgres_jobs, &request).unwrap())
@@ -22,7 +22,7 @@ async fn opt_in_spec_matches_native_failure_job_scan_coverage() {
     use culprit_core::SnapshotOptIn;
     let mut io = test_support::reader();
     let (capture, coverage) =
-        collect_from(&mut io, "fixture.invalid", 5432, &Route::Jobs.bounded(&CollectionBudget::default()))
+        collect_from(&mut io, "fixture.invalid", 5432, &Read::Jobs.bounded(&CollectionBudget::default()))
             .await
             .bind(crate::postgres::captures::bind_timescale_job_read);
     assert!(capture.is_some());
@@ -39,7 +39,7 @@ async fn frozen_pages_and_verification_reuse_the_original_job_read_and_close_onc
     let description = source.describe().await.unwrap();
     let queries = source.query_count();
     assert!(description.observation.covers_request());
-    let searched = is_searched_for_incidents(&DECLARED_READS.questions, Route::Jobs.declared().id, &description);
+    let searched = is_searched_for_incidents(&DECLARED_READS.questions, Read::Jobs.declared().id, &description);
     assert_eq!(searched, Some(true), "a job that failed opens an incident");
     let page = source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap();
     let CollectionRead::Page { records, next_cursor: None } = page else { panic!("original bounded job page") };
@@ -60,7 +60,7 @@ async fn unconfirmed_close_never_publishes_positive_or_empty_job_evidence() {
             io.replies[4] = Ok(vec![]);
         }
         let (snapshot, coverage) =
-            collect_from(&mut io, "fixture.invalid", 9, &Route::Jobs.bounded(&CollectionBudget::default()))
+            collect_from(&mut io, "fixture.invalid", 9, &Read::Jobs.bounded(&CollectionBudget::default()))
                 .await
                 .bind(crate::postgres::captures::bind_timescale_job_read);
         assert!(snapshot.is_none());
@@ -74,7 +74,7 @@ async fn source_failure_survives_shutdown_failure_without_a_success_or_reconnect
     io.unconfirmed = true;
     io.replies[3] = Err(CollectionStop::Cancelled.error());
     let (snapshot, coverage) =
-        collect_from(&mut io, "fixture.invalid", 9, &Route::Jobs.bounded(&CollectionBudget::default()))
+        collect_from(&mut io, "fixture.invalid", 9, &Read::Jobs.bounded(&CollectionBudget::default()))
             .await
             .bind(crate::postgres::captures::bind_timescale_job_read);
     assert!(snapshot.is_none());

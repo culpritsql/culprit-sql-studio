@@ -1,9 +1,9 @@
 use super::*;
 use culprit_model::Counter;
+use culprit_postgres_knowledge::reads::PostgresQuestion;
 use culprit_postgres_knowledge::transaction_metadata::{
     MAX_TRANSACTION_METADATA_OBSERVATIONS, TransactionMetadataWait,
 };
-use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_protocol::TelemetryStream;
 pub async fn original_transaction_metadata_uses_the_same_canonical_decoder_for_native_flags_resets_scope_sql_and_partial_or_empty_sources<
     H: StoreEvidenceHarness,

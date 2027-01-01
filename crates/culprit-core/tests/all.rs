@@ -18,7 +18,9 @@ fn a_new_source_is_named_with_lowercase_words_and_hyphens() {
     let mut unusual = Vec::new();
     for &name in source_id::ALL.iter() {
         assert_eq!(culprit_model::SourceId::parse(name).unwrap().as_str(), name);
-        let separators: &[char] = if name.contains('.') { &['.', '_', '-'] } else { &['-'] };
+        // A native name has its schema before a dot, or the prefix that one of the servers keeps for its own relations.
+        let is_native = name.contains('.') || name.starts_with("pg_");
+        let separators: &[char] = if is_native { &['.', '_', '-'] } else { &['-'] };
         let is_word = |word: &str| {
             !word.is_empty() && word.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
         };
@@ -26,8 +28,8 @@ fn a_new_source_is_named_with_lowercase_words_and_hyphens() {
             unusual.push(name);
         }
     }
-    // Names that saved scans already hold, and native views such as pg_stat_activity.
-    assert_eq!(unusual.len(), 86, "{unusual:?}");
+    // Names that saved scans already hold.
+    assert_eq!(unusual.len(), 81, "{unusual:?}");
 }
 
 #[test]

@@ -249,7 +249,7 @@ fn capture(
         })
         .collect();
     let capture = if engine == culprit_portable_roster::engine_ids::POSTGRES {
-        culprit_postgres_knowledge::paged_capture::POSTGRES_OPERATIONAL_STATE_SOURCE
+        culprit_postgres_knowledge::reads::PageRead::Operational.name()
     } else {
         culprit_mysql_knowledge::incidents::GLOBAL_STATUS_CAPTURE
     };

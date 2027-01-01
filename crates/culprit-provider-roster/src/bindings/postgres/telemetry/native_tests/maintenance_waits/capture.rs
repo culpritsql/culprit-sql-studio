@@ -17,7 +17,7 @@ pub(super) async fn progress(
                 SnapshotDataset::MaintenanceProgress,
                 original.focus.clone(),
             ),
-            budget: Route::MaintenanceProgress.bounded(&CollectionBudget::default()),
+            budget: Read::MaintenanceProgress.bounded(&CollectionBudget::default()),
         },
         cancellation,
     )

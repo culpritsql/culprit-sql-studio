@@ -12,7 +12,7 @@ use culprit_model::{
     identity::{FocusedRequestBinding, FocusedRequestMembership},
 };
 use culprit_native_collector::collector::capture::collect_once;
-use culprit_postgres_host::native::recipes::Route;
+use culprit_postgres_host::native::reads::Read;
 use culprit_protocol::connection::ConnectionSpec;
 use culprit_protocol::{CollectionBudget, CollectionStatus, CollectionSubject, SourceShutdown};
 use tokio_util::sync::CancellationToken;
@@ -27,7 +27,7 @@ fn request(original: &retained_activity::Original) -> CollectionRequest {
             SnapshotDataset::CurrentRequestWork,
             original.focus.clone(),
         ),
-        budget: Route::CurrentRequestWork.bounded(&CollectionBudget::default()),
+        budget: Read::CurrentRequestWork.bounded(&CollectionBudget::default()),
     }
 }
 

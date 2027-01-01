@@ -14,6 +14,7 @@ pub use read_sql::{
     generic_explain_mode, iso_micros, iso_seconds, quote_ident_for, session_text, settings,
 };
 pub mod connection_limit_words;
+pub mod declared;
 pub mod hypopg;
 pub mod index_builds;
 pub mod index_parts;
@@ -22,12 +23,16 @@ pub mod lost_read;
 pub mod maintenance_command;
 pub mod maintenance_progress;
 mod own_session;
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod recorded;
 pub mod recorded_statement;
 pub mod replica_view;
 pub mod request_words;
 pub mod retained_catalog;
 pub mod rights;
 pub mod row_helpers;
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod scripted;
 pub mod server_log;
 pub mod session;
 pub mod sql_lint;

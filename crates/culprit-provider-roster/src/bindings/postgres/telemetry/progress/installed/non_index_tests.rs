@@ -24,7 +24,7 @@ async fn capture(io: &mut Reader) -> Result<MaintenanceProgressSnapshot> {
         9,
         "42",
         Some(&original_focus()),
-        &Route::MaintenanceProgress.bounded(&CollectionBudget::default()),
+        &Read::MaintenanceProgress.bounded(&CollectionBudget::default()),
     )
     .await
 }

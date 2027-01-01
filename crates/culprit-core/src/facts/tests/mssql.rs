@@ -204,7 +204,7 @@ impl From<culprit_mssql::native_failures::extended_events::MssqlExtendedEventsSn
 
 impl From<MssqlReadableSecondaryRecoveryPoint> for EngineFact {
     fn from(point: MssqlReadableSecondaryRecoveryPoint) -> Self {
-        MssqlFact::ReadableSecondaryRecovery(Box::new(point.into())).into()
+        MssqlFact::ReadableSecondaryRecovery(Box::new(point)).into()
     }
 }
 

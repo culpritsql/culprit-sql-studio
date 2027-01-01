@@ -1,6 +1,7 @@
 //! Native backend-cache and SLRU reads and their exact retained counters.
 use std::collections::BTreeSet;
 
+use crate::backend_activity::HostSession;
 use crate::retention::{MAX_TRANSACTION_METADATA_RETAINERS, RetentionObservation, RetentionSnapshot};
 use culprit_model::{
     ActivityKey, Counter, Error, MeasurementScope, ObservationBounds, Result, SourceState,
@@ -10,7 +11,11 @@ use culprit_model::{
     resources::{CleanupHolder, CleanupHorizon},
     time::canonical_time,
 };
-use culprit_protocol::{CollectionStop, NativeReadContext, NativeRow};
+use culprit_protocol::{
+    CollectionStop, NativeReadContext, NativeRow,
+    activity::{ActivityLock, RequestPoint},
+    declared_reads::{NestedTexts, ReadRow, Shared, Texts},
+};
 use family_knowledge::{activity::metadata_query, iso_micros};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -447,6 +452,29 @@ pub type NativeTransactionPoint = PostgresTransactionMetadata<crate::backend_act
 pub struct TransactionRead {
     pub context: culprit_protocol::NativeReadContext,
     pub point: Option<Box<NativeTransactionPoint>>,
+}
+
+impl<N: HostSession, L: ActivityLock> ReadRow for PostgresTransactionMetadata<RequestPoint<N, L>> {
+    const TEXTS: Texts<Self> = Texts::Nested(NestedTexts {
+        at: &["caches/*/actor/**"],
+        asked: &[],
+        record: |point, fields| {
+            for (index, cache) in point.caches.iter().enumerate() {
+                fields.add_request(format_args!("caches/{index}/actor"), &cache.actor);
+            }
+        },
+        mask: |point, grammar| {
+            point.caches.iter_mut().for_each(|cache| cache.actor.redact_for_grammar(grammar));
+        },
+    });
+    const SHARED: Shared = Shared::Never;
+    const SCOPE: fn(&Self) -> MeasurementScope = |_| MeasurementScope::Database;
+    fn key(&self) -> Result<String> {
+        Self::key(self)
+    }
+    fn is_valid(&self) -> bool {
+        Self::is_valid(self)
+    }
 }
 
 impl<Actor: TransactionActor> PostgresTransactionMetadata<Actor> {

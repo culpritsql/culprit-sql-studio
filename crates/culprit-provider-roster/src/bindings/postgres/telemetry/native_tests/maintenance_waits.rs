@@ -18,7 +18,7 @@ mod capture;
 
 use super::retained_activity::original;
 use capture::progress;
-use culprit_postgres_host::native::recipes::Route;
+use culprit_postgres_host::native::reads::Read;
 use culprit_postgres_provider::native_test_support::MaintenanceFixture;
 
 #[tokio::test]
@@ -58,7 +58,7 @@ async fn concurrent_index_wait_is_generation_bound_and_the_reported_locker_remai
             assert!(native.index_reference().is_some());
             assert!(
                 point.manifest.source_queries
-                    <= Route::MaintenanceProgress.bounded(&CollectionBudget::default()).max_queries
+                    <= Read::MaintenanceProgress.bounded(&CollectionBudget::default()).max_queries
             );
             let serialized = serde_json::to_value(wait).unwrap();
             assert!(serialized.get("owner_sql").is_none());
@@ -89,7 +89,7 @@ async fn acknowledged_fixture_completion_does_not_turn_a_missing_native_request_
             assert!(!snapshot.sources[0].complete_scope);
             assert!(
                 point.manifest.source_queries
-                    <= Route::MaintenanceProgress.bounded(&CollectionBudget::default()).max_queries
+                    <= Read::MaintenanceProgress.bounded(&CollectionBudget::default()).max_queries
             );
         })
     })
@@ -147,7 +147,7 @@ async fn an_original_native_activity_receipt_authenticates_the_focused_owner_and
             assert!(!report.relationships.is_empty());
             assert!(
                 current.manifest.source_queries
-                    <= Route::Blocking.bounded(&CollectionBudget::default()).max_queries
+                    <= Read::Blocking.bounded(&CollectionBudget::default()).max_queries
             );
         })
     })

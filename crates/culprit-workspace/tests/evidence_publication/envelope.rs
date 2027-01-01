@@ -234,7 +234,7 @@ fn warehouse_dataset_dimension_keeps_portable_names_and_qualifies_each_native_ow
     use culprit_core::telemetry::SnapshotDataset;
     use culprit_mssql::dataset::MssqlDataset;
     use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
-    use culprit_postgres_portable::capture::PostgresDataset;
+    use culprit_postgres_knowledge::reads::PostgresDataset;
     for (dataset, expected) in [
         (SnapshotDataset::Settings, "settings"),
         (SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::SuspectPages)), "mssql.suspect-pages"),

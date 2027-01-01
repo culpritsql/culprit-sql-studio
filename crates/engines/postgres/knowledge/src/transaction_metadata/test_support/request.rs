@@ -17,11 +17,21 @@ use culprit_protocol::{
         ActivityRequestFocus, ActivitySessionContext, NativeSessionDetails, QueryMemory, RequestPoint, RequestSession,
         RunKey, RunningRequest, TransactionLog,
     },
+    own_rows::Lends,
 };
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone, PartialEq, ts_rs::TS)]
 pub(crate) struct Backend(BackendSample);
 pub(crate) type Point = RequestPoint<Backend, PostgresLockPoint>;
+/// A fact of a host that keeps its requests like this.
+pub(crate) type Fact = crate::facts::PostgresFact<
+    (),
+    (),
+    Point,
+    culprit_protocol::activity::ActivityRequestFocus<Point>,
+    culprit_model::native_counters::NativeCounterSet,
+    culprit_model::replication::NativeReplicationSample,
+>;
 
 impl NativeSessionDetails for Backend {
     fn fits_engine(&self, engine: &EngineId) -> bool {
@@ -76,6 +86,12 @@ impl RequestSession for Backend {
     }
     fn reads_one_as_a_chain(engine: &EngineId) -> bool {
         *engine == crate::ID
+    }
+}
+
+impl Lends<BackendSample> for Backend {
+    fn lend(&self) -> Option<&BackendSample> {
+        Some(&self.0)
     }
 }
 

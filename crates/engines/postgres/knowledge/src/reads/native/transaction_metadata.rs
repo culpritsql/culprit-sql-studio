@@ -6,19 +6,40 @@ use crate::reads::native::{
     metadata::{self, Metadata},
 };
 use crate::reads::{
+    asked_server::{ACTOR_PID, Selected},
+    declaration::{DeclaredRecipe, QuestionRead, SINCE_16, TELEMETRY, check_release},
     focused::ReadEndpoint,
-    recipes::{Route, TELEMETRY, check_release},
+};
+#[cfg(any(test, feature = "native-test-support"))]
+use crate::{
+    family::scripted::Answers,
+    fixtures::{
+        replication_rows::native_row,
+        sessions::{self, session},
+    },
 };
 use crate::{
-    retention::MAX_TRANSACTION_METADATA_RETAINERS,
-    transaction_metadata::{MAX_TRANSACTION_METADATA_BACKENDS, NativeTransactionPoint, TransactionRead},
+    family::{self, declared::Recipe, rights::ALL_STATS},
+    own_scans::DatabaseAnalysis,
+    retention::{self, MAX_TRANSACTION_METADATA_RETAINERS},
+    transaction_metadata::{
+        self, MAX_TRANSACTION_METADATA_BACKENDS, NativeTransactionPoint, POSTGRES_TRANSACTION_METADATA_SOURCE,
+        TransactionRead,
+    },
 };
 use culprit_model::{
-    ActivityKey, Error, ErrorCode, GrammarProfile, NativeIdentity, ObservationBounds, Result,
-    identity::BlockingRequestState,
+    ActivityKey, Error, ErrorCode, GrammarProfile, NativeIdentity, ObservationBounds, Result, catalog_key,
+    derived_diagnosis::EvidenceUse, identity::BlockingRequestState, message,
 };
 use culprit_protocol::text_query::QueryRead;
-use culprit_protocol::{CollectionBudget, CollectionStop, LocalResourceReadScope, activity::ActivityWaitClass};
+use culprit_protocol::{
+    CollectionBudget, CollectionStop, LocalResourceReadScope, RecipePurpose, RetainedPointFamily,
+    activity::ActivityWaitClass,
+    declared_reads::{Approval, OnStandby, ReadId, Repeats},
+    recipes::RecipeSubject,
+    saved_scan::ScanUse,
+    source_read::{ReadAuthority, ReadPolicy, ReadSource, SameAs},
+};
 use std::collections::BTreeSet;
 
 const MAX_SQL_POOL: usize = 64 * 1024;
@@ -73,7 +94,7 @@ pub async fn capture<R: QueryRead>(
     let before = Box::new(Box::pin(metadata::activity(reader, host, port)).await?);
     check_release(approved.clone()?, before.version)?;
     // An older server has no function for this question, so an approval of its own doesn't help.
-    check_release(Some(Route::TransactionMetadata.declared().approved), before.version)?;
+    check_release(Some(SINCE_16), before.version)?;
     if !before.full_visibility {
         return Err(Error::new(ErrorCode::PermissionDenied, culprit_model::t!("collection.invalid_source")));
     }
@@ -173,7 +194,7 @@ pub async fn observe_point<R: QueryRead>(
     Ok(Some(Box::new(point)))
 }
 
-pub(in crate::reads) const LIMIT: CollectionBudget = CollectionBudget {
+const LIMIT: CollectionBudget = CollectionBudget {
     max_queries: 12,
     max_snapshot_rows: MAX_TRANSACTION_METADATA_BACKENDS as u32,
     page_rows: MAX_TRANSACTION_METADATA_BACKENDS as u32,
@@ -182,6 +203,63 @@ pub(in crate::reads) const LIMIT: CollectionBudget = CollectionBudget {
     ..TELEMETRY
 };
 
-pub(crate) fn detail_budget(budget: &CollectionBudget) -> usize {
+fn detail_budget(budget: &CollectionBudget) -> usize {
     (budget.total_bytes as usize / 8).min(budget.page_bytes as usize / 4).min(MAX_SQL_POOL)
+}
+
+/// Whether the subtransactions of a request, or what keeps them alive, slow it down.
+pub struct TransactionMetadata;
+
+impl DeclaredRecipe for TransactionMetadata {
+    const RECIPE: Recipe<Self> = Recipe {
+        id: ReadId::new("postgres.transaction-metadata"),
+        version: 5,
+        purpose: RecipePurpose::Investigation,
+        subjects: &[RecipeSubject::Database],
+        repeats: Repeats::WhenAsked,
+        approval: Approval::Measured(SINCE_16),
+        on_standby: OnStandby::WithoutAPart(catalog_key!("view.transaction_metadata.limit.horizon")),
+        sources: &[POSTGRES_TRANSACTION_METADATA_SOURCE],
+        limit: LIMIT,
+        rights: ALL_STATS,
+    };
+    const READ_BY: ScanUse<DatabaseAnalysis> = ScanUse::EvidenceOnly(EvidenceUse::Incidents);
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn recorded(version: u32, standby: bool) -> Answers {
+        let covers = serde_json::to_value(retention::read::coverage(standby)).unwrap();
+        Answers::default()
+            .to(["pg_catalog.pg_stat_get_backend_subxact(bid)"], [session("42", version), session("43", version)])
+            .to([") cleanup_holders "], [native_row(retention::RetentionCoverage::SOURCE, "", covers)])
+            .or(sessions::selected_with_text(version, &sessions::update()))
+    }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "backend_id": 7, "cached_subxids": 64 })
+    }
+}
+
+impl QuestionRead for TransactionMetadata {
+    const POLICY: ReadPolicy = ReadPolicy {
+        order: 3,
+        authority: ReadAuthority::Local,
+        needs_same: SameAs::Run,
+        source: ReadSource::Fixed(POSTGRES_TRANSACTION_METADATA_SOURCE),
+        needs_live_episode: true,
+        prompt: Some(|| message!("view.transaction_metadata.title")),
+        missing_right: None,
+        without_answer: |why| message!("view.transaction_metadata.without_answer", why = why),
+    };
+    const HISTORY: Option<RetainedPointFamily> = Some(RetainedPointFamily::TransactionMetadata);
+    fn statements(limit: &CollectionBudget, version: &u32) -> Result<Vec<String>> {
+        let Selected { mut statements, .. } = Selected::on(*version)?;
+        let rows = limit.max_snapshot_rows as usize;
+        let backends = rows.min(MAX_TRANSACTION_METADATA_BACKENDS);
+        statements.push(transaction_metadata::query(*version, ACTOR_PID, backends + 1)?);
+        let retainers = rows.min(MAX_TRANSACTION_METADATA_RETAINERS);
+        for standby in [false, true] {
+            statements.push(retention::read::capture_query(*version, standby, retainers + 2)?);
+        }
+        statements.push(family::activity::detail_query(detail_budget(limit).min(limit.max_sql_bytes as usize)));
+        Ok(statements)
+    }
 }

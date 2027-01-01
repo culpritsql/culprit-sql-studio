@@ -17,6 +17,11 @@ impl Row {
     pub fn from_fields(columns: impl IntoIterator<Item = (String, Option<String>)>) -> Self {
         Self { columns: columns.into_iter().collect() }
     }
+    /// The columns in the order of the statement.
+    #[cfg(any(test, feature = "native-test-support"))]
+    pub fn fields(&self) -> impl Iterator<Item = (&str, Option<&str>)> {
+        self.columns.iter().map(|(name, value)| (name.as_str(), value.as_deref()))
+    }
     /// Preserve absent columns separately from native NULL when another PostgreSQL-wire provider decodes a row.
     pub fn value(&self, column: &str) -> Option<Option<&str>> {
         self.columns.iter().find(|(name, _)| name == column).map(|(_, value)| value.as_deref())

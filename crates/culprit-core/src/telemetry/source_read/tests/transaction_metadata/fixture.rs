@@ -16,13 +16,13 @@ use culprit_model::{
     StateSourceCoverage,
 };
 use culprit_postgres_knowledge::diagnostic_signal::PostgresDiagnosticSignal;
+use culprit_postgres_knowledge::reads::PostgresDataset;
+use culprit_postgres_knowledge::reads::PostgresQuestion;
 use culprit_postgres_knowledge::{
     retention::{RetentionCoverage, RetentionSnapshot, RetentionSourceCoverage},
     source_question::PostgresAnswer,
     transaction_metadata::{POSTGRES_TRANSACTION_METADATA_SOURCE, PostgresSlruKind, PostgresTransactionMetadata},
 };
-use culprit_postgres_portable::capture::PostgresDataset;
-use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_protocol::ActivityWaitClass;
 use culprit_protocol::{ActivityPopulation, ActivitySnapshotDescription, collector_fleet::ActivityPolicy};
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};

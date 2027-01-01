@@ -2,7 +2,7 @@
 
 use super::owned_fixture;
 use culprit_core::telemetry::*;
-use culprit_postgres_host::native::recipes::Route;
+use culprit_postgres_host::native::reads::Read;
 use culprit_protocol::connection::ConnectionSpec;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition};
 use tokio_util::sync::CancellationToken;
@@ -57,7 +57,7 @@ impl Original {
                 CollectionRequest {
                     subject: CollectionSubject::Database,
                     selection: CollectionSelection::focused_blocking(self.focus.clone()),
-                    budget: Route::Blocking.bounded(&budget),
+                    budget: Read::Blocking.bounded(&budget),
                 },
                 cancellation,
             )

@@ -24,11 +24,11 @@ use tokio_util::sync::CancellationToken;
 
 fn request() -> CollectionRequest {
     let native_entries =
-        Route::Snapshot(PageRead::Statements).bounded(&CollectionBudget::upper_limits()).max_snapshot_rows;
+        Read::Page(PageRead::StatementCounters).bounded(&CollectionBudget::upper_limits()).max_snapshot_rows;
     CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::StatementCounters),
-        budget: Route::Snapshot(PageRead::Statements).bounded(&CollectionBudget {
+        budget: Read::Page(PageRead::StatementCounters).bounded(&CollectionBudget {
             max_snapshot_rows: native_entries,
             page_rows: 20,
             page_bytes: 32 * 1024,

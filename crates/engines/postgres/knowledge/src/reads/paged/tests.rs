@@ -8,6 +8,7 @@ use crate::{
         statement_rows::{fields, metadata, row, row_with_stats_since},
     },
     instance::StatementCatalog,
+    reads::declaration::CATALOG,
     statements::shipped_catalog,
 };
 use culprit_model::{Counter, ResetMarker, coverage::ListedTables};
@@ -16,27 +17,27 @@ use culprit_protocol::{
     query_definitions::seen::SeenStatement,
 };
 
-fn request(recipe: Recipe) -> PageRequest {
+fn request(read: PageRead) -> PageRequest {
     PageRequest {
         owner: crate::reads::fixture_owner(),
         subject: CollectionSubject::Database,
         budget: CollectionBudget::upper_limits(),
         host: "localhost".into(),
         port: 5432,
-        recipe,
+        read,
         approved: None,
         earlier: None,
     }
 }
 
-fn header(recipe: Recipe, meta: &Metadata) -> PageHeader {
-    request(recipe).header(meta, meta.database.clone().into(), None).unwrap()
+fn header(which: PageRead, meta: &Metadata) -> PageHeader {
+    request(which).header(meta, meta.database.clone().into(), None).unwrap()
 }
 
 #[test]
 fn postgres_statement_page_requires_the_original_database_and_postmaster() {
     let meta = metadata(180_000);
-    let page = header(Recipe::Statements, &meta);
+    let page = header(PageRead::StatementCounters, &meta);
     let sample = crate::statements::counters(&row(), &meta).unwrap();
     let known = sample.clone();
     let qualify = |sample| {
@@ -59,7 +60,7 @@ fn postgres_statement_page_requires_the_original_database_and_postmaster() {
 fn postgres_catalog_page_checks_the_original_object_and_database_beyond_the_view_name() {
     let meta = metadata(180_000);
     let kind = CatalogDefinitionKind::ForeignKeys;
-    let page = header(Recipe::Catalog(kind), &meta);
+    let page = header(PageRead::ForeignKeys, &meta);
     let admit = |recorded, database: &str| {
         let row = CatalogRow {
             native_id: "17233".into(),
@@ -81,7 +82,7 @@ fn postgres_catalog_page_checks_the_original_object_and_database_beyond_the_view
 fn postgres_operational_page_rejects_relabelled_and_unselected_counter_sets() {
     use crate::operational::{Selection, decode};
     let meta = metadata(180_000);
-    let page = header(Recipe::Operational, &meta);
+    let page = header(PageRead::Operational, &meta);
     let (source, counters) = decode(
         &fields(&[
             ("native_source", Some("pg_stat_database")),
@@ -126,7 +127,7 @@ impl culprit_protocol::query_definitions::DefinitionSource for Capture {
 #[test]
 fn postgres_sql_text_cannot_follow_a_substituted_statement_key() {
     let meta = metadata(180_000);
-    let page = header(Recipe::Definitions, &meta);
+    let page = header(PageRead::StatementDefinitions, &meta);
     let statement = fields(&[
         ("dbid", Some("16384")),
         ("userid", Some("10")),
@@ -144,7 +145,7 @@ fn postgres_sql_text_cannot_follow_a_substituted_statement_key() {
     assert!(positive.is_valid() && positive.matches_source(&Capture).unwrap());
     assert_eq!(positive.source_text_bytes.as_deref(), Some("8"));
     for (version, tables) in [(170_010, "numbers"), (180_000, "names")] {
-        let page = header(Recipe::Definitions, &metadata(version));
+        let page = header(PageRead::StatementDefinitions, &metadata(version));
         let captured = crate::statements::definition(&statement, &meta).unwrap();
         let saved = page.statement(captured, &Capture).unwrap();
         assert_eq!(saved.context, [("queryid-tables".into(), tables.into())].into(), "{version}");
@@ -159,15 +160,20 @@ fn postgres_sql_text_cannot_follow_a_substituted_statement_key() {
     let mut another = key.clone();
     another.query_id = "-43".into();
     assert!(bind(another).is_err());
-    assert!(header(Recipe::Statements, &meta).statement(original.capture("dbid", key).unwrap(), &Capture).is_err());
+    assert!(
+        header(PageRead::StatementCounters, &meta).statement(original.capture("dbid", key).unwrap(), &Capture).is_err()
+    );
 }
 
 /// Only statements share a record. Every other row of the server is a record of its own.
 #[test]
 fn a_page_takes_as_many_rows_as_its_records_can_carry() {
     let budget = CollectionBudget { max_snapshot_rows: 4, page_rows: 500, ..Default::default() };
-    let rows = |page| row_limit(page, &budget);
-    assert_eq!([rows(Recipe::Statements), rows(Recipe::Definitions), rows(Recipe::Replication)], [200, 4, 4]);
+    let rows = |read: PageRead| row_limit(read.page(), &budget);
+    assert_eq!(
+        [rows(PageRead::StatementCounters), rows(PageRead::StatementDefinitions), rows(PageRead::Replication)],
+        [200, 4, 4]
+    );
 }
 
 /// An entry can't have started after it was read. An approved read refuses such a row, because it vouches for the entry.
@@ -181,7 +187,7 @@ async fn only_an_approved_read_of_the_counters_vouches_for_the_start_of_an_entry
     let decoded = |acquisition, row| {
         let work = native::statements::selected_work(&meta).unwrap();
         let mut page = PageObservation {
-            request: request(Recipe::Statements),
+            request: request(PageRead::StatementCounters),
             metadata: meta.clone(),
             instance: None,
             memory_access: native::memory::Access::Unsupported,
@@ -219,10 +225,8 @@ fn statement(id: &str, at: &str, calls: &str, reset: Option<&str>) -> Row {
 fn two_reads(told: bool) -> [(StatementCounterBlock, StatementPopulation); 2] {
     let extension = StatementCatalog { info: told, ..metadata(130_000).statements.unwrap() };
     let meta = Metadata { statements: Some(extension), ..metadata(180_000) };
-    let no_memory = native::memory::Access::Unsupported;
     let owner = crate::reads::fixture_owner();
-    let sql =
-        rows::query(Recipe::Statements, &meta, &CollectionBudget::default(), no_memory, owner.spec(), 10).unwrap();
+    let sql = native::statements::query(&meta, false, None, 10, 1_000, owner.spec()).unwrap();
     assert_eq!(sql.contains("pg_stat_statements_info"), told, "{sql}");
 
     let mut earlier = None;
@@ -261,7 +265,7 @@ fn a_server_that_doesnt_tell_since_when_it_counts_leaves_its_start_open() {
 
 #[test]
 fn the_sums_of_all_statements_belong_to_the_database_that_was_read() {
-    let page = header(Recipe::Statements, &metadata(180_000));
+    let page = header(PageRead::StatementCounters, &metadata(180_000));
     let [(_, all), _] = two_reads(false);
     let held = |scope| {
         let all = StatementPopulation { scope, ..all.clone() };
@@ -276,7 +280,8 @@ fn the_sums_of_all_statements_belong_to_the_database_that_was_read() {
 fn the_server_is_checked_before_and_after_a_read_of_up_to_100_000_entries() {
     let checked = |entries| {
         let extension = StatementCatalog { max_entries: Some(entries), ..shipped_catalog(180_000) };
-        request(Recipe::Statements).brackets_owner(&Metadata { statements: Some(extension), ..metadata(180_000) })
+        request(PageRead::StatementCounters)
+            .brackets_owner(&Metadata { statements: Some(extension), ..metadata(180_000) })
     };
     assert!(checked(100_000));
     assert!(!checked(100_001));
@@ -290,7 +295,7 @@ async fn a_reset_a_restart_or_a_broken_full_list_brings_every_statement_again_ri
     let server = metadata(180_000);
     // Of two statements only the second runs. A read that breaks off leaves nothing for the next one.
     let read = async |meta: &Metadata, earlier: Option<&Arc<EarlierStatements>>, at: &str, reset: &str, calls: &str| {
-        let request = PageRequest { earlier: earlier.cloned(), ..request(Recipe::Statements) };
+        let request = PageRequest { earlier: earlier.cloned(), ..request(PageRead::StatementCounters) };
         let (_, _, mut page) = request.describe(&mut Reader::default(), meta.clone(), None).await.unwrap();
         let rows = [statement("1", at, "5", Some(reset)), statement("2", at, calls, Some(reset))];
         let (mut listed, mut compared) = (0, false);
@@ -327,8 +332,9 @@ async fn a_reset_a_restart_or_a_broken_full_list_brings_every_statement_again_ri
 }
 
 /// What a page asks the server about itself: once before its rows and once after them.
-fn names_itself(recipe: Recipe, server: &Metadata) -> Option<Result<Vec<Row>>> {
-    always_names_its_server(recipe).then(|| Ok(vec![member_at("192.0.2.8", &server.at)]))
+fn names_itself(which: PageRead, server: &Metadata) -> Option<Result<Vec<Row>>> {
+    matches!(which.page().names_its_server, NamesItsServer::Always)
+        .then(|| Ok(vec![member_at("192.0.2.8", &server.at)]))
 }
 
 /// A capture that reaches its row limit keeps the rows that it has. One statement reads all sources of a union, so a row
@@ -336,14 +342,14 @@ fn names_itself(recipe: Recipe, server: &Metadata) -> Option<Result<Vec<Row>>> {
 #[tokio::test]
 async fn a_statement_that_left_out_rows_leaves_no_source_complete() {
     let server = metadata(180_000);
-    let scopes = async |recipe, rows: usize| {
+    let scopes = async |which, rows: usize| {
         let budget = CollectionBudget { max_snapshot_rows: 2, ..CollectionBudget::upper_limits() };
-        let request = PageRequest { budget, ..request(recipe) };
-        let mut reader = Reader { replies: names_itself(recipe, &server).into_iter().collect(), ..Reader::default() };
+        let request = PageRequest { budget, ..request(which) };
+        let mut reader = Reader { replies: names_itself(which, &server).into_iter().collect(), ..Reader::default() };
         let (_, statement, mut page) = request.describe(&mut reader, server.clone(), None).await.unwrap();
         assert_eq!(statement.limit, 3, "one row more says whether there are more");
         page.rows_read = rows;
-        let at_the_end = names_itself(recipe, &server).unwrap_or_else(|| Ok(vec![nothing_withheld()]));
+        let at_the_end = names_itself(which, &server).unwrap_or_else(|| Ok(vec![nothing_withheld()]));
         let mut reader = Reader { replies: [at_the_end].into(), ..Reader::default() };
         let told = page.recheck(&mut reader, server.clone()).await.unwrap().scopes.into_iter();
         let told = told.map(|scope| match &scope {
@@ -352,10 +358,10 @@ async fn a_statement_that_left_out_rows_leaves_no_source_complete() {
         });
         told.collect::<Vec<_>>()
     };
-    assert_eq!(scopes(Recipe::Settings, 2).await, [(true, None)]);
-    assert_eq!(scopes(Recipe::Settings, 3).await, [(false, Some(SourcePart::FirstRows { of: None }))]);
+    assert_eq!(scopes(PageRead::Settings, 2).await, [(true, None)]);
+    assert_eq!(scopes(PageRead::Settings, 3).await, [(false, Some(SourcePart::FirstRows { of: None }))]);
     for (rows, all) in [(2, (true, None)), (3, (false, Some(SourcePart::UnknownRest)))] {
-        let told = scopes(Recipe::Operational, rows).await;
+        let told = scopes(PageRead::Operational, rows).await;
         assert!(told.len() > 1 && told.iter().all(|scope| *scope == all), "{told:?}");
     }
 }
@@ -377,25 +383,25 @@ fn nothing_withheld() -> Row {
 #[tokio::test]
 async fn a_list_that_the_server_shortens_keeps_its_rows_and_names_the_right_that_shows_them_all() {
     let server = metadata(180_000);
-    let statistics = Recipe::Catalog(CatalogDefinitionKind::Statistics);
+    let statistics = PageRead::Statistics;
     let whole = || Ok(vec![nothing_withheld()]);
     let lacks = |name| Ok(vec![withheld([name, "", ""])]);
     let lacking = |right: &'static str| (false, Some(SourceFailure::missing(&[right])), None);
     let complete = || (true, None, None);
-    for (recipe, told, expected) in [
+    for (which, told, expected) in [
         (statistics, whole(), complete()),
         (statistics, lacks("tables"), lacking("SELECT ON ALL TABLES")),
         (statistics, lacks("filtered"), lacking("BYPASSRLS")),
         (statistics, lacks("sequences"), complete()),
-        (Recipe::Sequences, whole(), complete()),
-        (Recipe::Sequences, lacks("sequences"), lacking("SELECT ON ALL SEQUENCES")),
-        (Recipe::Sequences, lacks("tables"), complete()),
+        (PageRead::Sequences, whole(), complete()),
+        (PageRead::Sequences, lacks("sequences"), lacking("SELECT ON ALL SEQUENCES")),
+        (PageRead::Sequences, lacks("tables"), complete()),
         // Nobody knows whether a right is missing.
-        (Recipe::Sequences, Err(CollectionStop::TimedOut.error()), (false, None, Some("SELECT ON ALL SEQUENCES"))),
+        (PageRead::Sequences, Err(CollectionStop::TimedOut.error()), (false, None, Some("SELECT ON ALL SEQUENCES"))),
     ] {
-        let itself = || names_itself(recipe, &server);
+        let itself = || names_itself(which, &server);
         let mut reader = Reader { replies: itself().into_iter().collect(), ..Reader::default() };
-        let (_, _, page) = request(recipe).describe(&mut reader, server.clone(), None).await.unwrap();
+        let (_, _, page) = request(which).describe(&mut reader, server.clone(), None).await.unwrap();
         let mut reader = Reader { replies: [told].into_iter().chain(itself()).collect(), ..Reader::default() };
         let scopes = page.recheck(&mut reader, server.clone()).await.unwrap().scopes;
         let [scope @ SnapshotScope::Available { failure, unproven_right, .. }] = scopes.as_slice() else {
@@ -474,14 +480,14 @@ impl Tables {
 
 /// How many rows each statement of the read saved, and what the list lacks. `change` happens before the last question.
 async fn listed_in(
-    recipe: Recipe,
+    which: PageRead,
     mut server: Tables,
     (rows, looks_up): (u32, usize),
     change: impl FnOnce(&mut Tables),
 ) -> Result<(Vec<usize>, Option<SourcePart>)> {
-    let budget = CollectionBudget { max_snapshot_rows: rows, ..CATALOG_LIMIT };
+    let budget = CollectionBudget { max_snapshot_rows: rows, ..CATALOG };
     let (io, metadata) = (&mut Reader::default(), metadata(180_000));
-    let request = PageRequest { budget, ..request(recipe) };
+    let request = PageRequest { budget, ..request(which) };
     let (_, statement, mut page) = request.describe(io, metadata.clone(), None).await?;
     let (mut statement, mut saved, mut change) = (Some(statement), vec![], Some(change));
     let mut asked = 0;
@@ -505,8 +511,8 @@ async fn listed_in(
 
 #[tokio::test]
 async fn a_long_list_is_read_in_parts_and_a_short_one_in_one_statement() {
-    for recipe in [Recipe::Tables, Recipe::Indexes] {
-        let read = async |tables, limits| listed_in(recipe, Tables::numbered(tables), limits, |_| {}).await.unwrap();
+    for which in [PageRead::Tables, PageRead::Indexes] {
+        let read = async |tables, limits| listed_in(which, Tables::numbered(tables), limits, |_| {}).await.unwrap();
         let all = (100_000, usize::MAX);
         assert_eq!(read(0, all).await, (vec![0, 0], None));
         assert_eq!(read(500, all).await, (vec![0, 500], None));
@@ -524,8 +530,8 @@ async fn a_long_list_is_read_in_parts_and_a_short_one_in_one_statement() {
 /// A renamed table is still there, and its rows say what was true when they were read.
 #[tokio::test]
 async fn a_table_that_is_gone_is_named_by_its_number_a_new_one_is_read_and_a_renamed_one_keeps_its_rows() {
-    for recipe in [Recipe::Tables, Recipe::Indexes] {
-        let (saved, part) = listed_in(recipe, Tables::numbered(1_200), (100_000, usize::MAX), |server| {
+    for which in [PageRead::Tables, PageRead::Indexes] {
+        let (saved, part) = listed_in(which, Tables::numbered(1_200), (100_000, usize::MAX), |server| {
             server.0[6].1 = "t_old";
             server.0.remove(9);
             server.0.push((5_000, "t"));
@@ -540,7 +546,7 @@ async fn a_table_that_is_gone_is_named_by_its_number_a_new_one_is_read_and_a_ren
 
 #[tokio::test]
 async fn a_row_of_a_list_without_the_number_of_all_rows_is_refused() {
-    let request = PageRequest { budget: CATALOG_LIMIT, ..request(Recipe::Tables) };
+    let request = PageRequest { budget: CATALOG, ..request(PageRead::Tables) };
     let (_, names, mut page) = request.describe(&mut Reader::default(), metadata(180_000), None).await.unwrap();
     let server = Tables::numbered(1);
     page.decode(&server.answer(&names, 1), true).unwrap();
@@ -562,7 +568,7 @@ async fn a_statement_that_a_capture_left_out_has_not_started_in_the_next_one() {
     for (places, remembers) in [(1, false), (2, true)] {
         let budget =
             CollectionBudget { max_snapshot_rows: places + 2, page_rows: 1, ..CollectionBudget::upper_limits() };
-        let request = PageRequest { budget, ..request(Recipe::Statements) };
+        let request = PageRequest { budget, ..request(PageRead::StatementCounters) };
         let mut reader = Reader { replies: [Ok(vec![survey.clone()])].into(), ..Default::default() };
         let (_, _, mut page) = request.describe(&mut reader, server.clone(), None).await.unwrap();
         page.decode(&rows, true).unwrap();
@@ -598,7 +604,7 @@ impl SeenStatements for Sessions {
 async fn a_read_of_the_counters_brings_the_sql_of_its_leading_statements_with_it() {
     let known = async |meta: &Metadata| {
         let (page, _, mut read) =
-            request(Recipe::Statements).describe(&mut Reader::default(), meta.clone(), None).await.unwrap();
+            request(PageRead::StatementCounters).describe(&mut Reader::default(), meta.clone(), None).await.unwrap();
         let row = |id, calls| statement(id, "2020-01-02T00:00:00Z", calls, None);
         read.decode(&[row("1", "5"), row("2", "7")], false).unwrap();
         read.decode(&[row("3", "9")], true).unwrap();
@@ -613,7 +619,7 @@ async fn a_read_of_the_counters_brings_the_sql_of_its_leading_statements_with_it
     let meta = metadata(180_000);
     for (version, tables) in [(170_010, "numbers"), (180_000, "names")] {
         let meta = metadata(version);
-        let shown = header(Recipe::Statements, &meta).shown(known(&meta).await, &Capture).unwrap();
+        let shown = header(PageRead::StatementCounters, &meta).shown(known(&meta).await, &Capture).unwrap();
         assert!(shown.is_valid());
         let texts: Vec<_> = shown.definitions.iter().map(|one| one.sql.whole_text().unwrap()).collect();
         assert_eq!(texts, ["SELECT 3", "SELECT 1"], "most calls first");
@@ -622,8 +628,49 @@ async fn a_read_of_the_counters_brings_the_sql_of_its_leading_statements_with_it
     }
     let restarted = Metadata { started_at: "2020-01-01T04:00:00Z".into(), ..meta.clone() };
     let refuses = |page: PageHeader, known: Vec<_>| page.shown(known, &Capture).is_err();
-    assert!(refuses(header(Recipe::Statements, &restarted), known(&meta).await));
-    assert!(refuses(header(Recipe::Definitions, &meta), known(&meta).await));
+    assert!(refuses(header(PageRead::StatementCounters, &restarted), known(&meta).await));
+    assert!(refuses(header(PageRead::StatementDefinitions, &meta), known(&meta).await));
     let foreign = PageRow::ShownStatements(known(&meta).await);
-    assert!(header(Recipe::Statements, &restarted).qualify(foreign).is_err());
+    assert!(header(PageRead::StatementCounters, &restarted).qualify(foreign).is_err());
+}
+
+/// Two captures of a database can differ in what its server measured while the schema is the same.
+#[test]
+fn only_the_statistics_of_a_column_are_measured() {
+    use culprit_model::catalog::CatalogEvidence;
+    let server = metadata(180_000);
+    let answering = Answering { server: &server, grammar: crate::reads::fixture_owner().grammar(), is_named: false };
+    for (read, is_measured) in [(PageRead::Columns, false), (PageRead::Triggers, false), (PageRead::Statistics, true)] {
+        let Form::Once(once) = &read.page().form else { panic!("{read:?} is one statement") };
+        let read = crate::reads::Read::Page(read);
+        let (sent, recorded) = (read.declared().statements(&180_000).unwrap(), read.recorded(180_000, false));
+        let listed = sent.iter().find_map(|sql| recorded.rows(sql)).unwrap();
+        let PageRow::Catalog(_, row) = (once.decode)(&listed[0], &answering).unwrap() else {
+            panic!("{read:?} lists definitions")
+        };
+        assert_eq!(matches!(row, CatalogEvidence::Counters(_)), is_measured, "{read:?}");
+    }
+}
+
+/// A list without an approval sends the statement that names its server too, so its row has to have it.
+#[test]
+fn a_page_names_its_server_if_it_always_does_or_can_be_approved() {
+    use crate::reads::{declaration::SINCE_16, page::Page};
+    let names = |names_its_server, approved, version| {
+        let tables = <crate::reads::pages::tables::Tables as crate::reads::declaration::PagedRead>::PAGE;
+        statements::names_instance(&Page { names_its_server, ..tables }, approved, version)
+    };
+    let unmeasured = |_: &Metadata| Err(native::invalid());
+    for (kind, approved, version, expected) in [
+        (NamesItsServer::IsItself, None, 180_000, true),
+        (NamesItsServer::Always, None, 180_000, true),
+        (NamesItsServer::If(|_| Ok(())), None, 180_000, true),
+        (NamesItsServer::If(unmeasured), None, 180_000, false),
+        (NamesItsServer::If(unmeasured), Some(SINCE_16), 180_000, true),
+        (NamesItsServer::Approved, None, 180_000, false),
+        (NamesItsServer::Approved, Some(SINCE_16), 180_000, true),
+        (NamesItsServer::Approved, Some(SINCE_16), 150_000, false),
+    ] {
+        assert_eq!(names(kind, approved, version), expected, "{approved:?} on {version}");
+    }
 }

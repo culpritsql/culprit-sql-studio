@@ -12,7 +12,7 @@ pub mod read;
 pub mod results;
 pub mod rows;
 pub mod safety;
-#[cfg(feature = "native-test-support")]
+#[cfg(any(test, feature = "native-test-support"))]
 pub mod scripted_rows;
 pub mod trust;
 

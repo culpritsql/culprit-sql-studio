@@ -427,8 +427,8 @@ class PostgresReleases(unittest.TestCase):
     root = Path(smoke.ROOT)
 
     def test_every_release_that_the_statements_are_written_for_has_a_server_in_ci(self):
-        recipes = (self.root / "crates/engines/postgres/knowledge/src/reads/recipes.rs").read_text(encoding="utf-8")
-        listed = re.search(r"pub const RELEASES: &\[Release\] = &\[(.*?)\];", recipes, re.DOTALL)[1]
+        declaration = (self.root / "crates/engines/postgres/knowledge/src/reads/declaration.rs").read_text(encoding="utf-8")
+        listed = re.search(r"pub const RELEASES: &\[Release\] = &\[(.*?)\];", declaration, re.DOTALL)[1]
         known = re.findall(r'release\("(\d+)", &\[\1\]\)', listed)
         self.assertEqual(list(smoke.POSTGRES_RELEASE_IMAGES), [f"postgres-{release}" for release in known])
         for release, image in zip(known, smoke.POSTGRES_RELEASE_IMAGES.values(), strict=True):

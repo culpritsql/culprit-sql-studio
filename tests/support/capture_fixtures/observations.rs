@@ -245,7 +245,7 @@ fn retention_capture(
     let mut records = vec![TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
         RetentionCoverage::SOURCE,
         coverage.key().unwrap(),
-        culprit_postgres_knowledge::facts::PostgresFact::RetentionCoverage(coverage).into(),
+        culprit_postgres_knowledge::facts::PostgresFact::RetentionCoverage(Box::new(coverage)).into(),
     ))];
     let native_rows = u32::from(holder.is_some());
     if let Some(holder) = holder {

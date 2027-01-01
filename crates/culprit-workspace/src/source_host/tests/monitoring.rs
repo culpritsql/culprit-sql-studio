@@ -49,6 +49,19 @@ use std::{cell::Cell, collections::BTreeSet};
 mod day;
 mod opens_by_itself;
 
+/// The reads of a PostgreSQL database that the collector starts by itself in Standard, as their table declares them.
+#[cfg(feature = "postgres")]
+fn postgres_baselines() -> Vec<&'static str> {
+    use culprit_protocol::{RecipePurpose, recipes::RecipeSubject};
+    let of_a_database = culprit_postgres_knowledge::reads::READS.iter().filter(|read| {
+        read.is_guarded() && read.purpose == RecipePurpose::Baseline && read.subjects.contains(&RecipeSubject::Database)
+    });
+    let mut reads: Vec<_> = of_a_database.map(|read| read.id).collect();
+    reads.sort_unstable();
+    assert!(reads.contains(&"postgres.activity"));
+    reads
+}
+
 /// What the question about who blocks a PostgreSQL request may ask, with the setup of its session.
 const BLOCKING_QUERIES: u32 = 27;
 
@@ -1441,21 +1454,7 @@ fn standard_builtin_pg_profile_selectors_enroll_every_approved_baseline_of_a_dat
     assert_eq!(calls.load(Ordering::SeqCst), 0);
     let mut enrolled: Vec<&str> = plan.summary.automatic.iter().map(|entry| entry.recipe_id.as_str()).collect();
     enrolled.sort_unstable();
-    assert_eq!(
-        enrolled,
-        [
-            "postgres.activity",
-            "postgres.cleanup",
-            "postgres.indexes",
-            "postgres.operational",
-            "postgres.replication",
-            "postgres.sequences",
-            "postgres.settings",
-            "postgres.statement-counters",
-            "postgres.tables",
-            "postgres.timescale-jobs",
-        ]
-    );
+    assert_eq!(enrolled, postgres_baselines());
     assert!(
         plan.profiles.values().all(|profile| profile.qualification().is_none() && profile.builtin_policy().is_some())
     );

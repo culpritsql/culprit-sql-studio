@@ -21,5 +21,3 @@ native-profile = [
 culprit-model = { path = "../../../culprit-model", default-features = false }
 culprit-postgres-family-portable = { path = "../../postgres-family/portable", default-features = false }
 serde_json = { workspace = true, optional = true }
-serde.workspace = true
-ts-rs.workspace = true

@@ -1,11 +1,8 @@
 //! A focused native reader owns one profiled session through capture, verification and close.
 use super::{pid, reader};
-use culprit_model::{GrammarProfile, Result};
+use culprit_model::{GrammarProfile, Result, releases::Releases};
 use culprit_pgwire_host::{Connector, NativeRead, ReadSession};
-use culprit_postgres_knowledge::{
-    reads::recipes::Releases,
-    request_work::acquisition::{FocusedProgress, ProgressRead},
-};
+use culprit_postgres_knowledge::request_work::acquisition::{FocusedProgress, ProgressRead};
 use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_protocol::{CollectionBudget, SourceShutdown, request_work::NativeRequestOrigin};
 use culprit_read::{NativeFrozenCapture, NativeProfileGuard};

@@ -12,6 +12,7 @@ use culprit_model::{
 use culprit_model::{ClientName, Counter};
 use culprit_protocol::{
     ActivityWaitOwner, CollectionStop, TransactionWaitOwner,
+    declared_reads::{ReadRow, Shared, Texts},
     derived_diagnosis::{
         participants::DerivedActor,
         responsibility::{SeenSession, SeenStatement, WhenItRan},
@@ -115,6 +116,19 @@ pub struct RetentionObservation {
 fn valid_time(at: &str) -> bool {
     at.len() <= 64 && canonical_time(at).is_ok()
 }
+impl ReadRow for RetentionObservation {
+    /// A holder's client name lost its passwords when it was read.
+    const TEXTS: Texts<Self> = Texts::None;
+    const SHARED: Shared = Shared::Never;
+    const SCOPE: fn(&Self) -> MeasurementScope = |holder| holder.scope;
+    fn key(&self) -> Result<String> {
+        Self::key(self)
+    }
+    fn is_valid(&self) -> bool {
+        Self::is_valid(self)
+    }
+}
+
 impl RetentionObservation {
     /// Admit a native holder into a database capture without promoting another scope to database ownership.
     /// Database-scoped holders require an explicit exact label. Server-scoped horizons may affect the selected
@@ -269,6 +283,18 @@ pub struct RetentionCoverage {
     pub native_sources: Vec<String>,
     pub qualified_horizons: Vec<CleanupHorizon>,
 }
+impl ReadRow for RetentionCoverage {
+    const TEXTS: Texts<Self> = Texts::None;
+    const SHARED: Shared = Shared::Never;
+    const SCOPE: fn(&Self) -> MeasurementScope = |_| MeasurementScope::Database;
+    fn key(&self) -> Result<String> {
+        Self::key(self)
+    }
+    fn is_valid(&self) -> bool {
+        Self::is_valid(self)
+    }
+}
+
 impl RetentionCoverage {
     pub const SOURCE: &str = "cleanup-horizon-coverage";
     pub fn key(&self) -> Result<String> {

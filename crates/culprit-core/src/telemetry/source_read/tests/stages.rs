@@ -12,7 +12,7 @@ use culprit_model::{DatabaseIdentity, EngineId, NativeIdentity, SharedResourceId
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_mysql_knowledge::source_question::MysqlQuestion;
 use culprit_portable_roster::engine_ids::{MSSQL, MYSQL, POSTGRES, YUGABYTE};
-use culprit_postgres_portable::capture::PostgresQuestion;
+use culprit_postgres_knowledge::reads::PostgresQuestion;
 use culprit_protocol::{
     NativeReadContext, SourcePartition, collector_fleet::MissingIdentity, source_read::ReadQuestion,
 };

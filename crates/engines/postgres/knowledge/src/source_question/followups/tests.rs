@@ -1,7 +1,8 @@
 use super::*;
 use crate::{
+    fixtures::writer_rows::orders,
     replication_errors::PostgresSubscriptionConflict as Conflict,
-    subscription_writers::tests::{counted, orders},
+    subscription_writers::tests::counted,
     transaction_metadata::{
         TransactionMetadataWait,
         test_support::{context, empty_answer, observed_answer, waiting_key},

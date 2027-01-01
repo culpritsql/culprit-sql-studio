@@ -20,7 +20,7 @@ async fn a_standard_collector_polls_a_server_of_every_release_that_its_baselines
     let mut events = Vec::new();
     {
         let mut runner = FleetRunner::new(&backend, inventory, &config.shard, &journal, &mut outbox).unwrap();
-        let first_polls = u32::try_from(BASELINES.len()).unwrap();
+        let first_polls = u32::try_from(baselines().len()).unwrap();
         clock::run_without_waiting(&mut runner, &CancellationToken::new(), first_polls, |event| {
             events.push(event.clone());
             Ok(())
@@ -31,7 +31,7 @@ async fn a_standard_collector_polls_a_server_of_every_release_that_its_baselines
     events.sort_by(|one, other| one.schedule.cmp(&other.schedule));
     let polled: Vec<_> =
         events.iter().map(|event| (event.schedule.as_str(), event.status == CollectionStatus::Complete)).collect();
-    assert_eq!(polled, BASELINES.map(|read| (read, true)), "{events:#?}");
+    assert_eq!(polled, baselines().into_iter().map(|read| (read, true)).collect::<Vec<_>>(), "{events:#?}");
     for event in &events {
         let manifest = outbox.verify(&event.capture.as_ref().unwrap().observation_id).await.unwrap();
         eprintln!("{}: {} queries", event.schedule, manifest.source_queries);

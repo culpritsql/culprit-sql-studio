@@ -1,5 +1,5 @@
 //! Exercise the native session owner directly, before Core buffers or slices any page.
-use super::{PostgresSnapshotReader, Read, SourceShutdown, reader, request};
+use super::{PostgresSnapshotReader, ScriptedSession, SourceShutdown, reader, request};
 use culprit_read::NativePagedCapture;
 use std::{
     future::Future,
@@ -7,7 +7,7 @@ use std::{
     task::{Context, Waker},
 };
 
-async fn open() -> PostgresSnapshotReader<Read> {
+async fn open() -> PostgresSnapshotReader<ScriptedSession> {
     let (mut native, _) = reader(&request(), true).await;
     native.describe().await.unwrap();
     native.begin().await.unwrap();

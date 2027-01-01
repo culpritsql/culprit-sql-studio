@@ -144,3 +144,18 @@ fn the_file_sharing_path_refuses_a_log_owned_by_a_running_instance() {
         assert!(!share(&mut bound, disclosure));
     }
 }
+
+/// Two failures can say the same. Only their places in the file tell them apart.
+#[test]
+fn a_failure_has_the_key_of_its_own_place() {
+    use crate::transaction_metadata::test_support::request::Fact;
+    use culprit_protocol::SamplePayload;
+    let rows = read("json", &format!("{JSON}\n{JSON}"), true).rows;
+    let keys: Vec<_> = rows.iter().map(|row| row.key().unwrap()).collect();
+    for (place, row) in rows.into_iter().enumerate() {
+        let row = Fact::PostgresLog(Box::new(row));
+        for (of, key) in keys.iter().enumerate() {
+            assert_eq!(row.matches_sample_key(key), of == place, "row {place} with the key of row {of}");
+        }
+    }
+}

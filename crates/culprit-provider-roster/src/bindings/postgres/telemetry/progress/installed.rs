@@ -8,7 +8,7 @@ use culprit_pgwire_host::NativeRead;
 use culprit_postgres_knowledge::request_work::progress::phase_fraction;
 use culprit_postgres_provider::{
     native_test_support::inspection::{self, progress as reader},
-    recipes::Route,
+    reads::Read,
 };
 use culprit_protocol::CollectionBudget;
 mod copy;

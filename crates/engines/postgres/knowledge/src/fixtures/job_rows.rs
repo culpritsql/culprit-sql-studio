@@ -1,4 +1,5 @@
-use super::scripted::{self as progress, Reader, row};
+use super::scripted::{self as progress, Reader, one_answer, row};
+use crate::family::scripted::Answers;
 use culprit_protocol::text_query::Row;
 pub const AT: &str = progress::AT;
 pub fn catalog() -> Vec<Row> {
@@ -102,6 +103,61 @@ pub fn catalog() -> Vec<Row> {
     ]);
     result.push(missing);
     result
+}
+/// The catalog of a server that shows its continuous aggregates, too.
+pub fn aggregates(view: &Row, granular: bool, materialization: bool) -> Row {
+    let name = |name| serde_json::json!({"name": name, "oid": 19});
+    let flag = |name| serde_json::json!({"name": name, "oid": 16});
+    let mut columns: Vec<_> = [
+        "hypertable_schema",
+        "hypertable_name",
+        "view_schema",
+        "view_name",
+        "view_owner",
+        "materialization_hypertable_schema",
+        "materialization_hypertable_name",
+    ]
+    .map(name)
+    .into();
+    columns.extend(["materialized_only", "compression_enabled"].map(flag));
+    columns.extend(granular.then(|| flag("granular_refresh_enabled")));
+    [
+        ("columns", Some(serde_json::to_string(&columns).unwrap())),
+        ("view_oid", Some("18004".into())),
+        ("can_select", Some("t".into())),
+        ("materialization_catalog", materialization.then(|| "_timescaledb_catalog".into())),
+    ]
+    .iter()
+    .fold(view.clone(), |row, (field, value)| replace(&row, field, value.as_deref()))
+}
+
+/// A job whose last run failed, the run itself, and an aggregate that it refreshes.
+pub fn recorded() -> Answers {
+    let mut views = catalog();
+    views[4] = aggregates(&views[4], true, true);
+    let aggregate = row(&[
+        ("observed_at", Some(AT)),
+        ("hypertable_schema", Some("public")),
+        ("hypertable_name", Some("raw readings")),
+        ("view_schema", Some("public")),
+        ("view_name", Some("hourly readings")),
+        ("view_owner", Some("aggregate_owner")),
+        ("materialized_only", Some("f")),
+        ("compression_enabled", Some("t")),
+        ("materialization_hypertable_schema", Some("_timescaledb_internal")),
+        ("materialization_hypertable_name", Some("_materialized_hypertable_2")),
+        ("granular_refresh_enabled", Some("f")),
+        ("mat_hypertable_id", Some("2")),
+        ("watermark", Some("1763200800000000")),
+        ("lowest_modified_value", None),
+        ("greatest_modified_value", None),
+        ("all_rows", Some("1")),
+    ]);
+    Answers::default()
+        .to(["timescaledb_information", "view_oid"], one_answer(&views))
+        .to(["AS stats_present"], [state()])
+        .to(["AS native_run_id"], [run()])
+        .to(["FROM timescaledb_information.continuous_aggregates c"], [aggregate])
 }
 pub fn state() -> Row {
     state_with(&[])

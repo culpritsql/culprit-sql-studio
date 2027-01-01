@@ -222,7 +222,7 @@ fn matching_transaction_numbers_in_independent_native_reads_never_authorize_a_qu
 
 fn holder(name: &str, data: u64, catalog: u64) -> RetentionObservation {
     RetentionObservation {
-        source: "native retainers".into(),
+        source: "pg_replication_slots".into(),
         identity: NativeIdentity::new(name),
         observed_at: "2026-11-13T10:00:00Z".into(),
         scope: MeasurementScope::Server,
@@ -258,9 +258,9 @@ fn holder(name: &str, data: u64, catalog: u64) -> RetentionObservation {
 fn population() -> RetentionSnapshot {
     RetentionSnapshot {
         holders: vec![holder("a", 200, 250), holder("b", 200, 100)],
-        sources: vec![RetentionSourceCoverage { source: "native retainers".into(), state: SourceState::Collected }],
+        sources: vec![RetentionSourceCoverage { source: "pg_replication_slots".into(), state: SourceState::Collected }],
         coverage: RetentionCoverage {
-            native_sources: vec!["native retainers".into()],
+            native_sources: vec!["pg_replication_slots".into()],
             qualified_horizons: vec![CleanupHorizon::Data, CleanupHorizon::Catalog],
         },
     }
@@ -269,7 +269,7 @@ fn population() -> RetentionSnapshot {
 #[test]
 fn independently_qualified_retention_boundaries_preserve_all_ties_and_unknown_ordering() {
     let mut population = population();
-    let collected = [source("native retainers", SourceState::Collected)];
+    let collected = [source("pg_replication_slots", SourceState::Collected)];
     let report = population_report(&population, &collected).unwrap();
     let data = report.boundaries.iter().find(|boundary| boundary.horizon == CleanupHorizon::Data).unwrap();
     assert!(data.complete);
@@ -308,7 +308,7 @@ fn retained_rows(population: &RetentionSnapshot) -> Vec<crate::Observation> {
 fn a_source_that_calls_itself_empty_cannot_hide_the_holders_it_brought() {
     let population = population();
     assert!(population.is_valid());
-    let report = |state| population_report(&population, &[source("native retainers", state)]);
+    let report = |state| population_report(&population, &[source("pg_replication_slots", state)]);
     assert!(report(SourceState::Empty).is_err(), "empty cannot account for either positive holder");
     assert_eq!(report(SourceState::Collected).unwrap().entries.len(), 2);
 }
@@ -328,7 +328,10 @@ fn missing_or_partial_retention_metadata_preserves_positive_holders_without_comp
     let mut rows = retained_rows(&population);
     let missing = native_report(
         &rows.iter().collect::<Vec<_>>(),
-        &[source("native retainers", SourceState::Collected), source(RetentionCoverage::SOURCE, SourceState::Partial)],
+        &[
+            source("pg_replication_slots", SourceState::Collected),
+            source(RetentionCoverage::SOURCE, SourceState::Partial),
+        ],
     );
     assert_eq!(missing.entries.len(), 2);
     assert!(missing.boundaries.is_empty());
@@ -336,12 +339,13 @@ fn missing_or_partial_retention_metadata_preserves_positive_holders_without_comp
     rows.push(crate::Observation::engine_sample(
         RetentionCoverage::SOURCE,
         population.coverage.key().unwrap(),
-        culprit_postgres_knowledge::facts::PostgresFact::RetentionCoverage(population.coverage.clone()).into(),
+        culprit_postgres_knowledge::facts::PostgresFact::RetentionCoverage(Box::new(population.coverage.clone()))
+            .into(),
     ));
     for state in [SourceState::Partial, SourceState::Collected] {
         let report = native_report(
             &rows.iter().collect::<Vec<_>>(),
-            &[source("native retainers", SourceState::Collected), source(RetentionCoverage::SOURCE, state)],
+            &[source("pg_replication_slots", SourceState::Collected), source(RetentionCoverage::SOURCE, state)],
         );
         assert_eq!(report.entries.len(), 2);
         assert_eq!(
@@ -583,12 +587,14 @@ fn captured_cleanup_reports_keep_owner_references_and_coverage_on_readback() {
     captured.push(crate::Observation::engine_sample(
         RetentionCoverage::SOURCE,
         population.coverage.key().unwrap(),
-        culprit_postgres_knowledge::facts::PostgresFact::RetentionCoverage(population.coverage.clone()).into(),
+        culprit_postgres_knowledge::facts::PostgresFact::RetentionCoverage(Box::new(population.coverage.clone()))
+            .into(),
     ));
     let saved: Vec<crate::Observation> = serde_json::from_slice(&serde_json::to_vec(&captured).unwrap()).unwrap();
     let rows = saved.iter().collect::<Vec<_>>();
     for metadata in [SourceState::Collected, SourceState::Partial] {
-        let states = [source("native retainers", SourceState::Collected), source(RetentionCoverage::SOURCE, metadata)];
+        let states =
+            [source("pg_replication_slots", SourceState::Collected), source(RetentionCoverage::SOURCE, metadata)];
         let live = population_report(&population, &states).unwrap();
         let retained = native_report(&rows, &states);
         assert_eq!(serde_json::to_value(&retained).unwrap(), serde_json::to_value(&live).unwrap());

@@ -19,27 +19,38 @@ pub trait DefinitionIdentity {
 
 impl DefinitionIdentity for DefinitionKind {
     fn source(self) -> &'static str {
-        match self {
-            Self::Columns => "pg_attribute",
-            Self::ForeignKeys | Self::Checks | Self::UnvalidatedChecks | Self::UnvalidatedConstraints => {
-                "pg_constraint"
-            }
-            Self::Objects | Self::Partitions => "pg_class",
-            Self::Triggers => "pg_trigger",
-            Self::Statistics => "pg_stats",
-        }
+        source_of(self)
     }
     fn object_type(self) -> &'static str {
-        match self {
-            Self::Columns => "column",
-            Self::ForeignKeys => "foreign-key",
-            Self::Checks | Self::UnvalidatedChecks => "check-constraint",
-            Self::UnvalidatedConstraints => "constraint",
-            Self::Objects => "relation",
-            Self::Triggers => "trigger",
-            Self::Partitions => "partition",
-            Self::Statistics => "column-statistics",
-        }
+        object_type_of(self)
+    }
+}
+
+/// The view that has the definitions. A declaration says it at compile time.
+pub const fn source_of(kind: DefinitionKind) -> &'static str {
+    match kind {
+        DefinitionKind::Columns => "pg_attribute",
+        DefinitionKind::ForeignKeys
+        | DefinitionKind::Checks
+        | DefinitionKind::UnvalidatedChecks
+        | DefinitionKind::UnvalidatedConstraints => "pg_constraint",
+        DefinitionKind::Objects | DefinitionKind::Partitions => "pg_class",
+        DefinitionKind::Triggers => "pg_trigger",
+        DefinitionKind::Statistics => "pg_stats",
+    }
+}
+
+/// What a saved row calls an object of this kind.
+pub const fn object_type_of(kind: DefinitionKind) -> &'static str {
+    match kind {
+        DefinitionKind::Columns => "column",
+        DefinitionKind::ForeignKeys => "foreign-key",
+        DefinitionKind::Checks | DefinitionKind::UnvalidatedChecks => "check-constraint",
+        DefinitionKind::UnvalidatedConstraints => "constraint",
+        DefinitionKind::Objects => "relation",
+        DefinitionKind::Triggers => "trigger",
+        DefinitionKind::Partitions => "partition",
+        DefinitionKind::Statistics => "column-statistics",
     }
 }
 

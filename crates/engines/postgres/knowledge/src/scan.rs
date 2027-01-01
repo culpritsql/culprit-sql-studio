@@ -11,7 +11,10 @@ use culprit_model::{
 };
 use culprit_protocol::CollectionStop;
 
-use crate::{maintenance::FreezeAge, settings::cohort::PostgresSettingsRead, timescale::HypertableStorage};
+use crate::{
+    maintenance::FreezeAge, reads::checked::CheckedPageRow, settings::cohort::PostgresSettingsRead,
+    timescale::HypertableStorage,
+};
 
 #[derive(Default)]
 pub struct ScanCatalog {
@@ -40,6 +43,7 @@ pub struct PostgresScanParts {
     pub hypertables: BTreeMap<(String, String), HypertableStorage>,
     pub settings: Option<Box<PostgresSettingsRead>>,
     pub operations: ScanOperations,
+    pub checked: Vec<CheckedPageRow>,
 }
 
 impl PostgresAcquisition {
@@ -51,6 +55,7 @@ impl PostgresAcquisition {
         hypertables: BTreeMap<(String, String), HypertableStorage>,
         settings: Option<Box<PostgresSettingsRead>>,
         operations: ScanOperations,
+        checked: Vec<CheckedPageRow>,
     ) -> Result<Self> {
         let fields = base.fields();
         let identity = fields.identity.as_ref().ok_or_else(|| CollectionStop::InvalidPage.error())?;
@@ -63,7 +68,7 @@ impl PostgresAcquisition {
         {
             return Err(CollectionStop::InvalidPage.error());
         }
-        Ok(Self(PostgresScanParts { base, hypertables, settings, operations }))
+        Ok(Self(PostgresScanParts { base, hypertables, settings, operations, checked }))
     }
 
     pub fn with_coverage(mut self, coverage: culprit_model::Coverage) -> Result<Self> {

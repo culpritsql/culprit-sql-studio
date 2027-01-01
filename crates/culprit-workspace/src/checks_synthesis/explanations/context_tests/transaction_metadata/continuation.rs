@@ -9,7 +9,7 @@ use crate::capture_fixtures::transaction_metadata::continuation::{
 };
 use culprit_core::evidence::EvidenceCapture;
 use culprit_model::{coverage::StateSourceCoverage, derived_diagnosis::DerivedAttributionStatus};
-use culprit_postgres_portable::capture::PostgresQuestion;
+use culprit_postgres_knowledge::reads::PostgresQuestion;
 use culprit_protocol::{
     DiagnosticLifecycle, collector_fleet::ActivityPolicy, derived_diagnosis::participants::MAX_PARTICIPANTS,
 };

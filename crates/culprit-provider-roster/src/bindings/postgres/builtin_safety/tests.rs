@@ -1,9 +1,9 @@
 use super::*;
 use culprit_model::plan::digest;
-use culprit_postgres_host::native::recipes::REGISTRATIONS;
+use culprit_postgres_host::native::reads::READS;
 
 fn guarded() -> Vec<&'static str> {
-    REGISTRATIONS.iter().filter(|read| read.is_guarded()).map(|read| read.id).collect()
+    READS.iter().filter(|read| read.is_guarded()).map(|read| read.id).collect()
 }
 
 #[test]
@@ -21,10 +21,10 @@ fn only_the_exact_reader_policies_are_source_validated_and_neither_is_measured()
         assert!(recipe.is_valid());
         assert!(verify(policy).unwrap());
         assert!(guarded().contains(&recipe.id.as_str()), "{}", recipe.id);
-        let read = REGISTRATIONS.iter().find(|read| read.id == recipe.id).unwrap();
+        let read = READS.iter().find(|read| read.id == recipe.id).unwrap();
         for major in 13..=20 {
             let approved = verify_native(policy, major * 10_000 + 6).is_ok();
-            assert_eq!(approved, read.approved.covers(&[major]), "{} on {major}", recipe.id);
+            assert_eq!(approved, read.approved().covers(&[major]), "{} on {major}", recipe.id);
         }
         for fault in ["template", "component", "budget", "selector", "version", "recipe"] {
             let mut changed = policy.as_ref().clone();

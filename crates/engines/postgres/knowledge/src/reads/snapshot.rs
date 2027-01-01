@@ -2,6 +2,7 @@
 //! borrowed from the driver, which joins the independent groups and confirms shutdown.
 use super::{
     catalog::{Sized, columns, foreign_keys, indexes, settings, tables},
+    checked::CheckedAnswers,
     native, operations, pressure, signals, sources, timescale,
     workload::{self, CollectedWorkload, WorkloadPlanner},
 };
@@ -55,6 +56,8 @@ pub struct Observations {
     pub schema: Result<CatalogReads>,
     pub server: Result<ServerReads>,
     pub allocations: native::memory::Observation,
+    /// The rows that a check looks at as they are.
+    pub checked: CheckedAnswers,
 }
 
 #[derive(Default)]
@@ -308,6 +311,7 @@ impl Scan<'_> {
         let mut evidence = ServerEvidence::record(observations.server, &mut coverage);
         evidence.record_allocations(observations.allocations, &mut coverage);
         evidence.record_standby(probe.standby);
+        let checked = observations.checked.record(&mut coverage);
         let waits_out = statement_io_waits(io_ms);
         if waits_out.is_empty() {
             coverage.withdraw(Capability::WaitStats);
@@ -376,7 +380,8 @@ impl Scan<'_> {
             },
             Coverage::default(),
         )?;
-        let input = PostgresAcquisition::new(base, catalog.hypertables, evidence.native_settings, operational)?;
+        let input =
+            PostgresAcquisition::new(base, catalog.hypertables, evidence.native_settings, operational, checked)?;
         Ok(PostgresScan { input, workload, pressure: native_pressure, posture: evidence.posture, jobs })
     }
 }
@@ -541,6 +546,7 @@ mod tests {
                 schema: Err(late()),
                 server: Err(late()),
                 allocations: (None, Coverage::default()),
+                checked: CheckedAnswers::default(),
             };
             let jobs = async { unreachable!("nobody asked for the jobs") };
             let scan = scan.finish(&mut Login(withheld), read, jobs).await.unwrap();

@@ -26,7 +26,7 @@ async fn prove(fixture: &mut MaintenanceFixture) {
     let plan = Enrollment::resolve(&workspace, &config).unwrap();
     let mut enrolled = plan.summary.automatic.iter().map(|source| source.recipe_id.as_str()).collect::<Vec<_>>();
     enrolled.sort_unstable();
-    assert_eq!(enrolled, BASELINES, "actual promoted normal catalog, no filtered test registration");
+    assert_eq!(enrolled, baselines(), "actual promoted normal catalog, no filtered test registration");
     assert!(
         plan.profiles.values().all(|profile| profile.qualification().is_none() && profile.builtin_policy().is_some())
     );
@@ -45,13 +45,13 @@ async fn prove(fixture: &mut MaintenanceFixture) {
     eprintln!("owned settings phase=normal-source-intake");
     {
         let mut runner = FleetRunner::new(&backend, inventory, &config.shard, &journal, &mut outbox).unwrap();
-        for _ in BASELINES {
+        for _ in baselines() {
             step(&mut runner, &fixture.cancellation, &mut events).await;
         }
     }
     let mut schedules = events.iter().map(|event| event.schedule.as_str()).collect::<Vec<_>>();
     schedules.sort_unstable();
-    assert_eq!(schedules, BASELINES);
+    assert_eq!(schedules, baselines());
     let selected = events.iter().find(|event| event.schedule == "postgres.settings").unwrap().capture.as_ref().unwrap();
     let mut native_queries = 0_u32;
     for event in &events {
@@ -68,7 +68,7 @@ async fn prove(fixture: &mut MaintenanceFixture) {
         );
         native_queries = native_queries.checked_add(manifest.source_queries).unwrap();
     }
-    let native_query_cap: u32 = BASELINES.into_iter().map(most_queries).sum();
+    let native_query_cap: u32 = baselines().into_iter().map(most_queries).sum();
     assert!(native_queries <= native_query_cap);
     // The existing raw archive owns its original30s allowance only after the real source cadence is paid.
     eprintln!("owned settings phase=canonical-original-and-gold");

@@ -52,7 +52,6 @@ OwnStateObservation.ts
 ReportSection.ts SectionSet.ts SharedDetail.ts OriginalObservationVerdict.ts
 PlanHistory.ts PlanIndexUse.ts
 PopulationSnapshots.ts
-PostgresCopyWorkObservation.ts
 Pressure.ts
 ProviderIncident.ts ProviderIncidentSource.ts
 QueryCosts.ts
@@ -89,13 +88,9 @@ Subject.ts SubjectKind.ts
 TableDdl.ts TableDdlItem.ts
 TableStat.ts
 TelemetryRange.ts TelemetryRecord.ts
-TimescaleContinuousAggregate.ts
-TimescaleInvalidation.ts TimescaleJobLastRun.ts TimescaleJobProcedure.ts TimescaleJobProcedureOrigin.ts
-TimescaleJobRun.ts TimescaleJobRunVisibility.ts TimescaleJobRunWindow.ts TimescaleJobState.ts
-TimescaleJobStatistics.ts TimescaleJobTimestamp.ts TimescaleJobViewCapability.ts TimescaleJobViewKind.ts
-TimescaleJobViewState.ts TimescaleJobsMetadata.ts TimescaleMaterialization.ts
-TimescaleMaterializationObjective.ts TimescaleRelationLabel.ts TimescaleReportedJobProcedure.ts
-TimescaleReportedJobState.ts TransactionActivity.ts
+TimescaleJobRunVisibility.ts TimescaleJobRunWindow.ts TimescaleJobViewCapability.ts
+TimescaleJobViewKind.ts TimescaleJobViewState.ts TimescaleJobsMetadata.ts
+TransactionActivity.ts
 TuningAdvice.ts
 TuningRecommendation.ts
 VerificationBasis.ts WaitClass.ts
