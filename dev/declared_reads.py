@@ -67,8 +67,10 @@ def with_defaults(root):
         if (path.parent.name != "reads" or path.name == "declaration.rs") and re.search(r"\bDefault\b", code):
             problems.append(f"{path.relative_to(root)}: a type has a default")
         for trait in re.finditer(r"\bpub trait (\w+)", code):
-            # `Stream<Row = Self::Row>` is a bound and no default.
-            body = re.sub(r"<[^<>]*>", "", code[code.index("{", trait.end()):item_end(code, trait.start())])
+            # `Stream<Row = Self::Row>` is a bound and no default. One can be inside another.
+            body, is_shorter = code[code.index("{", trait.end()):item_end(code, trait.start())], True
+            while is_shorter:
+                body, is_shorter = re.subn(r"<[^<>]*>", "", body)
             problems += [f"{path.name}: {trait[1]}::{member[1]} has a default" for member in DEFAULTED.finditer(body)]
     return problems
 
