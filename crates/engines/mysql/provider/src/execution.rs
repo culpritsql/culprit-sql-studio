@@ -64,7 +64,7 @@ async fn live_from(reader: &mut impl OwnedRead, host: &impl SessionHost, product
         let mut blocking = deadlocks::blocking_evidence(reader).await;
         let owner = host.owner();
         application_locks::add_holders(reader, &rows, &mut blocking, host.flavor(), owner.grammar()).await;
-        let latest = deadlocks::last_statements(reader, owner.grammar(), &mut blocking.notes).await;
+        let latest = deadlocks::last_statements(reader, host.flavor(), owner.grammar(), &mut blocking.notes).await;
         Ok(rows.project(now, blocking, latest, owner.grammar()))
     }
     .await;
