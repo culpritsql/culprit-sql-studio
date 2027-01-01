@@ -236,6 +236,7 @@ impl SystemRow for ClickHouseNodePressure {
     const TEXTS: Texts<Self> = Texts::None;
     const TIME: RowTime<Self> = RowTime::OfTheNode(|row, from, _| row.fits_capture(from));
     const SHOWN: &'static [&'static str] = &["metric"];
+    const REQUEST_IDS: fn(&mut Self) -> Vec<&mut String> = |_| vec![];
 
     fn identity(&self) -> NativeIdentity {
         NativeIdentity::new("clickhouse-node-pressure-v1")

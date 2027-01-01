@@ -332,7 +332,9 @@ impl ClickHouseObservation {
         };
         let mentioned = self.says_about_its_run();
         let lookup = ClickHouseInvestigation { target: target.clone(), request, mentioned, table, earlier_request };
-        lookup.is_valid().then_some(lookup)
+        let asked = [Some(&lookup.request), lookup.earlier_request.as_ref()];
+        let can_be_asked = asked.into_iter().flatten().all(ClickHouseRequestIdentity::has_its_own_id);
+        (lookup.is_valid() && can_be_asked).then_some(lookup)
     }
 
     /// Recurring faults share a subject while the original execution or queue entry keeps its own identity.

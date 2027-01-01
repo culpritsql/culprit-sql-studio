@@ -65,6 +65,7 @@ impl SystemRow for ClickHousePartsMinute {
     const TEXTS: Texts<Self> = Texts::None;
     const TIME: RowTime<Self> = RowTime::Minute(|row| row.minute);
     const SHOWN: &'static [&'static str] = &["table"];
+    const REQUEST_IDS: fn(&mut Self) -> Vec<&mut String> = |_| vec![];
 
     fn identity(&self) -> NativeIdentity {
         NativeIdentity::new("clickhouse-part-minutes-v1")

@@ -80,6 +80,7 @@ impl SystemRow for ClickHouseViewEvent {
     const TEXTS: Texts<Self> = Texts::None;
     const TIME: RowTime<Self> = RowTime::AtTheCapture;
     const SHOWN: &'static [&'static str] = &[];
+    const REQUEST_IDS: fn(&mut Self) -> Vec<&mut String> = |row| vec![&mut row.initial_query_id];
 
     fn identity(&self) -> NativeIdentity {
         NativeIdentity::new("clickhouse-view-event-v1")
@@ -105,7 +106,6 @@ impl SystemRow for ClickHouseViewEvent {
     fn hide(&mut self, _: &mut HiddenValues) {
         project_relation(&mut self.view_name, &self.database);
         project_relation(&mut self.view_target, &self.database);
-        hide_secrets([&mut self.initial_query_id]);
         hide_secrets([&mut self.node, &mut self.database]);
     }
 }

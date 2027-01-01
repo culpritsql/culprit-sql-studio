@@ -129,6 +129,7 @@ impl SystemRow for ClickHouseFailure {
     const TEXTS: Texts<Self> = Texts::None;
     const TIME: RowTime<Self> = RowTime::AtTheCapture;
     const SHOWN: &'static [&'static str] = &[];
+    const REQUEST_IDS: fn(&mut Self) -> Vec<&mut String> = |row| vec![&mut row.query_id, &mut row.initial_query_id];
 
     fn identity(&self) -> NativeIdentity {
         NativeIdentity::new("clickhouse-failure-v1")
@@ -162,7 +163,6 @@ impl SystemRow for ClickHouseFailure {
         if ClickHouseIncident::from_exception_name(&self.exception_name) == Some(ClickHouseIncident::RejectedQuery) {
             self.exception_name = culprit_model::REDACTED_PLACEHOLDER.into();
         }
-        hide_secrets([&mut self.query_id, &mut self.initial_query_id]);
         hide_secrets([&mut self.node, &mut self.database]);
     }
 }

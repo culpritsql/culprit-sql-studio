@@ -78,6 +78,10 @@ impl SystemRow for ClickHousePartEvent {
                 .contains(&row.occurred_us)
     });
     const SHOWN: &'static [&'static str] = &["table"];
+    const REQUEST_IDS: fn(&mut Self) -> Vec<&mut String> = |row| {
+        // The server merges parts without a request.
+        Some(&mut row.query_id).into_iter().filter(|id| !id.is_empty()).collect()
+    };
 
     fn identity(&self) -> NativeIdentity {
         NativeIdentity::new("clickhouse-part-event-v1")
@@ -97,7 +101,6 @@ impl SystemRow for ClickHousePartEvent {
         hide_secrets([&mut self.event]);
         label(hidden, "part", &mut self.part_name);
         label(hidden, "partition", &mut self.partition_id);
-        hide_secrets([&mut self.query_id]);
         hide_secrets([&mut self.node, &mut self.database]);
     }
 }

@@ -71,6 +71,7 @@ impl SystemRow for ClickHouseDiskSpace {
     const TEXTS: Texts<Self> = Texts::None;
     const TIME: RowTime<Self> = RowTime::Within(|row| row.observed_us);
     const SHOWN: &'static [&'static str] = &[];
+    const REQUEST_IDS: fn(&mut Self) -> Vec<&mut String> = |_| vec![];
 
     fn identity(&self) -> NativeIdentity {
         NativeIdentity::new("clickhouse-disk-space-v1")

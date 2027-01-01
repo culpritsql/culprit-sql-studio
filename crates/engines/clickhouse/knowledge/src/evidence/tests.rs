@@ -120,6 +120,19 @@ fn failed_flush_reconciles_client_and_buffer_records_only_with_a_unique_executio
     assert!(!ambiguous.is_represented(&attempt));
 }
 
+/// The server finds no run by what only stands for its ID, and one of another database is no answer about this one.
+#[test]
+fn a_run_is_looked_up_only_by_its_own_id_and_in_its_own_database() {
+    let failure = failed_insert();
+    let target = database(&failure.request());
+    let finds = |failure: &ClickHouseFailure, target: &DatabaseIdentity| {
+        ClickHouseObservation::Failure(failure.clone()).execution_lookup(target).is_some()
+    };
+    assert!(finds(&failure, &target));
+    assert!(!finds(&ClickHouseFailure { query_id: readable_id("two\nlines"), ..failure.clone() }, &target));
+    assert!(!finds(&failure, &DatabaseIdentity { database: "other".into(), ..target }));
+}
+
 pub(crate) fn database(request: &ClickHouseRequestIdentity) -> DatabaseIdentity {
     let node = Some(request.node.clone());
     DatabaseIdentity {

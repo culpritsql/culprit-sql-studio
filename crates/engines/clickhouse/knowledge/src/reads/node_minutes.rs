@@ -74,6 +74,7 @@ impl SystemRow for ClickHouseNodeMinute {
     const TEXTS: Texts<Self> = Texts::None;
     const TIME: RowTime<Self> = RowTime::Minute(|row| row.minute);
     const SHOWN: &'static [&'static str] = &[];
+    const REQUEST_IDS: fn(&mut Self) -> Vec<&mut String> = |_| vec![];
 
     fn identity(&self) -> NativeIdentity {
         NativeIdentity::new("clickhouse-node-minutes-v1")

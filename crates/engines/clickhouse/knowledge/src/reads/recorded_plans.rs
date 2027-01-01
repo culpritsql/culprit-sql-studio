@@ -110,7 +110,7 @@ pub async fn sample_examples(
     query_id: &str,
     examples: &[ClickHouseExecution],
 ) -> Result<Option<PlanWire<ClickHousePlanFacts>>> {
-    let mut examples = examples.iter().collect::<Vec<_>>();
+    let mut examples = examples.iter().filter(|run| run.focus.has_its_own_id()).collect::<Vec<_>>();
     if examples.is_empty() {
         return Ok(None);
     }

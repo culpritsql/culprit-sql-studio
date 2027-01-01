@@ -121,6 +121,7 @@ impl SystemRow for ClickHouseNodeStatement {
     }]);
     const TIME: RowTime<Self> = RowTime::OfTheNode(ClickHouseNodeStatement::fits_capture);
     const SHOWN: &'static [&'static str] = &[];
+    const REQUEST_IDS: fn(&mut Self) -> Vec<&mut String> = |_| vec![];
 
     fn identity(&self) -> NativeIdentity {
         self.identity_as("clickhouse-node-statement-v1")

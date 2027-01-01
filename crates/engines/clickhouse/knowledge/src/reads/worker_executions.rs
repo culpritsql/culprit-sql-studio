@@ -81,6 +81,7 @@ impl SystemRow for ClickHouseWorkerExecution {
     const TEXTS: Texts<Self> = Texts::None;
     const TIME: RowTime<Self> = RowTime::AtTheCapture;
     const SHOWN: &'static [&'static str] = &[];
+    const REQUEST_IDS: fn(&mut Self) -> Vec<&mut String> = |row| vec![&mut row.query_id, &mut row.initial_query_id];
 
     fn identity(&self) -> NativeIdentity {
         NativeIdentity::new("clickhouse-worker-execution-v1")
@@ -99,7 +100,6 @@ impl SystemRow for ClickHouseWorkerExecution {
     }
 
     fn hide(&mut self, _: &mut HiddenValues) {
-        hide_secrets([&mut self.query_id, &mut self.initial_query_id]);
         hide_secrets([&mut self.node, &mut self.database]);
     }
 }

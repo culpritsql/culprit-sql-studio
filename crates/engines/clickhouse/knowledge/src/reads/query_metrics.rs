@@ -73,6 +73,7 @@ impl SystemRow for ClickHouseQuerySample {
         focus.request.query_id == row.query_id && (*began.start()..=*ended.end()).contains(&row.sampled_us)
     });
     const SHOWN: &'static [&'static str] = &[];
+    const REQUEST_IDS: fn(&mut Self) -> Vec<&mut String> = |row| vec![&mut row.query_id];
 
     fn identity(&self) -> NativeIdentity {
         NativeIdentity::new("clickhouse-query-sample-v1")
@@ -87,7 +88,6 @@ impl SystemRow for ClickHouseQuerySample {
     }
 
     fn hide(&mut self, _: &mut HiddenValues) {
-        hide_secrets([&mut self.query_id]);
         hide_secrets([&mut self.node, &mut self.database]);
     }
 }

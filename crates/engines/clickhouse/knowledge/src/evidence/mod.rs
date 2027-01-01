@@ -224,6 +224,21 @@ impl ClickHouseRequestIdentity {
             && DateTime::<Utc>::from_timestamp_micros(self.ended_us).is_some()
     }
 }
+/// A client chooses the ID of its request, so one can be too long for a report, have a line break in it or be empty. This
+/// begins what stands for such an ID. It's the same wherever a log has the ID.
+const STANDS_FOR_AN_ID: &str = "unreadable-id-";
+
+pub(crate) fn readable_id(id: &str) -> String {
+    if valid_key(id) { id.into() } else { format!("{STANDS_FOR_AN_ID}{}", digest(id.as_bytes())) }
+}
+
+impl ClickHouseRequestIdentity {
+    /// Whether the server can be asked for it by this ID.
+    pub(crate) fn has_its_own_id(&self) -> bool {
+        !self.query_id.starts_with(STANDS_FOR_AN_ID)
+    }
+}
+
 /// What the row that leads to a run says about it.
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
