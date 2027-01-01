@@ -55,7 +55,7 @@ SELECT yb_create_global_view('public', 'pg_settings');
 Culprit is tested on every release that its maker still [maintains](https://docs.yugabyte.com/stable/releases/ybdb-releases/): 2025.2 and 2026.1. Three things differ on 2025.2:
 
 - It has no views of the whole cluster. Culprit reads the node that you connect to, and says that nobody can switch the others on.
-- It has no function that names the node. Culprit takes the name from the node's own session history or from the entry of `yb_servers()` with the address and port of this server. If neither shows it, Culprit says so and never guesses. With the connection manager and in Kubernetes only the history shows it, so a node that nobody has used for an hour has no name at first.
+- It has no function that names the node. Culprit takes the name from the node's own session history or from the entry of `yb_servers()` with the address and port of this server. If neither shows it, Culprit says so and never guesses. With the connection manager and in Kubernetes only the history shows it, so a node that nobody has used for an hour has no name at first. Without it nobody can end a session there. So when you look at the sessions of such a node, Culprit waits there once for a second and a half, and the node's sample of that wait has the name.
 - It keeps no plans until an administrator switches that on. This counts for every session that starts afterwards:
 
 ```sql
