@@ -11,7 +11,8 @@ use culprit_model::{
     DatabaseIdentity, Engine, NativePlanIdentity, native_counters::NativeCounterSample, plan::PayloadUnavailable,
 };
 use culprit_protocol::{
-    CatalogDefinitionKind, DatasetFields, NativeReadContext, StatementCounterBlock, StatementPopulation,
+    CatalogDefinitionKind, CollectionBudget, DatasetFields, NativeReadContext, StatementCounterBlock,
+    StatementPopulation,
 };
 
 mod evidence;
@@ -39,6 +40,11 @@ impl PageRead {
 
     pub fn source(self) -> &'static str {
         self.read.declared.sources[0]
+    }
+
+    /// As much as the collector takes with it.
+    pub fn budget(self) -> CollectionBudget {
+        self.read.declared.bounded(&CollectionBudget::ordinary_read())
     }
 
     /// What a read is called that belongs to one node.

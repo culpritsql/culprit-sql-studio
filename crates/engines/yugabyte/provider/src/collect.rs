@@ -1,11 +1,16 @@
 //! The driver owns the YSQL session and settles it after every observation outcome.
 use crate::{YugabytePlan, YugabyteProvider};
-use culprit_model::{Result, interactive::ExplainMode, snapshot_options::SnapshotOptions};
+use culprit_model::{Result, StateSourceCoverage, interactive::ExplainMode, snapshot_options::SnapshotOptions};
+use culprit_protocol::text_query::NoticeRead;
 use culprit_yugabyte_knowledge::{
-    reads::{ScanDriver, Target, observe},
+    paged_capture::PageRead,
+    reads::{OwnRow, ScanDriver, Target, observe},
     scan::YugabyteAcquisition,
 };
-use std::{future::Future, time::Instant};
+use std::{
+    future::Future,
+    time::{Duration, Instant},
+};
 
 impl ScanDriver for YugabyteProvider {
     type Elapsed = tokio::time::error::Elapsed;
@@ -20,7 +25,19 @@ impl ScanDriver for YugabyteProvider {
     }
 
     fn plan_deadline(&self) -> Instant {
-        (tokio::time::Instant::now() + culprit_pgwire_host::COLLECTOR.statement_timeout).into_std()
+        self.deadline_in(culprit_pgwire_host::COLLECTOR.statement_timeout)
+    }
+
+    fn deadline_in(&self, time: Duration) -> Instant {
+        (tokio::time::Instant::now() + time).into_std()
+    }
+
+    async fn read_list(
+        &self,
+        session: &mut impl NoticeRead,
+        list: PageRead,
+    ) -> Result<(Vec<OwnRow>, StateSourceCoverage)> {
+        crate::paged::read_list(&self.connector, session, list).await
     }
 
     async fn observe_substep<T: Send>(&self, work: impl Future<Output = Result<T>> + Send) -> Result<T> {
@@ -50,3 +67,6 @@ pub(crate) async fn snapshot(
     let result = observe(provider, name, options, &mut session).await;
     session.finish(result).await
 }
+
+#[cfg(test)]
+mod tests;

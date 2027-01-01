@@ -28,7 +28,7 @@ const DATABASE_OID: &str = "16384";
 /// way through the collector.
 const VERSION: &str = "15.12-YB-2026.1.2.0-b0";
 const COMPATIBILITY: &str = "150012";
-const SETS_UP_A_SESSION: &str = "SET default_transaction_read_only = on";
+pub(crate) const SETS_UP_A_SESSION: &str = "SET default_transaction_read_only = on";
 const ORDERS_OF_A_CUSTOMER: &str = "6012345678901234567";
 const CLOSES_A_DAY: &str = "7012345678901234567";
 /// What a session that runs the statement shows of it.
@@ -310,7 +310,10 @@ fn in_front_of_a_read() -> String {
 }
 
 /// A node that names itself like this release, with its own answer to each statement.
-async fn server(version: &'static str, answers: impl Fn(&str, &[String]) -> Reply + Send + Sync + 'static) -> Server {
+pub(crate) async fn server(
+    version: &'static str,
+    answers: impl Fn(&str, &[String]) -> Reply + Send + Sync + 'static,
+) -> Server {
     Server::start_as(Product { version, in_front: Some(in_front_of_a_read()) }, answers).await
 }
 
