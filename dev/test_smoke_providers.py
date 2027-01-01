@@ -449,6 +449,7 @@ class PostgresReleases(unittest.TestCase):
                     (step, database.fixture.name, database.fixture.image, arguments, options))
 
             scripted = [(smoke.PROVIDER_ROSTER, smoke.POSTGRES_SCRIPTED_TEST)] if name in played else []
+            log = [] if name == "postgres-14" else [("culprit-postgres-provider", "server_log::native_tests::")]
             with self.subTest(release=name), patch.object(sys, "argv", ["smoke-providers.py", name]), \
                  patch.object(smoke.signal, "signal"), patch.object(smoke.Database, "start", record("start")), \
                  patch.object(smoke.Database, "sql", record("sql")), patch.object(smoke.Database, "test", record("test")), \
@@ -457,10 +458,19 @@ class PostgresReleases(unittest.TestCase):
                 self.assertEqual(steps, [
                     ("start", name, image, (), {}),
                     ("sql", name, image, ("CREATE EXTENSION pg_stat_statements;",), {}),
-                    *(("test", name, image, test, {}) for test in [("culprit-workspace", smoke.POSTGRES_RELEASE_TEST), *scripted]),
+                    *(("test", name, image, test, {}) for test in [("culprit-workspace", smoke.POSTGRES_RELEASE_TEST), *scripted, *log]),
                     ("close", name, image, (), {}),
                 ])
                 self.assertIn("Verified 1 disposable", output.getvalue())
+
+    def test_each_release_writes_the_log_that_its_tests_read(self):
+        with patch.object(smoke, "Database") as database:
+            for name, image in smoke.POSTGRES_RELEASE_IMAGES.items():
+                smoke.SPECIAL_FIXTURES[name][2](None)
+                fixture, = database.call_args.args
+                with self.subTest(release=name):
+                    self.assertEqual((fixture.name, fixture.image), (name, image))
+                    self.assertIn("logging_collector=on", fixture.options)
 
 
 class SqlServerReleases(unittest.TestCase):
