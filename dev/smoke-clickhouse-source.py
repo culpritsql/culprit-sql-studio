@@ -773,7 +773,8 @@ def verify_who_was_at_work(db):
     db.ask("CREATE TABLE orders.slow_rows(n UInt64) ENGINE=Memory")
     db.ask("INSERT INTO orders.slow_rows SELECT number FROM numbers(40) "
            "SETTINGS max_block_size=1,min_insert_block_size_rows=1,min_insert_block_size_bytes=1")
-    jobs = {"night_import": "INSERT ON orders.small_batches", "night_count": "SELECT ON orders.slow_rows"}
+    functions = "CREATE TEMPORARY TABLE ON *.*"
+    jobs = {"night_import": f"INSERT ON orders.small_batches, {functions}", "night_count": "SELECT ON orders.slow_rows", "night_numbers": functions}
     for user, right in jobs.items():
         db.ask(f"CREATE USER {user} IDENTIFIED BY '{password}'")
         db.ask(f"GRANT {right} TO {user}")
@@ -782,7 +783,8 @@ def verify_who_was_at_work(db):
     at_work = lambda source, since: {row["by_user"]: row for row in db.observe(source, since=since, until=db.utc_now(), row_limit=8, text_bytes=4096)}
     since = db.utc_now()
     for value in range(5):
-        db.ask(f"INSERT INTO orders.small_batches VALUES ({value})", user="night_import", password=password, database="orders", async_insert=0)
+        db.ask(f"INSERT INTO orders.small_batches SELECT {value} FROM numbers(1)", user="night_import", password=password, database="default")
+    db.ask("SELECT sum(sleepEachRow(0.1)) FROM numbers(10)", user="night_numbers", password=password, database="orders")
     with ThreadPoolExecutor() as workers:
         counting = workers.submit(db.ask, count, user="night_count", password=password, database="orders")
         await_fixture_state(db, counting, "SELECT count() FROM system.processes WHERE user='night_count' AND elapsed >= 0.5", "the slow count")
@@ -796,6 +798,8 @@ def verify_who_was_at_work(db):
     writer, reader = ended["night_import"], ended["night_count"]
     assert int(writer["runs"]) == int(writer["new_parts"]) == 5 and 5 <= int(writer["all_new_parts"]), ended
     assert int(reader["runs"]) == 1 and 2_500 <= int(reader["threads_ms"]) <= int(reader["all_threads_ms"]), ended
+    # The log counts a table function as a database of its own. Nobody would find a statement there.
+    assert {row["used_database"] for row in (writer, reader, ended["night_numbers"])} == {"orders"}, ended
     assert reader["family"] == row["family"] and reader["host"] and "?" in reader["statement"] and "25" not in reader["statement"], (row, reader)
     assert "night_count" not in at_work("running_statements", since), "it has ended"
     # Of a run that began before, only the part within the time counts.
