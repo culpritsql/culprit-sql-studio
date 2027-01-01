@@ -11,7 +11,10 @@ use culprit_protocol::{
 };
 use culprit_yugabyte_knowledge::{
     docdb::{LongWaits, NodeId, Visibility, Window, long_waits_sql},
-    family::settings::SettingsRead,
+    family::{
+        catalog::{DefinitionKind, DefinitionRead, DefinitionText, project_columns},
+        settings::SettingsRead,
+    },
     long_waits::{NotAsked, OtherNodes, Sampled, WaitedFor, YsqlStorageOperation, long_waits},
     probe::AshRequests,
 };
@@ -29,12 +32,16 @@ fn server() -> u16 {
 }
 
 fn login(login: Login, port: u16) -> Connector {
+    login_to(login, port, "culprit_yugabyte")
+}
+
+fn login_to(login: Login, port: u16, database: &str) -> Connector {
     let (user, password) = login.credentials();
     let spec = ConnectionSpec {
         engine: Some(ID),
         host: "127.0.0.1".into(),
         port: Some(port),
-        database: Some("culprit_yugabyte".into()),
+        database: Some(database.into()),
         user: Some(user),
         password: Some(password.into()),
         options: [("sslmode".to_owned(), "disable".to_owned())].into(),
@@ -96,6 +103,86 @@ async fn live_ysql_cut_reads_end_at_the_limit_that_the_server_confirmed() {
 #[ignore = "requires dev/yugabyte and CULPRIT_YSQL_TEST_PORT"]
 async fn live_ysql_session_goes_on_after_a_statement_that_the_server_ended_at_the_limit_that_it_was_given() {
     culprit_pgwire_host::read::native_acceptance::timeout_confirmed(&login(Admin, server())).await;
+}
+
+/// A database for a single test, whose tables would be in the lists of all others.
+struct OwnDatabase(&'static str);
+
+impl OwnDatabase {
+    async fn with(name: &'static str, statements: &[&str]) -> Self {
+        let database = Self(name);
+        // A test that failed leaves it behind.
+        database.close().await;
+        change("culprit_yugabyte", &[&format!("CREATE DATABASE {name} WITH COLOCATION = true")]).await;
+        change(name, statements).await;
+        database
+    }
+    /// A session as a scan has it.
+    fn scan(&self) -> ReadSession {
+        crate::read::scan(login_to(Admin, server(), self.0))
+    }
+    async fn close(&self) {
+        change("culprit_yugabyte", &[&format!("DROP DATABASE IF EXISTS {}", self.0)]).await;
+    }
+}
+
+async fn change(database: &str, statements: &[&str]) {
+    let session = login_to(Admin, server(), database).connect_observed(culprit_pgwire_host::COLLECTOR).await.unwrap();
+    let as_a_person =
+        ["SET default_transaction_read_only = off", "SET statement_timeout = '3min'", "SET search_path = public"];
+    for sql in as_a_person.iter().chain(statements) {
+        let own = tagged(sql);
+        let sends = async || session.fixture_client().batch_execute(&own).await;
+        let mut sent = sends().await;
+        // Another session changed the catalog at the same moment, or one that has just ended still counts as a user of
+        // the database. The server has done nothing.
+        for _ in 0..40 {
+            let is_early = |error| matches!(culprit_pgwire_host::sql_state(error), Some("40001" | "55006"));
+            if !sent.as_ref().is_err_and(is_early) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            sent = sends().await;
+        }
+        sent.unwrap_or_else(|error| panic!("{sql}: {error:?}"));
+    }
+}
+
+/// A session takes 10,000 rows, and this database has more columns. The report needs those of its large tables, of the one
+/// that statements name instead of its partitions, and of a table that is too new to have a size.
+#[tokio::test]
+#[ignore = "requires dev/yugabyte and CULPRIT_YSQL_TEST_PORT"]
+async fn live_ysql_columns_that_do_not_fit_are_those_of_small_old_tables() {
+    let database = OwnDatabase::with(
+        "culprit_many_columns",
+        &[
+            "DO $$BEGIN FOR n IN 1..11 LOOP EXECUTE 'CREATE TABLE small_'||n||' ('||
+                (SELECT string_agg('c'||c||' int',',') FROM generate_series(1,1000) c)||')'; COMMIT; END LOOP; END$$",
+            "CREATE TABLE large AS SELECT n AS id, repeat('x', 100) AS note FROM generate_series(1,5000) n",
+            "ANALYZE large",
+            "CREATE TABLE in_parts (id int, note text) PARTITION BY RANGE (id)",
+            "CREATE TABLE newest (id int, note text)",
+        ],
+    )
+    .await;
+    let mut scan = database.scan();
+    let session = &mut scan;
+    let read = DefinitionRead::new(DefinitionKind::Columns, 150_002, DefinitionText::Observed)
+        .acquire(|sql, limit| async move { session.query(&sql, limit).await })
+        .await
+        .and_then(|rows| rows.read_as(project_columns));
+    assert!(!matches!(scan.close().await, SourceShutdown::Unconfirmed));
+    database.close().await;
+    let (columns, more) = read.unwrap().into_parts();
+    let of = |table: &str| columns.iter().filter(|column| column.table == table).count();
+    assert!(more, "{} columns", columns.len());
+    assert_eq!(["large", "in_parts", "newest"].map(of), [2; 3]);
+    assert_eq!(of("small_1"), 0, "the oldest of the small ones");
+    let small: Vec<_> = (1..=11).map(|n| of(&format!("small_{n}"))).collect();
+    assert!(
+        small.iter().all(|columns| [0, 1_000].contains(columns)),
+        "a table has all of its columns or none: {small:?}"
+    );
 }
 
 /// A session that changes the catalog of the server. When a statement fails after such a change, the server runs it again.
