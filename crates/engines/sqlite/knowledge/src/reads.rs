@@ -2,14 +2,15 @@
 
 use culprit_model::{DatabaseIdentity, DatabaseLocation, EngineOwners, Error, ErrorCode, Result, Source, SourceId, t};
 use culprit_protocol::declared_reads::{
-    Approval, ListedRead, OnStandby, Repeats, count_outside_archive, count_when_asked, outside_archive, when_asked,
+    Approval, CheckedRows, ListedRead, OnStandby, Repeats, count_outside_archive, count_when_asked, count_with_checked,
+    outside_archive, when_asked, with_checked,
 };
 use culprit_protocol::recipes::{DeclaredReads, Questions, RecipeSubject};
-use culprit_protocol::saved_scan::ScanUse;
+use culprit_protocol::saved_scan::{ObservedFact, ScanUse};
 use culprit_protocol::scan_sources::{ArchiveSources, OptionalSources, ScanSources};
 use culprit_protocol::{
-    CapturedRead, CollectionBudget, CollectionSubject, CollectionTarget, DatasetFields, EngineTypes, RecipePurpose,
-    SourcePartition, collection_selection::CollectionSelection,
+    CapturedRead, CollectionBudget, CollectionStop, CollectionSubject, CollectionTarget, DatasetFields, EngineTypes,
+    RecipePurpose, SourcePartition, collection_selection::CollectionSelection,
 };
 use serde::{Deserialize, Serialize};
 use std::convert::Infallible;
@@ -97,11 +98,18 @@ pub struct Read {
     pub on_standby: OnStandby,
     /// What the checks do with its rows.
     pub(crate) read_by: fn() -> ScanUse<FileAnalysis>,
+    /// The rows, if a check looks at them as they are.
+    pub checked: Option<CheckedRows>,
 }
 impl Read {
     const fn declared<R: FileRead + DeclaredRead>(dataset: FileDataset, is_own: bool) -> Self {
         let Recipe { id, version, purpose, repeats, approval, on_standby, source, max_rows, sql } = R::RECIPE;
         repeats.assert_fits(purpose, is_own);
+        let checked = checked::<R>();
+        if let Some(rows) = checked {
+            assert!(is_own, "a dataset that every engine has gives no check its rows as they are");
+            rows.assert_fits(&[source]);
+        }
         Self {
             id: id.name(),
             version,
@@ -114,6 +122,7 @@ impl Read {
             approval,
             on_standby,
             read_by: || R::READ_BY,
+            checked,
         }
     }
 
@@ -130,6 +139,17 @@ impl Read {
     /// Every statement that the capture may send. The file's clock dates the rows before and after the read.
     pub fn statements(&self) -> impl Iterator<Item = &'static str> {
         std::iter::once(file::CLOCK_SQL).chain(self.sql.iter().copied())
+    }
+
+    /// The rows that a check looks at, each with its place in the scan. `None` if the file has no such source.
+    pub fn checked_rows(&self, file: &mut impl FileSession) -> Result<Option<Vec<ObservedFact<SqliteFact>>>> {
+        let rows = self.checked.ok_or_else(invalid)?;
+        let Some(answer) = self.dataset.scanned(file)? else { return Ok(None) };
+        let found = answer.into_iter().map(|row| match row {
+            SelectedRow::Own { fact, .. } => rows.observed(fact).ok_or_else(invalid),
+            SelectedRow::Setting(_) | SelectedRow::Counters { .. } | SelectedRow::Catalog(_) => Err(invalid()),
+        });
+        found.collect::<Result<_>>().map(Some)
     }
 
     pub fn source_id(&self) -> Result<SourceId> {
@@ -189,6 +209,17 @@ impl Read {
     }
 }
 
+const fn checked<R: FileRead>() -> Option<CheckedRows> {
+    let read_by = R::READ_BY;
+    let rows = match &read_by {
+        ScanUse::Read(FileAnalysis::TheRowItself(rows)) => Some(*rows),
+        _ => None,
+    };
+    // A constant can't drop the list that another answer holds.
+    std::mem::forget(read_by);
+    rows
+}
+
 pub trait DeclaredRead: EngineTypes<Scope = FileScope, Target = FileScope, Dataset = FileDataset> {
     const READ: Read;
     const SOURCES: &'static [&'static str] = &[Self::READ.source];
@@ -211,7 +242,7 @@ pub trait DeclaredRead: EngineTypes<Scope = FileScope, Target = FileScope, Datas
             return Err(invalid());
         }
         if read.rows.len() > Self::READ.publication_budget(budget)?.max_snapshot_rows as usize {
-            return Err(culprit_protocol::CollectionStop::RowLimit.error());
+            return Err(CollectionStop::RowLimit.error());
         }
         Ok(())
     }
@@ -221,6 +252,22 @@ pub trait DeclaredRead: EngineTypes<Scope = FileScope, Target = FileScope, Datas
 pub(crate) trait Listed: DeclaredRead {
     fn rows(file: &mut impl FileSession) -> Result<Option<Vec<Self::Row>>>;
     fn publish(row: Self::Row, published: &mut Vec<SelectedRow>) -> Result<()>;
+}
+
+/// The rows of a read for a scan, which knows its file and its time itself. `None` if the file has no such source.
+fn scanned<Read: Listed>(file: &mut impl FileSession) -> Result<Option<Vec<SelectedRow>>> {
+    let Some(rows) = <Read as Listed>::rows(file)? else { return Ok(None) };
+    if rows.len() > Read::READ.max_rows as usize {
+        return Err(CollectionStop::RowLimit.error());
+    }
+    let mut published = Vec::new();
+    for row in rows {
+        if !Read::valid_row(&row) {
+            return Err(invalid());
+        }
+        Read::publish(row, &mut published)?;
+    }
+    Ok(Some(published))
 }
 
 macro_rules! declare_reads {
@@ -266,6 +313,14 @@ macro_rules! declare_reads {
                 match self {
                     $(Self::$shared => captured::<$shared_read>(file, database, budget),)*
                     $(Self::$own => captured::<$own_read>(file, database, budget),)*
+                }
+            }
+
+            /// The rows as a scan reads them.
+            pub(crate) fn scanned(self, file: &mut impl FileSession) -> Result<Option<Vec<SelectedRow>>> {
+                match self {
+                    $(Self::$shared => scanned::<$shared_read>(file),)*
+                    $(Self::$own => scanned::<$own_read>(file),)*
                 }
             }
 
@@ -347,6 +402,9 @@ macro_rules! declare_reads {
             $(<$own_read as DeclaredRead>::READ,)*
         ];
 
+        /// Only a read of SQLite's own can give a check its rows.
+        const CHECKED: &[Option<CheckedRows>] = &[$(<$own_read as DeclaredRead>::READ.checked),*];
+
         culprit_protocol::rows_of_reads! { impl[] SqliteFact { $($fact of $own_read),* } }
     };
 }
@@ -405,7 +463,10 @@ pub const FOREIGN_KEY_CHECK_SOURCE: Source = Source {
     needs: &[],
 };
 
-pub const SOURCES: &[Source] = &[
+/// Every source that a scan reads: those below, and those of the reads whose rows a check looks at.
+pub const SOURCES: &[Source] = &with_checked::<{ count_with_checked(SCANNED, CHECKED) }>(SCANNED, CHECKED);
+
+const SCANNED: &[Source] = &[
     CATALOG_SOURCE,
     STATISTICS_SOURCE,
     SIZES_SOURCE,

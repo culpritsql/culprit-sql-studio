@@ -9,13 +9,15 @@ use pragmas::FilePragmas;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use culprit_model::{
-    Capability, Coverage, DatabaseIdentity, DatabaseLocation, Error, ErrorCode, Result, ServerInfo, UtcInstant,
+    Capability, Counter, Coverage, DatabaseIdentity, DatabaseLocation, Error, ErrorCode, MeasurementScope, Result,
+    ServerInfo, SourceState, UtcInstant,
     catalog::{ColumnInfo, ForeignKey, IndexStat, TableStat},
     error::{DatabaseFailure, FailureClass},
     i18n::Message,
     snapshot::{Environment, SnapshotBase, SnapshotBaseFields},
     snapshot_options::SnapshotOptions,
 };
+use culprit_protocol::{CollectionStop, saved_scan::ObservedFact};
 
 use crate::{
     ID,
@@ -24,7 +26,7 @@ use crate::{
     file::{self, CLOCK_SQL, DBSTAT, FilePragma},
     foreign_keys::{self, BrokenForeignKeys},
     invalid,
-    reads::{CATALOG_SOURCE, SIZES_SOURCE, STAT_SOURCE, STATISTICS_SOURCE},
+    reads::{CATALOG_SOURCE, FOREIGN_KEY_CHECK, Read, SIZES_SOURCE, STAT_SOURCE, STATISTICS_SOURCE, WAL_FILE},
     session::{FileSession, NativeRow, Session},
 };
 
@@ -40,6 +42,7 @@ pub struct SqliteAcquisition {
     base: SnapshotBase,
     wal: Option<file::SqliteFileHealth>,
     broken_keys: Option<BrokenForeignKeys>,
+    checked: Vec<ObservedFact<SqliteFact>>,
 }
 
 impl SqliteAcquisition {
@@ -47,10 +50,13 @@ impl SqliteAcquisition {
         &self.base
     }
 
-    pub fn into_parts(self) -> (SnapshotBase, Vec<SqliteFact>) {
-        let wal = self.wal.map(|health| SqliteFact::FileHealth(Box::new(health)));
-        let broken_keys = self.broken_keys.map(|keys| SqliteFact::BrokenForeignKeys(Box::new(keys)));
-        (self.base, wal.into_iter().chain(broken_keys).collect())
+    pub fn into_parts(self) -> (SnapshotBase, Vec<ObservedFact<SqliteFact>>) {
+        let wal = self.wal.map(|health| (WAL_FILE, SqliteFact::FileHealth(Box::new(health))));
+        let broken_keys =
+            self.broken_keys.map(|keys| (FOREIGN_KEY_CHECK, SqliteFact::BrokenForeignKeys(Box::new(keys))));
+        let about_the_file = |(source, fact)| ObservedFact { source, scope: MeasurementScope::Database, fact };
+        let of_the_scan = wal.into_iter().chain(broken_keys).map(about_the_file);
+        (self.base, of_the_scan.chain(self.checked).collect())
     }
 
     /// Records what the scan was asked for, and what of it this engine can't give.
@@ -112,8 +118,10 @@ pub fn probe(session: &mut impl Session, database: String) -> ServerInfo {
     ServerInfo { capabilities: have, missing, ..server_info(session, database, &measurements) }
 }
 
+/// `reads` is the table, whose rows a check can look at as they are.
 pub fn acquire(
     session: &mut impl ScanSession,
+    reads: &[Read],
     database: String,
     identity: Option<DatabaseIdentity>,
     connection: String,
@@ -249,9 +257,12 @@ pub fn acquire(
     }
 
     let server = server_info(session, database.clone(), &measurements);
+    let full_read_ms = measurements.full_read_ms();
     let (settings, wal) = measurements.project(session, &mut coverage);
-    // Last, so that a limit it reaches costs the scan nothing else.
+    // Last, so that a limit they reach costs the scan nothing else.
     let broken_keys = foreign_keys::read(session, allowed, &keys, &mut coverage);
+    session.allow_whole_file(full_read_ms);
+    let checked = checked_rows(session, reads, &mut coverage);
     let identity = match identity {
         Some(mut selected) => {
             selected.database = database;
@@ -293,18 +304,59 @@ pub fn acquire(
         },
         coverage,
     )?;
-    Ok(SqliteAcquisition { base, wal, broken_keys })
+    Ok(SqliteAcquisition { base, wal, broken_keys, checked })
 }
 
-/// Why a read of the whole file has no result.
-pub fn whole_file_stopped(error: &Error) -> Message {
+/// Gives every statement only what is left of the time for whole-file reads.
+struct InTime<'a, S>(&'a mut S);
+
+impl<S: ScanSession> Session for InTime<'_, S> {
+    fn query(&mut self, sql: &str, parameters: &[&str]) -> Result<Vec<NativeRow>> {
+        self.0.read_whole_file(sql, parameters)
+    }
+}
+
+impl<S: ScanSession> FileSession for InTime<'_, S> {
+    fn wal_bytes(&self) -> Result<Counter> {
+        self.0.wal_bytes()
+    }
+}
+
+/// The rows that a check looks at as they are. The scan asks the same read as a schedule, so a new one needs no line here.
+/// Nobody knows how much of the file such a read needs. One that is stopped costs only itself.
+fn checked_rows(
+    session: &mut impl ScanSession,
+    reads: &[Read],
+    coverage: &mut Coverage,
+) -> Vec<ObservedFact<SqliteFact>> {
+    let mut checked = Vec::new();
+    for (read, source) in reads.iter().filter_map(|read| Some((read, read.checked?.source()))) {
+        match read.checked_rows(&mut InTime(session)) {
+            Ok(Some(rows)) => {
+                coverage.completed(source, rows.len());
+                checked.extend(rows);
+            }
+            Ok(None) => coverage.recorded(source, SourceState::NotApplicable, None::<Message>),
+            Err(error) if took_too_long(&error) => coverage.source_failed(source, &CollectionStop::TimedOut.error()),
+            Err(error) => coverage.source_failed(source, &error),
+        }
+    }
+    checked
+}
+
+fn took_too_long(error: &Error) -> bool {
     let class = error.diagnostic().and_then(|diagnostic| diagnostic.class);
     // A locked file has the same code, but another reason.
     let is_locked = matches!(
         class,
         Some(FailureClass::Database { kind: DatabaseFailure::Timeout | DatabaseFailure::Contention, .. })
     );
-    if error.code == ErrorCode::Timeout && !is_locked {
+    error.code == ErrorCode::Timeout && !is_locked
+}
+
+/// Why a read of the whole file has no result.
+pub fn whole_file_stopped(error: &Error) -> Message {
+    if took_too_long(error) {
         culprit_model::message!("provider.sqlite.sizes.reading_interrupted")
     } else {
         culprit_model::message!("provider.sqlite.sizes.reading_stopped", error = error.message_source())

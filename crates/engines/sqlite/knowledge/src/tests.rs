@@ -4,8 +4,8 @@ use culprit_model::{
     Counter, DatabaseIdentity, EngineId, ErrorCode, Severity, SourceContinuity, StateSourceCoverage, UtcInstant,
 };
 use culprit_protocol::{
-    CapturedRead, CollectionBudget, CollectionDescriptionFields, CollectionSubject, CollectionTarget, DatasetFields,
-    ObservationFrame, Sample, SourcePartition,
+    CapturedRead, CollectionBudget, CollectionDescriptionFields, CollectionStop, CollectionSubject, CollectionTarget,
+    DatasetFields, ObservationFrame, Sample, SourcePartition,
     saved_catalog::{CatalogRead, CatalogUse, SavedCatalog, SavedCatalogRow},
 };
 
@@ -13,12 +13,14 @@ use crate::{
     ID,
     catalog::{
         self,
+        sequences::Sequences,
         tables::{TableRow, Tables},
     },
     checks,
     evidence::SqliteFact,
     file::{self, FileHealth, FilePragma, JournalMode, PragmaValue},
     reads::{self, DeclaredRead, FileDataset, FileScope, Read, SqliteDataset},
+    session::Answers,
 };
 
 mod reports;
@@ -38,6 +40,18 @@ fn publication_respects_each_dataset_ceiling_and_never_raises_the_native_budget(
     assert!(Tables::READ.publication_budget(&invalid).is_err());
 }
 
+#[test]
+fn a_read_with_more_rows_than_it_may_give_has_none_instead_of_the_first_ones() {
+    let sequences = |rows: u32| {
+        let there = vec![vec![Some("1".into())]];
+        let rows = (0..rows).map(|number| vec![Some(format!("table {number}")), Some("7".into())]).collect();
+        FileDataset::Sequences.scanned(&mut Answers(vec![there, rows])).map(|rows| rows.map(|rows| rows.len()))
+    };
+    let most = Sequences::READ.max_rows;
+    assert_eq!(sequences(most).unwrap(), Some(most as usize));
+    assert_eq!(sequences(most + 1).unwrap_err().message, CollectionStop::RowLimit.error().message);
+}
+
 /// A shared report hides the name of every other source.
 #[test]
 fn each_read_has_its_source_among_the_names_of_the_engine() {
@@ -49,10 +63,10 @@ fn each_read_has_its_source_among_the_names_of_the_engine() {
 
 #[test]
 fn scan_and_retained_inventories_preserve_provider_names_and_refusals() {
-    assert_eq!(
-        reads::SOURCES.iter().map(|source| source.name).collect::<Vec<_>>(),
-        ["catalog", "statistics", "sizes", "settings", "query log", "wal_file", "foreign-key-check"]
-    );
+    let names: Vec<_> = reads::SOURCES.iter().map(|source| source.name).collect();
+    let of_the_scan = ["catalog", "statistics", "sizes", "settings", "query log", "wal_file", "foreign-key-check"];
+    let checked: Vec<_> = reads::READS.iter().filter_map(|read| Some(read.checked?.source().name)).collect();
+    assert_eq!(names, [&of_the_scan[..], &checked].concat());
     /// A host has the datasets of other engines too.
     #[derive(Clone, Copy, Debug, PartialEq)]
     enum HostDataset {
