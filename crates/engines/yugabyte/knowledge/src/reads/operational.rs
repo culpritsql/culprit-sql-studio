@@ -41,6 +41,10 @@ use std::{convert::Infallible, time::Duration};
 
 /// The node that answers asks every other one for its processor and memory, and after 5 seconds it says which one didn't
 /// answer. With less time a node that hangs costs this answer, just when its name matters most. The wait costs nothing.
+/// It's never shorter than half a second, because each node looks at its processor twice and sleeps that long in between:
+/// `TabletServer::GetMetrics` calls `GetCpuUsageInInterval(500)` on
+/// [2025.2](https://github.com/yugabyte/yugabyte-db/blob/v2025.2.9.1/src/yb/tserver/tablet_server.cc#L2500) and
+/// [2026.1](https://github.com/yugabyte/yugabyte-db/blob/v2026.1.2.0/src/yb/tserver/tablet_server.cc#L2552).
 /// Ten of the statements are only for a request that waited while nobody here knows why.
 const LIMIT: CollectionBudget =
     CollectionBudget { statement_timeout_ms: 6_000, total_timeout_ms: 10_000, max_queries: 28, ..TELEMETRY };
