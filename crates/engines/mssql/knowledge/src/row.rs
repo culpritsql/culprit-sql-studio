@@ -289,7 +289,7 @@ pub(crate) fn optional_number_id<T: TryFrom<i64>>(row: &NativeRow, name: &str) -
 fn in_range(value: impl TryInto<u64>, name: &str, optional: bool) -> Result<Counter, RowError> {
     value.try_into().map(Counter::new).map_err(|_| out_of_range(name, ExpectedValue::WholeNumber, optional))
 }
-fn out_of_range(name: &str, expected: ExpectedValue, optional: bool) -> RowError {
+pub(crate) fn out_of_range(name: &str, expected: ExpectedValue, optional: bool) -> RowError {
     RowError::Count { column: name.into(), expected, optional }
 }
 

@@ -80,7 +80,7 @@ pub fn of(rows: &[NativeRow]) -> NativeRow {
     }
     let number = |row: &NativeRow, name| optional_signed_integer(row, name).ok().flatten();
     let words = |row: &NativeRow, name| optional_text(row, name).ok().flatten();
-    let (mut sessions, mut requests) = (Vec::<(i64, String)>::new(), String::new());
+    let (mut sessions, mut requests) = (Vec::<((i64, String), String)>::new(), String::new());
     let (mut of_sessions, mut begun, mut in_databases) = (String::new(), String::new(), String::new());
     let (mut connections, mut scope, mut visibility) = (String::new(), Val::Null, Val::Null);
     let mut asks_for_connections = false;
@@ -94,9 +94,10 @@ pub fn of(rows: &[NativeRow]) -> NativeRow {
             Some(4) => ELSEWHERE,
             _ => number(row, "session_database_id").unwrap_or(OWN_DATABASE),
         };
-        if row.get(OF_THE_SERVER).is_none() && !sessions.iter().any(|(known, _)| *known == session) {
+        let who = (session, login.clone());
+        if row.get(OF_THE_SERVER).is_none() && !sessions.iter().any(|(known, _)| *known == who) {
             let open = number(row, "open_transaction_count").unwrap_or(0);
-            sessions.push((session, format!("{session},{database},{open},{login},{state};")));
+            sessions.push((who, format!("{session},{database},{open},{login},{state};")));
             if let Some(id) = words(row, "transaction_id").or(number(row, "transaction_id").map(|id| id.to_string())) {
                 let by_user = u8::from(row.get("transaction_opened_by_user") != Some(&Val::Bool(false)));
                 let log = number(row, "transaction_log_bytes").unwrap_or(0);

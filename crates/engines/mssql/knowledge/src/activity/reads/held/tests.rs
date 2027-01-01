@@ -3,7 +3,10 @@ use super::*;
 use crate::activity::reads::{held::rows, page_server_reads::Availability};
 use crate::row::{NativeRow, Val};
 use crate::session::scripted::refusal;
-use culprit_model::SourceState;
+use culprit_model::{
+    SourceState,
+    coverage::{UnfitRow, UnfitRows},
+};
 use culprit_protocol::SourcePartition;
 
 mod hidden_start;
@@ -282,6 +285,42 @@ async fn baseline_retains_prefix_and_permission_limited_positives_without_absenc
         Some(culprit_model::SourceFailure::missing(crate::rights::STATE.named))
     );
     assert!(!frame.snapshot.coverage.complete_scope);
+}
+
+/// While the server makes its list, a session can end and a new one can get its number.
+#[tokio::test]
+async fn a_session_that_ended_during_the_poll_costs_only_itself() {
+    let later = replace(&healthy(42), &[("session_generation", Val::Text("2020-01-01T07:00:00.2533333".into()))]);
+    let ended = replace(&healthy(42), &[("request_generation", Val::Text("2020-01-01T07:00:00.2000000".into()))]);
+    for rows in [vec![ended.clone(), later.clone(), healthy(99)], vec![later, ended, healthy(99)]] {
+        let mut reader = baseline_reader(rows);
+        let frame = crate::activity::reads::held::census::capture(&mut reader, None).await.unwrap();
+        let sessions = frame.rows.iter().map(|row| (row.key.session.id.as_str(), row.key.session.generation.as_str()));
+        let sessions = sessions.collect::<std::collections::BTreeMap<_, _>>();
+        assert_eq!((sessions.len(), sessions["42"]), (2, "2020-01-01T07:00:00.2533333"));
+        let coverage = &frame.snapshot.coverage;
+        assert_eq!(coverage.unfit_rows, [UnfitRows { why: UnfitRow::EndedSession, rows: 1 }]);
+        assert!(!coverage.complete_scope && coverage.is_valid(), "the others count, and nobody is said to be gone");
+    }
+}
+
+#[tokio::test]
+async fn a_session_that_is_listed_twice_costs_only_its_second_row() {
+    let mut reader = baseline_reader(vec![healthy(42), healthy(42), healthy(99)]);
+    let frame = crate::activity::reads::held::census::capture(&mut reader, None).await.unwrap();
+    assert_eq!(frame.rows.len(), 2);
+    assert_eq!(frame.snapshot.coverage.unfit_rows, [UnfitRows { why: UnfitRow::ListedTwice, rows: 1 }]);
+}
+
+#[tokio::test]
+async fn a_statement_that_ends_before_it_starts_is_missing_and_its_request_stays() {
+    let odd = [("statement_start", Val::Int(90)), ("statement_end", Val::Int(20))];
+    let mut reader = baseline_reader(vec![replace(&metadata(42), &odd), healthy(99)]);
+    let frame = crate::activity::reads::held::census::capture(&mut reader, None).await.unwrap();
+    assert_eq!(frame.rows.len(), 2);
+    let coverage = &frame.snapshot.coverage;
+    assert_eq!(coverage.unread_counts, [crate::row::lacks("statement_end", 1)]);
+    assert!(coverage.complete_scope, "every session is listed");
 }
 
 /// SQL Server declares that no session lacks its login time. Without the session, a damaged answer would look complete.

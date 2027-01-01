@@ -12,6 +12,7 @@ import type { OtherMembers } from "./OtherMembers";
 import type { QueryMemoryGap } from "./QueryMemoryGap";
 import type { RefusedAnswer } from "./RefusedAnswer";
 import type { SourceState } from "./SourceState";
+import type { UnfitRows } from "./UnfitRows";
 import type { UnmatchedTables } from "./UnmatchedTables";
 import type { UnopenedTables } from "./UnopenedTables";
 import type { UnplacedAnswer } from "./UnplacedAnswer";
@@ -32,6 +33,10 @@ missing_right?: MissingRight,
  * How long the statement of this source was allowed to take. Set when it wasn't through by then, so there are no rows.
  */
 time_limit_ms?: number, stopped: CollectionStop | null, unread_counts?: Array<UnreadCount>, 
+/**
+ * Rows that the server sent and that can't be true. The source lacks them, and has all the others.
+ */
+unfit_rows?: Array<UnfitRows>, 
 /**
  * Set when the capture has only the entries that cost the server the most.
  */

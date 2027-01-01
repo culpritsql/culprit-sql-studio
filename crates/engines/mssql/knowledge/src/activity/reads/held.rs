@@ -42,7 +42,7 @@ use culprit_model::{ActivityKey, Error, ErrorCode, Result, SourceFailure, StateS
 use culprit_protocol::activity::{
     ActivityDetailStatus, ActivityWaitOwner, CodeContent, CodePhase, CountedSessions, MissingReason, RequestCode,
 };
-use culprit_protocol::activity::{ActivityFrameParticipant, ActivityIndex as NativeActivityIndex};
+use culprit_protocol::activity::{ActivityFrameParticipant, ActivityIndex as NativeActivityIndex, fitting_rows};
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 use std::collections::BTreeSet;
 
@@ -200,15 +200,20 @@ impl ActivityBaseline {
         native_rows: u32,
         limited: bool,
         restriction: Option<Error>,
+        unfit_before: &[UnfitRows],
     ) -> Result<Self> {
-        let unread_counts = crate::row::unread_counts(records.iter().map(|record| &record.unread));
-        let frame = ActivityFrame { context, records };
+        // The server writes each login time with seven digits, so the later one is the larger text.
+        let mut fitting = fitting_rows(records, |record| &record.facts, str::cmp)?;
+        unfit_before.iter().for_each(|rows| rows.add_to(&mut fitting.unfit));
+        let unread_counts = crate::row::unread_counts(fitting.rows.iter().map(|record| &record.unread));
+        let frame = ActivityFrame { context, records: fitting.rows };
         frame.validate()?;
         let mut coverage = StateSourceCoverage::collected(
             culprit_protocol::activity::ACTIVITY_SESSIONS_SOURCE.into(),
             frame.records.len() as u32,
         )
-        .with_unread_counts(unread_counts);
+        .with_unread_counts(unread_counts)
+        .with_unfit_rows(fitting.unfit);
         if restriction.is_some() {
             coverage = coverage.with_failure(Some(SourceFailure::missing(rights::STATE.named)));
             coverage.stopped = Some(CollectionStop::SourceUnavailable);
@@ -217,7 +222,8 @@ impl ActivityBaseline {
             coverage = coverage.with_part(Some(SourcePart::FirstRows { of: None }));
         }
         let (counted, reservations) = (CountedSessions::default(), Reservations::default());
-        let (left_out, chain) = (BTreeSet::new(), BTreeSet::new());
+        let unknown = fitting.unknown_sessions.iter();
+        let (left_out, chain) = (unknown.filter_map(|session| session.id.parse().ok()).collect(), BTreeSet::new());
         Ok(Self { frame, native_rows, counted, coverage, reservations, left_out, chain, restriction })
     }
 
@@ -227,6 +233,9 @@ impl ActivityBaseline {
         }
         if let Some(stop) = self.coverage.stopped {
             return Err(stop.error());
+        }
+        if !self.coverage.unfit_rows.is_empty() {
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
         Ok(self.frame)
     }
@@ -424,10 +433,11 @@ impl<R: SqlServerSession> ActivityReader<R> {
         self.census_scope.validate_rows(records.iter().map(|record| &record.facts.scope))?;
         let native_rows = chosen.in_scope.min(culprit_protocol::activity::MAX_ACTIVITY_NATIVE_ROWS as usize) as u32;
         let unread = roster.unread_transactions().filter(|_| !records.is_empty()).cloned();
-        let mut baseline = ActivityBaseline::observed(context, records, native_rows, chosen.is_cut_off, restriction)?;
+        let (is_cut_off, unfit) = (chosen.is_cut_off, roster.unfit_rows());
+        let mut baseline = ActivityBaseline::observed(context, records, native_rows, is_cut_off, restriction, unfit)?;
         baseline.coverage = baseline.coverage.with_unread_transactions(unread);
         baseline.counted = chosen.counted;
-        baseline.left_out = chosen.left_out;
+        baseline.left_out.extend(chosen.left_out);
         baseline.chain = chosen.chain;
         baseline.reservations = roster.reservations();
         Ok(baseline)
@@ -463,7 +473,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
             rows.iter().filter_map(|row| rows::request(row, engine).transpose()).collect::<Result<Vec<_>>>()?;
         let (native_rows, limited) = (records.len() as u32, records.len() > limit);
         records.truncate(limit);
-        ActivityBaseline::observed(context, records, native_rows, limited, restriction)?.into_complete()
+        ActivityBaseline::observed(context, records, native_rows, limited, restriction, &[])?.into_complete()
     }
 
     /// The first question of this reader, which observes only once.

@@ -4,7 +4,7 @@ use crate::activity::reads::held::fixture::{healthy, idle, metadata, with_sessio
 use crate::activity::reads::roster::fixture::without_transactions;
 use crate::activity::reads::roster::{AT, DATABASE, MOST_ENTRIES, REQUESTS, SESSIONS, query};
 use crate::row::replace;
-use culprit_model::coverage::UnreadAnswer;
+use culprit_model::coverage::{UnfitRow, UnreadAnswer};
 
 const LOGIN: &str = "2020-01-01T07:00:00.1533333";
 const STARTED: &str = "2020-01-01T07:58:00.3066667";
@@ -215,17 +215,45 @@ fn a_damaged_list_of_sessions_or_requests_is_no_poll() {
     for (column, damaged) in [
         (SESSIONS, Val::Text("50,7,0".into())),
         (SESSIONS, Val::Text("50,7,0,yesterday,sleeping;".into())),
-        (SESSIONS, Val::Text(format!("{0};{0};", session(50, HERE, 0)))),
         (SESSIONS, Val::Null),
         (REQUESTS, Val::Text("50,0,7;".into())),
         (REQUESTS, Val::Text(format!("50,0,7,x,,0,0,{STARTED},running,0,2;"))),
-        (REQUESTS, Val::Text(format!("{0};{0};", request(50, HERE, RUNS, 5)))),
         (REQUESTS, Val::Null),
         (DATABASE, Val::Null),
         (AT, Val::Null),
     ] {
         assert!(Roster::read(&replace(&whole, &[(column, damaged.clone())]), true).is_err(), "{column}: {damaged:?}");
     }
+}
+
+/// SQL Server goes on while it makes its list, so a number can be there twice. That costs one entry and not the poll.
+#[test]
+fn a_number_that_is_listed_twice_belongs_to_whoever_began_last() {
+    let request = |number: u16, started: &str| format!("{number},0,{HERE},0,,0,5,{started},running,0,2");
+    let signed_in = |login: &str| format!("50,{HERE},0,{login},running");
+    let (before, after) = ("2020-01-01T07:00:00.1000000", "2020-01-01T07:30:00.0000000");
+    let of_before = request(50, "2020-01-01T07:10:00.0000000");
+    let of_after = request(50, "2020-01-01T07:40:00.0000000");
+    let said = |sessions: &[String], requests: &[String]| {
+        let read = Roster::read(&answer(sessions, requests, &[]), true).unwrap();
+        let known = read.sessions.values().map(|session| session.login.clone().unwrap()).collect::<Vec<_>>();
+        let running = read.requests.values().flatten().map(|request| request.started.clone()).collect::<Vec<_>>();
+        let unfit = read.unfit_rows().iter().map(|rows| (rows.why, rows.rows)).collect::<Vec<_>>();
+        (known, running, unfit)
+    };
+    let ended = vec![(UnfitRow::EndedSession, 1)];
+    for sessions in [[signed_in(before), signed_in(after)], [signed_in(after), signed_in(before)]] {
+        let (known, running, unfit) = said(&sessions, &[of_before.clone(), of_after.clone()]);
+        assert_eq!((known, running), (vec![after.to_owned()], vec!["2020-01-01T07:40:00.0000000".to_owned()]));
+        assert_eq!(unfit, ended);
+        let (_, running, unfit) = said(&sessions, std::slice::from_ref(&of_before));
+        assert_eq!((running, unfit), (vec![], ended.clone()), "the one who has the number now runs nothing");
+    }
+    // One session that went on to its next request: the one before is over, and nobody misses it.
+    let (_, running, unfit) = said(&[signed_in(before)], &[of_after.clone(), of_before.clone()]);
+    assert_eq!((running, unfit), (vec!["2020-01-01T07:40:00.0000000".to_owned()], vec![]));
+    let (known, running, unfit) = said(&[signed_in(before), signed_in(before)], &[of_before.clone(), of_before]);
+    assert_eq!((known.len(), running.len(), unfit), (1, 1, vec![(UnfitRow::ListedTwice, 2)]));
 }
 
 /// What the poll shows if the first statement saw a waiter with its transaction, and the second one these rows.
