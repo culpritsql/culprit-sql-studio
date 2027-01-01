@@ -173,11 +173,11 @@ pub fn states(jobs: &Columns, statistics: Option<&Columns>, limit: u32) -> Strin
         let value = statistics.map_or_else(|| "NULL::text".into(), |view| timestamp(view, "s", column));
         columns.push(format!("{value} AS stats_{column}"));
     }
-    let has_the_end =
-        |view: &&Columns| ["last_run_started_at", "last_run_duration"].iter().all(|column| view.contains_key(*column));
-    let ended = match statistics.filter(has_the_end) {
-        Some(_) => moment("(s.last_run_started_at + s.last_run_duration)"),
-        None => "NULL::text".into(),
+    let can_say = |names: [&str; 2]| statistics.is_some_and(|view| names.iter().all(|name| view.contains_key(*name)));
+    let ended = if can_say(["last_run_started_at", "last_run_duration"]) {
+        moment("(s.last_run_started_at + s.last_run_duration)")
+    } else {
+        "NULL::text".into()
     };
     columns.push(format!("{ended} AS stats_last_run_finished_at"));
     columns.push(format!("{SHOWS_RUNS}::text AS runs_shown"));
@@ -185,16 +185,23 @@ pub fn states(jobs: &Columns, statistics: Option<&Columns>, limit: u32) -> Strin
     let join =
         if statistics.is_some() { "LEFT JOIN timescaledb_information.job_stats s ON s.job_id=j.job_id" } else { "" };
     columns.push(format!("{COUNTED} AS {ALL_ROWS}"));
-    // A cut may leave out any job but one that has just failed.
-    let says_who_failed =
-        |view: &&Columns| ["last_run_status", "last_run_started_at"].iter().all(|column| view.contains_key(*column));
-    let failed_first = match statistics.filter(says_who_failed) {
-        Some(_) => "CASE WHEN s.last_run_status='Failed' THEN s.last_run_started_at END DESC NULLS LAST,",
-        None => "",
-    };
+    // A cut may leave out any job but one that has just failed, runs, or is paused. The server runs only a few at once, so
+    // the one that has run for the longest time comes before any number of paused ones.
+    let mut order = vec![];
+    if can_say(["last_run_status", "last_run_started_at"]) {
+        order.push("CASE WHEN s.last_run_status='Failed' THEN s.last_run_started_at END DESC NULLS LAST");
+    }
+    if can_say(["job_status", "last_run_started_at"]) {
+        order.push("CASE WHEN s.job_status='Running' THEN s.last_run_started_at END NULLS LAST");
+    }
+    if jobs.contains_key("scheduled") {
+        order.push("j.scheduled");
+    }
+    order.push("j.job_id");
     format!(
-        "WITH stamp AS (SELECT pg_catalog.clock_timestamp() AS at) SELECT {} FROM timescaledb_information.jobs j {join} CROSS JOIN stamp ORDER BY {failed_first}j.job_id LIMIT {limit}",
-        columns.join(",")
+        "WITH stamp AS (SELECT pg_catalog.clock_timestamp() AS at) SELECT {} FROM timescaledb_information.jobs j {join} CROSS JOIN stamp ORDER BY {} LIMIT {limit}",
+        columns.join(","),
+        order.join(",")
     )
 }
 /// TimescaleDB keeps the runs of a month, and 2.19 has no index on their time. So the read looks only through the newest
