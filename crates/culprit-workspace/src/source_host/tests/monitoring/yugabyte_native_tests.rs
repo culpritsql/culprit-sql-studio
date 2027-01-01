@@ -7,16 +7,22 @@ use crate::checks_synthesis::case_reading::{Ran, TakingPart};
 use culprit_check_kit::incident_limit::WaitLimit;
 use culprit_model::{Environment, derived_diagnosis::DerivedParticipantRole as Role};
 use culprit_portable_roster::engine_ids::YUGABYTE;
-use culprit_protocol::connection::ConnectionSpec;
+use culprit_protocol::{connection::ConnectionSpec, declared_reads::Repeats};
+use culprit_yugabyte_knowledge::reads::DECLARED;
 use std::time::Duration;
 use tokio_postgres::Client;
 
 const CONNECTION: &str = "owned-builtin-yugabyte";
-/// What the built-in approval covers, so it needs nobody's configuration.
-const BASELINES: [&str; 5] =
-    ["yugabyte.activity", "yugabyte.indexes", "yugabyte.operational", "yugabyte.statement-counters", "yugabyte.tables"];
 const TABLE: &str = "public.stock_days";
 const CLOSES_A_DAY: &str = "UPDATE public.stock_days SET closed=closed+1 WHERE id=1";
+
+/// What the built-in approval covers and no question asks for. It needs nobody's configuration.
+fn baselines() -> Vec<&'static str> {
+    let by_itself = DECLARED.iter().filter(|read| read.is_guarded() && read.repeats != Repeats::WhenAsked);
+    let mut names: Vec<_> = by_itself.map(|read| read.id).collect();
+    names.sort_unstable();
+    names
+}
 
 fn node() -> ConnectionSpec {
     let port = std::env::var("CULPRIT_YSQL_TEST_PORT").expect("the owned YugabyteDB fixture says its port");
@@ -52,7 +58,7 @@ fn configured(directory: &Path) -> (CollectorConfig, Workspace, Enrollment) {
     let plan = Enrollment::resolve(&workspace, &config).unwrap();
     let mut enrolled: Vec<_> = plan.summary.automatic.iter().map(|source| source.recipe_id.as_str()).collect();
     enrolled.sort_unstable();
-    assert_eq!(enrolled, BASELINES);
+    assert_eq!(enrolled, baselines());
     for schedule in &plan.inventory.as_ref().unwrap().targets[0].schedules {
         assert_eq!(schedule.every_seconds, default_period(&schedule.id), "{}", schedule.id);
     }
@@ -91,7 +97,7 @@ pub(super) async fn normal_builtin_yugabyte_row_wait_names_who_had_the_row_and_w
     holder.batch_execute(&format!("DROP TABLE {TABLE}")).await.unwrap();
     assert_eq!(read[0], "yugabyte.activity");
     read.sort_unstable();
-    assert_eq!(read, BASELINES, "the poll has the answer already, so nobody asks a second time");
+    assert_eq!(read, baselines(), "the poll has the answer already, so nobody asks a second time");
     watch.read_next("yugabyte.activity").await;
 
     let pages = Box::pin(watch.told_about(CONNECTION)).await;

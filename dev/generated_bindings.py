@@ -377,7 +377,7 @@ WRITERS = {
     "clickhouse": ("culprit-clickhouse-portable", ("export_bindings_",)),
     "postgres-family-knowledge": ("culprit-postgres-family-knowledge", ("bindings::export_engine_declarations",)),
     "postgres-knowledge": ("culprit-postgres-knowledge", ("bindings::export_engine_declarations", "reads::tests::")),
-    "yugabyte-knowledge": ("culprit-yugabyte-knowledge", ("bindings::export_engine_declarations",)),
+    "yugabyte-knowledge": ("culprit-yugabyte-knowledge", ("bindings::export_engine_declarations", "reads::tests::")),
     "clickhouse-knowledge": ("culprit-clickhouse-knowledge", ("bindings::export_engine_declarations",)),
     "mssql-knowledge": ("culprit-mssql", ("bindings::export_engine_declarations", "reads::tests::texts::")),
     "mysql-knowledge": ("culprit-mysql-knowledge", ("bindings::export_engine_declarations",)),
@@ -440,8 +440,7 @@ def binding_owners():
             YugabyteDiagnosticIncident YugabyteIncidentFamily YsqlTerminationObservation YugabyteFact
             YugabyteReport YugabyteReportKind
             YugabyteDataset YugabyteQuestion YugabytePrerequisite YugabyteAnswer
-            YugabyteLogDeadlock YugabyteOriginalCondition
-            NodeTrouble NodeWorkRequest NodeWorker NodeWork NodeWorkAnswer
+            YugabyteLogDeadlock YugabyteOriginalCondition NodeWorkAnswer
         """.split()),
         "clickhouse-knowledge": frozenset({"clickhouse-observation-sources.json"} | {name + ".ts" for name in """
             ClickHouseActivityMinute ClickHouseAsyncInsert ClickHouseCountedFailures ClickHouseCurrentRequestWorkObservation

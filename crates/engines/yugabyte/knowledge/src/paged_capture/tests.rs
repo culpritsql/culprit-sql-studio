@@ -1,4 +1,8 @@
 use super::*;
+use crate::reads::{
+    lists::{columns::Columns, retained_plans::RetainedPlans, statistics::Statistics},
+    statements::{StatementCounters, StatementDefinitions},
+};
 use crate::statements::{counter_member, local_identity};
 use crate::{family::statements::StatementIdentity, plan_capture::decode_retained_plan};
 use culprit_model::{MeasurementScope, NativeQueryIdentity, ResetMarker, UtcInstant};
@@ -76,7 +80,7 @@ fn header(read: PageRead) -> PageHeader {
 #[test]
 fn the_plan_receipt_owns_its_node_database_and_independent_counters_even_when_oversized() {
     use culprit_model::plan::DefinitionPayload;
-    let read = header(PageRead::Plans);
+    let read = header(PageRead::of::<RetainedPlans>());
     let decode = |node, db| {
         let row = plan_row(Some("513"), None);
         decode_retained_plan(&row, node, db, BUDGET).unwrap()
@@ -89,16 +93,16 @@ fn the_plan_receipt_owns_its_node_database_and_independent_counters_even_when_ov
     assert_eq!(plan.definition.source_text_bytes.as_deref(), Some("513"));
     assert!(matches!(plan.definition.plan, DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized }));
     assert!(read.retained(decode("11111111111111111111111111111111", DATABASE), &Capture).is_err());
-    let mut another = header(PageRead::Plans);
+    let mut another = header(PageRead::of::<RetainedPlans>());
     another.database_oid += 1;
     assert!(another.retained(decode(NODE, DATABASE), &Capture).is_err());
-    assert!(header(PageRead::Definitions).retained(decode(NODE, DATABASE), &Capture).is_err());
+    assert!(header(PageRead::of::<StatementDefinitions>()).retained(decode(NODE, DATABASE), &Capture).is_err());
 }
 
 #[test]
 fn the_statement_identity_cannot_borrow_a_different_user_node_or_page_declaration() {
     use crate::family::statements::StatementDefinition;
-    let read = header(PageRead::Definitions);
+    let read = header(PageRead::of::<StatementDefinitions>());
     let original = StatementDefinition {
         identity: StatementIdentity { database_oid: DATABASE, user_oid: 10, query_id: -42, top_level: Some(false) },
         text: None,
@@ -120,7 +124,11 @@ fn the_statement_identity_cannot_borrow_a_different_user_node_or_page_declaratio
     let mut extended = id.clone();
     extended.qualifiers.insert("unrelated".into(), "qualifier".into());
     assert!(bind(extended).is_err());
-    assert!(header(PageRead::Statements).statement(original.capture("database_oid", id).unwrap(), &Capture).is_err());
+    assert!(
+        header(PageRead::of::<StatementCounters>())
+            .statement(original.capture("database_oid", id).unwrap(), &Capture)
+            .is_err()
+    );
 }
 
 const OTHER_NODE: &str = "11111111111111111111111111111111";
@@ -146,8 +154,8 @@ fn counters_belong_to_the_node_that_was_read() {
         let block = StatementCounterBlock { samples: vec![counters_of(on(NODE)), sample], earlier: None };
         header(read).counters(Box::new(block)).is_ok()
     };
-    assert!(accepts(PageRead::Statements, counters_of(on(NODE))));
-    assert!(!accepts(PageRead::Definitions, counters_of(on(NODE))), "another read");
+    assert!(accepts(PageRead::of::<StatementCounters>(), counters_of(on(NODE))));
+    assert!(!accepts(PageRead::of::<StatementDefinitions>(), counters_of(on(NODE))), "another read");
     let mut nameless = on(NODE);
     nameless.qualifiers.remove("userid");
     let other_member = counters_of(on(OTHER_NODE)).member;
@@ -160,7 +168,7 @@ fn counters_belong_to_the_node_that_was_read() {
             StatementCounterSample { member: other_member, ..counters_of(on(NODE)) },
         ),
     ] {
-        assert!(!accepts(PageRead::Statements, sample), "{why}");
+        assert!(!accepts(PageRead::of::<StatementCounters>(), sample), "{why}");
     }
 }
 
@@ -178,16 +186,16 @@ fn the_sums_of_all_statements_belong_to_a_node_too() {
         };
         header(read).population(Box::new(all)).is_ok()
     };
-    assert!(accepts(PageRead::Statements, MeasurementScope::Node));
-    assert!(!accepts(PageRead::Statements, MeasurementScope::Database));
-    assert!(!accepts(PageRead::Definitions, MeasurementScope::Node));
+    assert!(accepts(PageRead::of::<StatementCounters>(), MeasurementScope::Node));
+    assert!(!accepts(PageRead::of::<StatementCounters>(), MeasurementScope::Database));
+    assert!(!accepts(PageRead::of::<StatementDefinitions>(), MeasurementScope::Node));
 }
 
 #[test]
 fn only_statistics_have_a_node_counter_envelope_among_catalog_definitions() {
     use culprit_model::catalog::CatalogEvidence;
-    let catalog = |kind| {
-        let read = header(PageRead::Schema(SchemaRead::Catalog(kind)));
+    let catalog = |read, kind| {
+        let read = header(read);
         let row = CatalogRow {
             native_id: "141".into(),
             properties: [("relation_oid".into(), "17".into())].into(),
@@ -197,8 +205,13 @@ fn only_statistics_have_a_node_counter_envelope_among_catalog_definitions() {
         };
         read.catalog(PageRow::Catalog(kind, row)).unwrap()
     };
-    assert!(matches!(catalog(CatalogDefinitionKind::Columns), CatalogEvidence::Definition(_)));
-    let CatalogEvidence::Counters(statistics) = catalog(CatalogDefinitionKind::Statistics) else {
+    assert!(matches!(
+        catalog(PageRead::of::<Columns>(), CatalogDefinitionKind::Columns),
+        CatalogEvidence::Definition(_)
+    ));
+    let CatalogEvidence::Counters(statistics) =
+        catalog(PageRead::of::<Statistics>(), CatalogDefinitionKind::Statistics)
+    else {
         panic!("statistics need their scope")
     };
     assert_eq!(statistics.counters.scope, MeasurementScope::Node);

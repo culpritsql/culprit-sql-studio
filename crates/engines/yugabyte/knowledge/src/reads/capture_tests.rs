@@ -6,15 +6,17 @@ use super::{
     fixture::{BACKEND, NODE, NOW, OTHER_NODE, REQUEST, Reader, context, probe as server_row, row, survey},
     fixture_owner,
     history::StoredPlan,
+    lists::{indexes::Indexes, retained_plans::RetainedPlans, settings::Settings, tables::Tables},
     operational::OperationalCapture,
     paged::{EarlierStatements, PageCapture},
     probe,
     progress::Request,
+    statements::{StatementCounters, StatementDefinitions},
     trust,
     waits::WaitWindow,
 };
 use crate::{
-    paged_capture::{PageRead, PageRow, SchemaRead, tests::Capture},
+    paged_capture::{PageRead, PageRow, tests::Capture},
     probe::MAX_FANOUT_NODES,
     statements::known_columns,
 };
@@ -56,7 +58,7 @@ fn local_probe() -> Vec<Result<Vec<Row>>> {
 async fn page_header_and_settings_request_share_the_owner_budget_and_native_source() {
     let owner = fixture_owner();
     let budget = CollectionBudget { max_snapshot_rows: 10, page_rows: 5, ..Default::default() };
-    let mut capture = PageCapture::new(HOST.into(), PORT, owner, PageRead::Schema(SchemaRead::Settings), budget);
+    let mut capture = PageCapture::new(HOST.into(), PORT, owner, PageRead::of::<Settings>(), budget);
     let mut replies = context(NODE, STARTED);
     replies.extend(context(OTHER_NODE, STARTED));
     let mut reader = scripted(replies);
@@ -88,11 +90,11 @@ async fn page_header_and_settings_request_share_the_owner_budget_and_native_sour
 
 #[tokio::test]
 async fn a_list_of_tables_says_which_node_it_asked_and_belongs_to_the_whole_database() {
-    for list in [SchemaRead::Tables, SchemaRead::Indexes] {
+    for (list, counts_for_itself) in [(PageRead::of::<Tables>(), false), (PageRead::of::<Indexes>(), true)] {
         let budget = CollectionBudget::default();
-        let mut capture = PageCapture::new(HOST.into(), PORT, fixture_owner(), PageRead::Schema(list), budget);
+        let mut capture = PageCapture::new(HOST.into(), PORT, fixture_owner(), list, budget);
         let mut replies = context(NODE, STARTED);
-        replies.extend((list == SchemaRead::Indexes).then(|| Ok(vec![member(NODE, "here")])));
+        replies.extend(counts_for_itself.then(|| Ok(vec![member(NODE, "here")])));
         replies.extend(context(NODE, STARTED));
         let mut reader = scripted(replies);
         let header = capture.describe(&mut reader, Approval::default()).await.unwrap();
@@ -113,10 +115,10 @@ async fn a_node_without_a_name_still_lists_the_tables_and_says_why_it_counts_not
     };
     let of = |read| PageCapture::new(HOST.into(), PORT, fixture_owner(), read, CollectionBudget::default());
     let mut reader = nameless();
-    let mut tables = of(PageRead::Schema(SchemaRead::Tables));
+    let mut tables = of(PageRead::of::<Tables>());
     assert!(tables.describe(&mut reader, Approval::default()).await.unwrap().execution().is_none());
     assert!(tables.recheck(&mut reader, Approval::default()).await.unwrap().unchanged, "it has shown its name by now");
-    for read in [PageRead::Statements, PageRead::Plans, PageRead::Schema(SchemaRead::Indexes)] {
+    for read in [PageRead::of::<StatementCounters>(), PageRead::of::<RetainedPlans>(), PageRead::of::<Indexes>()] {
         let refused = of(read).describe(&mut nameless(), Approval::default()).await.err().unwrap();
         assert_eq!(refused.diagnostic().unwrap().refusal, Some(crate::own_node::hidden()), "{}", read.source());
     }
@@ -127,8 +129,13 @@ async fn a_node_without_a_name_still_lists_the_tables_and_says_why_it_counts_not
 async fn a_server_that_keeps_no_plans_is_named_as_the_reason_for_an_empty_list() {
     let refusal = crate::reads::history::not_kept();
     for (track, kept) in [("none", false), ("all", true)] {
-        let mut capture =
-            PageCapture::new(HOST.into(), PORT, fixture_owner(), PageRead::Plans, CollectionBudget::default());
+        let mut capture = PageCapture::new(
+            HOST.into(),
+            PORT,
+            fixture_owner(),
+            PageRead::of::<RetainedPlans>(),
+            CollectionBudget::default(),
+        );
         let mut replies = context(NODE, STARTED);
         replies.extend(context(NODE, STARTED));
         replies.push(Ok(vec![row(&[("track", Some(track))])]));
@@ -154,7 +161,7 @@ fn member(node: &str, host: &str) -> Row {
 #[tokio::test]
 async fn a_list_of_indexes_names_the_nodes_that_count_for_themselves() {
     let read = |answer: Result<Vec<Row>>| async move {
-        let list = PageRead::Schema(SchemaRead::Indexes);
+        let list = PageRead::of::<Indexes>();
         let mut capture = PageCapture::new(HOST.into(), PORT, fixture_owner(), list, CollectionBudget::default());
         let mut replies = context(NODE, STARTED);
         replies.push(answer);
@@ -262,8 +269,8 @@ async fn counted(
         true => CollectionBudget { page_rows: 1, max_snapshot_rows: 3, ..Default::default() },
         false => CollectionBudget::default(),
     };
-    let mut capture =
-        PageCapture::new(HOST.into(), PORT, fixture_owner(), PageRead::Statements, budget).after(earlier.cloned());
+    let mut capture = PageCapture::new(HOST.into(), PORT, fixture_owner(), PageRead::of::<StatementCounters>(), budget)
+        .after(earlier.cloned());
     let header = capture.describe(&mut reader, Approval::default()).await.unwrap();
     assert!(header.execution().unwrap().names_its_server(false), "a node, and every node writes");
     assert_eq!(capture.request().unwrap().sql.contains("pg_stat_statements_info"), told.reset.is_some());
@@ -335,7 +342,8 @@ async fn a_node_with_more_statements_than_a_read_lists_gives_the_most_expensive_
     let statement = statement("7", super::fixture::NOW, "41", &[]);
     for (statements, chosen) in [("20048", true), ("5001", true), ("5000", false)] {
         let budget = CollectionBudget::default();
-        let mut capture = PageCapture::new(HOST.into(), PORT, fixture_owner(), PageRead::Statements, budget);
+        let mut capture =
+            PageCapture::new(HOST.into(), PORT, fixture_owner(), PageRead::of::<StatementCounters>(), budget);
         let mut replies = context(NODE, STARTED);
         replies[0] =
             Ok(vec![super::fixture::probe(&[("started", Some(STARTED)), ("statement_schema", Some("public"))])]);
@@ -403,8 +411,13 @@ async fn a_read_of_a_node_brings_the_sql_that_sessions_have_shown_of_its_stateme
         replies
     };
     for is_broken in [false, true] {
-        let mut capture =
-            PageCapture::new(HOST.into(), PORT, fixture_owner(), PageRead::Statements, CollectionBudget::default());
+        let mut capture = PageCapture::new(
+            HOST.into(),
+            PORT,
+            fixture_owner(),
+            PageRead::of::<StatementCounters>(),
+            CollectionBudget::default(),
+        );
         let mut replies = meta();
         replies.push(Ok(vec![row(&[("trusted", Some("t"))])]));
         replies.push(Ok(known_columns().iter().map(|name| row(&[("attname", Some(name))])).collect()));
@@ -432,9 +445,9 @@ async fn a_read_of_a_node_brings_the_sql_that_sessions_have_shown_of_its_stateme
         assert!(known.iter().all(|known| known.is_empty() == is_broken));
         if !is_broken {
             let [first, second] = known;
-            header.read = PageRead::Definitions;
+            header.read = PageRead::of::<StatementDefinitions>();
             assert!(header.shown(first, &Capture).is_err());
-            (header.read, header.node) = (PageRead::Statements, OTHER_NODE.into());
+            (header.read, header.node) = (PageRead::of::<StatementCounters>(), OTHER_NODE.into());
             assert!(header.shown(second, &Capture).is_err(), "each node counts for itself");
         }
         let scopes = capture.recheck(&mut reader, Approval::default()).await.unwrap().scopes;
@@ -455,8 +468,13 @@ async fn a_node_that_has_no_statement_yet_is_read_in_full() {
     replies.push(Ok(known_columns().iter().map(|name| row(&[("attname", Some(name))])).collect()));
     let sums = ["w0", "w1", "w2", "w3", "w4", "calls", "rows", "total_exec_time"].map(|sum| (sum, None));
     replies.push(Ok(vec![row(&[&[("statements", Some("0"))][..], &sums].concat())]));
-    let mut capture =
-        PageCapture::new(HOST.into(), PORT, fixture_owner(), PageRead::Statements, CollectionBudget::default());
+    let mut capture = PageCapture::new(
+        HOST.into(),
+        PORT,
+        fixture_owner(),
+        PageRead::of::<StatementCounters>(),
+        CollectionBudget::default(),
+    );
     capture.describe(&mut scripted(replies), Approval::default()).await.unwrap();
     assert!(capture.decode(&[], true).unwrap().is_empty());
 }
@@ -624,13 +642,8 @@ async fn catalog_estimates_keep_their_database_node_and_relation_type() {
     use culprit_model::{
         MeasurementScope, NativeIdentity, catalog::CatalogEvidence, runtime_measurement::MeasurementValue,
     };
-    let mut capture = PageCapture::new(
-        HOST.into(),
-        PORT,
-        fixture_owner(),
-        PageRead::Schema(SchemaRead::Tables),
-        CollectionBudget::default(),
-    );
+    let mut capture =
+        PageCapture::new(HOST.into(), PORT, fixture_owner(), PageRead::of::<Tables>(), CollectionBudget::default());
     let mut reader = scripted(context(NODE, STARTED));
     let header = capture.describe(&mut reader, Approval::default()).await.unwrap();
     let relation = |kind, db: &str, estimate| {
@@ -678,7 +691,7 @@ async fn a_node_with_more_tables_than_a_capture_takes_gives_the_first_ones() {
     };
     for (rows, all, left_out) in [(2, "2", None), (3, "700", Some(SourcePart::FirstRows { of: Some(700) }))] {
         let budget = CollectionBudget { max_snapshot_rows: 2, ..Default::default() };
-        let recipe = PageRead::Schema(SchemaRead::Tables);
+        let recipe = PageRead::of::<Tables>();
         let mut capture = PageCapture::new(HOST.into(), PORT, fixture_owner(), recipe, budget);
         let mut replies = context(NODE, STARTED);
         replies.extend(context(NODE, STARTED));

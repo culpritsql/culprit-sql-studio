@@ -1231,6 +1231,9 @@ whether a standby answers it, and for each row the key, the scope, the masked te
 engine has stands beside it, in a type of that engine. [SQLite's table](../crates/engines/sqlite/knowledge/src/reads.rs)
 is built like this. Its reads have an example file instead of a recording, and
 [the Provider Roster](../crates/culprit-provider-roster/src/bindings/sqlite/played.rs) reads each of them.
+[YugabyteDB's table](../crates/engines/yugabyte/knowledge/src/reads.rs) is too. A list is one statement and its decoder,
+and [the Provider Roster](../crates/culprit-provider-roster/src/bindings/yugabyte/played.rs) plays each recording on a
+node of every release.
 
 [The table of MySQL and MariaDB](../crates/engines/mysql/knowledge/src/reads.rs) is too. A read whose rows come from one
 server at one moment is a `point` read: its file, a `mod` line and its row are all that it needs

@@ -1,5 +1,9 @@
 //! What YugabyteDB is asked about a case, and which of its reads no case asks for.
-use crate::diagnostic_incident::YugabyteDiagnosticIncident;
+use crate::{
+    diagnostic_incident::YugabyteDiagnosticIncident,
+    family::declared::{count_unasked, unasked},
+    reads::{DECLARED, PRODUCT},
+};
 use culprit_protocol::recipes::{Asks, CaseReads, First, Opener, Questions, SharedTrigger};
 
 /// A session that waits for a row shows `RPCWait` here and never `Lock`. So it counts as one that runs something, and of those the
@@ -41,23 +45,6 @@ pub const QUESTIONS: Questions = Questions {
         },
     },
     own: &[YugabyteDiagnosticIncident::CASES],
-    unasked: &[
-        (
-            "Nobody has measured what it costs on a busy server. An operator can approve and schedule it.",
-            &["yugabyte.maintenance-progress", "yugabyte.statement-definitions", "yugabyte.retained-plans"],
-        ),
-        (
-            "Only a scan compares the schema.",
-            &[
-                "yugabyte.columns",
-                "yugabyte.foreign-keys",
-                "yugabyte.check-constraints",
-                "yugabyte.objects",
-                "yugabyte.triggers",
-                "yugabyte.partitions",
-                "yugabyte.statistics",
-            ],
-        ),
-    ],
-    sent: crate::reads::recipes::sent,
+    unasked: &unasked::<_, { count_unasked(DECLARED) }>(DECLARED),
+    sent: || Ok(PRODUCT.sent(DECLARED)),
 };

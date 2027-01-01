@@ -4,6 +4,7 @@ use culprit_model::{DatabaseIdentity, GrammarProfile, MeasurementScope, NativeId
 use culprit_protocol::maintenance_progress::MaintenanceProgressSnapshot;
 use culprit_protocol::{
     DefinitionContentKind, DefinitionFields, ObservedSourceId,
+    declared_reads::RowsOfReads,
     redact::{FactShareDisposition, ShareRows},
     required_answers::{ReplacedPart, RequiredAnswers},
 };
@@ -15,31 +16,24 @@ impl<Host: ShareRows, Focus, Row> RequiredAnswers<Host> for YugabyteFact<Mainten
 
     fn redact_sample(&mut self, grammar: &GrammarProfile) {
         match self {
-            // Names, IDs, states, clocks and counts.
-            Self::Termination(_) | Self::MaintenanceProgress(_) | Self::SourceQuestion(_) => {}
-            Self::NodeWork(work) => work.redact(grammar),
             Self::LoggedFailure(row) => row.redact(),
             // Whole reads belong to a scan. The archive takes their rows one by one.
-            Self::ActivityHistory(_)
-            | Self::TerminationHistory(_)
-            | Self::NodeResources(_)
-            | Self::LogFailures(_)
-            | Self::MaintenanceProgressRead(_) => {}
+            _ => {
+                if let Some(row) = self.read_row_mut() {
+                    row.mask_texts(grammar);
+                }
+            }
         }
     }
 
     fn record_definitions<'a>(&'a self, fields: &mut DefinitionFields<'a, '_>) {
         match self {
-            Self::NodeWork(work) => work.record_definitions(fields),
             Self::LoggedFailure(row) => fields.add(DefinitionContentKind::Sql, "statement", &row.statement),
-            // Without the text of a statement.
-            Self::Termination(_) | Self::MaintenanceProgress(_) | Self::SourceQuestion(_) => {}
-            // Whole reads belong to a scan. The archive takes their rows one by one.
-            Self::ActivityHistory(_)
-            | Self::TerminationHistory(_)
-            | Self::NodeResources(_)
-            | Self::LogFailures(_)
-            | Self::MaintenanceProgressRead(_) => {}
+            _ => {
+                if let Some(row) = self.read_row() {
+                    row.record_texts(fields);
+                }
+            }
         }
     }
 
@@ -47,8 +41,11 @@ impl<Host: ShareRows, Focus, Row> RequiredAnswers<Host> for YugabyteFact<Mainten
         Ok(vec![])
     }
 
-    fn withdraw_for_sharing(&mut self, _: &mut HiddenValues) -> FactShareDisposition {
-        self.snapshot_disposition()
+    fn withdraw_for_sharing(&mut self, hidden: &mut HiddenValues) -> FactShareDisposition {
+        match self {
+            Self::LoggedFailure(_) | Self::SourceQuestion(_) => FactShareDisposition::OutsideSnapshot,
+            _ => self.read_row_mut().map_or(FactShareDisposition::Keep, |row| row.share(hidden)),
+        }
     }
 
     fn redact_for_sharing(

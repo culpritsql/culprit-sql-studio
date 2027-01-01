@@ -19,7 +19,7 @@ fn a_new_source_is_named_with_lowercase_words_and_hyphens() {
     for &name in source_id::ALL.iter() {
         assert_eq!(culprit_model::SourceId::parse(name).unwrap().as_str(), name);
         // A native name has its schema before a dot, or the prefix that one of the servers keeps for its own relations.
-        let is_native = name.contains('.') || name.starts_with("pg_");
+        let is_native = name.contains('.') || ["pg_", "yb_"].iter().any(|prefix| name.starts_with(prefix));
         let separators: &[char] = if is_native { &['.', '_', '-'] } else { &['-'] };
         let is_word = |word: &str| {
             !word.is_empty() && word.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())

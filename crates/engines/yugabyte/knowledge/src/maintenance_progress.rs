@@ -34,8 +34,9 @@ fn explain_work(progress: &YsqlIndexBuildProgress) -> (ReportText, Vec<Metric>) 
 
 use crate::evidence::YugabyteFact;
 use crate::family::maintenance_progress::{ProgressPoint, QualifiedProgress};
-use culprit_model::{ActivityKey, Error, NativeIdentity, Result, locate_error};
+use culprit_model::{ActivityKey, Error, MeasurementScope, NativeIdentity, Result, locate_error};
 use culprit_protocol::{
+    declared_reads::{ReadRow, Shared, Texts},
     maintenance_progress::{OwnProgress, ProgressSources},
     reports::maintenance_progress_report::MaintenanceProgressEntry,
 };
@@ -53,6 +54,20 @@ pub struct YsqlMaintenanceProgressObservation {
     pub command: MaintenanceCommand,
     pub phase: String,
     pub progress: Box<YsqlIndexBuildProgress>,
+}
+
+impl ReadRow for YsqlMaintenanceProgressObservation {
+    const TEXTS: Texts<Self> = Texts::None;
+    const SHARED: Shared = Shared::Never;
+    const SCOPE: fn(&Self) -> MeasurementScope = |_| MeasurementScope::Database;
+
+    fn key(&self) -> Result<String> {
+        self.key()
+    }
+
+    fn is_valid(&self) -> bool {
+        self.is_valid()
+    }
 }
 
 impl YsqlMaintenanceProgressObservation {
