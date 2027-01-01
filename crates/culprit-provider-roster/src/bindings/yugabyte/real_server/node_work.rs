@@ -76,7 +76,12 @@ async fn a_node_names_who_kept_its_storage_busy_and_who_had_its_memory() {
     let (storage, memory) = loop {
         // The node takes a sample once a second.
         tokio::time::sleep(Duration::from_secs(10)).await;
-        let row = culprit_pgwire_host::query_one(&observer, &sql).await.unwrap().expect("the node samples the calls");
+        looks += 1;
+        // A call that no sample of these seconds has with its tablet can be in the next ones.
+        let Some(row) = culprit_pgwire_host::query_one(&observer, &sql).await.unwrap() else {
+            assert!(looks < 6, "the node samples the calls");
+            continue;
+        };
         let request = |trouble| NodeWorkRequest {
             node: node.clone(),
             from: row.string("begun"),
@@ -84,7 +89,6 @@ async fn a_node_names_who_kept_its_storage_busy_and_who_had_its_memory() {
             trouble,
         };
         let storage = asked(&provider, request(NodeTrouble::SlowStorage { request_id: row.string("request") })).await;
-        looks += 1;
         // Not every sample says to which tablet a call went, so in ten seconds the node can have none of the import that does.
         let is_import = |worker: &&NodeWorker| worker.client.application.as_deref() == Some(IMPORT);
         let knows_its_tablets =
