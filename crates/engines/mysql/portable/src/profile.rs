@@ -274,7 +274,7 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
         trust_certificate_option: None,
         hostname_option: None,
     }),
-    session_advice: no_session_advice,
+    session_advice,
     connect: ConnectValues {
         choice: "MySQL / MariaDB",
         file: None,
@@ -615,8 +615,9 @@ pub static PLAN_POLICY: PlanPolicy = PlanPolicy {
     },
 };
 
-fn no_session_advice(_: &str) -> Option<String> {
-    None
+/// MySQL 9.7 counts the time for these two by itself.
+fn session_advice(command: &str) -> Option<String> {
+    matches!(command, "prepare" | "deallocate").then(|| culprit_model::t!("core.engines.mysql.session_advice"))
 }
 
 // Marker in recorded server versions such as `10.11.6-MariaDB`. Matching is deliberately case-sensitive.
@@ -1320,6 +1321,14 @@ fn statistics_advice(input: culprit_model::StatisticsAdviceInput<'_>) -> (Messag
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_driver_that_prepares_a_statement_again_and_again_is_told_to_keep_it() {
+        for command in ["prepare", "deallocate"] {
+            assert!(PROFILE.session_advice(command).is_some_and(|said| said.contains("keep its prepared statements")));
+        }
+        assert_eq!(PROFILE.session_advice("set"), None);
+    }
 
     /// It lists an index when its build ends, and a login without `PROCESS` can't see who builds one.
     #[test]
