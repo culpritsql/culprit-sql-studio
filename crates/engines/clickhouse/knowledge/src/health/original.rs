@@ -1,7 +1,7 @@
 //! Incident wording from the owner's authenticated native rows.
 use crate::evidence::{
     ClickHouseIncident, ClickHouseInsertFailures, ClickHouseInvestigation, ClickHouseObservation, ClickHouseReplica,
-    OperationalSource,
+    OperationalSource, names_table, plain_name,
 };
 use crate::reads::{
     DeclaredRead, node_statements::NodeStatements, replication_queue::ReplicationQueue,
@@ -236,7 +236,7 @@ fn written_table(
         }
         // A view of the table can be the one with too many parts, and the error doesn't say which it is.
         (ClickHouseObservation::Failure(failure), ClickHouseIncident::PartsLimit) => match failure.tables.as_slice() {
-            [table] if failure.total_tables == 1 => Some((table.replace('`', ""), Writing::Runs)),
+            [table] if failure.total_tables == 1 => Some((plain_name(table), Writing::Runs)),
             _ => None,
         },
         _ => None,
@@ -469,7 +469,7 @@ fn context_message(point: &ClickHouseObservation, context: &ClickHouseObservatio
     let context_id = context.identity();
     let table = context_id.qualifiers.get("table")?;
     let shares_table = match point {
-        ClickHouseObservation::Failure(failure) => failure.tables.contains(&format!("{}.{}", failure.database, table)),
+        ClickHouseObservation::Failure(failure) => names_table(&failure.tables, &failure.database, table),
         _ => point.identity().qualifiers.get("table") == Some(table),
     };
     if !shares_table {

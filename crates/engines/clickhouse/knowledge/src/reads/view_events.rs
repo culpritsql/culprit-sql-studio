@@ -5,7 +5,7 @@ use super::{
         HEALTH, MEASURED, ReadBy, Recipe, RowTime, Servers, Statement, SystemRead, SystemRow, Turn, whole_time,
     },
 };
-use crate::evidence::{CLICKHOUSE_SLOW_VIEW_MS, project_relation};
+use crate::evidence::{CLICKHOUSE_SLOW_VIEW_MS, plain_name, project_relation};
 use culprit_model::{
     NativeIdentity, catalog_key, hide_secrets, ids::valid_evidence_key as valid_key, redact::HiddenValues,
 };
@@ -95,7 +95,7 @@ impl SystemRow for ClickHouseViewEvent {
         self.ended_us > 0
             && valid_key(&self.view_name)
             && valid_key(&self.initial_query_id)
-            && self.view_name.starts_with(&format!("{}.", self.database))
+            && plain_name(&self.view_name).starts_with(&format!("{}.", self.database))
             && match self.outcome.as_str() {
                 "QueryFinish" => self.exception_code == 0 && self.view_duration_ms >= CLICKHOUSE_SLOW_VIEW_MS,
                 "ExceptionBeforeStart" | "ExceptionWhileProcessing" => self.exception_code > 0,

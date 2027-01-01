@@ -54,7 +54,7 @@ impl ClickHouseInsertFailures {
                 let mut matches = candidates.iter().filter(|(_, failure)| {
                     failure.started_us <= flushed
                         && failure.ended_us >= row.queued_us
-                        && failure.tables.contains(&format!("{}.{}", row.database, row.table))
+                        && names_table(&failure.tables, &row.database, &row.table)
                 });
                 let first = matches.next()?;
                 matches.next().is_none().then_some(first)

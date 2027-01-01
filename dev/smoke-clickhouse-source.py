@@ -987,10 +987,10 @@ def record_investigation_inputs(db):
     assert failed.returncode
     db.ask("CREATE MATERIALIZED VIEW orders.slow_mv ENGINE=MergeTree ORDER BY tuple() AS SELECT v, sleepEachRow(1.1) AS delay FROM orders.view_input")
     db.run("INSERT INTO orders.view_input VALUES ('42')", "--query_id=view-slow", "--async_insert=0", "--log_query_views=1")
-    # This one has a table of its own, because it computes for as long as it takes. It compares each letter with each other one,
-    # which needs seconds and hardly any memory.
+    # The log has the name of this one in quotes. It has a table of its own, because it computes for as long as it takes. It
+    # compares each letter with each other one, which needs seconds and hardly any memory.
     db.ask("CREATE TABLE orders.busy_input(n UInt64) ENGINE=MergeTree ORDER BY tuple()")
-    db.ask("CREATE MATERIALIZED VIEW orders.busy_mv ENGINE=MergeTree ORDER BY tuple() AS "
+    db.ask("CREATE MATERIALIZED VIEW orders.`busy-mv` ENGINE=MergeTree ORDER BY tuple() AS "
            "SELECT editDistance(repeat('a', n), repeat('b', n)) AS far FROM orders.busy_input")
     db.run("INSERT INTO orders.busy_input VALUES (50000)", "--query_id=view-busy", "--async_insert=0", "--log_query_views=1")
     db.run("SELECT max(n) FROM remote('127.0.0.1', 'orders', 'events')", "--database=orders", "--prefer_localhost_replica=0", "--query_id=distributed-read")
@@ -1035,7 +1035,7 @@ def verify(image, provider_test, question_test, cli):
         assert any(row["view_name"] == "orders.slow_mv" and row["initial_query_id"] == "view-slow" and int(row["view_duration_ms"]) >= 1000 and row["outcome"] == "QueryFinish" for row in views), views
         # Only the one that computed did the work itself. The other one slept.
         computed = {row["view_name"]: int(row["cpu_us"] or 0) / 1000 >= int(row["view_duration_ms"]) / 2 for row in views if row["outcome"] == "QueryFinish"}
-        assert computed == {"orders.slow_mv": False, "orders.busy_mv": True}, views
+        assert computed == {"orders.slow_mv": False, "orders.`busy-mv`": True}, views
         workers = db.observe("worker_executions")
         initial = db.ask("SELECT toUnixTimestamp64Micro(query_start_time_microseconds) FROM system.query_log WHERE is_initial_query AND type='QueryFinish' AND query_id='distributed-read'")
         assert any(row["initial_query_id"] == "distributed-read" and int(row["initial_started_us"]) == int(initial) for row in workers), workers

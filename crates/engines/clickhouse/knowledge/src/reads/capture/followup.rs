@@ -1,7 +1,7 @@
 //! One execution that the log of queries has kept, with what explains it.
 use super::*;
 use crate::{
-    evidence::ClickHouseRequestIdentity,
+    evidence::{ClickHouseRequestIdentity, names_table},
     reads::{
         decode_response,
         execution::{ExecutionRow, RecordedExecution},
@@ -41,7 +41,7 @@ impl<S: Session> CaptureReader<S> {
         let mut out = CapturedSamples::default();
         out.add(&read.read, read.rows(&answer, &asked, window, 1)?)?;
         if let Some(table) = &focus.table
-            && !execution.tables.contains(&format!("{}.{}", target.database, table))
+            && !names_table(&execution.tables, &target.database, table)
         {
             return Err(CollectionStop::SourceChanged.error());
         }

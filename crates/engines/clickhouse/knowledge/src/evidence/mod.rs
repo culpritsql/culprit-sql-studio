@@ -45,6 +45,7 @@ pub use async_failures::ClickHouseInsertFailures;
 pub use pressure::{ClickHouseNodePressure, ClickHousePressureMetric};
 pub use worker_pool::CLICKHOUSE_WORKER_POOL_MINUTES;
 mod incident;
+mod logged_table;
 mod node_work;
 mod performance;
 mod plan_comparison;
@@ -59,6 +60,7 @@ pub use workload::{CapturedWorkload, ClickHouseLoggedWork, ClickHousePopulation,
 mod sharing;
 pub(crate) use incident::table_argument;
 pub use incident::{CLICKHOUSE_INCIDENT_SOURCES, ClickHouseIncident, ClickHouseKind, InClickHouse, ItsOwnWork};
+pub(crate) use logged_table::{names_table, plain_name};
 pub(crate) use sharing::project_relation;
 
 pub use crate::reads::{

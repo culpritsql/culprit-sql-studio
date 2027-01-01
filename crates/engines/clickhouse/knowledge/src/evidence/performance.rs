@@ -28,8 +28,7 @@ impl ClickHouseQueryResources {
     pub fn run_that_wrote_to(&self, table: &str) -> Option<&ClickHouseExecution> {
         self.examples.iter().find(|run| {
             let mut tables = run.tables.iter().filter(|table| !table.starts_with("_table_function."));
-            // An unusual name is quoted there, and nowhere else.
-            let is_this_one = tables.next().is_some_and(|only| only.replace('`', "") == table);
+            let is_this_one = tables.next().is_some_and(|only| plain_name(only) == table);
             run.written_rows > 0 && is_this_one && tables.next().is_none()
         })
     }
