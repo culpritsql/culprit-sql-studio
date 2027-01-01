@@ -36,7 +36,10 @@ LOG = "/tmp/measured-log"
 csv.field_size_limit(1 << 30)
 # The reads that a schedule can send without the name of a session, a table or a statement. Those of TimescaleDB need its own image.
 READS = ("postgres.activity", "postgres.statement-counters", "postgres.settings", "postgres.tables", "postgres.indexes", "postgres.operational",
-         "postgres.instance-operational", "postgres.replication", "postgres.sequences", "postgres.cleanup")
+         "postgres.instance-operational", "postgres.replication", "postgres.sequences", "postgres.cleanup", "postgres.native-failures")
+# This one reads the log that the server writes, with the function that the guide creates.
+LOG_READ = READS[-1]
+LOG_SCRIPT = read_cost.ROOT / "crates/engines/postgres-family/knowledge/src/server_log/read_log.sql"
 TIMESCALE = "postgres.timescale-jobs"
 # These need the name of a session, so the collector asks them about an open incident. The script makes the trouble. Each with the first
 # release that can answer it.
@@ -44,6 +47,7 @@ BLOCKING, CURRENT_WORK = "postgres.blocking", "postgres.current-request-work"
 SUBTRANSACTIONS, RECOVERY = "postgres.transaction-metadata", "postgres.readable-secondary-recovery"
 WRITERS = "postgres.subscription-writers"
 QUESTIONS = {BLOCKING: 14, CURRENT_WORK: 14, SUBTRANSACTIONS: 16, RECOVERY: 15, WRITERS: 18}
+FIRST_RELEASE = QUESTIONS | {LOG_READ: 15}
 # So many sessions its answer names at most.
 WRITERS_NAMED = 16
 # A request that runs this long opens an incident by itself. After the short time everybody sees who has a row and who waits for it.
@@ -62,15 +66,16 @@ def timescale_image():
 
 # `connections` decides how many locks the server has room for: 64 for each. The last size has many sequences and room for few locks, as a
 # server with its default settings. The large one has more sessions than an answer has places. One size is enough for a standby.
+# `log_files` are older files of the log. The server lists all of them for each file that somebody reads.
 SIZES = {
     "small": dict(tables=100, shapes=3, databases=5, slots=2, senders=1, prepared=2, subscriptions=2, sessions=20, waiting=4, connections=100,
-                  jobs=5, runs=100, aggregates=2, memory_gb=4),
+                  jobs=5, runs=100, aggregates=2, log_files=10, memory_gb=4),
     "medium": dict(tables=2000, shapes=3, databases=25, slots=10, senders=3, prepared=10, subscriptions=10, sessions=200, waiting=40, standby=True,
-                   connections=400, jobs=50, runs=10000, aggregates=10, memory_gb=4),
+                   connections=400, jobs=50, runs=10000, aggregates=10, log_files=1000, memory_gb=4),
     "large": dict(tables=10000, shapes=2, databases=100, slots=50, senders=10, prepared=50, subscriptions=50, sessions=1100, waiting=200,
-                  connections=1400, jobs=500, runs=100000, aggregates=80, memory_gb=8),
+                  connections=1400, jobs=500, runs=100000, aggregates=80, log_files=5000, memory_gb=8),
     "sequences": dict(tables=20000, shapes=0, databases=1, slots=0, senders=0, prepared=0, subscriptions=0, sessions=20, waiting=4,
-                      connections=100, jobs=1, runs=10, aggregates=0, memory_gb=4),
+                      connections=100, jobs=1, runs=10, aggregates=0, log_files=10, memory_gb=4),
 }
 # TimescaleDB keeps the successful runs only with `enable_job_execution_logging`. Such a server has more of them than the read looks at, and
 # here all that it looks at are from the time that it asks for.
@@ -155,6 +160,7 @@ def planted(size, release, stage):
         RECOVERY: [Planted("the recovery of the standby", asked, "reading", len)],
         WRITERS: [Planted("subscription-writers", asked * min(size["waiting"], WRITERS_NAMED), "sessions that write to the tables",
                           lambda records: sum(len(sessions) for record in records for sessions in lists(record, "sessions")), even_if_cut=True)],
+        LOG_READ: [Planted("native failures", 1, "failures", read_cost.rows_with(None, r'"sql_state": "53100"'))],
         # Every other slot is logical, and only those hold back the cleanup.
         "postgres.cleanup": [Planted("pg_replication_slots", (slots + 1) // 2), Planted("pg_prepared_xacts", prepared)],
         TIMESCALE: [Planted("timescale-jobs", size["jobs"], "jobs"),
@@ -416,6 +422,23 @@ FROM jobs, generate_series({size['runs']}, 1, -1) n;""")
 SELECT add_job('app.fails', '1 day', initial_start => now());""")
         self.wait_for(lambda: self.sql("""SELECT count(*) FROM timescaledb_information.jobs JOIN timescaledb_information.job_stats USING (job_id)
 WHERE proc_name = 'fails' AND last_run_status = 'Failed'""") == "1", "the failed job")
+
+    def fill_the_log(self):
+        """Older files, and more new entries than one read takes, as on a server that writes fast. Each read then has as much as it can."""
+        self.sql(LOG_SCRIPT.read_text())
+        # What the guide says beside the script. No other read has this right here.
+        self.sql(f"GRANT pg_monitor TO {READER};")
+        entry = '2026-01-01 00:00:00.000 UTC,,,1,,1.1,1,,2026-01-01 00:00:00 UTC,,0,LOG,00000,"from an older file",,,,,,,,,"","postmaster",,0'
+        self.inside("sh", "-c", f"for n in $(seq {self.size['log_files']}); do echo '{entry}' > {LOG}/older-$n.csv; done", check=True)
+        self.sql("DO $$ BEGIN FOR n IN 1..10000 LOOP RAISE LOG '%', repeat('x', 1000); END LOOP; END $$;")
+
+    def fail_once(self):
+        """The disk isn't full, but the log says so. The start of the server leaves out what an earlier run wrote."""
+        try:
+            self.sql("DO $$ BEGIN RAISE EXCEPTION USING ERRCODE = '53100', MESSAGE = 'planted'; END $$;")
+        except RuntimeError as error:
+            if "planted" not in str(error):
+                raise
 
     def log_size(self):
         return int(self.inside("stat", "-c", "%s", self.log, check=True).stdout)
@@ -823,6 +846,8 @@ def measure(server, harness, reads, rounds, release, limits, keep, locks_only=Fa
 
     def stage(name, some, times, on=server, polls=0):
         there = planted(server.size | {"costliest": server.costliest}, release, name)
+        if LOG_READ in some:
+            on.fail_once()
         connection = {"engine": "postgres", "port": on.port, "database": DATABASE, "user": READER, "case_polls": polls, "options": {
             "sslmode": "disable",
             "culprit_aggregate_freshness": json.dumps([{"schema": "app", "view": view, "max_lag_minutes": 60} for view in LATE_VIEWS])}}
@@ -877,6 +902,8 @@ def measure(server, harness, reads, rounds, release, limits, keep, locks_only=Fa
         return {"cpu_percent_without_reads": round(busy), "steady_statement_ms": workload_took}
 
     questions, reads = [read for read in reads if read in QUESTIONS], [read for read in reads if read not in QUESTIONS]
+    if LOG_READ in reads:
+        server.fill_the_log()
     more = ordinary() if reads and not locks_only else {}
     if questions and not locks_only:
         ask_about_cases(server, stage, questions, rounds, release)
@@ -893,8 +920,8 @@ def rehearse(image, reads, locks_only=False):
         server.grow()
         server.nobody_costs_nothing()
         release = server.major()
-        played = [read for read in reads if read not in QUESTIONS][:1] + [read for read in reads if QUESTIONS.get(read, 99) <= release]
-        measure(server, None, played, 1, release, {}, lambda *_: None, locks_only)
+        played = [read for read in reads if read not in QUESTIONS][:1] + [read for read in reads if FIRST_RELEASE.get(read, 99) <= release]
+        measure(server, None, [*dict.fromkeys(played)], 1, release, {}, lambda *_: None, locks_only)
 
 
 def main():
@@ -932,7 +959,7 @@ def main():
             with Server(chosen.image, size) as server:
                 result["server"] = server.sql("SHOW server_version")
                 result["release"] = server.major()
-                reads = [read for read in reads if QUESTIONS.get(read, 0) <= result["release"]]
+                reads = [read for read in reads if FIRST_RELEASE.get(read, 0) <= result["release"]]
                 result.setdefault("statements", read_cost.fingerprints(PACKAGE, result["release"], reads))
                 server.grow()
                 print(f"{name}: grown in {time.monotonic() - started:.0f} s", flush=True)
