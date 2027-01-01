@@ -75,7 +75,7 @@ impl DefinitionRead {
     }
 
     pub fn sql(self, limit: usize) -> String {
-        definitions(self.kind, self.version, self.text == DefinitionText::Observed, limit)
+        definitions(self.kind, self.version, self.text == DefinitionText::Observed, First::Oldest, limit)
     }
 
     pub fn decode(self, row: &impl culprit_protocol::NativeRow) -> Result<CatalogRow> {
@@ -110,7 +110,7 @@ impl DefinitionRead {
         Ok(CatalogRow { native_id, properties, digests, definition, has_definition })
     }
 
-    /// The rows in the order of their tables. The read asks for no more rows than a session takes: one more would stop the
+    /// The rows of the largest tables. The read asks for no more rows than a session takes: one more would stop the
     /// statement, and end its connection.
     pub async fn acquire<R, F>(self, query: impl FnOnce(String, usize) -> F) -> Result<Bounded<CatalogRow>>
     where
@@ -118,7 +118,8 @@ impl DefinitionRead {
         F: std::future::Future<Output = Result<Vec<R>>>,
     {
         let limit = culprit_model::limits::MAX_RESULT_ROWS;
-        let rows = query(self.sql(limit), limit).await?;
+        let sql = definitions(self.kind, self.version, self.text == DefinitionText::Observed, First::Largest, limit);
+        let rows = query(sql, limit).await?;
         if rows.len() > limit {
             return Err(culprit_protocol::CollectionStop::RowLimit.error());
         }
@@ -279,7 +280,25 @@ pub fn indexes(limit: u32) -> String {
 }
 
 pub const USER_SCHEMA: &str = "n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg\\_toast%' AND n.nspname NOT LIKE 'pg\\_temp%'";
-fn definitions(kind: DefinitionKind, version: u32, deparse: bool, limit: usize) -> String {
+
+/// The order of a list of tables or indexes that can end at a limit, by their row `c` of `pg_class`. The size comes from the
+/// catalog, because a function would ask the storage for each of them. A partitioned one has no size of its own, and
+/// statements name it and not its partitions. Nobody knows yet how large a new table is, so the newest of the small ones
+/// come first.
+pub fn largest_first(c: &str) -> String {
+    format!("{c}.relkind IN ('p','I') DESC,{c}.relpages DESC,abs({c}.reltuples) DESC,{c}.oid DESC")
+}
+
+/// Whose rows a list keeps if it ends at its limit.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum First {
+    /// Two reads that end at the limit have the same first rows, so they can be compared.
+    Oldest,
+    /// See [`largest_first`].
+    Largest,
+}
+
+fn definitions(kind: DefinitionKind, version: u32, deparse: bool, first: First, limit: usize) -> String {
     let limit = super::bounded_rows(u32::try_from(limit).unwrap_or(u32::MAX));
     let generated = if version >= 120_000 { "a.attgenerated::text" } else { "NULL::text" };
     let root_constraint = if version >= 110_000 { "c.conparentid=0" } else { "true" };
@@ -353,7 +372,6 @@ fn definitions(kind: DefinitionKind, version: u32, deparse: bool, limit: usize) 
             JOIN pg_catalog.pg_attribute a ON a.attrelid=c.oid AND a.attname=s.attname
             WHERE s.schemaname NOT IN ('pg_catalog','information_schema')".into(),
     };
-    // Two reads that end at the limit have the same first rows.
     let order = match kind {
         DefinitionKind::Columns => "a.attrelid,a.attnum",
         DefinitionKind::ForeignKeys => "c.conrelid,c.oid",
@@ -364,9 +382,13 @@ fn definitions(kind: DefinitionKind, version: u32, deparse: bool, limit: usize) 
         DefinitionKind::Triggers => "t.tgrelid,t.oid",
         DefinitionKind::Statistics => "c.oid,a.attnum,s.inherited",
     };
+    let largest = match first {
+        First::Oldest => String::new(),
+        First::Largest => largest_first(if kind == DefinitionKind::ForeignKeys { "t" } else { "c" }) + ",",
+    };
     format!(
         "SELECT native_id,native_values::text,definition,has_definition
-         FROM ({relation} ORDER BY {order} LIMIT {limit}) native_catalog"
+         FROM ({relation} ORDER BY {largest}{order} LIMIT {limit}) native_catalog"
     )
 }
 
@@ -544,7 +566,9 @@ mod tests {
             r#"{"ordinal":"1","schema_name":"public","table_name":"items","column_name":"id","collation_oid":null}"#;
         let native = ready(scan.acquire(|sql, limit| {
             assert!(sql.contains("pg_catalog.pg_get_expr(d.adbin,d.adrelid)"));
-            assert!(sql.ends_with("ORDER BY a.attrelid,a.attnum LIMIT 10000) native_catalog"));
+            assert!(sql.ends_with(
+                "ORDER BY c.relkind IN ('p','I') DESC,c.relpages DESC,abs(c.reltuples) DESC,c.oid DESC,a.attrelid,a.attnum LIMIT 10000) native_catalog"
+            ));
             assert_eq!(limit, culprit_model::limits::MAX_RESULT_ROWS);
             std::future::ready(Ok(vec![WireRow { values, definition: Some("private-default") }]))
         }))
@@ -555,6 +579,7 @@ mod tests {
         .unwrap();
 
         assert!(!capture.sql(1_000).contains("pg_catalog.pg_get_expr(d.adbin,d.adrelid)"));
+        assert!(capture.sql(1_000).ends_with("ORDER BY a.attrelid,a.attnum LIMIT 1000) native_catalog"));
         let selected = capture.decode(&WireRow { values, definition: None }).unwrap();
         assert_eq!(native.properties, selected.properties);
         assert!(native.definition.is_some() && selected.definition.is_none() && selected.has_definition);
@@ -786,7 +811,7 @@ mod family_catalog_tests {
     #[test]
     fn catalog_reads_take_neither_a_partition_boundary_nor_its_digest() {
         for kind in [DefinitionKind::Objects, DefinitionKind::Partitions] {
-            let sql = super::definitions(kind, 170_000, true, 10);
+            let sql = super::definitions(kind, 170_000, true, super::First::Oldest, 10);
             assert!(!sql.replace("c.relpartbound IS NOT NULL", "").contains("relpartbound"), "{sql}");
         }
     }
