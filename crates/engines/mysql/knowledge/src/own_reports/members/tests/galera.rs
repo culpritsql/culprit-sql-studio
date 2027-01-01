@@ -1,5 +1,5 @@
 use super::*;
-use crate::replication_trends::capture_tests::galera_point as point;
+use crate::{reads::ReadRow, replication_trends::capture_tests::galera_point as point};
 use culprit_model::{Counter, SourceState, error::ErrorCode, format};
 use culprit_protocol::SourcePartition;
 

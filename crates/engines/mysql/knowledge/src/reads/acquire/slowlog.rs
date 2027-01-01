@@ -608,6 +608,9 @@ mod tests {
     }
 
     impl crate::reads::session::QueryRead for LoggedRead {
+        fn connection_generation(&self) -> Option<u64> {
+            None
+        }
         async fn read(
             &mut self,
             sql: &str,

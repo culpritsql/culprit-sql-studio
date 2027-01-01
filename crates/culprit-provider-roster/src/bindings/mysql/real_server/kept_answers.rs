@@ -5,13 +5,7 @@ use crate::{
     mysql::{SourceProfileAdmission, recipe_catalog},
     replay::captured,
 };
-use culprit_mysql_knowledge::{
-    read_request::ReadKind,
-    reads::{
-        Flavor,
-        capture::{profile::check_release, recipes::DECLARED},
-    },
-};
+use culprit_mysql_knowledge::reads::{DECLARED, Flavor, ReadKind, capture::profile::check_release};
 use culprit_protocol::CollectionBudget;
 use support::Queryable;
 

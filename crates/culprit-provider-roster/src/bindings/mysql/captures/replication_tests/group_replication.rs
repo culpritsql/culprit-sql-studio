@@ -9,6 +9,7 @@ use culprit_mysql_knowledge::{
         MYSQL_GROUP_MEMBERS_SOURCE, MYSQL_GROUP_REPLICATION_SOURCE, MYSQL_GROUP_STATISTICS_SOURCE, MysqlGroupMember,
         MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint, MysqlGroupStatistics,
     },
+    reads::ReadRow,
     replication_trends::MysqlReplicationGauge,
 };
 

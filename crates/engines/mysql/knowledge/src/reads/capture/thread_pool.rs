@@ -1,9 +1,29 @@
-use crate::reads::{
-    Flavor,
-    native::{instance, local_context},
+//! The groups of a MariaDB server's worker pool, and who runs a statement in those that stand still.
+use crate::{
+    frozen_capture::{FrozenCapture, GroupSessionsRead, InstanceCapture},
+    instance::{PLATFORM_SQL, process_started_sql},
+    own_scans::ServerAnalysis,
+    read_request::A_SERVER,
+    reads::{
+        Approval, Captures, CapturesOf, DeclaredRecipe, FillsDataset, Flavor, OnStandby, OwnRead, ReadId, Recipe,
+        Records, Repeats,
+        capture::{instance::InstanceQuery, profile::Approved, recipes::rights::PROCESS},
+        native::{self, instance, local_context},
+        session::{QueryRead, SESSION_SETUP_QUERIES, Value, missing_reason},
+    },
+    thread_pool::{
+        CONFIGURATION_QUERY, GROUPS_QUERY, MARIADB_THREAD_POOL_GROUPS, MAX_GROUPS, MariadbThreadGroup,
+        sessions::{self, SOURCE, ThreadGroupSession},
+    },
 };
-use crate::thread_pool::MAX_GROUPS;
-use culprit_protocol::CollectionBudget;
+use culprit_model::{
+    Error, ErrorCode, ErrorDetail, ObservationBounds, Result, SharedResourceIdentity, SourceFailure,
+    StateSourceCoverage,
+    coverage::{SourcePart, WhyPartial},
+    derived_diagnosis::EvidenceUse,
+};
+use culprit_protocol::{CollectionBudget, CollectionStop, RecipePurpose, recipes::RecipeSubject, saved_scan::ScanUse};
+
 pub fn supported(platform: &instance::Platform) -> bool {
     platform.flavor == Flavor::Mariadb && local_context::has_mariadb_uid(&platform.version)
 }
@@ -25,28 +45,10 @@ pub fn budget() -> CollectionBudget {
     }
 }
 
-pub fn bounded_budget(request: &CollectionBudget) -> CollectionBudget {
+fn bounded_budget(request: &CollectionBudget) -> CollectionBudget {
     request.intersection(&budget())
 }
 
-use super::{instance::InstanceQuery, recipes::rights::PROCESS};
-use crate::{
-    frozen_capture::{FrozenCapture, GroupSessionsRead, InstanceCapture},
-    reads::{
-        native,
-        session::{QueryRead, SESSION_SETUP_QUERIES, Value, missing_reason},
-    },
-    thread_pool::{
-        CONFIGURATION_QUERY, GROUPS_QUERY, MARIADB_THREAD_POOL_GROUPS, MariadbThreadGroup,
-        sessions::{self, SOURCE, ThreadGroupSession},
-    },
-};
-use culprit_model::{
-    Error, ErrorCode, ErrorDetail, SourceFailure, StateSourceCoverage,
-    coverage::{SourcePart, WhyPartial},
-};
-use culprit_model::{ObservationBounds, Result, SharedResourceIdentity};
-use culprit_protocol::CollectionStop;
 #[derive(PartialEq, Eq)]
 pub struct Pool {
     member: instance::Identity,
@@ -156,11 +158,60 @@ fn unanswered(error: Error) -> Result<StateSourceCoverage> {
 }
 
 pub struct ThreadPool;
+
+impl DeclaredRecipe for ThreadPool {
+    const RECIPE: Recipe<Self> = Recipe {
+        id: ReadId::new("mariadb.thread-pool"),
+        version: 2,
+        purpose: RecipePurpose::Baseline,
+        // A group of workers that stands still stops everybody's work at once.
+        repeats: Repeats::EverySeconds(60),
+        approval: Approval::Measured(Approved::MARIADB),
+        on_standby: OnStandby::Answers,
+        rights: PROCESS,
+        limit: bounded_budget,
+        statements: |_| {
+            let started = process_started_sql(Flavor::Mariadb);
+            let mut statements = vec![PLATFORM_SQL.into(), CONFIGURATION_QUERY.into(), started, GROUPS_QUERY.into()];
+            statements.extend([true, false].map(sessions::query));
+            Ok(statements)
+        },
+    };
+
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn recordings() -> Vec<crate::reads::Recording> {
+        vec![crate::reads::Recording::in_trouble("11.8.9-MariaDB", "ThreadPoolGroupStalled")]
+    }
+
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "group": 1, "seen": { "query": "7001", "session": "43" } })
+    }
+}
+
+impl OwnRead for ThreadPool {
+    const SUBJECTS: &'static [RecipeSubject] = A_SERVER;
+    const SOURCES: &'static [&'static str] = &[MARIADB_THREAD_POOL_GROUPS, SOURCE];
+}
+
+impl FillsDataset for ThreadPool {
+    const CAPTURES: Captures<Self> =
+        Captures { of: CapturesOf::THIS, name: MARIADB_THREAD_POOL_GROUPS, records: Records::Nothing, history: None };
+    // An incident starts when one of its groups stands still.
+    const READ_BY: ScanUse<ServerAnalysis> = ScanUse::EvidenceOnly(EvidenceUse::Incidents);
+}
+
 impl InstanceQuery for ThreadPool {
     type Context = (Pool, String);
-    fn budget(requested: &CollectionBudget) -> CollectionBudget {
-        bounded_budget(requested)
+
+    fn is_offered(platform: &instance::Platform) -> bool {
+        supported(platform)
     }
+
+    fn row_limit(budget: &CollectionBudget) -> usize {
+        budget.max_snapshot_rows as usize
+    }
+
     async fn observe(
         reader: &mut impl QueryRead,
         expected: &SharedResourceIdentity,
@@ -369,7 +420,7 @@ mod tests {
         let (groups, coverage, running) = observed_with(one, Some(Ok(vec![group(1)])), [answer]);
         assert!(groups[0].stands_still() && coverage.fully_observed());
         let running = running.unwrap();
-        assert_eq!(running.sessions.iter().map(|row| row.key()).collect::<Vec<_>>(), ["5"]);
+        assert_eq!(running.sessions.iter().map(|row| row.seen.session.as_str()).collect::<Vec<_>>(), ["5"]);
         assert_eq!((running.coverage.state, running.coverage.records), (SourceState::Partial, 1));
         assert!(running.coverage.missing_rows_message().is_some());
     }

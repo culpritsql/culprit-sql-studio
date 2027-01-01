@@ -9,14 +9,17 @@ use culprit_model::ids::valid_evidence_key;
 use culprit_model::reports::memory_participants::{MemoryParticipantExplanation, MemoryParticipantsReport};
 use culprit_model::time::{ObservationBounds, canonical_time};
 use culprit_model::{
-    Counter, Error, ErrorCode, NativeActivityIdentity, NativeIdentity, Result, SharedResourceIdentity, SourceOutcome,
-    format, key, locate_error, t,
+    Counter, Error, ErrorCode, MeasurementScope, NativeActivityIdentity, NativeIdentity, Result,
+    SharedResourceIdentity, SourceOutcome, format, key, locate_error, t,
 };
 use culprit_model::{
     i18n::{Message, MessageValue},
     message,
 };
-use culprit_protocol::{CollectionStop, CollectionTarget, StateSnapshotDescription};
+use culprit_protocol::{
+    CollectionStop,
+    declared_reads::{ReadRow, Shared, Texts},
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use ts_rs::TS;
@@ -310,12 +313,18 @@ impl SessionMemoryObservation {
             && bounds.contains(&self.observed_at)
             && self.current_context.as_ref().is_none_or(|context| bounds.contains(&context.observed_at))
     }
+}
 
-    pub fn key(&self) -> Result<String> {
+impl ReadRow for SessionMemoryObservation {
+    const TEXTS: Texts<Self> = Texts::None;
+    const SHARED: Shared = Shared::Never;
+    const SCOPE: fn(&Self) -> MeasurementScope = |_| MeasurementScope::Server;
+
+    fn key(&self) -> Result<String> {
         self.identity.key()
     }
 
-    pub fn is_valid(&self) -> bool {
+    fn is_valid(&self) -> bool {
         let values = [
             &self.current_bytes,
             &self.controlled_current_bytes,
@@ -353,21 +362,6 @@ pub(crate) fn valid_instance(instance: &SharedResourceIdentity) -> bool {
 }
 
 impl SessionMemorySnapshot {
-    /// Match the allocation to its exact instance, source and observation window.
-    pub fn accepts_allocation<D>(
-        target: &CollectionTarget,
-        snapshot: &StateSnapshotDescription<D>,
-        row: &SessionMemoryObservation,
-    ) -> bool {
-        let (CollectionTarget::Shared(instance), [coverage]) = (target, snapshot.sources.as_slice()) else {
-            return false;
-        };
-        valid_instance(instance)
-            && coverage.source == row.source
-            && coverage.admits_row()
-            && snapshot.observation_bounds().is_some_and(|bounds| row.belongs_to(instance, &bounds))
-    }
-
     pub fn is_valid(&self) -> bool {
         let Some(bounds) = ObservationBounds::new(&self.observed_from, &self.observed_until) else {
             return false;

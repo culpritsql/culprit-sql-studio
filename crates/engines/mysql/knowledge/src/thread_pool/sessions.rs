@@ -8,17 +8,17 @@ use crate::{
     activity::positive_id,
     connection_clients::{why, without_port},
     invalid,
-    reads::NativeEvidenceRow,
+    reads::{MaskedText, NativeEvidenceRow, ReadRow, Shared, Texts},
 };
 use culprit_model::{
-    ClientName, Counter, Error, NativeIdentity, Result, StateSourceCoverage,
+    ClientName, Counter, Error, MeasurementScope, NativeIdentity, Result, StateSourceCoverage,
     derived_diagnosis::DerivedSessionState,
     i18n::{Message, MessageValue},
     message,
     plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
 };
 use culprit_protocol::{
-    ActivityWaitOwner,
+    ActivityWaitOwner, DefinitionContentKind,
     derived_diagnosis::{
         participants::DerivedActor,
         responsibility::{SeenSession, SeenStatement, WhenItRan},
@@ -94,7 +94,7 @@ pub(crate) fn matches_population(
     coverage.source == SOURCE
         && !asked.is_empty()
         && sessions.len() == coverage.records as usize
-        && sessions.iter().all(|row| is_known(row) && seen.insert(row.key()))
+        && sessions.iter().all(|row| is_known(row) && seen.insert(&row.seen.session))
 }
 
 /// A session that ran a statement in a group that stood still.
@@ -152,15 +152,26 @@ impl ThreadGroupSession {
         let session = Self { group, seen, statement };
         if session.is_valid() { Ok(session) } else { Err(invalid()) }
     }
+}
 
-    pub fn is_valid(&self) -> bool {
+impl ReadRow for ThreadGroupSession {
+    const TEXTS: Texts<Self> = Texts::Masked(&[MaskedText {
+        kind: DefinitionContentKind::Sql,
+        at: "statement",
+        text: |row| Some(&row.statement),
+        mask: |row, grammar| row.statement.redact_for_grammar(grammar),
+    }]);
+    const SHARED: Shared = Shared::Never;
+    const SCOPE: fn(&Self) -> MeasurementScope = |_| MeasurementScope::Server;
+
+    fn key(&self) -> Result<String> {
+        Ok(self.seen.session.clone())
+    }
+
+    fn is_valid(&self) -> bool {
         positive_id(&self.seen.session).is_some()
             && positive_id(&self.seen.query).is_some()
             && self.statement.is_valid()
-    }
-
-    pub fn key(&self) -> &str {
-        &self.seen.session
     }
 }
 

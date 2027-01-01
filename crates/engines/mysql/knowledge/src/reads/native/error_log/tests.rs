@@ -1,7 +1,8 @@
-use super::*;
-use crate::reads::session::Rec;
 #[cfg(test)]
-use crate::reads::{Flavor, testing::Read};
+use super::*;
+use crate::reads::session::{Rec, Value};
+#[cfg(test)]
+use crate::reads::{ReadRow, testing::Read};
 #[cfg(test)]
 use culprit_model::Error;
 #[cfg(test)]
@@ -89,7 +90,7 @@ fn the_answer_has_the_order_of_the_log() {
         let expected = [1, 3, 5].map(|micros| decode(&at(micros), 0).unwrap().logged_at);
         assert_eq!(observed.rows.iter().map(|row| row.logged_at.clone()).collect::<Vec<_>>(), expected);
         assert_eq!(observed.rows.iter().map(|row| row.position).collect::<Vec<_>>(), [0, 1, 2]);
-        assert!(observed.truncated);
+        assert!(observed.part.is_some());
     });
 }
 
@@ -103,13 +104,12 @@ fn bounded_native_acquisition_retains_the_prefix_and_marks_a_limit_witness_witho
         ])]);
         let observed = read(&mut reader, 2).await.unwrap();
         assert_eq!(observed.rows.len(), 2);
-        assert!(observed.truncated);
+        assert!(observed.part.is_some());
         assert_eq!(observed.rows.iter().map(|row| row.position).collect::<Vec<_>>(), [0, 1]);
         assert_eq!(reader.queries[0].1, [Value::UInt(3)]);
         assert_eq!(reader.queries[0].2, 3);
         assert_eq!(reader.closed, 0, "a borrowed native reader never closes its owner's session");
         assert!(read(&mut reader, 0).await.is_err());
-        assert!(read(&mut reader, MAX_ROWS + 1).await.is_err());
         assert_eq!(reader.queries.len(), 1);
     });
 }

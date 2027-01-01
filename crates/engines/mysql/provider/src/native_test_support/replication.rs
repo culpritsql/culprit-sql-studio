@@ -200,6 +200,9 @@ impl NativeClock {
 }
 
 impl QueryRead for ShowRows<'_> {
+    fn connection_generation(&self) -> Option<u64> {
+        self.reader.connection_generation()
+    }
     async fn read(&mut self, sql: &str, parameters: Vec<crate::rows::Value>, row_limit: usize) -> Result<Vec<Rec>> {
         let rows = self.reader.read(sql, parameters, row_limit).await?;
         self.native = rows

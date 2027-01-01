@@ -7,64 +7,75 @@ use culprit_check_kit::incident_limit::{Extent, FailureWeight};
 use culprit_check_kit::sections::failures::RecordedFailure;
 use culprit_model::MeasurementScope;
 use culprit_protocol::capture_history::RecordedRead;
-use culprit_protocol::{DiagnosticEvidenceRef, StateSnapshotDescription};
+use culprit_protocol::{DiagnosticEvidenceRef, StateSnapshotDescription, declared_reads::RowsOfReads};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
-    conflict_losers::{CONFLICT_LOSERS_SOURCE, ConflictLosers},
-    galera::{ClusterHealth, MariadbGaleraMetadata, MariadbGaleraPoint},
+    conflict_losers::ConflictLosers,
+    galera::{ClusterHealth, MariadbGaleraMetadata},
     group_replication::{MysqlGroupMember, MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint},
-    jobs::{MysqlEventsMetadata, MysqlEventsSnapshot, MysqlScheduledEvent},
+    jobs::{MysqlEventsMetadata, MysqlEventsSnapshot},
     member_history::{self, ReplicationMemberReading},
-    member_log::{GroupMemberLog, MEMBER_LOG_SOURCE},
+    member_log::GroupMemberLog,
     metadata_locks::MetadataLockContextDescription,
     native_failures::error_log::{MysqlErrorLogObservation, MysqlErrorLogSnapshot},
-    replica_writers::{REPLICA_WRITERS_SOURCE, ReplicaWriters},
+    reads::every_read,
+    replica_writers::ReplicaWriters,
     request_work::MysqlCurrentRequestWorkObservation,
-    session_memory::{SessionMemoryObservation, SessionMemorySnapshot},
+    session_memory::SessionMemorySnapshot,
     source_question::MysqlQuestion,
     thread_pool::sessions::{self, ThreadGroupSession},
 };
 
-/// Closed catalog of MySQL and MariaDB facts across live scans, captures, and warehouse storage.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
-pub enum MysqlFact<Row, Read, Focus> {
-    ClusterHealth(ClusterHealth),
-    SessionMemorySnapshot(Box<SessionMemorySnapshot>),
-    GroupReplication(RecordedRead<Read>),
-    Galera(RecordedRead<Read>),
-    ScheduledEvents {
-        snapshot: Box<MysqlEventsSnapshot<Row>>,
-        read_complete: bool,
-    },
-    ErrorLog(Box<MysqlErrorLogSnapshot>),
-    MysqlErrorLog(Box<MysqlErrorLogObservation>),
-    MysqlScheduledEvent(Box<MysqlScheduledEvent>),
-    MysqlGroupReplication(Box<MysqlGroupReplicationPoint>),
-    MariadbGalera(Box<MariadbGaleraPoint>),
-    SessionMemory(Box<SessionMemoryObservation>),
-    CurrentRequestWork(Box<MysqlCurrentRequestWorkObservation>),
-    MysqlEventsScope {
-        metadata: Box<MysqlEventsMetadata>,
-    },
-    GroupReplicationScope {
-        metadata: Box<MysqlGroupReplicationMetadata>,
-    },
-    GaleraScope {
-        metadata: Box<MariadbGaleraMetadata>,
-    },
-    MetadataLockContextScope(Box<MetadataLockContextDescription<Focus>>),
-    /// What a read was asked, if the question alone says it.
-    SourceQuestion(MysqlQuestion),
-    GroupMemberLog(Box<GroupMemberLog>),
-    ReplicaWriters(Box<ReplicaWriters>),
-    ConflictLosers(Box<ConflictLosers>),
-    ThreadGroupSession(Box<ThreadGroupSession>),
+macro_rules! declare_facts {
+    (
+        point { $($dataset:ident = $read:ty => $fact:ident($row:ty);)* }
+        common { $($common:ident = $common_read:ty => $common_fact:ident($common_row:ty);)* }
+        server { $($server:ident = $server_read:ty => $server_fact:ident($server_row:ty);)* }
+        own { $($own:ident = $own_read:ty => $($own_fact:ident($own_row:ty)),*;)* }
+        shared { $($shared:ident = $shared_read:ty => $($shared_fact:ident($shared_row:ty)),*;)* }
+        paged { $($paged:ty;)* }
+    ) => {
+        /// Closed catalog of MySQL and MariaDB facts across live scans, captures, and warehouse storage.
+        #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+        #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
+        #[derive(culprit_model::EngineOwners)]
+        #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
+        pub enum MysqlFact<Row, Read, Focus> {
+            // Whole reads, which belong to a scan.
+            ClusterHealth(ClusterHealth),
+            SessionMemorySnapshot(Box<SessionMemorySnapshot>),
+            GroupReplication(RecordedRead<Read>),
+            Galera(RecordedRead<Read>),
+            ScheduledEvents {
+                snapshot: Box<MysqlEventsSnapshot<Row>>,
+                read_complete: bool,
+            },
+            ErrorLog(Box<MysqlErrorLogSnapshot>),
+            // What a capture says about its own question.
+            MysqlEventsScope {
+                metadata: Box<MysqlEventsMetadata>,
+            },
+            GroupReplicationScope {
+                metadata: Box<MysqlGroupReplicationMetadata>,
+            },
+            GaleraScope {
+                metadata: Box<MariadbGaleraMetadata>,
+            },
+            MetadataLockContextScope(Box<MetadataLockContextDescription<Focus>>),
+            /// What a read was asked, if the question alone says it.
+            SourceQuestion(MysqlQuestion),
+            // The rows of the table's reads.
+            $($fact(Box<$row>),)*
+            $($common_fact(Box<$common_row>),)*
+            $($server_fact(Box<$server_row>),)*
+            $($($own_fact(Box<$own_row>),)*)*
+            $($($shared_fact(Box<$shared_row>),)*)*
+        }
+    };
 }
+every_read! { declare_facts }
 
 #[derive(Serialize)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
@@ -143,68 +154,22 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
         matches!(self, Self::MysqlEventsScope { .. })
     }
 
-    /// Only the registered instance sources produce these live samples. A retained
-    /// error log can also be qualified by its enclosing import, outside this path.
-    pub fn instance_record(&self) -> culprit_model::Result<(&'static str, String)> {
-        let source = match self {
-            Self::MysqlErrorLog(_) => crate::reads::sources::NATIVE_FAILURES.name,
-            Self::SessionMemory(_) => crate::reads::sources::SESSION_MEMORY.name,
-            Self::MysqlGroupReplication(point) => point.source(),
-            Self::MariadbGalera(point) => point.source(),
-            Self::GroupMemberLog(_) => MEMBER_LOG_SOURCE,
-            Self::ReplicaWriters(_) => REPLICA_WRITERS_SOURCE,
-            Self::ConflictLosers(_) => CONFLICT_LOSERS_SOURCE,
-            Self::ThreadGroupSession(_) => sessions::SOURCE,
-            _ => return Err(crate::invalid()),
-        };
-        Ok((source, self.sample_key()?))
-    }
-
-    fn sample_key(&self) -> culprit_model::Result<String> {
+    /// The source of such a row. A read with several sources says here which of its rows has which.
+    fn sample_source(&self) -> Option<&'static str> {
         match self {
-            Self::MysqlErrorLog(obs) => obs.key(),
-            Self::MysqlScheduledEvent(point) => point.key(),
-            Self::MysqlGroupReplication(point) => point.key(),
-            Self::MariadbGalera(point) => point.key(),
-            Self::SessionMemory(obs) => obs.key(),
-            Self::CurrentRequestWork(point) => point.key(),
-            Self::GroupMemberLog(log) => log.key(),
-            Self::ReplicaWriters(found) => found.key(),
-            Self::ConflictLosers(found) => found.key(),
-            Self::ThreadGroupSession(session) => Ok(session.key().into()),
-            _ => Err(crate::invalid()),
+            Self::MysqlGroupReplication(point) => Some(point.source()),
+            Self::ThreadGroupSession(_) => Some(sessions::SOURCE),
+            _ => match self.read_sources()? {
+                [source] => Some(source),
+                _ => None,
+            },
         }
     }
 
-    pub fn redact_sample(&mut self) {
-        match self {
-            Self::MysqlErrorLog(obs) => obs.redact(),
-            Self::CurrentRequestWork(obs) => obs.redact(culprit_mysql_portable::PROFILE.grammar()),
-            Self::ThreadGroupSession(session) => {
-                session.statement.redact_for_grammar(culprit_mysql_portable::PROFILE.grammar());
-            }
-            // Names, addresses of servers, IDs, states, clocks and counts.
-            Self::MysqlScheduledEvent(_)
-            | Self::MysqlGroupReplication(_)
-            | Self::GroupMemberLog(_)
-            | Self::ReplicaWriters(_)
-            | Self::ConflictLosers(_)
-            | Self::MariadbGalera(_)
-            | Self::SessionMemory(_) => {}
-            // What a read was asked. The request in it comes from a row that is already in the archive.
-            Self::MysqlEventsScope { .. }
-            | Self::GroupReplicationScope { .. }
-            | Self::GaleraScope { .. }
-            | Self::MetadataLockContextScope(_)
-            | Self::SourceQuestion(_) => {}
-            // Whole reads belong to a scan. The archive takes their rows one by one.
-            Self::ClusterHealth(_)
-            | Self::SessionMemorySnapshot(_)
-            | Self::GroupReplication(_)
-            | Self::Galera(_)
-            | Self::ScheduledEvents { .. }
-            | Self::ErrorLog(_) => {}
-        }
+    /// The name of a row's source, and the one of the row in it.
+    pub fn row_record(&self) -> culprit_model::Result<(&'static str, String)> {
+        let source = self.sample_source().ok_or_else(crate::invalid)?;
+        Ok((source, self.read_row().ok_or_else(crate::invalid)?.row_key()?))
     }
 
     pub fn native_failure_buffer(
@@ -223,15 +188,6 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
             Self::ScheduledEvents { .. } => Some((crate::jobs::SOURCE, MeasurementScope::Database)),
             Self::ErrorLog(v) => Some((v.source.as_str(), MeasurementScope::Server)),
             _ => None,
-        }
-    }
-
-    pub fn record_definitions<'a>(&'a self, fields: &mut culprit_protocol::DefinitionFields<'a, '_>) {
-        if let Some(point) = self.current_request_work() {
-            fields.add(culprit_protocol::DefinitionContentKind::Sql, "statement", &point.statement);
-        }
-        if let Some(session) = self.thread_group_session() {
-            fields.add(culprit_protocol::DefinitionContentKind::Sql, "statement", &session.statement);
         }
     }
 
@@ -292,41 +248,23 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
 }
 
 impl<Row, Read, Focus> culprit_protocol::SamplePayload for MysqlFact<Row, Read, Focus> {
+    /// What a read was asked is no row, and neither are the whole reads of a scan, which say it in `singleton_envelope`.
     fn sample_scope(&self) -> MeasurementScope {
-        match self {
-            Self::MysqlErrorLog(_)
-            | Self::MysqlGroupReplication(_)
-            | Self::MariadbGalera(_)
-            | Self::GroupMemberLog(_)
-            | Self::ReplicaWriters(_)
-            | Self::ConflictLosers(_)
-            | Self::ThreadGroupSession(_)
-            | Self::SessionMemory(_) => MeasurementScope::Server,
-            _ => MeasurementScope::Database,
-        }
+        self.read_row().map_or(MeasurementScope::Unknown, |row| row.scope())
     }
 
     fn valid_sample_from(&self, source: &str) -> bool {
-        match self {
-            Self::MysqlErrorLog(obs) => obs.is_valid(),
-            Self::MysqlScheduledEvent(point) => source == crate::jobs::SOURCE && point.is_valid(),
-            Self::MysqlGroupReplication(point) => source == point.source() && point.is_valid(),
-            Self::MariadbGalera(point) => source == point.source() && point.is_valid(),
-            Self::SessionMemory(obs) => obs.source == source && obs.is_valid(),
-            Self::CurrentRequestWork(point) => point.is_valid(),
-            Self::GroupMemberLog(log) => source == MEMBER_LOG_SOURCE && log.is_valid(),
-            Self::ReplicaWriters(found) => source == REPLICA_WRITERS_SOURCE && found.is_valid(),
-            Self::ConflictLosers(found) => source == CONFLICT_LOSERS_SOURCE && found.is_valid(),
-            Self::ThreadGroupSession(session) => source == sessions::SOURCE && session.is_valid(),
-            _ => false,
-        }
+        self.sample_source() == Some(source) && self.read_row().is_some_and(|row| row.is_valid_row())
     }
 
     fn matches_sample_key(&self, key: &str) -> bool {
-        self.sample_key().is_ok_and(|expected| expected == key)
+        self.is_read_as(key)
     }
 
     fn is_named_by_its_read(&self) -> bool {
         false
     }
 }
+
+#[cfg(test)]
+mod tests;

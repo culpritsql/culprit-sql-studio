@@ -4,18 +4,18 @@ use crate::{
     catalog::{HeldTables, WARNINGS_SQL},
     digest_history::{DigestList, DigestOverview, LEADING_PLACES, LeastWork},
     instance,
-    read_request::{ReadDeclaration, ReadKind},
     reads::{
+        SnapshotRead,
         capture::recipes::Server,
-        native::{self, operational::Way, statements::Layout},
+        native::{operational::Way, statements::Layout},
     },
     workload,
 };
 use culprit_model::Result;
+use culprit_protocol::CollectionBudget;
 
-pub(in crate::reads::capture) fn declared(read: &ReadDeclaration, server: Server<'_>) -> Result<Vec<String>> {
-    let ReadKind::Snapshot(kind) = read.kind else { return Err(native::invalid()) };
-    let (recipes, budget) = (kind.recipes(), read.budget());
+pub(in crate::reads::capture) fn statements<R: SnapshotRead>(server: Server<'_>) -> Result<Vec<String>> {
+    let (recipes, budget) = (R::RECIPES, (R::RECIPE.limit)(&CollectionBudget::upper_limits()));
     let mut statements =
         vec![instance::connection_context_sql(), server.started_member(), crate::grants::SHOW_GRANTS_SQL.into()];
     let layout = Layout::known();

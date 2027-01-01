@@ -36,6 +36,7 @@ pub trait DatasetRead: Send {
 }
 pub trait PagedRead {
     type Stream: Stream<Header = Self::Header> + 'static;
+    fn rows() -> impl Future<Output = Result<Vec<Self::Row>>> + Send;
 }
 
 #[derive(Clone, Copy)]
@@ -110,6 +111,7 @@ class DeclaredReadTests(unittest.TestCase):
             ("Vec<Answers>;", "Vec<Answers> { vec![] }", "DatasetRead::recordings has a default"),
             ("saves() -> Value;", "saves() -> Value { Value::Null }", "DatasetRead::saves has a default"),
             ("+ 'static;", "+ 'static = Whole;", "PagedRead::Stream has a default"),
+            (">> + Send;", ">> + Send { ready(vec![]) }", "PagedRead::rows has a default"),
             ("Clone, Copy", "Clone, Copy, Default", "a type has a default"),
         ]:
             for place in places:

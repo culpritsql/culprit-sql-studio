@@ -130,7 +130,7 @@ fn native_instance_profiles_bind_only_their_own_retained_datasets() {
     use culprit_core::telemetry::{SnapshotDataset, TelemetryCollection};
     use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
     use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
-    use culprit_mysql_knowledge::resource_discovery::{DiscoveredInstance, InstanceRead};
+    use culprit_mysql_knowledge::{reads::InstanceRead, resource_discovery::DiscoveredInstance};
     let identity = SharedResourceIdentity {
         engine: culprit_mysql_knowledge::ID,
         kind: SharedResourceKind::Instance,

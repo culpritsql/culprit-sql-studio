@@ -122,10 +122,10 @@ async fn original_observation_checks_native_dataset_and_siblings_before_admissio
         let original_source = malformed[position].operational().unwrap().source.clone();
         malformed[position] = foreign.clone();
         let foreign = foreign.operational().unwrap();
-        // Under the source of another read it isn't even a row.
+        // Under the source of another read it isn't even a row. Two engines can give a source the same name.
         let renamed =
             culprit_core::Observation::sample(original_source.clone(), foreign.key.clone(), foreign.body.clone());
-        assert!(!TelemetryRecord::Operational(renamed).is_valid());
+        assert_eq!(TelemetryRecord::Operational(renamed).is_valid(), original_source == foreign.source);
         // So the capture lists the row's own source, and only its dataset or its engine is wrong.
         let mut source = source.clone();
         let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };

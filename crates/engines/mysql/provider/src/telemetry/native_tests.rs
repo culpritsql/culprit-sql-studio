@@ -15,11 +15,13 @@ use culprit_mysql_knowledge::{
     blocking_capture::BlockingCapture,
     catalog::Kind,
     frozen_capture::FrozenCapture,
+    instance,
     lock_capture::{METADATA_INSTRUMENT_SQL, metadata_locks_not_listed},
     names,
+    native_failures::error_log::MysqlErrorLogObservation,
     read_request::{BlockingRequest, CaptureSelection},
-    reads::capture::blocking::bounded_budget,
-    resource_discovery::InstanceRead,
+    reads::{Flavor, FrozenRows, InstanceRead, ReadRow, RowsFrame, capture::blocking::bounded_budget},
+    session_memory::SessionMemoryObservation,
 };
 use culprit_protocol::{
     CollectionReadFields,
@@ -1207,12 +1209,32 @@ async fn a_run_in_the_slow_log_is_found_in_the_minute_in_which_it_ran() {
     assert!((run.at - now).abs() < 60.0 && run.ms >= 100.0, "{} at {now}: {} ms", run.at, run.ms);
 }
 
+/// What one of these reads may use at most.
+fn most(read: InstanceRead) -> CollectionBudget {
+    read.declared().bounded(&CollectionBudget::default())
+}
+
+fn rows_of_a_server(capture: FrozenCapture) -> FrozenRows {
+    let FrozenCapture::Rows(rows) = capture else { panic!("another capture") };
+    *rows
+}
+
+fn failures(capture: FrozenCapture) -> RowsFrame<MysqlErrorLogObservation> {
+    let FrozenRows::NativeFailures(frame) = rows_of_a_server(capture) else { panic!("rows of another read") };
+    frame
+}
+
+fn session_memory(capture: FrozenCapture) -> RowsFrame<SessionMemoryObservation> {
+    let FrozenRows::SessionMemory(frame) = rows_of_a_server(capture) else { panic!("rows of another read") };
+    frame
+}
+
 #[tokio::test]
 #[ignore = "requires the owned MySQL/MariaDB fixture"]
 async fn retained_error_log_metadata_is_shared_bounded_and_message_free() {
     use crate::{native::error_log, read::QueryRead};
     let provider = fixture();
-    let mut reader = ReadSession::new(provider.connector.clone(), crate::native_failures::budget(), Scope::Server);
+    let mut reader = ReadSession::new(provider.connector.clone(), most(InstanceRead::NativeFailures), Scope::Server);
     let context = error_log::context::read(&mut reader).await;
     let (context, _) = match context {
         Ok(context) => context,
@@ -1282,23 +1304,19 @@ async fn retained_error_log_metadata_is_shared_bounded_and_message_free() {
         read: InstanceRead::NativeFailures,
     };
     let mut reader = frozen_reader(&provider, selection(), &budget);
-    let FrozenCapture::ErrorLog { snapshot, process_epoch, .. } = read_frozen(&mut reader).await else {
-        panic!("native error-log capture")
-    };
-    assert!(reader.query_count() <= crate::native_failures::budget().max_queries);
-    assert_eq!(snapshot.resource.as_ref(), Some(&context.instance.resource));
-    assert_eq!(process_epoch, native::local_context::process_epoch(context.instance.started_second));
-    assert!(!snapshot.observations.is_empty());
-    assert!(snapshot.observations.len() <= error_log::MAX_ROWS);
-    assert!(snapshot.observations.iter().all(|row| row.is_valid() && row.message.is_none()));
+    let RowsFrame { owner, rows, .. } = failures(read_frozen(&mut reader).await);
+    assert!(reader.query_count() <= most(InstanceRead::NativeFailures).max_queries);
+    assert_eq!(owner.member, context.instance.resource);
+    assert_eq!(owner.process_epoch, native::local_context::process_epoch(context.instance.started_second));
+    assert!(!rows.is_empty());
+    assert!(rows.len() <= error_log::MAX_ROWS);
+    assert!(rows.iter().all(|row| row.is_valid() && row.message.is_none()));
 
     let limited_budget = CollectionBudget { page_rows: 1, max_snapshot_rows: 1, ..budget.clone() };
     let mut reader = frozen_reader(&provider, selection(), &limited_budget);
-    let FrozenCapture::ErrorLog { snapshot, complete_scope, .. } = read_frozen(&mut reader).await else {
-        panic!("bounded error-log capture")
-    };
-    assert!(!complete_scope);
-    assert_eq!(snapshot.observations.len(), 1);
+    let RowsFrame { coverage, rows, .. } = failures(read_frozen(&mut reader).await);
+    assert!(!coverage.complete_scope);
+    assert_eq!(rows.len(), 1);
     let mut limited = fixture_spec();
     limited.user = Some(std::env::var("CULPRIT_SMOKE_LIMITED_USER").expect("owned limited monitoring fixture"));
     limited.password =
@@ -1313,7 +1331,8 @@ async fn retained_error_log_metadata_is_shared_bounded_and_message_free() {
 #[tokio::test]
 #[ignore = "requires the owned MySQL/MariaDB fixture"]
 async fn session_allocations_are_shared_bounded_and_context_only() {
-    use crate::native::session_memory as memory;
+    use crate::native::session_memory::{MAX_ROWS, SessionMemory};
+    use culprit_mysql_knowledge::reads::{Point, Proof, capture::instance::InstanceQuery};
     use mysql_async::prelude::Queryable;
     use std::{
         future::{Future, poll_fn},
@@ -1323,25 +1342,28 @@ async fn session_allocations_are_shared_bounded_and_context_only() {
     };
 
     let provider = fixture();
-    let mut reader = ReadSession::new(provider.connector.clone(), crate::session_memory::budget(), Scope::Server);
-    let context = memory::context(&mut reader).await;
-    let (context, _) = match context {
-        Ok(context) => context,
-        Err(error) => {
+    let budget = most(InstanceRead::SessionMemory);
+    let mut reader = ReadSession::new(provider.connector.clone(), budget.clone(), Scope::Server);
+    let server = match provider.discover_instance(&CollectionBudget::default(), Ok).await {
+        Ok(found) if found.reads.contains(&InstanceRead::SessionMemory) => found.identity,
+        _ => {
+            let any = instance::resource(Flavor::Mysql, "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee").unwrap();
+            let error = Point::<SessionMemory>::observe(&mut reader, &any, MAX_ROWS).await.err().unwrap();
             assert_eq!(reader.query_count(), 8, "seven owned setup statements plus the native platform guard");
             assert_eq!(reader.close().await, SourceShutdown::Quiescent);
             assert_eq!(error.code, ErrorCode::Unsupported);
             return;
         }
     };
-    assert_eq!(context.instance.resource.kind, SharedResourceKind::Instance);
-    let observed = memory::read(&mut reader, &context, memory::MAX_ROWS).await;
+    assert_eq!(server.kind, SharedResourceKind::Instance);
+    let observed = Point::<SessionMemory>::observe(&mut reader, &server, MAX_ROWS).await;
     let metrics = reader.read_metrics();
     let shutdown = reader.close().await;
-    let observed = observed.unwrap();
+    let (observed, (proof, _)) = observed.unwrap();
     assert_eq!(shutdown, SourceShutdown::Quiescent);
     assert!(metrics.unwrap().is_valid());
-    assert!(observed.sessions.iter().all(|row| row.session.id != context.instance.connection_id.to_string()));
+    let own = proof.server().connection_id.to_string();
+    assert!(session_memory(observed).rows.iter().all(|row| row.session.id != own));
 
     // The nonce lock keeps this owned actor current until capture finishes. Its finite native wait is a cleanup
     // backstop, not an assumption that a sleep happens to overlap a slower capture on an emulated server.
@@ -1380,14 +1402,13 @@ async fn session_allocations_are_shared_bounded_and_context_only() {
         },
         Scope::Server,
     );
-    let mut capture_reader =
-        ReadSession::new(provider.connector.clone(), crate::session_memory::budget(), Scope::Server);
+    let mut capture_reader = ReadSession::new(provider.connector.clone(), budget.clone(), Scope::Server);
     let mut capture_work = Box::pin(async {
         session_memory_actor_ready(&mut ready_reader, &actor_id, &nonce).await?;
         if ready_reader.close().await == SourceShutdown::Unconfirmed {
             return Err(CollectionStop::CancellationUnconfirmed.error());
         }
-        crate::session_memory::capture(&mut capture_reader, memory::MAX_ROWS, Some(&context.instance.resource)).await
+        Point::<SessionMemory>::observe(&mut capture_reader, &server, MAX_ROWS).await
     });
     // Catch a test/provider panic while retaining the native readers, so close still owns any in-flight query.
     let captured = poll_fn(|cx| match std::panic::catch_unwind(AssertUnwindSafe(|| capture_work.as_mut().poll(cx))) {
@@ -1420,18 +1441,13 @@ async fn session_allocations_are_shared_bounded_and_context_only() {
     actor_result.1.unwrap();
     assert_eq!(readiness_shutdown, SourceShutdown::Quiescent);
     assert_eq!(capture_shutdown, SourceShutdown::Quiescent);
-    let captured = captured.unwrap();
-    assert!(captured.snapshot.is_valid());
-    assert!(queries <= crate::session_memory::budget().max_queries);
+    let captured = session_memory(captured.unwrap().0);
+    assert!(queries <= budget.max_queries);
     assert!(!capture_metrics.unwrap().has_unconfirmed_work());
-    let participant = captured
-        .snapshot
-        .observations
-        .iter()
-        .find(|row| row.session.id == actor_id)
-        .expect("owned actor session was retained");
+    let participant =
+        captured.rows.iter().find(|row| row.session.id == actor_id).expect("owned actor session was retained");
     assert_eq!(participant.identity.id, participant.session.generation);
-    assert_eq!(participant.identity.qualifiers["server_uuid"], captured.snapshot.resource.native.id);
+    assert_eq!(participant.identity.qualifiers["server_uuid"], server.native.id);
     assert!(participant.tracking_enabled);
     assert!(participant.current_bytes.is_some());
     let event = participant.current_context.as_ref().expect("the owned lock actor was current throughout capture");
@@ -1439,19 +1455,15 @@ async fn session_allocations_are_shared_bounded_and_context_only() {
     assert!(!event.request.generation.is_empty());
     assert!(canonical_time(&event.observed_at).is_ok());
 
-    let budget = crate::session_memory::budget();
     let mut reader = frozen_reader(
         &provider,
-        CaptureSelection::Instance { identity: captured.snapshot.resource.clone(), read: InstanceRead::SessionMemory },
+        CaptureSelection::Instance { identity: server.clone(), read: InstanceRead::SessionMemory },
         &budget,
     );
-    let FrozenCapture::SessionMemory { snapshot, coverage } = read_frozen(&mut reader).await else {
-        panic!("native session allocations")
-    };
-    assert_eq!(snapshot.resource, captured.snapshot.resource);
+    let RowsFrame { owner, coverage, .. } = session_memory(read_frozen(&mut reader).await);
+    assert_eq!(owner.member, server);
     assert!(reader.query_count() <= budget.max_queries);
     assert_eq!(coverage.source, crate::sources::SESSION_MEMORY.name);
-    assert!(snapshot.is_valid());
     assert_eq!(provider.connector.source_shutdown(), SourceShutdown::Quiescent);
 }
 

@@ -5,7 +5,7 @@ use culprit_model::replication::{ReplicationEntry, ReplicationField, Replication
 use culprit_model::{
     LocalizedText, MeasurementScope, Result, SourceOutcome, SourceState, format, key, locate_error, t,
 };
-use culprit_protocol::CollectionStop;
+use culprit_protocol::{CollectionStop, declared_reads::ReadRow};
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;

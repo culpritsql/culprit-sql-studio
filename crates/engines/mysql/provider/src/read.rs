@@ -64,6 +64,9 @@ pub(crate) struct Borrowed<'a>(pub(crate) &'a mut Conn);
 
 #[cfg(test)]
 impl QueryRead for Borrowed<'_> {
+    fn connection_generation(&self) -> Option<u64> {
+        None
+    }
     async fn explain(&mut self, sql: &str) -> Result<Option<Rec>> {
         match self.0.exec_first::<mysql_async::Row, _, _>(crate::rows::tagged(sql), ()).await {
             Ok(row) => row.map(crate::rows::decode_row).transpose(),

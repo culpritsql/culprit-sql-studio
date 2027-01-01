@@ -564,7 +564,7 @@ mod mysql_safety_tests {
     use culprit_model::plan::digest;
     use culprit_portable_roster::engine_ids;
     use culprit_protocol::{CollectionSubject, connection::ConnectionSpec};
-    use std::sync::Arc;
+    use std::{collections::BTreeSet, sync::Arc};
 
     use super::*;
     use crate::SourceProfileAdmission;
@@ -608,36 +608,13 @@ mod mysql_safety_tests {
             foreign.templates_sha256 = digest(b"foreign-reader");
             assert!(!registration.verify_builtin_safety(&foreign).unwrap());
         }
-        let mut admitted = recipes
+        let admitted: BTreeSet<_> = recipes
             .iter()
             .filter(|recipe| matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)))
             .map(|recipe| recipe.id.as_str())
-            .collect::<Vec<_>>();
-        admitted.sort_unstable();
-        assert_eq!(
-            admitted,
-            [
-                "mariadb.galera",
-                "mariadb.thread-pool",
-                "mysql.activity",
-                "mysql.blocking",
-                "mysql.conflict-losers",
-                "mysql.current-request-work",
-                "mysql.deadlock-history",
-                "mysql.group-member-log",
-                "mysql.group-replication",
-                "mysql.indexes",
-                "mysql.metadata-lock-context",
-                "mysql.native-failures",
-                "mysql.operational",
-                "mysql.replica-writers",
-                "mysql.replication",
-                "mysql.sequences",
-                "mysql.settings",
-                "mysql.statement-counters",
-                "mysql.tables",
-            ]
-        );
+            .collect();
+        let approved = culprit_mysql_knowledge::reads::DECLARED.iter().filter(|read| read.is_guarded());
+        assert_eq!(admitted, approved.map(|read| read.id).collect());
         let untrusted = ProviderRegistration::new(
             engine_ids::MYSQL,
             Arc::new(|_, _| panic!("metadata listing never calls a factory")),

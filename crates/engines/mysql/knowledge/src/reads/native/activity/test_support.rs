@@ -68,6 +68,35 @@ pub fn in_transaction(row: Rec, transaction: u64, age_ms: u64, row_wait_ms: Opti
         ("row_wait_ms", row_wait_ms.map_or(Value::Null, Value::from)),
     ])
 }
+/// The rows of a poll that lists these sessions. Each row also has the numbers of the whole list.
+pub fn polled(sessions: Vec<Rec>) -> Vec<Rec> {
+    let sleeps = |row: &Rec| row.text("command").as_deref() == Some("Sleep");
+    let kind = |row: &Rec| match row.text("state") {
+        Some(state) if crate::activity::waits_for_metadata(&state) => 0,
+        _ if row.unsigned("transaction_id").unwrap().is_some() => 1 + u64::from(sleeps(row)),
+        _ => 3 + u64::from(sleeps(row)),
+    };
+    let kinds: Vec<_> = sessions.iter().map(kind).collect();
+    let of_kind = |kind: u64| kinds.iter().filter(|one| **one == kind).count() as u64;
+    let running = sessions.iter().filter(|row| !sleeps(row)).count() as u64;
+    let numbers = [
+        ("sessions", sessions.len() as u64),
+        ("lock_waiting_sessions", of_kind(0)),
+        ("waiting_sessions", of_kind(0)),
+        ("running_sessions", running),
+        ("left_open_sessions", of_kind(2)),
+        ("row_waits_now", 0),
+        ("row_waits_listed", 0),
+    ];
+    let listed = |(number, row): (usize, &Rec)| {
+        let before = kinds[..number].iter().filter(|one| **one == kinds[number]).count() as u64;
+        let own = [("kind", kinds[number]), ("place", before + 1)];
+        let numbers: Vec<_> =
+            numbers.into_iter().chain(own).map(|(name, number)| (name, Value::UInt(number))).collect();
+        row.with_fields(&numbers)
+    };
+    sessions.iter().enumerate().map(listed).collect()
+}
 pub fn row_with(id: u64, command: &str, current: bool, changes: &[(&str, Value)]) -> Rec {
     let mut values = vec![
         ("id", Value::from(id)),

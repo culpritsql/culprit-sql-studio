@@ -1,6 +1,9 @@
 use super::*;
 use culprit_mysql_knowledge::group_replication::MYSQL_GROUP_MAX_MEMBERS;
-use culprit_mysql_knowledge::reads::capture::group_replication::budget;
+use culprit_mysql_knowledge::reads::{
+    ReadRow,
+    capture::group_replication::{GroupReplication, budget},
+};
 use culprit_protocol::CollectionStop;
 type Reader<R> = InstanceReader<R, GroupReplication>;
 
@@ -33,7 +36,7 @@ async fn native_factory_construction_is_idle() {
     })
     .unwrap();
     let mut reader =
-        source(provider.connector.clone(), instances::resource(), InstanceRead::GroupReplication, &budget()).unwrap();
+        source(provider.connector.clone(), instances::resource(), InstanceRead::GroupReplication, &budget());
     assert_eq!(reader.query_count(), 0);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }

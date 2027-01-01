@@ -1,5 +1,115 @@
-use crate::reads::native::runtime_distributions as distributions;
-use culprit_protocol::CollectionBudget;
+//! How long the runs of each statement took, as the server counts them by its own classes.
+use crate::{
+    frozen_capture::FrozenCapture,
+    instance::connection_context_sql,
+    own_scans::ServerAnalysis,
+    read_request::A_DATABASE,
+    reads::{
+        Approval, Availability, AvailabilityRule, Captures, CapturesOf, DeclaredRecipe, FillsDataset, OnStandby,
+        OwnRead, ReadId, Recipe, Records, Repeats, ServerFeatures,
+        capture::{
+            database::DatabaseQuery,
+            profile::CaptureHost,
+            recipes::{NOT_MEASURED, rights::INSTRUMENTS},
+        },
+        native::{
+            self,
+            metadata::{self, ConnectionContext},
+            runtime_distributions::{self as distributions, HISTOGRAM, SUMMARY},
+            statements,
+        },
+        session::QueryRead,
+    },
+    workload::{DIGEST_COLUMNS_QUERY, histogram_template, known_digest_columns, summary_query},
+};
+use culprit_model::{
+    ErrorCode, MeasurementScope, NativeIdentity, ObservationBounds, ResetMarker, Result, SourceFailure,
+    StateSourceCoverage,
+    coverage::{SourcePart, WhyPartial},
+    derived_diagnosis::EvidenceUse,
+    workload::StatementRuntimeDistribution,
+};
+use culprit_protocol::{CollectionBudget, CollectionStop, RecipePurpose, recipes::RecipeSubject, saved_scan::ScanUse};
+use std::collections::BTreeSet;
+
+pub struct RuntimeDistributions;
+
+impl DeclaredRecipe for RuntimeDistributions {
+    const RECIPE: Recipe<Self> = Recipe {
+        id: ReadId::new("mysql.runtime-distributions"),
+        version: 1,
+        purpose: RecipePurpose::Investigation,
+        repeats: Repeats::WhenAsked,
+        approval: Approval::NotYet(NOT_MEASURED),
+        on_standby: OnStandby::Answers,
+        rights: INSTRUMENTS,
+        limit: bounded_budget,
+        statements: |server| {
+            let mut statements = vec![
+                connection_context_sql(),
+                DIGEST_COLUMNS_QUERY.into(),
+                summary_query(&known_digest_columns(), distributions::MAX_DIGESTS)?,
+            ];
+            let server = ServerFeatures { flavor: server.flavor, version: server.version, performance_schema: true };
+            if AvailabilityRule::StatementHistogram.available(server) == Availability::Available {
+                statements.push(histogram_template(distributions::MAX_DIGESTS, distributions::MAX_TOTAL_BINS));
+            }
+            Ok(statements)
+        },
+    };
+
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn recordings() -> Vec<crate::reads::Recording> {
+        const DIGESTS: [&str; 2] = ["0123456789abcdef0123456789abcdef", "123456789abcdef0123456789abcdef0"];
+        let half_of_them = |digest: &str, low: u64| {
+            [
+                ("digest", digest.into()),
+                ("schema_name", "shop".into()),
+                ("observed_at", "".into()),
+                ("low_ps", low.into()),
+                ("high_ps", (2 * low).into()),
+                ("runs", 50u64.into()),
+            ]
+        };
+        let of_both = |low: u64| DIGESTS.map(|digest| half_of_them(digest, low));
+        let buckets = of_both(4_000_000_000).into_iter().chain(of_both(40_000_000_000));
+        let quantiles = DIGESTS.map(|digest| {
+            [
+                ("digest", digest.into()),
+                ("schema_name", "shop".into()),
+                ("observed_at", "".into()),
+                ("quantile_95", 72_443_596_007u64.into()),
+                ("quantile_99", 79_432_823_472u64.into()),
+            ]
+        });
+        vec![
+            crate::reads::Recording::on("8.4.6")
+                .says(" AS low_ps", buckets)
+                .says(" AS observed_at,QUANTILE_95", quantiles),
+        ]
+    }
+
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "origin": "statement-summary", "p95": { "upper": { "value": "72443596007" } } })
+    }
+}
+
+impl OwnRead for RuntimeDistributions {
+    const SUBJECTS: &'static [RecipeSubject] = A_DATABASE;
+    const SOURCES: &'static [&'static str] = &[SUMMARY, HISTOGRAM];
+}
+
+impl FillsDataset for RuntimeDistributions {
+    const CAPTURES: Captures<Self> = Captures {
+        of: CapturesOf::THIS,
+        name: "mysql-runtime-distributions",
+        records: Records::Nothing,
+        history: None,
+    };
+    const READ_BY: ScanUse<ServerAnalysis> = ScanUse::EvidenceOnly(EvidenceUse::Report);
+}
+
 // Seven setup phases + three parameterized identity reads (six phases) + two column reads + parameterized summary
 // and histogram reads (four phases) require nineteen phases. Keep the fixed twenty-four phase envelope; native
 // cancellation retains separate cleanup admission. Visibility/CPU/overflow probes do not qualify these populations.
@@ -19,29 +129,8 @@ pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     }
 }
 
-use super::{database::DatabaseQuery, profile::CaptureHost, recipes::rights::INSTRUMENTS};
-use crate::reads::native::{metadata::ConnectionContext, statements};
-use crate::{
-    frozen_capture::FrozenCapture,
-    reads::{
-        native::{self, metadata},
-        session::QueryRead,
-    },
-};
-use culprit_model::Result;
-use culprit_model::{
-    ErrorCode, MeasurementScope, NativeIdentity, ObservationBounds, ResetMarker, SourceFailure, StateSourceCoverage,
-    coverage::{SourcePart, WhyPartial},
-    workload::StatementRuntimeDistribution,
-};
-use culprit_protocol::CollectionStop;
-use std::collections::BTreeSet;
-pub struct RuntimeDistributions;
 impl DatabaseQuery for RuntimeDistributions {
     type Context = (ConnectionContext, BTreeSet<String>);
-    fn budget(requested: &CollectionBudget) -> CollectionBudget {
-        bounded_budget(requested)
-    }
     async fn observe(
         &self,
         reader: &mut impl QueryRead,
@@ -77,12 +166,11 @@ impl DatabaseQuery for RuntimeDistributions {
             }
         }
         let summary_supported = columns.contains("QUANTILE_95") || columns.contains("QUANTILE_99");
-        let features = crate::reads::ServerFeatures {
+        let features = ServerFeatures {
             flavor: before.flavor,
             version: &before.version,
             performance_schema: before.performance_schema,
         };
-        use crate::reads::{Availability, AvailabilityRule};
         let histogram_supported = AvailabilityRule::StatementHistogram.available(features) == Availability::Available;
         let digests: Vec<_> = digests.into_iter().collect();
         let remaining = (budget.max_snapshot_rows as usize).saturating_sub(points.len());

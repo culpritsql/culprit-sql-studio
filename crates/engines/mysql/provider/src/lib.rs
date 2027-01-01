@@ -9,8 +9,6 @@ mod connect;
 mod execution;
 use culprit_mysql_knowledge::reads::acquire::deadlocks;
 pub use culprit_mysql_knowledge::reads::acquire::fingerprint;
-#[cfg(test)]
-use culprit_mysql_knowledge::reads::acquire::native_failures;
 pub use culprit_mysql_knowledge::reads::capture::recipes::DECLARED_READS;
 use culprit_mysql_knowledge::reads::native;
 #[cfg(feature = "native-test-support")]
@@ -40,8 +38,6 @@ mod scripted_server;
 mod scripted_wire;
 use culprit_mysql_knowledge::reads::acquire::recorded;
 mod rows;
-#[cfg(test)]
-use culprit_mysql_knowledge::reads::acquire::session_memory;
 mod sessions;
 use culprit_mysql_knowledge::reads::acquire::slowlog;
 pub mod sources;

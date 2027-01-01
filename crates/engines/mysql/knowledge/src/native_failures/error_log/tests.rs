@@ -1,4 +1,4 @@
-use crate::native_failures::error_log::MysqlErrorLogObservation;
+use crate::{native_failures::error_log::MysqlErrorLogObservation, reads::ReadRow};
 use culprit_check_kit::incident_limit::{FailureWeight, RepeatedFailure};
 
 fn row(position: u32) -> MysqlErrorLogObservation {

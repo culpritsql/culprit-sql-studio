@@ -8,7 +8,7 @@ use culprit_model::{
 };
 use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
 use culprit_mysql_knowledge::session_memory::{SessionMemoryContext, SessionMemoryObservation};
-use culprit_protocol::CollectionTarget;
+use culprit_protocol::{CollectionTarget, declared_reads::ReadRow};
 
 /// Instrumented session bytes are scoped to an instance. A separately observed event is context only; its database
 /// label does not identify where allocations belong. Known zero, NULL and disabled tracking remain distinct.

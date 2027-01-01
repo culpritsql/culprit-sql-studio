@@ -1,6 +1,9 @@
 use super::*;
 use culprit_model::{ErrorCode, SourceState};
-use culprit_mysql_knowledge::reads::capture::galera::budget;
+use culprit_mysql_knowledge::reads::{
+    ReadRow,
+    capture::galera::{Galera, budget},
+};
 use culprit_protocol::CollectionStop;
 type Reader<R> = InstanceReader<R, Galera>;
 
@@ -27,7 +30,7 @@ async fn explicit_native_factory_never_collects_during_construction() {
         ..Default::default()
     })
     .unwrap();
-    let mut reader = source(provider.connector.clone(), rows::resource(), InstanceRead::Galera, &budget()).unwrap();
+    let mut reader = source(provider.connector.clone(), rows::resource(), InstanceRead::Galera, &budget());
     assert_eq!(reader.query_count(), 0);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }

@@ -17,6 +17,7 @@ use culprit_model::{
     identity::SessionLifecycle,
     time::{SourceContinuity, canonical_time},
 };
+use culprit_protocol::declared_reads::ReadRow;
 use culprit_protocol::{ActivityCondition, CollectionTarget, DiagnosticEvidenceRef, collector_fleet::ActivityPolicy};
 use std::sync::Arc;
 

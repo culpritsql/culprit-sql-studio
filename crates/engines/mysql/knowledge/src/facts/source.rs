@@ -2,8 +2,8 @@
 use super::MysqlFact;
 use crate::{
     capture_dataset::MysqlCaptureDataset,
+    reads::{InstanceRead, facts_of_reads},
     replication_trends::{RecordedReplicationMember, ReplicationCaptureScope},
-    resource_discovery::InstanceRead,
 };
 use culprit_model::Result;
 use culprit_protocol::{
@@ -182,17 +182,8 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
             | Self::GroupReplication(_)
             | Self::Galera(_)
             | Self::ScheduledEvents { .. }
-            | Self::ErrorLog(_)
-            | Self::MysqlErrorLog(_)
-            | Self::MysqlScheduledEvent(_)
-            | Self::MysqlGroupReplication(_)
-            | Self::MariadbGalera(_)
-            | Self::GroupMemberLog(_)
-            | Self::ReplicaWriters(_)
-            | Self::ConflictLosers(_)
-            | Self::ThreadGroupSession(_)
-            | Self::SessionMemory(_)
-            | Self::CurrentRequestWork(_) => false,
+            | Self::ErrorLog(_) => false,
+            facts_of_reads!() => false,
         }
     }
 }

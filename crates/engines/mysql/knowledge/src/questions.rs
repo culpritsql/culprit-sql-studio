@@ -1,7 +1,5 @@
 //! What MySQL and MariaDB are asked about a case, and which of their reads no case asks for.
-use crate::{
-    diagnostic_incident::MysqlDiagnosticIncident, read_request::ReadDeclaration, reads::capture::recipes::DECLARED,
-};
+use crate::{diagnostic_incident::MysqlDiagnosticIncident, read_request::ReadDeclaration, reads::DECLARED};
 use culprit_protocol::recipes::{Asks, CaseReads, First, Opener, Questions, SentByRead, SharedTrigger};
 
 /// The kinds of sessions, and in each of them the oldest first.
@@ -50,30 +48,7 @@ pub const QUESTIONS: Questions = Questions {
         }
     },
     own: &[MysqlDiagnosticIncident::CASES],
-    unasked: &[
-        (
-            "Nobody has measured what it costs on a busy server. An operator can approve and schedule it.",
-            &[
-                "mysql.runtime-distributions",
-                "mysql.session-memory",
-                "mysql.jobs",
-                "mysql.statement-definitions",
-                "mysql.cleanup",
-            ],
-        ),
-        (
-            "Only a scan compares the schema.",
-            &[
-                "mysql.columns",
-                "mysql.foreign-keys",
-                "mysql.check-constraints",
-                "mysql.objects",
-                "mysql.triggers",
-                "mysql.partitions",
-                "mysql.statistics",
-            ],
-        ),
-    ],
+    unasked: crate::reads::UNASKED,
     sent: || {
         let sent = |read: &ReadDeclaration| Ok(SentByRead { id: read.id, statements: read.every_statement()? });
         DECLARED.iter().map(sent).collect()

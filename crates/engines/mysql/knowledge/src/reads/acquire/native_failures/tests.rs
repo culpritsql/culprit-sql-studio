@@ -10,50 +10,9 @@ use crate::reads::session::Value;
 #[cfg(test)]
 use crate::reads::testing::Read;
 #[cfg(test)]
-use culprit_model::SourceState;
+use culprit_model::{Error, ErrorCode, SourceState};
 #[cfg(test)]
 use culprit_protocol::SourceShutdown;
-
-#[test]
-fn scan_and_collection_share_native_ceilings_while_preserving_every_stricter_caller_field() {
-    for requested in [
-        CollectionBudget::default(),
-        CollectionBudget {
-            max_snapshot_rows: 10_000,
-            page_rows: 1000,
-            max_queries: 1000,
-            page_bytes: 8 * 1024 * 1024,
-            total_bytes: 1024 * 1024 * 1024,
-            statement_timeout_ms: 60_000,
-            total_timeout_ms: 120_000,
-            ..Default::default()
-        },
-    ] {
-        let actual = bounded_budget(&requested);
-        actual.validate().unwrap();
-        assert_eq!(actual.max_snapshot_rows, 128);
-        assert_eq!(actual.page_rows, 128);
-        assert_eq!(actual.max_queries, 24);
-        assert_eq!(actual.page_bytes, 1024 * 1024);
-        assert_eq!(actual.total_bytes, 8 * 1024 * 1024);
-        assert_eq!(actual.statement_timeout_ms, 2000);
-        assert_eq!(actual.total_timeout_ms, 10_000);
-    }
-    let strict = CollectionBudget {
-        max_snapshot_rows: 1,
-        page_rows: 1,
-        max_queries: 1,
-        page_bytes: 1024,
-        total_bytes: 2048,
-        max_sql_bytes: 1024,
-        max_plan_bytes: 1024,
-        max_pages: 1,
-        statement_timeout_ms: 1,
-        total_timeout_ms: 2,
-    };
-    strict.validate().unwrap();
-    assert_eq!(bounded_budget(&strict), strict);
-}
 
 pub fn frame(rows: Vec<crate::reads::session::Rec>) -> Vec<Result<Vec<crate::reads::session::Rec>>> {
     let mut replies = context_rows::rows();
@@ -164,7 +123,7 @@ fn mismatched_requested_owner_fails_before_data_sql_and_changed_final_context_di
         other.native.id = "f54a461c-0001-4000-8000-000000000002".into();
         let mut reader = Read::with(context_rows::rows());
         assert_eq!(
-            capture(&mut reader, 2, Some(&other)).await.err().unwrap().detail,
+            captured::<NativeFailures>(&mut reader, 2, Some(&other)).await.err().unwrap().detail,
             CollectionStop::SourceChanged.error().detail
         );
         assert_eq!(reader.queries.len(), 3);
@@ -232,9 +191,9 @@ fn cancellation_at_any_native_boundary_stops_further_sql_and_retires_the_owned_r
 #[test]
 fn persisted_source_availability_and_permission_guidance_reword_in_the_readers_language() {
     let (reason, hint) = culprit_model::i18n::scope("en", || {
-        let reason = context::unavailable(error_log::Availability::InstrumentationDisabled).message_source();
-        let hint = source_error(Error::new(ErrorCode::PermissionDenied, "native permission")).hint_source().unwrap();
-        (reason, hint)
+        let reason = error_log::unavailable(error_log::Availability::InstrumentationDisabled).message_source();
+        let denied = Error::new(ErrorCode::PermissionDenied, "native permission");
+        (reason, error_log::with_hint(denied).hint_source().unwrap())
     });
     let english = (reason.render(), hint.render());
     culprit_model::i18n::scope("fr", || {

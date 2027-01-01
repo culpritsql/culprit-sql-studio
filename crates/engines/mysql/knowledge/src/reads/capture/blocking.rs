@@ -1,5 +1,157 @@
-use culprit_protocol::CollectionBudget;
-use culprit_protocol::MAX_BLOCKING_PARTICIPANTS;
+//! Who is in the way of one request, and who waits for the same metadata lock.
+use crate::{
+    activity::{MysqlActivityPoint, selected_participants_query, selected_request_query},
+    blocking_capture::{self, BlockingCapture, BlockingDetail as Detail},
+    capture_dataset::MysqlCaptureDataset,
+    innodb_transactions::{gaps::ListGap, lists::InnodbLists},
+    lock_capture::{
+        LATEST_INNODB_STATUS_SQL, METADATA_INSTRUMENT_SQL, RowLockList, SelectedLockFamily, selected_lock_query,
+        status_holder::LockingTransaction,
+    },
+    metadata_locks,
+    own_scans::ServerAnalysis,
+    read_request::{A_DATABASE, BlockingRequest, blocking_session_id as session_id, native_thread},
+    reads::{
+        Approval, DeclaredRecipe, OnStandby, OwnRead, ReadId, Recipe, Repeats, SharedRead,
+        capture::{
+            profile::{Approved, CaptureHost},
+            recipes::{Server, instrumented_context, rights::EVERY_SESSION},
+        },
+        native::{
+            self,
+            activity::row_waits::{read_status, show_status},
+            metadata::{self, Metadata},
+        },
+        session::{QueryRead, Rec, SESSION_SETUP_QUERIES, SameConnection, Value, missing_reason},
+    },
+    source_question::MYSQL_METADATA_LOCK_CONTEXT_SOURCE,
+};
+use culprit_model::{
+    Counter, ObservationBounds, Result,
+    coverage::{SourcePart, WhyPartial},
+    derived_diagnosis::EvidenceUse,
+    identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
+};
+use culprit_protocol::{
+    CollectionBudget, CollectionStop, DatasetFields, MAX_BLOCKING_PARTICIPANTS, RecipePurpose, TelemetryCollection,
+    activity::{AnswerPart, BlockingClosureStatus, MissingPart, MissingReason},
+    recipes::RecipeSubject,
+    request_work::RequestOrigin,
+    saved_scan::ScanUse,
+};
+
+mod edges;
+mod metadata_context;
+mod participants;
+#[cfg(any(test, feature = "native-test-support"))]
+mod test_support;
+#[cfg(test)]
+pub(super) mod tests;
+
+pub struct WhoBlocks;
+
+impl DeclaredRecipe for WhoBlocks {
+    const RECIPE: Recipe<Self> = Recipe {
+        id: ReadId::new("mysql.blocking"),
+        version: 5,
+        purpose: RecipePurpose::Investigation,
+        repeats: Repeats::WhenAsked,
+        approval: Approval::Measured(Approved::EVERY),
+        on_standby: OnStandby::Answers,
+        rights: EVERY_SESSION,
+        limit: bounded_budget,
+        statements: |server| {
+            let mut statements = who_blocks_whom(bounded_budget, server)?;
+            if RowLockList::of(server.flavor, server.version) == RowLockList::InnoDb {
+                statements.push(LATEST_INNODB_STATUS_SQL.into());
+            }
+            Ok(statements)
+        },
+    };
+
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn recordings() -> Vec<crate::reads::Recording> {
+        ["8.4.6", "11.8.9-MariaDB"].map(|version| test_support::a_queue_for_a_table(version, 300_000)).into()
+    }
+
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({
+            "transaction_age_ms": "300000",
+            "previous": { "text": { "text": "UPDATE shop.items SET price = ? WHERE name = '?'" } },
+        })
+    }
+}
+
+impl OwnRead for WhoBlocks {
+    const SUBJECTS: &'static [RecipeSubject] = A_DATABASE;
+    const SOURCES: &'static [&'static str] = &[blocking_capture::SOURCE];
+}
+
+impl SharedRead for WhoBlocks {
+    const COLLECTS: TelemetryCollection<DatasetFields<MysqlCaptureDataset>> = TelemetryCollection::Activity;
+    const READ_BY: ScanUse<ServerAnalysis> = ScanUse::EvidenceOnly(EvidenceUse::Incidents);
+}
+
+pub struct MetadataLocks;
+
+impl DeclaredRecipe for MetadataLocks {
+    const RECIPE: Recipe<Self> = Recipe {
+        id: ReadId::new("mysql.metadata-lock-context"),
+        version: 5,
+        purpose: RecipePurpose::Investigation,
+        repeats: Repeats::WhenAsked,
+        approval: Approval::Measured(Approved::EVERY),
+        on_standby: OnStandby::Answers,
+        rights: EVERY_SESSION,
+        limit: metadata_budget,
+        statements: |server| {
+            let mut statements = who_blocks_whom(metadata_budget, server)?;
+            let limit = ticket_limit(&metadata_budget(&CollectionBudget::upper_limits()));
+            statements.push(metadata_locks::ticket_query(limit));
+            Ok(statements)
+        },
+    };
+
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn recordings() -> Vec<crate::reads::Recording> {
+        ["8.4.6", "11.8.9-MariaDB"].map(|version| test_support::a_queue_for_a_table(version, 900_000)).into()
+    }
+
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "tickets": [{ "mode": "SHARED_WRITE", "status": "GRANTED", "owner_event_id": "8" }] })
+    }
+}
+
+impl OwnRead for MetadataLocks {
+    const SUBJECTS: &'static [RecipeSubject] = A_DATABASE;
+    const SOURCES: &'static [&'static str] = &[MYSQL_METADATA_LOCK_CONTEXT_SOURCE];
+}
+
+impl SharedRead for MetadataLocks {
+    const COLLECTS: TelemetryCollection<DatasetFields<MysqlCaptureDataset>> = TelemetryCollection::Activity;
+    const READ_BY: ScanUse<ServerAnalysis> = ScanUse::EvidenceOnly(EvidenceUse::Incidents);
+}
+
+fn who_blocks_whom(limit: fn(&CollectionBudget) -> CollectionBudget, server: Server<'_>) -> Result<Vec<String>> {
+    let participants = limit(&CollectionBudget::upper_limits()).max_snapshot_rows;
+    let edges = edge_limit(participants) + 1;
+    let mut statements = instrumented_context(server);
+    statements.push(selected_request_query(server.flavor, native::activity::payload::COLUMNS, 2));
+    statements.push(METADATA_INSTRUMENT_SQL.into());
+    for family in [SelectedLockFamily::Data, SelectedLockFamily::Metadata { waiters: participants as usize }] {
+        statements.push(selected_lock_query(server.flavor, server.version, family, edges)?);
+    }
+    let participants = participants as usize;
+    let lists = InnodbLists::of(server.flavor, server.version);
+    statements.push(selected_participants_query(participants, participants + 1, lists)?);
+    statements.push(native::activity::payload::texts_query(participants)?);
+    statements.push(native::locks::prepared::list_sql(server.flavor).into());
+    statements.push(crate::application_locks::in_front_query(participants)?);
+    Ok(statements)
+}
+
 // The setup and both bounds, consumers+MDL2, exact root2,
 // paired data/metadata edges8, paired selected participants4 and their texts2. PREPARE is always charged.
 // Only if somebody waits in front of the request, paired edges4 say who is at the head of that queue. A server without a
@@ -54,39 +206,6 @@ pub(crate) fn edge_limit(cap: u32) -> usize {
 pub fn ticket_limit(budget: &CollectionBudget) -> u32 {
     budget.max_snapshot_rows.min(MAX_BLOCKING_PARTICIPANTS).saturating_sub(2)
 }
-
-use super::profile::CaptureHost;
-use crate::reads::{
-    native::{
-        self,
-        activity::row_waits::{read_status, show_status},
-        metadata::{self, Metadata},
-    },
-    session::{QueryRead, Rec, SESSION_SETUP_QUERIES, SameConnection, Value, missing_reason},
-};
-use crate::{
-    activity::MysqlActivityPoint,
-    blocking_capture::{BlockingCapture, BlockingDetail as Detail},
-    innodb_transactions::gaps::ListGap,
-    lock_capture::status_holder::LockingTransaction,
-    read_request::{BlockingRequest, blocking_session_id as session_id, native_thread},
-};
-use culprit_model::{
-    Counter, ObservationBounds, Result,
-    coverage::{SourcePart, WhyPartial},
-    identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
-};
-use culprit_protocol::{
-    CollectionStop,
-    activity::{AnswerPart, BlockingClosureStatus, MissingPart, MissingReason},
-    request_work::RequestOrigin,
-};
-
-mod edges;
-mod metadata_context;
-mod participants;
-#[cfg(test)]
-pub(super) mod tests;
 
 struct Observation {
     frame: participants::Frame,

@@ -1,9 +1,19 @@
 //! A replica that has stopped is asked which logins have changed rows on it.
-use super::{database::DatabaseQuery, profile::CaptureHost};
 use crate::{
     frozen_capture::FrozenCapture,
+    grants::SHOW_GRANTS_SQL,
+    instance::connection_context_sql,
     invalid,
+    own_scans::ServerAnalysis,
+    read_request::A_DATABASE,
     reads::{
+        Approval, Captures, CapturesOf, DeclaredRecipe, FillsDataset, OnStandby, OwnRead, ReadId, ReadRow, Recipe,
+        Records, Repeats,
+        capture::{
+            database::DatabaseQuery,
+            profile::{Approved, CaptureHost},
+            recipes::rights::INSTRUMENTS,
+        },
         native::{
             local_context,
             metadata::{self, Metadata},
@@ -17,11 +27,67 @@ use crate::{
 use culprit_model::{
     Result, StateSourceCoverage, catalog_key,
     coverage::SourcePart,
+    derived_diagnosis::EvidenceUse,
     error::{SourceRefusal, SwitchOn},
 };
-use culprit_protocol::{CollectionBudget, CollectionStop};
+use culprit_protocol::{CollectionBudget, CollectionStop, RecipePurpose, recipes::RecipeSubject, saved_scan::ScanUse};
 
 pub struct ReplicaWritersRead;
+
+impl DeclaredRecipe for ReplicaWritersRead {
+    const RECIPE: Recipe<Self> = Recipe {
+        id: ReadId::new("mysql.replica-writers"),
+        version: 1,
+        purpose: RecipePurpose::Investigation,
+        repeats: Repeats::WhenAsked,
+        approval: Approval::Measured(Approved::EVERY),
+        on_standby: OnStandby::Answers,
+        rights: INSTRUMENTS,
+        limit: |requested| {
+            requested.intersection(&CollectionBudget {
+                max_queries: QUERIES,
+                max_snapshot_rows: MAX_WRITERS as u32,
+                page_rows: 1,
+                page_bytes: 64 * 1024,
+                total_bytes: 256 * 1024,
+                // The server goes over all its sessions for each login, so many logins need long.
+                statement_timeout_ms: 500,
+                total_timeout_ms: 5_000,
+                ..CollectionBudget::ordinary_read()
+            })
+        },
+        statements: |server| {
+            Ok(vec![
+                connection_context_sql(),
+                server.started_member(),
+                SHOW_GRANTS_SQL.into(),
+                LOGINS_SQL.into(),
+                WHO_MAY_WRITE_SQL.into(),
+            ])
+        },
+    };
+
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn recordings() -> Vec<crate::reads::Recording> {
+        vec![crate::reads::Recording::in_trouble("8.4.6", "ChannelStopped")]
+    }
+
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "logins": ["import"], "may_write": "everybody" })
+    }
+}
+
+impl OwnRead for ReplicaWritersRead {
+    const SUBJECTS: &'static [RecipeSubject] = A_DATABASE;
+    const SOURCES: &'static [&'static str] = &[REPLICA_WRITERS_SOURCE];
+}
+
+impl FillsDataset for ReplicaWritersRead {
+    const CAPTURES: Captures<Self> =
+        Captures { of: CapturesOf::THIS, name: REPLICA_WRITERS_SOURCE, records: Records::ItsIncident, history: None };
+    const READ_BY: ScanUse<ServerAnalysis> = ScanUse::EvidenceOnly(EvidenceUse::Incidents);
+}
 
 /// Its own two questions stand between one about the server and two more that prove it's still the same.
 const QUERIES: u32 = SESSION_SETUP_QUERIES
@@ -38,20 +104,6 @@ fn no_counts() -> SourceRefusal {
 
 impl DatabaseQuery for ReplicaWritersRead {
     type Context = Metadata;
-
-    fn budget(requested: &CollectionBudget) -> CollectionBudget {
-        requested.intersection(&CollectionBudget {
-            max_queries: QUERIES,
-            max_snapshot_rows: MAX_WRITERS as u32,
-            page_rows: 1,
-            page_bytes: 64 * 1024,
-            total_bytes: 256 * 1024,
-            // The server goes over all its sessions for each login, so many logins need long.
-            statement_timeout_ms: 500,
-            total_timeout_ms: 5_000,
-            ..CollectionBudget::ordinary_read()
-        })
-    }
 
     async fn observe(
         &self,

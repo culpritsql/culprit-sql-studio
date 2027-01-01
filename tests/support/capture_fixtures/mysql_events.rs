@@ -12,6 +12,7 @@ use culprit_mysql_knowledge::jobs::{
     MysqlScheduledEvent,
 };
 use culprit_protocol::SourcePartition;
+use culprit_protocol::declared_reads::ReadRow;
 
 pub use culprit_core::telemetry::fixture::cases::MysqlEventsCase;
 

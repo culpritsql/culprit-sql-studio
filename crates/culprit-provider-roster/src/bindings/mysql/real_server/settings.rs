@@ -6,7 +6,7 @@ use culprit_admission::SourceGate;
 use culprit_core::telemetry::*;
 use culprit_model::error::Result;
 use culprit_model::{error_detail::CollectionStop, plan::digest};
-use culprit_mysql_knowledge::reads::{capture::recipes::DECLARED, session::SESSION_SETUP_QUERIES};
+use culprit_mysql_knowledge::reads::{DECLARED, session::SESSION_SETUP_QUERIES};
 use culprit_mysql_provider::native_test_support::require_owned_settings;
 use culprit_native_collector::collector::analytical::test_support::native_capture::OwnedCaptures;
 use culprit_native_collector::collector::capture::{self, SourceFactory};

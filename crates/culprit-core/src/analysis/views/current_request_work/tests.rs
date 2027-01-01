@@ -21,6 +21,7 @@ mod mssql;
 use crate::facts::EngineFact;
 use culprit_model::coverage::SourceState;
 use culprit_model::{DatabaseIdentity, ErrorCode, Metric, Unit};
+use culprit_protocol::declared_reads::ReadRow;
 
 fn mysql_obs(row: &crate::Observation) -> &MysqlCurrentRequestWorkObservation {
     let crate::ObservationBody::Engine(EngineFact::Mysql(MysqlFact::CurrentRequestWork(obs))) = &row.body else {

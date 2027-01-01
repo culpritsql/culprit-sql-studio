@@ -4,21 +4,24 @@ use crate::{
     activity,
     facts::MysqlFact,
     invalid,
-    reads::{Flavor, NativeEvidenceRow, sources::CURRENT_REQUEST_WORK},
+    reads::{Flavor, MaskedText, NativeEvidenceRow, ReadRow, Shared, Texts, sources::CURRENT_REQUEST_WORK},
 };
 use culprit_check_kit::request_work::{OwnRequestWork, RequestWorkDetails, RequestWorkGuidance, counter_metrics};
 use culprit_model::Counter;
 use culprit_model::{
-    ActivityKey, ActivityScopeBasis, Metric, NativeIdentity, Result, format, key, plan::DefinitionPayload,
-    time::canonical_time,
+    ActivityKey, ActivityScopeBasis, MeasurementScope, Metric, NativeIdentity, Result, format, key,
+    plan::DefinitionPayload, time::canonical_time,
 };
 use culprit_model::{
     i18n::{Message, MessageValue, ReportText},
     message,
 };
-use culprit_protocol::request_work::{
-    FocusedRequestRead, RequestOrigin, RequestWorkEvidence, RequestWorkPoint, redact_request_statement,
-    request_work_key, valid_request_work_fields,
+use culprit_protocol::{
+    DefinitionContentKind,
+    request_work::{
+        FocusedRequestRead, RequestOrigin, RequestWorkEvidence, RequestWorkPoint, redact_request_statement,
+        request_work_key, valid_request_work_fields,
+    },
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -288,8 +291,23 @@ impl RequestWorkEvidence for MysqlCurrentRequestWorkObservation {
     }
 }
 
-impl MysqlCurrentRequestWorkObservation {
-    pub fn is_valid(&self) -> bool {
+impl MysqlCurrentRequestWorkObservation {}
+
+impl ReadRow for MysqlCurrentRequestWorkObservation {
+    const TEXTS: Texts<Self> = Texts::Masked(&[MaskedText {
+        kind: DefinitionContentKind::Sql,
+        at: "statement",
+        text: |row| Some(&row.statement),
+        mask: |row, grammar| redact_request_statement(&mut row.statement, grammar),
+    }]);
+    const SHARED: Shared = Shared::Never;
+    const SCOPE: fn(&Self) -> MeasurementScope = |_| MeasurementScope::Database;
+
+    fn key(&self) -> Result<String> {
+        request_work_key(self.is_valid(), &self.actor, &self.statement_identity, &self.database, self.scope)
+    }
+
+    fn is_valid(&self) -> bool {
         valid_request_work_fields(&self.observed_at, &self.actor, &self.database, self.scope, &self.statement)
             && matches_identity(&self.actor, self.scope, &self.statement_identity)
             && self.work.is_valid()
@@ -297,16 +315,6 @@ impl MysqlCurrentRequestWorkObservation {
             && self.actor.request.as_ref().is_some_and(|request| {
                 request.id == self.work.statement_event_id && request.generation == self.work.timer_start_ps
             })
-    }
-
-    pub fn key(&self) -> Result<String> {
-        request_work_key(self.is_valid(), &self.actor, &self.statement_identity, &self.database, self.scope)
-    }
-
-    pub fn redact(&mut self, grammar: &culprit_model::GrammarProfile) {
-        let Self { observed_at, actor, database, scope, statement_identity, statement, work } = self;
-        culprit_model::redact::public((observed_at, actor, database, scope, statement_identity, work));
-        redact_request_statement(statement, grammar);
     }
 }
 

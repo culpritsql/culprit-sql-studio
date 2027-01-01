@@ -1,155 +1,17 @@
-//! Explicit scan and collector acquisition share one source-owned session allocation recipe.
-use crate::session_memory::{SessionMemoryContext, SessionMemoryObservation, SessionMemorySnapshot};
+//! A scan asks for the same session allocations as a collector, if somebody wants them.
 use crate::{
     probe::Probe,
-    reads::capture::recipes::rights::INSTRUMENTS,
-    reads::native::{self, session_memory as native_memory},
-    reads::session::{QueryRead, SessionHost, confirmed_result},
-    reads::sources,
+    reads::{
+        Captured, InstanceRead, RowsFrame, captured,
+        native::session_memory::{self as native_memory, SessionMemory},
+        session::{QueryRead, SessionHost, confirmed_result},
+        sources,
+    },
+    session_memory::SessionMemorySnapshot,
 };
-use culprit_model::{
-    Coverage, Error, ErrorCode, NativeIdentity, Result, SharedResourceIdentity, SourceFailure, StateSourceCoverage,
-    coverage::{SourcePart, WhyPartial},
-};
-use culprit_protocol::SettledSession;
-use culprit_protocol::{CollectionBudget, CollectionStop};
-use std::{collections::BTreeMap, sync::Arc};
-
-// Seven owned setup statements, two four-query contexts, up to two data reads, and a final four-query collector
-// verification fit within this allowance. Native cancellation retains its separate cleanup admission.
-const MAX_QUERIES: u32 = 24;
-
-pub fn budget() -> CollectionBudget {
-    CollectionBudget {
-        max_queries: MAX_QUERIES,
-        max_snapshot_rows: native_memory::MAX_ROWS as u32,
-        page_rows: native_memory::MAX_ROWS as u32,
-        page_bytes: 1024 * 1024,
-        total_bytes: 8 * 1024 * 1024,
-        statement_timeout_ms: 2_000,
-        total_timeout_ms: 10_000,
-        ..Default::default()
-    }
-}
-
-pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
-    requested.intersection(&budget())
-}
-
-pub struct Capture {
-    pub context: native_memory::Context,
-    pub snapshot: SessionMemorySnapshot,
-    pub truncated: bool,
-    pub contexts_available: bool,
-    pub context_failure: Option<Error>,
-}
-
-impl Capture {
-    fn tracking_disabled(&self) -> bool {
-        !self.context.consumers.memory_enabled() || self.snapshot.observations.iter().any(|row| !row.tracking_enabled)
-    }
-
-    pub fn source_coverage(&self) -> StateSourceCoverage {
-        let part = if self.truncated {
-            Some(SourcePart::FirstRows { of: None })
-        } else {
-            let has_all = self.contexts_available && !self.tracking_disabled();
-            (!has_all).then_some(SourcePart::Because(WhyPartial::FilteredLog))
-        };
-        let count = self.snapshot.observations.len() as u32;
-        StateSourceCoverage::collected(sources::SESSION_MEMORY.name.into(), count)
-            .with_part(part)
-            .with_failure(self.context_failure.as_ref().map(|error| SourceFailure::of(error, INSTRUMENTS)))
-    }
-}
-
-pub async fn capture<R: QueryRead>(
-    reader: &mut R,
-    limit: usize,
-    expected: Option<&SharedResourceIdentity>,
-) -> Result<Capture> {
-    let (context, observed_from) = native_memory::context(reader).await?;
-    if expected.is_some_and(|expected| expected != &context.instance.resource) {
-        return Err(CollectionStop::SourceChanged.error());
-    }
-    let observed = native_memory::read(reader, &context, limit).await.map_err(source_error)?;
-    let (after, observed_until) = native_memory::context(reader).await?;
-    if after != context {
-        return Err(CollectionStop::SourceChanged.error());
-    }
-    let snapshot = snapshot(&context, observed_from, observed_until, observed.sessions, observed.current)?;
-    Ok(Capture {
-        context,
-        snapshot,
-        truncated: observed.truncated,
-        contexts_available: observed.contexts_available,
-        context_failure: observed.context_failure,
-    })
-}
-
-fn snapshot(
-    context: &native_memory::Context,
-    observed_from: String,
-    observed_until: String,
-    sessions: Vec<native_memory::Session>,
-    mut current: BTreeMap<String, native_memory::CurrentEvent>,
-) -> Result<SessionMemorySnapshot> {
-    let rows = sessions
-        .into_iter()
-        .map(|session| {
-            let identity = NativeIdentity::new(&session.session.generation)
-                .qualified("server_uuid", &context.instance.resource.native.id)
-                .qualified("server_started_second", context.instance.started_second.to_string());
-            let current_context = current.remove(&session.session.generation).map(|event| SessionMemoryContext {
-                request: event.request,
-                observed_at: event.observed_at,
-                database: event.database,
-                query_hash: event.query_hash,
-            });
-            SessionMemoryObservation {
-                source: sources::SESSION_MEMORY.name.into(),
-                identity,
-                observed_at: session.observed_at,
-                session: session.session,
-                tracking_enabled: session.instrumented && context.consumers.memory_enabled(),
-                current_bytes: session.current_bytes,
-                controlled_current_bytes: session.controlled_current_bytes,
-                high_water_bytes: session.high_water_bytes,
-                controlled_high_water_bytes: session.controlled_high_water_bytes,
-                current_context,
-                native_properties: [
-                    ("global_instrumentation".into(), yes_no(context.consumers.global).into()),
-                    ("thread_instrumentation".into(), yes_no(context.consumers.thread).into()),
-                    ("INSTRUMENTED".into(), yes_no(session.instrumented).into()),
-                ]
-                .into(),
-            }
-        })
-        .collect();
-    let snapshot = SessionMemorySnapshot {
-        source: sources::SESSION_MEMORY.name.into(),
-        observed_from,
-        observed_until,
-        resource: context.instance.resource.clone(),
-        observations: rows,
-    };
-    if !snapshot.is_valid() {
-        return Err(native::invalid());
-    }
-    Ok(snapshot)
-}
-
-fn yes_no(value: bool) -> &'static str {
-    if value { "YES" } else { "NO" }
-}
-
-fn source_error(error: Error) -> Error {
-    if error.code == ErrorCode::PermissionDenied && error.detail.is_none() {
-        error.with_hint(culprit_model::message!("provider.mysql.session_memory.permissions"))
-    } else {
-        error
-    }
-}
+use culprit_model::{Coverage, Result};
+use culprit_protocol::{CollectionBudget, CollectionStop, SettledSession};
+use std::sync::Arc;
 
 pub async fn collect(
     host: Arc<impl SessionHost>,
@@ -158,7 +20,7 @@ pub async fn collect(
 ) -> (Option<SessionMemorySnapshot>, Coverage) {
     collect_from(
         async {
-            let mut reader = host.bounded(bounded_budget(&CollectionBudget::default()));
+            let mut reader = host.bounded(InstanceRead::SessionMemory.declared().bounded(&CollectionBudget::default()));
             confirmed_capture(&mut reader).await
         },
         requested,
@@ -167,14 +29,14 @@ pub async fn collect(
     .await
 }
 
-async fn confirmed_capture(reader: &mut (impl QueryRead + SettledSession)) -> Result<Capture> {
-    let provisional = capture(reader, native_memory::MAX_ROWS, None).await;
+async fn confirmed_capture(reader: &mut (impl QueryRead + SettledSession)) -> Result<Captured<SessionMemory>> {
+    let provisional = captured::<SessionMemory>(reader, native_memory::MAX_ROWS, None).await;
     confirmed_result(reader, provisional).await
 }
 
 /// Poll only on an explicit request with native support. The future owns session creation and settlement.
 async fn collect_from(
-    acquire: impl std::future::Future<Output = Result<Capture>>,
+    acquire: impl std::future::Future<Output = Result<Captured<SessionMemory>>>,
     requested: bool,
     availability: native_memory::Availability,
 ) -> (Option<SessionMemorySnapshot>, Coverage) {
@@ -194,31 +56,39 @@ async fn collect_from(
         return (None, coverage);
     }
     match acquire.await {
-        Ok(captured) => {
-            if captured.truncated {
+        Ok(Captured { proof, frame, gap }) => {
+            let RowsFrame { owner, coverage: read, rows } = frame;
+            if read.stopped == Some(CollectionStop::RowLimit) {
                 coverage.partial(
                     &sources::SESSION_MEMORY,
                     culprit_model::message!("provider.mysql.session_memory.partial"),
                 );
-            } else if captured.tracking_disabled() {
+            } else if proof.leaves_out_memory_of(&rows) {
                 coverage.partial(
                     &sources::SESSION_MEMORY,
                     culprit_model::message!("provider.mysql.session_memory.tracking_disabled"),
                 );
-            } else if let Some(error) = &captured.context_failure {
+            } else if let Some(error) = &gap {
                 coverage.partly_failed(&sources::SESSION_MEMORY, error, sources::SESSION_MEMORY.needs);
-            } else if !captured.contexts_available {
+            } else if read.why_partial.is_some() {
                 coverage.partial(
                     &sources::SESSION_MEMORY,
                     culprit_model::message!("provider.mysql.session_memory.context_disabled"),
                 );
             } else {
-                coverage.completed(&sources::SESSION_MEMORY, captured.snapshot.observations.len());
+                coverage.completed(&sources::SESSION_MEMORY, rows.len());
             }
-            if let Some(error) = &captured.context_failure {
+            if let Some(error) = &gap {
                 coverage.note(sources::SESSION_MEMORY.name, error.message_source());
             }
-            (Some(captured.snapshot), coverage)
+            let snapshot = SessionMemorySnapshot {
+                source: sources::SESSION_MEMORY.name.into(),
+                observed_from: owner.observed_from,
+                observed_until: owner.observed_until,
+                resource: owner.member,
+                observations: rows,
+            };
+            (Some(snapshot), coverage)
         }
         Err(error) => {
             coverage.source_failed(&sources::SESSION_MEMORY, &error);

@@ -2,62 +2,212 @@
 
 use crate::{
     blocking_capture::BlockingDetail,
+    capture_dataset::MysqlCaptureDataset,
+    own_scans::ServerAnalysis,
     paged_capture::MysqlSnapshotKind,
-    reads::capture::{conflict_losers::ConflictLosersRead, member_log::MemberLog, profile::Approved, recipes::Server},
-    resource_discovery::InstanceRead,
+    reads::{
+        DeclaredRecipe, FillsDataset, InstanceRead, PointRead, Proof, ReadKind, Recipe, Records, SharedRead,
+        SnapshotRead,
+        capture::{conflict_losers::ConflictLosersRead, member_log::MemberLog, profile::Approved, recipes::Server},
+    },
 };
-use culprit_model::{ActivityKey, NativeIdentity, Result, SharedResourceIdentity};
+use culprit_model::{
+    ActivityKey, NativeIdentity, Result, SharedResourceIdentity, SharedResourceKind, error::DeclaredRight,
+};
 use culprit_protocol::{
-    CollectionBudget, LocalResourceReadScope,
+    CollectionBudget, CollectionSubject, DatasetFields, LocalResourceReadScope, RecipePurpose, RetainedPointFamily,
+    TelemetryCollection,
+    declared_reads::{Approval, CheckedRows, ListedRead, OnStandby, Repeats},
+    recipes::RecipeSubject,
     request_work::{NativeRequestOrigin, RequestOrigin},
+    saved_scan::ScanUse,
 };
-
-#[derive(Clone, Copy)]
-pub enum ReadKind {
-    Activity,
-    Blocking,
-    MetadataLocks,
-    DeadlockHistory,
-    RuntimeDistributions,
-    Jobs,
-    Instance(InstanceRead),
-    GroupMemberLog,
-    ConflictLosers,
-    ReplicaWriters,
-    CurrentRequestWork,
-    Snapshot(MysqlSnapshotKind),
-}
 
 mod catalog;
 mod selection;
 
 impl ReadKind {
-    pub fn accepts_subject(self, subject: &culprit_protocol::CollectionSubject) -> bool {
-        self.subject().accepts(subject)
+    pub fn accepts_subject(self, subject: &CollectionSubject) -> bool {
+        self.declared().subjects.iter().any(|own| own.accepts(subject))
             && match subject {
-                culprit_protocol::CollectionSubject::Shared { resource } => crate::instance::is_instance(resource),
+                CollectionSubject::Shared { resource } => crate::instance::is_instance(resource),
                 _ => true,
             }
     }
 }
 
-/// One row of the read table: what a host registers, how far the budget can reach and what the read sends.
+/// What a host registers for one read of the table, without the type of the read.
+#[derive(Clone, Copy)]
 pub struct ReadDeclaration {
     pub id: &'static str,
     pub version: u32,
-    pub purpose: culprit_protocol::RecipePurpose,
+    pub purpose: RecipePurpose,
     pub kind: ReadKind,
+    pub repeats: Repeats,
     /// The releases on which the built-in safety policy covers this read. It signs the statements of each one that is known.
     pub approved: Approved,
+    /// Why no case asks for this investigation, and its ID. `None` if somebody has approved it.
+    pub(crate) unasked: Option<(&'static str, &'static [&'static str])>,
+    pub on_standby: OnStandby,
+    /// What a request names.
+    pub subjects: &'static [RecipeSubject],
+    pub collects: TelemetryCollection<DatasetFields<MysqlCaptureDataset>>,
+    /// The sources whose coverage it reports. Its rows have these names too.
+    pub sources: &'static [&'static str],
     pub(crate) limit: fn(&CollectionBudget) -> CollectionBudget,
     /// What the login needs. A refusal names it.
-    pub rights: &'static [culprit_model::error::DeclaredRight],
-    pub(crate) statements: fn(&Self, Server<'_>) -> Result<Vec<String>>,
+    pub rights: &'static [DeclaredRight],
+    pub(crate) records: Records,
+    /// Which history its points belong to. `None` if nobody reads them over time.
+    pub(crate) history: Option<RetainedPointFamily>,
+    /// All that it can send to this server after the session's own setup.
+    pub statements: fn(Server<'_>) -> Result<Vec<String>>,
+    /// What the checks do with its rows.
+    pub(crate) read_by: fn() -> ScanUse<ServerAnalysis>,
+    /// The rows, if a check looks at them as they are. A scan asks such a read too.
+    pub(crate) checked: Option<CheckedRows>,
 }
 
+/// What the form of a read says about it.
+struct Place {
+    kind: ReadKind,
+    subjects: &'static [RecipeSubject],
+    collects: TelemetryCollection<DatasetFields<MysqlCaptureDataset>>,
+    sources: &'static [&'static str],
+    records: Records,
+    history: Option<RetainedPointFamily>,
+    read_by: fn() -> ScanUse<ServerAnalysis>,
+    checked: Option<CheckedRows>,
+}
+
+/// The rows of a read that says in `READ_BY` that a check looks at them as they are.
+pub(crate) const fn checked(read_by: ScanUse<ServerAnalysis>, sources: &[&str]) -> Option<CheckedRows> {
+    let rows = match &read_by {
+        ScanUse::Read(ServerAnalysis::TheRowItself(rows)) => Some(*rows),
+        _ => None,
+    };
+    // A constant can't drop the list that another answer holds.
+    std::mem::forget(read_by);
+    if let Some(rows) = rows {
+        rows.assert_fits(sources);
+    }
+    rows
+}
+
+/// For a form that no scan asks in this way, so its check would never see a row of a live server.
+pub(crate) const fn never_checked(read_by: ScanUse<ServerAnalysis>, sources: &[&str]) -> Option<CheckedRows> {
+    assert!(checked(read_by, sources).is_none(), "a scan asks only a point read for the rows that a check looks at");
+    None
+}
+
+pub(crate) const A_SERVER: &[RecipeSubject] = &[RecipeSubject::Shared(SharedResourceKind::Instance)];
+pub(crate) const A_DATABASE: &[RecipeSubject] = &[RecipeSubject::Database];
+
 impl ReadDeclaration {
+    pub(crate) const fn of_rows<R: PointRead>() -> Self {
+        let place = Place {
+            kind: ReadKind::Instance(R::NAME),
+            subjects: A_SERVER,
+            collects: TelemetryCollection::Snapshot(R::DATASET),
+            sources: R::SOURCES,
+            records: Records::Nothing,
+            history: None,
+            read_by: || R::READ_BY,
+            checked: checked(R::READ_BY, R::SOURCES),
+        };
+        let statements = |server: Server<'_>| {
+            let mut statements = R::Proof::statements(server);
+            statements.extend((R::RECIPE.statements)(server)?);
+            Ok(statements)
+        };
+        Self { statements, ..Self::of::<R>(place) }
+    }
+
+    /// A read of a dataset that only MySQL or MariaDB has.
+    pub(crate) const fn of_captures<R: FillsDataset>((kind, dataset): (ReadKind, MysqlCaptureDataset)) -> Self {
+        Self::of::<R>(Place {
+            kind,
+            subjects: R::SUBJECTS,
+            collects: TelemetryCollection::Snapshot(DatasetFields::Native(dataset)),
+            sources: R::SOURCES,
+            records: R::CAPTURES.records,
+            history: R::CAPTURES.history,
+            read_by: || R::READ_BY,
+            checked: never_checked(R::READ_BY, R::SOURCES),
+        })
+    }
+
+    pub(crate) const fn shared<R: SharedRead>(kind: ReadKind) -> Self {
+        Self::of::<R>(Place {
+            kind,
+            subjects: R::SUBJECTS,
+            collects: R::COLLECTS,
+            sources: R::SOURCES,
+            records: Records::Nothing,
+            history: None,
+            read_by: || R::READ_BY,
+            checked: never_checked(R::READ_BY, R::SOURCES),
+        })
+    }
+
+    pub(crate) const fn paged<R: SnapshotRead>(sources: &'static [&'static str]) -> Self {
+        Self::of::<R>(Place {
+            kind: ReadKind::Snapshot(R::KIND),
+            subjects: A_DATABASE,
+            collects: TelemetryCollection::Snapshot(R::KIND.dataset()),
+            sources,
+            records: Records::Nothing,
+            history: None,
+            read_by: || R::READ_BY,
+            checked: never_checked(R::READ_BY, sources),
+        })
+    }
+
+    const fn of<R: DeclaredRecipe>(place: Place) -> Self {
+        let Recipe { id, version, purpose, repeats, approval, on_standby, rights, limit, statements } = &R::RECIPE;
+        let Place { kind, subjects, collects, sources, records, history, read_by, checked } = place;
+        let has_own_dataset = matches!(collects, TelemetryCollection::Snapshot(DatasetFields::Native(_)));
+        repeats.assert_fits(*purpose, has_own_dataset);
+        let (approved, unasked) = match approval {
+            Approval::Measured(approved) | Approval::WithoutNumbers(approved, _) => (*approved, None),
+            Approval::NotYet(why) if purpose.serves(RecipePurpose::Investigation) => {
+                (Approved::NONE, Some((*why, const { &[R::RECIPE.id.name()] as &[&str] })))
+            }
+            Approval::NotYet(_) => (Approved::NONE, None),
+        };
+        Self {
+            id: id.name(),
+            version: *version,
+            purpose: *purpose,
+            kind,
+            repeats: *repeats,
+            approved,
+            unasked,
+            on_standby: *on_standby,
+            subjects,
+            collects,
+            sources,
+            limit: *limit,
+            rights,
+            records,
+            history,
+            statements: *statements,
+            read_by,
+            checked,
+        }
+    }
+
+    pub(crate) const fn listed(&self) -> ListedRead {
+        let Self { id, purpose, on_standby, subjects, sources, .. } = *self;
+        ListedRead { id, purpose, on_standby, subjects, sources }
+    }
+
+    pub fn is_of_a_server(&self) -> bool {
+        !self.subjects.iter().any(|subject| subject.is_database())
+    }
+
     pub fn is_profiled_baseline(&self) -> bool {
-        self.purpose.serves(culprit_protocol::RecipePurpose::Baseline) && self.is_guarded()
+        self.purpose.serves(RecipePurpose::Baseline) && self.is_guarded()
     }
 
     /// The largest budget that a host can register for this read.

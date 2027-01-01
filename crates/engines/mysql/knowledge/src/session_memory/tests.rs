@@ -1,4 +1,5 @@
 use super::{SessionMemoryContext, SessionMemoryObservation, SourceOutcome, explain};
+use crate::reads::ReadRow;
 use culprit_model::coverage::SourceState;
 use culprit_model::t;
 use culprit_model::{NativeActivityIdentity, identity::NativeIdentity};

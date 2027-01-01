@@ -7,9 +7,9 @@
 use crate::{
     invalid,
     member_history::{ReplicationMemberCondition, ReplicationMemberIdentity, ReplicationMemberInterval},
-    reads::{Flavor, NativeEvidenceRow},
+    reads::{Flavor, NativeEvidenceRow, ReadRow, Shared, Texts},
 };
-use culprit_model::{ObservationBounds, Result, ids::valid_evidence_key, locate_error, plan::digest};
+use culprit_model::{MeasurementScope, ObservationBounds, Result, ids::valid_evidence_key, locate_error, plan::digest};
 use culprit_protocol::NativeReadContext;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -127,7 +127,26 @@ impl ConflictLosers {
         ConflictRequest { trace: self.trace, from: self.from.clone(), until: self.until.clone() }
     }
 
-    pub fn is_valid(&self) -> bool {
+    /// Whether this capture is the read that it says it is.
+    pub fn matches_read(&self, execution: &NativeReadContext) -> bool {
+        self.is_valid()
+            && ObservationBounds::new(&execution.observed_from, &execution.observed_until)
+                .is_some_and(|read| read.contains(&self.observed_at))
+    }
+}
+
+impl ReadRow for ConflictLosers {
+    const TEXTS: Texts<Self> = Texts::None;
+    const SHARED: Shared = Shared::Never;
+    const SCOPE: fn(&Self) -> MeasurementScope = |_| MeasurementScope::Server;
+
+    fn key(&self) -> Result<String> {
+        serde_json::to_vec(&("mysql-conflict-losers-v1", &self.from, &self.until, &self.observed_at))
+            .map(|bytes| digest(&bytes))
+            .map_err(|_| locate_error!(invalid()))
+    }
+
+    fn is_valid(&self) -> bool {
         let mut seen = BTreeSet::new();
         let named = |loser: &ConflictLoser| valid_evidence_key(&loser.login) && valid_evidence_key(&loser.host);
         ObservationBounds::new(&self.from, &self.until).is_some_and(|between| between.has_positive_duration())
@@ -135,19 +154,6 @@ impl ConflictLosers {
             && ObservationBounds::new(&self.started_at, &self.observed_at).is_some()
             && self.losers.len() <= MAX_LOSERS
             && self.losers.iter().all(|loser| named(loser) && seen.insert(loser))
-    }
-
-    pub fn key(&self) -> Result<String> {
-        serde_json::to_vec(&("mysql-conflict-losers-v1", &self.from, &self.until, &self.observed_at))
-            .map(|bytes| digest(&bytes))
-            .map_err(|_| locate_error!(invalid()))
-    }
-
-    /// Whether this capture is the read that it says it is.
-    pub fn matches_read(&self, execution: &NativeReadContext) -> bool {
-        self.is_valid()
-            && ObservationBounds::new(&execution.observed_from, &execution.observed_until)
-                .is_some_and(|read| read.contains(&self.observed_at))
     }
 }
 

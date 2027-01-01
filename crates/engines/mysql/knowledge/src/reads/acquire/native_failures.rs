@@ -1,81 +1,17 @@
-//! Explicit scan acquisition over the same native diagnostic reader used by background collection.
-use crate::native_failures::error_log::MysqlErrorLogSnapshot;
+//! A scan asks for the same entries of the error log as a collector, if somebody wants them.
 use crate::{
+    native_failures::error_log::MysqlErrorLogSnapshot,
     probe::Probe,
-    reads::native::{self, error_log, error_log::context},
-    reads::session::{QueryRead, SessionHost, confirmed_result},
-    reads::sources,
+    reads::{
+        Captured, InstanceRead, RowsFrame, captured,
+        native::error_log::{self, NativeFailures},
+        session::{QueryRead, SessionHost, confirmed_result},
+        sources,
+    },
 };
-use culprit_model::{Coverage, Error, ErrorCode, Result, SharedResourceIdentity};
-use culprit_protocol::SettledSession;
-use culprit_protocol::{CollectionBudget, CollectionStop};
+use culprit_model::{Coverage, Result};
+use culprit_protocol::{CollectionBudget, CollectionStop, SettledSession};
 use std::sync::Arc;
-
-// Owned setup takes seven statements. Scan acquisition takes another seven; frozen collection verification
-// takes three more. Cancellation control retains its own cleanup admission after this ordinary-query budget.
-const MAX_QUERIES: u32 = 24;
-
-pub fn budget() -> CollectionBudget {
-    CollectionBudget {
-        max_queries: MAX_QUERIES,
-        max_snapshot_rows: error_log::MAX_ROWS as u32,
-        page_rows: error_log::MAX_ROWS as u32,
-        page_bytes: 1024 * 1024,
-        total_bytes: 8 * 1024 * 1024,
-        statement_timeout_ms: 2_000,
-        total_timeout_ms: 10_000,
-        ..Default::default()
-    }
-}
-
-pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
-    requested.intersection(&budget())
-}
-
-pub struct Capture {
-    pub context: context::Context,
-    pub observed_from: String,
-    pub observed_until: String,
-    pub observations: error_log::Observations,
-}
-
-impl Capture {
-    pub fn into_parts(self) -> (MysqlErrorLogSnapshot, context::Context) {
-        let snapshot = MysqlErrorLogSnapshot {
-            source: sources::NATIVE_FAILURES.name.into(),
-            observed_from: self.observed_from,
-            observed_until: self.observed_until,
-            resource: Some(self.context.instance.resource.clone()),
-            observations: self.observations.rows,
-        };
-        (snapshot, self.context)
-    }
-}
-
-pub async fn capture<R: QueryRead>(
-    reader: &mut R,
-    limit: usize,
-    expected: Option<&SharedResourceIdentity>,
-) -> Result<Capture> {
-    let (context, observed_from) = context::read(reader).await?;
-    if expected.is_some_and(|expected| expected != &context.instance.resource) {
-        return Err(CollectionStop::SourceChanged.error());
-    }
-    let observations = error_log::read(reader, limit).await.map_err(source_error)?;
-    let (after, observed_until) = context::read(reader).await?;
-    if after != context {
-        return Err(CollectionStop::SourceChanged.error());
-    }
-    Ok(Capture { context, observed_from, observed_until, observations })
-}
-
-fn source_error(error: Error) -> Error {
-    if error.code == ErrorCode::PermissionDenied && error.detail.is_none() {
-        error.with_hint(culprit_model::message!("provider.mysql.native_failures.permissions"))
-    } else {
-        error
-    }
-}
 
 pub async fn collect(
     host: Arc<impl SessionHost>,
@@ -84,7 +20,8 @@ pub async fn collect(
 ) -> (Option<MysqlErrorLogSnapshot>, Coverage) {
     collect_from(
         async {
-            let mut reader = host.bounded(bounded_budget(&CollectionBudget::default()));
+            let mut reader =
+                host.bounded(InstanceRead::NativeFailures.declared().bounded(&CollectionBudget::default()));
             confirmed_capture(&mut reader).await
         },
         requested,
@@ -93,14 +30,14 @@ pub async fn collect(
     .await
 }
 
-async fn confirmed_capture(reader: &mut (impl QueryRead + SettledSession)) -> Result<Capture> {
-    let provisional = capture(reader, error_log::MAX_ROWS, None).await;
+async fn confirmed_capture(reader: &mut (impl QueryRead + SettledSession)) -> Result<Captured<NativeFailures>> {
+    let provisional = captured::<NativeFailures>(reader, error_log::MAX_ROWS, None).await;
     confirmed_result(reader, provisional).await
 }
 
 /// Poll only on an explicit request with native support. The future owns session creation and settlement.
 async fn collect_from(
-    acquire: impl std::future::Future<Output = Result<Capture>>,
+    acquire: impl std::future::Future<Output = Result<Captured<NativeFailures>>>,
     requested: bool,
     availability: error_log::Availability,
 ) -> (Option<MysqlErrorLogSnapshot>, Coverage) {
@@ -114,7 +51,7 @@ async fn collect_from(
     }
     if availability != error_log::Availability::Available {
         if availability == error_log::Availability::InstrumentationDisabled {
-            coverage.source_failed(&sources::NATIVE_FAILURES, &context::unavailable(availability));
+            coverage.source_failed(&sources::NATIVE_FAILURES, &error_log::unavailable(availability));
         } else {
             let reason = match availability {
                 error_log::Availability::UnsupportedProduct => {
@@ -127,20 +64,22 @@ async fn collect_from(
         return (None, coverage);
     }
     match acquire.await {
-        Ok(captured) => {
-            if captured.observations.truncated {
+        Ok(Captured { frame: RowsFrame { owner, coverage: read, rows }, .. }) => {
+            if read.stopped == Some(CollectionStop::RowLimit) {
                 coverage.partial(
                     &sources::NATIVE_FAILURES,
                     culprit_model::message!("provider.mysql.native_failures.partial"),
                 );
             } else {
-                coverage.completed(&sources::NATIVE_FAILURES, captured.observations.rows.len());
+                coverage.completed(&sources::NATIVE_FAILURES, rows.len());
             }
-            let (snapshot, _) = captured.into_parts();
-            if !snapshot.is_valid() {
-                coverage.source_failed(&sources::NATIVE_FAILURES, &native::invalid());
-                return (None, coverage);
-            }
+            let snapshot = MysqlErrorLogSnapshot {
+                source: sources::NATIVE_FAILURES.name.into(),
+                observed_from: owner.observed_from,
+                observed_until: owner.observed_until,
+                resource: Some(owner.member),
+                observations: rows,
+            };
             (Some(snapshot), coverage)
         }
         Err(error) => {

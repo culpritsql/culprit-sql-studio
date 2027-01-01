@@ -43,6 +43,7 @@ pub(crate) fn bind(input: MysqlAcquisition) -> Result<SnapshotAcquisition> {
         events,
         error_log,
         session_memory,
+        checked,
     } = originals;
     native.wait_categories = wait_categories;
     let replication = channels
@@ -122,6 +123,11 @@ pub(crate) fn bind(input: MysqlAcquisition) -> Result<SnapshotAcquisition> {
             culprit_mysql_knowledge::reads::sources::SESSION_MEMORY.name,
             native_fact(MysqlFact::SessionMemorySnapshot(Box::new(memory))),
         ));
+    }
+    for rows in checked {
+        for seen in rows.observed()? {
+            native.observations.push(Observation::new(seen.source, seen.scope, native_fact(seen.fact)));
+        }
     }
     let base = SnapshotBase::assemble(fields, Default::default())?;
     Snapshot::from_parts(base, native).map(SnapshotAcquisition::from)

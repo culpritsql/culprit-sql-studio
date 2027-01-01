@@ -7,6 +7,7 @@ use culprit_mysql_knowledge::{
     member_log::{MEMBER_LOG_SOURCE, MemberLogEntry, MemberLogEvent},
     source_question::{MysqlAnswer, MysqlQuestion},
 };
+use culprit_protocol::declared_reads::ReadRow;
 
 const QUESTION: SourceReadQuestion = SourceReadQuestion::Mysql(MysqlQuestion::GroupMemberLog);
 const ASKED: [&str; 2] = ["2020-01-01T12:10:02Z", "2020-01-01T12:10:03Z"];

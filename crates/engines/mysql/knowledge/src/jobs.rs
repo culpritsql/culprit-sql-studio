@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use culprit_check_kit::own_schedule::ScheduleReport;
 use culprit_model::{
-    EngineOwners, Metric, Result, SharedResourceKind, SourceId, SourceState, UtcInstant, catalog_key,
+    EngineOwners, MeasurementScope, Metric, Result, SharedResourceKind, SourceId, SourceState, UtcInstant, catalog_key,
     i18n::{MessageValue, ReportText},
     ids::valid_evidence_key,
     message, parse_utc_instant,
@@ -19,7 +19,10 @@ use culprit_protocol::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{invalid, label, reads::NativeEvidenceRow};
+use crate::{
+    invalid, label,
+    reads::{NativeEvidenceRow, ReadRow, Shared, Texts},
+};
 
 mod evidence;
 pub mod recorded;
@@ -203,7 +206,28 @@ impl MysqlScheduledEvent {
         self.schema == database && self.is_valid()
     }
 
-    pub fn is_valid(&self) -> bool {
+    pub fn understood(&self) -> bool {
+        self.status.is_some_and(|status| status != MysqlEventStatus::Unknown)
+            && self.event_type.is_some_and(|kind| kind != MysqlEventType::Unknown)
+    }
+}
+
+impl ReadRow for MysqlScheduledEvent {
+    const TEXTS: Texts<Self> = Texts::None;
+    const SHARED: Shared = Shared::Never;
+    const SCOPE: fn(&Self) -> MeasurementScope = |_| MeasurementScope::Database;
+
+    /// Uniqueness inside one original catalog read only; names/coarse creation times are no incarnation.
+    fn key(&self) -> Result<String> {
+        if !self.is_valid() {
+            return Err(culprit_model::locate_error!(invalid()));
+        }
+        serde_json::to_vec(&(&self.schema, &self.name))
+            .map(|bytes| culprit_model::plan::digest(&bytes))
+            .map_err(|_| culprit_model::locate_error!(invalid()))
+    }
+
+    fn is_valid(&self) -> bool {
         culprit_model::time::canonical_time(self.observed_at.as_str()).is_ok()
             && bounded_native_text(&self.schema, 256)
             && bounded_native_text(&self.name, 256)
@@ -220,20 +244,6 @@ impl MysqlScheduledEvent {
             ]
             .into_iter()
             .all(|clock| clock.as_deref().is_none_or(native_local_time))
-    }
-
-    /// Uniqueness inside one original catalog read only; names/coarse creation times are no incarnation.
-    pub fn key(&self) -> Result<String> {
-        if !self.is_valid() {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        serde_json::to_vec(&(&self.schema, &self.name))
-            .map(|bytes| culprit_model::plan::digest(&bytes))
-            .map_err(|_| culprit_model::locate_error!(invalid()))
-    }
-    pub fn understood(&self) -> bool {
-        self.status.is_some_and(|status| status != MysqlEventStatus::Unknown)
-            && self.event_type.is_some_and(|kind| kind != MysqlEventType::Unknown)
     }
 }
 

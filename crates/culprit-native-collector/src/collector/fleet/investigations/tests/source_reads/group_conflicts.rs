@@ -10,6 +10,7 @@ use culprit_mysql_knowledge::{
     group_replication::MysqlGroupReplicationPoint,
     source_question::{MysqlAnswer, MysqlQuestion},
 };
+use culprit_protocol::declared_reads::ReadRow;
 
 const QUESTION: SourceReadQuestion = SourceReadQuestion::Mysql(MysqlQuestion::ConflictLosers);
 const ASKED: [&str; 2] = ["2020-01-01T12:05:02Z", "2020-01-01T12:05:03Z"];

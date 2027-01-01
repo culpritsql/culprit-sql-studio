@@ -257,6 +257,9 @@ mod recipe_tests;
 mod replay_tests;
 
 #[cfg(test)]
+mod played;
+
+#[cfg(test)]
 mod archive_sources_tests {
     use culprit_mysql_host::native::sources::*;
     use std::collections::BTreeSet;

@@ -2,7 +2,7 @@ use super::*;
 use crate::{
     capture_dataset::MysqlCaptureDataset,
     own_reports::captures::{Capture, Fact, Row, context, redacted},
-    reads::{Flavor, sources::SESSION_MEMORY},
+    reads::{Flavor, ReadRow, sources::SESSION_MEMORY},
     session_memory::tests::observation,
 };
 use culprit_check_kit::test_support::ScanFixture;

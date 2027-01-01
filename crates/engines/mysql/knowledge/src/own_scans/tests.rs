@@ -54,7 +54,7 @@ fn saved(sources: Vec<StateSourceCoverage>, records: usize) -> SavedRead<MysqlCa
         partition: SourcePartition::Target,
         source: "fixture".into(),
         snapshot: StateSnapshotDescription {
-            dataset: Operational,
+            dataset: DatasetFields::Operational,
             observed_from: AT.into(),
             observed_until: AT.into(),
             records: records as u32,

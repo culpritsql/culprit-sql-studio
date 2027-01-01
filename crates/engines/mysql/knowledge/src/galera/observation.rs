@@ -1,10 +1,14 @@
 //! Original MariaDB Galera observations and the native clock that bounds their acquisition.
 
 use super::{MARIADB_GALERA_FIELDS, MARIADB_GALERA_SOURCE, MARIADB_SERVER_UID_NAMESPACE};
-use crate::invalid;
+use crate::{
+    invalid,
+    reads::{ReadRow, Shared, Texts},
+};
 use culprit_model::Counter;
 use culprit_model::{
-    Result, SharedResourceIdentity, SharedResourceKind, SourceState, StateSourceCoverage, time::ObservationBounds,
+    MeasurementScope, Result, SharedResourceIdentity, SharedResourceKind, SourceState, StateSourceCoverage,
+    time::ObservationBounds,
 };
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 use serde::{Deserialize, Serialize};
@@ -111,35 +115,6 @@ impl MariadbGaleraPoint {
         }
     }
 
-    pub fn is_valid(&self) -> bool {
-        let mut seen = std::collections::BTreeSet::new();
-        clock(&self.observed_from)
-            && clock(&self.observed_until)
-            && ObservationBounds::new(&self.observed_from, &self.observed_until).is_some()
-            && !self.available_variables.is_empty()
-            && self
-                .available_variables
-                .iter()
-                .all(|name| MARIADB_GALERA_FIELDS.contains(&name.as_str()) && seen.insert(name))
-            && self.values().into_iter().all(|(name, value)| value.is_none() || self.has(name))
-            && [&self.node_name, &self.component_status, &self.local_state_comment]
-                .into_iter()
-                .flatten()
-                .all(|value| value.len() <= 1024)
-            && [&self.cluster_state_uuid, &self.local_state_uuid, &self.node_uuid]
-                .into_iter()
-                .flatten()
-                .all(|value| value.len() <= 128)
-            && self
-                .local_state
-                .as_deref()
-                .is_none_or(|value| value.parse::<i64>().is_ok_and(|n| n.to_string() == value))
-            && self.paused_fraction.as_deref().is_none_or(|value| {
-                value.len() <= 64
-                    && value.trim() == value
-                    && value.parse::<f64>().is_ok_and(|n| n.is_finite() && (0.0..=1.0).contains(&n))
-            })
-    }
     pub fn matches_capture(
         &self,
         context: &NativeReadContext,
@@ -190,11 +165,48 @@ impl MariadbGaleraPoint {
     pub fn source(&self) -> &'static str {
         MARIADB_GALERA_SOURCE
     }
-    pub fn key(&self) -> Result<String> {
+}
+
+impl ReadRow for MariadbGaleraPoint {
+    const TEXTS: Texts<Self> = Texts::None;
+    const SHARED: Shared = Shared::Never;
+    const SCOPE: fn(&Self) -> MeasurementScope = |_| MeasurementScope::Server;
+
+    fn key(&self) -> Result<String> {
         if !self.is_valid() {
             return Err(culprit_model::locate_error!(invalid()));
         }
         Ok(MARIADB_GALERA_SOURCE.into())
+    }
+
+    fn is_valid(&self) -> bool {
+        let mut seen = std::collections::BTreeSet::new();
+        clock(&self.observed_from)
+            && clock(&self.observed_until)
+            && ObservationBounds::new(&self.observed_from, &self.observed_until).is_some()
+            && !self.available_variables.is_empty()
+            && self
+                .available_variables
+                .iter()
+                .all(|name| MARIADB_GALERA_FIELDS.contains(&name.as_str()) && seen.insert(name))
+            && self.values().into_iter().all(|(name, value)| value.is_none() || self.has(name))
+            && [&self.node_name, &self.component_status, &self.local_state_comment]
+                .into_iter()
+                .flatten()
+                .all(|value| value.len() <= 1024)
+            && [&self.cluster_state_uuid, &self.local_state_uuid, &self.node_uuid]
+                .into_iter()
+                .flatten()
+                .all(|value| value.len() <= 128)
+            && self
+                .local_state
+                .as_deref()
+                .is_none_or(|value| value.parse::<i64>().is_ok_and(|n| n.to_string() == value))
+            && self.paused_fraction.as_deref().is_none_or(|value| {
+                value.len() <= 64
+                    && value.trim() == value
+                    && value.parse::<f64>().is_ok_and(|n| n.is_finite() && (0.0..=1.0).contains(&n))
+            })
     }
 }
 

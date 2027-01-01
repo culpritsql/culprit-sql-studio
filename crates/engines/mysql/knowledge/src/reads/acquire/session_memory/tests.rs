@@ -4,50 +4,9 @@ use crate::reads::session::Value;
 use crate::reads::{native::error_log::context::tests as instance_rows, testing::Read};
 use crate::reads::{native::session_memory::tests as native_rows, session::Rec};
 #[cfg(test)]
-use culprit_model::SourceState;
+use culprit_model::{Error, ErrorCode, SourceState, coverage::WhyPartial};
 #[cfg(test)]
 use culprit_protocol::SourceShutdown;
-
-#[test]
-fn scan_and_collection_share_native_ceilings_while_preserving_every_stricter_caller_field() {
-    for requested in [
-        CollectionBudget::default(),
-        CollectionBudget {
-            max_snapshot_rows: 10_000,
-            page_rows: 1000,
-            max_queries: 1000,
-            page_bytes: 8 * 1024 * 1024,
-            total_bytes: 1024 * 1024 * 1024,
-            statement_timeout_ms: 60_000,
-            total_timeout_ms: 120_000,
-            ..Default::default()
-        },
-    ] {
-        let actual = bounded_budget(&requested);
-        actual.validate().unwrap();
-        assert_eq!(actual.max_snapshot_rows, 128);
-        assert_eq!(actual.page_rows, 128);
-        assert_eq!(actual.max_queries, 24);
-        assert_eq!(actual.page_bytes, 1024 * 1024);
-        assert_eq!(actual.total_bytes, 8 * 1024 * 1024);
-        assert_eq!(actual.statement_timeout_ms, 2000);
-        assert_eq!(actual.total_timeout_ms, 10_000);
-    }
-    let strict = CollectionBudget {
-        max_snapshot_rows: 1,
-        page_rows: 1,
-        max_queries: 1,
-        page_bytes: 1024,
-        total_bytes: 2048,
-        max_sql_bytes: 1024,
-        max_plan_bytes: 1024,
-        max_pages: 1,
-        statement_timeout_ms: 1,
-        total_timeout_ms: 2,
-    };
-    strict.validate().unwrap();
-    assert_eq!(bounded_budget(&strict), strict);
-}
 
 pub fn frame() -> Vec<Result<Vec<Rec>>> {
     let mut replies = native_rows::context_rows();
@@ -130,7 +89,7 @@ fn expected_resource_is_checked_before_data_and_final_native_identity_changes_di
         other.native.id = "f54a461c-0001-4000-8000-000000000002".into();
         let mut reader = Read::with(native_rows::context_rows());
         assert_eq!(
-            capture(&mut reader, 2, Some(&other)).await.err().unwrap().detail,
+            captured::<SessionMemory>(&mut reader, 2, Some(&other)).await.err().unwrap().detail,
             CollectionStop::SourceChanged.error().detail
         );
         assert_eq!(reader.queries.len(), 4);
@@ -162,11 +121,8 @@ fn only_the_verified_data_connection_is_excluded_and_unqualified_numeric_ids_rem
             native_rows::thread_row(122, Value::UInt(55), true, Value::UInt(16384)),
         ]);
         let mut reader = Read::with(replies);
-        let captured = capture(&mut reader, 3, None).await.unwrap();
-        assert_eq!(
-            captured.snapshot.observations.iter().map(|row| row.session.id.as_str()).collect::<Vec<_>>(),
-            ["75", "76"]
-        );
+        let found = captured::<SessionMemory>(&mut reader, 3, None).await.unwrap();
+        assert_eq!(found.frame.rows.iter().map(|row| row.session.id.as_str()).collect::<Vec<_>>(), ["75", "76"]);
         assert!(reader.queries.iter().all(|(sql, _, _)| !sql.contains("session_connect_attrs")));
     });
 }
@@ -266,10 +222,11 @@ fn a_collected_read_is_partial_as_long_as_the_server_keeps_no_statements() {
                 before.pop();
             }
             before.extend(after);
-            let captured = capture(&mut Read::with(before), native_memory::MAX_ROWS, None).await.unwrap();
-            assert_eq!(captured.snapshot.observations.len(), 1);
+            let mut reader = Read::with(before);
+            let found = captured::<SessionMemory>(&mut reader, native_memory::MAX_ROWS, None).await.unwrap();
+            assert_eq!(found.frame.rows.len(), 1);
             let why = (!keeps_statements).then_some(WhyPartial::FilteredLog);
-            assert_eq!(captured.source_coverage().why_partial, why);
+            assert_eq!(found.frame.coverage.why_partial, why);
         }
     });
 }

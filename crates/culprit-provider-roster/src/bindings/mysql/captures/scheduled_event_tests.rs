@@ -9,6 +9,7 @@ use culprit_mysql_knowledge::{
         EventAcquisition, MysqlEventCatalogLayout, MysqlEventSchedulerSetting, MysqlEventStatus, MysqlEventType,
         MysqlEventsMetadata, MysqlScheduledEvent, SOURCE,
     },
+    reads::ReadRow,
 };
 use culprit_protocol::{
     CollectionBudget, CollectionStop, CollectionSubject, NativeReadContext, Sample, SourcePartition,

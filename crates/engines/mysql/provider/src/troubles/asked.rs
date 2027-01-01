@@ -1,10 +1,10 @@
 //! What the scripted servers answer when the driver asks them every read that a schedule can have.
-use super::{Answers, MINUTE, Scripted, Server, Troubles, resource, start};
+use super::{Answers, MINUTE, Server, Troubles, answers_of, resource, start};
 use crate::{MysqlProvider, telemetry::MysqlNativeSource};
 use culprit_model::{ErrorCode, Result, SharedResourceIdentity, UtcInstant};
 use culprit_mysql_knowledge::{
-    read_request::{CaptureSelection, ReadDeclaration, ReadKind},
-    reads::capture::recipes::DECLARED,
+    read_request::{CaptureSelection, ReadDeclaration},
+    reads::{DECLARED, ReadKind},
 };
 use culprit_protocol::{CollectionBudget, RecipePurpose, SourceShutdown, connection::ConnectionSpec};
 use culprit_read::{
@@ -16,11 +16,10 @@ use std::{collections::BTreeMap, sync::Arc, time::SystemTime};
 /// Asks one server of this release that has all troubles at once. Gives what went wrong, and what it answered.
 pub async fn asks_of_release(version: &'static str) -> (Vec<String>, Answers) {
     let server = Server { version, is_replica: false, troubles: Troubles::Every };
-    let running = start(server, in_the_trouble()).await;
+    let running = start(server.into(), in_the_trouble()).await;
     let options = [("ssl-mode".to_owned(), "DISABLED".to_owned())].into();
     let wrong = asks(&running, &server, options, None).await;
-    let answered = std::mem::take(&mut *running.server.downcast_ref::<Scripted>().unwrap().answered.lock().unwrap());
-    (wrong, answered)
+    (wrong, answers_of(&running))
 }
 
 fn in_the_trouble() -> Clock {
