@@ -88,8 +88,11 @@ where
         self.replaced_parts()
     }
 
-    fn withdraw_for_sharing(&mut self, _: &mut HiddenValues) -> FactShareDisposition {
-        self.snapshot_disposition()
+    fn withdraw_for_sharing(&mut self, hidden: &mut HiddenValues) -> FactShareDisposition {
+        match self.read_row_mut() {
+            Some(row) => row.share(hidden),
+            None => self.snapshot_disposition(),
+        }
     }
 
     fn redact_maintenance_statement(&mut self, _: &dyn Fn(&mut NativeIdentity)) {}

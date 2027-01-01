@@ -33,8 +33,8 @@ impl<Host: ShareRows> RequiredAnswers<Host> for SqliteFact {
         Ok(vec![])
     }
 
-    fn withdraw_for_sharing(&mut self, _: &mut HiddenValues) -> FactShareDisposition {
-        FactShareDisposition::Keep
+    fn withdraw_for_sharing(&mut self, hidden: &mut HiddenValues) -> FactShareDisposition {
+        self.read_row_mut().map_or(FactShareDisposition::Keep, |row| row.share(hidden))
     }
 
     fn redact_for_sharing(
@@ -44,9 +44,6 @@ impl<Host: ShareRows> RequiredAnswers<Host> for SqliteFact {
         _: &mut ObservedSourceId,
         _: &mut Host,
     ) -> FactShareDisposition {
-        if let Some(row) = self.read_row() {
-            return row.disposition();
-        }
         self.withhold_row_ids();
         if let Self::FileHealth(health) = self
             && let Some(reference) = health.before.as_mut().and_then(|reading| reading.reference.as_mut())

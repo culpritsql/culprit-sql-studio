@@ -15,12 +15,13 @@ use asked::{asks_about_a_poll, question_of, request};
 use culprit_core::{
     facts::EngineFact,
     retained_synthesis::{collected_evidence::analyze_records, operational_reports::explain_records},
-    telemetry::{counter_history_source, diagnostic_original_source_kind},
+    telemetry::{Observation, counter_history_source, diagnostic_original_source_kind},
 };
 use culprit_model::{
-    Error, ErrorCode, SourceState, StateSourceCoverage,
+    Error, ErrorCode, SourceOutcome, SourceState, StateSourceCoverage,
     coverage::MissingRight,
     error::{DatabaseFailure, SourceRefusal},
+    redact::HiddenValues,
 };
 use culprit_mssql::{
     capture_recipes::DECLARED_READS,
@@ -45,6 +46,8 @@ use culprit_protocol::{
     declared_reads::test_support::{Answered, Decisions, Promises, is_at, texts_in},
     own_rows::OwnStateRow,
     recipes::RecipeSubject,
+    redact::{FactShareDisposition, ShareRows},
+    required_answers::RequiredAnswers,
 };
 use futures_util::FutureExt;
 use parts::{Seen, found_out};
@@ -945,8 +948,19 @@ fn keeps_its_promises(
     } else {
         shown.redact_sample(grammar)
     }
+    let shared = RequiredAnswers::<Report>::withdraw_for_sharing(&mut shown, &mut HiddenValues::default());
+    assert!(matches!(shared, FactShareDisposition::OutsideSnapshot), "{on}: a shared report has its row");
     let shown = serde_json::to_string(&shown).unwrap();
     assert!(!shown.contains(CUSTOMER_VALUE), "{on} shows a customer's value: {shown}");
+}
+
+/// What shares a report. None of these rows gets as far as this.
+struct Report;
+
+impl ShareRows for Report {
+    type Row = Observation;
+    fn observation(&mut self, _: &mut Observation) {}
+    fn outcome(&mut self, _: &mut SourceOutcome) {}
 }
 
 /// A login that lacks a right leaves a gap that names it. An empty list would look like a healthy server, and an error that

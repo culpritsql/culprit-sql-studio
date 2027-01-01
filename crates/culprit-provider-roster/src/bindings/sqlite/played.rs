@@ -2,11 +2,12 @@
 //! new read needs no test here.
 use super::tests::{Fixture, generous_metadata_budget};
 use culprit_core::{Observation, ObservationBody, facts::EngineFact, telemetry::*};
-use culprit_model::{CaptureIdentity, Result, SourceState, error_detail::CollectionStop};
+use culprit_model::{CaptureIdentity, Result, SourceState, error_detail::CollectionStop, redact::HiddenValues};
 use culprit_protocol::{
     CollectionSubject, DefinitionFields, SourceDomain, SourceShutdown,
     declared_reads::test_support::{Answered, Decisions, PlayedRow, Promises},
     own_rows::test_support::NoRows,
+    redact::FactShareDisposition,
     required_answers::RequiredAnswers,
 };
 use culprit_sqlite_knowledge::reads::{READS, Read};
@@ -109,6 +110,8 @@ async fn play(read: &'static Read, decisions: &mut Decisions) -> Vec<String> {
     promises.capture(read.id, Ok(&rows), read.max_rows);
     for (row, fact) in records.iter().filter_map(own) {
         check(row.source.as_str() == read.source, "its row has another source");
+        let shared = RequiredAnswers::<NoRows>::withdraw_for_sharing(&mut fact.clone(), &mut HiddenValues::default());
+        check(matches!(shared, FactShareDisposition::OutsideSnapshot), "a shared report has its row");
         let mut recorded = DefinitionFields::new("");
         RequiredAnswers::<NoRows>::record_definitions(fact, &mut recorded);
         promises.keeps(read.id, &row.key, fact, recorded, |fact| {

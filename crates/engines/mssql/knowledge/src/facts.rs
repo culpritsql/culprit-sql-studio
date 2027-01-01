@@ -532,9 +532,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
 
     /// Complete reads are evidence of their own. A shared report keeps them with their receipts.
     pub fn snapshot_disposition(&self) -> FactShareDisposition {
-        if let Some(row) = self.read_row() {
-            return row.disposition();
-        }
         match self {
             facts_of_reads!() => FactShareDisposition::OutsideSnapshot,
             Self::ManagedInstanceResources(_)

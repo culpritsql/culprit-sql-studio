@@ -2,12 +2,13 @@ use super::{
     test_support::{Answered, CUSTOMER_VALUE, Decisions, PlayedRow, Promises},
     *,
 };
-use crate::{DefinitionContentKind, DefinitionFields};
+use crate::{DefinitionContentKind, DefinitionFields, redact::FactShareDisposition};
 use culprit_model::{
     ErrorCode, MeasurementScope, Result, Source, SourceState, StateSourceCoverage, catalog_key,
     coverage::{SourcePart, WhyPartial},
     error::SourceRefusal,
     plan::{DefinitionPayload, PayloadUnavailable},
+    redact::HiddenValues,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -384,4 +385,45 @@ fn a_source_that_lacks_something_has_to_say_why() {
         let said = promises.broken.iter().zip(wrong).all(|(broken, start)| broken.starts_with(start));
         assert!(said && promises.broken.len() == wrong.len(), "{:?}", promises.broken);
     }
+}
+
+/// A row that everybody may see without the customer's number in it.
+#[derive(Debug)]
+struct Partition {
+    table: String,
+    id: String,
+}
+
+impl ReadRow for Partition {
+    const TEXTS: Texts<Self> = Texts::None;
+    const SHARED: Shared = Shared::AfterHiding(|row, hidden| {
+        let Some(partition) = row.downcast_mut::<Self>() else { return FactShareDisposition::OutsideSnapshot };
+        partition.id = hidden.label("partition", &partition.id);
+        FactShareDisposition::Keep
+    });
+    const SCOPE: fn(&Self) -> MeasurementScope = |_| MeasurementScope::Database;
+
+    fn key(&self) -> Result<String> {
+        Ok(format!("{}/{}", self.table, self.id))
+    }
+
+    fn is_valid(&self) -> bool {
+        true
+    }
+}
+
+#[test]
+fn a_shared_report_has_a_row_only_after_its_read_has_hidden_what_nobody_else_may_see() {
+    let mut hidden = HiddenValues::default();
+    let mut partitions = ["events", "orders"].map(|table| Partition { table: table.into(), id: CUSTOMER_VALUE.into() });
+    for partition in &mut partitions {
+        assert!(matches!(AnyRow::share(partition, &mut hidden), FactShareDisposition::Keep));
+    }
+    assert_eq!(
+        partitions.map(|row| (row.table, row.id)),
+        [("events".to_owned(), "[partition]#1".to_owned()), ("orders".to_owned(), "[partition]#1".to_owned()),]
+    );
+    let mut of_nobody = rule::<NONE>("a rule");
+    let shared = of_nobody.read_row_mut().unwrap().share(&mut hidden);
+    assert!(matches!(shared, FactShareDisposition::OutsideSnapshot));
 }
