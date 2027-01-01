@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use culprit_model::{
     EngineId, Error, ErrorCode, MissingRight, Roster, SourceContinuity, SourceOutcome, SourceState,
     StateSourceCoverage, UtcInstant,
-    coverage::SourcePart,
+    coverage::{SourcePart, WhyPartial},
     identity::{ActivityScopeBasis, FocusedRequestBinding},
     plan::{DefinitionPayload, PayloadUnavailable},
 };

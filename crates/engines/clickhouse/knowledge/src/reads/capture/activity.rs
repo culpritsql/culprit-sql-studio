@@ -1,7 +1,7 @@
 //! Bracket the declared process-list read on the same native session.
 use super::*;
 use crate::{
-    evidence::{self, ActivityClocks, CURRENT_REQUEST_WORK},
+    evidence::{self, ActivityClocks, CURRENT_REQUEST_WORK, Unnamed},
     reads::{PROCESS_POLICY_SQL, ProcessRow, recipes::rights},
 };
 use culprit_model::{
@@ -143,27 +143,31 @@ impl ActivityFrame {
         &self.context
     }
 
-    /// The requests that a later poll can find again. One of the last seconds has no such mark yet. A busy server always has
-    /// some of them, and nobody misses them.
+    /// The requests that a later poll can find again. One of the last seconds isn't among them yet. A busy server always has
+    /// some of those, and nobody misses them.
     pub fn activity<Session, Lock>(self) -> culprit_protocol::activity::ActivityFrame<RequestPoint<Session, Lock>> {
-        let rows: Vec<_> = self
-            .rows
-            .iter()
-            .filter_map(|row| {
-                let work = row.activity(self.clocks.processes, &self.context.observed_until)?;
-                let mut request: RequestPoint<Session, Lock> = work.into_activity_row();
-                request.statement_maintenance =
-                    row.maintenance().map(|kind| StatementMaintenance::Maintenance { kind });
-                Some(request)
-            })
-            .collect();
+        let (mut rows, mut unusable) = (Vec::new(), 0);
+        for row in &self.rows {
+            match row.activity(self.clocks.processes, &self.context.observed_until) {
+                Ok(work) => {
+                    let mut request: RequestPoint<Session, Lock> = work.into_activity_row();
+                    request.statement_maintenance =
+                        row.maintenance().map(|kind| StatementMaintenance::Maintenance { kind });
+                    rows.push(request);
+                }
+                Err(Unnamed::JustBegun) => {}
+                Err(Unnamed::Unusable) => unusable += 1,
+            }
+        }
         let observations = rows.len() as u32;
         // Only a poll that has the requests of every login can show that one of them has ended, and only on a server that
         // can be told from the one before a restart. In its first half minute nobody can say when it started.
         let part = if self.capped {
             Some(SourcePart::FirstRows { of: None })
+        } else if self.epoch.is_none() {
+            Some(SourcePart::Because(WhyPartial::UnknownServer))
         } else {
-            self.epoch.is_none().then_some(SourcePart::Because(WhyPartial::UnknownServer))
+            (unusable > 0).then_some(SourcePart::Because(WhyPartial::NotUnderstood))
         };
         let not_known = self.hidden == Some(Hidden::NotKnown);
         let hidden = (self.hidden == Some(Hidden::ByPolicy)).then(|| SourceFailure::missing(rights::EVERY_PROCESS));
@@ -181,7 +185,7 @@ impl ActivityFrame {
             at: self.context.observed_until.clone(),
             scope: culprit_model::MeasurementScope::Node,
             population: ActivityPopulation::InitialQueriesInCurrentDatabase,
-            native_rows: observations + u32::from(self.capped),
+            native_rows: observations + unusable + u32::from(self.capped),
             counted: Default::default(),
             observations,
             coverage,
