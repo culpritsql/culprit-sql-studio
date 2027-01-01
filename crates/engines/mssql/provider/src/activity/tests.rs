@@ -1,7 +1,7 @@
 use super::*;
 use crate::resources::test_support::refusal;
 use crate::{read::ReadResult, value::Val};
-use culprit_model::wait_resources::WaitResourceKind;
+use culprit_model::{coverage::UnfitRow, wait_resources::WaitResourceKind};
 use culprit_mssql_knowledge::activity::live::LiveParticipant;
 use culprit_mssql_knowledge::activity::reads::held::fixture::details;
 pub(crate) use culprit_mssql_knowledge::activity::reads::held::fixture::metadata;
@@ -157,13 +157,24 @@ async fn stopped_or_unconfirmed_reads_close_owned_work_and_never_return_fresh_li
     let error = crate::live::collect_native_from(&mut reader, false).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
 }
+/// A live reading has the same list as a poll. One row too many costs neither of them the others, and both say so.
 #[tokio::test]
-async fn duplicate_or_reused_native_identities_in_one_read_are_rejected() {
-    for duplicate in
-        [metadata(42), replace(&metadata(42), &[("session_generation", Val::Text("2020-01-01T07:01:00".into()))])]
-    {
-        let mut reader = reader(vec![Ok(vec![metadata(42), duplicate])], IdentityDetail::Endpoint);
-        assert!(crate::live::collect_native_from(&mut reader, false).await.is_err());
+async fn a_session_that_is_listed_twice_is_in_a_live_reading_once() {
+    let (began, later) = ("2020-01-01T07:00:00.1533333", "2020-01-01T07:00:00.2533333");
+    let at = |column, time: &str| [(column, Val::Text(time.into()))];
+    let ended = replace(&metadata(42), &at("request_generation", "2020-01-01T07:00:00.2000000"));
+    let has_its_number = replace(&metadata(42), &at("session_generation", later));
+    for (rows, login, why) in [
+        (vec![metadata(42), metadata(42)], began, UnfitRow::ListedTwice),
+        (vec![ended, has_its_number], later, UnfitRow::EndedSession),
+    ] {
+        let mut reader = reader(vec![Ok(rows), Ok(vec![details(0, "SELECT 1")])], IdentityDetail::Endpoint);
+        let (live, _) = crate::live::collect_native_from(&mut reader, false).await.unwrap();
+        let logins = live.census.rows.iter().map(|row| row.point.key.session.generation.as_str()).collect::<Vec<_>>();
+        assert_eq!(logins, [login], "{why:?}");
+        let coverage = &live.census.snapshot.coverage;
+        assert_eq!(coverage.unfit_rows.iter().map(|rows| rows.why).collect::<Vec<_>>(), [why]);
+        assert!(!coverage.complete_scope, "{why:?}");
         assert_eq!(reader.session().closed, 1);
     }
 }

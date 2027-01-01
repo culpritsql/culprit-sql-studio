@@ -10,8 +10,10 @@ use crate::activity::session_context::{MssqlIdleSessionConnection, MssqlSessionC
 use crate::activity::waits::{is_execution_grant_wait, is_lock_wait_type};
 use crate::row::{NativeRow, boolean, integer, invalid_data, text};
 use crate::sql_time::native_time;
-use culprit_model::{ActivityScopeBasis, Result, coverage::UnreadAnswer};
-use std::collections::{BTreeMap, BTreeSet};
+use culprit_model::coverage::{UnfitRow, UnfitRows, UnreadAnswer};
+use culprit_model::{ActivityScopeBasis, Result};
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
 mod chosen;
 #[cfg(any(test, feature = "native-test-support"))]
@@ -241,6 +243,8 @@ pub struct Roster {
     /// The one that the poll looks at. `None` if it looks at the whole instance.
     database: Option<i64>,
     sessions: BTreeMap<SessionNumber, SeenSession>,
+    /// What the lists had twice.
+    unfit_rows: Vec<UnfitRows>,
     /// Those without an entry in that list that wait for the lock of somebody who has one. On a replica, whoever reads a
     /// table can hold up the changes that come from the primary.
     held_up_by_users: BTreeMap<SessionNumber, SeenSession>,
@@ -251,7 +255,33 @@ pub struct Roster {
     connections: IdleConnections,
 }
 
+/// SQL Server goes on while it makes its list. A number that somebody gave back can then be there again, and whoever began
+/// last has it now. Two that began at the same time are the same one. `left_out` gets the others.
+fn latest<T, Number: Ord, Began: Ord>(
+    listed: Vec<T>,
+    number: impl Fn(&T) -> (Number, Began),
+    mut left_out: impl FnMut(&T, Ordering),
+) -> BTreeMap<Number, T> {
+    let mut latest = BTreeMap::<Number, T>::new();
+    for row in listed {
+        let (its_number, began) = number(&row);
+        match latest.entry(its_number) {
+            Entry::Vacant(place) => _ = place.insert(row),
+            Entry::Occupied(mut place) => {
+                let order = number(place.get()).1.cmp(&began);
+                let other = if order.is_lt() { place.insert(row) } else { row };
+                left_out(&other, order);
+            }
+        }
+    }
+    latest
+}
+
 impl Roster {
+    pub fn unfit_rows(&self) -> &[UnfitRows] {
+        &self.unfit_rows
+    }
+
     pub fn read(answer: &NativeRow, of_database: bool) -> Result<Self> {
         let list = |name| text_list::text(answer, name).ok_or_else(invalid_data);
         let sessions = text_list::entries(list(SESSIONS)?).ok_or_else(invalid_data)?;
@@ -261,16 +291,37 @@ impl Roster {
             sessions.into_iter().map(SeenSession::of).collect::<Option<Vec<_>>>().ok_or_else(invalid_data)?;
         let requests =
             requests.into_iter().map(SeenRequest::of).collect::<Option<Vec<_>>>().ok_or_else(invalid_data)?;
-        // SQL Server lists nobody twice, so there would be no telling which of the two entries is right.
-        let numbers: BTreeSet<_> = sessions.iter().map(|session| session.number).collect();
-        let running: BTreeSet<_> = requests.iter().map(|request| (request.session, request.id)).collect();
-        if numbers.len() < sessions.len() || running.len() < requests.len() {
-            return Err(invalid_data());
-        }
+        let (mut unfit_rows, mut given_again) = (Vec::new(), BTreeSet::new());
+        let sessions = latest(
+            sessions,
+            |session| (session.number, session.login.clone()),
+            |ended, order| {
+                if order.is_eq() {
+                    UnfitRows::record(&mut unfit_rows, UnfitRow::ListedTwice);
+                } else {
+                    UnfitRows::record(&mut unfit_rows, UnfitRow::EndedSession);
+                    given_again.insert(ended.number);
+                }
+            },
+        );
+        // A request that began before the session did is one of the session that had the number before.
+        let of_an_ended_session = |request: &SeenRequest| {
+            let session = sessions.get(&request.session).filter(|session| given_again.contains(&session.number));
+            session.is_some_and(|session| session.login.as_ref().is_some_and(|login| request.started < *login))
+        };
+        let requests = requests.into_iter().filter(|request| !of_an_ended_session(request)).collect();
+        // If a session began its next request in between, the one before is over and nobody misses it.
+        let number = |request: &SeenRequest| ((request.session, request.id), request.started.clone());
+        let requests = latest(requests, number, |_, order| {
+            if order.is_eq() {
+                UnfitRows::record(&mut unfit_rows, UnfitRow::ListedTwice);
+            }
+        });
+        let requests: Vec<_> = requests.into_values().collect();
         let waits_for_a_user = |request: &&SeenRequest| {
-            !numbers.contains(&request.session)
+            !sessions.contains_key(&request.session)
                 && request.wait.as_deref().is_some_and(is_lock_wait_type)
-                && request.waits_for.session().is_some_and(|blocker| numbers.contains(&blocker))
+                && request.waits_for.session().is_some_and(|blocker| sessions.contains_key(&blocker))
         };
         let held_up_by_users = requests.iter().filter(waits_for_a_user);
         let held_up_by_users =
@@ -284,7 +335,8 @@ impl Roster {
             at: native_time(&text(answer, AT)?)?,
             own_database,
             database: of_database.then_some(own_database),
-            sessions: sessions.into_iter().map(|session| (session.number, session)).collect(),
+            sessions,
+            unfit_rows,
             held_up_by_users,
             requests: by_session,
             is_cut_off,

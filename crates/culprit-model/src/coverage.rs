@@ -20,6 +20,8 @@ pub use closed::{ClosedSource, ClosedSources, HiddenRows};
 use closed::{Refused, RefusedRight};
 mod query_memory;
 pub use query_memory::{QueryMemoryGap, UnlistedQueryMemory, UnlistedReservations};
+mod unfit_rows;
+pub use unfit_rows::{UnfitRow, UnfitRows};
 
 pub const CATALOG_SOURCE: &str = "catalog";
 
@@ -1690,6 +1692,10 @@ pub struct StateSourceCoverage {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<UnreadCount>>", optional)]
     pub unread_counts: Vec<UnreadCount>,
+    /// Rows that the server sent and that can't be true. The source lacks them, and has all the others.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<UnfitRows>>", optional)]
+    pub unfit_rows: Vec<UnfitRows>,
     /// Set when the capture has only the entries that cost the server the most.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -2090,6 +2096,15 @@ impl StateSourceCoverage {
         self
     }
 
+    /// A source without some of its rows can't establish absence.
+    pub fn with_unfit_rows(mut self, rows: Vec<UnfitRows>) -> Self {
+        if !rows.is_empty() {
+            self.cut_short();
+        }
+        self.unfit_rows = rows;
+        self
+    }
+
     pub fn unread_counts_message(&self) -> Option<crate::i18n::Message> {
         let messages = self.unread_counts.iter().map(|count| count.message(&self.source)).collect::<Vec<_>>();
         (!messages.is_empty()).then(|| crate::i18n::Message::paragraph(messages))
@@ -2128,6 +2143,7 @@ impl StateSourceCoverage {
         let unproven =
             self.unproven_right.as_deref().map(|right| closed::not_proven(right, self.source.as_str().into()));
         let counts = self.unread_counts_message();
+        let unfit = self.unfit_rows.iter().map(|rows| rows.message(&self.source));
         let late = self.not_in_time_message();
         let another_copy = self.not_a_replica.then(|| crate::message!("collection.not_a_replica"));
         let values = self.unread_values.as_ref().map(|values| values.message(&self.source));
@@ -2151,7 +2167,7 @@ impl StateSourceCoverage {
             late,
         ];
         let known = [another_copy].into_iter().chain(of_rows).chain(of_sessions);
-        let messages = known.flatten().collect::<Vec<_>>();
+        let messages = known.flatten().chain(unfit).collect::<Vec<_>>();
         (!messages.is_empty()).then(|| crate::i18n::Message::paragraph(messages))
     }
 
@@ -2264,6 +2280,7 @@ impl StateSourceCoverage {
             time_limit_ms: None,
             stopped: None,
             unread_counts: Vec::new(),
+            unfit_rows: Vec::new(),
             costliest: None,
             failure_kinds: None,
             calls_without_entry: None,
@@ -2360,6 +2377,8 @@ impl StateSourceCoverage {
                 .unread_lock_waits
                 .as_ref()
                 .is_none_or(|locks| self.records > 0 && locks.possible_locks > locks.limit)
+            && (self.unfit_rows.is_empty()
+                || self.state == SourceState::Partial && UnfitRows::are_valid(&self.unfit_rows))
             && self.unplaced.as_ref().is_none_or(|answer| self.state == SourceState::Partial && answer.is_valid())
             && self
                 .hidden_start
@@ -2670,6 +2689,32 @@ mod tests {
         assert!(source.clone().with_unread_counts(vec![count(1, false), count(4, true)]).is_valid());
         let saved = serde_json::to_value(&source).unwrap();
         assert!(saved.get("unread_counts").is_none());
+    }
+
+    #[test]
+    fn a_row_that_cannot_be_true_is_named_and_leaves_the_source_incomplete() {
+        let source = StateSourceCoverage::collected("activity".into(), 3);
+        let mut left_out = Vec::new();
+        for why in [UnfitRow::EndedSession, UnfitRow::Impossible, UnfitRow::EndedSession, UnfitRow::ListedTwice] {
+            UnfitRows::record(&mut left_out, why);
+        }
+        let partial = source.clone().with_unfit_rows(left_out.clone());
+        assert!(partial.is_valid() && !partial.fully_observed(), "the others still count, and prove no absence");
+        let outcome = read_outcome(&partial, 3, true).unwrap();
+        assert_eq!(outcome.state, SourceState::Partial);
+        assert_eq!(
+            outcome.reason_text().unwrap(),
+            "2 sessions of activity ended while the server made its list, and others have their numbers now. They were left out, \
+             so the source is incomplete. 1 row of activity contradicts itself. It was left out, so the source is incomplete. \
+             1 row of activity is there twice. Only the first one was kept, so the source is incomplete."
+        );
+        let complete = StateSourceCoverage { unfit_rows: left_out.clone(), ..source.clone() };
+        assert!(!complete.is_valid(), "a source can't be complete without some of its rows");
+        let twice = [left_out.clone(), left_out].concat();
+        for rows in [twice, vec![UnfitRows { why: UnfitRow::Impossible, rows: 0 }]] {
+            assert!(!source.clone().with_unfit_rows(rows).is_valid());
+        }
+        assert!(serde_json::to_value(source.with_unfit_rows(Vec::new())).unwrap().get("unfit_rows").is_none());
     }
 
     #[test]

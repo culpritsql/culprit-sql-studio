@@ -4,9 +4,11 @@ use crate::activity::MssqlActivityPoint;
 use crate::request_work::mssql_code_phase;
 use crate::row::{NativeRow, Val};
 use crate::row::{
-    RowError, decode_row, invalid_data, optional_code, optional_count, optional_counter, optional_text, text,
+    RowError, decode_row, invalid_data, optional_code, optional_count, optional_counter, optional_text, out_of_range,
+    text,
 };
 use crate::sql_time::native_time;
+use culprit_model::error::ExpectedValue;
 use culprit_model::plan::{ActivityClient, DefinitionPayload, PayloadUnavailable};
 use culprit_model::{ActivityKey, ClientName, Engine, NativeActivityIdentity, Result, StatementMaintenance};
 use culprit_protocol::activity::{ActivityCounters, ActivityWait};
@@ -174,10 +176,11 @@ fn request_counters(row: &NativeRow) -> Result<ActivityCounters, RowError> {
     counters.page_server_reads = super::page_server_reads::count(row)?;
     Ok(counters)
 }
-fn request_locator(row: &NativeRow) -> Result<Option<RequestLocator>> {
+fn request_locator(row: &NativeRow) -> Result<Option<RequestLocator>, RowError> {
     request_locator_with_prefix(row, "")
 }
-pub fn request_locator_with_prefix(row: &NativeRow, prefix: &str) -> Result<Option<RequestLocator>> {
+/// A statement that can't be where the server says it is, is missing. The rest of the row still counts.
+pub fn request_locator_with_prefix(row: &NativeRow, prefix: &str) -> Result<Option<RequestLocator>, RowError> {
     let Some(handle) = optional_text(row, &format!("{prefix}sql_handle"))? else {
         return Ok(None);
     };
@@ -186,7 +189,8 @@ pub fn request_locator_with_prefix(row: &NativeRow, prefix: &str) -> Result<Opti
     let start = match value(row, &format!("{prefix}statement_start"))? {
         Val::Null => return Ok(None),
         Val::Int(value) if *value >= -1 => *value,
-        _ => return Err(invalid_data()),
+        Val::Int(_) => return Err(out_of_range(&format!("{prefix}statement_start"), ExpectedValue::WholeNumber, true)),
+        _ => return Err(invalid_data().into()),
     };
     const MAX_HANDLE_BYTES: usize = 64;
     if handle.is_empty()
@@ -194,12 +198,13 @@ pub fn request_locator_with_prefix(row: &NativeRow, prefix: &str) -> Result<Opti
         || !handle.len().is_multiple_of(2)
         || !handle.bytes().all(|byte| byte.is_ascii_hexdigit())
     {
-        return Err(invalid_data());
+        return Err(invalid_data().into());
     }
     let end = match value(row, &format!("{prefix}statement_end"))? {
         Val::Null => return Ok(None),
         Val::Int(value) if *value == -1 || *value >= start => *value,
-        _ => return Err(invalid_data()),
+        Val::Int(_) => return Err(out_of_range(&format!("{prefix}statement_end"), ExpectedValue::WholeNumber, true)),
+        _ => return Err(invalid_data().into()),
     };
     Ok(RequestLocator::from_native(
         handle,
