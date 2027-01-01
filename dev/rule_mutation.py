@@ -147,11 +147,11 @@ def changes(path, source, lines=None):
                 start = code.find(old, start + 1)
 
 
-def name_once(rules):
-    """Each change's name in the state file. Changes that read the same have none, so they are tried again."""
+def name_each(rules):
+    """Each change's name in the state file. Those that read the same have their line in it, which only holds for the same file."""
     names = [f"{change.rule} at {change.column}" for change in rules]
     counts = Counter(names)
-    return {change: name for change, name in zip(rules, names) if counts[name] == 1}
+    return {change: name if counts[name] == 1 else f"{name} in line {change.line}" for change, name in zip(rules, names)}
 
 
 def is_test(path):
@@ -510,11 +510,13 @@ def check_changed(tree, since, packages, state, minutes, lists=None):
               for entry in tomllib.loads((ROOT / SURVIVORS).read_text(encoding="utf-8")).get("survivor", ())}
     found, changed = {}, candidates(since, packages)
     elsewhere = [package for package in ON_THEIR_OWN if not packages and changed.pop(package, ())]
-    names = {change: name for rules in changed.values() for change, name in name_once(rules).items()}
+    names = {change: name for rules in changed.values() for change, name in name_each(rules).items()}
     files = {line.split("\t")[1]: line.split()[1] for line in git("ls-files", "--stage", "crates").splitlines()}
-    done |= tried_elsewhere(lists, {name: files[change.path] for change, name in names.items()})
+    here = {name: files[change.path] for change, name in names.items()}
+    done = {rule: file for rule, file in done.items() if here.get(rule) == file or not re.search(r" in line \d+$", rule)}
+    done |= tried_elsewhere(lists, here)
     for package, rules in changed.items():
-        if left := [change for change in rules if names.get(change) not in done]:
+        if left := [change for change in rules if names[change] not in done]:
             found[package] = left
         else:
             publish([headline(package, (), rules)])
@@ -525,8 +527,7 @@ def check_changed(tree, since, packages, state, minutes, lists=None):
             state.write_text(f"{text}\n", encoding="utf-8")
 
     def after_each(change, outcome):
-        settled = outcome == "didn't compile" or (outcome == "passed") == (change.rule in listed)
-        if settled and change in names:
+        if outcome == "didn't compile" or (outcome == "passed") == (change.rule in listed):
             done[names[change]] = files[change.path]
             keep()
 
