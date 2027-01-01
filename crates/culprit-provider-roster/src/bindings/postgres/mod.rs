@@ -175,6 +175,8 @@ impl TelemetryProvider for PostgresBinding {
 
 #[cfg(test)]
 mod fixtures;
+#[cfg(test)]
+mod played;
 
 #[cfg(test)]
 mod scan;
