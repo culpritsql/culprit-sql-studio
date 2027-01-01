@@ -1,7 +1,6 @@
 use super::*;
 use crate::own_node::{self, OwnNode, UNNAMED};
-use crate::probe::{Identity, KnownServer};
-use crate::reads::probe::{self, Probe};
+use crate::probe::{Identity, KnownServer, Probe};
 use culprit_model::{DatabaseIdentity, plan::digest, time::canonical_time};
 use culprit_protocol::{NativeReadContext, SourcePartition};
 use std::borrow::Borrow;
@@ -83,10 +82,12 @@ pub async fn with_instruments(reader: &mut impl QueryRead, server: Metadata<Iden
     let probe = crate::probe::decode_instruments(&row, probe, named)?;
     Ok(Metadata { probe, node, backend, database })
 }
+/// Both questions. They stay apart, because a busy node needs long to plan one statement with all these catalogs.
 pub async fn read(reader: &mut impl QueryRead, host: &str, port: u16) -> Result<Metadata> {
-    let probe = probe::read_from(reader).await?;
-    from_probe(reader, host, port, probe).await
+    let server = identity(reader, host, port).await?;
+    with_instruments(reader, server).await
 }
+/// For a session that has asked the whole probe already.
 pub async fn from_probe(reader: &mut impl QueryRead, host: &str, port: u16, probe: Probe) -> Result<Metadata> {
     let node = probe.node.clone();
     let row = one(reader, crate::probe::BACKEND_PID_SQL).await?;

@@ -79,7 +79,7 @@ async fn only_the_questions_to_all_nodes_may_take_longer_than_a_second() {
         sent.map(|(sql, _)| sql.as_str()).collect::<Vec<_>>()
     };
     let (whole_time, two_seconds) = (with(None), with(Some(2)));
-    assert_eq!(whole_time.len(), 9, "{whole_time:#?}");
+    assert_eq!(whole_time.len(), 8, "{whole_time:#?}");
     let last = statement_limit_sql(std::time::Duration::from_secs(1));
     let (ends, waits) = two_seconds.split_last().unwrap();
     assert_eq!((waits.len(), *ends), (10, last.as_str()), "{two_seconds:#?}");

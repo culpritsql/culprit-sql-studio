@@ -43,7 +43,7 @@ async fn native_owner_is_held_through_frozen_paging_and_closed_without_a_second_
 #[tokio::test]
 async fn cancellation_and_unconfirmed_close_are_explicit_and_never_retried() {
     let mut io = test_support::scripted_reader();
-    io.replies[4] = Err(CollectionStop::Cancelled.error());
+    io.replies[3] = Err(CollectionStop::Cancelled.error());
     let mut source = frozen(io);
     assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), CollectionStop::Cancelled);
     let queries = source.query_count();

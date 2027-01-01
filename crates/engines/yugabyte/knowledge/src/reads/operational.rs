@@ -43,7 +43,7 @@ use std::{convert::Infallible, time::Duration};
 /// answer. With less time a node that hangs costs this answer, just when its name matters most. The wait costs nothing.
 /// Ten of the statements are only for a request that waited while nobody here knows why.
 const LIMIT: CollectionBudget =
-    CollectionBudget { statement_timeout_ms: 6_000, total_timeout_ms: 10_000, max_queries: 30, ..TELEMETRY };
+    CollectionBudget { statement_timeout_ms: 6_000, total_timeout_ms: 10_000, max_queries: 28, ..TELEMETRY };
 /// All nodes may have to say why a request waited. Without their answer it only stays open, so this is no longer than twice
 /// the time of the others.
 pub(super) const FOR_LONG_WAITS: Duration = Duration::from_secs(2);

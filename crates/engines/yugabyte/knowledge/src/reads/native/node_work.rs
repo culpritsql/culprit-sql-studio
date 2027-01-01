@@ -37,12 +37,12 @@ use culprit_protocol::{
     text_query::{ArrayParameter, NoticeRead, Row},
 };
 
-/// The session's own setup, three questions about the node before the answer and three after it. The samples of another node
+/// The session's own setup, two questions about the node before the answer and two after it. The samples of another node
 /// need four more. An incident waits for the answer, so there is more time than in a poll.
 const LIMIT: CollectionBudget = CollectionBudget {
     max_snapshot_rows: 1,
     page_rows: 1,
-    max_queries: 12,
+    max_queries: 10,
     statement_timeout_ms: 1_500,
     total_timeout_ms: 10_000,
     ..TELEMETRY

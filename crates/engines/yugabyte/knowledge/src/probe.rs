@@ -115,8 +115,8 @@ pub fn probe_sql() -> String {
     format!("SELECT {}, {}", identity_columns(), instrument_columns())
 }
 
-/// The second half of the probe, for a read of the statements that has asked [`identity_sql`] before. A node with a lot to do
-/// answers two short questions sooner than one long one.
+/// The second half of the probe, for a read that has asked [`identity_sql`] before. A node with a lot to do answers each of two
+/// short questions sooner than one long one.
 pub fn instruments_sql() -> String {
     format!("SELECT {}", instrument_columns())
 }

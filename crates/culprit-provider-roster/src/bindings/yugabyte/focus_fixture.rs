@@ -25,7 +25,14 @@ pub(crate) fn row(fields: &[(&str, Option<&str>)]) -> Row {
     Row::from_fields(fields.iter().map(|(name, value)| ((*name).into(), value.map(str::to_owned))))
 }
 pub(crate) fn metadata(started: &str) -> Row {
-    row(&[
+    server(started, &[])
+}
+/// What the node says about itself and about our session there.
+pub(crate) fn identity(started: &str, node: &str, backend: &str) -> Row {
+    server(started, &[("node", Some(node)), ("backend", Some(backend))])
+}
+fn server(started: &str, more: &[(&str, Option<&str>)]) -> Row {
+    let known = [
         ("version", Some("PostgreSQL 15.2-YB-2025.2.0.0")),
         ("compatibility", Some("150002")),
         ("database", Some("shop")),
@@ -40,10 +47,8 @@ pub(crate) fn metadata(started: &str) -> Row {
         ("rpc_metrics", Some("off")),
         ("role_oid", Some("10")),
         ("all_stats", Some("t")),
-    ])
-}
-pub(crate) fn node(node: &str) -> Row {
-    row(&[("node", Some(node))])
+    ];
+    row(&[&known, more].concat())
 }
 pub(crate) fn actor(backend: &str, query: &str) -> Row {
     row(&[
@@ -129,15 +134,13 @@ impl NativeRead for Reader {
 pub(crate) fn scripted_reader() -> Reader {
     Reader {
         replies: [
+            Ok(vec![identity("2026-11-14T00:00:00Z", NODE, "99")]),
             Ok(vec![metadata("2026-11-14T00:00:00Z")]),
-            Ok(vec![node(NODE)]),
-            Ok(vec![row(&[("backend", Some("99"))])]),
             Ok(vec![actor(BACKEND, REQUEST)]),
             Ok(vec![progress()]),
             Ok(vec![actor(BACKEND, REQUEST)]),
+            Ok(vec![identity("2026-11-14T00:00:00Z", NODE, "99")]),
             Ok(vec![metadata("2026-11-14T00:00:00Z")]),
-            Ok(vec![node(NODE)]),
-            Ok(vec![row(&[("backend", Some("99"))])]),
         ]
         .into(),
         ..Default::default()

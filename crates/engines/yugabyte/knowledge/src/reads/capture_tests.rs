@@ -4,8 +4,7 @@ use super::{
     approval::Approval,
     capture_plans,
     fixture::{
-        BACKEND, NODE, NOW, OTHER_NODE, REQUEST, Reader, context, identified, instrumented, probe as server_row, row,
-        survey,
+        BACKEND, NODE, NOW, OTHER_NODE, REQUEST, Reader, identified, instrumented, probe as server_row, row, survey,
     },
     fixture_owner,
     history::StoredPlan,
@@ -53,9 +52,7 @@ fn scripted(replies: Vec<Result<Vec<Row>>>) -> Reader {
 }
 
 fn local_probe() -> Vec<Result<Vec<Row>>> {
-    let mut replies = context(NODE, STARTED);
-    replies.truncate(2);
-    replies
+    vec![Ok(vec![server_row(&[("started", Some(STARTED))])]), Ok(vec![row(&[("node", Some(NODE))])])]
 }
 
 #[tokio::test]
@@ -504,7 +501,7 @@ async fn a_node_that_has_no_statement_yet_is_read_in_full() {
 
 #[tokio::test]
 async fn operational_cancellation_stops_before_another_native_read_and_exposes_no_partial_batch() {
-    let mut replies = context(NODE, STARTED);
+    let mut replies = instrumented(NODE, STARTED);
     replies.push(Err(CollectionStop::Cancelled.error()));
     let mut reader = scripted(replies);
     let mut capture = OperationalCapture::new(HOST.into(), PORT, CollectionBudget::default());
@@ -513,7 +510,7 @@ async fn operational_cancellation_stops_before_another_native_read_and_exposes_n
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::Cancelled);
     assert!(capture.take_rows().is_err());
     assert!(capture.recheck(&mut reader, Approval::default()).await.is_err());
-    assert_eq!(reader.calls.len(), 4);
+    assert_eq!(reader.calls.len(), 3);
 }
 
 /// The node has 700 sessions, and the poll takes one of them.

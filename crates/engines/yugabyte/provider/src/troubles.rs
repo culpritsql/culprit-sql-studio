@@ -502,7 +502,9 @@ impl Node {
             let session = format!(r#"{{"backend":{backend},"recorded_at":"{now}","server":null}}"#);
             rows([vec![("session", some(session)), ("statement_timeout", some("0")), ("sending_timeout", some("0"))]])
         } else if has(" AS rpc_metrics") {
-            rows([self.identity().into_iter().chain(instruments(own_node)).collect()])
+            // A read that has asked who the node is asks only for the rest.
+            let asked = self.identity().into_iter().filter(|_| has(&probe::probe_sql()));
+            rows([asked.chain(instruments(own_node)).collect()])
         } else if has(&probe::identity_sql(own_node)) {
             rows([self.identity().into_iter().chain([("node", some(self.id)), ("backend", some(4_100))]).collect()])
         } else if has(&own_node.sql()) {

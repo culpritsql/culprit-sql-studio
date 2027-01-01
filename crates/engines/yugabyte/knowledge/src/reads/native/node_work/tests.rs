@@ -18,12 +18,10 @@ fn about(node: &str, request: NodeWorkRequest) -> NodeWorkRequest {
 }
 
 fn server(changes: &[(&str, Option<&str>)]) -> Vec<Result<Vec<Row>>> {
-    let known = [("ash_request_ids", Some("t")), ("ash_sessions", Some("t"))];
-    vec![
-        Ok(vec![probe(&[&known, changes].concat())]),
-        Ok(vec![row(&[("node", Some(NODE))])]),
-        Ok(vec![row(&[("backend", Some("777"))])]),
-    ]
+    let known = [("ash_request_ids", "t"), ("ash_sessions", "t"), ("node", NODE), ("backend", "777")];
+    let known = known.map(|(name, value)| (name, Some(value)));
+    let answer = probe(&[&known, changes].concat());
+    vec![Ok(vec![answer.clone()]), Ok(vec![answer])]
 }
 
 fn import() -> Result<Vec<Row>> {
@@ -62,8 +60,8 @@ async fn the_node_answers_from_its_own_samples_and_asks_no_other() {
         assert_eq!(names(&read), ["nightly-import"]);
         let read = read.unwrap();
         assert!(read.work.matches_read(&read.context) && read.coverage.is_valid());
-        assert_eq!(sent.len(), 7, "{sent:?}");
-        assert!(sent[3].contains("yb_active_session_history(") && !sent[3].contains("gv$"), "{sent:?}");
+        assert_eq!(sent.len(), 5, "{sent:?}");
+        assert!(sent[2].contains("yb_active_session_history(") && !sent[2].contains("gv$"), "{sent:?}");
         assert!(!sent.iter().any(|sql| sql.contains("set_config")), "nobody allows it to ask the others: {sent:?}");
     }
     let elsewhere = asked(&about(OTHER_NODE, killed(None)), vec![]).await.0.err().unwrap();
@@ -85,8 +83,8 @@ async fn another_node_gets_the_samples_and_a_few_nodes_name_their_sessions() {
     assert_eq!(names(&read), ["nightly-import"]);
     let read = read.unwrap();
     assert!(read.work.matches_read(&read.context) && read.coverage.is_valid());
-    assert_eq!([&sent[4], &sent[7]], [&show_all_nodes_sql(true), &show_all_nodes_sql(false)]);
-    assert!(sent[5].contains("sum(sample_weight)") && sent[6].contains("gv$pg_stat_activity"), "{sent:?}");
+    assert_eq!([&sent[3], &sent[6]], [&show_all_nodes_sql(true), &show_all_nodes_sql(false)]);
+    assert!(sent[4].contains("sum(sample_weight)") && sent[5].contains("gv$pg_stat_activity"), "{sent:?}");
     assert_eq!(sent.last(), Some(&format!("{OTHER_NODE},{NODE}")), "the one in trouble, and who worked there");
 
     // Nobody else worked there, and the session showed the views already.
@@ -106,7 +104,7 @@ async fn without_the_view_or_the_right_or_a_whole_answer_the_reason_is_told() {
     assert_eq!(refused(vec![may("t", "t", "f"), Ok(vec![]), late()]).await.code, ErrorCode::Timeout);
 
     let replies = server(&[]).into_iter().chain([may("t", "t", "f"), Ok(vec![]), import()]);
-    let mut warned = Reader { replies: replies.collect(), warns_with: Some(6), ..Reader::default() };
+    let mut warned = Reader { replies: replies.collect(), warns_with: Some(5), ..Reader::default() };
     let endpoint = Endpoint { host: "h", port: 5433, grammar: culprit_yugabyte_portable::PROFILE.grammar() };
     let silent = capture(&mut warned, &endpoint, &request, Approval::default()).await.err().unwrap();
     assert_eq!(silent.code, CollectionStop::SourceUnavailable.error().code, "a silent node makes the answer a part");
@@ -121,7 +119,7 @@ async fn a_login_that_sees_only_itself_is_told_which_right_it_needs() {
         let endpoint = Endpoint { host: "h", port: 5433, grammar: culprit_yugabyte_portable::PROFILE.grammar() };
         let request = about(NODE, slow_storage(NODE));
         let refused = capture(&mut reader, &endpoint, &request, Approval::default()).await.err().unwrap();
-        assert_eq!((refused.code, reader.calls.len()), (code, 3), "nobody lists an empty answer");
+        assert_eq!((refused.code, reader.calls.len()), (code, 2), "nobody lists an empty answer");
         assert_eq!(refused.message.contains("pg_read_all_stats"), code == ErrorCode::PermissionDenied);
     }
 }

@@ -6,7 +6,7 @@ use crate::{
     family::declared::Recipe,
     own_scans::NodeAnalysis,
     paged_capture::PageRow,
-    probe::{BACKEND_PID_SQL, Identity, Probe, identity_sql, instruments_sql, probe_sql},
+    probe::{Identity, Probe, identity_sql, instruments_sql},
 };
 use culprit_model::{Result, error::SourceRefusal};
 use culprit_protocol::{
@@ -133,13 +133,12 @@ pub trait FormedRead: DeclaredRecipe {
     fn statements(limit: &CollectionBudget, server: &Probe) -> Result<Vec<String>>;
 }
 
-/// Each capture identifies the server and its own connection before and after it reads. A poll and a list do it more cheaply.
+/// Each capture identifies the server and its own connection before and after it reads. Only a poll and a list need no more.
 pub(super) fn every_statement<Read: FormedRead>(limit: &CollectionBudget, server: &Probe) -> Result<Vec<String>> {
-    let mut statements = match Read::FORM {
-        Form::Activity | Form::Pages(Pages::List(_)) => vec![identity_sql(server.own_node())],
-        Form::Pages(Pages::Counters | Pages::Definitions) => vec![identity_sql(server.own_node()), instruments_sql()],
-        _ => vec![probe_sql(), server.own_node().sql(), BACKEND_PID_SQL.into()],
-    };
+    let mut statements = vec![identity_sql(server.own_node())];
+    if !matches!(Read::FORM, Form::Activity | Form::Pages(Pages::List(_))) {
+        statements.push(instruments_sql());
+    }
     statements.extend(Read::statements(limit, server)?);
     Ok(statements)
 }
