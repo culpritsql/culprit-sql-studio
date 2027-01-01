@@ -785,6 +785,9 @@ impl DerivedUnproven {
             Self::Refused { refusal: refusal @ SourceRefusal::SwitchedOff { setting, .. } } => {
                 bounded(setting) && bounded(&refusal.message().render()) && refusal.is_worded()
             }
+            Self::Refused { refusal: refusal @ SourceRefusal::NotSetUp { needs, .. } } => {
+                bounded(needs) && bounded(&refusal.message().render()) && refusal.is_worded()
+            }
             _ => true,
         }
     }

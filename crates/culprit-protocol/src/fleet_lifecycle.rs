@@ -2,7 +2,8 @@
 use crate::collector_fleet::MissingIdentity;
 use culprit_model::{
     CaptureIdentity, DatabaseIdentity, ErrorCode, Result, SourceState, StateSourceCoverage, UnplacedAnswer,
-    coverage::HiddenStart, error::ErrorDiagnostic,
+    coverage::HiddenStart,
+    error::{ErrorDiagnostic, SourceRefusal},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -132,6 +133,12 @@ impl FleetCollectionEvent {
     /// again before the server has changed.
     pub fn is_not_offered(&self) -> bool {
         self.diagnostic.as_ref().is_some_and(ErrorDiagnostic::is_not_offered)
+    }
+
+    /// What somebody has to set up before this read has anything to do. The read is complete with that too, and the
+    /// collector asks again now and then.
+    pub fn not_set_up(&self) -> Option<&SourceRefusal> {
+        self.diagnostic.as_ref().and_then(ErrorDiagnostic::not_set_up)
     }
 }
 

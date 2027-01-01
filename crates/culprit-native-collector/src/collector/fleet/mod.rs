@@ -468,7 +468,8 @@ impl<'a> FleetRunner<'a> {
                 .map(|milliseconds| milliseconds.saturating_add(work::millis(times.until_dispatch())));
             // A refused follow-up says itself how long it rests.
             let waits = settled && result.event.refused_followup.is_none() && result.changed.is_none();
-            if waits && (is_large_list || result.event.status != CollectionStatus::Complete) {
+            let comes_later = is_large_list || result.event.not_set_up().is_some();
+            if waits && (comes_later || result.event.status != CollectionStatus::Complete) {
                 // Without a wait of its own it goes on as soon as the queue has room, which no time can tell.
                 result.event.next_allowed_seconds = self.scheduler.rest(finished).filter(|seconds| *seconds > 0);
             }

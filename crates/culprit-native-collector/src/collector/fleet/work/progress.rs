@@ -59,8 +59,9 @@ enum Action {
 }
 
 impl Checkpoint {
-    /// A source that refused a read for its load, or that doesn't have what it asks for, has read nothing. So the window
-    /// isn't bound to that request, and the next one also covers the time since then. Says whether there was such a window.
+    /// A source that refused a read for its load, or that doesn't have what it asks for, has read nothing. Neither has one
+    /// on which nobody has set that up yet. So the window isn't bound to that request, and the next one also covers the
+    /// time since then. Says whether there was such a window.
     pub(super) fn reopen_window(&mut self) -> bool {
         let is_window = self.pending.as_ref().is_some_and(|request| history_window(request).is_some());
         if is_window {
@@ -86,7 +87,10 @@ impl Checkpoint {
         let is_refused = matches!(
             manifest.status,
             CollectionStatus::Incomplete(CollectionStop::Pressure | CollectionStop::PressureUnavailable)
-        ) || capture.diagnostic.as_deref().is_some_and(ErrorDiagnostic::is_not_offered);
+        ) || capture
+            .diagnostic
+            .as_deref()
+            .is_some_and(|diagnostic| diagnostic.is_not_offered() || diagnostic.not_set_up().is_some());
         if is_refused && self.reopen_window() {
             return Ok(Progress {
                 next: self,

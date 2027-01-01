@@ -237,10 +237,10 @@ impl State {
         })
     }
 
-    /// What a server doesn't have isn't missing. Each schedule has its target.
+    /// What a server doesn't have, or what nobody has set up there, isn't missing. Each schedule has its target.
     pub(super) fn offered(&self) -> impl Iterator<Item = (&str, &Schedule)> {
         let schedules = self.schedules.iter().map(|((target, _), schedule)| (target.as_str(), schedule));
-        schedules.filter(|(_, schedule)| !schedule.not_offered)
+        schedules.filter(|(_, schedule)| !schedule.nothing_missing)
     }
 
     fn held_groups(&self, now: Instant) -> Vec<Reason> {

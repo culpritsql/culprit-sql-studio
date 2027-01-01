@@ -69,10 +69,13 @@ async fn a_window_that_the_server_refused_grows_and_one_that_failed_is_asked_for
     let later = now() + chrono::TimeDelta::minutes(30);
     let (from, until) = history_window(&request);
     let not_offered = SourceRefusal::NOT_OFFERED.into_error();
+    let not_set_up = culprit_model::catalog_key!("collection.read_refused.not_set_up");
+    let not_set_up = SourceRefusal::not_set_up("tools.read", not_set_up).into_error();
     for (stop, error) in [
         (CollectionStop::Pressure, None),
         (CollectionStop::PressureUnavailable, None),
         (CollectionStop::SourceUnavailable, Some(&not_offered)),
+        (CollectionStop::SourceUnavailable, Some(&not_set_up)),
         (CollectionStop::TimedOut, None),
     ] {
         capture.manifest.status = CollectionStatus::Incomplete(stop);

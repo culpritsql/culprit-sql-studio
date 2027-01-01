@@ -192,7 +192,9 @@ pub(super) async fn execute(
         Err(error) => {
             let mut failure = capture_failure(job, error, gap, backend)?;
             failure = answered(failure);
-            if matches!(failure.outcome, Outcome::Pressure | Outcome::NotOffered) && checkpoint.reopen_window() {
+            let has_read_nothing = matches!(failure.outcome, Outcome::Pressure | Outcome::NotOffered)
+                || failure.event.not_set_up().is_some();
+            if has_read_nothing && checkpoint.reopen_window() {
                 journal.save(&job.key, &checkpoint).await?;
                 failure.event.gap = None;
             }
@@ -216,21 +218,30 @@ pub(super) async fn execute(
     Ok(answered(result))
 }
 
-/// A server that doesn't have what the read asks for has answered it with that. So nothing failed and nothing is lost, and
-/// after another start of the server its window begins anew.
+/// A server that doesn't have what the read asks for has answered it with that, and so has one on which nobody has set it up
+/// yet. So nothing failed and nothing is lost. The window of the read begins anew after another start of the server, or once
+/// it is set up.
 fn answered(result: WorkResult) -> WorkResult {
     // Without a confirmed end the read may still run, whatever the server said.
-    if !result.event.is_not_offered() || matches!(result.outcome, Outcome::Failed) {
+    if matches!(result.outcome, Outcome::Failed) {
         return result;
     }
+    let (coverage, outcome) = if result.event.is_not_offered() {
+        (SourceState::NotApplicable, Outcome::NotOffered)
+    } else if result.event.not_set_up().is_some() {
+        // Somebody can set it up at any time, so the next try comes as after any other refusal.
+        (SourceState::Unavailable, result.outcome)
+    } else {
+        return result;
+    };
     let event = FleetCollectionEvent {
         status: CollectionStatus::Complete,
-        native_coverage: Some(SourceState::NotApplicable),
+        native_coverage: Some(coverage),
         error_code: None,
         gap: None,
         ..result.event
     };
-    WorkResult { event, outcome: Outcome::NotOffered, ..result }
+    WorkResult { event, outcome, ..result }
 }
 
 impl Checkpoint {
@@ -485,7 +496,7 @@ mod tests {
     mod expiry;
 
     use culprit_model::{
-        error::DatabaseFailure,
+        error::{DatabaseFailure, DeclaredRight, SourceRefusal},
         error_detail::CollectionStop,
         identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
         locate_error,
@@ -493,6 +504,34 @@ mod tests {
     use culprit_protocol::{CollectionStatus, CollectionTarget, FleetWork, SourceWorkState};
 
     use super::*;
+
+    /// The same right is missing, once for a read that says itself that somebody has to set it up, and once for any other.
+    #[test]
+    fn a_read_that_nobody_has_set_up_yet_has_not_failed_and_is_asked_again() {
+        let settled = |refusal: SourceRefusal, state| {
+            let identity = WorkIdentity { target: "target", connection: "source", schedule: "recipe" };
+            answered(failure_for(identity, FleetWork::Capture, refusal.into_error(), None, state).unwrap())
+        };
+        let words = culprit_model::catalog_key!("collection.read_refused.not_set_up");
+        let waits = || SourceRefusal::not_set_up("SEE LOG", words);
+        let lacks = SourceRefusal::missing_right(&[DeclaredRight::everywhere("SEE LOG")]);
+
+        let set_up_later = settled(waits(), Some(SourceWorkState::Quiescent));
+        assert_eq!(set_up_later.event.status, CollectionStatus::Complete);
+        assert_eq!(set_up_later.event.native_coverage, Some(SourceState::Unavailable));
+        assert_eq!((set_up_later.event.error_code, set_up_later.event.not_set_up()), (None, Some(&waits())));
+        assert!(matches!(set_up_later.outcome, Outcome::ReadUnavailable), "it waits longer each time, and not forever");
+
+        let fault = settled(lacks, Some(SourceWorkState::Quiescent));
+        assert_eq!(fault.event.status, CollectionStatus::Incomplete(CollectionStop::SourceUnavailable));
+        assert_eq!(fault.event.error_code, Some(ErrorCode::PermissionDenied));
+        assert!(matches!(fault.outcome, Outcome::ReadUnavailable));
+
+        // Without a confirmed end the read may still run, whatever the server said.
+        let may_still_run = settled(waits(), Some(SourceWorkState::Unconfirmed));
+        assert!(matches!(may_still_run.outcome, Outcome::Failed));
+        assert_ne!(may_still_run.event.status, CollectionStatus::Complete);
+    }
 
     #[test]
     fn only_settled_access_and_capability_failures_can_release_the_pool_early() {

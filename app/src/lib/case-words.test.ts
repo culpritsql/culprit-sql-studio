@@ -830,6 +830,7 @@ test("gapWords and waitWords cover every DerivedUnproven, SourceRefusal, Collect
       asks_again: true,
     },
     "only-on-primary": { kind: "only-on-primary", words: "view.hyperscale_log_components.primary_only" },
+    "not-set-up": { kind: "not-set-up", needs: "tools.read", words: "collection.read_refused.not_set_up" },
   } satisfies Record<SourceRefusal["kind"], SourceRefusal>;
 
   for (const [kind, refusal] of Object.entries(refusals)) {

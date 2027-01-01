@@ -555,6 +555,8 @@ function refusalWords(refusal: Extract<DerivedUnproven, { kind: "refused" }>["re
     }
     case "only-on-primary":
       return t(refusal.words);
+    case "not-set-up":
+      return t(refusal.words, { needs: name(refusal.needs) });
   }
 }
 

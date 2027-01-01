@@ -1003,6 +1003,46 @@ fn a_refused_read_is_a_monitoring_gap_that_is_told_once_until_the_server_answers
     assert!(health.collection(&on("MySQL 9.0")).unwrap().is_some());
 }
 
+/// Nothing is wrong with a server on which nobody has set up what one read needs. The same right that is missing for any other
+/// read is a fault.
+#[test]
+fn what_nobody_has_set_up_yet_is_named_once_and_is_no_failure() {
+    let words = culprit_model::catalog_key!("collection.read_refused.not_set_up");
+    let waits = SourceRefusal::not_set_up("SEE LOG", words);
+    let lacks = SourceRefusal::missing_right(&[culprit_model::error::DeclaredRight::everywhere("SEE LOG")]);
+    for (refusal, status, reason, is_fault) in [
+        (waits, CollectionStatus::Complete, "not-set-up", false),
+        (lacks, CollectionStatus::Incomplete(CollectionStop::SourceUnavailable), "missing-right", true),
+    ] {
+        let health = health();
+        let mut refused = event(status);
+        refused.native_coverage = (!is_fault).then_some(SourceState::Unavailable);
+        refused.diagnostic = refusal.clone().into_error().diagnostic().cloned();
+        let gap = health.collection(&refused).unwrap().unwrap();
+        assert_eq!((gap.reason, gap.cause), (MonitoringGapReason::Refused, Some(refusal.message().render())));
+        assert!(health.collection(&refused).unwrap().is_none(), "it is named once");
+        // So long that an answer would have come from any other read.
+        health.state.lock().unwrap().schedules.values_mut().for_each(|schedule| {
+            let long_ago = Instant::now() - schedule.maximum_silence * 2;
+            schedule.last_complete = schedule.last_complete.map(|_| long_ago);
+        });
+        health.state.lock().unwrap().started = Instant::now() - Duration::from_secs(3_600);
+        let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
+        let of = |name: &str| {
+            let prefix = format!("culprit_collector_schedule_{name}{{");
+            metrics.lines().find(|line| line.starts_with(&prefix)).unwrap_or_else(|| panic!("no {name}: {metrics}"))
+        };
+        for name in ["failed", "overdue"] {
+            assert!(of(name).ends_with(if is_fault { "} 1" } else { "} 0" }), "{}", of(name));
+        }
+        assert!(of("refused").ends_with(&format!(",reason=\"{reason}\",needs=\"SEE LOG\"}} 1")), "{}", of("refused"));
+        assert_eq!(metrics.contains("culprit_collector_failure_diagnostics_total{"), is_fault);
+        assert!(health.collection(&event(CollectionStatus::Complete)).unwrap().is_none());
+        let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
+        assert!(!metrics.contains("culprit_collector_schedule_refused{"), "somebody has set it up");
+    }
+}
+
 #[test]
 fn the_latest_delay_of_a_first_follow_up_is_shown_for_its_recipe_until_the_next_one() {
     let health = health();

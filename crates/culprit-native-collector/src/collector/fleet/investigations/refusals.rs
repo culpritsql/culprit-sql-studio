@@ -23,7 +23,7 @@ pub(super) fn rest(issue: &DiagnosticAnalysisIssue) -> Duration {
     use DiagnosticAnalysisIssue::Refused;
     match issue {
         _ if issue.lacks_permission() => ASKED_AGAIN_AFTER,
-        Refused { refusal: SourceRefusal::SwitchedOff { .. } } => ASKED_AGAIN_AFTER,
+        Refused { refusal: SourceRefusal::SwitchedOff { .. } | SourceRefusal::NotSetUp { .. } } => ASKED_AGAIN_AFTER,
         _ => ASKED_AGAIN_AFTER * 24,
     }
 }

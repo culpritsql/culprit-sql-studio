@@ -942,6 +942,11 @@ fn a_missing_proof_has_a_reason_that_can_be_stored() {
     assert!(refused(SourceRefusal::switched_off("lock_history")).is_ok());
     assert!(refused(SourceRefusal::switched_off("")).is_err());
     assert!(refused(SourceRefusal::NOT_OFFERED).is_ok());
+    let words = culprit_model::catalog_key!("collection.read_refused.not_set_up");
+    assert!(refused(SourceRefusal::not_set_up("tools.read", words)).is_ok());
+    assert!(refused(SourceRefusal::not_set_up("", words)).is_err());
+    let nobody_wrote_it = culprit_model::catalog_key!("collection.nobody_wrote_this");
+    assert!(refused(SourceRefusal::not_set_up("tools.read", nobody_wrote_it)).is_err());
 }
 
 #[test]

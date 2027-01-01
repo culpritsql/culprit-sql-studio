@@ -1742,8 +1742,15 @@ Each read declares the right that its login needs, by the name that the server h
 the server refuses the read, the gap, the investigation and the incident name that right. Culprit never grants it. A
 refusal that no right of the read explains, for example a login without access to the database, keeps its own reason.
 `culprit_collector_schedule_refused{…,reason,needs}` is 1 for a schedule until the server answers it. `reason` is
-`missing-right`, `unapproved-release` or `switched-off`, and `needs` names the right, the approved releases or the
-setting.
+`missing-right`, `unapproved-release`, `switched-off` or `not-set-up`, and `needs` names the right, the approved releases,
+the setting or what somebody has to set up.
+
+A few reads need something that an administrator sets up only for them, for example [a function that reads the log of
+PostgreSQL](#the-log-through-the-connection). A server without it is as it should be, so nothing has failed: the event has
+the status `complete`, and `culprit_collector_schedule_native_coverage` is `unavailable`. The reason in
+`culprit_collector_schedule_refused` is then `not-set-up`. The gap names the missing step once and says what it is good for. The
+collector asks again after 5 minutes, and then less often, up to every 15 minutes. So it uses what you set up without a restart. A
+right that is missing for any other read is still a failure.
 
 Three reads exist on Azure SQL Database only: the resource history, the deadlock history and the logged failures of one
 database. An address doesn't say which product answers, because each can have a name of your own. So they ask the server

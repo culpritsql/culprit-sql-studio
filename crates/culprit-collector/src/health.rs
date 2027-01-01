@@ -155,8 +155,8 @@ struct Schedule {
     refused: Option<SourceRefusal>,
     /// The last read that should have worked and didn't. A wait for capacity or for the source isn't one.
     failed_at: Option<Instant>,
-    /// The server doesn't have what this read asks for, so nobody expects another attempt.
-    not_offered: bool,
+    /// The server doesn't have what this read asks for, or nobody has set it up there yet. So nobody misses an answer.
+    nothing_missing: bool,
     native_coverage: Option<SourceState>,
     /// Why the last complete read of a list has only a part of it.
     cut_lists: Vec<Message>,
@@ -179,7 +179,7 @@ impl Schedule {
     }
     fn record(&mut self, event: &FleetCollectionEvent, now: Instant) {
         self.last_attempt = Some(now);
-        self.not_offered = event.is_not_offered();
+        self.nothing_missing = event.is_not_offered() || event.not_set_up().is_some();
         self.attempts = self.attempts.saturating_add(1);
         self.rests_until = self.rests_until.max(rest_after(event, now));
         self.resting_definitions = event.resting_definitions.or(self.resting_definitions);
@@ -208,7 +208,8 @@ impl Schedule {
                 self.last_failed = false;
                 self.stopped = None;
                 self.past_load = event.past_load;
-                self.refused = None;
+                // What somebody still has to set up stays named.
+                self.refused = event.not_set_up().cloned();
             }
             CollectionStatus::Incomplete(stopped) => {
                 self.incomplete = self.incomplete.saturating_add(1);
@@ -243,7 +244,7 @@ impl Schedule {
     }
     fn overdue(&self, now: Instant, started: Instant) -> bool {
         let since = self.last_complete.max(self.pause_after_complete).unwrap_or(started);
-        !self.not_offered && now.saturating_duration_since(since) > self.maximum_silence
+        !self.nothing_missing && now.saturating_duration_since(since) > self.maximum_silence
     }
     /// Whether an attempt should have come by now. Work that waits for room in the outbox isn't late.
     fn late(&self, now: Instant, started: Instant, room_refused: Option<Instant>) -> bool {
@@ -327,7 +328,7 @@ impl CollectorHealth {
                     failure: None,
                     refused: None,
                     failed_at: None,
-                    not_offered: false,
+                    nothing_missing: false,
                     native_coverage: None,
                     cut_lists: vec![],
                     untracked_sessions: None,

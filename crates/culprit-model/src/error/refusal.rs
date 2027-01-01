@@ -131,6 +131,16 @@ pub enum SourceRefusal {
         #[ts(as = "String")]
         words: StoredCatalogKey,
     },
+    /// The read needs something that an administrator sets up only for it. Until then nothing is wrong with the server or
+    /// its login, so nothing has failed. The collector names the step once and asks again now and then.
+    NotSetUp {
+        /// What is missing, as the server calls it.
+        needs: String,
+        /// The key of the text, which belongs to the engine that has the read. It says what the step is good for, and what to
+        /// do.
+        #[ts(as = "String")]
+        words: StoredCatalogKey,
+    },
 }
 
 /// What stays unknown while a setting is off, and how an administrator switches it on. Culprit never does that by itself.
@@ -170,6 +180,10 @@ impl SwitchOn {
 /// `None` if this build doesn't have the engine's text, or if a saved one asks for something else.
 fn engine_sentence(words: &StoredCatalogKey, said: &[(&str, MessageValue)]) -> Option<Message> {
     Some(Message::catalog(borrow_catalog_key(words), said)).filter(Message::is_our_sentence)
+}
+
+fn not_set_up_sentence(needs: &str, words: &StoredCatalogKey) -> Option<Message> {
+    engine_sentence(words, &[("needs", needs.into())])
 }
 
 impl SourceRefusal {
@@ -243,6 +257,7 @@ impl SourceRefusal {
             Self::HiddenServer { answer } => ("hidden-server", answer.missing.clone()),
             Self::UnprovenRun { right, .. } => ("unproven-run", right.clone().unwrap_or_default()),
             Self::OnlyOnPrimary { .. } => ("only-on-primary", String::new()),
+            Self::NotSetUp { needs, .. } => ("not-set-up", needs.clone()),
         }
     }
 
@@ -256,6 +271,11 @@ impl SourceRefusal {
 
     pub fn only_on_primary(words: CatalogKey<'static>) -> Self {
         Self::OnlyOnPrimary { words: store_catalog_key(words) }
+    }
+
+    /// Only for what a read has to itself. A right or a setting that other reads need too is missing, and that's a fault.
+    pub fn not_set_up(needs: &'static str, words: CatalogKey<'static>) -> Self {
+        Self::NotSetUp { needs: needs.to_owned(), words: store_catalog_key(words) }
     }
 
     pub fn switched_off(setting: &str) -> Self {
@@ -276,6 +296,7 @@ impl SourceRefusal {
             Self::NotOffered { elsewhere: Some(words) } | Self::OnlyOnPrimary { words } => {
                 engine_sentence(words, &[]).is_some()
             }
+            Self::NotSetUp { needs, words } => not_set_up_sentence(needs, words).is_some(),
             Self::UnapprovedRelease { .. }
             | Self::MissingRight { .. }
             | Self::NotOffered { .. }
@@ -324,6 +345,8 @@ impl SourceRefusal {
             },
             Self::OnlyOnPrimary { words } => engine_sentence(words, &[])
                 .unwrap_or_else(|| crate::message!("collection.read_refused.only_on_primary")),
+            Self::NotSetUp { needs, words } => not_set_up_sentence(needs, words)
+                .unwrap_or_else(|| crate::message!("collection.read_refused.not_set_up", needs = needs.as_str())),
         }
     }
 
@@ -337,6 +360,7 @@ impl SourceRefusal {
             | Self::SwitchedOff { .. }
             | Self::NotOffered { .. }
             | Self::OnlyOnPrimary { .. }
+            | Self::NotSetUp { .. }
             | Self::HiddenServer { .. }
             | Self::UnprovenRun { .. } => Error::new(ErrorCode::Unsupported, self.message()),
         };

@@ -3689,6 +3689,7 @@
   "collection.read_refused.never_proven_run": "The server answered {answers} times, but it doesn't say when it was started, so nobody knows whether it was restarted after the trouble was last seen. That's why none of these answers counts. Culprit doesn't ask this question again in this incident.",
   "collection.read_refused.never_proven_run_right": "The server answered {answers} times, but the login lacks {right}, so nobody knows whether the server was restarted after the trouble was last seen. That's why none of these answers counts. Culprit doesn't ask this question again in this incident.",
   "collection.read_refused.not_offered": "This kind of server doesn't have what the read asks for, so there is nothing to collect.",
+  "collection.read_refused.not_set_up": "This read needs {needs}, and nobody has set that up on this server yet.",
   "collection.read_refused.only_on_primary": "Only the writable primary of this database has what the read asks for, so there is nothing to collect here.",
   "collection.read_refused.release": "Culprit doesn't make this read by itself on {found}. It is approved for {approved}.",
   "collection.read_refused.right": "The login doesn't have the right {right}, which this read needs.",

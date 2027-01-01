@@ -96,6 +96,12 @@ impl ErrorDiagnostic {
         matches!(self.refusal, Some(SourceRefusal::NotOffered { .. } | SourceRefusal::OnlyOnPrimary { .. }))
     }
 
+    /// What an administrator has to set up before this read has anything to do. Only a refusal that says so itself counts: a
+    /// right that is missing for any other read is a fault.
+    pub fn not_set_up(&self) -> Option<&SourceRefusal> {
+        self.refusal.as_ref().filter(|refusal| matches!(refusal, SourceRefusal::NotSetUp { .. }))
+    }
+
     /// Only a stable, code-owned locator can originate a saved quarantine rule.
     pub fn code_rule(&self) -> Option<NamedRule> {
         self.locator.as_ref().and_then(RuleLocator::code_rule)

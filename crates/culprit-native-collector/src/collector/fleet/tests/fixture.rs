@@ -10,6 +10,7 @@ use culprit_model::DatabaseIdentity;
 use culprit_model::{
     CaptureIdentity,
     coverage::StateSourceCoverage,
+    error::SourceRefusal,
     error_detail::{CollectionStop, OutboxProblem},
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     time::{SourceContinuity, TelemetryInterval},
@@ -32,6 +33,8 @@ pub(super) struct Backend {
     pub(super) requests: Mutex<Vec<CollectionRequest>>,
     pub(super) discoveries: Mutex<u32>,
     pub(super) failure: Mutex<Option<CollectionStop>>,
+    /// Every read is refused with this.
+    pub(super) refusal: Mutex<Option<SourceRefusal>>,
     pub(super) database: Mutex<DatabaseIdentity>,
     /// The server that answers each connection. Left out, it doesn't say who it is.
     pub(super) servers: Mutex<BTreeMap<&'static str, SourcePartition>>,
@@ -97,6 +100,7 @@ impl Backend {
             requests: Mutex::new(vec![]),
             discoveries: Mutex::new(0),
             failure: Mutex::new(None),
+            refusal: Mutex::default(),
             database: Mutex::new(DatabaseIdentity::server(
                 culprit_model::EngineId::from_static("mssql"),
                 "fixture",
@@ -235,6 +239,9 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
             }
             if let Some(failure) = self.failure.lock().unwrap().take() {
                 return Err(failure.error());
+            }
+            if let Some(refusal) = self.refusal.lock().unwrap().clone() {
+                return Err(refusal.into_error());
             }
             let observation = match &request.selection {
                 CollectionSelection::QueryHistory { from, .. } => {

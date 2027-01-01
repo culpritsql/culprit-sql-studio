@@ -53,6 +53,11 @@ fn a_missing_right_a_setting_and_another_product_rest_one_read_and_not_its_serve
             ErrorCode::Unsupported,
             "Background collection requires a confirmed Azure SQL primary replica",
         ),
+        (
+            SourceRefusal::not_set_up("tools.read", crate::catalog_key!("collection.nobody_wrote_this")),
+            ErrorCode::Unsupported,
+            "This read needs tools.read, and nobody has set that up on this server yet.",
+        ),
     ] {
         let error = refusal.clone().into_error();
         assert_eq!((error.code, error.message.as_str()), (code, sentence));
@@ -114,6 +119,13 @@ fn a_text_that_no_engine_wrote_for_a_setting_is_not_shown() {
         assert!(!refusal.is_worded(), "{words}");
         assert_eq!(refusal.message(), SourceRefusal::NOT_OFFERED.message(), "{words}");
     }
+    let words = crate::catalog_key!("collection.read_refused.not_set_up");
+    let plain = SourceRefusal::not_set_up("SEE LOG", words);
+    assert!(plain.is_worded());
+    let saved = serde_json::json!({"kind": "not-set-up", "needs": "SEE LOG", "words": "collection.nobody_wrote_this"});
+    let refusal: SourceRefusal = serde_json::from_value(saved).unwrap();
+    assert!(!refusal.is_worded());
+    assert_eq!(refusal.message(), plain.message());
     let saved = serde_json::json!({"kind": "only-on-primary", "words": "collection.nobody_wrote_this"});
     let refusal: SourceRefusal = serde_json::from_value(saved).unwrap();
     assert!(!refusal.is_worded());
@@ -133,6 +145,24 @@ fn only_what_a_server_does_not_have_counts_as_not_offered() {
     assert!(not_offered(SourceRefusal::only_on_primary(primary_only).into_error()));
     assert!(!not_offered(SourceRefusal::unapproved_release("MySQL 9", &["MySQL 8.4"]).into_error()));
     assert!(!not_offered(crate::locate_error!(CollectionStop::InvalidPage.error())), "it refused nothing");
+}
+
+/// For the same right, only the read that says so itself goes without it. Any other read that lacks it has failed.
+#[test]
+fn only_a_read_that_says_so_itself_waits_for_somebody_to_set_it_up() {
+    let words = crate::catalog_key!("collection.read_refused.not_set_up");
+    let waits = SourceRefusal::not_set_up("SEE LOG", words).into_error();
+    let waits = waits.diagnostic().unwrap();
+    assert!(waits.not_set_up().is_some() && !waits.is_not_offered());
+    for fault in [
+        SourceRefusal::missing_right(&[DeclaredRight::everywhere("SEE LOG")]),
+        SourceRefusal::missing_for_every_read("who_am_i", &[DeclaredRight::everywhere("SEE LOG")]),
+        SourceRefusal::switched_off("SEE LOG"),
+        SourceRefusal::unapproved_release("MySQL 9", &["MySQL 8.4"]),
+        SourceRefusal::NOT_OFFERED,
+    ] {
+        assert!(fault.clone().into_error().diagnostic().unwrap().not_set_up().is_none(), "{fault:?}");
+    }
 }
 
 #[test]
