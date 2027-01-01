@@ -73,7 +73,7 @@ async fn a_scan_goes_on_after_a_table_size_read_that_ran_out_of_time() {
         sent.split(':').next().unwrap().to_owned()
     };
     assert_ne!(session("'physical'::text"), session("'catalog-estimate'::text"));
-    assert_eq!(session("'catalog-estimate'::text"), session("pg_relation_size(x.indexrelid)"));
+    assert_eq!(session("'catalog-estimate'::text"), session("pg_relation_size(listed.oid)"));
     assert_eq!(state(&scan, &sources::SIZES), Some(SourceState::Partial));
     for source in [&sources::TABLES, &sources::INDEXES, &sources::FOREIGN_KEYS, &sources::COLUMNS] {
         assert_eq!(state(&scan, source), Some(SourceState::Empty), "{}", source.name);
