@@ -70,6 +70,18 @@ fn native_null_is_a_boundary_and_does_not_mean_a_function_has_no_boundaries() {
         decode(&replace(&row(), &[("boundary_value_on_right", Val::Int(0))]), MAX_CATALOG_EXPRESSION_BYTES).unwrap();
     assert!(left.application_bound().unwrap().contains("LESS THAN OR EQUAL"));
 }
+/// A check looks at the last boundary of a table.
+#[tokio::test]
+async fn the_boundaries_of_a_table_come_in_order_however_the_server_gives_them() {
+    let boundary = |table, id| {
+        replace(&row(), &[("object_id", Val::Int(table)), ("fanout", Val::Int(4)), ("boundary_id", Val::Int(id))])
+    };
+    let rows = [(101, 3), (100, 2), (100, 1), (101, 1), (100, 3), (101, 2)].map(|(table, id)| boundary(table, id));
+    let values = application(&mut FakeRead::new(vec![Ok(rows.to_vec())])).await.unwrap();
+    let order = values.iter().map(|value| (value.definition.table.object_id, value.definition.boundary_id.unwrap()));
+    assert_eq!(order.collect::<Vec<_>>(), [(100, 1), (100, 2), (100, 3), (101, 1), (101, 2), (101, 3)]);
+    assert!(!select_sql(Selection::BaseStorage, 1024).contains("boundary_id OPTION("), "the server sorts no wide rows");
+}
 #[tokio::test]
 async fn missing_or_oversized_values_remain_explicit_and_native_errors_never_retry() {
     let oversized =

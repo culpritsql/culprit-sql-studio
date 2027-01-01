@@ -195,6 +195,30 @@ fn a_cut_list_says_how_far_it_came_in_tables_or_that_most_of_its_rows_are_none()
     }
 }
 
+/// The server sends the boundaries of a table in any order, so nobody knows which ones a cut table has.
+#[test]
+fn a_table_that_was_cut_is_not_among_those_that_were_read() {
+    let read = &listed::<Partitions>(reads::partitions::fixture::row());
+    let boundary = |table, id| {
+        replace(&read.row, &[("object_id", Val::Int(table)), ("fanout", Val::Int(4)), ("boundary_id", Val::Int(id))])
+    };
+    let rows = [(1, 3), (1, 1), (1, 2), (2, 2), (2, 3), (2, 1)].map(|(table, id)| boundary(table, id));
+    let first = |stopped| Some(SourcePart::Tables(ListedTables::First { read: 1, of: 2, stopped }));
+    let mut by_rows = list(read, |budget| budget.max_snapshot_rows = 4);
+    answer(&mut by_rows, &known_objects(&rows));
+    by_rows.complete(QUICK).unwrap();
+    assert_eq!(answer(&mut by_rows, &rows[..5]), 4);
+    assert_eq!((by_rows.complete(QUICK), by_rows.part()), (None, first(CollectionStop::RowLimit)));
+    let mut by_bytes = list(read, |budget| budget.total_bytes = 4 * 2_000);
+    answer(&mut by_bytes, &known_objects(&rows));
+    by_bytes.complete(QUICK).unwrap();
+    let room = 2_000 - crate::capture_room::EXPORT_BYTES;
+    let kept = rows.iter().filter(|row| by_bytes.is_catalog_row(row).unwrap() && by_bytes.keep(room).unwrap()).count();
+    assert_eq!((kept, by_bytes.complete(QUICK), by_bytes.part()), (4, None, first(CollectionStop::ByteLimit)));
+    // A finding about the last partition needs a policy that says how to read the boundaries.
+    assert!(crate::own_policies::ENGINE.policies.partitions.is_none());
+}
+
 /// The file would refuse the page and with it the whole capture.
 #[test]
 fn a_list_ends_in_order_before_the_file_has_no_room_for_a_row_or_a_page() {

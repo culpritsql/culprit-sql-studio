@@ -191,7 +191,7 @@ WHERE t.is_ms_shipped=0 {predicate} ORDER BY t.object_id,c.column_id {BY_NUMBER}
 pub fn partitions(selection: PartitionSelection, maximum_bytes: usize) -> String {
     let predicate = match selection {
         PartitionSelection::BaseStorage => "AND i.index_id IN(0,1)".into(),
-        PartitionSelection::AllIndexes(window) => window.objects("AND", "t.object_id"),
+        PartitionSelection::AllIndexes(window) => window.objects("AND", "i.object_id"),
     };
     let display = expression_projection("display.value", "boundary", maximum_bytes);
     format!(
@@ -206,9 +206,8 @@ pub fn partitions(selection: PartitionSelection, maximum_bytes: usize) -> String
  prv.boundary_id,CASE WHEN prv.boundary_id IS NULL THEN NULL WHEN prv.value IS NULL THEN CAST(1 AS bit) ELSE CAST(0 AS bit) END AS value_is_null,
  CONVERT(nvarchar(128),SQL_VARIANT_PROPERTY(prv.value,'BaseType')) AS native_value_type,
  {display}
-FROM sys.tables t JOIN sys.schemas s ON s.schema_id=t.schema_id
-JOIN sys.indexes i ON i.object_id=t.object_id
-JOIN sys.partition_schemes ps ON ps.data_space_id=i.data_space_id
+FROM sys.indexes i JOIN sys.partition_schemes ps ON ps.data_space_id=i.data_space_id
+JOIN sys.objects t ON t.object_id=i.object_id AND t.type='U' JOIN sys.schemas s ON s.schema_id=t.schema_id
 JOIN sys.partition_functions pf ON pf.function_id=ps.function_id
 JOIN sys.partition_parameters pp ON pp.function_id=pf.function_id
 JOIN sys.types ty ON ty.user_type_id=pp.user_type_id JOIN sys.schemas ts ON ts.schema_id=ty.schema_id
@@ -218,7 +217,7 @@ CROSS APPLY(SELECT CASE WHEN prv.boundary_id IS NULL THEN NULL WHEN prv.value IS
  WHEN CONVERT(nvarchar(128),SQL_VARIANT_PROPERTY(prv.value,'BaseType')) IN(N'binary',N'varbinary') THEN CONVERT(nvarchar(max),native.value,1)
  ELSE CAST(N'N''' AS nvarchar(max))+REPLACE(CONVERT(nvarchar(max),prv.value,126),N'''',N'''''')+N'''' END AS value) display
 WHERE t.is_ms_shipped=0 {predicate}
-ORDER BY t.object_id,i.index_id,pp.parameter_id,prv.boundary_id OPTION(MAXDOP 1)"#
+ORDER BY i.object_id {BY_NUMBER}"#
     )
 }
 

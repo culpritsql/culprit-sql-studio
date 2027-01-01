@@ -38,10 +38,12 @@ pub async fn application(reader: &mut impl SqlServerSession) -> Result<Vec<Bound
         MAX_APPLICATION_BOUNDARIES,
     )
     .await?;
-    let values = rows
+    let mut values = rows
         .iter()
         .map(|row| Boundary::decode(row, MAX_CATALOG_EXPRESSION_BYTES, reader.engine().grammar()))
         .collect::<Result<Vec<_>>>()?;
+    // The server would need query memory to sort the rows, and we need none for their numbers.
+    values.sort_by_key(|value| (value.definition.table.object_id, value.definition.boundary_id));
     for value in &values {
         if value.definition.index_id > 1 {
             return Err(invalid_data());
@@ -59,7 +61,7 @@ pub struct Partitions;
 impl DeclaredRecipe for Partitions {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.partitions"),
-        version: 4,
+        version: 5,
         purpose: RecipePurpose::Baseline,
         subjects: &[RecipeSubject::Database],
         editions: EDITIONS,
