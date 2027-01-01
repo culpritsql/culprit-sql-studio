@@ -76,7 +76,7 @@ async fn the_event_of_a_lock_leads_to_its_statement_only_if_nothing_else_locked_
     let events = "SELECT COUNT(*) FROM information_schema.COLUMNS
         WHERE TABLE_NAME IN ('data_locks','INNODB_LOCKS') AND COLUMN_NAME='EVENT_ID'";
     let has_events = admin.query_first::<u64, _>(events).await.unwrap() == Some(1);
-    assert_eq!(has_events, version.starts_with('8'), "{version}");
+    assert_eq!(has_events, is_mysql_since(&version, [8, 0, 0]), "{version}");
     if !has_events {
         return;
     }

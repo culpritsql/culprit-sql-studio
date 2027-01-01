@@ -26,7 +26,7 @@ async fn nothing_that_an_ended_session_left_behind_is_told_about_a_new_one() {
     let provider = fixture();
     let mut admin = LockScene::connect(&provider).await;
     let version: String = admin.query_first("SELECT VERSION()").await.unwrap().unwrap();
-    let is_mysql_8 = version.starts_with('8');
+    let keeps_indexes = is_mysql_since(&version, [8, 0, 0]);
     let listed = LockScene::list_locks(&mut admin, true).await;
     for sql in ["DROP TABLE IF EXISTS culprit_left_behind", "CREATE TABLE culprit_left_behind(id INT PRIMARY KEY)"] {
         admin.query_drop(sql).await.unwrap();
@@ -48,8 +48,8 @@ async fn nothing_that_an_ended_session_left_behind_is_told_about_a_new_one() {
     }
     let ids: Vec<u64> = silent.iter().map(|session| session.id().into()).collect();
     let list = ids.iter().map(u64::to_string).collect::<Vec<_>>().join(",");
-    let left = found(&mut admin, "events_statements_current", &list, is_mysql_8).await;
-    assert_eq!(left > 0, is_mysql_8, "{version}: {left} of {NEW}");
+    let left = found(&mut admin, "events_statements_current", &list, keeps_indexes).await;
+    assert_eq!(left > 0, keeps_indexes, "{version}: {left} of {NEW}");
     for sql in LAST_STATEMENTS_SQLS {
         let texts: Vec<(u64, u32, u64, String)> = admin.query(sql).await.unwrap();
         assert!(!texts.iter().any(|(id, ..)| ids.contains(id)), "{texts:?}");
@@ -75,7 +75,7 @@ async fn nothing_that_an_ended_session_left_behind_is_told_about_a_new_one() {
         }));
     }
     let answer = LockScene::asked(&provider, &ids[NEW - 1].to_string()).await;
-    let left = found(&mut admin, "events_transactions_current", &list, is_mysql_8).await;
+    let left = found(&mut admin, "events_transactions_current", &list, keeps_indexes).await;
     let holds = holder.id().to_string();
     holder.disconnect().await.unwrap();
     for session in waiting {
@@ -84,7 +84,7 @@ async fn nothing_that_an_ended_session_left_behind_is_told_about_a_new_one() {
     admin.query_drop("DROP TABLE culprit_left_behind").await.unwrap();
     LockScene::list_locks(&mut admin, listed).await;
     admin.disconnect().await.unwrap();
-    assert_eq!(left > 0, is_mysql_8, "{version}: {left} of {NEW}");
+    assert_eq!(left > 0, keeps_indexes, "{version}: {left} of {NEW}");
     let answer = answer.unwrap();
     assert_eq!((answer.closure.status, answer.missing.as_slice()), (BlockingClosureStatus::Observed, [].as_slice()));
     assert!(answer.frame.rows.iter().any(|row| row.key.session.id == holds), "{version}: nobody names the holder");

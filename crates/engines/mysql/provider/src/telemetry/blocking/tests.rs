@@ -845,8 +845,8 @@ async fn actual_selected_reader_binds_native_index_keys_and_bounds_the_text_of_e
         };
         assert!((1..=u64::from(request.budget.max_sql_bytes)).contains(bytes));
         assert_eq!(thread, &Value::UInt(102), "the one that waits already has its text");
-        let is_8 = version.starts_with('8');
-        let session = if is_8 { "threads WHERE PROCESSLIST_ID=?" } else { "WHERE r.trx_mysql_thread_id=?" };
+        let has_data_locks = !version.contains("MariaDB") && culprit_model::version_at_least(version, [8, 0, 0]);
+        let session = if has_data_locks { "threads WHERE PROCESSLIST_ID=?" } else { "WHERE r.trx_mysql_thread_id=?" };
         assert!(native.io.queries[6].0.contains(session), "{version}");
         assert!(
             !native.io.queries.iter().any(|(sql, _, _)| sql.contains("sys.")),
