@@ -228,6 +228,37 @@ fn a_sentence_says_how_large_the_part_was_or_that_nobody_had_one() {
     }
 }
 
+/// Between two statements, a session shows the text of none that the samples know.
+#[test]
+fn a_client_whose_sessions_all_run_something_else_is_named_with_its_query() {
+    use culprit_model::plan::PayloadUnavailable;
+    let row = answered("import", "7", "71", "100", false);
+    let without_text = row.fields().map(|(column, value)| {
+        (column.to_owned(), value.filter(|_| !column.starts_with("statement")).map(str::to_owned))
+    });
+    let work = answer(slow_storage(NODE), &[Row::from_fields(without_text)]);
+    let [worker] = work.workers.as_slice() else { panic!("{work:?}") };
+    assert!(worker.statement.is_none() && worker.started_at.is_some(), "its session is still there: {worker:?}");
+    assert_eq!(worker.shown_statement(), DefinitionPayload::Unavailable { reason: PayloadUnavailable::SessionMovedOn });
+    assert_eq!(worker.counted_query().map(|query| query.query_id.as_str()), Some("7"), "the counters have its text");
+    let said = work.part_of(worker).render();
+    assert!(said.starts_with("import, batch@10.2.3.4 likely") && said.ends_with("were for query 7."), "{said}");
+}
+
+/// A pool has many sessions with the same query, and the busiest one can be between two statements.
+#[test]
+fn the_text_comes_from_any_session_of_the_client_that_shows_the_query() {
+    for trouble in [slow_storage(NODE).trouble, killed(None).trouble] {
+        for at in [AskedAt::TheNode, AskedAt::AnotherNode] {
+            let sql = query(&trouble, at);
+            assert!(sql.contains("showing AS (client ORDER BY statement_bytes IS NULL,amount DESC,"), "{sql}");
+            for column in ["statement", "statement_bytes", "statement_cut"] {
+                assert!(sql.contains(&format!("first_value({column}) OVER showing AS ")), "{column}: {sql}");
+            }
+        }
+    }
+}
+
 #[test]
 fn each_statement_reads_only_the_samples_and_the_sessions_of_its_node() {
     let [storage, memory] = [slow_storage(NODE), killed(None)].map(|one| query(&one.trouble, AskedAt::TheNode));

@@ -17,7 +17,8 @@ export type NodeWorker = { client: ActivityClient, database: string | null,
  */
 query: NativeQueryIdentity, 
 /**
- * What the session still ran when it was asked. `None` if it is gone or runs something else by now.
+ * What the client still ran when the node was asked, also if only another of these sessions did. `None` if all of them
+ * are gone or run something else by now.
  */
 statement: DefinitionPayload | null, session: string | null, 
 /**

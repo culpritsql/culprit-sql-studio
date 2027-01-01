@@ -222,7 +222,7 @@ impl NodeWorker {
         MessageValue::name(&self.query.query_id)
     }
 
-    fn shown_statement(&self) -> DefinitionPayload {
+    pub(super) fn shown_statement(&self) -> DefinitionPayload {
         let gone = DefinitionPayload::Unavailable { reason: PayloadUnavailable::SessionMovedOn };
         self.statement.clone().unwrap_or(gone)
     }

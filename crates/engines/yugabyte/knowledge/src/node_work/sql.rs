@@ -122,9 +122,12 @@ pub fn query(trouble: &NodeTrouble, at: AskedAt) -> String {
         NodeTrouble::KilledProcess { .. } => memory(&samples),
     };
     let statement = STATEMENT.select("a.query_id=s.query", MAX_STATEMENT_BYTES);
+    let TextColumns { text, bytes, cut } = STATEMENT;
     let started = iso_micros("a.backend_start");
     let rows = MAX_NODE_WORK + 1;
     // A number of a process is given again after its session has ended, so the login and the start have to fit, too.
+    // Between two statements a session has the query ID 0, and then it runs another one. So the text comes from the busiest
+    // session of the client that shows the query at this moment.
     format!(
         "{sessions}, named AS (
             SELECT s.*,r.rolname AS login,d.datname AS database,a.application_name AS application,
@@ -137,14 +140,17 @@ pub fn query(trouble: &NodeTrouble, at: AskedAt) -> String {
         ), ranked AS (
             SELECT *,sum(amount) OVER client AS whole,count(*) OVER client AS of_sessions,
                 bool_or(same_tablets) OVER client AS on_same,sum(amount) OVER () AS total,
-                row_number() OVER (PARTITION BY {CLIENT} ORDER BY amount DESC,session_on,pid) AS place
-            FROM named WINDOW client AS (PARTITION BY {CLIENT})
+                row_number() OVER (client ORDER BY amount DESC,session_on,pid) AS place,
+                first_value({text}) OVER showing AS shown,first_value({bytes}) OVER showing AS shown_bytes,
+                first_value({cut}) OVER showing AS shown_cut
+            FROM named WINDOW client AS (PARTITION BY {CLIENT}),
+                showing AS (client ORDER BY {bytes} IS NULL,amount DESC,session_on,pid)
         )
         SELECT login,database,application,host,session_on::text AS session_on,pid::text AS process,started,
             query::text AS query,dbid::text AS database_oid,userid::text AS userid,
             pg_catalog.trunc(whole)::int8::text AS amount,of_sessions::text AS sessions,on_same::text AS same_tablets,
-            ended::text AS ended,pg_catalog.ceil(total)::int8::text AS total,{},{},{}
-        FROM ranked WHERE place=1 ORDER BY whole DESC,ranked.query,process LIMIT {rows}",
-        STATEMENT.text, STATEMENT.bytes, STATEMENT.cut
+            ended::text AS ended,pg_catalog.ceil(total)::int8::text AS total,
+            shown AS {text},shown_bytes AS {bytes},shown_cut AS {cut}
+        FROM ranked WHERE place=1 ORDER BY whole DESC,ranked.query,process LIMIT {rows}"
     )
 }

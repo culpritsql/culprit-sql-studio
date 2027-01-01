@@ -163,7 +163,8 @@ pub struct NodeWorker {
     pub database: Option<String>,
     /// The database and the login, if they are known, as the statement counters of the node name them.
     pub query: NativeQueryIdentity,
-    /// What the session still ran when it was asked. `None` if it is gone or runs something else by now.
+    /// What the client still ran when the node was asked, also if only another of these sessions did. `None` if all of them
+    /// are gone or run something else by now.
     pub statement: Option<DefinitionPayload>,
     pub session: Option<String>,
     /// `None` if the session is gone.

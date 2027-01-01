@@ -46,19 +46,38 @@ async fn a_node_names_who_kept_its_storage_busy_and_who_had_its_memory() {
     // A sample names one tablet. With several, with those of a sequence or with those that keep the state of a transaction,
     // the samples of ten seconds can say that two sessions with the same work never met.
     observer.batch_execute("CREATE TABLE public.node_work(note text) SPLIT INTO 1 TABLETS").await.unwrap();
-    let insert = "INSERT INTO public.node_work(note) SELECT repeat(md5(n::text),10) FROM generate_series(1,2000) n";
+    // Both are the same query for the node, because only the value differs and not its type. The rows are short, because the
+    // node keeps its data in memory here and takes no more writes once that is nearly full.
+    let insert = |sleeps: &str| {
+        format!(
+            "INSERT INTO public.node_work(note) SELECT md5(n::text) \
+             FROM generate_series(1,2000) n,pg_sleep({sleeps})"
+        )
+    };
     // It keeps what it has sorted until the node has answered.
     let sort = "SELECT count(CASE WHEN n=1 THEN pg_sleep(12) END) FROM (SELECT n,md5(n::text)||repeat('y',60) AS note \
                 FROM generate_series(1,500000) n ORDER BY note OFFSET 0) AS sorted";
     let ended = Arc::new(AtomicBool::new(false));
+    // While the node is asked, the busiest session of the import runs something else, and another one of it goes on.
+    let [pauses, has_paused] = [(); 2].map(|()| Arc::new(AtomicBool::new(false)));
     let mut clients = vec![];
-    for (application, statement) in [(IMPORT, insert), (SHOP, insert), (REPORT, sort)] {
+    let all = [
+        (IMPORT, insert("0.0"), true),
+        (IMPORT, insert("0.5"), false),
+        (SHOP, insert("0.0"), false),
+        (REPORT, sort.into(), false),
+    ];
+    for (application, statement, is_busiest) in all {
         let client = session(&provider, application).await;
         client.batch_execute("SET work_mem='256MB'; SET yb_disable_transactional_writes=on").await.unwrap();
-        let ended = ended.clone();
+        let [ended, pauses, has_paused] = [&ended, &pauses, &has_paused].map(Arc::clone);
         clients.push(tokio::spawn(async move {
             while !ended.load(Relaxed) {
-                client.batch_execute(statement).await.unwrap();
+                let is_pause = is_busiest && pauses.load(Relaxed);
+                if is_busiest {
+                    has_paused.store(is_pause, Relaxed);
+                }
+                client.batch_execute(if is_pause { "SELECT pg_sleep(0.2)" } else { &statement }).await.unwrap();
             }
             client
         }));
@@ -88,12 +107,20 @@ async fn a_node_names_who_kept_its_storage_busy_and_who_had_its_memory() {
             until: row.string("now"),
             trouble,
         };
+        pauses.store(true, Relaxed);
+        while !has_paused.load(Relaxed) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        // The first pause has to reach the node.
+        tokio::time::sleep(Duration::from_millis(100)).await;
         let storage = asked(&provider, request(NodeTrouble::SlowStorage { request_id: row.string("request") })).await;
+        pauses.store(false, Relaxed);
         // Not every sample says to which tablet a call went, so in ten seconds the node can have none of the import that does.
+        // It can also have none of the session that works less, and that one can be between two statements as well.
         let is_import = |worker: &&NodeWorker| worker.client.application.as_deref() == Some(IMPORT);
-        let knows_its_tablets =
-            storage.workers.iter().find(is_import).is_some_and(|import| import.same_tablets.is_some());
-        if knows_its_tablets || looks == 6 {
+        let is_whole =
+            |import: &NodeWorker| import.same_tablets.is_some() && import.sessions == 2 && import.statement.is_some();
+        if storage.workers.iter().find(is_import).is_some_and(is_whole) || looks == 6 {
             break (storage, asked(&provider, request(NodeTrouble::KilledProcess { query_id: None })).await);
         }
     };
@@ -111,7 +138,9 @@ async fn a_node_names_who_kept_its_storage_busy_and_who_had_its_memory() {
     assert_eq!(import.client.user.as_deref(), Some("yugabyte"));
     assert_eq!(import.same_tablets, Some(true), "both write to the same tablet: {storage:?}");
     assert!(import.started_at.is_some() && import.client.host.is_some(), "{import:?}");
-    let shown = import.statement.as_ref().and_then(|statement| statement.shown_text()).unwrap();
+    assert_eq!(import.sessions, 2, "{import:?}");
+    let shown = import.statement.as_ref().and_then(|statement| statement.shown_text());
+    let shown = shown.unwrap_or_else(|| panic!("one of its sessions still runs it: {import:?}"));
     assert!(shown.starts_with("INSERT INTO public.node_work"), "{shown}");
     let report = of(&memory, REPORT);
     assert!(report.amount.get() > 64 << 20, "it sorts half a million rows in memory: {memory:?}");
