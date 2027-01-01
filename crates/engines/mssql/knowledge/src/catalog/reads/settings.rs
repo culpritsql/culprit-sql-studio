@@ -44,7 +44,7 @@ impl DeclaredRecipe for Settings {
         // The highest number of the measured releases, at any size.
         cost: Cost::Measured(Uses {
             workers: AtMost(1),
-            data_reads: AtMost(455),
+            data_reads: AtMost(466),
             log_writes: AtMost(5_206),
             memory_grants: AtMost(5_464),
             ..Uses::UNMEASURED

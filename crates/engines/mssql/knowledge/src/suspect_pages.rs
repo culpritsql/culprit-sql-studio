@@ -75,14 +75,13 @@ impl DeclaredRecipe for SuspectPages {
         without_rights: WithoutRights::Refused,
         parts: &[],
         limit: CaptureLimit::Inclusive(bounded_budget),
-        // The highest number of SQL Server 2017 and 2025, at any size. The pages and the log are those of the first read with
-        // empty caches. It reserves no query memory. While nobody had said so, it waited behind others that did, although it
-        // could have answered.
+        // The highest number of SQL Server 2017 to 2025, at any size. The pages and the log are those of the first read with
+        // empty caches.
         cost: Cost::Measured(Uses {
             workers: AtMost(1),
             data_reads: AtMost(815),
             log_writes: AtMost(2_494),
-            memory_grants: AtMost(0),
+            memory_grants: AtMost(1_024),
             at_high_cpu: None,
             at_busy_disk: None,
         }),

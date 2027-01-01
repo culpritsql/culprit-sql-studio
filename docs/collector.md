@@ -2047,22 +2047,22 @@ has changed, or when the investigation was answered in between. `culprit_collect
 An investigation that is refused doesn't hold up the next question about the same incident. A failed login, a timeout or
 a busy server doesn't start this wait.
 
-Before every read but an activity poll, the collector asks a SQL Server for its load. A read that finds the load too
-high ends there. That isn't a failure of the read: it stays due and waits only for this load. The answer says what the
-server is short of and whose load it is: of one database, of its elastic pool or of the server. Only the databases that
-share it wait.
+Before most reads, the collector asks a SQL Server for its load. A read that finds the load too high ends there. That
+isn't a failure of the read: it stays due and waits only for this load. The answer says what the server is short of and
+whose load it is: of one database, of its elastic pool or of the server. Only the databases that share it wait.
 
 - One poll a minute, usually for deadlocks, asks whether the load is lower again. It sends five short questions and
   stops at the answer. A load of one database is asked for by that database alone, and any other load once for the whole
   group.
 - All other reads and investigations wait 60 seconds, and twice as long after each further refusal, up to 15 minutes.
   A refusal more than 15 minutes after the last wait ended counts as the first one again.
-- Activity polls don't ask for the load. They go on every minute, and a good one ends no wait. On test servers of SQL
-  Server 2017, 2019, 2022 and 2025 with up to 1,000 sessions to show, one took up to 185 ms of CPU, and up to 362 ms the
-  first time. The answer about a whole server took up to 1.1 seconds, on SQL Server 2025. No poll wrote to the log or
-  reserved query memory. One of them read 24 pages from disk, and all others none. Polls go on while the disk is busy
-  too, because they find whoever keeps it busy. So do the questions which page the requests wait for, who holds it and
-  who writes to it, which read up to 94 pages from disk.
+- Activity polls don't ask for the load. Neither do the read of the failures and the one of the state of the whole
+  server. Activity polls go on every minute, and a good one ends no wait. On test servers of SQL Server 2017, 2019, 2022
+  and 2025 with up to 1,000 sessions to show, one took up to 185 ms of CPU, and up to 362 ms the first time. The answer
+  about a whole server took up to 1.1 seconds, on SQL Server 2025. No poll wrote to the log or reserved query memory.
+  One of them read 24 pages from disk, and all others none. Polls go on while the disk is busy too, because they find
+  whoever keeps it busy. So do the questions which page the requests wait for, who holds it and who writes to it, which
+  read up to 94 pages from disk.
 - A limit belongs to one resource: CPU, workers, data reads, writes to the log, memory grants or the memory of the
   server. It stops a read only if the read adds to that resource, and the wait that follows holds up only such reads.
   Every read uses CPU and memory of the server, so these two stop every read that asks for its load. What else a read
@@ -2077,27 +2077,30 @@ share it wait.
   and the full lock investigation up to 940, on SQL Server 2019. Each count includes the source and load checks.
   The collector uses those measurements before starting a read. It defers all three under storage pressure.
   Once a query starts, it can read more pages than the test recorded. These tests do not cover elastic pools.
-- Both reads of the files of `system_health` were measured on SQL Server 2017, 2019, 2022 and 2025, also with thousands of
-  failures at once and beside other work. A read of the failures took up to 600 ms of CPU, on 2019, and a read of the
-  deadlocks up to 248 ms, on 2025. If every read cost that much, the failures would need 0.2 percent of one processor with
-  twelve reads an hour, and the deadlocks 0.4 percent with 60. Nobody has measured either on a Managed Instance, where both run.
+- Both reads of the files of `system_health` were measured on SQL Server 2017, 2019, 2022 and 2025, also with thousands
+  of failures at once and beside other work. A read of the failures took up to 600 ms of CPU, on 2019, and a read of the
+  deadlocks up to 248 ms, on 2025. On an overloaded server, a statement of the failures took up to 735 ms, on 2019, and
+  each read had its answer. If every read cost that much, the failures would need 0.2 percent of one processor with
+  twelve reads an hour, and the deadlocks 0.4 percent with 60. Nobody has measured either on a Managed Instance, where
+  both run.
 - The read of the jobs of SQL Server Agent was measured on 2017 and 2025, on a server with 500 jobs and 100,000 records of
   their history at most. One read took up to 610 ms of CPU, on 2025. If every read cost that much, it would need 0.2
   percent of one processor. The first one after a start read up to 7,372 pages, on 2019, and wrote up to 3,590 bytes of
   log, so the read waits while the server is short of either. It reserves no query memory, so it doesn't wait behind
   others that do. Nobody has measured it on a Managed Instance, where it runs too.
-- The read of the damaged pages was measured beside it, on a server that lists 1,000 of them at most. One read took up to
-  209 ms of CPU, on 2025, which is 0.023 percent of one processor with four reads an hour. The first one after a start read
-  up to 815 pages and wrote up to 2,494 bytes of log. What it says can be 15 minutes old, because that is how often it
-  runs.
+- The read of the damaged pages was measured beside it, on a server that lists 1,000 of them at most. One read took up
+  to 209 ms of CPU, on 2025, which is 0.023 percent of one processor with four reads an hour. The first one after a
+  start read up to 815 pages and wrote up to 2,494 bytes of log. It reserves 1 MiB of query memory, so it waits behind
+  others that need some. What it says can be 15 minutes old, because that is how often it runs.
 - Four more regular reads were measured on 2017 and 2025, on servers with up to 10,000 tables. Nobody has measured them
   on Azure. A read of the operational state took up to 536 ms of CPU the first time and 431 ms later. On an overloaded
-  server, where the collector doesn't ask, its statements took 1.7 seconds. It read up to 5,271 pages from disk the
-  first time. After a start, the first read of a very large database can reach its limit of a second for one statement.
-  Then the next one comes five minutes later. A read of the settings took up to 270 ms the first time and 15 ms later.
-  It reserves 5 MiB of query memory on 2025, so it waits behind others that need some. A read of what cleans up old row
-  versions took up to 96 ms, and one of the waits of a server up to 5 ms. These two write no log and reserve no query
-  memory.
+  server, where the collector doesn't ask, one of its statements took up to 2.2 seconds, on 2025. It read up to 5,271
+  pages from disk the first time. After a start, the first read of a very large database can reach its limit of a second
+  for one statement. Then the next one comes five minutes later. The read of the state of the whole server also goes out
+  while the server is overloaded. One of its statements took up to 1.1 seconds there, on 2025, and one of five reads had
+  no answer. A read of the settings took up to 270 ms the first time and 15 ms later. It reserves 5 MiB of query memory,
+  on each release from 2017 to 2025, so it waits behind others that need some. A read of what cleans up old row versions
+  took up to 96 ms, and one of the waits of a server up to 5 ms. These two write no log and reserve no query memory.
 - Eleven reads of the catalog were measured in the same way, and only the one of all objects is approved. It took up to
   363 ms of CPU with 10,000 tables, read no page from disk, wrote no log and reserved no query memory. With as many
   tables, one read of the tables, columns, statistics or indexes took 3.5 to 8.4 seconds, so these four keep counting as

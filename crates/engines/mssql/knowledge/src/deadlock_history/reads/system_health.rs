@@ -47,7 +47,7 @@ impl DeclaredRecipe for SystemHealthDeadlocks {
         cost: Cost::Measured(Uses {
             workers: AtMost(1),
             data_reads: AtMost(530),
-            log_writes: AtMost(1_520),
+            log_writes: AtMost(1_762),
             memory_grants: AtMost(0),
             at_high_cpu: None,
             at_busy_disk: None,
