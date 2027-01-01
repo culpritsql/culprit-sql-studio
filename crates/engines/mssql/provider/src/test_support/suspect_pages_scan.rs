@@ -87,6 +87,7 @@ pub async fn operational_scan_acquisition(
         pressure: None,
         plan_cache: None,
         tuning: None,
+        checked: vec![],
     };
     MssqlAcquisition {
         base,

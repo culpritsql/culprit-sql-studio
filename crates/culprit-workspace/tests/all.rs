@@ -9,6 +9,8 @@ use culprit_workspace::{fixture_admission, plan_io};
 mod advice_sql;
 mod analysis_evidence;
 mod check_analysis;
+#[cfg(all(feature = "evidence", feature = "mssql", feature = "sqlite"))]
+mod checked_reads;
 mod observed;
 
 #[cfg(feature = "adapter-conformance")]

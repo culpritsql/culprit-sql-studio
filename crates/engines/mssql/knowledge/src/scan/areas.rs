@@ -1,6 +1,7 @@
 //! A scan area owns its sources, evidence requirements and coverage outcomes.
 
 pub mod cache_summary;
+pub mod checked_reads;
 pub mod compiler_gateways;
 pub mod grants;
 pub mod index_operations;

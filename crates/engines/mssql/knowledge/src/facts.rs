@@ -9,7 +9,7 @@ use crate::operations::change_capture::history::RecordedChangeCaptureHistories;
 use crate::plan_cache::grants::StatementGrantSnapshot;
 use crate::plan_cache::memory::CacheEntryMemoryFocus;
 use crate::plan_cache::runtime::read::CachedRuntimeRead;
-use crate::reads::{every_read, facts_of_reads, scopes_of_reads, selections_of_reads};
+use crate::reads::{RowsOfReads, every_read, facts_of_reads, scopes_of_reads, selections_of_reads};
 use crate::request_work::original::MssqlCurrentRequestWorkObservation;
 use crate::request_work::page_waits::PageWaitSnapshot;
 use crate::request_work::page_waits::focus::{holders::PageTaskHolderFocus, writers::PageWaitWriterFocus};

@@ -1238,6 +1238,17 @@ server at one moment is a `point` read: its file, a `mod` line and its row are a
 capture of its own. [The Provider Roster](../crates/culprit-provider-roster/src/bindings/mysql/played.rs) plays every
 recording through the real driver, against a server that answers only what the recording says.
 
+A finding can need a read of its own. Then the file of the read holds its check too, and the row implements
+[`CheckedRow`](../crates/culprit-protocol/src/declared_reads/checked.rs): which source it is from, and which subject the
+finding names. In `READ_BY` the read says that a scan takes the row itself, with `CheckedRows::of`. A live scan then asks
+this read, and a saved capture brings the same rows, so the check sees no difference. All such reads of a scan share a
+short time. The coverage names each read that was stopped, and the rest of the scan stays. The source of the read is among
+those of the engine without another line. SQL Server and SQLite have this. The trials add such a finding to
+[SQL Server](../dev/finding_trial/trial.toml) and to [SQLite](../dev/finding_trial/sqlite/trial.toml) with six edits, all in
+the packages of the engine. [A test of Workspace](../crates/culprit-workspace/tests/checked_reads.rs) requires the same
+findings of a live scan and of a saved capture, for every such read in the tables. The
+[new engine trial](#extension-proof) runs it for every pull request with the two findings that the trials add.
+
 A read can also fill a dataset that `every_engine` has, such as the tables. Its row names the dataset instead of adding
 one. A dataset with a row in the table belongs to that read alone, and a recipe of another read for it doesn't compile.
 
@@ -2097,7 +2108,7 @@ Implemented provider coverage is indexed in [Engine parity](parity.md). The unim
   if it's missing there. Give the name of a shared check a row in
   [Core's table](../crates/culprit-core/src/analysis/checks/mod.rs): without the row Core doesn't compile. A shared check
   whose evidence some engines lack is declared `OptIn`: each engine that runs it lists it in its Knowledge crate's
-  `analysis_policy.rs`. Every check has a row in the
+  `analysis_policy.rs`. Every shared check has a row in the
   [table of engines](../crates/culprit-core/src/analysis/registry/tests.rs).
 - **A refine rule** selects evidence and an outcome before it applies state or renders prose. Register
   built-in policies in [Checks](../crates/culprit-checks/src/refine/mod.rs). Bind native behavior in
@@ -2217,7 +2228,8 @@ the Workspace registry to a report and to a shared copy. Beyond the engine's own
 binding, the trial permits one authored edit in shared files, the `engines.toml` entry. The generator updates
 registrations and manifest sections. The trial engine has one fact and no checks of its own.
 Run it with `python3 -B dev/new_engine_trial.py <scratch folder>`. It compiles Core and Workspace, and
-the Guards workflow runs it for every pull request.
+the Guards workflow runs it for every pull request. The scratch copy also has what the other trials
+add, such as the findings with a read of their own.
 
 An engine answers a group of related questions about its facts, or none of them, and the table of answers names the
 engines of each group. Every engine says which customer values its facts hold through

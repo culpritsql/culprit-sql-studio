@@ -9,6 +9,7 @@ use culprit_model::{Counter, snapshot::Environment};
 use culprit_model::{Result, ServerInfo, format, interactive::ResultSet, t};
 use culprit_protocol::CollectionBudget;
 use culprit_sqlite_knowledge::{
+    reads::READS,
     scan::{self, ScanSession, SqliteAcquisition},
     session::{FileSession, NativeRow, Session},
 };
@@ -70,6 +71,7 @@ pub(crate) fn acquire(
     let mut session = ScanFileSession { reader, path, operation, whole_file_left: Duration::ZERO };
     let acquisition = scan::acquire(
         &mut session,
+        READS,
         database_name(path),
         file.as_ref().map(|file| file.database.clone()),
         connection,
@@ -193,9 +195,17 @@ pub fn run(conn: &Connection, sql: &str, limit: usize) -> Result<ResultSet> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_model::{Capability, SourceState};
-    use culprit_sqlite_knowledge::evidence::SqliteFact;
-    use culprit_sqlite_knowledge::foreign_keys::{BROKEN_ROWS, BrokenForeignKey};
+    use culprit_model::{Capability, MeasurementScope, Source, SourceState};
+    use culprit_protocol::{
+        CollectionStop,
+        declared_reads::{CheckedRow, CheckedRows, ReadRow, Shared, Texts},
+    };
+    use culprit_sqlite_knowledge::{
+        catalog::sequences::Sequences,
+        evidence::SqliteFact,
+        foreign_keys::{BROKEN_ROWS, BrokenForeignKey},
+        reads::{DeclaredRead, SEQUENCE_SOURCE},
+    };
 
     #[test]
     fn interactive_results_share_row_and_byte_limits() {
@@ -277,6 +287,83 @@ mod tests {
         assert!(s.tables.iter().filter(|t| !t.is_virtual()).all(|t| t.rows == Some(0.0)));
     }
 
+    /// The file of a user for whom one read takes far too long.
+    struct Slow<'a>(ScanFileSession<'a>);
+
+    impl Slow<'_> {
+        fn asked(sql: &str) -> &str {
+            const NEVER_ENDS: &str =
+                "WITH RECURSIVE n(x) AS (VALUES(0) UNION ALL SELECT x+1 FROM n) SELECT count(*) FROM n";
+            if sql.ends_with("main.sqlite_sequence") { NEVER_ENDS } else { sql }
+        }
+    }
+
+    impl Session for Slow<'_> {
+        fn query(&mut self, sql: &str, parameters: &[&str]) -> Result<Vec<NativeRow>> {
+            self.0.query(Self::asked(sql), parameters)
+        }
+    }
+
+    impl FileSession for Slow<'_> {
+        fn wal_bytes(&self) -> Result<Counter> {
+            self.0.wal_bytes()
+        }
+    }
+
+    impl ScanSession for Slow<'_> {
+        fn allow_whole_file(&mut self, budget_ms: u32) {
+            self.0.allow_whole_file(budget_ms);
+        }
+        fn read_whole_file(&mut self, sql: &str, parameters: &[&str]) -> Result<Vec<NativeRow>> {
+            self.0.read_whole_file(Self::asked(sql), parameters)
+        }
+    }
+
+    struct LastRow;
+
+    impl ReadRow for LastRow {
+        const TEXTS: Texts<Self> = Texts::None;
+        const SHARED: Shared = Shared::Never;
+        const SCOPE: fn(&Self) -> MeasurementScope = |_| MeasurementScope::Database;
+        fn key(&self) -> Result<String> {
+            unreachable!("the read has no row")
+        }
+        fn is_valid(&self) -> bool {
+            unreachable!("the read has no row")
+        }
+    }
+
+    impl CheckedRow for LastRow {
+        const SOURCE: &'static Source =
+            &Source { name: SEQUENCE_SOURCE, reads: Source::BY_NAME, delivers: &[], needs: &[] };
+        fn subject_key(&self) -> String {
+            unreachable!("the read has no row")
+        }
+    }
+
+    #[test]
+    fn a_read_for_a_check_that_never_ends_costs_the_scan_only_its_own_rows() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE orders(id INTEGER PRIMARY KEY AUTOINCREMENT);").unwrap();
+        let guard = culprit_model::limits::OperationGuard::new(culprit_model::limits::OBSERVE_TIMEOUT).unwrap();
+        let (budget, path) = (CollectionBudget::upper_limits(), Path::new("demo.db"));
+        let mut reader = CatalogReader::with_connection(&mut conn, &budget, scan_accounting());
+        let operation = guard.handle();
+        reader.monitor_progress(move || operation.stopped()).unwrap();
+        let session = ScanFileSession { reader, path, operation: guard.handle(), whole_file_left: Duration::ZERO };
+        let mut read = <Sequences as DeclaredRead>::READ;
+        read.checked = Some(CheckedRows::of::<LastRow>());
+
+        let scan = scan::acquire(&mut Slow(session), &[read], "demo".into(), None, "demo".into(), Environment::Local);
+        let base = scan.unwrap().into_parts().0.into_fields();
+        assert!(base.tables.iter().any(|table| table.name == "orders") && !base.settings.is_empty());
+        let slow: Vec<_> = base.sources.iter().filter(|source| source.state == SourceState::Unavailable).collect();
+        let [slow] = &slow[..] else { panic!("{slow:?}") };
+        assert!(!guard.handle().stopped(), "whoever waits for the scan gets nothing once its own time is over");
+        assert_eq!(slow.source, SEQUENCE_SOURCE);
+        assert_eq!(slow.reason.as_ref().unwrap().text(), CollectionStop::TimedOut.error().message);
+    }
+
     fn broken_keys(conn: &mut Connection) -> (culprit_model::SnapshotBase, Vec<BrokenForeignKey>) {
         let guard = culprit_model::limits::OperationGuard::new(culprit_model::limits::OBSERVE_TIMEOUT).unwrap();
         let started = Instant::now();
@@ -290,7 +377,7 @@ mod tests {
             scan_accounting(),
         );
         let (base, facts) = read.unwrap().into_parts();
-        let keys = facts.into_iter().find_map(|fact| match fact {
+        let keys = facts.into_iter().find_map(|seen| match seen.fact {
             SqliteFact::BrokenForeignKeys(broken) => Some(broken.keys),
             _ => None,
         });

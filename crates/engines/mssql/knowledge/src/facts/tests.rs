@@ -4,6 +4,7 @@ use crate::{
     activity::MssqlActivityPoint,
     dataset::MssqlDataset,
     operations::queues::QueueKind,
+    reads::RowsOfReads,
     request_work::memory::ExecutionGrantState,
     test_support::{page_waits, request_memory},
 };

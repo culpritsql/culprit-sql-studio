@@ -1,11 +1,57 @@
 use culprit_model::{
-    Capability, UtcInstant,
+    Capability, Counter, UtcInstant,
     workload::{LoggedFailure, RequestEvidence},
 };
-use culprit_sqlite_knowledge::{evidence::SqliteFact, file::SqliteFileHealth, reads::WAL_FILE};
+use culprit_sqlite_knowledge::{
+    evidence::SqliteFact,
+    file::SqliteFileHealth,
+    reads::{READS, WAL_FILE},
+    session::{FileSession, NativeRow, Session},
+};
+use rusqlite::{Connection, types::Value};
 
-use super::{draft, fixture};
-use crate::{SnapshotDraft, source_id};
+use super::{CheckedRead, draft, fixture};
+use crate::{Observation, ObservationBody, SnapshotDraft, facts::EngineFact, source_id};
+
+/// A file in memory. Only the examples of the reads are in there.
+struct Example(Connection);
+
+impl Session for Example {
+    fn query(&mut self, sql: &str, parameters: &[&str]) -> culprit_model::Result<Vec<NativeRow>> {
+        let mut statement = self.0.prepare(sql).unwrap();
+        let width = statement.column_count();
+        let text = |value| match value {
+            Value::Null => None,
+            Value::Integer(value) => Some(value.to_string()),
+            Value::Real(value) => Some(value.to_string()),
+            Value::Text(value) => Some(value),
+            Value::Blob(_) => panic!("no read takes a BLOB: {sql}"),
+        };
+        let rows = statement.query_map(rusqlite::params_from_iter(parameters), |row| {
+            (0..width).map(|column| row.get(column).map(text)).collect()
+        });
+        Ok(rows.unwrap().map(Result::unwrap).collect())
+    }
+}
+
+impl FileSession for Example {
+    fn wal_bytes(&self) -> culprit_model::Result<Counter> {
+        Ok(Counter::new(0))
+    }
+}
+
+pub(super) fn checked_reads() -> Vec<CheckedRead> {
+    let checked = READS.iter().filter_map(|read| Some((read, read.checked?.source().name)));
+    let read = checked.map(|(read, source)| {
+        let mut file = Example(Connection::open_in_memory().unwrap());
+        file.0.execute_batch(read.dataset.example()).unwrap();
+        let seen = read.checked_rows(&mut file).unwrap().unwrap().into_iter();
+        let rows = seen
+            .map(|row| Observation::new(row.source, row.scope, ObservationBody::Engine(EngineFact::Sqlite(row.fact))));
+        (source, rows.collect())
+    });
+    read.collect()
+}
 
 pub(super) fn on_a_full_disk() -> SnapshotDraft {
     let fixture = fixture(&culprit_sqlite_portable::PROFILE).with(|fields| {

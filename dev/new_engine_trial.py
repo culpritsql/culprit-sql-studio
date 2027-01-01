@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Add a small engine to a scratch copy with a single registration in engines.toml.
+"""Add a small engine to a scratch copy with a single registration in engines.toml, and what the other trials add.
 
     python3 -B dev/new_engine_trial.py <scratch folder> [--offline]
 
 What Cargo compiled of others stays in `target/guards`, so a second run only builds Culprit's packages. The engine's own
 files are in `new_engine_trial/`, at the paths they get in the copy. Its test takes a scan through the registry to a
-report and to a shared copy. Only the test consumer and the binding can see the application unions.
+report and to a shared copy. Only the test consumer and the binding can see the application unions. The findings with a
+read of their own are in the copy too, and have to appear in a live scan and from a saved capture.
 """
 
 import argparse
@@ -60,8 +61,8 @@ def copy_policies(tree):
 def register(tree):
     original = (ROOT / ROSTER).read_text(encoding="utf-8")
     (tree / ROSTER).write_text(original + REGISTRATION, encoding="utf-8")
-    for generator in ("engine-roster.py", "dependency_page.py"):
-        subprocess.run([sys.executable, "-B", f"dev/{generator}", "--write"], cwd=tree, check=True)
+    for writer in ("shared_check_trial.py", "engine-roster.py", "dependency_page.py"):
+        subprocess.run([sys.executable, "-B", f"dev/{writer}", "--write"], cwd=tree, check=True)
 
 
 def main():
@@ -77,11 +78,11 @@ def main():
         shutil.copytree(ENGINE, tree, dirs_exist_ok=True)
         copy_policies(tree)
         register(tree)
-        done = subprocess.run(["cargo", "test", *flags, "-p", "culprit-seventh-trial", "--test", "scan"],
+        done = subprocess.run(["cargo", "test", *flags, "-p", "culprit-seventh-trial"],
                               cwd=tree, stdout=subprocess.PIPE, text=True, env=environment)
     print(done.stdout)
-    if done.returncode or "a_scan_of_the_new_engine" not in done.stdout:
-        sys.exit("The registered engine must complete a scan through Workspace and share its report.")
+    if done.returncode or not all(ran in done.stdout for ran in ("a_scan_of_the_new_engine", "a_check_says_the_same")):
+        sys.exit("The new engine must complete a scan and share its report, and each new finding must appear live and saved.")
     print("1 roster row")
 
 

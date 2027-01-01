@@ -19,14 +19,14 @@ mod pressure;
 mod readings;
 
 pub(crate) fn bind(input: MssqlAcquisition, options: &SnapshotOptions) -> Result<SnapshotAcquisition> {
-    let mut shared = SharedScan::from_readings(input.base, input.originals, input.followup_coverage);
+    let mut shared = SharedScan::from_readings(input.base, input.originals, input.followup_coverage)?;
     shared.base.runtime_populations = input.workloads.catalog;
     shared.apply_workload(input.workloads.requested, options)?;
     shared.finish(options).map(SnapshotAcquisition::from)
 }
 
 pub(crate) fn bind_populations(input: MssqlAcquisition, options: &SnapshotOptions) -> Result<PopulationAcquisition> {
-    let shared = SharedScan::from_readings(input.base, input.originals, input.followup_coverage);
+    let shared = SharedScan::from_readings(input.base, input.originals, input.followup_coverage)?;
     project_with_limit(shared, input.workloads, options, MAX_POPULATION_SNAPSHOT_BYTES)
 }
 
@@ -51,15 +51,19 @@ struct SharedScan {
 }
 
 impl SharedScan {
-    fn from_readings(mut base: SnapshotBaseFields, originals: MssqlScanOriginals, followup: Vec<Coverage>) -> Self {
+    fn from_readings(
+        mut base: SnapshotBaseFields,
+        originals: MssqlScanOriginals,
+        followup: Vec<Coverage>,
+    ) -> Result<Self> {
         let mut native = SnapshotNative::empty(base.server.engine.clone());
-        let storage = readings::attach(&mut native, &mut base, originals);
+        let storage = readings::attach(&mut native, &mut base, originals)?;
         let mut scan = Self { base, native };
         scan.apply_coverage(storage);
         for coverage in followup {
             scan.apply_coverage(coverage);
         }
-        scan
+        Ok(scan)
     }
 
     fn apply_coverage(&mut self, coverage: Coverage) {

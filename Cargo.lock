@@ -1178,6 +1178,7 @@ dependencies = [
  "culprit-yugabyte-portable",
  "flate2",
  "proc-macro2",
+ "rusqlite",
  "serde",
  "serde_json",
  "tokio",

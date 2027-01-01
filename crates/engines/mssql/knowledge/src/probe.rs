@@ -336,7 +336,7 @@ pub fn permission_hint() -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::{
         platform::{EngineEdition, ServiceObjective},
@@ -344,7 +344,7 @@ mod tests {
     };
     use culprit_model::coverage::HiddenRows;
 
-    fn probe_of(edition: i64, objective: Option<ServiceObjective>, database: bool, server: bool) -> Probe {
+    pub(crate) fn probe_of(edition: i64, objective: Option<ServiceObjective>, database: bool, server: bool) -> Probe {
         let capabilities = PlatformCapabilities {
             deployment: Deployment::from_observation(edition, None, false, None),
             edition: EngineEdition::from_native(edition).unwrap(),

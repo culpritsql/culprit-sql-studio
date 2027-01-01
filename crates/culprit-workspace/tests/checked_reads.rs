@@ -1,0 +1,224 @@
+//! A check that looks at the rows of a read as they are says the same about a live database and about a saved capture of it. Every
+//! such read of an engine's table is played both ways, so a new one needs no test here.
+use culprit_check_kit::{evidence::requirements::Requirement, own_checks::OwnChecks};
+use culprit_core::{
+    Finding, Observation,
+    evidence::{EvidenceCapture, ObjectRecoveryReader},
+    telemetry::{
+        ActivityObservation, CollectionDescription, CollectionRead, CollectionRequest, CollectionSelection,
+        RecipeSelector, TelemetryCollection, TelemetryRecord,
+    },
+};
+use culprit_evidence::{
+    analytical::{
+        evidence::{EvidenceFamily, EvidenceReadBudget, EvidenceReader},
+        indexes::ProjectionIndexes,
+    },
+    delivery::recovery::reopen,
+};
+use culprit_model::{
+    EngineId, ErrorCode, Result, Severity, Source, check_evidence::CheckStatus, coverage::SourceState,
+    derived_diagnosis::DerivedDisplayContext, snapshot_options::SnapshotOptions,
+};
+use culprit_mssql::reads::Example;
+use culprit_mssql_provider::native_test_support::scripted::recorded::{Needed, provider, scanned};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, connection::ConnectionSpec};
+use culprit_provider_roster::mssql::test_support::bind;
+use culprit_sqlite_knowledge::{evidence::SqliteFact, reads::READS};
+use culprit_workspace::{
+    ChecksSynthesizer, Provider, TelemetryRequest,
+    fixture_admission::{ReadOnlyFixture, analyze_fixture},
+    registry,
+};
+use std::sync::Arc;
+
+type MssqlFact = culprit_mssql::facts::MssqlFact<ActivityObservation, CollectionDescription, Observation>;
+
+/// What a check said to a reader. Only the place of the row differs between a scan and a saved capture.
+#[derive(Debug, PartialEq)]
+struct Said {
+    status: CheckStatus,
+    findings: Vec<(String, String, String, Severity)>,
+}
+
+impl Said {
+    fn of<'a>(
+        check: &str,
+        mut statuses: impl Iterator<Item = (&'a str, CheckStatus)>,
+        findings: impl Iterator<Item = &'a Finding>,
+    ) -> Self {
+        let (_, status) = statuses.find(|(id, _)| *id == check).unwrap_or_else(|| panic!("nobody ran {check}"));
+        let found = findings.filter(|finding| finding.check == check);
+        let said = found.map(|one| (one.id.to_string(), one.title.clone(), one.summary.clone(), one.severity));
+        Self { status, findings: said.collect() }
+    }
+
+    fn found_something(&self) -> bool {
+        self.status == CheckStatus::Findings && !self.findings.is_empty()
+    }
+
+    /// Nothing was found, and the check says that it looked.
+    fn found_nothing(&self) -> bool {
+        self.status == CheckStatus::Assessed && self.findings.is_empty()
+    }
+
+    /// Nothing was found, and nobody says that nothing is there.
+    fn is_unknown(&self) -> bool {
+        matches!(self.status, CheckStatus::InsufficientEvidence | CheckStatus::Unavailable) && self.findings.is_empty()
+    }
+}
+
+/// A read and one of the checks that look at its rows.
+struct Looked {
+    engine: EngineId,
+    recipe: &'static str,
+    source: &'static Source,
+    check: &'static str,
+}
+
+/// Each check of the engine that names this source as what it needs.
+fn looked<Fact: OwnChecks>(engine: EngineId, recipe: &'static str, source: &'static Source) -> Vec<Looked> {
+    let needs =
+        |requirement: &Requirement<'_>| matches!(requirement, Requirement::Source(name) if *name == source.name);
+    let own = Fact::CHECKS.iter().filter(|own| own.declaration.requires.iter().any(needs));
+    let checks: Vec<_> = own.map(|own| own.declaration.id.as_str()).collect();
+    assert!(!checks.is_empty(), "{recipe}: a scan asks it, and no check needs its source");
+    checks.into_iter().map(|check| Looked { engine: engine.clone(), recipe, source, check }).collect()
+}
+
+impl Looked {
+    /// From a scan of the database, with the end of the source.
+    async fn live(&self, provider: &dyn Provider) -> (Said, SourceState) {
+        let options = SnapshotOptions { plans: 0, top_queries: 1, ..Default::default() };
+        let roster = culprit_portable_roster::builtin_roster();
+        let acquired = provider.acquire("fixture", &options).await.unwrap();
+        let scan = acquired.compose(roster.require(&self.engine).unwrap(), &roster).unwrap();
+        let ends: Vec<_> = scan.sources.iter().filter(|ended| ended.source == self.source.name).collect();
+        let [end] = &ends[..] else { panic!("the scan says once how {} ended", self.source.name) };
+        let state = end.state;
+        let report = analyze_fixture(scan);
+        let statuses = report.assessments.iter().map(|assessed| (assessed.check.as_str(), assessed.status));
+        (Said::of(self.check, statuses, report.findings.iter()), state)
+    }
+
+    /// From what a collector saves. An error if it gets no capture at all.
+    async fn saved(&self, provider: &dyn Provider, subject: CollectionSubject) -> Result<Said> {
+        let (source, rows) = self.captured(provider, subject).await?;
+        let snapshot = source.observation.snapshot().unwrap().clone();
+        let capture = seal_between(source, rows, &snapshot.observed_from, &snapshot.observed_until).await;
+        let (pipeline, roster) =
+            (culprit_core::analysis::Pipeline::builtin(), culprit_portable_roster::builtin_roster());
+        let checks = ChecksSynthesizer::new_in(Arc::new(pipeline), "all-checks", Arc::new(roster)).unwrap();
+        let shown =
+            DerivedDisplayContext { connection_alias: "fixture".into(), environment: None, database_name: None };
+        let output = checks.synthesize_captures(&capture, &[], &snapshot.observed_until, &shown)?;
+        output.validate()?;
+        // Each finding leads to the saved row that it rests on.
+        assert!(output.findings.iter().all(|found| !found.inputs.is_empty()), "{}", self.recipe);
+        let evaluations = &output.description.finding_evaluations;
+        let statuses = evaluations.checks.iter().map(|ran| (ran.check.as_str(), ran.status));
+        Ok(Said::of(self.check, statuses, output.findings.iter().map(|found| &found.finding)))
+    }
+
+    async fn captured(
+        &self,
+        provider: &dyn Provider,
+        subject: CollectionSubject,
+    ) -> Result<(CollectionDescription, Vec<TelemetryRecord>)> {
+        let recipes = registry::registration(self.engine.clone()).unwrap().telemetry_recipes().to_vec();
+        let recipe = recipes.iter().find(|recipe| recipe.id == self.recipe).unwrap();
+        let RecipeSelector::Collection(TelemetryCollection::Snapshot(dataset)) = recipe.selector else {
+            panic!("{} is no snapshot", self.recipe)
+        };
+        let selection = CollectionSelection::plain_snapshot(dataset);
+        let budget = CollectionBudget::default().intersection(&recipe.budget);
+        let request = CollectionRequest { subject, selection, budget };
+        let mut source = provider.as_telemetry().unwrap().telemetry_source(TelemetryRequest::Ordinary(&request))?;
+        let description = source.describe().await?;
+        let CollectionRead::Page { records, next_cursor: None } = source.read_page(dataset.stream(), None).await?
+        else {
+            panic!("{} has one page", self.recipe)
+        };
+        let completed = description.completed(source.finish().await?)?.expect("nothing stopped the read");
+        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+        Ok((completed, records))
+    }
+}
+
+/// The capture after its whole way through the archive.
+async fn seal_between(
+    source: CollectionDescription,
+    records: Vec<TelemetryRecord>,
+    from: &str,
+    until: &str,
+) -> EvidenceCapture {
+    let streams = source.observation.collection().streams();
+    let families: Vec<_> = streams.iter().filter_map(|stream| EvidenceFamily::from_stream(*stream)).collect();
+    let fixture = ReadOnlyFixture::capture_at(source, records, 1, from, until).await;
+    let transport = fixture.transport();
+    let recovery = ObjectRecoveryReader::open(transport.clone(), fixture.contract).await.unwrap();
+    let range = reopen(&recovery, &fixture.manifest.range_id).await.unwrap();
+    let reader = EvidenceReader::new(fixture.store, Arc::new(ProjectionIndexes::new(transport)));
+    reader.read_capture(&range, &families, EvidenceReadBudget::default(), None).await.unwrap()
+}
+
+#[tokio::test]
+async fn a_check_says_the_same_about_a_live_sql_server_and_about_a_saved_capture_of_it() {
+    for example in &Example::all() {
+        for looked in looked::<MssqlFact>(engine_ids::MSSQL, example.read.id, example.source) {
+            for server in &example.servers {
+                let on = format!("{} on {:?}", looked.check, server.product);
+                let (now, state) = looked.live(&*bind(scanned(server, None))).await;
+                assert!(now.found_something() && state == SourceState::Collected, "{on}: {state:?}, {now:?}");
+                let later = looked.saved(&*bind(provider(server, None).0), server.subject.clone()).await;
+                assert_eq!(now, later.unwrap(), "{on}");
+
+                let lacks = server.rights(example.read);
+                assert!(!lacks.is_empty(), "{on}: which right does it need?");
+                for lacks in &lacks {
+                    let on = format!("{on} without {lacks:?}");
+                    let (now, state) = looked.live(&*bind(scanned(server, Some(lacks)))).await;
+                    assert!(now.is_unknown() && state == SourceState::Unavailable, "{on}: {state:?}, {now:?}");
+                    // Without the right to prove whose rows these are, a collector saves no capture that a check could read.
+                    match looked.saved(&*bind(provider(server, Some(lacks)).0), server.subject.clone()).await {
+                        Ok(later) => assert!(later.is_unknown(), "{on}: {later:?}"),
+                        Err(error) => {
+                            assert!(matches!(lacks.needed, Needed::ByTheProof), "{on}: {error:?}");
+                            assert_eq!(error.code, ErrorCode::PermissionDenied, "{on}: {error:?}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_check_says_the_same_about_a_file_and_about_a_saved_capture_of_it() {
+    let scratch = tempfile::tempdir().unwrap();
+    let file = |name: &str, contents: &str| {
+        let path = scratch.path().join(name);
+        rusqlite::Connection::open(&path).unwrap().execute_batch(contents).unwrap();
+        registry::provider(&ConnectionSpec {
+            engine: Some(engine_ids::SQLITE),
+            database: Some(path.to_string_lossy().into()),
+            ..Default::default()
+        })
+        .unwrap()
+    };
+    for (read, source) in READS.iter().filter_map(|read| Some((read, read.checked?.source()))) {
+        for looked in looked::<SqliteFact>(engine_ids::SQLITE, read.id, source) {
+            let example = file(&format!("{}.sqlite", looked.check), read.dataset.example());
+            let (now, state) = looked.live(&*example).await;
+            assert!(now.found_something() && state == SourceState::Collected, "{}: {state:?}, {now:?}", looked.check);
+            assert_eq!(now, looked.saved(&*example, CollectionSubject::Database).await.unwrap(), "{}", looked.check);
+
+            let healthy =
+                file(&format!("{}-healthy.sqlite", looked.check), "CREATE TABLE orders(id INTEGER PRIMARY KEY);");
+            let (now, _) = looked.live(&*healthy).await;
+            assert!(now.found_nothing(), "{}: {now:?}", looked.check);
+            assert_eq!(now, looked.saved(&*healthy, CollectionSubject::Database).await.unwrap(), "{}", looked.check);
+        }
+    }
+}

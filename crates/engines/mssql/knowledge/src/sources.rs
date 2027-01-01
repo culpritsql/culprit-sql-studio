@@ -3,9 +3,12 @@
 //! locked with why (a permission error says so, with the grant this login needs). A source without capabilities adds
 //! detail some checks use; without it those checks say less, never something wrong.
 
-use crate::{read_sources, rights};
+use crate::{read_sources, reads::CHECKED, rights};
 use culprit_model::{Capability, Coverage, Error, ErrorCode, Source, i18n::Message};
-use culprit_protocol::scan_sources::{ArchiveSources, OptionalSources, ScanSources};
+use culprit_protocol::{
+    declared_reads::{count_with_checked, with_checked},
+    scan_sources::{ArchiveSources, OptionalSources, ScanSources},
+};
 pub const MANAGED_INSTANCE_RESOURCES: Source = read_sources::resources::MANAGED_INSTANCE_RESOURCES.delivering(&[]);
 pub const BACKUP_HISTORY: Source = read_sources::resources::BACKUP_HISTORY.delivering(&[]);
 pub const TABLE_MEMORY: Source = read_sources::resources::TABLE_MEMORY.delivering(&[]);
@@ -206,8 +209,10 @@ pub const GEO_REPLICATION_LINKS: Source = read_sources::replication::GEO_REPLICA
 
 pub const SCHEMA: &[Source] = &[TABLES, INDEXES, COLUMNS, FOREIGN_KEYS, STATISTICS, CONSTRAINTS, MISSING_INDEXES];
 
-/// Every source above, for listings (`culprit sources`).
-pub const ALL: &[Source] = &[
+/// Every source, for listings (`culprit sources`): those above, and those of the reads whose rows a check looks at.
+pub const ALL: &[Source] = &with_checked::<{ count_with_checked(SCANNED, CHECKED) }>(SCANNED, CHECKED);
+
+const SCANNED: &[Source] = &[
     MANAGED_INSTANCE_RESOURCES,
     BACKUP_HISTORY,
     COLUMNSTORE_ROWGROUPS,

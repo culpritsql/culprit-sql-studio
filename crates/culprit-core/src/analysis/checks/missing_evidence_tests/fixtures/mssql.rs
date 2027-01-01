@@ -23,6 +23,7 @@ use culprit_mssql::{
     },
     plan_capture::cache::CACHED_RUNTIME_READ_SOURCE,
     read_sources::query_store::PLAN_CACHE,
+    reads::Example,
     snapshot_facts::MssqlSnapshotFacts,
     suspect_pages::{
         PageDamage, READ as SUSPECT_PAGES_READ, SuspectPage, SuspectPageRow, SuspectPagesRead, SuspectPagesScope,
@@ -33,9 +34,11 @@ use culprit_mssql::{
 use culprit_protocol::{CapturedReadFields, CollectionDescriptionFields, ObservationFrame, SourcePartition};
 use serde_json::json;
 
-use super::{draft, fixture, forgotten_transaction, of_the_server, sequence};
+use super::{CheckedRead, draft, fixture, forgotten_transaction, of_the_server, sequence};
 use crate::{
-    SnapshotDraft, source_id,
+    Observation, ObservationBody, SnapshotDraft,
+    facts::{EngineFact, MssqlFact},
+    source_id,
     telemetry::{
         CachedRuntimeRead, CollectionDescription, NativeDataset, SnapshotDataset, SourceObservation,
         StateSnapshotDescription,
@@ -169,6 +172,19 @@ fn space(kind: FileKind, name: &str, used_bytes: f64, reuse_wait: Option<&str>) 
         limit_bytes: None,
         reuse_wait: reuse_wait.map(str::to_owned),
     }
+}
+
+pub(super) fn checked_reads() -> Vec<CheckedRead> {
+    let examples = Example::all().into_iter();
+    let read = examples.map(|example| {
+        let seen = example.rows.into_iter().map(|row| row.observed::<_, _, _, _>().unwrap());
+        let rows = seen.map(|row| {
+            let fact: MssqlFact = row.fact;
+            Observation::new(row.source, row.scope, ObservationBody::Engine(EngineFact::Mssql(fact)))
+        });
+        (example.source.name, rows.collect())
+    });
+    read.collect()
 }
 
 /// Nobody checks it, backs it up or watches its files.

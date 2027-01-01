@@ -1,6 +1,7 @@
 //! What a scan records about each source, whatever the login may read.
 use super::*;
 use crate::{
+    capture_recipes::CaptureRead,
     catalog::reads::settings::fixture::{identity, options},
     query_store::reads::reader::Reader,
     row::{NativeRow, Val, replace},
@@ -52,6 +53,9 @@ impl ScanSessions for Refusing {
     fn open(&self, _: CollectionBudget) -> RefusedRead {
         RefusedRead::default()
     }
+    fn declared(&self, _: &CaptureRead, _: &CollectionBudget) -> Result<(RefusedRead, CollectionBudget)> {
+        Ok((RefusedRead::default(), CollectionBudget::default()))
+    }
     fn endpoint(&self) -> (&str, u16) {
         ("db.example", 1433)
     }
@@ -88,7 +92,8 @@ async fn recorded(edition: i64, server_state: Val) -> Recorded {
     let scan = request.bind(&Refusing, probe);
     let (workloads, schema) = (scan.workloads().await.unwrap(), scan.schema().await.unwrap());
     let (server, resources) = (scan.server().await.unwrap(), scan.resources().await.unwrap());
-    let read = scan.finish(workloads, schema, server, resources).await.unwrap();
+    let checked = scan.checked_reads().await;
+    let read = scan.finish(workloads, schema, server, resources, checked).await.unwrap();
     let mut coverage = read.workloads.requested.coverage;
     coverage.merge(read.originals.storage.coverage);
     read.followup_coverage.into_iter().for_each(|part| coverage.merge(part));
