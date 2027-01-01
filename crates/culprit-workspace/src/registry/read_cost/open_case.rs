@@ -68,7 +68,7 @@ pub(super) async fn question<'a>(
 ) -> Result<CaseQuestion> {
     let polls: Vec<_> = openers.filter_map(|recipe| Poll::of(recipe, subject, settings)).collect();
     assert!(!polls.is_empty(), "no scheduled read opens a case that asks for {}", wanted.id);
-    let (mut captures, mut seen) = (OwnedCaptures::new()?, BTreeMap::new());
+    let (mut captures, mut seen) = (OwnedCaptures::new()?.also_without_accounts(), BTreeMap::new());
     for number in 0..settings.case_polls {
         if number > 0 {
             // The slowest one has to have its turn too.

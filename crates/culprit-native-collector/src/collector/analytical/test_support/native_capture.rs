@@ -37,6 +37,7 @@ pub struct OwnedCaptures {
     outbox: Outbox,
     _directory: tempfile::TempDir,
     gate: SourceGate,
+    may_lack_accounts: bool,
 }
 
 pub struct Captured {
@@ -64,7 +65,12 @@ impl OwnedCaptures {
             &directory.path().join("outbox"),
             OutboxLimits::default(),
         )?;
-        Ok(Self { outbox, _directory: directory, gate: SourceGate::default() })
+        Ok(Self { outbox, _directory: directory, gate: SourceGate::default(), may_lack_accounts: false })
+    }
+
+    /// Also take the captures of a driver that doesn't count its own work. Then only the server knows what they cost.
+    pub fn also_without_accounts(self) -> Self {
+        Self { may_lack_accounts: true, ..self }
     }
 
     pub fn delivery(&self) -> crate::collector::outbox::OutboxDelivery {
@@ -181,13 +187,17 @@ impl OwnedCaptures {
                 tell_load(&error, manifest.read_metrics.as_ref().map_or(&[], |metrics| &metrics.measured_loads.high));
                 return Err(error);
             }
-            let metrics = manifest.read_metrics.as_ref().ok_or_else(|| invalid("native source accounting absent"))?;
-            if !metrics.is_valid()
-                || metrics.has_unconfirmed_work()
-                || metrics.untracked_tasks != 0
-                || metrics.templates.iter().map(|task| task.completed_tasks).sum::<u32>() != manifest.source_queries
-            {
-                return Err(invalid("native source work was not completely accounted and settled"));
+            let is_settled = |metrics: &ReadWorkMetrics| {
+                metrics.is_valid()
+                    && !metrics.has_unconfirmed_work()
+                    && metrics.untracked_tasks == 0
+                    && metrics.templates.iter().map(|task| task.completed_tasks).sum::<u32>() == manifest.source_queries
+            };
+            match &manifest.read_metrics {
+                Some(metrics) if is_settled(metrics) => {}
+                Some(_) => return Err(invalid("native source work was not completely accounted and settled")),
+                None if self.may_lack_accounts => {}
+                None => return Err(invalid("native source accounting absent")),
             }
             lease.finish().await?;
             // The immutable original is the verified persisted representation. Native elapsed-time floats can
@@ -340,7 +350,18 @@ impl Captured {
                     Some(TelemetryRecord::Activity(original)) => incident.plan_focus(source, original, reference)?,
                     _ => continue,
                 },
-                QuestionStart::WholePoll(_) | QuestionStart::LaterRow(_) | QuestionStart::Record(_) => continue,
+                // A log names the run, and the record of this run is asked for.
+                QuestionStart::Record(reference) => match row(reference) {
+                    Some(row) => match RecordedExecutionFocus::from_record(source, row, reference) {
+                        Some(focus) => {
+                            let focus = DiagnosticFocus::RecordedExecution { focus: Box::new(focus) };
+                            DiagnosticFocusPlan::Ready(Box::new(focus))
+                        }
+                        None => continue,
+                    },
+                    None => continue,
+                },
+                QuestionStart::WholePoll(_) | QuestionStart::LaterRow(_) => continue,
             };
             if let DiagnosticFocusPlan::Ready(focus) = plan
                 && let Some(selection) = focus.activity_selection()

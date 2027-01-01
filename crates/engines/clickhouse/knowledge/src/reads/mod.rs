@@ -33,7 +33,7 @@ pub use parameters::{
 pub use query_log::{ComparedPeriods, FamilyPeriods, HISTORY_WORDING};
 pub use reach::{Effort, Reach};
 pub use recipes::{
-    Availability, DECLARED_READS, HISTORY_MINUTES, IDENTITY_READS, MAX_ROWS_PER_SOURCE, Recipe, RecipeKind,
+    Availability, Cost, DECLARED_READS, HISTORY_MINUTES, IDENTITY_READS, MAX_ROWS_PER_SOURCE, Recipe, RecipeKind,
     SCAN_SOURCES, recipes, scan_health_reads,
 };
 pub use recorded::{

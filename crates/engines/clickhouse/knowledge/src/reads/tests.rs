@@ -16,6 +16,7 @@ use crate::health;
 use culprit_model::reports::dashboard::TileStatus;
 
 mod acquisition;
+mod measured_cost;
 
 const FROM: &str = "2026-01-02T03:04:00.000000Z";
 const UNTIL: &str = "2026-01-02T03:04:02.000000Z";

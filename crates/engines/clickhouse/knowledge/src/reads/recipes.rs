@@ -29,11 +29,21 @@ const RECIPES: &[RecipeKind] = &[
     RecipeKind::NodeHealth,
 ];
 
+/// Whether anybody can look up what a recipe costs its server. The collector approves all of them itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cost {
+    /// `measured_cost/` has the numbers, and no statement took longer there than it may.
+    Measured,
+    /// It was approved before anybody asked for that. With the reason. `dev/budgets.py` counts these, and they only get fewer.
+    ApprovedUnmeasured(&'static str),
+}
+
 pub struct Recipe {
     pub kind: RecipeKind,
     pub id: &'static str,
     pub version: u32,
     pub budget: CollectionBudget,
+    pub cost: Cost,
     /// What the login needs. A refusal names it.
     pub rights: &'static [DeclaredRight],
 }
@@ -92,18 +102,22 @@ pub fn scan_health_reads() -> impl ExactSizeIterator<Item = &'static Read> {
 pub fn recipes() -> impl ExactSizeIterator<Item = Recipe> {
     RECIPES.iter().map(|&kind| {
         let mut budget = CollectionBudget::default();
-        let (id, version, rights) = match kind {
+        let (id, version, cost, rights) = match kind {
             RecipeKind::Operational => {
                 let health_reads = READS.iter().filter(|read| health_order(read).is_some()).count();
                 budget.max_snapshot_rows = MAX_ROWS_PER_SOURCE * health_reads as u32;
-                ("clickhouse.operational", 8, rights::HEALTH)
+                let cost = Cost::ApprovedUnmeasured(
+                    "on a large server its list of statements took 0.5 to 0.6 seconds alone and up to 1.5 beside load. \
+                     A poll every five minutes needed 1.1 to 2.4 seconds of processor time there",
+                );
+                ("clickhouse.operational", 8, cost, rights::HEALTH)
             }
             RecipeKind::RecordedExecution => {
                 // With the default of a minute, no collector would find room for this between two polls.
                 budget.total_timeout_ms = 15_000;
                 budget.max_queries = IDENTITY_READS + 5;
                 budget.max_snapshot_rows = 1 + 2 * MAX_ROWS_PER_SOURCE + super::MAX_RETENTION_PARTS;
-                ("clickhouse.recorded-execution", 7, rights::RECORDED_EXECUTION)
+                ("clickhouse.recorded-execution", 7, Cost::Measured, rights::RECORDED_EXECUTION)
             }
             RecipeKind::Activity => {
                 // Within the limits of a poll that looks for incidents each minute.
@@ -111,7 +125,7 @@ pub fn recipes() -> impl ExactSizeIterator<Item = Recipe> {
                 budget.total_timeout_ms = 5_000;
                 budget.max_queries = IDENTITY_READS + 2;
                 budget.max_snapshot_rows = MOST_SESSIONS;
-                ("clickhouse.activity", 1, rights::PROCESSES)
+                ("clickhouse.activity", 1, Cost::Measured, rights::PROCESSES)
             }
             RecipeKind::CurrentRequestWork => {
                 // The same read as the poll, for one request.
@@ -119,17 +133,17 @@ pub fn recipes() -> impl ExactSizeIterator<Item = Recipe> {
                 budget.total_timeout_ms = 5_000;
                 budget.max_queries = IDENTITY_READS + 1;
                 budget.max_snapshot_rows = 1;
-                ("clickhouse.current-request-work", 1, rights::PROCESSES)
+                ("clickhouse.current-request-work", 1, Cost::Measured, rights::PROCESSES)
             }
             RecipeKind::NodeHealth => {
                 // In a trouble also the statements that ended and those that run. The log can need a second, shorter try.
                 budget.max_queries = IDENTITY_READS + 5;
                 budget.max_snapshot_rows =
                     HISTORY_MINUTES + 4 + NodeStatements::READ.row_limit + RunningStatements::READ.row_limit;
-                ("clickhouse.node-health", 3, rights::NODE_HEALTH)
+                ("clickhouse.node-health", 3, Cost::Measured, rights::NODE_HEALTH)
             }
         };
-        Recipe { kind, id, version, budget, rights }
+        Recipe { kind, id, version, budget, cost, rights }
     })
 }
 

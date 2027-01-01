@@ -479,7 +479,7 @@ class Record:
         self.path.write_text(text + "\n")
 
 
-def record(result, path):
+def record(result, path, *, worst=worst):
     """Put the numbers of a run in place of the recorded ones. Returns the reads that weren't recorded, because a run had no answer."""
     kept, without_answer = Record(path), []
     for size, measured in result["sizes"].items():
