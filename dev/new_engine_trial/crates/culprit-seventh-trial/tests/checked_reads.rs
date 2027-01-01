@@ -12,5 +12,6 @@ fn every_engine_of_that_test_has_such_a_read() {
     assert!(!culprit_mssql::reads::Example::all().is_empty());
     let mut of_mysql = culprit_mysql_knowledge::reads::InstanceRead::ALL.iter();
     assert!(of_mysql.any(|read| read.declared().checked.is_some()));
+    assert!(culprit_postgres_knowledge::reads::checked::checked_reads().next().is_some());
     assert!(culprit_sqlite_knowledge::reads::READS.iter().any(|read| read.checked.is_some()));
 }
