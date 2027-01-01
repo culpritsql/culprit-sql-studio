@@ -593,13 +593,14 @@ fn generated_ui_source_maps_only_contain_canonical_ids() {
 }
 
 #[test]
-fn each_provider_source_has_its_own_description_key() {
+fn each_provider_source_has_its_own_description() {
     let roster = culprit_portable_roster::builtin_roster();
     for owner in roster.engines() {
         let engine = owner.id();
-        let mut keys = std::collections::BTreeSet::new();
+        let mut descriptions = std::collections::BTreeSet::new();
         for source in culprit_workspace::registry::sources(engine.clone()) {
-            assert!(keys.insert(source.reads), "{engine:?} reuses {} for {}", source.reads, source.name);
+            let description = source.description();
+            assert!(descriptions.insert(description.clone()), "{engine:?} reuses {description:?} for {}", source.name);
         }
     }
 }

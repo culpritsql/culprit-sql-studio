@@ -190,11 +190,18 @@ impl Source {
         delivers: &[],
         needs: &[],
     };
+    /// What [`Self::reads`] is for a source whose name already says what it reads. Every language says it with that name, so
+    /// such a source needs no message of its own.
+    pub const BY_NAME: crate::i18n::CatalogKey<'static> = crate::catalog_key!("model.source.by_name");
+
     pub fn description(&self) -> String {
-        crate::i18n::t(self.reads, &[])
+        self.reads_message().render()
     }
 
     fn reads_message(&self) -> crate::i18n::Message {
+        if self.reads == Self::BY_NAME {
+            return crate::message!("model.source.by_name", source = crate::i18n::MessageValue::name(self.name));
+        }
         crate::i18n::Message::catalog(self.reads, &[])
     }
 

@@ -6685,6 +6685,7 @@
   "model.session_action.production": "Session signals are disabled on production connections.",
   "model.session_action.signal_failed": "The database did not confirm the session signal. Refresh Live to check its state.",
   "model.session_action.unavailable": "Culprit could not verify the native session identity needed for this action.",
+  "model.source.by_name": "the rows of {source}",
   "model.source.closed": "This login lacks {right}. Without it, these can't be read in full: {reads}. The rest of the scan doesn't need it.",
   "model.source.closed_unknown": "The server refused this login a part of the scan. These can't be read in full: {reads}.",
   "model.source.no_permission_to_read": "This login lacks the permission to read {reads}.",
