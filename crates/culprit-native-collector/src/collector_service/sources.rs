@@ -83,7 +83,7 @@ pub(super) async fn activate<H: SourceHost>(
     let (state, shard) = (run.config.state.join(FLEET_STATE), run.config.shard.clone());
     let saved = host.workers().run(move || saved_inventory(&state, &shard)).await?;
     let enrollment = monitoring::Enrollment::resolve_knowing(&host, run.config, monitoring::Known { unusable, saved })?;
-    enrollment.file_feeds.restore(&mut recovered.outbox, store, run.cancellation).await?;
+    recovered.outbox.restore_file_feeds(store).await?;
     enable_collection(run, &enrollment, recovered).await?;
     if run.cancellation.is_cancelled() {
         return Ok(None);

@@ -994,6 +994,8 @@ async fn crash_child() {
     }
     if phase == "active" {
         lease.source_started().await.unwrap();
+        // It dies while it reads a server's log through the connection.
+        assert!(lease.log_positions().go_on(&digest(b"log")).await.unwrap().is_none());
         std::process::exit(73);
     }
     let manifest = sealed(&mut lease).await;
@@ -1075,6 +1077,9 @@ async fn process_death_at_each_commit_boundary_recovers_without_a_source_read() 
         }
         let next = complete(&mut outbox).await;
         assert_eq!(next.capture.revision.unwrap().owner_epoch, "2");
+        let lease = outbox.reserve("fixture", &request()).await.unwrap();
+        let position = lease.log_positions().go_on(&digest(b"log")).await;
+        assert!(position.unwrap().is_none(), "the log still belongs to the read that died");
     }
 }
 
