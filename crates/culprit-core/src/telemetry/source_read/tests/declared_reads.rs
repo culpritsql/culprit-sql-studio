@@ -107,7 +107,7 @@ fn questions(engine: &EngineId) -> Questions {
         engine if *engine == MSSQL => culprit_mssql::capture_recipes::DECLARED_READS.questions,
         engine if *engine == POSTGRES => culprit_postgres_knowledge::reads::recipes::DECLARED_READS.questions,
         engine if *engine == MYSQL => culprit_mysql_knowledge::reads::capture::recipes::DECLARED_READS.questions,
-        engine if *engine == YUGABYTE => culprit_yugabyte_knowledge::reads::recipes::DECLARED_READS.questions,
+        engine if *engine == YUGABYTE => culprit_yugabyte_knowledge::reads::DECLARED_READS.questions,
         engine if *engine == CLICKHOUSE => culprit_clickhouse_knowledge::reads::DECLARED_READS.questions,
         other => panic!("{other:?} has incidents, so its questions belong here"),
     }

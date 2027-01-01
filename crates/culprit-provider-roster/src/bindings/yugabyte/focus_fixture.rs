@@ -25,12 +25,8 @@ pub(crate) fn row(fields: &[(&str, Option<&str>)]) -> Row {
     Row::from_fields(fields.iter().map(|(name, value)| ((*name).into(), value.map(str::to_owned))))
 }
 pub(crate) fn metadata(started: &str) -> Row {
-    metadata_of("2025.2.0.0", started, None)
-}
-/// `statements` is the schema that the extension with the statement counters is in.
-pub(crate) fn metadata_of(release: &str, started: &str, statements: Option<&str>) -> Row {
     row(&[
-        ("version", Some(&format!("PostgreSQL 15.2-YB-{release}"))),
+        ("version", Some("PostgreSQL 15.2-YB-2025.2.0.0")),
         ("compatibility", Some("150002")),
         ("database", Some("shop")),
         ("oid", Some("16384")),
@@ -38,7 +34,7 @@ pub(crate) fn metadata_of(release: &str, started: &str, statements: Option<&str>
         ("started", Some(started)),
         ("global_views", Some("on")),
         ("cluster_statements", Some("t")),
-        ("statement_schema", statements),
+        ("statement_schema", None),
         ("statement_info", Some("f")),
         ("metrics", Some("off")),
         ("rpc_metrics", Some("off")),

@@ -14,7 +14,7 @@ use std::collections::BTreeSet;
 
 const MAX_RECORDS: usize = 1000;
 
-pub(super) async fn collect(
+pub(crate) async fn collect(
     driver: &impl super::ScanDriver,
     session: &mut impl NoticeRead,
     probe: &Probe,

@@ -1,8 +1,9 @@
 //! The approval of a read that the collector starts by itself, kept as long as its session.
+use culprit_model::releases::Releases;
 use culprit_pgwire_host::{Connector, ReadSession};
 use culprit_protocol::{CollectionBudget, text_query::ReadBinding};
 use culprit_read::NativeProfileGuard;
-use culprit_yugabyte_knowledge::reads::{approval::Approval, recipes::Releases};
+use culprit_yugabyte_knowledge::reads::approval::Approval;
 
 /// A read that somebody asked for has none.
 #[derive(Clone, Default)]

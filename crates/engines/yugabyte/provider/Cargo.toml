@@ -10,6 +10,7 @@ publish.workspace = true
 native-test-support = [
     "culprit-pgwire-host/native-test-support",
     "culprit-read/test-support",
+    "culprit-yugabyte-knowledge/native-test-support",
     "dep:culprit-pgwire",
     "dep:tokio-postgres",
 ]
@@ -34,3 +35,4 @@ tokio = { workspace = true, features = ["io-util", "net", "test-util"] }
 culprit-pgwire.workspace = true
 culprit-pgwire-host = { workspace = true, features = ["native-test-support"] }
 culprit-read = { workspace = true, features = ["test-support"] }
+culprit-yugabyte-knowledge = { path = "../knowledge", features = ["native-test-support"] }
