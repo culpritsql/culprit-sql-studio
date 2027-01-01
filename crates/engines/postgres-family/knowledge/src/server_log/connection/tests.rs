@@ -9,6 +9,9 @@ const SWITCH_ON: CatalogKey<'static> = catalog_key!("core.model.capability.pg_st
 const SERVER: &str = "one server";
 const STARTED: &str = "2026-11-13T11:00:00Z";
 
+/// Each file with its name, in the order in which the server began them.
+type Files = Vec<(String, Vec<u8>)>;
+
 /// A server with the files of its log, as far as the statements of this module can see it.
 struct Server {
     destinations: &'static str,
@@ -16,11 +19,11 @@ struct Server {
     lists: bool,
     reads_log: bool,
     reads_files: bool,
-    /// In the order in which the server began them. The list of the server begins with the newest one.
-    files: Vec<(String, Vec<u8>)>,
+    /// The list of the server begins with the newest one.
+    files: Files,
     asked: Vec<String>,
     /// What somebody does to the files after so many statements.
-    then: Option<(usize, fn(&mut Vec<(String, Vec<u8>)>))>,
+    then: Option<(usize, fn(&mut Files))>,
 }
 
 impl Server {
@@ -235,11 +238,10 @@ async fn a_log_that_grows_faster_than_a_read_goes_on_at_its_newest_entries() {
 
 #[tokio::test]
 async fn a_log_that_somebody_cut_or_deleted_goes_on_and_says_that_something_is_lost() {
-    for change in [
-        // The name stays, as with `log_truncate_on_rotation`.
-        |files: &mut Vec<(String, Vec<u8>)>| files[0].1 = entry(5, "53200").into_bytes(),
-        |files| *files = vec![("b.json".into(), entry(5, "53200").into_bytes())],
-    ] {
+    // The name stays, as with `log_truncate_on_rotation`.
+    let cut: fn(&mut Files) = |files| files[0].1 = entry(5, "53200").into_bytes();
+    let deleted: fn(&mut Files) = |files| *files = vec![("b.json".into(), entry(5, "53200").into_bytes())];
+    for change in [cut, deleted] {
         let mut server = Server::with(&[("a.json", &format!("{}{}", entry(1, "53200"), entry(2, "53200")))]);
         let kept = Kept::default();
         kept.read(&mut server).await.unwrap();
