@@ -30,7 +30,7 @@ use culprit_protocol::{
 const USES: Uses = Uses {
     workers: AtMost(1),
     data_reads: AtMost(142),
-    log_writes: AtMost(2_778),
+    log_writes: AtMost(3_096),
     memory_grants: AtMost(0),
     at_high_cpu: None,
     at_busy_disk: None,
