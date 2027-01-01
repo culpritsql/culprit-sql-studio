@@ -36,7 +36,7 @@ pub struct ForeignKeys;
 impl DeclaredRecipe for ForeignKeys {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.foreign-keys"),
-        version: 4,
+        version: 5,
         purpose: RecipePurpose::Baseline,
         subjects: &[RecipeSubject::Database],
         editions: EDITIONS,

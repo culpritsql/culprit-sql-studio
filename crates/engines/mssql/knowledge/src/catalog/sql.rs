@@ -81,10 +81,10 @@ SELECT TOP (@P1) DB_ID() AS database_id,fk.object_id,fk.name,ks.name AS constrai
   WHERE fkc.constraint_object_id=fk.object_id ORDER BY fkc.constraint_column_id FOR JSON PATH) AS column_pairs
 {FOREIGN_KEY_RELATION}
 JOIN sys.schemas ks ON ks.schema_id=fk.schema_id
-JOIN sys.tables rt ON rt.object_id=fk.referenced_object_id
+JOIN sys.objects rt ON rt.object_id=fk.referenced_object_id AND rt.type='U'
 JOIN sys.schemas rs ON rs.schema_id=rt.schema_id
 WHERE fk.is_ms_shipped=0 AND t.is_ms_shipped=0 {predicate}
-ORDER BY fk.parent_object_id,fk.object_id OPTION(MAXDOP 1)
+ORDER BY fk.parent_object_id,fk.object_id {BY_NUMBER}
 "#
     )
 }
@@ -133,7 +133,7 @@ JOIN sys.schemas ts ON ts.schema_id=o.schema_id
 JOIN sys.objects parent ON parent.object_id=tr.parent_id
 JOIN sys.schemas ps ON ps.schema_id=parent.schema_id
 WHERE tr.is_ms_shipped=0 AND tr.parent_class=1 AND parent.type IN('U','V') {predicate}
-ORDER BY tr.parent_id,tr.object_id OPTION(MAXDOP 1)"#
+ORDER BY tr.parent_id,tr.object_id {BY_NUMBER}"#
     )
 }
 
@@ -236,19 +236,19 @@ SELECT TOP (@P1) DB_ID() AS database_id,cc.object_id,ks.name AS constraint_schem
  cc.is_system_named,cc.uses_database_collation,{definition}
 {CHECK_CONSTRAINT_RELATION} JOIN sys.schemas ks ON ks.schema_id=cc.schema_id
 WHERE cc.is_ms_shipped=0 AND t.is_ms_shipped=0{predicate}
-ORDER BY cc.parent_object_id,cc.object_id OPTION(MAXDOP 1)
+ORDER BY cc.parent_object_id,cc.object_id {BY_NUMBER}
 "#
     )
 }
 
-pub const CHECK_CONSTRAINT_RELATION: &str = "FROM sys.check_constraints cc JOIN sys.tables t ON t.object_id=cc.parent_object_id JOIN sys.schemas s ON s.schema_id=t.schema_id";
+pub const CHECK_CONSTRAINT_RELATION: &str = "FROM sys.check_constraints cc JOIN sys.objects t ON t.object_id=cc.parent_object_id AND t.type='U' JOIN sys.schemas s ON s.schema_id=t.schema_id";
 pub fn check_constraint_relation_issues() -> String {
     format!(
         "SELECT s.name AS schema_name,t.name AS table_name,cc.name,1 AS kind,CAST(cc.is_disabled AS int) AS disabled {CHECK_CONSTRAINT_RELATION} WHERE (cc.is_not_trusted=1 OR cc.is_disabled=1) AND cc.is_not_for_replication=0 AND cc.is_ms_shipped=0 AND t.is_ms_shipped=0"
     )
 }
 
-pub const FOREIGN_KEY_RELATION: &str = "FROM sys.foreign_keys fk JOIN sys.tables t ON t.object_id=fk.parent_object_id JOIN sys.schemas s ON s.schema_id=t.schema_id";
+pub const FOREIGN_KEY_RELATION: &str = "FROM sys.foreign_keys fk JOIN sys.objects t ON t.object_id=fk.parent_object_id AND t.type='U' JOIN sys.schemas s ON s.schema_id=t.schema_id";
 pub fn foreign_key_relation_issues() -> String {
     format!(
         "SELECT s.name AS schema_name,t.name AS table_name,fk.name,0 AS kind,CAST(fk.is_disabled AS int) AS disabled {FOREIGN_KEY_RELATION} WHERE (fk.is_not_trusted=1 OR fk.is_disabled=1) AND fk.is_not_for_replication=0 AND fk.is_ms_shipped=0"

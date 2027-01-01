@@ -27,7 +27,7 @@ pub struct CheckConstraints;
 impl DeclaredRecipe for CheckConstraints {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.check-constraints"),
-        version: 4,
+        version: 5,
         purpose: RecipePurpose::Baseline,
         subjects: &[RecipeSubject::Database],
         editions: EDITIONS,

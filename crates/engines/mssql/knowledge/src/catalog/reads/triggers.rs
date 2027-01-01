@@ -40,7 +40,7 @@ pub struct Triggers;
 impl DeclaredRecipe for Triggers {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.triggers"),
-        version: 4,
+        version: 5,
         purpose: RecipePurpose::Baseline,
         subjects: &[RecipeSubject::Database],
         editions: EDITIONS,
