@@ -37,16 +37,19 @@ INSERT @listed SELECT TOP (@every) o.object_id FROM sys.objects o WHERE o.is_ms_
     )
 }
 
-/// The size of each partition, as `@size`. The catalog shows it to a login without the right to the statistics too.
+/// The size of each index, as `@size`. An index with thousands of partitions gets one row too, because a statement reads the
+/// whole table for each index. The catalog shows the sizes to a login without the right to the statistics too.
 pub(crate) fn sizes(window: CatalogWindow, with_statistics: bool) -> String {
     // The catalog adds up the parts of each partition, so it needs some memory.
     let (relation, options) =
         if with_statistics { (PARTITION_STATISTICS, SMALL_INSERT) } else { (CATALOG_PARTITIONS, "OPTION(MAXDOP 1)") };
+    let counts = ["row_count", "reserved_pages", "in_row_pages", "lob_pages", "overflow_pages"];
+    let sums = counts.map(|count| format!("SUM(p.{count})")).join(",");
     format!(
-        "DECLARE @size TABLE(object_id int NOT NULL,index_id int NOT NULL,partition_id bigint NOT NULL,row_count bigint NULL,
- reserved_pages bigint NULL,in_row_pages bigint NULL,lob_pages bigint NULL,overflow_pages bigint NULL,PRIMARY KEY(object_id,index_id,partition_id));
-INSERT @size SELECT TOP (@every) p.object_id,p.index_id,p.partition_id,p.row_count,p.reserved_pages,p.in_row_pages,p.lob_pages,p.overflow_pages
- FROM ({relation}) p{} {options};
+        "DECLARE @size TABLE(object_id int NOT NULL,index_id int NOT NULL,row_count bigint NULL,
+ reserved_pages bigint NULL,in_row_pages bigint NULL,lob_pages bigint NULL,overflow_pages bigint NULL,PRIMARY KEY(object_id,index_id));
+INSERT @size SELECT TOP (@every) p.object_id,p.index_id,{sums}
+ FROM ({relation}) p{} GROUP BY p.object_id,p.index_id {options};
 ",
         window.objects("WHERE", "p.object_id")
     )
