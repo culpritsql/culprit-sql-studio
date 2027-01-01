@@ -37,6 +37,18 @@ INSERT @listed SELECT TOP (@every) o.object_id FROM sys.objects o WHERE o.is_ms_
     )
 }
 
+/// The tables with their names, as `@listed`. A statement about what each of them has many of reads the names again for every
+/// row if it joins them itself: for the statistics of 200 tables that was 298,000 pages instead of 33,000.
+pub(crate) fn named_tables(window: CatalogWindow) -> String {
+    format!(
+        "{EVERY}DECLARE @listed TABLE(object_id int NOT NULL PRIMARY KEY,create_date datetime NOT NULL,schema_name sysname NOT NULL,name sysname NOT NULL,is_memory_optimized bit NULL);
+INSERT @listed SELECT TOP (@every) t.object_id,t.create_date,s.name,t.name,t.is_memory_optimized
+ FROM sys.tables t JOIN sys.schemas s ON s.schema_id=t.schema_id WHERE t.is_ms_shipped=0{} {SMALL_INSERT};
+",
+        window.objects("AND", "t.object_id")
+    )
+}
+
 /// The size of each index, as `@size`. An index with thousands of partitions gets one row too, because a statement reads the
 /// whole table for each index. The catalog shows the sizes to a login without the right to the statistics too.
 pub(crate) fn sizes(window: CatalogWindow, with_statistics: bool) -> String {

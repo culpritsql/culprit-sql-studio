@@ -94,21 +94,20 @@ ORDER BY fk.parent_object_id,fk.object_id {BY_NUMBER}
 ///
 /// The properties are read right after their name, so nothing else can get its number in between.
 ///
-/// `@listed` has the tables.
+/// `@listed` has the tables with their names.
 pub(crate) fn statistics(display_updated: &str) -> String {
     format!(
         r#"SELECT TOP (@P1) DB_ID() AS database_id,t.object_id,
  CONVERT(varchar(40),t.create_date,126) AS created_without_offset,
- s.name AS schema_name,t.name AS table_name,st.stats_id,st.name AS stats_name,
+ t.schema_name,t.name AS table_name,st.stats_id,st.name AS stats_name,
  st.auto_created,st.user_created,st.no_recompute,t.is_memory_optimized,
  CASE WHEN sp.stats_id IS NULL THEN 0 ELSE 1 END AS properties_available,
  CONVERT(varchar(40),sp.last_updated,126) AS last_updated_without_offset,
  {display_updated} AS display_updated_at,
  sp.rows,sp.rows_sampled,sp.steps,sp.unfiltered_rows,sp.modification_counter
-FROM @listed k JOIN sys.tables t ON t.object_id=k.object_id JOIN sys.schemas s ON s.schema_id=t.schema_id
-JOIN sys.stats st ON st.object_id=k.object_id AND st.is_temporary=0
+FROM @listed t JOIN sys.stats st ON st.object_id=t.object_id AND st.is_temporary=0
 OUTER APPLY sys.dm_db_stats_properties(st.object_id,st.stats_id) sp
-ORDER BY k.object_id {BY_NUMBER}"#
+ORDER BY t.object_id {BY_NUMBER}"#
     )
 }
 

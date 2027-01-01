@@ -152,7 +152,7 @@ async fn catalog_profiles_bind_the_observed_primary_and_stop_before_work_if_reti
             assert!(reader.next_batch().await.unwrap().complete);
             let query = &reader.io.native.calls.last().unwrap().sql;
             let (stage, properties) = query.split_once("OUTER APPLY sys.dm_db_stats_properties").unwrap();
-            assert!(stage.contains("TOP (@P1)") && stage.contains("JOIN sys.stats st ON st.object_id=k.object_id"));
+            assert!(stage.contains("TOP (@P1)") && stage.contains("JOIN sys.stats st ON st.object_id=t.object_id"));
             assert!(properties.starts_with("(st.object_id,st.stats_id) sp"), "the properties of the same row");
             assert!(reader.recheck().await.unwrap().unchanged);
         }
