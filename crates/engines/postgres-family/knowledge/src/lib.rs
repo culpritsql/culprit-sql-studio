@@ -29,6 +29,8 @@ pub mod request_words;
 pub mod retained_catalog;
 pub mod rights;
 pub mod row_helpers;
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod scripted;
 pub mod server_log;
 pub mod session;
 pub mod sql_lint;
