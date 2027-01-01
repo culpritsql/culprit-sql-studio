@@ -1,8 +1,8 @@
 use culprit_clickhouse_knowledge::own_conditions::{ClickhouseCondition, ClickhouseConditionFamily};
 use culprit_clickhouse_knowledge::{
     evidence::{
-        ClickHouseIncident, ClickHouseInvestigation, ClickHouseObservation, ClickHousePressureEvent,
-        ClickHouseQueryResources, ClickHouseRequestIdentity, ClickhouseFact,
+        CLICKHOUSE_PLAN_COMPARISON_SOURCE, ClickHouseIncident, ClickHouseInvestigation, ClickHouseObservation,
+        ClickHousePressureEvent, ClickHouseQueryResources, ClickHouseRequestIdentity, ClickhouseFact,
     },
     health::original::ClickHouseOriginalCondition,
 };
@@ -382,17 +382,24 @@ async fn disposable_http_source() {
     let resources = own_costs(&checked, position);
     assert_eq!(resources.latency_samples, 2);
     let sample = &resources.examples[0];
+    // As if the query had got slower since an earlier run. The log has no such run, so it has no plan of it either.
+    let [started_us, ended_us] = [2_000, 1_000].map(|us| sample.focus.started_us - us);
+    let earlier = ClickHouseRequestIdentity { started_us, ended_us, ..sample.focus.clone() };
     let selection = selection_of(Box::new(ClickHouseInvestigation {
         target: snapshot.identity.clone().unwrap(),
         request: sample.focus.clone(),
         mentioned: None,
-        earlier_request: None,
+        earlier_request: Some(earlier),
         table: None,
     }));
     let mut reader = provider
         .telemetry_source(TelemetryRequest::Ordinary(&CollectionRequest { selection, ..request.clone() }))
         .unwrap();
-    reader.describe().await.unwrap();
+    let described = reader.describe().await.unwrap();
+    // A server whose log has no column for plans refuses the statement, and that's no failure.
+    let sources = &described.observation.snapshot().unwrap().sources;
+    let plans = sources.iter().find(|source| source.source == CLICKHOUSE_PLAN_COMPARISON_SOURCE).unwrap();
+    assert_eq!((plans.state, &plans.error_code), (culprit_model::coverage::SourceState::Partial, &None));
     let CollectionRead::Page { records, .. } =
         reader.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
     else {

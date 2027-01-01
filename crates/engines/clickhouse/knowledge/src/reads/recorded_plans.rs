@@ -6,9 +6,12 @@ use super::{
 };
 use crate::evidence::{ClickHouseExecution, ClickHousePlanComparison, ClickHouseRequestIdentity};
 use culprit_clickhouse_portable::plan::ClickHousePlanFacts;
-use culprit_model::ErrorCode;
-use culprit_model::{DatabaseIdentity, Result, plan::PlanWire};
+use culprit_model::error::{DatabaseCode, ErrorDiagnostic};
+use culprit_model::{DatabaseIdentity, Error, ErrorCode, Result, plan::PlanWire};
 use culprit_protocol::{CollectionStop, SourceShutdown};
+
+/// ClickHouse's `UNKNOWN_IDENTIFIER`.
+const UNKNOWN_COLUMN: DatabaseCode = DatabaseCode::Number(47);
 
 pub async fn sample_examples(
     client: &impl Session,
@@ -68,6 +71,7 @@ async fn read(
 
 /// Both terminal rows must match their original clocks and the same normalized family.
 /// Query text, descriptions, object names and the raw plan never enter the archived comparison.
+/// It has no answer either if the server records no plans: then the log lacks their column, as on 26.8.
 pub(crate) async fn comparison(
     client: &impl Session,
     owner: &Identity,
@@ -78,8 +82,17 @@ pub(crate) async fn comparison(
 ) -> Result<Option<ClickHousePlanComparison>> {
     let max_bytes = MAX_SAMPLE_PLAN_BYTES.min(byte_budget / 2);
     let params = recorded_plan_parameters(owner, family, earlier, recent, max_bytes)?;
-    let rows = query_rows::<PlanComparison>(client, PlanComparison::READ.statements[1], params).await?;
-    compare_terminal_plans(&rows, family, earlier, recent, byte_budget)
+    let answer = query_rows::<PlanComparison>(client, PlanComparison::READ.statements[1], params).await;
+    if answer.as_ref().is_err_and(lacks_a_column) && client.shutdown() == SourceShutdown::Quiescent {
+        return Ok(None);
+    }
+    compare_terminal_plans(&answer?, family, earlier, recent, byte_budget)
+}
+
+/// The server's own text names the column, and only the person who asked may see that text. So only the code is left to go
+/// by. The log's other columns are also in the statement for the run itself, which the server has answered by then.
+fn lacks_a_column(error: &Error) -> bool {
+    error.diagnostic().and_then(ErrorDiagnostic::native_code) == Some(UNKNOWN_COLUMN)
 }
 
 // Column visibility and permission to read the column can be granted independently.

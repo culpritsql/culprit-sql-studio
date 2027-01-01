@@ -15,7 +15,7 @@ use culprit_model::{
     plan::ActivityClient,
     t,
 };
-use culprit_protocol::diagnostic_revision::ReadLacks;
+use culprit_protocol::{SourceShutdown, diagnostic_revision::ReadLacks};
 use serde::Serialize;
 
 use super::*;
@@ -50,7 +50,7 @@ fn refusal(code: u32) -> Error {
 struct Script {
     queries: Mutex<VecDeque<ExpectedQuery>>,
     version: Mutex<Option<String>>,
-    shutdown: culprit_protocol::SourceShutdown,
+    shutdown: SourceShutdown,
 }
 
 impl Script {
@@ -58,7 +58,7 @@ impl Script {
         Self {
             queries: Mutex::new(queries.into_iter().collect()),
             version: Mutex::default(),
-            shutdown: culprit_protocol::SourceShutdown::Quiescent,
+            shutdown: SourceShutdown::Quiescent,
         }
     }
 
@@ -77,7 +77,7 @@ impl Session for Script {
     fn remember_version(&self, version: &str) {
         *self.version.lock().unwrap() = Some(version.into());
     }
-    fn shutdown(&self) -> culprit_protocol::SourceShutdown {
+    fn shutdown(&self) -> SourceShutdown {
         self.shutdown
     }
 
@@ -135,6 +135,7 @@ struct Sent {
     stops: Vec<SendingStopRow>,
     /// The server refuses these with this error.
     refuses: Option<(&'static str, u32)>,
+    shutdown: SourceShutdown,
 }
 
 /// Before 24.12 nobody could ask the server for one right.
@@ -153,6 +154,7 @@ impl Sent {
             stopped: vec![],
             stops: vec![],
             refuses: None,
+            shutdown: SourceShutdown::Quiescent,
         }
     }
 }
@@ -165,8 +167,8 @@ impl Session for Sent {
         true
     }
     fn remember_version(&self, _: &str) {}
-    fn shutdown(&self) -> culprit_protocol::SourceShutdown {
-        culprit_protocol::SourceShutdown::Quiescent
+    fn shutdown(&self) -> SourceShutdown {
+        self.shutdown
     }
 
     async fn query(&self, statement: &'static str, _: Parameters, _: Reach) -> Result<Vec<u8>> {
@@ -613,6 +615,60 @@ fn a_followup_that_reads_only_logs_does_not_spend_a_query_on_table_visibility() 
     assert!(!sent.contains(shown::CHECK_TABLES_SQL));
 }
 
+/// What the question about a query that got slower brings home, if the server answers the statement for its two plans so.
+fn question_about_a_slower_query(refused_with: Option<u32>, shutdown: SourceShutdown) -> Result<OperationalCapture> {
+    let selection = CaptureSelection::Operational(Some(Box::new(ClickHouseInvestigation {
+        target: fixture().target("localhost", 8123),
+        request: insert(1_767_322_900_000_000),
+        mentioned: None,
+        table: None,
+        earlier_request: Some(insert(1_767_322_800_000_000)),
+    })));
+    let budget = recipes().find(|recipe| recipe.kind == RecipeKind::RecordedExecution).unwrap().budget;
+    let refuses = refused_with.map(|code| (PlanComparison::READ.statements[1], code));
+    let session = Sent { refuses, shutdown, ..Sent::on(VERSIONS[1]) };
+    let mut reader = CaptureReader::new(|| Ok(session.clone()), "localhost".into(), 8123, selection, &budget)?;
+    let captured = complete(reader.observe())?;
+    assert!(session.statements.lock().unwrap().contains(PlanComparison::READ.statements[1]));
+    let Capture::Operational(captured) = captured else { panic!("a question reads no activity") };
+    Ok(captured)
+}
+
+/// 26.8 has no column for plans, so it refuses the statement for them each time.
+#[test]
+fn a_server_that_records_no_plans_leaves_only_the_plans_out() {
+    let plans = PlanComparison::READ.source.name;
+    let of_plans = |captured: &OperationalCapture| {
+        captured.sources.iter().find(|source| source.source == plans).expect("the coverage has the plans").clone()
+    };
+    let others = |captured: &OperationalCapture| {
+        let others = captured.sources.iter().filter(|source| source.source != plans).cloned().collect::<Vec<_>>();
+        let rows = captured.records.iter().map(|fact| serde_json::to_value(fact.observation()).unwrap());
+        (rows.collect::<Vec<_>>(), others)
+    };
+    let asked = |code| question_about_a_slower_query(code, SourceShutdown::Quiescent).unwrap();
+    let (not_logged, no_column) = (asked(None), asked(Some(47)));
+    assert!(!no_column.records.is_empty(), "the run itself is in the answer");
+    assert_eq!(others(&no_column), others(&not_logged));
+    assert_eq!(of_plans(&no_column), of_plans(&not_logged));
+    assert_eq!((of_plans(&no_column).state, of_plans(&no_column).error_code), (SourceState::Partial, None));
+
+    // ClickHouse's UNKNOWN_TABLE and SYNTAX_ERROR.
+    for code in [60, 62] {
+        let failed = asked(Some(code));
+        assert_eq!(others(&failed), others(&not_logged));
+        let part = of_plans(&failed);
+        assert_eq!((part.state, part.error_code), (SourceState::Unavailable, Some(ErrorCode::QueryFailed)), "{code}");
+    }
+}
+
+#[test]
+fn a_missing_column_counts_as_a_failure_while_the_statement_may_still_run() {
+    let error = question_about_a_slower_query(Some(47), SourceShutdown::Unconfirmed).err().expect("it isn't settled");
+    let refused = culprit_model::error::DatabaseCode::Number(47);
+    assert_eq!(error.diagnostic().unwrap().native_code(), Some(refused));
+}
+
 #[test]
 fn an_optional_read_spends_exactly_one_slot_and_leaves_the_reserved_slots_intact() {
     let mut effort = Effort::of(3);
@@ -874,7 +930,6 @@ fn a_poll_lacks_a_request_without_a_usable_name_and_not_one_that_has_just_begun(
 
 #[test]
 fn a_malformed_optional_response_is_unavailable_only_after_settlement() {
-    use culprit_protocol::SourceShutdown;
     for shutdown in [SourceShutdown::Quiescent, SourceShutdown::Unconfirmed] {
         let mut queries = baseline_queries(fixture());
         queries[1].response = Ok(b"{}".to_vec());
@@ -1370,7 +1425,7 @@ fn a_read_whose_caller_has_gone_or_that_may_still_run_is_not_sent_again() {
     }
     // Nobody knows whether it has ended, whatever the error says.
     let late = families_since(FIFTEEN_MINUTES).stopped(CollectionStop::TimedOut);
-    let script = Script { shutdown: culprit_protocol::SourceShutdown::Unconfirmed, ..Script::new([late]) };
+    let script = Script { shutdown: SourceShutdown::Unconfirmed, ..Script::new([late]) };
     let error = list_of_statements(&script, &mut Effort::of(10)).err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
     script.assert_drained();
