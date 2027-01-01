@@ -14,7 +14,7 @@ use crate::{
     custody::REPRESENTATION_VERSION,
 };
 use culprit_model::{
-    ActivityScopeBasis, NativeIdentity, NativePlanIdentity, NativeQueryIdentity,
+    ActivityScopeBasis, Counter, NativeIdentity, NativePlanIdentity, NativeQueryIdentity,
     derived_diagnosis::{AnsweredStatementKind, DerivedLockBasis, DerivedPartKind, DerivedPlanLink},
     error::{DeclaredRight, SourceRefusal},
     error_detail::CollectionStop,
@@ -504,6 +504,13 @@ fn a_candidate_needs_a_reason_and_running_is_none() {
         vec![DerivedStatementSupport::UsedStorage { used: StorageUse { work: StorageWork::PagesRead, own, listed } }]
     };
     assert!(add(used(3.0, 3.0)).is_ok() && add(used(4.0, 3.0)).is_err());
+    let changed = |rows, of_all| {
+        let [rows, of_all] = [rows, of_all].map(Counter::new);
+        vec![DerivedStatementSupport::ChangedMostRows { rows, of_all }]
+    };
+    for (rows, of_all, is_most) in [(6, 11, true), (6, 12, false), (11, 11, true), (12, 11, false), (0, 0, false)] {
+        assert_eq!(add(changed(rows, of_all)).is_ok(), is_most, "{rows} of {of_all}");
+    }
 }
 
 #[test]

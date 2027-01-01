@@ -119,7 +119,7 @@ const ANSWERED: Record<AnsweredStatementKind, string> = {
   current: STATEMENT.current,
   previous: STATEMENT.previous,
 };
-const SUPPORT: Record<Exclude<DerivedStatementSupport["kind"], "in-last-request" | "used-storage">, string> = {
+const SUPPORT: Record<Exclude<DerivedStatementSupport["kind"], "in-last-request" | "used-storage" | "changed-most-rows">, string> = {
   "writes-blocked-object": key("view.case.support.writes_blocked_object"),
   "own-transaction": key("view.case.support.own_transaction"),
   "in-request": key("view.case.support.in_request"),
@@ -399,6 +399,9 @@ function supportWords(reason: DerivedStatementSupport): string {
     const { work, own, listed } = reason.used;
     const { words, amount } = USED_STORAGE[work];
     return t(words, { own: amount(own), listed: amount(listed) });
+  }
+  if (reason.kind === "changed-most-rows") {
+    return t("view.case.support.changed_most_rows", { rows: count(Number(reason.rows)), all: count(Number(reason.of_all)) });
   }
   return t(SUPPORT[reason.kind], reason.kind === "seen-on-object" ? { at: reason.observed_at } : {});
 }

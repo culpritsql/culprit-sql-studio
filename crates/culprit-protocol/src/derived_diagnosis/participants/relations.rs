@@ -84,6 +84,7 @@ impl DerivedStatementSupport {
             | Self::OwnPlan
             | Self::MeasuredWork
             | Self::FoundByCheck
+            | Self::ChangedMostRows { .. }
             | Self::UsedStorage { .. } => ShownFor::ThatTime,
             Self::HeldScarceResource => ShownFor::TheRequest,
             Self::WritesBlockedObject

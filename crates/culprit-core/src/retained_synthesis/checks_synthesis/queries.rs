@@ -275,7 +275,7 @@ fn recognized(original: &NativeProjection<'_>, engine: Engine, polls: &[SeenWait
 }
 
 /// The SQL that a read has beside the counters of this statement.
-fn shown_text(original: &NativeProjection<'_>, counted: &NativeQueryIdentity) -> Result<DefinitionPayload> {
+pub(super) fn shown_text(original: &NativeProjection<'_>, counted: &NativeQueryIdentity) -> Result<DefinitionPayload> {
     for record in original.records() {
         if let TelemetryRecord::Operational(observation) = &record.row().record
             && let Some(CountedStatements::Shown(shown)) = observation.counted_statements()

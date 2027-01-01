@@ -1,4 +1,4 @@
-use super::{RowsOfFinding, has_room_for, of_a_record, of_finding, of_recorded_work};
+use super::{RowsOfFinding, has_room_for, of_a_record, of_changed_rows, of_finding, of_recorded_work};
 use crate::{
     blocking::made_up_engine::{self, ANYBODY},
     case::{CaseExplanation, JudgedExplanation, Originals, Role, Status, words},
@@ -12,7 +12,7 @@ use culprit_check_kit::{
     who,
 };
 use culprit_model::{
-    NativeIdentity, NativePlanIdentity, NativeQueryIdentity, UtcInstant, WaitClass,
+    CaptureIdentity, Counter, NativeIdentity, NativePlanIdentity, NativeQueryIdentity, UtcInstant, WaitClass,
     derived_diagnosis::DerivedClaimKind,
     finding::{Confidence, Finding, FindingLockWait, QueryPart, Subject, SubjectKind},
     i18n::Message,
@@ -36,6 +36,7 @@ use culprit_protocol::{
         },
         responsibility::Responsibility,
     },
+    own_histories::ChangedMostRows,
 };
 
 const INSERT: &str = "INSERT INTO @parts SELECT part_id FROM app.part_tree";
@@ -486,6 +487,34 @@ fn a_statement_that_a_finding_about_something_else_names_is_shown_and_not_blamed
         .unwrap();
         assert!(case.confidence.reasons.is_empty(), "nobody asked who is responsible");
     }
+}
+
+/// An earlier read says what was counted before it, a later one what was counted after it.
+#[test]
+fn whoever_changed_the_most_rows_may_be_responsible_and_both_reads_are_kept() {
+    let statement = NativeQueryIdentity { query_id: "a1".into(), qualifiers: Default::default() };
+    let read = |key: &str| {
+        let native = NativeRecordIdentity::Operational { source: "statements".into(), key: key.into() };
+        let stream = TelemetryStream::OperationalSamples;
+        let capture = CaptureIdentity { observation_id: key.into(), ..made_up_engine::event_receipt().capture };
+        let batch_id = batch_id(key, stream).unwrap();
+        DiagnosticEvidenceRef { capture, batch_id, ..row(stream, native, digest(key.as_bytes())) }
+    };
+    let (before, after) = (read("before"), read("after"));
+    let (from, until) = ("2026-11-13T10:55:00Z", "2026-11-13T11:05:00Z");
+    let during = culprit_model::ObservationBounds::new(from, until).unwrap();
+    let most = ChangedMostRows { statement: &statement, rows: 9, of_all: 12, before: &before, after: &after, during };
+    let sql = DefinitionPayload::from_redacted_text("UPDATE orders SET state = ?".into());
+    let found = of_changed_rows(&most, sql.clone()).unwrap();
+    let [entry] = found.participants.entries.as_slice() else { panic!("{found:?}") };
+    assert!(entry.is(Role::Contributor) && entry.actor.is_none(), "no session is known: {entry:?}");
+    assert_eq!(entry.evidence, [before, after]);
+    let [Statement::Supported { statement: named, support }] = entry.statements.as_slice() else { panic!("{entry:?}") };
+    assert_eq!(named.identity, Some(DerivedStatementIdentity::StatementCounters(statement.clone())));
+    assert_eq!(named.sql, sql);
+    let (rows, of_all) = (Counter::new(9), Counter::new(12));
+    let why = DerivedStatementSupport::ChangedMostRows { rows, of_all };
+    assert_eq!(support.iter().map(|reason| &reason.why).collect::<Vec<_>>(), [&why]);
 }
 
 #[test]

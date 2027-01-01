@@ -99,6 +99,12 @@ impl DiagnosticInput {
             .with_counter_predecessors(checkpoint, &self.counter_predecessors)
     }
 
+    /// The counters of this read, to compare them with those of `counter_predecessors`.
+    pub(crate) fn counter_frame(&self) -> Result<CounterIncidentFrame> {
+        let evidence = DiagnosticOriginalEvidence::new(&self.source, &self.parent, &self.original_rows())?;
+        evidence.into_counter_frame().ok_or_else(|| locate_error!(problem(OutboxProblem::Integrity)))
+    }
+
     /// Only authenticated prior bodies enter this roster; a native-group index pointer alone is insufficient.
     pub(crate) fn previous_episode(&self, id: &str) -> Option<&DiagnosticEpisode> {
         self.checkpoint

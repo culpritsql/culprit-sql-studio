@@ -165,6 +165,7 @@ where
             earlier,
             hidden_run,
             query_history,
+            counted_around,
             // It only names the event, and `said_by` reads the event itself.
             investigation_event: _,
         } = self;
@@ -187,7 +188,8 @@ where
                 == (&next.first_seen_at, &next.last_seen_at, &next.first, &next.peak, &next.latest)
             && (recovery, recurrence, whole_hour, moments)
                 == (&next.recovery, &next.recurrence, &next.whole_hour, &next.moments)
-            && (answers, earlier_texts, query_history) == (&next.answers, &next.earlier_texts, &next.query_history)
+            && (answers, earlier_texts) == (&next.answers, &next.earlier_texts)
+            && (query_history, counted_around) == (&next.query_history, &next.counted_around)
             && recorded_run == &next.recorded_run
             && (has_every_text, can_be_named_later) == (&next.has_every_text, &next.can_be_named_later)
             && (goes_on_in, not_followed, unseen_end, earlier)

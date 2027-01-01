@@ -15,7 +15,7 @@ use culprit_protocol::{
     CollectionTarget,
     counter_history::{CounterEvidence, CounterHistoryFamily},
     diagnostic_revision::Moment,
-    own_histories::{FollowUp, HistoryCapture, HistoryRow, OwnHistories},
+    own_histories::{ChangedMostRows, FollowUp, HistoryCapture, HistoryRow, OwnHistories},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,6 +55,11 @@ impl MysqlReadings {
     fn member(&self) -> Option<&MemberReadings> {
         let Self::Member(readings) = self else { return None };
         Some(readings)
+    }
+
+    fn digests(&self) -> Option<&MysqlDigestFrame> {
+        let Self::Digests(frame) = self else { return None };
+        Some(frame)
     }
 }
 
@@ -181,6 +186,20 @@ impl OwnHistories for MysqlFact<(), (), ()> {
             }
             _ => None,
         }
+    }
+
+    fn changed_most_rows<'a>(
+        incident: &MysqlDiagnosticIncident,
+        now: &'a MysqlReadings,
+        before: &[&'a MysqlReadings],
+    ) -> Option<ChangedMostRows<'a>> {
+        let (MysqlDiagnosticIncident::InnodbWaits { interval }, Some(now)) = (incident, now.digests()) else {
+            return None;
+        };
+        let before: Option<Vec<_>> = before.iter().map(|readings| readings.digests()).collect();
+        // Behind one address there can be several servers, and a read reaches any of them.
+        let during = interval.time_of_the_writes().filter(|_| now.is_read_on(&interval.member))?;
+        now.changed_most_rows(&before?, during)
     }
 
     fn lies_between(change: MysqlChange<'_>, now: &MysqlReadings, before: &[&MysqlReadings]) -> bool {

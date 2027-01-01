@@ -11,7 +11,7 @@ use crate::{
     own_incidents::OwnIncident,
     own_rows::FactOwner,
 };
-use culprit_model::{Result, native_counters::NativeCounterSet};
+use culprit_model::{NativeQueryIdentity, ObservationBounds, Result, native_counters::NativeCounterSet};
 use std::fmt::Debug;
 
 /// One capture, as its engine sees it when it takes the counters from it.
@@ -42,6 +42,20 @@ impl<'a> HistoryRow<'a> {
 pub struct FollowUp<'a> {
     pub evidence: CounterEvidence<'a>,
     pub is_over: bool,
+}
+
+/// The statement that changed more than half of the rows that all listed statements changed between two captures. It says
+/// nothing about one that still ran at the later one, because the server counts a statement when it ends.
+#[derive(Clone, Debug)]
+pub struct ChangedMostRows<'a> {
+    pub statement: &'a NativeQueryIdentity,
+    pub rows: u64,
+    pub of_all: u64,
+    /// Its row in the earlier capture, or another row of that capture if the server saw the statement first after it.
+    pub before: &'a DiagnosticEvidenceRef,
+    pub after: &'a DiagnosticEvidenceRef,
+    /// What the two captures enclose. It can be much longer than the trouble took.
+    pub during: ObservationBounds,
 }
 
 pub trait OwnHistories: FactOwner {
@@ -89,6 +103,14 @@ pub trait OwnHistories: FactOwner {
         now: &'a Self::Readings,
         before: &'a Self::Readings,
     ) -> Option<FollowUp<'a>>;
+
+    /// Who changed the most rows around an incident, for a trouble that comes from changed rows. `None` for any other, and if
+    /// these readings don't enclose its time. `before` is as for `incidents`.
+    fn changed_most_rows<'a>(
+        incident: &Self::Incident,
+        now: &'a Self::Readings,
+        before: &[&'a Self::Readings],
+    ) -> Option<ChangedMostRows<'a>>;
 
     /// Whether these readings show exactly this change. `before` is as for `incidents`.
     fn lies_between(change: Self::Change<'_>, now: &Self::Readings, before: &[&Self::Readings]) -> bool;

@@ -656,6 +656,8 @@ Two complete operational captures can show how often InnoDB waited for redo-log 
 
 The collector reads the two named metrics in its existing `INFORMATION_SCHEMA.INNODB_METRICS` query. An interval requires matching native server identity, metric, enable time and reset time. A disabled instrument, missing reading, changed server or decrease in the counter interrupts comparison. The collector leaves server instrumentation settings under the operator’s control.
 
+Whoever changes many rows fills both. Once the statement counters of this database cover the time of the waits, up to five minutes later, the incident names the statement that changed the most rows in that time, with its share of all changed rows. It says that the statement had a part in it, never that it made InnoDB wait. Statements of other databases on the server aren't in these counters. The server counts a statement when it ends, so one that is still running isn't named.
+
 ### Investigate a committed capture
 
 `collect evidence` opens only the selected warehouse and recovery profiles. It neither opens a source database nor

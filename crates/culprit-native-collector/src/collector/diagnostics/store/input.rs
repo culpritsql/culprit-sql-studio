@@ -299,9 +299,7 @@ impl CaptureStore {
     ) -> Result<Vec<DiagnosticReferenceRows>> {
         let id = &parent.capture.observation_id;
         let limit = max_count.checked_add(1).ok_or_else(|| locate_error!(integrity()))?;
-        let ids = self
-            .journal
-            .with_conn(|conn| capture_journal::pins::targets(conn, &format!("input:{id}"), Some(id), limit))?;
+        let ids = self.journal.with_conn(|conn| stored::compared_with(conn, id, limit))?;
         if ids.len() > max_count as usize {
             return Err(locate_error!(integrity()));
         }

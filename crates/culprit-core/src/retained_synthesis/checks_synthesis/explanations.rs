@@ -2,7 +2,10 @@
 use crate::evidence::NativeProjection;
 use crate::facts::EngineFact;
 use crate::retained_synthesis::{LaterHistory, activity, operational_reports::SingleSource};
-use crate::telemetry::{ActivityObservation, EngineDiagnosis, NativeDataset, ProviderIncident, recorded_meaning};
+use crate::telemetry::{
+    ActivityObservation, CounterIncidentFrame, DiagnosticOriginalEvidence, DiagnosticOriginalRow, EngineDiagnosis,
+    NativeDataset, ProviderIncident, recorded_meaning,
+};
 use culprit_check_kit::{
     incident_limit::Trouble,
     own_conditions::{MeantStatement, RecordedRun},
@@ -11,7 +14,7 @@ use culprit_check_kit::{
 };
 use culprit_checks::{
     blocking::SeenAt,
-    case::{CaseExplanation, CasePart, Originals, Refusal, of_a_record, of_failed_runs},
+    case::{CaseExplanation, CasePart, Originals, Refusal, of_a_record, of_changed_rows, of_failed_runs},
     views::retained_failures,
 };
 use culprit_protocol::DeadlockEvent;
@@ -454,6 +457,7 @@ impl<'a> IncidentExplanations<'a> {
         if let Some(history) = &history {
             answer.case.improve(|participants| history.improve(participants));
         }
+        answer.add(CasePart::CountedAround, self.changed_most_rows(episode))?;
         for poll in later_polls(episode).filter(|poll| *poll != begins_with) {
             let seen = answer.part(CasePart::SeenLater, self.seen_later(episode, poll, roster))?.flatten();
             seen.iter().for_each(|seen| answer.case.seen_later(seen));
@@ -501,6 +505,31 @@ impl<'a> IncidentExplanations<'a> {
             key: capture_digest(&("same-deadlock-v1", &episode.scope.target.telemetry_id()?, groups))?,
             came_back: times.transpose()?.and_then(|times| times.sentence()),
         }))
+    }
+
+    /// Who changed the most rows around it. `None` if no later step found that, or if one of its two reads is gone.
+    fn changed_most_rows(&self, episode: &DiagnosticEpisode) -> Result<Option<Explanation>> {
+        let Some(counted) = &episode.counted_around else { return Ok(None) };
+        let (before, after) = (self.counters_of(&counted.before)?, self.counters_of(&counted.after)?);
+        let Some((before, after)) = before.zip(after) else { return Ok(None) };
+        let most = episode.changed_most_rows(&after, [&before]).ok_or_else(|| locate_error!(invalid()))?;
+        let Some(read) = self.originals.capture(&counted.after)? else { return Ok(None) };
+        let sql = queries::shown_text(read.projection(), most.statement)?;
+        of_changed_rows(&most, sql).map(Some)
+    }
+
+    fn counters_of(&self, capture: &DiagnosticCaptureRef) -> Result<Option<CounterIncidentFrame>> {
+        let Some(capture) = self.originals.capture(capture)? else { return Ok(None) };
+        let original = capture.projection();
+        let rows = original.records();
+        let receipts = (0..rows.len()).map(|position| original.reference(position)).collect::<Result<Vec<_>>>()?;
+        let rows = receipts.iter().zip(rows).map(|(reference, row)| {
+            let record = &row.row().record;
+            DiagnosticOriginalRow { reference, record }
+        });
+        let evidence =
+            DiagnosticOriginalEvidence::new(original.source(), original.original(), &rows.collect::<Vec<_>>())?;
+        evidence.into_counter_frame().map(Some).ok_or_else(|| locate_error!(invalid()))
     }
 
     /// `None` if no read of the history has said more about this incident, or if it's gone.

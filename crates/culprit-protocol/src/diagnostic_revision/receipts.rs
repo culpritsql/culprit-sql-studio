@@ -99,6 +99,10 @@ impl<'a> RevisionEvidence<'a> {
         for capture in answers.chain(others.into_iter().flatten()) {
             self.capture(Role::SourceResult, capture)?;
         }
+        if let Some(counted) = &history.counted_around {
+            self.capture(Role::SourceResult, &counted.before)?;
+            self.capture(Role::SourceResult, &counted.after)?;
+        }
         for question in questions {
             self.inputs(Role::SourceBasis, question.asked_from)?;
             if let Some(result) = question.result {

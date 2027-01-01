@@ -7,7 +7,7 @@ use culprit_protocol::DiagnosticCaptureRef;
 mod cases;
 pub use cases::{
     CaseStep, LaterRead, WaitingCase, add_later_read, answers_since, cases_to_compare, closed_case, compared,
-    discard_later_read, follow_cases, is_open_case, is_owed, next_later_read,
+    compared_with, discard_later_read, follow_cases, is_open_case, is_owed, next_later_read, pass_by_older,
 };
 mod checkpoint;
 pub use checkpoint::{CheckpointPage, checkpoint_keys, checkpoint_page, replace_checkpoint, saved_checkpoint};

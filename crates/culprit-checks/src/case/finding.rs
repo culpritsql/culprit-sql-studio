@@ -15,11 +15,12 @@ use culprit_check_kit::{
     statement_work::{is_own_work, mostly_waited},
 };
 use culprit_model::{
-    NativeQueryIdentity, Result,
+    Counter, NativeQueryIdentity, Result, UtcInstant,
     derived_diagnosis::{DerivedClaimKind, DerivedPartKind},
+    error_detail::DeliveryProblem,
     finding::{Confidence, Finding, FindingFacts, FindingStatement, QueryPart, SubjectKind},
     i18n::MessageValue,
-    message,
+    locate_error, message,
     plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
     serialization::json_size,
     workload::{
@@ -41,6 +42,7 @@ use culprit_protocol::{
         },
         responsibility::Responsibility,
     },
+    own_histories::ChangedMostRows,
 };
 
 /// What a case has for the queries and hours of its statement. Its text and the rows that show both need the rest.
@@ -269,6 +271,25 @@ fn storage_user(user: StorageUser) -> Result<DerivedParticipant> {
     participant.statements.push(supported);
     participant.evidence = evidence;
     Ok(participant)
+}
+
+/// The statement that changed the most rows around an incident that comes from changed rows. It may be responsible, and
+/// what was counted says how much it had to do with it. `sql` is its text, if the later of the two reads shows it.
+pub fn of_changed_rows(most: &ChangedMostRows<'_>, sql: DefinitionPayload) -> Result<IncidentExplanation> {
+    let [from, until] = [most.during.start(), most.during.end()].map(UtcInstant::from_datetime);
+    let when = DerivedWhen::measured(from?.as_str(), until?.as_str())
+        .ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
+    let (rows, of_all) = (Counter::new(most.rows), Counter::new(most.of_all));
+    let why = DerivedStatementSupport::ChangedMostRows { rows, of_all };
+    let identity = Some(DerivedStatementIdentity::StatementCounters(most.statement.clone()));
+    let statement = DerivedStatement { identity, ..DerivedStatement::new(sql) };
+    let known = supported_at(&when, statement, why);
+    let mut participant = DerivedParticipant::new(None, when, [Role::Contributor]);
+    participant.statements.push(known);
+    participant.evidence = vec![most.before.clone(), most.after.clone()];
+    let mut case = Case::default();
+    case.add(participant)?;
+    Ok(IncidentExplanation { participants: case.participants, ..IncidentExplanation::default() })
 }
 
 /// From the first interval that its source recorded to the last one.

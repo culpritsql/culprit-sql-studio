@@ -5,7 +5,7 @@ use culprit_check_kit::{
     incident_limit::{Extent, IncidentLimit},
     named_parts::Names,
 };
-use culprit_model::{Counter, NativeIdentity, parse_utc_instant, valid_digest};
+use culprit_model::{Counter, NativeIdentity, ObservationBounds, parse_utc_instant, valid_digest};
 use culprit_model::{
     derived_diagnosis::DerivedPartKind,
     i18n::{Message, MessageValue},
@@ -183,6 +183,17 @@ impl InnodbWaitInterval {
             return None;
         }
         self.after.endpoint().increase_from(&self.before.endpoint(), INNODB_METRICS)
+    }
+
+    /// When rows were changed faster than InnoDB could write them. `None` for a lock, for which somebody waits because
+    /// another one has it.
+    pub fn time_of_the_writes(&self) -> Option<ObservationBounds> {
+        match self.wait {
+            InnodbWait::RedoLogBuffer | InnodbWait::FreeBufferPage => {
+                ObservationBounds::new(&self.before.observed_at, &self.after.observed_at)
+            }
+            InnodbWait::LockTimeout => None,
+        }
     }
 
     fn title(&self) -> Message {

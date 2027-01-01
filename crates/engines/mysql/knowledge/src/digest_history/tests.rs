@@ -14,7 +14,7 @@ fn recorded_in(source: &str) -> NativeRecordIdentity {
 }
 
 /// The digest in a capture. There is one every five minutes, and the first is from 06:05:00.
-fn reading(capture: u64, calls: u64, elapsed_ms: u64) -> MysqlDigestReading {
+pub(super) fn reading(capture: u64, calls: u64, elapsed_ms: u64) -> MysqlDigestReading {
     let observed_at = UtcInstant::parse(&format!("2020-01-01T06:{:02}:00Z", 5 * capture)).unwrap();
     let revision =
         CaptureRevision { outbox_id: "digest-fixture".into(), owner_epoch: "1".into(), sequence: capture.to_string() };
@@ -46,7 +46,7 @@ fn reading(capture: u64, calls: u64, elapsed_ms: u64) -> MysqlDigestReading {
 }
 
 /// Twenty runs of one millisecond, and then ten of five.
-fn regression() -> MysqlDigestRegression {
+pub(super) fn regression() -> MysqlDigestRegression {
     MysqlDigestRegression {
         digest: NativeQueryIdentity {
             query_id: "0123456789abcdef0123456789abcdef".into(),

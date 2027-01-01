@@ -1,6 +1,7 @@
-//! Compares the incidents of a database with a read of its query history that came after them. If the read says more about
-//! their statements, the incident gets a new revision, and its next answer uses the read. `culprit-checks` decides what
-//! more is.
+//! Compares the incidents of a database with a read that came after them. A read of its query history can say more about
+//! their statements, and `culprit-checks` decides what more is. A read of its statement counters can say, together with one
+//! before it, who changed the rows that made the others wait. Then the incident gets a new revision, and its next answer
+//! uses the read.
 use super::*;
 use super::{
     one_at_a_time::{Waiting, do_next},
@@ -18,6 +19,8 @@ use std::sync::Arc;
 
 /// One read is compared with so many incidents before something else has its turn.
 const CASES_AT_ONCE: u32 = 32;
+
+type Case = stored::WaitingCase<DerivedIncident, DiagnosticEpisode>;
 
 /// False when every incident was compared. At most one of them changes, because each change is a capture of its own.
 pub(crate) async fn compare_later_read(outbox: &mut Outbox, policies: &Arc<DiagnosticPolicies>) -> Result<bool> {
@@ -56,22 +59,49 @@ impl Waiting for stored::LaterRead {
 }
 
 fn compare(files: &mut Files, read: &stored::LaterRead, at: &UtcInstant) -> Result<Option<Refused>> {
-    let cases = files
-        .journal
-        .with_conn(|conn| stored::cases_to_compare::<DerivedIncident, DiagnosticEpisode>(conn, read, CASES_AT_ONCE))?;
-    let mut input = files.diagnostic_input(&read.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)?;
+    if read.is_compared {
+        files.journal.with_accounted_tx(|tx| stored::pass_by_older(tx, read))?;
+    }
+    let cases: Vec<Case> = files.journal.with_conn(|conn| stored::cases_to_compare(conn, read, CASES_AT_ONCE))?;
+    if cases.is_empty() {
+        return Ok(None);
+    }
+    let input = files.diagnostic_input(&read.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)?;
+    if read.is_compared {
+        let now = input.counter_frame()?;
+        return first_that_changes(files, read, (input, cases), at, |input, _, episode| {
+            let counted = episode.counted_by(&now, &input.counter_predecessors);
+            counted.map_or(Ok(None), |counted| episode.with_counted_around(counted, at.as_str()))
+        });
+    }
     let capture = files.proven_capture(&read.observation_id)?;
     let original = capture.verified_original()?;
     let engine = files.capture_admission.require(&original.source().target.engine())?;
     let history =
         LaterHistory::of(engine, &original)?.ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
+    first_that_changes(files, read, (input, cases), at, |input, answer, episode| {
+        if !history.says_more(&answer.case)? {
+            return Ok(None);
+        }
+        episode.with_query_history(&input.parent, at.as_str())
+    })
+}
+
+/// `change` gives an incident what the read adds to it, or nothing.
+fn first_that_changes(
+    files: &mut Files,
+    read: &stored::LaterRead,
+    (mut input, cases): (DiagnosticInput, Vec<Case>),
+    at: &UtcInstant,
+    change: impl Fn(&DiagnosticInput, &DerivedIncident, &DiagnosticEpisode) -> Result<Option<DiagnosticRevision>>,
+) -> Result<Option<Refused>> {
     let mut compared = Vec::new();
     let mut refused = None;
     for case in cases {
-        let incident = case.answer.entry.episode_id;
-        let says_more = history.says_more(&case.answer.case)?;
+        let incident = case.answer.entry.episode_id.clone();
+        let update = with_read(&input, &incident, case.over, at, |episode| change(&input, &case.answer, episode))?;
         compared.push(incident.clone());
-        if says_more && let Some(update) = with_read(&input, &incident, case.over, at)? {
+        if let Some(update) = update {
             files.add_closed_cases(&mut input, &update)?;
             let changed = files.commit_change(&input, update);
             refused = lose_only_the_change(&input, &incident, changed)?;
@@ -85,17 +115,18 @@ fn compare(files: &mut Files, read: &stored::LaterRead, at: &UtcInstant) -> Resu
 }
 
 /// The step that gives this incident the read. The checkpoint doesn't have an incident that is over. `None` if neither
-/// has it, or if it has the read already.
+/// has it, if the read adds nothing, or if the incident has the read already.
 fn with_read(
     input: &DiagnosticInput,
     incident: &str,
     over: Option<DiagnosticEpisode>,
     at: &UtcInstant,
+    change: impl Fn(&DiagnosticEpisode) -> Result<Option<DiagnosticRevision>>,
 ) -> Result<Option<DiagnosticUpdate>> {
     let Some(mut checkpoint) = input.checkpoint.clone() else { return Ok(None) };
     let mut open = checkpoint.episodes.iter_mut().find(|episode| episode.id == incident);
     let Some(episode) = over.as_ref().or(open.as_deref()) else { return Ok(None) };
-    let Some(revision) = episode.with_query_history(&input.parent, at.as_str())? else { return Ok(None) };
+    let Some(revision) = change(episode)? else { return Ok(None) };
     if let Some(open) = &mut open {
         **open = revision.episode.clone();
     }

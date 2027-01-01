@@ -84,6 +84,7 @@ fn open() -> History {
         earlier_texts: None,
         recorded_run: None,
         query_history: None,
+        counted_around: None,
         can_be_named_later: false,
         has_every_text: false,
         goes_on_in: None,

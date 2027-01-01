@@ -18,7 +18,9 @@ use culprit_model::{
 };
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityCondition, ActivityWaitOwner, DiagnosticEvidenceRef, DiagnosticRecoveryProof,
-    blocking::WaitHead, derived_diagnosis::participants::DerivedParticipant, diagnostic_revision::KeptAnswer,
+    blocking::WaitHead,
+    derived_diagnosis::participants::DerivedParticipant,
+    diagnostic_revision::{CountedAround, KeptAnswer},
 };
 
 type Refer = fn(&mut DiagnosticEpisode, DiagnosticEvidenceRef);
@@ -47,6 +49,10 @@ fn refer(part: CasePart) -> Option<Refer> {
             episode.answers.push(KeptAnswer { capture, adds: Vec::new(), has_text_of_a_blocker: false });
         },
         CasePart::QueryHistory => |episode, row| episode.query_history = Some(row.capture_ref()),
+        CasePart::CountedAround => |episode, row| {
+            let capture = row.capture_ref();
+            episode.counted_around = Some(CountedAround { before: capture.clone(), after: capture });
+        },
         CasePart::End => |episode, row| {
             episode.recovery = Some(DiagnosticRecoveryProof::CompleteScope { capture: row.capture_ref() });
         },
@@ -87,6 +93,7 @@ async fn a_capture_that_can_not_be_used_costs_only_the_part_that_rests_on_it() {
         CasePart::Machines { read_at: "2020-01-01T12:00:01Z" },
         CasePart::Pattern,
         CasePart::QueryHistory,
+        CasePart::CountedAround,
         CasePart::SeenLater,
         CasePart::End,
         CasePart::Other,
@@ -112,7 +119,7 @@ async fn a_capture_that_can_not_be_used_costs_only_the_part_that_rests_on_it() {
         assert_eq!(said, gone, "{part:?}");
         seen += 1;
     }
-    assert_eq!(seen, 8);
+    assert_eq!(seen, 9);
 }
 
 const FIVE_MINUTES_LATER: &str = "2020-01-01T12:05:00.000100000Z";

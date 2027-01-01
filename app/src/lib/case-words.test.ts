@@ -130,6 +130,17 @@ test("a statement that needed much of the storage says how much and stays a cand
   expect(used("log-bytes")).toStartWith("This statement may be responsible. It wrote 2.0 KB to the log in this time. All listed statements together wrote 4.0 KB.");
 });
 
+test("a statement that changed the most rows says how many of all it changed and stays a candidate", () => {
+  const session = participant();
+  const known = session.statements[0]!;
+  if (known.kind !== "suffered") throw new Error("Expected the statement that waited");
+  const words = statementWords({
+    kind: "supported", statement: known.statement,
+    support: [{ why: { kind: "changed-most-rows", rows: "9000", of_all: "12000" }, relations: [] }],
+  }, session);
+  expect(words).toStartWith("This statement may be responsible. It changed 9.0K of the 12K rows that the statements of this database changed in this time.");
+});
+
 test("a statement that stood in line made the others wait and isn't responsible", () => {
   const session = participant();
   const known = session.statements[0]!;
@@ -617,6 +628,7 @@ test("statementWords, answeredStatement, memberOfRing and historyWords cover eve
     "measured-work": { kind: "measured-work" },
     "found-by-check": { kind: "found-by-check" },
     "used-storage": { kind: "used-storage", used: { work: "pages-read", own: 2_048, listed: 4_096 } },
+    "changed-most-rows": { kind: "changed-most-rows", rows: "9000", of_all: "12000" },
   } satisfies Record<DerivedStatementSupport["kind"], DerivedStatementSupport>;
 
   const supportList = [

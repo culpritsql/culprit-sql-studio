@@ -98,12 +98,13 @@ fn complete_step(tx: &CaptureTx<'_>, capture: &capture_journal::Capture, validat
     capture_journal::pins::transfer(tx, &format!("focus:{input_id}"), &derived_owner)?;
     let broken_rule = broken_answer(validated.manifest.description.as_ref());
     let is_first = !stored::acknowledged(tx, &input_id, checkpoint.controller_version)?;
+    let later_read = if is_first { later_read_with(tx, &input_id)? } else { None };
     stored::complete_step(tx, &input_id, checkpoint.controller_version, &result, broken_rule)?;
     let openings = update.revisions.iter().map(|revision| revision.episode.opened_in());
     stored::opened_incidents(tx, openings.map(|opened| opened.capture.observation_id.as_str()))?;
     follow_cases(tx, &scope, &capture.identity.observation_id, &update)?;
-    if is_first && is_history_read(tx, &input_id)? {
-        stored::add_later_read(tx, &scope, &input_id, &update.analyzed_at)?;
+    if let Some(before) = later_read {
+        stored::add_later_read(tx, &scope, &input_id, &before, &update.analyzed_at)?;
     }
     super::retirement::compact(tx)
 }
@@ -117,9 +118,19 @@ fn broken_answer(diagnosis: Option<&CollectionDescription>) -> Option<&str> {
     })
 }
 
-fn is_history_read(tx: &CaptureTx<'_>, input_id: &str) -> Result<bool> {
+/// The reads with which this one can say more about an incident that is known already. A read of the query history says it
+/// alone, and one of the statement counters only together with those before it. `None` if it can't say more.
+fn later_read_with(tx: &CaptureTx<'_>, input_id: &str) -> Result<Option<Vec<String>>> {
     let input = stored::contents(tx, input_id)?.ok_or_else(|| locate_error!(integrity()))?;
-    Ok(decode::<CollectionDescription>(&input.source)?.query_history().is_some())
+    let source: CollectionDescription = decode(&input.source)?;
+    if source.query_history().is_some() {
+        return Ok(Some(Vec::new()));
+    }
+    if !counts_statements(&source) {
+        return Ok(None);
+    }
+    let before = stored::compared_with(tx, input_id, counter_history_depth(&source))?;
+    Ok(Some(before).filter(|before| !before.is_empty()))
 }
 
 /// A later read of the query history can say more about the incidents of this step. Also about one that was a single

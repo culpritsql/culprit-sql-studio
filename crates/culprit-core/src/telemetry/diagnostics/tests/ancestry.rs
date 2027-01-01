@@ -142,7 +142,7 @@ fn an_incident_that_is_over_gets_a_better_answer_only_as_the_successor_of_its_en
     let over = closed_revision().episode;
     let hour = reference("hour of the history").capture_ref();
     let row = over.with_query_history(&hour, "2026-11-14T09:01:00Z").unwrap().unwrap();
-    assert!(over.adds_only_query_history(&row.episode));
+    assert!(over.adds_only_a_later_read(&row.episode));
     assert!(row.referenced_evidence().unwrap().iter().any(|link| link.target.capture_ref() == hour));
     let empty = DiagnosticCheckpoint {
         controller_version: row.controller_version,

@@ -4,10 +4,11 @@ use culprit_model::{MeasurementScope, ResetMarker};
 use culprit_model::{
     coverage::StateSourceCoverage,
     identity::{NativeIdentity, NativeQueryIdentity, SharedResourceIdentity, SharedResourceKind},
+    native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet},
     runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit},
     time::SourceContinuity,
 };
-use culprit_mysql_knowledge::digest_history::MYSQL_DIGEST_SOURCE;
+use culprit_mysql_knowledge::{digest_history::MYSQL_DIGEST_SOURCE, operations::INNODB_METRICS};
 use culprit_protocol::{
     CollectionTarget, NativeReadContext, SourcePartition, StatementCounter, StatementCounterBlock,
     StatementCounterSample,
@@ -97,4 +98,39 @@ pub fn mysql_digest_sample(
 pub fn mysql_digest_windows() -> [(CollectionDescription, Vec<TelemetryRecord>); 3] {
     [(0, 3, 3, 0), (3, 27, 27, 0), (6, 39, 507, 24)]
         .map(|(at, calls, ms, tables)| mysql_digest_sample(at, calls, ms, tables, MYSQL_DIGEST_FIXTURE_BIRTH))
+}
+
+/// How often InnoDB has waited for a free page since it was started, on the same server.
+pub fn mysql_free_page_waits(second: u32, count: u64) -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let (mut source, _) = mysql_digest_sample(second, 3, 3, 0, MYSQL_DIGEST_FIXTURE_BIRTH);
+    let member = source.partition.member().unwrap().telemetry_id().unwrap();
+    let mut snapshot = source.observation.snapshot().unwrap().clone();
+    let (at, scope) = (snapshot.observed_from.clone(), MeasurementScope::Server);
+    snapshot.dataset = SnapshotDataset::Operational;
+    snapshot.sources = vec![StateSourceCoverage::collected(INNODB_METRICS.into(), 1)];
+    source.observation = SourceObservation::plain_snapshot(snapshot);
+    source.partition = SourcePartition::Target;
+    source.source = "mysql-global-status".into();
+    let started = "2020-01-01T00:00:00Z";
+    let mut counter =
+        NativeCounterSample::gauge("count_reset", count, CounterUnit::Count, scope, INNODB_METRICS, "count_reset");
+    (counter.reset, counter.nature) = (ResetMarker::At(started.into()), CounterNature::Cumulative);
+    let properties = [
+        ("enabled", "1"),
+        ("native_type", "status_counter"),
+        ("product", "MySQL"),
+        ("counter_member", &member),
+        ("counter_observed_at", &at),
+        ("time_enabled", started),
+    ];
+    let set = NativeCounterSet {
+        identity: NativeIdentity::new("buffer_pool_wait_free"),
+        scope,
+        properties: properties.map(|(name, value)| (name.into(), value.into())).into(),
+        counters: vec![counter],
+        ratios: vec![],
+        ratio_gaps: vec![],
+    };
+    let row = culprit_core::Observation::from_counters(INNODB_METRICS, set).unwrap();
+    (source, vec![TelemetryRecord::Operational(row)])
 }

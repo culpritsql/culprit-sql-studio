@@ -1869,6 +1869,13 @@ macro_rules! engine_histories {
         }
 
         #[allow(unreachable_patterns, reason = "One engine alone may compare its counters")]
+        impl $readings {
+            $vis fn changed_most_rows<'b>(&'b self, incident: &$incidents, before: &[&'b Self]) -> Option<::culprit_protocol::own_histories::ChangedMostRows<'b>> {
+                match (incident, self) { #[cfg(feature = "postgres")] ($incidents::Postgres(own), Self::Postgres(now)) => { let before: Option<Vec<_>> = before.iter().map(|one| match one { $readings::Postgres(own) => Some(own), _ => None }).collect(); before.and_then(|before| <$crate::postgres::facts::PostgresFact<(), (), (), (), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::changed_most_rows(own, now, &before)) } #[cfg(feature = "mysql")] ($incidents::Mysql(own), Self::Mysql(now)) => { let before: Option<Vec<_>> = before.iter().map(|one| match one { $readings::Mysql(own) => Some(own), _ => None }).collect(); before.and_then(|before| <$crate::mysql::facts::MysqlFact<(), (), ()> as ::culprit_protocol::own_histories::OwnHistories>::changed_most_rows(own, now, &before)) } _ => None, }
+            }
+        }
+
+        #[allow(unreachable_patterns, reason = "One engine alone may compare its counters")]
         impl ::culprit_protocol::counter_history::AdjacentCounterReadings for $readings {
             type Change = $incidents;
 

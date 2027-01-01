@@ -147,7 +147,7 @@ pub use blocking::ActivityBlockingFocusResult;
 pub use catalog::{ObjectDefinitionFact, ObjectDefinitionRecord};
 pub use counter_history::{
     CounterIncidentFrame, CounterIncidentInterval, counter_history_barrier, counter_history_depth,
-    counter_history_predecessors, counter_history_series_key, counter_history_source,
+    counter_history_predecessors, counter_history_series_key, counter_history_source, counts_statements,
 };
 use culprit_model::runtime_measurement::{NativeMeasurementKey, WaitMeasurement};
 #[cfg(test)]

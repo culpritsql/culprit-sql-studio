@@ -95,11 +95,11 @@ fn policies() -> DiagnosticPolicies {
     DiagnosticPolicies::for_activity("fixture", CollectionSubject::Database, ActivityPolicy::default()).unwrap()
 }
 
-async fn diagnose(outbox: &mut Outbox) {
+pub(super) async fn diagnose(outbox: &mut Outbox) {
     assert_eq!(analyze_pending(outbox, &policies(), &CancellationToken::new(), 1, None).await.unwrap(), 1);
 }
 
-async fn compare(outbox: &mut Outbox) -> culprit_model::Result<bool> {
+pub(super) async fn compare(outbox: &mut Outbox) -> culprit_model::Result<bool> {
     compare_later_read(outbox, &std::sync::Arc::new(policies())).await
 }
 
@@ -126,7 +126,7 @@ fn history(answer: &DerivedIncident) -> Option<&DerivedHistoryMatch> {
 }
 
 /// Every answer about the one incident, from the first to the last.
-fn answers(seen: &SeenIncidents) -> Vec<DerivedIncident> {
+pub(super) fn answers(seen: &SeenIncidents) -> Vec<DerivedIncident> {
     let seen = seen.lock().unwrap();
     seen.iter().flat_map(|(incidents, ..)| incidents.clone()).collect()
 }

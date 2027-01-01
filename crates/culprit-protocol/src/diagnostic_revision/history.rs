@@ -1,8 +1,8 @@
 //! The original evidence and its native clock survive acquisition, journal writes and reopened revisions.
 use super::kept_answers::{self, KeptAnswer};
 use super::{
-    AfterRestart, DiagnosticRevision, EarlierIncident, FocusIntent, HiddenRun, Miss, Moments, NotFollowed, OldMoment,
-    Recurrence, RevisionEpisode, StatementPause, Told, UnseenEnd,
+    AfterRestart, CountedAround, DiagnosticRevision, EarlierIncident, FocusIntent, HiddenRun, Miss, Moments,
+    NotFollowed, OldMoment, Recurrence, RevisionEpisode, StatementPause, Told, UnseenEnd,
 };
 use crate::{DiagnosticAnalysisStatus, collector_fleet::DiagnosticAnalysisIssue};
 use crate::{
@@ -40,6 +40,7 @@ pub enum TransitionViolation {
     Recovery,
     Recurrence,
     QueryHistory,
+    CountedAround,
     WholeHour,
     SourceRead,
     KeptAnswer,
@@ -146,6 +147,10 @@ pub struct EpisodeHistory<Source, Signal, Report, Stages> {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub query_history: Option<DiagnosticCaptureRef>,
+    /// The two reads of the statement counters around its first moment. The later one comes after the incident has opened.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub counted_around: Option<CountedAround>,
     /// Compact reference only; the complete event belongs to immutable revision history.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -264,6 +269,7 @@ impl<Source: DiagnosticSource, Signal: RevisionSignal, Report, Stages: Default>
             earlier: None,
             hidden_run: None,
             query_history: None,
+            counted_around: None,
             investigation_event: None,
         };
         new.hidden_run = HiddenRun::of(&new.scope);
@@ -452,6 +458,7 @@ impl<Source: Clone, Signal: Clone, Report: Clone, Stages> EpisodeHistory<Source,
             earlier,
             hidden_run,
             query_history,
+            counted_around,
             investigation_event,
         } = self;
         EpisodeHistory {
@@ -486,6 +493,7 @@ impl<Source: Clone, Signal: Clone, Report: Clone, Stages> EpisodeHistory<Source,
             earlier: earlier.clone(),
             hidden_run: hidden_run.clone(),
             query_history: query_history.clone(),
+            counted_around: counted_around.clone(),
             investigation_event: investigation_event.clone(),
         }
     }
@@ -731,15 +739,22 @@ impl<Source: PartialEq, Signal: PartialEq, Report, Stages> EpisodeHistory<Source
         }) && self.latest != next.latest
     }
 
-    /// Whether the next revision only adds the read of the query history that says more about its statements.
-    pub fn adds_only_query_history(&self, next: &Self) -> bool
+    /// Whether the next revision only adds a read that came later: one of the query history that says more about its
+    /// statements, or the counters around its first moment.
+    pub fn adds_only_a_later_read(&self, next: &Self) -> bool
     where
         Self: Clone + PartialEq,
     {
         let mut expected = self.clone();
         (expected.revision, expected.told) = (next.revision, next.told.clone());
-        expected.query_history.clone_from(&next.query_history);
-        next.query_history.is_some() && self.query_history != next.query_history && expected == *next
+        let is_history = next.query_history.is_some() && self.query_history != next.query_history;
+        if is_history {
+            expected.query_history.clone_from(&next.query_history);
+        } else {
+            expected.counted_around.clone_from(&next.counted_around);
+        }
+        let is_counted = self.counted_around.is_none() && next.counted_around.is_some();
+        (is_history || is_counted) && expected == *next
     }
 
     pub(super) fn check_successor(&self, next: &Self) -> Result<(), TransitionViolation> {
@@ -750,6 +765,9 @@ impl<Source: PartialEq, Signal: PartialEq, Report, Stages> EpisodeHistory<Source
         // There is one record of one run, so nothing can take its place.
         if self.recorded_run.is_some() && self.recorded_run != next.recorded_run {
             return Err(TransitionViolation::RecordedRun);
+        }
+        if self.counted_around.is_some() && self.counted_around != next.counted_around {
+            return Err(TransitionViolation::CountedAround);
         }
         if self.last_seen_at > next.last_seen_at || self.latest == next.latest && self.last_seen_at != next.last_seen_at
         {
@@ -932,6 +950,7 @@ mod tests {
             earlier: None,
             hidden_run: None,
             query_history: None,
+            counted_around: None,
             investigation_event: None,
         }
     }
@@ -1004,13 +1023,13 @@ mod tests {
             ..before.clone()
         };
         let named = next(read("hour"));
-        assert!(before.adds_only_query_history(&named));
-        assert!(named.adds_only_query_history(&next(read("next hour"))));
-        assert!(!named.adds_only_query_history(&named), "it has this read already");
-        assert!(!before.adds_only_query_history(&next(None)));
+        assert!(before.adds_only_a_later_read(&named));
+        assert!(named.adds_only_a_later_read(&next(read("next hour"))));
+        assert!(!named.adds_only_a_later_read(&named), "it has this read already");
+        assert!(!before.adds_only_a_later_read(&next(None)));
         let mut ended = named.clone();
         ended.lifecycle = DiagnosticLifecycle::Active;
-        assert!(!before.adds_only_query_history(&ended));
+        assert!(!before.adds_only_a_later_read(&ended));
 
         assert_eq!(before.check_successor(&named), Ok(()));
         assert_eq!(named.check_successor(&next(None)), Err(TransitionViolation::QueryHistory));
@@ -1041,5 +1060,34 @@ mod tests {
         let record = || recorded(Some(evidence("record").capture_ref()));
         assert_eq!(check_next(&recorded(None), record()), Err(TransitionViolation::RecordedRun), "nobody asked");
         assert_eq!(check_next(&record(), record()), Ok(()));
+    }
+
+    #[test]
+    fn the_counters_around_its_moment_come_alone_and_stay() {
+        let around = |id: &str| {
+            let read = |id: String| {
+                let mut read = point().first.capture_ref();
+                read.capture.observation_id = id;
+                read
+            };
+            Some(CountedAround { before: read(format!("{id}-before")), after: read(format!("{id}-after")) })
+        };
+        let before = point();
+        let next = |counted_around| EpisodeHistory {
+            revision: before.revision.checked_next().unwrap(),
+            counted_around,
+            ..before.clone()
+        };
+        let named = next(around("first"));
+        assert!(before.adds_only_a_later_read(&named));
+        assert_eq!(before.check_successor(&named), Ok(()));
+        for other in [next(around("other")), next(None)] {
+            assert!(!named.adds_only_a_later_read(&other));
+            assert_eq!(named.check_successor(&other), Err(TransitionViolation::CountedAround));
+        }
+        let mut both = named.clone();
+        both.query_history = Some(before.first.capture_ref());
+        assert!(!before.adds_only_a_later_read(&both), "each of them is a step of its own");
+        assert!(named.adds_only_a_later_read(&both));
     }
 }
