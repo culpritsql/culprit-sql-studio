@@ -36,6 +36,7 @@ use std::collections::BTreeSet;
 
 mod measured_cost;
 mod operational;
+mod trial;
 
 const HOST: &str = "fixture.invalid";
 const PORT: u16 = 5433;
@@ -483,4 +484,5 @@ fn a_row_declares_every_place_that_can_hold_a_text_of_the_customer() {
     // Rows of YugabyteDB in a dataset that every engine has.
     says_what_it_masks::<YsqlTerminationObservation, ()>();
     says_what_it_masks::<YsqlMaintenanceProgressObservation, ()>();
+    says_what_it_masks::<trial::read::YsqlLocalTablet, ()>();
 }
