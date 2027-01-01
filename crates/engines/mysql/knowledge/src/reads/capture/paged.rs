@@ -342,11 +342,16 @@ const CATALOG_LIMIT: CollectionBudget = CollectionBudget {
 const ORDINARY_LIMIT: CollectionBudget =
     CollectionBudget { statement_timeout_ms: 1000, total_timeout_ms: 5_000, ..CollectionBudget::ordinary_read() };
 
+/// So many tables go into one statement. MariaDB opens each table for its part of the list: with 20,000 tables, the slowest
+/// part of 500 took 0.54 s, and one of 1,000 more than a second.
+const PART: usize = 500;
+
 fn list_limits(budget: &CollectionBudget) -> ListLimits {
     ListLimits {
         statement: statement_limit(budget),
         read: Duration::from_millis(budget.total_timeout_ms.into()),
         statements: budget.max_queries.saturating_sub(CONTEXT_QUERIES) / LIST_QUERIES,
+        part: PART,
         rows: budget.max_snapshot_rows as usize,
         slow_statement: SlowStatement::EndsTheList,
     }

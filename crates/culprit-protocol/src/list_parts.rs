@@ -17,9 +17,6 @@ use std::{collections::BTreeSet, time::Duration};
 
 /// The names cost little and aren't saved, so a capture with fewer rows can still say how many tables there are.
 const MOST_TABLES: usize = culprit_model::limits::MAX_CAPTURE_ROWS as usize;
-/// So many tables go into one statement. MariaDB opens each table for its part of the list: with 20,000 tables, the slowest
-/// part of 500 took 0.54 s, and one of 1,000 more than a second.
-const PART: usize = 500;
 /// So many new tables go into one statement. MariaDB compares the name of each of its tables with all of them: with 20,000
 /// tables, 200 new ones took up to 1.8 s, and 10 took 0.1 s.
 pub const NEW_PART: usize = 40;
@@ -92,6 +89,8 @@ pub struct ListLimits {
     pub statement: Duration,
     pub read: Duration,
     pub statements: u32,
+    /// So many tables go into one statement, or more if that makes too many statements.
+    pub part: usize,
     pub rows: usize,
     pub slow_statement: SlowStatement,
 }
@@ -167,7 +166,7 @@ pub struct ListInParts<Table> {
 impl<Table: Clone + Ord + ToString> ListInParts<Table> {
     pub fn new(limits: ListLimits) -> Self {
         let (names_size, size) = match limits.slow_statement {
-            SlowStatement::EndsTheList => (MOST_TABLES + 1, PART),
+            SlowStatement::EndsTheList => (MOST_TABLES + 1, limits.part),
             SlowStatement::LosesTheList => (CAREFUL_NAMES, CAREFUL_PART),
         };
         Self {
@@ -184,7 +183,7 @@ impl<Table: Clone + Ord + ToString> ListInParts<Table> {
             at: None,
             full: None,
             size,
-            largest: PART,
+            largest: limits.part,
             slowest: Duration::ZERO,
             pause: Duration::ZERO,
             came: BTreeSet::new(),
@@ -244,12 +243,12 @@ impl<Table: Clone + Ord + ToString> ListInParts<Table> {
             return self.compare(tables, took);
         }
         let parts = self.limits.statements.saturating_sub(OTHER_STATEMENTS).max(1);
-        self.largest = PART.max(tables.len().div_ceil(parts as usize));
+        self.largest = self.limits.part.max(tables.len().div_ceil(parts as usize));
         if self.limits.slow_statement == SlowStatement::EndsTheList {
             self.size = self.largest;
         }
         self.tables = tables;
-        if self.has_more || self.tables.len() > self.size.min(PART) {
+        if self.has_more || self.tables.len() > self.size.min(self.limits.part) {
             self.next_part(took);
         } else {
             self.step = Step::Every;
@@ -448,6 +447,7 @@ mod tests {
         statement: Duration::from_millis(900),
         read: Duration::from_millis(15_000),
         statements: 110,
+        part: 500,
         rows: 100_000,
         slow_statement: SlowStatement::EndsTheList,
     };

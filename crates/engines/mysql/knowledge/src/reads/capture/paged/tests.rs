@@ -145,6 +145,22 @@ fn a_capture_names_its_server_only_if_the_server_and_the_session_are_known() {
 
 /// A list of indexes that reached its limit of rows didn't come to the tables after its last one. So nobody knows whether the
 /// server could open them, and only one before that is missing because it was locked.
+/// The reads of both lists were approved with parts of this size.
+#[test]
+fn one_statement_is_about_500_tables() {
+    use culprit_protocol::list_parts::{Ask, ListInParts, Took};
+    let mut list = ListInParts::new(list_limits(&CATALOG_LIMIT));
+    let took = Took { statement: Duration::from_millis(1), read: Duration::from_millis(1) };
+    list.tables((0..1_200).collect(), took);
+    let parts = std::iter::from_fn(|| {
+        let Some(Ask::Between(first, last)) = list.ask() else { return None };
+        let part = last - first + 1;
+        list.complete(took);
+        Some(part)
+    });
+    assert_eq!(parts.collect::<Vec<_>>(), [500, 500, 200]);
+}
+
 #[test]
 fn a_cut_list_names_no_table_that_it_did_not_come_to() {
     use super::table_list::TableList;
@@ -174,6 +190,7 @@ fn a_cut_list_names_no_table_that_it_did_not_come_to() {
             statement: Duration::from_secs(1),
             read: Duration::from_secs(15),
             statements: 20,
+            part: PART,
             rows: saved,
             slow_statement: SlowStatement::EndsTheList,
         };

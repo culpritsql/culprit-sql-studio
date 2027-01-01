@@ -83,6 +83,9 @@ pub struct PageObservation {
     unread_texts: Option<UnreadAnswer>,
 }
 
+/// So many tables, indexes or sequences go into one statement.
+pub(super) const PART: usize = 500;
+
 /// A statement that runs into its time limit loses all that it has read. So it looks nothing more up after three fifths of
 /// that time, and has the rest to sort its rows and to send them.
 fn list_limits(budget: &CollectionBudget) -> ListLimits {
@@ -90,6 +93,7 @@ fn list_limits(budget: &CollectionBudget) -> ListLimits {
         statement: Duration::from_millis((budget.statement_timeout_ms * 3 / 5).into()),
         read: Duration::from_millis(budget.total_timeout_ms.into()),
         statements: budget.max_queries.saturating_sub(CONTEXT_QUERIES),
+        part: PART,
         rows: budget.max_snapshot_rows as usize,
         slow_statement: SlowStatement::EndsTheList,
     }

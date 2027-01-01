@@ -156,6 +156,7 @@ pub const OF_A_SCAN: ListLimits = ListLimits {
     statement: Duration::from_secs(20),
     read: Duration::from_secs(15),
     statements: 200,
+    part: crate::reads::paged::PART,
     rows: culprit_model::limits::MAX_RESULT_ROWS - 1,
     slow_statement: SlowStatement::EndsTheList,
 };

@@ -9,7 +9,7 @@ use crate::catalog::{
         statistics::Statistics, tables::Tables, triggers::Triggers,
     },
 };
-use crate::row::{Val, replace};
+use crate::row::{Val, integer, replace};
 use std::collections::BTreeSet;
 
 const QUICK: StreamTime = StreamTime { statement: Duration::from_millis(20), capture: Duration::from_millis(100) };
@@ -178,6 +178,52 @@ fn many_tables_come_in_parts_and_what_changed_meanwhile_is_read_again_or_named()
     assert_eq!(list.complete(QUICK), None);
     let gone = vec!["7".to_owned()];
     assert_eq!(list.part(), Some(SourcePart::Tables(ListedTables::Without { gone })));
+}
+
+/// Reads the list of a database with so many tables from a server that needs `each` for the rows of one of them. After each
+/// statement it has a pause as long as that took.
+/// Returns the parts, how many statements there were, when the read had ended and what the list lacks.
+fn read_all(tables: i64, each: Duration) -> (Vec<i64>, u32, Duration, Option<SourcePart>) {
+    let read = &self::tables();
+    let numbers = known_objects(&rows(read, 1..=tables));
+    let mut list = list(read, |_| {});
+    let (mut parts, mut statements, mut now, mut pause) = (vec![], 0, Duration::ZERO, Some(Duration::ZERO));
+    while let Some(rest) = pause {
+        let (kind, asked) = asked(&list);
+        let took = if let ("Between", [_, first, last]) = (kind.as_str(), &asked[..]) {
+            parts.push(last - first + 1);
+            answer(&mut list, &rows(read, *first..=*last));
+            each * (last - first + 1) as u32
+        } else {
+            let (limit, after) = (asked[0] as usize, asked[1]);
+            let behind = numbers.iter().filter(|row| integer(row, "object_id").unwrap() > after).take(limit);
+            answer(&mut list, &behind.cloned().collect::<Vec<_>>());
+            QUICK.statement
+        };
+        statements += 1;
+        now += rest + took;
+        pause = list.complete(StreamTime { statement: took, capture: now });
+    }
+    (parts, statements, now, list.part())
+}
+
+/// The widest rows of more tables take an overloaded server longer than half a second.
+#[test]
+fn however_quick_the_server_is_one_statement_is_about_200_tables() {
+    assert_eq!(read_all(600, Duration::from_micros(100)).0, [50, 200, 200, 150]);
+}
+
+/// The budget of a list is 110 statements and 15 seconds.
+#[test]
+fn ten_thousand_tables_fit_into_the_budget_and_a_slow_server_ends_the_list_in_time() {
+    let (parts, statements, took, part) = read_all(10_000, Duration::from_micros(300));
+    assert_eq!((parts.len(), statements, part), (51, 55, None));
+    assert!(took < Duration::from_secs(11), "{took:?}");
+
+    let (parts, _, took, part) = read_all(10_000, Duration::from_millis(2));
+    let (read, stopped) = (parts.iter().sum::<i64>() as u64, CollectionStop::TimedOut);
+    assert_eq!(part, Some(SourcePart::Tables(ListedTables::First { read, of: 10_000, stopped })));
+    assert!(read > 3_000 && took < Duration::from_secs(15), "{read} in {took:?}");
 }
 
 #[test]
