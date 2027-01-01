@@ -3,6 +3,7 @@ use crate::{
     fixtures::{scripted::member, server::server},
     instance::instance_sql,
 };
+use culprit_model::error::SourceRefusal;
 use culprit_protocol::text_query::Row;
 
 /// A server with two errors in its log. After so many looks at its identity, a pooler leads to another one.
@@ -39,23 +40,32 @@ async fn a_read_counts_only_if_the_same_server_answers_at_its_end() {
     }
 }
 
+/// Somebody reads it who wonders why Culprit shows no such incidents. So it begins with what the step is good for.
 #[test]
-fn each_gap_names_another_step_of_the_guide() {
-    const STEPS: &str = include_str!("../../../../../../../docs/collector.md");
-    let said = |refusal: SourceRefusal| refusal.message().render();
-    let gaps = [(GAPS.switched_off)(), (GAPS.without_function)()];
-    assert!(gaps.iter().all(SourceRefusal::is_worded));
-    let [switched_off, without_function] = gaps.map(said);
-    for part in ["step 1", "logging_collector = on", "log_destination = 'jsonlog'", "log_timezone = 'UTC'", GUIDE] {
-        assert!(switched_off.contains(part), "{part}: {switched_off}");
+fn each_missing_step_says_what_it_is_good_for_and_where_the_guide_has_it() {
+    const GUIDE: &str = include_str!("../../../../../../../docs/collector.md");
+    const TITLE: &str = "The log through the connection";
+    assert!(GUIDE.contains(&format!("#### {TITLE}\n")));
+    for (needs, step, number, tells) in [
+        (
+            "log_destination",
+            STEPS.writes_log,
+            1,
+            "logging_collector = on, log_destination = 'jsonlog', log_timezone = 'UTC'",
+        ),
+        (LISTS_LOG[0].right, STEPS.lists_log, 2, "the right pg_monitor"),
+        ("culprit.read_log", STEPS.has_function, 3, "the function culprit.read_log"),
+        (READS_LOG[0].right, STEPS.reads_log, 3, "EXECUTE ON FUNCTION culprit.read_log"),
+    ] {
+        let refusal = SourceRefusal::not_set_up(needs, step);
+        assert!(refusal.is_worded());
+        let said = refusal.message().render();
+        assert!(
+            said.starts_with("Some incidents stand only in this server's log, for example failed statements."),
+            "{said}"
+        );
+        for part in [tells, &format!("This is step {number} of “{TITLE}” in docs/collector.md")] {
+            assert!(said.contains(part), "{part}: {said}");
+        }
     }
-    for part in ["step 3", "culprit.read_log", GUIDE] {
-        assert!(without_function.contains(part), "{part}: {without_function}");
-    }
-    let title = "The log through the connection";
-    assert!(STEPS.contains(&format!("#### {title}\n")));
-    assert!([&switched_off, &without_function].iter().all(|said| said.contains(title)));
-    // The other two gaps name the right as the guide grants it.
-    assert!(said(SourceRefusal::missing_right(LISTS_LOG)).contains("pg_monitor"));
-    assert!(said(SourceRefusal::missing_right(READS_LOG)).contains("EXECUTE ON FUNCTION culprit.read_log"));
 }

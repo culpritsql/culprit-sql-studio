@@ -3,7 +3,7 @@ use super::{
     log_server::{Files, LogServer},
     *,
 };
-use culprit_model::{catalog_key, error::SwitchOn};
+use culprit_model::catalog_key;
 use culprit_protocol::text_query::LIST_SEPARATOR;
 use serde_json::json;
 use std::sync::{Mutex, PoisonError};
@@ -11,15 +11,13 @@ use std::sync::{Mutex, PoisonError};
 const SERVER: &str = "one server";
 const STARTED: &str = "2026-11-13T11:00:00Z";
 
-/// An engine says it in its own words.
-fn switched_off() -> SourceRefusal {
-    let words = catalog_key!("core.model.capability.pg_stat_statements");
-    SourceRefusal::switched_off_until("log_destination", SwitchOn::new(words, None, "the engine's own example"))
-}
-
-fn without_function() -> SourceRefusal {
-    SourceRefusal::switched_off("culprit.read_log")
-}
+/// An engine has a text of its own for each.
+const STEPS: Steps = Steps {
+    writes_log: catalog_key!("core.model.capability.pg_stat_statements"),
+    lists_log: catalog_key!("collection.read_refused.not_offered"),
+    has_function: catalog_key!("collection.read_refused.only_on_primary"),
+    reads_log: catalog_key!("collection.read_refused.not_set_up"),
+};
 
 /// What happens to the files of a log between two questions.
 type Change = fn(&mut Files);
@@ -112,8 +110,7 @@ impl Kept {
     ) -> Result<FollowedLog<Box<LogFailure<NoDeadlock>>>> {
         server.asked.clear();
         server.page_bytes = budget.page_bytes as usize;
-        let gaps = Gaps { switched_off, without_function };
-        let log = ServerLog { server: SERVER, epoch: STARTED, positions: Some(self), gaps };
+        let log = ServerLog { server: SERVER, epoch: STARTED, positions: Some(self), steps: STEPS };
         let read = log.follow(server, budget, |row| row).await?;
         assert!(server.asked.len() <= MOST_QUERIES as usize, "{:#?}", server.asked);
         assert!(server.asked.iter().all(|asked| is_declared(asked)), "{:#?}", server.asked);
@@ -371,14 +368,15 @@ async fn a_server_that_keeps_no_log_for_programs_or_hides_it_says_what_to_do() {
     };
     let server = || LogServer::with(&[("a.json", &entry(1, "53200"))]);
     for off in [LogServer { destinations: "stderr", ..server() }, LogServer { writes_files: false, ..server() }] {
-        assert_eq!(refusal(off).await, switched_off());
+        assert_eq!(refusal(off).await, SourceRefusal::not_set_up("log_destination", STEPS.writes_log));
     }
-    assert_eq!(refusal(LogServer { lists: false, ..server() }).await, SourceRefusal::missing_right(LISTS_LOG));
-    assert_eq!(refusal(LogServer { reads_log: false, ..server() }).await, SourceRefusal::missing_right(READS_LOG));
+    let lists = SourceRefusal::not_set_up("pg_monitor", STEPS.lists_log);
+    assert_eq!(refusal(LogServer { lists: false, ..server() }).await, lists);
+    let reads = SourceRefusal::not_set_up(READS_LOG[0].right, STEPS.reads_log);
+    assert_eq!(refusal(LogServer { reads_log: false, ..server() }).await, reads);
     let nothing = LogServer { has_function: false, reads_log: false, ..server() };
-    assert_eq!(refusal(nothing).await, without_function());
-    let named = SourceRefusal::missing_right(READS_LOG);
-    assert!(!serde_json::to_string(&named).unwrap().contains("pg_read_binary_file"), "we never ask for that one");
+    assert_eq!(refusal(nothing).await, SourceRefusal::not_set_up("culprit.read_log", STEPS.has_function));
+    assert!(!serde_json::to_string(&reads).unwrap().contains("pg_read_binary_file"), "we never ask for that one");
 }
 
 #[test]

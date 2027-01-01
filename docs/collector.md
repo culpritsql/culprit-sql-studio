@@ -3640,7 +3640,7 @@ COMMIT;
   password hashes.
 - What Culprit keeps of an entry is the same as from a log file, with the values in its statement hidden. The rest of the log stays
   in the collector's memory until the read ends.
-- If a step is missing, the coverage of the read says which one, and every other read goes on.
+- If a step is missing, the collector names it once, and every other read goes on. Nothing has failed then.
 - All of this was tried on servers of our own with PostgreSQL 15 to 19, and not yet on a managed service. There, nobody may be a
   superuser, and then the script can fail because nobody may give away `pg_read_binary_file`. If it fails, it changes nothing.
 - A read takes at most 4 MiB. If more than 16 MiB are unread, the collector goes on with the newest entries, and the coverage says

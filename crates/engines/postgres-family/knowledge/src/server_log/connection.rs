@@ -12,6 +12,7 @@ use culprit_model::{
     coverage::{SkippedEntries, UnreadFiles},
     error::{DeclaredRight, SourceRefusal},
     error_detail::CollectionStop,
+    i18n::CatalogKey,
     plan::{NativeLogLimits, digest},
 };
 use culprit_protocol::{
@@ -85,19 +86,24 @@ AND pg_catalog.has_function_privilege(o.id, 'pg_catalog.pg_ls_logdir()', 'EXECUT
 AND pg_catalog.pg_has_role(o.id, 'pg_read_all_settings', 'USAGE')) \
 FROM (VALUES (f.proowner), (n.nspowner)) AS o(id))) AS f ON true";
 
-/// What an engine says about a server whose log can't be read yet. Each one names another step of its guide. The rights of
-/// the other two steps are [`LISTS_LOG`] and [`READS_LOG`].
+/// What an engine says about a server whose log can't be read yet, by the step of its guide that is missing. Nothing but this
+/// read needs any of them, so a server without them is as it should be. Each text has the missing thing as `needs`.
 #[derive(Clone, Copy)]
-pub struct Gaps {
-    /// The server writes no log that a program can read.
-    pub switched_off: fn() -> SourceRefusal,
-    /// Nobody has created our function in this database, or somebody with fewer rights than the script gives owns it or its
-    /// schema.
-    pub without_function: fn() -> SourceRefusal,
+pub struct Steps {
+    /// The server writes a log that a program can read.
+    pub writes_log: CatalogKey<'static>,
+    /// The login has [`LISTS_LOG`].
+    pub lists_log: CatalogKey<'static>,
+    /// Somebody has created our function in this database. Its owner and the one of its schema have the rights that the script
+    /// gives.
+    pub has_function: CatalogKey<'static>,
+    /// The login has [`READS_LOG`].
+    pub reads_log: CatalogKey<'static>,
 }
 
 impl Access {
-    pub async fn read(reader: &mut (impl QueryRead + ?Sized), gaps: Gaps) -> Result<Self> {
+    pub async fn read(reader: &mut (impl QueryRead + ?Sized), steps: Steps) -> Result<Self> {
+        let missing = |needs, step| Err(SourceRefusal::not_set_up(needs, step).into_error());
         let answer = query_one(reader, ACCESS_SQL).await?.ok_or_else(invalid)?;
         let destinations = answer.string("destinations");
         let mut destinations = destinations.split(',').map(str::trim);
@@ -107,18 +113,16 @@ impl Access {
             (false, false) => None,
         };
         let Some(format) = format.filter(|_| answer.flag("writes_files")) else {
-            return Err((gaps.switched_off)().into_error());
+            return missing("log_destination", steps.writes_log);
         };
         if !answer.flag("lists") {
-            return Err(SourceRefusal::missing_right(LISTS_LOG).into_error());
+            return missing(LISTS_LOG[0].right, steps.lists_log);
         }
         let function = match (answer.flag("reads_log"), answer.flag("reads_files")) {
             (true, _) => Function::Ours,
             (false, true) => Function::Native,
-            (false, false) if answer.flag("has_function") => {
-                return Err(SourceRefusal::missing_right(READS_LOG).into_error());
-            }
-            (false, false) => return Err((gaps.without_function)().into_error()),
+            (false, false) if answer.flag("has_function") => return missing(READS_LOG[0].right, steps.reads_log),
+            (false, false) => return missing("culprit.read_log", steps.has_function),
         };
         Ok(Self { format, function })
     }
@@ -419,7 +423,7 @@ pub struct ServerLog<'a> {
     pub epoch: &'a str,
     /// `None` outside of a collector. Then the read has the newest entries.
     pub positions: Option<&'a dyn LogPositions>,
-    pub gaps: Gaps,
+    pub steps: Steps,
 }
 
 /// What a read has of a log.
@@ -437,7 +441,7 @@ impl ServerLog<'_> {
         budget: &CollectionBudget,
         fact: impl Fn(Box<LogFailure<Own>>) -> Fact,
     ) -> Result<FollowedLog<Fact>> {
-        let access = Access::read(reader, self.gaps).await?;
+        let access = Access::read(reader, self.steps).await?;
         let (files, has_more) = listed(reader, access).await?;
         let feed_id = digest(&json(&("server-log-v1", self.server, access.format.name()))?);
         let previous = match self.positions {

@@ -21,6 +21,7 @@ const CUSTOMER: &str = "4111 1111 1111 1111";
 /// Any two of its groups have this. The digits alone can be in a checksum, and each server has other ones.
 const PART_OF_CUSTOMER: &str = "111 1";
 const FUNCTION: &str = "culprit.read_log(text, bigint, integer)";
+const FUNCTION_NAME: &str = "culprit.read_log";
 
 async fn admin() -> Client {
     let admin = connector().connect_unsettled_for_test(INTERACTIVE).await.unwrap();
@@ -185,9 +186,13 @@ impl Collector {
         }
     }
 
-    async fn refusal(&self) -> SourceRefusal {
-        let error = self.read().await.err().expect("a right is missing");
-        error.diagnostic().and_then(|diagnostic| diagnostic.refusal.clone()).unwrap_or_else(|| panic!("{error:?}"))
+    /// What somebody has to set up first.
+    async fn needs(&self) -> String {
+        let error = self.read().await.err().expect("a step is missing");
+        match error.diagnostic().and_then(|diagnostic| diagnostic.not_set_up()) {
+            Some(SourceRefusal::NotSetUp { needs, .. }) => needs.clone(),
+            _ => panic!("{error:?}"),
+        }
     }
 }
 
@@ -201,22 +206,15 @@ fn left_out(reads: &[LogRead]) -> Vec<&UnreadFiles> {
     reads.iter().map(|read| &read.log.left_out).filter(|left_out| !left_out.is_empty()).collect()
 }
 
-fn lacks_function(refusal: SourceRefusal) {
-    match refusal {
-        SourceRefusal::SwitchedOff { setting, .. } => assert_eq!(setting, "culprit.read_log"),
-        other => panic!("{other:?}"),
-    }
-}
-
 #[tokio::test]
 #[ignore = "needs a disposable PostgreSQL server from 15 on with its logging collector"]
 async fn the_rights_of_the_guide_are_enough_and_each_missing_one_is_named() {
     const READS_FILES: &str = "FUNCTION pg_read_binary_file(text, bigint, bigint, boolean)";
     let admin = server().await;
     let collector = Collector::new();
-    assert_eq!(collector.refusal().await, SourceRefusal::missing_right(LISTS_LOG));
+    assert_eq!(collector.needs().await, LISTS_LOG[0].right);
     run(&admin, "GRANT pg_monitor TO culprit_reader").await;
-    lacks_function(collector.refusal().await);
+    assert_eq!(collector.needs().await, FUNCTION_NAME);
     run(&admin, SCRIPT).await;
     fails_with(&admin, "53200").await;
     collector.reads_until("53200").await;
@@ -225,13 +223,13 @@ async fn the_rights_of_the_guide_are_enough_and_each_missing_one_is_named() {
     assert_eq!(text(&admin, no_superuser).await.as_deref(), Some("true"));
 
     run(&admin, &format!("REVOKE EXECUTE ON FUNCTION {FUNCTION} FROM culprit_reader")).await;
-    assert_eq!(collector.refusal().await, SourceRefusal::missing_right(READS_LOG));
+    assert_eq!(collector.needs().await, READS_LOG[0].right);
     run(&admin, &format!("GRANT EXECUTE ON FUNCTION {FUNCTION} TO culprit_reader")).await;
 
     // The role that reads files doesn't include the function that reads them.
     run(&admin, &format!("REVOKE EXECUTE ON {READS_FILES} FROM culprit_log_owner")).await;
     run(&admin, "GRANT pg_read_server_files TO culprit_log_owner").await;
-    lacks_function(collector.refusal().await);
+    assert_eq!(collector.needs().await, FUNCTION_NAME);
     let file = current_file(&admin, "jsonlog", |_| true).await.replace("log/", "");
     let said = refused(&reader().await, &format!("SELECT culprit.read_log('{file}', 0, 10)")).await;
     assert_eq!(said, "42501 permission denied for function pg_read_binary_file");
@@ -240,9 +238,9 @@ async fn the_rights_of_the_guide_are_enough_and_each_missing_one_is_named() {
     set(&admin, "log_destination", None).await;
     let began = tokio::time::Instant::now();
     loop {
-        match collector.refusal().await {
-            SourceRefusal::SwitchedOff { setting, .. } if setting == "log_destination" => break,
-            other => assert!(began.elapsed() < WAIT, "{other:?}"),
+        match &*collector.needs().await {
+            "log_destination" => break,
+            other => assert!(began.elapsed() < WAIT, "{other}"),
         }
     }
 }
@@ -312,7 +310,7 @@ async fn a_function_of_somebody_else_is_never_called() {
 
     // Whoever owns the schema can replace what is in it, also between our question and our call.
     run(&admin, "ALTER SCHEMA culprit OWNER TO somebody_else").await;
-    lacks_function(collector.refusal().await);
+    assert_eq!(collector.needs().await, FUNCTION_NAME);
     run(&admin, "ALTER SCHEMA culprit OWNER TO CURRENT_USER").await;
     fails_with(&admin, "53100").await;
     collector.reads_until("53100").await;
@@ -321,7 +319,7 @@ async fn a_function_of_somebody_else_is_never_called() {
     run(&admin, &format!("DROP FUNCTION {FUNCTION}")).await;
     run(&admin, &format!("CREATE FUNCTION {FUNCTION} {THEIRS}")).await;
     run(&admin, "RESET ROLE").await;
-    lacks_function(collector.refusal().await);
+    assert_eq!(collector.needs().await, FUNCTION_NAME);
 }
 
 #[tokio::test]
@@ -339,7 +337,7 @@ async fn the_script_leaves_a_schema_of_somebody_else_as_it_is() {
         "nothing of the script is left"
     );
     assert_eq!(text(&admin, &format!("SELECT to_regprocedure('{FUNCTION}')::text")).await, None);
-    lacks_function(Collector::new().refusal().await);
+    assert_eq!(Collector::new().needs().await, FUNCTION_NAME);
 }
 
 #[tokio::test]

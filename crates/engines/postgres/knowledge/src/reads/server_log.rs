@@ -7,7 +7,7 @@ use crate::family::{
 use crate::{
     family::{
         declared::Recipe,
-        server_log::connection::{self, FollowedLog, Gaps, LISTS_LOG, READS_LOG, ServerLog},
+        server_log::connection::{self, FollowedLog, LISTS_LOG, READS_LOG, ServerLog, Steps},
     },
     native_failures::PostgresLogFailureObservation,
     own_scans::DatabaseAnalysis,
@@ -17,14 +17,8 @@ use crate::{
     },
 };
 use culprit_model::{
-    Result, SharedResourceIdentity,
-    SharedResourceKind::Instance,
-    catalog_key,
-    coverage::sources::NATIVE_FAILURES,
-    derived_diagnosis::EvidenceUse,
-    error::{DeclaredRight, SourceRefusal, SwitchOn},
-    plan::MAX_NATIVE_FAILURE_OBSERVATIONS,
-    releases::Releases,
+    Result, SharedResourceIdentity, SharedResourceKind::Instance, catalog_key, coverage::sources::NATIVE_FAILURES,
+    derived_diagnosis::EvidenceUse, error::DeclaredRight, plan::MAX_NATIVE_FAILURE_OBSERVATIONS, releases::Releases,
 };
 use culprit_protocol::{
     CollectionBudget, CollectionStop, DatasetFields, RecipePurpose,
@@ -47,19 +41,11 @@ const LIMIT: CollectionBudget = CollectionBudget {
     ..TELEMETRY
 };
 const RIGHTS: &[DeclaredRight] = &[LISTS_LOG[0], READS_LOG[0]];
-/// Where the guide has the steps that a gap names.
-const GUIDE: &str = "docs/collector.md";
-
-const GAPS: Gaps = Gaps {
-    switched_off: || {
-        let configuration = "logging_collector = on, log_destination = 'jsonlog', log_timezone = 'UTC'";
-        let words = catalog_key!("provider.postgres.server_log.switched_off");
-        SourceRefusal::switched_off_until("log_destination", SwitchOn::new(words, None, configuration))
-    },
-    without_function: || {
-        let words = catalog_key!("provider.postgres.server_log.without_function");
-        SourceRefusal::switched_off_until("culprit.read_log", SwitchOn::new(words, None, GUIDE))
-    },
+const STEPS: Steps = Steps {
+    writes_log: catalog_key!("provider.postgres.server_log.writes_log"),
+    lists_log: catalog_key!("provider.postgres.server_log.lists_log"),
+    has_function: catalog_key!("provider.postgres.server_log.has_function"),
+    reads_log: catalog_key!("provider.postgres.server_log.reads_log"),
 };
 
 /// The errors that the server wrote into its log since the last read.
@@ -125,7 +111,7 @@ pub async fn capture<R: QueryRead>(
     check_release(approved, before.version)?;
     let server = instance::read(reader, before.version).await?;
     let name = serde_json::to_string(&server.identity).map_err(|_| CollectionStop::InvalidPage.error())?;
-    let log = ServerLog { server: &name, epoch: &before.started_at, positions, gaps: GAPS };
+    let log = ServerLog { server: &name, epoch: &before.started_at, positions, steps: STEPS };
     let log = log.follow(reader, budget, |failure| failure).await?;
     // Behind a pooler, the next statement can go to another server. Its log has other bytes at the same place.
     let after = metadata::activity(reader, host, port).await?;
