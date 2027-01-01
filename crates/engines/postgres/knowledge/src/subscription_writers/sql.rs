@@ -14,6 +14,9 @@ pub const ROWS: usize = MAX_SUBSCRIPTION_WRITERS + 2;
 /// `COPY FROM` keep this lock on their table until the transaction ends. Reading a table never takes it. So this shows who
 /// writes there, and not who wrote the row that is in the way: that transaction has ended.
 /// https://www.postgresql.org/docs/current/explicit-locking.html
+///
+/// Another subscription that fills such a table does so again and again, so it comes before the sessions, and one that is
+/// enabled before one that isn't.
 pub fn query() -> String {
     let statement = STATEMENT.select("a.query<>''", MAX_STATEMENT_BYTES);
     let started = iso_micros("a.backend_start");
@@ -50,6 +53,7 @@ pub fn query() -> String {
         FROM found f LEFT JOIN pg_catalog.pg_stat_activity a ON a.pid=f.pid
             LEFT JOIN pg_catalog.pg_subscription s ON s.oid=f.subid
         WHERE f.kind<>'session' OR (a.backend_start IS NOT NULL AND a.xact_start<=($1::text[])[2]::timestamptz)
-        ORDER BY f.kind,a.xact_start,f.subid LIMIT {ROWS}"
+        ORDER BY f.kind='asked' DESC,f.kind='subscription' AND s.subenabled DESC,f.kind='subscription' DESC,
+            a.xact_start,f.subid,f.pid LIMIT {ROWS}"
     )
 }
