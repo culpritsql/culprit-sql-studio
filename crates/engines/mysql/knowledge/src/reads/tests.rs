@@ -16,6 +16,7 @@ use culprit_protocol::{
 };
 
 mod live;
+mod rows;
 #[path = "../../../../../../dev/captured_read_trial/mysql/read.rs"]
 mod trial;
 use trial::{MysqlPreparedStatement, PreparedStatements};
