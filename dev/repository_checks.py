@@ -20,6 +20,7 @@ import tempfile
 import time
 import unittest
 
+from shared_check_trial import described, trials
 from signature_probes import run_child
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -30,16 +31,9 @@ SCRATCH = "SCRATCH"  # Stands for a folder outside the checkout.
 FIRST = "test_signature_probes.SignatureProbeTests"
 # The slowest come first here too.
 CHECKS = {
-    "forgotten steps of a new SQL Server read":
-        (*PYTHON, "dev/shared_check_trial.py", SCRATCH, "--of", "captured_read_trial"),
-    "forgotten steps of a new SQLite read":
-        (*PYTHON, "dev/shared_check_trial.py", SCRATCH, "--of", "captured_read_trial/sqlite"),
-    "forgotten steps of a new incident for one engine":
-        (*PYTHON, "dev/shared_check_trial.py", SCRATCH, "--of", "new_incident_trial/one_engine"),
-    "forgotten steps of a new incident for all engines":
-        (*PYTHON, "dev/shared_check_trial.py", SCRATCH, "--of", "new_incident_trial/all_engines"),
+    **{f"forgotten steps of {described(trial).what}": (*PYTHON, "dev/shared_check_trial.py", SCRATCH, "--of", trial)
+       for trial in trials()},
     "package boundaries": (*PYTHON, "dev/check-boundaries.py"),
-    "forgotten steps of a new shared check": (*PYTHON, "dev/shared_check_trial.py", SCRATCH),
     "code format": ("cargo", "fmt", "--all", "--check"),
     "tables of reads": (*PYTHON, "dev/declared_reads.py"),
     "budgets only go down": (*PYTHON, "dev/budgets.py"),

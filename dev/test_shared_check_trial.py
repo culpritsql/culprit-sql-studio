@@ -188,9 +188,7 @@ class SharedCheckTrial(unittest.TestCase):
 class TodaysSource(unittest.TestCase):
     def test_every_step_still_finds_its_place(self):
         """Needs no scratch copy and no compiler, so a moved line is noticed in the change that moves it."""
-        others = map(trial.described, ("new_incident_trial/one_engine", "new_incident_trial/all_engines",
-                                       "captured_read_trial", "captured_read_trial/sqlite"))
-        for addition in (trial.SHARED_CHECK, *others):
+        for addition in map(trial.described, trial.trials()):
             with self.subTest(addition.what):
                 today, expected = trial.Trial(addition.definition, trial.ROOT), addition.expected()
                 self.assertNotEqual(today.files(), today.before)
