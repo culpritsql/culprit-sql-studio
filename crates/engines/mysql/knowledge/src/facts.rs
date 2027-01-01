@@ -302,18 +302,32 @@ impl<Row, Read, Focus> culprit_protocol::SamplePayload for MysqlFact<Row, Read, 
             | Self::ConflictLosers(_)
             | Self::ThreadGroupSession(_)
             | Self::SessionMemory(_) => MeasurementScope::Server,
-            _ => MeasurementScope::Database,
+            Self::MysqlScheduledEvent(_) | Self::CurrentRequestWork(_) => MeasurementScope::Database,
+            // No rows: what a read was asked, and the whole reads of a scan, which say it in `singleton_envelope`.
+            Self::MysqlEventsScope { .. }
+            | Self::GroupReplicationScope { .. }
+            | Self::GaleraScope { .. }
+            | Self::MetadataLockContextScope(_)
+            | Self::SourceQuestion(_)
+            | Self::ClusterHealth(_)
+            | Self::SessionMemorySnapshot(_)
+            | Self::GroupReplication(_)
+            | Self::Galera(_)
+            | Self::ScheduledEvents { .. }
+            | Self::ErrorLog(_) => MeasurementScope::Unknown,
         }
     }
 
     fn valid_sample_from(&self, source: &str) -> bool {
         match self {
-            Self::MysqlErrorLog(obs) => obs.is_valid(),
+            Self::MysqlErrorLog(obs) => source == crate::reads::sources::NATIVE_FAILURES.name && obs.is_valid(),
             Self::MysqlScheduledEvent(point) => source == crate::jobs::SOURCE && point.is_valid(),
             Self::MysqlGroupReplication(point) => source == point.source() && point.is_valid(),
             Self::MariadbGalera(point) => source == point.source() && point.is_valid(),
             Self::SessionMemory(obs) => obs.source == source && obs.is_valid(),
-            Self::CurrentRequestWork(point) => point.is_valid(),
+            Self::CurrentRequestWork(point) => {
+                source == crate::reads::sources::CURRENT_REQUEST_WORK.name && point.is_valid()
+            }
             Self::GroupMemberLog(log) => source == MEMBER_LOG_SOURCE && log.is_valid(),
             Self::ReplicaWriters(found) => source == REPLICA_WRITERS_SOURCE && found.is_valid(),
             Self::ConflictLosers(found) => source == CONFLICT_LOSERS_SOURCE && found.is_valid(),
@@ -330,3 +344,6 @@ impl<Row, Read, Focus> culprit_protocol::SamplePayload for MysqlFact<Row, Read, 
         false
     }
 }
+
+#[cfg(test)]
+mod tests;

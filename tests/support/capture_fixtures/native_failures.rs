@@ -40,7 +40,8 @@ fn mysql() -> (CollectionDescription, Vec<TelemetryRecord>) {
             )
         })
         .collect();
-    capture(culprit_portable_roster::engine_ids::MYSQL, "native-error-buffer", rows, true)
+    let source = culprit_mysql_knowledge::reads::sources::NATIVE_FAILURES.name;
+    capture(culprit_portable_roster::engine_ids::MYSQL, source, rows, true)
 }
 
 fn postgres() -> (CollectionDescription, Vec<TelemetryRecord>) {
