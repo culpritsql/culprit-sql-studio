@@ -135,6 +135,8 @@ struct Sent {
     stops: Vec<SendingStopRow>,
     /// The server refuses these with this error.
     refuses: Option<(&'static str, Error)>,
+    /// It has these rows for these statements, and gives as many of them as the statement asks for.
+    has: Vec<(&'static str, Vec<serde_json::Value>)>,
     shutdown: SourceShutdown,
 }
 
@@ -154,6 +156,7 @@ impl Sent {
             stopped: vec![],
             stops: vec![],
             refuses: None,
+            has: vec![],
             shutdown: SourceShutdown::Quiescent,
         }
     }
@@ -171,12 +174,15 @@ impl Session for Sent {
         self.shutdown
     }
 
-    async fn query(&self, statement: &'static str, _: Parameters, _: Reach) -> Result<Vec<u8>> {
+    async fn query(&self, statement: &'static str, parameters: Parameters, _: Reach) -> Result<Vec<u8>> {
         self.statements.lock().unwrap().insert(statement);
         if let Some((_, error)) = self.refuses.as_ref().filter(|(refused, _)| *refused == statement) {
             return Err(error.clone());
         }
-        let rows = if statement == IDENTITY_SQL {
+        let rows = if let Some((_, rows)) = self.has.iter().find(|(of, _)| *of == statement) {
+            let limit = parameters.iter().find(|(name, _)| *name == "row_limit").unwrap().1.parse().unwrap();
+            serde_json::json!(rows.iter().take(limit).collect::<Vec<_>>())
+        } else if statement == IDENTITY_SQL {
             serde_json::json!([Identity { version: self.version.into(), ..fixture() }])
         } else if [shown::CHECK_TABLES_SQL, shown::CHECK_COLUMNS_SQL].contains(&statement) {
             let right = if statement == shown::CHECK_TABLES_SQL { self.sees_tables } else { self.sees_columns };
@@ -390,6 +396,49 @@ fn a_table_that_cannot_be_read_takes_no_other_one_with_it() {
         // Without the queues nobody knows that one of them has stopped.
         let asked = recipe.reads().len() - usize::from(name == DistributionQueue::READ.source.name);
         assert_eq!(captured.sources.len(), asked, "{name}: {error:?}");
+    }
+}
+
+/// A list isn't shorter because other lists could have rows too. Only if all of them together have more than the capture
+/// may keep, the longest ones end earlier, and they say so.
+#[test]
+fn each_list_gets_the_rows_of_its_own_limit_as_long_as_all_of_them_fit() {
+    let recipe = recipes().find(|recipe| recipe.kind == RecipeKind::Operational).unwrap();
+    let replicas: Vec<_> = (0..200).map(|queue| serde_json::to_value(replica(queue)).unwrap()).collect();
+    let families = vec![serde_json::to_value(family()).unwrap(); 40];
+    let of = [Replicas::READ, QueryFamilies::READ, SendingStops::READ];
+    let lists = |max_snapshot_rows| {
+        let has = vec![(of[0].statements[0], replicas.clone()), (of[1].statements[0], families.clone())];
+        let stops = vec![sending("orders", 1, 40)];
+        let session = Sent { has, stopped: vec!["orders"], stops, ..Sent::on(VERSIONS[1]) };
+        let budget = CollectionBudget { max_snapshot_rows, ..recipe.budget.clone() };
+        let selection = CaptureSelection::Operational(None);
+        let mut reader = CaptureReader::new(|| Ok(session), "localhost".into(), 8123, selection, &budget).unwrap();
+        let Capture::Operational(read) = complete(reader.observe()).unwrap() else { panic!("operational capture") };
+        assert!(read.records.len() <= max_snapshot_rows as usize);
+        of.each_ref().map(|list| {
+            let source = read.sources.iter().find(|source| source.source == list.source.name).unwrap();
+            (source.records, source.state)
+        })
+    };
+    let (whole, cut) = (SourceState::Collected, SourceState::Partial);
+    assert_eq!(lists(recipe.budget.max_snapshot_rows), [(128, cut), (40, whole), (1, whole)], "only its own limit");
+    // The stopped queue itself has a row too. Who stopped it is only asked if there is room left.
+    let none = (0, SourceState::Unavailable);
+    assert_eq!(lists(101), [(60, cut), (40, whole), none]);
+    assert_eq!(lists(31), [(15, cut), (15, cut), none]);
+}
+
+#[test]
+fn only_the_longest_lists_lose_rows() {
+    for (lengths, most, stay) in [
+        (&[128, 3, 0, 128][..], 259, &[128, 3, 0, 128][..]),
+        (&[128, 3, 0, 128], 103, &[50, 3, 0, 50]),
+        (&[10, 10, 10], 20, &[6, 7, 7]),
+        (&[4, 9], 1, &[0, 1]),
+        (&[], 5, &[]),
+    ] {
+        assert_eq!(crate::reads::health::rows_that_stay(lengths, most), stay, "{lengths:?} in {most}");
     }
 }
 
@@ -1128,9 +1177,12 @@ fn declared_failure_read_binds_its_window_and_interprets_the_native_exception() 
     }
     let more_of_the_same = read();
     assert_eq!(more_of_the_same.part, Some(SourcePart::FirstRows { of: None }), "every kind has its row");
-    let more_kinds = read();
-    let part = FailureKindsPart { read: 1, of: 9, enough_left_out: 3 };
-    assert_eq!(more_kinds.part, Some(SourcePart::FailureKinds(part)));
+    let mut more_kinds = read();
+    let part =
+        |read, enough_left_out| Some(SourcePart::FailureKinds(FailureKindsPart { read, of: 9, enough_left_out }));
+    assert_eq!(more_kinds.part, part(1, 3));
+    more_kinds.keep(0);
+    assert_eq!(more_kinds.part, part(0, 4), "a list that the whole capture cuts counts what is left");
     script.assert_drained();
 }
 

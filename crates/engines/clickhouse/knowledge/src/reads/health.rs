@@ -17,13 +17,26 @@ pub struct CapturedRows {
     pub rows: Vec<ClickHouseObservation>,
     /// Why these aren't all rows that belong here.
     pub part: Option<SourcePart>,
+    /// The server counted them itself, so the coverage can say how many aren't here.
+    pub(super) kinds: Option<FailureKinds>,
     /// Set when the log had too much for the whole time. The rows are all that there are since then.
     pub unread_log: Option<UnreadLog>,
 }
 
 impl CapturedRows {
     pub fn new(rows: Vec<ClickHouseObservation>, part: Option<SourcePart>) -> Self {
-        Self { rows, part, unread_log: None }
+        Self { rows, part, kinds: None, unread_log: None }
+    }
+
+    /// Keep the first rows, at most so many. The coverage says that there were more.
+    pub(super) fn keep(&mut self, most: usize) {
+        if self.rows.len() > most {
+            self.part.get_or_insert(SourcePart::FirstRows { of: None });
+            self.rows.truncate(most);
+        }
+        if let Some(left_out) = self.kinds.and_then(|kinds| kinds.left_out_of(&self.rows)) {
+            self.part = Some(left_out);
+        }
     }
 
     pub(super) fn coverage(&self, read: &Read) -> StateSourceCoverage {
@@ -32,19 +45,47 @@ impl CapturedRows {
     }
 }
 
-/// A read asks for one row more than it keeps, so it knows when there are others.
-pub(super) fn first_rows(found: usize, kept: usize) -> Option<SourcePart> {
-    (found > kept).then_some(SourcePart::FirstRows { of: None })
+/// So many kinds of failure are in the log, and so many of them are frequent enough for an incident.
+#[derive(Clone, Copy)]
+pub(super) struct FailureKinds {
+    all: u64,
+    enough: u64,
+}
+
+impl FailureKinds {
+    fn left_out_of(self, rows: &[ClickHouseObservation]) -> Option<SourcePart> {
+        let shown = rows.iter().filter_map(|row| match row {
+            ClickHouseObservation::Failure(failure) => Some((&failure.family, failure.exception_code)),
+            _ => None,
+        });
+        let read = shown.collect::<BTreeSet<_>>().len() as u64;
+        (read < self.all).then(|| {
+            let enough_left_out = self.enough.saturating_sub(read);
+            SourcePart::FailureKinds(FailureKindsPart { read, of: self.all, enough_left_out })
+        })
+    }
+}
+
+/// So many rows of each list stay if all lists together may have `most`. Only the longest ones lose some.
+pub(super) fn rows_that_stay(lengths: &[usize], most: usize) -> Vec<usize> {
+    let mut shortest_first: Vec<_> = (0..lengths.len()).collect();
+    shortest_first.sort_by_key(|&list| lengths[list]);
+    let (mut stay, mut left) = (vec![0; lengths.len()], most);
+    for (done, list) in shortest_first.into_iter().enumerate() {
+        stay[list] = lengths[list].min(left / (lengths.len() - done));
+        left -= stay[list];
+    }
+    stay
 }
 
 /// A row of a health read as the server sends it.
 pub(super) trait HealthRow: DeserializeOwned {
-    fn part(_: &[Self], _: usize) -> Option<SourcePart>;
+    fn kinds(_: &[Self]) -> Option<FailureKinds>;
     fn observation(self) -> ClickHouseObservation;
 }
 
 impl<R: Into<ClickHouseObservation> + DeserializeOwned> HealthRow for R {
-    fn part(_: &[Self], _: usize) -> Option<SourcePart> {
+    fn kinds(_: &[Self]) -> Option<FailureKinds> {
         None
     }
 
@@ -55,14 +96,8 @@ impl<R: Into<ClickHouseObservation> + DeserializeOwned> HealthRow for R {
 
 /// The read gives the newest failure of each kind first, and those that are enough for an incident before the others.
 impl HealthRow for FailureRow {
-    fn part(rows: &[Self], limit: usize) -> Option<SourcePart> {
-        let &Self { kinds, enough_kinds, .. } = rows.first()?;
-        let shown = rows.iter().take(limit).map(|row| (&row.failure.family, row.failure.exception_code));
-        let read = shown.collect::<BTreeSet<_>>().len() as u64;
-        (read < kinds).then(|| {
-            let enough_left_out = enough_kinds.saturating_sub(read);
-            SourcePart::FailureKinds(FailureKindsPart { read, of: kinds, enough_left_out })
-        })
+    fn kinds(rows: &[Self]) -> Option<FailureKinds> {
+        rows.first().map(|row| FailureKinds { all: row.kinds, enough: row.enough_kinds })
     }
 
     fn observation(self) -> ClickHouseObservation {
@@ -97,8 +132,8 @@ pub(super) fn decode_health<R: HealthRow>(
 ) -> Result<CapturedRows> {
     let limit = limit.min(read.row_limit) as usize;
     let rows = decode_response::<R>(bytes)?;
-    let part = R::part(&rows, limit);
-    let mut rows: Vec<_> = rows.into_iter().map(R::observation).collect();
+    let kinds = R::kinds(&rows);
+    let rows: Vec<_> = rows.into_iter().map(R::observation).collect();
     if rows.iter().any(|point| {
         let key = point.identity();
         point.source_name() != read.source.name
@@ -108,9 +143,10 @@ pub(super) fn decode_health<R: HealthRow>(
     }) {
         return Err(invalid_response());
     }
-    let part = part.or_else(|| first_rows(rows.len(), limit));
-    rows.truncate(limit);
-    Ok(CapturedRows::new(rows, part))
+    // The read asked for one row more than it keeps, so it knows when there are others.
+    let mut captured = CapturedRows { kinds, ..CapturedRows::new(rows, None) };
+    captured.keep(limit);
+    Ok(captured)
 }
 
 impl NodeMinutes {
@@ -124,9 +160,9 @@ impl NodeMinutes {
         let capture = Self::READ.capture_health(session, owner, window, limit, effort).await?;
         let mut rows = ClickHouseNodePressure::latest(&capture.rows, window.end.timestamp(), owner.uptime_s);
         rows.extend(capture.rows);
-        let part = capture.part.or_else(|| first_rows(rows.len(), limit as usize));
-        rows.truncate(limit as usize);
-        Ok(CapturedRows::new(rows, part))
+        let mut captured = CapturedRows::new(rows, capture.part);
+        captured.keep(limit as usize);
+        Ok(captured)
     }
 }
 

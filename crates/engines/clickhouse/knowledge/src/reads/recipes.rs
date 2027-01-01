@@ -60,9 +60,7 @@ impl Recipe {
         let mut reads: Vec<_> = READS
             .iter()
             .filter(|read| match self.kind {
-                RecipeKind::Operational => {
-                    health_order(read).is_some() || matches!(read.usage, Use::QueryFamilies | Use::OperationalTrouble)
-                }
+                RecipeKind::Operational => is_operational(read),
                 RecipeKind::RecordedExecution => read.usage == Use::Recorded,
                 RecipeKind::Activity | RecipeKind::CurrentRequestWork => false,
                 RecipeKind::NodeHealth => {
@@ -88,6 +86,10 @@ impl Recipe {
     }
 }
 
+fn is_operational(read: &Read) -> bool {
+    health_order(read).is_some() || matches!(read.usage, Use::QueryFamilies | Use::OperationalTrouble)
+}
+
 fn health_order(read: &Read) -> Option<u8> {
     match read.usage {
         Use::Operational(rank) | Use::OperationalAndNode(rank) => Some(rank),
@@ -108,8 +110,9 @@ pub fn recipes() -> impl ExactSizeIterator<Item = Recipe> {
         let mut budget = CollectionBudget::default();
         let (id, version, cost, rights) = match kind {
             RecipeKind::Operational => {
-                let health_reads = READS.iter().filter(|read| health_order(read).is_some()).count();
-                budget.max_snapshot_rows = MAX_ROWS_PER_SOURCE * health_reads as u32;
+                // Each list may be as long as its own read allows.
+                budget.max_snapshot_rows =
+                    READS.iter().filter(|read| is_operational(read)).map(|read| read.row_limit).sum();
                 let cost = Cost::ApprovedUnmeasured(
                     "on a large server its list of statements took 0.5 to 0.6 seconds alone and up to 1.5 beside load. \
                      A poll every five minutes needed 1.1 to 2.4 seconds of processor time there",

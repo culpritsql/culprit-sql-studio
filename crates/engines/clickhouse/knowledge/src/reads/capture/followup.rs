@@ -189,11 +189,13 @@ impl<S: Session> CaptureReader<S> {
         }
         self.effort.charge()?;
         match self.client.rows::<T>(read.declaration.statements[0], read.params).await {
-            Ok(mut rows) => {
-                let asked = (!read.full_window).then_some(SourcePart::Because(WhyPartial::OnlyAsked));
-                let part = reads::health::first_rows(rows.len(), read.rows as usize).or(asked);
-                rows.truncate(read.rows as usize);
-                out.add(&read.declaration, CapturedRows::new(rows.into_iter().map(point).collect(), part))
+            Ok(rows) => {
+                let mut captured = CapturedRows::new(rows.into_iter().map(point).collect(), None);
+                captured.keep(read.rows as usize);
+                if !read.full_window {
+                    captured.part.get_or_insert(SourcePart::Because(WhyPartial::OnlyAsked));
+                }
+                out.add(&read.declaration, captured)
             }
             Err(error) => out.unavailable(&self.client, &read.declaration, error),
         }

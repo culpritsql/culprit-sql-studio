@@ -9,7 +9,8 @@ use crate::evidence::{
 };
 use crate::reads::{
     self, Availability, CapturedRows, DeclaredRead, Effort, HISTORY_MINUTES, IDENTITY_READS, Identity, QueryFamilies,
-    Read, SendingStops, Session, Window, instant, node_work::NodeWorkRow, scan_health_reads, shown,
+    Read, SendingStops, Session, Window, health::rows_that_stay, instant, node_work::NodeWorkRow, scan_health_reads,
+    shown,
 };
 use culprit_model::{
     DatabaseIdentity, Error, Result, SharedResourceIdentity, SourceState, StateSourceCoverage, coverage::HiddenRows,
@@ -114,6 +115,9 @@ impl CapturedSamples {
         Ok(())
     }
 }
+/// The rows of one read, or why there are none.
+type List = std::result::Result<CapturedRows, Availability>;
+
 impl<S: Session> CaptureReader<S> {
     async fn baseline(
         &mut self,
@@ -121,33 +125,48 @@ impl<S: Session> CaptureReader<S> {
         window: &Window,
         budget: &CollectionBudget,
     ) -> Result<CapturedSamples> {
-        let mut out = CapturedSamples::default();
-        let row_limit = budget.max_snapshot_rows;
+        let row_limit = |read: &Read| read.row_limit.min(budget.max_snapshot_rows);
+        let mut lists: Vec<(Read, List)> = Vec::new();
         let reads = scan_health_reads();
         let available_reads = reads.len().min((budget.max_queries - IDENTITY_READS - 1) as usize);
         for (index, read) in reads.enumerate() {
             if index >= available_reads {
-                out.skipped(read, CollectionStop::QueryLimit);
+                lists.push((read.clone(), Err(Availability::Skipped(CollectionStop::QueryLimit))));
                 continue;
             }
-            let remaining = row_limit.saturating_sub(out.records.len() as u32);
-            let limit = read.row_limit.min(remaining / (available_reads + 1 - index) as u32);
             // The other health reads, the statements, and the two last looks at the server's identity.
             self.effort.kept = (available_reads - index) as u32 + IDENTITY_READS - 1;
-            match read.capture_health(&self.client, owner, window, limit, &mut self.effort).await {
-                Ok(capture) => out.add(read, capture)?,
-                Err(error) => out.unavailable(&self.client, read, error)?,
-            }
+            let answer = read.capture_health(&self.client, owner, window, row_limit(read), &mut self.effort).await;
+            lists.push((read.clone(), self.settled(read, answer)?));
         }
         let families = QueryFamilies::READ;
-        let remaining = families.row_limit.min(row_limit.saturating_sub(out.records.len() as u32));
         self.effort.kept = IDENTITY_READS - 1;
-        match QueryFamilies::capture(&self.client, owner, window, remaining, &mut self.effort).await {
-            Ok(capture) => out.add(&families, capture)?,
-            Err(error) => out.unavailable(&self.client, &families, error)?,
+        let limit = row_limit(&families);
+        let answer = QueryFamilies::capture(&self.client, owner, window, limit, &mut self.effort).await;
+        let list = self.settled(&families, answer)?;
+        lists.push((families, list));
+
+        let lengths: Vec<_> = lists.iter().map(|(_, list)| list.as_ref().map_or(0, |list| list.rows.len())).collect();
+        let mut out = CapturedSamples::default();
+        for ((read, list), most) in lists.into_iter().zip(rows_that_stay(&lengths, budget.max_snapshot_rows as usize)) {
+            match list {
+                Ok(mut list) => {
+                    list.keep(most);
+                    out.add(&read, list)?;
+                }
+                Err(availability) => out.sources.push(availability.coverage(&read)),
+            }
         }
-        self.read_stops(&mut out, owner, row_limit).await?;
+        self.read_stops(&mut out, owner, budget.max_snapshot_rows).await?;
         Ok(out)
+    }
+
+    /// Why a list isn't there, if the capture can go on without it.
+    fn settled(&self, read: &Read, answer: Result<CapturedRows>) -> Result<List> {
+        match answer {
+            Ok(list) => Ok(Ok(list)),
+            Err(error) => Availability::settled_failure(self.client.shutdown(), &error, read).map(Err).ok_or(error),
+        }
     }
 
     /// Who stopped the queues that don't send their rows. A database without such a queue isn't asked.

@@ -184,14 +184,13 @@ impl QueryFamilies {
         let limit = limit.min(Self::READ.row_limit);
         let parameters = |window: &Window| family_parameters(window, limit + 1, session.endpoint_labels());
         let (answer, window) = effort.read(session, &Self::READ, wanted, parameters).await?;
-        let mut rows = families(&answer, owner)?;
-        let part = super::health::first_rows(rows.len(), limit as usize);
-        rows.truncate(limit as usize);
-        let rows = rows
+        let rows = families(&answer, owner)?
             .iter()
             .map(|row| row.archive(owner, &window).map(ClickHouseObservation::QueryFamily))
             .collect::<Result<_>>()?;
-        Ok(CapturedRows { unread_log: window.unread_of(wanted), ..CapturedRows::new(rows, part) })
+        let mut captured = CapturedRows { unread_log: window.unread_of(wanted), ..CapturedRows::new(rows, None) };
+        captured.keep(limit as usize);
+        Ok(captured)
     }
 }
 
