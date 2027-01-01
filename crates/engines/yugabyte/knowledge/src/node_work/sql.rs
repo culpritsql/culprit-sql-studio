@@ -1,7 +1,7 @@
-//! The one statement that says who worked on a node. It binds `$1::text[]` as [`super::NodeWorkRequest::parameters`] gives it.
+//! The statement that says who worked on a node. It binds `$1::text[]` as [`super::NodeWorkRequest::parameters`] gives it.
 use super::{MAX_NODE_WORK, NodeTrouble};
 use crate::{
-    docdb::LOCAL_SAMPLES,
+    docdb::{ALL_SAMPLES, LOCAL_SAMPLES},
     family::{iso_micros, session_text::TextColumns},
     long_waits::{HELD_ROW, LONG_CALL_SECONDS},
 };
@@ -10,6 +10,18 @@ pub(super) const STATEMENT: TextColumns =
     TextColumns { text: "statement", bytes: "statement_bytes", cut: "statement_cut" };
 /// Of a longer one, nobody needs the text to find it: its query ID is always there.
 pub(super) const MAX_STATEMENT_BYTES: usize = 4 * 1024;
+
+/// Which node answers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AskedAt {
+    /// The one in trouble, about its own samples and its own sessions.
+    TheNode,
+    /// Another one, which gets the samples of that node alone. The names of the sessions come from the nodes in `$1[5]`.
+    AnotherNode,
+}
+
+/// So many nodes name their sessions beside the one in trouble. Each costs up to 90 ms, and those with the most calls matter.
+pub const OTHERS_WITH_NAMES: usize = 3;
 
 /// The query IDs of what the server does for itself, and of samples that don't say for whom.
 /// <https://github.com/yugabyte/yugabyte-db/blob/2026.1/src/yb/ash/wait_state.h>
@@ -77,12 +89,34 @@ const SAMPLE: &str = "sample_time AS at,query_id AS query,ysql_dbid AS dbid,ysql
 const SESSION: &str = "query,dbid,userid,session_on,pid,address";
 const CLIENT: &str = "login,database,application,host,query,dbid,userid,ended";
 
-/// The node that answers reads its own samples and its own sessions. The views of all nodes have the names of the other
-/// sessions too, but on a cluster of 2026.1 they need more than the 1.5 seconds that a statement has.
-pub fn query(trouble: &NodeTrouble) -> String {
-    let samples = format!(
-        "{LOCAL_SAMPLES} WHERE sample_time>=to_timestamp((($1::text[])[1])::float8) AND sample_time<=to_timestamp((($1::text[])[2])::float8)"
-    );
+const TIME: &str =
+    "sample_time>=to_timestamp((($1::text[])[1])::float8) AND sample_time<=to_timestamp((($1::text[])[2])::float8)";
+/// The server asks only the nodes that such a condition names. Without one it asks all of them, one after the other.
+const SAMPLES_OF_THE_NODE: &str = "server_uuid=(($1::text[])[3])::uuid";
+
+/// The other nodes whose sessions had the most calls on the one in trouble.
+pub fn busiest_others() -> String {
+    format!(
+        "SELECT top_level_node_id::text AS node FROM {ALL_SAMPLES} WHERE {SAMPLES_OF_THE_NODE} AND {TIME}
+            AND wait_event_component='TServer' AND query_id NOT BETWEEN {OWN_WORK} AND top_level_node_id<>server_uuid
+        GROUP BY top_level_node_id ORDER BY sum(sample_weight) DESC,top_level_node_id LIMIT {OTHERS_WITH_NAMES}"
+    )
+}
+
+pub fn query(trouble: &NodeTrouble, at: AskedAt) -> String {
+    let (samples, activity, same_node) = match at {
+        AskedAt::TheNode => (
+            format!("{LOCAL_SAMPLES} WHERE {TIME}"),
+            "pg_catalog.pg_stat_activity",
+            "s.session_on=(($1::text[])[3])::uuid",
+        ),
+        AskedAt::AnotherNode => (
+            format!("{ALL_SAMPLES} WHERE {SAMPLES_OF_THE_NODE} AND {TIME}"),
+            "(SELECT * FROM pg_catalog.\"gv$pg_stat_activity\"
+                WHERE server_uuid=ANY(pg_catalog.string_to_array((($1::text[])[5])::text,',')::uuid[]))",
+            "s.session_on=a.server_uuid",
+        ),
+    };
     let sessions = match trouble {
         NodeTrouble::SlowStorage { .. } => storage(&samples),
         NodeTrouble::KilledProcess { .. } => memory(&samples),
@@ -97,7 +131,7 @@ pub fn query(trouble: &NodeTrouble) -> String {
                 COALESCE(pg_catalog.host(a.client_addr),pg_catalog.regexp_replace(s.address,':[0-9]+$','')) AS host,
                 {started} AS started,{statement}
             FROM sessions s
-            LEFT JOIN pg_catalog.pg_stat_activity a ON s.session_on=(($1::text[])[3])::uuid AND a.pid=s.pid AND a.usesysid=s.userid AND a.backend_start<=s.at
+            LEFT JOIN {activity} a ON {same_node} AND a.pid=s.pid AND a.usesysid=s.userid AND a.backend_start<=s.at
             LEFT JOIN pg_catalog.pg_roles r ON r.oid=s.userid
             LEFT JOIN pg_catalog.pg_database d ON d.oid=s.dbid
         ), ranked AS (

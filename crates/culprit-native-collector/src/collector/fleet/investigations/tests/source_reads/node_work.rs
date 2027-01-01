@@ -2,7 +2,7 @@
 use super::*;
 use crate::capture_fixtures::diagnostic_originals::{YSQL_NODE, ysql_storage_wait_evidence};
 use culprit_core::facts::EngineFact;
-use culprit_model::{Counter, NativeQueryIdentity, plan::ActivityClient};
+use culprit_model::{Counter, NativeQueryIdentity, error_detail::CollectionStop, plan::ActivityClient};
 use culprit_yugabyte_knowledge::{
     capture_dataset::YugabyteCaptureDataset,
     evidence::YugabyteFact,
@@ -104,6 +104,13 @@ pub(in crate::collector::fleet::investigations) fn frame(
     }
 }
 
+async fn the_incident(runtime: &Runtime) -> DiagnosticEpisode {
+    let checkpoints = runtime.fixture.outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 8).await;
+    let episodes = checkpoints.unwrap().checkpoints.into_iter().flat_map(|checkpoint| checkpoint.episodes);
+    let [incident] = episodes.collect::<Vec<_>>().try_into().unwrap();
+    incident
+}
+
 #[tokio::test]
 async fn the_incident_about_slow_storage_names_who_gave_it_the_most_work() {
     let mut runtime = Runtime::from_fixture(fixture().await).await;
@@ -116,9 +123,7 @@ async fn the_incident_about_slow_storage_names_who_gave_it_the_most_work() {
     let analyzed =
         analyze_pending(&mut runtime.fixture.outbox, &policies, &CancellationToken::new(), 10, None).await.unwrap();
     assert_eq!(analyzed, 1);
-    let checkpoints = runtime.fixture.outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 8).await;
-    let episodes = checkpoints.unwrap().checkpoints.into_iter().flat_map(|checkpoint| checkpoint.episodes);
-    let [incident] = episodes.collect::<Vec<_>>().try_into().unwrap();
+    let incident = the_incident(&runtime).await;
     let state = &incident.source_reads.get(QUESTION).expect("it asked").state;
     let SourceReadStageState::Answered { answer } = state else { panic!("no answer: {state:?}") };
     let SourceReadAnswer::Yugabyte(YugabyteAnswer::NodeWork(answer)) = answer.as_ref() else { panic!("{answer:?}") };
@@ -127,4 +132,26 @@ async fn the_incident_about_slow_storage_names_who_gave_it_the_most_work() {
     assert!(said.starts_with("nightly-import, batch@10.2.3.4 likely had a part in it: 71% of the calls"), "{said}");
     runtime.reconcile().await;
     assert!(!runtime.enroll().await, "it's asked once");
+}
+
+/// The question goes through up to four nodes, and the server ends it if they need too long together.
+#[tokio::test]
+async fn an_incident_says_that_the_question_who_worked_there_ran_out_of_time() {
+    use culprit_checks::views::incident_history::ReportedEpisode;
+    let mut runtime = Runtime::from_fixture(fixture().await).await;
+    assert!(runtime.enroll().await);
+    let job = runtime.take_focus().await;
+    runtime.fixture.backend.focus_failure = Some(CollectionStop::TimedOut);
+    let result = runtime.execute(&job).await;
+    assert_eq!(result.event.status, CollectionStatus::Incomplete(CollectionStop::TimedOut));
+    runtime.finish(result.outcome).await;
+    let incident = the_incident(&runtime).await;
+    let words: Vec<_> = incident.native_guidance().read_reasons.iter().map(|reason| reason.render()).collect();
+    for said in
+        ["Who else worked on the node while this happened?", "This follow-up ran out of time before it had everything."]
+    {
+        assert!(words.iter().any(|word| word == said), "{words:?}");
+    }
+    runtime.reconcile().await;
+    assert!(!runtime.enroll().await, "a node with so much to do isn't asked again");
 }

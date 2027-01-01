@@ -317,7 +317,7 @@ impl Window {
 pub(crate) const LOCAL_SAMPLES: &str = "pg_catalog.yb_active_session_history(to_timestamp((($1::text[])[1])::float8),to_timestamp((($1::text[])[2])::float8))";
 
 /// The samples of all nodes. Only a login that may turn on the global views can ask for them.
-const ALL_SAMPLES: &str = "pg_catalog.\"gv$yb_active_session_history\"";
+pub(crate) const ALL_SAMPLES: &str = "pg_catalog.\"gv$yb_active_session_history\"";
 
 fn samples_of(visibility: Visibility) -> String {
     match visibility {

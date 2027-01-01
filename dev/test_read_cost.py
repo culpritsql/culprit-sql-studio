@@ -269,6 +269,15 @@ class YugabyteDB(unittest.TestCase):
         self.assertIn("slow storage: 6 requests, 5012 ms, 0 requests, 0 ms. An incident opens at 30000 ms", said)
         self.assertNotIn("slow storage:", self.stages("a program", runs[1:])[1])
 
+    def test_others_work_on_the_slow_node_through_nodes_of_their_own(self):
+        size = yugabyte.SIZES["five_nodes"]
+        server = yugabyte.Server("an-image", size)
+        other = server.through(4)
+        self.assertEqual([one.client()[-1] for one in (server, other)], [server.name, "127.0.0.4"])
+        self.assertEqual((other.bench()[-1], other.name), ("127.0.0.4", server.name))
+        [part] = yugabyte.planted(size | {"others": [3, 4]}, yugabyte.FAR_CASE)[yugabyte.NODE_WORK]
+        self.assertEqual(part.least, 3)
+
     def test_quick_changes_without_samples_end_the_run_and_none_of_them_waits_for_a_row_or_for_slow_storage(self):
         server = create_autospec(yugabyte.Server, instance=True)
         server.wait_for.side_effect = TimeoutError("samples of five statements")

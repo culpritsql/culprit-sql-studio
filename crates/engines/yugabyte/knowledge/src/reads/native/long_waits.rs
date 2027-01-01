@@ -114,6 +114,22 @@ fn epoch(at: chrono::DateTime<chrono::Utc>) -> f64 {
     at.timestamp_micros() as f64 / 1_000_000.0
 }
 
+/// Whether the session shows the samples of all nodes already, or why it can't.
+pub(super) async fn shows_all_nodes(
+    io: &mut impl NoticeRead,
+    compatibility: u32,
+) -> Result<std::result::Result<bool, NotAsked>> {
+    let Some(may_ask) = may_ask_all_nodes_sql(compatibility) else { return Ok(Err(NotAsked::NoView)) };
+    let rows = io.query(may_ask, 1).await?;
+    let [may] = rows.as_slice() else { return Err(super::invalid()) };
+    let is_on = may.flag("is_on");
+    Ok(match () {
+        () if !may.flag("has_view") => Err(NotAsked::NoView),
+        () if !is_on && !may.flag("may_set") => Err(NotAsked::NotAllowed),
+        () => Ok(is_on),
+    })
+}
+
 /// Each node goes through its own samples for this, so nobody asks without a reason. What some of them saw counts, even if
 /// another one gives no answer, and so does everything else of the read.
 async fn ask_other_nodes(
@@ -123,17 +139,10 @@ async fn ask_other_nodes(
     limits: &Limits,
     were_late: &mut bool,
 ) -> Result<OtherNodes> {
-    let not_asked = |why| Ok(OtherNodes::not_asked(why));
-    let Some(may_ask) = may_ask_all_nodes_sql(meta.probe.compatibility) else { return not_asked(NotAsked::NoView) };
-    let rows = io.query(may_ask, 1).await?;
-    let [may] = rows.as_slice() else { return Err(super::invalid()) };
-    if !may.flag("has_view") {
-        return not_asked(NotAsked::NoView);
-    }
-    let is_on = may.flag("is_on");
-    if !is_on && !may.flag("may_set") {
-        return not_asked(NotAsked::NotAllowed);
-    }
+    let is_on = match shows_all_nodes(io, meta.probe.compatibility).await? {
+        Ok(is_on) => is_on,
+        Err(why) => return Ok(OtherNodes::not_asked(why)),
+    };
     let nodes = global::at_most(io, MAX_NODES).await?;
     let others = nodes.iter().filter(|node| **node != meta.node).map(|node| NodeId::parse(node));
     let others = others.collect::<Result<Vec<_>>>()?;

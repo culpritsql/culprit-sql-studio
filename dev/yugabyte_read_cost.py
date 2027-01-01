@@ -11,6 +11,7 @@ also takes what the whole node used beyond its usual rate, as `node_cpu_ms`, and
 
 import argparse
 from contextlib import ExitStack
+import copy
 import json
 import os
 from pathlib import Path
@@ -33,12 +34,13 @@ QUESTIONS = (NODE_WORK,)
 READS = ("yugabyte.activity", "yugabyte.statement-counters", "yugabyte.settings", "yugabyte.tables", "yugabyte.indexes", "yugabyte.operational")
 # A table takes about a second here, so there are fewer than on PostgreSQL. An idle session needs about 10 MB. `crowd` has more sessions than
 # an answer has places, and `cluster` more nodes than Culprit asks one by one, which is 16. They are all in one container, so the network
-# between them is missing in the numbers.
+# between them is missing in the numbers. And they share its processors, which no real cluster does. With `five_nodes` they share them with few.
 SIZES = {
     "small": dict(tables=100, shapes=3, sessions=20, waiting=4, ended=2, nodes=1, memory_gb=4),
     "medium": dict(tables=500, shapes=3, sessions=200, waiting=40, ended=20, nodes=1, memory_gb=8),
     "large": dict(tables=2000, shapes=2, sessions=400, waiting=100, ended=100, nodes=1, memory_gb=11),
     "crowd": dict(tables=100, shapes=3, sessions=1100, waiting=200, ended=2, nodes=1, memory_gb=14),
+    "five_nodes": dict(tables=100, shapes=3, sessions=20, waiting=4, ended=2, nodes=5, memory_gb=14),
     "cluster": dict(tables=100, shapes=3, sessions=20, waiting=4, ended=2, nodes=18, memory_gb=14),
 }
 STATEMENTS_KEPT = 20000
@@ -50,8 +52,12 @@ ELSEWHERE, FAR = "waits_elsewhere", 3
 HANGING, FULL = "a_hanging_node", "a_full_node"
 # In these an incident asks who worked on the node. Each time one client works more than all others.
 SLOW_CASE, KILLED_CASE = "slow_storage_case", "killed_process_case"
+# Here the slow node isn't the one that gets the reads, so this one has to ask it.
+FAR_CASE = "slow_storage_elsewhere_case"
 # Both incidents ask the same, and the first one is still open when the second one starts.
-INCIDENTS = {SLOW_CASE: "YsqlStorageWait", KILLED_CASE: "YsqlTermination"}
+INCIDENTS = {SLOW_CASE: "YsqlStorageWait", KILLED_CASE: "YsqlTermination", FAR_CASE: "YsqlStorageWait"}
+# An answer goes back so far, and then a case is no longer about what was slow before.
+ANSWERS_GO_BACK_SECONDS = 300
 LONG_WAITS = "long-request-waits"
 SLOW_CALLS, LONGEST_MS = "requests that wait for slow storage", "ms of slow storage"
 # So long the storage of a node has to be slow before an incident opens. The product says it.
@@ -158,7 +164,8 @@ def planted(size, stage, node="node"):
             Planted(LONG_WAITS, int(stage == SLOW), "requests that open an incident about slow storage",
                     lambda records: sum(map(opens_an_incident, counters(records))), even_if_cut=True, most=None if stage in (SLOW, FULL) else 0),
             Planted("yb_terminated_queries", 0 if cold else size["ended"], "ended queries", rows_with(None, '"temp-file-limit"'))],
-        NODE_WORK: [Planted("ysql-node-work", int(stage in INCIDENTS), "clients, and the busiest one first", busiest(size.get("busiest")))],
+        NODE_WORK: [Planted("ysql-node-work", (stage in INCIDENTS) + (stage == FAR_CASE) * len(size.get("others", ())), "clients, and the busiest one first",
+                            busiest(size.get("busiest")))],
     }
 
 
@@ -169,21 +176,31 @@ class Server(postgres.Server):
 
     def __init__(self, image, size):
         super().__init__(image, size)
+        self.host = self.name
         # Processor seconds of the node in each second in which no read is sent, and its count when the last run began.
         self.usual_rate, self.began = None, None
 
     def client(self):
-        return [f"{HOME}/bin/ysqlsh", "-h", self.name]
+        return [f"{HOME}/bin/ysqlsh", "-h", self.host]
+
+    def has_global_views(self):
+        """Releases before 2026.1 have no views of the whole cluster, and refuse the right to switch them on."""
+        return self.sql("SELECT count(*) FROM pg_settings WHERE name = 'yb_enable_global_views'") == "1"
 
     def for_this_release(self, text):
-        """Releases before 2026.1 have no views of the whole cluster, and refuse the right to switch them on."""
-        if self.sql("SELECT count(*) FROM pg_settings WHERE name = 'yb_enable_global_views'") == "1":
+        if self.has_global_views():
             return text
         return re.sub(r"(?m)^GRANT SET ON PARAMETER yb_enable_global_views .*\n?", "", text)
 
     def bench(self):
         # The other container has the network and the names of this one.
-        return [f"{HOME}/postgres/bin/ysql_bench", "-h", self.name]
+        return [f"{HOME}/postgres/bin/ysql_bench", "-h", self.host]
+
+    def through(self, i):
+        """The same cluster for somebody who is connected to another node."""
+        other = copy.copy(self)
+        other.host = address_of(i)
+        return other
 
     def start(self):
         settings = {
@@ -280,6 +297,17 @@ for pid in chosen:
             return self.sql(f"SELECT leader FROM yb_tablet_metadata WHERE relname = 'far_{i}'").startswith(address_of(i) + ":")
         self.wait_for(is_there, f"a table on node {i}")
         return f"app.far_{i}"
+
+    def slow_tables_on(self, i):
+        """One to change and one to scan. Their only copies are on this node, whose place the server knows from the table before."""
+        made = [f"CREATE TABLE app.{name}_{i} (id int PRIMARY KEY, changes int NOT NULL) WITH (COLOCATION = false) TABLESPACE rack{i} SPLIT INTO 1 TABLETS; "
+                f"INSERT INTO app.{name}_{i} SELECT n, 0 FROM generate_series(1, {rows}) n;" for name, rows in (("slow", 100), ("scanned", 200000))]
+        self.sql(" ".join(made))
+        return f"app.slow_{i}", f"app.scanned_{i}"
+
+    def statement_of(self, sessions):
+        """It can have parallel processes, and each of them has the name of the client."""
+        return self.sql(f"SELECT max(query_id) FROM pg_stat_activity WHERE application_name = '{sessions.name}'")
 
     def node_with_the_last_name(self):
         """A list of nodes in the order of their names ends with it, so a read that asks only the first ones misses it."""
@@ -413,20 +441,21 @@ class KilledProcess:
 
 
 class SlowStorage:
-    """The storage sleeps before it applies a change. Each session has rows of its own, so none of them waits for another one's transaction."""
+    """The storage of a node sleeps before it applies a change. Each session has rows of its own, so none of them waits for another one's
+    transaction."""
 
     # https://github.com/yugabyte/yugabyte-db/blob/2026.1/src/yb/tablet/tablet.cc (Tablet::ApplyRowOperations)
     FLAG = "TEST_inject_sleep_before_applying_write_batch_ms"
 
-    def __init__(self, server):
+    def __init__(self, server, address=None, table="app.quick"):
         # No other stage has these statements, and an answer goes back five minutes.
-        change = "UPDATE app.quick SET changes = changes + 1 WHERE id"
-        self.server = server
+        change = f"UPDATE {table} SET changes = changes + 1 WHERE id"
+        self.server, self.address = server, address or server.name
         self.sessions = (Sessions(server, f"\\set id 10 + :client_id\n{change} = :id;", WRITERS),
                          Sessions(server, f"\\set id 20 + 10 * :client_id\n{change} BETWEEN :id AND :id + 9;", WRITERS))
 
     def sleep(self, milliseconds):
-        self.server.inside(f"{HOME}/bin/yb-ts-cli", f"--server_address={self.server.name}:9100", "--force", "set_flag", self.FLAG, str(milliseconds), check=True)
+        self.server.inside(f"{HOME}/bin/yb-ts-cli", f"--server_address={self.address}:9100", "--force", "set_flag", self.FLAG, str(milliseconds), check=True)
 
     def __enter__(self):
         self.since, began = self.server.sql("SELECT clock_timestamp()::time(0)"), time.monotonic()
@@ -450,10 +479,13 @@ class SlowStorage:
             some.__exit__()
 
 
+def long_scan(server, table="app.healthy"):
+    return Sessions(server, f"SELECT sum(id) FROM ({' UNION ALL '.join([f'SELECT id FROM {table}'] * 50)}) rows;", 1)
+
+
 def healthy_work(server):
     """Statements that take long because they have a lot to do. The disk is fine, so no incident may say that it's slow."""
-    return (Sessions(server, "INSERT INTO app.loaded SELECT generate_series(1, 300000);", 1),
-            Sessions(server, f"SELECT sum(id) FROM ({' UNION ALL '.join(['SELECT id FROM app.healthy'] * 50)}) rows;", 1))
+    return Sessions(server, "INSERT INTO app.loaded SELECT generate_series(1, 300000);", 1), long_scan(server)
 
 
 def quick_changes(server):
@@ -640,18 +672,25 @@ def measure(server, harness, reads, rounds, keep):
         with ExitStack() as beside:
             # It has nothing to do with the changes that wait, and most of the calls are its own. The case is about the longest wait, whenever
             # that was, so the scan has to be there from the first one.
-            scanning = beside.enter_context(healthy_work(server)[1]) if questions else None
+            scanning = beside.enter_context(long_scan(server)) if questions else None
             slow = beside.enter_context(SlowStorage(server))
             stage(SLOW, reads, 1, slow_statements=slow.statements)
             if questions:
-                # It has parallel processes, and each of them has the name of the client.
-                scan = server.sql(f"SELECT max(query_id) FROM pg_stat_activity WHERE application_name = '{scanning.name}'")
-                ask(SLOW_CASE, busiest=scan)
+                ask(SLOW_CASE, busiest=server.statement_of(scanning))
             print(f"the storage has slept {SLEEPS_MS / 1000:.0f} s before each change since {slow.since}, so these calls are slow:\n{server.waits()}", flush=True)
         if is_cluster:
             with FullNode(server) as full:
                 stage(FULL, reads, 1, full=full.uuid)
                 print("the full node uses {} of {} bytes".format(*full.used_and_limit()), flush=True)
+            if questions and server.has_global_views():
+                time.sleep(ANSWERS_GO_BACK_SECONDS)
+                changed, scanned = server.slow_tables_on(FAR_NODE)
+                # Others work there too, each through a node of its own, so the answer needs as many nodes as it may ask.
+                others = [i for i in range(2, server.size["nodes"] + 1) if i not in (FAR_NODE, full.i)][:2]
+                reading = [Sessions(server.through(i), f"SELECT sum(id) FROM {scanned};\n\\sleep 1 s", 1) for i in others]
+                with long_scan(server, scanned) as scanning, SlowStorage(server, address_of(FAR_NODE), changed), reading[0], reading[1]:
+                    time.sleep(20)
+                    ask(FAR_CASE, busiest=server.statement_of(scanning), others=others)
     for read, names in limited.items():
         if names:
             found[read][SLOW][-1]["faults"] += read_cost.blind(names, sum(found[read].values(), []))
@@ -686,8 +725,8 @@ def main():
         result = json.loads(chosen.output.read_text())
     else:
         read_cost.expect_something(chosen.reads, planted(SIZES["small"], "quiet"))
-        # Only one size has other nodes.
-        size = "cluster" if chosen.sizes == ["cluster"] else "small"
+        # The stages of a cluster are only there if each of the sizes is one.
+        size = "small" if any(SIZES[name]["nodes"] == 1 for name in chosen.sizes) else chosen.sizes[0]
         harness = read_cost.rehearsed(chosen.harness, lambda: rehearse(chosen.image, size, chosen.reads))
         result = {"image": chosen.image, "measured_on": time.strftime("%Y-%m-%d"), "emulated_cpu": False, "asked": sorted(chosen.reads),
                   "budget": read_cost.BUDGET, "sizes": {}}
