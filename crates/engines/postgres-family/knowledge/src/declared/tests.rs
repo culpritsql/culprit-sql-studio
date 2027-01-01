@@ -1,5 +1,5 @@
 use super::{
-    test_support::{measured, mistaken_costs, sends},
+    test_support::{measured, mistaken_costs, sends, too_slow},
     *,
 };
 use culprit_model::error::SourceRefusal;
@@ -93,6 +93,14 @@ fn a_cost_is_about_todays_statements_and_an_approval_without_one_says_why() {
     assert_eq!(without, ["measured was measured on no release"; 2]);
     let needless = mistakes(json!({"measured": entry(0, &NEW), "asked": entry(1, &NEW)}));
     assert!(needless.len() == 1 && needless[0].starts_with("asked has its numbers now"), "{needless:?}");
+    let taking = |mut entry: serde_json::Value, ms: u64| {
+        entry["sizes"]["small"]["slowest_ms"] = json!(ms);
+        entry
+    };
+    let asked = |ms| mistakes(json!({"measured": entry(0, &NEW), "asked": taking(entry(1, &NEW), ms)}));
+    assert_eq!((asked(500).len(), asked(501)), (1, vec![]), "a slow statement is a reason");
+    let file = json!({"reads": {"asked": taking(entry(1, &NEW), 501), "measured": taking(entry(0, &NEW), 500)}});
+    assert_eq!(too_slow(&[(NEW, file)]), [("asked", "a statement of 501 ms at small on 2".to_owned())]);
     let unknown = mistakes(json!({"measured": entry(0, &NEW), "gone": entry(0, &NEW)}));
     assert_eq!(unknown, ["gone has numbers on 2, and nobody declares it"]);
     let mut homeless = entry(0, &NEW);
