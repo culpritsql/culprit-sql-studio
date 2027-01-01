@@ -74,10 +74,15 @@ pub fn recovery_source_read(
     Ok((description, record))
 }
 
-/// The database takes no writes, and it's no secondary. The answer says that there is no replay, and has no row.
-pub fn no_recovery_to_read(context: NativeReadContext, focus: &SourceReadFocus) -> Result<CollectionDescription> {
+/// The database takes no writes, and it's no secondary. The answer says that there is no replay, and has no row. It can
+/// still be a copy that gets restores.
+pub fn no_recovery_to_read(
+    context: NativeReadContext,
+    focus: &SourceReadFocus,
+    gets_restores: Option<bool>,
+) -> Result<CollectionDescription> {
     let source = culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE.to_owned();
-    let coverage = StateSourceCoverage::not_applicable(source);
+    let coverage = StateSourceCoverage::not_applicable(source).with_restores(gets_restores);
     focus.snapshot_description(SourceReadQuestion::ReadableSecondaryRecovery, context, coverage)
 }
 

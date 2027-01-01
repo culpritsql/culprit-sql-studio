@@ -238,6 +238,11 @@ impl<D> StateSnapshotDescription<D> {
         self.sources.iter().find_map(|source| started_before(source, &self.observed_until))
     }
 
+    /// Whether a database without a replay gets its changes from restored backups, if its server said so.
+    pub fn gets_restores(&self) -> Option<bool> {
+        self.sources.iter().find_map(|source| source.gets_restores)
+    }
+
     /// Whether the copy of the database that was read is the only one that takes writes.
     pub fn is_from_only_writer(&self) -> bool {
         self.sources.iter().any(|source| source.only_writer)

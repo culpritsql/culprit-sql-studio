@@ -62,6 +62,7 @@ pub fn recordings() -> Vec<Answers> {
         |asks: &[&str]| ["recovery_observed_at", "redo_session_id"].iter().any(|one| asks.contains(one));
     no_secondary.retain(|(asks, _)| !about_the_replica(asks));
     no_secondary.push((&["recovery_observed_at"], vec![]));
+    no_secondary.push((&["is_in_standby"], vec![NativeRow::of(&[("is_in_standby", Val::Bool(false))])]));
     vec![answers, no_secondary]
 }
 

@@ -29,8 +29,8 @@ fn bind_recovery_read(captured: RecoveryCapture, request: &CollectionRequest) ->
             )?;
             (description, vec![record])
         }
-        RecoveryAnswer::NoSecondary(context) => {
-            (culprit_core::telemetry::no_recovery_to_read(*context, focus)?, vec![])
+        RecoveryAnswer::NoSecondary { context, is_standby } => {
+            (culprit_core::telemetry::no_recovery_to_read(*context, focus, is_standby)?, vec![])
         }
     };
     if let Err(mismatch) = description.matches_request(request) {

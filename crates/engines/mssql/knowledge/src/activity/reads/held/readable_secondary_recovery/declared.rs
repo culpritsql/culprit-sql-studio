@@ -1,5 +1,5 @@
 //! What the question about a replica that is behind declares.
-use super::redo;
+use super::{redo, standby};
 #[cfg(any(test, feature = "native-test-support"))]
 use crate::reads::Answers;
 use crate::{
@@ -30,7 +30,7 @@ pub struct ReadableSecondaryRecovery;
 impl DeclaredRecipe for ReadableSecondaryRecovery {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.readable-secondary-recovery"),
-        version: 4,
+        version: 5,
         purpose: RecipePurpose::Investigation,
         subjects: &[RecipeSubject::Database, RecipeSubject::Shared(SharedResourceKind::Instance)],
         editions: &[ENGINE_EDITION_ENTERPRISE],
@@ -67,13 +67,14 @@ impl DeclaredRecipe for ReadableSecondaryRecovery {
     }
 }
 
-/// The replica that is behind, looked at twice with what its redo waits for.
+/// The replica that is behind, looked at twice with what its redo waits for. A database without a replica can be a standby.
 fn statements() -> Vec<String> {
     vec![
         selected_sql(),
         guarded_sql(&layout_sql()),
         guarded_sql_about(&local_availability_sql(ALL_AVAILABILITY_COLUMNS)),
         redo::SQL.to_owned(),
+        standby::SQL.to_owned(),
     ]
 }
 

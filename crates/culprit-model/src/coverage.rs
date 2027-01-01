@@ -1798,6 +1798,11 @@ pub struct StateSourceCoverage {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(as = "Option<bool>", optional)]
     pub not_a_replica: bool,
+    /// Whether the database is a copy that gets its changes from restored backups. Only an answer that there is no replay says
+    /// it, and only if the server did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub gets_restores: Option<bool>,
     /// Set when a list that was read in several parts lacks tables, or has some that were gone at its end.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -1844,6 +1849,10 @@ impl StateSourceCoverage {
 
     pub fn with_not_a_replica(self, not_a_replica: bool) -> Self {
         Self { not_a_replica, ..self }
+    }
+
+    pub fn with_restores(self, gets_restores: Option<bool>) -> Self {
+        Self { gets_restores, ..self }
     }
 
     /// What the source did deliver stays.
@@ -2310,6 +2319,7 @@ impl StateSourceCoverage {
             all_rows: None,
             only_writer: false,
             not_a_replica: false,
+            gets_restores: None,
             tables: None,
             unopened_tables: None,
             unmatched_tables: None,
@@ -2399,6 +2409,7 @@ impl StateSourceCoverage {
             && self.query_memory.as_ref().is_none_or(|gap| self.records > 0 && gap.is_valid())
             && (!(self.unknown_rest || self.why_partial.is_some()) || self.state == SourceState::Partial)
             && self.read_by.as_ref().is_none_or(|read| self.state == SourceState::Unavailable && !read.is_empty())
+            && (self.gets_restores.is_none() || self.state == SourceState::NotApplicable)
             && self.all_rows.is_none_or(|all| self.state == SourceState::Partial && all > self.records.into())
             && match self.chosen_by {
                 None => true,

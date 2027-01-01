@@ -252,7 +252,11 @@ impl RecordedAnswer<IncidentJournal> for ReadableSecondaryRecoveryAnswer {
     }
 
     fn history(&self) -> Vec<Message> {
-        culprit_checks::views::secondary_recovery::answer_reasons(self.source_state, self.observation.is_some())
+        culprit_checks::views::secondary_recovery::answer_reasons(
+            self.source_state,
+            self.gets_restores,
+            self.observation.is_some(),
+        )
     }
 
     fn without_capture(&self) -> Option<Message> {
@@ -303,6 +307,7 @@ fn recovery_answer(read: VerifiedRead<'_>, request: &ActivityRequestFocus) -> Re
         result: read.result,
         result_context: read.result_context,
         source_state: read.source_state,
+        gets_restores: source.observation.snapshot().and_then(|answer| answer.gets_restores()),
         observation,
     };
     if !recovery_answer_is_valid(&answer) {

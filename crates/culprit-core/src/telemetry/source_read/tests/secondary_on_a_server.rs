@@ -102,10 +102,11 @@ fn an_answer_about_the_redo_says_whether_the_server_could_give_it() {
             result: f.work_ref.capture_ref(),
             result_context: polled.clone(),
             source_state: SourceState::Partial,
+            gets_restores: None,
             observation,
         };
         let said = RecordedAnswer::<IncidentJournal>::history(&answer);
-        assert_eq!(said, answer_reasons(SourceState::Partial, answered));
-        assert_ne!(said, answer_reasons(SourceState::Partial, !answered));
+        assert_eq!(said, answer_reasons(SourceState::Partial, None, answered));
+        assert_ne!(said, answer_reasons(SourceState::Partial, None, !answered));
     }
 }

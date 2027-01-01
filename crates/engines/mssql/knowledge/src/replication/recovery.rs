@@ -111,14 +111,17 @@ pub type RecoveryRead = SecondaryRecoveryPoint<NativeRequestOrigin, MssqlRecover
 pub enum RecoveryAnswer {
     Secondary(Box<RecoveryRead>),
     /// The database is in no availability group of this server. Somebody set it to read-only, or it's a snapshot or the standby
-    /// of a log shipping.
-    NoSecondary(Box<NativeReadContext>),
+    /// of a log shipping. `is_standby` is missing if the server doesn't show the login this database.
+    NoSecondary {
+        context: Box<NativeReadContext>,
+        is_standby: Option<bool>,
+    },
 }
 impl RecoveryAnswer {
     pub fn context(&self) -> &NativeReadContext {
         match self {
             Self::Secondary(read) => &read.context,
-            Self::NoSecondary(context) => context,
+            Self::NoSecondary { context, .. } => context,
         }
     }
 }

@@ -10,7 +10,7 @@ pub fn explain(
     if !crate::telemetry::source_read::recovery_answer_is_valid(answer) {
         return Err(locate_error!(CollectionStop::InvalidPage.error()));
     }
-    let mut report = secondary_recovery::baseline(answer.source_state);
+    let mut report = secondary_recovery::baseline(answer.source_state, answer.gets_restores);
     let Some(observation) = observation else { return Ok(report) };
     if !observation.is_valid()
         || !crate::telemetry::source_read::recovery_answer_matches_observation(answer, observation)

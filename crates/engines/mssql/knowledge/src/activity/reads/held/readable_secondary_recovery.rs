@@ -15,6 +15,7 @@ use culprit_protocol::text_query::ReadBinding;
 use culprit_protocol::{CollectionStop, NativeReadContext};
 mod declared;
 pub mod redo;
+mod standby;
 pub use declared::ReadableSecondaryRecovery;
 
 fn validate_native(owner: &Context, scope: &CensusScope) -> Result<()> {
@@ -56,7 +57,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         let recorded = original.recorded_statement()?;
         let database = crate::request_work::decode_statement_identity(recorded).ok_or_else(invalid_data)?.database;
         let state = first.selector_state(original.actor, recorded);
-        let (mut left, mut right, mut end) = (None, None, None);
+        let (mut left, mut right, mut end, mut no_replay) = (None, None, None, None);
         if state == RequestState::SameStatement {
             left = self.look_at_the_redo((&before, database), original.actor).await?;
             if left.is_some() {
@@ -65,9 +66,10 @@ impl<R: SqlServerSession> ActivityReader<R> {
                 right = Some(last.ok_or_else(|| CollectionStop::SourceChanged.error())?);
                 let check = participants::selected_check(&mut self.io, original.actor, before.activity.writable);
                 end = Some(Box::pin(check).await?);
+            } else {
+                no_replay = Some(Box::pin(standby::read(&mut self.io, database)).await?);
             }
         }
-        let has_no_replay = state == RequestState::SameStatement && left.is_none();
         let after = Box::new(Box::pin(before.recheck(&mut self.io, &self.host, self.port)).await?);
         validate_native(&after, &scope)?;
         // Both have proved their run of the server, and this compares the two and their connections. The place is the one
@@ -76,8 +78,8 @@ impl<R: SqlServerSession> ActivityReader<R> {
         if let Some(profile) = profile {
             profile.verify_final(&context, self.io.connection_generation())?;
         }
-        if has_no_replay {
-            return Ok(RecoveryAnswer::NoSecondary(Box::new(context)));
+        if let Some(is_standby) = no_replay {
+            return Ok(RecoveryAnswer::NoSecondary { context: Box::new(context), is_standby });
         }
         let (binding, membership) = match state {
             RequestState::SameStatement => (FocusedRequestBinding::Matched, FocusedRequestMembership::Observed),

@@ -77,7 +77,7 @@ async fn capture_for(
     let (answer, origin, reader) = answer_for(question, replies).await;
     let of_a_secondary = |answer| match answer {
         RecoveryAnswer::Secondary(read) => *read,
-        RecoveryAnswer::NoSecondary(context) => panic!("a secondary: {context:?}"),
+        RecoveryAnswer::NoSecondary { context, .. } => panic!("a secondary: {context:?}"),
     };
     (answer.map(of_a_secondary), origin, reader)
 }
@@ -267,20 +267,27 @@ async fn foreign_ag_member_reader_generation_and_final_role_do_not_become_native
     }
 }
 
-/// Somebody set it to read-only, or it's a snapshot. The server has no availability groups, or only for other databases.
+/// Somebody set it to read-only, or it's a snapshot or a standby. The server has no availability groups, or only for other
+/// databases.
 #[tokio::test]
 async fn a_database_that_only_can_be_read_and_is_no_secondary_has_no_replay() {
-    for has_groups in [false, true] {
+    let standby = |value| vec![NativeRow::of(&[("is_in_standby", value)])];
+    let said = [(standby(Val::Bool(true)), Some(true)), (standby(Val::Bool(false)), Some(false)), (vec![], None)];
+    for (has_groups, (rows, expected)) in
+        [false, true].into_iter().flat_map(|groups| said.clone().map(|one| (groups, one)))
+    {
         let mut scripted = replies();
         let last_look = scripted.split_off(11);
         scripted.truncate(4);
         let layout = crate::replication::reads::fixture::layout(Val::Int(i64::from(has_groups)), 1);
         scripted.push(Ok(vec![layout]));
         scripted.extend(has_groups.then(|| Ok(vec![])));
+        scripted.push(Ok(rows));
         scripted.extend(last_look);
         let asked = scripted.len();
         let (answer, origin, mut reader) = answer_for(native_origin_and_scope().await, scripted).await;
-        let RecoveryAnswer::NoSecondary(context) = answer.unwrap() else { panic!("no secondary") };
+        let RecoveryAnswer::NoSecondary { context, is_standby } = answer.unwrap() else { panic!("no secondary") };
+        assert_eq!(is_standby, expected);
         assert_eq!((&context.target, context.database_writable), (origin.as_origin().target, Some(false)));
         assert_eq!(reader.query_count() as usize, asked, "nobody asks for the redo of a database without a replica");
         assert!(reader.unread_of_record().is_empty() && reader.hidden.is_none());

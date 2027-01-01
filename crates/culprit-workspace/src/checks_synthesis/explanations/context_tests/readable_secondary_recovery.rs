@@ -401,7 +401,7 @@ async fn an_incident_in_a_read_only_database_says_that_it_is_in_no_availability_
         output.validate().unwrap();
         let [incident] = output.incidents.as_slice() else { panic!() };
         let says = |text: String| incident.entry.reasons.iter().any(|reason| reason.as_str() == text);
-        assert_eq!(says(t!("view.secondary_recovery.in_no_group")), is_no_secondary, "{:?}", incident.entry.reasons);
+        assert_eq!(says(t!("view.secondary_recovery.no_standby")), is_no_secondary, "{:?}", incident.entry.reasons);
         assert_eq!(says(t!("view.secondary_recovery.unavailable")), !is_no_secondary);
         assert!(incident.with(Role::Holder).is_empty());
     }

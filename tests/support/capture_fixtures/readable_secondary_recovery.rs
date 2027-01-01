@@ -365,7 +365,7 @@ pub fn readable_secondary_result(
         observed_until: "2020-01-01T12:00:06Z".into(),
     };
     if case == ReadableSecondaryCase::MssqlNoSecondary {
-        return (culprit_core::telemetry::no_recovery_to_read(context, focus).unwrap(), vec![]);
+        return (culprit_core::telemetry::no_recovery_to_read(context, focus, Some(false)).unwrap(), vec![]);
     }
     let request_end = if matches!(case, ReadableSecondaryCase::PostgresEnded | ReadableSecondaryCase::MssqlEnded) {
         BlockingRequestState::Missing

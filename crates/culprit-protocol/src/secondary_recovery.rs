@@ -368,6 +368,10 @@ pub struct ReadableSecondaryRecoveryAnswer {
     pub result: DiagnosticCaptureRef,
     pub result_context: NativeReadContext,
     pub source_state: culprit_model::coverage::SourceState,
+    /// Whether a database without a replay gets its changes from restored backups, if its server said so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub gets_restores: Option<bool>,
     #[serde(deserialize_with = "Option::deserialize")]
     pub observation: Option<DiagnosticEvidenceRef>,
 }
@@ -386,6 +390,8 @@ impl ReadableSecondaryRecoveryAnswer {
             && can_be_a_secondary(&self.basis_context.target, self.basis_context.database_writable)
             && can_be_a_secondary(&self.result_context.target, self.result_context.database_writable)
             && supports_engine(self.result_context.target.engine())
+            && (self.gets_restores.is_none()
+                || self.source_state == culprit_model::coverage::SourceState::NotApplicable)
             && self.result.admits_operational_singleton(
                 crate::READABLE_SECONDARY_RECOVERY_SOURCE,
                 self.source_state,

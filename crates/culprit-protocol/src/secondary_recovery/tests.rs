@@ -126,9 +126,18 @@ fn an_answer_counts_only_for_an_engine_that_can_be_asked_about_the_redo() {
             result: result.clone(),
             result_context: read(role),
             source_state: SourceState::Empty,
+            gets_restores: None,
             observation: None,
         };
         assert!(answer.is_valid_for(|_| true), "{role:?}");
         assert!(!answer.is_valid_for(|_| false), "{role:?}");
+        let no_replay = ReadableSecondaryRecoveryAnswer {
+            source_state: SourceState::NotApplicable,
+            gets_restores: Some(true),
+            ..answer.clone()
+        };
+        assert!(no_replay.is_valid_for(|_| true), "{role:?}");
+        let both = ReadableSecondaryRecoveryAnswer { gets_restores: Some(true), ..answer };
+        assert!(!both.is_valid_for(|_| true), "a database with a replay gets no restores");
     }
 }
