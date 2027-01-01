@@ -1047,8 +1047,6 @@ def verify(image, provider_test, question_test, cli):
         assert int(family["bytes_written"]) == 0, family
         labeled = next(row for row in db.observe("workload", endpoint_labels="checkout") if "SELECT sum(n)" in row["sample_sql"])
         assert all(sample[-1] == "checkout" for sample in labeled["examples"])
-        for name in ["node_minutes", "activity_minutes", "part_minutes", "part_limits", "disk_space"]:
-            db.observe(name)
         failed = db.observe("failures")
         rejection = next(row for row in failed if row["query_id"] == "refused")
         assert rejection["exception_name"] == "TOO_MANY_PARTS"
@@ -1096,6 +1094,7 @@ def verify(image, provider_test, question_test, cli):
                 # It stops two more statements, so it comes after the check that counts them.
                 verify_lost_read_question(question_test, env, password,
                                           "native_tests::a_statement_ends_with_its_caller_and_whoever_stays_is_told",
+                                          "native_tests::a_server_answers_every_read_of_the_table",
                                           "native_tests::scripted_rows::a_real_server_has_every_column_and_every_error_that_the_scripted_ones_answer_with")
                 report_pressure_read_cost(db)
         verify_who_was_at_work(db)

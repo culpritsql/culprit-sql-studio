@@ -1,10 +1,10 @@
 //! These tests run only against the server that dev/smoke-clickhouse-source.py starts.
 use crate::{ClickHouseProvider, client::QueryOutput};
 use culprit_clickhouse_knowledge::{
-    evidence::ClickHouseObservation,
+    evidence::{ClickHouseInvestigation, ClickHouseObservation, ClickHouseRequestIdentity},
     reads::{
-        Asked, Columns, DeclaredCapture, DeclaredRead, Effort, HISTORY_MINUTES, Identity, Session, Window,
-        can_give_up_a_lock, failures::Failures, server_version,
+        Asked, Columns, DeclaredCapture, DeclaredRead, Effort, HISTORY_MINUTES, Identity, Recorded, SAVED_READS,
+        Session, Window, can_give_up_a_lock, failures::Failures, server_version,
     },
 };
 use culprit_model::{
@@ -225,6 +225,52 @@ async fn failures_open_an_incident_however_many_there_are() {
         assert_eq!(read.part, part, "{database}");
         assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent, "{database}");
     }
+}
+
+/// A table or a column that this release doesn't have fails here, so nobody has to list a new read for it.
+#[tokio::test]
+#[ignore = "requires the owned ClickHouse fixture"]
+async fn a_server_answers_every_read_of_the_table() {
+    let provider = login_to(Some("orders"), Limited, server());
+    let budget = CollectionBudget::default();
+    let client = provider.client.with_budget(&budget, None).unwrap();
+    let owner = Identity::read(&client).await.unwrap();
+    let window = Window::ending(owner.clock().unwrap(), HISTORY_MINUTES).unwrap();
+    let until = owner.clock().unwrap().timestamp_micros();
+    let run = |ended_us| ClickHouseRequestIdentity {
+        node: owner.node.clone(),
+        database: owner.database.clone(),
+        query_id: "nobody-sent-this".into(),
+        started_us: ended_us - 1_000_000,
+        ended_us,
+    };
+    let focus = ClickHouseInvestigation {
+        target: owner.target("127.0.0.1", server()),
+        request: run(until),
+        mentioned: None,
+        table: Some("events".into()),
+        earlier_request: Some(run(until - 2_000_000)),
+    };
+    let execution = serde_json::from_value(serde_json::json!({
+        "endpoint": null, "node": owner.node, "query_id": focus.request.query_id, "family": "42",
+        "started_us": focus.request.started_us, "ended_us": until, "outcome": "ExceptionWhileProcessing",
+        "exception_code": 252, "exception_name": "TOO_MANY_PARTS", "query_duration_ms": 1000, "read_rows": 0,
+        "read_bytes": 0, "written_rows": 0, "written_bytes": 0, "memory_usage": 0, "profile": {}, "tables": [],
+        "user": "", "application": "", "host": "", "statement": "", "statement_complete": 1, "statement_closed": 1,
+    }));
+    let asked = Asked {
+        max_plan_bytes: budget.max_plan_bytes,
+        recorded: Some(Recorded { focus: &focus, execution: Some(&execution.unwrap()) }),
+        ..Asked::about(&owner, &window, "")
+    };
+    let mut wrong = vec![];
+    for saved in SAVED_READS {
+        let most = saved.read.row_limit;
+        if let Err(error) = saved.capture(&client, &asked, &window, most, &mut Effort::of(2)).await {
+            wrong.push(format!("{}: {error:?}", saved.read.source.name));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 #[tokio::test]
