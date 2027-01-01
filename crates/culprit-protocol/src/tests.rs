@@ -5,7 +5,7 @@ use std::{
 
 use culprit_model::{
     EngineId, EngineOwners, Error, ErrorCode, OwnerVisitor, OwnerWalkError, OwnerWalkResult, UtcInstant,
-    coverage::{StateSourceCoverage, UnreadFiles, UnreadLog},
+    coverage::{SkippedEntries, StateSourceCoverage, UnreadFiles, UnreadLog},
     identity::{DatabaseIdentity, SharedResourceIdentity},
     time::SourceContinuity,
 };
@@ -1064,13 +1064,15 @@ fn a_publication_tells_how_many_failures_a_log_had_and_which_entries_were_of_no_
         let sources = [source.with_unread_log(left_out.map(UnreadLog::Files))];
         json!({"observation": {"kind": kind, "data": {"snapshot": {"records": 2, "sources": sources}}}})
     };
-    for (left_out, unusable) in [
+    let skipped = UnreadFiles { skipped: Some(SkippedEntries::default()), ..unused_entries(0, 0, 0) };
+    for (left_out, missing) in [
         (None, None),
         (Some(unused_entries(3, 0, 0)), None),
         (Some(unused_entries(3, 4, 5)), Some(unused_entries(0, 4, 5))),
+        (Some(skipped.clone().and(unused_entries(3, 0, 0))), Some(skipped)),
     ] {
-        let told = PublishedLogRead::of_publication(&publication("file-feed", left_out));
-        assert_eq!(told, Some(PublishedLogRead { failures: 2, unusable }));
+        let told = PublishedLogRead::of_publication(&publication("file-feed", left_out.clone()));
+        assert_eq!(told, Some(PublishedLogRead { failures: 2, missing }));
         assert_eq!(PublishedLogRead::of_publication(&publication("snapshot", left_out)), None);
     }
 }

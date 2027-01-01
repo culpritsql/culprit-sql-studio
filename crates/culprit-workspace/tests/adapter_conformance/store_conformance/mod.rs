@@ -49,7 +49,7 @@ pub fn reads_of_a_log() -> [(CollectionDescription, Vec<TelemetryRecord>); 3] {
 
 /// Which of the reads of a log a store finds for each question about it, asked on a server that has these three.
 pub async fn assert_a_log_is_found_by_what_it_lacks(reader: &EvidenceReader, reads: [&CommittedRange; 3]) {
-    use PublishedResourceContent::{FoundFailures, LoggedFailures, UnusableEntries};
+    use PublishedResourceContent::{FoundFailures, LoggedFailures, MissingEntries};
     let manifest = reads[0].manifest();
     let mut asked = PublishedResourceQuery {
         selection: PublishedResourceRequest {
@@ -68,8 +68,7 @@ pub async fn assert_a_log_is_found_by_what_it_lacks(reader: &EvidenceReader, rea
         content: LoggedFailures,
         rules: culprit_evidence::analytical::test_support::reader_rules(),
     };
-    for (content, expected) in [(LoggedFailures, &[0, 1, 2][..]), (FoundFailures, &[0, 2]), (UnusableEntries, &[1, 2])]
-    {
+    for (content, expected) in [(LoggedFailures, &[0, 1, 2][..]), (FoundFailures, &[0, 2]), (MissingEntries, &[1, 2])] {
         asked.content = content;
         let page = reader.resource_candidates(&manifest.contract, &asked, EvidenceReadBudget::default()).await.unwrap();
         assert!(page.damaged.told().is_none(), "{content:?}");

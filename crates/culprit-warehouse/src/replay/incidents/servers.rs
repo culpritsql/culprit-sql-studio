@@ -85,12 +85,12 @@ impl<D: ArchiveDomain> Assembly<'_, D> {
         window: &PublishedResourceWindow,
         as_of: &str,
     ) -> Result<MissingOfLog> {
-        use PublishedResourceContent::{FoundFailures, LoggedFailures, UnusableEntries};
+        use PublishedResourceContent::{FoundFailures, LoggedFailures, MissingEntries};
 
         let page_rows = MAX_PUBLISHED_RESOURCE_PAGE_ROWS;
-        let unusable = self.session.reads_of_log(server, window, as_of, UnusableEntries, page_rows).await?;
-        let logs = unusable.candidates.iter().filter_map(|hint| hint.log).collect::<Vec<_>>();
-        let files = logs.iter().filter_map(|log| log.unusable).reduce(UnreadFiles::and);
+        let unusable = self.session.reads_of_log(server, window, as_of, MissingEntries, page_rows).await?;
+        let logs = unusable.candidates.iter().filter_map(|hint| hint.log.as_ref()).collect::<Vec<_>>();
+        let files = logs.iter().filter_map(|log| log.missing.clone()).reduce(UnreadFiles::and);
         let left_out = files.map(|files| LeftOutEntries { files, has_more: unusable.next.is_some() });
         let mut damaged = unusable.damaged;
         let mut has_any = logs.iter().any(|log| log.failures > 0);
@@ -103,11 +103,16 @@ impl<D: ArchiveDomain> Assembly<'_, D> {
         }
         self.damaged.append(&mut damaged);
         Ok(match left_out {
-            left_out if !has_any => MissingOfLog::Everything { left_out },
+            left_out if !has_any && !was_only_cut(left_out.as_ref()) => MissingOfLog::Everything { left_out },
             Some(left_out) => MissingOfLog::Entries { left_out },
             None => MissingOfLog::Nothing,
         })
     }
+}
+
+/// The reads skipped a part of the log and could use the rest of it.
+fn was_only_cut(left_out: Option<&LeftOutEntries>) -> bool {
+    left_out.is_some_and(|left_out| left_out.files.unusable().is_none())
 }
 
 /// What a window lacks of the log of a server.
