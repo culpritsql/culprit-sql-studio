@@ -138,32 +138,34 @@ pub async fn capture<R: QueryRead>(
 }
 
 /// The server writes an entry in one line, with its time first. The statement and the texts of the error have a value of a
-/// customer. The second entry is a deadlock, which also names the statements of the others.
+/// customer. The second entry is a deadlock on a server that logs no statement beside an error, and its text still has
+/// those of both sessions.
 #[cfg(any(test, feature = "native-test-support"))]
 pub(super) fn recorded_log() -> String {
     use culprit_protocol::declared_reads::test_support::CUSTOMER_VALUE;
-    let statement = format!("UPDATE items SET note = '{CUSTOMER_VALUE}' WHERE id = 1");
-    let circle = [
-        "Process 539 waits for ShareLock on transaction 839; blocked by process 545.".to_owned(),
-        "Process 545 waits for ShareLock on transaction 838; blocked by process 539.".to_owned(),
-        format!("Process 539: {statement}"),
-        format!("Process 545: DELETE FROM items WHERE note = '{CUSTOMER_VALUE}'"),
-    ];
-    let failures = [
-        ("53200", format!("out of memory: {CUSTOMER_VALUE}"), format!("Failed on {CUSTOMER_VALUE}.")),
-        ("40P01", "deadlock detected".to_owned(), circle.join("\n")),
-    ];
-    let entry = |(line, (code, message, detail)): (usize, (&str, String, String))| {
-        let fields = serde_json::json!({
+    let circle = format!(
+        "Process 539 waits for ShareLock on transaction 839; blocked by process 545.\n\
+         Process 545 waits for ShareLock on transaction 838; blocked by process 539.\n\
+         Process 539: UPDATE items SET note = '{CUSTOMER_VALUE}' WHERE id = 1\n\
+         Process 545: DELETE FROM items WHERE note = '{CUSTOMER_VALUE}'"
+    );
+    let out_of_memory = serde_json::json!({
+        "state_code": "53200", "message": format!("out of memory: {CUSTOMER_VALUE}"),
+        "detail": format!("Failed on {CUSTOMER_VALUE}."),
+        "statement": format!("SELECT id FROM items WHERE note = '{CUSTOMER_VALUE}'"),
+    });
+    let deadlock = serde_json::json!({ "state_code": "40P01", "message": "deadlock detected", "detail": circle });
+    let entry = |(line, own): (usize, serde_json::Value)| {
+        let session = serde_json::json!({
             "user": "app", "dbname": "shop", "pid": 539, "session_id": "6915c000.21b", "line_num": line + 7,
             "session_start": "2026-11-14 11:30:00 UTC", "vxid": "4/42", "txid": 838,
             "query_id": -9_007_199_254_740_993_i64, "backend_type": "client backend", "remote_host": "client.invalid",
-            "remote_port": "54320", "error_severity": "ERROR", "state_code": code, "message": message, "detail": detail,
-            "application_name": "shop", "statement": statement,
+            "remote_port": "54320", "application_name": "shop", "error_severity": "ERROR",
         });
-        format!("{{\"timestamp\":\"2026-11-14 12:00:0{line}.000 UTC\",{}\n", &fields.to_string()[1..])
+        let fields = [session.to_string(), own.to_string()].map(|part| part[1..part.len() - 1].to_owned()).join(",");
+        format!("{{\"timestamp\":\"2026-11-14 12:00:0{line}.000 UTC\",{fields}}}\n")
     };
-    failures.into_iter().enumerate().map(entry).collect()
+    [out_of_memory, deadlock].into_iter().enumerate().map(entry).collect()
 }
 
 #[cfg(test)]
