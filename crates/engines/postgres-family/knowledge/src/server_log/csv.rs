@@ -70,6 +70,30 @@ impl Record {
     }
 }
 
+/// Whether this line can only be an entry of the log. A value can have such lines too, for example if an application stores a
+/// log in a table. The server puts each message in quotes. Whoever begins to read within a value takes what stands between two
+/// values for a value in quotes, and that begins with a comma or a line break. Within the value itself, each quote is written
+/// twice, so there only quotes can stand in quotes.
+pub(super) fn is_entry(line: &[u8], format: StructuredFormat) -> bool {
+    let Ok(line) = std::str::from_utf8(line) else { return false };
+    let Some(message) = format.columns().iter().position(|column| *column == "message") else { return false };
+    let mut record = Record::new(format);
+    let mut is_quoted = false;
+    for value in line.strip_suffix('\n').unwrap_or(line).chars() {
+        if record.character(value).is_err() {
+            return false;
+        }
+        is_quoted |= record.fields.len() == message && record.state == FieldState::Quoted;
+    }
+    let begins_with_text =
+        |message: &String| message.trim_start_matches('"').starts_with(|first| !matches!(first, ',' | '\n' | '\r'));
+    is_quoted
+        && record.end_field().is_ok()
+        && record.fields.len() == format.columns().len()
+        && record.fields.get(message).is_some_and(begins_with_text)
+        && format.began(line.as_bytes()).is_some()
+}
+
 pub(super) fn parse(input: &str, format: StructuredFormat, limits: NativeLogLimits, end: InputEnd) -> ParsedLogPage {
     let mut batch = ParsedLogBatch::new();
     let mut consumed_bytes = 0;
