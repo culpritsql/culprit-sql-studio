@@ -35,7 +35,7 @@ impl SystemRead for WorkerPool {
     };
     type Sent = ClickHouseWorkerPoolMinute;
     const READ_BY: ReadBy = HEALTH;
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-support"))]
     const EXAMPLE: &'static str = r#"[
         {"minute":1767322740,"wait_us":60000000,"scheduled_jobs":180,"intervals":59},
         {"minute":1767322800,"wait_us":60000000,"scheduled_jobs":200,"intervals":60},

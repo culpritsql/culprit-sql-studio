@@ -34,7 +34,7 @@ impl SystemRead for Parts {
     };
     type Sent = ClickHouseParts;
     const READ_BY: ReadBy = HEALTH;
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-support"))]
     const EXAMPLE: &'static str = r#"[
         {"node":"node","database":"demo","table":"events","partition_id":"value of a customer","active_parts":120,
             "total_rows":1000,"bytes_on_disk":4096},

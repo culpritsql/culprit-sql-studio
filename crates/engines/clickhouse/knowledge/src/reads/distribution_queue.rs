@@ -34,7 +34,7 @@ impl SystemRead for DistributionQueue {
     };
     type Sent = ClickHouseDistributedQueue;
     const READ_BY: ReadBy = HEALTH;
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-support"))]
     const EXAMPLE: &'static str = r#"[
         {"node":"node","database":"demo","table":"everywhere",
             "queue_id":"0A1B2C3D4E5F60718293A4B5C6D7E8F90A1B2C3D4E5F60718293A4B5C6D7E8F9","is_blocked":1,"error_count":5,

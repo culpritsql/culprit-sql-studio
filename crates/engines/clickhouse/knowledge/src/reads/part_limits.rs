@@ -36,17 +36,17 @@ impl SystemRead for PartLimits {
     type Sent = ClickHousePartLimit;
     const READ_BY: ReadBy =
         ReadBy::TheRowItself(&[ClickhouseCheck::PartLimit.name()], CheckedRows::of::<ClickHousePartLimit>());
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-support"))]
     const EXAMPLE: &'static str = r#"[
         {"node":"node","database":"demo","observed_us":1767323040000000,"table":"events",
-            "partition_id":"value of a customer","active_parts":900,"bytes_on_disk":4096,"slows_from":1000,
+            "partition_id":"value of a customer","active_parts":1900,"bytes_on_disk":4096,"slows_from":1000,
             "refuses_from":3000,"largest_average_bytes":1073741824},
         {"node":"node","database":"demo","observed_us":1767323040000000,"table":"events","partition_id":"all",
             "active_parts":50,"bytes_on_disk":512,"slows_from":0,"refuses_from":3000,"largest_average_bytes":0}
     ]"#;
     #[cfg(test)]
     fn saves() -> serde_json::Value {
-        serde_json::json!({ "active_parts": 900, "slows_from": 1000, "refuses_from": 3000 })
+        serde_json::json!({ "active_parts": 1900, "slows_from": 1000, "refuses_from": 3000 })
     }
 }
 

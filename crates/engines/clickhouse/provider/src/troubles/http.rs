@@ -7,7 +7,9 @@ use tokio::{
     net::TcpStream,
 };
 
-const SYNTAX_ERROR: u32 = 62;
+/// <https://github.com/ClickHouse/ClickHouse/blob/master/src/Common/ErrorCodes.cpp>
+pub(super) const SYNTAX_ERROR: u32 = 62;
+pub(super) const ACCESS_DENIED: u32 = 497;
 
 pub(super) struct Statement {
     pub(super) sql: String,
@@ -30,19 +32,19 @@ impl Statement {
     }
 }
 
-/// `answer` gives no rows for a statement that nobody has an answer to.
+/// `answer` gives the rows for a statement, or the code of the error that refuses it.
 pub(super) async fn serve(
     socket: TcpStream,
-    answer: impl Fn(&Statement) -> Option<Vec<Value>> + Send,
+    answer: impl Fn(&Statement) -> Result<Vec<Value>, u32> + Send,
 ) -> io::Result<()> {
     let mut wire = BufStream::new(socket);
     while let Some(statement) = asked(&mut wire).await? {
         let id = statement.setting("query_id");
         let (status, refused, body) = match answer(&statement) {
-            Some(rows) => ("200 OK", String::new(), json!({ "rows": rows.len(), "data": rows }).to_string()),
-            None => {
-                let code = format!("X-ClickHouse-Exception-Code: {SYNTAX_ERROR}\r\n");
-                ("400 Bad Request", code, format!("Code: {SYNTAX_ERROR}. DB::Exception: Syntax error"))
+            Ok(rows) => ("200 OK", String::new(), json!({ "rows": rows.len(), "data": rows }).to_string()),
+            Err(code) => {
+                let header = format!("X-ClickHouse-Exception-Code: {code}\r\n");
+                ("400 Bad Request", header, format!("Code: {code}. DB::Exception: refused"))
             }
         };
         let head = format!(

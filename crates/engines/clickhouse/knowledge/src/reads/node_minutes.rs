@@ -35,7 +35,7 @@ impl SystemRead for NodeMinutes {
     };
     type Sent = ClickHouseNodeMinute;
     const READ_BY: ReadBy = HEALTH;
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-support"))]
     const EXAMPLE: &'static str = r#"[
         {"node":"node","database":"demo","minute":1767322980,"quota_cpu_fraction":0.5,"host_cpu_fraction":0.4,
             "resident_bytes":1024.0,"cgroup_headroom_bytes":512.0,"host_available_bytes":2048.0,"replica_queue":3.0,

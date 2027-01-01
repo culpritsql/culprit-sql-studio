@@ -36,7 +36,7 @@ impl SystemRead for ViewEvents {
     };
     type Sent = ClickHouseViewEvent;
     const READ_BY: ReadBy = HEALTH;
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-support"))]
     const EXAMPLE: &'static str = r#"[
         {"node":"node","database":"demo","view_name":"demo.totals","view_target":"demo.sums","initial_query_id":"insert-1",
             "ended_us":1767322900000000,"view_duration_ms":2000,"outcome":"QueryFinish","exception_code":0,"read_rows":100,

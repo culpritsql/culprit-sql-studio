@@ -50,6 +50,8 @@ pub use activity_minutes::ActivityMinutes;
 pub use capture::{ActivityFocus, ActivityFrame, Capture, CaptureReader, CaptureSelection, OperationalCapture};
 pub use catalog::{Columns, Tables};
 pub use current_work::Activity;
+#[cfg(any(test, feature = "native-test-support"))]
+pub use declaration::EXAMPLE_TIME;
 pub use declaration::{AnySystemRow, Approval, Asked, Read, Recorded, SavedRead, SystemRow, Turn};
 pub use health::CapturedRows;
 pub use identity::server_version;

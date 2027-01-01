@@ -34,7 +34,7 @@ impl SystemRead for Merges {
     };
     type Sent = ClickHouseMerge;
     const READ_BY: ReadBy = HEALTH;
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-support"))]
     const EXAMPLE: &'static str = r#"[
         {"node":"node","database":"demo","table":"events","partition_id":"value of a customer",
             "result_part_name":"value of a customer_1_9_1","elapsed":12.5,"progress":0.5,"num_parts":9,"is_mutation":0,

@@ -44,7 +44,7 @@ impl SystemRead for Failures {
     };
     type Sent = FailureRow;
     const READ_BY: ReadBy = HEALTH;
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-support"))]
     const EXAMPLE: &'static str = r#"[
         {"node":"node","database":"demo","query_id":"query-1","initial_query_id":"query-1","family":"42",
             "started_us":1767322900000000,"ended_us":1767322900010000,"outcome":"ExceptionWhileProcessing",

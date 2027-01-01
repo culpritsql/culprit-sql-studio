@@ -7,6 +7,8 @@ publish.workspace = true
 
 [dev-dependencies]
 culprit-check-kit.workspace = true
+culprit-clickhouse-knowledge.workspace = true
+culprit-clickhouse-provider = { workspace = true, features = ["native-test-support"] }
 culprit-core = { workspace = true, features = ["seventh", "test-support"] }
 culprit-evidence = { workspace = true, features = ["test-support"] }
 culprit-model = { path = "../culprit-model", default-features = false, features = ["native-profile"] }
@@ -15,9 +17,10 @@ culprit-mssql = { workspace = true, features = ["native-test-support"] }
 culprit-mssql-provider = { workspace = true, features = ["native-test-support"] }
 culprit-protocol.workspace = true
 culprit-provider-roster = { workspace = true, features = ["test-support"] }
+culprit-read = { workspace = true, features = ["test-support"] }
 culprit-seventh-provider = { path = "../engines/seventh/provider" }
 culprit-sqlite-knowledge = { workspace = true, features = ["native-test-support"] }
-culprit-workspace = { workspace = true, features = ["evidence", "mssql", "seventh", "sqlite", "test-support"] }
+culprit-workspace = { workspace = true, features = ["clickhouse", "evidence", "mssql", "seventh", "sqlite", "test-support"] }
 rusqlite.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true

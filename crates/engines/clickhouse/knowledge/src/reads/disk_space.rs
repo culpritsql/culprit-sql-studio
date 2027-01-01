@@ -35,7 +35,7 @@ impl SystemRead for DiskSpace {
     type Sent = ClickHouseDiskSpace;
     const READ_BY: ReadBy =
         ReadBy::TheRowItself(&[ClickhouseCheck::DiskSpace.name()], CheckedRows::of::<ClickHouseDiskSpace>());
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-support"))]
     const EXAMPLE: &'static str = r#"[
         {"node":"node","database":"demo","observed_us":1767323040000000,"disk":"default","available_bytes":1000,
             "total_bytes":4000},

@@ -44,7 +44,7 @@ impl SystemRead for ExecutionPressure {
     };
     type Sent = ClickHouseExecutionPressure;
     const READ_BY: ReadBy = HEALTH;
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-support"))]
     const EXAMPLE: &'static str = r#"[
         {"request":{"node":"node","database":"demo","query_id":"query-1","started_us":1767322900000000,
             "ended_us":1767322902000000},"family":"42","query_duration_ms":2000,"event":"ExternalSortCompressedBytes",

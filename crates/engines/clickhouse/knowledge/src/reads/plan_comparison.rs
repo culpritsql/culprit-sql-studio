@@ -56,7 +56,7 @@ impl SystemRead for PlanComparison {
     };
     type Sent = TerminalPlanRow;
     const READ_BY: ReadBy = EXPLAINS_AN_INCIDENT;
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-support"))]
     const EXAMPLE: &'static str = r#"[
         {"query_id":"query-1","started_us":1767322800000000,"ended_us":1767322800010000,"plan_bytes":187,
             "payload":"{\"Version\":1,\"Root\":\"1\",\"Nodes\":[{\"NodeId\":\"1\",\"NodeType\":\"Aggregating\",\"Children\":[\"2\"]},{\"NodeId\":\"2\",\"NodeType\":\"ReadFromMergeTree\",\"Description\":\"value of a customer\",\"Children\":[]}]}"},

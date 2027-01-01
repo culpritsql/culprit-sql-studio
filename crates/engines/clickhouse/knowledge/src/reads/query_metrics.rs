@@ -40,7 +40,7 @@ impl SystemRead for QueryMetrics {
     };
     type Sent = ClickHouseQuerySample;
     const READ_BY: ReadBy = EXPLAINS_AN_INCIDENT;
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-support"))]
     const EXAMPLE: &'static str = r#"[
         {"node":"node","database":"demo","query_id":"query-1","sampled_us":1767322900005000,"memory_usage":100,
             "peak_memory_usage":120,"sort_spills":1,"aggregation_spills":0},

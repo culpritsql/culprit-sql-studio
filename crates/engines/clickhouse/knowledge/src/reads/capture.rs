@@ -196,6 +196,22 @@ impl<S: Session> CaptureReader<S> {
         Ok(out)
     }
 
+    /// What the capture of a database has from this read as soon as it's approved.
+    #[cfg(any(test, feature = "native-test-support"))]
+    pub async fn once_approved(
+        &mut self,
+        saved: &'static SavedRead,
+    ) -> Result<(Vec<CapturedFact>, Vec<StateSourceCoverage>)> {
+        let owner = self.owner().await?;
+        let window = Window::ending(owner.clock()?, HISTORY_MINUTES)?;
+        let labels = self.client.endpoint_labels().to_owned();
+        let (asked, most) = (Asked::about(&owner, &window, &labels), self.budget.max_snapshot_rows);
+        let mut out = CapturedSamples::default();
+        out.add_lists(self.lists(std::iter::once(saved), &asked, most).await?, most)?;
+        let CapturedSamples { records, sources } = self.proven(out, &owner).await?;
+        Ok((records, sources))
+    }
+
     /// Why a read has no answer, if the capture can go on without it.
     fn settled<T>(&self, read: &Read, answer: Result<T>) -> Result<std::result::Result<T, Availability>> {
         match answer {

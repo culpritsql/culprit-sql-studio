@@ -47,6 +47,15 @@ impl Moment {
 /// Says at each look what time it is at the server.
 pub type Clock = Arc<dyn Fn() -> Moment + Send + Sync>;
 
+/// What a server without a trouble has for one read, so that a test can compare what each of the ways to it says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Has {
+    ItsExample,
+    NoRow,
+    /// The login may not see what it needs.
+    NoRight,
+}
+
 /// A kind of incident, and a server of one product that has its trouble.
 pub struct Trouble {
     /// As the profile of its engine names it.

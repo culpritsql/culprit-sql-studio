@@ -1,8 +1,13 @@
 //! The kinds of incidents that a read of ClickHouse opens, each with a server that has its trouble. A test of the whole
 //! collector causes them all.
-use culprit_clickhouse_knowledge::evidence::ClickHousePressureEvent;
-use culprit_protocol::CollectionSubject;
-use culprit_read::scripted_trouble::{Clock, Dialled, Moment, Running, ServerTime, Trouble, UnknownStatements};
+use crate::{CaptureSelection, CapturedFact, ClickHouseProvider};
+use culprit_clickhouse_knowledge::{
+    evidence::ClickHousePressureEvent,
+    reads::{EXAMPLE_TIME, SavedRead},
+};
+use culprit_model::{Result, StateSourceCoverage};
+use culprit_protocol::{CollectionBudget, CollectionSubject, connection::ConnectionSpec};
+use culprit_read::scripted_trouble::{Clock, Dialled, Has, Moment, Running, ServerTime, Trouble, UnknownStatements};
 use minutes::Shortage;
 use node::{LongQuery, Look, Wrong};
 use serde_json::Value;
@@ -367,6 +372,28 @@ pub fn two_long_requests() -> Trouble {
     long_requests(TWO_LONG_QUERIES)
 }
 
+/// A server without a trouble, at the time that the examples of the reads are from.
+pub async fn without_trouble(read: &'static SavedRead, has: Has) -> Running {
+    let wrong = match has {
+        Has::ItsExample => Wrong::Example(read),
+        Has::NoRow => Wrong::Running(&[]),
+        Has::NoRight => Wrong::Denied(read),
+    };
+    let now: ServerTime = EXAMPLE_TIME.parse().unwrap();
+    start(wrong, Arc::new(move || Moment { now, lasts_from: now, over_from: now + 60 * MINUTE })).await
+}
+
+/// What the capture of a database has from this read as soon as it's approved.
+pub async fn once_approved(
+    spec: &ConnectionSpec,
+    read: &'static SavedRead,
+) -> Result<(Vec<CapturedFact>, Vec<StateSourceCoverage>)> {
+    let provider = ClickHouseProvider::new(spec)?;
+    let mut reader =
+        provider.capture_reader(CaptureSelection::Operational(None), &CollectionBudget::default(), None)?;
+    reader.once_approved(read).await
+}
+
 fn trouble(kind: &'static str, shown_by: &'static str, wrong: Wrong) -> Trouble {
     Trouble {
         product: culprit_clickhouse_portable::PRIMARY_PRODUCT.id,
@@ -447,16 +474,17 @@ struct Served {
 }
 
 impl Served {
-    fn answer(&self, asked: &http::Statement) -> Option<Vec<Value>> {
+    fn answer(&self, asked: &http::Statement) -> Result<Vec<Value>, u32> {
         let look = Look { wrong: self.wrong, asked, at: self.now() };
-        let Some(rows) = node::answer(&look) else {
-            self.unknown.note(&asked.sql);
-            return None;
-        };
+        let rows = node::answer(&look).inspect_err(|&code| {
+            if code == http::SYNTAX_ERROR {
+                self.unknown.note(&asked.sql);
+            }
+        })?;
         let limits = ["max_rows_to_read", "max_bytes_to_read"].map(|name| asked.setting(name).to_owned());
         self.limits.lock().unwrap().insert(asked.sql.clone(), limits);
         self.answered.lock().unwrap().insert(asked.sql.clone(), (asked.values(), rows.clone()));
-        Some(rows)
+        Ok(rows)
     }
 
     /// The clock of a test stands still during a read, but a server needs a moment for each statement.

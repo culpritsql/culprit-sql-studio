@@ -37,7 +37,7 @@ impl SystemRead for WorkerExecutions {
     };
     type Sent = ClickHouseWorkerExecution;
     const READ_BY: ReadBy = HEALTH;
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-support"))]
     const EXAMPLE: &'static str = r#"[
         {"node":"node","database":"demo","query_id":"part-1","initial_query_id":"query-1",
             "initial_started_us":1767322900000000,"started_us":1767322900001000,"ended_us":1767322900009000,

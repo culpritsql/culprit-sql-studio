@@ -1,12 +1,18 @@
 //! A check that looks at the rows of a read as they are says the same about a live database and about a saved capture of it. Every
 //! such read of an engine's table is played both ways, so a new one needs no test here.
 use culprit_check_kit::{evidence::requirements::Requirement, own_checks::OwnChecks};
+use culprit_clickhouse_knowledge::{
+    evidence::ClickhouseFact,
+    reads::{RecipeKind, SAVED_READS, SavedRead, recipes},
+};
+use culprit_clickhouse_provider::troubles::{once_approved, without_trouble};
 use culprit_core::{
     Finding, Observation,
     evidence::{EvidenceCapture, ObjectRecoveryReader},
     telemetry::{
         ActivityObservation, CollectionDescription, CollectionRead, CollectionRequest, CollectionSelection,
-        RecipeSelector, TelemetryCollection, TelemetryRecord,
+        RecipeSelector, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryCollection,
+        TelemetryRecord,
     },
 };
 use culprit_evidence::{
@@ -25,6 +31,7 @@ use culprit_mssql_provider::native_test_support::scripted::recorded::{Needed, pr
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, connection::ConnectionSpec};
 use culprit_provider_roster::mssql::test_support::bind;
+use culprit_read::scripted_trouble::{Has, Running};
 use culprit_sqlite_knowledge::{evidence::SqliteFact, reads::READS};
 use culprit_workspace::{
     ChecksSynthesizer, Provider, TelemetryRequest,
@@ -38,7 +45,8 @@ type MssqlFact = culprit_mssql::facts::MssqlFact<ActivityObservation, Collection
 /// What a check said to a reader. Only the place of the row differs between a scan and a saved capture.
 #[derive(Debug, PartialEq)]
 struct Said {
-    status: CheckStatus,
+    /// `None` if the check didn't run.
+    status: Option<CheckStatus>,
     findings: Vec<(String, String, String, Severity)>,
 }
 
@@ -48,24 +56,25 @@ impl Said {
         mut statuses: impl Iterator<Item = (&'a str, CheckStatus)>,
         findings: impl Iterator<Item = &'a Finding>,
     ) -> Self {
-        let (_, status) = statuses.find(|(id, _)| *id == check).unwrap_or_else(|| panic!("nobody ran {check}"));
+        let status = statuses.find(|(id, _)| *id == check).map(|(_, status)| status);
         let found = findings.filter(|finding| finding.check == check);
         let said = found.map(|one| (one.id.to_string(), one.title.clone(), one.summary.clone(), one.severity));
         Self { status, findings: said.collect() }
     }
 
     fn found_something(&self) -> bool {
-        self.status == CheckStatus::Findings && !self.findings.is_empty()
+        self.status == Some(CheckStatus::Findings) && !self.findings.is_empty()
     }
 
     /// Nothing was found, and the check says that it looked.
     fn found_nothing(&self) -> bool {
-        self.status == CheckStatus::Assessed && self.findings.is_empty()
+        self.status == Some(CheckStatus::Assessed) && self.findings.is_empty()
     }
 
     /// Nothing was found, and nobody says that nothing is there.
     fn is_unknown(&self) -> bool {
-        matches!(self.status, CheckStatus::InsufficientEvidence | CheckStatus::Unavailable) && self.findings.is_empty()
+        matches!(self.status, Some(CheckStatus::InsufficientEvidence | CheckStatus::Unavailable))
+            && self.findings.is_empty()
     }
 }
 
@@ -79,8 +88,11 @@ struct Looked {
 
 /// Each check of the engine that names this source as what it needs.
 fn looked<Fact: OwnChecks>(engine: EngineId, recipe: &'static str, source: &'static Source) -> Vec<Looked> {
-    let needs =
-        |requirement: &Requirement<'_>| matches!(requirement, Requirement::Source(name) if *name == source.name);
+    let needs = |requirement: &Requirement<'_>| match requirement {
+        Requirement::Source(name) => *name == source.name,
+        Requirement::Additional(names) => names.contains(&source.name),
+        _ => false,
+    };
     let own = Fact::CHECKS.iter().filter(|own| own.declaration.requires.iter().any(needs));
     let checks: Vec<_> = own.map(|own| own.declaration.id.as_str()).collect();
     assert!(!checks.is_empty(), "{recipe}: a scan asks it, and no check needs its source");
@@ -105,6 +117,10 @@ impl Looked {
     /// From what a collector saves. An error if it gets no capture at all.
     async fn saved(&self, provider: &dyn Provider, subject: CollectionSubject) -> Result<Said> {
         let (source, rows) = self.captured(provider, subject).await?;
+        self.said_about(source, rows).await
+    }
+
+    async fn said_about(&self, source: CollectionDescription, rows: Vec<TelemetryRecord>) -> Result<Said> {
         let snapshot = source.observation.snapshot().unwrap().clone();
         let capture = seal_between(source, rows, &snapshot.observed_from, &snapshot.observed_until).await;
         let (pipeline, roster) =
@@ -219,6 +235,69 @@ async fn a_check_says_the_same_about_a_file_and_about_a_saved_capture_of_it() {
             let (now, _) = looked.live(&*healthy).await;
             assert!(now.found_nothing(), "{}: {now:?}", looked.check);
             assert_eq!(now, looked.saved(&*healthy, CollectionSubject::Database).await.unwrap(), "{}", looked.check);
+        }
+    }
+}
+
+/// A server that nobody has asked yet, and a connection to it.
+async fn clickhouse(read: &'static SavedRead, has: Has) -> (Running, ConnectionSpec) {
+    let server = without_trouble(read, has).await;
+    let spec = ConnectionSpec {
+        engine: Some(engine_ids::CLICKHOUSE),
+        host: "127.0.0.1".into(),
+        port: Some(server.port),
+        user: Some("monitor".into()),
+        password: Some("made up".into()),
+        database: Some("shop".into()),
+        options: [("sslmode".into(), "disable".into())].into(),
+        ..Default::default()
+    };
+    (server, spec)
+}
+
+#[tokio::test]
+async fn a_check_says_the_same_about_a_live_clickhouse_server_and_about_a_saved_capture_of_it() {
+    // One capture asks all of them.
+    let recipe = recipes().find(|recipe| recipe.kind == RecipeKind::Operational).unwrap().id;
+    for read in SAVED_READS {
+        let Some(checked) = read.checked else { continue };
+        for looked in looked::<ClickhouseFact>(engine_ids::CLICKHOUSE, recipe, checked.source()) {
+            for has in [Has::ItsExample, Has::NoRow, Has::NoRight] {
+                let on = format!("{} on a server with {has:?} for {}", looked.check, looked.source.name);
+                let (scanned, spec) = clickhouse(read, has).await;
+                let (now, state) = looked.live(&*registry::provider(&spec).unwrap()).await;
+                assert_eq!(scanned.unknown.all(), [""; 0], "{on}");
+                match has {
+                    Has::ItsExample => {
+                        assert!(now.found_something() && state == SourceState::Collected, "{on}: {now:?}")
+                    }
+                    Has::NoRow => assert!(now.found_nothing() && state == SourceState::Empty, "{on}: {now:?}"),
+                    Has::NoRight => assert!(now.is_unknown() && state == SourceState::Unavailable, "{on}: {now:?}"),
+                }
+                let (asked, spec) = clickhouse(read, has).await;
+                let provider = registry::provider(&spec).unwrap();
+                let (mut source, mut rows) = looked.captured(&*provider, CollectionSubject::Database).await.unwrap();
+                // No capture sends a read before its approval. Then nobody says that there is nothing.
+                if read.approval.servers().is_none() {
+                    let without = looked.said_about(source.clone(), rows.clone()).await.unwrap();
+                    assert_eq!(without, Said { status: None, findings: vec![] }, "{on}");
+                    let snapshot = source.observation.snapshot().unwrap().clone();
+                    let (more, read_now) = once_approved(&spec, read).await.unwrap();
+                    rows.extend(more.into_iter().map(|fact| {
+                        let (source, key, fact) = fact.into_parts();
+                        TelemetryRecord::Operational(Observation::engine_sample(source, key, fact.into()))
+                    }));
+                    let whole = StateSnapshotDescription::of_rows(
+                        SnapshotDataset::Operational,
+                        [snapshot.observed_from, snapshot.observed_until],
+                        rows.len(),
+                        [snapshot.sources, read_now].concat(),
+                    );
+                    source.observation = SourceObservation::plain_snapshot(whole.unwrap());
+                }
+                assert_eq!(asked.unknown.all(), [""; 0], "{on}");
+                assert_eq!(now, looked.said_about(source, rows).await.unwrap(), "{on}");
+            }
         }
     }
 }

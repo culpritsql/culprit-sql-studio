@@ -39,7 +39,7 @@ impl SystemRead for PartRetention {
     };
     type Sent = ClickHousePartRetention;
     const READ_BY: ReadBy = EXPLAINS_AN_INCIDENT;
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-support"))]
     const EXAMPLE: &'static str = r#"[
         {"node":"node","database":"demo","table":"events","part_name":"value of a customer_1_1_0","bytes_on_disk":83,
             "attempted_s":1767323000,"observed_us":1767323040000000,"removal_state":"Part is in use"},
