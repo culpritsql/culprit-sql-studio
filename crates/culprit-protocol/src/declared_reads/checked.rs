@@ -39,10 +39,16 @@ impl CheckedRows {
         );
     }
 
+    /// What the check names for this row, for an engine that saves several reads in one capture. `None` if it's the row of
+    /// another read.
+    pub fn subject(self, row: &dyn AnyRow) -> Option<String> {
+        (self.subject_key)(row)
+    }
+
     /// The place of a row in a scan, whether the scan asked for it or a capture had it. `None` if it's the row of another read.
     pub fn observed<Own: RowsOfReads>(self, fact: Own) -> Option<ObservedFact<Own>> {
         let row = fact.read_row()?;
-        (self.subject_key)(row)?;
+        self.subject(row)?;
         Some(ObservedFact { source: self.source.name, scope: row.scope(), fact })
     }
 
@@ -54,7 +60,7 @@ impl CheckedRows {
         let mut parts = ScanParts::new(ScanSources::AsRead);
         for &(position, fact) in &capture.rows {
             let foreign = || locate_error!(DeliveryProblem::Integrity.error());
-            let subject = fact.read_row().and_then(self.subject_key).ok_or_else(foreign)?;
+            let subject = fact.read_row().and_then(|row| self.subject(row)).ok_or_else(foreign)?;
             parts.about.push((subject, position));
             parts.observed.push(self.observed(fact.clone()).ok_or_else(foreign)?);
         }
