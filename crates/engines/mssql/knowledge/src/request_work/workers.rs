@@ -347,11 +347,13 @@ pub struct WorkerStarvationRead {
     pub point: NativeWorkerStarvationPoint,
     pub hidden: crate::local_source::HiddenServer,
     pub unread_counts: Vec<culprit_model::coverage::UnreadCount>,
+    pub unfit_rows: Vec<culprit_model::coverage::UnfitRows>,
 }
 
 impl WorkerStarvationRead {
     pub fn coverage(&self) -> culprit_model::StateSourceCoverage {
-        self.hidden.mark(self.point.coverage().with_unread_counts(self.unread_counts.clone()))
+        let coverage = self.point.coverage().with_unread_counts(self.unread_counts.clone());
+        self.hidden.mark(coverage.with_unfit_rows(self.unfit_rows.clone()))
     }
 }
 

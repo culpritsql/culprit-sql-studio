@@ -8,6 +8,7 @@ use crate::session::{ReadError, ReadResult};
 use crate::source_read::named_statement::NamedStatement;
 use culprit_model::Counter;
 use culprit_model::ErrorCode;
+use culprit_model::coverage::UnfitRow;
 use culprit_model::plan::DefinitionPayload;
 use std::collections::BTreeSet;
 
@@ -75,6 +76,7 @@ async fn a_negative_page_count_is_missing_from_its_task_and_named_in_the_coverag
         },
         snapshot: captured.snapshot,
         unread_counts: captured.unread_counts,
+        unfit_rows: captured.unfit_rows,
         part: None,
         failure: None,
     };
@@ -309,6 +311,15 @@ async fn terminal_errors_do_not_trigger_later_check_enrichment_or_identity_queri
         let error = reader.capture_task_space().await.err().unwrap();
         assert_eq!((CollectionStop::from_error(&error), reader.query_count()), (CollectionStop::QueryLimit, limit));
     }
+}
+
+/// The rule refuses an answer only if nothing of it can be used.
+#[tokio::test]
+async fn a_task_that_is_listed_twice_costs_only_itself() {
+    let captured = reader(replies(vec![task(0), task(1), task(1)])).capture_task_space().await.unwrap();
+    let left = captured.snapshot.observations.iter().map(|row| row.task.execution_context_id.as_str());
+    assert_eq!(left.collect::<Vec<_>>(), ["0"]);
+    assert_eq!(captured.unfit_rows, [UnfitRows { why: UnfitRow::ListedTwice, rows: 2 }]);
 }
 
 #[tokio::test]

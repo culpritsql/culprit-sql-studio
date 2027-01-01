@@ -11,6 +11,7 @@ use crate::row::{NativeRow, Val};
 use crate::row::{RowError, optional_count, optional_text};
 use culprit_check_kit::incident_limit::IncidentLimit;
 use culprit_model::{ActivityKey, SourceFailure};
+use culprit_protocol::activity::fitting_parts;
 
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
@@ -179,6 +180,9 @@ impl<R: SqlServerSession> ActivityReader<R> {
         } else {
             (!all.listed).then_some(UnreadTasks::ManyLockWaits)
         };
+        if asked.is_some() {
+            self.has_every_row()?;
+        }
         let context = all.context.clone();
         let limited = rows.len() > limit;
         let (mut lists, mut long_waits_failure) = (vec![all], None);
@@ -206,14 +210,14 @@ impl<R: SqlServerSession> ActivityReader<R> {
         Ok(Population { frame, tasks, limited, unread, refusal, long_waits_failure })
     }
 
-    /// One answer. All of its rows are from the same moment and the same place, and it names nobody twice.
-    fn page_list(&self, rows: &[NativeRow]) -> Result<PageList> {
+    /// One answer. All of its rows are from the same moment and the same place, and it names nobody twice. A wait that it does
+    /// name twice can be for two pages, so neither of them is followed.
+    fn page_list(&mut self, rows: &[NativeRow]) -> Result<PageList> {
         let first = rows.first().ok_or_else(invalid_data)?;
         let context = ActivityContext::decode(first, &self.host, self.port, self.options.identity)?;
         let documented = crate::row::boolean(first, "task_visibility")?;
         let listed = crate::row::boolean(first, "waits_listed")?;
         let mut waits = Vec::new();
-        let mut identities = BTreeSet::new();
         let engine = self.io.engine();
         for row in rows {
             let checked = ActivityContext::decode(row, &self.host, self.port, self.options.identity)?;
@@ -232,18 +236,12 @@ impl<R: SqlServerSession> ActivityReader<R> {
             if task.is_some() && !listed {
                 return Err(invalid_data());
             }
-            if task.as_ref().is_some_and(|task| {
-                record.facts.key.session.id.parse::<u32>().ok() != Some(task.session_id)
-                    || record.facts.key.request.as_ref().and_then(|request| request.id.parse::<u32>().ok())
-                        != Some(task.request_id)
-            }) {
-                return Err(invalid_data());
-            }
-            if !identities.insert(identity(&record, task.as_ref())) {
-                return Err(invalid_data());
-            }
             waits.push((record, task));
         }
+        let part = |(record, task): &(ActivityRecord, Option<MssqlPageTaskWait>)| {
+            task.as_ref().is_none_or(|task| works_for(task, record)).then(|| identity(record, task.as_ref()))
+        };
+        let waits = fitting_parts(waits, part, |(record, _)| Some(&record.facts), str::cmp, &mut self.unfit)?;
         if !self.census_scope.is_database() {
             self.census_scope.validate_rows(waits.iter().map(|(record, _)| &record.facts.scope))?;
         }
@@ -276,6 +274,11 @@ struct PageList {
     documented: bool,
     listed: bool,
     waits: Vec<(ActivityRecord, Option<MssqlPageTaskWait>)>,
+}
+
+fn works_for(task: &MssqlPageTaskWait, record: &ActivityRecord) -> bool {
+    let request = record.facts.key.request.as_ref().and_then(|request| request.id.parse().ok());
+    record.facts.key.session.id.parse() == Ok(task.session_id) && request == Some(task.request_id)
 }
 
 /// A request, or one of its tasks.

@@ -18,6 +18,7 @@ use crate::session::{self, ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::plan::PayloadUnavailable;
 use culprit_model::{ActivityKey, Error, ErrorCode, ObservationBounds, Result, SharedResourceKind, t};
+use culprit_protocol::activity::fitting_parts;
 use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, SourcePartition};
 use std::collections::{BTreeMap, BTreeSet};
 mod declared;
@@ -151,6 +152,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
             .map_err(ReadError::into_error)
             .map_err(refused)?;
         let population = self.worker_population(owner, cap, &native)?;
+        self.has_every_row()?;
         // This answer is about one statement, and some of these tasks can have run another one.
         if population.went_on.contains(key) {
             return Err(CollectionStop::SourceChanged.error());
@@ -181,10 +183,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
             return Err(CollectionStop::SourceChanged.error());
         }
         let documented = boolean(first, "worker_visibility")?;
-        let mut tasks = Vec::new();
-        let mut waits = Vec::new();
-        let mut seen_wait_tasks = BTreeSet::new();
-        let mut named: Vec<ActivityRecord> = Vec::new();
+        let mut listed = Vec::new();
         let mut task_rows = 0;
         let mut wait_rows = 0;
         for row in native {
@@ -213,17 +212,30 @@ impl<R: SqlServerSession> ActivityReader<R> {
             }
             let (row, unread) = decode_row(row, |row| decode::row(row, kind))?;
             self.unread.extend(unread);
-            named.extend(row.request);
-            tasks.extend(row.task);
-            if let Some(wait) = row.wait
-                && seen_wait_tasks.insert(wait.task_address.clone())
-            {
-                waits.push(wait);
-            }
+            listed.push((listed.len(), row));
         }
         // Without the documented right SQL Server may answer with a part. An empty part can't mean that nothing ran.
         if !documented && task_rows + wait_rows == 0 {
             return Err(refused(Error::new(ErrorCode::PermissionDenied, t!("provider.mssql.workers.visibility"))));
+        }
+        // A task that waits for more than one thing has a row for each of them, and the first one is enough.
+        let part = |(place, row): &(usize, decode::Decoded)| match (&row.task, &row.wait) {
+            (Some(task), _) => Some((task.address.clone(), None)),
+            (None, wait) => wait.as_ref().map(|wait| (wait.task_address.clone(), Some(*place))),
+        };
+        let (mut tasks, mut waits, mut named) = (Vec::new(), Vec::new(), Vec::new());
+        let mut seen_wait_tasks = BTreeSet::new();
+        let rows = fitting_parts(
+            listed,
+            part,
+            |(_, row)| row.request.as_ref().map(|record| &record.facts),
+            str::cmp,
+            &mut self.unfit,
+        )?;
+        for (_, row) in rows {
+            named.extend(row.request);
+            tasks.extend(row.task);
+            waits.extend(row.wait.filter(|wait| seen_wait_tasks.insert(wait.task_address.clone())));
         }
         let went_on = withhold_conflicting_locators(&mut named);
         let mut requests = BTreeMap::new();

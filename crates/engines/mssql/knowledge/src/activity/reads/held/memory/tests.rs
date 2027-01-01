@@ -5,6 +5,7 @@ use crate::activity::reads::held::fixture::details;
 use crate::request_work::participant::Place;
 use crate::row::{Val, lacks, replace};
 use crate::session::scripted::FakeRead;
+use culprit_model::coverage::UnfitRow;
 use culprit_model::plan::PayloadUnavailable;
 use culprit_model::{Counter, Error, ErrorCode};
 use culprit_protocol::{CollectionBudget, SourceShutdown};
@@ -103,6 +104,29 @@ async fn missing_resource_rows_native_nulls_and_zero_remain_three_different_obse
         );
         assert_eq!(reader.query_count(), 5);
     }
+}
+
+/// A request got its next grant while the server made its list. Nobody can say which of the two it has, and the others count.
+#[tokio::test]
+async fn a_request_with_two_grants_costs_only_itself() {
+    let later = replace(&row(), &[("grant_requested_without_offset", Val::Text("2020-01-01T07:58:02".into()))]);
+    let other = [
+        ("session_id", Val::Int(43)),
+        ("grant_session_id", Val::Int(43)),
+        ("session_generation", Val::Text("2020-01-01T07:10:00.0000000".into())),
+    ];
+    let answers = |rows| {
+        let owner = || Ok(vec![context()]);
+        reader(vec![Ok(vec![crate::plan_cache::reads::grants::fixture::platform()]), owner(), Ok(columns()), Ok(rows)])
+    };
+    let mut of_all = answers(vec![row(), replace(&row(), &other), later.clone()]);
+    let captured = of_all.observe_memory(CensusScope::Database).await.unwrap().finish().unwrap();
+    assert_eq!(captured.observations.len(), 1);
+    assert!(captured.observations[0].identity.id.starts_with("43:"));
+    assert_eq!(captured.unfit_rows, [UnfitRows { why: UnfitRow::ListedTwice, rows: 2 }]);
+    assert!(!captured.complete_scope);
+    let refused = answers(vec![row(), later]).observe_memory(CensusScope::Database).await.err().unwrap();
+    assert_eq!(CollectionStop::from_error(&refused), CollectionStop::InvalidPage);
 }
 
 #[tokio::test]

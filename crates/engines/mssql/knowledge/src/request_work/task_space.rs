@@ -179,6 +179,7 @@ pub struct TaskSpaceRead {
     pub snapshot: NativeTaskSpaceSnapshot,
     pub hidden: crate::local_source::HiddenServer,
     pub unread_counts: Vec<culprit_model::coverage::UnreadCount>,
+    pub unfit_rows: Vec<culprit_model::coverage::UnfitRows>,
     /// What the list lacks although no part of the read failed.
     pub part: Option<culprit_model::coverage::SourcePart>,
     pub failure: Option<culprit_model::SourceFailure>,
@@ -198,6 +199,7 @@ impl TaskSpaceRead {
         let count = u32::try_from(snapshot.observations.len()).map_err(|_| crate::row::invalid_data())?;
         let coverage = culprit_model::StateSourceCoverage::collected(source.into(), count)
             .with_unread_counts(self.unread_counts.clone())
+            .with_unfit_rows(self.unfit_rows.clone())
             .with_part(self.part.clone())
             .with_failure(self.failure.clone());
         Ok(self.hidden.mark(coverage))

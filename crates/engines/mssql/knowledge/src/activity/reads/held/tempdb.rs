@@ -25,7 +25,11 @@ use crate::session::{ReadError, SqlServerSession, stops_remaining_reads};
 use crate::sql_parameter::SqlParameter;
 use culprit_check_kit::incident_limit::IncidentLimit;
 use culprit_model::plan::PayloadUnavailable;
-use culprit_model::{ActivityKey, ObservationBounds, Result, SourceFailure, coverage::UnreadCount};
+use culprit_model::{
+    ActivityKey, ObservationBounds, Result, SourceFailure,
+    coverage::{UnfitRows, UnreadCount},
+};
+use culprit_protocol::activity::fitting_parts;
 use culprit_protocol::{ActivityDetailStatus, CollectionStop, LocalResourceReadScope, SourcePartition};
 use std::collections::BTreeMap;
 
@@ -44,6 +48,8 @@ pub struct TaskSpaceCapture {
     pub context: super::database_context::Context,
     pub snapshot: TaskSpaceSnapshot,
     pub unread_counts: Vec<UnreadCount>,
+    /// The tasks that were left out because their rows can't be true.
+    pub unfit_rows: Vec<UnfitRows>,
     pub limited: bool,
     /// SQL Server answered a login without the documented right, so other tasks may be missing.
     pub partly_visible: bool,
@@ -124,7 +130,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         }
         let others: Vec<_> = native.iter().filter(|row| !listed.has(row)).take(limit - listed.tasks.len()).collect();
         listed.add(others, |row| self.decode_task(row, &context))?;
-        let ListedTasks { tasks: mut observations, requests, unread_counts } = listed;
+        let ListedTasks { tasks: mut observations, requests, unread_counts, unfit_rows } = listed;
         // An empty part of the tasks can't mean that none of them uses tempdb. A regular read keeps it as such a part and
         // comes again at its usual time. Whoever asked for the tasks has no answer.
         let is_regular = matches!(profile, TaskSpaceProfile::Collection);
@@ -173,6 +179,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
             context: initial,
             snapshot,
             unread_counts,
+            unfit_rows,
             limited,
             partly_visible: !documented,
             partition,
@@ -273,6 +280,7 @@ struct ListedTasks {
     tasks: Vec<TaskSpaceObservation>,
     requests: BTreeMap<ActivityKey, ActivityRecord>,
     unread_counts: Vec<UnreadCount>,
+    unfit_rows: Vec<UnfitRows>,
 }
 
 impl ListedTasks {
@@ -288,7 +296,15 @@ impl ListedTasks {
         rows: impl IntoIterator<Item = &'r NativeRow>,
         decode: impl FnMut(&NativeRow) -> Result<Option<ListedTask>, RowError>,
     ) -> Result<()> {
-        let mut tasks: Vec<_> = decode_rows(rows, &mut self.unread_counts, decode)?.into_iter().flatten().collect();
+        let tasks: Vec<_> = decode_rows(rows, &mut self.unread_counts, decode)?.into_iter().flatten().collect();
+        let part = |(task, _): &ListedTask| task.task.is_valid().then(|| task.task.clone());
+        let mut tasks = fitting_parts(
+            tasks,
+            part,
+            |(_, request)| request.as_ref().map(|record| &record.facts),
+            str::cmp,
+            &mut self.unfit_rows,
+        )?;
         withhold_conflicting_locators(tasks.iter_mut().filter_map(|(_, request)| request.as_mut()));
         for (task, request) in tasks {
             if self.tasks.iter().any(|listed| listed.task == task.task) {

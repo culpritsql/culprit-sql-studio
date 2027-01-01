@@ -77,7 +77,7 @@ pub use focus::{
 mod frame;
 pub use frame::{ActivityFrameEvidence, ActivityFrameRow, ActivityFrameSource};
 mod fitting;
-pub use fitting::{FittingRows, fitting_rows};
+pub use fitting::{FittingRows, fitting_parts, fitting_rows};
 mod index;
 pub use index::{ActivityFrameEntry, ActivityFrameParticipant, ActivityIndex};
 mod run;
