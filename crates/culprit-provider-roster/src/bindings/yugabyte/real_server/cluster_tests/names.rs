@@ -31,11 +31,11 @@ async fn live_every_endpoint_of_the_cluster_names_the_server_that_answers() {
     for endpoint in [Endpoint::First, Endpoint::Second, Endpoint::Third, Endpoint::Pool] {
         let node = endpoint.node();
         let client = connect(endpoint).await.unwrap();
-        // The server writes down once a second what its sessions do.
-        client.simple_query("SELECT pg_sleep(2.2)").await.unwrap();
+        client.simple_query(own_node::BE_SAMPLED).await.unwrap();
         let said = looked_up(&client).await.unwrap();
         println!("{endpoint:?} is {node}: {said:?}");
         assert!(said.iter().flatten().all(|named| *named == node), "{endpoint:?} is {node}: {said:?}");
+        assert_eq!(said[0].as_ref(), Some(&node), "{endpoint:?} has a sample of this session");
         assert_eq!(said.last(), Some(&Some(node.clone())), "{endpoint:?}");
         assert_eq!(native::read_probe(&client).await.unwrap().node.as_ref(), Some(&node), "{endpoint:?}");
 

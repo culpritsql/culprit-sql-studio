@@ -7,6 +7,7 @@ use crate::{
     activity::LiveRow,
     family::session::{parts::Parts, refused_only_this_statement},
     interactive::YsqlSessions,
+    own_node::{self, OwnNode},
 };
 use culprit_model::{Engine, Environment, Result, i18n::ReportText, message, plan::PayloadUnavailable, t};
 use culprit_protocol::{
@@ -32,7 +33,7 @@ pub async fn read_live(
     owner: Engine,
     environment: Environment,
 ) -> Result<YsqlSessions> {
-    let p = probe::read_from(observed).await?;
+    let p = named_probe(observed).await?;
     let source = if environment.is_production() {
         None
     } else {
@@ -81,6 +82,22 @@ pub async fn read_live(
             Some(t!("provider.yugabyte.sessions.actions_rules"))
         },
     })
+}
+
+/// Nobody can end a session without the name of its node. Before 2026.1 a node behind the connection manager shows it only in
+/// the samples of sessions that worked there, so a quiet one needs a session that works: this one. Its sample stays for the
+/// reads that follow.
+async fn named_probe(reader: &mut impl NoticeRead) -> Result<probe::Probe> {
+    let probe = probe::read_from(reader).await?;
+    if probe.node.is_some() || probe.own_node() != OwnNode::LookedUp {
+        return Ok(probe);
+    }
+    match reader.query(own_node::BE_SAMPLED, 1).await {
+        Ok(_) => probe::read_from(reader).await,
+        // The sessions are worth showing without the name too.
+        Err(error) if refused_only_this_statement(&error) => Ok(probe),
+        Err(error) => Err(error),
+    }
 }
 
 fn optional_context<T>(result: Result<T>) -> Result<Option<T>> {

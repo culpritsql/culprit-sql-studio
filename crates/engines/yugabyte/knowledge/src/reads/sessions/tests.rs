@@ -1,6 +1,7 @@
 use super::*;
 use crate::reads::fixture::{BACKEND, NODE, NOW, REQUEST, Reader, probe, row};
 use crate::reads::fixture_owner;
+use culprit_model::error::{DatabaseCode, DatabaseFailure, Error, ErrorCode};
 use culprit_protocol::{
     CollectionStop,
     activity::{MissingPart, MissingReason},
@@ -156,7 +157,6 @@ async fn a_release_without_views_of_the_whole_cluster_says_that_nobody_can_switc
 /// The view used to fail as a whole if the server was too slow to list its locks.
 #[tokio::test]
 async fn sessions_stay_when_their_locks_do_not_come() {
-    use culprit_model::error::{DatabaseCode, DatabaseFailure, Error, ErrorCode};
     let denied = Error::database(ErrorCode::PermissionDenied, DatabaseFailure::Other, DatabaseCode::sql_state("42501"));
     for (error, reason) in [
         (denied, MissingReason::Refused { code: ErrorCode::PermissionDenied }),
@@ -177,7 +177,6 @@ async fn sessions_stay_when_their_locks_do_not_come() {
 /// asked for its locks any more.
 #[tokio::test]
 async fn young_locks_are_left_out_if_the_server_keeps_its_setting_and_a_lost_session_is_not_asked() {
-    use culprit_model::error::{DatabaseCode, DatabaseFailure, Error, ErrorCode};
     let refused = Error::database(ErrorCode::QueryFailed, DatabaseFailure::Other, DatabaseCode::sql_state("42704"));
     let mut replies = answers(vec![backend("42", WAITING)], Ok(vec![lock()]));
     let setting = replies.len() - 2;
@@ -207,4 +206,38 @@ async fn only_a_notice_from_the_lock_read_marks_its_list_partial() {
         assert_eq!(live.locks.len(), 1);
         assert_eq!(live.notes.iter().any(|note| note.as_str() == partial), warned);
     }
+}
+
+/// Before 2026.1 a quiet node behind the connection manager has no sample that names it, and the one of this session does.
+#[tokio::test]
+async fn a_quiet_node_learns_its_name_from_the_session_that_asks() {
+    let version = [("version", Some("PostgreSQL 15.12-YB-2025.2.9.1-b0 on x86_64"))];
+    let (nameless, named) = (row(&[("node", None)]), row(&[("node", Some(NODE))]));
+    let mut replies = vec![Ok(vec![probe(&version)]), Ok(vec![nameless.clone()]), Ok(vec![row(&[("pg_sleep", None)])])];
+    let mut quiet = answers(vec![backend("42", WAITING)], Ok(vec![]));
+    quiet[0] = Ok(vec![probe(&version)]);
+    quiet[1] = Ok(vec![named]);
+    replies.extend(quiet);
+    let mut reader = Reader { replies: replies.into(), ..Default::default() };
+    let live = view(&mut reader).await.unwrap();
+    assert!(live.sessions[0].id.starts_with(NODE), "{}", live.sessions[0].id);
+    assert_eq!(reader.calls.iter().filter(|sql| *sql == own_node::BE_SAMPLED).count(), 1);
+
+    // Without it the sessions are still worth showing. But nothing follows a session that has ended.
+    for (fault, shows) in [
+        (Error::database(ErrorCode::QueryFailed, DatabaseFailure::Other, DatabaseCode::sql_state("42883")), true),
+        (CollectionStop::TimedOut.error(), false),
+    ] {
+        let mut replies = vec![Ok(vec![probe(&version)]), Ok(vec![nameless.clone()]), Err(fault)];
+        replies.extend(answers(vec![backend("42", WAITING)], Ok(vec![])).split_off(2));
+        let mut reader = Reader { replies: replies.into(), ..Default::default() };
+        assert_eq!(view(&mut reader).await.is_ok(), shows);
+    }
+
+    // A release with a function for it shows no more after a while.
+    let mut replies = answers(vec![backend("42", WAITING)], Ok(vec![]));
+    replies[1] = Ok(vec![nameless]);
+    let mut reader = Reader { replies: replies.into(), ..Default::default() };
+    view(&mut reader).await.unwrap();
+    assert!(!reader.calls.iter().any(|sql| sql == own_node::BE_SAMPLED));
 }
