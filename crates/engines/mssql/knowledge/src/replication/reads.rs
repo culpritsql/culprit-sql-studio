@@ -20,7 +20,7 @@ pub use fields::{availability_replica, geo_link};
 pub use selection::read_selected;
 
 pub use crate::replication::{AvailabilityColumns, MAX_REPLICAS, availability_sql};
-use crate::replication::{GEO, LAYOUT, local_availability_sql};
+use crate::replication::{GEO, layout_sql, local_availability_sql};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Selection {
@@ -54,7 +54,7 @@ async fn read_for_scope<R: SqlServerSession>(
         Selection::GeoLinks => (GEO.into(), geo_link, None),
         Selection::Hyperscale | Selection::AzureLocalState => return Err(invalid_data()), // Requires the independent held Context.
         Selection::AvailabilityGroup => {
-            let layout = match native::read(reader, LAYOUT, 1).await? {
+            let layout = match native::read(reader, &layout_sql(), 1).await? {
                 native::NativeRows::Available(rows) => rows,
                 native::NativeRows::Unavailable(error) => {
                     return Ok((selection::Part::Unavailable { selection, error }, None));

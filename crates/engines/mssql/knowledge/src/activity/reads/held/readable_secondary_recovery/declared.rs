@@ -12,7 +12,7 @@ use crate::{
         Cost, DeclaredRecipe, Lacking, OnStandby, OwnRead, PartWithRights, ReadId, Recipe, Repeats, WithoutRights,
     },
     replication::{
-        LAYOUT, local_availability_sql,
+        layout_sql, local_availability_sql,
         reads::{
             capture::{ALL_AVAILABILITY_COLUMNS, FROM_THE_CATALOG},
             native::{guarded_sql, guarded_sql_about},
@@ -30,7 +30,7 @@ pub struct ReadableSecondaryRecovery;
 impl DeclaredRecipe for ReadableSecondaryRecovery {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.readable-secondary-recovery"),
-        version: 3,
+        version: 4,
         purpose: RecipePurpose::Investigation,
         subjects: &[RecipeSubject::Database, RecipeSubject::Shared(SharedResourceKind::Instance)],
         editions: &[ENGINE_EDITION_ENTERPRISE],
@@ -71,7 +71,7 @@ impl DeclaredRecipe for ReadableSecondaryRecovery {
 fn statements() -> Vec<String> {
     vec![
         selected_sql(),
-        guarded_sql(LAYOUT),
+        guarded_sql(&layout_sql()),
         guarded_sql_about(&local_availability_sql(ALL_AVAILABILITY_COLUMNS)),
         redo::SQL.to_owned(),
     ]

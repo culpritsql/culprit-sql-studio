@@ -10,7 +10,7 @@ use crate::reads::{
 use crate::replication::ReplicationFrame;
 use crate::replication::hyperscale::MSSQL_HYPERSCALE_REPLICAS_SOURCE;
 use crate::replication::samples::MSSQL_AZURE_REPLICA_STATE_SOURCE;
-use crate::replication::{AvailabilityColumns, GEO, LAYOUT, availability_sql, hyperscale_sql};
+use crate::replication::{AvailabilityColumns, GEO, availability_sql, hyperscale_sql, layout_sql};
 use crate::rights;
 use crate::safety::{Admission, DeclaredSql, snapshot::under_load};
 use crate::session::FrozenRequest;
@@ -33,7 +33,7 @@ pub struct Replication;
 impl DeclaredRecipe for Replication {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.replication"),
-        version: 5,
+        version: 6,
         purpose: RecipePurpose::Baseline,
         subjects: &[RecipeSubject::Database],
         editions: &[],
@@ -142,7 +142,7 @@ pub(crate) const ALL_AVAILABILITY_COLUMNS: AvailabilityColumns = AvailabilityCol
 /// Two of them carry the number of the database. Here it's the first one.
 fn statements() -> Vec<String> {
     [
-        LAYOUT.to_owned(),
+        layout_sql(),
         GEO.to_owned(),
         availability_sql(AvailabilityColumns::default()),
         availability_sql(ALL_AVAILABILITY_COLUMNS),
