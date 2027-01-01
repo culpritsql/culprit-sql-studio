@@ -52,6 +52,7 @@ const STEPS: Steps = Steps {
     lists_log: catalog_key!("provider.postgres.server_log.lists_log"),
     has_function: catalog_key!("provider.postgres.server_log.has_function"),
     reads_log: catalog_key!("provider.postgres.server_log.reads_log"),
+    first_entry: catalog_key!("provider.postgres.server_log.first_entry"),
 };
 
 /// The errors that the server wrote into its log since the last read.

@@ -5,7 +5,9 @@ use crate::{
     read::native_tests::{connector, spec},
     rows::tagged,
 };
-use culprit_model::{ErrorCode, coverage::UnreadFiles, error::SourceRefusal, plan::MAX_NATIVE_FAILURE_OBSERVATIONS};
+use culprit_model::{
+    Error, ErrorCode, coverage::UnreadFiles, error::SourceRefusal, plan::MAX_NATIVE_FAILURE_OBSERVATIONS,
+};
 use culprit_postgres_knowledge::{
     family::server_log::connection::{CAPTURE_BYTES, LISTS_LOG, READS_LOG, SCRIPT},
     reads::Read,
@@ -176,6 +178,7 @@ impl Collector {
             match self.read().await {
                 Ok(read) => reads.push(read),
                 Err(error) if CollectionStop::from_error(&error) == CollectionStop::SourceNotReady => {}
+                Err(error) if has_no_entry(&error) => {}
                 Err(error) => panic!("{error:?}"),
             }
             if reads.last().is_some_and(|read| codes([read]).iter().any(|found| found == code)) {
@@ -194,6 +197,12 @@ impl Collector {
             _ => panic!("{error:?}"),
         }
     }
+}
+
+/// The server has begun the log and written nothing into it yet.
+fn has_no_entry(error: &Error) -> bool {
+    let refusal = error.diagnostic().and_then(|diagnostic| diagnostic.not_set_up());
+    matches!(refusal, Some(SourceRefusal::NotSetUp { needs, .. }) if ["jsonlog", "csvlog"].contains(&needs.as_str()))
 }
 
 /// Only those that the tests cause. The server and other tests write into the same log.
@@ -426,8 +435,9 @@ async fn grows_faster_than_a_read(admin: &Client, format: &str) {
     // As if somebody had just switched this log on. Only an entry of the server itself can come in between.
     let (_, ending) = file.rsplit_once('.').unwrap();
     shell(admin, &format!("for file in log/*.{ending}; do : > $file; done")).await;
-    let stopped = collector.read().await.err().map(|error| CollectionStop::from_error(&error));
-    assert!(matches!(stopped, None | Some(CollectionStop::SourceNotReady)), "{stopped:?}");
+    if let Err(error) = collector.read().await {
+        assert!(has_no_entry(&error), "{error:?}");
+    }
     fails_with(admin, "53200").await;
     collector.reads_until("53200").await;
     // More than 16 MiB, which is more than a read makes up for. Each message has lines that look like a failure in the log.

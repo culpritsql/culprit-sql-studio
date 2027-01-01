@@ -87,4 +87,9 @@ fn each_missing_step_says_what_it_is_good_for_and_where_the_guide_has_it() {
             assert!(said.contains(part), "{part}: {said}");
         }
     }
+    // This one comes without anybody.
+    let refusal = SourceRefusal::not_set_up("csvlog", STEPS.first_entry);
+    assert!(refusal.is_worded());
+    let said = refusal.message().render();
+    assert!(said.contains("the log of this server (csvlog)") && said.contains("there is nothing to do"), "{said}");
 }

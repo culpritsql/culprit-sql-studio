@@ -17,6 +17,7 @@ const STEPS: Steps = Steps {
     lists_log: catalog_key!("collection.read_refused.not_offered"),
     has_function: catalog_key!("collection.read_refused.only_on_primary"),
     reads_log: catalog_key!("collection.read_refused.not_set_up"),
+    first_entry: catalog_key!("collection.source_not_ready"),
 };
 
 /// What happens to the files of a log between two questions.
@@ -318,7 +319,9 @@ async fn nobody_reads_an_older_file_again_while_the_one_that_somebody_emptied_ha
 async fn a_log_without_an_entry_yet_is_waited_for_and_one_that_nobody_can_read_is_a_fault() {
     for files in [&[][..], &[("a.json", "")], &[("a.json", ""), ("b.json", "")]] {
         let (kept, mut server) = (Kept::default(), Server::with(files));
-        assert_eq!(kept.stops(&mut server).await, CollectionStop::SourceNotReady, "{files:?}");
+        let error = kept.read(&mut server).await.err().unwrap();
+        let waits = SourceRefusal::not_set_up("jsonlog", STEPS.first_entry);
+        assert_eq!(error.diagnostic().unwrap().not_set_up(), Some(&waits), "{files:?}");
         server.append("b.json", &entry(1, "53200"));
         assert_eq!(minutes(&kept.read(&mut server).await.unwrap()), ["01"], "{files:?}");
     }

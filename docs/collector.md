@@ -3646,7 +3646,9 @@ COMMIT;
   password hashes.
 - What Culprit keeps of an entry is the same as from a log file, with the values in its statement hidden. The rest of the log stays
   in the collector's memory until the read ends.
-- If a step is missing, the collector names it once, and every other read goes on. Nothing has failed then.
+- If a step is missing, the collector names it once, and every other read goes on. Nothing has failed then. The same holds for a
+  log that has no entry yet: the collector reads the first one that the server writes. Until then `needs` in
+  `culprit_collector_schedule_refused` is the name of that log, `jsonlog` or `csvlog`.
 - All of this was tried on servers of our own with PostgreSQL 15 to 19, and not yet on a managed service. There, nobody may be a
   superuser, and then the script can fail because nobody may give away `pg_read_binary_file`. If it fails, it changes nothing.
 - On PostgreSQL 15 to 18, a read cost the server 0.04 s of processor time with 10 files in the folder of the log, and 0.11 s with

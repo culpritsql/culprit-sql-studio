@@ -86,8 +86,8 @@ AND pg_catalog.has_function_privilege(o.id, 'pg_catalog.pg_ls_logdir()', 'EXECUT
 AND pg_catalog.pg_has_role(o.id, 'pg_read_all_settings', 'USAGE')) \
 FROM (VALUES (f.proowner), (n.nspowner)) AS o(id))) AS f ON true";
 
-/// What an engine says about a server whose log can't be read yet, by the step of its guide that is missing. Nothing but this
-/// read needs any of them, so a server without them is as it should be. Each text has the missing thing as `needs`.
+/// What an engine says about a server whose log can't be read yet, by what is missing. Nothing but this read needs any of it,
+/// so a server without it is as it should be. Each text has the missing thing as `needs`.
 #[derive(Clone, Copy)]
 pub struct Steps {
     /// The server writes a log that a program can read.
@@ -99,6 +99,8 @@ pub struct Steps {
     pub has_function: CatalogKey<'static>,
     /// The login has [`READS_LOG`].
     pub reads_log: CatalogKey<'static>,
+    /// The server has written something into it. That comes by itself, and on a quiet server it can take days.
+    pub first_entry: CatalogKey<'static>,
 }
 
 impl Access {
@@ -125,6 +127,14 @@ impl Access {
             (false, false) => return missing("culprit.read_log", steps.has_function),
         };
         Ok(Self { format, function })
+    }
+
+    /// As the server calls it in `log_destination`.
+    fn destination(self) -> &'static str {
+        match self.format {
+            StructuredFormat::Json => "jsonlog",
+            StructuredFormat::Csv13 | StructuredFormat::Csv => "csvlog",
+        }
     }
 
     /// The part of a file as the server's `bytea`. `name` is an expression. The types are those that [`ACCESS_SQL`] has looked
@@ -332,7 +342,11 @@ fn size_of(answer: &Row) -> Result<u64> {
 }
 
 /// The newest files of the log in the order in which the server began them, and whether it has older ones.
-async fn listed(reader: &mut (impl QueryRead + ?Sized), access: Access) -> Result<(Vec<ListedFile>, bool)> {
+async fn listed(
+    reader: &mut (impl QueryRead + ?Sized),
+    access: Access,
+    steps: Steps,
+) -> Result<(Vec<ListedFile>, bool)> {
     let answers = query(reader, &access.files_sql()).await?;
     let all = answers.first().map(|answer| answer.unsigned_text("files")).transpose()?.flatten();
     let has_more = all.is_some_and(|all| all.parse::<u64>().is_ok_and(|all| all > answers.len() as u64));
@@ -349,7 +363,7 @@ async fn listed(reader: &mut (impl QueryRead + ?Sized), access: Access) -> Resul
     }
     // The server says itself that it writes this log. So nothing is wrong, and only the first entry hasn't come yet.
     if !has_bytes {
-        return Err(CollectionStop::SourceNotReady.error());
+        return Err(SourceRefusal::not_set_up(access.destination(), steps.first_entry).into_error());
     }
     files.sort_unstable_by(|one, other| one.file.cmp(&other.file));
     Ok((files, has_more))
@@ -442,7 +456,7 @@ impl ServerLog<'_> {
         fact: impl Fn(Box<LogFailure<Own>>) -> Fact,
     ) -> Result<FollowedLog<Fact>> {
         let access = Access::read(reader, self.steps).await?;
-        let (files, has_more) = listed(reader, access).await?;
+        let (files, has_more) = listed(reader, access, self.steps).await?;
         let feed_id = digest(&json(&("server-log-v1", self.server, access.format.name()))?);
         let previous = match self.positions {
             Some(positions) => positions.go_on(&feed_id).await?,
