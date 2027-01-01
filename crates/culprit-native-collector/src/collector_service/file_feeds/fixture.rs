@@ -176,7 +176,7 @@ pub fn said(manifest: &CollectionManifest) -> (u64, UnreadFiles, FileFeedPositio
     let [coverage] = snapshot.sources.as_slice() else { panic!("one log") };
     let left_out = match coverage.unread_log.as_deref() {
         None => UnreadFiles::default(),
-        Some(UnreadLog::Files(files)) => *files,
+        Some(UnreadLog::Files(files)) => files.clone(),
         Some(other) => panic!("{other:?}"),
     };
     (manifest.files[0].rows.into(), left_out, position(manifest))

@@ -126,6 +126,7 @@ mod tests {
         let range = FileFeedRange {
             feed_id: digest(b"stream"),
             previous: None,
+            from: None,
             end: FileFeedPosition {
                 segment: 0,
                 file_id: digest(b"file-id"),

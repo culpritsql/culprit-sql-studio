@@ -1280,7 +1280,7 @@ impl SourcePart {
 }
 
 /// What a read left out of the files that a server writes its log to. It read everything else.
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, Default, PartialEq, Eq, crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq, crate::EngineOwners)]
 #[serde(deny_unknown_fields)]
 #[engine_owners(api = crate)]
 pub struct UnreadFiles {
@@ -1297,6 +1297,51 @@ pub struct UnreadFiles {
     pub lost: bool,
     /// Files from before the first one that was read.
     pub older_files: bool,
+    /// The server wrote more than one read takes, so the read went on at the newest entries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub skipped: Option<SkippedEntries>,
+}
+
+/// The times of entries that no read took. An incident from this time can be missing, and a number over it is at least that.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq, crate::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = crate)]
+pub struct SkippedEntries {
+    /// When the first of them was written. `None` if nobody knows it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub from: Option<UtcInstant>,
+    /// When the entry after them was written. `None` if its time doesn't say how it relates to UTC.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub until: Option<UtcInstant>,
+}
+
+impl SkippedEntries {
+    fn is_valid(&self) -> bool {
+        self.from.as_ref().zip(self.until.as_ref()).is_none_or(|(from, until)| from <= until)
+    }
+
+    /// The time over both. What is in between can have been read.
+    fn and(self, other: Self) -> Self {
+        let both =
+            |one: Option<UtcInstant>, other: Option<UtcInstant>, choose: fn(UtcInstant, UtcInstant) -> UtcInstant| {
+                one.zip(other).map(|(one, other)| choose(one, other))
+            };
+        Self { from: both(self.from, other.from, Ord::min), until: both(self.until, other.until, Ord::max) }
+    }
+
+    fn message(&self) -> crate::i18n::Message {
+        let time = |time: &UtcInstant| crate::i18n::MessageValue::Timestamp(time.as_str().to_owned());
+        match (&self.from, &self.until) {
+            (Some(from), Some(until)) => {
+                crate::message!("collection.unread_files.skipped", from = time(from), until = time(until))
+            }
+            (None, Some(until)) => crate::message!("collection.unread_files.skipped_before", until = time(until)),
+            (_, None) => crate::message!("collection.unread_files.skipped_part"),
+        }
+    }
 }
 
 impl UnreadFiles {
@@ -1311,6 +1356,13 @@ impl UnreadFiles {
         (without_zone > 0 || unreadable > 0).then(|| Self { without_zone, unreadable, ..Self::default() })
     }
 
+    /// The entries that no later read brings either: those of [`Self::unusable`], and those that were skipped. So nobody knows
+    /// what was in them. `None` if there were none of these.
+    pub fn missing_for_good(&self) -> Option<Self> {
+        let left = Self { skipped: self.skipped.clone(), ..self.unusable().unwrap_or_default() };
+        (!left.is_empty()).then_some(left)
+    }
+
     /// What two reads left out.
     pub fn and(self, other: Self) -> Self {
         Self {
@@ -1319,6 +1371,10 @@ impl UnreadFiles {
             unreadable: self.unreadable.saturating_add(other.unreadable),
             lost: self.lost || other.lost,
             older_files: self.older_files || other.older_files,
+            skipped: match (self.skipped, other.skipped) {
+                (Some(one), Some(other)) => Some(one.and(other)),
+                (one, other) => one.or(other),
+            },
         }
     }
 
@@ -1334,6 +1390,7 @@ impl UnreadFiles {
                 .map(|entries| crate::message!("collection.unread_files.unreadable", entries = entries)),
             self.lost.then(|| crate::message!("collection.unread_files.lost")),
             self.older_files.then(|| crate::message!("collection.unread_files.older")),
+            self.skipped.as_ref().map(SkippedEntries::message),
         ];
         crate::i18n::Message::paragraph(parts.into_iter().flatten().collect())
     }
@@ -1374,7 +1431,7 @@ impl UnreadLog {
             Self::Before { time } => is_time(time),
             Self::BeforeOnTheServersClock { time } => crate::time::valid_local_time(time),
             Self::Newest { after, before, .. } => [after, before].into_iter().flatten().all(|time| is_time(time)),
-            Self::Files(files) => !files.is_empty(),
+            Self::Files(files) => !files.is_empty() && files.skipped.as_ref().is_none_or(SkippedEntries::is_valid),
         }
     }
 
@@ -1929,8 +1986,13 @@ impl StateSourceCoverage {
 
     /// The entries of a server's log that the read couldn't use until somebody changes a setting.
     pub fn unusable_entries(&self) -> Option<UnreadFiles> {
+        self.unread_files()?.unusable()
+    }
+
+    /// What the read left out of the files of a log.
+    pub fn unread_files(&self) -> Option<&UnreadFiles> {
         match self.unread_log.as_deref()? {
-            UnreadLog::Files(files) => files.unusable(),
+            UnreadLog::Files(files) => Some(files),
             UnreadLog::Before { .. } | UnreadLog::BeforeOnTheServersClock { .. } | UnreadLog::Newest { .. } => None,
         }
     }
@@ -3091,13 +3153,64 @@ mod tests {
         assert_eq!(
             said(UnreadFiles { unreadable: 2, ..UnreadFiles::default() }),
             "2 entries of the server's log were left out, because they're too long or don't follow the format that the \
-             configuration of the collector names under file_feeds."
+             collector expects there."
         );
         assert_eq!(
             said(UnreadFiles { earlier_run: 1, older_files: true, ..UnreadFiles::default() }),
             "1 entry of the server's log is from before the server's last start, so it was left out. Older files of the \
              server's log were left out."
         );
+    }
+
+    fn skipped(from: Option<&str>, until: Option<&str>) -> UnreadFiles {
+        let at = |time: Option<&str>| time.map(|time| UtcInstant::parse(&format!("2026-10-11T{time}:00Z")).unwrap());
+        UnreadFiles { skipped: Some(SkippedEntries { from: at(from), until: at(until) }), ..UnreadFiles::default() }
+    }
+
+    #[test]
+    fn a_read_that_went_on_at_the_newest_entries_says_from_when_to_when_some_are_missing() {
+        let said = |files: UnreadFiles| UnreadLog::Files(files).message("the log").render();
+        assert_eq!(
+            said(skipped(Some("12:00"), Some("12:07"))),
+            "The server wrote more to its log than one read can take, so the entries from 2026-10-11T12:00:00Z to \
+             2026-10-11T12:07:00Z were left out. Errors from that time can be missing."
+        );
+        assert_eq!(
+            said(skipped(None, Some("12:07"))),
+            "The server's log was read back to 2026-10-11T12:07:00Z. Older entries were left out."
+        );
+        assert_eq!(
+            said(skipped(Some("12:00"), None)),
+            "The server wrote more to its log than one read can take, so a part of it was left out. Errors from that time \
+             can be missing."
+        );
+        let is_valid = |files: UnreadFiles| {
+            StateSourceCoverage::collected("the log".into(), 1)
+                .with_unread_log(Some(UnreadLog::Files(files)))
+                .is_valid()
+        };
+        assert!(is_valid(skipped(Some("12:00"), Some("12:00"))) && is_valid(skipped(Some("12:00"), None)));
+        assert!(!is_valid(skipped(Some("12:07"), Some("12:00"))), "the first one is later than the one after the last");
+        let gap = skipped(Some("12:00"), Some("12:07"));
+        assert_eq!(gap.unusable(), None, "the next read goes on behind them, and no setting has to change");
+        assert_eq!(gap.missing_for_good(), Some(gap.clone()));
+        let passing = UnreadFiles { earlier_run: 4, lost: true, older_files: true, ..UnreadFiles::default() };
+        assert_eq!(passing.missing_for_good(), None);
+        let unreadable = UnreadFiles { unreadable: 3, ..UnreadFiles::default() };
+        assert_eq!(unreadable.clone().and(passing).missing_for_good(), Some(unreadable.clone()));
+        let both = UnreadFiles { unreadable: 3, ..gap };
+        assert_eq!(both.missing_for_good(), Some(both.clone()));
+        assert_eq!(both.unusable(), Some(unreadable));
+    }
+
+    #[test]
+    fn two_gaps_count_as_the_time_over_both() {
+        let (early, late) = (skipped(Some("12:00"), Some("12:07")), skipped(Some("12:30"), Some("12:31")));
+        assert_eq!(early.clone().and(late.clone()), skipped(Some("12:00"), Some("12:31")));
+        assert_eq!(late.and(early.clone()), skipped(Some("12:00"), Some("12:31")));
+        assert_eq!(early.clone().and(UnreadFiles::default()), early);
+        assert_eq!(UnreadFiles::default().and(early.clone()), early);
+        assert_eq!(early.and(skipped(None, Some("12:08"))), skipped(None, Some("12:08")), "nobody knows its start");
     }
 
     #[test]
@@ -3107,14 +3220,15 @@ mod tests {
         let without_zone = UnreadFiles { without_zone: 2, ..UnreadFiles::default() };
         let unreadable = UnreadFiles { unreadable: 3, ..UnreadFiles::default() };
         let both = UnreadFiles { without_zone: 2, unreadable: 3, ..UnreadFiles::default() };
-        assert_eq!(without_zone.and(unreadable), both);
-        assert_eq!(passing.and(both), UnreadFiles { without_zone: 2, unreadable: 3, ..passing });
-        assert_eq!(both.and(passing), passing.and(both));
-        for unusable in [without_zone, unreadable, both] {
-            assert_eq!(unusable.and(passing).unusable(), Some(unusable));
+        assert_eq!(without_zone.clone().and(unreadable.clone()), both);
+        let all = UnreadFiles { without_zone: 2, unreadable: 3, ..passing.clone() };
+        assert_eq!(passing.clone().and(both.clone()), all);
+        assert_eq!(both.clone().and(passing.clone()), all);
+        for unusable in [&without_zone, &unreadable, &both] {
+            assert_eq!(unusable.clone().and(passing.clone()).unusable().as_ref(), Some(unusable));
         }
         let read = |left_out| StateSourceCoverage::collected("the log".into(), 1).with_unread_log(left_out);
-        assert_eq!(read(Some(UnreadLog::Files(both.and(passing)))).unusable_entries(), Some(both));
+        assert_eq!(read(Some(UnreadLog::Files(both.clone().and(passing.clone())))).unusable_entries(), Some(both));
         let older = UnreadLog::Before { time: "2026-10-11T12:00:00Z".into() };
         for usable in [None, Some(UnreadLog::Files(passing)), Some(older)] {
             assert_eq!(read(usable).unusable_entries(), None);

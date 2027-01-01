@@ -5,4 +5,9 @@ export type FileFeedRange = {
 /**
  * Digest of the source assignment. It never contains a local path.
  */
-feed_id: string, previous: FileFeedPosition | null, end: FileFeedPosition, };
+feed_id: string, previous: FileFeedPosition | null, 
+/**
+ * The read went on here instead of where the last one ended, because the server wrote more than one read takes. What
+ * lies between was left out.
+ */
+from?: number, end: FileFeedPosition, };

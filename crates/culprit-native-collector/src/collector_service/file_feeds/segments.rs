@@ -160,7 +160,7 @@ fn leave_rest(
     left_out: UnreadFiles,
 ) -> Result<(CollectionDescription, Vec<TelemetryRecord>)> {
     let end = FileFeedPosition { sealed: true, ..end };
-    let range = FileFeedRange { feed_id: feed.id.clone(), previous, end };
+    let range = FileFeedRange { feed_id: feed.id.clone(), previous, from: None, end };
     let left_out = UnreadFiles { lost: true, ..left_out };
     Ok((feed.description(range, epoch, started, 0, left_out)?, Vec::new()))
 }
@@ -254,7 +254,7 @@ impl Section {
             began: self.began,
         };
         let left_out = UnreadFiles { older_files: self.left_out.older_files, ..page.left_out };
-        let range = FileFeedRange { feed_id: feed.id.clone(), previous, end };
+        let range = FileFeedRange { feed_id: feed.id.clone(), previous, from: None, end };
         let source = feed.description(range, &self.epoch, started, page.records.len(), left_out)?;
         Ok((source, page.records))
     }
