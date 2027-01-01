@@ -152,6 +152,29 @@ async fn is_told(product: &str, kind: &str, shown_by: &str) {
 const BEFORE_THE_HOUR: i64 = 10;
 
 async fn problems_of(engine: &EngineId, trouble: Trouble) -> Vec<String> {
+    let Collected { told, reader, log, lasts_from, mut problems } = collected(engine, trouble).await;
+    problems.extend(told.problems(&reader, &log, lasts_from).await);
+    problems
+}
+
+/// What a collector has saved of a trouble from its beginning to its end.
+pub(super) struct Collected {
+    told: Told,
+    pub(super) reader: EvidenceService,
+    log: Samples,
+    lasts_from: DateTime<Utc>,
+    /// What already went wrong before anybody read it.
+    pub(super) problems: Vec<String>,
+}
+
+impl Collected {
+    /// Every page that a person gets about it.
+    pub(super) async fn pages(&self) -> Vec<WarehouseWindowReport> {
+        product_read::told_about(&self.reader, &self.told.connection, self.told.hours).await
+    }
+}
+
+pub(super) async fn collected(engine: &EngineId, trouble: Trouble) -> Collected {
     let Trouble {
         product,
         kind,
@@ -218,8 +241,7 @@ async fn problems_of(engine: &EngineId, trouble: Trouble) -> Vec<String> {
     let (reader, mut problems) = (collector.reader().await, log.all_incomplete());
     // The log waits until the server has said for the first time when it started.
     problems.retain(|one| written.is_none() || !one.contains(": Incomplete(SourceNotReady), "));
-    problems.extend(told.problems(&reader, &log, lasts_from).await);
-    problems
+    Collected { told, reader, log, lasts_from, problems }
 }
 
 /// The server begins a file every ten minutes.

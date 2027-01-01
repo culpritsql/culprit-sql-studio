@@ -4,7 +4,7 @@ use culprit_clickhouse_knowledge::evidence::ClickHousePressureEvent;
 use culprit_protocol::CollectionSubject;
 use culprit_read::scripted_trouble::{Clock, Dialled, Moment, Running, ServerTime, Trouble, UnknownStatements};
 use minutes::Shortage;
-use node::{Look, Wrong};
+use node::{LongQuery, Look, Wrong};
 use serde_json::Value;
 use std::{
     collections::BTreeMap,
@@ -332,7 +332,18 @@ pub fn troubles() -> Vec<Trouble> {
         asks: &[ONE_RUN],
         ..trouble(kind, OPERATIONAL, Wrong::Tables(wrong))
     });
-    let running = Trouble {
+    let busy = Trouble {
+        title: "One statement had ",
+        who: &[DID_IT, QUERY],
+        stages: ONE_OF_SEVEN_HOURS,
+        ..trouble("HeavyStatement", OPERATIONAL, Wrong::Busy)
+    };
+    let running = long_requests(&TWO_LONG_QUERIES[..1]);
+    failed.chain(slow).chain(of_the_node).chain(of_tables).chain(of_a_run).chain([busy, running]).collect()
+}
+
+fn long_requests(queries: &'static [LongQuery]) -> Trouble {
+    Trouble {
         title: "Long-running request observation",
         who: &["Session shop"],
         // The process list has its text, and no read asks for it yet.
@@ -340,15 +351,20 @@ pub fn troubles() -> Vec<Trouble> {
         asks: &["clickhouse.current-request-work"],
         // It can come back within an hour.
         stages: [6 * MINUTE, 6 * MINUTE, 66 * MINUTE],
-        ..trouble("LongRequest", "clickhouse.activity", Wrong::Running)
-    };
-    let busy = Trouble {
-        title: "One statement had ",
-        who: &[DID_IT, QUERY],
-        stages: ONE_OF_SEVEN_HOURS,
-        ..trouble("HeavyStatement", OPERATIONAL, Wrong::Busy)
-    };
-    failed.chain(slow).chain(of_the_node).chain(of_tables).chain(of_a_run).chain([busy, running]).collect()
+        ..trouble("LongRequest", "clickhouse.activity", Wrong::Running(queries))
+    }
+}
+
+/// The IDs of the two queries of [`two_long_requests`]. The first ends with the trouble, and the second one goes on.
+pub const ENDS_AND_GOES_ON: [&str; 2] = [TWO_LONG_QUERIES[0].id, TWO_LONG_QUERIES[1].id];
+const TWO_LONG_QUERIES: &[LongQuery] = &[
+    LongQuery { id: "3f1d2a7e-52c4-4b1e-9f0a-51e0c7a9d204", later: Duration::ZERO, ends_with_the_trouble: true },
+    LongQuery { id: "b86c0d19-7a35-4f6e-8d2b-c47f13e590aa", later: MINUTE, ends_with_the_trouble: false },
+];
+
+/// An application has one user for all its queries, and two of them run for long at the same time.
+pub fn two_long_requests() -> Trouble {
+    long_requests(TWO_LONG_QUERIES)
 }
 
 fn trouble(kind: &'static str, shown_by: &'static str, wrong: Wrong) -> Trouble {

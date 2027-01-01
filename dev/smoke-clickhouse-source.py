@@ -211,8 +211,7 @@ def verify_fleet_pair(run, workspace, collection, expected):
 
 
 @contextmanager
-def running_query(db, password, age_seconds):
-    query_id = "smoke-running"
+def running_query(db, password, age_seconds, query_id="smoke-running"):
     client = subprocess.Popen(
         ["docker", "exec", db.container, "clickhouse-client", "--user=source_reader", f"--password={password}",
          "--database=orders", f"--query_id={query_id}", "--query",
@@ -254,9 +253,9 @@ def short_requests(db, clients=20):
 
 
 def verify_poll_of_a_busy_server(db, provider_test, env, password):
-    """The long request runs for so long that a poll can find it again."""
-    with running_query(db, password, 20), short_requests(db):
-        subprocess.run([provider_test, "--ignored", "--exact", "bindings::clickhouse::tests::running::a_poll_has_a_long_request_beside_those_that_have_just_begun",
+    """The long requests run for so long that a poll can find them again. Both are of one user, as those of an application are."""
+    with running_query(db, password, 20), running_query(db, password, 20, "smoke-running-too"), short_requests(db):
+        subprocess.run([provider_test, "--ignored", "--exact", "bindings::clickhouse::tests::running::a_poll_has_each_long_request_beside_those_that_have_just_begun",
                         "--nocapture"], env=env, check=True)
 
 

@@ -46,6 +46,7 @@ mod seen_by_a_poll;
 #[cfg(all(feature = "mysql-native-tests", feature = "postgres-native-tests", feature = "yugabyte-native-tests"))]
 mod shared_without_a_proof;
 mod shown_by_a_report;
+mod two_at_once;
 mod without_a_proof;
 
 /// The engines whose servers speak their own protocol here, and the troubles that these servers have.
