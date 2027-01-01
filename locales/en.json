@@ -8224,6 +8224,7 @@
   "provider.yugabyte.sessions.node_skipped": "A YSQL node was skipped or raised a warning while reading sessions; cluster activity is incomplete.",
   "provider.yugabyte.sessions.unknown_node": "A YSQL session's node identity is unknown; it cannot be signaled safely.",
   "provider.yugabyte.sessions.unknown_node_scope": "Sessions cover only the connected YB-TServer, whose identity is unknown. Enable and authorize cluster views to observe other nodes.",
+  "provider.yugabyte.sessions.waits_left_out": "Shows {shown} of this database's {all} waits for locks. Those that began first come first.",
   "provider.yugabyte.sessions.young_locks": "Short-lived DocDB locks may be omitted by the server's minimum transaction-age filter.",
   "provider.yugabyte.source.activity_history": "bounded native active-task observations in their own database, role, node and time scope",
   "provider.yugabyte.source.columns": "YSQL columns and defaults",

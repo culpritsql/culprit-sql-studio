@@ -9,7 +9,13 @@ use crate::{
     interactive::YsqlSessions,
     own_node::{self, OwnNode},
 };
-use culprit_model::{Engine, Environment, Result, i18n::ReportText, message, plan::PayloadUnavailable, t};
+use culprit_model::{
+    Engine, Environment, Result,
+    i18n::{MessageValue, ReportText},
+    message,
+    plan::PayloadUnavailable,
+    t,
+};
 use culprit_protocol::{
     ActivityWaitOwner, NativeReadContext, Session, SessionStatementContext, TransactionWaitOwner,
     activity::{AnswerPart, LockWait},
@@ -24,7 +30,6 @@ pub mod actions;
 mod tests;
 
 const MAX_LOCK_ROWS: usize = 2000;
-const LOCK_READ_LIMIT: usize = MAX_LOCK_ROWS + 1;
 
 pub async fn read_live(
     observed: &mut impl NoticeRead,
@@ -254,12 +259,20 @@ impl SessionIndex {
         }
         notes.push(message!("provider.yugabyte.sessions.lock_limits").into());
         let count = observed.notices();
-        let (locks_sql, locks_params) = crate::activity::lock_query(database, None, LOCK_READ_LIMIT)?;
-        let rows = observed.query_array_rows(&locks_sql, ArrayParameter::Text(locks_params), LOCK_READ_LIMIT).await?;
-        if rows.len() > MAX_LOCK_ROWS || observed.notices() != count {
+        let (locks_sql, locks_params) = crate::activity::lock_query(database, None, MAX_LOCK_ROWS)?;
+        let rows = observed.query_array_rows(&locks_sql, ArrayParameter::Text(locks_params), MAX_LOCK_ROWS).await?;
+        if observed.notices() != count {
             notes.push(message!("provider.yugabyte.sessions.locks_partial").into());
         }
-        Ok(rows.into_iter().take(MAX_LOCK_ROWS).filter_map(|row| self.lock(row)).collect())
+        let all = rows.first().and_then(|row| row.string("all_rows").parse::<usize>().ok()).unwrap_or(rows.len());
+        if all > rows.len() {
+            // A rounded count could say that all of them are here.
+            let count = |waits: usize| MessageValue::Digits(waits.to_string());
+            let left_out =
+                message!("provider.yugabyte.sessions.waits_left_out", shown = count(rows.len()), all = count(all));
+            notes.push(left_out.into());
+        }
+        Ok(rows.into_iter().filter_map(|row| self.lock(row)).collect())
     }
 
     fn lock(&mut self, row: Row) -> Option<LockWait<Infallible>> {

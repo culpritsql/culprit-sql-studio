@@ -522,6 +522,70 @@ async fn long_waits_in(sessions: &[(&str, &str)]) -> Vec<(YsqlStorageOperation, 
     waits.into_iter().map(|wait| (wait.operation.unwrap(), wait.waited_for)).collect()
 }
 
+/// A list of waits keeps those that began first, and says how many there are. Other tests can wait here too.
+#[tokio::test]
+#[ignore = "requires dev/yugabyte and CULPRIT_YSQL_TEST_PORT"]
+async fn live_ysql_list_of_lock_waits_keeps_the_first_ones_and_counts_all() {
+    let session = async || login(Admin, server()).connect_observed(culprit_pgwire_host::COLLECTOR).await.unwrap();
+    let run = async |session: &culprit_pgwire::ObservedSession, sql: &str| {
+        session.fixture_client().batch_execute(&tagged(sql)).await.unwrap_or_else(|error| panic!("{sql}: {error:?}"));
+    };
+    let holder = session().await;
+    for sql in [
+        "SET default_transaction_read_only = off",
+        "DROP TABLE IF EXISTS public.queue",
+        "CREATE TABLE public.queue(id int PRIMARY KEY, changes int)",
+        "INSERT INTO public.queue VALUES (1,0),(2,0)",
+        "BEGIN",
+        "UPDATE public.queue SET changes = 1",
+    ] {
+        run(&holder, sql).await;
+    }
+    let mut waiting = Vec::new();
+    for id in [2, 1] {
+        let waiter = session().await;
+        run(&waiter, "SET default_transaction_read_only = off").await;
+        // The server names neither the node nor the transaction if the change is a transaction by itself.
+        run(&waiter, "BEGIN").await;
+        let sql = tagged(&format!("UPDATE public.queue SET changes = 2 WHERE id = {id}; ROLLBACK"));
+        waiting.push(tokio::spawn(async move { waiter.fixture_client().batch_execute(&sql).await }));
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
+
+    let mut reader = ReadSession::new(login(Admin, server()), CollectionBudget::default());
+    let database = "SELECT oid::text AS oid FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database()";
+    let database = reader.query(database, 1).await.unwrap()[0].text("oid").unwrap().parse().unwrap();
+    reader.query("SET yb_locks_min_txn_age=0", 1).await.unwrap();
+    let mut list = async |limit| {
+        let (sql, values) = culprit_yugabyte_knowledge::activity::lock_query(database, None, limit).unwrap();
+        reader.query_array_rows(&sql, ArrayParameter::Text(values), limit).await.unwrap()
+    };
+    let mut seen = Err(String::new());
+    for _ in 0..20 {
+        let (all, first) = (list(1_000).await, list(1).await);
+        // The server doesn't always say which session it is. One began to wait two seconds after the other. The rows of one
+        // transaction are measured one after the other, so they differ by a little.
+        let waits: Vec<_> = all.iter().filter_map(|row| row.text("wait_ms")?.parse::<u64>().ok()).collect();
+        let is_sorted = waits.is_sorted_by(|one, next| one + 100 > *next) && waits.len() == all.len();
+        let are_two = waits.first().zip(waits.last()).is_some_and(|(longest, shortest)| *longest > shortest + 1_000);
+        let is_first = first.len() == 1 && first[0].text("transaction") == all[0].text("transaction");
+        let counted = first.iter().all(|row| row.text("all_rows") == Some(all.len().to_string()));
+        if is_first && counted && is_sorted && are_two {
+            seen = Ok(());
+            break;
+        }
+        seen = Err(format!("they have waited for {waits:?} ms, and the list with one place has {first:?} of {all:?}"));
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    run(&holder, "ROLLBACK").await;
+    for waiter in waiting {
+        waiter.await.unwrap().unwrap();
+    }
+    run(&holder, "DROP TABLE public.queue").await;
+    assert!(!matches!(reader.close().await, SourceShutdown::Unconfirmed));
+    seen.unwrap();
+}
+
 /// The loop changes one row after the other, and each of them quickly. A single change that waits as long is a long wait, and
 /// the report says that nobody knows why.
 #[tokio::test]

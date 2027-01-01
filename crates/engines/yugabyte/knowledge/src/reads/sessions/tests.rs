@@ -43,7 +43,13 @@ async fn read(backends: Vec<Row>) -> YsqlSessions {
 }
 
 fn lock() -> Row {
+    lock_of("1")
+}
+
+/// One of so many waits.
+fn lock_of(all: &str) -> Row {
     row(&[
+        ("all_rows", Some(all)),
         ("node", Some(NODE)),
         ("pid", Some("42")),
         ("transaction", Some(WAITING)),
@@ -205,6 +211,17 @@ async fn only_a_notice_from_the_lock_read_marks_its_list_partial() {
         let live = view(&mut reader).await.unwrap();
         assert_eq!(live.locks.len(), 1);
         assert_eq!(live.notes.iter().any(|note| note.as_str() == partial), warned);
+    }
+}
+
+/// A crowd that waits can be larger than the list.
+#[tokio::test]
+async fn a_list_of_waits_that_was_cut_says_how_many_there_are() {
+    let left_out = t!("provider.yugabyte.sessions.waits_left_out", shown = "1", all = "2345");
+    for (all, told) in [("1", false), ("2345", true)] {
+        let live = read_with(vec![backend("42", WAITING)], Ok(vec![lock_of(all)])).await.unwrap();
+        assert_eq!(live.locks.len(), 1);
+        assert_eq!(live.notes.iter().any(|note| note.as_str() == left_out), told, "{:?}", live.notes);
     }
 }
 

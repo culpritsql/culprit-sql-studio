@@ -4,11 +4,13 @@
       "model.observation.source.ysql": "acab4e92475c2359267b045ba894b046760c5b6b7abf0167bd86f4462eb9e1fa",
       "model.workload.source.ysql": "f6b1e005e9bb24fdf5cdff95cd0e765192b351a00e36567999848b62e679f090",
       "provider.yugabyte.coverage.no_global_views": "2748a20b788733b01f617e714c11f9f639a3679f9913cf6ca30f1985d0ecd637",
+      "provider.yugabyte.sessions.waits_left_out": "2c951e8525b7f742b6a19f8fd436ec88aca49f1498994178c3a58deeb6a110da",
       "provider.yugabyte.switched_off.plans": "7bbf25a362fc5d4a03b16d6aa20fd13d14b44c81879a296352e13ef5c111d4e9"
     }
   },
   "model.observation.source.ysql": "{relation, select, yb_active_session_history {yb_active_session_history} yb_pg_stat_plans {yb_pg_stat_plans} yb_terminated_queries {yb_terminated_queries} other {[redacted]}} ({scope, select, cluster {views de cluster configuradas} node {nó {node}} other {identidade do nó desconhecida}}){limited, select, yes {, apenas role {role}} other {}}",
   "model.workload.source.ysql": "pg_stat_statements do YSQL {scope, select, cluster {(cluster)} node {(nó {node})} other {(identidade do nó desconhecida)}}{limited, select, yes {; apenas a role {role}} other {}}",
   "provider.yugabyte.coverage.no_global_views": "Esta versão do YugabyteDB não tem visões do cluster inteiro, então ninguém pode ativá-las.",
+  "provider.yugabyte.sessions.waits_left_out": "Mostra {shown} das {all} esperas por bloqueios deste banco de dados. As que começaram antes vêm primeiro.",
   "provider.yugabyte.switched_off.plans": "O Culprit não consegue ver aqui quais planos as instruções tiveram. O servidor só os guarda enquanto {setting} é all ou top, e está em none. Um administrador pode ativá-lo para cada sessão que começar depois desta instrução: {at_once} Uma flag de cada YB-TServer faz o mesmo a partir da próxima inicialização: {configuration}. O Culprit nunca altera a configuração por conta própria."
 }

@@ -4,11 +4,13 @@
       "model.observation.source.ysql": "acab4e92475c2359267b045ba894b046760c5b6b7abf0167bd86f4462eb9e1fa",
       "model.workload.source.ysql": "f6b1e005e9bb24fdf5cdff95cd0e765192b351a00e36567999848b62e679f090",
       "provider.yugabyte.coverage.no_global_views": "2748a20b788733b01f617e714c11f9f639a3679f9913cf6ca30f1985d0ecd637",
+      "provider.yugabyte.sessions.waits_left_out": "2c951e8525b7f742b6a19f8fd436ec88aca49f1498994178c3a58deeb6a110da",
       "provider.yugabyte.switched_off.plans": "7bbf25a362fc5d4a03b16d6aa20fd13d14b44c81879a296352e13ef5c111d4e9"
     }
   },
   "model.observation.source.ysql": "{relation, select, yb_active_session_history {yb_active_session_history} yb_pg_stat_plans {yb_pg_stat_plans} yb_terminated_queries {yb_terminated_queries} other {[redacted]}} ({scope, select, cluster {настроенные представления кластера} node {узел {node}} other {идентификатор узла неизвестен}}){limited, select, yes {, только роль {role}} other {}}",
   "model.workload.source.ysql": "YSQL pg_stat_statements {scope, select, cluster {(кластер)} node {(узел {node})} other {(идентификатор узла неизвестен)}}{limited, select, yes {; только роль {role}} other {}}",
   "provider.yugabyte.coverage.no_global_views": "В этой версии YugabyteDB нет представлений по всему кластеру, поэтому включить их никто не может.",
+  "provider.yugabyte.sessions.waits_left_out": "Показано ожиданий блокировок в этой базе данных: {shown} из {all}. Сначала идут те, что начались раньше.",
   "provider.yugabyte.switched_off.plans": "Здесь Culprit не видит, какие планы были у инструкций. Сервер хранит их, только пока для {setting} задано all или top, а сейчас задано none. Администратор может включить это для каждого сеанса, который начнётся после этой инструкции: {at_once} Флаг каждого YB-TServer делает то же самое со следующего запуска: {configuration}. Culprit никогда не меняет конфигурацию сам."
 }

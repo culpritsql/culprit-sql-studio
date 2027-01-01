@@ -260,7 +260,8 @@ pub fn native_wait_class(native: &str) -> Option<culprit_model::waits::WaitClass
     Some(wait_class(kind, event)).filter(|class| *class != culprit_model::waits::WaitClass::Other)
 }
 
-/// Native DocDB lock projection. No key bytes or SQL bodies. Binds `[transaction_uuid_or_empty]` via `$1::text[]`.
+/// Native DocDB lock projection. No key bytes or SQL bodies. Binds `[transaction_uuid_or_empty]` via `$1::text[]`. The waits
+/// that began first come first, and each row says how many there are. Only the kept ones get a name from the catalog.
 pub fn lock_query(database: u32, transaction: Option<&str>, limit: usize) -> Result<(String, Vec<String>)> {
     let transaction = match transaction {
         None => String::new(),
@@ -268,7 +269,14 @@ pub fn lock_query(database: u32, transaction: Option<&str>, limit: usize) -> Res
         _ => return Err(CollectionStop::InvalidPage.error()),
     };
     let sql = format!(
-        "SELECT l.node,l.pid::text AS pid,l.transaction_id::text AS transaction,l.blocked_by::text,l.mode::text,l.granted,l.locktype,n.nspname||'.'||c.relname AS object,CASE WHEN l.waitstart IS NOT NULL AND clock_timestamp()>=l.waitstart THEN floor(extract(epoch FROM clock_timestamp()-l.waitstart)*1000)::text END AS wait_ms FROM pg_catalog.yb_lock_status(NULL,NULLIF(($1::text[])[1],'')::uuid) l LEFT JOIN pg_catalog.pg_class c ON c.oid=l.relation LEFT JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE l.database={database} AND NOT l.granted LIMIT {limit}"
+        "SELECT l.node,l.pid::text AS pid,l.transaction_id::text AS transaction,l.blocked_by::text,l.mode::text,l.granted,l.locktype,
+            n.nspname||'.'||c.relname AS object,CASE WHEN l.waitstart IS NOT NULL AND clock_timestamp()>=l.waitstart
+                THEN floor(extract(epoch FROM clock_timestamp()-l.waitstart)*1000)::text END AS wait_ms,
+            l.all_rows::text AS all_rows
+         FROM (SELECT w.*,count(*) OVER () AS all_rows FROM pg_catalog.yb_lock_status(NULL,NULLIF(($1::text[])[1],'')::uuid) w
+            WHERE w.database={database} AND NOT w.granted ORDER BY w.waitstart NULLS LAST,w.transaction_id LIMIT {limit}) l
+         LEFT JOIN pg_catalog.pg_class c ON c.oid=l.relation LEFT JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+         ORDER BY l.waitstart NULLS LAST,l.transaction_id"
     );
     Ok((sql, vec![transaction]))
 }
@@ -419,5 +427,8 @@ mod tests {
         assert!(!sql.contains(NODE));
         assert_eq!(some_params, [NODE]);
         assert!(lock_query(42, Some("not-a-uuid"), 100).is_err());
+        // The catalog names only what the list keeps.
+        let place = |part: &str| sql.find(part).unwrap_or_else(|| panic!("no {part} in {sql}"));
+        assert!(place("count(*) OVER ()") < place("LIMIT 100) l") && place("LIMIT 100) l") < place("LEFT JOIN"));
     }
 }
