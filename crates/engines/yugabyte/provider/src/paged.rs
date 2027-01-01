@@ -1,16 +1,21 @@
 //! The transport owns one bounded row stream through final verification and close.
 use crate::approval::ReadApproval;
-use culprit_model::Result;
+use culprit_model::{Result, StateSourceCoverage};
 use culprit_pgwire_host::{Connector, NativeRead, ReadSession};
 use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_protocol::{
-    CollectionBudget, SnapshotRecheck, SourceShutdown, query_definitions::seen::SeenStatements,
-    text_query::MeteredQuery as _,
+    CollectionBudget, CollectionStop, SnapshotRecheck, SnapshotRecord, SourceShutdown,
+    query_definitions::seen::SeenStatements,
+    text_query::{MeteredQuery as _, NoticeRead, Row},
 };
-use culprit_read::{LastRead, NativePagedCapture, ReadBatch};
+use culprit_read::{LastRead, NativePagedCapture, ReadBatch, read_whole};
 use culprit_yugabyte_knowledge::{
     paged_capture::{PageHeader, PageRead, PageRow},
-    reads::paged::{EarlierStatements, PageCapture},
+    reads::{
+        OwnRow,
+        approval::Approval,
+        paged::{EarlierStatements, PageCapture},
+    },
 };
 use std::{convert::Infallible, sync::Arc};
 
@@ -86,5 +91,67 @@ impl NativePagedCapture for PageReader {
     }
     async fn close(&mut self) -> SourceShutdown {
         self.io.close().await
+    }
+}
+
+/// A list in the session of a scan, which belongs to the scan. Somebody asked for it, so it needs no approval.
+struct ScannedList<'a, Session> {
+    session: &'a mut Session,
+    capture: PageCapture,
+    answer: Vec<Row>,
+}
+
+/// Every row of a list that only YugabyteDB has, with the limits of a capture, and how the list ended.
+pub(crate) async fn read_list(
+    connector: &Connector,
+    session: &mut impl NoticeRead,
+    list: PageRead,
+) -> Result<(Vec<OwnRow>, StateSourceCoverage)> {
+    let budget = list.budget();
+    let capture = PageCapture::new(connector.host.clone(), connector.port, connector.owner(), list, budget.clone());
+    let mut list = ScannedList { session, capture, answer: Vec::new() };
+    let record = |header: &PageHeader, row| match row {
+        PageRow::Own(row) => {
+            Ok(SnapshotRecord { source: header.native_source().into(), record: header.own(row)?, complete_scope: true })
+        }
+        _ => Err(CollectionStop::InvalidPage.error()),
+    };
+    let mut read = read_whole(&mut list, &budget, |header| header.snapshot(|dataset| dataset), record).await?;
+    let ended = read.sources.pop().ok_or_else(|| CollectionStop::InvalidPage.error())?;
+    Ok((read.rows, ended))
+}
+
+#[async_trait::async_trait]
+impl<Session: NoticeRead> NativePagedCapture for ScannedList<'_, Session> {
+    type Header = PageHeader;
+    type Settings = Infallible;
+    type Work = ClientReadMetrics;
+    type Row = PageRow;
+    async fn describe(&mut self) -> Result<PageHeader> {
+        self.capture.describe(self.session, Approval::default()).await
+    }
+    async fn begin(&mut self) -> Result<()> {
+        self.answer = self.capture.rows(self.session).await?;
+        Ok(())
+    }
+    async fn next_batch(&mut self) -> Result<ReadBatch<PageRow>> {
+        let rows = self.capture.decode(&std::mem::take(&mut self.answer), true)?;
+        Ok(ReadBatch { rows, complete: true })
+    }
+    async fn recheck(&mut self) -> Result<SnapshotRecheck<Infallible>> {
+        self.capture.recheck(self.session, Approval::default()).await
+    }
+    /// The scan keeps the account of its session, and it ends it.
+    fn query_count(&self) -> u32 {
+        0
+    }
+    fn read_metrics(&self) -> Option<ClientReadMetrics> {
+        None
+    }
+    fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
+        None
+    }
+    async fn close(&mut self) -> SourceShutdown {
+        SourceShutdown::Unconfirmed
     }
 }

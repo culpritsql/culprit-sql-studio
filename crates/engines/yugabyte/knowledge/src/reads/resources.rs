@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 /// limit of a read that asks each node itself.
 pub(crate) const MAX_NODES: usize = 1000;
 
-pub(super) async fn collect(
+pub(crate) async fn collect(
     driver: &impl super::ScanDriver,
     session: &mut impl NoticeRead,
     coverage: &mut Coverage,

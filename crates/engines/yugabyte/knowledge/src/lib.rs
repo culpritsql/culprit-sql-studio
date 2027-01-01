@@ -16,6 +16,7 @@ pub mod docdb;
 pub mod evidence;
 pub mod evidence_rules;
 pub mod hints;
+mod live_scan;
 pub mod long_waits;
 pub mod maintenance_progress;
 pub mod native_failures;

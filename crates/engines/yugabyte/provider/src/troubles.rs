@@ -7,11 +7,12 @@
 //! https://docs.yugabyte.com/stable/explore/observability/yb-pg-stat-get-queries/
 use crate::wire::POLICY;
 use culprit_pgwire::scripted_server::{Product, Reply, Server};
+use culprit_pgwire_host::scripted_rows::reply;
 use culprit_protocol::CollectionSubject;
 use culprit_read::scripted_trouble::{
     Dialled, Moment, Running, ScriptedLog, ServerTime, Stage, Trouble, UnknownStatements,
 };
-use culprit_yugabyte_knowledge::{docdb, own_node::OwnNode, probe, statements::node_member};
+use culprit_yugabyte_knowledge::{docdb, family::scripted::Answers, own_node::OwnNode, probe, statements::node_member};
 use std::{iter, time::Duration};
 
 const SECOND: Duration = Duration::from_secs(1);
@@ -27,6 +28,7 @@ const DATABASE_OID: &str = "16384";
 /// way through the collector.
 const VERSION: &str = "15.12-YB-2026.1.2.0-b0";
 const COMPATIBILITY: &str = "150012";
+pub(crate) const SETS_UP_A_SESSION: &str = "SET default_transaction_read_only = on";
 const ORDERS_OF_A_CUSTOMER: &str = "6012345678901234567";
 const CLOSES_A_DAY: &str = "7012345678901234567";
 /// What a session that runs the statement shows of it.
@@ -308,8 +310,26 @@ fn in_front_of_a_read() -> String {
 }
 
 /// A node that names itself like this release, with its own answer to each statement.
-async fn server(version: &'static str, answers: impl Fn(&str, &[String]) -> Reply + Send + Sync + 'static) -> Server {
+pub(crate) async fn server(
+    version: &'static str,
+    answers: impl Fn(&str, &[String]) -> Reply + Send + Sync + 'static,
+) -> Server {
     Server::start_as(Product { version, in_front: Some(in_front_of_a_read()) }, answers).await
+}
+
+/// A node of this release that gives recorded answers, and what nobody has recorded.
+pub async fn node_that_answers(version: &'static str, recorded: Answers) -> (Server, UnknownStatements) {
+    let unknown = UnknownStatements::default();
+    let refused = unknown.clone();
+    let answers = move |sql: &str, _: &[String]| match recorded.rows(sql) {
+        _ if sql.starts_with(SETS_UP_A_SESSION) => Reply::Empty,
+        Some(rows) => reply(rows),
+        None => {
+            refused.note(sql);
+            Reply::Refuse("42601")
+        }
+    };
+    (server(version, answers).await, unknown)
 }
 
 /// `changes` makes a healthy node into the one with the trouble, at each look at it.
@@ -446,7 +466,7 @@ impl Node {
         let bound = |at: usize| asked_about.get(at).map_or("0", String::as_str);
         let window = || (bound(0), bound(1));
         let own_node = OwnNode::of_login(Some(self.version));
-        let reply = if has("SET default_transaction_read_only = on") {
+        let reply = if has(SETS_UP_A_SESSION) {
             Reply::Empty
         } else if has("SELECT pg_catalog.set_config('statement_timeout', '") {
             rows([vec![("statement_timeout", some("1s"))]])
@@ -857,11 +877,7 @@ fn rows_or(empty: &[&'static str], rows: impl IntoIterator<Item = Fields>) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        YugabyteProvider,
-        approval::ReadApproval,
-        recipes::{REGISTRATIONS, RELEASES, Registration, Route},
-    };
+    use crate::{YugabyteProvider, approval::ReadApproval};
     use culprit_model::{
         Result, SourceFailure,
         coverage::{SourcePart, WhyPartial},
@@ -870,6 +886,7 @@ mod tests {
         CollectionBudget, RecipePurpose, SnapshotScope, SourceShutdown, connection::ConnectionSpec,
     };
     use culprit_read::{NativeFrozenCapture as _, NativePagedCapture};
+    use culprit_yugabyte_knowledge::reads::{Form, Listed as _, READS, RELEASES, Read, operational::Operational};
     use std::{sync::Arc, time::SystemTime};
 
     /// The test of the whole collector takes minutes, so a statement without an answer shows here first.
@@ -885,10 +902,12 @@ mod tests {
             let clock = move || Moment { now: SystemTime::now().into(), lasts_from, over_from };
             let running = (trouble.start)(Arc::new(clock)).await;
             let provider = provider(running.port, trouble.options);
-            for declared in REGISTRATIONS.iter().filter(|read| read.purpose == RecipePurpose::Baseline) {
-                match read(&provider, declared).await {
+            for scheduled in READS.iter().filter(|read| read.declared.purpose == RecipePurpose::Baseline) {
+                match read(&provider, scheduled).await {
                     Ok(true) => {}
-                    other => wrong.push(format!("{} on {version} asks {}: {other:?}", trouble.kind, declared.id)),
+                    other => {
+                        wrong.push(format!("{} on {version} asks {}: {other:?}", trouble.kind, scheduled.declared.id))
+                    }
                 }
             }
             let unknown = running.unknown.all().into_iter();
@@ -941,10 +960,8 @@ mod tests {
             };
             let server = server(VERSION, node).await;
             let provider = provider(server.port, vec![("sslmode", "disable".into())]);
-            let budget = CollectionBudget {
-                statement_timeout_ms: LIMIT.as_millis() as u32,
-                ..Route::Operational.declared().limit.clone()
-            };
+            let budget =
+                CollectionBudget { statement_timeout_ms: LIMIT.as_millis() as u32, ..Operational::DECLARED.limit };
             let mut read = provider.read_operational(&budget, ReadApproval::default());
             read.describe().await.unwrap();
             read.begin().await.unwrap_or_else(|error| panic!("{source} cost the whole read: {error:?}"));
@@ -971,11 +988,11 @@ mod tests {
     }
 
     /// Whether it has everything of one node.
-    async fn read(provider: &YugabyteProvider, declared: &Registration) -> Result<bool> {
-        let budget = CollectionBudget { page_rows: declared.limit.page_rows, ..declared.limit.clone() };
+    async fn read(provider: &YugabyteProvider, read: &'static Read) -> Result<bool> {
+        let budget = read.declared.limit.clone();
         let approval = ReadApproval::default();
-        match declared.route {
-            Route::Activity => {
+        match read.form {
+            Form::Activity => {
                 let mut poll = provider.read_activity(&budget, approval);
                 let verified = match poll.observe().await {
                     Ok(frame) => poll.verify().await.map(|same| same && frame.snapshot.coverage.stopped.is_none()),
@@ -984,9 +1001,9 @@ mod tests {
                 let closed = poll.close().await;
                 verified.map(|is_whole| is_whole && closed == SourceShutdown::Quiescent)
             }
-            Route::Operational => whole(provider.read_operational(&budget, approval)).await,
-            Route::Snapshot(pages) => whole(provider.read_page_stream(pages, &budget, approval)).await,
-            Route::MaintenanceProgress | Route::NodeWork => panic!("no schedule has {}", declared.id),
+            Form::Operational => whole(provider.read_operational(&budget, approval)).await,
+            Form::Pages(_) => whole(provider.read_page_stream(read.in_pages().unwrap(), &budget, approval)).await,
+            Form::MaintenanceProgress | Form::NodeWork => panic!("no schedule has {}", read.declared.id),
         }
     }
 

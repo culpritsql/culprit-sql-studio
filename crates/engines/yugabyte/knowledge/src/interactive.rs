@@ -339,7 +339,7 @@ mod tests {
             let phases = commands.map(|command| progress_phase_sql(command, own, 16384, 42));
             [vec![progress_activity_sql(own, 16384, 42)], phases.to_vec()].concat()
         };
-        for release in crate::reads::recipes::RELEASES.iter().map(|release| release.name) {
+        for release in crate::reads::RELEASES.iter().map(|release| release.name) {
             let own = OwnNode::of(release);
             for sql in statements(Some(own)) {
                 assert!(sql.contains("FROM pg_catalog.pg_stat_activity a WHERE"), "{release}: {sql}");

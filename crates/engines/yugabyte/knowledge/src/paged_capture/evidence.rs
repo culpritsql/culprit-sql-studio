@@ -1,9 +1,10 @@
 //! Node qualification and counter provenance for YSQL catalog and plan-cache observations.
-use super::{PLAN_CACHE, PageHeader, PageRead, PageRow, PlanBody, RetainedPlanRow, SchemaRead};
+use super::{PLAN_CACHE, PageHeader, PageRow, PlanBody, RetainedPlanRow};
 use crate::{
+    capture_dataset::YugabyteCaptureDataset,
     catalog_scan::{NodeReads, OriginalRelation, archive::INDEX_READS},
     family::{settings::SettingRow, statement_texts::KnownStatement, statements::CapturedStatement},
-    reads::native::invalid,
+    reads::{OwnRow, Whose, native::invalid, paged::Pages},
     statements::counter_member,
 };
 use culprit_model::{
@@ -32,17 +33,22 @@ impl PageHeader {
         self.execution.as_ref()
     }
 
-    /// The tables are those of the whole database, whichever node listed them.
+    /// The tables are those of the whole database, whichever node listed them. A list that only YugabyteDB has counts as one
+    /// of the database too: its source names the node, and so does each row that belongs to one.
     pub fn partition(&self) -> &SourcePartition {
-        match (self.read, self.execution()) {
-            (PageRead::Schema(_), _) | (_, None) => &SourcePartition::Target,
-            (PageRead::Statements | PageRead::Definitions | PageRead::Plans, Some(node)) => &node.partition,
+        match (self.read.dataset, self.read.pages.whose(), self.execution()) {
+            (DatasetFields::Native(_), ..) => &SourcePartition::Target,
+            (_, Whose::Node, Some(node)) => &node.partition,
+            _ => &SourcePartition::Target,
         }
     }
 
-    pub fn snapshot<D>(&self) -> PagedSnapshotDescription<DatasetFields<D>> {
+    pub fn snapshot<D>(
+        &self,
+        place: impl FnOnce(YugabyteCaptureDataset) -> D,
+    ) -> PagedSnapshotDescription<DatasetFields<D>> {
         PagedSnapshotDescription {
-            dataset: self.read.dataset(),
+            dataset: self.read.dataset.map_native(place),
             observed_from: self.observed_from.clone(),
             sources: vec![self.native_source().into()],
         }
@@ -53,10 +59,14 @@ impl PageHeader {
     }
 
     pub fn source(&self) -> String {
-        match self.read {
-            PageRead::Statements | PageRead::Definitions => self.read.source().into(),
-            _ => self.read.source_on(&self.node),
+        match self.read.pages {
+            Pages::Counters | Pages::Definitions => self.read.source().into(),
+            Pages::List(_) => self.read.source_on(&self.node),
         }
+    }
+
+    fn reads(&self, dataset: DatasetFields<YugabyteCaptureDataset>) -> bool {
+        self.read.dataset == dataset
     }
 
     fn owns_query(&self, identity: &NativeQueryIdentity) -> bool {
@@ -71,14 +81,14 @@ impl PageHeader {
                 && sample.member.is_some()
                 && sample.member == counter_member(&sample.identity)
         };
-        if self.read != PageRead::Statements || !block.samples.iter().all(owned) {
+        if !self.reads(DatasetFields::StatementCounters) || !block.samples.iter().all(owned) {
             return Err(invalid());
         }
         Ok(block)
     }
 
     pub fn population(&self, all: Box<StatementPopulation>) -> Result<Box<StatementPopulation>> {
-        if self.read != PageRead::Statements || all.scope != MeasurementScope::Node {
+        if !self.reads(DatasetFields::StatementCounters) || all.scope != MeasurementScope::Node {
             return Err(invalid());
         }
         Ok(all)
@@ -87,7 +97,8 @@ impl PageHeader {
     /// The SQL that goes with the counters of this read. The session that showed it can have been on another node: they all
     /// count a statement by the same ID.
     pub fn shown(&self, known: Vec<KnownStatement>, source: &impl DefinitionSource) -> Result<ShownStatements> {
-        if self.read != PageRead::Statements || !known.iter().all(|known| self.owns_query(known.identity())) {
+        if !self.reads(DatasetFields::StatementCounters) || !known.iter().all(|known| self.owns_query(known.identity()))
+        {
             return Err(invalid());
         }
         let definitions = known.into_iter().map(|known| known.bind(source)).collect::<Result<_>>()?;
@@ -96,7 +107,7 @@ impl PageHeader {
 
     pub fn statement(&self, original: CapturedStatement, source: &impl DefinitionSource) -> Result<QueryDefinition> {
         let identity = original.identity();
-        if self.read != PageRead::Definitions
+        if !self.reads(DatasetFields::StatementDefinitions)
             || !self.owns_query(identity)
             || counter_member(identity).is_none()
             || !identity
@@ -110,22 +121,28 @@ impl PageHeader {
     }
 
     pub fn setting(&self, row: SettingRow) -> Result<SettingObservation> {
-        if self.read != PageRead::Schema(SchemaRead::Settings) {
+        if !self.reads(DatasetFields::Settings) {
             return Err(invalid());
         }
         row.into_observation(Some(&self.node))
     }
 
+    /// A row of a dataset that only YugabyteDB has.
+    pub fn own(&self, row: OwnRow) -> Result<OwnRow> {
+        if self.reads(DatasetFields::Native(row.dataset())) { Ok(row) } else { Err(invalid()) }
+    }
+
     pub fn catalog(&self, row: PageRow) -> Result<CatalogEvidence> {
-        let (mut catalog, counters) = match (self.read, row) {
-            (PageRead::Schema(SchemaRead::Catalog(kind)), PageRow::Catalog(observed, row)) if kind == observed => {
+        let (mut catalog, counters) = match (self.read.dataset, row) {
+            (dataset, PageRow::Catalog(kind, row)) if dataset == kind.into() => {
                 let definition = row.bind(kind, &self.database_oid.to_string())?;
                 (definition, (kind == CatalogDefinitionKind::Statistics).then(Vec::new))
             }
-            (PageRead::Schema(read), PageRow::Relation(row))
+            (dataset, PageRow::Relation(row))
                 if matches!(
-                    (read, row.relation),
-                    (SchemaRead::Tables, OriginalRelation::Table) | (SchemaRead::Indexes, OriginalRelation::Index)
+                    (dataset, row.relation),
+                    (DatasetFields::Tables, OriginalRelation::Table)
+                        | (DatasetFields::Indexes, OriginalRelation::Index)
                 ) =>
             {
                 let definition = NativeCatalogDefinition {
@@ -185,7 +202,7 @@ pub(crate) fn measurements(estimate: Option<f64>, reads: Option<NodeReads>) -> V
 
 impl PageHeader {
     pub fn retained(&self, row: RetainedPlanRow, source: &impl DefinitionSource) -> Result<NativeRetainedPlan> {
-        if self.read != PageRead::Plans
+        if !self.reads(DatasetFields::RetainedPlans)
             || !self.owns_query(&row.identity.query)
             || row.identity.qualifiers.get("node") != Some(&self.node)
         {

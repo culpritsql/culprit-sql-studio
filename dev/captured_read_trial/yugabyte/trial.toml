@@ -1,0 +1,30 @@
+# A YugabyteDB read that is only captured, from an empty file to a recipe that Workspace opens. Each step is one hand edit.
+# When a step no longer fits the code, move it. When adding a read needs one more edit, add a step.
+# `read.rs` is a complete example. What it reads belongs to the node that answers, so its row also names that one.
+what = "a captured YugabyteDB read"
+guards = ["table of reads"]
+builds.compiler = ["cargo", "clippy", "--locked", "-p", "culprit-yugabyte-knowledge", "--lib", "--no-deps", "--", "-D", "warnings"]
+# Opens it as the collector does, on a node of each release that answers with its own recording.
+builds."recorded answers" = ["cargo", "test", "--locked", "-p", "culprit-provider-roster", "--no-default-features", "--features", "yugabyte", "--lib", "played"]
+owner = "crates/engines/yugabyte/"
+# What exists when the work stops halfway: the engine has the read, but the table doesn't name it.
+halfway = ["read", "module"]
+
+[[step]]
+name = "read"
+file = "crates/engines/yugabyte/knowledge/src/reads/lists/local_tablets.rs"
+new = "read.rs"
+
+[[step]]
+name = "module"
+file = "crates/engines/yugabyte/knowledge/src/reads/lists.rs"
+after = "pub mod indexes;"
+insert = "pub mod local_tablets;"
+
+[[step]]
+name = "table"
+file = "crates/engines/yugabyte/knowledge/src/reads.rs"
+after = "            own {"
+insert = """
+                LocalTablets = crate::reads::lists::local_tablets::LocalTablets
+                    => LocalTablet(crate::reads::lists::local_tablets::YsqlLocalTablet);"""

@@ -6,20 +6,23 @@ use super::{
     fixture::{BACKEND, NODE, NOW, OTHER_NODE, REQUEST, Reader, context, probe as server_row, row, survey},
     fixture_owner,
     history::StoredPlan,
+    lists::{indexes::Indexes, retained_plans::RetainedPlans, settings::Settings, tables::Tables},
     operational::OperationalCapture,
     paged::{EarlierStatements, PageCapture},
     probe,
     progress::Request,
+    statements::{StatementCounters, StatementDefinitions},
     trust,
     waits::WaitWindow,
 };
 use crate::{
-    paged_capture::{PageRead, PageRow, SchemaRead, tests::Capture},
+    paged_capture::{PageRead, PageRow, tests::Capture},
+    plan_capture::decode_stored,
     probe::MAX_FANOUT_NODES,
     statements::known_columns,
 };
 use culprit_model::{
-    Error, ErrorCode, Result,
+    Capability, Error, ErrorCode, Result,
     coverage::{OtherMember, OtherMembers, SourcePart, UnreadAnswer, WhyPartial},
     time::canonical_time,
     waits::WaitClass,
@@ -56,7 +59,7 @@ fn local_probe() -> Vec<Result<Vec<Row>>> {
 async fn page_header_and_settings_request_share_the_owner_budget_and_native_source() {
     let owner = fixture_owner();
     let budget = CollectionBudget { max_snapshot_rows: 10, page_rows: 5, ..Default::default() };
-    let mut capture = PageCapture::new(HOST.into(), PORT, owner, PageRead::Schema(SchemaRead::Settings), budget);
+    let mut capture = PageCapture::new(HOST.into(), PORT, owner, PageRead::of::<Settings>(), budget);
     let mut replies = context(NODE, STARTED);
     replies.extend(context(OTHER_NODE, STARTED));
     let mut reader = scripted(replies);
@@ -88,11 +91,11 @@ async fn page_header_and_settings_request_share_the_owner_budget_and_native_sour
 
 #[tokio::test]
 async fn a_list_of_tables_says_which_node_it_asked_and_belongs_to_the_whole_database() {
-    for list in [SchemaRead::Tables, SchemaRead::Indexes] {
+    for (list, counts_for_itself) in [(PageRead::of::<Tables>(), false), (PageRead::of::<Indexes>(), true)] {
         let budget = CollectionBudget::default();
-        let mut capture = PageCapture::new(HOST.into(), PORT, fixture_owner(), PageRead::Schema(list), budget);
+        let mut capture = PageCapture::new(HOST.into(), PORT, fixture_owner(), list, budget);
         let mut replies = context(NODE, STARTED);
-        replies.extend((list == SchemaRead::Indexes).then(|| Ok(vec![member(NODE, "here")])));
+        replies.extend(counts_for_itself.then(|| Ok(vec![member(NODE, "here")])));
         replies.extend(context(NODE, STARTED));
         let mut reader = scripted(replies);
         let header = capture.describe(&mut reader, Approval::default()).await.unwrap();
@@ -113,10 +116,10 @@ async fn a_node_without_a_name_still_lists_the_tables_and_says_why_it_counts_not
     };
     let of = |read| PageCapture::new(HOST.into(), PORT, fixture_owner(), read, CollectionBudget::default());
     let mut reader = nameless();
-    let mut tables = of(PageRead::Schema(SchemaRead::Tables));
+    let mut tables = of(PageRead::of::<Tables>());
     assert!(tables.describe(&mut reader, Approval::default()).await.unwrap().execution().is_none());
     assert!(tables.recheck(&mut reader, Approval::default()).await.unwrap().unchanged, "it has shown its name by now");
-    for read in [PageRead::Statements, PageRead::Plans, PageRead::Schema(SchemaRead::Indexes)] {
+    for read in [PageRead::of::<StatementCounters>(), PageRead::of::<RetainedPlans>(), PageRead::of::<Indexes>()] {
         let refused = of(read).describe(&mut nameless(), Approval::default()).await.err().unwrap();
         assert_eq!(refused.diagnostic().unwrap().refusal, Some(crate::own_node::hidden()), "{}", read.source());
     }
@@ -127,8 +130,13 @@ async fn a_node_without_a_name_still_lists_the_tables_and_says_why_it_counts_not
 async fn a_server_that_keeps_no_plans_is_named_as_the_reason_for_an_empty_list() {
     let refusal = crate::reads::history::not_kept();
     for (track, kept) in [("none", false), ("all", true)] {
-        let mut capture =
-            PageCapture::new(HOST.into(), PORT, fixture_owner(), PageRead::Plans, CollectionBudget::default());
+        let mut capture = PageCapture::new(
+            HOST.into(),
+            PORT,
+            fixture_owner(),
+            PageRead::of::<RetainedPlans>(),
+            CollectionBudget::default(),
+        );
         let mut replies = context(NODE, STARTED);
         replies.extend(context(NODE, STARTED));
         replies.push(Ok(vec![row(&[("track", Some(track))])]));
@@ -154,7 +162,7 @@ fn member(node: &str, host: &str) -> Row {
 #[tokio::test]
 async fn a_list_of_indexes_names_the_nodes_that_count_for_themselves() {
     let read = |answer: Result<Vec<Row>>| async move {
-        let list = PageRead::Schema(SchemaRead::Indexes);
+        let list = PageRead::of::<Indexes>();
         let mut capture = PageCapture::new(HOST.into(), PORT, fixture_owner(), list, CollectionBudget::default());
         let mut replies = context(NODE, STARTED);
         replies.push(answer);
@@ -262,8 +270,8 @@ async fn counted(
         true => CollectionBudget { page_rows: 1, max_snapshot_rows: 3, ..Default::default() },
         false => CollectionBudget::default(),
     };
-    let mut capture =
-        PageCapture::new(HOST.into(), PORT, fixture_owner(), PageRead::Statements, budget).after(earlier.cloned());
+    let mut capture = PageCapture::new(HOST.into(), PORT, fixture_owner(), PageRead::of::<StatementCounters>(), budget)
+        .after(earlier.cloned());
     let header = capture.describe(&mut reader, Approval::default()).await.unwrap();
     assert!(header.execution().unwrap().names_its_server(false), "a node, and every node writes");
     assert_eq!(capture.request().unwrap().sql.contains("pg_stat_statements_info"), told.reset.is_some());
@@ -335,7 +343,8 @@ async fn a_node_with_more_statements_than_a_read_lists_gives_the_most_expensive_
     let statement = statement("7", super::fixture::NOW, "41", &[]);
     for (statements, chosen) in [("20048", true), ("5001", true), ("5000", false)] {
         let budget = CollectionBudget::default();
-        let mut capture = PageCapture::new(HOST.into(), PORT, fixture_owner(), PageRead::Statements, budget);
+        let mut capture =
+            PageCapture::new(HOST.into(), PORT, fixture_owner(), PageRead::of::<StatementCounters>(), budget);
         let mut replies = context(NODE, STARTED);
         replies[0] =
             Ok(vec![super::fixture::probe(&[("started", Some(STARTED)), ("statement_schema", Some("public"))])]);
@@ -403,8 +412,13 @@ async fn a_read_of_a_node_brings_the_sql_that_sessions_have_shown_of_its_stateme
         replies
     };
     for is_broken in [false, true] {
-        let mut capture =
-            PageCapture::new(HOST.into(), PORT, fixture_owner(), PageRead::Statements, CollectionBudget::default());
+        let mut capture = PageCapture::new(
+            HOST.into(),
+            PORT,
+            fixture_owner(),
+            PageRead::of::<StatementCounters>(),
+            CollectionBudget::default(),
+        );
         let mut replies = meta();
         replies.push(Ok(vec![row(&[("trusted", Some("t"))])]));
         replies.push(Ok(known_columns().iter().map(|name| row(&[("attname", Some(name))])).collect()));
@@ -432,9 +446,9 @@ async fn a_read_of_a_node_brings_the_sql_that_sessions_have_shown_of_its_stateme
         assert!(known.iter().all(|known| known.is_empty() == is_broken));
         if !is_broken {
             let [first, second] = known;
-            header.read = PageRead::Definitions;
+            header.read = PageRead::of::<StatementDefinitions>();
             assert!(header.shown(first, &Capture).is_err());
-            (header.read, header.node) = (PageRead::Statements, OTHER_NODE.into());
+            (header.read, header.node) = (PageRead::of::<StatementCounters>(), OTHER_NODE.into());
             assert!(header.shown(second, &Capture).is_err(), "each node counts for itself");
         }
         let scopes = capture.recheck(&mut reader, Approval::default()).await.unwrap().scopes;
@@ -455,8 +469,13 @@ async fn a_node_that_has_no_statement_yet_is_read_in_full() {
     replies.push(Ok(known_columns().iter().map(|name| row(&[("attname", Some(name))])).collect()));
     let sums = ["w0", "w1", "w2", "w3", "w4", "calls", "rows", "total_exec_time"].map(|sum| (sum, None));
     replies.push(Ok(vec![row(&[&[("statements", Some("0"))][..], &sums].concat())]));
-    let mut capture =
-        PageCapture::new(HOST.into(), PORT, fixture_owner(), PageRead::Statements, CollectionBudget::default());
+    let mut capture = PageCapture::new(
+        HOST.into(),
+        PORT,
+        fixture_owner(),
+        PageRead::of::<StatementCounters>(),
+        CollectionBudget::default(),
+    );
     capture.describe(&mut scripted(replies), Approval::default()).await.unwrap();
     assert!(capture.decode(&[], true).unwrap().is_empty());
 }
@@ -624,13 +643,8 @@ async fn catalog_estimates_keep_their_database_node_and_relation_type() {
     use culprit_model::{
         MeasurementScope, NativeIdentity, catalog::CatalogEvidence, runtime_measurement::MeasurementValue,
     };
-    let mut capture = PageCapture::new(
-        HOST.into(),
-        PORT,
-        fixture_owner(),
-        PageRead::Schema(SchemaRead::Tables),
-        CollectionBudget::default(),
-    );
+    let mut capture =
+        PageCapture::new(HOST.into(), PORT, fixture_owner(), PageRead::of::<Tables>(), CollectionBudget::default());
     let mut reader = scripted(context(NODE, STARTED));
     let header = capture.describe(&mut reader, Approval::default()).await.unwrap();
     let relation = |kind, db: &str, estimate| {
@@ -678,7 +692,7 @@ async fn a_node_with_more_tables_than_a_capture_takes_gives_the_first_ones() {
     };
     for (rows, all, left_out) in [(2, "2", None), (3, "700", Some(SourcePart::FirstRows { of: Some(700) }))] {
         let budget = CollectionBudget { max_snapshot_rows: 2, ..Default::default() };
-        let recipe = PageRead::Schema(SchemaRead::Tables);
+        let recipe = PageRead::of::<Tables>();
         let mut capture = PageCapture::new(HOST.into(), PORT, fixture_owner(), recipe, budget);
         let mut replies = context(NODE, STARTED);
         replies.extend(context(NODE, STARTED));
@@ -698,6 +712,8 @@ async fn a_node_with_more_tables_than_a_capture_takes_gives_the_first_ones() {
 struct Planner {
     steps: AtomicUsize,
     over_at: usize,
+    /// `None` if the node refuses to plan anything.
+    plan: Option<&'static str>,
 }
 
 impl ScanDriver for Planner {
@@ -708,8 +724,19 @@ impl ScanDriver for Planner {
     fn plan_deadline(&self) -> Instant {
         Instant::now()
     }
+    fn deadline_in(&self, _: Duration) -> Instant {
+        unreachable!("only the lists of a check have such a deadline")
+    }
+    async fn read_list(
+        &self,
+        _: &mut impl NoticeRead,
+        _: PageRead,
+    ) -> Result<(Vec<super::OwnRow>, culprit_model::StateSourceCoverage)> {
+        unreachable!("only plans are read here")
+    }
     async fn estimate(&self, _: &str) -> Result<crate::plan_capture::YugabytePlan> {
-        Err(culprit_model::Error::new(culprit_model::ErrorCode::QueryFailed, "fixture"))
+        let refused = || Error::new(ErrorCode::QueryFailed, "fixture");
+        self.plan.map(|plan| decode_stored(plan).unwrap()).ok_or_else(refused)
     }
     async fn until<T: Send>(
         &self,
@@ -721,6 +748,22 @@ impl ScanDriver for Planner {
     async fn observe_substep<T: Send>(&self, work: impl Future<Output = Result<T>> + Send) -> Result<T> {
         work.await
     }
+}
+
+/// A scan that found these statements.
+fn workload_of(ids: impl IntoIterator<Item = String>) -> crate::scan::YugabyteWorkload {
+    let query = |id| {
+        serde_json::json!({
+            "id": id, "text": "SELECT 1", "executions": 1.0, "total_time_ms": 1.0, "mean_time_ms": 1.0, "plans": [],
+            "waits": [],
+        })
+    };
+    let queries = ids.into_iter().map(query).collect::<Vec<_>>();
+    serde_json::from_value(serde_json::json!({
+        "source": "fixture", "windowed": false, "total_time_ms": 1.0, "total_executions": 1.0, "query_count": 1.0,
+        "queries": queries,
+    }))
+    .unwrap()
 }
 
 /// Who the login is stays open for one of two reasons, and neither says anything about its rights.
@@ -740,20 +783,52 @@ async fn plans_that_ran_out_of_time_are_not_missing_for_a_right() {
         (9, Some(ordinary()), vec![failed]),
     ] {
         let probe = probe::read_from(&mut scripted(local_probe())).await.unwrap();
-        let mut workload = serde_json::from_value(serde_json::json!({
-            "source": "fixture", "windowed": false, "total_time_ms": 1.0, "total_executions": 1.0, "query_count": 1.0,
-            "queries": [{
-                "id": "orders", "text": "SELECT 1", "executions": 1.0, "total_time_ms": 1.0, "mean_time_ms": 1.0,
-                "plans": [], "waits": [],
-            }],
-        }))
-        .unwrap();
+        let mut workload = workload_of(["orders".into()]);
         let mut reader = scripted(reply.into_iter().collect());
         let mut coverage = culprit_model::Coverage::default();
-        let driver = Planner { steps: AtomicUsize::new(0), over_at };
+        let driver = Planner { steps: AtomicUsize::new(0), over_at, plan: None };
         capture_plans(&driver, &mut reader, &probe, &mut workload, 1, &mut coverage).await;
         assert!(reader.replies.is_empty());
         let notes = coverage.finish().2.into_iter().filter(|note| note.collector == "YSQL plans");
         assert_eq!(notes.map(|note| note.message.to_string()).collect::<Vec<_>>(), expected, "step {over_at}");
     }
+}
+
+/// The one plan that the node kept for a statement is as good as one that it makes now.
+#[tokio::test]
+async fn a_scan_has_plans_as_soon_as_one_statement_has_one() {
+    const PLAN: &str = r#"[{"Plan":{"Node Type":"Result","Total Cost":0.01,"Plan Rows":1}}]"#;
+    let allowed = || Ok(vec![row(&[("allowed", Some("t"))])]);
+    let of_the_statement = |fields: &[(&str, Option<&str>)]| {
+        Ok(vec![row(&[&[("query", Some("42")), ("id", Some("7"))], fields].concat())])
+    };
+    let counted = ["calls", "total_ms", "mean_ms", "max_ms"].map(|name| (name, Some("1")));
+    let used = [("first", None), ("last", None)];
+    for (kept, planned) in [(false, false), (false, true), (true, false), (true, true)] {
+        let history = || vec![of_the_statement(&[&counted[..], &used].concat()), allowed()];
+        let bodies = || vec![of_the_statement(&[("plan", Some(PLAN))]), allowed()];
+        let mut replies = if kept { [history(), bodies()].concat() } else { vec![] };
+        replies.push(Ok(vec![row(&[("elevated", Some("f"))])]));
+        let (mut reader, mut workload) = (scripted(replies), workload_of([if kept { "42" } else { "orders" }.into()]));
+        let probe = probe::read_from(&mut scripted(local_probe())).await.unwrap();
+        let mut coverage = culprit_model::Coverage::default();
+        let driver = Planner { steps: AtomicUsize::new(0), over_at: 9, plan: planned.then_some(PLAN) };
+        capture_plans(&driver, &mut reader, &probe, &mut workload, 1, &mut coverage).await;
+        assert!(reader.replies.is_empty());
+        let plans = [Capability::QueryPlans, Capability::EstimatedPlans];
+        let expected = if kept || planned { plans.to_vec() } else { vec![] };
+        let have = coverage.finish().0.into_iter().filter(|one| plans.contains(one)).collect::<Vec<_>>();
+        assert_eq!(have, expected, "kept: {kept}, planned: {planned}");
+    }
+}
+
+#[tokio::test]
+async fn a_scan_plans_no_more_than_a_thousand_statements() {
+    let probe = probe::read_from(&mut scripted(local_probe())).await.unwrap();
+    let mut workload = workload_of((0..1_001).map(|at| format!("statement {at}")));
+    let mut reader = scripted(vec![Ok(vec![row(&[("elevated", Some("f"))])])]);
+    let driver = Planner { steps: AtomicUsize::new(0), over_at: usize::MAX, plan: None };
+    capture_plans(&driver, &mut reader, &probe, &mut workload, 5_000, &mut Default::default()).await;
+    // The history, its plans and who the login is come before them.
+    assert_eq!(driver.steps.into_inner(), 3 + 1_000);
 }

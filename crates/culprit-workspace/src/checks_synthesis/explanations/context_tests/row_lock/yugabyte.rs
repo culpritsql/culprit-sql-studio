@@ -7,9 +7,9 @@ use culprit_protocol::{
 };
 use culprit_provider_roster::yugabyte::test_support::bind_yugabyte_activity;
 use culprit_yugabyte_knowledge::reads::{
-    activity::{LastAnswer, capture},
+    Listed as _,
+    activity::{Activity, LastAnswer, capture},
     approval::Approval,
-    recipes::Route,
 };
 
 const NODE: &str = "0123456789abcdef0123456789abcdef";
@@ -115,7 +115,7 @@ async fn incidents(looks: &[Look]) -> Vec<Vec<(String, DiagnosticLifecycle)>> {
         let views = look.views.iter().enumerate().map(|(second, shows)| look.view(second, *shows));
         let replies = [look.server(), look.sessions(), look.server()].into_iter().chain(views).map(Ok).collect();
         let mut reader = Reader { replies, ..Default::default() };
-        let budget = CollectionBudget::default().intersection(&Route::Activity.declared().limit);
+        let budget = Activity::DECLARED.bounded(&CollectionBudget::default());
         let request = of_the_database(CollectionSelection::plain_activity(), budget);
         let host = "fixture.invalid";
         let polled = capture(&mut reader, host, 5433, &request.budget, Approval::default()).await.unwrap();

@@ -22,7 +22,7 @@ pub(crate) fn bind(input: YugabyteAcquisition, options: &SnapshotOptions) -> Res
     let (base, facts) = input.into_parts();
     let mut fields = base.into_fields();
     let mut native = SnapshotNative::empty(ID);
-    let ScanFacts { workload, storage, index_population, node_resources, activity, terminations } = facts;
+    let ScanFacts { workload, storage, index_population, node_resources, activity, terminations, checked } = facts;
     (fields.workload, native.workload) = split_workload(workload)?;
     fields.scan_request = RecordedScanRequest::from_options(Some(options)).scan_request;
     native.pressure = fields.pressure.as_ref().map(|_| Default::default());
@@ -58,6 +58,10 @@ pub(crate) fn bind(input: YugabyteAcquisition, options: &SnapshotOptions) -> Res
         let (source, scope) = fact.singleton_envelope().expect("the typed scan fact has a singleton source");
         native.observations.push(Observation::new(source.to_owned(), scope, ObservationBody::Engine(fact)));
     }
+    native.observations.extend(checked.into_iter().map(|seen| {
+        let fact = EngineFact::Yugabyte(seen.fact.into_fact());
+        Observation::new(seen.source.to_owned(), seen.scope, ObservationBody::Engine(fact))
+    }));
     Snapshot::from_parts(SnapshotBase::assemble(fields, Default::default())?, native).map(SnapshotAcquisition::from)
 }
 

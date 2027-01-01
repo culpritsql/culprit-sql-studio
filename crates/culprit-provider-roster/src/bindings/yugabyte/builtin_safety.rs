@@ -3,12 +3,11 @@
 use culprit_core::telemetry::*;
 use culprit_model::error::Result;
 use culprit_model::error_detail::CollectionStop;
-use culprit_yugabyte_host::native::{
-    recipes::{self, Registration, Releases},
-    safety,
-};
+use culprit_model::releases::Releases;
+use culprit_yugabyte_host::native::safety;
+use culprit_yugabyte_knowledge::{family::declared::Declared, probe::Probe, reads};
 
-pub(super) fn policy(read: &Registration, selector: RecipeSelector) -> Option<BuiltinRecipeSafety> {
+pub(super) fn policy(read: &Declared<Probe>, selector: RecipeSelector) -> Option<BuiltinRecipeSafety> {
     if !read.is_guarded() {
         return None;
     }
@@ -30,7 +29,7 @@ pub fn verify(policy: &BuiltinRecipeSafety) -> Result<bool> {
 }
 
 pub(crate) fn approved_releases(policy: &BuiltinRecipeSafety) -> Result<Releases> {
-    verify(policy)?.then(|| recipes::approved(&policy.recipe_id)).ok_or_else(|| CollectionStop::SourceChanged.error())
+    verify(policy)?.then(|| reads::approved(&policy.recipe_id)).ok_or_else(|| CollectionStop::SourceChanged.error())
 }
 
 #[cfg(test)]

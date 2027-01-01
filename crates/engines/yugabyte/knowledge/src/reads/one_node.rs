@@ -7,7 +7,7 @@ use culprit_protocol::{
     text_query::{ArrayParameter, NoticeRead, QueryRead, Row, query_one},
 };
 
-pub(super) struct OneNode<'a, R> {
+pub(crate) struct OneNode<'a, R> {
     reader: &'a mut R,
     /// When the server of this node started, to the microsecond.
     started: Option<String>,
@@ -21,7 +21,7 @@ pub(super) struct OneNode<'a, R> {
 }
 
 impl<'a, R: NoticeRead> OneNode<'a, R> {
-    pub(super) fn new(reader: &'a mut R, probe: &Probe) -> Self {
+    pub(crate) fn new(reader: &'a mut R, probe: &Probe) -> Self {
         let started = probe.started.clone();
         Self { reader, started, unanswered: false, under_deadline: false, refusal: None, moved: false }
     }
@@ -49,7 +49,8 @@ impl<'a, R: NoticeRead> OneNode<'a, R> {
         self.refused()
     }
 
-    fn refused(&self) -> Result<()> {
+    /// Why it doesn't go on without another login.
+    pub(crate) fn refused(&self) -> Result<()> {
         if !self.interrupted() {
             return Ok(());
         }

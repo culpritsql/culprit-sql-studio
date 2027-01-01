@@ -263,8 +263,7 @@ impl YugabyteProvider {
 }
 
 pub use approval::ReadApproval;
-pub use culprit_yugabyte_knowledge::paged_capture::{PageRead, SchemaRead};
-pub use culprit_yugabyte_knowledge::reads::recipes;
+pub use culprit_yugabyte_knowledge::paged_capture::PageRead;
 pub use node_work::NodeWorkReader;
 pub use paged::PageReader;
 pub use progress::ProgressReader;

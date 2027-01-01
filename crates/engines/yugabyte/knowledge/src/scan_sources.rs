@@ -1,6 +1,13 @@
-use crate::{DocdbRead, family::rights};
+use crate::{
+    DocdbRead,
+    family::rights,
+    reads::{CHECKED, LISTED},
+};
 use culprit_model::{Capability, Source};
-use culprit_protocol::scan_sources::{ArchiveSources, OptionalSources, ScanSources};
+use culprit_protocol::{
+    declared_reads::{count_outside_archive, count_with_checked, outside_archive, with_checked},
+    scan_sources::{ArchiveSources, OptionalSources, ScanSources},
+};
 pub const TABLES: Source = Source {
     name: culprit_model::coverage::sources::TABLES,
     reads: culprit_model::key!("provider.yugabyte.source.tables"),
@@ -67,7 +74,10 @@ pub const SETTINGS: Source = Source {
     needs: rights::OPEN,
 };
 pub const INDEX_USAGE: Source = DocdbRead::IndexUsage.source();
-pub const ALL: &[Source] = &[
+/// Every source that a scan reads: those below, and those of the reads whose rows a check looks at.
+pub const ALL: &[Source] = &with_checked::<{ count_with_checked(SOURCES, CHECKED) }>(SOURCES, CHECKED);
+
+const SOURCES: &[Source] = &[
     TABLES,
     INDEXES,
     SIZES,
@@ -91,7 +101,7 @@ const ARCHIVE: ArchiveSources = ArchiveSources { scan: ALL, independent: &[], ad
 pub const SCAN_SOURCES: ScanSources = ScanSources {
     described: ALL,
     archive: &ARCHIVE.names::<{ ARCHIVE.count() }>(),
-    others: &[],
+    others: &outside_archive::<{ count_outside_archive(LISTED, &ARCHIVE) }>(LISTED, &ARCHIVE),
     retained_plans: Some(PLAN_HISTORY),
     query_history: None,
     optional: OptionalSources {
