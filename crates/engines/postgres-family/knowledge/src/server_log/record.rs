@@ -1,4 +1,5 @@
 use super::failure::{MAX_STATEMENT_BYTES, qualified_timestamp};
+use super::looked_up::{self, LookedUp};
 use super::{LogFailure, NativeLogLimits, NativeLogProblem, OwnDeadlock};
 use culprit_model::{
     ClientName, GrammarProfile, Result,
@@ -111,42 +112,46 @@ impl LogRecord {
     }
 
     fn statement_payload(&self, grammar: &GrammarProfile) -> DefinitionPayload {
-        match &self.statement {
-            None => DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing },
-            Some(_) if !self.is_understood() => {
-                DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotUnderstood }
-            }
-            Some(statement) => {
-                let mut shown = DefinitionPayload::sql_with_grammar(statement, grammar);
-                shown.cut_to(MAX_STATEMENT_BYTES);
-                shown
-            }
-        }
+        let Some(statement) = &self.statement else {
+            return DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing };
+        };
+        let mut shown = match self.looked_up() {
+            LookedUp::Nothing => return DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotUnderstood },
+            LookedUp::EveryName => DefinitionPayload::sql_with_grammar(statement, grammar),
+            LookedUp::Only { table } => looked_up::with_only(table, statement, grammar),
+        };
+        shown.cut_to(MAX_STATEMENT_BYTES);
+        shown
     }
 
-    /// Whether the server knew what each part of the statement means. If it didn't, a value can stand where a name
-    /// should, and the masking leaves names readable: half of `'O'Brien'` after a syntax error, or `Mary` in
-    /// `name = Mary`, which is a column then. Class 42 has the errors of reading a statement and of looking up its
-    /// names, so a code of it hides the statement unless it stands here.
+    /// How much of the statement meant something to the server. Where it didn't look, a value can stand where a name should,
+    /// and the masking leaves names readable: half of `'O'Brien'` after a syntax error, or `Mary` in `name = Mary`, which
+    /// is a column then. Class 42 has the errors of reading a statement and of looking up its names, so a code of it hides
+    /// the statement unless it stands here.
     /// https://www.postgresql.org/docs/current/errcodes-appendix.html
-    fn is_understood(&self) -> bool {
-        let says = |end: &str| self.message.as_deref().is_some_and(|message| message.ends_with(end));
-        match self.sql_state.as_str() {
+    fn looked_up(&self) -> LookedUp<'_> {
+        let message = self.message.as_deref().unwrap_or_default();
+        let knew_every_name = match self.sql_state.as_str() {
             // The login lacks a right.
             "42501" => true,
             // Two types don't fit together. But `Smith (2)` without its quotes is a function that doesn't exist, and the
             // server has one code for both.
-            "42883" => self.message.as_deref().is_some_and(|message| message.starts_with("operator does not exist")),
-            // Mostly a table is missing. But without its quotes, `mary.smith@example.com` is a column of the table
-            // `mary`, and the server has one code for both.
-            "42P01" => says("does not exist"),
+            "42883" => message.starts_with("operator does not exist"),
+            // The server looks for the tables before it looks at any column. It has the same code for
+            // `mary.smith@example.com` without its quotes, which is a column of the table `mary`.
+            "42P01" => {
+                let missing =
+                    message.strip_prefix("relation \"").and_then(|rest| rest.strip_suffix("\" does not exist"));
+                return missing.map_or(LookedUp::Nothing, |table| LookedUp::Only { table });
+            }
             // Somebody changed a table under a prepared statement. A name of four parts, such as `www.shop.example.com`
             // without its quotes, has the same code.
-            "0A000" => says("cached plan must not change result type"),
+            "0A000" => message.ends_with("cached plan must not change result type"),
             // The transaction had failed before, or there is no such schema. Nobody looked up the other names.
             "25P02" | "3F000" => false,
             code => !code.starts_with("42"),
-        }
+        };
+        if knew_every_name { LookedUp::EveryName } else { LookedUp::Nothing }
     }
 }
 

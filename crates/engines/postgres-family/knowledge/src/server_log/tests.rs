@@ -566,6 +566,18 @@ fn a_statement_that_the_server_did_not_understand_is_left_out_and_the_failure_sa
         ("0A000", "cross-database references are not implemented: a.b.c.d", "SELECT a.b.c.d", None),
         ("0A000", "cached plan must not change result type", "SELECT 7 FROM people", Some("SELECT ? FROM people")),
         ("42P01", "relation \"people\" does not exist", "SELECT 7 FROM people", Some("SELECT ? FROM people")),
+        (
+            "42P01",
+            "relation \"people\" does not exist",
+            "SELECT p.age, lower(x) FROM People AS p WHERE name = Mary AND \"Full Name\" = 'Jones' GROUP BY 1",
+            Some("SELECT ?.?, ?(?) FROM People AS ? WHERE ? = ? AND ? = '?' GROUP BY ?"),
+        ),
+        (
+            "42P01",
+            "relation \"hr.Staff\" does not exist",
+            "UPDATE hr.\"Staff\" SET a = Mary",
+            Some("UPDATE hr.\"Staff\" SET ? = ?"),
+        ),
         ("42501", "permission denied for table people", "SELECT 7 FROM people", Some("SELECT ? FROM people")),
         ("42883", "function canary(integer) does not exist", "SELECT 7 FROM people WHERE name = Canary (2)", None),
         ("42883", "a missing operator in another language", "SELECT 7 FROM people", None),
