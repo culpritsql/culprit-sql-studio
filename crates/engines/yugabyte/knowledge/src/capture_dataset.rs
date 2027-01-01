@@ -1,5 +1,5 @@
 //! What only YugabyteDB's captures hold.
-use crate::evidence::YugabyteFact;
+use crate::{evidence::YugabyteFact, reads::every_read};
 use culprit_model::Result;
 use culprit_protocol::{
     CollectionStop, CollectionSubject, RetainedPointFamily, TelemetryStream,
@@ -9,35 +9,46 @@ use culprit_protocol::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
-#[serde(rename_all = "kebab-case")]
-#[ts(rename = "YugabyteDataset")]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
-pub enum YugabyteCaptureDataset {
-    /// Who worked on one node while something went wrong there.
-    NodeWork,
+macro_rules! declare_datasets {
+    (
+        poll { $($poll:tt)* }
+        shared { $($shared:tt)* }
+        own { $($own:ident = $own_read:ty => $own_fact:ident($own_row:ty);)* }
+        asked { $($asked:ident = $asked_read:ty => $asked_fact:ident($asked_row:ty);)* }
+    ) => {
+        /// The datasets that only YugabyteDB has, from the table of its reads.
+        #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+        #[serde(rename_all = "kebab-case")]
+        #[ts(rename = "YugabyteDataset")]
+        #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
+        pub enum YugabyteCaptureDataset { $($own,)* $($asked,)* }
+    };
 }
+every_read! { declare_datasets }
 
 impl<Read> OwnDatasets for YugabyteFact<Read> {
     fn streams(_: YugabyteCaptureDataset) -> &'static [TelemetryStream] {
         &[TelemetryStream::OperationalSamples]
     }
 
-    /// It's read only for an incident.
-    fn validate_plain_subject(_: YugabyteCaptureDataset, _: &CollectionSubject) -> Result<()> {
-        Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
+    /// An answer is read only for an incident.
+    fn validate_plain_subject(dataset: YugabyteCaptureDataset, subject: &CollectionSubject) -> Result<()> {
+        if dataset.answers_a_question() {
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
+        }
+        subject.require_database()
     }
 
-    fn permits_plain_capture(_: YugabyteCaptureDataset) -> bool {
-        false
+    fn permits_plain_capture(dataset: YugabyteCaptureDataset) -> bool {
+        !dataset.answers_a_question()
     }
 
     fn retained_point_family(_: YugabyteCaptureDataset) -> Option<RetainedPointFamily> {
         None
     }
 
-    fn repeats_every(_: YugabyteCaptureDataset) -> Option<u32> {
-        None
+    fn repeats_every(dataset: YugabyteCaptureDataset) -> Option<u32> {
+        dataset.read().declared.repeats.seconds()
     }
 
     fn admits_incident_original(_: YugabyteCaptureDataset) -> bool {
@@ -52,12 +63,13 @@ impl<Read> OwnDatasets for YugabyteFact<Read> {
         false
     }
 
-    /// The answer records its question. A capture that recorded nothing has no place.
+    /// The answer records its question, so one that recorded nothing has no place. A list records the node that it asked, and
+    /// the host's own rules look at that.
     fn place_fits<Host: From<YugabyteCaptureDataset> + PartialEq>(
-        _: YugabyteCaptureDataset,
+        dataset: YugabyteCaptureDataset,
         _: &impl CollectionSource,
         read: ReadHeader<'_, Host>,
     ) -> Option<bool> {
-        read.is_bare.then_some(false)
+        (dataset.answers_a_question() && read.is_bare).then_some(false)
     }
 }

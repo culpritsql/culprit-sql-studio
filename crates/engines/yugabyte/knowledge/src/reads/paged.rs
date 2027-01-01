@@ -1,31 +1,31 @@
 //! YSQL page selection, bounded decoding, and final identity evidence on one admitted source.
-use super::approval::Approval;
-use super::native::{
-    self,
-    metadata::{self, Metadata},
-    schema, statements as counters,
+use super::{
+    approval::Approval,
+    declaration::{Asked, Form, FormedRead, ListRead, Whose, WithoutRows},
+    members,
+    native::{
+        self,
+        metadata::{self, Metadata},
+        statements as counters,
+    },
 };
-use super::recipes::{Registration, Route, TELEMETRY};
-use super::{history, members};
 use crate::{
-    catalog_scan::OriginalRelation,
     family::{
         catalog::{Withheld, withheld_sql},
         statement_history::{StatementMemory, StatementRead},
         statement_texts,
     },
-    paged_capture::{PageHeader, PageRead as Recipe, PageRow},
+    paged_capture::{PageHeader, PageRead, PageRow},
     probe::Probe,
-    statements::{RELATION_COLUMNS_SQL, TRUSTED_EXTENSION_FUNCTION_SQL},
 };
-use culprit_check_kit::statement_changes::{CounterEpoch, MAX_LISTED, StatementRecord, listed_within};
+use culprit_check_kit::statement_changes::{CounterEpoch, StatementRecord, listed_within};
 use culprit_model::{
-    Engine, MeasurementScope, Result,
+    Engine, GrammarProfile, MeasurementScope, Result,
     coverage::{HiddenRows, OtherMembers, SourcePart, UnreadAnswer, WhyPartial},
     error::{DeclaredRight, Held},
 };
 use culprit_protocol::{
-    CatalogDefinitionKind, CollectionBudget, CollectionStop, NativeReadContext, SnapshotRecheck, SnapshotScope,
+    CollectionBudget, CollectionStop, NativeReadContext, SnapshotRecheck, SnapshotScope,
     query_definitions::seen::SeenStatements,
     text_query::{ArrayParameter, NoticeRead, Row, left_out_rows},
 };
@@ -38,130 +38,108 @@ pub struct EarlierStatements {
     statements: Arc<StatementMemory>,
 }
 
-/// Every node keeps its own statements, and only the most expensive ones of a full node fit into a capture. The session's
-/// own setup, two three-query identity bounds, the extension's form and columns, a survey and one read of the counters.
-///
-/// On a node of 2026.1 with 4,800 statements, a read costs 0.5 s of CPU, and most of that is the new session. The longest of
-/// its statements took 0.22 s.
-pub(super) const STATEMENTS_LIMIT: CollectionBudget =
-    CollectionBudget { max_snapshot_rows: MAX_LISTED, max_queries: 11, ..TELEMETRY };
+/// How the pages of a read are written and read.
+#[derive(Clone, Copy)]
+pub enum Pages {
+    /// Every node keeps its own statements, and a full one has more than a capture. The rows share a record with others.
+    Counters,
+    Definitions,
+    List(List),
+}
 
-/// The session's own setup, two three-query identity bounds, and one list. A database with more tables or indexes than this
-/// keeps those with the lowest OIDs, and the capture says how many there are.
-///
-/// On a node of 2026.1, the session and its two questions who the server is cost 0.3 s of CPU, and 2,000 tables with 6,000
-/// indexes 0.1 s more for the tables and 0.3 s for the indexes. Such a list took up to 0.5 s of the second that it may
-/// take. With many more, it runs out of its time and the read fails, because a set that is joined has no first rows.
-pub(super) const CATALOG_LIMIT: CollectionBudget =
-    CollectionBudget { max_snapshot_rows: 10_000, max_queries: 8, ..TELEMETRY };
+/// A [`ListRead`] without its type.
+#[derive(Clone, Copy)]
+pub struct List {
+    whose: Whose,
+    pub(super) without_rows: WithoutRows,
+    all_rows: Option<fn(&Row) -> Result<u64>>,
+    sql: fn(&Asked<'_>) -> Result<String>,
+    parameter: fn() -> Option<ArrayParameter>,
+    decode: fn(&Row, &Asked<'_>) -> Result<PageRow>,
+}
 
-/// The list of the indexes also says how often its node read each of them, which costs nothing that could be measured on a
-/// node of 2026.1 with 1,200 indexes. One more question says which other nodes count for themselves.
-pub(super) const INDEXES_LIMIT: CollectionBudget = CollectionBudget { max_queries: 9, ..CATALOG_LIMIT };
-
-/// Which node the read asked, and since when that one runs. Each node has its own statements and plans, so without its name
-/// they are nobody's. It has the same tables as every other node.
-fn execution(recipe: Recipe, before: &Metadata, after: &Metadata) -> Result<Option<NativeReadContext>> {
-    let node = before.completed_action_context(after);
-    match recipe {
-        Recipe::Statements | Recipe::Definitions | Recipe::Plans => {
-            node.map(Some).ok_or_else(|| CollectionStop::SourceUnavailable.error())
+impl List {
+    const fn of<Read: ListRead>() -> Self {
+        assert!(Read::RECIPE.sources.len() == 1, "a list has one source");
+        Self {
+            whose: Read::WHOSE,
+            without_rows: Read::WITHOUT_ROWS,
+            all_rows: Read::ALL_ROWS,
+            sql: Read::sql,
+            parameter: Read::parameter,
+            decode: |row, asked| Read::decode(row, asked).map(Into::into),
         }
-        Recipe::Schema(schema::Kind::Tables | schema::Kind::Indexes) => Ok(node),
-        Recipe::Schema(schema::Kind::Catalog(_) | schema::Kind::Settings) => Ok(None),
     }
 }
 
-/// How many rows of the node a read takes. Only statements share a record with others.
-fn row_limit(recipe: Recipe, budget: &CollectionBudget) -> usize {
-    let rows = if recipe == Recipe::Statements { listed_within(budget) } else { budget.max_snapshot_rows };
-    rows as usize
-}
+impl<Read: ListRead> FormedRead for Read {
+    const FORM: Form = Form::Pages(Pages::List(List::of::<Read>()));
 
-fn counts_statements(recipe: Recipe) -> bool {
-    matches!(recipe, Recipe::Statements | Recipe::Definitions)
-}
-
-/// Each node counts for itself how often it reads an index.
-fn counts_index_reads(recipe: Recipe) -> bool {
-    matches!(recipe, Recipe::Schema(schema::Kind::Indexes))
-}
-
-/// Whatever a node counts or is set to. The definitions are those of the whole database, whichever node lists them.
-fn is_about_one_node(recipe: Recipe) -> bool {
-    !matches!(recipe, Recipe::Schema(schema::Kind::Tables | schema::Kind::Catalog(_)))
-}
-
-/// The rights without which the node leaves something out of a list and says nothing.
-fn needs_of(recipe: Recipe) -> &'static [DeclaredRight] {
-    match recipe {
-        Recipe::Schema(schema::Kind::Catalog(CatalogDefinitionKind::Statistics)) => crate::family::rights::TABLES,
-        _ => &[],
-    }
-}
-
-/// The statement of the pages, and the questions that the read asks before it can write that statement.
-pub(super) fn statements(read: &Registration, server: &Probe) -> Result<Vec<String>> {
-    let Route::Snapshot(recipe) = read.route else { return Err(native::invalid()) };
-    let mut statements = vec![];
-    if !needs_of(recipe).is_empty() {
-        statements.push(withheld_sql());
-    }
-    if counts_index_reads(recipe) {
-        statements.push(members::sql());
-    }
-    let layout = if counts_statements(recipe) {
-        statements.extend([TRUSTED_EXTENSION_FUNCTION_SQL.into(), RELATION_COLUMNS_SQL.into()]);
-        Some(counters::Layout::known(server)?)
-    } else {
-        None
-    };
-    let grammar = culprit_yugabyte_portable::PROFILE.grammar();
-    if let Some(layout) = layout.as_ref().filter(|_| recipe == Recipe::Statements) {
-        statements.push(layout.survey(server, listed_within(&read.limit)));
-        let condition = layout.0.declared_condition()?;
-        statements.push(query(recipe, server, Some(layout), Some(&condition), &read.limit, grammar)?);
-    }
-    statements.push(query(recipe, server, layout.as_ref(), None, &read.limit, grammar)?);
-    if recipe == Recipe::Plans {
-        statements.push(history::TRACKED_SQL.into());
-    }
-    Ok(statements)
-}
-
-fn query(
-    recipe: Recipe,
-    probe: &Probe,
-    layout: Option<&counters::Layout>,
-    listed: Option<&str>,
-    budget: &CollectionBudget,
-    grammar: &culprit_model::GrammarProfile,
-) -> Result<String> {
-    // Between the survey and the read another statement can exceed it. It mustn't end a read that is full.
-    let limit = row_limit(recipe, budget) + usize::from(listed.is_none());
-    match recipe {
-        Recipe::Statements | Recipe::Definitions => layout.ok_or_else(native::invalid)?.query(
-            probe,
-            matches!(recipe, Recipe::Definitions),
-            listed,
-            limit,
-            budget.max_sql_bytes as usize,
-            grammar,
-        ),
-        Recipe::Schema(kind) => Ok(schema::query(kind, probe, limit)),
-        Recipe::Plans => native::plans::query(probe, limit, budget.max_plan_bytes as usize),
-    }
-}
-
-fn decode(recipe: Recipe, row: &Row, meta: &Metadata, budget: &CollectionBudget) -> Result<PageRow> {
-    match recipe {
-        Recipe::Schema(kind) => schema::decode(kind, row, meta),
-        Recipe::Plans => native::plans::decode(row, meta, budget.max_plan_bytes as usize).map(PageRow::RetainedPlan),
-        Recipe::Statements => {
-            // These rows share a record, see `PageCapture::decode`.
-            Err(native::invalid())
+    /// The statement of the list, and the questions that the capture asks around it.
+    fn statements(limit: &CollectionBudget, server: &Probe) -> Result<Vec<String>> {
+        let asked = Pages::List(List::of::<Read>()).asked(server, limit);
+        let mut statements = Vec::new();
+        statements.extend(hides_rows(Read::RECIPE.rights).then(withheld_sql));
+        statements.extend((Read::WHOSE == Whose::CountedByNode).then(members::sql));
+        statements.push(Read::sql(&asked)?);
+        if let WithoutRows::MaybeNotKept(kept) = Read::WITHOUT_ROWS {
+            statements.push(kept.sql.into());
         }
-        Recipe::Definitions => counters::definition(row, meta).map(PageRow::StatementDefinition),
+        Ok(statements)
+    }
+}
+
+/// Without one of these rights the node leaves something out of a list and says nothing.
+fn hides_rows(rights: &[DeclaredRight]) -> bool {
+    rights.iter().any(|right| right.every_row.is_some())
+}
+
+impl Pages {
+    pub(crate) fn whose(self) -> Whose {
+        match self {
+            Self::Counters | Self::Definitions => Whose::Node,
+            Self::List(list) => list.whose,
+        }
+    }
+
+    fn is_about_statements(self) -> bool {
+        matches!(self, Self::Counters | Self::Definitions)
+    }
+
+    /// Which node the read asked, and since when that one runs.
+    fn execution(self, before: &Metadata, after: &Metadata) -> Result<Option<NativeReadContext>> {
+        let node = || before.completed_action_context(after);
+        match self.whose() {
+            Whose::Node => node().map(Some).ok_or_else(|| CollectionStop::SourceUnavailable.error()),
+            Whose::CountedByNode | Whose::KnownToNode => Ok(node()),
+            Whose::SetOnNode | Whose::Database => Ok(None),
+        }
+    }
+
+    /// How many rows of the node a read takes. Only statements share a record with others.
+    fn row_limit(self, budget: &CollectionBudget) -> usize {
+        let rows = if matches!(self, Self::Counters) { listed_within(budget) } else { budget.max_snapshot_rows };
+        rows as usize
+    }
+
+    /// One row more than a list takes says that there are more.
+    fn asked<'a>(self, server: &'a Probe, budget: &'a CollectionBudget) -> Asked<'a> {
+        Asked { server, budget, rows: self.row_limit(budget) + 1 }
+    }
+
+    /// `listed` is the condition for a place in the read, if the node has more statements than it lists. Between the survey
+    /// and the read another statement can exceed it, and that mustn't end a read that is full.
+    pub(super) fn of_statements(
+        self,
+        layout: &counters::Layout,
+        server: &Probe,
+        listed: Option<&str>,
+        budget: &CollectionBudget,
+        grammar: &GrammarProfile,
+    ) -> Result<String> {
+        let rows = self.row_limit(budget) + usize::from(listed.is_none());
+        let definitions = matches!(self, Self::Definitions);
+        layout.query(server, definitions, listed, rows, budget.max_sql_bytes as usize, grammar)
     }
 }
 
@@ -183,7 +161,7 @@ pub struct PageCapture {
     host: String,
     port: u16,
     owner: Engine,
-    recipe: Recipe,
+    read: PageRead,
     budget: CollectionBudget,
     baseline: Option<Baseline>,
     rows_read: usize,
@@ -200,12 +178,12 @@ pub struct PageCapture {
     complete: bool,
 }
 impl PageCapture {
-    pub fn new(host: String, port: u16, owner: Engine, recipe: Recipe, budget: CollectionBudget) -> Self {
+    pub fn new(host: String, port: u16, owner: Engine, read: PageRead, budget: CollectionBudget) -> Self {
         Self {
             host,
             port,
             owner,
-            recipe,
+            read,
             budget,
             baseline: None,
             rows_read: 0,
@@ -225,8 +203,10 @@ impl PageCapture {
 
     /// What the node may have left out of this list for want of a right.
     async fn hidden(&self, reader: &mut impl NoticeRead) -> Option<HiddenRows> {
-        let needs = needs_of(self.recipe);
-        needs.iter().find_map(|need| need.every_row)?;
+        let needs = self.read.read.declared.rights;
+        if !hides_rows(needs) {
+            return None;
+        }
         let told = Withheld::read(move |sql, limit| async move { reader.query(&sql, limit).await }).await;
         HiddenRows::of(needs, &[], |right| told.as_ref().map_or(Held::NotKnown, |told| told.held(right)))
     }
@@ -238,16 +218,17 @@ impl PageCapture {
         approval.ensure_active()?;
         let meta = metadata::read(reader, &self.host, self.port).await?;
         approval.admit(reader, &meta)?;
-        if is_about_one_node(self.recipe) {
+        let pages = self.read.pages;
+        if pages.whose().needs_the_name() {
             meta.named()?;
         }
-        let layout = if counts_statements(self.recipe) {
+        let layout = if pages.is_about_statements() {
             Some(counters::Layout::read(reader, &meta, self.owner.spec()).await?)
         } else {
             None
         };
         let selection = match &layout {
-            Some(layout) if self.recipe == Recipe::Statements => {
+            Some(layout) if matches!(pages, Pages::Counters) => {
                 layout.selection(reader, &meta.probe, listed_within(&self.budget)).await?
             }
             _ => None,
@@ -257,9 +238,9 @@ impl PageCapture {
             return Err(CollectionStop::SourceUnavailable.error());
         }
         let description = PageHeader {
-            read: self.recipe,
+            read: self.read,
             target: meta.database.clone(),
-            execution: execution(self.recipe, &meta, &meta)?,
+            execution: pages.execution(&meta, &meta)?,
             node: meta.node.clone(),
             database_oid: meta.probe.oid,
             version: meta.probe.version.clone(),
@@ -268,12 +249,12 @@ impl PageCapture {
             max_sql_bytes: self.budget.max_sql_bytes as usize,
         };
 
-        if counts_index_reads(self.recipe) {
-            self.others = Some(members::read(reader, &meta.node, |node| self.recipe.source_on(node)).await?);
+        if pages.whose() == Whose::CountedByNode {
+            self.others = Some(members::read(reader, &meta.node, |node| self.read.source_on(node)).await?);
         }
 
         let (listed, surveyed) = selection.map(|chosen| (chosen.condition, chosen.all)).unzip();
-        self.statements = layout.as_ref().filter(|_| self.recipe == Recipe::Statements).map(|layout| {
+        self.statements = layout.as_ref().filter(|_| matches!(pages, Pages::Counters)).map(|layout| {
             let earlier = self.earlier.as_ref().filter(|earlier| {
                 earlier.metadata.same_statement_counters(&meta) && earlier.columns == layout.0.columns
             });
@@ -286,29 +267,26 @@ impl PageCapture {
 
     pub fn request(&self) -> Result<PageQuery> {
         let before = self.baseline.as_ref().ok_or_else(native::invalid)?;
-        let sql = query(
-            self.recipe,
-            &before.metadata.probe,
-            before.layout.as_ref(),
-            before.listed.as_deref(),
-            &self.budget,
-            self.owner.grammar(),
-        )?;
-        let parameter = matches!(self.recipe, Recipe::Schema(schema::Kind::Settings)).then(|| {
-            let names = crate::settings::READ.names();
-            ArrayParameter::Text(names.map(str::to_owned).collect())
-        });
-        Ok(PageQuery { sql, parameter, limit: row_limit(self.recipe, &self.budget) + 1 })
+        let (pages, budget, server) = (self.read.pages, &self.budget, &before.metadata.probe);
+        let (sql, parameter) = match pages {
+            Pages::List(list) => ((list.sql)(&pages.asked(server, budget))?, (list.parameter)()),
+            Pages::Counters | Pages::Definitions => {
+                let layout = before.layout.as_ref().ok_or_else(native::invalid)?;
+                let listed = before.listed.as_deref();
+                (pages.of_statements(layout, server, listed, budget, self.owner.grammar())?, None)
+            }
+        };
+        Ok(PageQuery { sql, parameter, limit: pages.row_limit(budget) + 1 })
     }
 
     /// The records of these rows. `last` says that no more rows follow.
     pub fn decode(&mut self, rows: &[Row], last: bool) -> Result<Vec<PageRow>> {
         let before = self.baseline.as_ref().ok_or_else(native::invalid)?;
         self.rows_read += rows.len();
-        if matches!(self.recipe, Recipe::Schema(schema::Kind::Tables | schema::Kind::Indexes))
+        if let Pages::List(List { all_rows: Some(all_rows), .. }) = self.read.pages
             && self.all_rows.is_none()
         {
-            self.all_rows = rows.first().map(OriginalRelation::all_rows).transpose()?;
+            self.all_rows = rows.first().map(all_rows).transpose()?;
         }
         if let Some(read) = &mut self.statements {
             let layout = before.layout.as_ref().ok_or_else(native::invalid)?;
@@ -323,7 +301,15 @@ impl PageCapture {
             });
             return Ok(rows.collect());
         }
-        rows.iter().map(|row| decode(self.recipe, row, &before.metadata, &self.budget)).collect()
+        let pages = self.read.pages;
+        let asked = pages.asked(&before.metadata.probe, &self.budget);
+        let decode = |row| match pages {
+            Pages::List(list) => (list.decode)(row, &asked),
+            Pages::Definitions => counters::definition(row, &before.metadata).map(PageRow::StatementDefinition),
+            // These rows share a record, and their read has one from `describe` on.
+            Pages::Counters => Err(native::invalid()),
+        };
+        rows.iter().map(decode).collect()
     }
 
     /// The SQL that sessions have shown of the statements that lead this read. The caller asks after the last rows.
@@ -342,16 +328,19 @@ impl PageCapture {
         let before = self.baseline.as_ref().ok_or_else(native::invalid)?;
         let after = metadata::read(reader, &self.host, self.port).await?;
         approval.complete_read(reader, &before.metadata, &after)?;
-        let cut = left_out_rows(self.rows_read, row_limit(self.recipe, &self.budget));
+        let cut = left_out_rows(self.rows_read, self.read.pages.row_limit(&self.budget));
         let unchanged = before.metadata.same_source(&after);
         let hidden = self.hidden(reader).await;
-        if self.recipe == Recipe::Plans && self.rows_read == 0 && history::keeps_no_plans(reader).await? {
-            return Err(history::not_kept().into_error());
+        if let Pages::List(List { without_rows: WithoutRows::MaybeNotKept(kept), .. }) = self.read.pages
+            && self.rows_read == 0
+            && kept.keeps_none(reader).await?
+        {
+            return Err((kept.refusal)().into_error());
         }
         let complete = reader.notices() == before.notices;
         self.complete = unchanged && complete && !cut;
         // If something else answers at the end, the host drops the read with all its rows.
-        let execution = if unchanged { execution(self.recipe, &before.metadata, &after)? } else { None };
+        let execution = if unchanged { self.read.pages.execution(&before.metadata, &after)? } else { None };
         Ok(SnapshotRecheck {
             unchanged,
             observed_until: after.probe.identity.now,
@@ -359,7 +348,7 @@ impl PageCapture {
             execution: execution.map(Box::new),
             scopes: vec![
                 SnapshotScope::Available {
-                    source: self.recipe.source().into(),
+                    source: self.read.source().into(),
                     failure: None,
                     unread_counts: Vec::new(),
                     part: cut

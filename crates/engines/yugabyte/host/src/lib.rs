@@ -13,8 +13,8 @@ use std::future::Future;
 /// Native inputs used by the projection and by this host. Test drivers stay with the provider.
 pub mod native {
     pub use culprit_yugabyte_provider::{
-        NodeWorkReader, ProgressReader, ReadApproval, YugabytePlan, YugabyteProvider, component_version, recipes,
-        safety, sources,
+        NodeWorkReader, ProgressReader, ReadApproval, YugabytePlan, YugabyteProvider, component_version, safety,
+        sources,
     };
 }
 
@@ -39,7 +39,7 @@ impl EngineProvider for YugabyteHost {
     type ScanBudget = ();
 
     const ID: EngineId = culprit_yugabyte_knowledge::ID;
-    const READS: DeclaredReads = native::recipes::DECLARED_READS;
+    const READS: DeclaredReads = culprit_yugabyte_knowledge::reads::DECLARED_READS;
 
     fn collector_version() -> ComponentVersion {
         native::component_version()

@@ -5,100 +5,96 @@ use crate::yugabyte::builtin_safety;
 use crate::yugabyte::captures::{self, YugabytePageBinding};
 use culprit_core::telemetry::*;
 use culprit_model::error::{Error, ErrorCode, Result};
-use culprit_protocol::recipes::RecipeSubject;
 use culprit_read::{FrozenSource, SnapshotSource};
 
-use culprit_yugabyte_host::native::{
-    ReadApproval, YugabyteProvider,
-    recipes::{REGISTRATIONS, Registration, Route},
-};
+use culprit_yugabyte_host::native::{ReadApproval, YugabyteProvider};
+use culprit_yugabyte_knowledge::reads::{Collection, Form, READS, Read};
 
-fn collection(route: Route) -> TelemetryCollection {
-    match route {
-        Route::Activity => TelemetryCollection::Activity,
-        Route::MaintenanceProgress => TelemetryCollection::Snapshot(SnapshotDataset::MaintenanceProgress),
-        Route::NodeWork => TelemetryCollection::Snapshot(captures::NODE_WORK_DATASET),
-        Route::Operational => TelemetryCollection::Snapshot(SnapshotDataset::Operational),
-        Route::Snapshot(recipe) => TelemetryCollection::Snapshot(recipe.dataset()),
+fn collection(read: &Read) -> TelemetryCollection {
+    match read.collection {
+        Collection::Activity => TelemetryCollection::Activity,
+        Collection::Dataset(dataset) => TelemetryCollection::Snapshot(dataset.map_native(NativeDataset::Yugabyte)),
     }
 }
-fn selector(route: Route) -> RecipeSelector {
-    match route {
-        Route::MaintenanceProgress => RecipeSelector::Focused(FocusedRecipeKind::MaintenanceProgress),
-        Route::NodeWork => captures::NODE_WORK.selector(),
-        _ => RecipeSelector::Collection(collection(route)),
+pub(super) fn selector(read: &Read) -> RecipeSelector {
+    match read.form {
+        Form::MaintenanceProgress => RecipeSelector::Focused(FocusedRecipeKind::MaintenanceProgress),
+        Form::NodeWork => captures::NODE_WORK.selector(),
+        _ => RecipeSelector::Collection(collection(read)),
     }
 }
-fn open_route(
-    route: Route,
+fn open_read(
+    read: &'static Read,
     driver: &YugabyteProvider,
     request: &CollectionRequest,
     approval: ReadApproval,
 ) -> Result<Box<TelemetrySource>> {
     let budget = &request.budget;
-    match route {
-        Route::Activity => {
+    match read.form {
+        Form::Activity => {
             let native = Box::new(driver.read_activity(budget, approval));
             Ok(Box::new(FrozenSource::bind(native, captures::bind_yugabyte_activity, request)?))
         }
         // Only somebody who looks at a statement asks for its progress.
-        Route::MaintenanceProgress if approval.is_given() => Err(unsupported()),
-        Route::MaintenanceProgress => {
+        Form::MaintenanceProgress if approval.is_given() => Err(unsupported()),
+        Form::MaintenanceProgress => {
             let origin = captures::yugabyte_progress_origin(request)?;
             let native = Box::new(driver.read_progress(origin.into_owned(), budget));
             Ok(Box::new(FrozenSource::bind(native, captures::bind_yugabyte_progress, request)?))
         }
-        Route::NodeWork => {
+        Form::NodeWork => {
             let native = driver.read_node_work(captures::node_work_request(request)?, budget, approval);
             Ok(Box::new(FrozenSource::bind(Box::new(native), captures::bind_yugabyte_node_work, request)?))
         }
-        Route::Operational => {
+        Form::Operational => {
             let native = driver.read_operational(budget, approval);
             Ok(Box::new(SnapshotSource::new(native, captures::YugabyteOperationalBinding, request)?))
         }
-        Route::Snapshot(recipe) => {
-            let native = driver.read_page_stream(recipe, budget, approval);
+        Form::Pages(_) => {
+            let pages = read.in_pages().ok_or_else(unsupported)?;
+            let native = driver.read_page_stream(pages, budget, approval);
             Ok(Box::new(SnapshotSource::new(native, YugabytePageBinding, request)?))
         }
     }
 }
 
-fn bind_descriptor(registration: &Registration) -> RecipeDescriptor {
+fn bind_descriptor(read: &Read) -> RecipeDescriptor {
+    let declared = &read.declared;
     RecipeDescriptor {
-        id: registration.id.into(),
-        version: registration.version,
+        id: declared.id.into(),
+        version: declared.version,
         late_by_seconds: 0,
-        purpose: registration.purpose,
-        selector: selector(registration.route),
-        subjects: vec![RecipeSubject::Database],
-        budget: registration.limit.clone(),
-        admission: RecipeAdmission::builtin(builtin_safety::policy(registration, selector(registration.route))),
+        purpose: declared.purpose,
+        selector: selector(read),
+        subjects: declared.subjects.to_vec(),
+        budget: declared.limit.clone(),
+        admission: RecipeAdmission::builtin(builtin_safety::policy(declared, selector(read))),
         keeps_seconds: None,
         uses: None,
     }
 }
-fn accepts(registration: &Registration, request: &CollectionRequest) -> bool {
-    selector(registration.route).matches(request) && RecipeSubject::Database.accepts(&request.subject)
+fn accepts(read: &Read, request: &CollectionRequest) -> bool {
+    selector(read).matches(request) && read.declared.subjects.iter().any(|subject| subject.accepts(&request.subject))
 }
-fn bounded_request(registration: &Registration, request: &CollectionRequest) -> CollectionRequest {
-    request.within(&registration.limit)
+fn bounded_request(read: &Read, request: &CollectionRequest) -> CollectionRequest {
+    request.within(&read.declared.limit)
 }
 
 pub(super) fn declarations() -> Vec<RecipeDescriptor> {
-    REGISTRATIONS.iter().map(bind_descriptor).collect()
+    READS.iter().copied().map(bind_descriptor).collect()
 }
 
-fn registered(request: &CollectionRequest) -> Result<&'static Registration> {
+fn registered(request: &CollectionRequest) -> Result<&'static Read> {
     request.validate()?;
     request.subject.require_database()?;
-    REGISTRATIONS.iter().find(|registration| accepts(registration, request)).ok_or_else(unsupported)
+    READS.iter().copied().find(|read| accepts(read, request)).ok_or_else(unsupported)
 }
 
 pub(super) fn open(driver: &YugabyteProvider, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
-    let registration = registered(request)?;
-    let bounded = bounded_request(registration, request);
+    let read = registered(request)?;
+    let bounded = bounded_request(read, request);
     bounded.budget.validate()?;
-    open_route(registration.route, driver, &bounded, ReadApproval::default())
+    open_read(read, driver, &bounded, ReadApproval::default())
 }
 
 /// A read that the collector starts on its own. It binds the node that it finds to its approval before it reads there.
@@ -107,13 +103,13 @@ pub(super) fn open_approved(
     request: &CollectionRequest,
     profile: &SourceProfileAdmission,
 ) -> Result<Box<TelemetrySource>> {
-    let registration = registered(request)?;
-    if bounded_request(registration, request).budget != request.budget {
+    let read = registered(request)?;
+    if bounded_request(read, request).budget != request.budget {
         return Err(unsupported());
     }
     let releases = profile.builtin_policy().map(builtin_safety::approved_releases).transpose()?;
     let approval = ReadApproval::new(profile.open_guard(request)?, releases);
-    open_route(registration.route, driver, request, approval)
+    open_read(read, driver, request, approval)
 }
 
 fn unsupported() -> Error {
@@ -121,4 +117,4 @@ fn unsupported() -> Error {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

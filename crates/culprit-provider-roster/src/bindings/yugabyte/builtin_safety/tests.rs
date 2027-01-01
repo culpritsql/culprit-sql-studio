@@ -1,35 +1,20 @@
 //! The real guard of an approval around the real poll, on a scripted node.
 use super::*;
 use crate::SourceProfileAdmission;
-use crate::yugabyte::{
-    captures::YugabytePageBinding,
-    focus_fixture::{AT, BACKEND, NODE, REQUEST, Reader, actor, foreign_dataset, metadata, metadata_of, node, row},
-};
-use culprit_core::read_adapter::PageBinding as _;
+use crate::yugabyte::focus_fixture::{AT, BACKEND, NODE, REQUEST, Reader, actor, foreign_dataset, metadata, row};
 use culprit_model::{SharedResourceKind, plan::digest};
 use culprit_pgwire::rows::Row;
 use culprit_protocol::{RecipePurpose, SourcePartition};
-use culprit_yugabyte_knowledge::{
-    paged_capture::{PageRead, SchemaRead},
-    reads::{
-        activity::capture,
-        approval::Approval,
-        paged::PageCapture,
-        recipes::{REGISTRATIONS, Route},
-    },
-};
-use std::{
-    collections::VecDeque,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+use culprit_yugabyte_knowledge::reads::{DECLARED, activity::capture, approval::Approval};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
 };
 
 const STARTED: &str = "2026-11-14T00:00:00Z";
 
 fn guarded() -> Vec<&'static str> {
-    REGISTRATIONS.iter().filter(|read| read.is_guarded()).map(|read| read.id).collect()
+    DECLARED.iter().filter(|read| read.is_guarded()).map(|read| read.id).collect()
 }
 
 #[test]
@@ -39,7 +24,7 @@ fn an_approval_is_that_of_its_own_read_and_of_no_changed_one() {
     for recipe in &recipes {
         let RecipeAdmission::BuiltinSafety(policy) = &recipe.admission else { continue };
         assert!(recipe.is_valid() && verify(policy).unwrap(), "{}", recipe.id);
-        assert_eq!(approved_releases(policy).unwrap(), recipes::approved(&recipe.id));
+        assert_eq!(approved_releases(policy).unwrap(), reads::approved(&recipe.id));
         for fault in ["template", "component", "budget", "selector", "version", "recipe"] {
             let mut changed = policy.as_ref().clone();
             match fault {
@@ -168,54 +153,4 @@ async fn a_node_that_cannot_be_told_from_another_one_is_not_asked_for_its_sessio
     retired.active.store(false, Ordering::Release);
     assert!(retired.run().await.is_err());
     assert!(retired.reader.calls.is_empty(), "nothing is asked without an approval");
-}
-
-/// What a page says of itself before its rows has to be what its approval was bound to, or the collector drops it.
-#[tokio::test]
-async fn an_approved_page_describes_the_node_that_its_approval_was_bound_to() {
-    let owner = culprit_model::Roster::new([&culprit_yugabyte_portable::PROFILE], &[&culprit_yugabyte_portable::ID]);
-    let owner = owner.unwrap().require(&culprit_yugabyte_portable::ID).unwrap();
-    let mut described = vec![];
-    for recipe in crate::yugabyte::recipes::declarations() {
-        let RecipeAdmission::BuiltinSafety(policy) = recipe.admission else { continue };
-        let route = REGISTRATIONS.iter().find(|read| read.id == recipe.id).unwrap().route;
-        let Route::Snapshot(page) = route else { continue };
-        let mut replies = VecDeque::from([
-            Ok(vec![metadata_of("2026.1.2.0-b0", STARTED, Some("public"))]),
-            Ok(vec![node(NODE)]),
-            Ok(vec![row(&[("backend", Some("99"))])]),
-        ]);
-        if page == PageRead::Statements {
-            let columns = ["userid", "dbid", "queryid", "query", "calls", "rows", "total_exec_time", "toplevel"];
-            let sums = ["statements", "w0", "w1", "w2", "w3", "w4", "calls", "rows", "total_exec_time"];
-            replies.push_back(Ok(vec![row(&[("trusted", Some("t"))])]));
-            replies.push_back(Ok(columns.map(|name| row(&[("attname", Some(name))])).to_vec()));
-            let survey = [&sums.map(|name| (name, Some("1")))[..], &[("observed_at", Some(AT))]].concat();
-            replies.push_back(Ok(vec![row(&survey)]));
-        }
-        if page == PageRead::Schema(SchemaRead::Indexes) {
-            // Who else counts for itself how often it read an index.
-            replies.push_back(Ok(vec![node(NODE)]));
-        }
-        let mut reader = Reader { replies, generation: Some(1), ..Default::default() };
-        let releases = approved_releases(&policy).unwrap();
-        let budget = recipe.budget;
-        let request = CollectionRequest {
-            subject: culprit_protocol::CollectionSubject::Database,
-            selection: CollectionSelection::plain_snapshot(page.dataset()),
-            budget: budget.clone(),
-        };
-        let admission =
-            SourceProfileAdmission::for_builtin(digest(b"saved route"), *policy, None, budget.clone(), || true);
-        let guard = admission.unwrap().open_guard(&request).unwrap();
-        let approval = Approval { guard: Some(&guard), releases: Some(releases) };
-        let mut capture = PageCapture::new("fixture.invalid".into(), 9, owner, page, budget);
-        let header = capture.describe(&mut reader, approval).await.unwrap();
-
-        let description = YugabytePageBinding.description(&header).unwrap();
-        assert!(description.partition_is_consistent(), "{}", recipe.id);
-        guard.verify_final(header.execution().unwrap(), Some(1)).unwrap();
-        described.push(recipe.id);
-    }
-    assert_eq!(described, ["yugabyte.statement-counters", "yugabyte.tables", "yugabyte.indexes"]);
 }

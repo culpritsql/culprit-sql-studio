@@ -25,7 +25,7 @@ from postgres_read_cost import BUSY, READER, Sessions, workload
 from read_cost import Planted, names, rows_with
 
 PACKAGE = "culprit-yugabyte-knowledge"
-RECORDS = read_cost.ROOT / "crates/engines/yugabyte/knowledge/src/reads/recipes/measured_cost"
+RECORDS = read_cost.ROOT / "crates/engines/yugabyte/knowledge/src/reads/measured_cost"
 HOME = "/home/yugabyte"
 # An incident asks this about a node: who kept its storage busy, or who had its memory when the system killed a process.
 NODE_WORK = "yugabyte.node-work"

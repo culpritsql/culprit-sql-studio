@@ -13,8 +13,8 @@ use culprit_read::{LastRead, NativeFrozenCapture};
 use culprit_yugabyte_knowledge::{
     family::activity_point::BackendPoint,
     reads::{
-        activity::{LastAnswer, capture},
-        recipes::Route,
+        Listed as _,
+        activity::{Activity, LastAnswer, capture},
     },
 };
 use std::sync::Arc;
@@ -49,7 +49,7 @@ impl ActivityReader {
         last: LastBlockers,
         seen: Option<Arc<dyn SeenStatements>>,
     ) -> Self {
-        let budget = budget.intersection(&Route::Activity.declared().limit);
+        let budget = Activity::DECLARED.bounded(budget);
         let (host, port) = (connector.host.clone(), connector.port);
         let io = approval.session(connector, budget.clone());
         Self { host, port, io, budget, approval, last, seen, observed: None }

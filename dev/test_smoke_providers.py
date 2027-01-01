@@ -1812,8 +1812,8 @@ class FilesInMemory(unittest.TestCase):
 
 class YugabyteReleases(unittest.TestCase):
     def test_every_release_that_the_statements_are_written_for_has_a_server_and_a_cluster_in_ci(self):
-        recipes = Path(smoke.ROOT) / "crates/engines/yugabyte/knowledge/src/reads/recipes.rs"
-        known = re.findall(r'Release \{ name: "([\d.]+)"', recipes.read_text(encoding="utf-8"))
+        servers = Path(smoke.ROOT) / "crates/engines/yugabyte/knowledge/src/reads/servers.rs"
+        known = re.findall(r'Release \{ name: "([\d.]+)"', servers.read_text(encoding="utf-8"))
         self.assertEqual(sorted(known), sorted(smoke.YUGABYTE_RELEASES.values()))
         self.assertEqual(list(smoke.YUGABYTE_CLUSTERS.values()), list(smoke.YUGABYTE_RELEASES))
         self.assertLessEqual({*smoke.YUGABYTE_RELEASES, *smoke.YUGABYTE_CLUSTERS}, fixtures_in_ci())
