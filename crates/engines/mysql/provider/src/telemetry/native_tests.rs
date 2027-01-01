@@ -20,7 +20,7 @@ use culprit_mysql_knowledge::{
     names,
     native_failures::error_log::MysqlErrorLogObservation,
     read_request::{BlockingRequest, CaptureSelection},
-    reads::{Flavor, FrozenRows, InstanceRead, RowsFrame, capture::blocking::bounded_budget},
+    reads::{Flavor, FrozenRows, InstanceRead, ReadRow, RowsFrame, capture::blocking::bounded_budget},
     session_memory::SessionMemoryObservation,
 };
 use culprit_protocol::{
@@ -1444,11 +1444,8 @@ async fn session_allocations_are_shared_bounded_and_context_only() {
     let captured = session_memory(captured.unwrap().0);
     assert!(queries <= budget.max_queries);
     assert!(!capture_metrics.unwrap().has_unconfirmed_work());
-    let participant = captured
-        .rows
-        .iter()
-        .find(|row| row.session.id == actor_id)
-        .expect("owned actor session was retained");
+    let participant =
+        captured.rows.iter().find(|row| row.session.id == actor_id).expect("owned actor session was retained");
     assert_eq!(participant.identity.id, participant.session.generation);
     assert_eq!(participant.identity.qualifiers["server_uuid"], server.native.id);
     assert!(participant.tracking_enabled);

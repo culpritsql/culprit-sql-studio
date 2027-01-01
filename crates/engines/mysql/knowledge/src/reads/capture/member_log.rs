@@ -60,12 +60,12 @@ impl DeclaredRecipe for MemberLog {
 
     #[cfg(any(test, feature = "native-test-support"))]
     fn recordings() -> Vec<crate::reads::Recording> {
-        vec![crate::reads::Recording::on("8.4.6")]
+        vec![crate::reads::Recording::in_trouble("8.4.6", "GroupMemberGone")]
     }
 
     #[cfg(any(test, feature = "native-test-support"))]
     fn saves() -> serde_json::Value {
-        serde_json::json!({})
+        serde_json::json!({ "address": "db-2:3306", "entries": [{ "event": "removed" }] })
     }
 }
 

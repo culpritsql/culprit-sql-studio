@@ -68,7 +68,7 @@ fn rows_belong_to_the_server_that_answers_before_and_after_them() {
     let [recording, _] = PreparedStatements::recordings().try_into().unwrap();
     let whole = || answers::<PreparedStatements>(&recording);
     let statements = whole().len();
-    assert_eq!(asked::<PreparedStatements>(whole(), 10).unwrap().rows.len(), 1);
+    assert_eq!(asked::<PreparedStatements>(whole(), 10).unwrap().rows.len(), 2);
     for (at, changed, value) in [
         (statements - 3, "version", "8.4.7".into()),
         (statements - 2, "server_uuid", "f54a461c-0001-4000-8000-000000000002".into()),

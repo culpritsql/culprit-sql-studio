@@ -59,7 +59,8 @@ async fn constructing_a_session_memory_capture_does_not_connect_or_run_setup() {
 #[tokio::test]
 async fn the_final_owner_check_uses_the_remaining_caller_allowance_after_owned_setup() {
     for limit in [24, 22] {
-        let limits = InstanceRead::SessionMemory.declared().bounded(&CollectionBudget { max_queries: limit, ..budget() });
+        let limits =
+            InstanceRead::SessionMemory.declared().bounded(&CollectionBudget { max_queries: limit, ..budget() });
         let mut reader = reader();
         reader.io = reader.io.with_query_budget(limits.max_queries, SESSION_SETUP_QUERIES).with_native_phases();
         let mut source = reader;

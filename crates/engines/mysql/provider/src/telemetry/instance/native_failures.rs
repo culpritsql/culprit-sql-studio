@@ -1,7 +1,5 @@
 use super::*;
-use crate::{
-    native::{error_log, local_context},
-};
+use crate::native::{error_log, local_context};
 type Reader<R> = InstanceReader<R, Point<NativeFailures>>;
 
 use crate::rows::Value;
@@ -15,8 +13,8 @@ use crate::{
 use culprit_mysql_knowledge::{
     native_failures::error_log::MysqlErrorLogObservation,
     reads::{
-        FrozenRows, Point, RowsFrame, acquire::native_failures::tests::frame, native::error_log::NativeFailures,
-        session::SESSION_SETUP_QUERIES,
+        FrozenRows, Point, ReadRow, RowsFrame, acquire::native_failures::tests::frame,
+        native::error_log::NativeFailures, session::SESSION_SETUP_QUERIES,
     },
 };
 use culprit_protocol::{CollectionReadFields, CollectionStop};
@@ -72,7 +70,8 @@ async fn constructing_a_native_failure_capture_does_not_connect_or_run_setup() {
 #[tokio::test]
 async fn final_verification_cannot_bypass_the_caller_budget_after_owned_setup() {
     for limit in [24, 17] {
-        let limits = InstanceRead::NativeFailures.declared().bounded(&CollectionBudget { max_queries: limit, ..budget() });
+        let limits =
+            InstanceRead::NativeFailures.declared().bounded(&CollectionBudget { max_queries: limit, ..budget() });
         let mut reader = reader(1);
         reader.io = reader.io.with_query_budget(limits.max_queries, SESSION_SETUP_QUERIES).with_native_phases();
         let mut source = reader;

@@ -34,12 +34,14 @@ impl DeclaredRecipe for Settings {
 
     #[cfg(any(test, feature = "native-test-support"))]
     fn recordings() -> Vec<crate::reads::Recording> {
-        vec![crate::reads::Recording::on("8.4.6"), crate::reads::Recording::on("11.8.9-MariaDB")]
+        let setting = |name: &str, value: &str| [("variable_name", name.into()), ("value", value.into())];
+        let settings = [setting("max_connections", "500"), setting("sort_buffer_size", "262144")];
+        crate::reads::Recording::of_both(|server| server.says("SHOW GLOBAL VARIABLES", settings.clone()))
     }
 
     #[cfg(any(test, feature = "native-test-support"))]
     fn saves() -> serde_json::Value {
-        serde_json::json!({})
+        serde_json::json!({ "name": "max_connections", "value_in_use": "500" })
     }
 }
 

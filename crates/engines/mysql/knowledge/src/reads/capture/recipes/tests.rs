@@ -274,9 +274,6 @@ impl Session {
         let clients = |applications| shape(sql) == shape(&client_waits::query(self.host.flavor(), applications));
         let without_list = self.host.in_get_lock && !self.host.late_list;
         let in_get_lock = |edge: Rec| edge.with_fields(&[("blocker_state", "User lock".into())]);
-        if let Some(rows) = recorded(sql) {
-            return Ok(rows);
-        }
         Ok(match sql {
             lock_capture::METADATA_INSTRUMENT_SQL if without_list => vec![named("enabled", "NO")],
             SHOW_GRANTS_SQL => grants::test_support::answer(if self.host.without_process {
@@ -429,6 +426,13 @@ impl Session {
             _ if sql.contains("AS lock_waiting_sessions") => {
                 vec![waiter().with_fields(&[("sessions", 1u64.into()), ("lock_waiting_sessions", 1u64.into())])]
             }
+            _ => recorded(sql, &self.now()).unwrap_or_else(|| self.usual(sql)),
+        })
+    }
+
+    /// What it answers if neither this test nor a read of the table says something else.
+    fn usual(&self, sql: &str) -> Vec<Rec> {
+        match sql {
             _ if sql.contains("FROM performance_schema.threads") => vec![waiter()],
             _ if sql.contains("FROM performance_schema.events_statements_histogram_by_digest")
                 || sql.contains("performance_schema.replication_group_member")
@@ -438,7 +442,7 @@ impl Session {
                 vec![]
             }
             _ => vec![self.point()],
-        })
+        }
     }
 
     /// The table can hold up to 1,048,576 digests. That's more than any read lists.

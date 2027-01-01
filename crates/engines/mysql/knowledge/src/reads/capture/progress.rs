@@ -64,12 +64,23 @@ impl DeclaredRecipe for CurrentRequest {
 
     #[cfg(any(test, feature = "native-test-support"))]
     fn recordings() -> Vec<crate::reads::Recording> {
-        vec![crate::reads::Recording::on("8.4.6")]
+        use crate::reads::{native::activity::test_support::consumers, session::Rec, testing::server::REQUEST_THREAD};
+        // Somebody has switched on the list of the stages.
+        let stages = [("name", "events_stages_current".into()), ("enabled", "YES".into())];
+        let switches = || consumers(true).into_iter().chain([Rec::from_values(stages.clone().into())]);
+        let stage = || test_support::stage(&[("thread_id", REQUEST_THREAD.into())]);
+        ["8.4.6", "11.8.9-MariaDB"]
+            .map(|version| {
+                crate::reads::Recording::in_trouble(version, "LongRequest")
+                    .gives(crate::activity::consumers_query(true), switches())
+                    .gives("FROM performance_schema.events_stages_current", [stage()])
+            })
+            .into()
     }
 
     #[cfg(any(test, feature = "native-test-support"))]
     fn saves() -> serde_json::Value {
-        serde_json::json!({})
+        serde_json::json!({ "stage": { "event": { "work_completed": "9007199254740993" } } })
     }
 }
 

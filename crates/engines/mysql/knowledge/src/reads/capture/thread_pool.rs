@@ -180,12 +180,12 @@ impl DeclaredRecipe for ThreadPool {
 
     #[cfg(any(test, feature = "native-test-support"))]
     fn recordings() -> Vec<crate::reads::Recording> {
-        vec![crate::reads::Recording::on("11.8.9-MariaDB")]
+        vec![crate::reads::Recording::in_trouble("11.8.9-MariaDB", "ThreadPoolGroupStalled")]
     }
 
     #[cfg(any(test, feature = "native-test-support"))]
     fn saves() -> serde_json::Value {
-        serde_json::json!({})
+        serde_json::json!({ "group": 1, "seen": { "query": "7001", "session": "43" } })
     }
 }
 

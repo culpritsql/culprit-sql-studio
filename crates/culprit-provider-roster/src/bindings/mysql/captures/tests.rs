@@ -1,6 +1,6 @@
 use super::{bind_mysql_activity_point, bind_mysql_frozen};
 use culprit_core::telemetry::{CollectionRequest, CollectionSelection, SourceObservation};
-use culprit_model::{SharedResourceIdentity, SourceState, StateSourceCoverage};
+use culprit_model::{SharedResourceIdentity, SourceState, StateSourceCoverage, coverage::SourcePart};
 use culprit_mysql_knowledge::{
     frozen_capture::{FrozenCapture, InstanceCapture},
     reads::{Flavor, FrozenRows, InstanceRead, RowsFrame, sources},
@@ -36,7 +36,7 @@ fn assert_partial_empty(capture: FrozenCapture, read: InstanceRead) -> StateSour
     source
 }
 
-/// A read of this server that found nothing and doesn't know whether that is all.
+/// A read of this server that found nothing before its limit ended it.
 fn empty<Row>(source: &str) -> RowsFrame<Row> {
     let owner = InstanceCapture {
         member: instance(),
@@ -44,7 +44,7 @@ fn empty<Row>(source: &str) -> RowsFrame<Row> {
         observed_from: "2020-01-01T00:00:00Z".into(),
         observed_until: "2020-01-01T00:00:01Z".into(),
     };
-    let coverage = StateSourceCoverage::observed(source.into(), 0, false);
+    let coverage = StateSourceCoverage::collected(source.into(), 0).with_part(Some(SourcePart::FirstRows { of: None }));
     RowsFrame { owner, coverage, rows: vec![] }
 }
 

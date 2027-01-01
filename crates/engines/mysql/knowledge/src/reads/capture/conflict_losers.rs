@@ -63,12 +63,15 @@ impl DeclaredRecipe for ConflictLosersRead {
 
     #[cfg(any(test, feature = "native-test-support"))]
     fn recordings() -> Vec<crate::reads::Recording> {
-        vec![crate::reads::Recording::on("8.4.6")]
+        vec![
+            crate::reads::Recording::in_trouble("8.4.6", "ReplicationMemberChange"),
+            crate::reads::Recording::in_trouble("11.8.9-MariaDB", "ReplicationMemberChange"),
+        ]
     }
 
     #[cfg(any(test, feature = "native-test-support"))]
     fn saves() -> serde_json::Value {
-        serde_json::json!({})
+        serde_json::json!({ "losers": [{ "login": "import", "host": "10.0.0.7" }] })
     }
 }
 

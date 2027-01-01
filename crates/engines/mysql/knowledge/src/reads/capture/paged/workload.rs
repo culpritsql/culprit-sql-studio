@@ -36,7 +36,7 @@ impl DeclaredRecipe for StatementCounters {
 
     #[cfg(any(test, feature = "native-test-support"))]
     fn saves() -> serde_json::Value {
-        serde_json::json!({})
+        serde_json::json!({ "key": { "kind": "errors" }, "total": { "kind": "integer", "value": "969" } })
     }
 }
 
@@ -68,7 +68,9 @@ impl DeclaredRecipe for StatementDefinitions {
 
     #[cfg(any(test, feature = "native-test-support"))]
     fn saves() -> serde_json::Value {
-        serde_json::json!({})
+        serde_json::json!({
+            "fact": { "kind": "statement", "data": { "identity": { "query_id": "0123456789abcdef0123456789abcdef" } } }
+        })
     }
 }
 

@@ -47,7 +47,7 @@ impl DeclaredRecipe for Galera {
 
     #[cfg(any(test, feature = "native-test-support"))]
     fn saves() -> serde_json::Value {
-        serde_json::json!({})
+        serde_json::json!({ "component_status": "Primary", "certification_failures": "459" })
     }
 }
 

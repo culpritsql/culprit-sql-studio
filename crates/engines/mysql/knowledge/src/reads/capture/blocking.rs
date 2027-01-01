@@ -43,6 +43,8 @@ use culprit_protocol::{
 mod edges;
 mod metadata_context;
 mod participants;
+#[cfg(any(test, feature = "native-test-support"))]
+mod test_support;
 #[cfg(test)]
 pub(super) mod tests;
 
@@ -69,12 +71,15 @@ impl DeclaredRecipe for WhoBlocks {
 
     #[cfg(any(test, feature = "native-test-support"))]
     fn recordings() -> Vec<crate::reads::Recording> {
-        vec![crate::reads::Recording::on("8.4.6")]
+        ["8.4.6", "11.8.9-MariaDB"].map(|version| test_support::a_queue_for_a_table(version, 300_000)).into()
     }
 
     #[cfg(any(test, feature = "native-test-support"))]
     fn saves() -> serde_json::Value {
-        serde_json::json!({})
+        serde_json::json!({
+            "transaction_age_ms": "300000",
+            "previous": { "text": { "text": "UPDATE shop.items SET price = ? WHERE name = '?'" } },
+        })
     }
 }
 
@@ -110,12 +115,12 @@ impl DeclaredRecipe for MetadataLocks {
 
     #[cfg(any(test, feature = "native-test-support"))]
     fn recordings() -> Vec<crate::reads::Recording> {
-        vec![crate::reads::Recording::on("8.4.6")]
+        ["8.4.6", "11.8.9-MariaDB"].map(|version| test_support::a_queue_for_a_table(version, 900_000)).into()
     }
 
     #[cfg(any(test, feature = "native-test-support"))]
     fn saves() -> serde_json::Value {
-        serde_json::json!({})
+        serde_json::json!({ "tickets": [{ "mode": "SHARED_WRITE", "status": "GRANTED", "owner_event_id": "8" }] })
     }
 }
 

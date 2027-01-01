@@ -60,12 +60,18 @@ impl DeclaredRecipe for Poll {
 
     #[cfg(any(test, feature = "native-test-support"))]
     fn recordings() -> Vec<crate::reads::Recording> {
-        vec![crate::reads::Recording::on("8.4.6")]
+        use native::activity::test_support::{in_transaction, polled, row, row_with};
+        let runs =
+            || row_with(1, "Query", true, &[("seconds", 12u64.into()), ("elapsed_ps", 12_000_000_000_000u64.into())]);
+        let left_open = || in_transaction(row(2, "Sleep", false), 421, 300_000, None);
+        crate::reads::Recording::of_both(|server| {
+            server.gives(" AS lock_waiting_sessions", polled(vec![runs(), left_open()]))
+        })
     }
 
     #[cfg(any(test, feature = "native-test-support"))]
     fn saves() -> serde_json::Value {
-        serde_json::json!({})
+        serde_json::json!({ "elapsed_ms": "12000", "state": "executing" })
     }
 }
 

@@ -50,7 +50,7 @@ impl DeclaredRecipe for GroupReplication {
 
     #[cfg(any(test, feature = "native-test-support"))]
     fn saves() -> serde_json::Value {
-        serde_json::json!({})
+        serde_json::json!({ "view_id": "view-1", "local_rollback": "459" })
     }
 }
 

@@ -38,12 +38,16 @@ impl DeclaredRecipe for SessionMemory {
 
     #[cfg(any(test, feature = "native-test-support"))]
     fn recordings() -> Vec<crate::reads::Recording> {
-        vec![crate::reads::Recording::on("8.4.6")]
+        use tests::{event_row, thread_row};
+        let sessions = [(120, 75), (121, 76)]
+            .map(|(thread, session)| thread_row(thread, Value::UInt(session), true, Value::UInt(64 * 1024 * 1024)));
+        let running = event_row(120, 7, Value::Null, Value::UInt(9_000), false);
+        vec![crate::reads::Recording::on("8.4.6").gives(" AS high_water_bytes", sessions).gives(EVENT_QUERY, [running])]
     }
 
     #[cfg(any(test, feature = "native-test-support"))]
     fn saves() -> serde_json::Value {
-        serde_json::json!({})
+        serde_json::json!({ "session": { "id": "75", "generation": "120" }, "current_bytes": "67108864" })
     }
 }
 

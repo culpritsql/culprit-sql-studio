@@ -39,8 +39,11 @@ where
         Ok(vec![])
     }
 
-    fn withdraw_for_sharing(&mut self, _: &mut HiddenValues) -> FactShareDisposition {
-        self.snapshot_disposition()
+    fn withdraw_for_sharing(&mut self, hidden: &mut HiddenValues) -> FactShareDisposition {
+        match self.read_row_mut() {
+            Some(row) => row.share(hidden),
+            None => self.snapshot_disposition(),
+        }
     }
 
     fn redact_for_sharing(

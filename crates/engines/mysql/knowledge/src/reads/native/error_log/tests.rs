@@ -1,7 +1,8 @@
-use super::*;
-use crate::reads::session::Rec;
 #[cfg(test)]
-use crate::reads::{Flavor, ReadRow, session::Value, testing::Read};
+use super::*;
+use crate::reads::session::{Rec, Value};
+#[cfg(test)]
+use crate::reads::{ReadRow, testing::Read};
 #[cfg(test)]
 use culprit_model::Error;
 #[cfg(test)]

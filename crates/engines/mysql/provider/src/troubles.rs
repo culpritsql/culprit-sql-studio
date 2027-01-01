@@ -8,8 +8,9 @@ use culprit_model::{SharedResourceIdentity, products::ProductDescriptor};
 use culprit_mysql_knowledge::{
     instance,
     reads::{
+        Recording,
         session::Rec,
-        testing::server::{Moment, Server, Troubles},
+        testing::server::{ITS_READER, Moment, Server, Troubles},
     },
 };
 use culprit_mysql_portable::{MARIADB_PRODUCT, PRIMARY_PRODUCT};
@@ -263,11 +264,13 @@ fn trouble(kind: &'static str, shown_by: &'static str, product: &ProductDescript
         log: None,
         // Some of them begin a quarter of an hour late, because the others lead to them.
         stages: [30 * MINUTE; 3],
-        start: Box::new(move |clock| Box::pin(start(server(kind, version), clock))),
+        start: Box::new(move |clock| Box::pin(start(server(kind, version).into(), clock))),
     }
 }
 
-async fn start(server: Server, clock: Clock) -> Running {
+/// A server that answers what the recording says, and everything else as the scripted [`Server`] does.
+pub async fn start(recording: Recording, clock: Clock) -> Running {
+    let version = recording.server.version;
     let unknown = UnknownStatements::default();
     let (refused, answered) = (unknown.clone(), Answered::default());
     let answers = answered.clone();
@@ -278,12 +281,12 @@ async fn start(server: Server, clock: Clock) -> Running {
         while let Ok((socket, _)) = listener.accept().await {
             let id = last_session.fetch_add(1, Ordering::Relaxed) + 1;
             let (clock, unknown, answered) = (Arc::clone(&clock), refused.clone(), answers.clone());
-            let session = Session { id, server, clock, unknown, answered, statements: 0 };
+            let session = Session { id, recording: recording.clone(), clock, unknown, answered, statements: 0 };
             // An answer of several packets would wait for the client between them.
             socket.set_nodelay(true).unwrap();
             tokio::spawn(async move {
                 // The client can leave at any time.
-                drop(scripted_wire::serve(socket, id, server.version, session).await);
+                drop(scripted_wire::serve(socket, id, version, session).await);
             });
         }
     });
@@ -299,6 +302,11 @@ struct Scripted {
 pub type Answers = BTreeMap<String, Vec<Rec>>;
 type Answered = Arc<Mutex<Answers>>;
 
+/// What such a server has answered until now.
+pub fn answers_of(running: &Running) -> Answers {
+    std::mem::take(&mut *running.server.downcast_ref::<Scripted>().unwrap().answered.lock().unwrap())
+}
+
 impl Drop for Scripted {
     fn drop(&mut self) {
         self.accepts.abort();
@@ -307,7 +315,7 @@ impl Drop for Scripted {
 
 struct Session {
     id: u32,
-    server: Server,
+    recording: Recording,
     clock: Clock,
     unknown: UnknownStatements,
     answered: Answered,
@@ -343,16 +351,20 @@ impl scripted_wire::Session for Session {
             return wire.ok().await;
         }
         self.statements += 1;
-        let Some(rows) = self.server.answer(sql, self.now()) else {
+        let Some(rows) = self.recording.answer(sql, self.now()) else {
             self.unknown.note(sql);
             return wire.error(SYNTAX_ERROR).await;
         };
         let same = rows.iter().map(|row| row.with_fields(&[])).collect();
         self.answered.lock().unwrap().insert(sql.to_owned(), same);
         // The driver has the number of its session from the login.
-        let own = [("connection_id", u64::from(self.id).into())];
-        let is_own = |row: &Rec| row.cells().any(|(column, _)| column == own[0].0);
-        let rows: Vec<_> = rows.into_iter().map(|row| if is_own(&row) { row.with_fields(&own) } else { row }).collect();
+        let with_its_number = |row: Rec| {
+            let of_the_reader =
+                row.cells().filter(|(column, value)| column.ends_with("connection_id") && **value == ITS_READER.into());
+            let own: Vec<_> = of_the_reader.map(|(column, _)| (column, u64::from(self.id).into())).collect();
+            row.with_fields(&own)
+        };
+        let rows: Vec<_> = rows.into_iter().map(with_its_number).collect();
         wire.rows(&rows, prepared).await
     }
 }

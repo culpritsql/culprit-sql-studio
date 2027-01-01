@@ -40,7 +40,7 @@ impl DeclaredRecipe for NativeFailures {
 
     #[cfg(any(test, feature = "native-test-support"))]
     fn saves() -> serde_json::Value {
-        serde_json::json!({})
+        serde_json::json!({ "priority": "Error", "error_code": "MY-010584" })
     }
 }
 

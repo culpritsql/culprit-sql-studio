@@ -3,7 +3,7 @@
 use crate::{
     activity,
     conflict_losers::ConflictTrace,
-    digest_history, galera, grants, group_replication, instance,
+    digest_history, galera, grants, group_replication, instance, jobs,
     lock_capture::{LATEST_INNODB_STATUS_SQL, printed_time_sql, table_queues::test_support as table_queues},
     lost_read, member_log,
     native_failures::error_log,
@@ -14,20 +14,24 @@ use crate::{
         native::{
             activity::test_support::consumers,
             group_replication::tests::{GROUP, layout},
+            scheduled_events::test_support::event,
         },
         session::{Rec, VERSION_SQL, Value},
     },
-    replica_writers, request_work, thread_pool, workload,
+    replica_writers, request_work, session_memory, thread_pool, workload,
 };
 use culprit_model::{UtcInstant, resources::LowSequenceHeadroom};
 
 mod deadlock;
 mod request;
+pub use request::REQUEST_THREAD;
 
 /// How a statement writes the name of the only database.
 const DATABASE: &str = "'shop'";
 /// So many reads with so many minutes between them show every trouble. Some of them need three lists.
 pub const READS: u64 = 4;
+/// The session that asks. A host over a real connection puts its own number there.
+pub const ITS_READER: u64 = 90;
 const SECONDS_APART: u64 = 5 * 60;
 /// How long a server has run at the first read.
 const FIRST_READ: u64 = 100;
@@ -109,7 +113,7 @@ impl Moment {
         Self { started: STARTED_SECOND, up, lasts_from: FIRST_READ, over_from: u64::MAX, millisecond: 0 }
     }
 
-    fn text(self) -> String {
+    pub(crate) fn text(self) -> String {
         at_millisecond((self.started + self.up) * 1_000 + self.millisecond)
     }
 
@@ -175,7 +179,8 @@ impl Server {
                 || sql.contains(" AS native_member")
                 || sql.contains(" AS uptime FROM ")
                 || Some(sql) == instance::configuration_query(self.flavor(), self.version)
-                || sql == instance::process_started_sql(self.flavor()) =>
+                || sql == instance::process_started_sql(self.flavor())
+                || sql == jobs::configuration_query(self.flavor()) =>
             {
                 vec![self.identity(at)]
             }
@@ -204,6 +209,7 @@ impl Server {
             // Somebody wrote to the replica, and so the source's row was there already.
             replica_writers::LOGINS_SQL => vec![Rec::from_values(vec![("login", "import".into())])],
             _ if sql.contains("SHOW GLOBAL ") => self.variables(sql, at),
+            session_memory::CONSUMERS_SQL => consumers(true),
             _ if sql == activity::consumers_query(false) => consumers(true),
             // A new server records no stages.
             _ if sql == activity::consumers_query(true) => {
@@ -223,6 +229,7 @@ impl Server {
             _ if sql.contains(" AS purge_limit") => self.innodb_metrics(at),
             _ if sql.contains(" AS of_busiest_host") => self.clients(at),
             _ if sql.contains(" AS surely") => self.open_transaction(at),
+            _ if sql == jobs::events_query(self.flavor()) => self.events(at),
             _ if sql.contains(" AS member_state") => self.members(at),
             _ if sql.contains(" AS view_id") => vec![self.member_statistics(at)],
             _ if sql.contains(" AS next_value") => vec![self.sequence(at)],
@@ -236,7 +243,7 @@ impl Server {
             _ if sql.contains(" AS counted_since_us") => vec![self.all_digests(at)],
             _ if sql.contains(" AS first_seen_us") => Digest::ALL.map(|digest| digest.row(self, at)).into(),
             _ if FINDS_NOTHING.iter().any(|part| sql.contains(part)) => vec![],
-            _ => return super::super::recorded(sql),
+            _ => return super::super::recorded(sql, &at.text()),
         };
         Some(rows.into_iter().map(|row| row.selected_by(sql)).collect())
     }
@@ -258,7 +265,7 @@ impl Server {
             ("raised_name", Value::Null),
             ("server_id", 1u64.into()),
             ("server_name", "db-1".into()),
-            ("connection_id", 90u64.into()),
+            ("connection_id", ITS_READER.into()),
             ("version", self.version.into()),
             ("login", "culprit_reader@%".into()),
             ("performance_schema", 1u64.into()),
@@ -274,6 +281,8 @@ impl Server {
             ("group_id", GROUP.into()),
             ("wsrep_on", "ON".into()),
             ("node_name", "db-1".into()),
+            ("event_scheduler", "ON".into()),
+            ("session_time_zone", "+00:00".into()),
             ("handling", "pool-of-threads".into()),
             ("groups_configured", "2".into()),
             ("groups_visible", 1u64.into()),
@@ -338,6 +347,10 @@ impl Server {
     /// A receiver that tries to connect again and fails with another error each time is no trouble yet. In MySQL it is the
     /// applier that stops. In MariaDB the source refuses the login of the receiver, which goes on trying.
     fn channel(&self, at: Moment) -> Rec {
+        self.channel_called("orders", at)
+    }
+
+    pub(in crate::reads) fn channel_called(&self, name: &str, at: Moment) -> Rec {
         const KIND: &str = "ChannelStopped";
         const RUNS: (&str, u64) = ("Yes", 0);
         /// So no read gets the error of the one before: they are never seven minutes apart.
@@ -358,7 +371,7 @@ impl Server {
             _ => ["Master_Host", "Master_User", "Slave_IO_Running", "Slave_SQL_Running", "Seconds_Behind_Master"],
         };
         let values = ["source.example.invalid".into(), "repl".into(), receiver.0.into(), applier.0.into(), Value::Null];
-        let states = [(channel, "orders".into())].into_iter().chain(names.into_iter().zip(values));
+        let states = [(channel, name.into())].into_iter().chain(names.into_iter().zip(values));
         let sizes = [("SQL_Delay", Value::UInt(0)), ("Relay_Log_Space", Value::UInt(42))];
         Rec::from_values(states.chain(sizes).chain(codes).collect())
     }
@@ -428,6 +441,27 @@ impl Server {
             ("application", "nightly".into()),
             ("row_waits_now", 0u64.into()),
         ])]
+    }
+
+    /// The first one ran last night. The other one is switched off.
+    fn events(&self, at: Moment) -> Vec<Rec> {
+        let server = [
+            ("source_connection_id", ITS_READER.into()),
+            ("source_member", self.own_id().into()),
+            ("source_read_only", self.read_only()),
+            ("source_innodb_read_only", 0u64.into()),
+            ("source_scheduler", "ON".into()),
+            ("observed_at", at.text().into()),
+        ];
+        let made =
+            [("created", "2019-06-01T10:00:00.000000".into()), ("last_altered", "2019-06-01T10:00:00.000000".into())];
+        let runs = [
+            ("status", "ENABLED".into()),
+            ("starts", "2019-06-01T22:00:00.000000".into()),
+            ("last_started", "2019-12-31T22:00:00.000000".into()),
+        ];
+        let event = |name| event(name).with_fields(&server).with_fields(&made);
+        vec![event("close_the_day").with_fields(&runs), event("forget_sessions")]
     }
 
     /// The column is nearly full in any case, but it only counts when the last numbers are left. Whoever repairs it makes

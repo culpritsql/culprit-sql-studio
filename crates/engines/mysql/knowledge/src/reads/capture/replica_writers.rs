@@ -69,12 +69,12 @@ impl DeclaredRecipe for ReplicaWritersRead {
 
     #[cfg(any(test, feature = "native-test-support"))]
     fn recordings() -> Vec<crate::reads::Recording> {
-        vec![crate::reads::Recording::on("8.4.6")]
+        vec![crate::reads::Recording::in_trouble("8.4.6", "ChannelStopped")]
     }
 
     #[cfg(any(test, feature = "native-test-support"))]
     fn saves() -> serde_json::Value {
-        serde_json::json!({})
+        serde_json::json!({ "logins": ["import"], "may_write": "everybody" })
     }
 }
 

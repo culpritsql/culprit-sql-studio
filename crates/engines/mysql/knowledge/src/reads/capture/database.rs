@@ -65,12 +65,18 @@ impl DeclaredRecipe for ScheduledEvents {
 
     #[cfg(any(test, feature = "native-test-support"))]
     fn recordings() -> Vec<crate::reads::Recording> {
-        vec![crate::reads::Recording::on("8.4.6")]
+        crate::reads::Recording::of_both(|server| {
+            let layout = scheduler::COLUMNS.iter().map(|(name, date)| {
+                let data_type = if *date { "datetime" } else { "varchar" };
+                [("column_name", (*name).into()), ("data_type", data_type.into())]
+            });
+            server.says(scheduler::layout_query(), layout)
+        })
     }
 
     #[cfg(any(test, feature = "native-test-support"))]
     fn saves() -> serde_json::Value {
-        serde_json::json!({})
+        serde_json::json!({ "name": "close_the_day", "status": "enabled" })
     }
 }
 

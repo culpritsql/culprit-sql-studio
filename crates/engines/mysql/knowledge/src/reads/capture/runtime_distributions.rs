@@ -60,12 +60,38 @@ impl DeclaredRecipe for RuntimeDistributions {
 
     #[cfg(any(test, feature = "native-test-support"))]
     fn recordings() -> Vec<crate::reads::Recording> {
-        vec![crate::reads::Recording::on("8.4.6")]
+        const DIGESTS: [&str; 2] = ["0123456789abcdef0123456789abcdef", "123456789abcdef0123456789abcdef0"];
+        let half_of_them = |digest: &str, low: u64| {
+            [
+                ("digest", digest.into()),
+                ("schema_name", "shop".into()),
+                ("observed_at", "".into()),
+                ("low_ps", low.into()),
+                ("high_ps", (2 * low).into()),
+                ("runs", 50u64.into()),
+            ]
+        };
+        let of_both = |low: u64| DIGESTS.map(|digest| half_of_them(digest, low));
+        let buckets = of_both(4_000_000_000).into_iter().chain(of_both(40_000_000_000));
+        let quantiles = DIGESTS.map(|digest| {
+            [
+                ("digest", digest.into()),
+                ("schema_name", "shop".into()),
+                ("observed_at", "".into()),
+                ("quantile_95", 72_443_596_007u64.into()),
+                ("quantile_99", 79_432_823_472u64.into()),
+            ]
+        });
+        vec![
+            crate::reads::Recording::on("8.4.6")
+                .says(" AS low_ps", buckets)
+                .says(" AS observed_at,QUANTILE_95", quantiles),
+        ]
     }
 
     #[cfg(any(test, feature = "native-test-support"))]
     fn saves() -> serde_json::Value {
-        serde_json::json!({})
+        serde_json::json!({ "origin": "statement-summary", "p95": { "upper": { "value": "72443596007" } } })
     }
 }
 

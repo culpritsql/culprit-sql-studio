@@ -1,6 +1,9 @@
 use super::*;
 use culprit_mysql_knowledge::group_replication::MYSQL_GROUP_MAX_MEMBERS;
-use culprit_mysql_knowledge::reads::capture::group_replication::{GroupReplication, budget};
+use culprit_mysql_knowledge::reads::{
+    ReadRow,
+    capture::group_replication::{GroupReplication, budget},
+};
 use culprit_protocol::CollectionStop;
 type Reader<R> = InstanceReader<R, GroupReplication>;
 

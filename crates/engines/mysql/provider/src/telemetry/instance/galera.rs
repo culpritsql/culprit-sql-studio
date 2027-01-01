@@ -1,6 +1,9 @@
 use super::*;
 use culprit_model::{ErrorCode, SourceState};
-use culprit_mysql_knowledge::reads::capture::galera::{Galera, budget};
+use culprit_mysql_knowledge::reads::{
+    ReadRow,
+    capture::galera::{Galera, budget},
+};
 use culprit_protocol::CollectionStop;
 type Reader<R> = InstanceReader<R, Galera>;
 

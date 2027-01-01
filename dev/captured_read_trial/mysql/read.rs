@@ -75,16 +75,20 @@ impl DeclaredRecipe for PreparedStatements {
 
     #[cfg(any(test, feature = "native-test-support"))]
     fn recordings() -> Vec<crate::reads::Recording> {
-        let statement = [
-            ("statement_id", 1u64.into()),
-            ("thread_id", 41u64.into()),
-            ("sql_text", "SELECT * FROM orders WHERE customer = 'value of a customer' AND id = ?".into()),
-            ("executions", 3u64.into()),
-            ("execution_ns", 1_200u64.into()),
+        let statement = |thread: u64, sql: &str| {
+            [
+                ("statement_id", 1u64.into()),
+                ("thread_id", thread.into()),
+                ("sql_text", sql.into()),
+                ("executions", 3u64.into()),
+                ("execution_ns", 1_200u64.into()),
+            ]
+        };
+        let statements = [
+            statement(41, "SELECT * FROM orders WHERE customer = 'value of a customer' AND id = ?"),
+            statement(42, "SELECT 1"),
         ];
-        ["8.4.6", "11.8.9-MariaDB"]
-            .map(|version| crate::reads::Recording::on(version).says(QUERY, [statement.clone()]))
-            .into()
+        crate::reads::Recording::of_both(|server| server.says(QUERY, statements.clone()))
     }
 
     #[cfg(any(test, feature = "native-test-support"))]

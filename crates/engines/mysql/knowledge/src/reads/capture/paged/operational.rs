@@ -1,5 +1,7 @@
 //! What a server counts about itself, who has an old transaction open, and what a replica says about its channels.
 use super::{Recipe as Source, ordinary_budget, statements::statements};
+#[cfg(any(test, feature = "native-test-support"))]
+use crate::operations;
 use crate::{
     own_scans::ServerAnalysis,
     paged_capture::MysqlSnapshotKind,
@@ -39,7 +41,7 @@ impl DeclaredRecipe for Operational {
 
     #[cfg(any(test, feature = "native-test-support"))]
     fn saves() -> serde_json::Value {
-        serde_json::json!({})
+        serde_json::json!({ "native_name": "Connection_errors_max_connections", "value": { "value": "459" } })
     }
 }
 
@@ -74,12 +76,26 @@ impl DeclaredRecipe for Cleanup {
 
     #[cfg(any(test, feature = "native-test-support"))]
     fn recordings() -> Vec<crate::reads::Recording> {
-        vec![crate::reads::Recording::on("8.4.6"), crate::reads::Recording::on("11.8.9-MariaDB")]
+        let transaction = |id: u64, session: &str, started: &str, rows_modified: u64| {
+            [
+                ("id", id.into()),
+                ("session_id", session.into()),
+                ("state", "RUNNING".into()),
+                ("isolation_level", "REPEATABLE READ".into()),
+                ("started_without_offset", started.into()),
+                ("age_ms", 7_200_000u64.into()),
+                ("rows_locked", 3u64.into()),
+                ("rows_modified", rows_modified.into()),
+            ]
+        };
+        let oldest =
+            [transaction(421, "42", "2026-01-02T10:00:00", 4_711), transaction(422, "51", "2026-01-02T10:00:00", 0)];
+        crate::reads::Recording::of_both(|server| server.says(" AS started_without_offset,", oldest.clone()))
     }
 
     #[cfg(any(test, feature = "native-test-support"))]
     fn saves() -> serde_json::Value {
-        serde_json::json!({})
+        serde_json::json!({ "isolation_level": "REPEATABLE READ", "session_id": "42" })
     }
 }
 
@@ -106,12 +122,16 @@ impl DeclaredRecipe for Replication {
 
     #[cfg(any(test, feature = "native-test-support"))]
     fn recordings() -> Vec<crate::reads::Recording> {
-        vec![crate::reads::Recording::on("8.4.6"), crate::reads::Recording::on("11.8.9-MariaDB")]
+        crate::reads::Recording::of_both(|server| {
+            let channels = ["orders", "payments"].map(|name| server.server.channel_called(name, Default::default()));
+            let statement = operations::replication_query(server.server.flavor(), server.server.version);
+            server.gives(statement, channels)
+        })
     }
 
     #[cfg(any(test, feature = "native-test-support"))]
     fn saves() -> serde_json::Value {
-        serde_json::json!({})
+        serde_json::json!({ "channel": "payments", "source_user": "repl" })
     }
 }
 

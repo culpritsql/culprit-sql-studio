@@ -73,12 +73,15 @@ impl DeclaredRecipe for DeadlockHistory {
 
     #[cfg(any(test, feature = "native-test-support"))]
     fn recordings() -> Vec<crate::reads::Recording> {
-        vec![crate::reads::Recording::on("8.4.6")]
+        vec![
+            crate::reads::Recording::in_trouble("8.4.6", "Deadlock"),
+            crate::reads::Recording::in_trouble("11.8.9-MariaDB", "Deadlock"),
+        ]
     }
 
     #[cfg(any(test, feature = "native-test-support"))]
     fn saves() -> serde_json::Value {
-        serde_json::json!({})
+        serde_json::json!({ "host": "web-2", "session": "75", "victim": true })
     }
 }
 

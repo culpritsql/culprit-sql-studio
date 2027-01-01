@@ -5,8 +5,9 @@ use super::{
     testing::server::{Moment, Server, Troubles},
 };
 use culprit_protocol::declared_reads::OnStandby;
+use std::sync::LazyLock;
 
-type Row = Vec<(&'static str, Value)>;
+type Row = Vec<(String, Value)>;
 
 /// A server whose answers to the read are known. Everything that the recording doesn't say itself, such as which server this
 /// is, comes from the scripted [`Server`].
@@ -19,33 +20,76 @@ pub struct Recording {
 impl Recording {
     /// On a primary with this release, where nothing is wrong.
     pub fn on(version: &'static str) -> Self {
-        Self { server: Server { version, is_replica: false, troubles: Troubles::None }, answers: vec![] }
+        Server { version, is_replica: false, troubles: Troubles::None }.into()
     }
 
-    /// The rows that it gives to each statement with this part in it.
+    /// The same, but it has the trouble that opens this kind of incident. A read that only an incident asks for needs one.
+    pub fn in_trouble(version: &'static str, kind: &'static str) -> Self {
+        Server { version, is_replica: false, troubles: Troubles::One(kind) }.into()
+    }
+
+    /// The same answers from both products.
+    pub fn of_both(answers: impl Fn(Self) -> Self) -> Vec<Self> {
+        ["8.4.6", "11.8.9-MariaDB"].map(|version| answers(Self::on(version))).into()
+    }
+
+    /// The rows that it gives to each statement with this part in it. Their `observed_at` is always the server's own time.
+    /// A column that only some of the rows have is `NULL` in the others, as in a `UNION`.
     pub fn says<const COLUMNS: usize>(
-        mut self,
+        self,
         part: impl Into<String>,
         rows: impl IntoIterator<Item = [(&'static str, Value); COLUMNS]>,
     ) -> Self {
-        self.answers.push((part.into(), rows.into_iter().map(Vec::from).collect()));
+        self.gives(part, rows.into_iter().map(|row| Rec::from_values(row.into())))
+    }
+
+    /// The same with rows that other tests have too.
+    pub fn gives(mut self, part: impl Into<String>, rows: impl IntoIterator<Item = Rec>) -> Self {
+        let rows: Vec<Rec> = rows.into_iter().collect();
+        let mut columns: Row = vec![];
+        for (column, _) in rows.iter().flat_map(Rec::cells) {
+            if !columns.iter().any(|(known, _)| known == column) {
+                columns.push((column.to_owned(), Value::Null));
+            }
+        }
+        let of_row = |row: &Rec| {
+            let value = |column: &String| row.cells().find(|(name, _)| name == column).map(|(_, value)| value.clone());
+            columns.iter().map(|(column, none)| (column.clone(), value(column).unwrap_or(none.clone()))).collect()
+        };
+        self.answers.push((part.into(), rows.iter().map(of_row).collect()));
         self
     }
 
     /// `None` if nobody has said what the server answers.
     pub fn answer(&self, sql: &str, at: Moment) -> Option<Vec<Rec>> {
-        self.said(sql).or_else(|| self.server.answer(sql, at))
+        self.said(sql, &at.text()).or_else(|| self.server.answer(sql, at))
     }
 
-    fn said(&self, sql: &str) -> Option<Vec<Rec>> {
+    fn said(&self, sql: &str, now: &str) -> Option<Vec<Rec>> {
         let (_, rows) = self.answers.iter().find(|(part, _)| sql.contains(part.as_str()))?;
-        Some(rows.iter().map(|row| Rec::from_values(row.clone()).selected_by(sql)).collect())
+        let row = |cells: &Row| {
+            let own = |(column, value): &(String, Value)| match (column.as_str(), value) {
+                (_, Value::Null) => Value::Null,
+                ("observed_at", _) => now.into(),
+                _ => value.clone(),
+            };
+            Rec::from_values(cells.iter().map(|cell| (cell.0.as_str(), own(cell))).collect()).selected_by(sql)
+        };
+        Some(rows.iter().map(row).collect())
+    }
+}
+
+impl From<Server> for Recording {
+    fn from(server: Server) -> Self {
+        Self { server, answers: vec![] }
     }
 }
 
 /// What some read of the table recorded for this statement. So a new read needs no answer in the scripted servers.
-pub(crate) fn recorded(sql: &str) -> Option<Vec<Rec>> {
-    TRIED.iter().flat_map(|read| (read.recordings)()).find_map(|recording| recording.said(sql))
+pub(crate) fn recorded(sql: &str, now: &str) -> Option<Vec<Rec>> {
+    static RECORDINGS: LazyLock<Vec<Recording>> =
+        LazyLock::new(|| TRIED.iter().flat_map(|read| (read.recordings)()).collect());
+    RECORDINGS.iter().find_map(|recording| recording.said(sql, now))
 }
 
 /// A read without its type, for the tests.
