@@ -499,6 +499,42 @@ async fn native_poll_keeps_the_waiting_sessions_of_a_crowded_server_and_says_how
     run("/* culprit */ DROP TABLE public.crowded").await.unwrap();
 }
 
+/// A session takes 10,000 rows, and this database has more columns. The report needs those of its large tables, of the
+/// one that statements name instead of its partitions, and of a table that is too new to have a size.
+#[tokio::test]
+#[ignore = "requires the owned loopback PostgreSQL provider fixture"]
+async fn columns_that_do_not_fit_are_those_of_small_old_tables() {
+    let admin = client().await;
+    let version: i32 =
+        admin.query_one("/* culprit */ SELECT current_setting('server_version_num')::int", &[]).await.unwrap().get(0);
+    admin
+        .batch_execute(
+            "/* culprit */ CREATE SCHEMA many_columns;
+             DO $$BEGIN FOR n IN 1..11 LOOP EXECUTE 'CREATE TABLE many_columns.small_'||n||' ('||
+                 (SELECT string_agg('c'||c||' int',',') FROM generate_series(1,1000) c)||')'; END LOOP; END$$;
+             CREATE TABLE many_columns.large AS SELECT n AS id, repeat('x', 100) AS note FROM generate_series(1,5000) n;
+             ANALYZE many_columns.large;
+             CREATE TABLE many_columns.in_parts (id int, note text) PARTITION BY RANGE (id);
+             CREATE TABLE many_columns.newest (id int, note text)",
+        )
+        .await
+        .unwrap();
+    let mut reader = session(CollectionBudget::default());
+    let read = culprit_postgres_knowledge::reads::catalog::columns(&mut reader, version as u32).await.unwrap();
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    admin.batch_execute("/* culprit */ DROP SCHEMA many_columns CASCADE").await.unwrap();
+    let (columns, more) = read.into_parts();
+    let of =
+        |table: &str| columns.iter().filter(|column| column.schema == "many_columns" && column.table == table).count();
+    assert!(more, "{} columns", columns.len());
+    assert_eq!(["large", "in_parts", "newest"].map(of), [2; 3]);
+    assert_eq!(of("small_1"), 0, "the oldest of the small ones");
+    assert!(
+        (1..=11).all(|n| [0, 1_000].contains(&of(&format!("small_{n}")))),
+        "a table has all of its columns or none"
+    );
+}
+
 /// `pg_locks` has no order. A read with a row limit could keep 512 of the holder's locks and leave out the one that
 /// another session waits for.
 #[tokio::test]

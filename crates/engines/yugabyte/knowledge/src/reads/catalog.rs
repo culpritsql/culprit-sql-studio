@@ -143,7 +143,7 @@ mod tests {
     #[async_trait::async_trait]
     impl QueryRead for ConstraintReader {
         async fn query(&mut self, sql: &str, row_limit: usize) -> Result<Vec<Row>> {
-            assert!(sql.ends_with(&format!("ORDER BY k.conrelid,k.oid LIMIT {CATALOG_ROW_LIMIT}) native_catalog")));
+            assert!(sql.ends_with(&format!(",k.conrelid,k.oid LIMIT {CATALOG_ROW_LIMIT}) native_catalog")));
             assert_eq!(row_limit, CATALOG_ROW_LIMIT, "one row more would end the connection");
             Ok(std::mem::take(&mut self.0))
         }

@@ -128,7 +128,7 @@ mod tests {
     impl QueryRead for CatalogSession {
         async fn query(&mut self, sql: &str, limit: usize) -> Result<Vec<Row>> {
             assert!(sql.contains("pg_catalog.pg_get_expr(d.adbin,d.adrelid)"));
-            assert!(sql.ends_with("ORDER BY a.attrelid,a.attnum LIMIT 10000) native_catalog"));
+            assert!(sql.ends_with(",a.attrelid,a.attnum LIMIT 10000) native_catalog"));
             assert_eq!(limit, culprit_model::limits::MAX_RESULT_ROWS);
             std::mem::replace(&mut self.0, Err(CollectionStop::InvalidPage.error()))
         }
