@@ -129,6 +129,34 @@ pub(crate) async fn connect(config: &Config, kind: crate::conn::SessionKind) -> 
     crate::conn::Pool::new(config.clone(), None).connect(kind).await
 }
 
+/// A session of a scene. The session of a person gives up after two seconds if it waits for a lock. Where a scene keeps the
+/// server busy, its own sessions have to wait longer, and the limit of their statements ends a wait that never ends.
+#[cfg(any(test, feature = "native-test-support"))]
+pub(crate) async fn connect_patiently(config: &Config) -> culprit_model::Result<MsClient> {
+    let mut client = connect(config, crate::conn::SessionKind::User).await?;
+    batch(&mut client, "SET LOCK_TIMEOUT -1").await;
+    Ok(client)
+}
+
+/// Removes what a scene made, after its sessions hung up. SQL Server can still hold their locks then, so this waits for them,
+/// and says who has one if the wait takes too long.
+#[cfg(any(test, feature = "native-test-support"))]
+pub(crate) async fn clean_up(client: &mut MsClient, sql: &str) {
+    // Less than the limit of a statement, so that the server answers.
+    let removed =
+        async { client.simple_query(format!("SET LOCK_TIMEOUT 30000; {sql}")).await?.into_results().await.map(drop) };
+    if let Err(error) = removed.await {
+        const HOLDERS: &str = "SELECT TOP(20) /* culprit fixture */ CONCAT(l.request_session_id,N' ',s.program_name,N' ',s.status,N' ',\
+                               r.command,N' ',l.resource_type,N' ',l.request_mode,N' ',l.request_status) AS holder \
+                               FROM sys.dm_tran_locks AS l LEFT JOIN sys.dm_exec_sessions AS s ON s.session_id=l.request_session_id \
+                               LEFT JOIN sys.dm_exec_requests AS r ON r.session_id=l.request_session_id \
+                               WHERE l.resource_database_id=DB_ID() AND l.resource_type<>N'DATABASE'";
+        let holders = crate::conn::query(client, HOLDERS).await;
+        let holders = holders.map(|rows| rows.iter().map(|row| row.string("holder")).collect::<Vec<_>>());
+        panic!("the scene could not be removed: {error}. These hold or want locks: {holders:?}");
+    }
+}
+
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) async fn query_store_ready(client: &mut crate::conn::MsClient) {
     const READINESS_TIMEOUT: Duration = Duration::from_secs(10);
