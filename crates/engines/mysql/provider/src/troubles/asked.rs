@@ -3,8 +3,8 @@ use super::{Answers, MINUTE, Scripted, Server, Troubles, resource, start};
 use crate::{MysqlProvider, telemetry::MysqlNativeSource};
 use culprit_model::{ErrorCode, Result, SharedResourceIdentity, UtcInstant};
 use culprit_mysql_knowledge::{
-    read_request::{CaptureSelection, ReadDeclaration, ReadKind},
-    reads::capture::recipes::DECLARED,
+    read_request::{CaptureSelection, ReadDeclaration},
+    reads::{DECLARED, ReadKind},
 };
 use culprit_protocol::{CollectionBudget, RecipePurpose, SourceShutdown, connection::ConnectionSpec};
 use culprit_read::{

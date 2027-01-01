@@ -14,8 +14,10 @@ use crate::{
     operations::{
         FILES, GLOBAL_STATUS, INNODB_HISTORY_LENGTH, INNODB_METRICS, METADATA_LOCKS, TABLE_IO, TRANSACTIONS, WAITS,
     },
-    paged_capture::MysqlSnapshotKind,
-    reads::sources::{CLUSTER_HEALTH, FILE_LATENCY, TABLE_WRITES, TABLES},
+    reads::{
+        sources::{CLUSTER_HEALTH, FILE_LATENCY, TABLE_WRITES, TABLES},
+        that_collects,
+    },
     saved_cluster::{self, Lasting},
     scan::{
         counted::{date_signals, since_start},
@@ -35,7 +37,7 @@ use culprit_model::{
     resources::{FileIo, Pressure, Replica},
 };
 use culprit_protocol::{
-    DatasetFields::{self, *},
+    DatasetFields,
     captured_snapshot::OperationalSource,
     saved_scan::{
         CaptureSubject, CopyFact, OnlyLive, RowUse, RowsBySource, SavedCapture, SavedIndexReads, SavedRow, SavedScans,
@@ -57,60 +59,20 @@ where
     type Recorded = Infallible;
     type Catalog = Self;
 
+    /// A node, a group, the workers and the log of a server belong to no database.
     fn use_in_scan(source: SavedSource<MysqlCaptureDataset>) -> ScanAnswer<Self, Source, Row> {
-        match source {
-            SavedSource::DeadlockHistory => ScanUse::Shared,
-            SavedSource::Activity => ScanUse::EvidenceOnly(EvidenceUse::Incidents),
-            SavedSource::QueryHistory | SavedSource::ResourceHistory => ScanUse::NotCollected,
-            SavedSource::Snapshot(dataset) => match dataset {
-                StatementCounters | Settings | Sequences | Tables | Indexes | Columns | Statistics | ForeignKeys
-                | CheckConstraints | Triggers | Partitions => ScanUse::Shared,
-                StatementDefinitions | Objects => ScanUse::EvidenceOnly(EvidenceUse::OtherCaptures),
-                CurrentRequestWork | NativeFailures => ScanUse::EvidenceOnly(EvidenceUse::Incidents),
-                Jobs => ScanUse::EvidenceOnly(EvidenceUse::Report),
-                Operational => ScanUse::Read(ScanRead::Rows(operational)),
-                Cleanup => ScanUse::Read(ScanRead::Rows(cleanup)),
-                Replication => ScanUse::Read(ScanRead::Copies(copy)),
-                ReadableSecondaryRecovery | MaintenanceProgress | RetainedPlans => ScanUse::NotCollected,
-                Native(dataset) => match dataset {
-                    // A node, a group, the workers and the log of a server belong to no database.
-                    MysqlCaptureDataset::Galera
-                    | MysqlCaptureDataset::GroupReplication
-                    | MysqlCaptureDataset::ThreadPool
-                    | MysqlCaptureDataset::ConflictLosers
-                    | MysqlCaptureDataset::GroupMemberLog => ScanUse::NotCollected,
-                    MysqlCaptureDataset::SessionMemory | MysqlCaptureDataset::ReplicaWriters => {
-                        ScanUse::EvidenceOnly(EvidenceUse::Incidents)
-                    }
-                    MysqlCaptureDataset::RuntimeDistributions => ScanUse::EvidenceOnly(EvidenceUse::Report),
-                },
-            },
-        }
+        let read = that_collects(source).filter(|read| !read.is_of_a_server());
+        read.map_or(ScanUse::NotCollected, |read| (read.read_by)().map(ServerAnalysis::read))
     }
 
     fn use_for_a_server(source: SavedSource<MysqlCaptureDataset>) -> Option<ScanAnswer<Self, Source, Row>> {
-        let SavedSource::Snapshot(dataset) = source else { return None };
-        match dataset {
-            Native(MysqlCaptureDataset::Galera) => Some(ScanUse::Read(ScanRead::Facts(node::<_, _, _, _, Row>))),
-            Native(MysqlCaptureDataset::GroupReplication) => {
-                Some(ScanUse::Read(ScanRead::Facts(group::<_, _, _, _, Row>)))
-            }
-            // They answer an incident about a member.
-            Native(MysqlCaptureDataset::GroupMemberLog | MysqlCaptureDataset::ConflictLosers) => {
-                Some(ScanUse::EvidenceOnly(EvidenceUse::Incidents))
-            }
-            // An incident starts when one of its groups stands still.
-            Native(MysqlCaptureDataset::ThreadPool) => Some(ScanUse::EvidenceOnly(EvidenceUse::Incidents)),
-            _ => None,
-        }
+        let read = that_collects(source).filter(|read| read.is_of_a_server())?;
+        Some((read.read_by)().map(ServerAnalysis::read))
     }
 
     fn supplies(source: SavedSource<MysqlCaptureDataset>) -> &'static [DeclaredSource] {
-        match source {
-            SavedSource::Snapshot(Operational) => &[FILE_LATENCY, SAVED_TABLE_WRITES],
-            SavedSource::Snapshot(Native(MysqlCaptureDataset::Galera | MysqlCaptureDataset::GroupReplication)) => {
-                &[CLUSTER_HEALTH]
-            }
+        match that_collects(source).map(|read| (read.read_by)()) {
+            Some(ScanUse::Read(analysis)) => analysis.supplies(),
             _ => &[],
         }
     }
@@ -128,18 +90,8 @@ where
     }
 
     fn rows(source: SavedSource<MysqlCaptureDataset>, _: CaptureSubject) -> RowsBySource {
-        let SavedSource::Snapshot(dataset) = source else { return RowsBySource::new() };
-        let declared = match dataset {
-            Operational => MysqlSnapshotKind::Operational.sources(),
-            Cleanup => MysqlSnapshotKind::Cleanup.sources(),
-            Replication => MysqlSnapshotKind::Replication.sources(),
-            Native(MysqlCaptureDataset::Galera) => vec![MARIADB_GALERA_SOURCE],
-            Native(MysqlCaptureDataset::GroupReplication) => {
-                vec![MYSQL_GROUP_MEMBERS_SOURCE, MYSQL_GROUP_STATISTICS_SOURCE]
-            }
-            _ => Vec::new(),
-        };
-        rows_by_source(declared, DECIDED)
+        let read = that_collects(source).filter(|read| matches!((read.read_by)(), ScanUse::Read(_)));
+        read.map_or_else(RowsBySource::new, |read| rows_by_source(read.sources.to_vec(), DECIDED))
     }
 
     /// The host sums up its captures with those of the other engines.
@@ -148,6 +100,46 @@ where
         _: &SavedCapture<'_, Self, Source, Row>,
     ) -> Result<Option<Vec<Self>>> {
         Ok(None)
+    }
+}
+
+/// What a scan makes of the rows of a capture. A read names it in its declaration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ServerAnalysis {
+    /// The waits for locks, the undo logs, the files and the written rows.
+    Counters,
+    OldestTransaction,
+    /// A channel of a replica.
+    Channel,
+    /// A node of a cluster.
+    Node,
+    /// The members of a group.
+    Group,
+}
+
+impl ServerAnalysis {
+    fn read<Observed, Read, Focus, Source, Row>(
+        self,
+    ) -> ScanRead<MysqlFact<Observed, Read, Focus>, Source, Row, Infallible>
+    where
+        Source: OperationalSource<Row>,
+        Row: SavedRow,
+    {
+        match self {
+            Self::Counters => ScanRead::Rows(operational),
+            Self::OldestTransaction => ScanRead::Rows(cleanup),
+            Self::Channel => ScanRead::Copies(copy),
+            Self::Node => ScanRead::Facts(node::<_, _, _, _, Row>),
+            Self::Group => ScanRead::Facts(group::<_, _, _, _, Row>),
+        }
+    }
+
+    const fn supplies(self) -> &'static [DeclaredSource] {
+        match self {
+            Self::Counters => &[FILE_LATENCY, SAVED_TABLE_WRITES],
+            Self::Node | Self::Group => &[CLUSTER_HEALTH],
+            Self::OldestTransaction | Self::Channel => &[],
+        }
     }
 }
 

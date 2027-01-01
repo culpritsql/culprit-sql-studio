@@ -236,7 +236,7 @@ impl Server {
             _ if sql.contains(" AS counted_since_us") => vec![self.all_digests(at)],
             _ if sql.contains(" AS first_seen_us") => Digest::ALL.map(|digest| digest.row(self, at)).into(),
             _ if FINDS_NOTHING.iter().any(|part| sql.contains(part)) => vec![],
-            _ => return None,
+            _ => return super::super::recorded(sql),
         };
         Some(rows.into_iter().map(|row| row.selected_by(sql)).collect())
     }

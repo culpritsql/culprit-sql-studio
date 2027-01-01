@@ -1,4 +1,83 @@
-use culprit_protocol::{CollectionBudget, activity::MOST_SESSIONS};
+//! The sessions of a database at one moment, and who waits for whom.
+pub use crate::innodb_transactions::gaps::EarlierPolls;
+use crate::{
+    activity as sessions,
+    capture_dataset::MysqlCaptureDataset,
+    innodb_transactions::gaps,
+    lock_capture::{self, RowLockList, table_queues::QUERIES as TABLE_QUEUES_QUERIES},
+    own_scans::ServerAnalysis,
+    read_request::A_DATABASE,
+    reads::{
+        Approval, DeclaredRecipe, OnStandby, OwnRead, ReadId, Recipe, Repeats, SharedRead,
+        capture::{
+            profile::{Approved, CaptureHost},
+            recipes::{instrumented_context, rights::EVERY_SESSION, rows_and_sentinel},
+        },
+        native::{self, activity::client_waits, metadata},
+        session::{QUERIES_WITH_VALUES, QueryRead, SESSION_SETUP_QUERIES, SameConnection},
+    },
+};
+use culprit_model::{MeasurementScope, Result, coverage::WhyPartial, derived_diagnosis::EvidenceUse};
+use culprit_protocol::{
+    CollectionBudget, CollectionStop, DatasetFields, RecipePurpose, TelemetryCollection,
+    activity::{ActivityFrame, ActivityPopulation, ActivitySnapshotDescription, MOST_SESSIONS},
+    recipes::RecipeSubject,
+    saved_scan::ScanUse,
+};
+
+pub struct Poll;
+
+impl DeclaredRecipe for Poll {
+    const RECIPE: Recipe<Self> = Recipe {
+        id: ReadId::new("mysql.activity"),
+        version: 6,
+        purpose: RecipePurpose::Baseline,
+        repeats: Repeats::AsForEveryEngine,
+        approval: Approval::Measured(Approved::EVERY),
+        on_standby: OnStandby::Answers,
+        rights: EVERY_SESSION,
+        limit: bounded_budget,
+        statements: |server| {
+            let mut statements = instrumented_context(server);
+            let rows = rows_and_sentinel(bounded_budget)?;
+            // Without the right PROCESS the server refuses its list of transactions, and the poll goes on without it.
+            statements.extend(
+                [true, false].map(|listed| sessions::instrumented_query(server.flavor, server.version, rows, listed)),
+            );
+            if gaps::can_ask_threads(server.flavor, server.version) {
+                statements.push(gaps::waiting_threads_query(native::activity::ASKED_AGAIN));
+            }
+            statements.push(lock_capture::table_queues::sql(server.flavor, server.version));
+            let list = RowLockList::of(server.flavor, server.version);
+            statements.push(list.queues_sql(server.flavor, list.rounds()[0]));
+            if list == RowLockList::InnoDb {
+                statements.push(lock_capture::LATEST_INNODB_STATUS_SQL.into());
+            }
+            statements.extend([true, false].map(|applications| client_waits::query(server.flavor, applications)));
+            Ok(statements)
+        },
+    };
+
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn recordings() -> Vec<crate::reads::Recording> {
+        vec![crate::reads::Recording::on("8.4.6")]
+    }
+
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({})
+    }
+}
+
+impl OwnRead for Poll {
+    const SUBJECTS: &'static [RecipeSubject] = A_DATABASE;
+    const SOURCES: &'static [&'static str] = &[sessions::SOURCE];
+}
+
+impl SharedRead for Poll {
+    const COLLECTS: TelemetryCollection<DatasetFields<MysqlCaptureDataset>> = TelemetryCollection::Activity;
+    const READ_BY: ScanUse<ServerAnalysis> = ScanUse::EvidenceOnly(EvidenceUse::Incidents);
+}
 
 // The setup of the session, which server it is at both ends, the switches of the instruments, and the sessions. A second
 // time for the sessions only where nobody knew that the server refuses its list of transactions. Once for the waiting
@@ -26,19 +105,6 @@ pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     budget.total_timeout_ms = budget.total_timeout_ms.min(5_000);
     budget
 }
-
-use super::profile::CaptureHost;
-pub use crate::innodb_transactions::gaps::EarlierPolls;
-use crate::lock_capture::table_queues::QUERIES as TABLE_QUEUES_QUERIES;
-use crate::reads::{
-    native::{self, metadata},
-    session::{QUERIES_WITH_VALUES, QueryRead, SESSION_SETUP_QUERIES, SameConnection},
-};
-use culprit_model::{MeasurementScope, Result, coverage::WhyPartial};
-use culprit_protocol::{
-    CollectionStop,
-    activity::{ActivityFrame, ActivityPopulation, ActivitySnapshotDescription},
-};
 
 pub async fn capture<R: QueryRead>(
     reader: &mut R,

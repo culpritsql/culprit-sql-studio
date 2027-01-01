@@ -5,6 +5,7 @@ use culprit_model::Counter;
 use culprit_model::events::EventKind;
 use culprit_mysql_knowledge::incidents::MysqlPurgedGtids;
 use culprit_mysql_knowledge::replication_trends::MysqlReplicationGauge;
+use culprit_protocol::declared_reads::ReadRow;
 use culprit_protocol::{
     counter_history::HistoryBoundary,
     replication_pressure::{

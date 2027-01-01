@@ -23,6 +23,7 @@ use culprit_mysql_knowledge::group_replication::{
     MysqlGroupMember, MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint, MysqlGroupStatistics,
 };
 use culprit_mysql_knowledge::replication_reports::group_replication::GroupReplicationReport;
+use culprit_protocol::declared_reads::ReadRow;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
 const GROUP: &str = "aaaaaaaa-0000-4000-8000-000000000001";

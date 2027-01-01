@@ -6,7 +6,7 @@ use crate::{
 use culprit_model::{DatabaseIdentity, native_counters::NativeCounterSet};
 use culprit_protocol::NativeReadContext;
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MysqlSnapshotKind {
     Settings,
     StatementCounters,
@@ -21,7 +21,7 @@ pub struct MysqlPagedHeader {
     pub(crate) kind: MysqlSnapshotKind,
     pub(crate) database: DatabaseIdentity,
     pub(crate) observed_from: String,
-    pub(crate) recipes: std::sync::Arc<[crate::reads::capture::paged::Recipe]>,
+    pub(crate) recipes: &'static [crate::reads::capture::paged::Recipe],
     pub(crate) execution: Option<Box<NativeReadContext>>,
     pub(crate) settings: Option<MysqlSettingsFrame>,
 }

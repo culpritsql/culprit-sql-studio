@@ -17,6 +17,7 @@ use culprit_mysql_knowledge::request_work::{
     MysqlCurrentRequestWork, MysqlCurrentRequestWorkObservation, MysqlStageEvent, MysqlStageObservation,
     MysqlStageUnavailable,
 };
+use culprit_protocol::declared_reads::ReadRow;
 use culprit_protocol::{ActivityPopulation, ActivitySnapshotDescription};
 use culprit_protocol::{CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, SourcePartition};
 pub(in crate::telemetry) mod mssql;

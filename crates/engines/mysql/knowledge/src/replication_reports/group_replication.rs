@@ -11,7 +11,7 @@ use culprit_model::{
     locate_error, t,
 };
 use culprit_model::{i18n::ReportText, message};
-use culprit_protocol::CollectionStop;
+use culprit_protocol::{CollectionStop, declared_reads::ReadRow};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =

@@ -8,10 +8,10 @@ use crate::{
     invalid,
     member_loss::GroupMemberLoss,
     native_failures::error_log::MysqlErrorLogObservation,
-    reads::{NativeEvidenceRow, row_integer, row_text},
+    reads::{NativeEvidenceRow, ReadRow, Shared, Texts, row_integer, row_text},
 };
 use chrono::{DateTime, Utc};
-use culprit_model::{ObservationBounds, Result, ids::valid_evidence_key, locate_error, plan::digest};
+use culprit_model::{MeasurementScope, ObservationBounds, Result, ids::valid_evidence_key, locate_error, plan::digest};
 use culprit_protocol::NativeReadContext;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -148,7 +148,26 @@ impl GroupMemberLog {
         MemberLogRequest { address: self.address.clone(), from: self.from.clone(), until: self.until.clone() }
     }
 
-    pub fn is_valid(&self) -> bool {
+    /// Whether this capture is the read that it says it is.
+    pub fn matches_read(&self, execution: &NativeReadContext) -> bool {
+        self.is_valid()
+            && ObservationBounds::new(&execution.observed_from, &execution.observed_until)
+                .is_some_and(|read| read.contains(&self.observed_at))
+    }
+}
+
+impl ReadRow for GroupMemberLog {
+    const TEXTS: Texts<Self> = Texts::None;
+    const SHARED: Shared = Shared::Never;
+    const SCOPE: fn(&Self) -> MeasurementScope = |_| MeasurementScope::Server;
+
+    fn key(&self) -> Result<String> {
+        serde_json::to_vec(&("mysql-group-member-log-v1", &self.address, &self.from, &self.until, &self.observed_at))
+            .map(|bytes| digest(&bytes))
+            .map_err(|_| locate_error!(invalid()))
+    }
+
+    fn is_valid(&self) -> bool {
         let request = self.request();
         request.is_valid()
             && ObservationBounds::new(&self.until, &self.observed_at).is_some()
@@ -158,19 +177,6 @@ impl GroupMemberLog {
                 .entries
                 .windows(2)
                 .all(|pair| ObservationBounds::new(&pair[1].logged_at, &pair[0].logged_at).is_some())
-    }
-
-    pub fn key(&self) -> Result<String> {
-        serde_json::to_vec(&("mysql-group-member-log-v1", &self.address, &self.from, &self.until, &self.observed_at))
-            .map(|bytes| digest(&bytes))
-            .map_err(|_| locate_error!(invalid()))
-    }
-
-    /// Whether this capture is the read that it says it is.
-    pub fn matches_read(&self, execution: &NativeReadContext) -> bool {
-        self.is_valid()
-            && ObservationBounds::new(&execution.observed_from, &execution.observed_until)
-                .is_some_and(|read| read.contains(&self.observed_at))
     }
 }
 

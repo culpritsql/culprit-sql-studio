@@ -1,6 +1,89 @@
 //! One bounded native read feeds interactive progress and retained current-request evidence.
-use culprit_protocol::CollectionBudget;
-use culprit_protocol::request_work::MAX_CURRENT_REQUEST_WORK_SQL_BYTES;
+use crate::{
+    activity::consumers_query,
+    capture_dataset::MysqlCaptureDataset,
+    instance::connection_context_sql,
+    own_scans::ServerAnalysis,
+    read_request::A_DATABASE,
+    reads::{
+        Approval, DeclaredRecipe, Flavor, OnStandby, OwnRead, ReadId, Recipe, Repeats, SharedRead,
+        capture::{profile::Approved, recipes::rights::INSTRUMENTS},
+        native::{self as source_native, local_context::Context},
+        session::{QueryRead, SessionHost},
+    },
+    request_work::{
+        MysqlCurrentRequestRead, MysqlCurrentRequestWork, MysqlCurrentRequestWorkObservation, MysqlProgress,
+        MysqlStageObservation, MysqlStageUnavailable, stage_query, statement_query, valid_current_request_read,
+    },
+};
+use culprit_model::{
+    Result, StateSourceCoverage,
+    coverage::{SourcePart, WhyPartial},
+    derived_diagnosis::EvidenceUse,
+    identity::{ActivityScopeBasis, FocusedRequestBinding, FocusedRequestMembership},
+};
+use culprit_protocol::{
+    CollectionBudget, CollectionStop, DatasetFields, NativeReadContext, RecipePurpose, SourcePartition,
+    TelemetryCollection,
+    recipes::RecipeSubject,
+    request_work::{FocusedRequestOutcome, FocusedRequestRead, MAX_CURRENT_REQUEST_WORK_SQL_BYTES, RequestOrigin},
+    saved_scan::ScanUse,
+};
+
+mod live;
+mod native;
+mod session;
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod test_support;
+
+pub struct CurrentRequest;
+
+impl DeclaredRecipe for CurrentRequest {
+    const RECIPE: Recipe<Self> = Recipe {
+        id: ReadId::new("mysql.current-request-work"),
+        version: 3,
+        purpose: RecipePurpose::Investigation,
+        repeats: Repeats::WhenAsked,
+        approval: Approval::Measured(Approved::EVERY),
+        on_standby: OnStandby::Answers,
+        rights: INSTRUMENTS,
+        limit: bounded_budget,
+        statements: |server| {
+            let mut statements = vec![connection_context_sql()];
+            // A MariaDB release without a server UID has no statement that names the instance.
+            statements.extend(server.configuration());
+            statements.extend([
+                server.started(),
+                consumers_query(true).into(),
+                statement_query(server.flavor),
+                stage_query(server.flavor, server.version),
+            ]);
+            Ok(statements)
+        },
+    };
+
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn recordings() -> Vec<crate::reads::Recording> {
+        vec![crate::reads::Recording::on("8.4.6")]
+    }
+
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({})
+    }
+}
+
+impl OwnRead for CurrentRequest {
+    const SUBJECTS: &'static [RecipeSubject] = A_DATABASE;
+    const SOURCES: &'static [&'static str] = &[SOURCE];
+}
+
+impl SharedRead for CurrentRequest {
+    const COLLECTS: TelemetryCollection<DatasetFields<MysqlCaptureDataset>> =
+        TelemetryCollection::Snapshot(DatasetFields::CurrentRequestWork);
+    const READ_BY: ScanUse<ServerAnalysis> = ScanUse::EvidenceOnly(EvidenceUse::Incidents);
+}
+
 pub const MAX_SOURCE_QUERIES: u32 = 24;
 const MAX_STATEMENT_MS: u32 = 1_000;
 const MAX_TOTAL_MS: u32 = 5_000;
@@ -18,29 +101,6 @@ pub fn bounded(requested: &CollectionBudget, queries: u32) -> CollectionBudget {
     budget.total_timeout_ms = budget.total_timeout_ms.min(MAX_TOTAL_MS);
     budget
 }
-
-use crate::reads::{
-    Flavor,
-    native::{self as source_native, local_context::Context},
-    session::{QueryRead, SessionHost},
-};
-use crate::request_work::{
-    MysqlCurrentRequestRead, MysqlCurrentRequestWork, MysqlCurrentRequestWorkObservation, MysqlProgress,
-    MysqlStageObservation, MysqlStageUnavailable, valid_current_request_read,
-};
-use culprit_model::{
-    Result, StateSourceCoverage,
-    coverage::{SourcePart, WhyPartial},
-    identity::{ActivityScopeBasis, FocusedRequestBinding, FocusedRequestMembership},
-};
-use culprit_protocol::request_work::{FocusedRequestOutcome, FocusedRequestRead, RequestOrigin};
-use culprit_protocol::{CollectionStop, NativeReadContext, SourcePartition};
-
-mod live;
-mod native;
-mod session;
-#[cfg(any(test, feature = "native-test-support"))]
-pub mod test_support;
 
 const SOURCE: &str = crate::reads::sources::CURRENT_REQUEST_WORK.name;
 #[derive(Clone, Copy)]

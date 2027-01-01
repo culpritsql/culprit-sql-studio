@@ -120,9 +120,7 @@ pub async fn confirmed_result<T>(reader: &mut impl culprit_protocol::SettledSess
 /// The host owns the connection, deadlines, cancellation and confirmed shutdown.
 pub trait QueryRead: Send {
     /// Only a currently owned original client may supply this process-local acquisition generation.
-    fn connection_generation(&self) -> Option<u64> {
-        None
-    }
+    fn connection_generation(&self) -> Option<u64>;
     fn read(
         &mut self,
         sql: &str,
@@ -240,6 +238,12 @@ impl Rec {
     #[cfg(any(test, feature = "native-test-support"))]
     pub fn cells(&self) -> impl Iterator<Item = (&str, &Value)> {
         self.columns.iter().map(String::as_str).zip(&self.values)
+    }
+
+    /// Its values as text. They can be a customer's, so only tests print them.
+    #[cfg(any(test, feature = "native-test-support"))]
+    pub fn as_text(&self) -> String {
+        self.values.iter().filter(|value| !matches!(value, Value::Null)).map(value_text).collect::<Vec<_>>().join(" ")
     }
 
     /// The row as it arrives if its statement has no parameters: then a server sends numbers as text, too.
@@ -394,6 +398,9 @@ impl super::ScanRow for Rec {
     }
     fn flag(&self, field: &str) -> bool {
         self.flag(field)
+    }
+    fn string(&self, field: &str) -> String {
+        self.string(field)
     }
 }
 

@@ -1,6 +1,10 @@
 //! Bind original counters to the same native source and scope on live pages and retained reads.
-use super::{ALL, Kind};
-use crate::operations::{self, INNODB_HISTORY_LENGTH, INNODB_PURGE_LIMIT, PURGE_LIMIT_OBJECT};
+use super::Kind;
+use crate::{
+    operations::{self, INNODB_HISTORY_LENGTH, INNODB_PURGE_LIMIT, PURGE_LIMIT_OBJECT},
+    paged_capture::MysqlSnapshotKind,
+    reads::capture::paged::Recipe,
+};
 use culprit_model::native_counters::{NativeCounterSample, NativeCounterSet};
 use culprit_protocol::{CollectionTarget, DatasetFields, TelemetryCollection};
 
@@ -26,17 +30,23 @@ pub fn counter_set_fits<D>(
         && kind.owns(set, target.database().map(|db| db.database.as_str()))
 }
 
+fn counters_of(read: MysqlSnapshotKind) -> impl Iterator<Item = Kind> {
+    read.recipes().iter().filter_map(|recipe| if let Recipe::Operational(kind) = recipe { Some(*kind) } else { None })
+}
+
 impl Kind {
     fn from_source(source: &str) -> Option<Self> {
-        ALL.iter().copied().chain([Self::Transactions]).find(|kind| kind.source() == source)
+        let mut all = counters_of(MysqlSnapshotKind::Operational).chain(counters_of(MysqlSnapshotKind::Cleanup));
+        all.find(|kind| kind.source() == source)
     }
 
     fn matches_collection<D>(self, collection: TelemetryCollection<DatasetFields<D>>) -> bool {
-        match collection {
-            TelemetryCollection::Snapshot(DatasetFields::Cleanup) => self == Self::Transactions,
-            TelemetryCollection::Snapshot(DatasetFields::Operational) => ALL.contains(&self),
-            _ => false,
-        }
+        let read = match collection {
+            TelemetryCollection::Snapshot(DatasetFields::Cleanup) => MysqlSnapshotKind::Cleanup,
+            TelemetryCollection::Snapshot(DatasetFields::Operational) => MysqlSnapshotKind::Operational,
+            _ => return false,
+        };
+        counters_of(read).any(|kind| kind == self)
     }
 
     pub(crate) fn owns(self, set: &NativeCounterSet, database: Option<&str>) -> bool {

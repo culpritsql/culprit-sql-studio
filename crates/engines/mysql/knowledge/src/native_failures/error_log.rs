@@ -2,8 +2,11 @@
 use crate::reads::{Flavor, NativeEvidenceRow, row_integer, row_text};
 use chrono::{DateTime, Utc};
 use culprit_check_kit::incident_limit::{FailureWeight, LoggedFailure, RepeatedFailure};
-use culprit_model::{Counter, Error, ErrorCode, Result, plan::MAX_NATIVE_FAILURE_OBSERVATIONS};
-use culprit_protocol::CollectionStop;
+use culprit_model::{Counter, Error, ErrorCode, MeasurementScope, Result, plan::MAX_NATIVE_FAILURE_OBSERVATIONS};
+use culprit_protocol::{
+    CollectionStop,
+    declared_reads::{AnyRow, NestedTexts, ReadRow, Shared, Texts},
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -140,7 +143,7 @@ impl culprit_model::native_failures::NativeFailureEvent for MysqlErrorLogObserva
         self.is_valid()
     }
     fn redact_event(&mut self) {
-        self.redact();
+        self.mask_texts(culprit_mysql_portable::PROFILE.grammar());
     }
 }
 
@@ -229,12 +232,28 @@ impl MysqlErrorLogObservation {
             .map(|at| at.to_rfc3339_opts(chrono::SecondsFormat::Micros, true))
             .ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
     }
+}
 
-    pub fn key(&self) -> Result<String> {
+impl ReadRow for MysqlErrorLogObservation {
+    /// The read leaves the free-form message out, but a log that somebody imported can have one.
+    const TEXTS: Texts<Self> = Texts::Nested(NestedTexts {
+        at: &[],
+        asked: &[],
+        record: |_, _| {},
+        mask: |row, _| {
+            let Self { position, logged_at, thread_id, priority, error_code, subsystem, message } = row;
+            culprit_model::redact::public((position, logged_at, thread_id, priority, error_code, subsystem));
+            *message = None;
+        },
+    });
+    const SHARED: Shared = Shared::Never;
+    const SCOPE: fn(&Self) -> MeasurementScope = |_| MeasurementScope::Server;
+
+    fn key(&self) -> Result<String> {
         culprit_model::plan::failure_position_key("mysql-error-log-position-v1", self.position)
     }
 
-    pub fn is_valid(&self) -> bool {
+    fn is_valid(&self) -> bool {
         (self.position as usize) < MAX_NATIVE_FAILURE_OBSERVATIONS
             && culprit_model::parse_zero_offset(&self.logged_at).is_ok_and(|at| {
                 (1..=i64::from(i32::MAX)).contains(&at.timestamp()) && at.timestamp_subsec_nanos() % 1000 == 0
@@ -244,12 +263,6 @@ impl MysqlErrorLogObservation {
             && self.error_code.as_deref().is_none_or(|code| bounded_label(code, 10))
             && self.subsystem.as_deref().is_none_or(|subsystem| bounded_label(subsystem, 7))
             && self.message.as_ref().is_none_or(|message| message.len() <= MAX_NATIVE_MESSAGE_BYTES)
-    }
-
-    pub fn redact(&mut self) {
-        let Self { position, logged_at, thread_id, priority, error_code, subsystem, message } = self;
-        culprit_model::redact::public((position, logged_at, thread_id, priority, error_code, subsystem));
-        *message = None;
     }
 }
 

@@ -1,18 +1,28 @@
-use super::{
-    database::DatabaseQuery,
-    profile::{Approved, CaptureHost},
-};
 use crate::{
+    capture_dataset::MysqlCaptureDataset,
     frozen_capture::FrozenCapture,
-    read_request::ReadKind,
+    grants::SHOW_GRANTS_SQL,
+    instance::connection_context_sql,
+    lock_capture::printed_time_sql,
+    own_scans::ServerAnalysis,
+    read_request::A_DATABASE,
     reads::{
+        Approval, DeclaredRecipe, OnStandby, OwnRead, ReadId, ReadKind, Recipe, Repeats, SharedRead,
         acquire::{deadlocks, native_plan},
+        capture::{
+            database::DatabaseQuery,
+            profile::{Approved, CaptureHost},
+            recipes::rights::PROCESS,
+        },
         native::{self, metadata, metadata::Metadata},
         session::{QueryRead, SESSION_SETUP_QUERIES},
     },
 };
 use culprit_model::{Profile, Result, parse_utc_instant, plan::digest};
-use culprit_protocol::{CollectionBudget, CollectionStop, DeadlockEvent, EventHistoryDescription, history_bounds};
+use culprit_protocol::{
+    CollectionBudget, CollectionStop, DatasetFields, DeadlockEvent, EventHistoryDescription, RecipePurpose,
+    TelemetryCollection, history_bounds, recipes::RecipeSubject, saved_scan::ScanUse,
+};
 
 const MAX_DEADLOCK_ROWS: u32 = 16;
 // The setup, which server it is before and after the read and once more at the end, SHOW ENGINE INNODB STATUS, and the
@@ -22,9 +32,8 @@ const MAX_DEADLOCK_QUERIES: u32 =
 const MAX_PAGE_BYTES: u32 = 512 * 1024;
 const MAX_TOTAL_BYTES: u32 = 4 * 1024 * 1024;
 
-fn approved() -> Approved {
-    ReadKind::DeadlockHistory.declared().approved
-}
+/// The server keeps only its last deadlock.
+const DEADLOCKS: &str = "innodb-latest-deadlock";
 
 pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     let mut budget = requested.clone();
@@ -45,6 +54,42 @@ pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
 pub struct DeadlockHistory {
     pub from: String,
     pub until: String,
+}
+
+impl DeclaredRecipe for DeadlockHistory {
+    const RECIPE: Recipe<Self> = Recipe {
+        id: ReadId::new("mysql.deadlock-history"),
+        version: 3,
+        purpose: RecipePurpose::Baseline,
+        repeats: Repeats::AsForEveryEngine,
+        approval: Approval::Measured(Approved::EVERY),
+        on_standby: OnStandby::Answers,
+        rights: PROCESS,
+        limit: bounded_budget,
+        statements: |_| {
+            Ok(vec![connection_context_sql(), SHOW_GRANTS_SQL.into(), deadlocks::LATEST_SQL.into(), printed_time_sql()])
+        },
+    };
+
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn recordings() -> Vec<crate::reads::Recording> {
+        vec![crate::reads::Recording::on("8.4.6")]
+    }
+
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({})
+    }
+}
+
+impl OwnRead for DeadlockHistory {
+    const SUBJECTS: &'static [RecipeSubject] = A_DATABASE;
+    const SOURCES: &'static [&'static str] = &[DEADLOCKS];
+}
+
+impl SharedRead for DeadlockHistory {
+    const COLLECTS: TelemetryCollection<DatasetFields<MysqlCaptureDataset>> = TelemetryCollection::DeadlockHistory;
+    const READ_BY: ScanUse<ServerAnalysis> = ScanUse::Shared;
 }
 
 impl DeadlockHistory {
@@ -102,9 +147,6 @@ impl DeadlockHistory {
 
 impl DatabaseQuery for DeadlockHistory {
     type Context = Metadata;
-    fn budget(requested: &CollectionBudget) -> CollectionBudget {
-        bounded_budget(requested)
-    }
     async fn observe(
         &self,
         reader: &mut impl QueryRead,
@@ -114,7 +156,11 @@ impl DatabaseQuery for DeadlockHistory {
         host.check_profile()?;
         let meta = metadata::read(reader, host.target(), None).await?;
         if host.profile().is_some() {
-            super::settings_profile::verify_metadata(&meta, approved(), host.profile())?;
+            super::settings_profile::verify_metadata(
+                &meta,
+                ReadKind::DeadlockHistory.declared().approved,
+                host.profile(),
+            )?;
         }
         let window = self.on_the_servers_clock(&meta.connection.at)?;
         let rows = reader.read(deadlocks::LATEST_SQL, vec![], 2).await?;
@@ -157,7 +203,11 @@ impl DatabaseQuery for DeadlockHistory {
         host.check_profile()?;
         let after = metadata::read(reader, host.target(), Some(before)).await?;
         if host.profile().is_some() {
-            super::settings_profile::verify_metadata(&after, approved(), host.profile())?;
+            super::settings_profile::verify_metadata(
+                &after,
+                ReadKind::DeadlockHistory.declared().approved,
+                host.profile(),
+            )?;
         }
         Ok(before.same_source(&after))
     }

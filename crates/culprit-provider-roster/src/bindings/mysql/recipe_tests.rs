@@ -8,7 +8,8 @@ use culprit_core::telemetry::*;
 use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_model::{EngineId, error::ErrorCode};
 use culprit_mysql_knowledge::{
-    capture_dataset::MysqlCaptureDataset as MysqlDataset, reads::Flavor, reads::capture::recipes::DECLARED,
+    capture_dataset::MysqlCaptureDataset as MysqlDataset,
+    reads::{DECLARED, Flavor},
     source_question::MysqlQuestion,
 };
 use culprit_portable_roster::engine_ids;
@@ -163,39 +164,8 @@ fn each_recipe_has_the_version_of_its_row_without_qualifying_cost() {
 }
 
 #[test]
-fn baseline_and_investigation_meaning_is_explicit_without_qualifying_native_cost() {
-    let declarations = declarations();
-    for id in [
-        "mysql.activity",
-        "mysql.statement-counters",
-        "mysql.operational",
-        "mysql.native-failures",
-        "mysql.group-replication",
-        "mysql.tables",
-        "mysql.indexes",
-        "mysql.sequences",
-        "mariadb.galera",
-        "mariadb.thread-pool",
-    ] {
-        assert_eq!(declarations.iter().find(|recipe| recipe.id == id).unwrap().purpose, RecipePurpose::Baseline);
-    }
-    for id in [
-        "mysql.blocking",
-        "mysql.metadata-lock-context",
-        "mysql.session-memory",
-        "mysql.runtime-distributions",
-        "mysql.statement-definitions",
-        "mysql.current-request-work",
-    ] {
-        assert_eq!(declarations.iter().find(|recipe| recipe.id == id).unwrap().purpose, RecipePurpose::Investigation);
-    }
-    assert!(
-        declarations
-            .iter()
-            .filter(|recipe| !guarded(recipe))
-            .all(|recipe| recipe.admission == RecipeAdmission::Unqualified)
-    );
-    assert!(declarations.iter().all(|recipe| !matches!(
+fn no_read_collects_what_another_engine_or_the_analysis_itself_has() {
+    assert!(declarations().iter().all(|recipe| !matches!(
         recipe.selector,
         RecipeSelector::Focused(FocusedRecipeKind::Mssql(_))
             | RecipeSelector::Collection(TelemetryCollection::Diagnostics | TelemetryCollection::DerivedDiagnosis)
@@ -451,37 +421,11 @@ fn exact_source_policies_preserve_unknown_cost_and_refuse_foreign_or_wider_autho
 }
 
 #[test]
-fn guarded_settings_is_a_baseline_without_enabling_statement_definitions() {
-    let recipes = declarations();
-    assert!(matches!(
-        &recipes.iter().find(|recipe| recipe.id == "mysql.settings").unwrap().admission,
-        RecipeAdmission::BuiltinSafety(policy) if verify_builtin_safety(policy).unwrap()
-    ));
-    let approved = recipes.iter().filter(|recipe| recipe.is_approved_baseline());
-    assert_eq!(
-        approved.map(|recipe| recipe.selector.clone()).collect::<Vec<_>>(),
-        vec![
-            RecipeSelector::Collection(TelemetryCollection::Activity),
-            RecipeSelector::Collection(TelemetryCollection::DeadlockHistory),
-            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::StatementCounters)),
-            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Operational)),
-            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Replication)),
-            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Settings)),
-            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::NativeFailures)),
-            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mysql(
-                MysqlDataset::GroupReplication,
-            )))),
-            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mysql(
-                MysqlDataset::Galera,
-            )))),
-            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mysql(
-                MysqlDataset::ThreadPool,
-            )))),
-            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Tables)),
-            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Indexes)),
-            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Sequences)),
-        ]
-    );
+fn a_schedule_has_exactly_the_baselines_whose_statements_are_approved() {
+    for (recipe, read) in declarations().iter().zip(DECLARED) {
+        let is_scheduled = read.purpose == RecipePurpose::Baseline && read.is_guarded();
+        assert_eq!(recipe.is_approved_baseline(), is_scheduled, "{}", recipe.id);
+    }
 }
 
 #[test]

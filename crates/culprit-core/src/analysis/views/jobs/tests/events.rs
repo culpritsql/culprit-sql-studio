@@ -6,6 +6,7 @@ use culprit_mysql_knowledge::jobs::MysqlEventSchedulerSetting;
 use culprit_mysql_knowledge::jobs::MysqlEventsMetadata;
 use culprit_mysql_knowledge::jobs::SOURCE as MYSQL_SCHEDULED_EVENTS_SOURCE;
 use culprit_mysql_knowledge::jobs::{MysqlEventCatalogLayout, MysqlEventStatus, MysqlEventType, MysqlScheduledEvent};
+use culprit_protocol::declared_reads::ReadRow;
 use culprit_protocol::{NativeReadContext, SourcePartition};
 type MysqlEventsSnapshot = culprit_mysql_knowledge::jobs::MysqlEventsSnapshot<crate::Observation>;
 

@@ -58,7 +58,7 @@ pub enum VariableSet {
 }
 
 impl VariableSet {
-    pub fn source(self) -> &'static str {
+    pub const fn source(self) -> &'static str {
         match self {
             Self::Configuration => "global-variables",
             Self::Status => "global-status",

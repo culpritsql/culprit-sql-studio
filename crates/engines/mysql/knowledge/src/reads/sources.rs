@@ -369,10 +369,13 @@ pub const GALERA: Source = Source {
 /// The cluster report carries its own coverage.
 const ARCHIVE: ArchiveSources = ArchiveSources { scan: ALL, independent: &[GALERA.name], additional: &[] };
 
+/// A capture has another name for `GLOBAL_STATUS` than a scan. Saved evidence holds both, so neither can change.
+pub(crate) const NAMED: ArchiveSources = ArchiveSources { additional: &[crate::operations::GLOBAL_STATUS], ..ARCHIVE };
+
 pub const SCAN_SOURCES: ScanSources = ScanSources {
     described: ALL,
     archive: &ARCHIVE.names::<{ ARCHIVE.count() }>(),
-    others: &[crate::replication_trends::CHANNEL_SOURCE],
+    others: &super::others::<{ super::count_others(&NAMED) }>(&NAMED),
     retained_plans: None,
     query_history: None,
     optional: OptionalSources {

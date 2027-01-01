@@ -84,7 +84,7 @@ pub(crate) fn open_capture(
         CaptureSelection::GroupMemberLog(read) => database::source(connector, *read, budget),
         CaptureSelection::ReplicaWriters => database::source(connector, ReplicaWritersRead, budget),
         CaptureSelection::ConflictLosers(read) => database::source(connector, *read, budget),
-        CaptureSelection::Instance { identity, read } => instance::source(connector, identity, read, budget)?,
+        CaptureSelection::Instance { identity, read } => instance::source(connector, identity, read, budget),
         CaptureSelection::Paged(kind) => {
             return Ok(MysqlNativeSource::Paged(paged_native_source(connector, kind, budget, remembered.digests)));
         }

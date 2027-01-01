@@ -18,7 +18,7 @@ use culprit_model::{
 use culprit_mysql_knowledge::{
     blocking_capture::MAX_NATIVE_DEPTH,
     reads::{
-        capture::recipes::DECLARED,
+        DECLARED,
         native::metadata::{CLOSING_IDENTITY_QUERIES, IDENTITY_QUERIES},
         session::{QUERIES_WITH_VALUES, SESSION_SETUP_QUERIES},
     },

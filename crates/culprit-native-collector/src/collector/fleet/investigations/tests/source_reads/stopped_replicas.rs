@@ -9,6 +9,7 @@ use culprit_mysql_knowledge::{
     replica_writers::{DUPLICATE_KEY, REPLICA_WRITERS_SOURCE, ReplicaClientWrites, ReplicaWriters},
     source_question::{MysqlAnswer, MysqlQuestion},
 };
+use culprit_protocol::declared_reads::ReadRow;
 
 const QUESTION: SourceReadQuestion = SourceReadQuestion::Mysql(MysqlQuestion::ReplicaWriters);
 const ASKED: [&str; 2] = ["2020-01-01T12:00:02Z", "2020-01-01T12:00:03Z"];

@@ -13,6 +13,7 @@ use culprit_mysql_knowledge::jobs::{
     MysqlEventCatalogLayout, MysqlEventSchedulerSetting, MysqlEventStatus, MysqlEventType, MysqlEventsMetadata,
     MysqlScheduledEvent,
 };
+use culprit_mysql_knowledge::reads::ReadRow;
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 fn read() -> MysqlEventsSnapshot {
     let point = MysqlScheduledEvent {

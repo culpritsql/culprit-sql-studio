@@ -1,7 +1,12 @@
 //! A resource is admissible only when its identity and every supported read agree at both bounds.
 use crate::{
-    reads::{native::instance, session::QueryRead},
-    resource_discovery::{DiscoveredInstance, InstanceRead},
+    reads::{
+        InstanceRead, InstanceVisitor,
+        capture::instance::InstanceQuery,
+        native::instance::{self, Platform},
+        session::QueryRead,
+    },
+    resource_discovery::DiscoveredInstance,
 };
 use culprit_model::{Error, ErrorCode, Result, message};
 use culprit_protocol::CollectionStop;
@@ -16,7 +21,7 @@ pub async fn discover(reader: &mut impl QueryRead) -> Result<DiscoveredInstance>
 }
 async fn identify<R: QueryRead>(reader: &mut R) -> Result<(instance::Identity, Vec<InstanceRead>, String)> {
     let platform = instance::platform(reader).await?;
-    let reads = super::recipes::instance_reads(&platform);
+    let reads = offered(&platform);
     if reads.is_empty() {
         return Err(unsupported());
     }
@@ -26,6 +31,18 @@ async fn identify<R: QueryRead>(reader: &mut R) -> Result<(instance::Identity, V
     Ok((identity, reads, platform.observed_at))
 }
 
-pub(super) fn unsupported() -> Error {
+/// What such a server has an answer to, in the order of the table.
+pub fn offered(platform: &Platform) -> Vec<InstanceRead> {
+    struct IsOffered<'a>(&'a Platform);
+    impl InstanceVisitor for IsOffered<'_> {
+        type Output = bool;
+        fn read<Q: InstanceQuery>(self) -> bool {
+            Q::is_offered(self.0)
+        }
+    }
+    InstanceRead::ALL.iter().copied().filter(|read| read.visit(IsOffered(platform))).collect()
+}
+
+pub(in crate::reads) fn unsupported() -> Error {
     Error::new(ErrorCode::Unsupported, message!("collection.unsupported"))
 }

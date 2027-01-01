@@ -13,6 +13,7 @@ use culprit_postgres_knowledge::native_failures::deadlock::{
     PostgresLogDeadlock, PostgresLogDeadlockProcess, PostgresLogDeadlockResource,
 };
 use culprit_protocol::CollectionTarget;
+use culprit_protocol::declared_reads::ReadRow;
 
 pub fn native_failure_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
     vec![mysql(), postgres(), mssql()]

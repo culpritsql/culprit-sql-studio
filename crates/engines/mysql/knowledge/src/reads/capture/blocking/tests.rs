@@ -397,6 +397,9 @@ struct LetsGo {
 }
 
 impl QueryRead for LetsGo {
+    fn connection_generation(&self) -> Option<u64> {
+        None
+    }
     async fn read(&mut self, sql: &str, parameters: Vec<Value>, row_limit: usize) -> Result<Vec<Rec>> {
         let scripted = self.scripted.read(sql, parameters, row_limit).await?;
         if !is_a_row_lock_read(sql) {

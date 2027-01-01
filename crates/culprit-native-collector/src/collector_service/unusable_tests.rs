@@ -68,7 +68,7 @@ impl Host {
 /// The reads that MySQL's default schedule repeats.
 fn catalog() -> Vec<RecipeDescriptor> {
     let component = ComponentVersion::package("culprit-mysql", "1.0.0", None);
-    let baseline = culprit_mysql_knowledge::reads::capture::recipes::DECLARED.iter();
+    let baseline = culprit_mysql_knowledge::reads::DECLARED.iter();
     baseline
         .filter(|read| read.is_profiled_baseline())
         .map(|read| {

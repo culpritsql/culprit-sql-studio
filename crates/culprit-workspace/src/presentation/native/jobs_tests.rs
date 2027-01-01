@@ -2,6 +2,7 @@ use super::*;
 use crate::capture_fixtures::mssql_agent_jobs::MssqlAgentJobsCase;
 use crate::capture_fixtures::mssql_agent_jobs::mssql_agent_jobs_evidence;
 use culprit_core::telemetry::*;
+use culprit_protocol::declared_reads::ReadRow;
 #[test]
 fn agent_brief_preserves_exact_native_tokens_scope_limits_and_safe_verification_from_one_pure_report() {
     let (source, records) = mssql_agent_jobs_evidence(MssqlAgentJobsCase::Failed);

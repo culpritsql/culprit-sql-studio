@@ -1,4 +1,73 @@
-use culprit_protocol::CollectionBudget;
+//! What a MySQL server says about its replication group and about itself as a member.
+use crate::{
+    frozen_capture::{FrozenCapture, InstanceCapture},
+    group_replication::{
+        CONTEXT_SQL, MYSQL_GROUP_MAX_MEMBERS, MYSQL_GROUP_MEMBERS_SOURCE, MYSQL_GROUP_REPLICATION_SOURCE,
+        MYSQL_GROUP_STATISTICS_SOURCE,
+    },
+    instance::{PLATFORM_SQL, process_started_sql},
+    operations::{GROUP_LAYOUT, GroupKind, GroupLayout},
+    own_scans::ServerAnalysis,
+    read_request::A_SERVER,
+    reads::{
+        Approval, Captures, CapturesOf, DeclaredRecipe, FillsDataset, Flavor, OnStandby, OwnRead, ReadId, Recipe,
+        Records, Repeats,
+        capture::{instance::InstanceQuery, profile::Approved, recipes::rights::INSTRUMENTS},
+        native::{self, group_replication as group, instance::Platform},
+        session::QueryRead,
+    },
+};
+use culprit_model::{ObservationBounds, Result, SharedResourceIdentity};
+use culprit_protocol::{
+    CollectionBudget, CollectionStop, RecipePurpose, RetainedPointFamily, recipes::RecipeSubject, saved_scan::ScanUse,
+};
+
+pub struct GroupReplication;
+
+impl DeclaredRecipe for GroupReplication {
+    const RECIPE: Recipe<Self> = Recipe {
+        id: ReadId::new("mysql.group-replication"),
+        version: 2,
+        purpose: RecipePurpose::Baseline,
+        repeats: Repeats::EverySeconds(300),
+        approval: Approval::Measured(Approved::MYSQL),
+        on_standby: OnStandby::Answers,
+        rights: INSTRUMENTS,
+        limit: bounded_budget,
+        statements: |_| {
+            let started = process_started_sql(Flavor::Mysql);
+            let mut statements = vec![PLATFORM_SQL.into(), CONTEXT_SQL.into(), started, GROUP_LAYOUT.into()];
+            let layout = GroupLayout::from_columns(GroupLayout::known())?;
+            statements.extend(GroupKind::ALL.map(|kind| layout.query(kind)));
+            Ok(statements)
+        },
+    };
+
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn recordings() -> Vec<crate::reads::Recording> {
+        vec![crate::reads::Recording::on("8.4.6")]
+    }
+
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({})
+    }
+}
+
+impl OwnRead for GroupReplication {
+    const SUBJECTS: &'static [RecipeSubject] = A_SERVER;
+    const SOURCES: &'static [&'static str] = &[MYSQL_GROUP_MEMBERS_SOURCE, MYSQL_GROUP_STATISTICS_SOURCE];
+}
+
+impl FillsDataset for GroupReplication {
+    const CAPTURES: Captures<Self> = Captures {
+        of: CapturesOf::THIS,
+        name: MYSQL_GROUP_REPLICATION_SOURCE,
+        records: Records::WhatItFound,
+        history: Some(RetainedPointFamily::ReplicationGroup),
+    };
+    const READ_BY: ScanUse<ServerAnalysis> = ScanUse::Read(ServerAnalysis::Group);
+}
 
 pub fn budget() -> CollectionBudget {
     CollectionBudget {
@@ -12,27 +81,22 @@ pub fn budget() -> CollectionBudget {
         ..CollectionBudget::default()
     }
 }
-pub fn bounded_budget(request: &CollectionBudget) -> CollectionBudget {
+
+fn bounded_budget(request: &CollectionBudget) -> CollectionBudget {
     request.intersection(&budget())
 }
 
-use super::instance::InstanceQuery;
-use crate::{
-    frozen_capture::{FrozenCapture, InstanceCapture},
-    reads::{native, session::QueryRead},
-};
-use crate::{group_replication::MYSQL_GROUP_MAX_MEMBERS, reads::native::group_replication as group};
-use culprit_model::{ObservationBounds, Result, SharedResourceIdentity};
-use culprit_protocol::CollectionStop;
-pub struct GroupReplication;
 impl InstanceQuery for GroupReplication {
     type Context = (group::Context, String);
-    fn budget(requested: &CollectionBudget) -> CollectionBudget {
-        bounded_budget(requested)
+
+    fn is_offered(platform: &Platform) -> bool {
+        group::supported(platform.flavor, &platform.version)
     }
+
     fn row_limit(budget: &CollectionBudget) -> usize {
         MYSQL_GROUP_MAX_MEMBERS.min(budget.max_snapshot_rows as usize / 2)
     }
+
     async fn observe(
         reader: &mut impl QueryRead,
         expected: &SharedResourceIdentity,

@@ -25,7 +25,7 @@ const fn measured(name: &'static str, numbers: &'static [u32]) -> MeasuredReleas
 fn sends(read: &ReadDeclaration, flavor: Flavor, release: &str) -> String {
     let suffix = if flavor == Flavor::Mariadb { "-MariaDB" } else { "" };
     let version = format!("{release}.99{suffix}");
-    statements_fingerprint(&read.statements(Server { flavor, version: &version }).unwrap())
+    statements_fingerprint(&(read.statements)(Server { flavor, version: &version }).unwrap())
 }
 
 fn files_of(product: Flavor) -> Vec<Measured> {

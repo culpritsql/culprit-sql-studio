@@ -9,6 +9,7 @@ use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_model::SectionStatus;
 use culprit_model::coverage::SourceState;
 use culprit_protocol::TelemetryStream;
+use culprit_protocol::declared_reads::ReadRow;
 use culprit_workspace::collected_resources;
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
 #[tokio::test]

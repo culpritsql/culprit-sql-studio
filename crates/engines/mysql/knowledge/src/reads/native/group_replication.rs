@@ -11,6 +11,7 @@
 use super::{instance, invalid, one, text};
 pub use crate::group_replication::{supported, unsupported};
 use crate::reads::{
+    ReadRow,
     capture::recipes::rights::INSTRUMENTS,
     session::{QueryRead, Value},
 };

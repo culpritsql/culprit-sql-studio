@@ -3,8 +3,12 @@
 //! A replica stops with a duplicate key or a missing row if its data differs from the source's. Often a client has written
 //! to the replica. The server counts for each login how many rows it has changed since the server started. It doesn't say
 //! which rows, so such a login only likely had a part.
-use crate::{incidents::MysqlChannelFailure, invalid, reads::NativeEvidenceRow};
-use culprit_model::{ObservationBounds, Result, ids::valid_evidence_key, locate_error, plan::digest};
+use crate::{
+    incidents::MysqlChannelFailure,
+    invalid,
+    reads::{NativeEvidenceRow, ReadRow, Shared, Texts},
+};
+use culprit_model::{MeasurementScope, ObservationBounds, Result, ids::valid_evidence_key, locate_error, plan::digest};
 use culprit_protocol::NativeReadContext;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -81,24 +85,30 @@ pub struct ReplicaWriters {
 }
 
 impl ReplicaWriters {
-    pub fn is_valid(&self) -> bool {
-        let mut seen = BTreeSet::new();
-        ObservationBounds::new(&self.started_at, &self.observed_at).is_some()
-            && self.logins.len() <= MAX_WRITERS
-            && self.logins.iter().all(|login| valid_evidence_key(login) && seen.insert(login))
-    }
-
-    pub fn key(&self) -> Result<String> {
-        serde_json::to_vec(&("mysql-replica-writers-v1", &self.started_at, &self.observed_at))
-            .map(|bytes| digest(&bytes))
-            .map_err(|_| locate_error!(invalid()))
-    }
-
     /// Whether this capture is the read that it says it is.
     pub fn matches_read(&self, execution: &NativeReadContext) -> bool {
         self.is_valid()
             && ObservationBounds::new(&execution.observed_from, &execution.observed_until)
                 .is_some_and(|read| read.contains(&self.observed_at))
+    }
+}
+
+impl ReadRow for ReplicaWriters {
+    const TEXTS: Texts<Self> = Texts::None;
+    const SHARED: Shared = Shared::Never;
+    const SCOPE: fn(&Self) -> MeasurementScope = |_| MeasurementScope::Server;
+
+    fn key(&self) -> Result<String> {
+        serde_json::to_vec(&("mysql-replica-writers-v1", &self.started_at, &self.observed_at))
+            .map(|bytes| digest(&bytes))
+            .map_err(|_| locate_error!(invalid()))
+    }
+
+    fn is_valid(&self) -> bool {
+        let mut seen = BTreeSet::new();
+        ObservationBounds::new(&self.started_at, &self.observed_at).is_some()
+            && self.logins.len() <= MAX_WRITERS
+            && self.logins.iter().all(|login| valid_evidence_key(login) && seen.insert(login))
     }
 }
 

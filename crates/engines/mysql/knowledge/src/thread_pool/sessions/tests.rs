@@ -58,7 +58,7 @@ fn the_three_that_ran_the_longest_are_named_with_everything_that_the_server_says
     assert_eq!(named, ["exporter", "report", "10.0.0.7"]);
     assert_eq!((first.database.as_deref(), first.native_state.as_deref()), (Some("shop"), Some("Sending data")));
     let statement = first.statement.unwrap();
-    assert_eq!((statement.row.as_deref(), statement.ran), (Some(rows[1].key()), WhenItRan::Then));
+    assert_eq!((statement.row.as_deref(), statement.ran), (Some(rows[1].seen.session.as_str()), WhenItRan::Then));
     let text = said(&running);
     for part in ["Session 9 had run its statement for", "Session 17", "divides the ID of a session by thread_pool_size"]
     {

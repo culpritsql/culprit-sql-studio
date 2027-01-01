@@ -1,10 +1,7 @@
 //! A client that has stopped, one that takes a row each second, and one that has stopped and may do so for five seconds only.
 use super::*;
 use culprit_model::Counter;
-use culprit_mysql_knowledge::reads::{
-    Flavor,
-    capture::recipes::{DECLARED, Server},
-};
+use culprit_mysql_knowledge::reads::{DECLARED, Flavor, capture::recipes::Server};
 use mysql_async::{Conn, OptsBuilder, prelude::Queryable};
 use std::time::Duration;
 

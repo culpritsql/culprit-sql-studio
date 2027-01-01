@@ -376,8 +376,8 @@ async fn a_login_without_process_keeps_its_poll_and_is_told_that_row_locks_are_u
 #[test]
 fn native_capture_binds_database_routes_before_opening_a_session_and_keeps_instances_independent() {
     use culprit_mysql_knowledge::{
-        instance, paged_capture::MysqlSnapshotKind, read_request::CaptureSelection, reads::Flavor,
-        resource_discovery::InstanceRead,
+        instance, paged_capture::MysqlSnapshotKind, read_request::CaptureSelection,
+        reads::{Flavor, InstanceRead},
     };
     let no_database = ConnectionSpec { database: None, ..specification() };
     let instance_only = crate::MysqlProvider::new(&no_database).unwrap();

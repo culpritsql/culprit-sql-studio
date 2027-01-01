@@ -6,9 +6,9 @@ use crate::{
 #[cfg(test)]
 use culprit_model::ErrorCode;
 use culprit_model::Result;
-use culprit_mysql_knowledge::resource_discovery::DiscoveredInstance;
 #[cfg(test)]
-use culprit_mysql_knowledge::resource_discovery::InstanceRead;
+use culprit_mysql_knowledge::reads::InstanceRead;
+use culprit_mysql_knowledge::resource_discovery::DiscoveredInstance;
 use culprit_protocol::CollectionBudget;
 #[cfg(test)]
 use culprit_protocol::CollectionStop;

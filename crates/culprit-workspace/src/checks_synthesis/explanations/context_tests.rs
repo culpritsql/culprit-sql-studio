@@ -38,6 +38,7 @@ use super::*;
 use crate::checks_synthesis::case_reading::{Claimed, Ran, TakingPart, judged, only_the_retainer};
 use crate::collected_evidence::RetainedEvidenceFixture as Fixture;
 use culprit_core::evidence::EvidenceCapture;
+use culprit_protocol::declared_reads::ReadRow;
 
 use crate::capture_fixtures::grant_output::GrantOutputCase;
 use crate::capture_fixtures::page_task_holders::PageTaskHolderCase;

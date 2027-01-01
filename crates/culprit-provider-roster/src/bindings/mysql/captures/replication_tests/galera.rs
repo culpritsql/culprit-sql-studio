@@ -6,6 +6,7 @@ use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_mysql_knowledge::{
     diagnostic_incident::MysqlDiagnosticIncident,
     galera::{MARIADB_GALERA_FIELDS, MARIADB_GALERA_SOURCE, MariadbGaleraMetadata, MariadbGaleraPoint},
+    reads::ReadRow,
 };
 
 fn point() -> MariadbGaleraPoint {

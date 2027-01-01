@@ -19,6 +19,7 @@ use culprit_model::{SharedResourceIdentity, SharedResourceKind};
 use culprit_mysql_knowledge::request_work::MysqlCurrentRequestWorkObservation;
 use culprit_mysql_knowledge::request_work::{MysqlCurrentRequestWork, MysqlStageObservation};
 use culprit_protocol::collector_fleet::MissingIdentity;
+use culprit_protocol::declared_reads::ReadRow;
 
 fn current_actor() -> ActivityObservation {
     let mut row = actor();

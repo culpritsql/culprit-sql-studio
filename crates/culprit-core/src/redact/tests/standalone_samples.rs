@@ -10,6 +10,7 @@ use culprit_model::{
 };
 use culprit_mysql_knowledge::facts::{MysqlFact, scan};
 use culprit_mysql_knowledge::native_failures::error_log::{MysqlErrorLogObservation, MysqlErrorLogSnapshot};
+use culprit_protocol::declared_reads::ReadRow;
 
 const PRIVATE: &str = "sample-private-3bd72d";
 

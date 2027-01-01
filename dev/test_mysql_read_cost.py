@@ -2,6 +2,7 @@
 database or Docker."""
 
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import threading
@@ -513,9 +514,9 @@ class TheRecord(unittest.TestCase):
                          ["mysql-8.4", "mysql-8.0", "mariadb-10.11", "mariadb-11.8"])
 
     def test_each_read_is_one_that_the_engine_declares(self):
-        declared = (read_cost.ROOT / "crates/engines/mysql/knowledge/src/reads/capture/recipes.rs").read_text()
-        for read in EVERY_READ:
-            self.assertIn(f'"{read}"', declared)
+        files = mysql.KNOWLEDGE.rglob("*.rs")
+        declared = {read for path in files for read in re.findall(r'\bid: ReadId::new\("([^"]+)"\)', path.read_text())}
+        self.assertEqual(set(EVERY_READ) - declared, set())
 
     def test_the_files_in_the_repository_look_as_the_script_writes_them(self):
         files = sorted(mysql.RECORDS.glob("*.json"))

@@ -5,6 +5,7 @@ use culprit_mysql_knowledge::own_histories::MysqlChange;
 use culprit_mysql_knowledge::{
     group_replication::MysqlGroupReplicationPoint, member_history::ReplicationMemberCondition,
 };
+use culprit_protocol::declared_reads::ReadRow;
 
 fn galera(index: u32, certified: u64, aborted: u64, node: &str) -> Frame {
     let mut frame = pressure_providers::galera(index, 0);

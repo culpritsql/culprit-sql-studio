@@ -1,9 +1,8 @@
 use super::*;
 use crate::{
     native::{error_log, local_context},
-    native_failures,
 };
-type Reader<R> = InstanceReader<R, NativeFailures>;
+type Reader<R> = InstanceReader<R, Point<NativeFailures>>;
 
 use crate::rows::Value;
 use crate::{
@@ -13,7 +12,13 @@ use crate::{
     },
     read::test_support::Read,
 };
-use culprit_mysql_knowledge::reads::session::SESSION_SETUP_QUERIES;
+use culprit_mysql_knowledge::{
+    native_failures::error_log::MysqlErrorLogObservation,
+    reads::{
+        FrozenRows, Point, RowsFrame, acquire::native_failures::tests::frame, native::error_log::NativeFailures,
+        session::SESSION_SETUP_QUERIES,
+    },
+};
 use culprit_protocol::{CollectionReadFields, CollectionStop};
 use culprit_read::FrozenStream;
 
@@ -25,8 +30,14 @@ fn rows(count: usize) -> Vec<crate::rows::Rec> {
     (0..count).map(|_| row(AT, Value::UInt(u64::MAX), Value::from("MY-999999"))).collect()
 }
 
+fn failures(capture: FrozenCapture) -> RowsFrame<MysqlErrorLogObservation> {
+    let FrozenCapture::Rows(rows) = capture else { panic!("another capture") };
+    let FrozenRows::NativeFailures(frame) = *rows else { panic!("rows of another read") };
+    frame
+}
+
 fn reader(count: usize) -> Reader<Read> {
-    let mut replies = native_failures::tests::frame(rows(count));
+    let mut replies = frame(rows(count));
     replies.extend(context_rows::rows());
     Reader {
         io: Read::with(replies),
@@ -52,7 +63,7 @@ fn connector() -> Arc<Connector> {
 
 #[tokio::test]
 async fn constructing_a_native_failure_capture_does_not_connect_or_run_setup() {
-    let mut source = source(connector(), context_rows::resource(), InstanceRead::NativeFailures, &budget()).unwrap();
+    let mut source = source(connector(), context_rows::resource(), InstanceRead::NativeFailures, &budget());
     assert_eq!(source.query_count(), 0);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(source.query_count(), 0);
@@ -61,7 +72,7 @@ async fn constructing_a_native_failure_capture_does_not_connect_or_run_setup() {
 #[tokio::test]
 async fn final_verification_cannot_bypass_the_caller_budget_after_owned_setup() {
     for limit in [24, 17] {
-        let limits = native_failures::bounded_budget(&CollectionBudget { max_queries: limit, ..budget() });
+        let limits = InstanceRead::NativeFailures.declared().bounded(&CollectionBudget { max_queries: limit, ..budget() });
         let mut reader = reader(1);
         reader.io = reader.io.with_query_budget(limits.max_queries, SESSION_SETUP_QUERIES).with_native_phases();
         let mut source = reader;
@@ -83,15 +94,13 @@ async fn final_verification_cannot_bypass_the_caller_budget_after_owned_setup() 
 async fn frozen_native_rows_share_scan_decoder_and_never_requery_or_attach_current_threads_while_paging() {
     let mut source = reader(2);
     source.limit = budget().max_snapshot_rows as usize;
-    let FrozenCapture::ErrorLog { snapshot, process_epoch, complete_scope } = source.observe().await.unwrap() else {
-        panic!("native error log")
-    };
-    assert_eq!(snapshot.resource, Some(context_rows::resource()));
-    assert_eq!(process_epoch, local_context::process_epoch(10_000 - 100));
-    assert!(snapshot.is_valid() && complete_scope);
-    assert_eq!(snapshot.observations.len(), 2);
+    let RowsFrame { owner, coverage, rows } = failures(source.observe().await.unwrap());
+    assert_eq!(owner.member, context_rows::resource());
+    assert_eq!(owner.process_epoch, local_context::process_epoch(10_000 - 100));
+    assert!(coverage.complete_scope);
+    assert_eq!(rows.len(), 2);
     assert_eq!(source.query_count(), 7);
-    let mut stream = FrozenStream::new(snapshot.observations);
+    let mut stream = FrozenStream::new(rows);
     let CollectionReadFields::Page { records: first, next_cursor } = stream.page(None, &budget()).unwrap() else {
         panic!("first frozen page")
     };
@@ -114,11 +123,9 @@ async fn frozen_native_rows_share_scan_decoder_and_never_requery_or_attach_curre
 async fn a_known_limit_is_partial_and_changed_native_context_cannot_complete_the_capture() {
     let mut source = reader(3);
     source.limit = 2;
-    let FrozenCapture::ErrorLog { snapshot, complete_scope, .. } = source.observe().await.unwrap() else {
-        panic!("native error log")
-    };
-    assert_eq!(snapshot.observations.len(), 2);
-    assert!(!complete_scope);
+    let RowsFrame { coverage, rows, .. } = failures(source.observe().await.unwrap());
+    assert_eq!(rows.len(), 2);
+    assert!(!coverage.complete_scope);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 
     let mut reader = reader(1);

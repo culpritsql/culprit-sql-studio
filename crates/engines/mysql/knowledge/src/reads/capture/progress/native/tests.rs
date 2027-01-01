@@ -1,7 +1,8 @@
 use super::*;
-use crate::{
-    reads::capture::progress::test_support::{stage as stage_row, statement as statement_row},
-    reads::testing::Read,
+use crate::reads::{
+    ReadRow,
+    capture::progress::test_support::{stage as stage_row, statement as statement_row},
+    testing::Read,
 };
 use culprit_model::Counter;
 use culprit_model::{

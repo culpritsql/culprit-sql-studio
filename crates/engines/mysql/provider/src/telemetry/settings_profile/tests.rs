@@ -269,7 +269,7 @@ fn table(name: &str) -> Rec {
 #[tokio::test]
 async fn a_guarded_list_of_tables_names_its_server_and_says_how_many_there_are() {
     use culprit_model::coverage::{ListedTables, SourcePart};
-    use culprit_mysql_knowledge::{catalog::Kind, reads::capture::recipes::DECLARED};
+    use culprit_mysql_knowledge::{catalog::Kind, reads::DECLARED};
     let list = DECLARED.iter().find(|read| read.id == "mysql.tables").unwrap();
     let first = ListedTables::First { read: 1, of: 2, stopped: CollectionStop::RowLimit };
     for (max_snapshot_rows, lacks) in [(2, None), (1, Some(SourcePart::Tables(first)))] {
@@ -298,7 +298,7 @@ async fn a_guarded_list_of_tables_names_its_server_and_says_how_many_there_are()
 /// At its end the read asks again which server answers. A list that left nothing for that would lose everything.
 #[tokio::test]
 async fn a_list_that_sends_every_statement_that_it_may_still_ends_with_its_answer() {
-    use culprit_mysql_knowledge::{catalog::Kind, reads::capture::recipes::DECLARED};
+    use culprit_mysql_knowledge::{catalog::Kind, reads::DECLARED};
     let list = DECLARED.iter().find(|read| read.id == "mysql.tables").unwrap();
     // The tables, their rows, the tables again, and the rows of the one that somebody created. Each counts twice, and has
     // to leave room for the question which tables were locked. The first answer about the server can take one query more

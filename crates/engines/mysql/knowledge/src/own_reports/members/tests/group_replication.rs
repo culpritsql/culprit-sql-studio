@@ -2,6 +2,7 @@ use super::*;
 use crate::group_replication::{
     MYSQL_GROUP_MEMBERS_SOURCE, MYSQL_GROUP_STATISTICS_SOURCE, MysqlGroupMember, MysqlGroupStatistics,
 };
+use crate::reads::ReadRow;
 use crate::replication_reports::group_replication::{MAX_GROUP_REPLICATION_ENTRIES, unavailable};
 use crate::replication_trends::capture_tests::group_statistics as statistics;
 use culprit_model::{Counter, SourceState, error::ErrorCode, format};

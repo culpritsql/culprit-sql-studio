@@ -23,24 +23,27 @@ use culprit_protocol::{
 };
 use std::{sync::Arc, time::Duration};
 
+pub(in crate::reads) mod catalog;
 mod context;
 pub(super) mod digest_texts;
 mod digests;
 mod folded_tables;
 mod joined;
+pub(in crate::reads) mod operational;
 use digests::DigestRead;
 pub use digests::EarlierDigests;
 pub(super) mod statements;
 mod streams;
 mod table_list;
 mod unopened;
+pub(in crate::reads) mod workload;
 use streams::NativeStreams;
 
 #[cfg(test)]
 mod tests;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Recipe {
+pub enum Recipe {
     Settings,
     Statements,
     Definitions,
@@ -48,28 +51,15 @@ pub(crate) enum Recipe {
     Catalog(native::catalog::Kind),
     Operational(native::operational::Kind),
 }
-impl MysqlSnapshotKind {
-    /// An installed dataset can use several ordered queries, each with its own completion evidence.
-    fn recipes(self) -> std::sync::Arc<[Recipe]> {
-        use native::{catalog::Kind as Catalog, operational::Kind};
-        match self {
-            Self::Settings => [Recipe::Settings].into(),
-            Self::StatementCounters => [Recipe::Statements].into(),
-            Self::StatementDefinitions => [Recipe::Definitions].into(),
-            Self::Replication => [Recipe::Replication].into(),
-            Self::Catalog(Catalog::Statistics) => {
-                [Recipe::Catalog(Catalog::Statistics), Recipe::Catalog(Catalog::Histograms)].into()
-            }
-            Self::Catalog(kind) => [Recipe::Catalog(kind)].into(),
-            Self::Cleanup => [Recipe::Operational(Kind::Transactions)].into(),
-            Self::Operational => native::operational::ALL.iter().copied().map(Recipe::Operational).collect(),
-        }
-    }
 
-    /// Every source that the read asks, whether or not a server has it.
-    pub(crate) fn sources(self) -> Vec<&'static str> {
-        self.recipes().iter().map(|recipe| recipe.source()).collect()
+/// What the rows and the coverage of a read call its sources.
+pub(crate) const fn sources<const N: usize>(recipes: &[Recipe]) -> [&'static str; N] {
+    let (mut sources, mut at) = ([""; N], 0);
+    while at < N {
+        sources[at] = recipes[at].source();
+        at += 1;
     }
+    sources
 }
 
 impl MysqlPagedHeader {
@@ -148,7 +138,7 @@ impl Recipe {
             _ => false,
         }
     }
-    fn source(self) -> &'static str {
+    const fn source(self) -> &'static str {
         match self {
             Self::Settings => VariableSet::Configuration.source(),
             Self::Replication => native::replication::SOURCE,
@@ -313,7 +303,7 @@ pub struct Statement {
 /// Observations, layout and budget stay together for the entire paged read. The driver owns the stream.
 pub struct PagedRead {
     kind: MysqlSnapshotKind,
-    declared: std::sync::Arc<[Recipe]>,
+    declared: &'static [Recipe],
     metadata: Option<Metadata>,
     /// Only a read of the catalog asks for them.
     generation: Option<u64>,
@@ -433,7 +423,7 @@ impl PagedRead {
             kind: self.kind,
             database: meta.connection.database.clone(),
             observed_from: meta.connection.at.clone(),
-            recipes: self.declared.clone(),
+            recipes: self.declared,
             execution: execution.map(Box::new),
             settings: self.settings_frame(&meta),
         };

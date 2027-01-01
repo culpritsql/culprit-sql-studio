@@ -16,6 +16,9 @@ pub(super) struct ScanReader {
 }
 
 impl crate::reads::session::QueryRead for ScanReader {
+    fn connection_generation(&self) -> Option<u64> {
+        None
+    }
     async fn read(
         &mut self,
         sql: &str,

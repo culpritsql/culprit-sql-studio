@@ -6,10 +6,9 @@ use crate::{
     group_replication::{MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint},
     jobs::EventAcquisition,
     member_log::GroupMemberLog,
-    native_failures::error_log::MysqlErrorLogSnapshot,
+    reads::FrozenRows,
     replica_writers::ReplicaWriters,
     request_work::MysqlCurrentRequestRead,
-    session_memory::SessionMemorySnapshot,
     thread_pool::{MariadbThreadGroup, sessions::ThreadGroupSession},
 };
 use culprit_model::{
@@ -21,16 +20,8 @@ use culprit_protocol::{DeadlockEvent, EventHistoryDescription, NativeReadContext
 
 pub enum FrozenCapture {
     Blocking(Box<crate::blocking_capture::BlockingCapture>),
-    ErrorLog {
-        snapshot: MysqlErrorLogSnapshot,
-        /// The run of the server that answered. An entry can be older.
-        process_epoch: String,
-        complete_scope: bool,
-    },
-    SessionMemory {
-        snapshot: SessionMemorySnapshot,
-        coverage: StateSourceCoverage,
-    },
+    /// The rows of a point read.
+    Rows(Box<FrozenRows>),
     Galera {
         owner: InstanceCapture,
         metadata: MariadbGaleraMetadata,
@@ -87,7 +78,9 @@ pub struct GroupSessionsRead {
     pub coverage: StateSourceCoverage,
 }
 
-/// The member and process whose original observation produced these rows.
+/// The member and process whose original observation produced these rows. An entry of its log can be older than the
+/// process.
+#[derive(Clone)]
 pub struct InstanceCapture {
     pub member: SharedResourceIdentity,
     pub process_epoch: String,
