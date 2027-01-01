@@ -540,7 +540,8 @@ def verify_part_cleanup_observation(db):
         # Removing this fixture-only partition also makes the cleaner inspect the old parts held by the reader.
         db.ask(f"ALTER TABLE {table} DROP PARTITION 1")
         retained = db.observe("part_retention", table="retention_probe", node=node, row_limit=17)
-        held = [part for part in retained if part["removal_state"] == "Part ownership is not unique"]
+        # The dropped part can still have an owner for a moment too. The reader only holds those of the other partition.
+        held = [part for part in retained if part["removal_state"] == "Part ownership is not unique" and part["part_name"].startswith("0_")]
         assert len(held) == 2 and all(part["table"] == "retention_probe" and int(part["bytes_on_disk"]) > 0
                                       and 0 < int(part["attempted_s"]) <= int(part["observed_us"]) // 1000000
                                       for part in held), retained
