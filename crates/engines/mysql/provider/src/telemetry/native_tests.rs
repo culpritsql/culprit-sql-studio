@@ -43,6 +43,7 @@ mod live_plan;
 mod lock_events;
 mod long_queues;
 mod own_sessions;
+mod prepared;
 mod same_name;
 mod second_look;
 

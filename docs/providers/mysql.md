@@ -75,6 +75,8 @@ Culprit never modifies `setup_consumers`, `setup_instruments` or global variable
 | Plan import | Renders JSON and `EXPLAIN ANALYZE` tree plans in Studio, CLI and [explain.culpritsql.com](https://explain.culpritsql.com) |
 | Runtime spread & tails | Digest min/avg/max plus MySQL 8.0.19+ per-digest latency histograms (`events_statements_histogram_by_digest`) |
 
+MySQL 9.7 counts what an application prepares as well: the preparing, each run and the forgetting of a statement, each as a digest of its own. MySQL 8.4 and MariaDB count nothing of it, so after an upgrade a workload shows statements that were always there. Culprit shows each run as the statement that it is. Its digest differs from that of the same statement sent as text, so both have a row. The server keeps no value of a prepared statement, so a read among them gets its plan from a run in the slow log table, if there is one. MySQL shows no plan of it while it runs.
+
 Digest quantiles, native latency histograms and `slow_log` samples keep their own independent sample counts and reset epochs. Internal temporary table counts, on-disk temporary table counts and sort-merge passes are projected directly from the digest summary without guessing spilled byte volumes or sizing `tmp_table_size`.
 
 `mysql.slow_log` has each run by the clock of the session that ran it. Culprit converts it by the server's `time_zone`, so a run of a session that chose another zone is off by the difference.

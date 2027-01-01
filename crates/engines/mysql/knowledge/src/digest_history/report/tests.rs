@@ -85,6 +85,13 @@ fn a_digest_is_an_applications_unless_it_reads_only_the_tables_of_the_server() {
     assert!(is_application(&orders, StatementOrigin::Unknown));
     assert!(!is_application(&orders, StatementOrigin::EngineInternal));
     assert!(!is_application(&digests, StatementOrigin::Unknown));
+    // MySQL 9.7 counts the preparing and the forgetting of a statement too.
+    for word in ["PREPARE", "DEALLOCATE"] {
+        let about = |statement: &str| text(&format!("{word} {statement}"));
+        assert!(is_application(&about("SELECT * FROM `orders`"), StatementOrigin::Unknown));
+        let monitoring = about("SELECT * FROM `performance_schema` . `threads`");
+        assert!(!is_application(&monitoring, StatementOrigin::Unknown), "{word}");
+    }
     let without_text = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing };
     assert!(!is_application(&without_text, StatementOrigin::Unknown), "nobody knows what it read");
 }

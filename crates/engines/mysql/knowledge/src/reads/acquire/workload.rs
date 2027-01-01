@@ -45,6 +45,18 @@ struct Digest {
     rows_examined: f64,
 }
 
+impl Digest {
+    /// Whether its statement ran. MySQL 9.7 also has a digest for the preparing and one for the forgetting of a statement.
+    /// They take time of the server, but they are no runs.
+    fn has_run(&self) -> bool {
+        crate::digest_text::word_and_statement(&self.stat.text).0.is_empty()
+    }
+
+    fn runs(&self) -> f64 {
+        if self.has_run() { self.stat.executions } else { 0.0 }
+    }
+}
+
 use culprit_model::plan_facts::PlanSampleSource as SampleFrom;
 
 const PICOS_PER_MS: f64 = 1e9;
@@ -97,8 +109,8 @@ pub(super) async fn collect_workload(
     drop(native_rows);
     let total_time_ms: f64 = all.iter().map(|d| d.stat.total_time_ms).sum();
     let total_cpu_ms = cpu_total(&all, cpu_enabled);
-    let total_executions: f64 = all.iter().map(|d| d.stat.executions).sum();
-    let query_count = all.len() as f64;
+    let total_executions: f64 = all.iter().map(Digest::runs).sum();
+    let query_count = all.iter().filter(|digest| digest.has_run()).count() as f64;
     let window_start = all
         .iter()
         .filter_map(|d| UtcInstant::parse(d.stat.first_seen.as_deref()?).ok())
@@ -257,7 +269,7 @@ fn digest(r: &Rec, has_cpu: bool, columns: &BTreeSet<String>) -> Result<Digest> 
             requests: None,
             id: digest.chars().take(16).collect(),
             query_hash: Some(digest),
-            text: r.string("digest_text"),
+            text: crate::digest_text::that_ran(&r.string("digest_text")).to_owned(),
             parameters: None,
             object_name: None,
             executions,
@@ -327,7 +339,7 @@ fn select_top(all: Vec<Digest>, limit: usize) -> Vec<Digest> {
         idx
     };
     let by_time = ranked(&|d| d.stat.total_time_ms);
-    let by_calls = ranked(&|d| d.stat.executions);
+    let by_calls = ranked(&Digest::runs);
     let by_examined = ranked(&|d| d.rows_examined);
     let other = (limit / 4).max(1);
     let mut chosen: Vec<usize> = Vec::new();
@@ -1051,12 +1063,12 @@ pub(super) mod tests {
                 ("sql_text", sql.into()),
             ])
         };
-        let sample = |runs: &[&str]| {
+        let sample_of = |text: &str, runs: &[&str]| {
             let mut probe = crate::reads::acquire::probe::fixture(Flavor::Mariadb, true);
             (probe.slow_query_log, probe.log_output) = (true, "TABLE".into());
             let mut kept = [digest("ab", 1.0, 1.0, 1.0)];
             kept[0].stat = recorded("ab");
-            kept[0].stat.text = "SELECT `id` FROM `orders` WHERE `id` = ?".into();
+            kept[0].stat.text = crate::digest_text::that_ran(text).into();
             let logged = runs.iter().map(|sql| run(sql)).collect();
             let mut reader = Read::with(vec![Ok(vec![]), Ok(vec![]), Ok(vec![]), Ok(logged)]);
             let grammar = culprit_mysql_portable::PROFILE.grammar();
@@ -1065,7 +1077,11 @@ pub(super) mod tests {
             kept[0].sample.take()
         };
         let (own, other) = ("SELECT id FROM orders WHERE id = 7", "SELECT name FROM customers WHERE id = 7");
+        let sample = |runs: &[&str]| sample_of("SELECT `id` FROM `orders` WHERE `id` = ?", runs);
         assert_eq!(sample(&[other, own]).as_deref(), Some(own));
+        // MySQL 9.7 keeps no value of a statement that a client prepared. The slow log has them.
+        let prepared = sample_of("EXECUTE SELECT `id` FROM `orders` WHERE `id` = ?", &[other, own]);
+        assert_eq!(prepared.as_deref(), Some(own));
         assert_eq!(sample(&[other]), None);
     }
 
@@ -1102,6 +1118,33 @@ pub(super) mod tests {
         assert!(reads_shape(" (SELECT 1)") && !reads_shape("UPDATE t SET a = 1"));
     }
 
+    /// As MySQL 9.7 counts a statement that a client prepared. Each of the three has a digest of its own.
+    #[test]
+    fn a_statement_that_a_client_prepared_is_the_read_or_the_write_that_it_is() {
+        let shown = |text: &str| {
+            let row = Rec::from_values(vec![
+                ("digest", "ab".into()),
+                ("digest_text", text.into()),
+                ("calls", Value::UInt(2)),
+                ("total_ps", Value::UInt(4_000_000_000)),
+                (crate::reads::native::statements::LOCK_TIME_COLUMN, Value::Null),
+            ]);
+            super::digest(&row, false, &BTreeSet::new()).unwrap().stat.text
+        };
+        let (read, write) = ("SELECT NAME FROM `orders` WHERE `id` = ?", "UPDATE `orders` SET NAME = ? WHERE `id` = ?");
+        for (statement, reads) in [(read, true), (write, false)] {
+            assert_eq!(shown(statement), statement);
+            assert_eq!(shown(&format!("EXECUTE {statement}")), statement);
+            assert_eq!(reads_shape(&shown(&format!("EXECUTE {statement}"))), reads);
+            for word in ["PREPARE", "DEALLOCATE"] {
+                let only_that = format!("{word} {statement}");
+                assert!(shown(&only_that) == only_that && !reads_shape(&only_that), "it read nothing");
+            }
+        }
+        assert_eq!(shown("EXECUTE `s` USING @?"), "EXECUTE `s` USING @?", "somebody typed it");
+        assert_eq!(shown("EXECUTE CALL `p` ( )"), "CALL `p` ( )");
+    }
+
     #[test]
     fn cpu_requires_enabled_instrumentation_and_preserves_a_measured_zero() {
         let mut measured = digest("cpu", 2.0, 1.0, 1.0);
@@ -1122,6 +1165,28 @@ pub(super) mod tests {
         assert_eq!(kept.len(), 8);
         assert!(ids.contains(&"chatty") && ids.contains(&"scanner") && ids.contains(&"t0"));
         assert_eq!(ids[0], "t0", "kept digests are ordered by time");
+    }
+
+    /// An application that prepares its statement for each run. MySQL 9.7 counts three digests with as many calls.
+    #[test]
+    fn preparing_and_forgetting_a_statement_are_no_runs_and_take_no_place_of_one() {
+        let of = |id: &str, text: &str, time: f64, calls: f64| {
+            let mut digest = digest(id, time, calls, 1.0);
+            digest.stat.text = text.into();
+            digest
+        };
+        let all = |time: f64| {
+            let mut all: Vec<Digest> = (0..20).map(|i| of(&format!("t{i}"), "SELECT ?", 1_000.0, 1.0)).collect();
+            all.push(of("prepared", "PREPARE SELECT `id` FROM `orders`", time, 1e6));
+            all.push(of("forgotten", "DEALLOCATE SELECT `id` FROM `orders`", 1.0, 1e6));
+            all.push(of("chatty", "SELECT `id` FROM `orders`", 2.0, 1e5));
+            all
+        };
+        let kept = |time: f64| select_top(all(time), 8).into_iter().map(|digest| digest.stat.id).collect::<Vec<_>>();
+        assert!(kept(3.0).contains(&"chatty".into()), "it ran most often");
+        assert!(!kept(3.0).iter().any(|id| id == "prepared" || id == "forgotten"));
+        assert_eq!(kept(5_000.0)[0], "prepared", "its time is real");
+        assert_eq!(all(3.0).iter().map(Digest::runs).sum::<f64>(), 20.0 + 1e5);
     }
 
     #[test]
