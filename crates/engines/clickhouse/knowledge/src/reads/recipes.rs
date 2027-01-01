@@ -3,7 +3,11 @@ use culprit_protocol::recipes::{DeclaredReads, rights_among};
 use culprit_protocol::scan_sources::{ArchiveSources, OptionalSources, ScanSources};
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown, activity::MOST_SESSIONS};
 
-use super::{Activity, DeclaredRead, NodeStatements, READS, Read, RunningStatements, Use, reach::passed_limit, shown};
+use super::{
+    Activity, DeclaredRead, NodeStatements, READS, Read, RunningStatements, Use,
+    reach::{passed_limit, waited_for_a_table},
+    shown,
+};
 
 pub(super) mod rights;
 
@@ -165,7 +169,8 @@ impl Availability {
         if shutdown != SourceShutdown::Quiescent {
             return None;
         }
-        if let Some(limit) = passed_limit(error) {
+        let limit = passed_limit(error).or_else(|| waited_for_a_table(error).then_some(CollectionStop::TimedOut));
+        if let Some(limit) = limit {
             return Some(Self::Skipped(limit));
         }
         if error.detail.is_some() {

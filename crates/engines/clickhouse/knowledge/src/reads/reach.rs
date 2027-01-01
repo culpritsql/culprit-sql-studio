@@ -64,6 +64,11 @@ pub(super) fn passed_limit(error: &Error) -> Option<CollectionStop> {
     }
 }
 
+/// The statement waited too long for a table that another one had locked. A shorter time wouldn't help it.
+pub(super) fn waited_for_a_table(error: &Error) -> bool {
+    error.diagnostic().and_then(|refused| refused.native_code()) == Some(DatabaseCode::Number(473))
+}
+
 /// What one capture has sent, and how far back it still looks.
 pub struct Effort {
     sent: u32,

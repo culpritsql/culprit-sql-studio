@@ -134,7 +134,7 @@ struct Sent {
     /// Who stopped or started them.
     stops: Vec<SendingStopRow>,
     /// The server refuses these with this error.
-    refuses: Option<(&'static str, u32)>,
+    refuses: Option<(&'static str, Error)>,
     shutdown: SourceShutdown,
 }
 
@@ -173,8 +173,8 @@ impl Session for Sent {
 
     async fn query(&self, statement: &'static str, _: Parameters, _: Reach) -> Result<Vec<u8>> {
         self.statements.lock().unwrap().insert(statement);
-        if let Some((_, code)) = self.refuses.filter(|(refused, _)| *refused == statement) {
-            return Err(refusal(code));
+        if let Some((_, error)) = self.refuses.as_ref().filter(|(refused, _)| *refused == statement) {
+            return Err(error.clone());
         }
         let rows = if statement == IDENTITY_SQL {
             serde_json::json!([Identity { version: self.version.into(), ..fixture() }])
@@ -358,6 +358,41 @@ fn node_capture(session: Sent, budget: &CollectionBudget) -> (OperationalCapture
     (read, sent.collect())
 }
 
+/// Whatever the server says about one table, it says nothing about the others.
+#[test]
+fn a_table_that_cannot_be_read_takes_no_other_one_with_it() {
+    let recipe = recipes().find(|recipe| recipe.kind == RecipeKind::Operational).unwrap();
+    let answer =
+        |code, class, native| Error::database(code, class, Some(culprit_model::error::DatabaseCode::Number(native)));
+    let answers = [
+        answer(ErrorCode::PermissionDenied, DatabaseFailure::Permission, 497),
+        answer(ErrorCode::QueryFailed, DatabaseFailure::MissingObject, 60),
+        answer(ErrorCode::QueryFailed, DatabaseFailure::Cancelled, 394),
+        refusal(158),
+        refusal(241),
+        answer(ErrorCode::Timeout, DatabaseFailure::Timeout, 159),
+        // Another statement had the table locked for longer than this one may wait.
+        answer(ErrorCode::Timeout, DatabaseFailure::Timeout, 473),
+    ];
+    for (read, error) in recipe.reads().flat_map(|read| answers.iter().map(move |error| (read, error))) {
+        let refuses = Some((read.statements[0], error.clone()));
+        let session = Sent { refuses, stopped: vec!["orders"], ..Sent::on(VERSIONS[1]) };
+        let selection = CaptureSelection::Operational(None);
+        let mut reader =
+            CaptureReader::new(|| Ok(session), "localhost".into(), 8123, selection, &recipe.budget).unwrap();
+        let name = read.source.name;
+        let Capture::Operational(captured) = complete(reader.observe()).unwrap_or_else(|_| panic!("{name}: {error:?}"))
+        else {
+            panic!("operational capture")
+        };
+        let lost = captured.sources.iter().filter(|source| source.state == SourceState::Unavailable);
+        assert_eq!(lost.map(|source| source.source.as_str()).collect::<Vec<_>>(), [name], "{error:?}");
+        // Without the queues nobody knows that one of them has stopped.
+        let asked = recipe.reads().len() - usize::from(name == DistributionQueue::READ.source.name);
+        assert_eq!(captured.sources.len(), asked, "{name}: {error:?}");
+    }
+}
+
 #[test]
 fn only_a_database_with_a_stopped_queue_is_asked_who_stopped_it() {
     let budget = recipes().find(|recipe| recipe.kind == RecipeKind::Operational).unwrap().budget;
@@ -382,7 +417,7 @@ fn only_a_database_with_a_stopped_queue_is_asked_who_stopped_it() {
     // Somebody has started the sending of one of them again since, so another reason stops it.
     let stops = vec![("orders".to_owned(), "run-40".to_owned())];
     assert_eq!(capture(&["orders", "events", "rows"], None, &budget), (true, stops, Some(None)));
-    let refused = capture(&["orders"], Some((SendingStops::READ.statements[0], 158)), &budget);
+    let refused = capture(&["orders"], Some((SendingStops::READ.statements[0], refusal(158))), &budget);
     assert_eq!(refused, (true, vec![], Some(Some(CollectionStop::RowLimit))));
 }
 
@@ -486,11 +521,11 @@ fn only_a_node_in_trouble_is_asked_who_was_at_work() {
         let of_work = read.sources.iter().filter(|source| of_work.contains(&source.source.as_str()));
         of_work.map(|source| (source.records, source.stopped)).collect::<Vec<_>>()
     };
-    let refuses = Some((NodeStatements::READ.statements[0], 159));
+    let refuses = Some((NodeStatements::READ.statements[0], refusal(159)));
     let (read, _) = node_capture(Sent { refuses, ..busy() }, &budget);
     assert_eq!(stopped(&read), [(0, Some(CollectionStop::TimedOut)), (1, None)]);
     // The log has too much for every time that the read asks for, and the incident says so.
-    let refuses = Some((NodeStatements::READ.statements[0], 158));
+    let refuses = Some((NodeStatements::READ.statements[0], refusal(158)));
     let (read, _) = node_capture(Sent { refuses, ..busy() }, &budget);
     assert_eq!(stopped(&read), [(0, Some(CollectionStop::RowLimit)), (1, None)]);
     let trouble = read.records.iter().filter_map(|row| row.observation()).find(|row| row.asks_for_work().is_some());
@@ -625,7 +660,7 @@ fn question_about_a_slower_query(refused_with: Option<u32>, shutdown: SourceShut
         earlier_request: Some(insert(1_767_322_800_000_000)),
     })));
     let budget = recipes().find(|recipe| recipe.kind == RecipeKind::RecordedExecution).unwrap().budget;
-    let refuses = refused_with.map(|code| (PlanComparison::READ.statements[1], code));
+    let refuses = refused_with.map(|code| (PlanComparison::READ.statements[1], refusal(code)));
     let session = Sent { refuses, shutdown, ..Sent::on(VERSIONS[1]) };
     let mut reader = CaptureReader::new(|| Ok(session.clone()), "localhost".into(), 8123, selection, &budget)?;
     let captured = complete(reader.observe())?;
