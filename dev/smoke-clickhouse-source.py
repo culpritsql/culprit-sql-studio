@@ -156,6 +156,10 @@ def verify_cli(cli, port, password, db):
         run("collect","outbox","init",str(workspace / "outbox"))
         capture = run("collect","once","source","--collection","operational","--outbox",str(workspace / "outbox"))
         assert "clickhouse-system-tables-v3" in capture or "operational" in capture, capture[:300]
+        # One refused insert can happen to anybody. Five runs of the same statement open an incident.
+        for _ in range(5):
+            assert "TOO_MANY_PARTS" in db.refused("INSERT INTO orders.events VALUES (7)")
+        db.write_logs()
         verify_fleet_pair(run, workspace, {"kind": "snapshot", "dataset": "operational"}, "clickhouse.recorded-execution")
         verify_live_followup(db, password, run, workspace)
         verify_node_capture(run, workspace)
