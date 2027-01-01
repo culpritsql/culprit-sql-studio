@@ -1,0 +1,17 @@
+# What the trial of a finding with a read of its own finds today. It fails when a gap opens, and also when one closes: then
+# name the guard that notices it, so the gap can't come back.
+hand_edits = 6
+
+# Every edit is in SQL Server's own packages. A new one outside belongs into the declaration of the read or of the check.
+[outside]
+
+[noticed_by]
+"own tests" = "owner's tests"
+"abandoned halfway" = "table of reads"
+"read" = "compiler"
+"module" = "compiler"
+"table" = "table of reads"
+"check" = "compiler"
+"check-place" = "Core's tests"
+"english" = "message keys"
+generate = "catalog ownership"
