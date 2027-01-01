@@ -62,6 +62,7 @@ fn the_policy_signs_each_statement_once_and_only_for_the_releases_that_it_covers
     assert_eq!(signed(0).unwrap(), ["SELECT 1", "SELECT 1 LIMIT 3", "SELECT 2 LIMIT 3"]);
     assert_eq!(signed(1).unwrap(), ["SELECT new"]);
     assert_eq!([2, 3, 4].map(signed), [const { None }; 3]);
+    assert_eq!(READS.iter().map(Declared::is_guarded).collect::<Vec<_>>(), [true, true, false, false, false]);
     assert_eq!(approved(READS, "asked"), Releases::Since(NEW));
     assert_eq!([approved(READS, "slow"), approved(READS, "unknown")], [Releases::NONE; 2]);
     let sent = PRODUCT.sent(READS);
