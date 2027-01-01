@@ -421,7 +421,7 @@ async fn incident_contributors_must_share_the_scope_and_the_rows_typed_owner() {
         let SourceObservation::Diagnostics(header) = &mut diagnosis.observation else { panic!("diagnostics") };
         header.parent = parent;
         header.analyzed_at = culprit_model::UtcInstant::parse(at).unwrap();
-        header.scope_bindings = [(scope.key().unwrap(), scope.clone())].into();
+        header.scope_bindings = [(scope.binding_key().unwrap(), scope.clone())].into();
         let primary =
             ReadOnlyFixture::capture_selected(diagnosis, records, 584, at, &[EvidenceFamily::OperationalSamples]).await;
         let display =

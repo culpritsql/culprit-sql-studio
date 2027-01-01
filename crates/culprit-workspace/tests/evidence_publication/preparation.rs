@@ -165,7 +165,7 @@ fn diagnostic_details_reference_private_scopes_while_native_recovery_evidence_st
         let prepared = project_record(record, &source).unwrap();
         let scope: DiagnosticScope =
             serde_json::from_value(original["data"]["body"]["data"]["episode"]["scope"].clone()).unwrap();
-        let mut reference = json!({"key": scope.key().unwrap()});
+        let mut reference = json!({"key": scope.binding_key().unwrap()});
         if scope.only_writer {
             // Two incidents of one scope can differ in it, so each row has its own.
             reference["seen"] = json!({"only_writer": true});

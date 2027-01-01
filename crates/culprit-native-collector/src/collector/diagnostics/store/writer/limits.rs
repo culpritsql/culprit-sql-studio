@@ -48,7 +48,7 @@ fn derived_page_and_whole_output_limits_reject_before_appending_the_oversized_pa
                 records: 2,
                 checkpoint_records: 1,
                 scope_bindings: BTreeMap::from([(
-                    revisions[0].episode.scope.key().unwrap(),
+                    revisions[0].episode.scope.binding_key().unwrap(),
                     revisions[0].episode.scope.clone(),
                 )]),
             }),

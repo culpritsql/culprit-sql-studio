@@ -63,11 +63,14 @@ pub(super) fn sealed(files: &mut Files, source: CollectionDescription, pages: &[
         selection: CollectionSelection::plain_activity(),
         budget: CollectionBudget { page_bytes: 128 * 1024, total_bytes: 4 * 1024 * 1024, ..Default::default() },
     };
-    seal(files, request, source, pages.iter().map(|number| page(*number).into()).collect(), None)
+    let database = source.target.database().map(|database| database.database.clone());
+    let rows = pages.iter().map(|number| ActivityObservation { database: database.clone(), ..page(*number) }.into());
+    seal(files, request, source, rows.collect(), None)
 }
 
 struct Collector {
     _root: tempfile::TempDir,
+    target: CollectionTarget,
     outbox: Outbox,
     store: ObjectRecoveryStore,
     owner: Fence,
@@ -85,7 +88,7 @@ impl Collector {
         let mut outbox = Outbox::create_remote(test_capture_admission(), &path, limits, store.id()).unwrap();
         outbox.recover().await.unwrap();
         outbox.begin_remote_epoch(&owner, 0).await.unwrap();
-        Self { _root: root, outbox, store, owner, contract }
+        Self { _root: root, target: database(), outbox, store, owner, contract }
     }
 
     /// Diagnoses a poll that saw these pages and sends it to the archive. What comes back is what the next poll and a new
@@ -98,7 +101,8 @@ impl Collector {
         says: impl Fn(StateSourceCoverage) -> StateSourceCoverage,
     ) -> DiagnosticCheckpoint {
         let count = u32::try_from(pages.len()).unwrap();
-        let source = poll_at(minute, epoch, says(StateSourceCoverage::observed("activity".into(), count, true)));
+        let mut source = poll_at(minute, epoch, says(StateSourceCoverage::observed("activity".into(), count, true)));
+        source.target = self.target.clone();
         let poll = || {
             let (source, pages) = (source.clone(), pages.to_vec());
             move |files: &mut Files| Ok(sealed(files, source, &pages))
@@ -111,7 +115,7 @@ impl Collector {
         assert_eq!(done.unwrap(), 1, "minute {minute}");
         let refused = self.outbox.delivery().newest_refusals();
         assert!(refused.is_empty(), "minute {minute}: {refused:?}");
-        let saved = self.outbox.diagnostic_checkpoint(&database(), DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap();
+        let saved = self.outbox.diagnostic_checkpoint(&self.target, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap();
         let saved = saved.unwrap();
         assert_eq!(saved.input.capture, taken, "minute {minute}: this poll was diagnosed too");
 
@@ -159,6 +163,25 @@ async fn incidents_from_before_and_after_a_failover_in_one_process_go_on_togethe
     let both = opened_apart(&collector.sees(1, &[1, 2], Some("startup"), is_only_writer(true)).await);
     let later = collector.sees(2, &[1, 2], Some("startup"), is_only_writer(true)).await;
     assert_eq!(open(&later), both);
+}
+
+/// The server gives the database an ID that it keeps. Its name and the address of its server can change.
+#[tokio::test]
+async fn incidents_from_before_and_after_a_database_got_another_name_or_address_go_on_together() {
+    for (name, host) in [("renamed", "fixture.invalid"), ("db", "moved.invalid")] {
+        let mut collector = Collector::new().await;
+        let with_id = |name, host| {
+            let engine = culprit_portable_roster::engine_ids::MSSQL;
+            let named = culprit_model::DatabaseIdentity::server(engine, name, host, 1433, None);
+            CollectionTarget::from(culprit_model::DatabaseIdentity { incarnation: Some("its-id".into()), ..named })
+        };
+        collector.target = with_id("db", "fixture.invalid");
+        assert_eq!(open(&collector.sees(0, &[1], Some("startup"), |coverage| coverage).await).len(), 1);
+        collector.target = with_id(name, host);
+        let both = opened_apart(&collector.sees(1, &[1, 2], Some("startup"), |coverage| coverage).await);
+        let later = collector.sees(2, &[1, 2], Some("startup"), |coverage| coverage).await;
+        assert_eq!(open(&later), both, "{name} at {host}");
+    }
 }
 
 /// Each poll can prove for another time that its server ran, because it comes with other sessions.

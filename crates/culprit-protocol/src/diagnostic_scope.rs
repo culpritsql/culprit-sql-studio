@@ -254,6 +254,13 @@ impl<Source: DiagnosticSource> DiagnosticScope<Source> {
             partition => capture_digest(&(partition, native)),
         }
     }
+    /// What a capture and its rows call this scope. A database with an ID of its own keeps its `key` under another name or
+    /// address, and a capture can hold an incident from before that change and one from after it.
+    pub fn binding_key(&self) -> Result<String> {
+        self.key()?;
+        capture_digest(&self.who())
+    }
+
     /// Whether an incident with this scope can name a capture with this scope ID. Where the scope outlives a run of the
     /// server, any ID can be right, and only the description of the capture says whether it is. That's why nobody outside
     /// of the protocol can ask this.
@@ -370,7 +377,7 @@ impl<Source: DiagnosticSource> DiagnosticScope<Source> {
 }
 impl<Source: DiagnosticSource> DiagnosticScopeKey for DiagnosticScope<Source> {
     fn scope_key(&self) -> Result<String> {
-        self.key()
+        self.binding_key()
     }
     fn names_the_same(&self, other: &Self) -> bool {
         self.who() == other.who()

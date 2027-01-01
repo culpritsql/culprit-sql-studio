@@ -111,7 +111,7 @@ impl Archive {
                 analyzed_at: at,
                 records: 1,
                 checkpoint_records: 1,
-                scope_bindings: [(episode.scope.key()?, episode.scope.clone())].into(),
+                scope_bindings: [(episode.scope.binding_key()?, episode.scope.clone())].into(),
             }),
         };
         let selection = CollectionSelection::Diagnostics {

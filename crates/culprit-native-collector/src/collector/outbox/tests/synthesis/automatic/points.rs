@@ -945,7 +945,7 @@ async fn a_link_to_a_row_that_its_original_never_had_is_left_to_the_incident_tha
             analyzed_at: culprit_model::UtcInstant::parse(at).unwrap(),
             records: 1,
             checkpoint_records: 1,
-            scope_bindings: [(revision.episode.scope.key().unwrap(), revision.episode.scope.clone())].into(),
+            scope_bindings: [(revision.episode.scope.binding_key().unwrap(), revision.episode.scope.clone())].into(),
         }),
     };
     let update = DiagnosticUpdate {

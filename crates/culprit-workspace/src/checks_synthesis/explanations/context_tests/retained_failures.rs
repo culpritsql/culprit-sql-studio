@@ -65,7 +65,7 @@ async fn history_many(episodes: Vec<DiagnosticEpisode>, sequence: u64) -> Eviden
             analyzed_at: first.analyzed_at.clone(),
             records: revisions.len() as u32,
             checkpoint_records: 1,
-            scope_bindings: [(first.episode.scope.key().unwrap(), first.episode.scope.clone())].into(),
+            scope_bindings: [(first.episode.scope.binding_key().unwrap(), first.episode.scope.clone())].into(),
         }),
     };
     let mut records = revisions

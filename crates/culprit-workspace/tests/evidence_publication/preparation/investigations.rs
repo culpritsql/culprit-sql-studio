@@ -226,7 +226,7 @@ fn diagnostic_investigation_events_publish_safe_receipts_without_private_intents
             "asked_from": intent.references().map(place).collect::<Vec<_>>(),
             "withheld": ["focus", "scope", "trial"],
         });
-        expected["episode"]["scope"] = json!({"key": episode.scope.key().unwrap()});
+        expected["episode"]["scope"] = json!({"key": episode.scope.binding_key().unwrap()});
         expected["investigation"] = public_event.clone();
         assert_diagnostic_projection(&prepared, &record, &expected);
         let facts = prepared.get("Details").unwrap();
