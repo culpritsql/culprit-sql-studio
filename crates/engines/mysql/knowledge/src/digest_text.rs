@@ -35,6 +35,16 @@ pub(crate) fn word_and_statement(text: &str) -> (&'static str, &str) {
     only.unwrap_or_else(|| ("", that_ran(text)))
 }
 
+/// Whether a text of the digests is a procedure's call, or runs a statement that it doesn't name. In SQL.
+pub(crate) fn runs_something_unseen() -> String {
+    let seen: String = BEGINNINGS
+        .iter()
+        .filter(|beginning| **beginning != "CALL ")
+        .map(|beginning| format!(" AND DIGEST_TEXT NOT LIKE '{RUN}{beginning}%'"))
+        .collect();
+    format!("(DIGEST_TEXT LIKE 'CALL %' OR DIGEST_TEXT LIKE '{RUN}%'{seen})")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -59,6 +69,15 @@ mod tests {
             assert_eq!(word_and_statement(&forgotten), ("DEALLOCATE ", statement));
             assert_eq!([word_and_statement(&run), word_and_statement(statement)], [("", statement); 2]);
             assert_eq!(that_ran(statement), statement);
+        }
+    }
+
+    /// A procedure runs statements that the server keeps nowhere, also if a client prepared its call.
+    #[test]
+    fn only_a_call_and_a_typed_name_run_what_nobody_can_see() {
+        let sql = runs_something_unseen();
+        for (statement, seen) in [("SELECT", true), ("SET", true), ("CREATE", true), ("CALL", false)] {
+            assert_eq!(sql.contains(&format!("NOT LIKE 'EXECUTE {statement} %'")), seen, "{statement}: {sql}");
         }
     }
 

@@ -102,7 +102,7 @@ async fn date_by_statements(
     if unsure.is_empty() {
         return;
     }
-    let sets = match query_with(conn, SERVER_SETS_SQL, vec![Value::from(since_utc); 4]).await {
+    let sets = match query_with(conn, &SERVER_SETS_SQL, vec![Value::from(since_utc); 4]).await {
         Ok(rows) => ServerSets::decode(&rows),
         Err(error) => ServerSets::unread(error.message_source()),
     };
