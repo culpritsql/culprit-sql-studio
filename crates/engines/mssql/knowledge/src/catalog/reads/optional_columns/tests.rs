@@ -68,3 +68,14 @@ async fn one_question_covers_all_columns_and_each_has_to_be_answered() {
         assert!(OptionalColumns::read(&mut FakeRead::new(vec![Ok(rows)]), &ALL).await.is_err());
     }
 }
+
+/// The tests and the cost measurement ask each of these for its statement.
+#[test]
+fn the_oldest_release_and_each_one_with_a_new_column_have_their_own_answers() {
+    let majors = |columns: &[OptionalColumn]| {
+        OptionalColumns::of_releases(columns).iter().map(|release| release.major.unwrap()).collect::<Vec<_>>()
+    };
+    assert_eq!(majors(&ALL), [14, 16, 17]);
+    assert_eq!(majors(&[CLUSTERING]), [14, 17]);
+    assert_eq!(majors(&[DELAY]), [14], "every supported release has it");
+}
