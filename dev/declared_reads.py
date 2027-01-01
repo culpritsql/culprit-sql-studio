@@ -23,7 +23,10 @@ ROW = re.compile(r"^\s*(?:\w+\s*=\s*(?:\w+ )?)?crate::[\w:]+::(\w+)\s*(?:=>|;)",
 # The trait with the recipe of a read. Each engine has its own.
 RECIPE = re.compile(r"\bpub trait (\w+)[^{]*\{[^}]*\bconst RECIPE\b")
 # What a read and its rows say about themselves on every engine. The types beside them are in the folder of each table.
-SHARED = [Path("crates/culprit-protocol/src") / name for name in ("declared_reads.rs", "declared_reads/rows.rs")]
+SHARED = [
+    *(Path("crates/culprit-protocol/src") / name for name in ("declared_reads.rs", "declared_reads/rows.rs")),
+    Path("crates/engines/postgres-family/knowledge/src/declared.rs"),
+]
 DEFAULTED = re.compile(r"\b(?:const|fn|type) (\w+)[^;{}]*?(?:\{| = )")
 
 
