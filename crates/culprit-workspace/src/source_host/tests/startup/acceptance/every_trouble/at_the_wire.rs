@@ -151,7 +151,7 @@ async fn is_told(product: &str, kind: &str, shown_by: &str) {
 /// So long the collector runs before the first whole hour, so that it reads that one from its beginning.
 const BEFORE_THE_HOUR: i64 = 10;
 
-async fn problems_of(engine: &EngineId, trouble: Trouble) -> Vec<String> {
+pub(super) async fn problems_of(engine: &EngineId, trouble: Trouble) -> Vec<String> {
     let Collected { told, reader, log, lasts_from, mut problems } = collected(engine, trouble).await;
     problems.extend(told.problems(&reader, &log, lasts_from).await);
     problems
