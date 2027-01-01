@@ -14,7 +14,7 @@ use culprit_protocol::{
 
 use super::{
     current_work::ProcessRow,
-    declaration::{Question, SystemRead},
+    declaration::{Question, ReadBy, SystemRead},
     distributed_regressions::DistributedRegressions,
     distribution_queue::DistributionQueue,
     execution::{ExecutionRow, RecordedExecution},
@@ -40,6 +40,10 @@ mod examples;
 mod measured_cost;
 #[ts_rs::writer]
 mod texts;
+/// `dev/shared_check_trial.py --of captured_read_trial/clickhouse` counts the edits of a new read and compiles nothing. So
+/// its read is compiled here.
+#[path = "../../../../../../dev/captured_read_trial/clickhouse/read.rs"]
+mod trial;
 
 pub(crate) const FROM: &str = "2026-01-02T03:04:00.000000Z";
 const UNTIL: &str = "2026-01-02T03:04:02.000000Z";
@@ -297,6 +301,16 @@ fn a_read_of_a_state_names_each_table_once() {
 /// The sources of the health check, in the order in which a scan reads them.
 fn asked_by_a_scan() -> Vec<&'static str> {
     scan::reads_of_a_scan().map(|saved| saved.read.source.name).collect()
+}
+
+/// Workspace refuses a capture that still awaits its check. With that answer the trial would count too few edits.
+#[test]
+fn the_read_of_the_trial_could_be_merged() {
+    use culprit_protocol::saved_scan::RowUse;
+    let read_by = <trial::DetachedParts as SystemRead>::READ_BY;
+    assert!(!matches!(read_by, ReadBy::Rows(RowUse::AwaitsCheck(_))));
+    let columns = examples::columns(<trial::DetachedParts as SystemRead>::RECIPE.statement.sql[0]).0;
+    assert!(columns.into_iter().eq(["database", "node", "parts", "reason", "table"]));
 }
 
 #[test]
