@@ -20,6 +20,7 @@ pub(super) mod activity;
 pub(super) mod blocking;
 pub(super) mod progress;
 pub(super) mod readable_secondary_recovery;
+pub(super) mod server_log;
 pub(super) mod subscription_writers;
 pub(super) mod transaction_metadata;
 pub(super) fn invalid() -> Error {

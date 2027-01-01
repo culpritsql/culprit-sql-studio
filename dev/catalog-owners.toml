@@ -899,6 +899,7 @@ prefixes = [
   "incident.timescale.",
   "incident.unanswered.postgres.",
   "model.platform.preload.",
+  "provider.postgres.server_log.",
   "support.lock_holder.postgres.",
   "view.cleanup.retainer.",
   "view.current_request_work.copy.",
