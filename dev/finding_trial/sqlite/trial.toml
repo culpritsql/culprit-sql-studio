@@ -1,0 +1,65 @@
+# A SQLite finding with a read of its own, from an empty file to a scan and to a saved capture. Each step is one hand edit. When
+# a step no longer fits the code, move it. When it takes one more, add it. ../trial.toml is the same for SQL Server.
+what = "a SQLite finding with a read of its own"
+guards = ["catalog ownership", "stale translations", "source catalogs", "table of reads"]
+builds.compiler = ["cargo", "check", "--locked", "-p", "culprit-sqlite-knowledge", "--lib"]
+builds."message keys" = ["cargo", "test", "--locked", "-p", "culprit-model", "--lib", "every_key_the_code_uses"]
+builds."owner's tests" = ["cargo", "test", "--locked", "-p", "culprit-sqlite-knowledge", "--lib"]
+builds."Core's tests" = ["cargo", "test", "--locked", "-p", "culprit-core", "--lib", "analysis::", "--", "--skip", "owner_output_tests"]
+builds."live and saved" = ["cargo", "test", "--locked", "-p", "culprit-workspace", "--features", "evidence", "--test", "all", "checked_reads::"]
+owner = "crates/engines/sqlite/"
+# What exists when the work stops halfway: the read and the check are written, but no table names them.
+halfway = ["read", "module", "english"]
+generate = ["dev/catalog.py", "bundle", "--write"]
+
+[[step]]
+name = "read"
+file = "crates/engines/sqlite/knowledge/src/catalog/string_columns.rs"
+new = "read.rs"
+
+[[step]]
+name = "module"
+file = "crates/engines/sqlite/knowledge/src/catalog.rs"
+after = "pub mod sequences;"
+insert = "pub mod string_columns;"
+
+[[step]]
+name = "table"
+file = "crates/engines/sqlite/knowledge/src/reads.rs"
+after = "            own {"
+insert = """
+                StringColumns = crate::catalog::string_columns::StringColumns
+                    => StringColumn(crate::catalog::string_columns::StringColumn);"""
+
+[[step]]
+name = "check"
+file = "crates/engines/sqlite/knowledge/src/check_list.rs"
+after = '        SqliteWal = "sqlite-wal",'
+insert = '        StringColumns = "string-columns",'
+
+[[step]]
+name = "check-place"
+file = "crates/engines/sqlite/knowledge/src/own_checks.rs"
+after = "            bind: |evidence| Ok(Box::new(diagnoses::bind_wal(evidence.origin(), file_health(&evidence.facts())))),"
+insert = """
+        },
+        OwnCheck {
+            declaration: &crate::catalog::string_columns::DECLARATION,
+            place: CheckPlace::After(SharedCheck::Config),
+            observed: None,
+            bind: |evidence| {
+                let observed = evidence.facts().observed;
+                Ok(Box::new(crate::catalog::string_columns::StringColumnsDiagnosis::bind(evidence.origin(), &observed)))
+            },"""
+
+[[step]]
+name = "english"
+file = "crates/engines/sqlite/locales/knowledge/en.json"
+[step.messages]
+"check.sqlite.string_columns.fix" = "Create {table} anew with {column} as TEXT and copy the rows. Write the values that became numbers again from their source, because SQLite no longer has their zeros."
+"check.sqlite.string_columns.impact" = "Values are changed"
+"check.sqlite.string_columns.info.description" = "A column whose type is STRING. SQLite knows no such type and keeps its values as numbers where it can."
+"check.sqlite.string_columns.info.title" = "Columns of type STRING"
+"check.sqlite.string_columns.summary" = "SQLite knows no type STRING, so it keeps each value of {column} as a number if it looks like one. A text such as 007 comes back as 7."
+"check.sqlite.string_columns.title" = "{table}.{column} turns text into numbers"
+"check.sqlite.string_columns.verify" = "Scan again after that. The column should no longer be listed."

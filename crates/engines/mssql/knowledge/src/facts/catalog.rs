@@ -1,7 +1,7 @@
 //! Which dataset a row belongs to, and what the archive needs to know about a definition.
 use super::MssqlFact;
 use crate::dataset::MssqlDataset;
-use crate::reads::AnyRow;
+use crate::reads::{AnyRow, RowsOfReads};
 use culprit_model::{Result, error_detail::CollectionStop};
 use culprit_protocol::{
     DatasetFields, TelemetryStream,

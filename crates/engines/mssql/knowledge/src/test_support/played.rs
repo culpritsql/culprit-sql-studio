@@ -1,5 +1,5 @@
 //! Plays a capture against the servers that its read recorded, and changes the server while it is going.
-use super::recorded::{Asked, HOST, PORT, Recorded};
+use super::recorded::{Asked, HOST, Lacks, PORT, Recorded};
 use crate::{
     capture_recipes::CaptureLimit,
     row::{NativeRow, Val, replace},
@@ -17,6 +17,8 @@ pub struct Says(pub Range<usize>, pub &'static str, pub Val);
 /// The statements of one capture. The server and the connection can change while they go.
 pub struct Session<'a> {
     pub server: &'a Recorded,
+    /// A right that the login doesn't have.
+    pub lacks: Option<&'a Lacks>,
     pub asked: Asked,
     /// `None` if nobody knows which connection it is.
     pub generation: Option<u64>,
@@ -34,6 +36,7 @@ impl<'a> Session<'a> {
     pub fn new(server: &'a Recorded) -> Self {
         Self {
             server,
+            lacks: None,
             asked: Asked::default(),
             generation: Some(1),
             lost_after: usize::MAX,
@@ -77,7 +80,7 @@ impl SqlServerSession for Session<'_> {
         if statement == self.lost_after {
             self.generation = self.generation.map(|lost| lost + 1);
         }
-        let mut results = self.server.answer(&mut self.asked, None, sql, &parameters, limits)?;
+        let mut results = self.server.answer(&mut self.asked, self.lacks, sql, &parameters, limits)?;
         if self.without_rows.contains(&sql) {
             results.iter_mut().for_each(Vec::clear);
         }

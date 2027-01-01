@@ -2,6 +2,8 @@
 //!
 //! Each problem rests on one reading, so losing that reading leaves nothing else to see it by.
 
+use std::sync::LazyLock;
+
 use culprit_check_kit::test_support::ScanFixture;
 use culprit_model::{
     Environment, MeasurementScope, Profile, SignalScope, SourceState,
@@ -9,7 +11,7 @@ use culprit_model::{
     resources::{CleanupHolder, OpenTransaction, SequenceCapacity, Signal, SignalUnit, TransactionActivity},
 };
 
-use crate::{Snapshot, SnapshotDraft, SnapshotNative};
+use crate::{Observation, Snapshot, SnapshotDraft, SnapshotNative};
 
 mod clickhouse;
 mod mssql;
@@ -18,9 +20,36 @@ mod postgres;
 mod sqlite;
 mod yugabyte;
 
+/// What a read finds in its own example, by the name of its source.
+type CheckedRead = (&'static str, Vec<Observation>);
+
+/// The reads whose rows a check looks at as they are. So the check of a new one needs no scan here.
+static CHECKED_READS: LazyLock<[(&str, &Profile, Vec<CheckedRead>); 2]> = LazyLock::new(|| {
+    [
+        ("mssql-checked-reads", &culprit_mssql_portable::PROFILE, mssql::checked_reads()),
+        ("sqlite-checked-reads", &culprit_sqlite_portable::PROFILE, sqlite::checked_reads()),
+    ]
+});
+
+/// Such rows are observations of the scan and nothing else.
+pub(super) fn is_checked_read(source: &str) -> bool {
+    CHECKED_READS.iter().any(|(_, _, reads)| reads.iter().any(|(name, _)| *name == source))
+}
+
+fn with_checked_reads() -> impl Iterator<Item = (&'static str, SnapshotDraft)> {
+    CHECKED_READS.iter().map(|(name, profile, reads)| {
+        let sources: Vec<_> = reads.iter().map(|(source, _)| *source).collect();
+        // Nothing but these rows, and not each engine says when it started.
+        let bare = fixture(profile).with(|fields| (fields.server.started_at, fields.pressure) = (None, None));
+        let mut scan = draft(bare, &sources);
+        scan.observations.extend(reads.iter().flat_map(|(_, rows)| rows.clone()));
+        (*name, scan)
+    })
+}
+
 /// Each scan by its name.
 pub(super) fn all() -> Vec<(&'static str, SnapshotDraft)> {
-    vec![
+    let mut scans = vec![
         ("mssql-unattended", mssql::unattended()),
         ("mssql-query-store", mssql::recorded_statements()),
         ("mssql-one-statement", mssql::one_statement()),
@@ -43,7 +72,9 @@ pub(super) fn all() -> Vec<(&'static str, SnapshotDraft)> {
         ("clickhouse-full-disk", clickhouse::on_a_full_disk()),
         ("clickhouse-crowded-partition", clickhouse::with_a_crowded_partition()),
         ("clickhouse-slow-client", clickhouse::with_a_slow_client()),
-    ]
+    ];
+    scans.extend(with_checked_reads());
+    scans
 }
 
 fn fixture(profile: &'static Profile) -> ScanFixture {

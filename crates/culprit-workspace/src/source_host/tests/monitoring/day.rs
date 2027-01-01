@@ -47,6 +47,7 @@ fn turn_of_hour(turn: u32) -> (Cost, Outcome) {
 }
 
 struct Load {
+    declared: fn() -> ProviderDeclaration,
     /// The pool of each database.
     pools: &'static [&'static str],
     hours: u64,
@@ -82,7 +83,7 @@ impl Load {
 
     fn run(&self) -> OnTime {
         let root = tempfile::tempdir().unwrap();
-        let (config, workspace, _) = five_databases(root.path(), self.pools);
+        let (config, workspace, _) = five_databases(root.path(), self.pools, (self.declared)());
         let inventory = Enrollment::resolve(&workspace, &config).unwrap().inventory.unwrap();
         let mut scheduler = Scheduler::new(&inventory, "alpha").unwrap();
         let mut starts = BTreeMap::<(String, String), Vec<Duration>>::new();
@@ -152,18 +153,27 @@ fn every_measured_read_is_part_of_standard_monitoring() {
 /// A read with a long limit once waited behind the shorter ones all day.
 #[test]
 fn five_databases_in_three_pools_get_every_read_of_standard_monitoring_on_time_all_day() {
-    let day = Load { pools: THREE_POOLS, hours: 24, poll_cpu_ms: None, unknown_at_limit: false }.run();
-    println!("{day:?}");
-    assert!(day.polls <= LONGEST_BETWEEN_POLLS, "{day:?}");
-    assert!(day.others.0 <= 2.5, "{day:?}");
-    assert!(day.counters <= Duration::from_secs(600), "{day:?}");
-    assert_eq!(day.hours, [24; 2], "{day:?}");
+    for (name, declared) in [("today", declared_today as fn() -> _), ("with one more read", declared_with_one_more)] {
+        let clock = std::time::Instant::now();
+        let day = Load { declared, pools: THREE_POOLS, hours: 24, poll_cpu_ms: None, unknown_at_limit: false }.run();
+        println!("{name}: {day:?}, {:?}", clock.elapsed());
+        assert!(day.polls <= LONGEST_BETWEEN_POLLS, "{name}: {day:?}");
+        assert!(day.others.0 <= 2.5, "{name}: {day:?}");
+        assert!(day.counters <= Duration::from_secs(600), "{name}: {day:?}");
+        assert_eq!(day.hours, [24; 2], "{name}: {day:?}");
+    }
 }
 
 /// The collector has more to do than it was planned for, so the other reads come later, but none waits for good.
 #[test]
 fn costly_polls_a_large_pool_and_slow_reads_cost_no_poll_and_no_hour_of_query_history() {
-    let load = |pools, poll_cpu_ms, unknown_at_limit| Load { pools, hours: 6, poll_cpu_ms, unknown_at_limit };
+    let load = |pools, poll_cpu_ms, unknown_at_limit| Load {
+        declared: declared_today,
+        pools,
+        hours: 6,
+        poll_cpu_ms,
+        unknown_at_limit,
+    };
     for (name, load) in [
         ("costly polls", load(THREE_POOLS, Some(200), false)),
         ("three databases in one pool", load(ONE_POOL, None, false)),

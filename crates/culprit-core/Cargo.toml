@@ -45,8 +45,9 @@ culprit-mssql-portable = { path = "../engines/mssql/portable", default-features 
 culprit-mysql-knowledge = { workspace = true, features = ["native-test-support"] }
 culprit-mysql-portable = { path = "../engines/mysql/portable", default-features = false }
 culprit-protocol = { workspace = true, features = ["native-test-support"] }
-culprit-sqlite-knowledge.workspace = true
+culprit-sqlite-knowledge = { workspace = true, features = ["native-test-support"] }
 culprit-sqlite-portable = { path = "../engines/sqlite/portable", default-features = false }
+rusqlite.workspace = true
 tokio.workspace = true
 culprit-model = { path = "../culprit-model", default-features = false, features = ["test-support"] }
 culprit-postgres-knowledge = { path = "../engines/postgres/knowledge" }

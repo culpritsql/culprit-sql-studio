@@ -23,6 +23,7 @@ pub trait PagesOfOneOwner {
 }
 
 pub(super) const fn assert_sound<R: PagedRead>() {
+    super::checked::assert_none::<R>();
     assert!(matches!(R::RECIPE.subjects, [RecipeSubject::Database]), "every body of a paged read proves a database");
     assert!(
         R::Stream::LOOKS_FOR_HIDDEN_OBJECTS || matches!(R::RECIPE.without_rights, WithoutRights::Refused),

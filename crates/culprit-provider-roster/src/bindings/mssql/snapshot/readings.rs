@@ -9,7 +9,7 @@ use crate::mssql::{
 };
 use culprit_core::{IndexNative, Observation, ObservationBody, ResourceSample, SnapshotNative, TableNative};
 use culprit_model::{
-    Coverage, MeasurementScope, SnapshotBaseFields, coverage::sources::INDEXES, posture::POSTURE_SOURCE,
+    Coverage, MeasurementScope, Result, SnapshotBaseFields, coverage::sources::INDEXES, posture::POSTURE_SOURCE,
 };
 use culprit_mssql::{
     agent_jobs::JOBS as MSSQL_AGENT_JOBS_SOURCE,
@@ -24,13 +24,15 @@ use culprit_mssql::{
     suspect_pages::SuspectPagesRead,
 };
 
+use culprit_protocol::saved_scan::ObservedFact;
+
 use super::pressure::{bind_pressure, bind_request_memory, bind_statement_grants};
 
 pub(super) fn attach(
     native: &mut SnapshotNative,
     base: &mut SnapshotBaseFields,
     originals: MssqlScanOriginals,
-) -> Coverage {
+) -> Result<Coverage> {
     let index_usage_scope = originals.index_usage_scope();
     if let Some(read) = originals.indexed_views {
         record(native, INDEXES, MeasurementScope::Database, MssqlFact::IndexedViews(read));
@@ -125,6 +127,10 @@ pub(super) fn attach(
         }
         .into(),
     );
+    for row in originals.checked {
+        let ObservedFact { source, scope, fact } = row.observed()?;
+        record(native, source, scope, fact);
+    }
     if let Some(read) = originals.memory_failures {
         record(native, read.source.clone(), read.scope, MssqlFact::MemoryFailures(Box::new(read)));
     }
@@ -158,7 +164,7 @@ pub(super) fn attach(
     if let Some(read) = originals.extended_events {
         record(native, read.source.clone(), MeasurementScope::Server, MssqlFact::ExtendedEvents(Box::new(read)));
     }
-    coverage
+    Ok(coverage)
 }
 
 fn record(native: &mut SnapshotNative, source: impl Into<String>, scope: MeasurementScope, fact: MssqlFact) {
