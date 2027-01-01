@@ -52,6 +52,14 @@ pub fn columns(options: bool) -> impl Iterator<Item = OptionalColumn> {
         .chain(COMPRESSION.into_iter().map(|(column, _)| column))
 }
 
+/// The row as a server with these columns sends it.
+#[cfg(any(test, feature = "native-test-support"))]
+pub fn on(row: &NativeRow, release: &OptionalColumns) -> NativeRow {
+    let fields = COMPRESSION.map(|(column, _)| (format!("configuration_{}_availability", column.name), column));
+    let fields: Vec<_> = fields.iter().map(|(field, column)| (field.as_str(), *column)).collect();
+    crate::catalog::reads::optional_columns::fixture::with_codes(row, release, &fields)
+}
+
 fn has_partitions(columns: &OptionalColumns) -> bool {
     columns.availability_of_all(&IDENTITY) == MssqlCatalogAvailability::Available
 }

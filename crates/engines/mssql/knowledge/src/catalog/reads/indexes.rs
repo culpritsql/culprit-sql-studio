@@ -32,7 +32,7 @@ use culprit_protocol::{
 #[cfg(any(test, feature = "native-test-support"))]
 use {
     super::capture::fixture::{recording, with_text},
-    super::optional_columns::fixture::answered_first,
+    super::optional_columns::fixture::on_each_release,
     crate::reads::{Answers, CUSTOMER_VALUE},
 };
 
@@ -282,8 +282,10 @@ impl DeclaredRecipe for Indexes {
     #[cfg(any(test, feature = "native-test-support"))]
     fn recordings() -> Vec<Answers> {
         let filter = format!("([owner]=N'{CUSTOMER_VALUE}')");
-        let rows = recording(with_text(fixture::row(), "filter_value", "filter_bytes", &filter));
-        vec![answered_first(fixture::columns(), rows)]
+        let row = with_text(fixture::row(), "filter_value", "filter_bytes", &filter);
+        on_each_release(&Layout::columns(), |release| {
+            recording(columnstore::on(&configuration::on(&row, release), release))
+        })
     }
     #[cfg(any(test, feature = "native-test-support"))]
     fn saves() -> serde_json::Value {

@@ -22,7 +22,7 @@ use crate::{read_sources, rights};
 use culprit_model::{GrammarProfile, MeasurementScope, Result, coverage::UnreadCount};
 use culprit_protocol::{CollectionBudget, RecipePurpose, recipes::RecipeSubject, saved_scan::ScanUse};
 #[cfg(any(test, feature = "native-test-support"))]
-use {super::capture::fixture::recording, super::optional_columns::fixture::answered_first, crate::reads::Answers};
+use {super::capture::fixture::recording, super::optional_columns::fixture::on_each_release, crate::reads::Answers};
 
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
@@ -171,7 +171,7 @@ impl DeclaredRecipe for Tables {
     };
     #[cfg(any(test, feature = "native-test-support"))]
     fn recordings() -> Vec<Answers> {
-        vec![answered_first(fixture::columns(), recording(fixture::row()))]
+        on_each_release(&Layout::columns(), |release| recording(configuration::on(&fixture::row(), release)))
     }
     #[cfg(any(test, feature = "native-test-support"))]
     fn saves() -> serde_json::Value {

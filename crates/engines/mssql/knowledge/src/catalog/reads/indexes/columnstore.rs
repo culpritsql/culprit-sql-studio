@@ -14,6 +14,19 @@ const CLUSTERING: OptionalColumn =
     OptionalColumn::new("sys.index_columns", "data_clustering_ordinal", "tinyint", 17).only_by_version();
 pub(super) const COLUMNS: [OptionalColumn; 3] = [DELAY, ORDERING, CLUSTERING];
 
+/// The row as a server with these columns sends it.
+#[cfg(any(test, feature = "native-test-support"))]
+pub(super) fn on(row: &NativeRow, release: &OptionalColumns) -> NativeRow {
+    use crate::row::{Val, replace, text};
+    let fields = [("ordering_availability", ORDERING), ("clustering_availability", CLUSTERING)];
+    let row = crate::catalog::reads::optional_columns::fixture::with_codes(row, release, &fields);
+    let mut columns = text(&row, "index_columns").unwrap();
+    for (_, column) in fields.into_iter().filter(|(_, column)| release.code(*column) != 0) {
+        columns = columns.replace(&format!("\"{}\":0", column.name), &format!("\"{}\":null", column.name));
+    }
+    replace(&row, &[("index_columns", Val::Text(columns))])
+}
+
 pub(super) fn projection(columns: &OptionalColumns) -> String {
     format!(
         "{} AS compression_delay,{} AS compression_availability,{} AS ordering_availability,{} AS clustering_availability",

@@ -553,6 +553,29 @@ async fn a_text_depends_on_the_columns_that_the_server_itself_has() {
     }
 }
 
+/// The recordings of these have the columns of one release each. An older server gets none of the texts for a newer one.
+#[tokio::test]
+async fn an_older_server_gets_no_text_with_the_columns_of_a_newer_one() {
+    for (id, newer) in [
+        ("mssql.tables", "cp.xml_compression_desc\n FROM sys.partitions"),
+        ("mssql.indexes", "ic.data_clustering_ordinal AS "),
+    ] {
+        let read = DECLARED.iter().find(|read| read.id == id).unwrap();
+        let of_2017 = async |question: &Sent| {
+            let server = Recorded::of_release(read, 14).remove(0);
+            let rows =
+                server.answer(&mut Asked::default(), None, &question.sql, &question.parameters, &question.row_limits);
+            rows.ok()?.pop()
+        };
+        let reads = std::slice::from_ref(read);
+        let recorded = statements_of(reads, 14, async |_| None).await;
+        let real = statements_of(reads, 14, of_2017).await;
+        let names_it = |statements: &Statements| statements.sent.iter().any(|(sent, _)| sent.sql.contains(newer));
+        assert!(names_it(&recorded) && !names_it(&real), "{id}");
+        assert!(real.sent.iter().any(|(sent, _)| sent.sql.contains("INSERT @partition ")), "{id}");
+    }
+}
+
 /// The releases of the servers that the live jobs start.
 const LIVE_RELEASES: [i64; 4] = [14, 15, 16, 17];
 

@@ -50,7 +50,7 @@ async fn bind_table_row(row: NativeRow) -> (TelemetryRecord, MssqlTableSnapshot)
     assert_eq!(completed.observation.snapshot().unwrap().records, 1);
     assert_eq!(completed.observation.snapshot().unwrap().sources[0].source, sources::TABLES.name);
     assert_eq!(trace.stream_count(), 2, "first which tables there are, then what they have");
-    assert_eq!(source.query_count(), 10);
+    assert_eq!(source.query_count(), 11, "with the question which columns the server has");
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(trace.close_count(), 1);
     (round_tripped, table)

@@ -235,8 +235,8 @@ async fn full_text_catalog_availability_survives_original_stream_sealing_without
         let completed = initial.completed(source.finish().await.unwrap()).unwrap().unwrap();
         assert_eq!(completed.observation.snapshot().unwrap().records, 1);
         assert_eq!(trace.stream_count(), 2);
-        assert_eq!(trace.calls().len(), 10);
-        assert_eq!(source.query_count(), 10);
+        assert_eq!(trace.calls().len(), 11, "with the question which columns the server has");
+        assert_eq!(source.query_count(), 11);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
         assert_eq!(trace.close_count(), 1);
     }
