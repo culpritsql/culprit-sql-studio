@@ -329,6 +329,42 @@ async fn both_formats_have_positions_of_their_own() {
     assert_eq!(kept.read(&mut server).await.unwrap().range.feed_id, json);
 }
 
+#[test]
+fn a_read_goes_on_in_a_file_that_the_last_one_gave_up_once_the_server_wrote_more() {
+    let listed = |began: &str, size| {
+        let file = LogFile { began: began.into(), name: format!("{began}.json"), file_id: digest(began.as_bytes()) };
+        ListedFile { file, size }
+    };
+    let gave_up = |began: &str| {
+        let (file_id, anchor) = (digest(began.as_bytes()), digest(b"before it"));
+        FileFeedPosition { segment: 3, file_id, offset: 10, anchor, sealed: true, began: Some(began.into()) }
+    };
+    let next = |last: &FileFeedPosition, files: &[ListedFile]| Next::after(Some(last), files, false, AT_ONCE);
+    let lost = UnreadFiles { lost: true, ..UnreadFiles::default() };
+    let goes_on = Next { index: 1, segment: 4, is_closed: false, left_out: lost, newest_after: Some(10) };
+    assert_eq!(next(&gave_up("2"), &[listed("1", 50), listed("2", 11)]).unwrap(), goes_on);
+    // Its end was read, or it isn't the one that the server writes to.
+    for files in [&[listed("1", 50), listed("2", 10)][..], &[listed("1", 50)]] {
+        let error = next(&gave_up("2"), files).unwrap_err();
+        assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceNotReady, "{files:?}");
+    }
+}
+
+#[test]
+fn the_server_is_asked_for_little_of_its_log() {
+    let access = Access { format: StructuredFormat::Json, function: Function::Ours };
+    assert_eq!(
+        access.files_sql(),
+        "SELECT f.name, f.size, f.files, pg_catalog.encode(culprit.read_log(f.name, 0, 128), 'base64') AS beginning \
+         FROM (SELECT name, size, pg_catalog.count(*) OVER () AS files FROM pg_catalog.pg_ls_logdir() \
+         WHERE pg_catalog.right(name, 5) = '.json' AND pg_catalog.strpos(name, pg_catalog.chr(92)) = 0 \
+         ORDER BY modification DESC, name DESC LIMIT 8) AS f"
+    );
+    // A read that fell behind has the newest entries after at most four others.
+    assert_eq!(MOST_BEHIND / AT_ONCE, 4);
+    assert_eq!(u64::from(CAPTURE_BYTES / 2), AT_ONCE, "a full read takes what it may");
+}
+
 /// The value of a customer in a line that nobody can read.
 #[tokio::test]
 async fn no_error_and_no_word_has_a_part_of_the_log() {

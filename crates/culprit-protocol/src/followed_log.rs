@@ -236,3 +236,6 @@ impl<Bytes: LogBytes> LogSection<Bytes> {
         Ok(digest(&self.file.bytes(offset - count, count as usize).await?))
     }
 }
+
+#[cfg(test)]
+mod tests;

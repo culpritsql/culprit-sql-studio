@@ -426,9 +426,8 @@ impl ServerLog<'_> {
             None => None,
             Some(after) => {
                 let (from, until) = newest_entry(&mut file, access.format, goes_on_at.size, after, at_once).await?;
-                // The first read begins at the start of a short log.
-                (from > 0 || previous.is_some()).then(|| left_out.skipped = Some(SkippedEntries { from: None, until }));
-                (from > 0 || previous.is_some()).then_some(from)
+                left_out.skipped = Some(SkippedEntries { from: None, until });
+                Some(from)
             }
         };
         if let (Some(skipped), Some(last)) = (&mut left_out.skipped, &previous) {
