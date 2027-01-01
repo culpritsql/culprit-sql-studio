@@ -609,6 +609,30 @@ fn only_a_node_in_trouble_is_asked_who_was_at_work() {
     assert_eq!(stopped(&read), [(0, Some(CollectionStop::QueryLimit)); 2]);
 }
 
+/// The server sorts them by their work and ends the list. Each row also has the work of all statements, so nobody takes the
+/// eight for all that there were.
+#[test]
+fn a_node_in_trouble_gets_the_eight_statements_with_the_most_work_and_the_work_of_all() {
+    let budget = recipes().find(|recipe| recipe.kind == RecipeKind::NodeHealth).unwrap().budget;
+    for read in [NodeStatements::READ, RunningStatements::READ] {
+        let many = (1..=30).map(|place| NodeStatementRow { family: place.to_string(), ..at_work(31 - place) });
+        let many = many.map(|row| serde_json::to_value(row).unwrap()).collect();
+        let answers = vec![(read.statements[0], Ok(many))];
+        let (captured, _) = node_capture(Sent { has_busy_workers: true, answers, ..Sent::on(VERSIONS[1]) }, &budget);
+        let observed = captured.records.iter().filter_map(|row| row.observation());
+        let rows = observed.filter(|row| row.source_name() == read.source.name).filter_map(|row| row.node_statement());
+        let rows: Vec<_> = rows.map(|row| (row.family.as_str(), row.of_all.threads_ms)).collect();
+        assert_eq!(
+            rows,
+            ["1", "2", "3", "4", "5", "6", "7", "8"].map(|family| (family, 1_000)),
+            "{}",
+            read.source.name
+        );
+        let source = captured.sources.iter().find(|source| source.source == read.source.name).unwrap();
+        assert_eq!((source.records, source.complete_scope), (8, true), "the list is as long as it was asked for");
+    }
+}
+
 #[test]
 fn a_node_in_trouble_names_the_others_when_one_statement_is_about_to_end() {
     let budget = recipes().find(|recipe| recipe.kind == RecipeKind::NodeHealth).unwrap().budget;
