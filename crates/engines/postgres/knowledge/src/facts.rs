@@ -65,7 +65,6 @@ macro_rules! declare_facts {
             },
             LogFailures(Box<PostgresLogFailuresSnapshot>),
             MaintenanceProgressRead(Box<MaintenanceProgressSnapshot<Focus, Row>>),
-            PostgresLog(Box<PostgresLogFailureObservation>),
             /// Everything that a scan saw holding its cleanup back, and how far each read could see.
             RetentionRead(Box<RetentionSnapshot>),
             BlockingMaintenanceProgress(Box<PostgresMaintenanceProgressObservation>),
@@ -80,8 +79,8 @@ macro_rules! declare_facts {
         impl<Row, Focus, Actor, Original, Conflicts, Replay>
             PostgresFact<Row, Focus, Actor, Original, Conflicts, Replay>
         {
-            /// The read of the table whose rows these are. `None` for what a scan makes, what a read was asked and what the
-            /// server's log says.
+            /// The read of the table whose rows these are. `None` for what a scan makes and for what a read was
+            /// asked.
             pub(crate) fn read(&self) -> Option<Read> {
                 match self {
                     $(Self::$fact(_) => Some(<$read as InTable>::READ),)*
@@ -256,9 +255,6 @@ impl<
         }
         match self {
             facts_of_reads!() => {}
-            Self::PostgresLog(value) => {
-                fields.add(culprit_protocol::DefinitionContentKind::Sql, "statement", &value.statement);
-            }
             // A row without a statement.
             Self::BlockingMaintenanceProgress(_) => {}
             // Whole reads belong to a scan. The archive takes their rows one by one.
@@ -284,15 +280,12 @@ impl<
 > culprit_protocol::SamplePayload for FactOf<Row, Focus, N, L, Conflicts, Replay>
 {
     fn sample_scope(&self) -> MeasurementScope {
-        match (self, self.read_row()) {
-            (_, Some(row)) => row.scope(),
-            (Self::PostgresLog(_), None) => MeasurementScope::Server,
-            _ => MeasurementScope::Database,
-        }
+        self.read_row().map_or(MeasurementScope::Database, |row| row.scope())
     }
 
     fn valid_sample_from(&self, source: &str) -> bool {
         let is_own = match self {
+            // A log that somebody supplies has another name than the read.
             Self::PostgresLog(failure) => return failure.is_valid(),
             // One read brings these rows from several sources, and each row is of one of them.
             Self::Retention(holder) => holder.source == source,
@@ -307,10 +300,7 @@ impl<
     }
 
     fn matches_sample_key(&self, key: &str) -> bool {
-        match self {
-            Self::PostgresLog(failure) => failure.key().is_ok_and(|own| own == key),
-            _ => self.is_read_as(key),
-        }
+        self.is_read_as(key)
     }
 
     fn is_named_by_its_read(&self) -> bool {
