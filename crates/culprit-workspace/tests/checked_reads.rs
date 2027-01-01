@@ -46,6 +46,7 @@ use culprit_workspace::{
     fixture_admission::{ReadOnlyFixture, analyze_fixture},
     registry,
 };
+use culprit_yugabyte_knowledge::evidence::YugabyteFact;
 use std::sync::Arc;
 
 type MssqlFact = culprit_mssql::facts::MssqlFact<ActivityObservation, CollectionDescription, Observation>;
@@ -377,6 +378,23 @@ async fn a_check_says_the_same_about_a_live_postgresql_server_and_about_a_saved_
                 (server, spec)
             };
             looked.is_the_same_both_ways(CollectionSubject::Database, start).await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_check_says_the_same_about_a_live_yugabytedb_node_and_about_a_saved_capture_of_it() {
+    for read in culprit_yugabyte_knowledge::reads::READS {
+        let Some(checked) = read.checked else { continue };
+        for looked in looked::<YugabyteFact<()>>(engine_ids::YUGABYTE, read.declared.id, checked.source()) {
+            for recording in (read.recordings)() {
+                let start = async |has| {
+                    let node = culprit_yugabyte_provider::troubles::without_trouble(recording.clone(), has).await;
+                    let spec = connected(engine_ids::YUGABYTE, &node, ("sslmode", "disable"));
+                    (node, spec)
+                };
+                looked.is_the_same_both_ways(CollectionSubject::Database, start).await;
+            }
         }
     }
 }
