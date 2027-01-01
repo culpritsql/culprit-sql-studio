@@ -195,6 +195,8 @@ async fn reader(
             read: PagedRead::new(MysqlSnapshotKind::Settings, budget),
             last: Default::default(),
             began: tokio::time::Instant::now(),
+            page_rows: budget.page_rows as usize,
+            held: None,
         },
         active,
     )
@@ -293,6 +295,64 @@ async fn a_guarded_list_of_tables_names_its_server_and_says_how_many_there_are()
         };
         assert_eq!(part, &lacks);
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    }
+}
+/// The last index is complete only at the end of the list. If each row of the last page is another index, one of them has no
+/// room in it any more. The collector refuses a page with too many, and ends the list there.
+#[tokio::test]
+async fn no_page_of_the_indexes_has_more_of_them_than_it_may() {
+    use culprit_mysql_knowledge::{catalog::Kind, reads::DECLARED};
+    let index = |name: &str| {
+        Rec::from_values(vec![
+            ("table_name", "orders".into()),
+            ("index_name", name.into()),
+            ("non_unique", "0".into()),
+            ("seq", "1".into()),
+            ("column_name", "id".into()),
+            ("collation", "A".into()),
+            ("sub_part", Value::Null),
+            ("index_type", "BTREE".into()),
+            ("visible", "YES".into()),
+            ("cardinality", 5u64.into()),
+        ])
+    };
+    // The list of the indexes asks for the tables first, and the one of the statistics for the histograms after it.
+    for (id, kind, by_table) in [("mysql.indexes", Kind::Indexes, true), ("mysql.statistics", Kind::Statistics, false)]
+    {
+        let list = DECLARED.iter().find(|read| read.id == id).unwrap();
+        for (maria, count) in [false, true].into_iter().flat_map(|maria| (1..=5).map(move |count| (maria, count))) {
+            let budget = list.bounded(&CollectionBudget { page_rows: 2, ..Default::default() });
+            let (mut reader, _) = reader(&budget, maria, true, true).await;
+            reader.read = PagedRead::new(MysqlSnapshotKind::Catalog(kind), &budget);
+            let indexes = ["a", "b", "c", "d", "e"][..count].iter().map(|name| index(name)).collect();
+            reader.io.native.replies[3] = Ok(indexes);
+            if by_table {
+                reader.io.native.replies.insert(3, Ok(vec![table("orders")]));
+            } else {
+                reader.io.native.replies.insert(4, Ok(vec![]));
+                if maria {
+                    // After its histograms, MariaDB says what it couldn't read.
+                    reader.io.native.replies.insert(5, Ok(vec![]));
+                }
+                // Nobody asks for the statistics with a profile.
+                reader.connector = super::super::activity::tests::connector();
+            }
+            reader.describe().await.unwrap_or_else(|error| panic!("{id}, maria: {maria}, {count}: {error:?}"));
+            reader.begin().await.unwrap();
+            let mut pages = Vec::new();
+            loop {
+                let page = reader.next_batch().await;
+                let page = page.unwrap_or_else(|error| panic!("{id}, maria: {maria}, {count}: {error:?}"));
+                pages.push(page.rows.len());
+                if page.complete {
+                    break;
+                }
+            }
+            assert!(pages.iter().all(|rows| *rows <= 2), "{id}, maria: {maria}, {count}: {pages:?}");
+            assert_eq!(pages.iter().sum::<usize>(), count, "{id}, maria: {maria}: {pages:?}");
+            assert!(reader.recheck().await.unwrap().unchanged, "{id}, maria: {maria}, {count}");
+            assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+        }
     }
 }
 /// At its end the read asks again which server answers. A list that left nothing for that would lose everything.

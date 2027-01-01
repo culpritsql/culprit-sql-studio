@@ -104,6 +104,8 @@ fn paged_native_source(
         read: PagedRead::new(kind, budget).after(last.get()),
         last,
         began: Instant::now(),
+        page_rows: budget.page_rows as usize,
+        held: None,
     })
 }
 
@@ -128,6 +130,10 @@ struct MysqlSnapshotReader<R = ReadSession> {
     last: LastDigests,
     /// When it sent its last statement.
     began: Instant,
+    page_rows: usize,
+    /// What the last page had no room for. An index is complete only with the first column of the next one, so the end of the
+    /// list completes one more than its last page has rows.
+    held: Option<ReadBatch<SnapshotRecord<MysqlSnapshotRow>>>,
 }
 impl<R: snapshot_io::SnapshotIo> MysqlSnapshotReader<R> {
     fn took(&self) -> Took {
@@ -164,6 +170,10 @@ impl<R: snapshot_io::SnapshotIo> NativePagedCapture for MysqlSnapshotReader<R> {
         self.read.begin()
     }
     async fn next_batch(&mut self) -> Result<ReadBatch<Self::Row>> {
+        if let Some(held) = self.held.take() {
+            self.check_held_profile()?;
+            return Ok(held);
+        }
         loop {
             self.check_held_profile()?;
             if let Some(statement) = self.read.next_statement()? {
@@ -184,10 +194,14 @@ impl<R: snapshot_io::SnapshotIo> NativePagedCapture for MysqlSnapshotReader<R> {
                 }
             };
             self.check_held_profile()?;
-            let rows = self.read.decode(batch.rows, batch.complete, self.connector.owner.grammar())?;
+            let mut rows = self.read.decode(batch.rows, batch.complete, self.connector.owner.grammar())?;
             let complete = batch.complete && self.read.finish_stream(Ok(()), self.took())?;
             if rows.is_empty() && !complete {
                 continue;
+            }
+            if rows.len() > self.page_rows {
+                self.held = Some(ReadBatch { rows: rows.split_off(self.page_rows), complete });
+                return Ok(ReadBatch { rows, complete: false });
             }
             return Ok(ReadBatch { rows, complete });
         }
