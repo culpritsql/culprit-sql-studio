@@ -720,6 +720,17 @@ fn ran_for(elapsed_us: i64) -> ProcessRow {
     ProcessRow { started_us: process.started_us + process.elapsed_us - elapsed_us, elapsed_us, ..process }
 }
 
+/// The poll then says that it doesn't have every request. Of one that has just begun it says nothing.
+#[test]
+fn a_running_request_without_a_start_or_a_duration_is_a_gap() {
+    let clocks = ActivityClocks::read(&fixture(), &fixture()).unwrap();
+    let unnamed = |row: ProcessRow| row.activity(&clocks, UNTIL).unwrap_err();
+    assert_eq!(unnamed(ran_for(1_000_000)), Unnamed::JustBegun);
+    for (started_us, elapsed_us) in [(0, 45_000_000), (process().started_us, 0), (process().started_us, -1)] {
+        assert_eq!(unnamed(ProcessRow { started_us, elapsed_us, ..process() }), Unnamed::Unusable);
+    }
+}
+
 #[test]
 fn activity_witness_cannot_bind_a_reused_request_or_restarted_node() {
     let before = fixture();
