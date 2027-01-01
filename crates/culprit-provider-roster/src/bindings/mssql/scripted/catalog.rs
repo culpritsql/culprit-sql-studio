@@ -14,7 +14,7 @@ use culprit_mssql::reads::{DeclaredRead, Paged, PagedRead, PointRead, ReadVisito
 use culprit_mssql_host::native::sources;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
 use culprit_read::{ReadBatch, SnapshotSource};
-use native::Catalog;
+use native::{Catalog, STATEMENTS};
 use scripted::{StreamReply, StreamScript, catalog as native};
 mod native_owner;
 mod parts;
@@ -41,7 +41,7 @@ fn identity() -> NativeRow {
 fn bind(read: DeclaredRead, request: &CollectionRequest, script: StreamScript) -> (Source, Arc<ReadTrace>) {
     let mut request = request.clone();
     request.budget = bounded_budget(read, &request.budget);
-    read.visit(Bind { script: script.with_known_objects(read), request })
+    read.visit(Bind { script: script.with_known_objects(), request })
 }
 
 struct Bind {
@@ -117,7 +117,7 @@ fn azure_replies(read: DeclaredRead, visible: bool, final_visible: bool) -> Repl
     ];
     replies.extend(read.layout().into_iter().map(Ok));
     // The load, before each data query.
-    replies.extend((0..read.statements()).map(|_| Ok(vec![native::pressure()])));
+    replies.extend((0..STATEMENTS).map(|_| Ok(vec![native::pressure()])));
     replies.extend([Ok(vec![identity()]), Ok(vec![metadata_at("2020-01-01T06:02:01Z", final_visible)])]);
     replies
 }
@@ -138,7 +138,7 @@ async fn index_recipe_uses_the_shared_stream_owner_and_final_coverage() {
         panic!("page")
     };
     assert!(next_cursor.is_none());
-    assert_eq!(trace.stream_count(), 1);
+    assert_eq!(trace.stream_count(), STATEMENTS);
     let TelemetryRecord::Operational(observation) = &records[0] else { panic!("operational") };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
         crate::mssql::MssqlFact::MssqlIndexOperations(index),

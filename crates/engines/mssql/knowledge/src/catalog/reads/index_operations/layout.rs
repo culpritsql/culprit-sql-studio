@@ -1,4 +1,8 @@
-use crate::catalog::index_operations::MssqlIndexCounter;
+use crate::catalog::{
+    index_operations::MssqlIndexCounter,
+    set_aside,
+    sql::{BY_NUMBER, CatalogWindow},
+};
 use crate::rights::HAS_DEFINITION;
 use crate::row::{NativeRow, integer, invalid_data, optional_boolean};
 use crate::session::{ReadError, SqlServerSession};
@@ -163,6 +167,30 @@ pub fn select_sql(layout: &Layout) -> String {
     format!(
         "SELECT TOP(@P1) {} FROM sys.dm_db_index_operational_stats(DB_ID(),NULL,NULL,NULL) s {joins} WHERE s.database_id=DB_ID() OPTION(MAXDOP 1,LOOP JOIN,NO_PERFORMANCE_SPOOL,FORCE ORDER)",
         projection(layout),
+    )
+}
+/// The counters of these tables and views, in the order of their numbers. The function has no order and no key, so they are
+/// set aside first. While an index is built, a partition can be there twice.
+pub(crate) fn window_sql(layout: &Layout, window: CatalogWindow) -> String {
+    let optional = ["hobt_id"].into_iter().filter(|column| layout.columns.contains(*column));
+    let counted: Vec<_> = optional.chain(layout.counters().map(|(_, column)| column)).collect();
+    let declared: String = counted.iter().map(|column| format!(",{column} bigint NULL")).collect();
+    let given: String = counted.iter().map(|column| format!(",s.{column}")).collect();
+    // Only those that the list names.
+    let joins =
+        catalog_joins().replacen("LEFT JOIN sys.objects o ON ", "JOIN sys.objects o ON o.is_ms_shipped=0 AND ", 1);
+    format!(
+        "{}DECLARE @counted TABLE(database_id int NOT NULL,object_id int NOT NULL,index_id int NOT NULL,partition_number int NOT NULL,
+ place int IDENTITY NOT NULL{declared},PRIMARY KEY(object_id,index_id,partition_number,place));
+INSERT @counted SELECT TOP (@every) s.database_id,s.object_id,s.index_id,s.partition_number{given}
+ FROM sys.dm_db_index_operational_stats(DB_ID(),NULL,NULL,NULL) s WHERE s.database_id=DB_ID(){} {};
+SELECT TOP(@P1) {} FROM @counted s {joins} WHERE o.type IN({}) ORDER BY s.object_id,s.index_id,s.partition_number {}",
+        set_aside::EVERY,
+        window.objects("AND", "s.object_id"),
+        set_aside::SMALL_INSERT,
+        projection(layout),
+        super::OBJECTS.types,
+        BY_NUMBER,
     )
 }
 pub(super) fn projection(layout: &Layout) -> String {

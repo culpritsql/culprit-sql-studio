@@ -95,7 +95,7 @@ impl ReadRow for MssqlForeignKey {
 impl CatalogRecipe for ForeignKeys {
     type Layout = ();
     type Row = MssqlForeignKey;
-    const LIST: Option<ObjectsOf> = Some(ObjectsOf::PARENT_TABLES);
+    const LIST: ObjectsOf = ObjectsOf::PARENT_TABLES;
     fn layouts(_: &CollectionBudget) -> Vec<()> {
         vec![()]
     }

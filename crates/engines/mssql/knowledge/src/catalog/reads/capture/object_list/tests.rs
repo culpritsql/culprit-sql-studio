@@ -5,8 +5,8 @@ use crate::catalog::{
     check_constraints::reads::CheckConstraints,
     objects::reads::Objects,
     reads::{
-        self, columns::Columns, foreign_keys::ForeignKeys, indexes::Indexes, partitions::Partitions,
-        statistics::Statistics, tables::Tables, triggers::Triggers,
+        self, columns::Columns, foreign_keys::ForeignKeys, index_operations::IndexOperations, indexes::Indexes,
+        partitions::Partitions, statistics::Statistics, tables::Tables, triggers::Triggers,
     },
 };
 use crate::row::{Val, integer, replace};
@@ -26,7 +26,7 @@ struct Listed {
 fn listed<R: CatalogRecipe>(row: NativeRow) -> Listed {
     let statements = statements::<R>(&CollectionBudget::upper_limits());
     let (name, asked) = (std::any::type_name::<R>(), R::layout_sql().len() as u32);
-    Listed { name, objects: R::LIST.unwrap(), asked, row, statements }
+    Listed { name, objects: R::LIST, asked, row, statements }
 }
 
 fn tables() -> Listed {
@@ -41,7 +41,11 @@ fn objects() -> Listed {
     listed::<Objects>(catalog::objects::fixture::row())
 }
 
-fn every_list() -> [Listed; 9] {
+fn counters() -> Listed {
+    listed::<IndexOperations>(reads::index_operations::fixture::row())
+}
+
+fn every_list() -> [Listed; 10] {
     [
         tables(),
         indexes(),
@@ -52,6 +56,7 @@ fn every_list() -> [Listed; 9] {
         listed::<ForeignKeys>(reads::foreign_keys::fixture::row()),
         listed::<Triggers>(reads::triggers::fixture::row()),
         listed::<Partitions>(reads::partitions::fixture::row()),
+        counters(),
     ]
 }
 
@@ -126,11 +131,12 @@ fn a_scripted_row_has_only_columns_that_its_statement_names() {
 fn a_part_limits_each_view_that_has_rows_about_all_tables() {
     let columns = listed::<Columns>(reads::columns::fixture::row());
     let statistics = listed::<Statistics>(reads::statistics::fixture::row());
-    let views: [(Listed, &[&str]); 4] = [
+    let views: [(Listed, &[&str]); 5] = [
         (tables(), &["o.object_id", "p.object_id", "cp.object_id", "r.object_id"]),
         (indexes(), &["o.object_id", "p.object_id", "cp.object_id", "us.object_id"]),
         (statistics, &["o.object_id"]),
         (columns, &["t.object_id", "c.object_id"]),
+        (counters(), &["s.object_id"]),
     ];
     for (read, fields) in views {
         for (kind, compared) in [("between", "BETWEEN CONVERT(int,@P2)"), ("these", "IN(CONVERT(int,@P2)")] {
@@ -183,8 +189,7 @@ fn many_tables_come_in_parts_and_what_changed_meanwhile_is_read_again_or_named()
 /// Reads the list of a database with so many tables from a server that needs `each` for the rows of one of them. After each
 /// statement it has a pause as long as that took.
 /// Returns the parts, how many statements there were, when the read had ended and what the list lacks.
-fn read_all(tables: i64, each: Duration) -> (Vec<i64>, u32, Duration, Option<SourcePart>) {
-    let read = &self::tables();
+fn read_all(read: &Listed, tables: i64, each: Duration) -> (Vec<i64>, u32, Duration, Option<SourcePart>) {
     let numbers = known_objects(&rows(read, 1..=tables));
     let mut list = list(read, |_| {});
     let (mut parts, mut statements, mut now, mut pause) = (vec![], 0, Duration::ZERO, Some(Duration::ZERO));
@@ -207,20 +212,23 @@ fn read_all(tables: i64, each: Duration) -> (Vec<i64>, u32, Duration, Option<Sou
     (parts, statements, now, list.part())
 }
 
-/// The widest rows of more tables take an overloaded server longer than half a second.
+/// The widest rows of more tables take an overloaded server longer than half a second. Only the counters of the indexes cost
+/// the same for any number of tables.
 #[test]
-fn however_quick_the_server_is_one_statement_is_about_200_tables() {
-    assert_eq!(read_all(600, Duration::from_micros(100)).0, [50, 200, 200, 150]);
+fn however_quick_the_server_is_one_statement_is_about_200_tables_or_about_the_counters_of_500() {
+    for (read, parts) in [(tables(), vec![50, 200, 200, 200, 200, 200, 150]), (counters(), vec![50, 200, 500, 450])] {
+        assert_eq!(read_all(&read, 1_200, Duration::from_micros(100)).0, parts, "{}", read.name);
+    }
 }
 
 /// The budget of a list is 110 statements and 15 seconds.
 #[test]
 fn ten_thousand_tables_fit_into_the_budget_and_a_slow_server_ends_the_list_in_time() {
-    let (parts, statements, took, part) = read_all(10_000, Duration::from_micros(300));
+    let (parts, statements, took, part) = read_all(&tables(), 10_000, Duration::from_micros(300));
     assert_eq!((parts.len(), statements, part), (51, 55, None));
     assert!(took < Duration::from_secs(11), "{took:?}");
 
-    let (parts, _, took, part) = read_all(10_000, Duration::from_millis(2));
+    let (parts, _, took, part) = read_all(&tables(), 10_000, Duration::from_millis(2));
     let (read, stopped) = (parts.iter().sum::<i64>() as u64, CollectionStop::TimedOut);
     assert_eq!(part, Some(SourcePart::Tables(ListedTables::First { read, of: 10_000, stopped })));
     assert!(read > 3_000 && took < Duration::from_secs(15), "{read} in {took:?}");

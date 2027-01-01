@@ -1,6 +1,5 @@
 //! One catalog declaration owns the layout, visibility and native identity of its streamed rows.
 use crate::{
-    capture_room::CaptureRoom,
     catalog::{
         capture::CatalogHeader,
         sql::{CatalogWindow, object_numbers},
@@ -12,18 +11,17 @@ use crate::{
     resources::reads::admission::admit_resources,
     row::{NativeRow, RowError, decode_rows, invalid_data},
     session::{Opening, ReadError, SqlServerSession, StreamQuery, StreamTime, clock},
-    sql_parameter::limit_parameter,
 };
 use culprit_model::{
     Engine, GrammarProfile, Result, SourceFailure, UnplacedAnswer,
     catalog::MAX_CATALOG_EXPRESSION_BYTES,
-    coverage::{SourcePart, UnreadCount},
+    coverage::UnreadCount,
     error::{DeclaredRight, SourceRefusal},
     serialization::json_size,
 };
 use culprit_protocol::{CollectionBudget, NativeReadContext, SnapshotRecheck, SnapshotScope};
+use object_list::ObjectList;
 pub use object_list::ObjectsOf;
-use object_list::{ObjectList, kept_rows};
 use std::{convert::Infallible, time::Duration};
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
@@ -35,8 +33,8 @@ pub trait CatalogRecipe: Send + Sync + 'static {
     /// What the statements depend on.
     type Layout: Send + Sync + 'static;
     type Row: serde::Serialize + Send + 'static;
-    /// Whose rows they are. `None` if the server doesn't sort them, so one statement has to do.
-    const LIST: Option<ObjectsOf>;
+    /// Whose rows they are. They come in the order of these objects, so each statement goes on where the last one ended.
+    const LIST: ObjectsOf;
     /// Every layout that a server can have.
     fn layouts(budget: &CollectionBudget) -> Vec<Self::Layout>;
     /// What [`Self::layout`] asks.
@@ -73,10 +71,9 @@ impl<R: Listed + CatalogRecipe<Row = <R as DatasetRead>::Row>> PagedRead for R {
 /// Every statement that the read can send, besides those that prove its owner.
 pub(crate) fn statements<R: CatalogRecipe>(budget: &CollectionBudget) -> Vec<String> {
     let layouts = R::layouts(budget);
-    let windows: &[CatalogWindow] = if R::LIST.is_some() { &CatalogWindow::PARTS } else { &[CatalogWindow::All] };
     let about = |window: &CatalogWindow| layouts.iter().map(|layout| R::query(layout, *window)).collect::<Vec<_>>();
-    let mut statements: Vec<_> = R::LIST.iter().map(|list| object_numbers(list.types)).collect();
-    statements.extend(windows.iter().flat_map(about));
+    let mut statements = vec![object_numbers(R::LIST.types)];
+    statements.extend(CatalogWindow::PARTS.iter().flat_map(about));
     statements.extend(R::layout_sql());
     statements
 }
@@ -121,18 +118,11 @@ impl Authority {
     }
 }
 
-/// How many statements the rows come from.
-enum Statements {
-    List(Box<ObjectList>),
-    /// The rows have no order, so the next statement couldn't tell which ones the capture has.
-    One(CaptureRoom),
-}
-
 struct ObservedCatalog<L> {
     authority: Authority,
     engine: Engine,
     layout: L,
-    statements: Statements,
+    list: ObjectList,
     unread_counts: Vec<UnreadCount>,
     unread_use: Option<Box<SourceRefusal>>,
 }
@@ -185,17 +175,12 @@ impl<D: CatalogRecipe> crate::session::StreamDeclaration for CatalogCapture<D> {
         }
         authority.admit(io).await?;
         let layout = D::layout(io, &self.budget).await?;
-        let statements = match D::LIST {
-            Some(objects) => {
-                Statements::List(Box::new(ObjectList::new(objects, D::layout_sql().len() as u32, &self.budget)))
-            }
-            None => Statements::One(CaptureRoom::new(kept_rows(&self.budget), &self.budget)),
-        };
+        let list = ObjectList::new(D::LIST, D::layout_sql().len() as u32, &self.budget);
         self.observed = Some(ObservedCatalog {
             authority,
             engine: io.engine(),
             layout,
-            statements,
+            list,
             unread_counts: Vec::new(),
             unread_use: None,
         });
@@ -208,14 +193,7 @@ impl<D: CatalogRecipe> crate::session::StreamDeclaration for CatalogCapture<D> {
             guard.check_connection(io.connection_generation())?;
         }
         original.authority.admit(io).await?;
-        let about = |window| D::query(&original.layout, window);
-        Ok(Some(match &original.statements {
-            Statements::List(list) => list.statement(about)?,
-            Statements::One(room) => {
-                let row_limit = room.rows_left() + 1;
-                StreamQuery { sql: about(CatalogWindow::All), parameters: limit_parameter(row_limit)?, row_limit }
-            }
-        }))
+        Ok(Some(original.list.statement(|window| D::query(&original.layout, window))?))
     }
     fn decode(&mut self, rows: &[NativeRow]) -> Result<Vec<D::Row>> {
         let original = self.observed.as_mut().ok_or_else(invalid_data)?;
@@ -225,14 +203,10 @@ impl<D: CatalogRecipe> crate::session::StreamDeclaration for CatalogCapture<D> {
                 owner.require_database_id(database)?;
             }
         }
-        let ObservedCatalog { authority, engine, layout, statements, unread_counts, unread_use } = original;
+        let ObservedCatalog { authority, engine, layout, list, unread_counts, unread_use } = original;
         let mut kept = Vec::with_capacity(rows.len());
         for row in rows {
-            let is_wanted = match statements {
-                Statements::List(list) => list.is_catalog_row(row)?,
-                Statements::One(room) => room.has_row(),
-            };
-            if !is_wanted {
+            if !list.is_catalog_row(row)? {
                 continue;
             }
             let decoded = decode_rows([row], unread_counts, |row| D::decode(row, layout, engine.grammar()))?;
@@ -240,11 +214,7 @@ impl<D: CatalogRecipe> crate::session::StreamDeclaration for CatalogCapture<D> {
             for row in &decoded {
                 bytes += json_size(row, self.budget.total_bytes as usize).map_err(|_| invalid_data())?;
             }
-            let is_kept = match statements {
-                Statements::List(list) => list.keep(bytes)?,
-                Statements::One(room) => room.keep(bytes)?,
-            };
-            if is_kept {
+            if list.keep(bytes)? {
                 if unread_use.is_none() && decoded.iter().any(D::usage_withheld) {
                     let refusal = SourceRefusal::missing_right(authority.index_usage_right());
                     *unread_use = Some(Box::new(refusal));
@@ -255,17 +225,10 @@ impl<D: CatalogRecipe> crate::session::StreamDeclaration for CatalogCapture<D> {
         Ok(kept)
     }
     fn advance(&mut self, time: StreamTime) -> Option<Duration> {
-        match &mut self.observed.as_mut()?.statements {
-            Statements::List(list) => list.complete(time),
-            Statements::One(_) => None,
-        }
+        self.observed.as_mut()?.list.complete(time)
     }
     async fn recheck<S: SqlServerSession>(&self, io: &mut S) -> Result<SnapshotRecheck<Infallible>> {
-        let ObservedCatalog { authority, statements, unread_counts, unread_use, .. } = self.original()?;
-        let part = match statements {
-            Statements::List(list) => list.part(),
-            Statements::One(room) => room.is_cut_short().then_some(SourcePart::FirstRows { of: None }),
-        };
+        let ObservedCatalog { authority, list, unread_counts, unread_use, .. } = self.original()?;
         let (observed_until, execution, visible, shows_usage) = match authority {
             Authority::Azure { owner, observed_from } => {
                 if *owner != owner.recheck(io, &self.host, self.port).await? {
@@ -303,7 +266,7 @@ impl<D: CatalogRecipe> crate::session::StreamDeclaration for CatalogCapture<D> {
                     (true, false) => Some(SourceFailure::missing(authority.index_usage_right())),
                 },
                 unread_counts: unread_counts.clone(),
-                part,
+                part: list.part(),
                 unread_texts: None,
                 unread_use: unread_use.clone(),
                 other_members: None,

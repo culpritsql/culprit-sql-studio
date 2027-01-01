@@ -25,11 +25,6 @@ pub(crate) fn query_tuning(requested: &CollectionBudget) -> CollectionBudget {
 
 const CATALOG_READER_QUERIES: u32 = 12;
 
-/// Before and after its other statements it asks whether the login may see every index.
-pub(crate) fn index_operations(requested: &CollectionBudget) -> CollectionBudget {
-    CollectionBudget { max_queries: requested.max_queries.min(CATALOG_READER_QUERIES + 2), ..catalog(requested) }
-}
-
 pub(crate) fn catalog(requested: &CollectionBudget) -> CollectionBudget {
     CollectionBudget {
         max_queries: requested.max_queries.min(CATALOG_READER_QUERIES),
@@ -59,6 +54,16 @@ pub(crate) fn catalog_list(requested: &CollectionBudget) -> CollectionBudget {
         total_timeout_ms: 15_000,
         ..CollectionBudget::upper_limits()
     })
+}
+
+/// A row has more than 50 counters, and they are read every five minutes.
+pub(crate) fn index_operations(requested: &CollectionBudget) -> CollectionBudget {
+    let list = catalog_list(requested);
+    CollectionBudget {
+        max_snapshot_rows: list.max_snapshot_rows.min(10_000),
+        total_bytes: list.total_bytes.min(32 * 1024 * 1024),
+        ..list
+    }
 }
 
 pub(crate) fn memory_failure(caller: &CollectionBudget) -> CollectionBudget {

@@ -46,7 +46,7 @@ pub(crate) fn script(read: DeclaredRead, edition: i64, rows: Vec<NativeRow>) -> 
         ),
     };
     let batches = vec![Ok(ReadBatch { rows, complete: true })];
-    StreamScript { replies, batches, generation: Some(1), ..Default::default() }.with_known_objects(read)
+    StreamScript { replies, batches, generation: Some(1), ..Default::default() }.with_known_objects()
 }
 
 /// The catalog's own row for as many objects.
@@ -132,7 +132,7 @@ async fn every_scheduled_catalog_answers_over_the_connection_and_role_that_disco
             Ok(Answer { records, pages, description }) => {
                 assert_eq!((records, pages), (count as usize, count.max(1) as usize), "{read:?} on {edition}");
                 assert_eq!(description.observation.snapshot().unwrap().records as i64, count);
-                assert_eq!(catalog.trace.stream_count(), read.statements(), "one of them reads all these rows");
+                assert_eq!(catalog.trace.stream_count(), STATEMENTS, "one of them reads all these rows");
             }
             Err((step, error)) => wrong.push(format!(
                 "{read:?} on edition {edition}, {count} rows: {step:?} failed after {} statements and {} data queries: {error:?}",
@@ -160,7 +160,7 @@ fn answers_differently(replies: &mut [std::result::Result<Vec<NativeRow>, Script
 #[tokio::test]
 async fn a_withdrawn_approval_or_a_replaced_connection_stops_every_catalog_before_its_next_statement() {
     for (read, edition) in catalogs() {
-        for (step, streams) in [(Step::Describe, 0), (Step::Read, 0), (Step::Finish, read.statements())] {
+        for (step, streams) in [(Step::Describe, 0), (Step::Read, 0), (Step::Finish, STATEMENTS)] {
             let whole = script(read, edition, rows(read, 1));
             let mut withdrawn = Scheduled::new(read, whole, |_| {});
             let sent = std::cell::Cell::new(0);
@@ -178,7 +178,7 @@ async fn a_withdrawn_approval_or_a_replaced_connection_stops_every_catalog_befor
             assert_eq!(withdrawn.trace.stream_count(), streams);
             assert_eq!(withdrawn.source.close().await, SourceShutdown::Quiescent);
         }
-        for (step, streams) in [(Step::Read, 0), (Step::Finish, read.statements())] {
+        for (step, streams) in [(Step::Read, 0), (Step::Finish, STATEMENTS)] {
             let mut replaced = Scheduled::new(read, script(read, edition, rows(read, 1)), |_| {});
             let stopped = replaced
                 .answer(|now, trace, _| {
@@ -206,7 +206,7 @@ async fn another_role_or_database_behind_the_rows_never_completes_a_catalog() {
             let mut changed = Scheduled::new(read, script, |_| {});
             let (at, _) = changed.answer(|_, _, _| {}).await.err().expect("another owner");
             assert_eq!(at, Step::Finish, "{read:?} on {edition} with another {column}");
-            assert_eq!(changed.trace.stream_count(), read.statements());
+            assert_eq!(changed.trace.stream_count(), STATEMENTS);
             assert_eq!(changed.source.close().await, SourceShutdown::Quiescent);
         }
     }
@@ -287,7 +287,7 @@ async fn a_cancelled_catalog_closes_its_connection_and_publishes_nothing_as_comp
 /// The first part has 50 objects. When all parts have come, the list asks once more which objects there are.
 #[tokio::test]
 async fn a_catalog_with_many_objects_looks_at_the_load_before_each_of_its_data_queries() {
-    for (read, edition) in catalogs().filter(|(read, _)| read.statements() > 1) {
+    for (read, edition) in catalogs() {
         let of_a_table = |row: &NativeRow| row.columns().any(|(name, _)| name == "parent_id");
         let mut all = rows(read, 51);
         for (row, table) in all.iter_mut().zip(1..).filter(|(row, _)| of_a_table(row)) {
@@ -324,7 +324,7 @@ async fn every_scheduled_catalog_is_published_with_its_rows_even_when_it_has_non
             outbox_capture::capture("scheduled-catalog", request, source).await;
         assert_eq!(manifest.status, CollectionStatus::Complete, "{read:?} on {edition}");
         assert_eq!(manifest.source_queries as usize, trace.calls().len());
-        assert_eq!((trace.stream_count(), trace.close_count()), (read.statements(), 1));
+        assert_eq!((trace.stream_count(), trace.close_count()), (STATEMENTS, 1));
         let snapshot = manifest.description.as_ref().unwrap().observation.snapshot().unwrap().clone();
         assert_eq!(snapshot.records as i64, count);
         assert_eq!(outbox.verify(&manifest.capture.observation_id).await.unwrap().status, CollectionStatus::Complete);

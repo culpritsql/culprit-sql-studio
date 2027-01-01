@@ -319,7 +319,7 @@ impl ReadRow for MssqlIndexSnapshot {
 impl CatalogRecipe for Indexes {
     type Layout = Layout;
     type Row = MssqlIndexSnapshot;
-    const LIST: Option<ObjectsOf> = Some(ObjectsOf::TABLES_AND_VIEWS);
+    const LIST: ObjectsOf = ObjectsOf::TABLES_AND_VIEWS;
     fn layouts(budget: &CollectionBudget) -> Vec<Layout> {
         let expression_limit = expression_limit(budget);
         [IndexState::Use, IndexState::Size]

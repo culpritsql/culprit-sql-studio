@@ -24,7 +24,7 @@ const CATALOG_PARTITIONS: &str = "SELECT p.object_id,p.index_id,p.partition_id,p
 /// For a statement that fills a small table with rows of a view: no query memory, so it doesn't wait for any.
 pub(crate) const SMALL_INSERT: &str = "OPTION(MAXDOP 1,LOOP JOIN,OPTIMIZE FOR(@every=1))";
 
-const EVERY: &str = "DECLARE @every bigint=9223372036854775807;\n";
+pub(crate) const EVERY: &str = "DECLARE @every bigint=9223372036854775807;\n";
 
 /// The objects of these types, as `@listed`. Every later part of the batch is about them, so one that appears meanwhile has
 /// no row yet instead of one without its sizes.

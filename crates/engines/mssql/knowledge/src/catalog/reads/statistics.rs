@@ -106,7 +106,7 @@ impl ReadRow for MssqlStatisticsSnapshot {
 impl CatalogRecipe for Statistics {
     type Layout = ();
     type Row = MssqlStatisticsSnapshot;
-    const LIST: Option<ObjectsOf> = Some(ObjectsOf::TABLES);
+    const LIST: ObjectsOf = ObjectsOf::TABLES;
     fn layouts(_: &CollectionBudget) -> Vec<()> {
         vec![()]
     }

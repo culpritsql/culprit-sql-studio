@@ -4,8 +4,6 @@ pub mod fixture;
 pub mod layout;
 pub mod targeted;
 use crate::catalog::index_operations::{MssqlIndexOperations, summary};
-#[cfg(any(test, feature = "native-test-support"))]
-use crate::reads::Answers;
 use crate::row::{NativeRow, RowError, decode_rows};
 use crate::session::SqlServerSession;
 use crate::sources::{FORWARDED_FETCHES, INDEX_CONTENTION};
@@ -25,6 +23,8 @@ use crate::{
 use culprit_model::{GrammarProfile, Result, Source, coverage::UnreadCount};
 use culprit_protocol::{CollectionBudget, RecipePurpose, recipes::RecipeSubject, saved_scan::ScanUse};
 pub use layout::{Layout, select_sql};
+#[cfg(any(test, feature = "native-test-support"))]
+use {super::capture::fixture::recording, crate::reads::Answers};
 
 pub fn decode(row: &NativeRow, layout: &Layout) -> Result<MssqlIndexOperations, RowError> {
     MssqlIndexOperations::decode(row, layout.counters())
@@ -53,17 +53,19 @@ pub async fn application<R: SqlServerSession>(reader: &mut R) -> Result<Applicat
     Ok(ApplicationRead { summary: summary::summarize(&decoded)?, unread_counts })
 }
 
+/// The function costs the same for one table as for all of them.
+const OBJECTS: ObjectsOf = ObjectsOf::TABLES_AND_VIEWS.in_parts_of(500);
+
 pub struct IndexOperations;
 
 impl DeclaredRecipe for IndexOperations {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.index-operations"),
-        version: 5,
+        version: 6,
         purpose: RecipePurpose::Baseline,
         subjects: &[RecipeSubject::Database],
         editions: platform::CATALOG_EDITIONS,
         rights: rights::STATE_AND_DEFINITION,
-        // A row whose index the login can't see comes without its name.
         without_rights: WithoutRights::ObjectsHidden,
         parts: &[],
         limit: CaptureLimit::Source(limits::index_operations),
@@ -83,7 +85,9 @@ impl DeclaredRecipe for IndexOperations {
     #[cfg(any(test, feature = "native-test-support"))]
     fn recordings() -> Vec<Answers> {
         let with = |sequential| -> Answers {
-            vec![(&["AS sequential_option"], vec![fixture::layout_row(sequential, &[])]), (&[], vec![fixture::row()])]
+            let mut answers = recording(fixture::row());
+            answers.insert(0, (&["AS sequential_option"], vec![fixture::layout_row(sequential, &[])]));
+            answers
         };
         vec![with(true), with(false)]
     }
@@ -104,7 +108,7 @@ impl DatasetRead for IndexOperations {
 impl CatalogRecipe for IndexOperations {
     type Layout = Layout;
     type Row = MssqlIndexOperations;
-    const LIST: Option<ObjectsOf> = None;
+    const LIST: ObjectsOf = OBJECTS;
     fn layouts(_: &CollectionBudget) -> Vec<Layout> {
         Layout::declared_layouts().into()
     }
@@ -114,8 +118,8 @@ impl CatalogRecipe for IndexOperations {
     async fn layout<R: SqlServerSession>(reader: &mut R, _: &CollectionBudget) -> Result<Layout> {
         Layout::read(reader).await
     }
-    fn query(layout: &Layout, _: CatalogWindow) -> String {
-        select_sql(layout)
+    fn query(layout: &Layout, window: CatalogWindow) -> String {
+        layout::window_sql(layout, window)
     }
     fn decode(row: &NativeRow, layout: &Layout, _: &GrammarProfile) -> Result<MssqlIndexOperations, RowError> {
         decode(row, layout)

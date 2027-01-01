@@ -158,3 +158,25 @@ async fn a_counter_that_can_not_be_right_costs_only_its_own_table_or_index() {
     assert_eq!(read.unread_counts(&crate::sources::FORWARDED_FETCHES), [lacks("forwarded_fetch_count", 1)]);
     assert_eq!(read.unread_counts(&crate::sources::INDEX_CONTENTION), [lacks("row_lock_wait_in_ms", 1)]);
 }
+
+/// The next part goes on after the last table that came, so the rows have to come in the order of the tables. The function
+/// itself has no order, and while an index is built, it can have two rows for one partition.
+#[tokio::test]
+async fn the_counters_of_a_part_come_in_the_order_of_the_tables_and_without_a_column_that_the_server_lacks() {
+    for missing in [&[][..], &["hobt_id", "leaf_update_count"]] {
+        let sql = layout::window_sql(&layout(true, missing).await, CatalogWindow::Between);
+        let (aside, rows) = sql.split_once(";\nSELECT TOP(@P1) ").unwrap();
+        assert!(aside.contains(" place int IDENTITY NOT NULL"));
+        assert!(aside.contains("PRIMARY KEY(object_id,index_id,partition_number,place)"));
+        assert!(aside.contains("s.object_id BETWEEN CONVERT(int,@P2) AND CONVERT(int,@P3)"));
+        assert!(
+            rows.contains("o.is_ms_shipped=0") && rows.contains(" ORDER BY s.object_id,s.index_id,s.partition_number ")
+        );
+        for column in ["hobt_id", "leaf_update_count", "leaf_insert_count"] {
+            let is_there = !missing.contains(&column);
+            assert_eq!(aside.contains(&format!(",{column} bigint NULL")), is_there, "{column}");
+            assert_eq!(aside.contains(&format!(",s.{column}")), is_there, "{column}");
+            assert_eq!(rows.contains(&format!("s.{column}")), is_there, "{column}");
+        }
+    }
+}

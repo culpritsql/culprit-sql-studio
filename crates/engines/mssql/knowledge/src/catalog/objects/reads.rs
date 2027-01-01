@@ -82,7 +82,7 @@ impl ReadRow for MssqlCatalogObject {
 impl CatalogRecipe for Objects {
     type Layout = ();
     type Row = MssqlCatalogObject;
-    const LIST: Option<ObjectsOf> = Some(ObjectsOf::EVERY_TYPE);
+    const LIST: ObjectsOf = ObjectsOf::EVERY_TYPE;
     fn layouts(_: &CollectionBudget) -> Vec<()> {
         vec![()]
     }

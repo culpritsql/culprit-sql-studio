@@ -1,7 +1,7 @@
 //! Pure driver tests for the catalog stream: SQL construction, physical decoding, database scope, errors, cancel and close.
 use super::*;
 use crate::resources::test_support::refusal;
-use crate::telemetry::streamed::catalog_script::Catalog;
+use crate::telemetry::streamed::catalog_script::{Catalog, STATEMENTS};
 use culprit_model::{
     ErrorCode, GrammarProfile,
     coverage::{ListedTables, SourcePart},
@@ -57,7 +57,7 @@ fn local_replies(catalog: DeclaredRead, edition: i64) -> Vec<ReadResult<Vec<Rec>
     replies.push(Ok(vec![culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row()]));
     replies.extend(catalog.layout().into_iter().map(Ok));
     replies.extend(
-        (0..catalog.statements())
+        (0..STATEMENTS)
             .map(|_| Ok(vec![culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row()])),
     );
     replies.extend(local_owner(edition, local_authority(edition, UNTIL)));
@@ -73,7 +73,7 @@ fn azure_replies(catalog: DeclaredRead) -> Vec<ReadResult<Vec<Rec>>> {
         Ok(vec![pressure()]),
     ];
     replies.extend(catalog.layout().into_iter().map(Ok));
-    replies.extend((0..catalog.statements()).map(|_| Ok(vec![pressure()])));
+    replies.extend((0..STATEMENTS).map(|_| Ok(vec![pressure()])));
     replies.extend([Ok(vec![identity()]), Ok(vec![clock(UNTIL)])]);
     replies
 }
@@ -201,7 +201,7 @@ async fn catalog_reader_constructs_bounded_sql_and_decodes_physical_rows_for_col
     let mut ops = reader::<IndexOperations>(
         IndexOperations::SAVED.source,
         FakeRead::new(azure_replies(DeclaredRead::IndexOperations)),
-        vec![batch(culprit_mssql_knowledge::catalog::reads::index_operations::fixture::row(), true)],
+        listed(vec![batch(culprit_mssql_knowledge::catalog::reads::index_operations::fixture::row(), true)]),
         false,
         CollectionBudget::default(),
     );
@@ -373,7 +373,7 @@ struct CountedTables;
 impl CatalogRecipe for CountedTables {
     type Layout = <Tables as CatalogRecipe>::Layout;
     type Row = MssqlTableSnapshot;
-    const LIST: Option<ObjectsOf> = Tables::LIST;
+    const LIST: ObjectsOf = Tables::LIST;
     fn layouts(budget: &CollectionBudget) -> Vec<Self::Layout> {
         Tables::layouts(budget)
     }

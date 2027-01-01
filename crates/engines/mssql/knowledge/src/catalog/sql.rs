@@ -54,7 +54,7 @@ ORDER BY o.object_id OPTION(MAXDOP 1)"
 }
 
 /// For a statement that starts with a few numbers and finds the rows of each view by them, in their order.
-const BY_NUMBER: &str = "OPTION(MAXDOP 1,LOOP JOIN,NO_PERFORMANCE_SPOOL,OPTIMIZE FOR(@P1=100))";
+pub(crate) const BY_NUMBER: &str = "OPTION(MAXDOP 1,LOOP JOIN,NO_PERFORMANCE_SPOOL,OPTIMIZE FOR(@P1=100))";
 
 pub fn foreign_keys() -> String {
     foreign_key_window(CatalogWindow::All)

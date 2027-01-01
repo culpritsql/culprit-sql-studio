@@ -98,7 +98,7 @@ impl ReadRow for MssqlDmlTrigger {
 impl CatalogRecipe for Triggers {
     type Layout = ();
     type Row = MssqlDmlTrigger;
-    const LIST: Option<ObjectsOf> = Some(ObjectsOf::PARENT_TABLES_AND_VIEWS);
+    const LIST: ObjectsOf = ObjectsOf::PARENT_TABLES_AND_VIEWS;
     fn layouts(_: &CollectionBudget) -> Vec<()> {
         vec![()]
     }

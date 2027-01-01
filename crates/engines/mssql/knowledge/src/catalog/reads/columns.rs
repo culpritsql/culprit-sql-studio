@@ -117,7 +117,7 @@ impl ReadRow for MssqlColumnDefinition {
 impl CatalogRecipe for Columns {
     type Layout = usize;
     type Row = MssqlColumnDefinition;
-    const LIST: Option<ObjectsOf> = Some(ObjectsOf::TABLES);
+    const LIST: ObjectsOf = ObjectsOf::TABLES;
     fn layouts(budget: &CollectionBudget) -> Vec<usize> {
         vec![expression_limit(budget)]
     }

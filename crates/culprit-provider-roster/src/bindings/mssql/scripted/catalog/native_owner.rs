@@ -37,7 +37,7 @@ pub(super) fn replies(read: DeclaredRead, edition: i64, before: NativeRow, after
     replies.push(Ok(vec![native::clock(FROM)]));
     replies.push(Ok(vec![instance_pressure()]));
     replies.extend(read.layout().into_iter().map(Ok));
-    replies.extend((0..read.statements()).map(|_| Ok(vec![instance_pressure()])));
+    replies.extend((0..STATEMENTS).map(|_| Ok(vec![instance_pressure()])));
     replies.extend(native_owner(edition, after));
     replies.push(Ok(vec![native::clock(UNTIL)]));
     replies
@@ -84,10 +84,9 @@ async fn completes(read: DeclaredRead, edition: i64, writable: bool) {
         completed.observation,
         SourceObservation::Snapshot { header: Some(SnapshotCaptureHeader::LocalResource { .. }), scope: None, .. }
     ));
-    let statements = read.statements();
-    assert_eq!(trace.stream_count(), statements);
+    assert_eq!(trace.stream_count(), STATEMENTS);
     let layout = read.layout().len() as u32;
-    assert!(source.query_count() + SESSION_SETUP_QUERIES <= 11 + layout + 2 * statements);
+    assert!(source.query_count() + SESSION_SETUP_QUERIES <= 11 + layout + 2 * STATEMENTS);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(trace.close_count(), 1);
 }

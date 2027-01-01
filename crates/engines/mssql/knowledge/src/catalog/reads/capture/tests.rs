@@ -10,7 +10,7 @@ use fixture::known_objects;
 /// A read of the indexes that has proved its database and asked for nothing yet.
 fn indexes_of(authority: Authority, state: IndexState) -> CatalogCapture<Indexes> {
     let budget = CollectionBudget::upper_limits();
-    let statements = Statements::List(Box::new(ObjectList::new(ObjectsOf::TABLES_AND_VIEWS, 1, &budget)));
+    let list = ObjectList::new(ObjectsOf::TABLES_AND_VIEWS, 1, &budget);
     let opening = Opening {
         subject: culprit_protocol::CollectionSubject::Database,
         budget,
@@ -24,7 +24,7 @@ fn indexes_of(authority: Authority, state: IndexState) -> CatalogCapture<Indexes
         authority,
         engine: crate::test_support::engine(),
         layout: indexes::fixture::layout(state),
-        statements,
+        list,
         unread_counts: Vec::new(),
         unread_use: None,
     });

@@ -20,9 +20,9 @@ pub trait Catalog {
     fn row(self) -> NativeRow;
     /// What it asks before its rows, one answer for each statement: which columns the server has, and what it shows.
     fn layout(self) -> Vec<Vec<NativeRow>>;
-    /// How many data queries it takes if it has a few objects.
-    fn statements(self) -> u32;
 }
+/// How many data queries a catalog with a few objects takes: which objects there are, and their rows.
+pub const STATEMENTS: u32 = 2;
 impl Catalog for DeclaredRead {
     fn row(self) -> NativeRow {
         match self {
@@ -47,10 +47,6 @@ impl Catalog for DeclaredRead {
             _ => Vec::new(),
         }
     }
-    fn statements(self) -> u32 {
-        // The others first ask which objects there are.
-        if self == Self::IndexOperations { 1 } else { 2 }
-    }
 }
 pub fn without_full_text(availability: i64) -> NativeRow {
     reads::tables::fixture::without_full_text(availability)
@@ -63,11 +59,9 @@ pub fn pressure() -> NativeRow {
 }
 impl StreamScript {
     /// The script has the rows. Their list first asks which objects they belong to.
-    pub fn with_known_objects(mut self, read: DeclaredRead) -> Self {
-        if read.statements() > 1 {
-            let rows = known_objects(self.batches.iter().flatten().flat_map(|batch| &batch.rows));
-            self.batches.insert(0, Ok(ReadBatch { rows, complete: true }));
-        }
+    pub fn with_known_objects(mut self) -> Self {
+        let rows = known_objects(self.batches.iter().flatten().flat_map(|batch| &batch.rows));
+        self.batches.insert(0, Ok(ReadBatch { rows, complete: true }));
         self
     }
 

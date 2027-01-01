@@ -35,19 +35,26 @@ type Object = i32;
 pub struct ObjectsOf {
     pub(in crate::catalog::reads) types: &'static str,
     number: &'static str,
+    /// So many of them go into one statement.
+    part: usize,
 }
 
 const TABLES: &str = "'U'";
 const TABLES_AND_VIEWS: &str = "'U','V'";
 
 impl ObjectsOf {
-    pub const TABLES: Self = Self { types: TABLES, number: "object_id" };
-    pub const TABLES_AND_VIEWS: Self = Self { types: TABLES_AND_VIEWS, number: "object_id" };
+    pub const TABLES: Self = Self { types: TABLES, number: "object_id", part: PART };
+    pub const TABLES_AND_VIEWS: Self = Self { types: TABLES_AND_VIEWS, ..Self::TABLES };
     /// A row has a number of its own.
-    pub const PARENT_TABLES: Self = Self { types: TABLES, number: "parent_id" };
-    pub const PARENT_TABLES_AND_VIEWS: Self = Self { types: TABLES_AND_VIEWS, number: "parent_id" };
+    pub const PARENT_TABLES: Self = Self { number: "parent_id", ..Self::TABLES };
+    pub const PARENT_TABLES_AND_VIEWS: Self = Self { types: TABLES_AND_VIEWS, ..Self::PARENT_TABLES };
     /// The objects are the rows.
-    pub const EVERY_TYPE: Self = Self { types: OBJECT_TYPES, number: "object_id" };
+    pub const EVERY_TYPE: Self = Self { types: OBJECT_TYPES, ..Self::TABLES };
+
+    /// For a view that the server reads as a whole for each statement, whatever it asks for.
+    pub(in crate::catalog::reads) const fn in_parts_of(self, part: usize) -> Self {
+        Self { part, ..self }
+    }
 
     /// The number of the object that a row belongs to.
     pub(super) fn of(self, row: &NativeRow) -> Result<Object> {
@@ -76,7 +83,7 @@ impl ObjectList {
             statement: Duration::from_millis(budget.statement_timeout_ms.into()),
             read: Duration::from_millis(budget.total_timeout_ms.into()),
             statements: budget.max_queries.saturating_sub(setup) / QUERIES_OF_A_STATEMENT,
-            part: PART,
+            part: owner.part,
             rows,
             slow_statement: SlowStatement::LosesTheList,
         };

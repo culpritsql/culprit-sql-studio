@@ -89,7 +89,7 @@ impl ReadRow for MssqlCheckConstraint {
 impl CatalogRecipe for CheckConstraints {
     type Layout = usize;
     type Row = MssqlCheckConstraint;
-    const LIST: Option<ObjectsOf> = Some(ObjectsOf::PARENT_TABLES);
+    const LIST: ObjectsOf = ObjectsOf::PARENT_TABLES;
     fn layouts(budget: &CollectionBudget) -> Vec<usize> {
         vec![expression_limit(budget)]
     }

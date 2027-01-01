@@ -35,10 +35,6 @@ impl CaptureRoom {
         }
     }
 
-    pub fn rows_left(&self) -> usize {
-        self.rows_left
-    }
-
     pub fn statement_limit(&self) -> Duration {
         self.statement_limit
     }

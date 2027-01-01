@@ -83,7 +83,7 @@ fn registered_source_versions_include_native_acquisition_policy_revisions() {
             ("mssql.readable-secondary-recovery", 3),
             ("mssql.settings", 9),
             ("mssql.statement-grants", 3),
-            ("mssql.index-operations", 5),
+            ("mssql.index-operations", 6),
             ("mssql.tables", 12),
             ("mssql.foreign-keys", 5),
             ("mssql.columns", 4),
@@ -921,10 +921,10 @@ fn a_list_and_a_single_catalog_read_each_have_a_limit_and_a_stricter_caller_keep
         assert_eq!(declaration.subjects, [RecipeSubject::Database]);
         assert_eq!(catalog.read.editions, [2, 3, 4, 5, 8]);
         let RecipeSelector::Collection(TelemetryCollection::Snapshot(dataset)) = catalog.selector else { panic!() };
-        // Index operations also ask twice whether the login sees every index.
+        // Index operations come in parts as well, and have a limit of their own for the rows.
         let (queries, bytes) = match declaration.id.as_str() {
             _ if is_list(catalog.read) => (232, 128 * MIB),
-            "mssql.index-operations" => (15, 32 * MIB),
+            "mssql.index-operations" => (128, 32 * MIB),
             _ => (13, 32 * MIB),
         };
         assert_eq!(declaration.budget.max_queries, queries, "{}", declaration.id);

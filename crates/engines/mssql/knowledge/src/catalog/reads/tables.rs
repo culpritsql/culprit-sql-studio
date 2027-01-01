@@ -200,7 +200,7 @@ impl ReadRow for MssqlTableSnapshot {
 impl CatalogRecipe for Tables {
     type Layout = Layout;
     type Row = MssqlTableSnapshot;
-    const LIST: Option<ObjectsOf> = Some(ObjectsOf::TABLES);
+    const LIST: ObjectsOf = ObjectsOf::TABLES;
     fn layouts(_: &CollectionBudget) -> Vec<Layout> {
         Layout::of_releases(true)
     }

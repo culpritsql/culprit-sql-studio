@@ -117,7 +117,7 @@ impl ReadRow for MssqlPartitionBoundary {
 impl CatalogRecipe for Partitions {
     type Layout = usize;
     type Row = MssqlPartitionBoundary;
-    const LIST: Option<ObjectsOf> = Some(ObjectsOf::TABLES);
+    const LIST: ObjectsOf = ObjectsOf::TABLES;
     fn layouts(budget: &CollectionBudget) -> Vec<usize> {
         vec![expression_limit(budget)]
     }
