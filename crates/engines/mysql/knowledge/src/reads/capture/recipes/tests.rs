@@ -321,7 +321,7 @@ impl Session {
             _ if sql == ConflictTrace::of(self.host.flavor()).query() => {
                 self.host.logins("app").map(|row| row.with_fields(&[("host", "10.0.0.7".into())])).collect()
             }
-            replica_writers::LOGINS_SQL => self.host.logins("import").collect(),
+            _ if sql == replica_writers::logins_query(self.host.flavor()) => self.host.logins("import").collect(),
             replica_writers::WHO_MAY_WRITE_SQL => {
                 let may_write = |name: &str| named("variable_name", name).with_fields(&[("value", "OFF".into())]);
                 let mysql_only = (self.host.flavor() == Flavor::Mysql).then_some("super_read_only");
@@ -811,7 +811,7 @@ fn a_server_that_counts_nothing_for_its_logins_says_what_to_switch_on() {
             let mut session = Session::within(host, allowed(read));
             let said = complete(run(read, &mut session, &host)).unwrap_err().to_string();
             assert!(said.contains(what) && said.contains("performance_schema=ON"), "{said}");
-            let counted = [replica_writers::LOGINS_SQL, ConflictTrace::of(host.flavor()).query()];
+            let counted = [replica_writers::logins_query(host.flavor()), ConflictTrace::of(host.flavor()).query()];
             assert!(!session.sent.iter().any(|sql| counted.contains(&sql.as_str())), "{id} on {version}");
         }
     }

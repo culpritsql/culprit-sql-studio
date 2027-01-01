@@ -207,7 +207,9 @@ impl Server {
                 vec![Rec::from_values(vec![("login", "import".into()), ("host", "10.0.0.7".into())])]
             }
             // Somebody wrote to the replica, and so the source's row was there already.
-            replica_writers::LOGINS_SQL => vec![Rec::from_values(vec![("login", "import".into())])],
+            _ if sql == replica_writers::logins_query(self.flavor()) => {
+                vec![Rec::from_values(vec![("login", "import".into())])]
+            }
             _ if sql.contains("SHOW GLOBAL ") => self.variables(sql, at),
             session_memory::CONSUMERS_SQL => consumers(true),
             _ if sql == activity::consumers_query(false) => consumers(true),

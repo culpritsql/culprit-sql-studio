@@ -21,7 +21,7 @@ use crate::{
         session::{QUERIES_WITH_VALUES, QueryRead, SESSION_SETUP_QUERIES, Value},
     },
     replica_writers::{
-        LOGINS_SQL, MAX_WRITERS, REPLICA_WRITERS_SOURCE, ReplicaClientWrites, ReplicaWriters, WHO_MAY_WRITE_SQL,
+        MAX_WRITERS, REPLICA_WRITERS_SOURCE, ReplicaClientWrites, ReplicaWriters, WHO_MAY_WRITE_SQL, logins_query,
     },
 };
 use culprit_model::{
@@ -61,7 +61,7 @@ impl DeclaredRecipe for ReplicaWritersRead {
                 connection_context_sql(),
                 server.started_member(),
                 SHOW_GRANTS_SQL.into(),
-                LOGINS_SQL.into(),
+                logins_query(server.flavor).into(),
                 WHO_MAY_WRITE_SQL.into(),
             ])
         },
@@ -116,7 +116,8 @@ impl DatabaseQuery for ReplicaWritersRead {
             return Err(no_counts().into_error());
         }
         let most = MAX_WRITERS.min(budget.max_snapshot_rows as usize);
-        let rows = reader.read(LOGINS_SQL, vec![Value::UInt(most as u64 + 1)], most + 1).await?;
+        let asked = logins_query(before.connection.flavor);
+        let rows = reader.read(asked, vec![Value::UInt(most as u64 + 1)], most + 1).await?;
         let mut logins =
             rows.iter().map(|row| row.native_text("login")?.ok_or_else(invalid)).collect::<Result<Vec<_>>>()?;
         let is_complete = logins.len() <= most;
