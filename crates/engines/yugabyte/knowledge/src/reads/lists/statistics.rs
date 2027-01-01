@@ -23,7 +23,7 @@ pub struct Statistics;
 impl DeclaredRecipe for Statistics {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("yugabyte.statistics"),
-        version: 1,
+        version: 2,
         purpose: RecipePurpose::Investigation,
         subjects: &[RecipeSubject::Database],
         repeats: Repeats::WhenAsked,

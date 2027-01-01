@@ -23,7 +23,7 @@ pub struct Triggers;
 impl DeclaredRecipe for Triggers {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("yugabyte.triggers"),
-        version: 1,
+        version: 2,
         purpose: RecipePurpose::Investigation,
         subjects: &[RecipeSubject::Database],
         repeats: Repeats::WhenAsked,

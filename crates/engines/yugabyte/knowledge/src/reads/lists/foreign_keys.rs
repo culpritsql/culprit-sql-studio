@@ -23,7 +23,7 @@ pub struct ForeignKeys;
 impl DeclaredRecipe for ForeignKeys {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("yugabyte.foreign-keys"),
-        version: 1,
+        version: 2,
         purpose: RecipePurpose::Investigation,
         subjects: &[RecipeSubject::Database],
         repeats: Repeats::WhenAsked,

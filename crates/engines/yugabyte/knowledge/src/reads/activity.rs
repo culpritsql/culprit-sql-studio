@@ -119,7 +119,7 @@ pub async fn capture<R: NoticeRead>(
     approval: Approval<'_>,
 ) -> Result<Polled> {
     approval.ensure_active()?;
-    let before = metadata::activity(reader, host, port).await?;
+    let before = metadata::identity(reader, host, port).await?;
     approval.admit(reader, &before)?;
     let notices = reader.notices();
     let sql = crate::activity::selected_query(before.probe.compatibility, budget.max_snapshot_rows as usize + 1);
@@ -131,7 +131,7 @@ pub async fn capture<R: NoticeRead>(
         |cap| async move { read_session.query(&sql, cap).await },
     )
     .await?;
-    let after = metadata::activity(reader, host, port).await?;
+    let after = metadata::identity(reader, host, port).await?;
     if !before.same_activity_source(&after) {
         return Err(CollectionStop::SourceChanged.error());
     }

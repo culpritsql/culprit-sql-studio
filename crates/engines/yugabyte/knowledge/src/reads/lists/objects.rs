@@ -24,7 +24,7 @@ pub struct Objects;
 impl DeclaredRecipe for Objects {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("yugabyte.objects"),
-        version: 2,
+        version: 3,
         purpose: RecipePurpose::Investigation,
         subjects: &[RecipeSubject::Database],
         repeats: Repeats::WhenAsked,

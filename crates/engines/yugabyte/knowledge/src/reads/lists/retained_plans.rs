@@ -30,7 +30,7 @@ pub struct RetainedPlans;
 impl DeclaredRecipe for RetainedPlans {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("yugabyte.retained-plans"),
-        version: 1,
+        version: 2,
         purpose: RecipePurpose::Investigation,
         subjects: &[RecipeSubject::Database],
         repeats: Repeats::WhenAsked,

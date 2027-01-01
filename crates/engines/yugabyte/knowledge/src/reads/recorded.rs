@@ -6,7 +6,7 @@ use crate::{
         scripted::{Answers, row},
     },
     own_node::OwnNode,
-    probe::{BACKEND_PID_SQL, decode_probe, identity_sql, probe_sql},
+    probe::{BACKEND_PID_SQL, decode_probe, identity_sql, instruments_sql, probe_sql},
     reads::native::metadata::Metadata,
 };
 use culprit_model::{DatabaseIdentity, releases::Release};
@@ -53,6 +53,7 @@ pub fn of_server(probe: &Row) -> Answers {
     Answers::default()
         .to([probe_sql()], [probe.clone()])
         .to([identity_sql(own)], [named(probe)])
+        .to([instruments_sql()], [probe.clone()])
         .to([own.sql()], one("node", NODE))
         .to([BACKEND_PID_SQL], one("backend", "777"))
         .to([withheld_sql()], [row(&hidden)])

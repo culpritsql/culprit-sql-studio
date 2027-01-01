@@ -1,11 +1,11 @@
 use super::*;
 use crate::own_node::{self, OwnNode, UNNAMED};
-use crate::probe::Identity;
+use crate::probe::{Identity, KnownServer};
 use crate::reads::probe::{self, Probe};
 use culprit_model::{DatabaseIdentity, plan::digest, time::canonical_time};
 use culprit_protocol::{NativeReadContext, SourcePartition};
 use std::borrow::Borrow;
-/// The server and the session that a capture reads on. A poll knows only the identity of its server.
+/// The server and the session that a capture reads on. A poll and a list know only the identity of their server.
 pub struct Metadata<Server = Probe> {
     pub probe: Server,
     /// [`UNNAMED`] if the server doesn't show which node it is.
@@ -56,32 +56,32 @@ impl<Server: Borrow<Identity>> Metadata<Server> {
         context.has_qualified_local_owner().then_some(context)
     }
 }
-impl Metadata {
+impl<Server: KnownServer> Metadata<Server> {
     pub fn same_source(&self, other: &Self) -> bool {
-        self.same_activity_source(other)
-            && self.same_instruments(other)
-            && self.probe.ash_requests == other.probe.ash_requests
-            && self.probe.global == other.probe.global
+        self.same_activity_source(other) && self.probe.sees_the_same(&other.probe)
     }
+}
+impl Metadata {
     /// Whether the counters of the later read continue those of the earlier one. Each node counts for itself, also behind an
     /// address that leads to another node each time.
     pub fn same_statement_counters(&self, other: &Self) -> bool {
-        self.same_server(other) && self.node == other.node && self.same_instruments(other)
-    }
-    fn same_instruments(&self, other: &Self) -> bool {
-        self.probe.statement_role == other.probe.statement_role
-            && self.probe.statement_schema == other.probe.statement_schema
-            && self.probe.statement_info == other.probe.statement_info
-            && self.probe.metrics == other.probe.metrics
-            && self.probe.rpc_metrics == other.probe.rpc_metrics
+        self.same_server(other) && self.node == other.node && self.probe.same_instruments(&other.probe)
     }
 }
-/// Which server a poll reads, asked with one statement. It says less than `read`, and it costs less, too.
-pub async fn activity(reader: &mut impl QueryRead, host: &str, port: u16) -> Result<Metadata<Identity>> {
+/// Which server a poll or a list reads, asked with one statement. It says less than `read`, and it costs less, too.
+pub async fn identity(reader: &mut impl QueryRead, host: &str, port: u16) -> Result<Metadata<Identity>> {
     let own = OwnNode::of_login(reader.server_version().await?.as_deref());
     let row = one(reader, &crate::probe::identity_sql(own)).await?;
     let server = crate::probe::decode_identity(&row)?;
     of_session(server, crate::probe::decode_local_node(&row), &row, host, port)
+}
+/// Which instruments this server has, asked by itself.
+pub async fn with_instruments(reader: &mut impl QueryRead, server: Metadata<Identity>) -> Result<Metadata> {
+    let Metadata { probe, node, backend, database } = server;
+    let row = one(reader, &crate::probe::instruments_sql()).await?;
+    let named = (node != UNNAMED).then(|| node.clone());
+    let probe = crate::probe::decode_instruments(&row, probe, named)?;
+    Ok(Metadata { probe, node, backend, database })
 }
 pub async fn read(reader: &mut impl QueryRead, host: &str, port: u16) -> Result<Metadata> {
     let probe = probe::read_from(reader).await?;
@@ -118,8 +118,8 @@ mod tests {
     async fn an_action_is_bound_to_a_named_node_and_one_backend_through_completion() {
         let row = probe(&[("node", Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")), ("backend", Some("23"))]);
         let mut reader = Reader { replies: [Ok(vec![row.clone()]), Ok(vec![row])].into(), ..Reader::default() };
-        let mut before = activity(&mut reader, "fixture.invalid", 5433).await.unwrap();
-        let mut after = activity(&mut reader, "fixture.invalid", 5433).await.unwrap();
+        let mut before = identity(&mut reader, "fixture.invalid", 5433).await.unwrap();
+        let mut after = identity(&mut reader, "fixture.invalid", 5433).await.unwrap();
         after.backend = 24;
         assert!(before.completed_action_context(&after).is_none());
         after.backend = before.backend;
@@ -136,8 +136,8 @@ mod tests {
         for (first, last) in [(None, None), (None, name), (name, None)] {
             let login = Some("15.12-YB-2025.2.9.1-b0".into());
             let mut reader = Reader { replies: [answer(first), answer(last)].into(), login, ..Reader::default() };
-            let before = activity(&mut reader, "fixture.invalid", 5433).await.unwrap();
-            let after = activity(&mut reader, "fixture.invalid", 5433).await.unwrap();
+            let before = identity(&mut reader, "fixture.invalid", 5433).await.unwrap();
+            let after = identity(&mut reader, "fixture.invalid", 5433).await.unwrap();
             assert!(before.same_activity_source(&after), "the same session on the same server");
             assert_eq!(before.completed_action_context(&after).is_some(), first.is_some());
             assert!(reader.calls.iter().all(|sql| !sql.contains("yb_get_local_tserver_uuid")), "{:?}", reader.calls);
@@ -148,8 +148,8 @@ mod tests {
         }
         let another = probe(&[("node", Some(crate::reads::fixture::OTHER_NODE)), ("backend", Some("23"))]);
         let mut reader = Reader { replies: [answer(name), Ok(vec![another])].into(), ..Reader::default() };
-        let before = activity(&mut reader, "fixture.invalid", 5433).await.unwrap();
-        let after = activity(&mut reader, "fixture.invalid", 5433).await.unwrap();
+        let before = identity(&mut reader, "fixture.invalid", 5433).await.unwrap();
+        let after = identity(&mut reader, "fixture.invalid", 5433).await.unwrap();
         assert!(!before.same_activity_source(&after));
         assert!(reader.calls.iter().all(|sql| sql.contains("yb_get_local_tserver_uuid()")));
     }

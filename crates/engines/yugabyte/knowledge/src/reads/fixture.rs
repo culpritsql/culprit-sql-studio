@@ -68,3 +68,13 @@ pub(super) fn context(node: &str, started: &str) -> Vec<Result<Vec<Row>>> {
         Ok(vec![row(&[("backend", Some("777"))])]),
     ]
 }
+/// A list asks in one question who the server is and which node answers.
+pub(super) fn identified(node: Option<&str>, started: &str) -> Vec<Result<Vec<Row>>> {
+    vec![Ok(vec![probe(&[("started", Some(started)), ("node", node), ("backend", Some("777"))])])]
+}
+/// A read of the statements asks for the instruments too.
+pub(super) fn instrumented(node: &str, started: &str) -> Vec<Result<Vec<Row>>> {
+    let mut replies = identified(Some(node), started);
+    replies.push(Ok(vec![probe(&[("statement_schema", Some("public"))])]));
+    replies
+}

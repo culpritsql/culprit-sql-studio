@@ -25,7 +25,7 @@ pub struct Tables;
 impl DeclaredRecipe for Tables {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("yugabyte.tables"),
-        version: 2,
+        version: 3,
         purpose: RecipePurpose::Baseline,
         subjects: &[RecipeSubject::Database],
         repeats: Repeats::AsForEveryEngine,

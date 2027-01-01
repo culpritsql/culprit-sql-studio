@@ -41,7 +41,12 @@ impl Approval<'_> {
     }
 
     /// The same for a read that begins and ends with the question who the server is.
-    pub(super) fn complete_read(&self, reader: &impl QueryRead, before: &Metadata, after: &Metadata) -> Result<()> {
+    pub(super) fn complete_read<Server: Borrow<Identity>>(
+        &self,
+        reader: &impl QueryRead,
+        before: &Metadata<Server>,
+        after: &Metadata<Server>,
+    ) -> Result<()> {
         if self.guard.is_none() {
             return Ok(());
         }
