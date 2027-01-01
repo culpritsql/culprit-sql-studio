@@ -39,6 +39,7 @@ pub trait NativeQualificationSource: Send + Sync {
     fn source_factory<'a>(
         &'a self,
         capture: &'a CaptureIdentity,
+        logs: std::sync::Arc<dyn culprit_protocol::followed_log::LogPositions>,
     ) -> Box<dyn SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> + 'a>;
     /// The queue has to know whose read this was if nobody can confirm its end.
     fn capture_route(&self) -> CaptureRoute<'_>;

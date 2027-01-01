@@ -16,7 +16,8 @@ use serde::de::DeserializeOwned;
 #[async_trait]
 pub trait StreamCheckpointRead: Send + Sync {
     fn store_id(&self) -> &str;
-    async fn stream_checkpoint(&self, key: &str) -> Result<Option<String>>;
+    /// The newest position of each stream, with its key.
+    async fn stream_checkpoints(&self) -> Result<Vec<(String, String)>>;
 }
 
 /// The store didn't answer, or it let nobody in. Whoever needs it tries again later. Any other answer, good or bad, is

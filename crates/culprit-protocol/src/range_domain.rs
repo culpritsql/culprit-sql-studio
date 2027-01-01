@@ -51,6 +51,11 @@ impl StreamAdvance {
     }
 
     pub fn is_file_feed(&self) -> bool {
-        self.stream_key.strip_prefix("file-feed/").is_some_and(valid_digest)
+        Self::feed_of_key(&self.stream_key).is_some()
+    }
+
+    /// The feed whose position has this key. `None` if it's the key of something else.
+    pub fn feed_of_key(key: &str) -> Option<&str> {
+        key.strip_prefix("file-feed/").filter(|feed| valid_digest(feed))
     }
 }

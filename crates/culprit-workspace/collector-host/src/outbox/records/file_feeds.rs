@@ -54,18 +54,33 @@ pub fn reserve(
     if position(tx, feed_id)?.as_ref() != expected_previous {
         return Err(locate_error!(CollectionStop::SourceChanged.error()));
     }
+    if !hold(tx, feed_id, observation_id)? || !settle_file_capture(tx, observation_id)? {
+        return Err(locate_error!(DeliveryProblem::Conflict.error()));
+    }
+    Ok(())
+}
+
+/// The end of the last read, for a source that asks for it while it reads through a connection. Its capture holds the log
+/// until it is accepted or given up, so that no other one can bring the same entries. It may ask again.
+pub fn go_on(tx: &CaptureTx<'_>, feed_id: &str, observation_id: &str) -> Result<Option<FileFeedPosition>> {
+    if !hold(tx, feed_id, observation_id)? {
+        return Err(locate_error!(CollectionStop::SourceNotReady.error()));
+    }
+    position(tx, feed_id)
+}
+
+/// `false` if another capture has it.
+fn hold(tx: &CaptureTx<'_>, feed_id: &str, observation_id: &str) -> Result<bool> {
     let registered = tx
         .db()
         .execute(
             "INSERT INTO file_feed_heads(feed_id,pending_capture) VALUES(?1,?2)
-             ON CONFLICT(feed_id) DO UPDATE SET pending_capture=excluded.pending_capture WHERE pending_capture IS NULL",
+             ON CONFLICT(feed_id) DO UPDATE SET pending_capture=excluded.pending_capture
+             WHERE pending_capture IS NULL OR pending_capture=excluded.pending_capture",
             params![feed_id, observation_id],
         )
         .map_err(failed_here!())?;
-    if registered != 1 || !settle_file_capture(tx, observation_id)? {
-        return Err(locate_error!(DeliveryProblem::Conflict.error()));
-    }
-    Ok(())
+    Ok(registered == 1)
 }
 
 pub fn accept(tx: &CaptureTx<'_>, capture_id: &str, range: Option<&FileFeedRange>) -> Result<()> {
