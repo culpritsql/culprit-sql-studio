@@ -28,6 +28,10 @@ use culprit_model::{
 };
 use culprit_mssql::reads::Example;
 use culprit_mssql_provider::native_test_support::scripted::recorded::{Needed, provider, scanned};
+use culprit_mysql_knowledge::{
+    facts::MysqlFact,
+    reads::{InstanceRead, TRIED},
+};
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, connection::ConnectionSpec};
 use culprit_provider_roster::mssql::test_support::bind;
@@ -114,6 +118,42 @@ impl Looked {
         (Said::of(self.check, statuses, report.findings.iter()), state)
     }
 
+    /// The same, from a server that has this for the read.
+    async fn live_with(&self, has: Has, server: &Running, spec: &ConnectionSpec, on: &str) -> Said {
+        let (said, state) = self.live(&*registry::provider(spec).unwrap()).await;
+        assert_eq!(server.unknown.all(), [""; 0], "{on}");
+        let (is_right, ends) = match has {
+            Has::ItsExample => (said.found_something(), SourceState::Collected),
+            Has::NoRow => (said.found_nothing(), SourceState::Empty),
+            Has::NoRight => (said.is_unknown(), SourceState::Unavailable),
+        };
+        assert!(is_right && state == ends, "{on}: {state:?}, {said:?}");
+        said
+    }
+
+    /// Two equal servers, so neither of both ways finds what the other one left.
+    async fn is_the_same_both_ways(
+        &self,
+        subject: CollectionSubject,
+        start: impl AsyncFn(Has) -> (Running, ConnectionSpec),
+    ) {
+        for has in EACH {
+            let on = format!("{} on a server with {has:?} for {}", self.check, self.source.name);
+            let (server, spec) = start(has).await;
+            let now = self.live_with(has, &server, &spec, &on).await;
+            let (server, spec) = start(has).await;
+            let later = self.saved(&*registry::provider(&spec).unwrap(), subject.clone()).await;
+            assert_eq!(server.unknown.all(), [""; 0], "{on}");
+            match later {
+                Ok(later) => assert_eq!(now, later, "{on}"),
+                // A capture of this read alone has nothing to save without the right.
+                Err(error) => {
+                    assert!(has == Has::NoRight && error.code == ErrorCode::PermissionDenied, "{on}: {error:?}");
+                }
+            }
+        }
+    }
+
     /// From what a collector saves. An error if it gets no capture at all.
     async fn saved(&self, provider: &dyn Provider, subject: CollectionSubject) -> Result<Said> {
         let (source, rows) = self.captured(provider, subject).await?;
@@ -159,6 +199,22 @@ impl Looked {
         let completed = description.completed(source.finish().await?)?.expect("nothing stopped the read");
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
         Ok((completed, records))
+    }
+}
+
+const EACH: [Has; 3] = [Has::ItsExample, Has::NoRow, Has::NoRight];
+
+/// A connection to a simulated server. They all know a database with this name.
+fn connected(engine: EngineId, server: &Running, without_tls: (&str, &str)) -> ConnectionSpec {
+    ConnectionSpec {
+        engine: Some(engine),
+        host: "127.0.0.1".into(),
+        port: Some(server.port),
+        user: Some("monitor".into()),
+        password: Some("made up".into()),
+        database: Some("shop".into()),
+        options: [(without_tls.0.into(), without_tls.1.into())].into(),
+        ..Default::default()
     }
 }
 
@@ -242,16 +298,7 @@ async fn a_check_says_the_same_about_a_file_and_about_a_saved_capture_of_it() {
 /// A server that nobody has asked yet, and a connection to it.
 async fn clickhouse(read: &'static SavedRead, has: Has) -> (Running, ConnectionSpec) {
     let server = without_trouble(read, has).await;
-    let spec = ConnectionSpec {
-        engine: Some(engine_ids::CLICKHOUSE),
-        host: "127.0.0.1".into(),
-        port: Some(server.port),
-        user: Some("monitor".into()),
-        password: Some("made up".into()),
-        database: Some("shop".into()),
-        options: [("sslmode".into(), "disable".into())].into(),
-        ..Default::default()
-    };
+    let spec = connected(engine_ids::CLICKHOUSE, &server, ("sslmode", "disable"));
     (server, spec)
 }
 
@@ -262,18 +309,10 @@ async fn a_check_says_the_same_about_a_live_clickhouse_server_and_about_a_saved_
     for read in SAVED_READS {
         let Some(checked) = read.checked else { continue };
         for looked in looked::<ClickhouseFact>(engine_ids::CLICKHOUSE, recipe, checked.source()) {
-            for has in [Has::ItsExample, Has::NoRow, Has::NoRight] {
+            for has in EACH {
                 let on = format!("{} on a server with {has:?} for {}", looked.check, looked.source.name);
                 let (scanned, spec) = clickhouse(read, has).await;
-                let (now, state) = looked.live(&*registry::provider(&spec).unwrap()).await;
-                assert_eq!(scanned.unknown.all(), [""; 0], "{on}");
-                match has {
-                    Has::ItsExample => {
-                        assert!(now.found_something() && state == SourceState::Collected, "{on}: {now:?}")
-                    }
-                    Has::NoRow => assert!(now.found_nothing() && state == SourceState::Empty, "{on}: {now:?}"),
-                    Has::NoRight => assert!(now.is_unknown() && state == SourceState::Unavailable, "{on}: {now:?}"),
-                }
+                let now = looked.live_with(has, &scanned, &spec, &on).await;
                 let (asked, spec) = clickhouse(read, has).await;
                 let provider = registry::provider(&spec).unwrap();
                 let (mut source, mut rows) = looked.captured(&*provider, CollectionSubject::Database).await.unwrap();
@@ -297,6 +336,27 @@ async fn a_check_says_the_same_about_a_live_clickhouse_server_and_about_a_saved_
                 }
                 assert_eq!(asked.unknown.all(), [""; 0], "{on}");
                 assert_eq!(now, looked.said_about(source, rows).await.unwrap(), "{on}");
+            }
+        }
+    }
+}
+
+/// On each release that the read has a recording of.
+#[tokio::test]
+async fn a_check_says_the_same_about_a_live_mysql_server_and_about_a_saved_capture_of_it() {
+    for read in InstanceRead::ALL.iter().map(|read| read.declared()) {
+        let Some(checked) = read.checked else { continue };
+        let recordings = TRIED.iter().find(|tried| tried.id == read.id).unwrap().recordings;
+        for looked in looked::<MysqlFact<(), (), ()>>(engine_ids::MYSQL, read.id, checked.source()) {
+            for recording in recordings() {
+                let start = |has| culprit_mysql_provider::troubles::without_trouble(recording.clone(), has);
+                let (_, subject) = start(Has::NoRow).await;
+                let connect = async |has| {
+                    let (server, _) = start(has).await;
+                    let spec = connected(engine_ids::MYSQL, &server, ("ssl-mode", "DISABLED"));
+                    (server, spec)
+                };
+                looked.is_the_same_both_ways(subject, connect).await;
             }
         }
     }
